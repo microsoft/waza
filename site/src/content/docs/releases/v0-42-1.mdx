@@ -3,7 +3,8 @@ title: "Waza v0.42.1: close the dogfood loop"
 description: A focused hotfix for task generation, explicit output paths, token formats, trigger reports and generated CI.
 ---
 
-**Release candidate, November 23, 2026.** Publication and package verification
+**Release candidate.** First prepared November 23, 2026; the hotfix source
+merged to `main` on November 29, 2026. Publication and package verification
 are pending; the [download reference](../../reference/releases/) retains the
 latest verified published version.
 
@@ -18,20 +19,25 @@ summarizes the dogfood lessons and upgrade considerations.
 
 ## The hotfix scope
 
-| Report | Intended correction |
+| Report | Correction |
 | --- | --- |
-| [Task generation on Windows #1109](https://github.com/microsoft/waza/issues/1109) | Preserve the completed inference evidence needed to generate a task instead of depending on a missing session `events.jsonl`. |
-| [Explicit output directory #1089](https://github.com/microsoft/waza/issues/1089) | Keep `new skill --output-dir` inside the selected directory even when an ancestor contains another Waza workspace. |
-| [Extension command metadata #1110](https://github.com/microsoft/waza/issues/1110) | Advertise supported azd commands, not the nonexistent `azd waza generate`. |
+| [Task generation on Windows #1109](https://github.com/microsoft/waza/issues/1109), [PR #1112](https://github.com/microsoft/waza/pull/1112) | Preserve the completed inference evidence needed to generate a task instead of depending on a missing session `events.jsonl`. |
+| [Explicit output directory #1089](https://github.com/microsoft/waza/issues/1089), [PR #1112](https://github.com/microsoft/waza/pull/1112) | Keep `new skill --output-dir` inside the selected directory even when an ancestor contains another Waza workspace. |
+| [Extension command metadata #1110](https://github.com/microsoft/waza/issues/1110), [PR #1112](https://github.com/microsoft/waza/pull/1112) | Advertise supported azd commands, not the nonexistent `azd waza generate`. |
 | [Unsupported token formats #1088](https://github.com/microsoft/waza/issues/1088), [PR #1108](https://github.com/microsoft/waza/pull/1108) | Reject unsupported `tokens count` and `tokens profile` formats with a nonzero exit instead of silently succeeding. |
 | [Scaffolded trigger examples #1090](https://github.com/microsoft/waza/issues/1090), [PR #1107](https://github.com/microsoft/waza/pull/1107) | Include generated trigger examples in the development report rather than leaving the scaffold disconnected from evaluation. |
-| [Generated CI #947](https://github.com/microsoft/waza/issues/947) | Pin generated automation and make live agent execution an explicit choice rather than a surprising default. |
+| [Generated CI #947](https://github.com/microsoft/waza/issues/947), [PR #1113](https://github.com/microsoft/waza/pull/1113) | Pin generated automation and make live agent execution an explicit choice rather than a surprising default. |
 | [Dependency patch PR #1103](https://github.com/microsoft/waza/pull/1103) | Update `go-jose/v4` from 4.1.4 to 4.1.6 for GHSA-mgcc-cww5-fp2q. |
-| [Copilot SDK v2 #1117](https://github.com/microsoft/waza/issues/1117), [PR #1118](https://github.com/microsoft/waza/pull/1118) | Proposed: move from `github.com/github/copilot-sdk/go` v1.0.34 and bundled CLI 1.0.112 to `github.com/microsoft/copilot-sdk/go/v2` v2.0.1 and bundled CLI 1.0.114, preserving result and policy contracts; deprecated `models --json` billing fields are no longer available. |
+| [Copilot SDK v2 #1117](https://github.com/microsoft/waza/issues/1117), [PR #1118](https://github.com/microsoft/waza/pull/1118) | Move from `github.com/github/copilot-sdk/go` v1.0.34 and bundled CLI 1.0.112 to `github.com/microsoft/copilot-sdk/go/v2` v2.0.1 and bundled CLI 1.0.114, preserving result and policy contracts except for the protocol-4 requirement and four omitted `models --json` billing fields described below. |
 
-The source comparison and final changelog will identify the merged patch scope.
-An open issue or pull request in this table is not evidence that a fix has
-shipped.
+Every pull request in this table has merged. The hotfix source frontier is
+merged `main` `9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`; use the
+[source comparison](https://github.com/microsoft/waza/compare/v0.42.0..9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46)
+and [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md)
+for the complete change history. Merged source is not evidence of candidate
+qualification or publication. Issue
+[#1117](https://github.com/microsoft/waza/issues/1117) remains open for the
+deferred authenticated SDK validation described below.
 
 ## Upgrade deliberately
 
@@ -52,15 +58,16 @@ The `go-jose` patch adds a default 4096-bit RSA key-size limit and removes
 `RandReader`. Embedders using larger keys or that dependency API should review
 the upstream migration notes before upgrading.
 
-### Proposed Copilot SDK v2 migration
+### Copilot SDK v2 migration
 
-The SDK migration in [PR #1118](https://github.com/microsoft/waza/pull/1118)
-is open and may change before merge. As proposed, Waza keeps launching the
-bundled Copilot CLI as a separate process rather than adopting the v2 SDK's
-in-process default, and it still refuses to fall back to a CLI found on `PATH`.
+The SDK migration merged in
+[PR #1118](https://github.com/microsoft/waza/pull/1118) and reaches users only
+once v0.42.1 is published. Waza keeps launching the bundled Copilot CLI as a
+separate process rather than adopting the v2 SDK's in-process default, and it
+still refuses to fall back to a CLI found on `PATH`.
 A custom Copilot CLI supplied through `COPILOT_CLI_PATH` must speak protocol 4.
-In the proposal, protocol-3 runtimes, including CLI 1.0.85, fail at startup
-before a session is created. Use the bundled runtime or a protocol-4 CLI.
+Protocol-3 runtimes, including CLI 1.0.85, fail at startup before a session is
+created. Use the bundled runtime or a protocol-4 CLI.
 
 For prompt graders with `evidence_context`, an override must identify the pinned
 embedded executable. Owned native execution rejects any nonempty
@@ -75,17 +82,17 @@ Scripts that read them must adapt: the v1 SDK points consumers to
 `cacheReadPrice` and `maxPromptTokens`, respectively, when available. Those
 fields are optional too.
 
-The [migration PR](https://github.com/microsoft/waza/pull/1118) reports local
-guarded Go and compatibility tests, lint and cross-compilation checks on
-earlier revisions. At an earlier PR head
-`2a2d29c7465ef6c9c7d1d50649abbc248064f23b`, the
-[Windows Go CI job](https://github.com/microsoft/waza/actions/runs/45300281018/job/138130813320)
-ran guarded tests on a merge of the proposal and its base; the
-[Ubuntu evaluation](https://github.com/microsoft/waza/actions/runs/45300280939/job/138130812629)
-used a mock engine. Neither establishes an authenticated Windows model
-evaluation at that head; a source-bound record for that specific evaluation has
-not been verified. Live evidence and full platform validation on the final
-integrated source, plus checks of the distributed packages, remain pending.
+The merged migration source has the same tree as its final pull request head,
+`675c916b1a7a6258fafed2f616f4fc5ca385c969`. There,
+[Go CI run 46322595834](https://github.com/microsoft/waza/actions/runs/46322595834)
+passed the required Linux, Windows and lint checks with a guarded offline
+runtime, and
+[native-platform run 46322595806](https://github.com/microsoft/waza/actions/runs/46322595806)
+smoke-tested candidate packages built from that source. Those are not the
+distributed release bytes. Authenticated session create/resume and live
+evaluation on the final source were explicitly deferred and remain unverified.
+An earlier preliminary single-turn live run does not establish them for the
+final source.
 
 ## What verification establishes
 

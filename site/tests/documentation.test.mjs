@@ -647,17 +647,31 @@ test('release articles are linked from Releases and retain their existing screen
 
 test('the unpublished hotfix article stays out of shared release navigation', () => {
   const article = read('site/src/content/docs/releases/v0-42-1.mdx');
-  assert.match(article, /^\*\*Release candidate, November 23, 2026\.\*\*/m);
+  assert.match(article, /^\*\*Release candidate\.\*\* First prepared November 23, 2026; the hotfix source\s+merged to `main` on November 29, 2026\./m);
   assert.match(article, /Publication and package verification\s+are pending/);
   assert.doesNotMatch(read('site/astro.config.mjs'), /Waza v0\.42\.1.*releases\/v0-42-1/);
   assert.doesNotMatch(read('site/src/content/docs/reference/releases.mdx'), /v0\.42\.1: close the dogfood loop/);
 });
 
+function hotfixSourceFrontier() {
+  const entry = read('CHANGELOG.md').match(/^## \[0\.42\.1\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)^## \[/m);
+  assert.ok(entry, 'the changelog must contain a v0.42.1 entry');
+  const frontier = entry[2].replace(/\s+/g, ' ').match(/merged on current `main` `([0-9a-f]{40})`, compared with published v0\.42\.0 \(`0dffb882834bedd3c798ca9d2917a2bf20b353cf`\)/)?.[1];
+  assert.ok(frontier, 'the v0.42.1 changelog entry must name its full merged-main source frontier');
+  assert.match(entry[2], /qualification and publication are pending/);
+  return frontier;
+}
+
 for (const path of hotfixCandidateNotes) {
   test(`candidate SDK v2 evidence remains qualified in ${path}`, () => {
     const notes = read(path).replace(/\s+/g, ' ');
     const unsupportedWindowsPass = /synthetic (?:evaluation on Windows|Windows (?:model )?evaluation)(?: also|\. That evaluation)? (?:passed|succeeded)/i;
-    assert.match(notes, /\b(?:not merged|is open and may change before merge)\b/i);
+    assert.match(notes, /https:\/\/github\.com\/microsoft\/waza\/pull\/1118/);
+    assert.match(notes, /reaches users only once v0\.42\.1 is published/i);
+    assert.match(notes, /not a completed publication|Publication and package verification are pending/);
+    assert.doesNotMatch(notes, /is open and may change before merge|\bnot merged\b|\bproposed\b|\bproposal\b/i);
+    assert.match(notes, /merged `main` `([0-9a-f]{40})`/);
+    assert.ok(notes.includes(`\`${hotfixSourceFrontier()}\``), `${path}: use the changelog's full source frontier`);
     assert.match(notes, /custom Copilot CLI supplied through `COPILOT_CLI_PATH` must speak protocol 4.*?protocol-3 runtimes, including CLI 1\.0\.85, fail at startup before a session is created/i);
     for (const field of [
       'billing.tokenPrices.cachePrice',
@@ -670,11 +684,11 @@ for (const path of hotfixCandidateNotes) {
     assert.match(notes, /cacheReadPrice` and `maxPromptTokens`, respectively, when available\. Those fields are optional too/i);
     assert.match(notes, /prompt graders with `evidence_context`, an override must identify the pinned embedded executable/i);
     assert.match(notes, /owned native execution rejects any nonempty `COPILOT_CLI_PATH` override; clear the variable/i);
-    assert.match(notes, /an earlier PR head `2a2d29c7465ef6c9c7d1d50649abbc248064f23b`/i);
-    assert.match(notes, /Windows Go CI job\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/45300281018\/job\/138130813320\).*?guarded tests.*?merge.*?base/i);
-    assert.match(notes, /Ubuntu evaluation\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/45300280939\/job\/138130812629\).*?mock engine/i);
-    assert.match(notes, /Neither establishes an authenticated Windows model evaluation at that head/i);
-    assert.match(notes, /source-bound record for that specific evaluation has not been verified/i);
+    assert.match(notes, /same tree as its final pull request head, `675c916b1a7a6258fafed2f616f4fc5ca385c969`/i);
+    assert.match(notes, /Go CI run 46322595834\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46322595834\).*?guarded offline runtime/i);
+    assert.match(notes, /native-platform run 46322595806\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46322595806\).*?candidate packages.*?Those are not the distributed release bytes/i);
+    assert.match(notes, /Authenticated session create\/resume and live evaluation on the final source were explicitly deferred and remain unverified/i);
+    assert.match(notes, /earlier preliminary single-turn live run does not establish them for the final source/i);
     assert.doesNotMatch(notes, unsupportedWindowsPass);
     assert.doesNotMatch(notes, /#1114|#1120/, 'deferred work must not be included in the candidate scope');
     for (const claim of [
@@ -687,7 +701,6 @@ for (const path of hotfixCandidateNotes) {
         assert.AssertionError,
       );
     }
-    assert.match(notes, /live evidence.*?platform validation.*?final integrated source.*?distributed packages.*?pending/i);
   });
 }
 

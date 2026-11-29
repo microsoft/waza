@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.42.1] - 2026-11-23
+## [0.42.1] - 2026-11-29
 
-Hotfix candidate; qualification and publication are pending. See the
+Hotfix candidate; qualification and publication are pending. This entry covers
+the v0.42.1 hotfix scope merged on current `main`
+`9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`, compared with published v0.42.0
+(`0dffb882834bedd3c798ca9d2917a2bf20b353cf`). See the
 [release article](site/src/content/docs/releases/v0-42-1.mdx),
 [repository blog](docs/blog/v0.42.1-hotfix.md) and
 [download reference](site/src/content/docs/reference/releases.mdx) for scope,

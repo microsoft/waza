@@ -82,15 +82,19 @@ test('all built internal page routes, fragments and image assets resolve under t
   expect(failures).toEqual([]);
 });
 
-test('candidate release article distinguishes offline checks from unverified SDK evidence', async ({ page }) => {
+test('candidate release article distinguishes merged source from unverified SDK evidence', async ({ page }) => {
   const response = await page.goto('/waza/releases/v0-42-1/');
   expect(response?.status()).toBe(200);
   const article = page.locator('main');
-  await expect(article).toContainText('Release candidate, November 23, 2026.');
-  await expect(article.getByRole('heading', { name: 'Proposed Copilot SDK v2 migration', exact: true })).toBeVisible();
-  await expect(article).toContainText('is open and may change before merge.');
+  await expect(article).toContainText('Release candidate. First prepared November 23, 2026; the hotfix source merged to main on November 29, 2026.');
+  await expect(article).toContainText('Publication and package verification are pending');
+  await expect(article.getByRole('heading', { name: 'Copilot SDK v2 migration', exact: true })).toBeVisible();
+  await expect(article).toContainText('reaches users only once v0.42.1 is published.');
+  await expect(article).toContainText('The hotfix source frontier is merged main 9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46');
+  await expect(article.getByRole('link', { name: 'source comparison', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/compare/v0.42.0..9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46');
   await expect(article).toContainText('A custom Copilot CLI supplied through COPILOT_CLI_PATH must speak protocol 4.');
-  await expect(article).toContainText('protocol-3 runtimes, including CLI 1.0.85, fail at startup before a session is created.');
+  await expect(article).toContainText('Protocol-3 runtimes, including CLI 1.0.85, fail at startup before a session is created.');
   for (const field of [
     'billing.tokenPrices.cachePrice',
     'billing.tokenPrices.contextMax',
@@ -102,26 +106,25 @@ test('candidate release article distinguishes offline checks from unverified SDK
   await expect(article).toContainText('cacheReadPrice and maxPromptTokens, respectively, when available. Those fields are optional too.');
   await expect(article).toContainText('For prompt graders with evidence_context, an override must identify the pinned embedded executable.');
   await expect(article).toContainText('Owned native execution rejects any nonempty COPILOT_CLI_PATH override');
-  await expect(article).toContainText('At an earlier PR head 2a2d29c7465ef6c9c7d1d50649abbc248064f23b');
-  await expect(article).toContainText('ran guarded tests on a merge of the proposal and its base');
-  await expect(article).toContainText('used a mock engine');
-  await expect(article).toContainText('Neither establishes an authenticated Windows model evaluation at that head');
-  await expect(article).toContainText('source-bound record for that specific evaluation has not been verified');
-  await expect(article).toContainText('Live evidence and full platform validation on the final integrated source');
+  await expect(article).toContainText('same tree as its final pull request head, 675c916b1a7a6258fafed2f616f4fc5ca385c969');
+  await expect(article).toContainText('Those are not the distributed release bytes.');
+  await expect(article).toContainText('Authenticated session create/resume and live evaluation on the final source were explicitly deferred and remain unverified.');
   const articleText = (await article.innerText()).replace(/\s+/g, ' ').toLowerCase();
   for (const claim of [
     'synthetic evaluation on windows also passed',
     'synthetic evaluation on windows. that evaluation passed',
     'synthetic windows evaluation passed',
+    'is open and may change before merge',
+    'proposed copilot sdk',
     '#1114',
     '#1120',
   ]) {
     expect(articleText).not.toContain(claim);
   }
-  await expect(article.getByRole('link', { name: 'Windows Go CI job', exact: true }))
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/actions/runs/45300281018/job/138130813320');
-  await expect(article.getByRole('link', { name: 'Ubuntu evaluation', exact: true }))
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/actions/runs/45300280939/job/138130812629');
+  await expect(article.getByRole('link', { name: 'Go CI run 46322595834', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/actions/runs/46322595834');
+  await expect(article.getByRole('link', { name: 'native-platform run 46322595806', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/actions/runs/46322595806');
 });
 
 test('v0.42.0 downloads retain navigation to the published release article', async ({ page }) => {
