@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Copilot runtime dependencies** — Migrate to the Copilot Go SDK v2 module `github.com/microsoft/copilot-sdk/go/v2`; Go SDK to `2.0.1` and bundled CLI to `1.0.114` (#1117). Session policy, provider, permission, and evaluation-result contracts are preserved. External `COPILOT_CLI_PATH` runtimes must support protocol 4; protocol-3 runtimes are rejected before session creation. `models --json` omits four optional fields no longer reported upstream: `tokenPrices.cachePrice`, `tokenPrices.contextMax`, `tokenPrices.longContext.cachePrice`, and `tokenPrices.longContext.contextMax`; missing values are not synthesized.
+  **Validation limitation:** Authenticated create/resume and live evaluation on
+  the final candidate remain unverified. Evidence consists of offline checks and
+  one earlier preliminary single-turn live run; final-head authenticated
+  validation is deferred.
 
 ## [0.42.0] - 2026-11-21
 
