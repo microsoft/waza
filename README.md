@@ -1,6 +1,6 @@
 # Waza
 
-A Go CLI for evaluating agent workflows, skills, and custom agents — author repository, CLI, and MCP scenarios, run graded trials, and inspect the evidence.
+A Go CLI for evaluating skills, prompts, agent workflows, and custom agents — author repository, CLI, and MCP scenarios, run graded trials, and inspect the evidence.
 
 📖 **[Getting Started / Docs](https://microsoft.github.io/waza/)**
 
@@ -977,7 +977,8 @@ waza run eval.yaml --reporter junit:results.xml
 waza run eval.yaml -o results.json --reporter junit:results.xml
 ```
 
-**Note:** `waza generate` is an alias for `waza new`. Both commands support the same functionality with the `--output-dir` flag for specifying custom output locations.
+Use `waza new` to scaffold skills and evaluations; there is no `waza generate`
+alias. `waza new skill --output-dir` selects an explicit scaffold destination.
 
 ### `waza compare <file1> <file2> [files...]`
 
