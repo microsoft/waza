@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/microsoft/waza/internal/preflight"
 	"github.com/microsoft/waza/internal/projectconfig"
@@ -30,7 +32,19 @@ Use --workspace to inspect each evaluation resolved for discovered skills, plus
 target-free evaluations directly under the evals directory or its immediate
 subdirectories, using the project's configured paths and filename precedence.
 Workspace mode also accepts --skills-dir, --evals-dir, and --eval-file to
-override those settings.
+override those settings. When skill discovery is enabled and no eval-level
+directories are specified, --skills-dir also selects the required-skill discovery
+root. It does not change the configuration used by a later run.
+Unavailable discovery symlinks are errors, except a dangling eval.yaml fallback
+shadowed by the selected configured eval file. Native workspace discovery does not
+follow symlinked skill-scan roots or skill directories; workspace preflight
+reports those unsupported paths instead of returning an empty inventory.
+Resolvable resource links are allowed when they contain no discoverable skills.
+If discovery fails, reports for independently discovered evaluations are still
+printed; errors are written to stderr and the command exits 2.
+From a nested directory, an uninspected skill candidate in the configuration
+root's implicit .github/skills also causes exit 2; run from the project root or
+preflight an explicit eval.
 
 Never starts an agent, model, subprocess, mock server, live service, or update
 check. Verified means a static check, not a satisfied requirement, enforced
@@ -38,6 +52,7 @@ boundary, valid credential, or successful external state change.
 
 Exit 1 for invalid configuration. Unresolved or unsupported prerequisites warn
 and exit 0 by default; --strict opts into exit 1 for those diagnostics too.
+An empty workspace with no discovered skills or evaluations exits 2.
 Existing run/check exit policies are unchanged.`,
 		Args: func(_ *cobra.Command, args []string) error {
 			if workspaceMode {
@@ -60,25 +75,44 @@ Existing run/check exit policies are unchanged.`,
 				if contextDir != "" {
 					return fmt.Errorf("--context-dir cannot be used with --workspace")
 				}
-				reports, err := inspectWorkspacePreflight(".", workspacePreflightOverrides{
+				inventory, discoveryErr := inspectWorkspacePreflight(".", workspacePreflightOverrides{
 					skillsDir: skillsDir,
 					evalsDir:  evalsDir,
 					evalFile:  evalFile,
 				})
-				if err != nil {
-					return err
-				}
-				if len(reports) == 0 {
+				reports := inventory.reports
+				if len(reports) == 0 && discoveryErr == nil {
 					if format == "json" {
 						if err := json.NewEncoder(cmd.OutOrStdout()).Encode(reports); err != nil {
 							return fmt.Errorf("writing preflight JSON: %w", err)
 						}
-					} else if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No evaluation files found; agent evaluation not run."); err != nil {
-						return fmt.Errorf("writing empty workspace preflight notice: %w", err)
+					}
+					if inventory.skills == 0 {
+						diagnostic := preflight.Diagnostic{
+							Code: "workspace.empty", State: preflight.Unresolved, Severity: "error", Source: inventory.root,
+							Message:     "No skills or evaluation files were discovered.",
+							Remediation: "Run from the project root or pass an explicit eval path to waza preflight.",
+						}
+						if format == "json" {
+							if err := json.NewEncoder(cmd.ErrOrStderr()).Encode(diagnostic); err != nil {
+								return fmt.Errorf("writing empty workspace diagnostic: %w", err)
+							}
+						} else if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "%s %s [%s] %s: %s %s\n", diagnostic.State, diagnostic.Code, diagnostic.Severity, diagnostic.Source, diagnostic.Message, diagnostic.Remediation); err != nil {
+							return fmt.Errorf("writing empty workspace diagnostic: %w", err)
+						}
+						return &ExitCodeError{Code: ExitError}
+					}
+					if format != "json" {
+						if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No evaluation files found; agent evaluation not run."); err != nil {
+							return fmt.Errorf("writing empty workspace preflight notice: %w", err)
+						}
 					}
 					return nil
 				}
 				if format == "json" {
+					if reports == nil {
+						reports = []*preflight.Report{}
+					}
 					encoder := json.NewEncoder(cmd.OutOrStdout())
 					encoder.SetIndent("", "  ")
 					if err := encoder.Encode(reports); err != nil {
@@ -93,6 +127,9 @@ Existing run/check exit policies are unchanged.`,
 							return err
 						}
 					}
+				}
+				if discoveryErr != nil {
+					return discoveryErr
 				}
 				for _, report := range reports {
 					if report.Failed(strict) {
@@ -136,14 +173,20 @@ type workspacePreflightOverrides struct {
 	evalFile  string
 }
 
-func inspectWorkspacePreflight(root string, overrides workspacePreflightOverrides) ([]*preflight.Report, error) {
+type workspacePreflightInventory struct {
+	reports []*preflight.Report
+	root    string
+	skills  int
+}
+
+func inspectWorkspacePreflight(root string, overrides workspacePreflightOverrides) (workspacePreflightInventory, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return nil, fmt.Errorf("resolving workspace path: %w", err)
+		return workspacePreflightInventory{}, fmt.Errorf("resolving workspace path: %w", err)
 	}
 	paths, err := loadProjectWorkspaceDetectPaths(absRoot)
 	if err != nil {
-		return nil, err
+		return workspacePreflightInventory{}, err
 	}
 	resolveOverride := func(dir string) string {
 		if filepath.IsAbs(dir) {
@@ -162,45 +205,189 @@ func inspectWorkspacePreflight(root string, overrides workspacePreflightOverride
 		paths.evalFile = overrides.evalFile
 	}
 
-	wsCtx, err := workspace.DetectContext(absRoot, paths.options()...)
-	if err != nil {
-		return nil, fmt.Errorf("discovering workspace skills: %w", err)
+	detectOptions := append(paths.options(), workspace.WithDiscoverySymlinkValidation())
+	wsCtx, err := workspace.DetectContext(absRoot, detectOptions...)
+	partialContext := err != nil && wsCtx != nil
+	var discoveryErrors []error
+	if paths.configDir != "" {
+		configInfo, configErr := os.Stat(paths.configDir)
+		rootInfo, rootErr := os.Stat(absRoot)
+		if configErr != nil || rootErr != nil {
+			discoveryErrors = append(discoveryErrors, fmt.Errorf("checking workspace discovery roots: %w", errors.Join(configErr, rootErr)))
+		} else if !os.SameFile(configInfo, rootInfo) {
+			implicitRoot := filepath.Join(paths.configDir, ".github", "skills")
+			scanned := false
+			if wsCtx != nil && filepath.Clean(wsCtx.Root) == absRoot && wsCtx.Type != workspace.ContextSingleSkill {
+				implicitInfo, implicitErr := os.Stat(implicitRoot)
+				selectedInfo, selectedErr := os.Stat(paths.skillsDir)
+				scanned = implicitErr == nil && selectedErr == nil && os.SameFile(implicitInfo, selectedInfo)
+			}
+			if !scanned {
+				candidates, scanErr := workspace.SkillScanRootHasCandidates(implicitRoot)
+				if scanErr != nil {
+					discoveryErrors = append(discoveryErrors, fmt.Errorf("checking implicit skill root %q: %w", implicitRoot, scanErr))
+				} else if candidates {
+					discoveryErrors = append(discoveryErrors, fmt.Errorf("implicit skill root %q contains skills not inspected from %q; run from the project root or pass an explicit eval path", implicitRoot, absRoot))
+				}
+			}
+		}
 	}
-
+	if err != nil {
+		discoveryErrors = append(discoveryErrors, fmt.Errorf("discovering workspace skills: %w", err))
+		if wsCtx == nil {
+			wsCtx = &workspace.WorkspaceContext{Root: absRoot, EvalsDir: paths.evalsDir, EvalFile: paths.evalFile}
+		}
+	}
+	// Explicit-path run treats a workspace discovery failure as no owning
+	// skill; use that same context for each inspected evaluation.
+	runCtx, _ := resolveWorkspace(nil)
+	optionsForEval := func(path string) preflight.Options {
+		opts := preflight.Options{}
+		if dir := standaloneSkillSpecPathInWorkspace(path, runCtx).skillDir; dir != "" {
+			opts.DefaultSkillPaths = []string{dir}
+		}
+		if overrides.skillsDir != "" {
+			opts.WorkspaceSkillsDir = paths.skillsDir
+		}
+		return opts
+	}
 	reports := make([]*preflight.Report, 0, len(wsCtx.Skills))
 	seen := make(map[string]struct{}, len(wsCtx.Skills))
-	for _, skill := range wsCtx.Skills {
-		evalPath, err := workspace.FindEval(wsCtx, skill.Name)
-		if err != nil {
-			return nil, fmt.Errorf("finding evaluation for skill %q: %w", skill.Name, err)
-		}
-		if evalPath == "" {
-			continue
-		}
-		path, err := filepath.Abs(evalPath)
-		if err != nil {
-			return nil, fmt.Errorf("resolving evaluation for skill %q: %w", skill.Name, err)
-		}
-		path = filepath.Clean(path)
+	seenReports := make(map[string]struct{}, len(wsCtx.Skills))
+	inspect := func(path string) {
 		if _, ok := seen[path]; ok {
-			continue
+			return
 		}
 		seen[path] = struct{}{}
-		reports = append(reports, preflight.Inspect(path, preflight.Options{DefaultSkillPaths: []string{skill.Dir}}))
+		report := preflight.Inspect(path, optionsForEval(path))
+		identity, err := evalResolutionIdentity(report)
+		if err != nil {
+			discoveryErrors = append(discoveryErrors, fmt.Errorf("resolving evaluation path %q: %w", path, err))
+		} else if identity != "" {
+			if _, ok := seenReports[identity]; ok {
+				return
+			}
+			seenReports[identity] = struct{}{}
+		}
+		reports = append(reports, report)
+	}
+	skillContexts := []*workspace.WorkspaceContext{wsCtx}
+	if partialContext && filepath.Clean(wsCtx.Root) != absRoot {
+		localOptions := append(detectOptions, workspace.WithoutAncestorDiscovery())
+		localCtx, err := workspace.DetectContext(absRoot, localOptions...)
+		if err != nil {
+			discoveryErrors = append(discoveryErrors, fmt.Errorf("discovering requested workspace skills: %w", err))
+		}
+		if localCtx != nil {
+			skillContexts = append(skillContexts, localCtx)
+		}
+	}
+	skillCount := 0
+	for _, skillCtx := range skillContexts {
+		skillCount += len(skillCtx.Skills)
+		for _, skill := range skillCtx.Skills {
+			evalPath, err := workspace.FindEval(skillCtx, skill.Name)
+			if err != nil {
+				discoveryErrors = append(discoveryErrors, fmt.Errorf("finding evaluation for skill %q: %w", skill.Name, err))
+				continue
+			}
+			if evalPath == "" {
+				continue
+			}
+			path, err := filepath.Abs(evalPath)
+			if err != nil {
+				discoveryErrors = append(discoveryErrors, fmt.Errorf("resolving evaluation for skill %q: %w", skill.Name, err))
+				continue
+			}
+			path = filepath.Clean(path)
+			inspect(path)
+		}
 	}
 	// Target-free scenario evals use the separated layout without a matching skill.
-	extra, err := separatedWorkspaceEvals(wsCtx)
-	if err != nil {
-		return nil, err
-	}
-	for _, path := range extra {
-		if _, ok := seen[path]; ok {
-			continue
+	evalContexts := []*workspace.WorkspaceContext{wsCtx}
+	// A partial ancestor context must not hide independent evals in the requested workspace.
+	if partialContext && !filepath.IsAbs(wsCtx.EvalsDir) && filepath.Clean(wsCtx.Root) != absRoot {
+		evalsDir := wsCtx.EvalsDir
+		if evalsDir == "" {
+			evalsDir = projectconfig.DefaultEvalsDir
 		}
-		seen[path] = struct{}{}
-		reports = append(reports, preflight.Inspect(path, preflight.Options{}))
+		ancestorInfo, ancestorErr := os.Stat(filepath.Join(wsCtx.Root, evalsDir))
+		requestedInfo, requestedErr := os.Stat(filepath.Join(absRoot, evalsDir))
+		if ancestorErr != nil || requestedErr != nil || !os.SameFile(ancestorInfo, requestedInfo) {
+			requested := *wsCtx
+			requested.Root = absRoot
+			evalContexts = append(evalContexts, &requested)
+		}
 	}
-	return reports, nil
+	for _, evalCtx := range evalContexts {
+		extra, err := separatedWorkspaceEvals(evalCtx)
+		if err != nil {
+			discoveryErrors = append(discoveryErrors, err)
+		}
+		for _, path := range extra {
+			inspect(path)
+		}
+	}
+	return workspacePreflightInventory{reports: reports, root: absRoot, skills: skillCount}, errors.Join(discoveryErrors...)
+}
+
+// Deduplicate only after inspection, using both the resolved inputs and the
+// observed report. Untracked declarations or differing diagnostics retain both
+// aliases; metadata resembling a path cannot change resource identity.
+func evalResolutionIdentity(report *preflight.Report) (string, error) {
+	paths, complete := report.ResolutionPaths()
+	if !complete {
+		return "", nil
+	}
+	resolve := func(path *string) error {
+		resolved, err := canonicalPath(*path)
+		if err == nil {
+			*path = resolved
+		}
+		return err
+	}
+	for i := range paths {
+		if err := resolve(&paths[i]); err != nil {
+			return "", err
+		}
+	}
+	slices.Sort(paths)
+	paths = slices.Compact(paths)
+	normalized := *report
+	if err := resolve(&normalized.Source); err != nil {
+		return "", err
+	}
+	normalized.Tasks = slices.Clone(report.Tasks)
+	for i := range normalized.Tasks {
+		if err := resolve(&normalized.Tasks[i].Source); err != nil {
+			return "", err
+		}
+		if err := resolve(&normalized.Tasks[i].ContextDir); err != nil {
+			return "", err
+		}
+	}
+	normalized.Diagnostics = slices.Clone(report.Diagnostics)
+	for i := range normalized.Diagnostics {
+		if err := resolve(&normalized.Diagnostics[i].Source); err != nil {
+			return "", err
+		}
+	}
+	normalized.Dependencies = slices.Clone(report.Dependencies)
+	for i := range normalized.Dependencies {
+		if normalized.Dependencies[i].Kind == "boundary" {
+			if err := resolve(&normalized.Dependencies[i].Name); err != nil {
+				return "", err
+			}
+		}
+	}
+	data, err := json.Marshal(struct {
+		Paths  []string
+		Report preflight.Report
+	}{paths, normalized})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 // separatedWorkspaceEvals lists evaluation files directly under the evals root
@@ -222,6 +409,9 @@ func separatedWorkspaceEvals(wsCtx *workspace.WorkspaceContext) ([]string, error
 			path := filepath.Join(dir, name)
 			info, err := os.Stat(path)
 			if errors.Is(err, fs.ErrNotExist) {
+				if err := workspace.ValidateDiscoveryPath(path); err != nil {
+					return "", err
+				}
 				continue
 			}
 			if err != nil {
@@ -235,31 +425,50 @@ func separatedWorkspaceEvals(wsCtx *workspace.WorkspaceContext) ([]string, error
 	}
 	entries, err := os.ReadDir(evalsDir)
 	if errors.Is(err, fs.ErrNotExist) {
+		if err := workspace.ValidateDiscoveryPath(evalsDir); err != nil {
+			return nil, err
+		}
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("listing evaluations in %q: %w", evalsDir, err)
 	}
 	var paths []string
-	if path, err := firstEval(evalsDir); err != nil {
-		return nil, err
-	} else if path != "" {
-		paths = append(paths, path)
+	var discoveryErrors []error
+	rootEval, err := firstEval(evalsDir)
+	if err != nil {
+		discoveryErrors = append(discoveryErrors, err)
+	} else if rootEval != "" {
+		paths = append(paths, rootEval)
 	}
 	for _, entry := range entries {
 		dir := filepath.Join(evalsDir, entry.Name())
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		info, err := os.Stat(dir)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && len(names) > 1 && rootEval == filepath.Clean(filepath.Join(evalsDir, names[0])) &&
+				filepath.Clean(dir) == filepath.Clean(filepath.Join(evalsDir, names[1])) {
+				continue
+			}
+			if pathErr := workspace.ValidateDiscoveryPath(dir); pathErr != nil {
+				discoveryErrors = append(discoveryErrors, pathErr)
+			} else {
+				discoveryErrors = append(discoveryErrors, fmt.Errorf("checking evaluation entry %q: %w", dir, err))
+			}
+			continue
+		}
+		if !info.IsDir() {
 			continue
 		}
 		path, err := firstEval(dir)
 		if err != nil {
-			return nil, err
+			discoveryErrors = append(discoveryErrors, err)
+			continue
 		}
 		if path != "" {
 			paths = append(paths, path)
 		}
 	}
-	return paths, nil
+	return paths, errors.Join(discoveryErrors...)
 }
 
 func renderPreflightHuman(w io.Writer, r *preflight.Report) error {
