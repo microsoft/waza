@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/ux"
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/graders"
@@ -210,8 +210,8 @@ func TestNewTaskFromPromptCommand_DiscoveredSkillsPassedToCopilotSession(t *test
 
 	skillDir := t.TempDir()
 
-	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, cfg *copilot.SessionConfig) (execution.CopilotSession, error) {
-		assert.Contains(t, cfg.SkillDirectories, skillDir)
+	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, cfg *copilot.CreateSessionOptions) (execution.CopilotSession, error) {
+		assert.Contains(t, cfg.Skills.Directories, skillDir)
 		return nil, errors.New("create failed")
 	})
 
@@ -279,9 +279,9 @@ func TestNewTaskFromPromptCommand_RootUsesRealWorkspaceDiscovery(t *testing.T) {
 			client := newClientMock(ctrl)
 			sessionErr := errors.New("stop after inspecting session configuration")
 			client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
-				func(_ context.Context, cfg *copilot.SessionConfig) (execution.CopilotSession, error) {
-					assert.Equal(t, []string{rootDir, wantSkillDir}, cfg.SkillDirectories)
-					for _, dir := range cfg.SkillDirectories {
+				func(_ context.Context, cfg *copilot.CreateSessionOptions) (execution.CopilotSession, error) {
+					assert.Equal(t, []string{rootDir, wantSkillDir}, cfg.Skills.Directories)
+					for _, dir := range cfg.Skills.Directories {
 						rel, err := filepath.Rel(dir, decoyDir)
 						require.NoError(t, err)
 						assert.False(t, filepath.IsLocal(rel), "skill directory %s exposes decoy %s", dir, decoyDir)
@@ -339,16 +339,16 @@ func TestNewTaskFromPromptCommand_DefaultAndRelativeRoots(t *testing.T) {
 			client := newClientMock(gomock.NewController(t))
 			sessionErr := errors.New("stop after inspecting session configuration")
 			client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
-				func(_ context.Context, cfg *copilot.SessionConfig) (execution.CopilotSession, error) {
-					require.Equal(t, []string{rootDir, skillDir}, cfg.SkillDirectories)
+				func(_ context.Context, cfg *copilot.CreateSessionOptions) (execution.CopilotSession, error) {
+					require.Equal(t, []string{rootDir, skillDir}, cfg.Skills.Directories)
 					require.NotEqual(t, rootDir, cfg.WorkingDirectory)
 					entries, err := os.ReadDir(cfg.WorkingDirectory)
 					require.NoError(t, err)
 					require.Empty(t, entries, "source directory must not be copied as fixtures")
-					require.Nil(t, cfg.EnableSkills)
+					require.Nil(t, cfg.Skills.Enabled)
 					require.Nil(t, cfg.EnableConfigDiscovery)
-					require.Empty(t, cfg.AvailableTools)
-					require.NotNil(t, cfg.OnPermissionRequest)
+					require.Empty(t, cfg.Tools.AvailableTools)
+					require.NotNil(t, cfg.Permissions.OnRequest)
 					return nil, sessionErr
 				})
 
@@ -450,8 +450,8 @@ func TestNewTaskFromPromptCommand_RootConfigurationComesFromWorkingDirectory(t *
 				client := newClientMock(gomock.NewController(t))
 				sessionErr := errors.New("stop after inspecting session configuration")
 				client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
-					func(_ context.Context, cfg *copilot.SessionConfig) (execution.CopilotSession, error) {
-						assert.Equal(t, []string{f.rootDir, wantSkillDir}, cfg.SkillDirectories)
+					func(_ context.Context, cfg *copilot.CreateSessionOptions) (execution.CopilotSession, error) {
+						assert.Equal(t, []string{f.rootDir, wantSkillDir}, cfg.Skills.Directories)
 						return nil, sessionErr
 					})
 
