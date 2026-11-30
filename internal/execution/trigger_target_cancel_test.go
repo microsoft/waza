@@ -44,6 +44,10 @@ func TestTriggerRunnerTargetSkillCancellation(t *testing.T) {
 			events: []copilot.SkillInvokedData{pathOnly, unrelated}, wantEmitted: 2, wantError: "unresolved skill identity"},
 		{name: "path_only_then_named_target", shouldTrigger: true,
 			events: []copilot.SkillInvokedData{pathOnly, target, trailing}, wantEmitted: 2, wantTriggered: true},
+		{name: "identityless_is_unresolved", shouldTrigger: false,
+			events: []copilot.SkillInvokedData{{}, unrelated}, wantEmitted: 2, wantError: "without name or path"},
+		{name: "identityless_then_named_target", shouldTrigger: true,
+			events: []copilot.SkillInvokedData{{}, target, trailing}, wantEmitted: 2, wantTriggered: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			client, emitted := execution.NewSkillSequenceClient(t, "session-trigger-target", tt.events)

@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Trigger probes stop early only on the target skill instead of any skill
-  invocation; path-only invocations that leave the target unresolved are
+  invocation; path-only or unnamed invocations that leave the target unresolved are
   reported as probe errors rather than classified (#1134).
 
 ## [0.42.1] - 2026-11-23
