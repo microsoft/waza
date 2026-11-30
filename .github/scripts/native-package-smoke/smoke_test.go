@@ -6,11 +6,14 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -865,5 +868,172 @@ func TestCandidateWorkflowSmokesItsOwnPackages(t *testing.T) {
 	}
 	if !uploads["extension-packages-${{ github.run_id }}-${{ steps.source.outputs.run_attempt }}"] || len(uploads) != len(platforms)+1 {
 		t.Errorf("candidate uploads = %v", uploads)
+	}
+}
+
+func publishedReleaseStep(t *testing.T, jobs map[string]callerJob, name string) string {
+	t.Helper()
+	for _, step := range jobs["release-packages"].Steps {
+		if step.Name == name {
+			return step.Run
+		}
+	}
+	t.Fatalf("published release workflow lacks step %q", name)
+	return ""
+}
+
+func runPublishedReleaseStep(t *testing.T, script string, env ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestPublishedReleaseWorkflowSmokesVerifiedReleaseAssets(t *testing.T) {
+	jobs := callerJobs(t, repoFile(t, ".github", "workflows", "published-release-native-smoke.yml"))
+	smoke := jobs["native-smoke"]
+	if smoke.Name != "" || smoke.Uses != "./.github/workflows/native-package-smoke.yml" ||
+		!slices.Equal(smoke.Needs, []string{"release-packages"}) ||
+		len(smoke.Permissions) != 2 || smoke.Permissions["actions"] != "read" || smoke.Permissions["contents"] != "read" ||
+		smoke.With["source_sha"] != "${{ inputs.source_sha }}" || smoke.With["package_revision"] != "" ||
+		smoke.With["version"] != "${{ needs.release-packages.outputs.version }}" ||
+		smoke.With["package_run_attempt"] != "${{ needs.release-packages.outputs.run_attempt }}" ||
+		smoke.With["extension_package_run_attempt"] != "${{ needs.release-packages.outputs.run_attempt }}" ||
+		smoke.With["report_only"] != "" {
+		t.Fatalf("published release smoke must bind the verified release packages: %+v", smoke)
+	}
+	if result := jobs["result"]; result.If != "always()" || !slices.Equal(result.Needs, []string{"release-packages", "native-smoke"}) {
+		t.Fatalf("result job must always require every stage: %+v", result)
+	}
+	uploads := map[string]string{}
+	for _, step := range jobs["release-packages"].Steps {
+		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
+			if step.With["if-no-files-found"] != "error" {
+				t.Errorf("upload %q must fail when files are missing", step.With["name"])
+			}
+			uploads[step.With["name"]] = step.With["path"]
+		}
+	}
+	for _, p := range platforms {
+		name := cliBinaryName(p)
+		want := strings.Join([]string{"${{ runner.temp }}/cli/" + name, "${{ runner.temp }}/cli/" + name + ".sha256",
+			"${{ runner.temp }}/cli/" + name + ".source-sha.txt"}, "\n") + "\n"
+		if got := uploads["cli-waza-"+p.OS+"-"+p.Arch+"-${{ github.run_id }}-${{ steps.source.outputs.run_attempt }}"]; got != want {
+			t.Errorf("%s upload path = %q, want %q", p.target(), got, want)
+		}
+	}
+	if uploads["extension-packages-${{ github.run_id }}-${{ steps.source.outputs.run_attempt }}"] != "${{ runner.temp }}/extension" ||
+		len(uploads) != len(platforms)+1 {
+		t.Errorf("published release uploads = %v", uploads)
+	}
+
+	for _, tool := range []string{"bash", "awk", "sha256sum"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s unavailable: %v", tool, err)
+		}
+	}
+	resolve := "gh() { printf '%s\\n' \"$FAKE_RESOLVED\"; }\n" + publishedReleaseStep(t, jobs, "Resolve tag to expected source")
+	for name, tc := range map[string]struct {
+		tag, sha, resolved string
+		ok                 bool
+	}{
+		"published tag":    {"v0.42.1", testSHA, testSHA, true},
+		"branch name":      {"main", testSHA, testSHA, false},
+		"abbreviated sha":  {"v0.42.1", testSHA[:12], testSHA[:12], false},
+		"tag moved":        {"v0.42.1", testSHA, testRevision, false},
+		"unresolvable tag": {"v0.42.1", testSHA, "", false},
+	} {
+		output := filepath.Join(t.TempDir(), "output")
+		out, err := runPublishedReleaseStep(t, resolve, "TAG="+tc.tag, "SOURCE_SHA="+tc.sha, "FAKE_RESOLVED="+tc.resolved,
+			"GITHUB_REPOSITORY=microsoft/waza", "GITHUB_RUN_ATTEMPT=2", "GITHUB_OUTPUT="+filepath.ToSlash(output))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: resolve err = %v, want ok=%v\n%s", name, err, tc.ok, out)
+			continue
+		}
+		if got, _ := os.ReadFile(output); tc.ok && string(got) != "version=0.42.1\nrun_attempt=2\n" {
+			t.Errorf("%s: outputs = %q", name, got)
+		}
+	}
+
+	verify := publishedReleaseStep(t, jobs, "Verify published assets")
+	digest := func(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
+	write := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixture := func() string {
+		root := t.TempDir()
+		cli, ext := filepath.Join(root, "cli"), filepath.Join(root, "extension")
+		for _, dir := range []string{cli, ext} {
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		checksums, provenance := "", "source_sha="+testSHA+"\n"
+		for _, p := range platforms {
+			name, archive := cliBinaryName(p), extensionArchiveName(p)
+			line := digest([]byte(name)) + "  " + name + "\n"
+			write(filepath.Join(cli, name), name)
+			write(filepath.Join(cli, name+".sha256"), line)
+			write(filepath.Join(cli, name+".source-sha.txt"), testSHA+"\n")
+			checksums += line
+			write(filepath.Join(ext, archive), archive)
+			provenance += digest([]byte(archive)) + "  artifacts/" + archive + "\n"
+		}
+		write(filepath.Join(cli, "checksums.txt"), checksums)
+		write(filepath.Join(ext, "release-provenance.txt"), provenance)
+		return root
+	}
+	edit := func(path string, change func(string) string) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(path, change(string(data)))
+	}
+	mutations := map[string]func(root string){
+		"published assets": func(string) {},
+		"tampered binary":  func(root string) { write(filepath.Join(root, "cli", "waza-linux-arm64"), "tampered") },
+		"missing binary":   func(root string) { os.Remove(filepath.Join(root, "cli", "waza-windows-arm64.exe")) },
+		"missing sidecar":  func(root string) { os.Remove(filepath.Join(root, "cli", "waza-darwin-amd64.sha256")) },
+		"sidecar mismatch": func(root string) {
+			write(filepath.Join(root, "cli", "waza-darwin-arm64.sha256"), strings.Repeat("0", 64)+"  waza-darwin-arm64\n")
+		},
+		"other source": func(root string) { write(filepath.Join(root, "cli", "waza-linux-amd64.source-sha.txt"), testRevision+"\n") },
+		"unlisted binary": func(root string) {
+			edit(filepath.Join(root, "cli", "checksums.txt"), func(s string) string {
+				return strings.Replace(s, "  waza-windows-amd64.exe\n", "  waza-windows-amd64\n", 1)
+			})
+		},
+		"duplicate checksum": func(root string) {
+			edit(filepath.Join(root, "cli", "checksums.txt"), func(s string) string {
+				return s + digest([]byte("waza-linux-amd64")) + "  waza-linux-amd64\n"
+			})
+		},
+		"missing provenance": func(root string) { os.Remove(filepath.Join(root, "extension", "release-provenance.txt")) },
+		"provenance other source": func(root string) {
+			edit(filepath.Join(root, "extension", "release-provenance.txt"), func(s string) string {
+				return strings.Replace(s, testSHA, testRevision, 1)
+			})
+		},
+		"tampered archive": func(root string) {
+			write(filepath.Join(root, "extension", "microsoft-azd-waza-linux-amd64.tar.gz"), "tampered")
+		},
+		"missing archive": func(root string) { os.Remove(filepath.Join(root, "extension", "microsoft-azd-waza-darwin-amd64.zip")) },
+		"unlisted archive": func(root string) {
+			edit(filepath.Join(root, "extension", "release-provenance.txt"), func(s string) string {
+				return strings.Replace(s, "artifacts/microsoft-azd-waza-windows-arm64.zip", "microsoft-azd-waza-windows-arm64.zip", 1)
+			})
+		},
+	}
+	for name, mutate := range mutations {
+		root := fixture()
+		mutate(root)
+		out, err := runPublishedReleaseStep(t, verify, "RUNNER_TEMP="+filepath.ToSlash(root), "SOURCE_SHA="+testSHA)
+		if ok := name == "published assets"; (err == nil) != ok {
+			t.Errorf("%s: verify err = %v, want ok=%v\n%s", name, err, ok, out)
+		}
 	}
 }
