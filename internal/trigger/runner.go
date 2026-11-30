@@ -40,6 +40,8 @@ type task struct {
 	shouldTrigger bool
 }
 
+const errFailedResponseWithoutDiagnostic = "engine reported an unsuccessful response without a diagnostic"
+
 type taskResult struct {
 	triggered  bool
 	response   string
@@ -94,6 +96,13 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 			resp, err := r.testTrigger(ctx, t.prompt)
 			if err != nil {
 				outcomes[i] = taskResult{err: err}
+				if resp != nil {
+					// Retain observed evidence so failed probes remain diagnosable.
+					outcomes[i].response = resp.FinalOutput
+					outcomes[i].transcript = transcript.BuildFromSessionEvents(copilotevents.ToSDK(resp.Events))
+					outcomes[i].toolCalls = resp.ToolCalls
+					outcomes[i].sessionID = resp.SessionID
+				}
 				return
 			}
 			triggered := slices.ContainsFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
@@ -127,6 +136,10 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 				ShouldTrigger: t.shouldTrigger,
 				DidTrigger:    !t.shouldTrigger,
 				ErrorMsg:      o.err.Error(),
+				FinalOutput:   o.response,
+				Transcript:    o.transcript,
+				ToolCalls:     o.toolCalls,
+				SessionID:     o.sessionID,
 			})
 			continue
 		}
@@ -206,6 +219,16 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 	})
 	if err == nil && resp != nil && resp.WorkspaceCaptureError != "" {
 		err = fmt.Errorf("trigger workspace capture failed: %w", resp.CaptureFailure())
+	}
+	// Engines may report failure in the response with a nil Go error; such a
+	// probe observed nothing and must not be classified as (non-)invocation.
+	// Expected early cancellation on skill invocation reports Success.
+	if err == nil && resp != nil && !resp.Success {
+		msg := resp.ErrorMsg
+		if msg == "" {
+			msg = errFailedResponseWithoutDiagnostic
+		}
+		err = fmt.Errorf("trigger execution failed: %s", msg)
 	}
 	return resp, err
 }
