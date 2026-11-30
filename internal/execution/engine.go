@@ -130,8 +130,9 @@ type ExecutionRequest struct {
 	// [SkillInvocation.MatchesName]). Other invocations, including events that
 	// report only a Path, are recorded without ending the turn. Empty keeps
 	// the generic cancel-on-first-invocation behavior. Ignored unless
-	// CancelOnSkillInvocation is true.
-	CancelOnSkillName string
+	// CancelOnSkillInvocation is true. Omitted when empty so frozen native
+	// CLIENT request bytes captured before this field existed still match.
+	CancelOnSkillName string `json:"CancelOnSkillName,omitempty"`
 
 	// WorkspaceCapturePaths lists grader-relevant files that must be preserved
 	// even when they are inside an otherwise excluded metadata or dependency

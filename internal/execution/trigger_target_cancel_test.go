@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -74,6 +75,17 @@ func TestTriggerRunnerTargetSkillCancellation(t *testing.T) {
 			if tt.wantError != "" {
 				require.Contains(t, results[0].ErrorMsg, tt.wantError)
 				require.Equal(t, 1, metrics.Errors)
+				// The probe completed; its evidence must survive into the
+				// saved result even though classification is indeterminate.
+				raw, err := json.Marshal(results)
+				require.NoError(t, err)
+				var saved []models.TriggerResult
+				require.NoError(t, json.Unmarshal(raw, &saved))
+				require.Equal(t, "session-trigger-target", saved[0].SessionID)
+				require.Equal(t, execution.SkillSequenceFinalOutput, saved[0].FinalOutput)
+				require.NotEmpty(t, saved[0].Transcript)
+				require.Len(t, saved[0].ToolCalls, 1)
+				require.Equal(t, "view", saved[0].ToolCalls[0].Name)
 				return
 			}
 			require.Empty(t, results[0].ErrorMsg)

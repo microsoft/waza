@@ -8,9 +8,14 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// SkillSequenceFinalOutput is the assistant message a completed
+// [NewSkillSequenceClient] turn emits.
+const SkillSequenceFinalOutput = "completed probe output"
+
 // NewSkillSequenceClient returns a mocked Copilot client whose single session
 // emits the given skill events in order. Emission stops once the turn context
-// is canceled; if every event is delivered the turn completes normally. It is
+// is canceled; if every event is delivered the turn completes normally with
+// one tool call and a final assistant message (SkillSequenceFinalOutput). It is
 // exported for the trigger-runner regression in the external test package.
 func NewSkillSequenceClient(t *testing.T, sessionID string, events []copilot.SkillInvokedData) (CopilotClient, *[]string) {
 	t.Helper()
@@ -41,6 +46,15 @@ func NewSkillSequenceClient(t *testing.T, sessionID string, events []copilot.Ski
 			}
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
+			}
+			for _, data := range []copilot.SessionEventData{
+				&copilot.ToolExecutionStartData{ToolName: "view", ToolCallID: "call-1"},
+				&copilot.ToolExecutionCompleteData{ToolCallID: "call-1", Success: true},
+				&copilot.AssistantMessageData{Content: SkillSequenceFinalOutput},
+			} {
+				for _, handler := range handlers {
+					handler(copilot.SessionEvent{Data: data})
+				}
 			}
 			return &copilot.SessionEvent{}, nil
 		})
