@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Trigger probes whose engine reports an unsuccessful response without a Go
+  error (for example a failed send or timeout) are recorded as execution
+  errors with the response diagnostic, rather than as observed true negatives
+  or positives. Error results retain observed output, transcript, tool calls
+  and session ID, and `--suggest` describes them as inconclusive. Trigger
+  accuracy for affected runs is corrected downward, so a `trigger_accuracy`
+  threshold can now fail where it previously passed falsely; default exit
+  policy is otherwise unchanged (#1133).
+
 ## [0.42.1] - 2026-11-23
 
 Hotfix candidate; qualification and publication are pending. See the

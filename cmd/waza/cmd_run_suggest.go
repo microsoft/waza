@@ -421,15 +421,16 @@ func buildFailedTriggerEvidence(failedTriggers []models.TriggerResult) string {
 	var b strings.Builder
 	for _, tr := range failedTriggers {
 		fmt.Fprintf(&b, "### Prompt: %q\n", tr.Prompt)
-		actual := ""
-		expected := " not"
-		if tr.ShouldTrigger {
-			actual = " not"
-			expected = ""
-		}
-		fmt.Fprintf(&b, "Given this prompt the agent should%s have used the skill, however it did%s.\n", expected, actual)
 		if tr.ErrorMsg != "" {
-			fmt.Fprintf(&b, "The agent returned this error: %q\n", truncateForPrompt(tr.ErrorMsg, maxSuggestionErrorLen))
+			fmt.Fprintf(&b, "This probe was inconclusive: execution failed before skill use could be observed. Error: %q\n", truncateForPrompt(tr.ErrorMsg, maxSuggestionErrorLen))
+		} else {
+			actual := ""
+			expected := " not"
+			if tr.ShouldTrigger {
+				actual = " not"
+				expected = ""
+			}
+			fmt.Fprintf(&b, "Given this prompt the agent should%s have used the skill, however it did%s.\n", expected, actual)
 		}
 
 		trace := extractCopilotTrace(tr.Transcript)

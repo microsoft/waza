@@ -270,6 +270,23 @@ func TestBuildRunSuggestionPrompt_OmitsBenchmarkSectionWhenNoBenchmarkFailures(t
 	assert.NotContains(t, prompt, "### Test:")
 }
 
+func TestBuildRunSuggestionPrompt_ErroredTriggerIsInconclusive(t *testing.T) {
+	spec := &models.EvalSpec{SkillName: "test-skill"}
+	failedTriggers := []models.TriggerResult{
+		{
+			Prompt:        "Write me a new API endpoint",
+			ShouldTrigger: false,
+			DidTrigger:    true,
+			ErrorMsg:      "trigger execution failed: send failed",
+		},
+	}
+
+	prompt := buildRunAnalysisPrompt(spec, nil, failedTriggers, nil)
+
+	assert.Contains(t, prompt, `This probe was inconclusive: execution failed before skill use could be observed. Error: "trigger execution failed: send failed"`)
+	assert.NotContains(t, prompt, "however it did")
+}
+
 func TestBuildRunSuggestionPrompt_OmitsTriggerSectionWhenNoTriggerFailures(t *testing.T) {
 	spec := &models.EvalSpec{
 		SkillName: "test-skill",
