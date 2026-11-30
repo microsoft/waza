@@ -1242,16 +1242,20 @@ test('extension installation guidance identifies the current registry version', 
   assert.match(section, /azd waza --version/);
   assert.match(section, /azd waza <command> --help/);
   assert.doesNotMatch(section, /published `0\.38\.10` is a separate extension artifact/);
-  assert.match(section, /existing source or installation\s+may need updating before it selects v0\.42\.0/);
+  assert.ok(section.replace(/\s+/g, ' ').includes(
+    `existing source or installation may need updating before it selects v${latest}.`));
   const release = read('site/src/content/docs/reference/releases.mdx');
   assert.match(release, /commit `00c037e76ec1797b53722c01f2a8cab3c2cf86aa`/);
   assert.match(release, /exactly six platform URLs, entrypoints and SHA-256 values matching the\s+published archives/);
   assert.match(release, /does not establish execution on all six platforms or prove that an existing\s+installation has updated to v0\.42\.0/);
-  assert.match(release, /repository registry lists through `0\.42\.0`/);
+  assert.equal(release.match(/repository registry lists through `([^`]+)`/)?.[1], latest);
+  assert.ok(release.replace(/\s+/g, ' ').includes(
+    `does not establish execution on all six platforms or prove that an existing installation has updated to v${latest}.`));
   assert.doesNotMatch(section + release, /not yet merged to main|merge to main\s+remains pending|registry still lists through `0\.39\.1`/);
   for (const text of [read('README.md'), section, release]) {
     assert.match(text, /source (?:URL above|below) follows `main`/);
-    assert.ok(text.includes('releases/tag/azd-ext-microsoft-azd-waza_0.42.0)'));
+    assert.ok(text.includes(`releases/tag/azd-ext-microsoft-azd-waza_${latest})`));
+    assert.ok(text.includes('[release-sync PR #1137](https://github.com/microsoft/waza/pull/1137)'));
     assert.ok(text.includes('[release-sync PR #1104](https://github.com/microsoft/waza/pull/1104)'));
     assert.doesNotMatch(text, /before (?:the\s+)?(?:\[release-sync PR #1104\][^\n]*|merge)|after the merge it includes/i);
   }
