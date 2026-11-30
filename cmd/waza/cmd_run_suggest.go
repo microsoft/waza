@@ -422,7 +422,7 @@ func buildFailedTriggerEvidence(failedTriggers []models.TriggerResult) string {
 	for _, tr := range failedTriggers {
 		fmt.Fprintf(&b, "### Prompt: %q\n", tr.Prompt)
 		if tr.ErrorMsg != "" {
-			fmt.Fprintf(&b, "This probe was inconclusive: execution failed before skill use could be observed. Error: %q\n", truncateForPrompt(tr.ErrorMsg, maxSuggestionErrorLen))
+			fmt.Fprintf(&b, "This probe was inconclusive because it ended with an error, so its trigger result is not an observed classification. Error: %q\n", truncateForPrompt(tr.ErrorMsg, maxSuggestionErrorLen))
 		} else {
 			actual := ""
 			expected := " not"

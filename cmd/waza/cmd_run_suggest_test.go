@@ -283,7 +283,7 @@ func TestBuildRunSuggestionPrompt_ErroredTriggerIsInconclusive(t *testing.T) {
 
 	prompt := buildRunAnalysisPrompt(spec, nil, failedTriggers, nil)
 
-	assert.Contains(t, prompt, `This probe was inconclusive: execution failed before skill use could be observed. Error: "trigger execution failed: send failed"`)
+	assert.Contains(t, prompt, `This probe was inconclusive because it ended with an error, so its trigger result is not an observed classification. Error: "trigger execution failed: send failed"`)
 	assert.NotContains(t, prompt, "however it did")
 }
 
