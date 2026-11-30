@@ -308,7 +308,9 @@ func TestTraceUsageSurvivesOperationObservationEviction(t *testing.T) {
 			var total float64
 			for _, event := range events {
 				require.Equal(t, "available", event["waza.usage.state"])
-				total += event["gen_ai.usage.input_tokens"].(float64)
+				tokens, ok := event["gen_ai.usage.input_tokens"].(float64)
+				require.True(t, ok, "available usage must contain numeric input tokens")
+				total += tokens
 			}
 			require.Equal(t, float64(180), total)
 		})
@@ -445,7 +447,9 @@ func TestTraceProductionGraderUsageReconcilesWithSavedSession(t *testing.T) {
 				var total float64
 				for _, event := range events {
 					require.Equal(t, "available", event["waza.usage.state"])
-					total += event["gen_ai.usage.input_tokens"].(float64)
+					tokens, ok := event["gen_ai.usage.input_tokens"].(float64)
+					require.True(t, ok, "available usage must contain numeric input tokens")
+					total += tokens
 				}
 				require.Equal(t, float64(100+(calls-1)*80), total)
 				require.Equal(t, float64(run.SessionDigest.Usage.InputTokens), total)
