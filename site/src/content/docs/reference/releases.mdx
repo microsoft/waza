@@ -346,10 +346,12 @@ Current v0.42.1 assets are linked from the published release above.
 | Windows | x64 (AMD64) | [waza-windows-amd64.exe](https://github.com/microsoft/waza/releases/download/v0.42.0/waza-windows-amd64.exe) |
 | Windows | ARM64 | [waza-windows-arm64.exe](https://github.com/microsoft/waza/releases/download/v0.42.0/waza-windows-arm64.exe) |
 
-All six targets are cross-built on Linux. Native execution evidence, covering
-version, help, an offline mock run and the embedded dashboard, comes from a
-separate smoke of these exact files on native runners for each OS and
-architecture. Releases up to v0.41.0 predate that smoke. See
+All six targets are cross-built on Linux. The v0.42.0 Release run skipped its
+downstream native package smoke. Its separate native evidence run passed using
+a same-source rebuild, not the published bytes; see the
+[v0.42.0 publication evidence](../../releases/v0-42-0/#publication-record).
+The native smoke contract covers version, help, an offline mock run and the
+embedded dashboard on native runners for each OS and architecture. See
 [Native Platform Evidence](https://github.com/microsoft/waza/blob/main/docs/RELEASE.md#native-platform-evidence)
 for the platform table and cadence.
 The [v0.42.0 checksums](https://github.com/microsoft/waza/releases/download/v0.42.0/checksums.txt)

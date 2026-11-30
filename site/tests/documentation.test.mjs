@@ -1240,6 +1240,11 @@ test('release overview identifies v0.42.1 and retains verified v0.42.0 downloads
     'waza-darwin-amd64', 'waza-darwin-arm64', 'waza-linux-amd64',
     'waza-linux-arm64', 'waza-windows-amd64.exe', 'waza-windows-arm64.exe',
   ]);
+  const currentDownloads = [...overview.matchAll(/releases\/download\/v0\.42\.1\/(waza-[^)\s]+)/g)].map((match) => match[1]);
+  assert.deepEqual(currentDownloads.toSorted(), downloads.toSorted());
+  const historicalDownloads = overview.split('## v0.42.0 Download Binaries (Historical)')[1].split('## Quick Install')[0];
+  assert.match(historicalDownloads, /same-source rebuild, not the published bytes/);
+  assert.doesNotMatch(historicalDownloads, /smoke of these exact files/);
   assert.match(overview, /releases\/download\/v0\.42\.0\/checksums\.txt/);
   assert.match(overview, /publication does not\s+by itself establish execution on every platform/);
   assert.doesNotMatch(overview, /releases\/(?:download|tag)\/v0\.38\.10/);

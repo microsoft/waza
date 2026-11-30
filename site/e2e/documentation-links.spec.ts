@@ -90,7 +90,7 @@ test('published release article distinguishes package publication from unverifie
   await expect(article).not.toContainText(/Publication and package verification are pending|Release candidate/);
   await expect(article.getByRole('heading', { name: 'Copilot SDK v2 migration', exact: true })).toBeVisible();
   await expect(article).toContainText('is included in published v0.42.1.');
-  await expect(article).toContainText(/the qualified and published source frontier is tag commit 9375fbd6e56d723da9a23adc1a67a20a99ba06b0/);
+  await expect(article).toContainText('the qualified and published source frontier is tag commit 9375fbd6e56d723da9a23adc1a67a20a99ba06b0');
   await expect(article).not.toContainText('{{');
   await expect(article.getByRole('link', { name: 'source comparison', exact: true }))
     .toHaveAttribute('href', /^https:\/\/github\.com\/microsoft\/waza\/compare\/v0\.42\.0\.\.[0-9a-f]{40}$/);
