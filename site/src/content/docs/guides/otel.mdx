@@ -60,6 +60,12 @@ Usage is emitted as `waza.usage` **events on the turn**, never synthetic
 numeric counters. `waza.observation.timing=aggregate` explicitly distinguishes
 these observations from individual model calls.
 
+Usage events are appended after diagnostic model/tool observations, so high
+diagnostic volume cannot evict terminal usage from OpenTelemetry's bounded event
+queue. Standard SDK event limits still apply to the usage records themselves;
+configure sufficient capacity for the number of per-model usage records in a
+turn. Older diagnostic observations may be dropped.
+
 | Attribute | Meaning |
 |---|---|
 | `waza.usage.scope=execution_delta` | Engine-declared non-cumulative usage for this execution. |

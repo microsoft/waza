@@ -67,8 +67,9 @@ func (r *EvalRunner) executeTracedActor(ctx context.Context, req *execution.Exec
 		if resp.SessionID != "" {
 			span.SetAttributes(telemetry.AttrWazaSessionID.String(resp.SessionID))
 		}
-		r.emitTraceUsage(span, state, req, resp)
 		emitOperationObservations(turnCtx, r.telemetry, resp)
+		// Keep terminal usage newer than diagnostic events in OTel's bounded queue.
+		r.emitTraceUsage(span, state, req, resp)
 	} else {
 		span.AddEvent("waza.usage", trace.WithAttributes(telemetry.AttrWazaUsageState.String("missing")))
 	}

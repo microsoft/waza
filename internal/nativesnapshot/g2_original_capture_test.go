@@ -165,6 +165,13 @@ func frozenOriginalCaptureBinary(t *testing.T) string {
 			const oldImport, newImport = `"github.com/github/copilot-sdk/go"`, `"github.com/microsoft/copilot-sdk/go/v2"`
 			require.Equal(t, 1, bytes.Count(raw, []byte(oldImport)))
 			raw = bytes.ReplaceAll(raw, []byte(oldImport), []byte(newImport))
+			// The obsolete execution-only tracing hook is not part of capture.
+			// Fail closed if the oracle ever attempts to execute that path.
+			raw = append(raw, []byte(`
+func emitChildSpans(context.Context, *telemetry.Provider, *execution.ExecutionResponse) {
+	panic("original capture oracle must not emit execution spans")
+}
+`)...)
 			source = filepath.Join(scratch, name)
 			require.NoError(t, os.WriteFile(source, raw, 0600))
 		}

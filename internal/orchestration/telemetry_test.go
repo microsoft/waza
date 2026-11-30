@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -49,6 +50,7 @@ type exportedTraceSpan struct {
 	Parent             struct{ SpanID string }
 	Attributes         []exportedTraceAttribute
 	Events             []exportedTraceEvent
+	DroppedEvents      int
 	Status             struct{ Code string }
 }
 
@@ -258,6 +260,58 @@ func TestTraceUnavailableStaleUsageCannotReplaceAcceptedBaseline(t *testing.T) {
 	}
 	require.Equal(t, "available", events[6]["waza.usage.state"])
 	require.Equal(t, float64(80), events[6]["gen_ai.usage.input_tokens"])
+}
+
+func TestTraceUsageSurvivesOperationObservationEviction(t *testing.T) {
+	for _, perModel := range []bool{false, true} {
+		t.Run(strconv.FormatBool(perModel), func(t *testing.T) {
+			engine := &traceTestEngine{complete: true}
+			runner, read := recordingTraceRunner(t, engine)
+			ctx := context.WithValue(t.Context(), traceUsageKey{}, make(traceUsageState))
+			for i := range 2 {
+				response := &execution.ExecutionResponse{
+					SessionID: "s", Success: true, UsageIsCumulative: true, UsageRevision: uint64(i + 1),
+					Usage: &models.UsageStats{InputTokens: 100 + i*80},
+				}
+				if perModel {
+					response.Usage.ModelMetrics = map[string]models.ModelUsage{
+						"a": {InputTokens: 60 + i*50},
+						"b": {InputTokens: 40 + i*30},
+					}
+				}
+				for n := range 256 {
+					response.Events = append(response.Events, copilotevents.FromSDK([]copilot.SessionEvent{
+						{Data: &copilot.AssistantUsageData{Model: "a"}},
+					})...)
+					response.ToolCalls = append(response.ToolCalls, models.ToolCall{ID: strconv.Itoa(n), Name: "view"})
+				}
+				engine.execute = func(*execution.ExecutionRequest) (*execution.ExecutionResponse, error) { return response, nil }
+				request := &execution.ExecutionRequest{}
+				if i > 0 {
+					request.SessionID = "s"
+				}
+				_, err := runner.executeTracedActor(ctx, request, telemetry.TurnInfo{Number: i + 1})
+				require.NoError(t, err)
+			}
+			spans := read()
+			require.Len(t, spans, 2)
+			for _, span := range spans {
+				require.Positive(t, span.DroppedEvents, "fixture must exceed the exporter event capacity")
+			}
+			events := usageTraceEvents(spans)
+			expected := 2
+			if perModel {
+				expected = 4
+			}
+			require.Len(t, events, expected)
+			var total float64
+			for _, event := range events {
+				require.Equal(t, "available", event["waza.usage.state"])
+				total += event["gen_ai.usage.input_tokens"].(float64)
+			}
+			require.Equal(t, float64(180), total)
+		})
+	}
 }
 
 func TestTraceOperationsUseOnlyObservedBoundariesAndIdentity(t *testing.T) {
