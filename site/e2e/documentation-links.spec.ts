@@ -130,6 +130,9 @@ test('published release article distinguishes package publication from unverifie
   await expect(article).toContainText('succeeded as a same-source rebuild of the tagged source only; it did not test');
   await expect(article).toContainText('the published bytes.');
   await expect(article).toContainText('Release-sync PR #1137');
+  await expect(article).toContainText('merged to main as c362460f6ccab008909235546a83d05454cf1ab7');
+  await expect(article.getByRole('link', { name: 'run 46419725766', exact: true })).toHaveAttribute('href', 'https://github.com/microsoft/waza/actions/runs/46419725766');
+  await expect(article).not.toContainText('dispatch is not a claim');
   const runLinks = article.locator('a[href*="/actions/runs/"]');
   expect(await runLinks.count()).toBeGreaterThan(0);
   for (let index = 0; index < await runLinks.count(); index++) {

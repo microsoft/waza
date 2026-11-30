@@ -123,14 +123,18 @@ is also published, with seven assets; all six registry checksums match the
 downloaded archives. Extension publication and provenance succeeded, but
 enterprise policy denied the Actions token permission to create the registry
 PR. [Release-sync PR #1137](https://github.com/microsoft/waza/pull/1137) was
-opened manually with the generated entry.
+opened manually with the generated entry and merged to `main` as
+[`c362460f6ccab008909235546a83d05454cf1ab7`](https://github.com/microsoft/waza/commit/c362460f6ccab008909235546a83d05454cf1ab7); the registry on `main` lists `0.42.1`.
 The source URL follows `main`, so installed extensions may still need updating.
 
-Pages was dispatched through the documented fallback in
-[run 46344715064](https://github.com/microsoft/waza/actions/runs/46344715064);
-dispatch is not a claim that deployment completed. Native smoke results,
-authenticated dogfood results and registry availability remain separate,
-including any unavailable evidence.
+Pages deployment completed: the documented fallback
+[run 46344715064](https://github.com/microsoft/waza/actions/runs/46344715064)
+succeeded, and the main-push deploy
+[run 46419725766](https://github.com/microsoft/waza/actions/runs/46419725766)
+for `c362460f` succeeded, after which the live getting-started and release
+reference pages showed `0.42.1`. This article is published to the site only
+after its own documentation change merges. Published-byte native smoke results
+and authenticated dogfood results remain separate and unavailable.
 
 See the [release and download reference](../../reference/releases/) for
 standalone binaries and current extension installation guidance.

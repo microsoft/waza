@@ -14,7 +14,10 @@ Qualification run [46334042587](https://github.com/microsoft/waza/actions/runs/4
 publication run [46339374353](https://github.com/microsoft/waza/actions/runs/46339374353)
 published the CLI, runner image and extension. The extension job failed only
 when policy denied automated PR creation; [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137)
-carries the generated registry entry. The release skipped native package smoke;
+was opened manually with the generated registry entry and merged as `main` commit
+`c362460f6ccab008909235546a83d05454cf1ab7`. Pages deployment runs
+[46344715064](https://github.com/microsoft/waza/actions/runs/46344715064) (fallback) and
+[46419725766](https://github.com/microsoft/waza/actions/runs/46419725766) (main push) succeeded. The release skipped native package smoke;
 [run 46344724308](https://github.com/microsoft/waza/actions/runs/46344724308)
 succeeded as a separate same-source rebuild only, not execution of published bytes.
 This entry covers the v0.42.1 hotfix scope merged through `main` commit
