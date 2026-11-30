@@ -683,9 +683,10 @@ test('v0.42.1 changelog discloses SDK v2 limits without an unsupported Windows e
 
 function hotfixSourceFrontier() {
   const entry = hotfixChangelogEntry();
-  const frontier = entry.replace(/\s+/g, ' ').match(/merged on current `main` `([0-9a-f]{40})`, compared with published v0\.42\.0 \(`0dffb882834bedd3c798ca9d2917a2bf20b353cf`\)/)?.[1];
+  const frontier = entry.replace(/\s+/g, ' ').match(/merged through `main` commit `([0-9a-f]{40})`, compared with published v0\.42\.0 \(`0dffb882834bedd3c798ca9d2917a2bf20b353cf`\)/)?.[1];
   assert.ok(frontier, 'the v0.42.1 changelog entry must name its full merged-main source frontier');
   assert.match(entry, /qualification and publication are pending/);
+  assert.doesNotMatch(entry, /\bcurrent\s+`main`/, 'merging the release notes advances main, so the frontier must not be called current');
   return frontier;
 }
 
@@ -697,6 +698,7 @@ for (const path of hotfixCandidateNotes) {
     assert.match(notes, /not a completed publication|Publication and package verification are pending/);
     assert.doesNotMatch(notes, /is open and may change before merge|\bnot merged\b|\bproposed\b|\bproposal\b/i);
     assert.match(notes, /merged `main` `([0-9a-f]{40})`/);
+    assert.doesNotMatch(notes, /\bcurrent `main`/, `${path}: the frontier becomes an ancestor once these notes merge`);
     assert.ok(notes.includes(`\`${hotfixSourceFrontier()}\``), `${path}: use the changelog's full source frontier`);
     assert.match(notes, /custom Copilot CLI supplied through `COPILOT_CLI_PATH` must speak protocol 4.*?protocol-3 runtimes, including CLI 1\.0\.85, fail at startup before a session is created/i);
     for (const field of [
