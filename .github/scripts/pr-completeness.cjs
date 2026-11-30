@@ -41,12 +41,12 @@ const contracts = {
 };
 const browserCommands = { dashboard: ['browser'], site: ['browser', 'chat', 'chat_unavailable'], assurance: ['browser'] };
 const runtimeInputs = Object.freeze([
-  'internal/agentevent', 'internal/commandmock', 'internal/config', 'internal/copilotevents',
+  'internal/agentevent', 'internal/cache', 'internal/commandmock', 'internal/config', 'internal/copilotconfig', 'internal/copilotevents', 'internal/dataset',
   'internal/embedded', 'internal/evidence', 'internal/execution', 'internal/executionbudget', 'internal/faultsequence', 'internal/fixtureliterals',
-  'internal/graders', 'internal/hooks', 'internal/judgeevidence', 'internal/jsonutil',
-  'internal/models', 'internal/pathadmission', 'internal/projectconfig', 'internal/requirements', 'internal/rootedfile',
+  'internal/failures', 'internal/graders', 'internal/hooks', 'internal/judgeevidence', 'internal/jsonrpc', 'internal/jsonutil',
+  'internal/mcpmock', 'internal/models', 'internal/orchestration', 'internal/pathadmission', 'internal/projectconfig', 'internal/requirements', 'internal/responder', 'internal/rootedfile',
   'internal/scaffold', 'internal/schemaloader', 'internal/skill', 'internal/snapshot',
-  'internal/statistics', 'internal/template', 'internal/testutil/copilotfake', 'internal/tokens', 'internal/usagetelemetry', 'internal/utils', 'internal/workspace', 'schemas',
+  'internal/statistics', 'internal/telemetry', 'internal/template', 'internal/testutil/copilotfake', 'internal/tokens', 'internal/transcript', 'internal/trigger', 'internal/usagetelemetry', 'internal/utils', 'internal/validation', 'internal/workspace', 'schemas',
 ]);
 
 function requireValue(condition, message) {

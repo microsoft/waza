@@ -85,6 +85,42 @@ func TestMaybeGenerateSuggestionReport_SkipsWhenNoFailures(t *testing.T) {
 	assert.Empty(t, report)
 }
 
+func TestGenerateEvalAnalysis_MockEngineErroredTriggerProbes(t *testing.T) {
+	spec := &models.EvalSpec{
+		SkillName: "test-skill",
+		Config:    models.Config{EngineType: "mock", ModelID: "test-model"},
+	}
+	outcome := &models.EvaluationOutcome{TestOutcomes: []models.TestOutcome{{TestID: "pass-1", Status: models.StatusPassed}}}
+	errored := models.TriggerResult{
+		Prompt:        "Write me a new API endpoint",
+		ShouldTrigger: false,
+		DidTrigger:    false,
+		ErrorMsg:      "trigger execution failed: send failed",
+	}
+	mismatch := models.TriggerResult{Prompt: "Use the skill", ShouldTrigger: true, DidTrigger: false}
+	passing := models.TriggerResult{Prompt: "Unrelated", ShouldTrigger: false, DidTrigger: false}
+	specPath := filepath.Join(t.TempDir(), "eval.yaml")
+
+	t.Run("error only", func(t *testing.T) {
+		report, err := generateEvalAnalysis(context.Background(), nil, spec, specPath, outcome, []models.TriggerResult{errored, passing})
+		require.NoError(t, err)
+		assert.Contains(t, report, "1. Resolve the 1 inconclusive trigger probe(s) that ended with an error before drawing routing conclusions:\n")
+		assert.Contains(t, report, `   - Prompt "Write me a new API endpoint": trigger execution failed: send failed`+"\n")
+		assert.NotContains(t, report, "Fix trigger routing")
+		assert.NotContains(t, report, "failing case(s)")
+	})
+
+	t.Run("mixed", func(t *testing.T) {
+		report, err := generateEvalAnalysis(context.Background(), nil, spec, specPath, outcome, []models.TriggerResult{errored, mismatch, passing})
+		require.NoError(t, err)
+		assert.Contains(t, report, "1. Focus on resolving the 1 failing case(s) from this run")
+		assert.Contains(t, report, "2. Fix trigger routing for the 1 failed trigger prompt(s)")
+		assert.Contains(t, report, "3. Resolve the 1 inconclusive trigger probe(s)")
+		assert.Contains(t, report, `   - Prompt "Write me a new API endpoint": trigger execution failed: send failed`+"\n")
+		assert.NotContains(t, report, `Prompt "Use the skill"`)
+	})
+}
+
 func TestBuildNoSuggestionsError_IncludesSessionTranscript(t *testing.T) {
 	msg := "Need more details before answering."
 	toolName := "rg"
@@ -268,6 +304,23 @@ func TestBuildRunSuggestionPrompt_OmitsBenchmarkSectionWhenNoBenchmarkFailures(t
 	assert.Contains(t, prompt, `### Prompt: "Write me a new API endpoint"`)
 	assert.Contains(t, prompt, "Given this prompt the agent should not have used the skill, however it did.")
 	assert.NotContains(t, prompt, "### Test:")
+}
+
+func TestBuildRunSuggestionPrompt_ErroredTriggerIsInconclusive(t *testing.T) {
+	spec := &models.EvalSpec{SkillName: "test-skill"}
+	failedTriggers := []models.TriggerResult{
+		{
+			Prompt:        "Write me a new API endpoint",
+			ShouldTrigger: false,
+			DidTrigger:    true,
+			ErrorMsg:      "trigger execution failed: send failed",
+		},
+	}
+
+	prompt := buildRunAnalysisPrompt(spec, nil, failedTriggers, nil)
+
+	assert.Contains(t, prompt, `This probe was inconclusive because it ended with an error, so its trigger result is not an observed classification. Error: "trigger execution failed: send failed"`)
+	assert.NotContains(t, prompt, "however it did")
 }
 
 func TestBuildRunSuggestionPrompt_OmitsTriggerSectionWhenNoTriggerFailures(t *testing.T) {
