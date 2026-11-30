@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,15 +22,21 @@ import (
 
 func TestTriggerCaptureFailureRetainsRuntimeCause(t *testing.T) {
 	cause := errors.New("safe capture diagnostic")
-	response := &execution.ExecutionResponse{
-		WorkspaceCaptureError: cause.Error(),
-		WorkspaceCaptureCause: cause,
+	for _, executionErr := range []error{nil, errors.New("send failed")} {
+		response := &execution.ExecutionResponse{
+			WorkspaceCaptureError: cause.Error(),
+			WorkspaceCaptureCause: cause,
+		}
+		runner := NewRunner(&TestSpec{Skill: "my-skill"}, &responseEngine{response: response, err: executionErr},
+			config.NewEvalConfig(&models.EvalSpec{}, config.WithSpecDir(t.TempDir())), nil)
+		_, err := runner.testTrigger(t.Context(), "harmless prompt")
+		require.ErrorIs(t, err, cause)
+		if executionErr == nil {
+			require.EqualError(t, err, "trigger workspace capture failed: safe capture diagnostic")
+		} else {
+			require.ErrorIs(t, err, executionErr)
+		}
 	}
-	runner := NewRunner(&TestSpec{Skill: "my-skill"}, &responseEngine{response: response},
-		config.NewEvalConfig(&models.EvalSpec{}, config.WithSpecDir(t.TempDir())), nil)
-	_, err := runner.testTrigger(t.Context(), "harmless prompt")
-	require.ErrorIs(t, err, cause)
-	require.EqualError(t, err, "trigger workspace capture failed: safe capture diagnostic")
 }
 
 func TestDiscover(t *testing.T) {
@@ -384,6 +391,7 @@ func TestRunDetailedCaptureFailureIsExecutionError(t *testing.T) {
 		responseError string
 		executionErr  error
 		wantError     string
+		wantAlso      string
 	}{
 		{name: "negative_control", success: true},
 		{name: "positive_control", shouldTrigger: true, invoked: true, success: true},
@@ -392,6 +400,9 @@ func TestRunDetailedCaptureFailureIsExecutionError(t *testing.T) {
 		{name: "capture_failure_after_invocation", shouldTrigger: true, invoked: true, captureError: captureError, wantError: captureError},
 		{name: "capture_failure_despite_success_flag", success: true, captureError: captureError, wantError: captureError},
 		{name: "execution_error_preserved", captureError: captureError, executionErr: executionError, wantError: executionError.Error()},
+		{name: "execution_and_capture_failure", captureError: captureError, responseError: "send failed", wantError: "trigger execution failed: send failed", wantAlso: captureError},
+		{name: "combined_response_and_capture_failure", captureError: captureError, responseError: "send failed; " + captureError, wantError: "trigger execution failed: send failed", wantAlso: captureError},
+		{name: "go_error_and_capture_failure", captureError: captureError, executionErr: executionError, wantError: executionError.Error(), wantAlso: captureError},
 		// #1133: a failed response with a nil Go error observed nothing and is
 		// an operational error, not a true negative or a true positive.
 		{name: "failed_response_negative", responseError: "send failed", wantError: "trigger execution failed: send failed"},
@@ -428,6 +439,10 @@ func TestRunDetailedCaptureFailureIsExecutionError(t *testing.T) {
 				require.Zero(t, metrics.TP)
 				require.Zero(t, metrics.Accuracy)
 				require.Contains(t, saved[0].ErrorMsg, test.wantError)
+				if test.wantAlso != "" {
+					require.Contains(t, saved[0].ErrorMsg, test.wantAlso)
+					require.Equal(t, 1, strings.Count(saved[0].ErrorMsg, test.wantAlso))
+				}
 				require.NotEqual(t, saved[0].ShouldTrigger, saved[0].DidTrigger)
 				require.Equal(t, "observed output", saved[0].FinalOutput, "observed evidence is retained on error")
 				require.Equal(t, "observed-session", saved[0].SessionID)

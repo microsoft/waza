@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -252,18 +253,31 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 		CancelOnSkillName:       r.spec.Skill,
 		SkipWorkspaceCapture:    spec.Config.WorkspaceCapture == "none",
 	})
-	if err == nil && resp != nil && resp.WorkspaceCaptureError != "" {
-		err = fmt.Errorf("trigger workspace capture failed: %w", resp.CaptureFailure())
-	}
 	// Engines may report failure in the response with a nil Go error; such a
 	// probe observed nothing and must not be classified as (non-)invocation.
 	// Expected early cancellation on skill invocation reports Success.
 	if err == nil && resp != nil && !resp.Success {
 		msg := resp.ErrorMsg
-		if msg == "" {
+		if resp.WorkspaceCaptureError != "" {
+			// The Copilot engine appends capture errors to its response message.
+			if msg == resp.WorkspaceCaptureError {
+				msg = ""
+			} else {
+				msg = strings.TrimSuffix(msg, "; "+resp.WorkspaceCaptureError)
+			}
+		}
+		if msg == "" && resp.WorkspaceCaptureError == "" {
 			msg = errFailedResponseWithoutDiagnostic
 		}
-		err = fmt.Errorf("trigger execution failed: %s", msg)
+		if msg != "" {
+			err = fmt.Errorf("trigger execution failed: %s", msg)
+		}
+	}
+	if resp != nil && resp.WorkspaceCaptureError != "" {
+		cause := resp.CaptureFailure()
+		if !errors.Is(err, cause) {
+			err = errors.Join(err, fmt.Errorf("trigger workspace capture failed: %w", cause))
+		}
 	}
 	return resp, err
 }
