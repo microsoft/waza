@@ -199,8 +199,16 @@ func FilterToolCalls(sessionEvents []copilot.SessionEvent) []ToolCall {
 				Name: start.ToolName,
 			}
 
-			if err := mapstructure.Decode(start.Arguments, &tc.Arguments); err != nil {
-				slog.Warn("tool argument format wasn't recognized", "error", err, "name", start.ToolName, "args", start.Arguments)
+			// Free-form tools have no structured projection. Their original
+			// arguments remain in the transcript and canonical ToolEvents.
+			if _, freeform := start.Arguments.(string); !freeform {
+				var args ToolCallArgs
+				if err := mapstructure.Decode(start.Arguments, &args); err != nil {
+					// Decode errors can embed argument values as well as keys.
+					slog.Warn("tool arguments could not be projected into the session digest", "name", start.ToolName, "tool_call_id", start.ToolCallID)
+				} else {
+					tc.Arguments = args
+				}
 			}
 
 			toolCallsMap[start.ToolCallID] = tc

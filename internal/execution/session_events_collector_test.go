@@ -1,10 +1,12 @@
 package execution
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"testing"
 
@@ -14,6 +16,67 @@ import (
 	"github.com/microsoft/waza/internal/utils"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSessionEventsCollectorToolArgumentProjection(t *testing.T) {
+	const patch = "*** Begin Patch\n*** Add File: report.txt\n+PRIVATE_PATCH_CANARY\n*** End Patch"
+	for _, tc := range []struct {
+		name string
+		args any
+		want models.ToolCallArgs
+		warn bool
+	}{
+		{name: "freeform", args: patch},
+		{name: "empty freeform", args: ""},
+		{name: "absent"},
+		{name: "structured", args: map[string]any{"path": "report.txt", "query": "PRIVATE_QUERY_CANARY"},
+			want: models.ToolCallArgs{Path: "report.txt", Extra: map[string]any{"query": "PRIVATE_QUERY_CANARY"}}},
+		{name: "malformed structured", args: map[string]any{"path": "PRIVATE_PATH_CANARY", "command": []any{"PRIVATE_COMMAND_CANARY"}}, warn: true},
+		{name: "unexpected array", args: []any{"PRIVATE_ARRAY_CANARY"}, warn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			coll := NewSessionEventsCollector()
+			var start copilot.SessionEvent
+			wire, err := json.Marshal(map[string]any{
+				"type": "tool.execution_start",
+				"data": map[string]any{"toolCallId": "patch-call", "toolName": "apply_patch", "arguments": tc.args},
+			})
+			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(wire, &start), "exercise SDK event decoding")
+			coll.On(start)
+			coll.On(copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{
+				ToolCallID: "patch-call", Success: true,
+				Result: &copilot.ToolExecutionCompleteResult{Content: "applied"},
+			}})
+			calls := coll.ToolCalls()
+			require.Len(t, calls, 1)
+			require.Equal(t, "patch-call", calls[0].ID)
+			require.Equal(t, "apply_patch", calls[0].Name)
+			require.True(t, calls[0].Success)
+			require.Equal(t, "applied", calls[0].Result.Content)
+			require.Equal(t, tc.want, calls[0].Arguments)
+			if tc.warn {
+				require.Contains(t, logs.String(), "could not be projected")
+				require.Contains(t, logs.String(), "tool_call_id=patch-call")
+			} else {
+				require.Empty(t, logs.String())
+			}
+			require.NotContains(t, logs.String(), "PRIVATE_")
+			require.NotContains(t, logs.String(), "*** Begin Patch")
+			require.Len(t, coll.SessionEvents(), 2)
+			persisted, err := json.Marshal(models.TranscriptEvent{SessionEvent: coll.SessionEvents()[0]})
+			require.NoError(t, err)
+			var restored models.TranscriptEvent
+			require.NoError(t, json.Unmarshal(persisted, &restored))
+			data, ok := copilotevents.ToolStart(restored.SessionEvent)
+			require.True(t, ok)
+			require.Equal(t, tc.args, data.Arguments, "canonical argument evidence must survive projection and serialization unchanged")
+		})
+	}
+}
 
 func TestNewSessionEventsCollector(t *testing.T) {
 	reader, err := os.Open("../testdata/copilot_events_using_skill.json")
