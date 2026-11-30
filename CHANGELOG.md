@@ -67,8 +67,19 @@ extension publication or registry synchronization.
   authenticated validation was deferred. After publication, authenticated
   create/resume, graders and task generation on the published Windows amd64
   binaries passed, as [recorded on #1117](https://github.com/microsoft/waza/issues/1117#issuecomment-7289971883).
-  Authenticated create/resume and live evaluation on other platforms remain
-  unverified.
+  The published macOS arm64 standalone binary and registry-installed extension
+  each passed an authenticated two-turn create/resume evaluation on a native
+  host, as [recorded for macOS arm64](https://github.com/microsoft/waza/issues/1117#issuecomment-7293753050).
+  In a Debian 12 container, the published Linux amd64 standalone binary and
+  registry-installed extension each passed an authenticated two-turn
+  evaluation, as [recorded for Linux amd64](https://github.com/microsoft/waza/issues/1117#issuecomment-7294448575).
+  Those uninstrumented Linux transcripts lacked a `session.resume` event, which
+  a separate proxy-instrumented run captured; a matching v0.42.0 run also
+  lacked it (#1152). One Auto-routed Linux extension attempt failed because the
+  routing service was busy before the explicit-model attempt.
+  Authenticated behavior on other architectures and bare-metal Linux has not
+  been verified, and these scenarios do not cover every SDK feature, provider,
+  tool policy or integration.
 
 ## [0.42.0] - 2026-11-21
 
