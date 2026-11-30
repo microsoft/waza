@@ -653,11 +653,13 @@ test('the unpublished hotfix article stays out of shared release navigation', ()
   assert.doesNotMatch(read('site/src/content/docs/reference/releases.mdx'), /v0\.42\.1: close the dogfood loop/);
 });
 
-function claimsWindowsEvaluationPass(text) {
+function claimsUnsupportedEvaluationPass(text) {
   const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
   return sentences.some((sentence, index) => {
     const window = `${sentence} ${sentences[index + 1] ?? ''}`;
-    return /\bwindows\b/i.test(window) && /\b(?:evaluation|live run)\b/i.test(window) && /\b(?:passed|succeeded)\b/i.test(window);
+    return /\b(?:windows|linux|macos|authenticated|live|synthetic)\b/i.test(window)
+      && /\b(?:evaluation|live run|create\/resume)\b/i.test(window)
+      && /\b(?:passed|succeeded)\b/i.test(window);
   });
 }
 
@@ -667,7 +669,7 @@ function hotfixChangelogEntry() {
   return entry[2];
 }
 
-test('v0.42.1 changelog discloses SDK v2 limits without an unsupported Windows evaluation claim', () => {
+test('v0.42.1 changelog discloses SDK v2 limits without an unsupported live evaluation claim', () => {
   const entry = hotfixChangelogEntry().replace(/\s+/g, ' ');
   for (const field of [
     'billing.tokenPrices.cachePrice',
@@ -678,7 +680,7 @@ test('v0.42.1 changelog discloses SDK v2 limits without an unsupported Windows e
     assert.ok(entry.includes(`\`${field}\``), `CHANGELOG.md: disclose omitted optional field ${field}`);
   }
   assert.match(entry, /Authenticated create\/resume and live evaluation on the final candidate remain unverified/);
-  assert.equal(claimsWindowsEvaluationPass(entry), false);
+  assert.equal(claimsUnsupportedEvaluationPass(entry), false);
 });
 
 function hotfixSourceFrontier() {
@@ -717,7 +719,7 @@ for (const path of hotfixCandidateNotes) {
     assert.match(notes, /native-platform run 46322595806\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46322595806\).*?candidate packages.*?Those are not the distributed release bytes/i);
     assert.match(notes, /Authenticated session create\/resume and live evaluation on the final source were explicitly deferred and remain unverified/i);
     assert.match(notes, /earlier preliminary single-turn live run does not establish them for the final source/i);
-    assert.equal(claimsWindowsEvaluationPass(notes), false, `${path}: no unsupported Windows evaluation claim`);
+    assert.equal(claimsUnsupportedEvaluationPass(notes), false, `${path}: no unsupported live or platform evaluation claim`);
     assert.doesNotMatch(notes, /#1114|#1120/, 'deferred work must not be included in the candidate scope');
     for (const claim of [
       'A preliminary synthetic evaluation on Windows also passed.',
@@ -725,8 +727,10 @@ for (const path of hotfixCandidateNotes) {
       'A preliminary synthetic Windows evaluation passed.',
       'A Windows synthetic evaluation succeeded.',
       'The live run on Windows passed.',
+      'The authenticated live evaluation on Linux passed.',
+      'Authenticated create/resume on macOS succeeded.',
     ]) {
-      assert.equal(claimsWindowsEvaluationPass(`${notes} ${claim}`), true, `control must be detected: ${claim}`);
+      assert.equal(claimsUnsupportedEvaluationPass(`${notes} ${claim}`), true, `control must be detected: ${claim}`);
     }
   });
 }
