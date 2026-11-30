@@ -80,4 +80,6 @@ test('release separates standalone assets, extension sync and image acceptance',
   await expect(main).toContainText('The repository registry lists through 0.42.1.');
   await expect(main.getByRole('link', { name: 'release-sync PR #1137', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1137');
+  await expect(main.getByRole('link', { name: 'release-sync PR #1104', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1104');
 });

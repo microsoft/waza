@@ -163,6 +163,8 @@ through `0.42.1`, matching the
 [separately published v0.42.1 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.1).
 The source URL above follows `main`. The v0.42.1 registry update is tracked in
 [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137).
+The previous v0.42.0 registry update is tracked in
+[release-sync PR #1104](https://github.com/microsoft/waza/pull/1104).
 The registry's six URLs and SHA-256 values match the published archives; this
 does not prove execution on all platforms. Publication and registry
 synchronization are separate gates; check the installed version.

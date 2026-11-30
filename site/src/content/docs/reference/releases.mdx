@@ -404,11 +404,19 @@ tracked in [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137),
 opened manually after [the Release run](https://github.com/microsoft/waza/actions/runs/46339374353)
 published the archives and provenance but enterprise policy denied the Actions
 token permission to create the PR.
-The generated entry at commit `96605239c5a9f15dd0d3b53d13fdb1e7f4f93c87`
+Its six platform URLs and SHA-256 values match GitHub's published asset digests;
+this does not establish execution on all six platforms or prove that an existing
+installation has updated to v0.42.1.
+
+The previous v0.42.0 registry update is
+tracked in [release-sync PR #1104](https://github.com/microsoft/waza/pull/1104),
+opened manually after [the Release run](https://github.com/microsoft/waza/actions/runs/44981911687)
+published the archives but was denied permission to create the PR.
+The generated entry at commit `00c037e76ec1797b53722c01f2a8cab3c2cf86aa`
 has exactly six platform URLs, entrypoints and SHA-256 values matching the
 published archives, with prior registry data unchanged. That registry comparison
 does not establish execution on all six platforms or prove that an existing
-installation has updated to v0.42.1.
+installation has updated to v0.42.0.
 Check the installed version after adding the source:
 
 ```bash
