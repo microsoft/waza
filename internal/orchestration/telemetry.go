@@ -41,11 +41,8 @@ func (r *EvalRunner) startTracedGrading(ctx context.Context, grading *graders.Co
 	ctx, span := r.telemetry.Tracer().Start(ctx, name, trace.WithAttributes(attrs...))
 	state, _ := ctx.Value(traceUsageKey{}).(traceUsageState)
 	if r.telemetry.Enabled() && state != nil {
-		grading.ObserveResponseUsage = func(source graders.Executor, response *execution.ExecutionResponse) {
-			request := &execution.ExecutionRequest{}
-			if response.SessionID == grading.SessionID {
-				request.SessionID = grading.SessionID
-			}
+		grading.ObserveResponseUsage = func(source graders.Executor, sessionID string, response *execution.ExecutionResponse) {
+			request := &execution.ExecutionRequest{SessionID: sessionID}
 			r.emitTraceUsage(span, state, request, response, source, time.Now())
 		}
 	}
@@ -64,6 +61,9 @@ func (r *EvalRunner) executeTracedActor(ctx context.Context, req *execution.Exec
 		return r.executeActorRecorded(ctx, req)
 	}
 	info.Engine = r.cfg.Spec().Config.EngineType
+	if info.Trial == 0 {
+		info.Trial, _ = ctx.Value(traceTrialKey{}).(int)
+	}
 	state, _ := ctx.Value(traceUsageKey{}).(traceUsageState)
 	if state == nil {
 		state = make(traceUsageState)
@@ -94,10 +94,8 @@ func (r *EvalRunner) executeTracedActor(ctx context.Context, req *execution.Exec
 		}
 		emitOperationObservations(turnCtx, r.telemetry, resp, ended)
 		// Keep terminal usage newer than diagnostic events in OTel's bounded queue.
-		r.emitTraceUsage(span, state, req, resp, r.engine, ended)
-	} else {
-		span.AddEvent("waza.usage", trace.WithTimestamp(ended), trace.WithAttributes(telemetry.AttrWazaUsageState.String("missing")))
 	}
+	r.emitTraceUsage(span, state, req, resp, r.engine, ended)
 	span.End(trace.WithTimestamp(ended))
 	return resp, err
 }
@@ -112,6 +110,21 @@ func copyTraceUsage(usage *models.UsageStats) *models.UsageStats {
 }
 
 func (r *EvalRunner) emitTraceUsage(span trace.Span, state traceUsageState, req *execution.ExecutionRequest, resp *execution.ExecutionResponse, source graders.Executor, at time.Time) {
+	if resp == nil {
+		attrs := []attribute.KeyValue{
+			telemetry.AttrWazaUsageState.String("missing"),
+			telemetry.AttrWazaUsageScope.String("unavailable"),
+			telemetry.AttrWazaTiming.String("aggregate"),
+		}
+		if req.SessionID != "" {
+			prior := state[req.SessionID]
+			prior.usage = nil
+			state[req.SessionID] = prior
+			attrs = append(attrs, telemetry.AttrWazaSessionID.String(req.SessionID))
+		}
+		span.AddEvent("waza.usage", trace.WithTimestamp(at), trace.WithAttributes(attrs...))
+		return
+	}
 	current := copyTraceUsage(resp.Usage)
 	prior, exists := state[resp.SessionID]
 	status := "available"

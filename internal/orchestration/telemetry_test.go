@@ -133,6 +133,7 @@ func TestTraceProductionTurnsExcludeFollowUpsAndGrading(t *testing.T) {
 				}, nil
 			}
 			runner, read := recordingTraceRunner(t, engine)
+			runner.cfg.Spec().Config.TrialsPerTask = 3
 			tc := &models.TestCase{
 				TestID: "task", Stimulus: models.TaskStimulus{Message: "private prompt"},
 				Validators: []models.ValidatorInline{{Identifier: "judge", Kind: models.GraderKindPrompt,
@@ -147,7 +148,7 @@ func TestTraceProductionTurnsExcludeFollowUpsAndGrading(t *testing.T) {
 				}
 			}
 			ctx, task := telemetry.StartTaskSpan(t.Context(), runner.telemetry, telemetry.TaskInfo{TestID: "task"})
-			run := runner.executeRun(ctx, tc, 1)
+			run := runner.executeRun(ctx, tc, 3)
 			task.End()
 			require.Equal(t, models.StatusPassed, run.Status)
 			require.Equal(t, 2, calls)
@@ -160,6 +161,7 @@ func TestTraceProductionTurnsExcludeFollowUpsAndGrading(t *testing.T) {
 					turns = append(turns, span)
 					require.Equal(t, task.SpanContext().SpanID().String(), span.Parent.SpanID)
 					attrs := traceAttributes(span.Attributes)
+					require.Equal(t, float64(3), attrs["waza.turn.trial"])
 					require.Equal(t, "mock", attrs["waza.eval.engine"])
 					require.NotContains(t, attrs, "gen_ai.system")
 					require.NotContains(t, attrs, "gen_ai.prompt")
@@ -179,6 +181,88 @@ func TestTraceProductionTurnsExcludeFollowUpsAndGrading(t *testing.T) {
 			require.Equal(t, "missing", events[2]["waza.usage.state"])
 		})
 	}
+}
+
+func TestTraceNilCheckpointResponseInvalidatesSessionBaseline(t *testing.T) {
+	for _, failure := range []error{errors.New("grader failed"), context.Canceled} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			engine := &traceTestEngine{complete: true}
+			engine.usage = make(map[string]*models.UsageStats)
+			actors, judges := 0, 0
+			engine.execute = func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+				if len(req.Tools) > 0 {
+					judges++
+					require.Equal(t, "s", req.SessionID)
+					engine.usage["s"] = &models.UsageStats{InputTokens: 150}
+					return nil, failure
+				}
+				actors++
+				tokens := []int{100, 180, 200}[actors-1]
+				engine.usage["s"] = &models.UsageStats{InputTokens: tokens}
+				revision := actors
+				if actors > 1 {
+					revision++
+				}
+				return &execution.ExecutionResponse{SessionID: "s", Success: true, FinalOutput: "answer",
+					UsageIsCumulative: true, UsageRevision: uint64(revision), Usage: engine.usage["s"]}, nil
+			}
+			runner, read := recordingTraceRunner(t, engine)
+			run := runner.executeRun(t.Context(), &models.TestCase{
+				TestID: "task", Stimulus: models.TaskStimulus{Message: "answer", FollowUps: []string{"next", "last"}},
+				Checkpoints: []models.Checkpoint{{AfterTurn: 1, OnFailure: models.CheckpointContinue,
+					Graders: []models.ValidatorInline{{Identifier: "judge", Kind: models.GraderKindPrompt,
+						Parameters: models.PromptGraderParameters{Prompt: "grade", ContinueSession: true}}}}},
+			}, 1)
+			require.Equal(t, 3, actors, "the failed checkpoint must not stop later actor turns")
+			require.Equal(t, 1, judges)
+			require.Len(t, run.Checkpoints, 1)
+			require.NotEqual(t, models.StatusPassed, run.Checkpoints[0].Status)
+			events := usageTraceEvents(read())
+			require.Len(t, events, 4)
+			for i, state := range []string{"available", "missing", "baseline_unavailable", "available"} {
+				require.Equal(t, state, events[i]["waza.usage.state"])
+				require.Equal(t, "s", events[i]["waza.session.id"])
+				if i == 1 {
+					require.Equal(t, "unavailable", events[i]["waza.usage.scope"])
+				} else {
+					require.Equal(t, "session_delta", events[i]["waza.usage.scope"])
+				}
+			}
+			require.Equal(t, float64(100), events[0]["gen_ai.usage.input_tokens"])
+			require.NotContains(t, events[1], "gen_ai.usage.input_tokens")
+			require.NotContains(t, events[2], "gen_ai.usage.input_tokens")
+			require.Equal(t, float64(20), events[3]["gen_ai.usage.input_tokens"])
+		})
+	}
+}
+
+func TestTraceNilEvidenceJudgeResponseDoesNotInventSession(t *testing.T) {
+	runner, _ := evidenceRunner(t)
+	recording, read := recordingTraceRunner(t, &traceTestEngine{})
+	runner.telemetry = recording.telemetry
+	runner.cfg.Spec().Graders = []models.GraderConfig{evidenceConfig("judge")}
+	calls := 0
+	runner.evidenceExecutor = scriptedEvidenceJudge(func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+		calls++
+		require.Empty(t, req.SessionID, "isolated judge must not continue the actor session")
+		return nil, errors.New("judge failed")
+	})
+	run := runner.executeAttempt(t.Context(), &models.TestCase{
+		TestID: "task", Stimulus: models.TaskStimulus{Message: "Produce a report"},
+	}, 1, 1)
+	require.Equal(t, 1, calls)
+	require.NotEqual(t, models.StatusPassed, run.Status)
+	var events []map[string]any
+	for _, span := range read() {
+		if span.Name == "waza.grading" {
+			events = append(events, usageTraceEvents([]exportedTraceSpan{span})...)
+		}
+	}
+	require.Len(t, events, 1)
+	require.Equal(t, "missing", events[0]["waza.usage.state"])
+	require.Equal(t, "unavailable", events[0]["waza.usage.scope"])
+	require.NotContains(t, events[0], "waza.session.id")
+	require.NotContains(t, events[0], "gen_ai.usage.input_tokens")
 }
 
 func TestTraceUsageAvailabilityAndOrdering(t *testing.T) {

@@ -97,8 +97,9 @@ type Context struct {
 	// RecordResponseUsage preserves the engine's cumulative/per-turn semantics.
 	// When set it supersedes RecordUsage.
 	RecordResponseUsage func(*execution.ExecutionResponse)
-	// ObserveResponseUsage receives the actual producer without changing billing.
-	ObserveResponseUsage func(Executor, *execution.ExecutionResponse)
+	// ObserveResponseUsage receives the producer, requested session and possibly
+	// nil response for every attempted execution, without changing billing.
+	ObserveResponseUsage func(Executor, string, *execution.ExecutionResponse)
 }
 
 // Create creates a validator from the global registry

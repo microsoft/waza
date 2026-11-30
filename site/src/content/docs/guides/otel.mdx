@@ -76,6 +76,7 @@ turn. Older diagnostic observations may be dropped.
 |---|---|
 | `waza.usage.scope=execution_delta` | Engine-declared non-cumulative usage for this execution. |
 | `waza.usage.scope=session_delta` | Increase between known cumulative session snapshots, scoped to this attempt. |
+| `waza.usage.scope=unavailable` | Execution returned no response, so neither counters nor their cumulative/per-execution scope are known. |
 | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read_tokens` | Recorded token counts for the declared delta scope, including explicitly recorded zero. |
 | `waza.usage.request_count` | Per-model request count, from `ModelUsage.RequestCount`; not premium cost. |
 | `waza.usage.premium_request_cost` | Fractional Copilot premium-request units, from per-model `RequestCost` or aggregate `PremiumRequests`; not request count, currency or AI credits. |
@@ -112,7 +113,14 @@ it again at the next actor turn. Separate grader sessions are recorded when the
 actual producing executor supplies complete usage observations. Isolated
 evidence judges retain their own collector's presence metadata at runtime,
 rather than borrowing the actor engine's observation; it is not added to saved
-artifacts. Grading phases carry `waza.turn.trial`; checkpoint phases also carry
+artifacts. A failed or cancelled grader that returns no response emits `missing`
+without counters. A known continued session retains its ID but loses its usage
+baseline, so the next complete snapshot re-establishes the baseline instead of
+attributing the grader's unobserved usage to the next actor. A fresh isolated
+judge with no response has no invented session identity.
+
+All actor turns, including follow-up and responder turns, and grading phases
+carry the attempt's `waza.turn.trial`; checkpoint phases also carry
 `waza.turn.number` to identify the checkpoint boundary. Existing session-ID
 privacy policy is unchanged. Classifier sessions are not
 instrumented here. These phase spans do not claim individual model-call timing.

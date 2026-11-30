@@ -329,9 +329,9 @@ func executePromptGrader(ctx context.Context, gradingContext *Context, req *exec
 		} else if gradingContext.RecordUsage != nil {
 			gradingContext.RecordUsage(models.SessionDigest{SessionID: resp.SessionID, Usage: resp.Usage})
 		}
-		if gradingContext.ObserveResponseUsage != nil {
-			gradingContext.ObserveResponseUsage(gradingContext.Executor, resp)
-		}
+	}
+	if gradingContext.ObserveResponseUsage != nil {
+		gradingContext.ObserveResponseUsage(gradingContext.Executor, req.SessionID, resp)
 	}
 	return resp, err
 }
