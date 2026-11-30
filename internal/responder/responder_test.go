@@ -230,77 +230,49 @@ func TestClassifyDecisionPrecedence(t *testing.T) {
 	}
 }
 
-func TestClassifyRecoversFromRejectedDecisionCall(t *testing.T) {
-	type call struct {
-		tool string
-		args map[string]any
-	}
-	emptyReply := call{toolRespond, map[string]any{"answer": " "}}
-	emptyAbstain := call{toolAbstain, map[string]any{"reason": ""}}
-	badReply := call{toolRespond, map[string]any{"answer": 7}}
+// The SDK does not identify which model round issued a tool call, so a
+// correction after a rejection cannot be distinguished from a valid call in the
+// same parallel batch. Any rejected call therefore fails the classification,
+// whatever order the handlers run in.
+func TestClassifyRejectedDecisionCallIsOrderIndependent(t *testing.T) {
+	valid := map[string]any{"answer": "Blue"}
 	for _, tc := range []struct {
-		name    string
-		calls   []call
-		want    Decision
-		wantErr string
+		name     string
+		rejected map[string]any
+		wantErr  string
 	}{
-		{"empty then reply", []call{emptyReply, {toolRespond, map[string]any{"answer": "Blue"}}}, Decision{Kind: DecisionReply, Answer: "Blue"}, ""},
-		{"empty then stop", []call{emptyReply, {toolStop, map[string]any{}}}, Decision{Kind: DecisionStop}, ""},
-		{"malformed then abstain", []call{badReply, emptyAbstain, {toolAbstain, map[string]any{"reason": "missing fact"}}}, Decision{Kind: DecisionAbstain, Reason: "missing fact"}, ""},
-		{"only rejected calls", []call{emptyReply, emptyAbstain}, Decision{}, "responder tool call invalid: responder_reply called with empty answer"},
-		{"rejected then conflict", []call{emptyReply, {toolRespond, map[string]any{"answer": "Blue"}}, {toolStop, map[string]any{}}}, Decision{}, "responder tool call invalid: responder called responder_stop after a decision was already recorded"},
-		{"valid then empty", []call{{toolRespond, map[string]any{"answer": "Blue"}}, emptyReply}, Decision{}, "responder tool call invalid: responder_reply called with empty answer"},
-		{"valid then empty abstain", []call{{toolStop, map[string]any{}}, emptyAbstain}, Decision{}, "responder tool call invalid: responder_abstain called with empty reason"},
-		{"valid then malformed", []call{{toolRespond, map[string]any{"answer": "Blue"}}, badReply}, Decision{}, "responder tool call invalid: decode responder_reply arguments: "},
-		{"rejected valid rejected", []call{emptyReply, {toolRespond, map[string]any{"answer": "Blue"}}, emptyReply}, Decision{}, "responder tool call invalid: responder_reply called with empty answer"},
+		{"empty", map[string]any{"answer": " "}, "responder tool call invalid: responder_reply called with empty answer"},
+		{"malformed", map[string]any{"answer": 7}, "responder tool call invalid: decode responder_reply arguments: "},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			exec := &fakeExecutor{
-				respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
-					for _, c := range tc.calls {
-						_, _ = findTool(t, req.Tools, c.tool).Handler(copilot.ToolInvocation{Arguments: c.args})
-					}
-					return &execution.ExecutionResponse{SessionID: "resp-1", Success: true}, nil
-				},
-			}
-			c := New(exec, models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
-			d, err := c.Classify(t.Context(), "Synthetic question?")
-			if tc.wantErr == "" {
-				require.NoError(t, err)
-			} else if strings.HasSuffix(tc.wantErr, ": ") {
+		for _, schedule := range []string{"rejected first", "valid first"} {
+			t.Run(tc.name+"/"+schedule, func(t *testing.T) {
+				exec := &fakeExecutor{
+					respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+						respond := findTool(t, req.Tools, toolRespond)
+						order := []map[string]any{tc.rejected, valid}
+						if schedule == "valid first" {
+							order = []map[string]any{valid, tc.rejected}
+						}
+						// Run each handler on its own goroutine, as the SDK does,
+						// but release them in a fixed order.
+						for _, args := range order {
+							done := make(chan struct{})
+							go func() {
+								defer close(done)
+								_, _ = respond.Handler(copilot.ToolInvocation{Arguments: args})
+							}()
+							<-done
+						}
+						return &execution.ExecutionResponse{SessionID: "resp-1", Success: true}, nil
+					},
+				}
+				c := New(exec, models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
+				d, err := c.Classify(t.Context(), "Synthetic question?")
 				require.Error(t, err)
 				require.True(t, strings.HasPrefix(err.Error(), tc.wantErr), err.Error())
-			} else {
-				require.EqualError(t, err, tc.wantErr)
-			}
-			require.Equal(t, tc.want, d)
-			require.Len(t, exec.calls, 1, "classification must not retry")
-		})
-	}
-}
-
-func TestClassifyConcurrentValidAndRejectedCalls(t *testing.T) {
-	// Parallel calls are dispatched on separate goroutines, so either order can
-	// occur. A rejection before the valid call is correctable; a rejection after
-	// it is fatal. No other outcome is acceptable.
-	for range 200 {
-		exec := &fakeExecutor{
-			respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
-				respond := findTool(t, req.Tools, toolRespond)
-				var wg sync.WaitGroup
-				wg.Go(func() { respond.Handler(copilot.ToolInvocation{Arguments: map[string]any{"answer": "Blue"}}) }) //nolint:errcheck
-				wg.Go(func() { respond.Handler(copilot.ToolInvocation{Arguments: map[string]any{"answer": ""}}) })     //nolint:errcheck
-				wg.Wait()
-				return &execution.ExecutionResponse{SessionID: "resp-1", Success: true}, nil
-			},
-		}
-		c := New(exec, models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
-		d, err := c.Classify(t.Context(), "Synthetic question?")
-		if err != nil {
-			require.EqualError(t, err, "responder tool call invalid: responder_reply called with empty answer")
-			require.Equal(t, Decision{}, d)
-		} else {
-			require.Equal(t, Decision{Kind: DecisionReply, Answer: "Blue"}, d)
+				require.Equal(t, Decision{}, d)
+				require.Len(t, exec.calls, 1, "classification must not retry")
+			})
 		}
 	}
 }
@@ -441,7 +413,7 @@ func TestDecisionToolsRejectDuplicateCall(t *testing.T) {
 	// overwriting the first decision.
 	_, err = stop.Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
 	require.Error(t, err)
-	require.Error(t, d.conflictErr)
+	require.Error(t, d.err)
 	// The first decision is preserved so callers can see what was recorded.
 	require.Equal(t, DecisionReply, d.decision.Kind)
 	require.Equal(t, "first", d.decision.Answer)
@@ -475,7 +447,7 @@ func TestDecisionToolsConcurrentCallsRecordOne(t *testing.T) {
 
 	// Exactly one decision wins; the losers are surfaced as a conflict error.
 	require.True(t, d.set)
-	require.Error(t, d.conflictErr)
+	require.Error(t, d.err)
 }
 
 func TestDecisionToolsRejectMalformedArgs(t *testing.T) {
@@ -488,7 +460,7 @@ func TestDecisionToolsRejectMalformedArgs(t *testing.T) {
 		Arguments: map[string]any{"answer": map[string]any{"nested": true}},
 	})
 	require.Error(t, err)
-	require.Error(t, d.invalidErr)
+	require.Error(t, d.err)
 	require.False(t, d.set)
 }
 
@@ -505,7 +477,7 @@ func TestDecisionToolsRejectEmptyReply(t *testing.T) {
 			respond := findTool(t, d.tools(), toolRespond)
 			_, err := respond.Handler(copilot.ToolInvocation{Arguments: tc.args})
 			require.Error(t, err)
-			require.Error(t, d.invalidErr)
+			require.Error(t, d.err)
 			require.False(t, d.set)
 		})
 	}
@@ -524,7 +496,7 @@ func TestDecisionToolsRejectEmptyAbstainReason(t *testing.T) {
 			abstain := findTool(t, d.tools(), toolAbstain)
 			_, err := abstain.Handler(copilot.ToolInvocation{Arguments: tc.args})
 			require.Error(t, err)
-			require.Error(t, d.invalidErr)
+			require.Error(t, d.err)
 			require.False(t, d.set)
 		})
 	}

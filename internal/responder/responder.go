@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 
@@ -56,23 +55,15 @@ type sessionDeleter interface {
 }
 
 // decisionRecorder captures the single decision tool the responder LLM calls.
-// conflictErr records any decision call (valid or rejected) made after a
-// decision was already recorded, which is always fatal. invalidErr records the
-// first rejected (malformed or empty) decision call made before any valid
-// decision; the rejection
-// is returned to the model as a tool error, and because terminal tools only end
-// the turn on success the SDK lets the model read it and retry. A later valid
-// decision therefore supersedes earlier rejected calls, while a turn with only
-// rejected calls still surfaces invalidErr. mu guards all fields because the
-// Copilot SDK dispatches each tool call on its own goroutine, so parallel tool
-// calls in one turn would otherwise race.
+// err is set if a handler-level failure (malformed arguments or a duplicate
+// decision call) must be surfaced rather than silently swallowed. mu guards all
+// fields because the Copilot SDK dispatches each tool call on its own goroutine,
+// so parallel tool calls in one turn would otherwise race.
 type decisionRecorder struct {
-	mu          sync.Mutex
-	decision    Decision
-	set         bool
-	conflictErr error
-	invalidErr  error
-	rejected    int
+	mu       sync.Mutex
+	decision Decision
+	set      bool
+	err      error
 }
 
 func (d *decisionRecorder) tools() []copilot.Tool {
@@ -156,8 +147,8 @@ func (d *decisionRecorder) record(name string, dec Decision) error {
 	defer d.mu.Unlock()
 	if d.set {
 		err := fmt.Errorf("responder called %s after a decision was already recorded", name)
-		if d.conflictErr == nil {
-			d.conflictErr = err
+		if d.err == nil {
+			d.err = err
 		}
 		return err
 	}
@@ -166,22 +157,13 @@ func (d *decisionRecorder) record(name string, dec Decision) error {
 	return nil
 }
 
-// fail captures a rejected decision call (e.g. malformed arguments or an empty
-// answer). The call never becomes a decision. A rejection that precedes any
-// valid decision may be corrected by a later valid call; a rejection after a
-// decision was already recorded is fatal, like a conflicting decision.
+// fail captures the first handler-level failure (e.g. malformed arguments) so
+// Classify can surface it instead of fabricating a blank decision.
 func (d *decisionRecorder) fail(err error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.set {
-		if d.conflictErr == nil {
-			d.conflictErr = err
-		}
-		return err
-	}
-	d.rejected++
-	if d.invalidErr == nil {
-		d.invalidErr = err
+	if d.err == nil {
+		d.err = err
 	}
 	return err
 }
@@ -242,20 +224,11 @@ func (c *Classifier) Classify(ctx context.Context, agentMessage string) (Decisio
 	if resp != nil && resp.SessionID != "" {
 		c.sessionID = resp.SessionID
 	}
-	// Any decision call after a recorded decision is fatal: returning the
-	// earlier decision would let invocation order silently pick the winner.
-	if rec.conflictErr != nil {
-		return Decision{}, fmt.Errorf("responder tool call invalid: %w", rec.conflictErr)
-	}
-	// A rejected call is returned to the model as a tool error and does not end
-	// the turn, so the model may correct it. Only a valid decision recorded
-	// afterwards is used; without one, the first rejection is surfaced.
-	if rec.invalidErr != nil {
-		if !rec.set {
-			return Decision{}, fmt.Errorf("responder tool call invalid: %w", rec.invalidErr)
-		}
-		slog.WarnContext(ctx, "responder recovered from rejected decision calls",
-			"rejected_calls", rec.rejected)
+	// A handler-level failure (malformed tool arguments, or the model calling
+	// more than one decision tool) takes precedence: surfacing it as an error
+	// is more useful than silently returning a possibly-bogus decision.
+	if rec.err != nil {
+		return Decision{}, fmt.Errorf("responder tool call invalid: %w", rec.err)
 	}
 	if err != nil {
 		if rec.set {

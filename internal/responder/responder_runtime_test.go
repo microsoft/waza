@@ -231,9 +231,10 @@ func TestResponderTerminalRuntime(t *testing.T) {
 }
 
 // The SDK returns a rejected terminal call to the model and continues the
-// turn, so a later valid decision in the same Classify must be used, while a
-// rejection after a recorded decision stays fatal. Calls in one batch are not
-// sequenced by the runtime, so either order of a batched pair is admissible.
+// turn, so the model may issue a valid decision in a later round. The tool
+// invocation does not identify its model round, so that retry cannot be
+// distinguished from a valid call in the same batch; any rejection fails the
+// classification deterministically.
 func TestResponderRejectedDecisionRuntime(t *testing.T) {
 	cli := responderRuntimeCLI(t)
 	call := func(id, name, args string) map[string]any {
@@ -241,17 +242,16 @@ func TestResponderRejectedDecisionRuntime(t *testing.T) {
 	}
 	empty := call("empty", toolRespond, `{"answer":""}`)
 	valid := call("valid", toolRespond, `{"answer":"synthetic answer"}`)
+	const wantErr = "responder tool call invalid: responder_reply called with empty answer"
 	for _, tc := range []struct {
 		name         string
 		rounds       [][]any
-		want         Decision
-		wantErr      string
 		wantCalls    int32
 		wantRequests int32
 	}{
-		{"rejected then valid", [][]any{{empty}, {valid}}, Decision{Kind: DecisionReply, Answer: "synthetic answer"}, "", 2, 2},
-		{"rejected then text", [][]any{{empty}, nil}, Decision{}, "responder tool call invalid: responder_reply called with empty answer", 1, 2},
-		{"batched valid and rejected", [][]any{{valid, empty}}, Decision{}, "responder tool call invalid: responder_reply called with empty answer", 2, 0},
+		{"rejected then valid", [][]any{{empty}, {valid}}, 2, 2},
+		{"rejected then text", [][]any{{empty}, nil}, 1, 2},
+		{"batched valid and rejected", [][]any{{valid, empty}}, 2, 0},
 	} {
 		for _, phase := range []string{"initial", "resumed"} {
 			t.Run(tc.name+"/"+phase, func(t *testing.T) {
@@ -325,18 +325,10 @@ func TestResponderRejectedDecisionRuntime(t *testing.T) {
 					t.Logf("model requests=%d, decision callbacks=%d", requests.Load(), callbacks.Load())
 					require.Equal(t, tc.wantCalls, callbacks.Load(), "every synthetic decision call must reach the real recorder")
 					if tc.wantRequests > 0 {
-						require.Equal(t, tc.wantRequests, requests.Load(), "the SDK must continue after the rejection and stop after a valid decision")
+						require.Equal(t, tc.wantRequests, requests.Load(), "the SDK must continue after the rejection and stop after a decision or text")
 					}
-					if tc.name == "batched valid and rejected" && err == nil {
-						require.Equal(t, Decision{Kind: DecisionReply, Answer: "synthetic answer"}, d, "a rejection may be corrected only when it was recorded first")
-						continue
-					}
-					require.Equal(t, tc.want, d)
-					if tc.wantErr == "" {
-						require.NoError(t, err)
-					} else {
-						require.EqualError(t, err, tc.wantErr)
-					}
+					require.Equal(t, Decision{}, d)
+					require.EqualError(t, err, wantErr)
 				}
 				require.Len(t, exec.calls, turns)
 			})

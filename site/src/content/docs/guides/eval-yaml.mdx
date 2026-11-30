@@ -989,14 +989,11 @@ Each successful decision tool ends the responder's classification turn without
 another model round. This does not discard conflicting calls that were already
 issued: multiple decisions in one classification still fail the run.
 
-A malformed decision call, such as `responder_reply` with an empty answer or
-`responder_abstain` with an empty reason, is rejected and never becomes a
-decision. The rejection is returned to the responder model as a tool error;
-because only a successful decision ends the turn, the model may correct the call
-within the same classification. A valid decision recorded afterwards is used,
-and a warning logs the number of rejected calls. A rejected call made after a
-valid decision is still an error. If the classification ends without a valid
-decision, the run fails with the first rejection, for example
+A malformed decision call, such as `responder_reply` with an empty answer, is
+rejected and never becomes a decision. It fails the classification even if the
+responder model later issues a valid decision, because the runtime does not
+identify whether that call is a retry or part of the same parallel batch. The
+run reports the rejection, for example
 `responder tool call invalid: responder_reply called with empty answer`.
 
 #### Complete multi-turn example
