@@ -27,6 +27,7 @@ type releaseStep struct {
 	Uses             string
 	If               string
 	ContinueOnError  bool   `yaml:"continue-on-error"`
+	TimeoutMinutes   int    `yaml:"timeout-minutes"`
 	WorkingDirectory string `yaml:"working-directory"`
 	Env              map[string]string
 	With             map[string]string
@@ -1616,6 +1617,7 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 		"runner-reference":  "",
 		"release-cli":       "ubuntu-latest",
 		"release-extension": "ubuntu-latest",
+		"registry-sync":     "ubuntu-latest",
 		"native-smoke":      "",
 	}
 	testReleaseRunnerContracts(t, source, expectedRunners, validateTagRelease)
@@ -1699,7 +1701,8 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
 		"Verify selected Extensions Kit contract", "Sync Version Files", "Build Extension", "Pack Extension",
 		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Create Release PR",
+		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance",
+		"Prepare registry-sync handoff", "Upload registry-sync handoff",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1709,13 +1712,16 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 	if err := validateExtensionTail(releaseSteps(extension)); err != nil {
 		t.Fatal(err)
 	}
+	if err := validateRegistrySync(workflow); err != nil {
+		t.Fatal(err)
+	}
 	testReleaseDashboardMutations(t, source, "release-extension", validateTagRelease)
 	testExtensionProvenance(t, releaseSteps(extension)["Record extension artifact provenance"].Run)
 	testReleaseVersionMutations(t, source, "release-extension", "", validateTagRelease)
 
 	smoke := workflow.Jobs["native-smoke"]
 	if smoke.Uses != "./.github/workflows/native-package-smoke.yml" ||
-		!reflect.DeepEqual(smoke.Needs, []string{"setup-version", "qualification", "release-cli", "release-extension"}) ||
+		!reflect.DeepEqual(smoke.Needs, []string{"setup-version", "qualification", "release-cli", "release-extension", "registry-sync"}) ||
 		smoke.With["source_sha"] != "${{ github.sha }}" ||
 		smoke.With["version"] != "${{ needs.setup-version.outputs.version }}" ||
 		smoke.With["package_run_attempt"] != "${{ needs.qualification.outputs.evidence_run_attempt }}" ||
@@ -2386,6 +2392,7 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 		"runner-reference":  "",
 		"release-cli":       "ubuntu-latest",
 		"release-extension": "ubuntu-latest",
+		"registry-sync":     "ubuntu-latest",
 		"native-smoke":      "",
 	}); err != nil {
 		return err
@@ -2488,7 +2495,7 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 
 	extension := workflow.Jobs["release-extension"]
 	if !reflect.DeepEqual(extension.Needs, []string{"setup-version", "qualification", "runner-reference"}) ||
-		extension.TimeoutMinutes <= 0 ||
+		extension.TimeoutMinutes != 45 ||
 		extension.Env["VERSION"] != "${{ needs.setup-version.outputs.version }}" ||
 		extension.Env["RELEASE_DASHBOARD_MANIFEST_SHA256"] != dashboardManifestOutput {
 		return fmt.Errorf("extension release must wait for qualification and consume exact version and dashboard identities")
@@ -2499,7 +2506,8 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
 		"Verify selected Extensions Kit contract", "Sync Version Files", "Build Extension", "Pack Extension",
 		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Create Release PR",
+		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance",
+		"Prepare registry-sync handoff", "Upload registry-sync handoff",
 	}); err != nil {
 		return err
 	}
@@ -2508,6 +2516,9 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 		return err
 	}
 	if err := validateExtensionTail(extensionSteps); err != nil {
+		return err
+	}
+	if err := validateRegistrySync(workflow); err != nil {
 		return err
 	}
 	if extensionSteps["Require exact validated source"].Run != releaseSourceCheck ||
@@ -2534,7 +2545,7 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 
 	smoke := workflow.Jobs["native-smoke"]
 	if smoke.Uses != "./.github/workflows/native-package-smoke.yml" ||
-		!reflect.DeepEqual(smoke.Needs, []string{"setup-version", "qualification", "release-cli", "release-extension"}) ||
+		!reflect.DeepEqual(smoke.Needs, []string{"setup-version", "qualification", "release-cli", "release-extension", "registry-sync"}) ||
 		smoke.With["source_sha"] != "${{ github.sha }}" ||
 		smoke.With["version"] != "${{ needs.setup-version.outputs.version }}" ||
 		smoke.With["package_run_attempt"] != "${{ needs.qualification.outputs.evidence_run_attempt }}" ||
@@ -2617,7 +2628,8 @@ func validateTagRelease(source []byte) error {
 		"Verify selected Extensions Kit contract",
 		"Sync Version Files", "Build Extension", "Pack Extension",
 		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Create Release PR"}); err != nil {
+		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance",
+		"Prepare registry-sync handoff", "Upload registry-sync handoff"}); err != nil {
 		return err
 	}
 	buildSteps := releaseSteps(build)

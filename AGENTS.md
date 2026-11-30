@@ -511,9 +511,13 @@ reads the candidate version from that commit's `version.txt`; there is no
 separate manual version to update. Dispatch for the exact current `main` SHA
 and tag only that qualified commit. Any later source change invalidates that evidence.
 Inspect each publisher and its artifacts independently: a failed overall
-workflow can follow successful external publication. If the workflow did not
-create the registry-sync PR because policy denied permission, open it manually
-from the pushed `release/vX.Y.Z` branch. Before any retry, inspect existing
+workflow can follow successful external publication. For policy-denied
+registry-sync PR creation, follow the run/attempt-bound handoff artifact while
+the separate Registry sync PR job waits; preserve its exact head/body and use
+an authorized account, never credentials in Actions. Timeout or API/identity
+failure remains a failed release. Retry only the verifier after inspection,
+not publication. See [the handoff procedure](docs/RELEASE.md#policy-restricted-registry-sync-handoff).
+Before any retry, inspect existing
 tags, releases, registry state, and artifacts; do not assume a rerun is safe.
 If native smoke was skipped, dispatch native-platform evidence separately and
 describe a same-source rebuild as such, not as testing the published bytes.
