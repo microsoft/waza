@@ -3,10 +3,13 @@ title: "Waza v0.42.1: close the dogfood loop"
 description: A focused hotfix for task generation, explicit output paths, token formats, trigger reports and generated CI.
 ---
 
-**Release candidate.** First prepared November 23, 2026; the hotfix source
-merged to `main` on November 29, 2026. Publication and package verification
-are pending; the [download reference](../../reference/releases/) retains the
-latest verified published version.
+**Published November 30, 2026.** First prepared November 23, 2026; the
+hotfix source merged to `main` on November 29, 2026. The standalone release is
+available at the [v0.42.1 release](https://github.com/microsoft/waza/releases/tag/v0.42.1),
+from tag commit `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`.
+Qualification succeeded in [run 46334042587](https://github.com/microsoft/waza/actions/runs/46334042587);
+the CLI, runner image and extension were published by
+[run 46339374353](https://github.com/microsoft/waza/actions/runs/46339374353).
 
 Dogfooding v0.42.0 exposed a familiar gap: a command can finish its model call
 and still fail the workflow around it. This patch focuses on that last mile,
@@ -30,9 +33,10 @@ summarizes the dogfood lessons and upgrade considerations.
 | [Dependency patch PR #1103](https://github.com/microsoft/waza/pull/1103) | Update `go-jose/v4` from 4.1.4 to 4.1.6 for GHSA-mgcc-cww5-fp2q. |
 | [Copilot SDK v2 #1117](https://github.com/microsoft/waza/issues/1117), [PR #1118](https://github.com/microsoft/waza/pull/1118) | Move from `github.com/github/copilot-sdk/go` v1.0.34 and bundled CLI 1.0.112 to `github.com/microsoft/copilot-sdk/go/v2` v2.0.1 and bundled CLI 1.0.114, preserving result and policy contracts except for the protocol-4 requirement and four omitted `models --json` billing fields described below. |
 
-Every pull request in this table has merged. The hotfix source frontier is
-merged `main` `9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`; use the
-[source comparison](https://github.com/microsoft/waza/compare/v0.42.0..9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46)
+Every pull request in this table has merged. The hotfix source scope merged
+through `main` commit `9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`; the qualified
+and published source frontier is tag commit `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`. Use the
+[source comparison](https://github.com/microsoft/waza/compare/v0.42.0..9375fbd6e56d723da9a23adc1a67a20a99ba06b0)
 and [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md)
 for the complete change history. Merged source is not evidence of candidate
 qualification or publication. Issue
@@ -41,8 +45,8 @@ deferred authenticated SDK validation described below.
 
 ## Upgrade deliberately
 
-Once publication is verified, upgrade a standalone installation with
-`waza update`. For the azd extension, check `azd waza --version` independently:
+Upgrade the standalone installation with `waza update`. For the azd extension,
+check `azd waza --version` independently:
 its package publication and registry synchronization are separate from the
 standalone release.
 
@@ -61,8 +65,8 @@ the upstream migration notes before upgrading.
 ### Copilot SDK v2 migration
 
 The SDK migration merged in
-[PR #1118](https://github.com/microsoft/waza/pull/1118) and reaches users only
-once v0.42.1 is published. Waza keeps launching the bundled Copilot CLI as a
+[PR #1118](https://github.com/microsoft/waza/pull/1118) and is included in
+published v0.42.1. Waza keeps launching the bundled Copilot CLI as a
 separate process rather than adopting the v2 SDK's in-process default, and it
 still refuses to fall back to a CLI found on `PATH`.
 A custom Copilot CLI supplied through `COPILOT_CLI_PATH` must speak protocol 4.
@@ -89,16 +93,48 @@ passed the required Linux, Windows and lint checks with a guarded offline
 runtime, and
 [native-platform run 46322595806](https://github.com/microsoft/waza/actions/runs/46322595806)
 smoke-tested candidate packages built from that source. Those are not the
-distributed release bytes. Authenticated session create/resume and live
-evaluation on the final source were explicitly deferred and remain unverified.
-An earlier preliminary single-turn live run does not establish them for the
-final source.
+distributed release bytes. The release run skipped native package smoke.
+Separately dispatched [native-platform run 46344724308](https://github.com/microsoft/waza/actions/runs/46344724308)
+succeeded as a same-source rebuild of the tagged source only; it did not test
+the published bytes. Publication or checksums alone do not prove
+execution on every platform.
+Authenticated session create/resume and live evaluation on the final source
+were explicitly deferred and remain unverified. An earlier preliminary
+single-turn live run does not establish them for the final source.
 
 ## What verification establishes
 
-The [release procedure](https://github.com/microsoft/waza/blob/main/docs/RELEASE.md)
-requires qualification of the exact reviewed source before tagging. Published
-binary and extension checks must use the actual distributed bytes, not a
-same-source rebuild. Checksums establish artifact identity, not execution.
-Native smoke results, authenticated dogfood results and registry availability
-must be reported separately, including any unavailable evidence.
+The exact source was qualified before tagging in
+[run 46334042587](https://github.com/microsoft/waza/actions/runs/46334042587).
+The [release run](https://github.com/microsoft/waza/actions/runs/46339374353)
+published six standalone binaries with per-file checksums and source-SHA
+sidecars, `checksums.txt`, assurance JSON/MDX and the evidence archive.
+The downloaded Windows AMD64 binary's hash matches, `--version` prints
+`0.42.1`, and `gh attestation verify` binds it to
+`9375fbd6e56d723da9a23adc1a67a20a99ba06b0` and `refs/tags/v0.42.1`.
+This is not a full published-byte native smoke test.
+
+The runner image `ghcr.io/microsoft/waza-runner-reference:v0.42.1` was published
+with digest `sha256:0d418b273fe0bc8d4c349689ca7ae2256a0dc969df97df446c7c9d0140a2033a`.
+Image publication alone is not independent public-digest acceptance.
+
+The [azd extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.1)
+is also published, with seven assets; all six registry checksums match the
+downloaded archives. Extension publication and provenance succeeded, but
+enterprise policy denied the Actions token permission to create the registry
+PR. [Release-sync PR #1137](https://github.com/microsoft/waza/pull/1137) was
+opened manually with the generated entry and merged to `main` as
+[`c362460f6ccab008909235546a83d05454cf1ab7`](https://github.com/microsoft/waza/commit/c362460f6ccab008909235546a83d05454cf1ab7); the registry on `main` lists `0.42.1`.
+The source URL follows `main`, so installed extensions may still need updating.
+
+Pages deployment completed: the documented fallback
+[run 46344715064](https://github.com/microsoft/waza/actions/runs/46344715064)
+succeeded, and the main-push deploy
+[run 46419725766](https://github.com/microsoft/waza/actions/runs/46419725766)
+for `c362460f` succeeded, after which the live getting-started and release
+reference pages showed `0.42.1`. This article is published to the site only
+after its own documentation change merges. Published-byte native smoke results
+and authenticated dogfood results remain separate and unavailable.
+
+See the [release and download reference](../../reference/releases/) for
+standalone binaries and current extension installation guidance.

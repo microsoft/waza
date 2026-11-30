@@ -7,16 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.42.1] - 2026-11-29
+## [0.42.1] - 2026-11-30
 
-Hotfix candidate; qualification and publication are pending. This entry covers
-the v0.42.1 hotfix scope merged through `main` commit
+Published November 30, 2026 from qualified tag commit `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`.
+Qualification run [46334042587](https://github.com/microsoft/waza/actions/runs/46334042587) succeeded;
+publication run [46339374353](https://github.com/microsoft/waza/actions/runs/46339374353)
+published the CLI, runner image and extension. The extension job failed only
+when policy denied automated PR creation; [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137)
+was opened manually with the generated registry entry and merged as `main` commit
+`c362460f6ccab008909235546a83d05454cf1ab7`. Pages deployment runs
+[46344715064](https://github.com/microsoft/waza/actions/runs/46344715064) (fallback) and
+[46419725766](https://github.com/microsoft/waza/actions/runs/46419725766) (main push) succeeded. The release skipped native package smoke;
+[run 46344724308](https://github.com/microsoft/waza/actions/runs/46344724308)
+succeeded as a separate same-source rebuild only, not execution of published bytes.
+This entry covers the v0.42.1 hotfix scope merged through `main` commit
 `9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`, compared with published v0.42.0
 (`0dffb882834bedd3c798ca9d2917a2bf20b353cf`). See the
 [release article](site/src/content/docs/releases/v0-42-1.mdx),
 [repository blog](docs/blog/v0.42.1-hotfix.md) and
 [download reference](site/src/content/docs/reference/releases.mdx) for scope,
-migration and verified publication state.
+migration, registry status and verification caveats. Standalone publication
+does not itself establish native execution, authenticated validation, azd
+extension publication or registry synchronization.
 
 ### Fixed
 
@@ -47,7 +59,7 @@ migration and verified publication state.
   `RandReader`; affected embedders should review upstream migration notes.
 - **Copilot runtime dependencies** — Migrate to the Copilot Go SDK v2 module `github.com/microsoft/copilot-sdk/go/v2`; Go SDK to `2.0.1` and bundled CLI to `1.0.114` (#1117). Session policy, provider, permission, and evaluation-result contracts are preserved. External `COPILOT_CLI_PATH` runtimes must support protocol 4; protocol-3 runtimes are rejected before session creation. `models --json` omits four optional fields no longer reported upstream: `billing.tokenPrices.cachePrice`, `billing.tokenPrices.contextMax`, `billing.tokenPrices.longContext.cachePrice`, and `billing.tokenPrices.longContext.contextMax`; missing values are not synthesized.
   **Validation limitation:** Authenticated create/resume and live evaluation on
-  the final candidate remain unverified. Evidence consists of offline checks and
+  the final source remain unverified. Evidence consists of offline checks and
   one earlier preliminary single-turn live run; final-head authenticated
   validation is deferred.
 
