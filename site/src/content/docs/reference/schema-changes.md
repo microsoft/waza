@@ -365,9 +365,13 @@ Requires a build containing fix #898; not in published v0.41.0.
   invent object fields for free-form tools; empty typed fields are not evidence
   that the original arguments were empty. Valid strings produce no format warning;
   other projection failures log tool identity without argument values or decoder
-  error text. Structured arguments keep their existing best-effort projection:
-  fields that decode successfully remain available to `tool_constraint` graders
-  even when another field is invalid, including after saving and regrading.
+  error text. Structured arguments keep their existing best-effort projection,
+  including successfully decoded known fields such as `path` when another field
+  is invalid. The digest does not serialize unknown tool-specific keys;
+  `tool_constraint` regrading reads that digest, not the canonical argument bag,
+  so unknown-key constraints can differ between live and saved-result grading.
+  This pre-existing limitation is tracked in [#1153](https://github.com/microsoft/waza/issues/1153).
+  Original arguments remain recorded in `tool_events[].args`.
   This logging protection does not redact saved artifacts.
 - Bumped `results.json` `schemaVersion` default to `1.1`. Readers accept `1.0` and `1.1` interchangeably (same major).
 
