@@ -659,7 +659,7 @@ function claimsUnsupportedEvaluationPass(text) {
   const evaluation = /\b(?:evaluation|live run|create\/resume)\b/i;
   const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green)\b/i;
   const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not|never)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/gi;
-  const referencedSuccess = /\b(?:it|(?:that|this)\s+(?:evaluation|run))\s+(?:(?:has|was|is)\s+)?(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/i;
+  const referencedSuccess = /\b(?:it|(?:that|this)\s+(?:evaluation|run))\s+(?:(?:has|was|is|did|does|do)\s+)?(?:(?:\w+ly|also)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/i;
 
   return sentences.some((sentence, index) => {
     const positiveSentence = sentence.replace(negatedSuccess, '');
@@ -746,6 +746,11 @@ for (const path of hotfixCandidateNotes) {
       claimsUnsupportedEvaluationPass('A live evaluation was run on Linux. It passed.'),
       true,
       `${path}: an explicit pronoun continuation must inherit the prior evaluation context`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('A live evaluation was run on Linux. It also passed.'),
+      true,
+      `${path}: an adverbial success continuation must retain its evaluation context`,
     );
     assert.equal(
       claimsUnsupportedEvaluationPass('The live evaluation on Linux was not successful.'),
