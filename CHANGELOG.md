@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error (for example a failed send or timeout) are recorded as execution
   errors with the response diagnostic, rather than as observed true negatives
   or positives. Error results retain observed output, transcript, tool calls
-  and session ID, and `--suggest` describes them as inconclusive. Trigger
+  and session ID, and `--suggest` describes them as inconclusive; the
+  deterministic non-Copilot suggestion report lists their diagnostics
+  separately instead of counting them as routing failures. Trigger
   accuracy for affected runs is corrected downward, so a `trigger_accuracy`
   threshold can now fail where it previously passed falsely; default exit
   policy is otherwise unchanged (#1133).
