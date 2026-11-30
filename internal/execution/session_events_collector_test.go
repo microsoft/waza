@@ -30,7 +30,8 @@ func TestSessionEventsCollectorToolArgumentProjection(t *testing.T) {
 		{name: "absent"},
 		{name: "structured", args: map[string]any{"path": "report.txt", "query": "PRIVATE_QUERY_CANARY"},
 			want: models.ToolCallArgs{Path: "report.txt", Extra: map[string]any{"query": "PRIVATE_QUERY_CANARY"}}},
-		{name: "malformed structured", args: map[string]any{"path": "PRIVATE_PATH_CANARY", "command": []any{"PRIVATE_COMMAND_CANARY"}}, warn: true},
+		{name: "malformed structured", args: map[string]any{"path": "PRIVATE_PATH_CANARY", "command": []any{"PRIVATE_COMMAND_CANARY"}},
+			want: models.ToolCallArgs{Path: "PRIVATE_PATH_CANARY"}, warn: true},
 		{name: "unexpected array", args: []any{"PRIVATE_ARRAY_CANARY"}, warn: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
