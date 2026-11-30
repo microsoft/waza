@@ -1001,7 +1001,9 @@ func TestPublishedReleaseWorkflowSmokesVerifiedReleaseAssets(t *testing.T) {
 		"sidecar mismatch": func(root string) {
 			write(filepath.Join(root, "cli", "waza-darwin-arm64.sha256"), strings.Repeat("0", 64)+"  waza-darwin-arm64\n")
 		},
-		"other source": func(root string) { write(filepath.Join(root, "cli", "waza-linux-amd64.source-sha.txt"), testRevision+"\n") },
+		"other source": func(root string) {
+			write(filepath.Join(root, "cli", "waza-linux-amd64.source-sha.txt"), testRevision+"\n")
+		},
 		"unlisted binary": func(root string) {
 			edit(filepath.Join(root, "cli", "checksums.txt"), func(s string) string {
 				return strings.Replace(s, "  waza-windows-amd64.exe\n", "  waza-windows-amd64\n", 1)
