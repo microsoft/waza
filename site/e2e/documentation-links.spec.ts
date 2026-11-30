@@ -82,17 +82,18 @@ test('all built internal page routes, fragments and image assets resolve under t
   expect(failures).toEqual([]);
 });
 
-test('candidate release article distinguishes merged source from unverified SDK evidence', async ({ page }) => {
+test('published release article distinguishes package publication from unverified SDK evidence', async ({ page }) => {
   const response = await page.goto('/waza/releases/v0-42-1/');
   expect(response?.status()).toBe(200);
   const article = page.locator('main');
-  await expect(article).toContainText('Release candidate. First prepared November 23, 2026; the hotfix source merged to main on November 29, 2026.');
-  await expect(article).toContainText('Publication and package verification are pending');
+  await expect(article).toContainText(/Published [A-Z][a-z]+ \d{1,2}, 2026\./);
+  await expect(article).not.toContainText(/Publication and package verification are pending|Release candidate/);
   await expect(article.getByRole('heading', { name: 'Copilot SDK v2 migration', exact: true })).toBeVisible();
-  await expect(article).toContainText('reaches users only once v0.42.1 is published.');
-  await expect(article).toContainText('The hotfix source frontier is merged main 9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46');
+  await expect(article).toContainText('is included in published v0.42.1.');
+  await expect(article).toContainText(/The qualified and published source frontier is tag commit [0-9a-f]{40}/);
+  await expect(article).not.toContainText('{{');
   await expect(article.getByRole('link', { name: 'source comparison', exact: true }))
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/compare/v0.42.0..9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46');
+    .toHaveAttribute('href', /^https:\/\/github\.com\/microsoft\/waza\/compare\/v0\.42\.0\.\.[0-9a-f]{40}$/);
   await expect(article).toContainText('A custom Copilot CLI supplied through COPILOT_CLI_PATH must speak protocol 4.');
   await expect(article).toContainText('Protocol-3 runtimes, including CLI 1.0.85, fail at startup before a session is created.');
   for (const field of [
@@ -125,22 +126,46 @@ test('candidate release article distinguishes merged source from unverified SDK 
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/actions/runs/46322595834');
   await expect(article.getByRole('link', { name: 'native-platform run 46322595806', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/actions/runs/46322595806');
+  const runLinks = article.locator('a[href*="/actions/runs/"]');
+  await expect(runLinks).toHaveCount(4);
+  for (let index = 0; index < await runLinks.count(); index++) {
+    await expect(runLinks.nth(index)).toHaveAttribute('href', /^https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/\d+$/);
+  }
 });
 
-test('v0.42.0 downloads retain navigation to the published release article', async ({ page }) => {
+test('published v0.42.1 is current and verified v0.42.0 downloads remain historical', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');
-  await expect(main).toContainText('Released: November 21, 2026.');
-  await expect(main).toContainText('Current published standalone release: v0.42.0');
+  await expect(main).toContainText('Current published standalone release: v0.42.1');
+  await expect(main).not.toContainText('{{');
+  await expect(main).toContainText('v0.42.0 Download Binaries (Historical)');
+  await expect(main.getByRole('link', { name: 'standalone release', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/v0.42.1');
+  await expect(main.getByRole('link', { name: 'checksums.txt', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/download/v0.42.1/checksums.txt');
   await expect(main.locator('a[href*="/releases/download/v0.42.0/waza-"]')).toHaveCount(6);
+  await main.getByRole('link', { name: 'Waza v0.42.1: close the dogfood loop', exact: true }).click();
+  await expect(page).toHaveURL(/\/waza\/releases\/v0-42-1\/$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.1: close the dogfood loop');
+  await expect(page.locator('main')).toContainText(/Published [A-Z][a-z]+ \d{1,2}, 2026/);
+  await expect(page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.42.1', exact: true })).toBeVisible();
+  await page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.42.1', exact: true }).click();
+  await expect(page).toHaveURL(/\/waza\/releases\/v0-42-1\/$/);
+  await page.locator('main').getByRole('link', { name: 'release and download reference', exact: true }).click();
+  await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
+  await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.1');
+});
+
+test('historical v0.42.0 downloads retain their published release article', async ({ page }) => {
+  await page.goto('/waza/reference/releases/');
+  const main = page.locator('main');
+  await expect(main).toContainText('Current published standalone release: v0.42.1');
   await main.getByRole('link', { name: 'Waza v0.42.0: verifiable production integration', exact: true }).click();
   await expect(page).toHaveURL(/\/waza\/releases\/v0-42-0\/$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.0: verifiable production integration');
   await expect(page.locator('main')).toContainText('Released November 21, 2026.');
   await expect(page.locator('main')).toContainText('Native sandbox provider work');
   await expect(page.locator('main')).toContainText('Managed-KMS signing is unavailable (exit 5)');
-  await page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.42.0', exact: true }).click();
-  await expect(page).toHaveURL(/\/waza\/releases\/v0-42-0\/$/);
   await page.locator('main').getByRole('link', { name: 'current published standalone and azd releases', exact: true }).click();
   await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
 });
@@ -148,7 +173,7 @@ test('v0.42.0 downloads retain navigation to the published release article', asy
 test('current downloads retain the historical v0.41.0 publication record', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');
-  await expect(main).toContainText('Current published standalone release: v0.42.0');
+  await expect(main).toContainText('Current published standalone release: v0.42.1');
   const downloads = main.locator('a[href*="/releases/download/v0.42.0/waza-"]');
   await expect(downloads).toHaveCount(6);
   await main.getByRole('link', { name: 'Waza v0.41.0: recover durable work, keep the evidence', exact: true }).click();
@@ -169,7 +194,7 @@ test('current downloads retain the historical v0.41.0 publication record', async
 
 test('beginner learning order and published release availability are visible', async ({ page }) => {
   await page.goto('/waza/');
-  await expect(page.locator('main')).toContainText('New in v0.42.0');
+  await expect(page.locator('main')).toContainText('New in v0.42.1');
   await expect(page.locator('main')).not.toContainText('New in v0.41.0');
   await expect(page.locator('main')).not.toContainText('building upcoming main');
   await page.goto('/waza/quick-start/');
@@ -177,7 +202,7 @@ test('beginner learning order and published release availability are visible', a
   for (const name of ['Concepts and Learning Path', 'Project Configuration', 'Statistical Fields']) {
     await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   }
-  await expect(page.locator('main')).toContainText('Published standalone v0.42.0');
+  await expect(page.locator('main')).toContainText('Published standalone v0.42.1');
   await expect(page.locator('main')).toContainText('no source build is required');
   await expect(page.locator('main')).toContainText('If you prefer to build from source');
   await expect(page.locator('main')).toContainText('expect exit 1');

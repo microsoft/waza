@@ -7,16 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.42.1] - 2026-11-29
+<!-- POST-PUBLICATION DRAFT: Fill placeholders from verified release evidence before merging. -->
+## [0.42.1] - {{PUBLICATION_DATE_ISO}}
 
-Hotfix candidate; qualification and publication are pending. This entry covers
-the v0.42.1 hotfix scope merged through `main` commit
-`9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`, compared with published v0.42.0
+Published {{PUBLICATION_DATE}} from qualified tag commit `{{TAG_SHA}}`.
+Qualification run [{{QUALIFICATION_RUN_ID}}]({{QUALIFICATION_RUN_URL}}) and
+publication run [{{RELEASE_RUN_ID}}]({{RELEASE_RUN_URL}}) are recorded separately.
+This entry covers the v0.42.1 hotfix scope compared with published v0.42.0
 (`0dffb882834bedd3c798ca9d2917a2bf20b353cf`). See the
 [release article](site/src/content/docs/releases/v0-42-1.mdx),
 [repository blog](docs/blog/v0.42.1-hotfix.md) and
 [download reference](site/src/content/docs/reference/releases.mdx) for scope,
-migration and verified publication state.
+migration, registry status and verification caveats. Standalone publication
+does not itself establish native execution, authenticated validation, azd
+extension publication or registry synchronization.
 
 ### Fixed
 
@@ -47,7 +51,7 @@ migration and verified publication state.
   `RandReader`; affected embedders should review upstream migration notes.
 - **Copilot runtime dependencies** — Migrate to the Copilot Go SDK v2 module `github.com/microsoft/copilot-sdk/go/v2`; Go SDK to `2.0.1` and bundled CLI to `1.0.114` (#1117). Session policy, provider, permission, and evaluation-result contracts are preserved. External `COPILOT_CLI_PATH` runtimes must support protocol 4; protocol-3 runtimes are rejected before session creation. `models --json` omits four optional fields no longer reported upstream: `billing.tokenPrices.cachePrice`, `billing.tokenPrices.contextMax`, `billing.tokenPrices.longContext.cachePrice`, and `billing.tokenPrices.longContext.contextMax`; missing values are not synthesized.
   **Validation limitation:** Authenticated create/resume and live evaluation on
-  the final candidate remain unverified. Evidence consists of offline checks and
+  the final source remain unverified. Evidence consists of offline checks and
   one earlier preliminary single-turn live run; final-head authenticated
   validation is deferred.
 

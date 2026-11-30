@@ -123,11 +123,11 @@ Requires **Go 1.26+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended)
 locked dashboard dependencies and generates embedded assets before Go compilation:
 
 ```bash
-git clone --branch v0.42.0 https://github.com/microsoft/waza.git
+git clone --branch v0.42.1 https://github.com/microsoft/waza.git
 cd waza
 git lfs install
 git lfs pull
-make build VERSION=0.42.0
+make build VERSION=0.42.1
 ```
 
 In the pinned v0.42.0 checkout above, later builds reuse locked dependencies while

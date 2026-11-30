@@ -7,6 +7,10 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## Release articles
 
+[**Waza v0.42.1: close the dogfood loop**](../../releases/v0-42-1/)
+describes the published hotfix, Copilot SDK v2 compatibility limits, and the
+release's qualification, package, registry and native-validation evidence.
+
 [**Waza v0.42.0: verifiable production integration**](../../releases/v0-42-0/)
 describes the merged provenance, inventory, telemetry, budget, isolation,
 adapter and assurance contracts, evaluation fixes and migration limits.
@@ -37,21 +41,36 @@ is listed separately below.
 takes a closer look at `waza serve --lab`: finding failures, inspecting task
 evidence, comparing saved runs, and sharing reports.
 
-## Current published standalone release: v0.42.0
+## Current published standalone release: v0.42.1
 
-**Released:** November 21, 2026.
+<!-- POST-PUBLICATION DRAFT: Verify assets, URLs, source and run outcomes before merging. -->
+**Released:** {{PUBLICATION_DATE}}.
 
-The [standalone release](https://github.com/microsoft/waza/releases/tag/v0.42.0)
-is published, with six platform binaries and `checksums.txt`.
-The installers select published standalone releases, not unreleased main.
-Run `waza update` to upgrade an existing standalone installation.
-See the [full comparison](https://github.com/microsoft/waza/compare/v0.41.0...v0.42.0)
-and the [v0.42.0 changelog entry](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0420---2026-11-21).
-The release assets expose GitHub-computed SHA-256 digests in
-[checksums.txt](https://github.com/microsoft/waza/releases/download/v0.42.0/checksums.txt);
-publication does not by itself establish execution on every platform.
-Unlike the historical v0.40.1 tags, the `v0.42.0` tag carries `0.42.0` in
-`version.txt` and `extension.yaml`.
+The [standalone release]({{STANDALONE_RELEASE_URL}}) is published from tag
+`v0.42.1`, which resolves to `{{TAG_SHA}}`. The verified release includes the
+six platform binaries and [checksums.txt]({{CHECKSUMS_URL}}). The installers
+select published standalone releases, not unreleased main. Run `waza update` to
+upgrade an existing standalone installation.
+See the [full comparison](https://github.com/microsoft/waza/compare/v0.42.0...{{TAG_SHA}})
+and the [v0.42.1 changelog entry](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0421---{{PUBLICATION_DATE_ISO}}).
+The qualification run was [{{QUALIFICATION_RUN_ID}}]({{QUALIFICATION_RUN_URL}});
+the publication run was [{{RELEASE_RUN_ID}}]({{RELEASE_RUN_URL}}). Checksums
+establish artifact identity, not execution; publication does not
+by itself establish execution on every platform.
+
+The earlier candidate package smoke test
+[run 46322595806](https://github.com/microsoft/waza/actions/runs/46322595806)
+does not establish that the distributed v0.42.1 bytes execute. Any smoke test
+of published bytes is reported separately at
+[{{PUBLISHED_NATIVE_SMOKE_RUN_ID}}]({{PUBLISHED_NATIVE_SMOKE_RUN_URL}}).
+Authenticated session create/resume and live evaluation on the final source
+remain unverified unless separately demonstrated; standalone publication alone
+does not establish them.
+
+The azd extension and registry have independent publication and synchronization
+steps. Publishing this standalone release does not update the extension or its
+registry; use the last independently verified extension and registry versions
+shown below until their own release evidence is confirmed.
 
 ## v0.42.0 qualification and publication boundaries
 
@@ -192,21 +211,21 @@ Their opt-in, platform, and evidence boundaries still apply.
 Build the tagged release source with **Go 1.26+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**:
 
 ```bash
-git clone --branch v0.42.0 https://github.com/microsoft/waza.git
+git clone --branch v0.42.1 https://github.com/microsoft/waza.git
 cd waza
 git lfs install
 git lfs pull
-make build VERSION=0.42.0
+make build VERSION=0.42.1
 ./waza --version
 ```
 
 `make build` generates dashboard assets before embedding. Bare `go install`
 does not fetch LFS artifacts or build the dashboard.
 See [Quick Start](../../quick-start/) for offline validation before credentials.
-The `v0.42.0` tag carries `0.42.0` in `version.txt` and `extension.yaml`,
+The `v0.42.1` tag carries `0.42.1` in `version.txt` and `extension.yaml`,
 unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-The Makefile defaults to `VERSION=0.0.0-dev`; pass `VERSION=0.42.0`
+The Makefile defaults to `VERSION=0.0.0-dev`; pass `VERSION=0.42.1`
 for this source build. Official release binaries use the tag version injected
 with linker flags. This local version label does not verify asset publication
 or extension/registry availability.
@@ -295,9 +314,10 @@ out of scope.
 
 ---
 
-## Download Binaries
+## v0.42.0 Download Binaries (Historical)
 
-Pre-built binaries for all major platforms:
+These verified v0.42.0 binaries remain available for historical reference.
+Current v0.42.1 assets are linked from the published release above.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -314,6 +334,8 @@ separate smoke of these exact files on native runners for each OS and
 architecture. Releases up to v0.41.0 predate that smoke. See
 [Native Platform Evidence](https://github.com/microsoft/waza/blob/main/docs/RELEASE.md#native-platform-evidence)
 for the platform table and cadence.
+The [v0.42.0 checksums](https://github.com/microsoft/waza/releases/download/v0.42.0/checksums.txt)
+remain available with those historical binaries.
 
 ---
 
@@ -335,7 +357,7 @@ On Windows, use this command only from Git Bash, MSYS2, or Cygwin. If PowerShell
 irm https://raw.githubusercontent.com/microsoft/waza/main/install.ps1 | iex
 ```
 
-The installers choose the latest standalone `waza` CLI release, download the matching binary, verify the checksum, and install it. You can also download the Windows binary from the [standalone waza release](https://github.com/microsoft/waza/releases/tag/v0.42.0), rename it to `waza.exe`, and place it in a directory on your `PATH`.
+The installers choose the latest standalone `waza` CLI release, download the matching binary, verify the checksum, and install it. You can also download the Windows binary from the [standalone waza release]({{STANDALONE_RELEASE_URL}}), rename it to `waza.exe`, and place it in a directory on your `PATH`.
 
 </TabItem>
 </Tabs>

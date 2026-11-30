@@ -58,7 +58,7 @@ test('release links open the bounded runner guides under /waza', async ({ page }
 test('release separates standalone assets, extension sync and image acceptance', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');
-  await expect(main).toContainText('Current published standalone release: v0.42.0');
+  await expect(main).toContainText('Current published standalone release: v0.42.1');
   await expect(main).toContainText('azd extension artifact and registry sync are independent gates');
   await expect(main).toContainText('legacy multi-trial timeout issue #865');
   await expect(main).toContainText('post-v0.40.0 source behavior, not included in the published v0.40.0 artifacts');

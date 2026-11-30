@@ -3,10 +3,13 @@ title: "Waza v0.42.1: close the dogfood loop"
 description: A focused hotfix for task generation, explicit output paths, token formats, trigger reports and generated CI.
 ---
 
-**Release candidate.** First prepared November 23, 2026; the hotfix source
-merged to `main` on November 29, 2026. Publication and package verification
-are pending; the [download reference](../../reference/releases/) retains the
-latest verified published version.
+<!-- POST-PUBLICATION DRAFT: Fill placeholders from verified release evidence before merging. -->
+**Published {{PUBLICATION_DATE}}.** First prepared November 23, 2026; the
+hotfix source merged to `main` on November 29, 2026. The standalone release is
+available at [{{STANDALONE_RELEASE_URL}}]({{STANDALONE_RELEASE_URL}}), from
+tag `{{TAG_SHA}}`. Qualification was recorded in
+[run {{QUALIFICATION_RUN_ID}}]({{QUALIFICATION_RUN_URL}}), and publication in
+[run {{RELEASE_RUN_ID}}]({{RELEASE_RUN_URL}}).
 
 Dogfooding v0.42.0 exposed a familiar gap: a command can finish its model call
 and still fail the workflow around it. This patch focuses on that last mile,
@@ -30,9 +33,9 @@ summarizes the dogfood lessons and upgrade considerations.
 | [Dependency patch PR #1103](https://github.com/microsoft/waza/pull/1103) | Update `go-jose/v4` from 4.1.4 to 4.1.6 for GHSA-mgcc-cww5-fp2q. |
 | [Copilot SDK v2 #1117](https://github.com/microsoft/waza/issues/1117), [PR #1118](https://github.com/microsoft/waza/pull/1118) | Move from `github.com/github/copilot-sdk/go` v1.0.34 and bundled CLI 1.0.112 to `github.com/microsoft/copilot-sdk/go/v2` v2.0.1 and bundled CLI 1.0.114, preserving result and policy contracts except for the protocol-4 requirement and four omitted `models --json` billing fields described below. |
 
-Every pull request in this table has merged. The hotfix source frontier is
-merged `main` `9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`; use the
-[source comparison](https://github.com/microsoft/waza/compare/v0.42.0..9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46)
+Every pull request in this table has merged. The qualified and published
+source frontier is tag commit `{{TAG_SHA}}`; use the
+[source comparison](https://github.com/microsoft/waza/compare/v0.42.0..{{TAG_SHA}})
 and [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md)
 for the complete change history. Merged source is not evidence of candidate
 qualification or publication. Issue
@@ -41,8 +44,8 @@ deferred authenticated SDK validation described below.
 
 ## Upgrade deliberately
 
-Once publication is verified, upgrade a standalone installation with
-`waza update`. For the azd extension, check `azd waza --version` independently:
+Upgrade the standalone installation with `waza update`. For the azd extension,
+check `azd waza --version` independently:
 its package publication and registry synchronization are separate from the
 standalone release.
 
@@ -61,8 +64,8 @@ the upstream migration notes before upgrading.
 ### Copilot SDK v2 migration
 
 The SDK migration merged in
-[PR #1118](https://github.com/microsoft/waza/pull/1118) and reaches users only
-once v0.42.1 is published. Waza keeps launching the bundled Copilot CLI as a
+[PR #1118](https://github.com/microsoft/waza/pull/1118) and is included in
+published v0.42.1. Waza keeps launching the bundled Copilot CLI as a
 separate process rather than adopting the v2 SDK's in-process default, and it
 still refuses to fall back to a CLI found on `PATH`.
 A custom Copilot CLI supplied through `COPILOT_CLI_PATH` must speak protocol 4.
@@ -89,16 +92,20 @@ passed the required Linux, Windows and lint checks with a guarded offline
 runtime, and
 [native-platform run 46322595806](https://github.com/microsoft/waza/actions/runs/46322595806)
 smoke-tested candidate packages built from that source. Those are not the
-distributed release bytes. Authenticated session create/resume and live
-evaluation on the final source were explicitly deferred and remain unverified.
-An earlier preliminary single-turn live run does not establish them for the
-final source.
+distributed release bytes. The published package smoke result is recorded
+separately in [run {{PUBLISHED_NATIVE_SMOKE_RUN_ID}}]({{PUBLISHED_NATIVE_SMOKE_RUN_URL}});
+publication or checksums alone do not prove execution on every platform.
+Authenticated session create/resume and live evaluation on the final source
+were explicitly deferred and remain unverified. An earlier preliminary
+single-turn live run does not establish them for the final source.
 
 ## What verification establishes
 
-The [release procedure](https://github.com/microsoft/waza/blob/main/docs/RELEASE.md)
-requires qualification of the exact reviewed source before tagging. Published
-binary and extension checks must use the actual distributed bytes, not a
-same-source rebuild. Checksums establish artifact identity, not execution.
+The exact source was qualified before tagging in
+[run {{QUALIFICATION_RUN_ID}}]({{QUALIFICATION_RUN_URL}}); publication is
+recorded in [run {{RELEASE_RUN_ID}}]({{RELEASE_RUN_URL}}). The standalone
+release does not itself publish the azd extension or synchronize its registry.
+Published binary and extension checks must use the actual distributed bytes,
+not a same-source rebuild. Checksums establish artifact identity, not execution.
 Native smoke results, authenticated dogfood results and registry availability
 must be reported separately, including any unavailable evidence.

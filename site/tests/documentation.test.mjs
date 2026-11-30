@@ -20,8 +20,15 @@ const dashboardMediaInputs = [
   'web/e2e/runner-negotiation.spec.ts', '.github/workflows/web-ci.yml',
 ];
 const homepageInputs = [
-  'site/src/pages/index.astro', 'site/src/styles/home.css',
+  'site/src/pages/index.astro', 'site/src/styles/home.css', 'site/src/content/docs/quick-start.mdx',
   'site/src/content/docs/overview.mdx', 'site/e2e/homepage.spec.ts',
+];
+const postPublicationInputs = [
+  'docs/GUIDE.md', 'site/src/content/docs/getting-started.mdx',
+  'site/src/content/docs/concepts.mdx', 'site/src/content/docs/reference/cli.mdx',
+  'site/astro.config.mjs', 'site/tests/documentation.test.mjs',
+  'site/e2e/documentation-links.spec.ts', 'site/e2e/external-interoperability.spec.ts',
+  'site/e2e/runner-compatibility.spec.ts',
 ];
 const embeddedTargets = ['darwin_amd64', 'darwin_arm64', 'linux_amd64', 'linux_arm64', 'windows_amd64', 'windows_arm64'];
 const embeddedFiles = embeddedTargets.flatMap((target) => [
@@ -35,7 +42,7 @@ const releaseInputs = [
   'version.txt', 'extension.yaml', 'registry.json', 'go.mod', 'CHANGELOG.md',
   'internal/models/schema_version.go', ...embeddedFiles, ...embeddedAssets,
 ];
-const hotfixCandidateNotes = [
+const hotfixReleaseNotes = [
   'docs/blog/v0.42.1-hotfix.md',
   'site/src/content/docs/releases/v0-42-1.mdx',
 ];
@@ -357,7 +364,8 @@ function assertSiteDiscovery(workflow, inputs) {
 
 test('every catalog, release, homepage, Docker and dashboard media input enables PR site checks and the main push workflow', () => {
   assertSiteDiscovery(read('.github/workflows/site-ci.yml'),
-    [...Object.values(catalogInputs).flat(), ...releaseInputs, ...hotfixCandidateNotes, ...homepageInputs, ...dashboardMediaInputs,
+    [...Object.values(catalogInputs).flat(), ...releaseInputs, ...hotfixReleaseNotes,
+      'site/src/content/docs/reference/releases.mdx', ...postPublicationInputs, ...homepageInputs, ...dashboardMediaInputs,
       '.github/workflows/docker-ci.yml', serveCommandInput]);
 });
 
@@ -645,12 +653,25 @@ test('release articles are linked from Releases and retain their existing screen
   assert.match(article, /Fixture-backed native-profile view/);
 });
 
-test('the unpublished hotfix article stays out of shared release navigation', () => {
+test('published hotfix is the current release and is linked from shared navigation', () => {
   const article = read('site/src/content/docs/releases/v0-42-1.mdx');
-  assert.match(article, /^\*\*Release candidate\.\*\* First prepared November 23, 2026; the hotfix source\s+merged to `main` on November 29, 2026\./m);
-  assert.match(article, /Publication and package verification\s+are pending/);
-  assert.doesNotMatch(read('site/astro.config.mjs'), /Waza v0\.42\.1.*releases\/v0-42-1/);
-  assert.doesNotMatch(read('site/src/content/docs/reference/releases.mdx'), /v0\.42\.1: close the dogfood loop/);
+  const reference = read('site/src/content/docs/reference/releases.mdx');
+  const changelog = read('CHANGELOG.md');
+  assert.equal(publishedReleaseVersion(changelog, reference), '0.42.1');
+  assert.match(article, /^\*\*Published [A-Z][a-z]+ \d{1,2}, \d{4}\.\*\*/m);
+  assert.match(article, /qualified and published source frontier is tag commit `[0-9a-f]{40}`/);
+  assert.match(read('site/astro.config.mjs'), /Waza v0\.42\.1.*releases\/v0-42-1/);
+  assert.match(reference, /v0\.42\.1: close the dogfood loop/);
+  assert.match(read('site/src/content/docs/quick-start.mdx'), /Published standalone `v0\.42\.1`/);
+  for (const path of [
+    'README.md', 'CHANGELOG.md', 'docs/blog/v0.42.1-hotfix.md',
+    'site/src/content/docs/releases/v0-42-1.mdx',
+    'site/src/content/docs/reference/releases.mdx',
+    'site/src/content/docs/quick-start.mdx', 'site/src/content/docs/getting-started.mdx',
+    'site/src/content/docs/reference/cli.mdx',
+  ]) {
+    assert.doesNotMatch(read(path), /\{\{[A-Z_]+\}\}/, `${path}: publication placeholders must be replaced`);
+  }
 });
 
 function claimsUnsupportedEvaluationPass(text) {
@@ -687,29 +708,26 @@ test('v0.42.1 changelog discloses SDK v2 limits without an unsupported live eval
   ]) {
     assert.ok(entry.includes(`\`${field}\``), `CHANGELOG.md: disclose omitted optional field ${field}`);
   }
-  assert.match(entry, /Authenticated create\/resume and live evaluation on the final candidate remain unverified/);
+  assert.match(entry, /Authenticated create\/resume and live evaluation on the final source remain unverified/);
   assert.equal(claimsUnsupportedEvaluationPass(entry), false);
 });
 
 function hotfixSourceFrontier() {
   const entry = hotfixChangelogEntry();
-  const frontier = entry.replace(/\s+/g, ' ').match(/merged through `main` commit `([0-9a-f]{40})`, compared with published v0\.42\.0 \(`0dffb882834bedd3c798ca9d2917a2bf20b353cf`\)/)?.[1];
-  assert.ok(frontier, 'the v0.42.1 changelog entry must name its full merged-main source frontier');
-  assert.match(entry, /qualification and publication are pending/);
-  assert.doesNotMatch(entry, /\bcurrent\s+`main`/, 'merging the release notes advances main, so the frontier must not be called current');
+  const frontier = entry.replace(/\s+/g, ' ').match(/published [A-Z][a-z]+ \d{1,2}, \d{4} from qualified tag commit `([0-9a-f]{40})`/)?.[1];
+  assert.ok(frontier, 'the v0.42.1 changelog entry must name its full qualified tag frontier');
+  assert.match(entry, /qualification run \[.*?\].*?publication run \[.*?\]/);
   return frontier;
 }
 
-for (const path of hotfixCandidateNotes) {
-  test(`candidate SDK v2 evidence remains qualified in ${path}`, () => {
+for (const path of hotfixReleaseNotes) {
+  test(`published SDK v2 evidence remains qualified in ${path}`, () => {
     const notes = read(path).replace(/\s+/g, ' ');
     assert.match(notes, /https:\/\/github\.com\/microsoft\/waza\/pull\/1118/);
-    assert.match(notes, /reaches users only once v0\.42\.1 is published/i);
-    assert.match(notes, /not a completed publication|Publication and package verification are pending/);
-    assert.doesNotMatch(notes, /is open and may change before merge|\bnot merged\b|\bproposed\b|\bproposal\b/i);
-    assert.match(notes, /merged `main` `([0-9a-f]{40})`/);
-    assert.doesNotMatch(notes, /\bcurrent `main`/, `${path}: the frontier becomes an ancestor once these notes merge`);
+    assert.match(notes, /published v0\.42\.1/i);
+    assert.match(notes, /qualified and published source frontier is tag commit `[0-9a-f]{40}`/);
     assert.ok(notes.includes(`\`${hotfixSourceFrontier()}\``), `${path}: use the changelog's full source frontier`);
+    assert.doesNotMatch(notes, /\{\{[A-Z_]+\}\}/, `${path}: publication placeholders must be replaced`);
     assert.match(notes, /custom Copilot CLI supplied through `COPILOT_CLI_PATH` must speak protocol 4.*?protocol-3 runtimes, including CLI 1\.0\.85, fail at startup before a session is created/i);
     for (const field of [
       'billing.tokenPrices.cachePrice',
@@ -863,7 +881,7 @@ test('v0.42.0 published article retains production integration limits', () => {
   assert.match(publication, /policy\s+denied its registry PR creation[\s\S]*manually/);
   assert.match(publication, /passed its native smoke matrix using a same-source rebuild, not the published bytes/);
   assert.doesNotMatch(changelog + article, /PENDING SIGNER FOLLOW-UP|Date TBD|## \[0\.42\.0\] - TBD/);
-  assert.match(read('README.md'), /\*\*v0\.42\.0 adds\*\*/);
+  assert.match(read('README.md'), /\*\*v0\.42\.0 added\*\*/);
   assert.ok(read('site/astro.config.mjs').includes("{ label: 'Waza v0.42.0', slug: 'releases/v0-42-0' }"));
   const reference = read('site/src/content/docs/reference/releases.mdx');
   assert.ok(reference.includes('[**Waza v0.42.0: verifiable production integration**](../../releases/v0-42-0/)'));
@@ -1133,20 +1151,20 @@ test('v0.41 features are labeled as released in v0.41.0', () => {
   }
 });
 
-test('v0.40.1 article owns hotfix detail while the homepage leads with the current release', () => {
+test('v0.42.1 article owns hotfix detail while the homepage leads with the current release', () => {
   const homepage = read('site/src/pages/index.astro');
   const intro = homepage.split('<p class="hero-promise">')[0];
   assert.doesNotMatch(intro, /<Aside\b/);
-  assert.equal((intro.match(/href=\{docs\('releases\/v0-42-0'\)\}/g) ?? []).length, 1);
-  assert.match(intro, /New in v0\.42\.0:/);
+  assert.equal((intro.match(/href=\{docs\('releases\/v0-42-1'\)\}/g) ?? []).length, 1);
+  assert.match(intro, /New in v0\.42\.1:/);
   assert.doesNotMatch(intro, /New in v0\.41\.0/);
   const announcement = intro.replace(/\s+/g, ' ');
   for (const boundary of [
-    'Provenance.',
-    'Keyless signing: opt-in',
-    'trusted roots',
-    'Windows peak memory unsupported',
-    'No sandbox or deployment approval',
+    'Dogfood fixes',
+    'Copilot SDK v2 compatibility',
+    'protocol-4',
+    'optional billing-field limits',
+    'Authenticated SDK validation remains unverified',
   ]) assert.ok(announcement.includes(boundary), boundary);
   assert.match(homepage, /A mock pass proves harness wiring, not agent quality/);
   assert.match(homepage, /authentication, permissions and possible-cost prerequisites/);
@@ -1212,9 +1230,10 @@ test('Dashboard Lab article distinguishes saved results, synthetic examples, and
   assert.match(read('site/src/content/docs/releases/v0-39-0.mdx'), /\]\(\.\.\/dashboard-lab\/\)/);
 });
 
-test('release overview identifies the published version and retains the former availability anchor', () => {
+test('release overview identifies v0.42.1 and retains verified v0.42.0 downloads', () => {
   const overview = read('site/src/content/docs/reference/releases.mdx');
-  assert.match(overview, /## Current published standalone release: v0\.42\.0/);
+  assert.match(overview, /## Current published standalone release: v0\.42\.1/);
+  assert.match(overview, /## v0\.42\.0 Download Binaries \(Historical\)/);
   assert.match(overview, /id="upcoming-main-only-capabilities"/);
   const downloads = [...overview.matchAll(/releases\/download\/v0\.42\.0\/(waza-[^)\s]+)/g)].map((match) => match[1]);
   assert.deepEqual(downloads.toSorted(), [
@@ -1468,8 +1487,8 @@ test('tagged source builds explicitly stamp the release rather than trusting sta
   assert.match(release, /-ldflags "-X main\.version=\$\{VERSION\}"/);
   for (const path of ['README.md', 'site/src/content/docs/reference/releases.mdx']) {
     const text = read(path);
-    assert.match(text, /git clone --branch v0\.42\.0 https:\/\/github\.com\/microsoft\/waza\.git/, path);
-    assert.match(text, /make build VERSION=0\.42\.0/, path);
+    assert.match(text, /git clone --branch v0\.42\.1 https:\/\/github\.com\/microsoft\/waza\.git/, path);
+    assert.match(text, /make build VERSION=0\.42\.1/, path);
     assert.match(text, /`version\.txt` and `extension\.yaml`/, path);
     assert.match(text, /defaults to `VERSION=0\.0\.0-dev`/, path);
     assert.match(text, /`d537bf00d4d442a1935ceba2fbc664b9ccb497b2`/, path);
