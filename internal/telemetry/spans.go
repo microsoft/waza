@@ -49,6 +49,7 @@ type ToolCallInfo struct {
 	OutcomeKnown bool
 	Start        time.Time
 	End          time.Time
+	ObservedAt   time.Time
 }
 
 // StartEvalSpan opens the root span for an eval run. The returned span
@@ -136,7 +137,11 @@ func RecordToolCall(ctx context.Context, p *Provider, info ToolCallInfo) {
 	}
 	if info.CallID == "" || info.Start.IsZero() || !info.End.After(info.Start) {
 		attrs = append(attrs, AttrWazaTiming.String("unavailable"))
-		trace.SpanFromContext(ctx).AddEvent("waza.tool_observation", trace.WithAttributes(attrs...))
+		options := []trace.EventOption{trace.WithAttributes(attrs...)}
+		if !info.ObservedAt.IsZero() {
+			options = append(options, trace.WithTimestamp(info.ObservedAt))
+		}
+		trace.SpanFromContext(ctx).AddEvent("waza.tool_observation", options...)
 		return
 	}
 	attrs = append(attrs, AttrWazaTiming.String("observed"))

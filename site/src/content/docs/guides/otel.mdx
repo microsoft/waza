@@ -34,6 +34,10 @@ Attributes reuse OpenTelemetry **GenAI** semantic convention keys
 where applicable. These conventions are evolving; Waza observation events are
 not individual GenAI operation spans.
 
+Post-execution usage and untimed diagnostic events are timestamped at the
+observed actor-execution end, within the exported turn interval. Projection
+work does not extend the actor span or fabricate an API-call timestamp.
+
 ### Observed operations versus observations
 
 `waza.tool_call` is emitted only with one unambiguous SDK start/completion pair,
@@ -77,6 +81,7 @@ turn. Older diagnostic observations may be dropped.
 | `waza.usage.premium_request_cost` | Fractional Copilot premium-request units, from per-model `RequestCost` or aggregate `PremiumRequests`; not request count, currency or AI credits. |
 | `waza.usage.provider` | Observed provider route, or `unknown`. Custom and mixed routes never emit a premium cost. |
 | `gen_ai.response.model` | Observed model key on per-model usage events; absent on aggregate-only events. |
+| `waza.session.id` | Recorded session identity on each usage event, including separate grader sessions; absent when unknown. |
 
 Per-model events replace the aggregate token event; they are not exported
 alongside a duplicate aggregate total. Aggregate-only usage does not infer a
@@ -104,7 +109,12 @@ their prompt-grader responses use the same attempt-local usage baselines as
 actor turns. Continuing a session therefore exports only the grader's new
 delta, including terminal grading after the last actor turn, without counting
 it again at the next actor turn. Separate grader sessions are recorded when the
-engine supplies complete usage observations. Classifier sessions are not
+actual producing executor supplies complete usage observations. Isolated
+evidence judges retain their own collector's presence metadata at runtime,
+rather than borrowing the actor engine's observation; it is not added to saved
+artifacts. Grading phases carry `waza.turn.trial`; checkpoint phases also carry
+`waza.turn.number` to identify the checkpoint boundary. Existing session-ID
+privacy policy is unchanged. Classifier sessions are not
 instrumented here. These phase spans do not claim individual model-call timing.
 
 Other unavailable states are `missing`, `incomplete`, `presence_unavailable`,

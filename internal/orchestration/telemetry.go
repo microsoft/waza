@@ -20,6 +20,7 @@ import (
 )
 
 type traceUsageKey struct{}
+type traceTrialKey struct{}
 
 type traceUsageSnapshot struct {
 	usage      *models.UsageStats
@@ -33,18 +34,19 @@ type traceUsageObserver interface {
 	SessionUsageObservation(string) execution.SessionUsageObservation
 }
 
-func (r *EvalRunner) startTracedGrading(ctx context.Context, grading *graders.Context, name string) (context.Context, func(error)) {
-	ctx, span := r.telemetry.Tracer().Start(ctx, name)
+func (r *EvalRunner) startTracedGrading(ctx context.Context, grading *graders.Context, name string, attrs ...attribute.KeyValue) (context.Context, func(error)) {
+	if trial, ok := ctx.Value(traceTrialKey{}).(int); ok {
+		attrs = append(attrs, telemetry.AttrWazaTurnTrial.Int(trial))
+	}
+	ctx, span := r.telemetry.Tracer().Start(ctx, name, trace.WithAttributes(attrs...))
 	state, _ := ctx.Value(traceUsageKey{}).(traceUsageState)
 	if r.telemetry.Enabled() && state != nil {
-		record := grading.RecordResponseUsage
-		grading.RecordResponseUsage = func(response *execution.ExecutionResponse) {
-			record(response)
+		grading.ObserveResponseUsage = func(source graders.Executor, response *execution.ExecutionResponse) {
 			request := &execution.ExecutionRequest{}
 			if response.SessionID == grading.SessionID {
 				request.SessionID = grading.SessionID
 			}
-			r.emitTraceUsage(span, state, request, response)
+			r.emitTraceUsage(span, state, request, response, source, time.Now())
 		}
 	}
 	return ctx, func(err error) {
@@ -90,11 +92,11 @@ func (r *EvalRunner) executeTracedActor(ctx context.Context, req *execution.Exec
 		if resp.SessionID != "" {
 			span.SetAttributes(telemetry.AttrWazaSessionID.String(resp.SessionID))
 		}
-		emitOperationObservations(turnCtx, r.telemetry, resp)
+		emitOperationObservations(turnCtx, r.telemetry, resp, ended)
 		// Keep terminal usage newer than diagnostic events in OTel's bounded queue.
-		r.emitTraceUsage(span, state, req, resp)
+		r.emitTraceUsage(span, state, req, resp, r.engine, ended)
 	} else {
-		span.AddEvent("waza.usage", trace.WithAttributes(telemetry.AttrWazaUsageState.String("missing")))
+		span.AddEvent("waza.usage", trace.WithTimestamp(ended), trace.WithAttributes(telemetry.AttrWazaUsageState.String("missing")))
 	}
 	span.End(trace.WithTimestamp(ended))
 	return resp, err
@@ -109,7 +111,7 @@ func copyTraceUsage(usage *models.UsageStats) *models.UsageStats {
 	return &copy
 }
 
-func (r *EvalRunner) emitTraceUsage(span trace.Span, state traceUsageState, req *execution.ExecutionRequest, resp *execution.ExecutionResponse) {
+func (r *EvalRunner) emitTraceUsage(span trace.Span, state traceUsageState, req *execution.ExecutionRequest, resp *execution.ExecutionResponse, source graders.Executor, at time.Time) {
 	current := copyTraceUsage(resp.Usage)
 	prior, exists := state[resp.SessionID]
 	status := "available"
@@ -117,7 +119,13 @@ func (r *EvalRunner) emitTraceUsage(span trace.Span, state traceUsageState, req 
 	if resp.UsageIsCumulative {
 		scope = "session_delta"
 	}
-	observer, observed := r.engine.(traceUsageObserver)
+	observation := resp.UsageObservation
+	if observation == nil {
+		if observer, ok := source.(traceUsageObserver); ok {
+			observed := observer.SessionUsageObservation(resp.SessionID)
+			observation = &observed
+		}
+	}
 	switch {
 	case resp.UsageIsCumulative && exists && prior.revision != 0 && resp.UsageRevision <= prior.revision:
 		status = "out_of_order"
@@ -125,9 +133,9 @@ func (r *EvalRunner) emitTraceUsage(span trace.Span, state traceUsageState, req 
 		status = "missing"
 	case !validTraceUsage(current):
 		status = "invalid"
-	case !observed:
+	case observation == nil:
 		status = "presence_unavailable"
-	case !observer.SessionUsageObservation(resp.SessionID).Complete:
+	case !observation.Complete:
 		status = "incomplete"
 	case resp.UsageIsCumulative && resp.SessionID == "":
 		status = "session_unavailable"
@@ -153,16 +161,20 @@ func (r *EvalRunner) emitTraceUsage(span trace.Span, state traceUsageState, req 
 		telemetry.AttrWazaUsageScope.String(scope),
 		telemetry.AttrWazaTiming.String("aggregate"),
 	}
+	if resp.SessionID != "" {
+		attrs = append(attrs, telemetry.AttrWazaSessionID.String(resp.SessionID))
+	}
 	if status != "available" {
-		span.AddEvent("waza.usage", trace.WithAttributes(attrs...))
+		span.AddEvent("waza.usage", trace.WithTimestamp(at), trace.WithAttributes(attrs...))
 		return
 	}
 	provider := current.Provider
 	if provider == "" {
 		// An empty legacy Provider field alone is not evidence of Copilot.
-		if _, ok := r.engine.(*execution.CopilotEngine); ok {
+		switch source.(type) {
+		case *execution.CopilotEngine, *execution.EvidenceJudgeExecutor:
 			provider = telemetry.GenAISystemCopilot
-		} else {
+		default:
 			provider = "unknown"
 		}
 	}
@@ -172,7 +184,7 @@ func (r *EvalRunner) emitTraceUsage(span trace.Span, state traceUsageState, req 
 		if provider == telemetry.GenAISystemCopilot {
 			attrs = append(attrs, telemetry.AttrWazaRequestCost.Float64(current.PremiumRequests))
 		}
-		span.AddEvent("waza.usage", trace.WithAttributes(attrs...))
+		span.AddEvent("waza.usage", trace.WithTimestamp(at), trace.WithAttributes(attrs...))
 		return
 	}
 	names := slices.Sorted(maps.Keys(current.ModelMetrics))
@@ -184,7 +196,7 @@ func (r *EvalRunner) emitTraceUsage(span trace.Span, state traceUsageState, req 
 		if provider == telemetry.GenAISystemCopilot {
 			modelAttrs = append(modelAttrs, telemetry.AttrWazaRequestCost.Float64(m.RequestCost))
 		}
-		span.AddEvent("waza.usage", trace.WithAttributes(modelAttrs...))
+		span.AddEvent("waza.usage", trace.WithTimestamp(at), trace.WithAttributes(modelAttrs...))
 	}
 }
 
@@ -241,7 +253,7 @@ func validTraceUsage(usage *models.UsageStats) bool {
 	return true
 }
 
-func emitOperationObservations(ctx context.Context, p *telemetry.Provider, resp *execution.ExecutionResponse) {
+func emitOperationObservations(ctx context.Context, p *telemetry.Provider, resp *execution.ExecutionResponse, at time.Time) {
 	type boundary struct {
 		start, end                 time.Time
 		starts, ends               int
@@ -284,10 +296,7 @@ func emitOperationObservations(ctx context.Context, p *telemetry.Provider, resp 
 			if usage.Duration != nil && *usage.Duration >= 0 {
 				attrs = append(attrs, attribute.Int64("waza.model.reported_duration_ms", *usage.Duration))
 			}
-			options := []trace.EventOption{trace.WithAttributes(attrs...)}
-			if !sdk.Timestamp.IsZero() {
-				options = append(options, trace.WithTimestamp(sdk.Timestamp))
-			}
+			options := []trace.EventOption{trace.WithAttributes(attrs...), trace.WithTimestamp(at)}
 			// A usage event's creation timestamp is not an API-call end boundary.
 			trace.SpanFromContext(ctx).AddEvent("waza.model_observation", options...)
 		}
@@ -310,6 +319,7 @@ func emitOperationObservations(ctx context.Context, p *telemetry.Provider, resp 
 		telemetry.RecordToolCall(ctx, p, telemetry.ToolCallInfo{
 			Name: tc.Name, CallID: tc.ID, Arguments: args,
 			Result: result, Success: tc.Success, OutcomeKnown: matched, Start: b.start, End: b.end,
+			ObservedAt: at,
 		})
 	}
 }

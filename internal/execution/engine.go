@@ -201,8 +201,11 @@ type ExecutionResponse struct {
 	// usage. Engines that report per-turn usage leave this false.
 	UsageIsCumulative bool
 	UsageRevision     uint64
-	usageAccumulator  *UsageAccumulator
-	GraderSessions    []models.SessionDigest
+	// UsageObservation retains producer-owned presence after an isolated
+	// executor releases its collector. It is not a saved artifact field.
+	UsageObservation *SessionUsageObservation `json:"-"`
+	usageAccumulator *UsageAccumulator
+	GraderSessions   []models.SessionDigest
 
 	// ToolPolicyMode is the effective ToolPolicy mode applied to this
 	// execution ("unrestricted", "deny_all", or "allow_list"), empty when no

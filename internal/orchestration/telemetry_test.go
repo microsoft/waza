@@ -40,6 +40,7 @@ type exportedTraceAttribute struct {
 
 type exportedTraceEvent struct {
 	Name       string
+	Time       time.Time
 	Attributes []exportedTraceAttribute
 }
 
@@ -308,6 +309,7 @@ func TestTraceUsageSurvivesOperationObservationEviction(t *testing.T) {
 			var total float64
 			for _, event := range events {
 				require.Equal(t, "available", event["waza.usage.state"])
+				require.Equal(t, "s", event["waza.session.id"])
 				tokens, ok := event["gen_ai.usage.input_tokens"].(float64)
 				require.True(t, ok, "available usage must contain numeric input tokens")
 				total += tokens
@@ -442,11 +444,24 @@ func TestTraceProductionGraderUsageReconcilesWithSavedSession(t *testing.T) {
 					expectedCalls++
 				}
 				require.Equal(t, expectedCalls, calls)
-				events := usageTraceEvents(read())
+				spans := read()
+				var checkpoints int
+				for _, span := range spans {
+					if span.Name == "waza.checkpoint" {
+						checkpoints++
+						require.Equal(t, float64(1), traceAttributes(span.Attributes)["waza.turn.number"])
+						require.Equal(t, float64(1), traceAttributes(span.Attributes)["waza.turn.trial"])
+					}
+				}
+				if checkpoint {
+					require.Equal(t, 1, checkpoints)
+				}
+				events := usageTraceEvents(spans)
 				require.Len(t, events, calls)
 				var total float64
 				for _, event := range events {
 					require.Equal(t, "available", event["waza.usage.state"])
+					require.Equal(t, "s", event["waza.session.id"])
 					tokens, ok := event["gen_ai.usage.input_tokens"].(float64)
 					require.True(t, ok, "available usage must contain numeric input tokens")
 					total += tokens
@@ -455,6 +470,100 @@ func TestTraceProductionGraderUsageReconcilesWithSavedSession(t *testing.T) {
 				require.Equal(t, float64(run.SessionDigest.Usage.InputTokens), total)
 			})
 		}
+	}
+}
+
+type traceEvidenceExecutor struct {
+	scriptedEvidenceJudge
+	complete bool
+}
+
+func (e traceEvidenceExecutor) SessionUsageObservation(string) execution.SessionUsageObservation {
+	return execution.SessionUsageObservation{Source: "rpc", Complete: e.complete}
+}
+
+func TestTraceEvidenceJudgesUseTheirOwnUsageSourceAndIdentity(t *testing.T) {
+	for _, complete := range []bool{false, true} {
+		for _, retained := range []bool{false, true} {
+			t.Run("complete="+strconv.FormatBool(complete)+"/retained="+strconv.FormatBool(retained), func(t *testing.T) {
+				runner, _ := evidenceRunner(t)
+				recording, read := recordingTraceRunner(t, &traceTestEngine{})
+				runner.telemetry = recording.telemetry
+				runner.cfg.Spec().Graders = []models.GraderConfig{evidenceConfig("first"), evidenceConfig("second")}
+				calls := 0
+				executor := traceEvidenceExecutor{
+					complete: complete,
+					scriptedEvidenceJudge: func(request *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+						calls++
+						_, err := request.Tools[0].Handler(copilot.ToolInvocation{ToolName: request.Tools[0].Name})
+						response := &execution.ExecutionResponse{Success: true, SessionID: "judge-" + strconv.Itoa(calls),
+							Usage: &models.UsageStats{InputTokens: calls * 10}}
+						if retained {
+							response.UsageObservation = &execution.SessionUsageObservation{Source: "rpc", Complete: complete}
+						}
+						return response, err
+					},
+				}
+				runner.evidenceExecutor = executor
+				if retained {
+					runner.evidenceExecutor = executor.scriptedEvidenceJudge
+				}
+				run := runner.executeAttempt(t.Context(), &models.TestCase{
+					TestID: "task", Stimulus: models.TaskStimulus{Message: "Produce a report"},
+				}, 1, 1)
+				require.Equal(t, models.StatusPassed, run.Status, run.ErrorMsg)
+				require.Equal(t, 2, calls)
+				var observed []map[string]any
+				for _, span := range read() {
+					if span.Name == "waza.grading" {
+						observed = append(observed, usageTraceEvents([]exportedTraceSpan{span})...)
+					}
+				}
+				require.Len(t, observed, 2)
+				for i, event := range observed {
+					if complete {
+						require.Equal(t, "available", event["waza.usage.state"])
+						require.Equal(t, float64((i+1)*10), event["gen_ai.usage.input_tokens"])
+					} else {
+						require.Equal(t, "incomplete", event["waza.usage.state"])
+						require.NotContains(t, event, "gen_ai.usage.input_tokens")
+					}
+					require.Equal(t, "judge-"+strconv.Itoa(i+1), event["waza.session.id"])
+				}
+			})
+		}
+	}
+}
+
+type traceClockAdvancingPayload struct{}
+
+func (traceClockAdvancingPayload) MarshalJSON() ([]byte, error) {
+	at := time.Now()
+	for !time.Now().After(at) {
+		time.Sleep(time.Millisecond)
+	}
+	return []byte(`"payload"`), nil
+}
+
+func TestTraceProjectedEventTimestampsAreWithinActorExecution(t *testing.T) {
+	engine := &traceTestEngine{complete: true}
+	engine.execute = func(*execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+		return &execution.ExecutionResponse{Success: true, Usage: &models.UsageStats{InputTokens: 10},
+			Events: copilotevents.FromSDK([]copilot.SessionEvent{
+				{Data: &copilot.AssistantUsageData{Model: "model"}},
+				{Data: &copilot.ToolExecutionStartData{ToolCallID: "tool", ToolName: "view", Arguments: traceClockAdvancingPayload{}}},
+			}),
+			ToolCalls: []models.ToolCall{{ID: "tool", Name: "view"}}}, nil
+	}
+	runner, read := recordingTraceRunner(t, engine)
+	_, err := runner.executeTracedActor(t.Context(), &execution.ExecutionRequest{}, telemetry.TurnInfo{Number: 1})
+	require.NoError(t, err)
+	spans := read()
+	require.Len(t, spans, 1)
+	require.Len(t, spans[0].Events, 3)
+	for _, event := range spans[0].Events {
+		require.False(t, event.Time.Before(spans[0].StartTime), event.Name)
+		require.False(t, event.Time.After(spans[0].EndTime), event.Name)
 	}
 }
 

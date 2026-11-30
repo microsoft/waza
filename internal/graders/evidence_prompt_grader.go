@@ -145,6 +145,9 @@ func (p *promptGrader) gradeEvidence(ctx context.Context, grading *Context) (res
 		} else if grading.RecordUsage != nil {
 			grading.RecordUsage(models.SessionDigest{SessionID: response.SessionID, Usage: response.Usage})
 		}
+		if grading.ObserveResponseUsage != nil {
+			grading.ObserveResponseUsage(grading.EvidenceExecutor, response)
+		}
 		if len(response.ToolPolicyDenials) > 0 {
 			observation.Diagnostics = []models.EvidenceDiagnostic{{Category: "prompt_judging",
 				Code: "judge_policy_denied", Message: "A tool outside the isolated judge policy was denied."}}

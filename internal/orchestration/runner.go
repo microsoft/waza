@@ -1730,6 +1730,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	// Scope trace baselines to this attempt, shared by its sequential actor turns.
 	if r.telemetry.Enabled() {
 		ctx = context.WithValue(ctx, traceUsageKey{}, make(traceUsageState))
+		ctx = context.WithValue(ctx, traceTrialKey{}, runNum)
 	}
 
 	// Emit agent prompt event before execution

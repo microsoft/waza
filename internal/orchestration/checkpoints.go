@@ -10,6 +10,7 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/telemetry"
 )
 
 // checkpointRunner manages per-turn checkpoint evaluation during a multi-turn
@@ -92,7 +93,7 @@ func (cr *checkpointRunner) runForTurn(ctx context.Context, turn int, resp *exec
 		DisplayName: cr.tc.DisplayName,
 		Validators:  cp.Graders,
 	}
-	gradingCtx, endGrading := cr.runner.startTracedGrading(ctx, gCtx, "waza.checkpoint")
+	gradingCtx, endGrading := cr.runner.startTracedGrading(ctx, gCtx, "waza.checkpoint", telemetry.AttrWazaTurnNumber.Int(turn))
 	results, err := graders.RunAll(
 		gradingCtx,
 		nil, // no spec-level graders at checkpoint boundaries
