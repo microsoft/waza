@@ -39,8 +39,11 @@ checks (`Lint`, `ubuntu-latest`, `windows-latest`, and
 - `PR metadata awaits validation` selects the most recently started validation
   run (or rerun attempt) of the same head SHA, ordered by `run_started_at`
   rather than run number, and waits until it finishes, up to 100 minutes.
-- It downloads that run's source-bound completeness plan
-  (`pr-completeness-plan-<run>-<attempt>`) and attests that the plan names this
+- It downloads that run's newest unexpired source-bound completeness plan
+  (`pr-completeness-plan-<run>-<attempt>`), resolved from the run's actual
+  artifacts rather than job attempts: a partial rerun relabels retained jobs
+  with the new attempt but keeps the original plan. A plan attempt above the
+  run's latest attempt, a duplicate, or an expired newest plan fails. It attests that the plan names this
   repository, workflow, PR number, head SHA, base ref, and base SHA, and that the
   PR still has that head and base. A different PR that shares the head, or a
   base that advanced after validation, fails attestation.

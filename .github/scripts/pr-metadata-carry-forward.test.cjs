@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createPlan } = require('./pr-completeness.cjs');
-const { REQUIRED_CHECKS, VALIDATION_MARKER, attest, decide } = require('./pr-metadata-carry-forward.cjs');
+const { REQUIRED_CHECKS, VALIDATION_MARKER, attest, decide, planArtifact } = require('./pr-metadata-carry-forward.cjs');
 
 const HEAD = 'a'.repeat(40);
 const OTHER_HEAD = 'b'.repeat(40);
@@ -55,7 +55,6 @@ test('metadata edit re-reports current-head validation success for every require
     const result = verdict([run(1, 1)], { 1: validationJobs() }, { check });
     assert.equal(result.outcome, 'success', check);
     assert.equal(result.source_run_id, 1);
-    assert.equal(result.plan_attempt, 1);
   }
   const title = decide({ event: event({ title: { from: 'old' } }), pr, runs: [run(1, 1)], jobsByRun: new Map([['1', validationJobs()]]), check: 'Lint', currentRunId: 99 });
   assert.equal(title.outcome, 'success');
@@ -141,4 +140,28 @@ test('only metadata-only edits and required checks may carry forward', () => {
   assert.throws(() => decide({ ...base, event: event({ base: { ref: { from: 'feature' }, sha: { from: BASE } } }) }));
   assert.throws(() => decide({ ...base, event: event({ labels: { from: [] } }) }));
   assert.throws(() => attestation({ event: { ...event(), action: 'synchronize', changes: undefined } }));
+});
+
+test('plan attempt comes from the selected run artifacts, not relabelled jobs', () => {
+  // Real shape of run 46498838945: a partial rerun (run_attempt 2) whose
+  // retained pr-scope job is reported as attempt 2 by filter=latest, while
+  // the only plan artifact is from attempt 1.
+  const rerun = { id: 46498838945, run_attempt: 2, head_sha: HEAD };
+  const artifact = (attempt, overrides = {}) => ({
+    name: `pr-completeness-plan-46498838945-${attempt}`, expired: false,
+    workflow_run: { id: 46498838945, head_sha: HEAD }, ...overrides,
+  });
+  const other = { name: 'go-remaining-coverage-source-46498838945-2-0', expired: false, workflow_run: { id: 46498838945, head_sha: HEAD } };
+  assert.deepEqual(planArtifact(rerun, [other, artifact(1)]), { plan_attempt: '1', plan_artifact: 'pr-completeness-plan-46498838945-1' });
+  assert.deepEqual(planArtifact(rerun, [artifact(1), artifact(2)]), { plan_attempt: '2', plan_artifact: 'pr-completeness-plan-46498838945-2' });
+  assert.equal(verdict([run(1, 1)], { 1: validationJobs() }).plan_attempt, undefined);
+  assert.throws(() => planArtifact(rerun, [other]), /no source-bound plan/);
+  assert.throws(() => planArtifact(rerun, [artifact(1), artifact(3)]), /exceeds/);
+  assert.throws(() => planArtifact(rerun, [artifact(1), artifact(2, { expired: true })]), /expired/);
+  assert.throws(() => planArtifact(rerun, [artifact(1), artifact(1)]), /Duplicate/);
+  assert.throws(() => planArtifact(rerun, [artifact(1, { workflow_run: { id: 1, head_sha: HEAD } })]), /selected run/);
+  assert.throws(() => planArtifact(rerun, [artifact(1, { workflow_run: { id: 46498838945, head_sha: OTHER_HEAD } })]), /selected run/);
+  assert.throws(() => planArtifact({ id: 46498838945, head_sha: HEAD }, [artifact(1)]), /attempt/);
+  // The plan artifact still has to attest this PR, head and base.
+  assert.throws(() => attestation({ sourceRunId: 46498838945, planAttempt: 1 }), /run/);
 });

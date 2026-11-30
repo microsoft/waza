@@ -91,8 +91,7 @@ function decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }) {
     requireValue(Array.isArray(jobs), `Missing jobs for run ${run.id}`);
     const kind = classifyRun(run, jobs);
     if (kind === 'metadata') continue;
-    const marker = jobs.find((job) => job.name === VALIDATION_MARKER);
-    const source = { source_run_id: run.id, source_run_url: run.html_url, source_run_attempt: run.run_attempt, plan_attempt: marker?.run_attempt };
+    const source = { source_run_id: run.id, source_run_url: run.html_url, source_run_attempt: run.run_attempt };
     if (kind === 'unknown') return result('pending', 'Newest run has not yet reported whether it validates', source);
     if (attested) {
       if (String(attested.run_id) !== String(run.id)) return result('failure', 'Latest validation run differs from the attested source', source);
@@ -111,6 +110,32 @@ function decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }) {
       result('failure', `Latest validation run concluded ${job.conclusion}`, detail);
   }
   return result('failure', 'No validation run exists for this PR head');
+}
+
+// planArtifact names the selected run's newest source-bound plan. Job
+// run_attempt values cannot be used: a partial rerun relabels retained jobs
+// with the new attempt although their plan artifact keeps the original one.
+// The newest plan must exist and be unexpired; an older plan is never used
+// in its place.
+function planArtifact(run, artifacts) {
+  requireValue(POSITIVE_ID.test(String(run?.id)) && POSITIVE_ID.test(String(run?.run_attempt)), 'Selected validation run lacks an attempt');
+  const pattern = new RegExp(`^pr-completeness-plan-${run.id}-([1-9][0-9]*)$`);
+  const plans = new Map();
+  for (const artifact of artifacts) {
+    const match = pattern.exec(artifact.name);
+    if (!match) continue;
+    const attempt = Number(match[1]);
+    requireValue(String(artifact.workflow_run?.id) === String(run.id) && artifact.workflow_run?.head_sha === run.head_sha,
+      `Plan artifact ${artifact.name} is not from the selected run and head`);
+    requireValue(attempt <= Number(run.run_attempt), `Plan artifact ${artifact.name} exceeds the run's latest attempt`);
+    requireValue(!plans.has(attempt), `Duplicate plan artifact ${artifact.name}`);
+    plans.set(attempt, artifact);
+  }
+  requireValue(plans.size > 0, `Validation run ${run.id} has no source-bound plan artifact`);
+  const attempt = Math.max(...plans.keys());
+  const artifact = plans.get(attempt);
+  requireValue(artifact.expired === false, `Newest plan artifact ${artifact.name} has expired`);
+  return { plan_attempt: String(attempt), plan_artifact: artifact.name };
 }
 
 // attest binds the selected source run to this PR, head and current base via
@@ -213,11 +238,12 @@ async function select(env) {
       const sources = new Set(results.map((result) => String(result.source_run_id ?? '')));
       const [first] = results;
       requireValue(sources.size === 1 && first.source_run_id !== undefined, `No single validation source: ${first.reason}`);
-      requireValue(POSITIVE_ID.test(String(first.plan_attempt ?? '')), 'Validation source lacks a source-bound plan');
-      writeOutputs({
-        source_run_id: first.source_run_id, plan_attempt: first.plan_attempt,
-        plan_artifact: `pr-completeness-plan-${first.source_run_id}-${first.plan_attempt}`,
-      }, env);
+      const { options, repo } = context(env);
+      const run = await github(`/repos/${repo}/actions/runs/${first.source_run_id}`, options);
+      const artifacts = await paged(`/repos/${repo}/actions/runs/${first.source_run_id}/artifacts`, 'artifacts', options);
+      const plan = planArtifact(run, artifacts);
+      writeOutputs({ source_run_id: first.source_run_id, ...plan }, env);
+      process.stdout.write(`Selected ${plan.plan_artifact} from run ${run.id} attempt ${run.run_attempt}\n`);
       return true;
     }
     requireValue(Date.now() < deadline, `Validation did not finish: ${pending.map((result) => result.check).join(', ')}`);
@@ -266,4 +292,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { REQUIRED_CHECKS, VALIDATION_MARKER, attest, classifyRun, decide, main };
+module.exports = { REQUIRED_CHECKS, VALIDATION_MARKER, attest, classifyRun, decide, main, planArtifact };
