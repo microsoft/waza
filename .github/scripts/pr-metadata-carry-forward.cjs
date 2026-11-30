@@ -4,10 +4,12 @@
 // head. Branch rules evaluate required checks from that newest run, so the
 // metadata run re-reports each required check from the latest validation run
 // of the same workflow and head. It never validates anything itself: missing,
-// failed, cancelled or still-running validation is reported as a failure.
+// stale, failed, cancelled or still-running validation is reported as a
+// failure, and the source run must be attested by its source-bound
+// completeness plan to have validated this PR against its current base.
 
 const fs = require('node:fs');
-const { prEventMode } = require('./pr-completeness.cjs');
+const { prEventMode, validatePlan } = require('./pr-completeness.cjs');
 
 const REQUIRED_CHECKS = Object.freeze(['Lint', 'ubuntu-latest', 'windows-latest', 'completeness / PR completeness']);
 // Only validation runs execute the plan job; metadata runs record it skipped
@@ -16,6 +18,8 @@ const VALIDATION_MARKER = 'pr-scope / Determine source-bound PR applicability';
 const METADATA_MARKER = 'pr-scope';
 const POLL_SECONDS = 60;
 const DEFAULT_WAIT_SECONDS = 100 * 60;
+const SHA = /^[0-9a-f]{40}$/;
+const POSITIVE_ID = /^[1-9][0-9]*$/;
 
 class CarryForwardError extends Error {}
 
@@ -31,30 +35,69 @@ function classifyRun(run, jobs) {
   return run.status === 'completed' ? 'validation' : 'unknown';
 }
 
-// decide is pure: it receives the event, a fresh PR snapshot, the workflow's
-// runs for the head and each run's latest-attempt jobs.
-function decide({ event, pr, runs, jobsByRun, check, currentRunId }) {
-  requireValue(REQUIRED_CHECKS.includes(check), `Unknown required check ${JSON.stringify(check)}`);
-  requireValue(prEventMode(event) === 'metadata', 'Only a body- or title-only PR edit may carry validation forward');
-  const headSha = event.pull_request?.head?.sha;
-  const baseRef = event.pull_request?.base?.ref;
-  requireValue(typeof headSha === 'string' && /^[0-9a-f]{40}$/.test(headSha), 'Missing edited PR head');
-  requireValue(typeof baseRef === 'string' && baseRef.length > 0, 'Missing edited PR base');
-  const result = (outcome, reason, extra = {}) => ({ outcome, check, reason, head_sha: headSha, base_ref: baseRef, ...extra });
-  if (pr?.state !== 'open') return result('failure', 'PR is no longer open');
-  if (pr?.head?.sha !== headSha) return result('failure', 'PR head moved after the edit; the new head must validate');
-  if (pr?.base?.ref !== baseRef) return result('failure', 'PR base changed after the edit; the retarget must validate');
+// GitHub reports the conclusion of the most recently started attempt, so a
+// lower-numbered run rerun later supersedes a higher-numbered run.
+function chronology(run) {
+  const started = Date.parse(run.run_started_at ?? run.created_at);
+  requireValue(Number.isFinite(started), `Run ${run.id} lacks a start time`);
+  return started;
+}
 
-  const candidates = runs
+function newestFirst(runs, headSha, currentRunId) {
+  return runs
     .filter((run) => String(run.id) !== String(currentRunId) && run.event === 'pull_request' && run.head_sha === headSha)
-    .sort((a, b) => b.run_number - a.run_number);
-  for (const run of candidates) {
+    .map((run) => ({ run, started: chronology(run) }))
+    .sort((a, b) => b.started - a.started || b.run.run_number - a.run.run_number || b.run.id - a.run.id)
+    .map(({ run }) => run);
+}
+
+function editedSource(event) {
+  requireValue(prEventMode(event) === 'metadata', 'Only a body- or title-only PR edit may carry validation forward');
+  const source = {
+    number: event.number ?? event.pull_request?.number,
+    headSha: event.pull_request?.head?.sha,
+    baseSha: event.pull_request?.base?.sha,
+    baseRef: event.pull_request?.base?.ref,
+  };
+  requireValue(Number.isSafeInteger(source.number) && source.number > 0, 'Missing edited PR number');
+  requireValue(typeof source.headSha === 'string' && SHA.test(source.headSha), 'Missing edited PR head');
+  requireValue(typeof source.baseSha === 'string' && SHA.test(source.baseSha), 'Missing edited PR base SHA');
+  requireValue(typeof source.baseRef === 'string' && source.baseRef.length > 0, 'Missing edited PR base');
+  return source;
+}
+
+// stateChange reports why the fresh PR no longer matches the edited event.
+function stateChange(pr, source) {
+  if (pr?.state !== 'open') return 'PR is no longer open';
+  if (pr?.number !== source.number) return 'PR snapshot is for a different PR';
+  if (pr?.head?.sha !== source.headSha) return 'PR head moved after the edit; the new head must validate';
+  if (pr?.base?.ref !== source.baseRef) return 'PR base changed after the edit; the retarget must validate';
+  if (pr?.base?.sha !== source.baseSha) return 'PR base advanced after the edit; validation must cover the current base';
+  return null;
+}
+
+// decide is pure: it receives the event, a fresh PR snapshot, the workflow's
+// runs for the head and each run's latest-attempt jobs. When attested is
+// given, the source must be the run whose plan was attested for this PR/base.
+function decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }) {
+  requireValue(REQUIRED_CHECKS.includes(check), `Unknown required check ${JSON.stringify(check)}`);
+  const edited = editedSource(event);
+  const result = (outcome, reason, extra = {}) => ({ outcome, check, reason, pr: edited.number, head_sha: edited.headSha, base_ref: edited.baseRef, base_sha: edited.baseSha, ...extra });
+  const changed = stateChange(pr, edited);
+  if (changed) return result('failure', changed);
+
+  for (const run of newestFirst(runs, edited.headSha, currentRunId)) {
     const jobs = jobsByRun.get(String(run.id));
     requireValue(Array.isArray(jobs), `Missing jobs for run ${run.id}`);
     const kind = classifyRun(run, jobs);
     if (kind === 'metadata') continue;
-    const source = { source_run_id: run.id, source_run_url: run.html_url, source_run_attempt: run.run_attempt };
+    const marker = jobs.find((job) => job.name === VALIDATION_MARKER);
+    const source = { source_run_id: run.id, source_run_url: run.html_url, source_run_attempt: run.run_attempt, plan_attempt: marker?.run_attempt };
     if (kind === 'unknown') return result('pending', 'Newest run has not yet reported whether it validates', source);
+    if (attested) {
+      if (String(attested.run_id) !== String(run.id)) return result('failure', 'Latest validation run differs from the attested source', source);
+      if (attested.base_sha !== edited.baseSha) return result('failure', 'Attested validation base differs from the current PR base', source);
+    }
     const job = jobs.find((candidate) => candidate.name === check);
     if (!job) {
       return run.status === 'completed' ?
@@ -64,10 +107,34 @@ function decide({ event, pr, runs, jobsByRun, check, currentRunId }) {
     const detail = { ...source, source_job_url: job.html_url, source_conclusion: job.conclusion };
     if (job.status !== 'completed') return result('pending', 'Latest validation run is still running this required check', detail);
     return job.conclusion === 'success' ?
-      result('success', 'Latest validation run passed this required check on the same head', detail) :
+      result('success', 'Latest validation run passed this required check on the same head and base', detail) :
       result('failure', `Latest validation run concluded ${job.conclusion}`, detail);
   }
   return result('failure', 'No validation run exists for this PR head');
+}
+
+// attest binds the selected source run to this PR, head and current base via
+// the source-bound plan that run's applicability job uploaded.
+function attest({ event, pr, plan, sourceRunId, planAttempt, repository, workflow }) {
+  const edited = editedSource(event);
+  const changed = stateChange(pr, edited);
+  requireValue(!changed, changed);
+  requireValue(POSITIVE_ID.test(String(sourceRunId)) && POSITIVE_ID.test(String(planAttempt)), 'Missing selected validation source');
+  validatePlan(plan);
+  const source = plan.source;
+  for (const [actual, expected, label] of [
+    [source.repository, repository, 'repository'],
+    [source.workflow, workflow, 'workflow'],
+    [source.pr, edited.number, 'PR number'],
+    [source.head_sha, edited.headSha, 'head SHA'],
+    [source.base_sha, edited.baseSha, 'base SHA'],
+    [source.base_ref, edited.baseRef, 'base ref'],
+    [source.run_id, String(sourceRunId), 'run'],
+    [source.run_attempt, String(planAttempt), 'run attempt'],
+  ]) {
+    requireValue(actual === expected, `Validation source ${label} does not match this PR edit`);
+  }
+  return { run_id: source.run_id, base_sha: source.base_sha };
 }
 
 async function github(path, { token, api = 'https://api.github.com' }) {
@@ -90,28 +157,28 @@ async function paged(path, key, options) {
   }
 }
 
-// observe takes one snapshot per poll and loads jobs newest-first only until
-// the first run that is not a metadata run, keeping API use small.
-async function observe(checks, env) {
+function context(env) {
   const options = { token: env.GH_TOKEN, api: env.GITHUB_API_URL || undefined };
   requireValue(typeof options.token === 'string' && options.token.length > 0, 'Missing GH_TOKEN');
-  const repo = env.GITHUB_REPOSITORY;
-  const currentRunId = env.GITHUB_RUN_ID;
   const event = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-  const headSha = event.pull_request?.head?.sha;
-  const pr = await github(`/repos/${repo}/pulls/${event.pull_request?.number}`, options);
+  const edited = editedSource(event);
+  return { options, event, edited, repo: env.GITHUB_REPOSITORY, currentRunId: env.GITHUB_RUN_ID };
+}
+
+// observe takes one snapshot per poll and loads jobs newest-first only until
+// the first run that is not a metadata run, keeping API use small.
+async function observe(checks, env, attested) {
+  const { options, event, edited, repo, currentRunId } = context(env);
+  const pr = await github(`/repos/${repo}/pulls/${edited.number}`, options);
   const current = await github(`/repos/${repo}/actions/runs/${currentRunId}`, options);
-  const runs = await paged(`/repos/${repo}/actions/workflows/${current.workflow_id}/runs?event=pull_request&head_sha=${headSha}`, 'workflow_runs', options);
+  const runs = await paged(`/repos/${repo}/actions/workflows/${current.workflow_id}/runs?event=pull_request&head_sha=${edited.headSha}`, 'workflow_runs', options);
   const jobsByRun = new Map();
-  const candidates = runs
-    .filter((run) => run.head_sha === headSha && String(run.id) !== String(currentRunId))
-    .sort((a, b) => b.run_number - a.run_number);
-  for (const run of candidates) {
+  for (const run of newestFirst(runs, edited.headSha, currentRunId)) {
     const jobs = await paged(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest`, 'jobs', options);
     jobsByRun.set(String(run.id), jobs);
     if (classifyRun(run, jobs) !== 'metadata') break;
   }
-  return checks.map((check) => decide({ event, pr, runs, jobsByRun, check, currentRunId }));
+  return checks.map((check) => decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }));
 }
 
 function summarize(result, env) {
@@ -120,7 +187,7 @@ function summarize(result, env) {
   if (env.GITHUB_STEP_SUMMARY) {
     const rows = [
       ['Required check', result.check], ['Outcome', result.outcome], ['Reason', result.reason],
-      ['PR head', result.head_sha], ['PR base', result.base_ref],
+      ['PR', result.pr], ['PR head', result.head_sha], ['PR base', `${result.base_ref} @ ${result.base_sha}`],
       ['Validation run', result.source_run_url ?? 'none'], ['Validation job', result.source_job_url ?? 'none'],
     ];
     const table = rows.map(([key, value]) => `| ${key} | ${String(value).replaceAll('|', '&#124;')} |`).join('\n');
@@ -129,25 +196,65 @@ function summarize(result, env) {
   process.stdout.write(`::${result.outcome === 'success' ? 'notice' : 'error'} title=PR metadata carry-forward::${line}\n`);
 }
 
-async function main(args, env = process.env) {
-  const [command, ...checks] = args;
-  requireValue(['wait', 'verify'].includes(command) && checks.length > 0, 'Usage: pr-metadata-carry-forward.cjs wait|verify CHECK...');
+function writeOutputs(outputs, env) {
+  requireValue(typeof env.GITHUB_OUTPUT === 'string' && env.GITHUB_OUTPUT.length > 0, 'Missing GITHUB_OUTPUT');
+  fs.appendFileSync(env.GITHUB_OUTPUT, Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`).join(''));
+}
+
+// select waits for the newest validation run on the head and names the plan
+// artifact that must attest it. A failed source still carries its failure.
+async function select(env) {
   const deadline = Date.now() + Number(env.WAZA_CARRY_FORWARD_WAIT_SECONDS ?? DEFAULT_WAIT_SECONDS) * 1000;
   for (;;) {
-    const results = await observe(checks, env);
+    const results = await observe(REQUIRED_CHECKS, env);
     const pending = results.filter((result) => result.outcome === 'pending');
-    if (command === 'wait' && (pending.length === 0 || Date.now() >= deadline)) {
-      // wait only orders the carry-forward after validation; verify decides.
+    if (pending.length === 0) {
       process.stdout.write(`${JSON.stringify(results)}\n`);
+      const sources = new Set(results.map((result) => String(result.source_run_id ?? '')));
+      const [first] = results;
+      requireValue(sources.size === 1 && first.source_run_id !== undefined, `No single validation source: ${first.reason}`);
+      requireValue(POSITIVE_ID.test(String(first.plan_attempt ?? '')), 'Validation source lacks a source-bound plan');
+      writeOutputs({
+        source_run_id: first.source_run_id, plan_attempt: first.plan_attempt,
+        plan_artifact: `pr-completeness-plan-${first.source_run_id}-${first.plan_attempt}`,
+      }, env);
       return true;
     }
-    if (command === 'verify') {
-      for (const result of results) summarize(result.outcome === 'pending' ? { ...result, outcome: 'failure', reason: `${result.reason} (not complete)` } : result, env);
-      return results.every((result) => result.outcome === 'success');
-    }
+    requireValue(Date.now() < deadline, `Validation did not finish: ${pending.map((result) => result.check).join(', ')}`);
     process.stdout.write(`Waiting for validation: ${pending.map((result) => `${result.check} (${result.reason})`).join('; ')}\n`);
     await new Promise((resolve) => setTimeout(resolve, POLL_SECONDS * 1000));
   }
+}
+
+async function attestCommand(planPath, env) {
+  const { options, event, edited, repo } = context(env);
+  const pr = await github(`/repos/${repo}/pulls/${edited.number}`, options);
+  const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'));
+  const attested = attest({ event, pr, plan, sourceRunId: env.SOURCE_RUN_ID, planAttempt: env.PLAN_ATTEMPT, repository: repo, workflow: env.GITHUB_WORKFLOW });
+  writeOutputs(attested, env);
+  process.stdout.write(`Attested validation run ${attested.run_id} for PR ${edited.number} at base ${attested.base_sha}\n`);
+  return true;
+}
+
+async function verify(checks, env) {
+  const attested = { run_id: env.ATTESTED_RUN_ID, base_sha: env.ATTESTED_BASE_SHA };
+  let results;
+  if (!POSITIVE_ID.test(attested.run_id ?? '') || !SHA.test(attested.base_sha ?? '')) {
+    const { edited } = context(env);
+    results = checks.map((check) => ({ outcome: 'failure', check, reason: 'No attested validation source for this PR and base', pr: edited.number, head_sha: edited.headSha, base_ref: edited.baseRef, base_sha: edited.baseSha }));
+  } else {
+    results = await observe(checks, env, attested);
+  }
+  for (const result of results) summarize(result.outcome === 'pending' ? { ...result, outcome: 'failure', reason: `${result.reason} (not complete)` } : result, env);
+  return results.every((result) => result.outcome === 'success');
+}
+
+async function main(args, env = process.env) {
+  const [command, ...rest] = args;
+  if (command === 'select' && rest.length === 0) return select(env);
+  if (command === 'attest' && rest.length === 1) return attestCommand(rest[0], env);
+  if (command === 'verify' && rest.length > 0 && rest.every((check) => REQUIRED_CHECKS.includes(check))) return verify(rest, env);
+  throw new CarryForwardError('Usage: pr-metadata-carry-forward.cjs select | attest PLAN | verify CHECK...');
 }
 
 if (require.main === module) {
@@ -159,4 +266,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { REQUIRED_CHECKS, VALIDATION_MARKER, classifyRun, decide, main };
+module.exports = { REQUIRED_CHECKS, VALIDATION_MARKER, attest, classifyRun, decide, main };

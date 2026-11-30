@@ -999,8 +999,6 @@ const goMetadataIf = "github.event_name == 'pull_request' && github.event.action
 // goRequiredChecks are the main ruleset's GitHub Actions required checks.
 var goRequiredChecks = []string{"Lint", "ubuntu-latest", "windows-latest", "completeness / PR completeness"}
 
-var goCarriedChecks = []string{"Lint", "ubuntu-latest", "windows-latest", `"completeness / PR completeness"`}
-
 const goValidationScope = "${{ github.event_name == 'pull_request' && " + goValidationIf + " && github.ref || github.run_id }}"
 
 const goValidationCancel = "${{ github.event_name == 'pull_request' && " + goValidationIf + " }}"
@@ -1119,6 +1117,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 			Needs       []string          `yaml:"needs"`
 			If          string            `yaml:"if"`
 			Permissions map[string]string `yaml:"permissions"`
+			Outputs     map[string]string `yaml:"outputs"`
 			Strategy    struct {
 				FailFast *bool `yaml:"fail-fast"`
 				Matrix   struct {
@@ -1140,9 +1139,33 @@ func checkCanonicalGoWorkflow(source []byte) error {
 	}
 	metadataPermissions := map[string]string{"actions": "read", "contents": "read", "pull-requests": "read"}
 	wait := workflow.Jobs["metadata-validation-wait"]
-	if wait.If != goMetadataIf || !reflect.DeepEqual(wait.Permissions, metadataPermissions) ||
-		len(wait.Steps) == 0 || wait.Steps[len(wait.Steps)-1].Run != "node .github/scripts/pr-metadata-carry-forward.cjs wait "+strings.Join(goCarriedChecks, " ") {
-		return fmt.Errorf("metadata-only edits must wait for every required check of current-head validation")
+	if wait.If != goMetadataIf || !reflect.DeepEqual(wait.Permissions, metadataPermissions) || len(wait.Steps) < 3 ||
+		!reflect.DeepEqual(wait.Outputs, map[string]string{
+			"source_run_id": "${{ steps.attest.outputs.run_id }}",
+			"base_sha":      "${{ steps.attest.outputs.base_sha }}",
+		}) {
+		return fmt.Errorf("metadata-only edits must export only the attested validation source")
+	}
+	selectStep, download, attest := wait.Steps[len(wait.Steps)-3], wait.Steps[len(wait.Steps)-2], wait.Steps[len(wait.Steps)-1]
+	if selectStep.ID != "select" || selectStep.Run != "node .github/scripts/pr-metadata-carry-forward.cjs select" ||
+		selectStep.Env["GH_TOKEN"] != "${{ github.token }}" {
+		return fmt.Errorf("metadata-only edits must select the latest current-head validation run")
+	}
+	if download.Uses != "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" || !reflect.DeepEqual(download.With, map[string]string{
+		"name":         "${{ steps.select.outputs.plan_artifact }}",
+		"run-id":       "${{ steps.select.outputs.source_run_id }}",
+		"github-token": "${{ github.token }}",
+		"path":         "${{ runner.temp }}/carry-forward-plan",
+	}) {
+		return fmt.Errorf("metadata-only edits must download the selected run's source-bound plan")
+	}
+	if attest.ID != "attest" || attest.Run != `node .github/scripts/pr-metadata-carry-forward.cjs attest "$RUNNER_TEMP/carry-forward-plan/plan.json"` ||
+		!reflect.DeepEqual(attest.Env, map[string]string{
+			"GH_TOKEN":      "${{ github.token }}",
+			"SOURCE_RUN_ID": "${{ steps.select.outputs.source_run_id }}",
+			"PLAN_ATTEMPT":  "${{ steps.select.outputs.plan_attempt }}",
+		}) {
+		return fmt.Errorf("metadata-only edits must attest the validated PR, head and base")
 	}
 	carry := workflow.Jobs["metadata-carry-forward"]
 	if carry.Name != "${{ matrix.check }}" || carry.If != "${{ always() && "+goMetadataIf+" }}" ||
@@ -1154,7 +1177,12 @@ func checkCanonicalGoWorkflow(source []byte) error {
 	}
 	verify := carry.Steps[len(carry.Steps)-1]
 	if verify.Run != `node .github/scripts/pr-metadata-carry-forward.cjs verify "$REQUIRED_CHECK"` ||
-		verify.Env["REQUIRED_CHECK"] != "${{ matrix.check }}" || verify.Env["GH_TOKEN"] != "${{ github.token }}" {
+		!reflect.DeepEqual(verify.Env, map[string]string{
+			"GH_TOKEN":          "${{ github.token }}",
+			"REQUIRED_CHECK":    "${{ matrix.check }}",
+			"ATTESTED_RUN_ID":   "${{ needs.metadata-validation-wait.outputs.source_run_id }}",
+			"ATTESTED_BASE_SHA": "${{ needs.metadata-validation-wait.outputs.base_sha }}",
+		}) {
 		return fmt.Errorf("carried checks must mirror current-head validation, never report success directly")
 	}
 	if workflow.Concurrency.Group != "${{ github.workflow }}-${{ github.event_name }}-"+goValidationScope ||
@@ -1302,7 +1330,15 @@ func TestCanonicalGoWorkflow(t *testing.T) {
 		{"fail-fast: false\n      matrix:\n        check:", "fail-fast: true\n      matrix:\n        check:"},
 		{"needs: [metadata-validation-wait]", "needs: []"},
 		{"      actions: read\n      contents: read\n      pull-requests: read\n    strategy:", "      actions: write\n      contents: read\n      pull-requests: read\n    strategy:"},
-		{`wait Lint ubuntu-latest windows-latest "completeness / PR completeness"`, "wait Lint"},
+		{"run: node .github/scripts/pr-metadata-carry-forward.cjs select", "run: true"},
+		{"name: ${{ steps.select.outputs.plan_artifact }}", "name: pr-completeness-plan"},
+		{"run-id: ${{ steps.select.outputs.source_run_id }}", "run-id: ${{ github.run_id }}"},
+		{`attest "$RUNNER_TEMP/carry-forward-plan/plan.json"`, "select"},
+		{"PLAN_ATTEMPT: ${{ steps.select.outputs.plan_attempt }}", "PLAN_ATTEMPT: '1'"},
+		{"source_run_id: ${{ steps.attest.outputs.run_id }}", "source_run_id: ${{ steps.select.outputs.source_run_id }}"},
+		{"base_sha: ${{ steps.attest.outputs.base_sha }}", "base_sha: ${{ github.event.pull_request.base.sha }}"},
+		{"ATTESTED_RUN_ID: ${{ needs.metadata-validation-wait.outputs.source_run_id }}", "ATTESTED_RUN_ID: ''"},
+		{"          ATTESTED_BASE_SHA: ${{ needs.metadata-validation-wait.outputs.base_sha }}\n", ""},
 	} {
 		mutated := strings.Replace(string(source), mutation[0], mutation[1], 1)
 		if mutated == string(source) || checkCanonicalGoWorkflow([]byte(mutated)) == nil {

@@ -459,4 +459,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, eventSource, planOutputs, prEventMode, prRouting, producerTitle, receiptArtifactName, runtimeInputs, verifyBrowser };
+module.exports = { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, eventSource, planOutputs, prEventMode, prRouting, producerTitle, receiptArtifactName, runtimeInputs, validatePlan, verifyBrowser };

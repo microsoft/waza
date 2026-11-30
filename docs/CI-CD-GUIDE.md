@@ -36,14 +36,21 @@ checks (`Lint`, `ubuntu-latest`, `windows-latest`, and
 `completeness / PR completeness`) through
 `.github/scripts/pr-metadata-carry-forward.cjs`:
 
-- `PR metadata awaits validation` waits until the latest validation run on the
-  same head SHA has finished, up to 100 minutes.
+- `PR metadata awaits validation` selects the most recently started validation
+  run (or rerun attempt) of the same head SHA, ordered by `run_started_at`
+  rather than run number, and waits until it finishes, up to 100 minutes.
+- It downloads that run's source-bound completeness plan
+  (`pr-completeness-plan-<run>-<attempt>`) and attests that the plan names this
+  repository, workflow, PR number, head SHA, base ref, and base SHA, and that the
+  PR still has that head and base. A different PR that shares the head, or a
+  base that advanced after validation, fails attestation.
 - One `metadata-carry-forward` job per required check takes that check's name
-  and mirrors that job's conclusion from that run. A base retarget is a newer
-  validation run, so later edits mirror the retargeted result.
-- Failed, cancelled, skipped, missing, or unfinished validation fails the
-  carried check. So does a head push, a base change, or a closed PR. The script
-  never reports success without a successful validation job of the same name.
+  and mirrors that job's conclusion from the attested run only. A base retarget
+  is a newer validation run, so later edits mirror the retargeted result.
+- Failed, cancelled, skipped, missing, unattested, or unfinished validation
+  fails the carried check. So does a head push, a base ref or base SHA change,
+  or a closed PR. The script never reports success without a successful
+  validation job of the same name in the attested run.
 
 Each carried job writes a step-summary table and a notice or error annotation
 naming the check, outcome, reason, and source run and job URLs. Use them to
