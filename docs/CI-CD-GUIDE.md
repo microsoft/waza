@@ -27,11 +27,30 @@ An `edited` event that changes the base (`github.event.changes.base`) is a full
 validation run in the PR group, so retargeting a PR reruns the gate and cancels
 the superseded run. A body- or title-only edit uses its own run-ID group and
 cannot cancel validation. Every validation job is skipped on that run, and the
-required jobs (`Lint`, `ubuntu-latest`, `windows-latest`) are renamed
-`PR metadata (<check> not selected)`. The skipped run therefore never publishes
-a context with a required name, so the results from the last push stand.
+validation jobs are renamed `PR metadata (<check> not selected)`.
 
-This is an ordinary `pull_request` workflow with `contents: read`, not
+Branch rules evaluate required checks from the newest run of the workflow on
+the PR head, so a skipped metadata run alone would hide the last push's results
+and block merge. Each metadata-only run therefore re-reports the required
+checks (`Lint`, `ubuntu-latest`, `windows-latest`, and
+`completeness / PR completeness`) through
+`.github/scripts/pr-metadata-carry-forward.cjs`:
+
+- `PR metadata awaits validation` waits until the latest validation run on the
+  same head SHA has finished, up to 100 minutes.
+- One `metadata-carry-forward` job per required check takes that check's name
+  and mirrors that job's conclusion from that run. A base retarget is a newer
+  validation run, so later edits mirror the retargeted result.
+- Failed, cancelled, skipped, missing, or unfinished validation fails the
+  carried check. So does a head push, a base change, or a closed PR. The script
+  never reports success without a successful validation job of the same name.
+
+Each carried job writes a step-summary table and a notice or error annotation
+naming the check, outcome, reason, and source run and job URLs. Use them to
+trace a carried result to the validation that produced it.
+
+This is an ordinary `pull_request` workflow with `contents: read` (the carry-forward
+jobs add only `actions: read` and `pull-requests: read`), not
 `pull_request_target` or release/dispatch workflows. The existing `Lint`,
 `ubuntu-latest`, and `windows-latest` jobs, five native Linux shards, exhaustive
 test-selection/coverage verification, and pinned lint-schema checks remain

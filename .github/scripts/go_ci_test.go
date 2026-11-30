@@ -993,6 +993,14 @@ func checkTriggers(source []byte, want workflowTriggers) error {
 // metadata-only PR edits skip.
 const goValidationIf = "(github.event.action != 'edited' || github.event.changes.base != null)"
 
+// goMetadataIf selects only body and title edits, which re-report validation.
+const goMetadataIf = "github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null"
+
+// goRequiredChecks are the main ruleset's GitHub Actions required checks.
+var goRequiredChecks = []string{"Lint", "ubuntu-latest", "windows-latest", "completeness / PR completeness"}
+
+var goCarriedChecks = []string{"Lint", "ubuntu-latest", "windows-latest", `"completeness / PR completeness"`}
+
 const goValidationScope = "${{ github.event_name == 'pull_request' && " + goValidationIf + " && github.ref || github.run_id }}"
 
 const goValidationCancel = "${{ github.event_name == 'pull_request' && " + goValidationIf + " }}"
@@ -1106,21 +1114,48 @@ func checkCanonicalGoWorkflow(source []byte) error {
 			Cancel string `yaml:"cancel-in-progress"`
 		} `yaml:"concurrency"`
 		Jobs map[string]struct {
-			Name  string   `yaml:"name"`
-			Uses  string   `yaml:"uses"`
-			Needs []string `yaml:"needs"`
-			If    string   `yaml:"if"`
+			Name        string            `yaml:"name"`
+			Uses        string            `yaml:"uses"`
+			Needs       []string          `yaml:"needs"`
+			If          string            `yaml:"if"`
+			Permissions map[string]string `yaml:"permissions"`
+			Strategy    struct {
+				FailFast *bool `yaml:"fail-fast"`
+				Matrix   struct {
+					Check []string `yaml:"check"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
 			Steps []struct {
 				ID   string            `yaml:"id"`
 				If   string            `yaml:"if"`
 				Run  string            `yaml:"run"`
 				Uses string            `yaml:"uses"`
 				With map[string]string `yaml:"with"`
+				Env  map[string]string `yaml:"env"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(source, &workflow); err != nil {
 		return err
+	}
+	metadataPermissions := map[string]string{"actions": "read", "contents": "read", "pull-requests": "read"}
+	wait := workflow.Jobs["metadata-validation-wait"]
+	if wait.If != goMetadataIf || !reflect.DeepEqual(wait.Permissions, metadataPermissions) ||
+		len(wait.Steps) == 0 || wait.Steps[len(wait.Steps)-1].Run != "node .github/scripts/pr-metadata-carry-forward.cjs wait "+strings.Join(goCarriedChecks, " ") {
+		return fmt.Errorf("metadata-only edits must wait for every required check of current-head validation")
+	}
+	carry := workflow.Jobs["metadata-carry-forward"]
+	if carry.Name != "${{ matrix.check }}" || carry.If != "${{ always() && "+goMetadataIf+" }}" ||
+		!reflect.DeepEqual(carry.Needs, []string{"metadata-validation-wait"}) ||
+		!reflect.DeepEqual(carry.Permissions, metadataPermissions) ||
+		carry.Strategy.FailFast == nil || *carry.Strategy.FailFast ||
+		!reflect.DeepEqual(carry.Strategy.Matrix.Check, goRequiredChecks) || len(carry.Steps) == 0 {
+		return fmt.Errorf("metadata-only edits must re-report every required check under its required name")
+	}
+	verify := carry.Steps[len(carry.Steps)-1]
+	if verify.Run != `node .github/scripts/pr-metadata-carry-forward.cjs verify "$REQUIRED_CHECK"` ||
+		verify.Env["REQUIRED_CHECK"] != "${{ matrix.check }}" || verify.Env["GH_TOKEN"] != "${{ github.token }}" {
+		return fmt.Errorf("carried checks must mirror current-head validation, never report success directly")
 	}
 	if workflow.Concurrency.Group != "${{ github.workflow }}-${{ github.event_name }}-"+goValidationScope ||
 		workflow.Concurrency.Cancel != goValidationCancel {
@@ -1257,6 +1292,17 @@ func TestCanonicalGoWorkflow(t *testing.T) {
 		{`test "$REMAINING_RESULT" = success`, ":"},
 		{`test "$MERGE_RESULT" = success`, ":"},
 		{"bash .github/scripts/go_test_shard_verify.sh coverage-reports", ":"},
+		{"check: [Lint, ubuntu-latest, windows-latest, completeness / PR completeness]", "check: [Lint, ubuntu-latest, windows-latest]"},
+		{"    name: ${{ matrix.check }}", "    name: Carried ${{ matrix.check }}"},
+		{"if: ${{ always() && " + goMetadataIf + " }}", "if: ${{ " + goMetadataIf + " }}"},
+		{"if: ${{ always() && " + goMetadataIf + " }}", "if: ${{ always() && github.event.action == 'edited' }}"},
+		{"    if: " + goMetadataIf, "    if: github.event.action == 'edited'"},
+		{`verify "$REQUIRED_CHECK"`, `verify Lint`},
+		{`run: node .github/scripts/pr-metadata-carry-forward.cjs verify "$REQUIRED_CHECK"`, "run: true"},
+		{"fail-fast: false\n      matrix:\n        check:", "fail-fast: true\n      matrix:\n        check:"},
+		{"needs: [metadata-validation-wait]", "needs: []"},
+		{"      actions: read\n      contents: read\n      pull-requests: read\n    strategy:", "      actions: write\n      contents: read\n      pull-requests: read\n    strategy:"},
+		{`wait Lint ubuntu-latest windows-latest "completeness / PR completeness"`, "wait Lint"},
 	} {
 		mutated := strings.Replace(string(source), mutation[0], mutation[1], 1)
 		if mutated == string(source) || checkCanonicalGoWorkflow([]byte(mutated)) == nil {

@@ -3,8 +3,8 @@ name: Go Build and Test
 on:
   push:
     branches: [ main, develop, dev, insider ]
-  # Base retargets rerun validation; body and title edits only record skipped,
-  # differently named checks so required results from the last push stand.
+  # Base retargets rerun validation. Body and title edits skip validation and
+  # re-report the required checks of the latest validation run on the same head.
   pull_request:
     types: [opened, synchronize, reopened, edited]
   # Inactive until workflow_dispatch is independently enabled on the default branch.
@@ -605,3 +605,59 @@ jobs:
     with:
       pr_completeness_plan: ${{ needs.pr-scope.outputs.plan_artifact }}
       dependency_results: ${{ toJSON(needs) }}
+
+  # A body- or title-only edit still starts this workflow, and branch rules
+  # evaluate required checks from the newest run on the head. These jobs
+  # re-report each required check from the latest validation run of the same
+  # head, so missing, failed or unfinished validation stays a failure.
+  metadata-validation-wait:
+    name: PR metadata awaits validation
+    if: github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Wait for the latest validation run on this head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/pr-metadata-carry-forward.cjs wait Lint ubuntu-latest windows-latest "completeness / PR completeness"
+
+  metadata-carry-forward:
+    name: ${{ matrix.check }}
+    needs: [metadata-validation-wait]
+    if: ${{ always() && github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [Lint, ubuntu-latest, windows-latest, completeness / PR completeness]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Re-report the required check from current-head validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRED_CHECK: ${{ matrix.check }}
+        run: node .github/scripts/pr-metadata-carry-forward.cjs verify "$REQUIRED_CHECK"
