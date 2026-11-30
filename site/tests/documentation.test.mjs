@@ -659,15 +659,15 @@ function claimsUnsupportedEvaluationPass(text) {
   const evaluation = /\b(?:evaluation|live run|create\/resume)\b/i;
   const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green)\b/i;
   const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not|never)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/gi;
+  const referencedSuccess = /\b(?:it|(?:that|this)\s+(?:evaluation|run))\s+(?:(?:has|was|is)\s+)?(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/i;
 
   return sentences.some((sentence, index) => {
     const positiveSentence = sentence.replace(negatedSuccess, '');
     const hasEvaluationContext = evaluation.test(sentence) && evaluationClaim.test(sentence);
     const priorSentence = sentences[index - 1] ?? '';
     const priorHasEvaluationContext = evaluation.test(priorSentence) && evaluationClaim.test(priorSentence);
-    const refersToPriorEvaluation = /\bit\b|\b(?:that|this)\s+(?:evaluation|run)\b/i.test(sentence);
     return success.test(positiveSentence)
-      && (hasEvaluationContext || (priorHasEvaluationContext && refersToPriorEvaluation));
+      && (hasEvaluationContext || (priorHasEvaluationContext && referencedSuccess.test(positiveSentence)));
   });
 }
 
@@ -761,6 +761,11 @@ for (const path of hotfixCandidateNotes) {
       claimsUnsupportedEvaluationPass('The live evaluation on Linux remains unverified. This offline check passed.'),
       false,
       `${path}: an offline-check reference must not inherit the adjacent live-evaluation context`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('The live evaluation on Linux remains unverified. It was not run, but the offline check passed.'),
+      false,
+      `${path}: an unrelated success in a pronoun sentence must not inherit evaluation context`,
     );
     assert.equal(
       claimsUnsupportedEvaluationPass(`${notes} Offline Linux checks passed. Authenticated live evaluation on the final source remains unverified.`),
