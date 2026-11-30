@@ -47,7 +47,7 @@ function newestFirst(runs, headSha, currentRunId) {
   return runs
     .filter((run) => String(run.id) !== String(currentRunId) && run.event === 'pull_request' && run.head_sha === headSha)
     .map((run) => ({ run, started: chronology(run) }))
-    .sort((a, b) => b.started - a.started || b.run.run_number - a.run.run_number || b.run.id - a.run.id)
+    .sort((a, b) => b.started - a.started)
     .map(({ run }) => run);
 }
 
@@ -86,11 +86,20 @@ function decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }) {
   const changed = stateChange(pr, edited);
   if (changed) return result('failure', changed);
 
-  for (const run of newestFirst(runs, edited.headSha, currentRunId)) {
+  const ordered = newestFirst(runs, edited.headSha, currentRunId);
+  for (const run of ordered) {
     const jobs = jobsByRun.get(String(run.id));
     requireValue(Array.isArray(jobs), `Missing jobs for run ${run.id}`);
     const kind = classifyRun(run, jobs);
     if (kind === 'metadata') continue;
+    const tied = ordered.filter((candidate) => chronology(candidate) === chronology(run));
+    for (const candidate of tied) {
+      const peerJobs = jobsByRun.get(String(candidate.id));
+      requireValue(Array.isArray(peerJobs), `Missing jobs for run ${candidate.id}`);
+      if (String(candidate.id) !== String(run.id) && classifyRun(candidate, peerJobs) !== 'metadata') {
+        return result('failure', 'Latest validation start time is ambiguous; tied runs must not carry a possibly stale result');
+      }
+    }
     const source = { source_run_id: run.id, source_run_url: run.html_url, source_run_attempt: run.run_attempt };
     if (kind === 'unknown') return result('pending', 'Newest run has not yet reported whether it validates', source);
     if (attested) {
@@ -191,17 +200,20 @@ function context(env) {
 }
 
 // observe takes one snapshot per poll and loads jobs newest-first only until
-// the first run that is not a metadata run, keeping API use small.
+// the first non-metadata start-time group, keeping API use small while
+// inspecting all tied runs before deciding whether the source is unambiguous.
 async function observe(checks, env, attested) {
   const { options, event, edited, repo, currentRunId } = context(env);
   const pr = await github(`/repos/${repo}/pulls/${edited.number}`, options);
   const current = await github(`/repos/${repo}/actions/runs/${currentRunId}`, options);
   const runs = await paged(`/repos/${repo}/actions/workflows/${current.workflow_id}/runs?event=pull_request&head_sha=${edited.headSha}`, 'workflow_runs', options);
   const jobsByRun = new Map();
+  let selectedStart;
   for (const run of newestFirst(runs, edited.headSha, currentRunId)) {
+    if (selectedStart !== undefined && chronology(run) < selectedStart) break;
     const jobs = await paged(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest`, 'jobs', options);
     jobsByRun.set(String(run.id), jobs);
-    if (classifyRun(run, jobs) !== 'metadata') break;
+    if (classifyRun(run, jobs) !== 'metadata') selectedStart = chronology(run);
   }
   return checks.map((check) => decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }));
 }

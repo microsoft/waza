@@ -39,6 +39,9 @@ checks (`Lint`, `ubuntu-latest`, `windows-latest`, and
 - `PR metadata awaits validation` selects the most recently started validation
   run (or rerun attempt) of the same head SHA, ordered by `run_started_at`
   rather than run number, and waits until it finishes, up to 100 minutes.
+  If eligible validation runs tie at the newest start time, selection fails
+  closed because second-resolution timestamps cannot order their attempts.
+  Metadata-only runs are excluded before checking for that ambiguity.
 - It downloads that run's newest unexpired source-bound completeness plan
   (`pr-completeness-plan-<run>-<attempt>`), resolved from the run's actual
   artifacts rather than job attempts: a partial rerun relabels retained jobs

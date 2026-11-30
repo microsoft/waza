@@ -171,7 +171,7 @@ test('plan attempt comes from the selected run artifacts, not relabelled jobs', 
   assert.throws(() => attestation({ sourceRunId: 46498838945, planAttempt: 1 }), /run/);
 });
 
-async function cliFixture(t, { attempt = 1, jobs = validationJobs(), runs = [run(1, 1)] } = {}) {
+async function cliFixture(t, { attempt = 1, jobs = validationJobs(), runs = [run(1, 1)], peerJobs = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waza-carry-cli-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const eventPath = path.join(dir, 'event.json');
@@ -194,6 +194,9 @@ async function cliFixture(t, { attempt = 1, jobs = validationJobs(), runs = [run
       }], total_count: 1,
     },
   };
+  for (const candidate of runs.filter((item) => item.id !== 1)) {
+    routes[`/repos/microsoft/waza/actions/runs/${candidate.id}/jobs`] = { jobs: peerJobs, total_count: peerJobs.length };
+  }
   const server = http.createServer((request, response) => {
     requests.push(request.url);
     const body = routes[new URL(request.url, 'http://localhost').pathname];
@@ -306,5 +309,33 @@ test('CLI rejects missing and mismatched attestation without emitting trusted ou
     assert.equal(result.code, 1);
     for (const check of REQUIRED_CHECKS) assert.match(result.stdout, new RegExp(`${check}: failure`));
     assert.doesNotMatch(result.stdout, /::notice/);
+  }
+});
+
+test('CLI refuses tied validation starts but ignores tied metadata runs', { timeout: 30000 }, async (t) => {
+  for (const metadataOnly of [false, true]) {
+    // Both runs started within the same second; a failed lower-numbered
+    // rerun cannot be ordered behind the higher-numbered successful run.
+    const fixture = await cliFixture(t, {
+      runs: [run(2, 1), run(1, 1)],
+      jobs: metadataOnly ? validationJobs() : validationJobs('failure'),
+      peerJobs: metadataOnly ? metadataJobs : validationJobs(),
+    });
+    const selected = await fixture.command(['select']);
+    const verified = await fixture.command(['verify', ...REQUIRED_CHECKS], {
+      ATTESTED_RUN_ID: '1', ATTESTED_BASE_SHA: BASE,
+    });
+    if (metadataOnly) {
+      assert.equal(selected.code, 0, selected.stderr);
+      assert.equal(selected.outputs.source_run_id, '1');
+      assert.equal(verified.code, 0, verified.stderr);
+    } else {
+      assert.equal(selected.code, 1);
+      assert.deepEqual(selected.outputs, {});
+      assert.match(selected.stderr, /ambiguous/);
+      assert.equal(verified.code, 1);
+      assert.match(verified.stdout, /ambiguous/);
+      assert.doesNotMatch(verified.stdout, /::notice/);
+    }
   }
 });
