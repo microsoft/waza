@@ -989,14 +989,47 @@ Each successful decision tool ends the responder's classification turn without
 another model round. This does not discard conflicting calls that were already
 issued: multiple decisions in one classification still fail the run.
 
+The responder session exposes only its three decision tools
+(`responder_reply`, `responder_stop` and `responder_abstain`); built-in and
+other tools are denied.
+
 A malformed decision call, such as `responder_reply` with an empty answer, is
-rejected and never becomes a decision. It fails the classification even if the
-responder model later issues a valid decision: the decision tool callback does
-not identify the model response that issued the call, so the responder does not
-yet distinguish a retry from part of the same parallel batch. (The session event
-stream does record each call's turn and tool-call ID.) The run reports the
-rejection, for example
+rejected and never becomes a decision. The responder model may correct it in a
+**later** model response. Waza uses the session's event stream (each call's
+turn and tool-call ID) to place every decision call in a model response, and
+accepts the decision only when:
+
+- exactly one valid decision was made;
+- every rejected call is in a strictly earlier model response; and
+- no rejected or additional decision call shares or follows the accepting
+  response.
+
+A valid decision in the same parallel batch as a rejected call, a rejection
+after a valid decision, and conflicting decisions all fail the run. If the
+events are missing, incomplete, out of order, or do not match the recorded
+calls, the run also fails rather than guessing. A failed run reports the
+original rejection, for example
 `responder tool call invalid: responder_reply called with empty answer`.
+
+When a classification records a rejected or duplicate decision call, Waza logs
+a `responder decision call rejected` warning and adds a
+`waza.responder.decision_calls` event to the active trace span. Both carry only
+categorical metadata:
+
+| Attribute (`waza.responder.decision.` prefix) | Meaning |
+|---|---|
+| `result` | `retry_accepted` or `rejected` |
+| `reason` | Why a retry was not accepted: `conflicting_decisions`, `no_valid_decision`, `execution_failed`, `correlation_unavailable`, or `rejection_not_in_earlier_response` (empty when accepted) |
+| `call_count` | Number of decision calls in the classification |
+| `call.response_index` | Zero-based model response of each call; `-1` if it could not be correlated |
+| `call.tool` | Decision tool name of each call |
+| `call.outcome` | `accepted`, `rejected_empty`, `rejected_malformed` or `duplicate_decision` |
+| `call.answer_length` | Byte length of each `responder_reply` answer; `0` for other tools or undecodable arguments |
+
+Answer text, other argument values, tool-call IDs and turn IDs are never
+recorded. The retry policy addresses a demonstrated SDK pattern, in which the
+model corrects a rejected call in its next response. It is not a confirmed
+cause of every reported empty-answer failure.
 
 #### Complete multi-turn example
 

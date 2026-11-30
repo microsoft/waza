@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 )
@@ -55,15 +56,19 @@ type sessionDeleter interface {
 }
 
 // decisionRecorder captures the single decision tool the responder LLM calls.
-// err is set if a handler-level failure (malformed arguments or a duplicate
-// decision call) must be surfaced rather than silently swallowed. mu guards all
-// fields because the Copilot SDK dispatches each tool call on its own goroutine,
-// so parallel tool calls in one turn would otherwise race.
+// err holds the first handler-level failure (malformed or empty arguments, or
+// a duplicate decision) and must be surfaced rather than silently swallowed;
+// conflict records whether any duplicate decision occurred. calls records every
+// invocation's metadata for retry correlation and failure telemetry. mu guards all fields because the Copilot
+// SDK dispatches each tool call on its own goroutine, so parallel tool calls in
+// one turn would otherwise race.
 type decisionRecorder struct {
 	mu       sync.Mutex
 	decision Decision
 	set      bool
 	err      error
+	conflict bool
+	calls    []decisionCall
 }
 
 func (d *decisionRecorder) tools() []copilot.Tool {
@@ -87,12 +92,12 @@ func (d *decisionRecorder) tools() []copilot.Tool {
 					Answer string `mapstructure:"answer"`
 				}
 				if err := mapstructure.Decode(inv.Arguments, &args); err != nil {
-					return copilot.ToolResult{}, d.fail(fmt.Errorf("decode %s arguments: %w", toolRespond, err))
+					return copilot.ToolResult{}, d.fail(inv, toolRespond, outcomeRejectedMalformed, 0, fmt.Errorf("decode %s arguments: %w", toolRespond, err))
 				}
 				if strings.TrimSpace(args.Answer) == "" {
-					return copilot.ToolResult{}, d.fail(fmt.Errorf("%s called with empty answer", toolRespond))
+					return copilot.ToolResult{}, d.fail(inv, toolRespond, outcomeRejectedEmpty, len(args.Answer), fmt.Errorf("%s called with empty answer", toolRespond))
 				}
-				return copilot.ToolResult{}, d.record(toolRespond, Decision{Kind: DecisionReply, Answer: args.Answer})
+				return copilot.ToolResult{}, d.record(inv, toolRespond, len(args.Answer), Decision{Kind: DecisionReply, Answer: args.Answer})
 			},
 		},
 		{
@@ -103,8 +108,8 @@ func (d *decisionRecorder) tools() []copilot.Tool {
 				"type":       "object",
 				"properties": map[string]any{},
 			},
-			Handler: func(copilot.ToolInvocation) (copilot.ToolResult, error) {
-				return copilot.ToolResult{}, d.record(toolStop, Decision{Kind: DecisionStop})
+			Handler: func(inv copilot.ToolInvocation) (copilot.ToolResult, error) {
+				return copilot.ToolResult{}, d.record(inv, toolStop, 0, Decision{Kind: DecisionStop})
 			},
 		},
 		{
@@ -126,12 +131,12 @@ func (d *decisionRecorder) tools() []copilot.Tool {
 					Reason string `mapstructure:"reason"`
 				}
 				if err := mapstructure.Decode(inv.Arguments, &args); err != nil {
-					return copilot.ToolResult{}, d.fail(fmt.Errorf("decode %s arguments: %w", toolAbstain, err))
+					return copilot.ToolResult{}, d.fail(inv, toolAbstain, outcomeRejectedMalformed, 0, fmt.Errorf("decode %s arguments: %w", toolAbstain, err))
 				}
 				if strings.TrimSpace(args.Reason) == "" {
-					return copilot.ToolResult{}, d.fail(fmt.Errorf("%s called with empty reason", toolAbstain))
+					return copilot.ToolResult{}, d.fail(inv, toolAbstain, outcomeRejectedEmpty, 0, fmt.Errorf("%s called with empty reason", toolAbstain))
 				}
-				return copilot.ToolResult{}, d.record(toolAbstain, Decision{Kind: DecisionAbstain, Reason: args.Reason})
+				return copilot.ToolResult{}, d.record(inv, toolAbstain, 0, Decision{Kind: DecisionAbstain, Reason: args.Reason})
 			},
 		},
 	}
@@ -142,30 +147,45 @@ func (d *decisionRecorder) tools() []copilot.Tool {
 // a decision was already recorded it refuses rather than letting invocation
 // order silently pick the winner. The lock makes the check-and-set safe when the
 // SDK dispatches parallel tool calls on separate goroutines.
-func (d *decisionRecorder) record(name string, dec Decision) error {
+func (d *decisionRecorder) record(inv copilot.ToolInvocation, name string, answerLength int, dec Decision) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.set {
+		d.calls = append(d.calls, newDecisionCall(inv, name, outcomeDuplicateDecision, answerLength))
 		err := fmt.Errorf("responder called %s after a decision was already recorded", name)
+		d.conflict = true
 		if d.err == nil {
 			d.err = err
 		}
 		return err
 	}
+	d.calls = append(d.calls, newDecisionCall(inv, name, outcomeAccepted, answerLength))
 	d.decision = dec
 	d.set = true
 	return nil
 }
 
-// fail captures the first handler-level failure (e.g. malformed arguments) so
-// Classify can surface it instead of fabricating a blank decision.
-func (d *decisionRecorder) fail(err error) error {
+// fail captures a rejected decision call (e.g. malformed arguments) so Classify
+// can surface it instead of fabricating a blank decision.
+func (d *decisionRecorder) fail(inv copilot.ToolInvocation, tool, outcome string, answerLength int, err error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.calls = append(d.calls, newDecisionCall(inv, tool, outcome, answerLength))
 	if d.err == nil {
 		d.err = err
 	}
 	return err
+}
+
+func newDecisionCall(inv copilot.ToolInvocation, tool, outcome string, answerLength int) decisionCall {
+	return decisionCall{id: inv.ToolCallID, Tool: tool, Outcome: outcome, AnswerLength: answerLength, ResponseIndex: -1}
+}
+
+// responderToolNames is the complete tool allowlist for responder sessions:
+// the responder only classifies and must not read files, run commands, or call
+// any other built-in, MCP, or skill tool.
+func responderToolNames() []string {
+	return []string{"custom:" + toolRespond, "custom:" + toolStop, "custom:" + toolAbstain}
 }
 
 // Classifier maintains a persistent surrogate-user session and classifies each
@@ -219,6 +239,8 @@ func (c *Classifier) Classify(ctx context.Context, agentMessage string) (Decisio
 		EphemeralSession:     false,
 		SkipWorkspaceCapture: true,
 	}
+	allowed := responderToolNames()
+	req.ToolPolicy = execution.NewToolPolicy(&allowed)
 
 	resp, err := execution.ExecuteRecorded(ctx, c.exec, req)
 	if resp != nil && resp.SessionID != "" {
@@ -226,8 +248,15 @@ func (c *Classifier) Classify(ctx context.Context, agentMessage string) (Decisio
 	}
 	// A handler-level failure (malformed tool arguments, or the model calling
 	// more than one decision tool) takes precedence: surfacing it as an error
-	// is more useful than silently returning a possibly-bogus decision.
+	// is more useful than silently returning a possibly-bogus decision. The
+	// only exception is a demonstrated SDK retry: after a rejected call the
+	// SDK reports the failure to the model, which may answer again in a later
+	// model response. That later decision is accepted only when the session
+	// events prove every rejection came from a strictly earlier response.
 	if rec.err != nil {
+		if dec, ok := acceptRetriedDecision(ctx, rec, resp, err); ok {
+			return dec, nil
+		}
 		return Decision{}, fmt.Errorf("responder tool call invalid: %w", rec.err)
 	}
 	if err != nil {
@@ -243,6 +272,50 @@ func (c *Classifier) Classify(ctx context.Context, agentMessage string) (Decisio
 		return Decision{}, errors.New("responder did not call a decision tool")
 	}
 	return rec.decision, nil
+}
+
+// acceptRetriedDecision applies the retry policy to a turn with at least one
+// rejected or duplicate call and emits failure-path telemetry. It returns the
+// recorded decision only when there was no conflicting decision, the turn
+// completed successfully, every call correlates to a model response, and every
+// rejection precedes the accepting response. Missing, ambiguous, or
+// inconsistent correlation fails closed.
+func acceptRetriedDecision(ctx context.Context, rec *decisionRecorder, resp *execution.ExecutionResponse, execErr error) (Decision, bool) {
+	rec.mu.Lock()
+	calls := append([]decisionCall(nil), rec.calls...)
+	decision, set, conflict := rec.decision, rec.set, rec.conflict
+	rec.mu.Unlock()
+
+	var corrErr error
+	if resp != nil {
+		var indices []int
+		indices, corrErr = correlateResponses(calls, copilotevents.ToSDK(resp.Events))
+		if corrErr == nil {
+			for i := range calls {
+				calls[i].ResponseIndex = indices[i]
+			}
+		}
+	}
+
+	reason := ""
+	switch {
+	case conflict:
+		reason = reasonConflict
+	case !set:
+		reason = reasonNoDecision
+	case execErr != nil || resp == nil || !resp.Success:
+		reason = reasonExecutionFailed
+	case corrErr != nil:
+		reason = reasonCorrelation
+	case !retryAccepted(calls):
+		reason = reasonNotEarlier
+	}
+	if reason != "" {
+		emitDecisionTelemetry(ctx, resultRejected, reason, calls)
+		return Decision{}, false
+	}
+	emitDecisionTelemetry(ctx, resultRetryAccepted, "", calls)
+	return decision, true
 }
 
 // Close tears down the persistent responder session if one was created. It is

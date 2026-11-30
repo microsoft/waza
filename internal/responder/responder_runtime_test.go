@@ -231,11 +231,12 @@ func TestResponderTerminalRuntime(t *testing.T) {
 }
 
 // The SDK returns a rejected terminal call to the model and continues the
-// turn, so the model may issue a valid decision in a later round. The tool
-// invocation alone does not identify its model round, and the responder does
-// not consult the session events (which carry turnId and toolCallId), so it
-// does not distinguish that retry from a valid call in the same batch; any
-// rejection fails the classification deterministically.
+// turn, so the model may issue a valid decision in a later model response.
+// The tool invocation alone does not identify its model response, so the
+// responder correlates each call's toolCallId with the session events' turnId:
+// a decision in a strictly later response than every rejection is accepted,
+// while a valid call batched with a rejection fails regardless of order, and
+// missing correlation data fails closed.
 func TestResponderRejectedDecisionRuntime(t *testing.T) {
 	cli := responderRuntimeCLI(t)
 	call := func(id, name, args string) map[string]any {
@@ -244,15 +245,20 @@ func TestResponderRejectedDecisionRuntime(t *testing.T) {
 	empty := call("empty", toolRespond, `{"answer":""}`)
 	valid := call("valid", toolRespond, `{"answer":"synthetic answer"}`)
 	const wantErr = "responder tool call invalid: responder_reply called with empty answer"
+	accepted := Decision{Kind: DecisionReply, Answer: "synthetic answer"}
 	for _, tc := range []struct {
 		name         string
 		rounds       [][]any
+		dropEvents   bool
 		wantCalls    int32
 		wantRequests int32
+		want         *Decision
 	}{
-		{"rejected then valid", [][]any{{empty}, {valid}}, 2, 2},
-		{"rejected then text", [][]any{{empty}, nil}, 1, 2},
-		{"batched valid and rejected", [][]any{{valid, empty}}, 2, 0},
+		{"rejected then valid", [][]any{{empty}, {valid}}, false, 2, 2, &accepted},
+		{"rejected then valid without events", [][]any{{empty}, {valid}}, true, 2, 2, nil},
+		{"rejected then text", [][]any{{empty}, nil}, false, 1, 2, nil},
+		{"batched valid and rejected", [][]any{{valid, empty}}, false, 2, 0, nil},
+		{"batched rejected and valid", [][]any{{empty, valid}}, false, 2, 0, nil},
 	} {
 		for _, phase := range []string{"initial", "resumed"} {
 			t.Run(tc.name+"/"+phase, func(t *testing.T) {
@@ -303,7 +309,11 @@ func TestResponderRejectedDecisionRuntime(t *testing.T) {
 							return handler(inv)
 						}
 					}
-					return engine.Execute(ctx, req)
+					resp, err := engine.Execute(ctx, req)
+					if tc.dropEvents && resp != nil {
+						resp.Events = nil
+					}
+					return resp, err
 				}}
 				classifier := New(exec, models.ResponderConfig{Instructions: "Use the synthetic decision."}, "gpt-4.1")
 				turns := 1
@@ -328,6 +338,11 @@ func TestResponderRejectedDecisionRuntime(t *testing.T) {
 					if tc.wantRequests > 0 {
 						require.Equal(t, tc.wantRequests, requests.Load(), "the SDK must continue after the rejection and stop after a decision or text")
 					}
+					if tc.want != nil {
+						require.NoError(t, err)
+						require.Equal(t, *tc.want, d)
+						continue
+					}
 					require.Equal(t, Decision{}, d)
 					require.EqualError(t, err, wantErr)
 				}
@@ -344,14 +359,27 @@ func TestResponderExecutionErrorRuntime(t *testing.T) {
 			t.Run(outcome+"/"+phase, func(t *testing.T) {
 				var requests, callbacks atomic.Int32
 				var finalTurn atomic.Bool
+				var offeredTools atomic.Value
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					_, err := io.Copy(io.Discard, io.LimitReader(r.Body, 4<<20))
-					if err != nil {
+					var body struct {
+						Tools []struct {
+							Function struct {
+								Name string `json:"name"`
+							} `json:"function"`
+						} `json:"tools"`
+					}
+					if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&body); err != nil {
 						t.Errorf("reading synthetic request: %v", err)
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
+					names := make([]string, 0, len(body.Tools))
+					for _, tool := range body.Tools {
+						names = append(names, tool.Function.Name)
+					}
+					offeredTools.Store(names)
 					requests.Add(1)
+					var err error
 					w.Header().Set("Content-Type", "application/json")
 					if finalTurn.Load() && outcome == "provider failure" {
 						w.WriteHeader(http.StatusBadRequest)
@@ -378,12 +406,13 @@ func TestResponderExecutionErrorRuntime(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				// Keep the default CLI mode and Classify's tool policy, unlike the
-				// terminality probe's empty mode and explicit decision allowlist.
+				// Keep the default CLI mode, which otherwise offers built-in tools,
+				// so the provider-visible tool list proves Classify's allowlist.
 				engine, ctx := newResponderRuntimeEngine(t, cli, server.URL, false)
 				var response *execution.ExecutionResponse
 				exec := &fakeExecutor{respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
-					require.Nil(t, req.ToolPolicy)
+					require.NotNil(t, req.ToolPolicy)
+					require.True(t, req.ToolPolicy.Active())
 					for i := range req.Tools {
 						require.True(t, req.Tools[i].IsTerminal)
 						handler := req.Tools[i].Handler
@@ -418,6 +447,8 @@ func TestResponderExecutionErrorRuntime(t *testing.T) {
 						require.Equal(t, sessionID, response.SessionID)
 					}
 					require.EqualValues(t, 1, requests.Load())
+					require.ElementsMatch(t, []string{toolRespond, toolStop, toolAbstain}, offeredTools.Load(),
+						"the model must be offered only the responder decision tools")
 					if !finalTurn.Load() || outcome == "decision" {
 						require.NoError(t, err)
 						require.True(t, response.Success)
