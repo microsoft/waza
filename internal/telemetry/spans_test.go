@@ -267,6 +267,7 @@ func TestToolCallWithoutUsableBoundariesIsOnlyAnObservation(t *testing.T) {
 		{"missing", "call", time.Time{}, time.Time{}},
 		{"missing end", "call", time.Unix(100, 0), time.Time{}},
 		{"reversed", "call", time.Unix(102, 0), time.Unix(100, 0)},
+		{"equal", "call", time.Unix(100, 0), time.Unix(100, 0)},
 		{"missing identity", "", time.Unix(100, 0), time.Unix(102, 0)},
 	} {
 		t.Run(test.name, func(t *testing.T) {

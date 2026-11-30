@@ -92,8 +92,9 @@ func (cr *checkpointRunner) runForTurn(ctx context.Context, turn int, resp *exec
 		DisplayName: cr.tc.DisplayName,
 		Validators:  cp.Graders,
 	}
+	gradingCtx, endGrading := cr.runner.startTracedGrading(ctx, gCtx, "waza.checkpoint")
 	results, err := graders.RunAll(
-		ctx,
+		gradingCtx,
 		nil, // no spec-level graders at checkpoint boundaries
 		stub,
 		gCtx,
@@ -101,6 +102,7 @@ func (cr *checkpointRunner) runForTurn(ctx context.Context, turn int, resp *exec
 		cr.runner.cfg.Spec().Config.JudgeReasoningEffort,
 		cr.runner.updateSnapshots,
 	)
+	endGrading(err)
 	outcome := models.CheckpointOutcome{
 		AfterTurn:   turn,
 		Status:      models.StatusPassed,

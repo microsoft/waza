@@ -22,22 +22,24 @@ graph TD
   Task1 --> Turn1["turn (kind=initial)"]
   Turn1 --> Tool1["tool_call (observed boundaries and call ID)"]
   Turn1 -.-> Usage1["usage and model observation events"]
+  Task1 --> Grading["grading / checkpoint phase"]
+  Grading -.-> GraderUsage["grader usage events"]
   Task2 --> Turn2["turn (kind=initial)"]
   Turn2 -.-> Tool2["tool observation (timing unavailable)"]
 ```
 
 Attributes reuse OpenTelemetry **GenAI** semantic convention keys
 (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`,
-`gen_ai.usage.output_tokens`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, …) so
+`gen_ai.usage.output_tokens`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, …)
 where applicable. These conventions are evolving; Waza observation events are
 not individual GenAI operation spans.
 
 ### Observed operations versus observations
 
 `waza.tool_call` is emitted only with one unambiguous SDK start/completion pair,
-a matching tool name, agent identity and call ID, and nonzero, ordered event
+a matching tool name, agent identity and call ID, and nonzero, strictly increasing event
 timestamps. Its boundaries are those recorded timestamps, not the time Waza
-exports the response. A missing, reversed or ambiguous pair becomes a
+exports the response. A missing, equal, reversed or ambiguous pair becomes a
 `waza.tool_observation` event with `waza.observation.timing=unavailable`.
 Without a matched completion, `waza.tool.success` is omitted, not assumed false.
 
@@ -55,7 +57,7 @@ establish a model provider's identity, including when Copilot routes to BYOK.
 
 ### Usage scope and units
 
-Usage is emitted as `waza.usage` **events on the turn**, never synthetic
+Usage is emitted as `waza.usage` **events on actor turns and grading phases**, never synthetic
 `waza.model_call` spans. Only events with `waza.usage.state=available` contain
 numeric counters. `waza.observation.timing=aggregate` explicitly distinguishes
 these observations from individual model calls.
@@ -96,10 +98,14 @@ provider-route changes or incompatible model attribution produce
 Missing or incomplete snapshots invalidate the baseline instead of silently
 bridging an evidence gap.
 
-Session deltas cover the interval between snapshots, not a measured model call
-or guaranteed actor-only usage: a checkpoint grader that continues that same
-session can contribute to the next observed increase. Separate grader and
-classifier sessions are not instrumented by these actor-turn spans.
+Session deltas cover the interval between snapshots, not a measured model call.
+`waza.grading` and `waza.checkpoint` spans bound the actual grading phases;
+their prompt-grader responses use the same attempt-local usage baselines as
+actor turns. Continuing a session therefore exports only the grader's new
+delta, including terminal grading after the last actor turn, without counting
+it again at the next actor turn. Separate grader sessions are recorded when the
+engine supplies complete usage observations. Classifier sessions are not
+instrumented here. These phase spans do not claim individual model-call timing.
 
 Other unavailable states are `missing`, `incomplete`, `presence_unavailable`,
 `session_unavailable`, `baseline_unavailable`, and `invalid`. None carries numeric

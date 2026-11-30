@@ -134,7 +134,7 @@ func RecordToolCall(ctx context.Context, p *Provider, info ToolCallInfo) {
 	if info.Result != "" {
 		attrs = append(attrs, payloadAttr(AttrGenAIToolResult, AttrWazaToolResultHash, AttrWazaToolResultLength, info.Result, include)...)
 	}
-	if info.CallID == "" || info.Start.IsZero() || info.End.Before(info.Start) || info.End.IsZero() {
+	if info.CallID == "" || info.Start.IsZero() || !info.End.After(info.Start) {
 		attrs = append(attrs, AttrWazaTiming.String("unavailable"))
 		trace.SpanFromContext(ctx).AddEvent("waza.tool_observation", trace.WithAttributes(attrs...))
 		return

@@ -171,10 +171,11 @@ func TestTraceProductionTurnsExcludeFollowUpsAndGrading(t *testing.T) {
 			require.Len(t, turns, 2)
 			require.False(t, turns[0].EndTime.After(followStarted))
 			events := usageTraceEvents(spans)
-			require.Len(t, events, 2)
+			require.Len(t, events, 3)
 			require.Equal(t, float64(100), events[0]["gen_ai.usage.input_tokens"])
 			require.Equal(t, float64(80), events[1]["gen_ai.usage.input_tokens"])
 			require.Equal(t, "session_delta", events[1]["waza.usage.scope"])
+			require.Equal(t, "missing", events[2]["waza.usage.state"])
 		})
 	}
 }
@@ -369,6 +370,87 @@ func TestTraceTurnEndsOnExecutionFailure(t *testing.T) {
 			require.False(t, spans[0].EndTime.Before(spans[0].StartTime))
 			require.Equal(t, "missing", usageTraceEvents(spans)[0]["waza.usage.state"])
 		})
+	}
+}
+
+func TestTraceEqualToolBoundariesDoNotInventDuration(t *testing.T) {
+	engine := &traceTestEngine{complete: true}
+	engine.execute = func(*execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+		at := time.Unix(100, 0)
+		return &execution.ExecutionResponse{Success: true, Events: copilotevents.FromSDK([]copilot.SessionEvent{
+			{Timestamp: at, Data: &copilot.ToolExecutionStartData{ToolCallID: "tool", ToolName: "view"}},
+			{Timestamp: at, Data: &copilot.ToolExecutionCompleteData{ToolCallID: "tool", Success: true}},
+		}), ToolCalls: []models.ToolCall{{ID: "tool", Name: "view", Success: true}}}, nil
+	}
+	runner, read := recordingTraceRunner(t, engine)
+	_, err := runner.executeTracedActor(t.Context(), &execution.ExecutionRequest{}, telemetry.TurnInfo{Number: 1})
+	require.NoError(t, err)
+	spans := read()
+	require.Len(t, spans, 1)
+	var observations int
+	for _, event := range spans[0].Events {
+		if event.Name == "waza.tool_observation" {
+			observations++
+			require.Equal(t, "unavailable", traceAttributes(event.Attributes)["waza.observation.timing"])
+		}
+	}
+	require.Equal(t, 1, observations)
+}
+
+func TestTraceProductionGraderUsageReconcilesWithSavedSession(t *testing.T) {
+	for _, checkpoint := range []bool{false, true} {
+		for _, followUp := range []bool{false, true} {
+			t.Run("checkpoint="+strconv.FormatBool(checkpoint)+"/followUp="+strconv.FormatBool(followUp), func(t *testing.T) {
+				engine := &traceTestEngine{complete: true}
+				calls := 0
+				engine.execute = func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+					calls++
+					if len(req.Tools) > 0 {
+						require.Equal(t, "s", req.SessionID)
+						_, err := req.Tools[0].Handler(copilot.ToolInvocation{Arguments: map[string]any{"description": "pass"}})
+						require.NoError(t, err)
+					}
+					return &execution.ExecutionResponse{
+						SessionID: "s", Success: true, FinalOutput: "answer",
+						UsageIsCumulative: true, UsageRevision: uint64(calls),
+						Usage: &models.UsageStats{InputTokens: 100 + (calls-1)*80},
+					}, nil
+				}
+				runner, read := recordingTraceRunner(t, engine)
+				judge := models.ValidatorInline{Identifier: "judge", Kind: models.GraderKindPrompt,
+					Parameters: models.PromptGraderParameters{Prompt: "grade", ContinueSession: true}}
+				tc := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "answer"},
+					Validators: []models.ValidatorInline{judge}}
+				if checkpoint {
+					tc.Checkpoints = []models.Checkpoint{{AfterTurn: 1, Graders: []models.ValidatorInline{judge}}}
+				}
+				if followUp {
+					tc.Stimulus.FollowUps = []string{"follow-up"}
+				}
+				ctx, task := telemetry.StartTaskSpan(t.Context(), runner.telemetry, telemetry.TaskInfo{TestID: "task"})
+				run := runner.executeRun(ctx, tc, 1)
+				task.End()
+				require.Equal(t, models.StatusPassed, run.Status)
+				expectedCalls := 2
+				if checkpoint {
+					expectedCalls++
+					require.Len(t, run.Checkpoints, 1)
+				}
+				if followUp {
+					expectedCalls++
+				}
+				require.Equal(t, expectedCalls, calls)
+				events := usageTraceEvents(read())
+				require.Len(t, events, calls)
+				var total float64
+				for _, event := range events {
+					require.Equal(t, "available", event["waza.usage.state"])
+					total += event["gen_ai.usage.input_tokens"].(float64)
+				}
+				require.Equal(t, float64(100+(calls-1)*80), total)
+				require.Equal(t, float64(run.SessionDigest.Usage.InputTokens), total)
+			})
+		}
 	}
 }
 

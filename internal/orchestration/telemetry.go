@@ -14,6 +14,7 @@ import (
 
 	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/telemetry"
 )
@@ -30,6 +31,28 @@ type traceUsageState map[string]traceUsageSnapshot
 
 type traceUsageObserver interface {
 	SessionUsageObservation(string) execution.SessionUsageObservation
+}
+
+func (r *EvalRunner) startTracedGrading(ctx context.Context, grading *graders.Context, name string) (context.Context, func(error)) {
+	ctx, span := r.telemetry.Tracer().Start(ctx, name)
+	state, _ := ctx.Value(traceUsageKey{}).(traceUsageState)
+	if r.telemetry.Enabled() && state != nil {
+		record := grading.RecordResponseUsage
+		grading.RecordResponseUsage = func(response *execution.ExecutionResponse) {
+			record(response)
+			request := &execution.ExecutionRequest{}
+			if response.SessionID == grading.SessionID {
+				request.SessionID = grading.SessionID
+			}
+			r.emitTraceUsage(span, state, request, response)
+		}
+	}
+	return ctx, func(err error) {
+		if err != nil {
+			span.SetStatus(codes.Error, "grading failed")
+		}
+		span.End()
+	}
 }
 
 // executeTracedActor bounds the turn to Execute, before response merging,

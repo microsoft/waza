@@ -1926,7 +1926,9 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	} else {
 		var err error
 		diagnosticCategory = "grader"
-		gradersResults, err = r.runGraders(ctx, tc, vCtx)
+		gradingCtx, endGrading := r.startTracedGrading(ctx, vCtx, "waza.grading")
+		gradersResults, err = r.runGraders(gradingCtx, tc, vCtx)
+		endGrading(err)
 
 		if err != nil {
 			return returnWithArtifacts(models.RunResult{
