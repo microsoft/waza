@@ -230,10 +230,11 @@ func TestClassifyDecisionPrecedence(t *testing.T) {
 	}
 }
 
-// The SDK does not identify which model round issued a tool call, so a
-// correction after a rejection cannot be distinguished from a valid call in the
-// same parallel batch. Any rejected call therefore fails the classification,
-// whatever order the handlers run in.
+// The tool callback does not identify which model round issued the call, and
+// the responder does not consult the session events that do (turnId,
+// toolCallId), so a correction after a rejection is not distinguished from a
+// valid call in the same parallel batch. Any rejected call therefore fails the
+// classification, whatever order the handlers run in.
 func TestClassifyRejectedDecisionCallIsOrderIndependent(t *testing.T) {
 	valid := map[string]any{"answer": "Blue"}
 	for _, tc := range []struct {

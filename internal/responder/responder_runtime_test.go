@@ -232,9 +232,10 @@ func TestResponderTerminalRuntime(t *testing.T) {
 
 // The SDK returns a rejected terminal call to the model and continues the
 // turn, so the model may issue a valid decision in a later round. The tool
-// invocation does not identify its model round, so that retry cannot be
-// distinguished from a valid call in the same batch; any rejection fails the
-// classification deterministically.
+// invocation alone does not identify its model round, and the responder does
+// not consult the session events (which carry turnId and toolCallId), so it
+// does not distinguish that retry from a valid call in the same batch; any
+// rejection fails the classification deterministically.
 func TestResponderRejectedDecisionRuntime(t *testing.T) {
 	cli := responderRuntimeCLI(t)
 	call := func(id, name, args string) map[string]any {
