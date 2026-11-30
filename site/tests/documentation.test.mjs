@@ -659,7 +659,7 @@ test('published hotfix is the current release and is linked from shared navigati
   const changelog = read('CHANGELOG.md');
   assert.equal(publishedReleaseVersion(changelog, reference), '0.42.1');
   assert.match(article, /^\*\*Published [A-Z][a-z]+ \d{1,2}, \d{4}\.\*\*/m);
-  assert.match(article, /qualified and published source frontier is tag commit `[0-9a-f]{40}`/);
+  assert.match(article, /qualified\s+and published source frontier is tag commit `[0-9a-f]{40}`/);
   assert.match(read('site/astro.config.mjs'), /Waza v0\.42\.1.*releases\/v0-42-1/);
   assert.match(reference, /v0\.42\.1: close the dogfood loop/);
   assert.match(read('site/src/content/docs/quick-start.mdx'), /Published standalone `v0\.42\.1`/);
@@ -714,9 +714,9 @@ test('v0.42.1 changelog discloses SDK v2 limits without an unsupported live eval
 
 function hotfixSourceFrontier() {
   const entry = hotfixChangelogEntry();
-  const frontier = entry.replace(/\s+/g, ' ').match(/published [A-Z][a-z]+ \d{1,2}, \d{4} from qualified tag commit `([0-9a-f]{40})`/)?.[1];
+  const frontier = entry.replace(/\s+/g, ' ').match(/Published [A-Z][a-z]+ \d{1,2}, \d{4} from qualified tag commit `([0-9a-f]{40})`/)?.[1];
   assert.ok(frontier, 'the v0.42.1 changelog entry must name its full qualified tag frontier');
-  assert.match(entry, /qualification run \[.*?\].*?publication run \[.*?\]/);
+  assert.match(entry.replace(/\s+/g, ' '), /Qualification run \[46334042587\].*?publication run \[46339374353\]/);
   return frontier;
 }
 
@@ -1261,18 +1261,18 @@ test('extension installation guidance identifies the current registry version', 
   assert.match(section, /azd waza --version/);
   assert.match(section, /azd waza <command> --help/);
   assert.doesNotMatch(section, /published `0\.38\.10` is a separate extension artifact/);
-  assert.match(section, /existing source or installation\s+may need updating before it selects v0\.42\.0/);
+  assert.match(section, /existing source or installation\s+may need updating before it selects v0\.42\.1/);
   const release = read('site/src/content/docs/reference/releases.mdx');
-  assert.match(release, /commit `00c037e76ec1797b53722c01f2a8cab3c2cf86aa`/);
+  assert.match(release, /commit `96605239c5a9f15dd0d3b53d13fdb1e7f4f93c87`/);
   assert.match(release, /exactly six platform URLs, entrypoints and SHA-256 values matching the\s+published archives/);
-  assert.match(release, /does not establish execution on all six platforms or prove that an existing\s+installation has updated to v0\.42\.0/);
-  assert.match(release, /repository registry lists through `0\.42\.0`/);
+  assert.match(release, /does not establish execution on all six platforms or prove that an existing\s+installation has updated to v0\.42\.1/);
+  assert.match(release, /repository registry lists through `0\.42\.1`/);
   assert.doesNotMatch(section + release, /not yet merged to main|merge to main\s+remains pending|registry still lists through `0\.39\.1`/);
   for (const text of [read('README.md'), section, release]) {
     assert.match(text, /source (?:URL above|below) follows `main`/);
-    assert.ok(text.includes('releases/tag/azd-ext-microsoft-azd-waza_0.42.0)'));
-    assert.ok(text.includes('[release-sync PR #1104](https://github.com/microsoft/waza/pull/1104)'));
-    assert.doesNotMatch(text, /before (?:the\s+)?(?:\[release-sync PR #1104\][^\n]*|merge)|after the merge it includes/i);
+    assert.ok(text.includes('releases/tag/azd-ext-microsoft-azd-waza_0.42.1)'));
+    assert.ok(text.includes('[release-sync PR #1137](https://github.com/microsoft/waza/pull/1137)'));
+    assert.doesNotMatch(text, /before (?:the\s+)?(?:\[release-sync PR #1137\][^\n]*|merge)|after the merge it includes/i);
   }
 });
 

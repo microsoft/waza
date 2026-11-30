@@ -43,34 +43,52 @@ evidence, comparing saved runs, and sharing reports.
 
 ## Current published standalone release: v0.42.1
 
-<!-- POST-PUBLICATION DRAFT: Verify assets, URLs, source and run outcomes before merging. -->
-**Released:** {{PUBLICATION_DATE}}.
+**Released:** November 30, 2026.
 
-The [standalone release]({{STANDALONE_RELEASE_URL}}) is published from tag
-`v0.42.1`, which resolves to `{{TAG_SHA}}`. The verified release includes the
-six platform binaries and [checksums.txt]({{CHECKSUMS_URL}}). The installers
+The [standalone release](https://github.com/microsoft/waza/releases/tag/v0.42.1) is published from tag
+`v0.42.1`, which resolves to `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`.
+The release includes six platform binaries, per-file `.sha256` and
+`.source-sha.txt` sidecars, [checksums.txt](https://github.com/microsoft/waza/releases/download/v0.42.1/checksums.txt),
+assurance JSON/MDX and the evidence archive. The installers
 select published standalone releases, not unreleased main. Run `waza update` to
 upgrade an existing standalone installation.
-See the [full comparison](https://github.com/microsoft/waza/compare/v0.42.0...{{TAG_SHA}})
-and the [v0.42.1 changelog entry](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0421---{{PUBLICATION_DATE_ISO}}).
-The qualification run was [{{QUALIFICATION_RUN_ID}}]({{QUALIFICATION_RUN_URL}});
-the publication run was [{{RELEASE_RUN_ID}}]({{RELEASE_RUN_URL}}). Checksums
+See the [full comparison](https://github.com/microsoft/waza/compare/v0.42.0...9375fbd6e56d723da9a23adc1a67a20a99ba06b0)
+and the [v0.42.1 changelog entry](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0421---2026-11-30).
+Qualification succeeded in [run 46334042587](https://github.com/microsoft/waza/actions/runs/46334042587);
+the CLI, runner image and extension were published by
+[run 46339374353](https://github.com/microsoft/waza/actions/runs/46339374353). Checksums
 establish artifact identity, not execution; publication does not
 by itself establish execution on every platform.
 
 The earlier candidate package smoke test
 [run 46322595806](https://github.com/microsoft/waza/actions/runs/46322595806)
-does not establish that the distributed v0.42.1 bytes execute. Any smoke test
-of published bytes is reported separately at
-[{{PUBLISHED_NATIVE_SMOKE_RUN_ID}}]({{PUBLISHED_NATIVE_SMOKE_RUN_URL}}).
+does not establish that the distributed v0.42.1 bytes execute. The release
+skipped native package smoke. Separately dispatched
+[native-platform run 46344724308](https://github.com/microsoft/waza/actions/runs/46344724308)
+is a same-source rebuild, not a test of the published bytes; no completed result
+is claimed here. The downloaded Windows AMD64 binary's hash matches,
+`--version` reports `0.42.1`, and its attestation binds it to the tag and source.
+That check is not a full native smoke test.
 Authenticated session create/resume and live evaluation on the final source
 remain unverified unless separately demonstrated; standalone publication alone
 does not establish them.
 
 The azd extension and registry have independent publication and synchronization
-steps. Publishing this standalone release does not update the extension or its
-registry; use the last independently verified extension and registry versions
-shown below until their own release evidence is confirmed.
+steps; their v0.42.1 evidence is recorded [below](#azd-extension).
+The runner image `ghcr.io/microsoft/waza-runner-reference:v0.42.1` has digest
+`sha256:0d418b273fe0bc8d4c349689ca7ae2256a0dc969df97df446c7c9d0140a2033a`;
+publication alone is not public-digest acceptance.
+
+### v0.42.1 Download Binaries
+
+| Platform | Architecture | Download |
+|----------|-------------|----------|
+| macOS | Apple Silicon (ARM64) | [waza-darwin-arm64](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-darwin-arm64) |
+| macOS | Intel (AMD64) | [waza-darwin-amd64](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-darwin-amd64) |
+| Linux | x64 (AMD64) | [waza-linux-amd64](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-linux-amd64) |
+| Linux | ARM64 | [waza-linux-arm64](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-linux-arm64) |
+| Windows | x64 (AMD64) | [waza-windows-amd64.exe](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-windows-amd64.exe) |
+| Windows | ARM64 | [waza-windows-arm64.exe](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-windows-arm64.exe) |
 
 ## v0.42.0 qualification and publication boundaries
 
@@ -357,7 +375,7 @@ On Windows, use this command only from Git Bash, MSYS2, or Cygwin. If PowerShell
 irm https://raw.githubusercontent.com/microsoft/waza/main/install.ps1 | iex
 ```
 
-The installers choose the latest standalone `waza` CLI release, download the matching binary, verify the checksum, and install it. You can also download the Windows binary from the [standalone waza release]({{STANDALONE_RELEASE_URL}}), rename it to `waza.exe`, and place it in a directory on your `PATH`.
+The installers choose the latest standalone `waza` CLI release, download the matching binary, verify the checksum, and install it. You can also download the Windows binary from the [standalone waza release](https://github.com/microsoft/waza/releases/tag/v0.42.1), rename it to `waza.exe`, and place it in a directory on your `PATH`.
 
 </TabItem>
 </Tabs>
@@ -374,20 +392,21 @@ waza --version
 
 Install waza as an [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/) extension.
 
-The [published extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.0)
-is `0.42.0`, with six platform archives, separate from the standalone release.
-The repository registry lists through `0.42.0`. Artifact publication and
+The [published extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.1)
+is `0.42.1`, with seven assets including six platform archives, separate from the standalone release.
+The repository registry lists through `0.42.1`. Artifact publication and
 registry synchronization remain separate gates; publishing archives alone
 does not update the registry.
-The installation source below follows `main`. The v0.42.0 registry update is
-tracked in [release-sync PR #1104](https://github.com/microsoft/waza/pull/1104),
-opened manually after [the Release run](https://github.com/microsoft/waza/actions/runs/44981911687)
-published the archives but was denied permission to create the PR.
-The generated entry at commit `00c037e76ec1797b53722c01f2a8cab3c2cf86aa`
+The installation source below follows `main`. The v0.42.1 registry update is
+tracked in [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137),
+opened manually after [the Release run](https://github.com/microsoft/waza/actions/runs/46339374353)
+published the archives and provenance but enterprise policy denied the Actions
+token permission to create the PR.
+The generated entry at commit `96605239c5a9f15dd0d3b53d13fdb1e7f4f93c87`
 has exactly six platform URLs, entrypoints and SHA-256 values matching the
 published archives, with prior registry data unchanged. That registry comparison
 does not establish execution on all six platforms or prove that an existing
-installation has updated to v0.42.0.
+installation has updated to v0.42.1.
 Check the installed version after adding the source:
 
 ```bash

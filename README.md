@@ -17,9 +17,9 @@ Function key in the browser. See [scope, privacy, and integration handoff](site/
 → [CI regression gates](site/src/content/docs/guides/ci-cd.mdx).
 Mock success checks the harness, not agent quality or live service safety.
 
-<!-- POST-PUBLICATION DRAFT: Fill each placeholder from verified release evidence before merging. -->
-**Version boundary ({{PUBLICATION_DATE}}):** the latest published standalone CLI is
-`v0.42.1` ([release]({{STANDALONE_RELEASE_URL}}), tag `{{TAG_SHA}}`). Scenario authoring, preflight, selected-file evidence,
+**Version boundary (November 30, 2026):** the latest published standalone CLI is
+`v0.42.1` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.1),
+tag `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`). Scenario authoring, preflight, selected-file evidence,
 assurance profiles, controlled release policies, recorded reliability, and the
 opt-in dashboard Lab were introduced in `v0.39.0` and remain included.
 Install the published binary or run `waza update`; a source build is optional.
@@ -31,7 +31,7 @@ errors, scaffolded trigger reporting, release-pinned generated CI, and the
 Copilot SDK v2 migration with its protocol-4 and optional billing-field
 compatibility limits. Read the
 [v0.42.1 release notes and migration limits](https://microsoft.github.io/waza/releases/v0-42-1/),
-[changelog](CHANGELOG.md#0421---{{PUBLICATION_DATE_ISO}}) and
+[changelog](CHANGELOG.md#0421---2026-11-30) and
 [release reference](site/src/content/docs/reference/releases.mdx).
 Publication of the standalone CLI does not publish the separately versioned
 azd extension or update its registry; those remain independent release steps.
@@ -159,10 +159,10 @@ azd waza --help
 The extension has its own version and artifact history; a command prefix does
 not establish parity with standalone main. Check `azd waza --version` and
 `azd waza --help` before following examples. The registry currently lists
-through `0.42.0`, matching the
-[separately published v0.42.0 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.0).
-The source URL above follows `main`. The v0.42.0 registry update is tracked in
-[release-sync PR #1104](https://github.com/microsoft/waza/pull/1104).
+through `0.42.1`, matching the
+[separately published v0.42.1 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.1).
+The source URL above follows `main`. The v0.42.1 registry update is tracked in
+[release-sync PR #1137](https://github.com/microsoft/waza/pull/1137).
 The registry's six URLs and SHA-256 values match the published archives; this
 does not prove execution on all platforms. Publication and registry
 synchronization are separate gates; check the installed version.

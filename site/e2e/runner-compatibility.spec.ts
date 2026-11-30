@@ -64,19 +64,20 @@ test('release separates standalone assets, extension sync and image acceptance',
   await expect(main).toContainText('post-v0.40.0 source behavior, not included in the published v0.40.0 artifacts');
   await expect(main).toContainText('v0.40.0 result writers emit 1.8; v0.39.1 writes 1.7.');
   await expect(main).toContainText('schemas remain independently versioned 1.0');
-  const downloads = main.locator('a[href*="/releases/download/v0.42.0/waza-"]');
+  const downloads = main.locator('a[href*="/releases/download/v0.42.1/waza-"]');
   await expect(downloads).toHaveCount(6);
   for (const download of await downloads.all()) {
-    await expect(download).toHaveAttribute('href', /\/releases\/download\/v0\.42\.0\/waza-/);
+    await expect(download).toHaveAttribute('href', /\/releases\/download\/v0\.42\.1\/waza-/);
   }
   await expect(main.getByRole('link', { name: 'checksums.txt', exact: true }).first())
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/download/v0.42.0/checksums.txt');
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/download/v0.42.1/checksums.txt');
+  await expect(main.locator('a[href*="/releases/download/v0.42.0/waza-"]')).toHaveCount(6);
   await expect(main).toContainText('Infrastructure-owner review was waived', { ignoreCase: true });
   await expect(main.getByRole('link', { name: '#865', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/issues/865');
   await expect(main.getByRole('link', { name: 'published extension release', exact: true }))
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.0');
-  await expect(main).toContainText('The repository registry lists through 0.42.0.');
-  await expect(main.getByRole('link', { name: 'release-sync PR #1104', exact: true }))
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1104');
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.1');
+  await expect(main).toContainText('The repository registry lists through 0.42.1.');
+  await expect(main.getByRole('link', { name: 'release-sync PR #1137', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1137');
 });

@@ -7,12 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<!-- POST-PUBLICATION DRAFT: Fill placeholders from verified release evidence before merging. -->
-## [0.42.1] - {{PUBLICATION_DATE_ISO}}
+## [0.42.1] - 2026-11-30
 
-Published {{PUBLICATION_DATE}} from qualified tag commit `{{TAG_SHA}}`.
-Qualification run [{{QUALIFICATION_RUN_ID}}]({{QUALIFICATION_RUN_URL}}) and
-publication run [{{RELEASE_RUN_ID}}]({{RELEASE_RUN_URL}}) are recorded separately.
+Published November 30, 2026 from qualified tag commit `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`.
+Qualification run [46334042587](https://github.com/microsoft/waza/actions/runs/46334042587) succeeded;
+publication run [46339374353](https://github.com/microsoft/waza/actions/runs/46339374353)
+published the CLI, runner image and extension. The extension job failed only
+when policy denied automated PR creation; [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137)
+carries the generated registry entry. The release skipped native package smoke;
+[run 46344724308](https://github.com/microsoft/waza/actions/runs/46344724308)
+is separate same-source rebuild evidence, not execution of published bytes.
 This entry covers the v0.42.1 hotfix scope merged through `main` commit
 `9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`, compared with published v0.42.0
 (`0dffb882834bedd3c798ca9d2917a2bf20b353cf`). See the
