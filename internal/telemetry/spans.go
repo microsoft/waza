@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -35,29 +36,19 @@ type TurnInfo struct {
 	SessionID    string
 	WorkspaceDir string
 	Prompt       string
+	Engine       string
 }
 
 // ToolCallInfo carries identifiers for one tool invocation.
 type ToolCallInfo struct {
-	Name      string
-	CallID    string
-	Arguments string
-	Result    string
-	Success   bool
-}
-
-// ModelCallInfo carries identifiers for one model invocation. Engines that
-// expose per-call telemetry should emit one of these per chat completion;
-// engines that only surface aggregate usage can emit a single ModelCall at
-// turn end.
-type ModelCallInfo struct {
-	System        string
-	RequestModel  string
-	ResponseModel string
-	InputTokens   int
-	OutputTokens  int
-	CacheReads    int
-	PremiumReqs   float64
+	Name         string
+	CallID       string
+	Arguments    string
+	Result       string
+	Success      bool
+	OutcomeKnown bool
+	Start        time.Time
+	End          time.Time
 }
 
 // StartEvalSpan opens the root span for an eval run. The returned span
@@ -92,9 +83,11 @@ func StartTaskSpan(ctx context.Context, p *Provider, info TaskInfo) (context.Con
 func StartTurnSpan(ctx context.Context, p *Provider, info TurnInfo) (context.Context, trace.Span) {
 	tr := p.Tracer()
 	attrs := []attribute.KeyValue{
-		AttrGenAISystem.String(GenAISystemCopilot),
 		AttrGenAIOperationName.String(GenAIOperationChat),
 		AttrWazaTurnNumber.Int(info.Number),
+	}
+	if info.Engine != "" {
+		attrs = append(attrs, AttrWazaEvalEngine.String(info.Engine))
 	}
 	if info.Trial > 0 {
 		attrs = append(attrs, AttrWazaTurnTrial.Int(info.Trial))
@@ -117,46 +110,19 @@ func StartTurnSpan(ctx context.Context, p *Provider, info TurnInfo) (context.Con
 	return tr.Start(ctx, "waza.turn", trace.WithAttributes(attrs...))
 }
 
-// RecordModelCall emits a child span describing one model invocation. The
-// span is started and ended in this call because waza records model usage
-// after the fact rather than wrapping the request itself.
-func RecordModelCall(ctx context.Context, p *Provider, info ModelCallInfo) {
-	tr := p.Tracer()
-	system := info.System
-	if system == "" {
-		system = GenAISystemCopilot
-	}
-	attrs := []attribute.KeyValue{
-		AttrGenAISystem.String(system),
-		AttrGenAIOperationName.String(GenAIOperationChat),
-		AttrGenAIUsageInputTokens.Int(info.InputTokens),
-		AttrGenAIUsageOutputTokens.Int(info.OutputTokens),
-	}
-	if info.RequestModel != "" {
-		attrs = append(attrs, AttrGenAIRequestModel.String(info.RequestModel))
-	}
-	if info.ResponseModel != "" {
-		attrs = append(attrs, AttrGenAIResponseModel.String(info.ResponseModel))
-	}
-	if info.CacheReads != 0 {
-		attrs = append(attrs, AttrGenAIUsageCacheReadTokens.Int(info.CacheReads))
-	}
-	if info.PremiumReqs != 0 {
-		attrs = append(attrs, AttrWazaPremiumReqs.Float64(info.PremiumReqs))
-	}
-	_, span := tr.Start(ctx, "waza.model_call", trace.WithAttributes(attrs...))
-	span.End()
-}
-
-// RecordToolCall emits a child span describing one tool invocation. As with
-// RecordModelCall the span is opened and closed in one go because waza only
-// learns about the call after the engine reports it.
+// RecordToolCall uses observed boundaries only. Without both boundaries the
+// call is an observation event, not a zero-duration operation span.
 func RecordToolCall(ctx context.Context, p *Provider, info ToolCallInfo) {
+	if !p.Enabled() {
+		return
+	}
 	tr := p.Tracer()
 	attrs := []attribute.KeyValue{
 		AttrGenAIOperationName.String(GenAIOperationTool),
 		AttrGenAIToolName.String(info.Name),
-		AttrWazaToolSuccess.Bool(info.Success),
+	}
+	if info.OutcomeKnown {
+		attrs = append(attrs, AttrWazaToolSuccess.Bool(info.Success))
 	}
 	if info.CallID != "" {
 		attrs = append(attrs, AttrGenAIToolCallID.String(info.CallID))
@@ -168,11 +134,17 @@ func RecordToolCall(ctx context.Context, p *Provider, info ToolCallInfo) {
 	if info.Result != "" {
 		attrs = append(attrs, payloadAttr(AttrGenAIToolResult, AttrWazaToolResultHash, AttrWazaToolResultLength, info.Result, include)...)
 	}
-	_, span := tr.Start(ctx, "waza.tool_call", trace.WithAttributes(attrs...))
-	if !info.Success {
+	if info.CallID == "" || info.Start.IsZero() || info.End.Before(info.Start) || info.End.IsZero() {
+		attrs = append(attrs, AttrWazaTiming.String("unavailable"))
+		trace.SpanFromContext(ctx).AddEvent("waza.tool_observation", trace.WithAttributes(attrs...))
+		return
+	}
+	attrs = append(attrs, AttrWazaTiming.String("observed"))
+	_, span := tr.Start(ctx, "waza.tool_call", trace.WithTimestamp(info.Start), trace.WithAttributes(attrs...))
+	if info.OutcomeKnown && !info.Success {
 		span.SetStatus(codes.Error, "tool call reported failure")
 	}
-	span.End()
+	span.End(trace.WithTimestamp(info.End))
 }
 
 // RecordCompletion attaches the assistant's final output to an in-flight
