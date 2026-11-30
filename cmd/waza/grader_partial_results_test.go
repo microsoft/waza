@@ -266,7 +266,8 @@ func TestGradeTaskRunsWithJudgeClearsSourcePartialEvidenceAfterError(t *testing.
 	runs := make([]models.RunResult, 3)
 	for i := range runs {
 		runs[i] = models.RunResult{RunNumber: i + 1, Attempts: 1, Status: models.StatusPassed,
-			PartialValidations: map[string]models.GraderResults{"stale-partial": {Name: "stale-partial", Passed: true}}}
+			PartialValidations: map[string]models.GraderResults{"stale-partial": {Name: "stale-partial", Passed: true}},
+			Checkpoints:        staleCheckpointOutcomes()}
 	}
 	_, graded, err := gradeTaskRunsWithJudge(t.Context(), spec, task, runs, t.TempDir(), "", io.Discard, false, evidenceGradeSource{})
 	require.ErrorContains(t, err, "broken")
@@ -275,6 +276,62 @@ func TestGradeTaskRunsWithJudgeClearsSourcePartialEvidenceAfterError(t *testing.
 		require.Equal(t, i+1, graded[i].RunNumber)
 		require.NotContains(t, graded[i].PartialValidations, "stale-partial", "run %d kept source partial evidence", i+1)
 		require.Contains(t, runs[i].PartialValidations, "stale-partial", "the source runs must not be mutated")
+		requireCheckpointPartialsCleared(t, &runs[i], &graded[i])
 	}
 	require.Equal(t, models.StatusError, graded[0].Status)
+}
+
+func staleCheckpointOutcomes() []models.CheckpointOutcome {
+	return []models.CheckpointOutcome{{AfterTurn: 1, Status: models.StatusError,
+		Validations:        map[string]models.GraderResults{"_checkpoint_error": {Name: "_checkpoint_error"}},
+		PartialValidations: map[string]models.GraderResults{"stale-checkpoint-partial": {Name: "stale-checkpoint-partial", Passed: true}}}}
+}
+
+// requireCheckpointPartialsCleared asserts that a regraded run keeps its source
+// checkpoint outcomes without their partial evidence and leaves source intact.
+func requireCheckpointPartialsCleared(t *testing.T, source, graded *models.RunResult) {
+	t.Helper()
+	require.Len(t, graded.Checkpoints, len(source.Checkpoints))
+	for i := range graded.Checkpoints {
+		require.Nil(t, graded.Checkpoints[i].PartialValidations, "regrades must not republish source checkpoint partial evidence")
+		require.Equal(t, source.Checkpoints[i].Validations, graded.Checkpoints[i].Validations)
+		require.Contains(t, source.Checkpoints[i].PartialValidations, "stale-checkpoint-partial", "the source checkpoints must not be mutated")
+	}
+}
+
+func TestGradeRunWithJudgeClearsSourceCheckpointPartialEvidence(t *testing.T) {
+	passing := models.GraderConfig{Identifier: "passing", Kind: models.GraderKindText,
+		Parameters: models.TextGraderParameters{Contains: []string{"CAPTURED_OUTPUT_CANARY"}}}
+	broken := models.GraderConfig{Identifier: "broken", Kind: models.GraderKindFile,
+		Parameters: models.FileGraderParameters{MustExist: []string{"../outside-workspace"}}}
+	for _, control := range []struct {
+		name    string
+		graders []models.GraderConfig
+		status  models.Status
+		wantErr bool
+	}{
+		{"successful regrade", []models.GraderConfig{passing}, models.StatusPassed, false},
+		{"recorded execution error", []models.GraderConfig{passing}, models.StatusError, false},
+		{"regrade error", []models.GraderConfig{passing, broken}, models.StatusPassed, true},
+	} {
+		t.Run(control.name, func(t *testing.T) {
+			run := &models.RunResult{RunNumber: 1, Attempts: 1, Status: control.status,
+				FinalOutput: "CAPTURED_OUTPUT_CANARY", Checkpoints: staleCheckpointOutcomes()}
+			graded, err := gradeRunWithJudge(t.Context(), &models.EvalSpec{Graders: control.graders},
+				&models.TestCase{TestID: "task"}, run, t.TempDir(), "", io.Discard, false, evidenceGradeSource{})
+			if control.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.NotNil(t, graded)
+			if control.status == models.StatusError || control.wantErr {
+				require.Equal(t, models.StatusError, graded.Status)
+				require.Empty(t, graded.Validations)
+			} else {
+				require.Equal(t, models.StatusPassed, graded.Status)
+			}
+			requireCheckpointPartialsCleared(t, run, graded)
+		})
+	}
 }

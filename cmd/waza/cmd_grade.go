@@ -437,18 +437,24 @@ func gradeTaskRunsWithJudge(ctx context.Context, spec *models.EvalSpec, tc *mode
 }
 
 // withoutSourcePartialValidations returns run without partial evidence from the
-// source grading pass, which a regrade never carries forward.
+// source grading pass, which a regrade never carries forward. Checkpoints are
+// not regraded, so their partial evidence is cleared on a copied slice.
 func withoutSourcePartialValidations(run models.RunResult) models.RunResult {
 	run.PartialValidations = nil
+	if len(run.Checkpoints) > 0 {
+		run.Checkpoints = slices.Clone(run.Checkpoints)
+		for i := range run.Checkpoints {
+			run.Checkpoints[i].PartialValidations = nil
+		}
+	}
 	return run
 }
 
 func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.TestCase, run *models.RunResult, workspace, judgeModel string, errW io.Writer, verbose bool, source evidenceGradeSource) (*models.RunResult, error) {
-	gradedRun := *run
-	gradedRun.PromptJudging = slices.Clone(run.PromptJudging)
 	// Partial evidence describes the source grading pass; a regrade reports only
 	// what it grades itself.
-	gradedRun.PartialValidations = nil
+	gradedRun := withoutSourcePartialValidations(*run)
+	gradedRun.PromptJudging = slices.Clone(run.PromptJudging)
 	usesEvidence := models.UsesJudgeEvidence(spec.Graders, tc)
 	// completed holds grader results finished before a grader error. They are
 	// kept as unscored partial evidence without synthesizing results for the

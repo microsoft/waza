@@ -126,8 +126,9 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
   Scores, pass rates, baselines and comparisons are unchanged for readers that
   ignore the field.
 - The field is omitted when no grader completed or when grading finished.
-  Regrading clears partial results from the source run, including later runs
-  it does not regrade after an error, and records only its own. Native
+  Regrading clears partial results from the source run, including its
+  checkpoint outcomes (which are not regraded) and later runs it does not
+  regrade after an error, and records only its own. Native
   text-primitive records reject the field because they cannot certify extra
   capture evidence. Release-policy `1.0` results artifacts omit it, keeping
   the published closed `release-artifacts-1.0` schema unchanged, like
