@@ -92,9 +92,25 @@ runtime, and
 [native-platform run 46322595806](https://github.com/microsoft/waza/actions/runs/46322595806)
 smoke-tested candidate packages built from that source. Those are not the
 distributed release bytes.
-Authenticated session create/resume and live evaluation on the final source
-were explicitly deferred and remain unverified. An earlier preliminary
+At publication, authenticated session create/resume and live evaluation on the
+final source were explicitly deferred and unverified. An earlier preliminary
 single-turn live run does not establish them for the final source.
+
+After publication, authenticated checks on the published Windows amd64 binaries
+passed, as [recorded on #1117](https://github.com/microsoft/waza/issues/1117#issuecomment-7289971883):
+the standalone executable with its bundled 1.0.114 runtime completed model
+discovery, two-turn session create/resume, text and model-backed prompt graders
+and task generation, a two-turn run with an explicit protocol-4
+`COPILOT_CLI_PATH` also completed, and the extension executable, invoked
+directly, completed the same two-turn scenario. The published Windows amd64
+extension, [installed from the Waza registry](https://github.com/microsoft/waza/issues/1117#issuecomment-7290645502)
+into an isolated azd configuration, also passed an authenticated two-turn
+create/resume scenario through `azd waza run` with the bundled runtime.
+[Additional Windows amd64 checks](https://github.com/microsoft/waza/issues/1117#issuecomment-7290505233)
+covered a file-tool scenario and a skill-invocation scenario. This evidence
+covers Windows amd64 only. Authenticated create/resume and live evaluation on
+other platforms, and every SDK feature, provider, tool policy and integration,
+remain unverified.
 
 ## Upgrade with the release's limits in view
 
@@ -149,8 +165,17 @@ single-turn live run does not establish them for the final source.
   succeeded, and the main-push deploy
   [run 46419725766](https://github.com/microsoft/waza/actions/runs/46419725766)
   for `c362460f` succeeded, after which the live getting-started and release
-  reference pages showed `0.42.1`. Published-byte native smoke results and
-    authenticated dogfood results remain separate and unavailable.
+  reference pages showed `0.42.1`. Published-byte native smoke and
+  authenticated dogfood results were recorded separately after publication.
+- After publication,
+  [published-release native smoke run 46496310126](https://github.com/microsoft/waza/actions/runs/46496310126)
+  downloaded the published v0.42.1 standalone and extension assets, verified
+  them against `checksums.txt` and `release-provenance.txt`, and passed offline
+  native checks on six standalone targets (Linux, macOS and Windows on amd64 and
+  arm64) and three extension targets (linux/amd64, darwin/arm64 and
+  windows/amd64) under a guard that rejects Copilot runtime launch. It did not
+  use signed-in sessions; the authenticated Windows amd64 checks are described
+  under [Copilot SDK v2 migration](#copilot-sdk-v2-migration).
 
 ## Source scope
 

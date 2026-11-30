@@ -69,9 +69,17 @@ succeeded as a same-source rebuild of the tagged source only; it did not test
 the published bytes. The downloaded Windows AMD64 binary's hash matches,
 `--version` reports `0.42.1`, and its attestation binds it to the tag and source.
 That check is not a full native smoke test.
-Authenticated session create/resume and live evaluation on the final source
-remain unverified unless separately demonstrated; standalone publication alone
-does not establish them.
+After publication,
+[published-release native smoke run 46496310126](https://github.com/microsoft/waza/actions/runs/46496310126)
+verified the published v0.42.1 standalone and extension assets against
+`checksums.txt` and `release-provenance.txt` and passed offline native checks
+on six standalone and three extension targets without signed-in sessions.
+At publication, authenticated session create/resume and live evaluation on the
+final source were unverified. Afterward, authenticated checks on the published
+Windows amd64 binaries passed, as
+[recorded on #1117](https://github.com/microsoft/waza/issues/1117#issuecomment-7289971883).
+Authenticated create/resume and live evaluation on other platforms remain
+unverified; standalone publication alone does not establish them.
 
 The azd extension and registry have independent publication and synchronization
 steps; their v0.42.1 evidence is recorded [below](#azd-extension).

@@ -20,6 +20,9 @@ was opened manually with the generated registry entry and merged as `main` commi
 [46419725766](https://github.com/microsoft/waza/actions/runs/46419725766) (main push) succeeded. The release skipped native package smoke;
 [run 46344724308](https://github.com/microsoft/waza/actions/runs/46344724308)
 succeeded as a separate same-source rebuild only, not execution of published bytes.
+After publication, [run 46496310126](https://github.com/microsoft/waza/actions/runs/46496310126)
+passed offline native smoke of the published standalone and extension bytes on
+six standalone and three extension targets.
 This entry covers the v0.42.1 hotfix scope merged through `main` commit
 `9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`, compared with published v0.42.0
 (`0dffb882834bedd3c798ca9d2917a2bf20b353cf`). See the
@@ -58,10 +61,14 @@ extension publication or registry synchronization.
   The dependency now has a default 4096-bit RSA key-size limit and removes
   `RandReader`; affected embedders should review upstream migration notes.
 - **Copilot runtime dependencies** — Migrate to the Copilot Go SDK v2 module `github.com/microsoft/copilot-sdk/go/v2`; Go SDK to `2.0.1` and bundled CLI to `1.0.114` (#1117). Session policy, provider, permission, and evaluation-result contracts are preserved. External `COPILOT_CLI_PATH` runtimes must support protocol 4; protocol-3 runtimes are rejected before session creation. `models --json` omits four optional fields no longer reported upstream: `billing.tokenPrices.cachePrice`, `billing.tokenPrices.contextMax`, `billing.tokenPrices.longContext.cachePrice`, and `billing.tokenPrices.longContext.contextMax`; missing values are not synthesized.
-  **Validation limitation:** Authenticated create/resume and live evaluation on
-  the final source remain unverified. Evidence consists of offline checks and
-  one earlier preliminary single-turn live run; final-head authenticated
-  validation is deferred.
+  **Validation limitation:** At publication, authenticated create/resume and
+  live evaluation on the final source were unverified. Evidence consisted of
+  offline checks and one earlier preliminary single-turn live run; final-head
+  authenticated validation was deferred. After publication, authenticated
+  create/resume, graders and task generation on the published Windows amd64
+  binaries passed, as [recorded on #1117](https://github.com/microsoft/waza/issues/1117#issuecomment-7289971883).
+  Authenticated create/resume and live evaluation on other platforms remain
+  unverified.
 
 ## [0.42.0] - 2026-11-21
 
