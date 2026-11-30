@@ -127,7 +127,8 @@ test('published release article distinguishes package publication from unverifie
   await expect(article.getByRole('link', { name: 'native-platform run 46322595806', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/actions/runs/46322595806');
   await expect(article).toContainText('The release run skipped native package smoke.');
-  await expect(article).toContainText('it does not test the published bytes');
+  await expect(article).toContainText('succeeded as a same-source rebuild of the tagged source only; it did not test');
+  await expect(article).toContainText('the published bytes.');
   await expect(article).toContainText('Release-sync PR #1137');
   const runLinks = article.locator('a[href*="/actions/runs/"]');
   expect(await runLinks.count()).toBeGreaterThan(0);
