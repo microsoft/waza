@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Adaptive responders no longer fail a classification when the responder model
+  corrects a rejected decision call. Previously the first rejected call, such as
+  `responder_reply` with an empty answer, overrode a valid decision recorded
+  later in the same turn, even though the SDK returns the rejection to the model
+  so it can retry. Rejected calls still never become decisions, a classification
+  with no valid decision still fails with the first rejection, and conflicting
+  decisions remain errors. A warning records the rejected-call count when a
+  correction is accepted ([#1123](https://github.com/microsoft/waza/issues/1123)).
+
 ## [0.42.1] - 2026-11-30
 
 Published November 30, 2026 from qualified tag commit `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`.

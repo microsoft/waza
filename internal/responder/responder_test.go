@@ -229,6 +229,48 @@ func TestClassifyDecisionPrecedence(t *testing.T) {
 	}
 }
 
+func TestClassifyRecoversFromRejectedDecisionCall(t *testing.T) {
+	type call struct {
+		tool string
+		args map[string]any
+	}
+	emptyReply := call{toolRespond, map[string]any{"answer": " "}}
+	emptyAbstain := call{toolAbstain, map[string]any{"reason": ""}}
+	badReply := call{toolRespond, map[string]any{"answer": 7}}
+	for _, tc := range []struct {
+		name    string
+		calls   []call
+		want    Decision
+		wantErr string
+	}{
+		{"empty then reply", []call{emptyReply, {toolRespond, map[string]any{"answer": "Blue"}}}, Decision{Kind: DecisionReply, Answer: "Blue"}, ""},
+		{"empty then stop", []call{emptyReply, {toolStop, map[string]any{}}}, Decision{Kind: DecisionStop}, ""},
+		{"malformed then abstain", []call{badReply, emptyAbstain, {toolAbstain, map[string]any{"reason": "missing fact"}}}, Decision{Kind: DecisionAbstain, Reason: "missing fact"}, ""},
+		{"only rejected calls", []call{emptyReply, emptyAbstain}, Decision{}, "responder tool call invalid: responder_reply called with empty answer"},
+		{"rejected then conflict", []call{emptyReply, {toolRespond, map[string]any{"answer": "Blue"}}, {toolStop, map[string]any{}}}, Decision{}, "responder tool call invalid: responder called responder_stop after a decision was already recorded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exec := &fakeExecutor{
+				respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+					for _, c := range tc.calls {
+						_, _ = findTool(t, req.Tools, c.tool).Handler(copilot.ToolInvocation{Arguments: c.args})
+					}
+					return &execution.ExecutionResponse{SessionID: "resp-1", Success: true}, nil
+				},
+			}
+			c := New(exec, models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
+			d, err := c.Classify(t.Context(), "Synthetic question?")
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.wantErr)
+			}
+			require.Equal(t, tc.want, d)
+			require.Len(t, exec.calls, 1, "classification must not retry")
+		})
+	}
+}
+
 func TestClassifyUsesDefaultModelWhenUnset(t *testing.T) {
 	exec := &fakeExecutor{
 		respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
@@ -365,7 +407,7 @@ func TestDecisionToolsRejectDuplicateCall(t *testing.T) {
 	// overwriting the first decision.
 	_, err = stop.Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
 	require.Error(t, err)
-	require.Error(t, d.err)
+	require.Error(t, d.conflictErr)
 	// The first decision is preserved so callers can see what was recorded.
 	require.Equal(t, DecisionReply, d.decision.Kind)
 	require.Equal(t, "first", d.decision.Answer)
@@ -399,7 +441,7 @@ func TestDecisionToolsConcurrentCallsRecordOne(t *testing.T) {
 
 	// Exactly one decision wins; the losers are surfaced as a conflict error.
 	require.True(t, d.set)
-	require.Error(t, d.err)
+	require.Error(t, d.conflictErr)
 }
 
 func TestDecisionToolsRejectMalformedArgs(t *testing.T) {
@@ -412,7 +454,7 @@ func TestDecisionToolsRejectMalformedArgs(t *testing.T) {
 		Arguments: map[string]any{"answer": map[string]any{"nested": true}},
 	})
 	require.Error(t, err)
-	require.Error(t, d.err)
+	require.Error(t, d.invalidErr)
 	require.False(t, d.set)
 }
 
@@ -429,7 +471,7 @@ func TestDecisionToolsRejectEmptyReply(t *testing.T) {
 			respond := findTool(t, d.tools(), toolRespond)
 			_, err := respond.Handler(copilot.ToolInvocation{Arguments: tc.args})
 			require.Error(t, err)
-			require.Error(t, d.err)
+			require.Error(t, d.invalidErr)
 			require.False(t, d.set)
 		})
 	}
@@ -448,7 +490,7 @@ func TestDecisionToolsRejectEmptyAbstainReason(t *testing.T) {
 			abstain := findTool(t, d.tools(), toolAbstain)
 			_, err := abstain.Handler(copilot.ToolInvocation{Arguments: tc.args})
 			require.Error(t, err)
-			require.Error(t, d.err)
+			require.Error(t, d.invalidErr)
 			require.False(t, d.set)
 		})
 	}
