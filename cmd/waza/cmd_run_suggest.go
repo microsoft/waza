@@ -69,7 +69,7 @@ func generateEvalAnalysis(
 	}
 
 	if spec.Config.EngineType != "copilot-sdk" {
-		return generateFakeSuggestionReport(spec, len(failingTests), len(failedTriggers)), nil
+		return generateFakeSuggestionReport(spec, len(failingTests), failedTriggers), nil
 	}
 
 	resources := loadSkillResources(resolvedSkillPaths)
@@ -124,17 +124,40 @@ func summarizeSessionEventTypes(events []copilot.SessionEvent) []string {
 	return lines
 }
 
-func generateFakeSuggestionReport(spec *models.EvalSpec, failedTests, failedTriggers int) string {
-	totalFailures := failedTests + failedTriggers
+func generateFakeSuggestionReport(spec *models.EvalSpec, failedTests int, failedTriggers []models.TriggerResult) string {
+	// Errored probes are inconclusive, not observed routing mismatches.
+	var routingFailures int
+	var erroredProbes []models.TriggerResult
+	for _, tr := range failedTriggers {
+		if strings.TrimSpace(tr.ErrorMsg) != "" {
+			erroredProbes = append(erroredProbes, tr)
+		} else {
+			routingFailures++
+		}
+	}
+
 	var b strings.Builder
+	step := 0
+	nextStep := func() int {
+		step++
+		return step
+	}
 
 	fmt.Fprintf(&b, "_Deterministic mock suggestion report (engine: `%s`)._\n\n", spec.Config.EngineType)
-	fmt.Fprintf(&b, "1. Focus on resolving the %d failing case(s) from this run before broad skill changes.\n", totalFailures)
-	if failedTests > 0 {
-		fmt.Fprintf(&b, "2. Start with failing benchmark tasks (%d), aligning skill instructions to grader criteria and observed model/tool behavior.\n", failedTests)
+	if totalFailures := failedTests + routingFailures; totalFailures > 0 {
+		fmt.Fprintf(&b, "%d. Focus on resolving the %d failing case(s) from this run before broad skill changes.\n", nextStep(), totalFailures)
 	}
-	if failedTriggers > 0 {
-		fmt.Fprintf(&b, "3. Fix trigger routing for the %d failed trigger prompt(s), ensuring expected invoke/do-not-invoke behavior is explicit in the skill.\n", failedTriggers)
+	if failedTests > 0 {
+		fmt.Fprintf(&b, "%d. Start with failing benchmark tasks (%d), aligning skill instructions to grader criteria and observed model/tool behavior.\n", nextStep(), failedTests)
+	}
+	if routingFailures > 0 {
+		fmt.Fprintf(&b, "%d. Fix trigger routing for the %d failed trigger prompt(s), ensuring expected invoke/do-not-invoke behavior is explicit in the skill.\n", nextStep(), routingFailures)
+	}
+	if len(erroredProbes) > 0 {
+		fmt.Fprintf(&b, "%d. Resolve the %d inconclusive trigger probe(s) that ended with an error before drawing routing conclusions:\n", nextStep(), len(erroredProbes))
+		for _, tr := range erroredProbes {
+			fmt.Fprintf(&b, "   - Prompt %q: %s\n", truncateForPrompt(tr.Prompt, maxSuggestionErrorLen), truncateForPrompt(strings.TrimSpace(tr.ErrorMsg), maxSuggestionErrorLen))
+		}
 	}
 
 	return b.String()
@@ -421,15 +444,16 @@ func buildFailedTriggerEvidence(failedTriggers []models.TriggerResult) string {
 	var b strings.Builder
 	for _, tr := range failedTriggers {
 		fmt.Fprintf(&b, "### Prompt: %q\n", tr.Prompt)
-		actual := ""
-		expected := " not"
-		if tr.ShouldTrigger {
-			actual = " not"
-			expected = ""
-		}
-		fmt.Fprintf(&b, "Given this prompt the agent should%s have used the skill, however it did%s.\n", expected, actual)
 		if tr.ErrorMsg != "" {
-			fmt.Fprintf(&b, "The agent returned this error: %q\n", truncateForPrompt(tr.ErrorMsg, maxSuggestionErrorLen))
+			fmt.Fprintf(&b, "This probe was inconclusive because it ended with an error, so its trigger result is not an observed classification. Error: %q\n", truncateForPrompt(tr.ErrorMsg, maxSuggestionErrorLen))
+		} else {
+			actual := ""
+			expected := " not"
+			if tr.ShouldTrigger {
+				actual = " not"
+				expected = ""
+			}
+			fmt.Fprintf(&b, "Given this prompt the agent should%s have used the skill, however it did%s.\n", expected, actual)
 		}
 
 		trace := extractCopilotTrace(tr.Transcript)

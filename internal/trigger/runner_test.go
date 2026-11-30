@@ -392,11 +392,17 @@ func TestRunDetailedCaptureFailureIsExecutionError(t *testing.T) {
 		{name: "capture_failure_after_invocation", shouldTrigger: true, invoked: true, captureError: captureError, wantError: captureError},
 		{name: "capture_failure_despite_success_flag", success: true, captureError: captureError, wantError: captureError},
 		{name: "execution_error_preserved", captureError: captureError, executionErr: executionError, wantError: executionError.Error()},
-		{name: "unrelated_response_error_unchanged", responseError: "legacy response diagnostic"},
+		// #1133: a failed response with a nil Go error observed nothing and is
+		// an operational error, not a true negative or a true positive.
+		{name: "failed_response_negative", responseError: "send failed", wantError: "trigger execution failed: send failed"},
+		{name: "failed_response_positive", shouldTrigger: true, responseError: "send failed", wantError: "trigger execution failed: send failed"},
+		{name: "failed_response_after_invocation", shouldTrigger: true, invoked: true, responseError: "send failed", wantError: "send failed"},
+		{name: "failed_response_without_diagnostic", wantError: errFailedResponseWithoutDiagnostic},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			resp := &execution.ExecutionResponse{
 				Success: test.success, ErrorMsg: test.responseError, WorkspaceCaptureError: test.captureError,
+				FinalOutput: "observed output", SessionID: "observed-session",
 			}
 			if test.invoked {
 				resp.SkillInvocations = []execution.SkillInvocation{{Name: "my-skill"}}
@@ -423,6 +429,8 @@ func TestRunDetailedCaptureFailureIsExecutionError(t *testing.T) {
 				require.Zero(t, metrics.Accuracy)
 				require.Contains(t, saved[0].ErrorMsg, test.wantError)
 				require.NotEqual(t, saved[0].ShouldTrigger, saved[0].DidTrigger)
+				require.Equal(t, "observed output", saved[0].FinalOutput, "observed evidence is retained on error")
+				require.Equal(t, "observed-session", saved[0].SessionID)
 				if test.executionErr != nil {
 					_, err := runner.testTrigger(t.Context(), "synthetic negative")
 					require.ErrorIs(t, err, test.executionErr)
