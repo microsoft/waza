@@ -14,9 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `responder_reply` with an empty answer, overrode a valid decision recorded
   later in the same turn, even though the SDK returns the rejection to the model
   so it can retry. Rejected calls still never become decisions, a classification
-  with no valid decision still fails with the first rejection, and conflicting
-  decisions remain errors. A warning records the rejected-call count when a
-  correction is accepted ([#1123](https://github.com/microsoft/waza/issues/1123)).
+  with no valid decision still fails with the first rejection, and any decision
+  call after a recorded decision, valid or rejected, remains an error. A warning
+  records the rejected-call count when a correction is accepted. This is a
+  possible contributing defect for [#1123](https://github.com/microsoft/waza/issues/1123),
+  not a confirmed root cause.
 
 ## [0.42.1] - 2026-11-30
 

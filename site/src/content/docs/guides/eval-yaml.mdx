@@ -994,8 +994,9 @@ A malformed decision call, such as `responder_reply` with an empty answer or
 decision. The rejection is returned to the responder model as a tool error;
 because only a successful decision ends the turn, the model may correct the call
 within the same classification. A valid decision recorded afterwards is used,
-and a warning logs the number of rejected calls. If the classification ends
-without a valid decision, the run fails with the first rejection, for example
+and a warning logs the number of rejected calls. A rejected call made after a
+valid decision is still an error. If the classification ends without a valid
+decision, the run fails with the first rejection, for example
 `responder tool call invalid: responder_reply called with empty answer`.
 
 #### Complete multi-turn example

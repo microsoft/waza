@@ -56,8 +56,10 @@ type sessionDeleter interface {
 }
 
 // decisionRecorder captures the single decision tool the responder LLM calls.
-// conflictErr records a second decision call, which is always fatal. invalidErr
-// records the first rejected (malformed or empty) decision call; the rejection
+// conflictErr records any decision call (valid or rejected) made after a
+// decision was already recorded, which is always fatal. invalidErr records the
+// first rejected (malformed or empty) decision call made before any valid
+// decision; the rejection
 // is returned to the model as a tool error, and because terminal tools only end
 // the turn on success the SDK lets the model read it and retry. A later valid
 // decision therefore supersedes earlier rejected calls, while a turn with only
@@ -165,11 +167,18 @@ func (d *decisionRecorder) record(name string, dec Decision) error {
 }
 
 // fail captures a rejected decision call (e.g. malformed arguments or an empty
-// answer). The call never becomes a decision; Classify surfaces the first such
-// error unless the model subsequently records a valid decision.
+// answer). The call never becomes a decision. A rejection that precedes any
+// valid decision may be corrected by a later valid call; a rejection after a
+// decision was already recorded is fatal, like a conflicting decision.
 func (d *decisionRecorder) fail(err error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.set {
+		if d.conflictErr == nil {
+			d.conflictErr = err
+		}
+		return err
+	}
 	d.rejected++
 	if d.invalidErr == nil {
 		d.invalidErr = err
@@ -233,8 +242,8 @@ func (c *Classifier) Classify(ctx context.Context, agentMessage string) (Decisio
 	if resp != nil && resp.SessionID != "" {
 		c.sessionID = resp.SessionID
 	}
-	// Calling more than one decision tool is always fatal: returning either
-	// decision would let invocation order silently pick the winner.
+	// Any decision call after a recorded decision is fatal: returning the
+	// earlier decision would let invocation order silently pick the winner.
 	if rec.conflictErr != nil {
 		return Decision{}, fmt.Errorf("responder tool call invalid: %w", rec.conflictErr)
 	}
