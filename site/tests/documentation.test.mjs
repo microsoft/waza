@@ -774,7 +774,8 @@ for (const path of hotfixReleaseNotes) {
     assert.match(notes, /\[(?:published-release native smoke run|Run) 46496310126\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46496310126\) downloaded the published v0\.42\.1 standalone and extension assets, verified them against `checksums\.txt` and `release-provenance\.txt`/);
     assert.match(notes, /six standalone targets \(Linux, macOS and Windows on amd64 and arm64\) and three extension targets \(linux\/amd64, darwin\/arm64 and windows\/amd64\) under a guard that rejects Copilot runtime launch\. It did not use signed-in sessions/);
     assert.match(notes, /\[Additional Windows amd64 checks\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7290505233\)/);
-    assert.match(notes, /This evidence covers Windows amd64 only\. Authenticated create\/resume and live evaluation on other platforms, and every SDK feature, provider, tool policy and integration, remain unverified/);
+    assert.match(notes, /This evidence covers Windows amd64 only, and these checks do not cover every SDK feature, provider, tool policy or integration\. Authenticated create\/resume and live evaluation on other platforms remain unverified/);
+    assert.doesNotMatch(notes, /every SDK feature, provider, tool policy and integration, remain unverified/, `${path}: do not imply the recorded checks verified nothing`);
     const windowsEvidence = boundedWindowsAmd64Evidence(notes);
     assert.equal(windowsEvidence.length, 2, `${path}: report the recorded standalone and installed-extension Windows amd64 observations`);
     assert.match(windowsEvidence[0], /\[recorded on #1117\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7289971883\)/);
@@ -1213,12 +1214,12 @@ test('v0.42.1 article owns hotfix detail while the homepage leads with the curre
   assert.doesNotMatch(intro, /New in v0\.41\.0/);
   const announcement = intro.replace(/\s+/g, ' ');
   for (const boundary of [
-    'Dogfood fixes',
-    'Copilot SDK v2 compatibility',
-    'protocol-4',
-    'optional billing-field limits',
+    'Copilot SDK v2 with its bundled runtime',
+    'the default installation needs no extra setup',
+    'dogfood fixes',
     'Authenticated SDK checks are verified on Windows amd64 only',
   ]) assert.ok(announcement.includes(boundary), boundary);
+  assert.doesNotMatch(announcement, /protocol-4|billing-field/, 'protocol and billing limits belong in the release article');
   assert.doesNotMatch(announcement, /Authenticated SDK validation remains unverified/);
   assert.match(homepage, /A mock pass proves harness wiring, not agent quality/);
   assert.match(homepage, /authentication, permissions and possible-cost prerequisites/);
