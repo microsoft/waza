@@ -45,7 +45,7 @@ migration and verified publication state.
 - Updated `go-jose/v4` from 4.1.4 to 4.1.6 for GHSA-mgcc-cww5-fp2q (#1103).
   The dependency now has a default 4096-bit RSA key-size limit and removes
   `RandReader`; affected embedders should review upstream migration notes.
-- **Copilot runtime dependencies** — Migrate to the Copilot Go SDK v2 module `github.com/microsoft/copilot-sdk/go/v2`; Go SDK to `2.0.1` and bundled CLI to `1.0.114` (#1117). Session policy, provider, permission, and evaluation-result contracts are preserved. External `COPILOT_CLI_PATH` runtimes must support protocol 4; protocol-3 runtimes are rejected before session creation. `models --json` omits four optional fields no longer reported upstream: `tokenPrices.cachePrice`, `tokenPrices.contextMax`, `tokenPrices.longContext.cachePrice`, and `tokenPrices.longContext.contextMax`; missing values are not synthesized.
+- **Copilot runtime dependencies** — Migrate to the Copilot Go SDK v2 module `github.com/microsoft/copilot-sdk/go/v2`; Go SDK to `2.0.1` and bundled CLI to `1.0.114` (#1117). Session policy, provider, permission, and evaluation-result contracts are preserved. External `COPILOT_CLI_PATH` runtimes must support protocol 4; protocol-3 runtimes are rejected before session creation. `models --json` omits four optional fields no longer reported upstream: `billing.tokenPrices.cachePrice`, `billing.tokenPrices.contextMax`, `billing.tokenPrices.longContext.cachePrice`, and `billing.tokenPrices.longContext.contextMax`; missing values are not synthesized.
   **Validation limitation:** Authenticated create/resume and live evaluation on
   the final candidate remain unverified. Evidence consists of offline checks and
   one earlier preliminary single-turn live run; final-head authenticated

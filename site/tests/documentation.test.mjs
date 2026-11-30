@@ -653,19 +653,45 @@ test('the unpublished hotfix article stays out of shared release navigation', ()
   assert.doesNotMatch(read('site/src/content/docs/reference/releases.mdx'), /v0\.42\.1: close the dogfood loop/);
 });
 
-function hotfixSourceFrontier() {
+function claimsWindowsEvaluationPass(text) {
+  const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
+  return sentences.some((sentence, index) => {
+    const window = `${sentence} ${sentences[index + 1] ?? ''}`;
+    return /\bwindows\b/i.test(window) && /\b(?:evaluation|live run)\b/i.test(window) && /\b(?:passed|succeeded)\b/i.test(window);
+  });
+}
+
+function hotfixChangelogEntry() {
   const entry = read('CHANGELOG.md').match(/^## \[0\.42\.1\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)^## \[/m);
   assert.ok(entry, 'the changelog must contain a v0.42.1 entry');
-  const frontier = entry[2].replace(/\s+/g, ' ').match(/merged on current `main` `([0-9a-f]{40})`, compared with published v0\.42\.0 \(`0dffb882834bedd3c798ca9d2917a2bf20b353cf`\)/)?.[1];
+  return entry[2];
+}
+
+test('v0.42.1 changelog discloses SDK v2 limits without an unsupported Windows evaluation claim', () => {
+  const entry = hotfixChangelogEntry().replace(/\s+/g, ' ');
+  for (const field of [
+    'billing.tokenPrices.cachePrice',
+    'billing.tokenPrices.contextMax',
+    'billing.tokenPrices.longContext.cachePrice',
+    'billing.tokenPrices.longContext.contextMax',
+  ]) {
+    assert.ok(entry.includes(`\`${field}\``), `CHANGELOG.md: disclose omitted optional field ${field}`);
+  }
+  assert.match(entry, /Authenticated create\/resume and live evaluation on the final candidate remain unverified/);
+  assert.equal(claimsWindowsEvaluationPass(entry), false);
+});
+
+function hotfixSourceFrontier() {
+  const entry = hotfixChangelogEntry();
+  const frontier = entry.replace(/\s+/g, ' ').match(/merged on current `main` `([0-9a-f]{40})`, compared with published v0\.42\.0 \(`0dffb882834bedd3c798ca9d2917a2bf20b353cf`\)/)?.[1];
   assert.ok(frontier, 'the v0.42.1 changelog entry must name its full merged-main source frontier');
-  assert.match(entry[2], /qualification and publication are pending/);
+  assert.match(entry, /qualification and publication are pending/);
   return frontier;
 }
 
 for (const path of hotfixCandidateNotes) {
   test(`candidate SDK v2 evidence remains qualified in ${path}`, () => {
     const notes = read(path).replace(/\s+/g, ' ');
-    const unsupportedWindowsPass = /synthetic (?:evaluation on Windows|Windows (?:model )?evaluation)(?: also|\. That evaluation)? (?:passed|succeeded)/i;
     assert.match(notes, /https:\/\/github\.com\/microsoft\/waza\/pull\/1118/);
     assert.match(notes, /reaches users only once v0\.42\.1 is published/i);
     assert.match(notes, /not a completed publication|Publication and package verification are pending/);
@@ -689,17 +715,16 @@ for (const path of hotfixCandidateNotes) {
     assert.match(notes, /native-platform run 46322595806\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46322595806\).*?candidate packages.*?Those are not the distributed release bytes/i);
     assert.match(notes, /Authenticated session create\/resume and live evaluation on the final source were explicitly deferred and remain unverified/i);
     assert.match(notes, /earlier preliminary single-turn live run does not establish them for the final source/i);
-    assert.doesNotMatch(notes, unsupportedWindowsPass);
+    assert.equal(claimsWindowsEvaluationPass(notes), false, `${path}: no unsupported Windows evaluation claim`);
     assert.doesNotMatch(notes, /#1114|#1120/, 'deferred work must not be included in the candidate scope');
     for (const claim of [
       'A preliminary synthetic evaluation on Windows also passed.',
       'A preliminary synthetic evaluation on Windows.\nThat evaluation passed.',
       'A preliminary synthetic Windows evaluation passed.',
+      'A Windows synthetic evaluation succeeded.',
+      'The live run on Windows passed.',
     ]) {
-      assert.throws(
-        () => assert.doesNotMatch(`${notes} ${claim}`.replace(/\s+/g, ' '), unsupportedWindowsPass),
-        assert.AssertionError,
-      );
+      assert.equal(claimsWindowsEvaluationPass(`${notes} ${claim}`), true, `control must be detected: ${claim}`);
     }
   });
 }
