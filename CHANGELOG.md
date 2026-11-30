@@ -16,7 +16,7 @@ published the CLI, runner image and extension. The extension job failed only
 when policy denied automated PR creation; [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137)
 carries the generated registry entry. The release skipped native package smoke;
 [run 46344724308](https://github.com/microsoft/waza/actions/runs/46344724308)
-is separate same-source rebuild evidence, not execution of published bytes.
+succeeded as a separate same-source rebuild only, not execution of published bytes.
 This entry covers the v0.42.1 hotfix scope merged through `main` commit
 `9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`, compared with published v0.42.0
 (`0dffb882834bedd3c798ca9d2917a2bf20b353cf`). See the
