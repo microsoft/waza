@@ -125,6 +125,14 @@ type ExecutionRequest struct {
 	// detected, avoiding unnecessary wait for the agent to finish its full turn.
 	CancelOnSkillInvocation bool
 
+	// CancelOnSkillName, when non-empty, restricts CancelOnSkillInvocation to
+	// invocations whose reported Name exactly equals this value (see
+	// [SkillInvocation.MatchesName]). Other invocations, including events that
+	// report only a Path, are recorded without ending the turn. Empty keeps
+	// the generic cancel-on-first-invocation behavior. Ignored unless
+	// CancelOnSkillInvocation is true.
+	CancelOnSkillName string
+
 	// WorkspaceCapturePaths lists grader-relevant files that must be preserved
 	// even when they are inside an otherwise excluded metadata or dependency
 	// directory. Missing paths remain absent rather than failing capture.
@@ -161,6 +169,13 @@ type SkillInvocation struct {
 	Name string
 	// Path of the invoked SKILL.md
 	Path string
+}
+
+// MatchesName reports whether the invocation's reported Name exactly equals
+// name. A Path-only invocation never matches: its skill identity is not
+// resolved from the path.
+func (si SkillInvocation) MatchesName(name string) bool {
+	return name != "" && si.Name == name
 }
 
 // ExecutionResponse represents the result of an execution.

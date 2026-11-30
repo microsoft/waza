@@ -97,8 +97,20 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 				return
 			}
 			triggered := slices.ContainsFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
-				return si.Name == r.spec.Skill
+				return si.MatchesName(r.spec.Skill)
 			})
+			if !triggered {
+				// A Path-only invocation may have been the target; absence
+				// of the target cannot be concluded from it.
+				if j := slices.IndexFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
+					return si.Name == ""
+				}); j >= 0 {
+					outcomes[i] = taskResult{err: fmt.Errorf(
+						"trigger evidence incomplete: unresolved skill identity for invocation at path %q; cannot determine whether target %q was invoked",
+						resp.SkillInvocations[j].Path, r.spec.Skill)}
+					return
+				}
+			}
 			outcomes[i] = taskResult{
 				triggered:  triggered,
 				response:   resp.FinalOutput,
@@ -202,6 +214,7 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 		Resources:               r.fixtures,
 		MCPServers:              r.mcpConfig,
 		CancelOnSkillInvocation: true,
+		CancelOnSkillName:       r.spec.Skill,
 		SkipWorkspaceCapture:    spec.Config.WorkspaceCapture == "none",
 	})
 	if err == nil && resp != nil && resp.WorkspaceCaptureError != "" {
