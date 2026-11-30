@@ -2,6 +2,11 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { spawn } = require('node:child_process');
 const { createPlan } = require('./pr-completeness.cjs');
 const { REQUIRED_CHECKS, VALIDATION_MARKER, attest, decide, planArtifact } = require('./pr-metadata-carry-forward.cjs');
 
@@ -164,4 +169,142 @@ test('plan attempt comes from the selected run artifacts, not relabelled jobs', 
   assert.throws(() => planArtifact({ id: 46498838945, head_sha: HEAD }, [artifact(1)]), /attempt/);
   // The plan artifact still has to attest this PR, head and base.
   assert.throws(() => attestation({ sourceRunId: 46498838945, planAttempt: 1 }), /run/);
+});
+
+async function cliFixture(t, { attempt = 1, jobs = validationJobs(), runs = [run(1, 1)] } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waza-carry-cli-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const eventPath = path.join(dir, 'event.json');
+  const planPath = path.join(dir, 'plan.json');
+  fs.writeFileSync(eventPath, JSON.stringify(event()));
+  fs.writeFileSync(planPath, JSON.stringify(plan()));
+  const requests = [];
+  const routes = {
+    '/repos/microsoft/waza/pulls/7': pr,
+    '/repos/microsoft/waza/actions/runs/99': { workflow_id: 42 },
+    '/repos/microsoft/waza/actions/workflows/42/runs': { workflow_runs: runs, total_count: runs.length },
+    '/repos/microsoft/waza/actions/runs/1/jobs': {
+      jobs: jobs.map((job) => ({ ...job, run_attempt: attempt })), total_count: jobs.length,
+    },
+    '/repos/microsoft/waza/actions/runs/1': { ...run(1, 1), run_attempt: attempt },
+    '/repos/microsoft/waza/actions/runs/1/artifacts': {
+      artifacts: [{
+        name: 'pr-completeness-plan-1-1', expired: false,
+        workflow_run: { id: 1, head_sha: HEAD },
+      }], total_count: 1,
+    },
+  };
+  const server = http.createServer((request, response) => {
+    requests.push(request.url);
+    const body = routes[new URL(request.url, 'http://localhost').pathname];
+    response.writeHead(body ? 200 : 404, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(body ?? { message: 'Unexpected fixture route' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  let invocation = 0;
+  return {
+    planPath, requests,
+    async command(args, extraEnv = {}) {
+      invocation += 1;
+      const outputPath = path.join(dir, `output-${invocation}`);
+      const summaryPath = path.join(dir, `summary-${invocation}`);
+      const child = spawn(process.execPath, [path.join(__dirname, 'pr-metadata-carry-forward.cjs'), ...args], {
+        env: {
+          ...process.env, GH_TOKEN: 'fixture-token',
+          GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+          GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_WORKFLOW: WORKFLOW,
+          GITHUB_EVENT_PATH: eventPath, GITHUB_RUN_ID: '99',
+          GITHUB_OUTPUT: outputPath, GITHUB_STEP_SUMMARY: summaryPath,
+          WAZA_CARRY_FORWARD_WAIT_SECONDS: '0',
+          SOURCE_RUN_ID: '', PLAN_ATTEMPT: '', ATTESTED_RUN_ID: '', ATTESTED_BASE_SHA: '',
+          ...extraEnv,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8').on('data', (data) => { stdout += data; });
+      child.stderr.setEncoding('utf8').on('data', (data) => { stderr += data; });
+      const code = await new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      });
+      const output = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf8') : '';
+      return {
+        code, stdout, stderr,
+        outputs: Object.fromEntries(output.trim().split('\n').filter(Boolean).map((line) => line.split('='))),
+        summary: fs.existsSync(summaryPath) ? fs.readFileSync(summaryPath, 'utf8') : '',
+      };
+    },
+  };
+}
+
+test('CLI hands off selected and attested outputs, including a partial rerun', { timeout: 30000 }, async (t) => {
+  for (const attempt of [1, 2]) {
+    const fixture = await cliFixture(t, { attempt });
+    const selected = await fixture.command(['select']);
+    assert.equal(selected.code, 0, selected.stderr);
+    assert.deepEqual(selected.outputs, {
+      source_run_id: '1', plan_attempt: '1', plan_artifact: 'pr-completeness-plan-1-1',
+    });
+    const attested = await fixture.command(['attest', fixture.planPath], {
+      SOURCE_RUN_ID: selected.outputs.source_run_id, PLAN_ATTEMPT: selected.outputs.plan_attempt,
+    });
+    assert.equal(attested.code, 0, attested.stderr);
+    assert.deepEqual(attested.outputs, { run_id: '1', base_sha: BASE });
+    const verified = await fixture.command(['verify', ...REQUIRED_CHECKS], {
+      ATTESTED_RUN_ID: attested.outputs.run_id, ATTESTED_BASE_SHA: attested.outputs.base_sha,
+    });
+    assert.equal(verified.code, 0, verified.stderr);
+    for (const check of REQUIRED_CHECKS) assert.match(verified.stdout, new RegExp(`${check}: success`));
+    assert.match(verified.summary, /Validation run/);
+    assert.ok(fixture.requests.some((url) => url.includes('/jobs?filter=latest')));
+    assert.ok(fixture.requests.some((url) => url.includes('/artifacts?')));
+  }
+});
+
+test('CLI fails required checks for missing, failed and unfinished validation', { timeout: 30000 }, async (t) => {
+  for (const [options, selectCode] of [
+    [{ runs: [] }, 1],
+    [{ jobs: validationJobs('failure') }, 0],
+    [{ jobs: validationJobs('success', 'completed', []) }, 0],
+    [{ jobs: validationJobs('success', 'in_progress') }, 1],
+  ]) {
+    const fixture = await cliFixture(t, options);
+    const selected = await fixture.command(['select']);
+    // Selecting a failed source is allowed; verifying it must remain red.
+    assert.equal(selected.code, selectCode, selected.stderr);
+    if (selectCode !== 0) assert.deepEqual(selected.outputs, {});
+    const verified = await fixture.command(['verify', ...REQUIRED_CHECKS], {
+      ATTESTED_RUN_ID: '1', ATTESTED_BASE_SHA: BASE,
+    });
+    assert.equal(verified.code, 1, verified.stdout);
+    assert.match(verified.stdout, /::error title=PR metadata carry-forward::/);
+    assert.doesNotMatch(verified.stdout, /Lint: success/);
+  }
+});
+
+test('CLI rejects missing and mismatched attestation without emitting trusted outputs', { timeout: 30000 }, async (t) => {
+  const fixture = await cliFixture(t);
+  for (const extraEnv of [
+    {},
+    { SOURCE_RUN_ID: '2', PLAN_ATTEMPT: '1' },
+    { SOURCE_RUN_ID: '1', PLAN_ATTEMPT: '2' },
+  ]) {
+    const result = await fixture.command(['attest', fixture.planPath], extraEnv);
+    assert.equal(result.code, 1);
+    assert.deepEqual(result.outputs, {});
+    assert.match(result.stderr, /PR metadata carry-forward:/);
+  }
+  for (const extraEnv of [
+    {},
+    { ATTESTED_RUN_ID: '2', ATTESTED_BASE_SHA: BASE },
+    { ATTESTED_RUN_ID: '1', ATTESTED_BASE_SHA: ADVANCED_BASE },
+  ]) {
+    const result = await fixture.command(['verify', ...REQUIRED_CHECKS], extraEnv);
+    assert.equal(result.code, 1);
+    for (const check of REQUIRED_CHECKS) assert.match(result.stdout, new RegExp(`${check}: failure`));
+    assert.doesNotMatch(result.stdout, /::notice/);
+  }
 });
