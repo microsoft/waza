@@ -219,6 +219,47 @@ func TestTraceUsageAvailabilityAndOrdering(t *testing.T) {
 	}
 }
 
+func TestTraceUnavailableStaleUsageCannotReplaceAcceptedBaseline(t *testing.T) {
+	engine := &traceTestEngine{complete: true}
+	runner, read := recordingTraceRunner(t, engine)
+	ctx := context.WithValue(t.Context(), traceUsageKey{}, make(traceUsageState))
+	for i, observation := range []struct {
+		tokens   *int
+		revision uint64
+		complete bool
+	}{
+		{utils.Ptr(100), 3, true},
+		{nil, 1, true},
+		{utils.Ptr(-1), 2, true},
+		{utils.Ptr(80), 0, false},
+		{utils.Ptr(80), 2, true},
+		{utils.Ptr(100), 3, true},
+		{utils.Ptr(180), 4, true},
+	} {
+		engine.complete = observation.complete
+		response := &execution.ExecutionResponse{SessionID: "s", Success: true, UsageIsCumulative: true, UsageRevision: observation.revision}
+		if observation.tokens != nil {
+			response.Usage = &models.UsageStats{InputTokens: *observation.tokens}
+		}
+		engine.execute = func(*execution.ExecutionRequest) (*execution.ExecutionResponse, error) { return response, nil }
+		req := &execution.ExecutionRequest{}
+		if i > 0 {
+			req.SessionID = "s"
+		}
+		_, err := runner.executeTracedActor(ctx, req, telemetry.TurnInfo{Number: i + 1})
+		require.NoError(t, err)
+	}
+	events := usageTraceEvents(read())
+	require.Len(t, events, 7)
+	require.Equal(t, float64(100), events[0]["gen_ai.usage.input_tokens"])
+	for _, event := range events[1:6] {
+		require.Equal(t, "out_of_order", event["waza.usage.state"])
+		require.NotContains(t, event, "gen_ai.usage.input_tokens")
+	}
+	require.Equal(t, "available", events[6]["waza.usage.state"])
+	require.Equal(t, float64(80), events[6]["gen_ai.usage.input_tokens"])
+}
+
 func TestTraceOperationsUseOnlyObservedBoundariesAndIdentity(t *testing.T) {
 	engine := &traceTestEngine{complete: true}
 	start := time.Unix(100, 0).UTC()

@@ -95,6 +95,8 @@ func (r *EvalRunner) emitTraceUsage(span trace.Span, state traceUsageState, req 
 	}
 	observer, observed := r.engine.(traceUsageObserver)
 	switch {
+	case resp.UsageIsCumulative && exists && prior.revision != 0 && resp.UsageRevision <= prior.revision:
+		status = "out_of_order"
 	case current == nil:
 		status = "missing"
 	case !validTraceUsage(current):
@@ -105,8 +107,6 @@ func (r *EvalRunner) emitTraceUsage(span trace.Span, state traceUsageState, req 
 		status = "incomplete"
 	case resp.UsageIsCumulative && resp.SessionID == "":
 		status = "session_unavailable"
-	case resp.UsageIsCumulative && exists && prior.revision != 0 && resp.UsageRevision <= prior.revision:
-		status = "out_of_order"
 	case resp.UsageIsCumulative && exists && (!prior.cumulative || prior.usage == nil):
 		status = "baseline_unavailable"
 	case resp.UsageIsCumulative && !exists && req.SessionID != "":
