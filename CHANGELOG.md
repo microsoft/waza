@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Published {{PUBLICATION_DATE}} from qualified tag commit `{{TAG_SHA}}`.
 Qualification run [{{QUALIFICATION_RUN_ID}}]({{QUALIFICATION_RUN_URL}}) and
 publication run [{{RELEASE_RUN_ID}}]({{RELEASE_RUN_URL}}) are recorded separately.
-This entry covers the v0.42.1 hotfix scope compared with published v0.42.0
+This entry covers the v0.42.1 hotfix scope merged through `main` commit
+`9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`, compared with published v0.42.0
 (`0dffb882834bedd3c798ca9d2917a2bf20b353cf`). See the
 [release article](site/src/content/docs/releases/v0-42-1.mdx),
 [repository blog](docs/blog/v0.42.1-hotfix.md) and

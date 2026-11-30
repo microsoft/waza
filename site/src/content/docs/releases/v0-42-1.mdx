@@ -33,8 +33,9 @@ summarizes the dogfood lessons and upgrade considerations.
 | [Dependency patch PR #1103](https://github.com/microsoft/waza/pull/1103) | Update `go-jose/v4` from 4.1.4 to 4.1.6 for GHSA-mgcc-cww5-fp2q. |
 | [Copilot SDK v2 #1117](https://github.com/microsoft/waza/issues/1117), [PR #1118](https://github.com/microsoft/waza/pull/1118) | Move from `github.com/github/copilot-sdk/go` v1.0.34 and bundled CLI 1.0.112 to `github.com/microsoft/copilot-sdk/go/v2` v2.0.1 and bundled CLI 1.0.114, preserving result and policy contracts except for the protocol-4 requirement and four omitted `models --json` billing fields described below. |
 
-Every pull request in this table has merged. The qualified and published
-source frontier is tag commit `{{TAG_SHA}}`; use the
+Every pull request in this table has merged. The hotfix source scope merged
+through `main` commit `9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`; the qualified
+and published source frontier is tag commit `{{TAG_SHA}}`. Use the
 [source comparison](https://github.com/microsoft/waza/compare/v0.42.0..{{TAG_SHA}})
 and [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md)
 for the complete change history. Merged source is not evidence of candidate

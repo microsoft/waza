@@ -127,7 +127,7 @@ test('published release article distinguishes package publication from unverifie
   await expect(article.getByRole('link', { name: 'native-platform run 46322595806', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/actions/runs/46322595806');
   const runLinks = article.locator('a[href*="/actions/runs/"]');
-  await expect(runLinks).toHaveCount(4);
+  await expect(runLinks).toHaveCount(5);
   for (let index = 0; index < await runLinks.count(); index++) {
     await expect(runLinks.nth(index)).toHaveAttribute('href', /^https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/\d+$/);
   }
