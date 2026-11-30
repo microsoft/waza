@@ -35,6 +35,10 @@ const releaseInputs = [
   'version.txt', 'extension.yaml', 'registry.json', 'go.mod', 'CHANGELOG.md',
   'internal/models/schema_version.go', ...embeddedFiles, ...embeddedAssets,
 ];
+const hotfixCandidateNotes = [
+  'docs/blog/v0.42.1-hotfix.md',
+  'site/src/content/docs/releases/v0-42-1.mdx',
+];
 function publishedReleaseVersion(changelog, reference) {
   const published = reference.match(/^## Current published standalone release: v(\d+\.\d+\.\d+)\s*$/m)?.[1];
   assert.ok(published, 'the download reference must explicitly identify the published release');
@@ -353,7 +357,7 @@ function assertSiteDiscovery(workflow, inputs) {
 
 test('every catalog, release, homepage, Docker and dashboard media input enables PR site checks and the main push workflow', () => {
   assertSiteDiscovery(read('.github/workflows/site-ci.yml'),
-    [...Object.values(catalogInputs).flat(), ...releaseInputs, ...homepageInputs, ...dashboardMediaInputs,
+    [...Object.values(catalogInputs).flat(), ...releaseInputs, ...hotfixCandidateNotes, ...homepageInputs, ...dashboardMediaInputs,
       '.github/workflows/docker-ci.yml', serveCommandInput]);
 });
 
@@ -643,11 +647,138 @@ test('release articles are linked from Releases and retain their existing screen
 
 test('the unpublished hotfix article stays out of shared release navigation', () => {
   const article = read('site/src/content/docs/releases/v0-42-1.mdx');
-  assert.match(article, /^\*\*Release candidate, November 23, 2026\.\*\*/m);
+  assert.match(article, /^\*\*Release candidate\.\*\* First prepared November 23, 2026; the hotfix source\s+merged to `main` on November 29, 2026\./m);
   assert.match(article, /Publication and package verification\s+are pending/);
   assert.doesNotMatch(read('site/astro.config.mjs'), /Waza v0\.42\.1.*releases\/v0-42-1/);
   assert.doesNotMatch(read('site/src/content/docs/reference/releases.mdx'), /v0\.42\.1: close the dogfood loop/);
 });
+
+function claimsUnsupportedEvaluationPass(text) {
+  const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
+  const evaluationClaim = /\b(?:windows|linux|macos|authenticated|live|synthetic)\b/i;
+  const evaluation = /\b(?:evaluation|live run|create\/resume)\b/i;
+  const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green)\b/i;
+  const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not|never)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/gi;
+  const referencedSuccess = /\b(?:it|(?:that|this)\s+(?:evaluation|run))\s+(?:(?:has|was|is|did|does|do)\s+)?(?:(?:\w+ly|also)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/i;
+
+  return sentences.some((sentence, index) => {
+    const positiveSentence = sentence.replace(negatedSuccess, '');
+    const hasEvaluationContext = evaluation.test(sentence) && evaluationClaim.test(sentence);
+    const priorSentence = sentences[index - 1] ?? '';
+    const priorHasEvaluationContext = evaluation.test(priorSentence) && evaluationClaim.test(priorSentence);
+    return success.test(positiveSentence)
+      && (hasEvaluationContext || (priorHasEvaluationContext && referencedSuccess.test(positiveSentence)));
+  });
+}
+
+function hotfixChangelogEntry() {
+  const entry = read('CHANGELOG.md').match(/^## \[0\.42\.1\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)^## \[/m);
+  assert.ok(entry, 'the changelog must contain a v0.42.1 entry');
+  return entry[2];
+}
+
+test('v0.42.1 changelog discloses SDK v2 limits without an unsupported live evaluation claim', () => {
+  const entry = hotfixChangelogEntry().replace(/\s+/g, ' ');
+  for (const field of [
+    'billing.tokenPrices.cachePrice',
+    'billing.tokenPrices.contextMax',
+    'billing.tokenPrices.longContext.cachePrice',
+    'billing.tokenPrices.longContext.contextMax',
+  ]) {
+    assert.ok(entry.includes(`\`${field}\``), `CHANGELOG.md: disclose omitted optional field ${field}`);
+  }
+  assert.match(entry, /Authenticated create\/resume and live evaluation on the final candidate remain unverified/);
+  assert.equal(claimsUnsupportedEvaluationPass(entry), false);
+});
+
+function hotfixSourceFrontier() {
+  const entry = hotfixChangelogEntry();
+  const frontier = entry.replace(/\s+/g, ' ').match(/merged through `main` commit `([0-9a-f]{40})`, compared with published v0\.42\.0 \(`0dffb882834bedd3c798ca9d2917a2bf20b353cf`\)/)?.[1];
+  assert.ok(frontier, 'the v0.42.1 changelog entry must name its full merged-main source frontier');
+  assert.match(entry, /qualification and publication are pending/);
+  assert.doesNotMatch(entry, /\bcurrent\s+`main`/, 'merging the release notes advances main, so the frontier must not be called current');
+  return frontier;
+}
+
+for (const path of hotfixCandidateNotes) {
+  test(`candidate SDK v2 evidence remains qualified in ${path}`, () => {
+    const notes = read(path).replace(/\s+/g, ' ');
+    assert.match(notes, /https:\/\/github\.com\/microsoft\/waza\/pull\/1118/);
+    assert.match(notes, /reaches users only once v0\.42\.1 is published/i);
+    assert.match(notes, /not a completed publication|Publication and package verification are pending/);
+    assert.doesNotMatch(notes, /is open and may change before merge|\bnot merged\b|\bproposed\b|\bproposal\b/i);
+    assert.match(notes, /merged `main` `([0-9a-f]{40})`/);
+    assert.doesNotMatch(notes, /\bcurrent `main`/, `${path}: the frontier becomes an ancestor once these notes merge`);
+    assert.ok(notes.includes(`\`${hotfixSourceFrontier()}\``), `${path}: use the changelog's full source frontier`);
+    assert.match(notes, /custom Copilot CLI supplied through `COPILOT_CLI_PATH` must speak protocol 4.*?protocol-3 runtimes, including CLI 1\.0\.85, fail at startup before a session is created/i);
+    for (const field of [
+      'billing.tokenPrices.cachePrice',
+      'billing.tokenPrices.contextMax',
+      'billing.tokenPrices.longContext.cachePrice',
+      'billing.tokenPrices.longContext.contextMax',
+    ]) {
+      assert.ok(notes.includes(field), `${path}: disclose omitted optional field ${field}`);
+    }
+    assert.match(notes, /cacheReadPrice` and `maxPromptTokens`, respectively, when available\. Those fields are optional too/i);
+    assert.match(notes, /prompt graders with `evidence_context`, an override must identify the pinned embedded executable/i);
+    assert.match(notes, /owned native execution rejects any nonempty `COPILOT_CLI_PATH` override; clear the variable/i);
+    assert.match(notes, /same tree as its final pull request head, `675c916b1a7a6258fafed2f616f4fc5ca385c969`/i);
+    assert.match(notes, /Go CI run 46322595834\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46322595834\).*?guarded offline runtime/i);
+    assert.match(notes, /native-platform run 46322595806\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46322595806\).*?candidate packages.*?Those are not the distributed release bytes/i);
+    assert.match(notes, /Authenticated session create\/resume and live evaluation on the final source were explicitly deferred and remain unverified/i);
+    assert.match(notes, /earlier preliminary single-turn live run does not establish them for the final source/i);
+    assert.equal(claimsUnsupportedEvaluationPass(notes), false, `${path}: no unsupported live or platform evaluation claim`);
+    assert.doesNotMatch(notes, /#1114|#1120/, 'deferred work must not be included in the candidate scope');
+    for (const claim of [
+      'A preliminary synthetic evaluation on Windows also passed.',
+      'A preliminary synthetic evaluation on Windows.\nThat evaluation passed.',
+      'A preliminary synthetic Windows evaluation passed.',
+      'A Windows synthetic evaluation succeeded.',
+      'The live run on Windows passed.',
+      'The authenticated live evaluation on Linux passed.',
+      'The live evaluation on Linux was successful.',
+      'The live evaluation on Linux was completed successfully.',
+      'Authenticated create/resume on macOS succeeded.',
+    ]) {
+      assert.equal(claimsUnsupportedEvaluationPass(`${notes} ${claim}`), true, `control must be detected: ${claim}`);
+    }
+    assert.equal(
+      claimsUnsupportedEvaluationPass('A live evaluation was run on Linux. It passed.'),
+      true,
+      `${path}: an explicit pronoun continuation must inherit the prior evaluation context`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('A live evaluation was run on Linux. It also passed.'),
+      true,
+      `${path}: an adverbial success continuation must retain its evaluation context`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('The live evaluation on Linux was not successful.'),
+      false,
+      `${path}: a negated success must not be reported as a successful evaluation claim`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('The live evaluation on Linux did not complete successfully.'),
+      false,
+      `${path}: negated completion must not be reported as successful`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('The live evaluation on Linux remains unverified. This offline check passed.'),
+      false,
+      `${path}: an offline-check reference must not inherit the adjacent live-evaluation context`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('The live evaluation on Linux remains unverified. It was not run, but the offline check passed.'),
+      false,
+      `${path}: an unrelated success in a pronoun sentence must not inherit evaluation context`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass(`${notes} Offline Linux checks passed. Authenticated live evaluation on the final source remains unverified.`),
+      false,
+      `${path}: unrelated offline checks must not be attributed to the unverified live evaluation`,
+    );
+  });
+}
 
 test('v0.41.0 article is a published release record with its limits', () => {
   const article = read('site/src/content/docs/releases/v0-41-0.mdx');
