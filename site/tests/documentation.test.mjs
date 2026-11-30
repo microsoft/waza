@@ -1215,11 +1215,12 @@ test('v0.42.1 article owns hotfix detail while the homepage leads with the curre
   const announcement = intro.replace(/\s+/g, ' ');
   for (const boundary of [
     'Copilot SDK v2 with its bundled runtime',
-    'the default installation needs no extra setup',
+    'the default installation needs no extra runtime setup',
     'dogfood fixes',
     'Authenticated SDK checks are verified on Windows amd64 only',
   ]) assert.ok(announcement.includes(boundary), boundary);
   assert.doesNotMatch(announcement, /protocol-4|billing-field/, 'protocol and billing limits belong in the release article');
+  assert.doesNotMatch(announcement, /no extra setup/, 'only runtime setup is unnecessary; live evaluations still need authentication');
   assert.doesNotMatch(announcement, /Authenticated SDK validation remains unverified/);
   assert.match(homepage, /A mock pass proves harness wiring, not agent quality/);
   assert.match(homepage, /authentication, permissions and possible-cost prerequisites/);
