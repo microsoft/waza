@@ -109,10 +109,10 @@ func (cr *checkpointRunner) runForTurn(ctx context.Context, turn int, resp *exec
 	if err != nil {
 		// Synthesize a single failed-grader entry so downstream consumers
 		// can still see what went wrong, mirroring how runGraders surfaces
-		// errors via resp.ErrorMsg.
-		if outcome.Validations == nil {
-			outcome.Validations = make(map[string]models.GraderResults)
-		}
+		// errors via resp.ErrorMsg. Graders that completed before the error
+		// are kept as unscored partial evidence, never mixed into Validations.
+		outcome.PartialValidations = results
+		outcome.Validations = make(map[string]models.GraderResults, 1)
 		outcome.Validations["_checkpoint_error"] = models.GraderResults{
 			Name:     "_checkpoint_error",
 			Type:     models.GraderKind("checkpoint_error"),

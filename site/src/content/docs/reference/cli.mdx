@@ -2441,6 +2441,16 @@ across baseline passes, models, and skills. Regrading valid frozen output can
 replace a failed judge setup with a new verdict without changing execution
 billing; historical readers do not rewrite old classifications.
 
+When a grader errors after earlier graders completed, those completed results
+are saved in the run's optional `partial_validations` map. It is incomplete
+evidence, not a verdict: it is never scored or counted toward pass/fail. The run
+stays `error` with an empty `validations` map, and blocked graders are absent
+rather than synthesized. Checkpoint errors behave the same way:
+`validations` holds only `_checkpoint_error` and completed checkpoint graders
+appear in `partial_validations`. `waza grade` reports only what it grades
+itself, so partial results recorded in the source run are not carried over
+into the regraded output.
+
 ## Global Flags
 
 | Flag | Description |

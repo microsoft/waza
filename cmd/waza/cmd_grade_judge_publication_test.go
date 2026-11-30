@@ -157,6 +157,20 @@ func TestEvidenceSavedGradeMixedValidatorsStopOnMechanicalErrors(t *testing.T) {
 					require.Equal(t, models.StatusError, graded.TestOutcomes[0].Status)
 					require.Equal(t, models.StatusError, graded.TestOutcomes[0].Runs[0].Status)
 					require.Len(t, graded.TestOutcomes[0].Runs[0].PromptJudging, wantCalls)
+					erroredRun := graded.TestOutcomes[0].Runs[0]
+					require.Empty(t, erroredRun.Validations, "incomplete grading is never scored")
+					require.NotContains(t, erroredRun.PartialValidations, "schema", "the erroring grader is not synthesized")
+					if evidenceFirst {
+						require.Len(t, erroredRun.PartialValidations, 1, "the completed judge is retained as partial evidence")
+						for _, judged := range erroredRun.PartialValidations {
+							require.True(t, judged.Passed)
+							require.Equal(t, 1.0, judged.Score)
+							require.NotEmpty(t, judged.Feedback)
+						}
+					} else {
+						require.Empty(t, erroredRun.PartialValidations, "blocked graders leave no partial evidence")
+					}
+					require.Zero(t, graded.TestOutcomes[0].Stats.AvgScore)
 					require.Equal(t, original.TestOutcomes[1].Runs, graded.TestOutcomes[1].Runs)
 					var fields map[string]json.RawMessage
 					require.NoError(t, json.Unmarshal(summary.Bytes(), &fields))

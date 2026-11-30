@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -436,7 +437,14 @@ func gradeTaskRunsWithJudge(ctx context.Context, spec *models.EvalSpec, tc *mode
 func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.TestCase, run *models.RunResult, workspace, judgeModel string, errW io.Writer, verbose bool, source evidenceGradeSource) (*models.RunResult, error) {
 	gradedRun := *run
 	gradedRun.PromptJudging = slices.Clone(run.PromptJudging)
+	// Partial evidence describes the source grading pass; a regrade reports only
+	// what it grades itself.
+	gradedRun.PartialValidations = nil
 	usesEvidence := models.UsesJudgeEvidence(spec.Graders, tc)
+	// completed holds grader results finished before a grader error. They are
+	// kept as unscored partial evidence without synthesizing results for the
+	// failing or remaining graders.
+	var completed map[string]models.GraderResults
 	fail := func(err error, invalidEvidence bool) (*models.RunResult, error) {
 		if usesEvidence && invalidEvidence && len(gradedRun.PromptJudging) == len(run.PromptJudging) {
 			configurations := append([]models.GraderConfig(nil), spec.Graders...)
@@ -461,6 +469,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 			}
 		}
 		gradedRun.Validations = map[string]models.GraderResults{}
+		gradedRun.PartialValidations = maps.Clone(completed)
 		gradedRun.Status, gradedRun.ErrorMsg = models.StatusError, err.Error()
 		gradedRun.RequirementExplanations = evidence.ExplainRegradedRequirements(spec, tc, &gradedRun)
 		return &gradedRun, err
@@ -564,6 +573,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 
 	graderResults, err := graders.RunAll(ctx, spec.Graders, tc, gradingCtx, judgeModel, spec.Config.JudgeReasoningEffort, false)
 	if err != nil {
+		completed = graderResults
 		return fail(err, false)
 	}
 

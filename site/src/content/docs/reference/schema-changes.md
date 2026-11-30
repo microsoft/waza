@@ -110,6 +110,30 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
 
 ## Changelog
 
+### Partial grader evidence (additive results 1.9, #1114)
+
+- When an operational grader error stops grading after earlier graders
+  completed, the run keeps those completed results in optional
+  `tasks[].runs[].partial_validations`, keyed by grader name like
+  `validations`. Checkpoint errors use
+  `tasks[].runs[].checkpoints[].partial_validations`; their `validations`
+  still holds only the synthetic `_checkpoint_error` entry.
+- Partial results are incomplete evidence and are never scored. The run stays
+  `error` with an empty `validations` map, keeps exit code `2`, and is not
+  retried. The erroring and remaining graders are absent, not synthesized.
+  Scores, pass rates, baselines and comparisons are unchanged for readers that
+  ignore the field.
+- The field is omitted when no grader completed or when grading finished.
+  Regrading clears partial results from the source run and records only its
+  own. Native text-primitive records reject the field because they cannot
+  certify extra capture evidence; the release artifact schema admits it.
+- The dashboard API exposes the first run's run-level partial results as
+  `partialGraderResults` beside an empty `graderResults`, and the run detail
+  view labels them unscored. Checkpoint partial results and later runs are
+  not projected in the dashboard; read them from `results.json`.
+- This is an optional addition under writer `1.9`, not a version bump or a
+  migration. Results written before this change never contain the field.
+
 ### Pairwise baseline summaries (additive results 1.9, v0.42.0 source)
 
 - With `waza run --baseline` and pairwise prompt grading, a task's optional

@@ -1072,6 +1072,42 @@ func TestExecuteRun_Checkpoints_FailContinue(t *testing.T) {
 	assert.Empty(t, result.ErrorMsg)
 }
 
+// TestExecuteRun_Checkpoints_GraderErrorKeepsPartialEvidence covers #1114 for
+// checkpoints: completed checkpoint graders are retained as unscored partial
+// evidence while Validations carries only the synthetic error entry.
+func TestExecuteRun_Checkpoints_GraderErrorKeepsPartialEvidence(t *testing.T) {
+	eng := &trackingEngine{}
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "cp-partial"},
+		Config:       models.Config{TrialsPerTask: 1, TimeoutSec: 30},
+	}
+	runner := NewEvalRunner(config.NewEvalConfig(spec), eng)
+	tc := &models.TestCase{
+		TestID:   "cp-partial",
+		Stimulus: models.TaskStimulus{Message: "alpha", FollowUps: []string{"beta"}},
+		Checkpoints: []models.Checkpoint{{
+			AfterTurn: 1,
+			Graders: []models.ValidatorInline{
+				{Identifier: "completed", Kind: models.GraderKindText,
+					Parameters: models.TextGraderParameters{Contains: []string{"alpha"}}},
+				{Identifier: "broken", Kind: models.GraderKindFile,
+					Parameters: models.FileGraderParameters{MustExist: []string{"../outside-workspace"}}},
+			},
+		}},
+	}
+
+	result := runner.executeRun(context.Background(), tc, 1)
+	require.Len(t, result.Checkpoints, 1)
+	checkpoint := result.Checkpoints[0]
+	assert.Equal(t, models.StatusError, checkpoint.Status)
+	require.Len(t, checkpoint.Validations, 1)
+	assert.False(t, checkpoint.Validations["_checkpoint_error"].Passed)
+	assert.Contains(t, checkpoint.Validations["_checkpoint_error"].Feedback, "broken")
+	require.Len(t, checkpoint.PartialValidations, 1)
+	assert.True(t, checkpoint.PartialValidations["completed"].Passed)
+	assert.Equal(t, 1.0, checkpoint.PartialValidations["completed"].Score)
+}
+
 func TestExecuteRun_Checkpoints_FailStop(t *testing.T) {
 	eng := &trackingEngine{}
 	spec := &models.EvalSpec{
