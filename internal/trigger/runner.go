@@ -105,16 +105,42 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 				}
 				return
 			}
-			triggered := slices.ContainsFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
-				return si.Name == r.spec.Skill
-			})
-			outcomes[i] = taskResult{
-				triggered:  triggered,
+			sdkEvents := copilotevents.ToSDK(resp.Events)
+			// Preserve completed probe evidence even when its classification
+			// is indeterminate.
+			evidence := taskResult{
 				response:   resp.FinalOutput,
-				transcript: transcript.BuildFromSessionEvents(copilotevents.ToSDK(resp.Events)),
+				transcript: transcript.BuildFromSessionEvents(sdkEvents),
 				toolCalls:  resp.ToolCalls,
 				sessionID:  resp.SessionID,
 			}
+			triggered := slices.ContainsFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
+				return si.MatchesName(r.spec.Skill)
+			})
+			if !triggered {
+				// The collector drops SkillInvoked events with neither Name
+				// nor Path; any such event may have been the target.
+				if slices.ContainsFunc(sdkEvents, isIdentitylessSkillInvocation) {
+					evidence.err = fmt.Errorf(
+						"trigger evidence incomplete: skill invocation without name or path; cannot determine whether target %q was invoked",
+						r.spec.Skill)
+					outcomes[i] = evidence
+					return
+				}
+				// A Path-only invocation may have been the target; absence
+				// of the target cannot be concluded from it.
+				if j := slices.IndexFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
+					return si.Name == ""
+				}); j >= 0 {
+					evidence.err = fmt.Errorf(
+						"trigger evidence incomplete: unresolved skill identity for invocation at path %q; cannot determine whether target %q was invoked",
+						resp.SkillInvocations[j].Path, r.spec.Skill)
+					outcomes[i] = evidence
+					return
+				}
+			}
+			evidence.triggered = triggered
+			outcomes[i] = evidence
 		}(i, t)
 	}
 	wg.Wait()
@@ -189,6 +215,14 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 	return results, m, nil
 }
 
+func isIdentitylessSkillInvocation(event copilot.SessionEvent) bool {
+	if event.Type() != copilot.SessionEventTypeSkillInvoked {
+		return false
+	}
+	data, ok := copilotevents.SkillInvoked(event)
+	return !ok || (data.Name == "" && data.Path == "")
+}
+
 func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.ExecutionResponse, error) {
 	spec := r.cfg.Spec()
 	if err := models.ValidateWorkspaceCapture(spec, nil); err != nil {
@@ -215,6 +249,7 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 		Resources:               r.fixtures,
 		MCPServers:              r.mcpConfig,
 		CancelOnSkillInvocation: true,
+		CancelOnSkillName:       r.spec.Skill,
 		SkipWorkspaceCapture:    spec.Config.WorkspaceCapture == "none",
 	})
 	if err == nil && resp != nil && resp.WorkspaceCaptureError != "" {

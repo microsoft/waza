@@ -666,4 +666,6 @@ func TestEvalRunnerSetsCancelOnSkillInvocation(t *testing.T) {
 	require.NotNil(t, engine.LastReq(), "engine should have received a request")
 	require.True(t, engine.LastReq().CancelOnSkillInvocation,
 		"trigger runner must set CancelOnSkillInvocation=true")
+	require.Equal(t, "my-skill", engine.LastReq().CancelOnSkillName,
+		"trigger runner must restrict early cancellation to the target skill")
 }
