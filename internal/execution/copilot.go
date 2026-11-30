@@ -974,12 +974,17 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	// When CancelOnSkillInvocation is set, derive a cancellable context so we
 	// can abort SendAndWait as soon as a skill invocation event arrives. This
 	// lets trigger tests terminate early once the skill fires, rather than
-	// waiting for the agent to finish its full turn.
+	// waiting for the agent to finish its full turn. CancelOnSkillName limits
+	// this to the target skill so an unrelated invocation cannot truncate it.
 	if req.CancelOnSkillInvocation {
 		var cancelSkill context.CancelFunc
 		ctx, cancelSkill = context.WithCancel(ctx)
 		cancelSkillCtx = cancelSkill
-		eventsCollector.SetOnSkillInvoked(func(_ SkillInvocation) {
+		cancelOnName := req.CancelOnSkillName
+		eventsCollector.SetOnSkillInvoked(func(si SkillInvocation) {
+			if cancelOnName != "" && !si.MatchesName(cancelOnName) {
+				return
+			}
 			canceledForSkill.Store(true)
 			cancelSkill()
 		})

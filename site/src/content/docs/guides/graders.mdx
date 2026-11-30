@@ -487,7 +487,9 @@ Each `expected_files` entry supports:
   files, 20,000 traversal entries, 16 MiB per file, and 64 MiB total; exceeding
   a limit reports a run error and skips workspace grading instead of grading a
   partial snapshot.
-  Trigger tests also record capture failures as execution errors. Successfully executed
+  Trigger tests also record capture failures as execution errors, as they do
+  engine responses that report an unsuccessful execution without a Go error;
+  those trigger results retain the observed output and session. Successfully executed
   responder replies remain counted in `responder.followups_sent` even if their
   capture fails; replies that fail setup or execution, time out, or are canceled
   are not counted, including when capture also fails.
