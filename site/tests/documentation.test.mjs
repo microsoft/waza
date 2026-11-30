@@ -1244,6 +1244,9 @@ test('release overview identifies v0.42.1 and retains verified v0.42.0 downloads
   assert.deepEqual(currentDownloads.toSorted(), downloads.toSorted());
   const historicalDownloads = overview.split('## v0.42.0 Download Binaries (Historical)')[1].split('## Quick Install')[0];
   assert.match(historicalDownloads, /same-source rebuild, not the published bytes/);
+  const currentRelease = overview.split('## Current published standalone release: v0.42.1')[1].split('## v0.42.0 Download Binaries (Historical)')[0];
+  assert.match(currentRelease, /native-platform run 46344724308\]\([^)]+\)\s+succeeded as a same-source rebuild of the tagged source only; it did not test\s+the published bytes/);
+  assert.doesNotMatch(currentRelease, /no completed result\s+is claimed/);
   assert.doesNotMatch(historicalDownloads, /smoke of these exact files/);
   assert.match(overview, /releases\/download\/v0\.42\.0\/checksums\.txt/);
   assert.match(overview, /publication does not\s+by itself establish execution on every platform/);
