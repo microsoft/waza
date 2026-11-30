@@ -655,11 +655,20 @@ test('the unpublished hotfix article stays out of shared release navigation', ()
 
 function claimsUnsupportedEvaluationPass(text) {
   const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
+  const evaluationClaim = /\b(?:windows|linux|macos|authenticated|live|synthetic)\b/i;
+  const evaluation = /\b(?:evaluation|live run|create\/resume)\b/i;
+  const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green)\b/i;
+
   return sentences.some((sentence, index) => {
-    const window = `${sentence} ${sentences[index + 1] ?? ''}`;
-    return /\b(?:windows|linux|macos|authenticated|live|synthetic)\b/i.test(window)
-      && /\b(?:evaluation|live run|create\/resume)\b/i.test(window)
-      && /\b(?:passed|succeeded)\b/i.test(window);
+    const refersToPriorEvaluation = /\b(?:that|this)\s+(?:evaluation|run)\b/i.test(sentence);
+    const hasEvaluationContext = evaluation.test(sentence) && evaluationClaim.test(sentence);
+    if (hasEvaluationContext && success.test(sentence)) return true;
+
+    return refersToPriorEvaluation
+      && success.test(sentence)
+      && index > 0
+      && evaluation.test(sentences[index - 1])
+      && evaluationClaim.test(sentences[index - 1]);
   });
 }
 
@@ -728,10 +737,17 @@ for (const path of hotfixCandidateNotes) {
       'A Windows synthetic evaluation succeeded.',
       'The live run on Windows passed.',
       'The authenticated live evaluation on Linux passed.',
+      'The live evaluation on Linux was successful.',
+      'The live evaluation on Linux was completed successfully.',
       'Authenticated create/resume on macOS succeeded.',
     ]) {
       assert.equal(claimsUnsupportedEvaluationPass(`${notes} ${claim}`), true, `control must be detected: ${claim}`);
     }
+    assert.equal(
+      claimsUnsupportedEvaluationPass(`${notes} Offline Linux checks passed. Authenticated live evaluation on the final source remains unverified.`),
+      false,
+      `${path}: unrelated offline checks must not be attributed to the unverified live evaluation`,
+    );
   });
 }
 
