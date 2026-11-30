@@ -117,16 +117,21 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
   `tasks[].runs[].partial_validations`, keyed by grader name like
   `validations`. Checkpoint errors use
   `tasks[].runs[].checkpoints[].partial_validations`; their `validations`
-  still holds only the synthetic `_checkpoint_error` entry.
+  still holds only the synthetic `_checkpoint_error` entry. A later final
+  grader error keeps the run's checkpoint outcomes, including their partial
+  results.
 - Partial results are incomplete evidence and are never scored. The run stays
   `error` with an empty `validations` map, keeps exit code `2`, and is not
   retried. The erroring and remaining graders are absent, not synthesized.
   Scores, pass rates, baselines and comparisons are unchanged for readers that
   ignore the field.
 - The field is omitted when no grader completed or when grading finished.
-  Regrading clears partial results from the source run and records only its
-  own. Native text-primitive records reject the field because they cannot
-  certify extra capture evidence; the release artifact schema admits it.
+  Regrading clears partial results from the source run, including later runs
+  it does not regrade after an error, and records only its own. Native
+  text-primitive records reject the field because they cannot certify extra
+  capture evidence. Release-policy `1.0` results artifacts omit it, keeping
+  the published closed `release-artifacts-1.0` schema unchanged, like
+  `infrastructure_diagnostic` (#1060).
 - The dashboard API exposes the first run's run-level partial results as
   `partialGraderResults` beside an empty `graderResults`, and the run detail
   view labels them unscored. Checkpoint partial results and later runs are

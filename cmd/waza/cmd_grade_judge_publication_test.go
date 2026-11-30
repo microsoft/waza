@@ -120,6 +120,14 @@ func TestEvidenceSavedGradeMixedValidatorsStopOnMechanicalErrors(t *testing.T) {
 					},
 				})
 				require.NoError(t, judgeevidence.Verify(run.JudgeEvidence, old.Origin))
+				if broken {
+					// A later source run that is never regraded must not keep the
+					// source pass's partial evidence.
+					later := *run
+					later.RunNumber = 2
+					later.PartialValidations = map[string]models.GraderResults{"stale-partial": {Name: "stale-partial", Passed: true}}
+					original.TestOutcomes[0].Runs = append(original.TestOutcomes[0].Runs, later)
+				}
 				require.NoError(t, saveOutcome(original, source))
 				parsed, err := models.LoadEvalSpec(spec)
 				require.NoError(t, err)
@@ -170,6 +178,8 @@ func TestEvidenceSavedGradeMixedValidatorsStopOnMechanicalErrors(t *testing.T) {
 					} else {
 						require.Empty(t, erroredRun.PartialValidations, "blocked graders leave no partial evidence")
 					}
+					require.Len(t, graded.TestOutcomes[0].Runs, 2)
+					require.Nil(t, graded.TestOutcomes[0].Runs[1].PartialValidations, "ungraded later runs must not keep source partial evidence")
 					require.Zero(t, graded.TestOutcomes[0].Stats.AvgScore)
 					require.Equal(t, original.TestOutcomes[1].Runs, graded.TestOutcomes[1].Runs)
 					var fields map[string]json.RawMessage

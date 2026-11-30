@@ -2447,9 +2447,11 @@ evidence, not a verdict: it is never scored or counted toward pass/fail. The run
 stays `error` with an empty `validations` map, and blocked graders are absent
 rather than synthesized. Checkpoint errors behave the same way:
 `validations` holds only `_checkpoint_error` and completed checkpoint graders
-appear in `partial_validations`. `waza grade` reports only what it grades
-itself, so partial results recorded in the source run are not carried over
-into the regraded output.
+appear in `partial_validations`; a later final grader error keeps those
+checkpoint outcomes. `waza grade` reports only what it grades
+itself, so partial results recorded in the source run, including runs left
+ungraded after an error, are not carried over into the regraded output.
+Release-policy `1.0` results artifacts omit `partial_validations`.
 
 ## Global Flags
 

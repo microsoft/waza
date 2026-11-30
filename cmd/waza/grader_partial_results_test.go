@@ -258,3 +258,23 @@ func TestGradeRunWithJudgeRetainsCompletedResultsWhenLaterGraderErrors(t *testin
 		})
 	}
 }
+
+func TestGradeTaskRunsWithJudgeClearsSourcePartialEvidenceAfterError(t *testing.T) {
+	spec := &models.EvalSpec{Graders: []models.GraderConfig{{Identifier: "broken", Kind: models.GraderKindFile,
+		Parameters: models.FileGraderParameters{MustExist: []string{"../outside-workspace"}}}}}
+	task := &models.TestCase{TestID: "task"}
+	runs := make([]models.RunResult, 3)
+	for i := range runs {
+		runs[i] = models.RunResult{RunNumber: i + 1, Attempts: 1, Status: models.StatusPassed,
+			PartialValidations: map[string]models.GraderResults{"stale-partial": {Name: "stale-partial", Passed: true}}}
+	}
+	_, graded, err := gradeTaskRunsWithJudge(t.Context(), spec, task, runs, t.TempDir(), "", io.Discard, false, evidenceGradeSource{})
+	require.ErrorContains(t, err, "broken")
+	require.Len(t, graded, len(runs))
+	for i := range graded {
+		require.Equal(t, i+1, graded[i].RunNumber)
+		require.NotContains(t, graded[i].PartialValidations, "stale-partial", "run %d kept source partial evidence", i+1)
+		require.Contains(t, runs[i].PartialValidations, "stale-partial", "the source runs must not be mutated")
+	}
+	require.Equal(t, models.StatusError, graded[0].Status)
+}

@@ -1948,6 +1948,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 				// Completed results are retained as unscored partial evidence;
 				// Validations stays empty so incomplete grading never scores.
 				PartialValidations: gradersResults,
+				Checkpoints:        cps.results(),
 				SessionDigest:      r.buildSessionDigest(resp),
 				GraderSessions:     resp.GraderSessions,
 			}, fmt.Errorf("running graders: %w", err))

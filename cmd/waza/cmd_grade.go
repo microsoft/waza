@@ -400,9 +400,11 @@ func gradeTaskRunsWithJudge(ctx context.Context, spec *models.EvalSpec, tc *mode
 			if gradedRun != nil {
 				gradedRuns = append(gradedRuns, *gradedRun)
 			} else {
-				gradedRuns = append(gradedRuns, runs[i])
+				gradedRuns = append(gradedRuns, withoutSourcePartialValidations(runs[i]))
 			}
-			gradedRuns = append(gradedRuns, runs[i+1:]...)
+			for _, remaining := range runs[i+1:] {
+				gradedRuns = append(gradedRuns, withoutSourcePartialValidations(remaining))
+			}
 			return models.GradeOutcome{Passed: false}, gradedRuns, err
 		}
 
@@ -432,6 +434,13 @@ func gradeTaskRunsWithJudge(ctx context.Context, spec *models.EvalSpec, tc *mode
 		Passed:         allPassed,
 		GraderAverages: graderAverages,
 	}, gradedRuns, nil
+}
+
+// withoutSourcePartialValidations returns run without partial evidence from the
+// source grading pass, which a regrade never carries forward.
+func withoutSourcePartialValidations(run models.RunResult) models.RunResult {
+	run.PartialValidations = nil
+	return run
 }
 
 func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.TestCase, run *models.RunResult, workspace, judgeModel string, errW io.Writer, verbose bool, source evidenceGradeSource) (*models.RunResult, error) {
