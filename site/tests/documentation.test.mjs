@@ -776,7 +776,7 @@ function claimsUnsupportedEvaluationPass(text) {
   const authenticatedActivity = /\bauthenticated\b(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)\b/i;
   const hasClaimContext = (text) => (evaluation.test(text) && evaluationClaim.test(text)) || authenticatedActivity.test(text);
   const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green|verified|validated)\b/i;
-  const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not|never)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/gi;
+  const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/gi;
   const referencedSuccess = /\b(?:it|(?:that|this)\s+(?:evaluation|run))\s+(?:(?:has|was|is|did|does|do)\s+)?(?:(?:\w+ly|also)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/i;
 
   return sentences.some((sentence, index) => {
@@ -795,6 +795,7 @@ test('authenticated check, test and run claims stay within recorded platform evi
     'Authenticated Copilot SDK v2 end-to-end live checks passed on Windows arm64.',
     'Authenticated SDK checks were verified on Windows arm64.',
     'Authenticated SDK checks were validated on Linux arm64.',
+    'Authenticated SDK checks on Windows arm64 have been verified.',
     'Authenticated SDK checks ran on macOS amd64. That run was verified.',
     'Authenticated SDK tests ran on native Linux amd64. That run was validated.',
     'Authenticated SDK checks passed on Windows arm64.',
@@ -813,6 +814,7 @@ test('authenticated check, test and run claims stay within recorded platform evi
     'Authenticated Copilot SDK v2 end-to-end live checks did not pass on Windows arm64.',
     'Authenticated SDK checks were not verified on Windows arm64.',
     'Authenticated SDK checks were not validated on Linux arm64.',
+    'Authenticated SDK checks on Windows arm64 have not been verified.',
     'Authenticated SDK checks ran on macOS amd64. That run was not verified.',
     'Authenticated SDK tests ran on native Linux amd64. That run was not validated.',
     'The offline native smoke passed on every published target.',
