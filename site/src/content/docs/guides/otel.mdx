@@ -127,6 +127,40 @@ hash/length surrogates:
 - `gen_ai.tool.arguments` — JSON arguments passed to a tool
 - `gen_ai.tool.result` — tool execution output
 
+## Responder decision telemetry
+
+:::note[Unreleased]
+This event is pending review in
+[#1155](https://github.com/microsoft/waza/pull/1155). It is not part of a
+published release.
+:::
+
+When an [adaptive responder](../eval-yaml/#responder-interactive-skills)
+classification records a rejected or duplicate decision-tool call, Waza adds a
+`waza.responder.decision_calls` event to the span active in the classification
+context and logs a `responder decision call rejected` warning with the same
+per-call fields. Classifications without a rejected or duplicate call emit
+neither. Responder rounds after an actor turn run in the task context; a
+responder answering a native user-input request runs inside the asking turn.
+Responder sessions are not instrumented with their own spans, and the event is
+a no-op when tracing is disabled. The warning is logged either way.
+
+The event lists every decision call recorded in that classification, including
+accepted calls, as parallel arrays in call order:
+
+| Attribute | Type | Meaning |
+|---|---|---|
+| `waza.responder.decision.call_count` | int | Number of recorded decision calls. |
+| `waza.responder.decision.call.response_index` | int[] | Zero-based responder model response that issued each call; `-1` for every call when the session events cannot be correlated reliably. |
+| `waza.responder.decision.call.tool` | string[] | Decision tool name: `responder_reply`, `responder_stop` or `responder_abstain`. |
+| `waza.responder.decision.call.outcome` | string[] | `accepted`, `rejected_empty`, `rejected_malformed` or `duplicate_decision`. |
+| `waza.responder.decision.call.answer_length` | int[] | Byte length of each `responder_reply` answer; `0` for other tools or undecodable arguments. |
+
+The event never records answer text, abstain reasons, other argument values,
+tool-call IDs or turn IDs, and `--otel-include-payloads` does not add them. It
+is diagnostic only: the classification still fails with the first rejection,
+and correlation never changes the outcome.
+
 ## Authentication and headers
 
 Some collectors require API keys. Use `--otel-headers`:
