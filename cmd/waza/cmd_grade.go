@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -320,11 +321,27 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 			gradedIDs[to.TestID] = true
 		}
 
+		// Tasks outside the selection are preserved as-is. Selected tasks left
+		// ungraded by a mechanical stop were not regraded, so their source
+		// partial evidence is dropped like any other regraded run's.
+		selectedIDs := make(map[string]bool, len(allTasks))
+		for _, tc := range allTasks {
+			selectedIDs[tc.TestID] = true
+		}
+
 		finalOutcomes := append([]models.TestOutcome{}, gradedOutcomes...)
 		for _, orig := range outcome.TestOutcomes {
-			if !gradedIDs[orig.TestID] {
-				finalOutcomes = append(finalOutcomes, orig)
+			if gradedIDs[orig.TestID] {
+				continue
 			}
+			if selectedIDs[orig.TestID] && len(orig.Runs) > 0 {
+				runs := make([]models.RunResult, len(orig.Runs))
+				for i, run := range orig.Runs {
+					runs[i] = withoutSourcePartialValidations(run)
+				}
+				orig.Runs = runs
+			}
+			finalOutcomes = append(finalOutcomes, orig)
 		}
 
 		graded := orchestration.RegradeOutcome(outcome, finalOutcomes, effectiveJudgeModel, judgeReasoningEffort)
@@ -399,9 +416,11 @@ func gradeTaskRunsWithJudge(ctx context.Context, spec *models.EvalSpec, tc *mode
 			if gradedRun != nil {
 				gradedRuns = append(gradedRuns, *gradedRun)
 			} else {
-				gradedRuns = append(gradedRuns, runs[i])
+				gradedRuns = append(gradedRuns, withoutSourcePartialValidations(runs[i]))
 			}
-			gradedRuns = append(gradedRuns, runs[i+1:]...)
+			for _, remaining := range runs[i+1:] {
+				gradedRuns = append(gradedRuns, withoutSourcePartialValidations(remaining))
+			}
 			return models.GradeOutcome{Passed: false}, gradedRuns, err
 		}
 
@@ -433,10 +452,30 @@ func gradeTaskRunsWithJudge(ctx context.Context, spec *models.EvalSpec, tc *mode
 	}, gradedRuns, nil
 }
 
+// withoutSourcePartialValidations returns run without partial evidence from the
+// source grading pass, which a regrade never carries forward. Checkpoints are
+// not regraded, so their partial evidence is cleared on a copied slice.
+func withoutSourcePartialValidations(run models.RunResult) models.RunResult {
+	run.PartialValidations = nil
+	if len(run.Checkpoints) > 0 {
+		run.Checkpoints = slices.Clone(run.Checkpoints)
+		for i := range run.Checkpoints {
+			run.Checkpoints[i].PartialValidations = nil
+		}
+	}
+	return run
+}
+
 func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.TestCase, run *models.RunResult, workspace, judgeModel string, errW io.Writer, verbose bool, source evidenceGradeSource) (*models.RunResult, error) {
-	gradedRun := *run
+	// Partial evidence describes the source grading pass; a regrade reports only
+	// what it grades itself.
+	gradedRun := withoutSourcePartialValidations(*run)
 	gradedRun.PromptJudging = slices.Clone(run.PromptJudging)
 	usesEvidence := models.UsesJudgeEvidence(spec.Graders, tc)
+	// completed holds grader results finished before a grader error. They are
+	// kept as unscored partial evidence without synthesizing results for the
+	// failing or remaining graders.
+	var completed map[string]models.GraderResults
 	fail := func(err error, invalidEvidence bool) (*models.RunResult, error) {
 		if usesEvidence && invalidEvidence && len(gradedRun.PromptJudging) == len(run.PromptJudging) {
 			configurations := append([]models.GraderConfig(nil), spec.Graders...)
@@ -461,6 +500,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 			}
 		}
 		gradedRun.Validations = map[string]models.GraderResults{}
+		gradedRun.PartialValidations = maps.Clone(completed)
 		gradedRun.Status, gradedRun.ErrorMsg = models.StatusError, err.Error()
 		gradedRun.RequirementExplanations = evidence.ExplainRegradedRequirements(spec, tc, &gradedRun)
 		return &gradedRun, err
@@ -564,6 +604,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 
 	graderResults, err := graders.RunAll(ctx, spec.Graders, tc, gradingCtx, judgeModel, spec.Config.JudgeReasoningEffort, false)
 	if err != nil {
+		completed = graderResults
 		return fail(err, false)
 	}
 

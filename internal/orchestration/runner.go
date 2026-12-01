@@ -1933,13 +1933,17 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 
 		if err != nil {
 			return returnWithArtifacts(models.RunResult{
-				RunNumber:      runNum,
-				Prompt:         req.Message,
-				Status:         models.StatusError,
-				DurationMs:     time.Since(startTime).Milliseconds(),
-				ErrorMsg:       "running graders: " + err.Error(),
-				SessionDigest:  r.buildSessionDigest(resp),
-				GraderSessions: resp.GraderSessions,
+				RunNumber:  runNum,
+				Prompt:     req.Message,
+				Status:     models.StatusError,
+				DurationMs: time.Since(startTime).Milliseconds(),
+				ErrorMsg:   "running graders: " + err.Error(),
+				// Completed results are retained as unscored partial evidence;
+				// Validations stays empty so incomplete grading never scores.
+				PartialValidations: gradersResults,
+				Checkpoints:        cps.results(),
+				SessionDigest:      r.buildSessionDigest(resp),
+				GraderSessions:     resp.GraderSessions,
 			}, fmt.Errorf("running graders: %w", err))
 		}
 	}
