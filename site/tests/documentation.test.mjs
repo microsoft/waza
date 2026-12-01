@@ -682,9 +682,9 @@ function documentationSentences(text) {
 }
 
 const recordedObservationLink = /\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-(\d+)\)/;
-const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|has not|have not|hasn't|haven't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:been\s+)?(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/gi;
-// Scope terms a continuation of recorded evidence may repeat; any other named scope widens the record.
-const continuationScopeTerm = /\b(?:windows|linux|macos|darwin|arm64|amd64|aarch64|x64|x86(?:[_-]64)?|native|bare-metal|hosts?|platforms?|architectures?|operating systems?|cross-platform|every|all|any|resume)\b/gi;
+const negatedSuccess = /\b(?:no\s+authenticated(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)|did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|has not|have not|hasn't|haven't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:been\s+)?(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|work(?:s|ed)?|green|verified|validated)\b/gi;
+// Recognized scope terms for this bounded regression guard, not arbitrary prose analysis.
+const continuationScopeTerm = /\b(?:windows|linux|macos|darwin|arm64|amd64|aarch64|x64|x86(?:[_-]64)?|native|bare[ -]metal|rosetta|hosts?|platforms?|architectures?|operating systems?|cross-platform|every|all|any|resume)\b/gi;
 
 // Only post-publication results recorded on #1117 may report authenticated success, and each
 // sentence must stay within the operating system, architecture and environment its record observed.
@@ -790,8 +790,8 @@ function claimsUnsupportedEvaluationPass(text) {
   const evaluation = /\b(?:evaluation|live run|create\/resume)\b/i;
   const authenticatedActivity = /\bauthenticated\b(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)\b/i;
   const hasClaimContext = (text) => (evaluation.test(text) && evaluationClaim.test(text)) || authenticatedActivity.test(text);
-  const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green|verified|validated)\b/i;
-  const referencedSuccess = /\b(?:it|they|(?:(?:that|this|the|these|those)|(?:all|both|every|each)(?:\s+of)?(?:\s+(?:the|these|those))?)\s+(?:evaluations?|runs?|checks?|tests?))\s+(?:(?:has|have|was|were|is|are|did|does|do)\s+)?(?:been\s+)?(?:(?:\w+ly|also|all|each)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/i;
+  const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|work(?:s|ed)?|green|verified|validated)\b/i;
+  const referencedSuccess = /\b(?:it|they|(?:(?:that|this|the|these|those)|(?:all|both|every|each)(?:\s+of)?(?:\s+(?:the|these|those))?)\s+(?:evaluations?|runs?|checks?|tests?))\s+(?:(?:has|have|was|were|is|are|did|does|do)\s+)?(?:been\s+)?(?:(?:\w+ly|also|all|each)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|work(?:s|ed)?|green|verified|validated)\b/i;
 
   return sentences.some((sentence, index) => {
     if (boundedEvidencePlatform(sentence)) return false;
@@ -808,6 +808,28 @@ function claimsUnsupportedEvaluationPass(text) {
     return hasClaimContext(sentence) || (isReference && hasClaimContext(priorSentence));
   });
 }
+
+test('authenticated evidence guard handles the reviewed environment, work and no-checks claims', () => {
+  const changelog = hotfixChangelogEntry();
+  const [linux] = boundedAuthenticatedEvidence(changelog, 'Linux amd64');
+  const [macos] = boundedAuthenticatedEvidence(changelog, 'macOS arm64');
+  assert.ok(linux);
+  assert.ok(macos);
+  const cases = [
+    [`${linux} That evaluation passed on bare metal Linux amd64.`, true],
+    [`${macos} That evaluation passed under Rosetta.`, true],
+    ['Authenticated SDK checks work on Linux arm64.', true],
+    ['The authenticated SDK test works on Linux arm64.', true],
+    ['Authenticated SDK checks do not work on Linux arm64.', false],
+    ['No authenticated SDK checks passed on Windows arm64.', false],
+    ['No authenticated SDK checks work on Linux arm64.', false],
+    ['No authenticated SDK checks passed on Windows arm64, but authenticated SDK checks work on Linux arm64.', true],
+  ];
+  assert.deepEqual(
+    cases.map(([claim]) => ({ claim, unsupported: claimsUnsupportedEvaluationPass(claim) })),
+    cases.map(([claim, unsupported]) => ({ claim, unsupported })),
+  );
+});
 
 test('authenticated check, test and run claims stay within recorded platform evidence', () => {
   for (const claim of [
