@@ -321,11 +321,27 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 			gradedIDs[to.TestID] = true
 		}
 
+		// Tasks outside the selection are preserved as-is. Selected tasks left
+		// ungraded by a mechanical stop were not regraded, so their source
+		// partial evidence is dropped like any other regraded run's.
+		selectedIDs := make(map[string]bool, len(allTasks))
+		for _, tc := range allTasks {
+			selectedIDs[tc.TestID] = true
+		}
+
 		finalOutcomes := append([]models.TestOutcome{}, gradedOutcomes...)
 		for _, orig := range outcome.TestOutcomes {
-			if !gradedIDs[orig.TestID] {
-				finalOutcomes = append(finalOutcomes, orig)
+			if gradedIDs[orig.TestID] {
+				continue
 			}
+			if selectedIDs[orig.TestID] && len(orig.Runs) > 0 {
+				runs := make([]models.RunResult, len(orig.Runs))
+				for i, run := range orig.Runs {
+					runs[i] = withoutSourcePartialValidations(run)
+				}
+				orig.Runs = runs
+			}
+			finalOutcomes = append(finalOutcomes, orig)
 		}
 
 		graded := orchestration.RegradeOutcome(outcome, finalOutcomes, effectiveJudgeModel, judgeReasoningEffort)

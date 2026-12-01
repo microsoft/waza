@@ -127,6 +127,13 @@ func TestEvidenceSavedGradeMixedValidatorsStopOnMechanicalErrors(t *testing.T) {
 					later.RunNumber = 2
 					later.PartialValidations = map[string]models.GraderResults{"stale-partial": {Name: "stale-partial", Passed: true}}
 					original.TestOutcomes[0].Runs = append(original.TestOutcomes[0].Runs, later)
+					// A selected task left ungraded by the stop must also drop source
+					// partial evidence, while a task outside the selection is preserved.
+					original.TestOutcomes[1].Runs[0].PartialValidations = map[string]models.GraderResults{"stale-partial": {Name: "stale-partial", Passed: true}}
+					unselected := original.TestOutcomes[1]
+					unselected.TestID = "unselected-task"
+					unselected.Runs = []models.RunResult{original.TestOutcomes[1].Runs[0]}
+					original.TestOutcomes = append(original.TestOutcomes, unselected)
 				}
 				require.NoError(t, saveOutcome(original, source))
 				parsed, err := models.LoadEvalSpec(spec)
@@ -181,7 +188,17 @@ func TestEvidenceSavedGradeMixedValidatorsStopOnMechanicalErrors(t *testing.T) {
 					require.Len(t, graded.TestOutcomes[0].Runs, 2)
 					require.Nil(t, graded.TestOutcomes[0].Runs[1].PartialValidations, "ungraded later runs must not keep source partial evidence")
 					require.Zero(t, graded.TestOutcomes[0].Stats.AvgScore)
-					require.Equal(t, original.TestOutcomes[1].Runs, graded.TestOutcomes[1].Runs)
+					savedByID := map[string]models.TestOutcome{}
+					for _, saved := range graded.TestOutcomes {
+						savedByID[saved.TestID] = saved
+					}
+					ungraded := savedByID[original.TestOutcomes[1].TestID]
+					require.Len(t, ungraded.Runs, 1)
+					require.Nil(t, ungraded.Runs[0].PartialValidations, "selected tasks left ungraded must not keep source partial evidence")
+					wantUngraded := original.TestOutcomes[1].Runs[0]
+					wantUngraded.PartialValidations = nil
+					require.Equal(t, wantUngraded, ungraded.Runs[0])
+					require.Equal(t, original.TestOutcomes[2].Runs, savedByID["unselected-task"].Runs, "tasks outside the selection are preserved")
 					var fields map[string]json.RawMessage
 					require.NoError(t, json.Unmarshal(summary.Bytes(), &fields))
 					require.NotContains(t, fields, "overall_score")
