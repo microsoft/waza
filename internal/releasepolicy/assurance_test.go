@@ -24,13 +24,17 @@ func TestAssuranceRowsUseReleaseV1Projection(t *testing.T) {
 	collection := assuranceCollection{contract: &AssuranceContract{}, rawStream: raw, stream: stream,
 		rawSync: raw.Sync, sync: stream.Sync}
 	row := ActualRunRow{Run: models.RunResult{RunNumber: 1, Status: models.StatusError,
-		InfrastructureDiagnostic: &models.InfrastructureDiagnostic{Code: models.CaptureFileBytes, Limit: 10}}}
+		InfrastructureDiagnostic: &models.InfrastructureDiagnostic{Code: models.CaptureFileBytes, Limit: 10},
+		PartialValidations:       map[string]models.GraderResults{"completed": {Name: "completed", Passed: true, Score: 1}},
+		Checkpoints: []models.CheckpointOutcome{{AfterTurn: 1, Status: models.StatusError,
+			PartialValidations: map[string]models.GraderResults{"completed": {Name: "completed", Passed: true, Score: 1}}}}}}
 	observation := AttemptObservation{Result: row, Output: &AssuranceOutput{Availability: "unavailable", Reason: "not available"}}
 	require.NoError(t, collection.append(observation))
 	require.NoError(t, collection.close())
 	rawJSON, err := os.ReadFile(filepath.Join(dir, "raw.ndjson"))
 	require.NoError(t, err)
 	require.NotContains(t, string(rawJSON), "infrastructure_diagnostic")
+	require.NotContains(t, string(rawJSON), "partial_validations")
 	var saved any
 	require.NoError(t, json.Unmarshal(rawJSON, &saved))
 	digest, err := evidence.JSONDigest(saved)
@@ -51,6 +55,8 @@ func TestAssuranceRowsUseReleaseV1Projection(t *testing.T) {
 	ordinary, err := json.Marshal(row)
 	require.NoError(t, err)
 	require.Contains(t, string(ordinary), "infrastructure_diagnostic")
+	require.Contains(t, string(ordinary), "partial_validations")
+	require.NotNil(t, row.Run.Checkpoints[0].PartialValidations, "the release projection must not mutate the source checkpoint")
 }
 
 func assurancePolicyFixture(t *testing.T) (*Policy, *AssuranceContract, []byte) {

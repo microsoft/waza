@@ -120,6 +120,21 @@ func TestEvidenceSavedGradeMixedValidatorsStopOnMechanicalErrors(t *testing.T) {
 					},
 				})
 				require.NoError(t, judgeevidence.Verify(run.JudgeEvidence, old.Origin))
+				if broken {
+					// A later source run that is never regraded must not keep the
+					// source pass's partial evidence.
+					later := *run
+					later.RunNumber = 2
+					later.PartialValidations = map[string]models.GraderResults{"stale-partial": {Name: "stale-partial", Passed: true}}
+					original.TestOutcomes[0].Runs = append(original.TestOutcomes[0].Runs, later)
+					// A selected task left ungraded by the stop must also drop source
+					// partial evidence, while a task outside the selection is preserved.
+					original.TestOutcomes[1].Runs[0].PartialValidations = map[string]models.GraderResults{"stale-partial": {Name: "stale-partial", Passed: true}}
+					unselected := original.TestOutcomes[1]
+					unselected.TestID = "unselected-task"
+					unselected.Runs = []models.RunResult{original.TestOutcomes[1].Runs[0]}
+					original.TestOutcomes = append(original.TestOutcomes, unselected)
+				}
 				require.NoError(t, saveOutcome(original, source))
 				parsed, err := models.LoadEvalSpec(spec)
 				require.NoError(t, err)
@@ -157,7 +172,33 @@ func TestEvidenceSavedGradeMixedValidatorsStopOnMechanicalErrors(t *testing.T) {
 					require.Equal(t, models.StatusError, graded.TestOutcomes[0].Status)
 					require.Equal(t, models.StatusError, graded.TestOutcomes[0].Runs[0].Status)
 					require.Len(t, graded.TestOutcomes[0].Runs[0].PromptJudging, wantCalls)
-					require.Equal(t, original.TestOutcomes[1].Runs, graded.TestOutcomes[1].Runs)
+					erroredRun := graded.TestOutcomes[0].Runs[0]
+					require.Empty(t, erroredRun.Validations, "incomplete grading is never scored")
+					require.NotContains(t, erroredRun.PartialValidations, "schema", "the erroring grader is not synthesized")
+					if evidenceFirst {
+						require.Len(t, erroredRun.PartialValidations, 1, "the completed judge is retained as partial evidence")
+						for _, judged := range erroredRun.PartialValidations {
+							require.True(t, judged.Passed)
+							require.Equal(t, 1.0, judged.Score)
+							require.NotEmpty(t, judged.Feedback)
+						}
+					} else {
+						require.Empty(t, erroredRun.PartialValidations, "blocked graders leave no partial evidence")
+					}
+					require.Len(t, graded.TestOutcomes[0].Runs, 2)
+					require.Nil(t, graded.TestOutcomes[0].Runs[1].PartialValidations, "ungraded later runs must not keep source partial evidence")
+					require.Zero(t, graded.TestOutcomes[0].Stats.AvgScore)
+					savedByID := map[string]models.TestOutcome{}
+					for _, saved := range graded.TestOutcomes {
+						savedByID[saved.TestID] = saved
+					}
+					ungraded := savedByID[original.TestOutcomes[1].TestID]
+					require.Len(t, ungraded.Runs, 1)
+					require.Nil(t, ungraded.Runs[0].PartialValidations, "selected tasks left ungraded must not keep source partial evidence")
+					wantUngraded := original.TestOutcomes[1].Runs[0]
+					wantUngraded.PartialValidations = nil
+					require.Equal(t, wantUngraded, ungraded.Runs[0])
+					require.Equal(t, original.TestOutcomes[2].Runs, savedByID["unselected-task"].Runs, "tasks outside the selection are preserved")
 					var fields map[string]json.RawMessage
 					require.NoError(t, json.Unmarshal(summary.Bytes(), &fields))
 					require.NotContains(t, fields, "overall_score")
