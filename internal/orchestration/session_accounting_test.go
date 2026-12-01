@@ -182,10 +182,16 @@ func TestResponderClassifierExecutionsAreAccounted(t *testing.T) {
 		if len(req.Tools) > 0 && strings.HasPrefix(req.Tools[0].Name, "responder_") {
 			responderTurns++
 			idx := 0
+			name := "responder_reply"
+			args := map[string]any{"answer": "reply"}
 			if responderTurns > 1 {
-				idx = 1 // stop
+				idx = 1
+				name = "responder_stop"
+				args = map[string]any{}
 			}
-			_, err := req.Tools[idx].Handler(copilot.ToolInvocation{Arguments: map[string]any{"answer": "reply"}})
+			require.Len(t, req.Tools, 3)
+			require.Equal(t, name, req.Tools[idx].Name)
+			_, err := req.Tools[idx].Handler(copilot.ToolInvocation{ToolName: name, Arguments: args})
 			if err != nil {
 				return nil, err
 			}
@@ -204,11 +210,22 @@ func TestResponderClassifierExecutionsAreAccounted(t *testing.T) {
 	run := runner.executeRun(ctx, &models.TestCase{
 		TestID: "task", Stimulus: models.TaskStimulus{Message: "initial", Responder: &models.ResponderConfig{Instructions: "reply", MaxFollowups: 3}},
 	}, 1)
+	require.NotNil(t, run.Responder)
 	require.Equal(t, models.ResponderOutcomeStopped, run.Responder.Outcome)
 	require.Equal(t, 2, responderTurns)
+	require.Equal(t, 2, taskTurns)
 	outcome := &models.EvaluationOutcome{EvaluationUsage: scope.Snapshot(), TestOutcomes: []models.TestOutcome{{Runs: []models.RunResult{run}}}}
 	execution.UpdateOutcomeUsage(outcome, engine)
 	require.Len(t, outcome.EvaluationUsage.Sessions, 2)
+	var sessionIDs []string
+	for _, session := range outcome.EvaluationUsage.Sessions {
+		sessionIDs = append(sessionIDs, session.SessionID)
+		require.NotNil(t, session.Usage)
+		require.Equal(t, 20, session.Usage.InputTokens)
+		require.NotNil(t, session.Usage.AICredits)
+		require.Equal(t, 2.0, *session.Usage.AICredits)
+	}
+	require.ElementsMatch(t, []string{"task", "classifier"}, sessionIDs)
 	require.Equal(t, 4.0, *outcome.Digest.Usage.AICredits)
 	require.Equal(t, 40, outcome.Digest.Usage.InputTokens)
 }
