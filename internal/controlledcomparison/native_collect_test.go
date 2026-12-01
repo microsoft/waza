@@ -232,7 +232,7 @@ func TestNativeCollectionDefaultClientDoesNotAllocateCommandMockRuntime(t *testi
 		if runtime.GOOS == "linux" && shutdown.State == "failed" {
 			// A runtime that exits before identification has no public SDK
 			// join evidence; Linux must retain that uncertainty, not success.
-			require.Contains(t, shutdown.Reason, execution.ErrRuntimeReapUnconfirmed.Error())
+			require.Equal(t, "copilot diagnostic: client_stop/cleanup_failed", shutdown.Reason)
 		} else {
 			require.Equal(t, "completed", shutdown.State)
 			require.Empty(t, shutdown.Reason)

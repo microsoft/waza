@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const startupCleanupTimeout = 2 * time.Second
+
+var startupCleanupHook atomic.Pointer[func()]
 
 type initializationMutex struct {
 	once sync.Once
@@ -45,6 +48,7 @@ type startupClient struct {
 	cancel     context.CancelFunc
 	waiters    int
 	finished   bool
+	forceStop  bool
 	closed     bool
 	closedDone chan struct{}
 	err        error
@@ -55,6 +59,9 @@ type startupClient struct {
 }
 
 func (c *startupClient) closeLocked() {
+	if c.done != nil && !c.finished {
+		c.forceStop = true
+	}
 	if !c.closed {
 		c.closed = true
 		close(c.closedDone)
@@ -153,14 +160,20 @@ func (c *startupClient) stop() (started bool) {
 	c.stopOnce.Do(func() {
 		started = true
 		go func() {
+			if hook := startupCleanupHook.Load(); hook != nil {
+				(*hook)()
+			}
 			c.mu.Lock()
 			pending := c.done != nil && !c.finished
+			force := pending || c.forceStop
 			done := c.done
 			cancel := c.cancel
 			c.mu.Unlock()
 			var forceErr error
-			if pending {
+			if force {
 				_, forceErr = forceStopClient(c.CopilotClient)
+			}
+			if pending {
 				<-done
 			}
 			c.stopErr = errors.Join(forceErr, c.CopilotClient.Stop())

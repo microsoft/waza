@@ -239,7 +239,9 @@ automatic restart that overlaps graceful or forced cleanup conservatively
 makes cleanup unconfirmed, even if that request finishes first or no restart
 actually occurs. This includes usage-fallback resumption, but not ordinary
 session sends. Observation stays active through background cleanup after a
-caller timeout. Auto-starts outside cleanup can bypass tracking, and a child
+caller timeout. Interrupted pending startup retains force-stop intent even
+if startup finishes before its cleanup worker runs.
+Auto-starts outside cleanup can bypass tracking, and a child
 can exit before it is identified; an early startup failure does not prove a
 joined reap. Reap confirmation is unsupported on Windows and macOS, where
 cleanup is unchanged.

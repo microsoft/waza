@@ -303,6 +303,8 @@ cleanup keeps observation active until each background teardown and reap wait
 finishes, not just until the caller's deadline. This conservatively reports
 uncertainty for overlapping requests that did not actually restart. Ordinary
 session sends do not invoke `ensureConnected` and do not taint cleanup.
+An interrupted pending startup retains force-stop intent even if startup
+finishes before its cleanup worker decides how to stop the transport.
 Auto-starts outside cleanup can still evade identification, and a runtime can
 crash before identification; neither absence from procfs nor an early startup
 failure proves the SDK joined its process waiter. Reap confirmation is
