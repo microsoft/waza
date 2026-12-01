@@ -276,24 +276,22 @@ func TestDecisionTelemetryUncorrelatedOnUnreliableEvents(t *testing.T) {
 
 func TestDecisionTelemetryHandlesNilMessageData(t *testing.T) {
 	rounds := []scriptedResponse{{"t0", []scriptedCall{reply("a", "")}}, {"t1", []scriptedCall{reply("b", "Blue")}}}
+	emptyAgent, subagent := "", "sub-agent"
 	for _, tc := range []struct {
-		name     string
-		subagent bool
-		want     []int
+		name    string
+		agentID *string
+		want    []int
 	}{
 		{name: "root message is uncorrelated", want: []int{-1, -1}},
-		{name: "subagent message is ignored", subagent: true, want: []int{0, 1}},
+		{name: "empty agent ID is root and uncorrelated", agentID: &emptyAgent, want: []int{-1, -1}},
+		{name: "subagent message is ignored", agentID: &subagent, want: []int{0, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := scriptedRounds(t, rounds, false, nil)
 			exec := &fakeExecutor{respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
 				resp, err := base.respond(req)
 				require.NoError(t, err)
-				event := copilot.SessionEvent{Data: (*copilot.AssistantMessageData)(nil)}
-				if tc.subagent {
-					agent := "sub-agent"
-					event.AgentID = &agent
-				}
+				event := copilot.SessionEvent{AgentID: tc.agentID, Data: (*copilot.AssistantMessageData)(nil)}
 				resp.Events = append([]agentevent.Event{agentevent.New(agentevent.KindAssistantMessage, event)}, resp.Events...)
 				return resp, nil
 			}}
@@ -316,6 +314,31 @@ func TestDecisionTelemetryCountsRootResponsesAndIgnoresSubagents(t *testing.T) {
 		mutate func(*testing.T, []copilot.SessionEvent) []copilot.SessionEvent
 		want   []int
 	}{
+		{
+			name: "empty agent ID decision requests are root",
+			mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+				require.Len(t, e, 4)
+				require.IsType(t, &copilot.AssistantMessageData{}, e[0].Data)
+				require.IsType(t, &copilot.AssistantMessageData{}, e[2].Data)
+				emptyAgent := ""
+				e[0].AgentID, e[2].AgentID = &emptyAgent, &emptyAgent
+				return e
+			},
+			want: []int{0, 1},
+		},
+		{
+			name: "empty agent ID text response counts",
+			mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+				require.Len(t, e, 4)
+				emptyAgent, turn := "", "intro"
+				leading := copilot.SessionEvent{
+					AgentID: &emptyAgent,
+					Data:    &copilot.AssistantMessageData{TurnID: &turn, Content: "text"},
+				}
+				return append([]copilot.SessionEvent{leading}, e...)
+			},
+			want: []int{1, 2},
+		},
 		{
 			name: "unrelated root tool response",
 			mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {

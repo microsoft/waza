@@ -68,13 +68,14 @@ func correlateResponses(calls []decisionCall, events []copilot.SessionEvent) ([]
 	for _, event := range events {
 		switch data := event.Data.(type) {
 		case *copilot.AssistantMessageData:
+			subagent := event.AgentID != nil && *event.AgentID != ""
 			if data == nil {
-				if event.AgentID == nil {
+				if !subagent {
 					return nil, fmt.Errorf("%w: root assistant message has no data", errCorrelation)
 				}
 				continue
 			}
-			if event.AgentID == nil {
+			if !subagent {
 				if data.TurnID == nil || *data.TurnID == "" {
 					return nil, fmt.Errorf("%w: root assistant message has no turn identifier", errCorrelation)
 				}
@@ -92,7 +93,7 @@ func correlateResponses(calls []decisionCall, events []copilot.SessionEvent) ([]
 				if !ok {
 					continue
 				}
-				if event.AgentID != nil {
+				if subagent {
 					return nil, fmt.Errorf("%w: decision requested by a sub-agent", errCorrelation)
 				}
 				if requested[i] {
