@@ -13,6 +13,7 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
 // DecisionKind enumerates the responder's possible classifications of an agent
@@ -220,7 +221,7 @@ func (c *Classifier) Classify(ctx context.Context, agentMessage string) (Decisio
 		SkipWorkspaceCapture: true,
 	}
 
-	resp, err := execution.ExecuteRecorded(ctx, c.exec, req)
+	resp, err := execution.ExecuteRecorded(usagetelemetry.WithModelRole(ctx, usagetelemetry.ModelRoleResponder), c.exec, req)
 	if resp != nil && resp.SessionID != "" {
 		c.sessionID = resp.SessionID
 	}

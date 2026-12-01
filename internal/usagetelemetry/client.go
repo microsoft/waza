@@ -73,6 +73,7 @@ type client struct {
 	idReady   bool
 	queue     [][]byte
 	features  map[string]bool
+	models    map[modelKey]bool
 	stopping  bool
 	stop      chan struct{}
 	done      chan struct{}
@@ -199,10 +200,16 @@ func ExecutionOutcome(ctx context.Context, err error, failed, errored int) strin
 func (c *client) enqueue(fields map[string]any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.enqueueLocked(fields)
+}
+
+func (c *client) enqueueLocked(fields map[string]any) bool {
 	if c.stopping || len(c.queue) >= maxQueuedEvents || !c.ensureInstallID() {
-		return
+		return false
 	}
-	fields["schema_version"] = "1.0"
+	if _, ok := fields["schema_version"]; !ok {
+		fields["schema_version"] = "1.0"
+	}
 	fields["event_id"] = uuid.NewString()
 	fields["waza_version"] = c.version
 	fields["os"] = enumOr(runtime.GOOS, "other", "windows", "linux", "darwin")
@@ -217,9 +224,10 @@ func (c *client) enqueue(fields map[string]any) {
 	}
 	body, err := json.Marshal(fields)
 	if err != nil || ValidateEvent(body) != nil {
-		return
+		return false
 	}
 	c.queue = append(c.queue, body)
+	return true
 }
 
 // ensureInstallID loads or lazily creates the installation ID. CI clients
@@ -360,28 +368,40 @@ func (c *client) deliver(ctx context.Context, body []byte) bool {
 }
 
 var compiledSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
-	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(schemas.UsageTelemetrySchemaJSON))
+	return compileUsageSchema(schemaID, schemas.UsageTelemetrySchemaJSON)
+})
+
+var compiledModelSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileUsageSchema("https://microsoft.github.io/waza/schemas/usage-model-telemetry-1.1.schema.json",
+		schemas.UsageModelTelemetrySchemaJSON)
+})
+
+func compileUsageSchema(id, raw string) (*jsonschema.Schema, error) {
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
 	compiler := jsonschema.NewCompiler()
 	compiler.UseLoader(schemaloader.Offline{})
-	if err := compiler.AddResource(schemaID, doc); err != nil {
+	if err := compiler.AddResource(id, doc); err != nil {
 		return nil, err
 	}
-	return compiler.Compile(schemaID)
-})
+	return compiler.Compile(id)
+}
 
-// ValidateEvent checks a serialized event against the closed v1 contract.
+// ValidateEvent checks a serialized event against its closed versioned contract.
 func ValidateEvent(body []byte) error {
 	if len(body) > MaxEventBytes {
 		return fmt.Errorf("usage event exceeds %d bytes", MaxEventBytes)
 	}
-	schema, err := compiledSchema()
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
+	schema, err := compiledSchema()
+	if fields, ok := doc.(map[string]any); ok && fields["schema_version"] == "1.1" {
+		schema, err = compiledModelSchema()
+	}
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/copilot-sdk/go/v2/rpc"
 	"github.com/microsoft/waza/internal/copilotevents"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
 const evidenceJudgeSystemMessage = `You are an independent evidence judge. Apply only the trusted grading rubric in the request.
@@ -441,6 +442,7 @@ func (s *evidenceJudgeState) wrapTool(name string, next copilot.ToolHandler) cop
 }
 
 func (s *evidenceJudgeState) onEvent(event copilot.SessionEvent) {
+	recordObservedModel(usagetelemetry.WithModelRole(s.ctx, usagetelemetry.ModelRoleJudge), event)
 	s.usage.On(event)
 	s.mu.Lock()
 	defer s.mu.Unlock()

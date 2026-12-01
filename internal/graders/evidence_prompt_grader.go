@@ -14,6 +14,7 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/judgeevidence"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
 func (p *promptGrader) gradeEvidence(ctx context.Context, grading *Context) (result *models.GraderResults, resultErr error) {
@@ -132,7 +133,7 @@ func (p *promptGrader) gradeEvidence(ctx context.Context, grading *Context) (res
 	}
 	execCtx, cancel := context.WithTimeout(ctx, resolvePromptGraderTimeoutWithRedaction(true))
 	defer cancel()
-	response, executeErr := execution.ExecuteRecorded(execCtx, grading.EvidenceExecutor, request)
+	response, executeErr := execution.ExecuteRecorded(usagetelemetry.WithModelRole(execCtx, usagetelemetry.ModelRoleJudge), grading.EvidenceExecutor, request)
 	mu.Lock()
 	active = false
 	finalPasses, finalFailures, invalidCallback := passes, failures, invalid

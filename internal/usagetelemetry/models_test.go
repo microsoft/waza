@@ -1,0 +1,123 @@
+package usagetelemetry
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestModelPresencePrivacyAndDeduplication(t *testing.T) {
+	collector := newFakeCollector(t)
+	activate(t, collector, false)
+	Start(Resolve(Inputs{Getenv: env(nil), SettingsPath: settingsPath(t), WorkDir: t.TempDir()}), "1.2.3")
+	t.Cleanup(func() { Shutdown(0) })
+	actor := WithModelRole(t.Context(), ModelRoleActor)
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() { RecordModel(actor, "gpt-4.1") })
+	}
+	wg.Wait()
+	RecordModel(WithModelRole(t.Context(), ModelRoleJudge), "gpt-4.1")
+	RecordModel(WithModelRole(t.Context(), ModelRoleResponder), "claude-sonnet-4.5")
+	for _, private := range []string{"private/customer-model", "https://secret.example/model", "gpt-4.1\nsecret", "GPT-4.1", " gpt-4.1"} {
+		RecordModel(actor, private)
+	}
+	RecordModel(actor, "")
+	RecordModel(actor, " \t")
+	RecordModel(actor, "auto")
+	RecordModel(actor, " UNKNOWN ")
+	RecordModel(WithModelRole(context.Background(), "private-role"), "gpt-4.1")
+	RecordCommand("run", CommandSuccess, time.Second)
+	Shutdown(5 * time.Second)
+	events := collector.events(t)
+	require.Len(t, events, 7)
+	for _, event := range events[:6] {
+		require.Equal(t, "model_used", event["event"])
+		require.Equal(t, "1.1", event["schema_version"])
+		require.Equal(t, "sdk_assistant_usage", event["model_source"])
+		body, err := json.Marshal(event)
+		require.NoError(t, err)
+		require.NoError(t, ValidateEvent(body))
+		require.NotContains(t, string(body), "private")
+		require.NotContains(t, string(body), "secret")
+	}
+	require.Equal(t, "other", events[3]["model"])
+	require.Equal(t, "unknown", events[4]["model"])
+	require.Equal(t, "other", events[5]["model_role"])
+	require.Equal(t, "1.0", events[6]["schema_version"], "existing events retain the original contract")
+}
+
+func TestModelEventsRespectDenialAndRevocation(t *testing.T) {
+	for _, deny := range []string{"optout", "ci", "persistent", "disable queued", "reset queued"} {
+		t.Run(deny, func(t *testing.T) {
+			collector := newFakeCollector(t)
+			activate(t, collector, false)
+			path := settingsPath(t)
+			values := map[string]string{}
+			switch deny {
+			case "optout":
+				values[OptOutEnv] = "1"
+			case "ci":
+				values["CI"] = "true"
+			case "persistent":
+				require.NoError(t, Disable(path))
+			}
+			Start(Resolve(Inputs{Getenv: env(values), SettingsPath: path, WorkDir: t.TempDir()}), "1.2.3")
+			t.Cleanup(func() { Shutdown(0) })
+			RecordModel(t.Context(), "gpt-4.1")
+			switch deny {
+			case "disable queued":
+				require.NoError(t, Disable(path))
+			case "reset queued":
+				require.NoError(t, ResetID(path))
+			}
+			Shutdown(5 * time.Second)
+			require.Empty(t, collector.events(t))
+			if deny == "optout" || deny == "ci" {
+				require.NoFileExists(t, path)
+			}
+		})
+	}
+}
+
+func TestModelContractRejectsUnapprovedFieldsAndValues(t *testing.T) {
+	base := map[string]any{
+		"schema_version": "1.1", "event": "model_used",
+		"event_id":     "30c7ef93-0b85-4fc6-9f8a-631158455654",
+		"waza_version": "1.2.3", "os": "darwin", "arch": "arm64", "distribution": "standalone",
+		"ci": false, "installation_id": "ba4086f8-2494-47e7-9de9-5376d26007e3",
+		"model": "gpt-4.1", "model_role": "actor", "model_source": "sdk_assistant_usage",
+	}
+	body, err := json.Marshal(base)
+	require.NoError(t, err)
+	require.NoError(t, ValidateEvent(body))
+	for field, bad := range map[string]any{
+		"schema_version": "1.0", "model": "customer-secret", "model_role": "customer-role",
+		"model_source": "configured", "prompt": "secret", "ci": true, "event": "feature_used",
+	} {
+		t.Run(field, func(t *testing.T) {
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(body, &fields))
+			fields[field] = bad
+			invalid, err := json.Marshal(fields)
+			require.NoError(t, err)
+			require.Error(t, ValidateEvent(invalid))
+		})
+	}
+	for _, field := range []string{"model", "model_role", "model_source", "installation_id"} {
+		var fields map[string]any
+		require.NoError(t, json.Unmarshal(body, &fields))
+		delete(fields, field)
+		invalid, err := json.Marshal(fields)
+		require.NoError(t, err)
+		require.Error(t, ValidateEvent(invalid))
+		fields[field] = nil
+		invalid, err = json.Marshal(fields)
+		require.NoError(t, err)
+		require.Error(t, ValidateEvent(invalid))
+	}
+}
