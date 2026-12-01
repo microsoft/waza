@@ -3,6 +3,7 @@ package responder
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -224,6 +225,54 @@ func TestClassifyDecisionPrecedence(t *testing.T) {
 				if result != "nil response" {
 					require.Equal(t, "resp-1", exec.calls[1].SessionID)
 				}
+			})
+		}
+	}
+}
+
+// The tool callback does not identify which model round issued the call, and
+// the responder does not consult the session events that do (turnId,
+// toolCallId), so a correction after a rejection is not distinguished from a
+// valid call in the same parallel batch. Any rejected call therefore fails the
+// classification, whatever order the handlers run in.
+func TestClassifyRejectedDecisionCallIsOrderIndependent(t *testing.T) {
+	valid := map[string]any{"answer": "Blue"}
+	for _, tc := range []struct {
+		name     string
+		rejected map[string]any
+		wantErr  string
+	}{
+		{"empty", map[string]any{"answer": " "}, "responder tool call invalid: responder_reply called with empty answer"},
+		{"malformed", map[string]any{"answer": 7}, "responder tool call invalid: decode responder_reply arguments: "},
+	} {
+		for _, schedule := range []string{"rejected first", "valid first"} {
+			t.Run(tc.name+"/"+schedule, func(t *testing.T) {
+				exec := &fakeExecutor{
+					respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+						respond := findTool(t, req.Tools, toolRespond)
+						order := []map[string]any{tc.rejected, valid}
+						if schedule == "valid first" {
+							order = []map[string]any{valid, tc.rejected}
+						}
+						// Run each handler on its own goroutine, as the SDK does,
+						// but release them in a fixed order.
+						for _, args := range order {
+							done := make(chan struct{})
+							go func() {
+								defer close(done)
+								_, _ = respond.Handler(copilot.ToolInvocation{Arguments: args})
+							}()
+							<-done
+						}
+						return &execution.ExecutionResponse{SessionID: "resp-1", Success: true}, nil
+					},
+				}
+				c := New(exec, models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
+				d, err := c.Classify(t.Context(), "Synthetic question?")
+				require.Error(t, err)
+				require.True(t, strings.HasPrefix(err.Error(), tc.wantErr), err.Error())
+				require.Equal(t, Decision{}, d)
+				require.Len(t, exec.calls, 1, "classification must not retry")
 			})
 		}
 	}
