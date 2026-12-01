@@ -37,14 +37,15 @@ var errCorrelation = errors.New("responder call correlation unavailable")
 
 // correlateResponses assigns each recorded call the zero-based index of the
 // model response that requested it, using the per-Execute session events. A
-// model response is identified by the assistant.message turnId; consecutive
-// assistant messages may share a turnId, but a turnId that reappears after a
-// different one is inconsistent. Every call must have a non-empty tool-call
-// ID, appear in exactly one root-agent tool request with a non-empty turnId,
-// and have exactly one later tool.execution_complete whose turnId (when
-// present) and success flag agree with the recorded outcome. Any missing,
-// ambiguous, or inconsistent data returns an error wrapping errCorrelation.
-// turnId values are compared only for equality, never ordered.
+// model response is identified by the root assistant.message turnId, including
+// messages without decision requests. Consecutive assistant messages may share
+// a turnId, but a turnId that reappears after a different one is inconsistent.
+// Every root message must have a turnId, and every call must have a non-empty
+// tool-call ID, appear in exactly one root-agent tool request, and have exactly
+// one later tool.execution_complete whose turnId (when present) and success
+// flag agree with the recorded outcome. Any missing, ambiguous, or inconsistent
+// data returns an error wrapping errCorrelation. turnId values are compared
+// only for equality, never ordered.
 func correlateResponses(calls []decisionCall, events []copilot.SessionEvent) ([]int, error) {
 	byID := make(map[string]int, len(calls))
 	for i, call := range calls {
@@ -68,7 +69,23 @@ func correlateResponses(calls []decisionCall, events []copilot.SessionEvent) ([]
 		switch data := event.Data.(type) {
 		case *copilot.AssistantMessageData:
 			if data == nil {
+				if event.AgentID == nil {
+					return nil, fmt.Errorf("%w: root assistant message has no data", errCorrelation)
+				}
 				continue
+			}
+			if event.AgentID == nil {
+				if data.TurnID == nil || *data.TurnID == "" {
+					return nil, fmt.Errorf("%w: root assistant message has no turn identifier", errCorrelation)
+				}
+				turn := *data.TurnID
+				if turn != lastTurn {
+					if _, seen := turnIndex[turn]; seen {
+						return nil, fmt.Errorf("%w: turn identifiers are out of order", errCorrelation)
+					}
+					turnIndex[turn] = len(turnIndex)
+					lastTurn = turn
+				}
 			}
 			for _, request := range data.ToolRequests {
 				i, ok := byID[request.ToolCallID]
@@ -84,17 +101,7 @@ func correlateResponses(calls []decisionCall, events []copilot.SessionEvent) ([]
 				if request.Name != calls[i].Tool {
 					return nil, fmt.Errorf("%w: tool request name does not match the invoked tool", errCorrelation)
 				}
-				if data.TurnID == nil || *data.TurnID == "" {
-					return nil, fmt.Errorf("%w: tool request has no turn identifier", errCorrelation)
-				}
 				turn := *data.TurnID
-				if turn != lastTurn {
-					if _, seen := turnIndex[turn]; seen {
-						return nil, fmt.Errorf("%w: turn identifiers are out of order", errCorrelation)
-					}
-					turnIndex[turn] = len(turnIndex)
-					lastTurn = turn
-				}
 				requested[i] = true
 				requestTurn[i] = turn
 				indices[i] = turnIndex[turn]

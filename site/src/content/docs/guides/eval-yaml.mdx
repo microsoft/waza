@@ -1011,7 +1011,7 @@ categorical metadata:
 | Attribute (`waza.responder.decision.` prefix) | Meaning |
 |---|---|
 | `call_count` | Number of decision calls in the classification |
-| `call.response_index` | Zero-based model response of each call, from the session's event stream; `-1` if it could not be correlated |
+| `call.response_index` | Zero-based root-agent model response of each call, including text-only responses; `-1` for all calls if the event stream cannot be correlated reliably |
 | `call.tool` | Decision tool name of each call |
 | `call.outcome` | `accepted`, `rejected_empty`, `rejected_malformed` or `duplicate_decision` |
 | `call.answer_length` | Byte length of each `responder_reply` answer; `0` for other tools or undecodable arguments |

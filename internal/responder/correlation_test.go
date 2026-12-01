@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/agentevent"
 	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
@@ -19,8 +20,9 @@ import (
 )
 
 const (
-	secretAnswer = "PRIVATE_ANSWER_CANARY"
-	wantEmptyErr = "responder tool call invalid: responder_reply called with empty answer"
+	secretAnswer       = "PRIVATE_ANSWER_CANARY"
+	secretResponseText = "PRIVATE_RESPONSE_TEXT_CANARY"
+	wantEmptyErr       = "responder tool call invalid: responder_reply called with empty answer"
 )
 
 type scriptedCall struct {
@@ -46,7 +48,11 @@ func scriptedRounds(t *testing.T, rounds []scriptedResponse, reverse bool, mutat
 			for _, call := range round.calls {
 				requests = append(requests, copilot.AssistantMessageToolRequest{ToolCallID: call.id, Name: call.tool})
 			}
-			events = append(events, copilot.SessionEvent{Data: &copilot.AssistantMessageData{TurnID: &turn, ToolRequests: requests}})
+			message := &copilot.AssistantMessageData{TurnID: &turn, ToolRequests: requests}
+			if len(requests) == 0 {
+				message.Content = secretResponseText
+			}
+			events = append(events, copilot.SessionEvent{Data: message})
 			order := append([]scriptedCall(nil), round.calls...)
 			if reverse {
 				for i, j := 0, len(order)-1; i < j; i, j = i+1, j-1 {
@@ -169,6 +175,18 @@ func TestDecisionTelemetryUncorrelatedOnUnreliableEvents(t *testing.T) {
 			message.TurnID = nil
 			return e
 		}},
+		{name: "missing turn id in leading text", mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+			require.Len(t, e, 4)
+			message := &copilot.AssistantMessageData{Content: "text without a turn"}
+			require.Nil(t, message.TurnID)
+			return append([]copilot.SessionEvent{{Data: message}}, e...)
+		}},
+		{name: "empty turn id in intervening text", mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+			require.Len(t, e, 4)
+			message := &copilot.AssistantMessageData{TurnID: ptr(""), Content: "text without a turn"}
+			require.Empty(t, *message.TurnID)
+			return []copilot.SessionEvent{e[0], e[1], {Data: message}, e[2], e[3]}
+		}},
 		{name: "unknown request name", mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
 			require.Len(t, e, 4)
 			message, ok := e[2].Data.(*copilot.AssistantMessageData)
@@ -205,6 +223,11 @@ func TestDecisionTelemetryUncorrelatedOnUnreliableEvents(t *testing.T) {
 			return append(e, copilot.SessionEvent{Data: &copilot.AssistantMessageData{TurnID: &again,
 				ToolRequests: []copilot.AssistantMessageToolRequest{{ToolCallID: "b", Name: toolRespond}}}})
 		}},
+		{name: "turn reappears in text", mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+			require.Len(t, e, 4)
+			again := "t0"
+			return append(e, copilot.SessionEvent{Data: &copilot.AssistantMessageData{TurnID: &again, Content: "text"}})
+		}},
 		{name: "request repeated", mutate: func(_ *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
 			return append([]copilot.SessionEvent{e[0], e[1], e[2], e[2]}, e[3:]...)
 		}},
@@ -222,7 +245,14 @@ func TestDecisionTelemetryUncorrelatedOnUnreliableEvents(t *testing.T) {
 				r = tc.ids(r)
 			}
 			logs := captureLogs(t)
-			d, err := classifyScripted(t, scriptedRounds(t, r, false, tc.mutate))
+			spans := tracetest.NewSpanRecorder()
+			provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+			ctx, span := provider.Tracer("test").Start(t.Context(), "classify")
+			exec := scriptedRounds(t, r, false, tc.mutate)
+			c := New(exec, models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
+			d, err := c.Classify(ctx, "Synthetic question?")
+			span.End()
+			require.Len(t, exec.calls, 1)
 			require.Equal(t, Decision{}, d)
 			require.EqualError(t, err, wantEmptyErr)
 			entry := decodeTelemetryLog(t, logs)
@@ -230,6 +260,98 @@ func TestDecisionTelemetryUncorrelatedOnUnreliableEvents(t *testing.T) {
 			for _, call := range entry.Calls {
 				require.Equal(t, -1, call.ResponseIndex)
 			}
+			ended := spans.Ended()
+			require.Len(t, ended, 1)
+			require.Len(t, ended[0].Events(), 1)
+			var indices []int64
+			for _, attr := range ended[0].Events()[0].Attributes {
+				if attr.Key == attrResponderResponseIndex {
+					indices = attr.Value.AsInt64Slice()
+				}
+			}
+			require.Equal(t, []int64{-1, -1}, indices)
+		})
+	}
+}
+
+func TestDecisionTelemetryHandlesNilMessageData(t *testing.T) {
+	rounds := []scriptedResponse{{"t0", []scriptedCall{reply("a", "")}}, {"t1", []scriptedCall{reply("b", "Blue")}}}
+	for _, tc := range []struct {
+		name     string
+		subagent bool
+		want     []int
+	}{
+		{name: "root message is uncorrelated", want: []int{-1, -1}},
+		{name: "subagent message is ignored", subagent: true, want: []int{0, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := scriptedRounds(t, rounds, false, nil)
+			exec := &fakeExecutor{respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+				resp, err := base.respond(req)
+				require.NoError(t, err)
+				event := copilot.SessionEvent{Data: (*copilot.AssistantMessageData)(nil)}
+				if tc.subagent {
+					agent := "sub-agent"
+					event.AgentID = &agent
+				}
+				resp.Events = append([]agentevent.Event{agentevent.New(agentevent.KindAssistantMessage, event)}, resp.Events...)
+				return resp, nil
+			}}
+			logs := captureLogs(t)
+			decision, err := classifyScripted(t, exec)
+			require.Equal(t, Decision{}, decision)
+			require.EqualError(t, err, wantEmptyErr)
+			entry := decodeTelemetryLog(t, logs)
+			require.Len(t, entry.Calls, 2)
+			require.Equal(t, tc.want[0], entry.Calls[0].ResponseIndex)
+			require.Equal(t, tc.want[1], entry.Calls[1].ResponseIndex)
+		})
+	}
+}
+
+func TestDecisionTelemetryCountsRootResponsesAndIgnoresSubagents(t *testing.T) {
+	rounds := []scriptedResponse{{"t0", []scriptedCall{reply("a", "")}}, {"t1", []scriptedCall{reply("b", "Blue")}}}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*testing.T, []copilot.SessionEvent) []copilot.SessionEvent
+		want   []int
+	}{
+		{
+			name: "unrelated root tool response",
+			mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+				require.Len(t, e, 4)
+				turn := "intervening"
+				other := copilot.SessionEvent{Data: &copilot.AssistantMessageData{
+					TurnID: &turn, ToolRequests: []copilot.AssistantMessageToolRequest{{ToolCallID: "other", Name: "unrelated"}},
+				}}
+				return []copilot.SessionEvent{e[0], e[1], other, e[2], e[3]}
+			},
+			want: []int{0, 2},
+		},
+		{
+			name: "subagent messages do not count",
+			mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+				require.Len(t, e, 4)
+				agent, reusedTurn := "sub-agent", "t0"
+				leading := copilot.SessionEvent{AgentID: &agent, Data: &copilot.AssistantMessageData{
+					ToolRequests: []copilot.AssistantMessageToolRequest{{ToolCallID: "other", Name: "unrelated"}},
+				}}
+				intervening := copilot.SessionEvent{AgentID: &agent, Data: &copilot.AssistantMessageData{TurnID: &reusedTurn}}
+				return []copilot.SessionEvent{leading, e[0], e[1], intervening, e[2], e[3]}
+			},
+			want: []int{0, 1},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			decision, err := classifyScripted(t, scriptedRounds(t, rounds, false, tc.mutate))
+			require.Equal(t, Decision{}, decision)
+			require.EqualError(t, err, wantEmptyErr)
+			entry := decodeTelemetryLog(t, logs)
+			require.Equal(t, []decisionCallLog{
+				{ResponseIndex: tc.want[0], Tool: toolRespond, Outcome: outcomeRejectedEmpty},
+				{ResponseIndex: tc.want[1], Tool: toolRespond, Outcome: outcomeAccepted, AnswerLength: len("Blue")},
+			}, entry.Calls)
 		})
 	}
 }
@@ -326,6 +448,31 @@ func TestDecisionTelemetryOmitsArgumentsAndIdentifiers(t *testing.T) {
 			{ResponseIndex: 0, Tool: toolRespond, Outcome: outcomeRejectedEmpty, AnswerLength: 1},
 			{ResponseIndex: 1, Tool: toolRespond, Outcome: outcomeAccepted, AnswerLength: len(secretAnswer)},
 		}, []int64{0, 1}},
+		{"leading text response", []scriptedResponse{
+			{"PRIVATE_TURN_A", nil},
+			{"PRIVATE_TURN_B", []scriptedCall{reply("PRIVATE_CALL_A", " ")}},
+			{"PRIVATE_TURN_C", []scriptedCall{reply("PRIVATE_CALL_B", secretAnswer)}},
+		}, []decisionCallLog{
+			{ResponseIndex: 1, Tool: toolRespond, Outcome: outcomeRejectedEmpty, AnswerLength: 1},
+			{ResponseIndex: 2, Tool: toolRespond, Outcome: outcomeAccepted, AnswerLength: len(secretAnswer)},
+		}, []int64{1, 2}},
+		{"intervening text response", []scriptedResponse{
+			{"PRIVATE_TURN_A", []scriptedCall{reply("PRIVATE_CALL_A", " ")}},
+			{"PRIVATE_TURN_B", nil},
+			{"PRIVATE_TURN_C", []scriptedCall{reply("PRIVATE_CALL_B", secretAnswer)}},
+		}, []decisionCallLog{
+			{ResponseIndex: 0, Tool: toolRespond, Outcome: outcomeRejectedEmpty, AnswerLength: 1},
+			{ResponseIndex: 2, Tool: toolRespond, Outcome: outcomeAccepted, AnswerLength: len(secretAnswer)},
+		}, []int64{0, 2}},
+		{"text shares response with decision", []scriptedResponse{
+			{"PRIVATE_TURN_A", nil},
+			{"PRIVATE_TURN_A", []scriptedCall{reply("PRIVATE_CALL_A", " ")}},
+			{"PRIVATE_TURN_B", nil},
+			{"PRIVATE_TURN_B", []scriptedCall{reply("PRIVATE_CALL_B", secretAnswer)}},
+		}, []decisionCallLog{
+			{ResponseIndex: 0, Tool: toolRespond, Outcome: outcomeRejectedEmpty, AnswerLength: 1},
+			{ResponseIndex: 1, Tool: toolRespond, Outcome: outcomeAccepted, AnswerLength: len(secretAnswer)},
+		}, []int64{0, 1}},
 		{"same response", []scriptedResponse{
 			{"PRIVATE_TURN_A", []scriptedCall{reply("PRIVATE_CALL_A", " "), reply("PRIVATE_CALL_B", secretAnswer)}},
 		}, []decisionCallLog{
@@ -372,7 +519,7 @@ func TestDecisionTelemetryOmitsArgumentsAndIdentifiers(t *testing.T) {
 
 			rendered, err := json.Marshal(attrs)
 			require.NoError(t, err)
-			for _, private := range []string{secretAnswer, "PRIVATE_CALL", "PRIVATE_TURN", "Synthetic question", "synthetic brief"} {
+			for _, private := range []string{secretAnswer, secretResponseText, "PRIVATE_CALL", "PRIVATE_TURN", "Synthetic question", "synthetic brief"} {
 				require.NotContains(t, logs.String(), private)
 				require.NotContains(t, string(rendered), private)
 			}
