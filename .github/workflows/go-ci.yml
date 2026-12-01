@@ -599,6 +599,7 @@ jobs:
       dashboard, documentation, assurance, container, tools, runtime]
     if: ${{ always() && github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     uses: ./.github/workflows/pr-completeness-admission.yml

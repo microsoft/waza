@@ -70,6 +70,7 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 	expectedPermissions := map[string]string{"contents": "read"}
 	if mode == "admission" {
 		expectedPermissions["pull-requests"] = "read"
+		expectedPermissions["actions"] = "read"
 	}
 	if !reflect.DeepEqual(workflow.Permissions, expectedPermissions) || len(workflow.Jobs) != 1 {
 		return fmt.Errorf("admission boundary requires exact read-only permissions and one job")
@@ -97,7 +98,7 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 			}
 		}
 	}
-	var checkout, node, caller, planDownload, receiptDownload, upload bool
+	var checkout, node, caller, planDownload, receiptSelection, receiptDownload, upload bool
 	for _, step := range job.Steps {
 		if step.ContinueOn.Kind != 0 || (step.If != "" && step.Name != "Retain admission result including rejected evidence") {
 			return fmt.Errorf("required boundary step %s can skip or tolerate failure", step.Name)
@@ -117,10 +118,16 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 				reflect.DeepEqual(step.With, map[string]string{
 					"name": "${{ inputs.pr_completeness_plan }}", "path": "${{ runner.temp }}/pr-completeness-plan",
 				})
-		case "Download receipts from all attempts of this run":
+		case "Select newest receipt artifact for each unit":
+			receiptSelection = step.ID == "receipts" && step.Shell == "bash" &&
+				step.Run == `node .github/scripts/pr-completeness-admission.cjs select-receipts "$RUNNER_TEMP/pr-completeness-plan"` &&
+				reflect.DeepEqual(step.Env, map[string]string{
+					"GH_TOKEN": "${{ github.token }}", "WAZA_COMPLETENESS_PLAN": "${{ inputs.pr_completeness_plan }}",
+				})
+		case "Download selected receipt artifacts":
 			receiptDownload = strings.HasPrefix(step.Uses, "actions/download-artifact@") &&
 				reflect.DeepEqual(step.With, map[string]string{
-					"pattern":        "pr-completeness-receipt-*-${{ github.run_id }}-*",
+					"artifact-ids":   "${{ steps.receipts.outputs.artifact_ids }}",
 					"merge-multiple": "false", "path": "${{ runner.temp }}/pr-completeness-receipts",
 				})
 		case "Admit current source and all applicable evidence":
@@ -150,7 +157,7 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 			return fmt.Errorf("unreviewed boundary step: %s", step.Name)
 		}
 	}
-	if !checkout || !node || !caller || !upload || (mode == "admission" && (!planDownload || !receiptDownload)) {
+	if !checkout || !node || !caller || !upload || (mode == "admission" && (!planDownload || !receiptSelection || !receiptDownload)) {
 		return fmt.Errorf("missing or invalid source/transport/caller/result step")
 	}
 	return nil
@@ -181,6 +188,9 @@ func TestCompletenessAdmissionWorkflowSource(t *testing.T) {
 			{"plan.json", "steps.json"},
 			{"steps.plan.outputs.dashboard", "steps.plan.outputs.tools"},
 			{"merge-multiple: false", "merge-multiple: true"},
+			{"actions: read", "actions: none"},
+			{"admission.cjs select-receipts", "admission.cjs plan"},
+			{"artifact-ids: ${{ steps.receipts.outputs.artifact_ids }}", "pattern: pr-completeness-receipt-*"},
 			{"github.run_attempt", "github.run_number"},
 			{"name: ${{ inputs.pr_completeness_plan }}", "name: unrelated-plan"},
 			{"name: ${{ inputs.pr_completeness_plan }}", "run-id: 123\n          name: ${{ inputs.pr_completeness_plan }}"},
@@ -208,9 +218,52 @@ func TestCompletenessAdmissionWorkflowSource(t *testing.T) {
 
 func TestCompletenessAdmissionProductionCallers(t *testing.T) {
 	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-completeness-admission.test.cjs")
-	for _, metric := range []string{"# tests 6", "# pass 6", "# fail 0", "# cancelled 0", "# skipped 0"} { //nolint:misspell // Node TAP field name.
+	for _, metric := range []string{"# tests 9", "# pass 9", "# fail 0", "# cancelled 0", "# skipped 0"} { //nolint:misspell // Node TAP field name.
 		if !strings.Contains(string(output), metric+"\n") && !strings.Contains(string(output), metric+"\r\n") {
 			t.Fatalf("production admission callers lack %s evidence:\n%s", metric, output)
 		}
+	}
+}
+
+func TestCompletenessAdmissionCallerPermissions(t *testing.T) {
+	files, err := os.ReadDir("../workflows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	callers := 0
+	for _, file := range files {
+		if !strings.HasSuffix(file.Name(), ".yml") {
+			continue
+		}
+		source, err := os.ReadFile("../workflows/" + file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var workflow struct {
+			Permissions map[string]string
+			Jobs        map[string]struct {
+				Uses        string
+				Permissions map[string]string
+			}
+		}
+		if err := yaml.Unmarshal(source, &workflow); err != nil {
+			t.Fatal(err)
+		}
+		for name, job := range workflow.Jobs {
+			if job.Uses != "./.github/workflows/pr-completeness-admission.yml" {
+				continue
+			}
+			callers++
+			expected := map[string]string{"contents": "read", "pull-requests": "read", "actions": "read"}
+			if !reflect.DeepEqual(job.Permissions, expected) {
+				t.Errorf("%s/%s must grant exactly admission's three read scopes, got %v", file.Name(), name, job.Permissions)
+			}
+			if workflow.Permissions["actions"] != "" {
+				t.Errorf("%s must scope artifact permission to the admission job", file.Name())
+			}
+		}
+	}
+	if callers == 0 {
+		t.Fatal("no production admission callers checked")
 	}
 }

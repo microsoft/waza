@@ -161,9 +161,16 @@ exactly-once assignments, and valid coverage across all four selected
 receipts. The merged coverage artifact is replaceable on retry so rerunning
 its producer does not fail on an existing artifact name.
 
-PR completeness receipts are also retained per workflow attempt, and admission
-downloads receipts from all attempts of the same run. For each unit, the
-newest receipt is authoritative; a failed newer receipt cannot fall back to an
+PR completeness receipts are also retained per workflow attempt. Before download,
+admission paginates the same-run REST artifact inventory and selects the unique
+newest attempt at or before the current attempt for each unit. Only selected
+artifact IDs are downloaded, each into its own named directory; superseded blobs
+are never fetched. Partial reruns retain older receipts for units not rerun.
+Selected IDs, names and attempts are logged. Admission and its caller grant only
+`actions: read` for artifact access, alongside their existing read scopes.
+Malformed, cross-run, future-attempt, duplicate-newest and missing required
+artifacts fail selection. For each unit, the newest receipt is authoritative;
+a failed download or invalid newer receipt cannot fall back to an
 older passing one.
 
 For issue #825, acceptance remains three distinct successful main-push runs
