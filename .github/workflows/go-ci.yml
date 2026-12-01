@@ -239,9 +239,6 @@ jobs:
       - name: Capture PR completeness receipt
         if: always() && github.event_name == 'pull_request'
         id: receipt
-        # A stale-base receipt failure must not fail this required check;
-        # admission still fails closed on the missing receipt.
-        continue-on-error: true
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
         run: |
@@ -350,7 +347,6 @@ jobs:
       - name: Capture PR completeness receipt
         if: always() && github.event_name == 'pull_request'
         id: receipt
-        continue-on-error: true
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
         run: |
@@ -426,9 +422,6 @@ jobs:
       - name: Capture PR completeness receipt
         if: always() && github.event_name == 'pull_request'
         id: receipt
-        # A stale-base receipt failure must not fail this required check;
-        # admission still fails closed on the missing receipt.
-        continue-on-error: true
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
         run: |
@@ -516,9 +509,6 @@ jobs:
       - name: Capture PR completeness receipt
         if: always() && github.event_name == 'pull_request'
         id: receipt
-        # A stale-base receipt failure must not fail this required check;
-        # admission still fails closed on the missing receipt.
-        continue-on-error: true
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
         run: |
