@@ -145,11 +145,14 @@ func (p *promptGrader) gradeEvidence(ctx context.Context, grading *Context) (res
 		} else if grading.RecordUsage != nil {
 			grading.RecordUsage(models.SessionDigest{SessionID: response.SessionID, Usage: response.Usage})
 		}
-		if len(response.ToolPolicyDenials) > 0 {
-			observation.Diagnostics = []models.EvidenceDiagnostic{{Category: "prompt_judging",
-				Code: "judge_policy_denied", Message: "A tool outside the isolated judge policy was denied."}}
-			return nil, errors.New("evidence prompt grader: judge_policy_denied")
-		}
+	}
+	if grading.ObserveResponseUsage != nil {
+		grading.ObserveResponseUsage(grading.EvidenceExecutor, request.SessionID, response)
+	}
+	if response != nil && len(response.ToolPolicyDenials) > 0 {
+		observation.Diagnostics = []models.EvidenceDiagnostic{{Category: "prompt_judging",
+			Code: "judge_policy_denied", Message: "A tool outside the isolated judge policy was denied."}}
+		return nil, errors.New("evidence prompt grader: judge_policy_denied")
 	}
 	if executeErr != nil {
 		return nil, fmt.Errorf("evidence prompt grader execution failed: %w", executeErr)

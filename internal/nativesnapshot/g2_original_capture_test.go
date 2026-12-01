@@ -120,6 +120,10 @@ func projectionFromOriginalCapture(t *testing.T, prepared *Prepared) map[release
 	return result
 }
 
+func TestG2OriginalCaptureOverlayCompiles(t *testing.T) {
+	require.FileExists(t, frozenOriginalCaptureBinary(t))
+}
+
 func frozenOriginalCaptureBinary(t *testing.T) string {
 	t.Helper()
 	originalCaptureHarness.Lock()
@@ -160,11 +164,20 @@ func frozenOriginalCaptureBinary(t *testing.T) string {
 			require.NoError(t, os.WriteFile(source, raw, 0600))
 		}
 		if name == "orchestration-runner.go" {
-			// Retarget only the Copilot SDK import path to the module the
-			// linked packages now use; the pinned runner logic is unchanged.
-			const oldImport, newImport = `"github.com/github/copilot-sdk/go"`, `"github.com/microsoft/copilot-sdk/go/v2"`
+			// Adapt imports for the linked SDK and the compatibility hook
+			// below; the pinned runner logic is unchanged.
+			const oldImport = `"github.com/github/copilot-sdk/go"`
+			const newImport = `"github.com/microsoft/copilot-sdk/go/v2"
+	"go.opentelemetry.io/otel/trace"`
 			require.Equal(t, 1, bytes.Count(raw, []byte(oldImport)))
 			raw = bytes.ReplaceAll(raw, []byte(oldImport), []byte(newImport))
+			// The obsolete execution-only tracing hook is not part of capture.
+			// Fail closed if the oracle ever attempts to execute that path.
+			raw = append(raw, []byte(`
+func emitChildSpans(context.Context, *telemetry.Provider, trace.Span, *execution.ExecutionResponse, string) {
+	panic("original capture oracle must not emit execution spans")
+}
+`)...)
 			source = filepath.Join(scratch, name)
 			require.NoError(t, os.WriteFile(source, raw, 0600))
 		}
