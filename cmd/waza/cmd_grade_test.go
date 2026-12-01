@@ -13,7 +13,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/testutil/copilotfake"
 	"github.com/stretchr/testify/require"
 )
 
@@ -353,6 +357,72 @@ func TestGradeCommand_SingleTask_Passing(t *testing.T) {
 	require.Equal(t, true, parsed["passed"])
 	tasks := parseMap(t, parsed, "tasks")
 	require.Contains(t, tasks, "task-001")
+}
+
+func TestGradeCommand_PreservesPartialToolProjectionFromExecution(t *testing.T) {
+	for _, path := range []string{"report.txt", "notes.txt"} {
+		t.Run(path, func(t *testing.T) {
+			dir := t.TempDir()
+			specPath := gradeSpec(t, dir, minimalSpec)
+			writeTaskFile(t, dir, "task.yaml", `id: partial-tool
+inputs:
+  prompt: Read the synthetic report.
+graders:
+  - name: expected_path
+    type: tool_constraint
+    config:
+      expect_tools:
+        - tool: ^view$
+          path_pattern: ^report[.]txt$
+  - name: rejected_path
+    type: tool_constraint
+    config:
+      reject_tools:
+        - tool: ^view$
+          path_pattern: ^report[.]txt$
+`)
+			spec, err := models.LoadEvalSpec(specPath)
+			require.NoError(t, err)
+			spec.Config.EngineType = "copilot-sdk"
+			args := map[string]any{"path": path, "command": []any{"PRIVATE_COMMAND_CANARY"}}
+			client := &copilotfake.Client{Send: func(*copilot.CreateSessionOptions, copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+				return []copilot.SessionEvent{
+					{Data: &copilot.ToolExecutionStartData{ToolCallID: "read-call", ToolName: "view", Arguments: args}},
+					{Data: &copilot.ToolExecutionCompleteData{ToolCallID: "read-call", Success: true}},
+					{Data: &copilot.AssistantMessageData{Content: "done"}},
+					{Data: &copilot.SessionIdleData{}},
+				}, nil
+			}}
+			outcome, err := orchestration.NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), client.Engine()).RunBenchmark(t.Context())
+			require.NoError(t, err)
+			require.Len(t, outcome.TestOutcomes, 1)
+			require.Len(t, outcome.TestOutcomes[0].Runs, 1)
+			run := outcome.TestOutcomes[0].Runs[0]
+			require.Len(t, run.SessionDigest.ToolCalls, 1)
+			require.Equal(t, models.ToolCallArgs{Path: path}, run.SessionDigest.ToolCalls[0].Arguments)
+			require.Equal(t, path == "report.txt", run.Validations["expected_path"].Passed)
+			require.Equal(t, path != "report.txt", run.Validations["rejected_path"].Passed)
+
+			results := gradeResultsFile(t, dir, outcome)
+			outputPath := filepath.Join(dir, "regraded.json")
+			_, err = executeGrade(t, specPath, "--results", results, "--output", outputPath)
+			require.NoError(t, err)
+			data, err := os.ReadFile(outputPath)
+			require.NoError(t, err)
+			regraded, err := models.ParseEvaluationOutcome(data, outputPath)
+			require.NoError(t, err)
+			require.Len(t, regraded.TestOutcomes, 1)
+			require.Len(t, regraded.TestOutcomes[0].Runs, 1)
+			saved := regraded.TestOutcomes[0].Runs[0]
+			require.Equal(t, run.SessionDigest.ToolCalls, saved.SessionDigest.ToolCalls)
+			require.Len(t, saved.ToolEvents, 1)
+			require.Equal(t, args, saved.ToolEvents[0].Args)
+			require.Contains(t, saved.Validations, "expected_path")
+			require.Contains(t, saved.Validations, "rejected_path")
+			require.Equal(t, path == "report.txt", saved.Validations["expected_path"].Passed)
+			require.Equal(t, path != "report.txt", saved.Validations["rejected_path"].Passed)
+		})
+	}
 }
 
 func TestGradeCommand_ToolCallsExpectArgsUsesToolEventsFromResults(t *testing.T) {
