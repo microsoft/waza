@@ -23,27 +23,32 @@ are resolved.
 - `waza.responder.decision_calls` span event and `responder decision call
   rejected` log warning for responder turns with rejected or duplicate decision
   calls. They record only each call's response index, tool, outcome category,
-  and answer length; never answer text or identifiers (#1155).
+  and answer length; never answer text or call or turn IDs (#1155).
 
 ### Changed
 
 - Adaptive responder sessions expose only the three decision tools
   (`responder_reply`, `responder_stop`, `responder_abstain`); built-in and
-  other tools are denied (#1155). In bounded Windows runs of the #1123 fixture, the
-  responder issued empty `responder_reply` calls only when other tools were
-  offered; this is evidence on one fixture and model, not a confirmed root
-  cause of every reported empty-answer failure (related to #1123). Rejected
-  decision calls still fail the run, even when a stop or valid reply follows.
-  Denied tool attempts also fail the run even if a decision is recorded.
-  `responder_stop` requires an explicit empty object (`{}`); missing, null,
-  non-object and nonempty arguments are rejected as malformed. Verification of
-  the original fixture on the final candidate remains pending.
+  other tools are denied (#1155). In bounded Windows runs of the #1123 fixture,
+  the responder issued empty `responder_reply` calls only when other tools were
+  offered; this is evidence on one fixture and model, not a confirmed root cause
+  of every reported empty-answer failure (related to #1123). Rejected decision
+  calls still fail the run, even when a stop or valid reply follows. Denied tool
+  attempts also fail the run even if a decision is recorded. `responder_stop`
+  requires an explicit empty object (`{}`); missing, null, non-object and
+  nonempty arguments are rejected as malformed. Verification of the original
+  fixture on the final candidate remains pending.
 - Opt-in OpenTelemetry traces use observed actor-turn boundaries and
   `waza.usage` events with explicit scope, state and provider rather than
   synthesized model-call spans. This changes the trace shape but not saved
   evaluation billing or dashboard billing (#1145).
 - Dashboard development dependencies update `typescript-eslint` to address the
   `minimatch` advisory and `cross-spawn` to 7.1.2 (#1147, #1160).
+- Deterministic SDK-runtime regression coverage exercises responder decision
+  rejection (#1150).
+- The v0.42.1 publication record adds bounded post-publication SDK v2 evidence
+  for Windows amd64, macOS arm64 and containerized Linux amd64, including the
+  Linux resume-event limitation (#1154). This does not verify v0.42.2.
 - Release tooling adds a native smoke workflow for published assets and a
   policy-restricted registry-sync handoff (#1141, #1156).
 

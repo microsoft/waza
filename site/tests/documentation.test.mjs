@@ -1197,12 +1197,13 @@ test('v0.42.2 candidate keeps unpublished scope and responder evidence explicit'
   const sourceScope = article.split('## Source scope')[1] ?? '';
 
   assert.match(candidate, /not qualified, tagged or published/);
-  for (const pr of ['#1145', '#1151', '#1155']) {
+  for (const pr of ['#1145', '#1151', '#1154', '#1155']) {
     assert.ok(candidate.includes(pr), `candidate changelog must include ${pr}`);
   }
   assert.match(candidate.replace(/\s+/g, ' '), /original fixture on the final candidate remains pending/);
   assert.match(article, /Candidate draft: not published, qualified or tagged/);
   assert.match(article, /PR #1155\]\(https:\/\/github\.com\/microsoft\/waza\/pull\/1155\)/);
+  assert.match(article, /PR #1154\]\(https:\/\/github\.com\/microsoft\/waza\/pull\/1154\)/);
   assert.match(article, /It does not establish the root cause/);
   assert.match(article, /verification of the original fixture on the final candidate remains pending/);
   assert.match(article, /A final-grader error leaves `validations` empty; a checkpoint error retains `_checkpoint_error` there/);
