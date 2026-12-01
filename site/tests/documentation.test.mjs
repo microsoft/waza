@@ -663,6 +663,9 @@ test('published hotfix is the current release and is linked from shared navigati
   assert.match(read('site/astro.config.mjs'), /Waza v0\.42\.1.*releases\/v0-42-1/);
   assert.match(reference, /v0\.42\.1: close the dogfood loop/);
   assert.match(read('site/src/content/docs/quick-start.mdx'), /Published standalone `v0\.42\.1`/);
+  const readme = read('README.md').replace(/\s+/g, ' ');
+  assert.match(readme, /\[v0\.42\.1 hotfix\]\(site\/src\/content\/docs\/releases\/v0-42-1\.mdx\), published November 30, 2026/);
+  assert.doesNotMatch(readme, /v0\.42\.1 hotfix candidate|not yet a publication record/, 'README must not describe published v0.42.1 as a candidate');
   for (const path of [
     'README.md', 'CHANGELOG.md', 'docs/blog/v0.42.1-hotfix.md',
     'site/src/content/docs/releases/v0-42-1.mdx',
@@ -678,40 +681,278 @@ function documentationSentences(text) {
   return text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
 }
 
-const recordedWindowsAmd64Observation = /\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-(?:7289971883|7290505233|7290645502)\)/;
+const recordedObservationLink = /\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-(\d+)\)/;
+const negatedSuccess = /\b(?:no\s+authenticated(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)(?:\s+(?:has|have|had|was|were|is|are|did|does|do))?|did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|has not|have not|hasn't|haven't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:been\s+)?(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|work(?:s|ed)?|green|verified|validated)\b/gi;
+// Recognized scope terms for this bounded regression guard, not arbitrary prose analysis.
+const continuationScopeTerm = /\b(?:windows|linux|macos|darwin|arm64|amd64|aarch64|x64|x86(?:[_-]64)?|native|bare[ -]metal|rosetta|hosts?|platforms?|architectures?|operating systems?|cross-platform|every|all|any|resume)\b/gi;
 
-// Only post-publication Windows amd64 results recorded on #1117 may report authenticated success.
-function isBoundedWindowsAmd64Evidence(sentence) {
-  const windows = sentence.match(/\bwindows\b/gi) ?? [];
-  const windowsAmd64 = sentence.match(/\bwindows amd64\b/gi) ?? [];
-  return recordedWindowsAmd64Observation.test(sentence)
-    && /\bpublished Windows amd64\b/i.test(sentence)
-    && windows.length === windowsAmd64.length
-    && !/\b(?:linux|macos|darwin|arm64|every|all|any|cross-platform|platforms?)\b/i.test(sentence);
+// Only post-publication results recorded on #1117 may report authenticated success, and each
+// sentence must stay within the operating system, architecture and environment its record observed.
+const recordedAuthenticatedScopes = [
+  {
+    platform: 'Windows amd64',
+    comments: ['7289971883', '7290505233', '7290645502'],
+    scope: /\bpublished Windows amd64\b/i,
+    os: /\bwindows\b/gi,
+    osArch: /\bwindows amd64\b/gi,
+    excluded: /\b(?:linux|macos|darwin|arm64|every|all|any|cross-platform|platforms?)\b/i,
+    continuation: /^(?:windows|amd64|x64|resume)$/i,
+  },
+  {
+    platform: 'macOS arm64',
+    comments: ['7293753050'],
+    scope: /\bpublished macOS arm64\b/i,
+    os: /\bmacos\b/gi,
+    osArch: /\bmacos arm64\b/gi,
+    excluded: /\b(?:windows|linux|darwin|amd64|x64|x86(?:[_-]64)?|rosetta|every|all|any|cross-platform|platforms?)\b/i,
+    continuation: /^(?:macos|arm64|native|host|resume)$/i,
+  },
+  {
+    // Containerized, not bare-metal; uninstrumented transcripts did not record session.resume (#1152).
+    platform: 'Linux amd64',
+    comments: ['7294448575'],
+    scope: /^(?=.*\bpublished Linux amd64\b)(?=.*\bcontainer\b)/i,
+    os: /\blinux\b/gi,
+    osArch: /\blinux amd64\b/gi,
+    excluded: /\b(?:windows|macos|darwin|arm64|every|all|any|cross-platform|platforms?|native|bare-metal)\b|resume/i,
+    continuation: /^(?:linux|amd64|x64)$/i,
+  },
+];
+
+function boundedEvidencePlatform(sentence) {
+  const comments = [...sentence.matchAll(new RegExp(recordedObservationLink, 'g'))].map((match) => match[1]);
+  if (comments.length === 0) return undefined;
+  // The cited sentence may name only the scope terms its record also permits for a continuation.
+  const namedScope = sentence.match(continuationScopeTerm) ?? [];
+  return recordedAuthenticatedScopes.find(({ comments: recorded, scope, os, osArch, excluded, continuation }) =>
+    comments.every((comment) => recorded.includes(comment))
+    && scope.test(sentence)
+    && namedScope.every((term) => continuation.test(term))
+    && (sentence.match(os) ?? []).length === (sentence.match(osArch) ?? []).length
+    && !excluded.test(sentence))?.platform;
 }
 
-function boundedWindowsAmd64Evidence(text) {
-  return documentationSentences(text).filter(isBoundedWindowsAmd64Evidence);
+function boundedAuthenticatedEvidence(text, platform) {
+  return documentationSentences(text).filter((sentence) => boundedEvidencePlatform(sentence) === platform);
+}
+
+function assertRecordedPlatformEvidence(text, label) {
+  const windows = boundedAuthenticatedEvidence(text, 'Windows amd64');
+  const macos = boundedAuthenticatedEvidence(text, 'macOS arm64');
+  const linux = boundedAuthenticatedEvidence(text, 'Linux amd64');
+  assert.equal(macos.length, 1, `${label}: report the recorded macOS arm64 observation once`);
+  assert.match(macos[0], /\[recorded for macOS arm64\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7293753050\)/);
+  assert.match(macos[0], /standalone binary and (?:the )?registry-installed extension each passed an authenticated two-turn create\/resume evaluation/);
+  assert.equal(linux.length, 1, `${label}: report the recorded containerized Linux amd64 observation once`);
+  assert.match(linux[0], /\[recorded for Linux amd64\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7294448575\)/);
+  assert.match(linux[0], /Debian 12 container/);
+  assert.match(text, /\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1152\)|\(#1152\)/, `${label}: track the missing Linux resume event`);
+  assert.doesNotMatch(text, /amd64 only|other platforms remain unverified|stays open|is (?:now )?closed/i, `${label}: superseded or unverified status`);
+  assert.doesNotMatch(text.replace(negatedSuccess, ''), /\b(?:pass(?:ed|es)?|verified|validated|works?)\s+(?:on|across)\s+(?:all|every)\s+(?:supported\s+)?(?:platforms?|architectures?|operating systems)\b|cross-platform (?:validation|coverage)|bare-metal Linux (?:host )?passed/i, `${label}: overbroad platform claim`);
+  assert.match(text.replace(/\s+/g, ' '), /bare-metal Linux/, `${label}: disclose that Linux evidence is containerized`);
+  for (const [observation, mutations] of [
+    [macos[0], [
+      ['unscoped macOS', (sentence) => sentence.replaceAll('macOS arm64', 'macOS')],
+      ['macOS amd64', (sentence) => sentence.replaceAll('macOS arm64', 'macOS amd64')],
+      ['added macOS x64', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 and x64')],
+      ['added macOS x86_64', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 and x86_64')],
+      ['macOS under Rosetta', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 under Rosetta')],
+      ['added Linux', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 and Linux')],
+      ['all features', (sentence) => sentence.replace('passed', 'passed for all SDK features')],
+      ['unpublished build', (sentence) => sentence.replace('published macOS arm64', 'macOS arm64')],
+      ['mismatched record', (sentence) => sentence.replace('7293753050', '7290645502')],
+    ]],
+    [linux[0], [
+      ['unscoped Linux', (sentence) => sentence.replaceAll('Linux amd64', 'Linux')],
+      ['Linux arm64', (sentence) => sentence.replaceAll('Linux amd64', 'Linux arm64')],
+      ['bare-metal host', (sentence) => sentence.replace('container', 'bare-metal host')],
+      ['added bare metal', (sentence) => sentence.replace('Debian 12 container', 'Debian 12 container and on bare metal')],
+      ['added Linux aarch64', (sentence) => sentence.replace('published Linux amd64', 'published Linux amd64 and aarch64')],
+      ['unrecorded resume', (sentence) => sentence.replace('two-turn', 'two-turn create/resume')],
+      ['every platform', (sentence) => sentence.replace('passed', 'passed on every platform')],
+      ['mismatched record', (sentence) => sentence.replace('7294448575', '7293753050')],
+    ]],
+    ...windows.map((observation) => [observation, [
+      ['added Windows aarch64', (sentence) => sentence.replace('published Windows amd64', 'published Windows amd64 and aarch64')],
+      ['added Windows x86', (sentence) => sentence.replace('published Windows amd64', 'published Windows amd64 and x86')],
+      ['Windows arm64', (sentence) => sentence.replaceAll('Windows amd64', 'Windows arm64')],
+    ]]),
+  ]) {
+    for (const continuation of [
+      'Those checks passed on Windows arm64.',
+      'Those checks passed on macOS amd64.',
+      'Those checks passed on native Linux amd64.',
+      'Those checks passed on bare-metal Linux.',
+    ]) {
+      assert.equal(claimsUnsupportedEvaluationPass(`${observation} ${continuation}`), true, `${label}: continuation must not widen recorded scope: ${continuation}`);
+    }
+    assert.equal(claimsUnsupportedEvaluationPass(`${observation} Those checks passed.`), false, `${label}: unscoped continuation of recorded evidence must remain accepted`);
+    assert.equal(claimsUnsupportedEvaluationPass(observation.replace(recordedObservationLink, '](https://example.invalid)')), true, `${label}: the observation must be accepted only because it is bounded`);
+    for (const [control, mutate] of mutations) {
+      const claim = mutate(observation);
+      assert.notEqual(claim, observation, `control must change the observation: ${control}`);
+      assert.equal(claimsUnsupportedEvaluationPass(`${text} ${claim}`), true, `control must be detected: ${control}`);
+    }
+  }
+  return windows;
 }
 
 function claimsUnsupportedEvaluationPass(text) {
   const sentences = documentationSentences(text);
   const evaluationClaim = /\b(?:windows|linux|macos|authenticated|live|synthetic)\b/i;
   const evaluation = /\b(?:evaluation|live run|create\/resume)\b/i;
-  const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green)\b/i;
-  const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not|never)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/gi;
-  const referencedSuccess = /\b(?:it|(?:that|this)\s+(?:evaluation|run))\s+(?:(?:has|was|is|did|does|do)\s+)?(?:(?:\w+ly|also)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/i;
+  const authenticatedActivity = /\bauthenticated\b(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)\b/i;
+  const hasClaimContext = (text) => (evaluation.test(text) && evaluationClaim.test(text)) || authenticatedActivity.test(text);
+  const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|work(?:s|ed)?|green|verified|validated)\b/i;
+  const referencedSuccess = /\b(?:it|they|(?:(?:that|this|the|these|those)|(?:all|both|every|each)(?:\s+of)?(?:\s+(?:the|these|those))?)\s+(?:evaluations?|runs?|checks?|tests?))\s+(?:(?:has|have|was|were|is|are|did|does|do)\s+)?(?:been\s+)?(?:(?:\w+ly|also|all|each)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|work(?:s|ed)?|green|verified|validated)\b/i;
 
   return sentences.some((sentence, index) => {
-    if (isBoundedWindowsAmd64Evidence(sentence)) return false;
+    if (boundedEvidencePlatform(sentence)) return false;
     const positiveSentence = sentence.replace(negatedSuccess, '');
-    const hasEvaluationContext = evaluation.test(sentence) && evaluationClaim.test(sentence);
+    if (!success.test(positiveSentence)) return false;
     const priorSentence = sentences[index - 1] ?? '';
-    const priorHasEvaluationContext = evaluation.test(priorSentence) && evaluationClaim.test(priorSentence);
-    return success.test(positiveSentence)
-      && (hasEvaluationContext || (priorHasEvaluationContext && referencedSuccess.test(positiveSentence)));
+    const isReference = referencedSuccess.test(positiveSentence);
+    const priorScope = recordedAuthenticatedScopes.find(({ platform }) => platform === boundedEvidencePlatform(priorSentence));
+    if (priorScope && isReference) {
+      // Drop the reference and predicate so "All checks passed" is not itself read as widening scope.
+      const namedScope = positiveSentence.replace(referencedSuccess, '').match(continuationScopeTerm) ?? [];
+      return !namedScope.every((term) => priorScope.continuation.test(term));
+    }
+    return hasClaimContext(sentence) || (isReference && hasClaimContext(priorSentence));
   });
 }
+
+test('authenticated evidence guard handles the reviewed environment, work and no-checks claims', () => {
+  const changelog = hotfixChangelogEntry();
+  const [linux] = boundedAuthenticatedEvidence(changelog, 'Linux amd64');
+  const [macos] = boundedAuthenticatedEvidence(changelog, 'macOS arm64');
+  assert.ok(linux);
+  assert.ok(macos);
+  const cases = [
+    [`${linux} That evaluation passed on bare metal Linux amd64.`, true],
+    [`${macos} That evaluation passed under Rosetta.`, true],
+    ['Authenticated SDK checks work on Linux arm64.', true],
+    ['The authenticated SDK test works on Linux arm64.', true],
+    ['Authenticated SDK checks do not work on Linux arm64.', false],
+    ['No authenticated SDK checks passed on Windows arm64.', false],
+    ['No authenticated SDK checks work on Linux arm64.', false],
+    ['No authenticated SDK checks passed on Windows arm64, but authenticated SDK checks work on Linux arm64.', true],
+  ];
+  assert.deepEqual(
+    cases.map(([claim]) => ({ claim, unsupported: claimsUnsupportedEvaluationPass(claim) })),
+    cases.map(([claim, unsupported]) => ({ claim, unsupported })),
+  );
+});
+
+test('authenticated evidence guard accepts negated subjects with auxiliaries', () => {
+  const cases = [
+    ['No authenticated SDK checks have passed on Windows arm64.', false],
+    ['No authenticated SDK checks have been verified on every supported platform.', false],
+    ['No authenticated SDK tests had been validated on Linux arm64.', false],
+    ['No authenticated SDK run was successful on macOS amd64.', false],
+    ['No authenticated SDK tests were green on Linux arm64.', false],
+    ['No authenticated SDK checks do work on Linux arm64.', false],
+    ['No authenticated SDK checks have passed on Windows arm64, but authenticated SDK checks work on Linux arm64.', true],
+    ['No authenticated SDK checks have been verified on every supported platform, but authenticated SDK checks passed on Windows arm64.', true],
+  ];
+  assert.deepEqual(
+    cases.map(([claim]) => ({ claim, unsupported: claimsUnsupportedEvaluationPass(claim) })),
+    cases.map(([claim, unsupported]) => ({ claim, unsupported })),
+  );
+});
+
+test('recorded platform assertion accepts negated subjects with auxiliaries', () => {
+  const entry = hotfixChangelogEntry();
+  for (const limitation of [
+    'No authenticated SDK checks have passed on Windows arm64.',
+    'No authenticated SDK checks have been verified on every supported platform.',
+  ]) {
+    assert.doesNotThrow(() => assertRecordedPlatformEvidence(`${entry} ${limitation}`, 'CHANGELOG.md'), limitation);
+    const affirmative = limitation.replace(/^No /, '');
+    assert.notEqual(affirmative, limitation);
+    assert.equal(claimsUnsupportedEvaluationPass(affirmative), true, `must reject: ${affirmative}`);
+  }
+  assert.throws(
+    () => assertRecordedPlatformEvidence(`${entry} No authenticated SDK checks have passed on Windows arm64, but authenticated SDK checks have been verified on every supported platform.`, 'CHANGELOG.md'),
+    /overbroad platform claim/,
+    'a negated subject must not hide a later affirmative claim',
+  );
+});
+
+test('authenticated check, test and run claims stay within recorded platform evidence', () => {
+  for (const claim of [
+    'Authenticated Copilot SDK v2 end-to-end live checks passed on Windows arm64.',
+    'Authenticated SDK checks were verified on Windows arm64.',
+    'Authenticated SDK checks were validated on Linux arm64.',
+    'Authenticated SDK checks on Windows arm64 have been verified.',
+    'Authenticated SDK checks ran on macOS amd64. That run was verified.',
+    'Authenticated SDK tests ran on native Linux amd64. That run was validated.',
+    'Authenticated SDK checks ran on macOS amd64. The checks passed.',
+    'Authenticated SDK tests ran on native Linux amd64. Those tests passed.',
+    'Authenticated SDK runs ran on Windows arm64. These runs succeeded.',
+    'Authenticated SDK checks ran on bare-metal Linux. They have been verified.',
+    'Authenticated SDK checks ran on macOS amd64. All checks passed.',
+    'Authenticated SDK runs ran on Windows arm64. Both runs passed.',
+    'Authenticated SDK tests ran on Linux arm64. Every test passed.',
+    'Authenticated SDK checks ran on bare-metal Linux. Each of the checks was verified.',
+    'Authenticated SDK checks passed on Windows arm64.',
+    'Authenticated Linux checks passed on a bare-metal host.',
+    'Authenticated SDK tests passed on Linux arm64.',
+    'Authenticated runs succeeded on macOS amd64.',
+    'Authenticated checks passed on native Linux amd64.',
+    'The authenticated SDK test passed on bare-metal Linux.',
+    'Authenticated runs passed on every supported platform.',
+  ]) {
+    assert.equal(claimsUnsupportedEvaluationPass(claim), true, `must reject: ${claim}`);
+  }
+  for (const statement of [
+    'Authenticated behavior on other architectures and bare-metal Linux has not been verified.',
+    'Authenticated SDK checks did not pass on Windows arm64.',
+    'Authenticated Copilot SDK v2 end-to-end live checks did not pass on Windows arm64.',
+    'Authenticated SDK checks were not verified on Windows arm64.',
+    'Authenticated SDK checks were not validated on Linux arm64.',
+    'Authenticated SDK checks on Windows arm64 have not been verified.',
+    'Authenticated SDK checks ran on macOS amd64. That run was not verified.',
+    'Authenticated SDK tests ran on native Linux amd64. That run was not validated.',
+    'Authenticated SDK checks ran on macOS amd64. The checks did not pass.',
+    'Authenticated SDK tests ran on native Linux amd64. Those tests have not been verified.',
+    'Authenticated SDK runs ran on Windows arm64. These runs were not validated.',
+    'Authenticated SDK checks ran on macOS amd64. All checks did not pass.',
+    'Authenticated SDK runs ran on Windows arm64. Both runs have not been verified.',
+    'The offline native smoke passed on every published target.',
+  ]) {
+    assert.equal(claimsUnsupportedEvaluationPass(statement), false, `must not reject: ${statement}`);
+  }
+  const changelog = hotfixChangelogEntry().replace(/\s+/g, ' ');
+  for (const platform of ['Windows amd64', 'macOS arm64', 'Linux amd64']) {
+    const [recorded] = boundedAuthenticatedEvidence(changelog, platform);
+    assert.ok(recorded, `CHANGELOG.md: recorded ${platform} evidence must remain accepted`);
+    assert.equal(claimsUnsupportedEvaluationPass(recorded), false, `recorded ${platform} evidence must remain accepted`);
+    assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed.`), false, `recorded ${platform} continuation must remain accepted`);
+    const sameScope = platform === 'Linux amd64'
+      ? 'Linux amd64 in a Debian 12 container on Docker Desktop'
+      : platform;
+    for (const subject of ['Those checks', 'All checks', 'Both tests', 'Every test', 'Each run', 'That evaluation']) {
+      const continuation = `${subject} passed on ${sameScope}.`;
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${continuation}`), false, `recorded ${platform} same-scope continuation must remain accepted: ${continuation}`);
+    }
+    if (platform === 'macOS arm64') {
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed on native macOS arm64.`), false, 'native macOS arm64 repeats the recorded environment');
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed on x64.`), true, 'x64 must not widen the recorded macOS arm64 scope');
+    }
+    for (const continuation of [
+      'Those checks passed on Windows arm64.',
+      'Those checks passed on macOS amd64.',
+      'Those checks passed on native Linux amd64.',
+      'Those checks passed on bare-metal Linux.',
+      'That evaluation passed on every supported platform.',
+    ]) {
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${continuation}`), true, `recorded ${platform} continuation must not widen scope: ${continuation}`);
+      const negated = continuation.replace('passed', 'did not pass');
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${negated}`), false, `recorded ${platform} negated continuation must remain accepted: ${negated}`);
+    }
+  }
+});
 
 function hotfixChangelogEntry() {
   const entry = read('CHANGELOG.md').match(/^## \[0\.42\.1\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)^## \[/m);
@@ -731,8 +972,10 @@ test('v0.42.1 changelog discloses SDK v2 limits without an unsupported live eval
   }
   assert.match(entry, /At publication, authenticated create\/resume and live evaluation on the final source were unverified/);
   assert.match(entry, /\[run 46496310126\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46496310126\) passed offline native smoke of the published standalone and extension bytes/);
-  assert.equal(boundedWindowsAmd64Evidence(entry).length, 1, 'CHANGELOG.md: report the recorded Windows amd64 observation once');
-  assert.match(entry, /Authenticated create\/resume and live evaluation on other platforms remain unverified/);
+  assert.equal(assertRecordedPlatformEvidence(entry, 'CHANGELOG.md').length, 1, 'CHANGELOG.md: report the recorded Windows amd64 observation once');
+  assert.doesNotThrow(() => assertRecordedPlatformEvidence(`${entry} Authenticated SDK checks have not been verified on every supported platform.`, 'CHANGELOG.md'), 'a negated platform limitation must remain accepted');
+  assert.throws(() => assertRecordedPlatformEvidence(`${entry} Authenticated SDK checks have been verified on every supported platform.`, 'CHANGELOG.md'), /overbroad platform claim/);
+  assert.match(entry, /Authenticated behavior on other architectures and bare-metal Linux has not been verified/);
   assert.doesNotMatch(entry, /final source remain unverified/, 'CHANGELOG.md: label the original limitation as publication-time status');
   assert.equal(claimsUnsupportedEvaluationPass(entry), false);
 });
@@ -774,9 +1017,11 @@ for (const path of hotfixReleaseNotes) {
     assert.match(notes, /\[(?:published-release native smoke run|Run) 46496310126\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46496310126\) downloaded the published v0\.42\.1 standalone and extension assets, verified them against `checksums\.txt` and `release-provenance\.txt`/);
     assert.match(notes, /six standalone targets \(Linux, macOS and Windows on amd64 and arm64\) and three extension targets \(linux\/amd64, darwin\/arm64 and windows\/amd64\) under a guard that rejects Copilot runtime launch\. It did not use signed-in sessions/);
     assert.match(notes, /\[Additional Windows amd64 checks\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7290505233\)/);
-    assert.match(notes, /This evidence covers Windows amd64 only, and these checks do not cover every SDK feature, provider, tool policy or integration\. Authenticated create\/resume and live evaluation on other platforms remain unverified/);
+    assert.match(notes, /They do not cover every SDK feature, provider, tool policy or integration, and authenticated behavior on the other published architectures has not been verified\. The published-byte native smoke (?:below|above) reaches more targets, but it runs offline/);
+    assert.match(notes, /first installed-extension run using Auto failed because the model routing service was busy/, `${path}: disclose the failed Linux attempt`);
+    assert.match(notes, /proxy-instrumented run confirmed the resume request and captured the event/, `${path}: distinguish instrumented resume evidence`);
     assert.doesNotMatch(notes, /every SDK feature, provider, tool policy and integration, remain unverified/, `${path}: do not imply the recorded checks verified nothing`);
-    const windowsEvidence = boundedWindowsAmd64Evidence(notes);
+    const windowsEvidence = assertRecordedPlatformEvidence(notes, path);
     assert.equal(windowsEvidence.length, 2, `${path}: report the recorded standalone and installed-extension Windows amd64 observations`);
     assert.match(windowsEvidence[0], /\[recorded on #1117\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7289971883\)/);
     assert.match(windowsEvidence[0], /create\/resume/);
@@ -784,7 +1029,7 @@ for (const path of hotfixReleaseNotes) {
     assert.doesNotMatch(notes, /rather than through azd/, `${path}: the installed azd entry point was observed`);
     assert.equal(claimsUnsupportedEvaluationPass(notes), false, `${path}: no unsupported live or platform evaluation claim`);
     for (const observation of windowsEvidence) {
-      assert.equal(claimsUnsupportedEvaluationPass(observation.replace(recordedWindowsAmd64Observation, '](https://example.invalid)')), true, `${path}: the Windows observation must be accepted only because it is bounded`);
+      assert.equal(claimsUnsupportedEvaluationPass(observation.replace(recordedObservationLink, '](https://example.invalid)')), true, `${path}: the Windows observation must be accepted only because it is bounded`);
       for (const [label, mutate] of [
         ['unscoped Windows', (sentence) => sentence.replaceAll('Windows amd64', 'Windows')],
         ['Windows arm64', (sentence) => sentence.replaceAll('Windows amd64', 'Windows arm64')],
@@ -792,7 +1037,8 @@ for (const path of hotfixReleaseNotes) {
         ['every platform', (sentence) => sentence.replace('passed', 'passed on every platform')],
         ['all features', (sentence) => sentence.replace('passed', 'passed for all SDK features')],
         ['unpublished build', (sentence) => sentence.replace('published Windows amd64', 'Windows amd64')],
-        ['unrecorded observation', (sentence) => sentence.replace(recordedWindowsAmd64Observation, '](https://github.com/microsoft/waza/issues/1117)')],
+        ['unrecorded observation', (sentence) => sentence.replace(recordedObservationLink, '](https://github.com/microsoft/waza/issues/1117)')],
+        ['mismatched record', (sentence) => sentence.replace(recordedObservationLink, '](https://github.com/microsoft/waza/issues/1117#issuecomment-7293753050)')],
       ]) {
         const claim = mutate(observation);
         assert.notEqual(claim, observation, `control must change the observation: ${label}`);
@@ -1243,8 +1489,9 @@ test('v0.42.1 article owns hotfix detail while the homepage leads with the curre
     'Copilot SDK v2 with its bundled runtime',
     'the default installation needs no extra runtime setup',
     'dogfood fixes',
-    'Authenticated SDK checks are verified on Windows amd64 only',
+    'Representative authenticated SDK checks ran on Windows amd64, macOS arm64 and containerized Linux amd64',
   ]) assert.ok(announcement.includes(boundary), boundary);
+  assert.doesNotMatch(announcement, /amd64 only|(?:all|every) (?:supported )?(?:platforms?|architectures?)|bare-metal Linux/, 'the homepage must not overstate or understate platform evidence');
   assert.doesNotMatch(announcement, /protocol-4|billing-field/, 'protocol and billing limits belong in the release article');
   assert.doesNotMatch(announcement, /no extra setup/, 'only runtime setup is unnecessary; live evaluations still need authentication');
   assert.doesNotMatch(announcement, /Authenticated SDK validation remains unverified/);
@@ -1330,8 +1577,8 @@ test('release overview identifies v0.42.1 and retains verified v0.42.0 downloads
   assert.match(currentRelease, /native-platform run 46344724308\]\([^)]+\)\s+succeeded as a same-source rebuild of the tagged source only; it did not test\s+the published bytes/);
   assert.doesNotMatch(currentRelease, /no completed result\s+is claimed/);
   assert.match(currentRelease, /\[published-release native smoke run 46496310126\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46496310126\)/);
-  assert.equal(boundedWindowsAmd64Evidence(currentRelease).length, 1, 'report the recorded Windows amd64 observation once');
-  assert.match(currentRelease.replace(/\s+/g, ' '), /Authenticated create\/resume and live evaluation on other platforms remain unverified/);
+  assert.equal(assertRecordedPlatformEvidence(currentRelease, 'releases overview').length, 1, 'report the recorded Windows amd64 observation once');
+  assert.match(currentRelease.replace(/\s+/g, ' '), /Authenticated behavior on other architectures and bare-metal Linux has not been verified/);
   assert.equal(claimsUnsupportedEvaluationPass(currentRelease), false);
   assert.doesNotMatch(historicalDownloads, /smoke of these exact files/);
   assert.match(overview, /releases\/download\/v0\.42\.0\/checksums\.txt/);

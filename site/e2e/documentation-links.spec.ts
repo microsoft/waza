@@ -130,9 +130,16 @@ test('published release article distinguishes package publication from unverifie
   await expect(article).toContainText('same tree as its final pull request head, 675c916b1a7a6258fafed2f616f4fc5ca385c969');
   await expect(article).toContainText('Those are not the distributed release bytes.');
   await expect(article).toContainText('At publication, authenticated session create/resume and live evaluation on the final source were explicitly deferred and unverified.');
-  await expect(article).toContainText('This evidence covers Windows amd64 only, and these checks do not cover every SDK feature');
-  await expect(article).toContainText('these checks do not cover every SDK feature, provider, tool policy or integration.');
-  await expect(article).toContainText('Authenticated create/resume and live evaluation on other platforms remain unverified.');
+  await expect(article).toContainText('Together, these are representative authenticated scenarios on Windows amd64, macOS arm64 and containerized Linux amd64.');
+  await expect(article).toContainText('They do not cover every SDK feature, provider, tool policy or integration, and authenticated behavior on the other published architectures has not been verified.');
+  await expect(article).toContainText('That Linux evidence comes from a container, not a bare-metal Linux host.');
+  await expect(article).toContainText('the first installed-extension run using Auto failed because the model routing service was busy');
+  await expect(article.getByRole('link', { name: 'recorded for macOS arm64', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/issues/1117#issuecomment-7293753050');
+  await expect(article.getByRole('link', { name: 'recorded for Linux amd64', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/issues/1117#issuecomment-7294448575');
+  await expect(article.getByRole('link', { name: '#1152', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/issues/1152');
   await expect(article.getByRole('link', { name: 'recorded on #1117', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/issues/1117#issuecomment-7289971883');
   await expect(article.getByRole('link', { name: 'Additional Windows amd64 checks', exact: true }))
@@ -153,6 +160,9 @@ test('published release article distinguishes package publication from unverifie
     'rather than through azd',
     'is open and may change before merge',
     'proposed copilot sdk',
+    'amd64 only',
+    'other platforms remain unverified',
+    'stays open',
     '#1114',
     '#1120',
   ]) {
@@ -286,7 +296,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.1: close the dogfood loop');
     await expect(page.locator('main')).toContainText('must speak protocol 4');
     await expect(page.locator('main')).toContainText('were explicitly deferred and unverified');
-    await expect(page.locator('main')).toContainText('This evidence covers Windows amd64 only, and these checks do not cover every SDK feature');
+    await expect(page.locator('main')).toContainText('representative authenticated scenarios on Windows amd64, macOS arm64 and containerized Linux amd64');
 
     await page.goto('/waza/releases/v0-41-0/');
     await expect(page).toHaveURL(/\/waza\/releases\/v0-41-0\/$/);
