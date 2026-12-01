@@ -226,7 +226,7 @@ func TestCanceledStartRuntimeIsReapedBeforeReturn(t *testing.T) {
 func TestStartAfterForceStopWithCanceledContextReapsRuntime(t *testing.T) {
 	reaps := observeRuntimeReaps(t)
 	client, _ := silentStdioClient(t)
-	client.ForceStop()
+	require.NoError(t, client.ForceStop())
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -268,10 +268,9 @@ func TestForceStopDuringUnspawnedStartReapsRuntime(t *testing.T) {
 	require.ErrorIs(t, err, fs.ErrNotExist, "the runtime must not have spawned yet")
 
 	cancel()
-	stopped := make(chan struct{})
+	stopped := make(chan error, 1)
 	go func() {
-		client.ForceStop()
-		close(stopped)
+		stopped <- client.ForceStop()
 	}()
 	require.Eventually(t, func() bool {
 		buf := make([]byte, 1<<20)
@@ -282,11 +281,165 @@ func TestForceStopDuringUnspawnedStartReapsRuntime(t *testing.T) {
 	syscall.ForkLock.RUnlock()
 	forkLockHeld = false
 
-	awaitResult(t, stopped, "ForceStop")
+	require.NoError(t, awaitResult(t, stopped, "ForceStop"))
 	require.Error(t, awaitResult(t, started, "Start"))
 	confirmed := reaps()
 	require.Len(t, confirmed, 1, "stop paths returned before confirming the reap")
 	require.True(t, childReaped(t, confirmed[0]))
+}
+
+func TestDelayedSpawnWithoutIdentificationReportsUnconfirmedCleanup(t *testing.T) {
+	reaps := observeRuntimeReaps(t)
+	client, pidFile := silentStdioClient(t)
+	locatorEntered := make(chan struct{})
+	releaseLocator := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseLocator) }) }
+	hook := func() {
+		close(locatorEntered)
+		<-releaseLocator
+	}
+	runtimeStartLocateHook.Store(&hook)
+	t.Cleanup(func() { runtimeStartLocateHook.Store(nil) })
+	defer release()
+
+	syscall.ForkLock.RLock()
+	forkLockHeld := true
+	defer func() {
+		if forkLockHeld {
+			syscall.ForkLock.RUnlock()
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan error, 1)
+	go func() { started <- client.Start(ctx) }()
+	awaitResult(t, locatorEntered, "locator")
+	require.Eventually(t, func() bool {
+		if syscall.ForkLock.TryRLock() {
+			syscall.ForkLock.RUnlock()
+			return false
+		}
+		return true
+	}, 10*time.Second, time.Millisecond, "Start never reached the spawn")
+	_, err := os.Stat(pidFile)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	client.runtimeMu.Lock()
+	attempt := client.attempt
+	client.runtimeMu.Unlock()
+	require.NotNil(t, attempt)
+
+	cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- client.ForceStop() }()
+	require.ErrorIs(t, awaitResult(t, stopped, "ForceStop"), ErrRuntimeReapUnconfirmed)
+	require.ErrorIs(t, client.Stop(), ErrRuntimeReapUnconfirmed)
+	syscall.ForkLock.RUnlock()
+	forkLockHeld = false
+	awaitResult(t, attempt.returned, "SDK Start")
+	release()
+	require.ErrorIs(t, awaitResult(t, started, "Start"), context.Canceled)
+	require.Empty(t, reaps(), "the test must withhold process identification")
+	require.ErrorIs(t, client.Stop(), ErrRuntimeReapUnconfirmed)
+}
+
+func TestDelayedSpawnTaintSurvivesConfirmedReap(t *testing.T) {
+	reaps := observeRuntimeReaps(t)
+	client, pidFile := silentStdioClient(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	syscall.ForkLock.RLock()
+	forkLockHeld := true
+	defer func() {
+		if forkLockHeld {
+			syscall.ForkLock.RUnlock()
+		}
+	}()
+	started := make(chan error, 1)
+	go func() { started <- client.Start(ctx) }()
+	require.Eventually(t, func() bool {
+		if syscall.ForkLock.TryRLock() {
+			syscall.ForkLock.RUnlock()
+			return false
+		}
+		return true
+	}, 10*time.Second, time.Millisecond, "Start never reached the spawn")
+	client.runtimeMu.Lock()
+	attempt := client.attempt
+	client.runtimeMu.Unlock()
+	require.NotNil(t, attempt)
+	stopped := make(chan error, 1)
+	go func() { stopped <- client.ForceStop() }()
+	require.ErrorIs(t, awaitResult(t, stopped, "ForceStop"), ErrRuntimeReapUnconfirmed)
+	require.Eventually(t, func() bool {
+		buf := make([]byte, 1<<20)
+		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "copilot-sdk/go/v2.(*Client).ForceStop")
+	}, 10*time.Second, time.Millisecond, "background ForceStop never reached the SDK")
+	syscall.ForkLock.RUnlock()
+	forkLockHeld = false
+
+	pid := awaitRuntimePID(t, pidFile)
+	awaitResult(t, attempt.settled, "runtime identification")
+	require.True(t, attempt.located.Load())
+	cancel()
+	require.ErrorIs(t, awaitResult(t, started, "Start"), context.Canceled)
+	require.Contains(t, reaps(), pid)
+	require.True(t, childReaped(t, pid))
+	require.ErrorIs(t, client.Stop(), ErrRuntimeReapUnconfirmed)
+}
+
+func TestManagedStartupTimeoutReportsUnconfirmedCleanup(t *testing.T) {
+	client, _ := silentStdioClient(t)
+	managed := manageStartup(client)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	syscall.ForkLock.RLock()
+	forkLockHeld := true
+	defer func() {
+		if forkLockHeld {
+			syscall.ForkLock.RUnlock()
+		}
+	}()
+	started := make(chan error, 1)
+	go func() { started <- managed.Start(ctx) }()
+	require.Eventually(t, func() bool {
+		if syscall.ForkLock.TryRLock() {
+			syscall.ForkLock.RUnlock()
+			return false
+		}
+		return true
+	}, 10*time.Second, time.Millisecond, "Start never reached the spawn")
+	cancel()
+	err := awaitResult(t, started, "managed Start")
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, ErrRuntimeReapUnconfirmed)
+
+	syscall.ForkLock.RUnlock()
+	forkLockHeld = false
+	awaitResult(t, managed.done, "managed SDK Start")
+	awaitResult(t, managed.stopDone, "managed cleanup")
+	require.ErrorIs(t, managed.Stop(), ErrRuntimeReapUnconfirmed)
+}
+
+type failingOwnedRuntime struct {
+	err error
+}
+
+func (r failingOwnedRuntime) wait(time.Duration) error { return r.err }
+
+func TestUnconfirmedOwnedRuntimeFailureIsSticky(t *testing.T) {
+	client, _ := silentStdioClient(t)
+	failure := errors.New("reap check failed")
+	client.runtimeMu.Lock()
+	client.runtime = &runtimeReap{owned: failingOwnedRuntime{err: failure}}
+	client.runtimeMu.Unlock()
+
+	err := client.ForceStop()
+	require.ErrorIs(t, err, failure)
+	require.ErrorIs(t, err, ErrRuntimeReapUnconfirmed)
+	require.ErrorIs(t, client.Stop(), ErrRuntimeReapUnconfirmed)
 }
 
 // A restarted client spawns a new child; confirmation must follow it rather
@@ -300,7 +453,7 @@ func TestRestartedOwnedRuntimeIsReapedBeforeReturn(t *testing.T) {
 	t.Setenv(fakeStdioRuntimePIDFile, pidFile)
 	client := newCopilotClient(&copilot.ClientOptions{Mode: copilot.ModeCodingAgent, Runtime: copilot.SpawnedStdioConnection{Path: exe}})
 	t.Cleanup(func() { _ = client.Stop() })
-	force, ok := client.(interface{ ForceStop() })
+	force, ok := client.(interface{ ForceStop() error })
 	require.True(t, ok, "owned client must support ForceStop")
 	seen := map[int]bool{}
 	for i := range 3 {
@@ -308,7 +461,49 @@ func TestRestartedOwnedRuntimeIsReapedBeforeReturn(t *testing.T) {
 		pid := readRuntimePID(t, pidFile)
 		require.False(t, seen[pid], "iteration %d must spawn a new runtime", i)
 		seen[pid] = true
-		force.ForceStop()
+		require.NoError(t, force.ForceStop())
 		require.True(t, childReaped(t, pid), "iteration %d: restarted runtime %d was not reaped", i, pid)
 	}
+}
+
+func TestStartedRuntimeReplacesStaleRecordWhenLocatorMisses(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	pidFile := filepath.Join(t.TempDir(), "runtime.pid")
+	t.Setenv(fakeStdioRuntimeEnv, "1")
+	t.Setenv(fakeStdioRuntimeHang, "1")
+	t.Setenv(fakeStdioRuntimePIDFile, pidFile)
+	client := newCopilotClient(&copilot.ClientOptions{Mode: copilot.ModeCodingAgent, Runtime: copilot.SpawnedStdioConnection{Path: exe}}).(*copilotClientWrapper)
+	t.Cleanup(func() { _ = client.ForceStop() })
+
+	stale := &runtimeReap{owned: failingOwnedRuntime{err: errors.New("stale runtime")}}
+	client.runtimeMu.Lock()
+	client.runtime = stale
+	client.runtimeMu.Unlock()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	hook := func() { close(entered); <-release }
+	runtimeStartLocateHook.Store(&hook)
+	t.Cleanup(func() { runtimeStartLocateHook.Store(nil); unblock() })
+
+	started := make(chan error, 1)
+	go func() { started <- client.Start(t.Context()) }()
+	awaitResult(t, entered, "locator")
+	client.runtimeMu.Lock()
+	attempt := client.attempt
+	client.runtimeMu.Unlock()
+	require.NotNil(t, attempt)
+	awaitResult(t, attempt.returned, "SDK Start")
+	unblock()
+	require.NoError(t, awaitResult(t, started, "Start"))
+	pid := readRuntimePID(t, pidFile)
+	client.runtimeMu.Lock()
+	tracked := client.runtime
+	client.runtimeMu.Unlock()
+	require.NotSame(t, stale, tracked)
+	require.Equal(t, pid, tracked.owned.(linuxOwnedRuntime).pid)
+	require.NoError(t, client.ForceStop())
+	require.True(t, childReaped(t, pid))
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"sync"
@@ -23,6 +24,10 @@ const runtimeOwnerEnv = "WAZA_RUNTIME_OWNER"
 // shutdown bound so a stuck confirmation is reported within it as a
 // shutdown error rather than hanging on a process that cannot die.
 var runtimeReapTimeout = 2 * time.Second
+
+// ErrRuntimeReapUnconfirmed means the owned runtime's cleanup could not be
+// verified within the available lifecycle. It is not proof of a zombie.
+var ErrRuntimeReapUnconfirmed = errors.New("copilot runtime cleanup unconfirmed")
 
 // errRuntimeReapUnsupported reports a platform without zombie processes
 // that could outlive waza: Windows has none, and macOS launchd reaps orphans.
@@ -86,16 +91,16 @@ func (r *runtimeReap) wait() error {
 
 // trackRuntime records the owned runtime once. It runs before any stop so the
 // child's environment can still be read; a killed child no longer exposes it.
-// After a (re)start, a record whose wait already finished describes a former
-// child and is replaced.
-func (w *copilotClientWrapper) trackRuntime(started bool) {
-	if w.owner == "" {
-		return
+// After a (re)start, rescan rather than treating an earlier record as proof
+// that it describes the runtime that just started.
+func (w *copilotClientWrapper) trackRuntime(started bool) bool {
+	if w.owner == "" || !runtimeReapSupported {
+		return false
 	}
 	w.runtimeMu.Lock()
 	defer w.runtimeMu.Unlock()
-	if w.runtime != nil && (!started || !w.runtime.resolved.Load()) {
-		return
+	if w.runtime != nil && !started {
+		return true
 	}
 	w.runtime = nil
 	owned, err := locateOwnedRuntime(w.owner)
@@ -107,6 +112,25 @@ func (w *copilotClientWrapper) trackRuntime(started bool) {
 	case owned != nil:
 		w.runtime = &runtimeReap{owned: owned}
 	}
+	return w.runtime != nil && err == nil
+}
+
+func (w *copilotClientWrapper) markReapUnconfirmed(reason string) error {
+	if w.owner == "" || !runtimeReapSupported {
+		return nil
+	}
+	w.runtimeMu.Lock()
+	defer w.runtimeMu.Unlock()
+	if w.reapErr == nil {
+		w.reapErr = fmt.Errorf("%w: %s", ErrRuntimeReapUnconfirmed, reason)
+	}
+	return w.reapErr
+}
+
+func (w *copilotClientWrapper) reapFailure() error {
+	w.runtimeMu.Lock()
+	defer w.runtimeMu.Unlock()
+	return w.reapErr
 }
 
 // awaitRuntime blocks until the SDK has reaped the tracked runtime. A
@@ -120,6 +144,9 @@ func (w *copilotClientWrapper) awaitRuntime() error {
 		return nil
 	}
 	err := r.wait()
+	if err != nil {
+		return errors.Join(err, w.markReapUnconfirmed("runtime reap could not be verified"))
+	}
 	if err == nil {
 		w.runtimeMu.Lock()
 		if w.runtime == r {
@@ -134,6 +161,8 @@ func (w *copilotClientWrapper) awaitRuntime() error {
 // it may have spawned. The SDK reports no spawn, and a child killed before it
 // is found no longer exposes its ownership token.
 const startLocatePollInterval = 5 * time.Millisecond
+
+var runtimeStartLocateHook atomic.Pointer[func()]
 
 // startAttempt follows one in-flight Start until it either spawns a newly
 // located runtime or returns.
@@ -207,7 +236,10 @@ func (w *copilotClientWrapper) beginStart(ctx context.Context) (context.Context,
 	if w.owner == "" || !runtimeReapSupported {
 		return ctx, nil
 	}
-	baseline, _ := locateOwnedRuntime(w.owner)
+	baseline, err := locateOwnedRuntime(w.owner)
+	if err != nil {
+		w.markReapUnconfirmed("startup baseline could not be inspected")
+	}
 	attempt := &startAttempt{
 		settled:     make(chan struct{}),
 		returned:    make(chan struct{}),
@@ -222,6 +254,9 @@ func (w *copilotClientWrapper) beginStart(ctx context.Context) (context.Context,
 
 func (w *copilotClientWrapper) locateStarted(attempt *startAttempt, baseline ownedRuntime) {
 	defer close(attempt.locatorDone)
+	if hook := runtimeStartLocateHook.Load(); hook != nil {
+		(*hook)()
+	}
 	ticker := time.NewTicker(startLocatePollInterval)
 	defer ticker.Stop()
 	for {
@@ -242,19 +277,27 @@ func (w *copilotClientWrapper) locateStarted(attempt *startAttempt, baseline own
 
 // finishStart ends the attempt once the SDK Start has returned and reports
 // whether it located a newly spawned runtime.
-func (w *copilotClientWrapper) finishStart(attempt *startAttempt) bool {
+func (w *copilotClientWrapper) finishStart(attempt *startAttempt, startErr error) bool {
 	if attempt == nil {
 		return false
 	}
 	close(attempt.returned)
 	<-attempt.locatorDone
+	located := attempt.located.Load()
+	if !located {
+		if startErr != nil {
+			w.markReapUnconfirmed("startup ended before its runtime was identified")
+		} else if !w.trackRuntime(true) {
+			w.markReapUnconfirmed("started runtime could not be identified")
+		}
+	}
 	attempt.settle()
 	w.runtimeMu.Lock()
 	if w.attempt == attempt {
 		w.attempt = nil
 	}
 	w.runtimeMu.Unlock()
-	return attempt.located.Load()
+	return located
 }
 
 // recordRuntime tracks a newly located runtime, replacing a record of any
@@ -282,5 +325,6 @@ func (w *copilotClientWrapper) awaitStartSettled() {
 	select {
 	case <-attempt.settled:
 	case <-timer.C:
+		w.markReapUnconfirmed("startup was still pending at the cleanup deadline")
 	}
 }

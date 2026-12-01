@@ -155,6 +155,29 @@ func TestCopilotEngineStartupCancellationCleansPartialClient(t *testing.T) {
 	}
 }
 
+func TestManagedForceStopCancelsPendingStartup(t *testing.T) {
+	entered := make(chan struct{})
+	canceled := make(chan error, 1)
+	client := &startupBarrierClient{
+		start: func(ctx context.Context) error {
+			close(entered)
+			<-ctx.Done()
+			canceled <- ctx.Err()
+			return ctx.Err()
+		},
+	}
+	managed := manageStartup(client)
+	started := make(chan error, 1)
+	go func() { started <- managed.Start(context.Background()) }()
+	awaitStartup(t, entered)
+
+	require.NoError(t, managed.ForceStop())
+	require.ErrorIs(t, startupResult(t, canceled), context.Canceled)
+	require.ErrorIs(t, startupResult(t, started), context.Canceled)
+	require.Error(t, managed.Start(context.Background()), "force-stopped startup must not restart")
+	require.NoError(t, managed.Stop())
+}
+
 func TestCopilotEngineStartupLifetimeIndependentOfCaller(t *testing.T) {
 	var lifetime context.Context
 	client := &startupBarrierClient{start: func(ctx context.Context) error { lifetime = ctx; return nil }}

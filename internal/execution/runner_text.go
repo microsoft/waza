@@ -1,6 +1,9 @@
 package execution
 
-import "fmt"
+import (
+	"fmt"
+	"log/slog"
+)
 
 // ValidateRunnerTextRuntime checks ownership before the exact runner takes
 // lifecycle responsibility. Cancellation must be able to kill the private SDK
@@ -16,7 +19,7 @@ func (e *CopilotEngine) ValidateRunnerTextRuntime() error {
 	if failed, ok := client.CopilotClient.(*startupErrorClient); ok {
 		return fmt.Errorf("constructing runner text runtime: %w", failed.err)
 	}
-	if _, ok := client.CopilotClient.(interface{ ForceStop() }); !ok {
+	if !canForceStopClient(client.CopilotClient) {
 		return fmt.Errorf("runner text execution requires a force-stoppable owned transport")
 	}
 	return nil
@@ -30,9 +33,13 @@ func (e *CopilotEngine) ForceStopRunnerText() bool {
 	if !ok || !e.ownsClient {
 		return false
 	}
-	force, ok := client.CopilotClient.(interface{ ForceStop() })
-	if ok {
-		force.ForceStop()
+	ok = canForceStopClient(client.CopilotClient)
+	if !ok {
+		return false
+	}
+	err := client.ForceStop()
+	if err != nil {
+		slog.Warn("runner transport force stop failed")
 	}
 	return ok
 }

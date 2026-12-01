@@ -290,8 +290,16 @@ gets a fresh working directory and an environment containing only test-owned
 synthetic fixture controls. Credentials, provider settings and proxy variables
 are not inherited. The SDK additionally injects its
 `COPILOT_RUNTIME_PROCESS_FILE_LOGGING` flag, and waza adds a random per-client
-`WAZA_RUNTIME_OWNER` marker so it can confirm the SDK reaped the runtime it
-spawned before shutdown returns. The fixture records environment key
+`WAZA_RUNTIME_OWNER` marker. On Linux, waza attempts bounded confirmation that
+the SDK reaped an identified runtime; if startup remains pending, identification
+fails, or reaping cannot be confirmed, cleanup is reported as unconfirmed and
+the failure persists even if a later cleanup succeeds. This is a mitigation,
+not a guarantee that every spawned child is identified or reaped. SDK
+`ensureConnected` auto-starts can bypass this tracking, and a runtime can crash
+before identification. Reap confirmation is unsupported on Windows and macOS,
+where existing cleanup behavior remains unchanged. See
+[microsoft/copilot-sdk#2940](https://github.com/microsoft/copilot-sdk/issues/2940).
+The fixture records environment key
 names and asserts the complete inventory, including absence of deliberately
 seeded ambient credential/provider sentinels; terminal output and the RPC log
 must not contain the ownership marker's value.

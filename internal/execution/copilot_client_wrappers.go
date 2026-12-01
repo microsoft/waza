@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/copilot-sdk/go/v2/rpc"
@@ -70,10 +71,9 @@ func NewOwnedCopilotClient(clientOptions *copilot.ClientOptions) CopilotClient {
 	return newCopilotClient(clientOptions)
 }
 
-// copilotClientWrapper also confirms that a spawned runtime has been reaped
-// before Stop or ForceStop returns. SDK ForceStop kills the child without
-// joining its reaper, so a process could otherwise exit with the child
-// unreaped.
+// copilotClientWrapper mitigates the SDK's unjoined process reaper by
+// confirming identified Linux children and reporting unconfirmed cleanup.
+// This does not guarantee identification; see https://github.com/microsoft/copilot-sdk/issues/2940.
 type copilotClientWrapper struct {
 	inner *copilot.Client
 	owner string
@@ -81,6 +81,30 @@ type copilotClientWrapper struct {
 	runtimeMu sync.Mutex
 	runtime   *runtimeReap
 	attempt   *startAttempt
+	reapErr   error
+}
+
+// forceStopClient preserves support for custom clients with the legacy
+// no-result ForceStop method while allowing owned clients to report errors.
+func forceStopClient(client CopilotClient) (bool, error) {
+	switch force := client.(type) {
+	case interface{ ForceStop() error }:
+		return true, force.ForceStop()
+	case interface{ ForceStop() }:
+		force.ForceStop()
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func canForceStopClient(client CopilotClient) bool {
+	switch client.(type) {
+	case interface{ ForceStop() error }, interface{ ForceStop() }:
+		return true
+	default:
+		return false
+	}
 }
 
 func (w *copilotClientWrapper) CreateSession(ctx context.Context, config *copilot.CreateSessionOptions) (CopilotSession, error) {
@@ -108,34 +132,68 @@ func (w *copilotClientWrapper) ResumeSessionWithOptions(ctx context.Context, ses
 func (w *copilotClientWrapper) Start(ctx context.Context) error {
 	startCtx, attempt := w.beginStart(ctx)
 	err := w.inner.Start(startCtx)
-	located := w.finishStart(attempt)
+	located := w.finishStart(attempt, err)
 	if err != nil {
 		if located {
 			return errors.Join(err, w.awaitRuntime())
 		}
-		return err
+		return errors.Join(err, w.reapFailure())
 	}
-	if !located {
-		w.trackRuntime(true)
-	}
-	return nil
+	return w.reapFailure()
 }
 
 func (w *copilotClientWrapper) Stop() error {
-	w.trackRuntime(false)
-	err := w.inner.Stop()
-	return errors.Join(err, w.awaitRuntime())
+	if w.owner != "" && runtimeReapSupported {
+		done := make(chan error, 1)
+		go func() {
+			w.awaitStartSettled()
+			done <- w.stop()
+		}()
+		timer := time.NewTimer(runtimeReapTimeout)
+		defer timer.Stop()
+		select {
+		case err := <-done:
+			return err
+		case <-timer.C:
+			return w.markReapUnconfirmed("stop did not settle before the cleanup deadline")
+		}
+	}
+	return w.stop()
 }
 
-// ForceStop has no error result; a reap failure is retained and reported by
-// the owning engine's subsequent Stop. An in-flight Start may spawn its
-// runtime first so that runtime is located before it is killed.
-func (w *copilotClientWrapper) ForceStop() {
-	w.awaitStartSettled()
+func (w *copilotClientWrapper) stop() error {
 	w.trackRuntime(false)
-	w.inner.ForceStop()
-	if err := w.awaitRuntime(); err != nil {
+	err := w.inner.Stop()
+	return errors.Join(err, w.awaitRuntime(), w.reapFailure())
+}
+
+// ForceStop bounds caller waiting; cleanup may continue after an unconfirmed
+// timeout and never clears that failure.
+func (w *copilotClientWrapper) ForceStop() error {
+	if w.owner == "" || !runtimeReapSupported {
+		w.inner.ForceStop()
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		w.awaitStartSettled()
+		w.trackRuntime(false)
+		w.inner.ForceStop()
+		err := errors.Join(w.awaitRuntime(), w.reapFailure())
+		if err != nil {
+			slog.Warn("copilot runtime was not confirmed reaped after force stop", "error", err)
+		}
+		done <- err
+	}()
+	timer := time.NewTimer(runtimeReapTimeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		err := w.markReapUnconfirmed("force stop did not settle before the cleanup deadline")
 		slog.Warn("copilot runtime was not confirmed reaped after force stop", "error", err)
+		return err
 	}
 }
 

@@ -233,6 +233,10 @@ the task/eval timeout force-stop that private transport; shutdown has a separate
 five-second budget and also interrupts the transport on expiry. Cleanup and
 incomplete-usage diagnostics fail explicitly. The terminal reports the observed
 `copilot` mode but does not publish billing or attest provider provenance.
+On Linux, tracked runtime cleanup reports a failure when reaping cannot be
+confirmed. This is a mitigation, not a guarantee: SDK automatic restarts can
+bypass tracking, and a child can exit before it is identified. Reap
+confirmation is unsupported on Windows and macOS, where cleanup is unchanged.
 Credentials and supported provider/runtime environment settings remain deployment
 inputs, not identity-bound content. Validation proves no runtime readiness.
 An effective nonzero `first_event_timeout_seconds` is rejected before runtime

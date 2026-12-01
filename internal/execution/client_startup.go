@@ -158,13 +158,12 @@ func (c *startupClient) stop() (started bool) {
 			done := c.done
 			cancel := c.cancel
 			c.mu.Unlock()
+			var forceErr error
 			if pending {
-				if force, ok := c.CopilotClient.(interface{ ForceStop() }); ok {
-					force.ForceStop()
-				}
+				_, forceErr = forceStopClient(c.CopilotClient)
 				<-done
 			}
-			c.stopErr = c.CopilotClient.Stop()
+			c.stopErr = errors.Join(forceErr, c.CopilotClient.Stop())
 			if cancel != nil {
 				cancel()
 			}
@@ -198,13 +197,15 @@ func (c *startupClient) Stop() error {
 	return c.waitStop(bounded)
 }
 
-func (c *startupClient) ForceStop() {
-	if force, ok := c.CopilotClient.(interface{ ForceStop() }); ok {
-		force.ForceStop()
+func (c *startupClient) ForceStop() error {
+	if c.cancelPending() {
+		return c.waitStop(true)
 	}
+	_, err := forceStopClient(c.CopilotClient)
+	return err
 }
 
-func (c *startupClient) cancelPending() {
+func (c *startupClient) cancelPending() bool {
 	c.mu.Lock()
 	pending := c.done != nil && !c.finished
 	c.closeLocked()
@@ -215,6 +216,7 @@ func (c *startupClient) cancelPending() {
 	if pending {
 		c.stop()
 	}
+	return pending
 }
 
 // replaceable keeps pending cleanup in the shared registry's ownership. A
@@ -254,6 +256,10 @@ func (c *startupClient) waitStop(bounded bool) error {
 	case <-c.stopDone:
 		return c.stopErr
 	case <-timer.C:
-		return errors.New("copilot client startup cleanup exceeded 2s; client must unblock Start on cancellation or ForceStop")
+		err := errors.New("copilot client startup cleanup exceeded 2s; client must unblock Start on cancellation or ForceStop")
+		if owned, ok := c.CopilotClient.(*copilotClientWrapper); ok {
+			return errors.Join(err, owned.markReapUnconfirmed("startup cleanup exceeded its deadline"))
+		}
+		return err
 	}
 }

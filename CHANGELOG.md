@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Linux, mitigate unjoined Copilot runtime cleanup by confirming identified
+  child reaps where possible and reporting unconfirmed cleanup, not claiming a
+  reap guarantee. SDK auto-starts and crashes before identification remain
+  limitations; Windows and macOS retain their existing behavior (#1140).
 - PR completeness admission downloads only the newest retained receipt per unit,
   avoiding broken superseded artifact blobs on reruns while rejecting missing,
   ambiguous or invalid current evidence without falling back (#1140).
