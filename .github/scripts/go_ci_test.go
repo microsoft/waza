@@ -1003,8 +1003,8 @@ const goValidationScope = "${{ github.event_name == 'pull_request' && " + goVali
 
 const goValidationCancel = "${{ github.event_name == 'pull_request' && " + goValidationIf + " }}"
 
-// goRequiredName renames a required check on metadata-only edits, so the
-// skipped job can never stand in for the required result of the last push.
+// goRequiredName matches the declared conditional name, not the observed name
+// of a skipped job; GitHub records the unevaluated expression for metadata edits.
 func goRequiredName(check, value string) string {
 	return "${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (" + check + " not selected)' || " + value + " }}"
 }

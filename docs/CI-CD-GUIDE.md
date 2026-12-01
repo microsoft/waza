@@ -26,8 +26,11 @@ pending push runs. Release publication is not cancelled by that PR policy.
 An `edited` event that changes the base (`github.event.changes.base`) is a full
 validation run in the PR group, so retargeting a PR reruns the gate and cancels
 the superseded run. A body- or title-only edit uses its own run-ID group and
-cannot cancel validation. Every validation job is skipped on that run, and the
-validation jobs are renamed `PR metadata (<check> not selected)`.
+cannot cancel validation. Validation jobs are skipped on that run. GitHub records
+the three original required validation jobs under their unevaluated conditional
+name expressions, not the `PR metadata (<check> not selected)` strings declared
+inside those expressions. These skipped entries are distinct from the required
+contexts emitted by the separate carry-forward jobs below.
 
 Branch rules evaluate required checks from the newest run of the workflow on
 the PR head, so a skipped metadata run alone would hide the last push's results
