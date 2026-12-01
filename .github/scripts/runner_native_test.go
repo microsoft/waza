@@ -121,6 +121,9 @@ func TestRunnerNativeProductionProcess(t *testing.T) {
 			}
 			require.Equal(t, &request.Selection, terminal.Selection)
 			require.NoError(t, logErr)
+			for name, body := range map[string][]byte{"stdout": stdout.Bytes(), "stderr": stderr.Bytes(), "RPC log": log} {
+				require.NotContains(t, string(body), "WAZA_RUNTIME_OWNER=", "%s must not expose the runtime ownership token", name)
+			}
 			decoder := json.NewDecoder(bytes.NewReader(log))
 			counts := make(map[string]int)
 			for {
@@ -139,11 +142,13 @@ func TestRunnerNativeProductionProcess(t *testing.T) {
 				switch entry.Method {
 				case "fixture.start":
 					require.True(t, slices.Contains(entry.Args, "--stdio"))
+					// WAZA_RUNTIME_OWNER is waza's per-client ownership marker,
+					// used to confirm the SDK reaped the runtime it spawned.
 					require.ElementsMatch(t, []string{
 						"HOME", "COPILOT_HOME", "TMPDIR", "PATH", "NO_COLOR",
 						"COPILOT_CLI_PATH", "WAZA_SYNTHETIC_MODE", "WAZA_SYNTHETIC_LOG",
-						"COPILOT_RUNTIME_PROCESS_FILE_LOGGING",
-					}, entry.EnvironmentKeys, "only the explicit child environment and SDK logging flag may reach the fixture")
+						"COPILOT_RUNTIME_PROCESS_FILE_LOGGING", "WAZA_RUNTIME_OWNER",
+					}, entry.EnvironmentKeys, "only the explicit child environment, SDK logging flag, and runtime ownership marker may reach the fixture")
 				case "session.create":
 					require.Equal(t, "synthetic-no-provider", entry.Params["model"])
 					// SDK v2 nests session options into wire groups.

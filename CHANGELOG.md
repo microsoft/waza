@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Linux, mitigate unjoined Copilot runtime cleanup by confirming identified
+  child reaps where possible and reporting unconfirmed cleanup, not claiming a
+  reap guarantee. Requests capable of automatic restart that overlap graceful
+  or forced cleanup conservatively retain an unconfirmed result, including
+  usage-fallback resumption. Pending-start cancellation retains force-stop
+  intent if startup finishes before its cleanup worker runs. Auto-starts outside
+  cleanup and exits before identification remain limitations; Windows and macOS retain their existing
+  behavior (#1140).
 - Go PR receipt capture errors fail their producer jobs, so an older valid
   same-run receipt cannot mask a failed recapture. Legitimate partial reruns
   still retain same-source evidence for untouched units (#1140).
