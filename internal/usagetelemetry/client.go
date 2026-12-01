@@ -252,7 +252,8 @@ func (c *client) ensureInstallID(observedAt time.Time) bool {
 		return true
 	}
 	if c.idReady {
-		return true
+		// An ID created after a reset must not carry an earlier observation.
+		return !revokedSince(c.policy.settingsPath, observedAt)
 	}
 	id, err := loadInstallID(c.policy.settingsPath, observedAt)
 	if err != nil {
