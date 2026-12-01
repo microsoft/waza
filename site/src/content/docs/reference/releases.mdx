@@ -78,8 +78,18 @@ At publication, authenticated session create/resume and live evaluation on the
 final source were unverified. Afterward, authenticated checks on the published
 Windows amd64 binaries passed, as
 [recorded on #1117](https://github.com/microsoft/waza/issues/1117#issuecomment-7289971883).
-Authenticated create/resume and live evaluation on other platforms remain
-unverified; standalone publication alone does not establish them.
+The published macOS arm64 standalone binary and registry-installed extension
+each passed an authenticated two-turn create/resume evaluation on a native
+host, as [recorded for macOS arm64](https://github.com/microsoft/waza/issues/1117#issuecomment-7293753050).
+In a Debian 12 container, the published Linux amd64 standalone binary and
+registry-installed extension each passed an authenticated two-turn evaluation,
+as [recorded for Linux amd64](https://github.com/microsoft/waza/issues/1117#issuecomment-7294448575).
+Its uninstrumented transcripts lacked a `session.resume` event, which is
+tracked in [#1152](https://github.com/microsoft/waza/issues/1152); see the
+[release article](../../releases/v0-42-1/#copilot-sdk-v2-migration) for the
+instrumented check and a failed routing attempt. Authenticated behavior on other
+architectures and bare-metal Linux has not been verified, and standalone
+publication alone does not establish it.
 
 The azd extension and registry have independent publication and synchronization
 steps; their v0.42.1 evidence is recorded [below](#azd-extension).
