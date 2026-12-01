@@ -31,7 +31,8 @@ type decisionCall struct {
 }
 
 // errCorrelation marks a failure to place every responder call in a model
-// response from the session events. Classify fails closed on it.
+// response from the session events. Telemetry then reports every response
+// index as -1; correlation never affects the classification.
 var errCorrelation = errors.New("responder call correlation unavailable")
 
 // correlateResponses assigns each recorded call the zero-based index of the
@@ -131,34 +132,4 @@ func correlateResponses(calls []decisionCall, events []copilot.SessionEvent) ([]
 		}
 	}
 	return indices, nil
-}
-
-// retryAccepted reports whether a single accepted decision may stand despite
-// earlier rejected calls: every rejection must belong to a strictly earlier
-// model response than the accepted decision, and no other call may share or
-// follow the accepting response.
-func retryAccepted(calls []decisionCall) bool {
-	accepted := -1
-	for _, call := range calls {
-		if call.Outcome == outcomeAccepted {
-			if accepted >= 0 {
-				return false
-			}
-			accepted = call.ResponseIndex
-		}
-	}
-	if accepted < 0 {
-		return false
-	}
-	acceptedSeen := false
-	for _, call := range calls {
-		if call.Outcome == outcomeAccepted && !acceptedSeen {
-			acceptedSeen = true
-			continue
-		}
-		if call.ResponseIndex < 0 || call.ResponseIndex >= accepted {
-			return false
-		}
-	}
-	return true
 }

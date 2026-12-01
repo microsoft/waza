@@ -57,17 +57,15 @@ type sessionDeleter interface {
 
 // decisionRecorder captures the single decision tool the responder LLM calls.
 // err holds the first handler-level failure (malformed or empty arguments, or
-// a duplicate decision) and must be surfaced rather than silently swallowed;
-// conflict records whether any duplicate decision occurred. calls records every
-// invocation's metadata for retry correlation and failure telemetry. mu guards all fields because the Copilot
-// SDK dispatches each tool call on its own goroutine, so parallel tool calls in
-// one turn would otherwise race.
+// a duplicate decision) and must be surfaced rather than silently swallowed.
+// calls records every invocation's metadata for failure telemetry. mu guards
+// all fields because the Copilot SDK dispatches each tool call on its own
+// goroutine, so parallel tool calls in one turn would otherwise race.
 type decisionRecorder struct {
 	mu       sync.Mutex
 	decision Decision
 	set      bool
 	err      error
-	conflict bool
 	calls    []decisionCall
 }
 
@@ -153,7 +151,6 @@ func (d *decisionRecorder) record(inv copilot.ToolInvocation, name string, answe
 	if d.set {
 		d.calls = append(d.calls, newDecisionCall(inv, name, outcomeDuplicateDecision, answerLength))
 		err := fmt.Errorf("responder called %s after a decision was already recorded", name)
-		d.conflict = true
 		if d.err == nil {
 			d.err = err
 		}
@@ -248,15 +245,11 @@ func (c *Classifier) Classify(ctx context.Context, agentMessage string) (Decisio
 	}
 	// A handler-level failure (malformed tool arguments, or the model calling
 	// more than one decision tool) takes precedence: surfacing it as an error
-	// is more useful than silently returning a possibly-bogus decision. The
-	// only exception is a demonstrated SDK retry: after a rejected call the
-	// SDK reports the failure to the model, which may answer again in a later
-	// model response. That later decision is accepted only when the session
-	// events prove every rejection came from a strictly earlier response.
+	// is more useful than silently returning a possibly-bogus decision. This
+	// holds even when the model later stops or replies validly in the same
+	// turn: a rejected call is never superseded.
 	if rec.err != nil {
-		if dec, ok := acceptRetriedDecision(ctx, rec, resp, err); ok {
-			return dec, nil
-		}
+		emitRejectedDecisionTelemetry(ctx, rec, resp)
 		return Decision{}, fmt.Errorf("responder tool call invalid: %w", rec.err)
 	}
 	if err != nil {
@@ -274,48 +267,23 @@ func (c *Classifier) Classify(ctx context.Context, agentMessage string) (Decisio
 	return rec.decision, nil
 }
 
-// acceptRetriedDecision applies the retry policy to a turn with at least one
-// rejected or duplicate call and emits failure-path telemetry. It returns the
-// recorded decision only when there was no conflicting decision, the turn
-// completed successfully, every call correlates to a model response, and every
-// rejection precedes the accepting response. Missing, ambiguous, or
-// inconsistent correlation fails closed.
-func acceptRetriedDecision(ctx context.Context, rec *decisionRecorder, resp *execution.ExecutionResponse, execErr error) (Decision, bool) {
+// emitRejectedDecisionTelemetry records the metadata of every decision call in
+// a rejected responder turn. Each call is placed in its model response using
+// the session events when they correlate reliably; otherwise every response
+// index is reported as -1. Correlation never affects the classification.
+func emitRejectedDecisionTelemetry(ctx context.Context, rec *decisionRecorder, resp *execution.ExecutionResponse) {
 	rec.mu.Lock()
 	calls := append([]decisionCall(nil), rec.calls...)
-	decision, set, conflict := rec.decision, rec.set, rec.conflict
 	rec.mu.Unlock()
 
-	var corrErr error
 	if resp != nil {
-		var indices []int
-		indices, corrErr = correlateResponses(calls, copilotevents.ToSDK(resp.Events))
-		if corrErr == nil {
+		if indices, err := correlateResponses(calls, copilotevents.ToSDK(resp.Events)); err == nil {
 			for i := range calls {
 				calls[i].ResponseIndex = indices[i]
 			}
 		}
 	}
-
-	reason := ""
-	switch {
-	case conflict:
-		reason = reasonConflict
-	case !set:
-		reason = reasonNoDecision
-	case execErr != nil || resp == nil || !resp.Success:
-		reason = reasonExecutionFailed
-	case corrErr != nil:
-		reason = reasonCorrelation
-	case !retryAccepted(calls):
-		reason = reasonNotEarlier
-	}
-	if reason != "" {
-		emitDecisionTelemetry(ctx, resultRejected, reason, calls)
-		return Decision{}, false
-	}
-	emitDecisionTelemetry(ctx, resultRetryAccepted, "", calls)
-	return decision, true
+	emitDecisionTelemetry(ctx, calls)
 }
 
 // Close tears down the persistent responder session if one was created. It is

@@ -1020,12 +1020,12 @@ reason retain the available execution error. See the example's error guidance
 to distinguish execution failures from successful output without a decision.
 
 The responder session can use only its three decision tools. A malformed
-decision call, such as an empty `responder_reply` answer, still fails the run
-unless session events prove the model corrected it in a strictly later model
-response. Same-batch, conflicting, or uncorrelated calls fail closed. See the
+decision call, such as an empty `responder_reply` answer, fails the run even
+if the model later stops or replies validly; conflicting decisions also fail.
+See the
 [responder guide](../site/src/content/docs/guides/eval-yaml.mdx#responder-interactive-skills)
-for the retry rules and the `waza.responder.decision_calls` telemetry, which
-records only categorical metadata, never answer text.
+for the `waza.responder.decision_calls` telemetry, which records only
+categorical metadata, never answer text.
 
 ### Controlled Dependency Failures
 

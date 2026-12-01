@@ -230,10 +230,8 @@ func TestClassifyDecisionPrecedence(t *testing.T) {
 	}
 }
 
-// The tool callback does not identify which model response issued the call.
-// Without tool-call identifiers and session events to correlate, a valid call
-// cannot be shown to follow the rejection, so any rejected call fails the
-// classification, whatever order the handlers run in.
+// A rejected call always fails the classification, whatever order the
+// handlers run in and whether or not a valid decision accompanies it.
 func TestClassifyRejectedDecisionCallIsOrderIndependent(t *testing.T) {
 	valid := map[string]any{"answer": "Blue"}
 	for _, tc := range []struct {

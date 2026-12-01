@@ -11,22 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Adaptive responder sessions expose only the three decision tools
   (`responder_reply`, `responder_stop`, `responder_abstain`); built-in and
-  other tools are denied.
-- A rejected responder decision call (for example, an empty `responder_reply`
-  answer) no longer fails the turn when session events prove the model
-  corrected it with a single valid decision in a strictly later model response.
-  Same-batch mixtures, rejections after a decision, conflicting decisions, and
-  missing or inconsistent event correlation still fail. This addresses a
-  demonstrated SDK retry pattern; it is not a confirmed root cause of the
-  reported v0.42.1 failure, which remains under investigation (related to
-  #1123).
+  other tools are denied. In bounded Windows runs of the #1123 fixture, the
+  responder issued empty `responder_reply` calls only when other tools were
+  offered; this is evidence on one fixture and model, not a confirmed root
+  cause of every reported empty-answer failure (related to #1123). Rejected
+  decision calls still fail the run, even when a stop or valid reply follows.
 
 ### Added
 
 - `waza.responder.decision_calls` span event and `responder decision call
   rejected` log warning for responder turns with rejected or duplicate decision
-  calls. They record only the result, reason, and each call's response index,
-  tool, outcome category, and answer length; never answer text or identifiers.
+  calls. They record only each call's response index, tool, outcome category,
+  and answer length; never answer text or identifiers.
 
 ## [0.42.1] - 2026-11-30
 

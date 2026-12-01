@@ -85,48 +85,47 @@ func classifyScripted(t *testing.T, exec *fakeExecutor) (Decision, error) {
 	return d, err
 }
 
-func TestClassifyAcceptsDecisionRetriedInLaterResponse(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		rounds []scriptedResponse
-		want   Decision
-	}{
-		{"empty then reply", []scriptedResponse{{"t0", []scriptedCall{reply("a", " ")}}, {"t1", []scriptedCall{reply("b", "Blue")}}},
-			Decision{Kind: DecisionReply, Answer: "Blue"}},
-		{"malformed then stop", []scriptedResponse{
-			{"t0", []scriptedCall{{id: "a", tool: toolRespond, args: map[string]any{"answer": 7}}}},
-			{"t1", []scriptedCall{{id: "b", tool: toolStop, args: map[string]any{}}}},
-		}, Decision{Kind: DecisionStop}},
-		{"two rejected responses then abstain", []scriptedResponse{
-			{"t0", []scriptedCall{reply("a", ""), reply("b", "")}},
-			{"t1", []scriptedCall{{id: "c", tool: toolAbstain, args: map[string]any{"reason": ""}}}},
-			{"t2", []scriptedCall{{id: "d", tool: toolAbstain, args: map[string]any{"reason": "missing fact"}}}},
-		}, Decision{Kind: DecisionAbstain, Reason: "missing fact"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d, err := classifyScripted(t, scriptedRounds(t, tc.rounds, false, nil))
-			require.NoError(t, err)
-			require.Equal(t, tc.want, d)
-		})
+func stop(id string) scriptedCall {
+	return scriptedCall{id: id, tool: toolStop, args: map[string]any{}}
+}
+
+// observedEmptyEmptyStop is the decision sequence the published v0.42.1
+// fixture produced on Windows when built-in tools were offered: two empty
+// replies and then a stop, each in its own model response.
+func observedEmptyEmptyStop(callID func(string) string, turnID func(string) string) []scriptedResponse {
+	return []scriptedResponse{
+		{turnID("t0"), []scriptedCall{reply(callID("a"), "")}},
+		{turnID("t1"), []scriptedCall{reply(callID("b"), "")}},
+		{turnID("t2"), []scriptedCall{stop(callID("c"))}},
 	}
 }
 
-func TestClassifyRejectsDecisionNotStrictlyAfterRejection(t *testing.T) {
+func same(s string) string { return s }
+
+// A rejected decision call always fails the classification with the first
+// rejection, even when a valid decision follows in a later model response:
+// the responder never substitutes a later stop or reply for an invalid one.
+func TestClassifyRejectsAnyRejectedDecisionCall(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		rounds  []scriptedResponse
 		wantErr string
 	}{
+		{"observed empty empty stop", observedEmptyEmptyStop(same, same), wantEmptyErr},
+		{"empty then reply in later response", []scriptedResponse{
+			{"t0", []scriptedCall{reply("a", " ")}}, {"t1", []scriptedCall{reply("b", "Blue")}},
+		}, wantEmptyErr},
+		{"malformed then stop", []scriptedResponse{
+			{"t0", []scriptedCall{{id: "a", tool: toolRespond, args: map[string]any{"answer": 7}}}},
+			{"t1", []scriptedCall{stop("b")}},
+		}, "responder tool call invalid: decode responder_reply arguments: "},
+		{"empty reason then abstain", []scriptedResponse{
+			{"t0", []scriptedCall{{id: "a", tool: toolAbstain, args: map[string]any{"reason": ""}}}},
+			{"t1", []scriptedCall{{id: "b", tool: toolAbstain, args: map[string]any{"reason": "missing fact"}}}},
+		}, "responder tool call invalid: responder_abstain called with empty reason"},
 		{"same response mixed", []scriptedResponse{{"t0", []scriptedCall{reply("a", ""), reply("b", "Blue")}}}, wantEmptyErr},
 		{"valid then empty in later response", []scriptedResponse{
 			{"t0", []scriptedCall{reply("a", "Blue")}}, {"t1", []scriptedCall{reply("b", "")}},
-		}, wantEmptyErr},
-		{"retry response also rejects", []scriptedResponse{
-			{"t0", []scriptedCall{reply("a", "")}}, {"t1", []scriptedCall{reply("b", "Blue"), reply("c", "")}},
-		}, wantEmptyErr},
-		{"rejection then conflicting decisions", []scriptedResponse{
-			{"t0", []scriptedCall{reply("a", "")}}, {"t1", []scriptedCall{reply("b", "Blue")}},
-			{"t2", []scriptedCall{{id: "c", tool: toolStop, args: map[string]any{}}}},
 		}, wantEmptyErr},
 		{"only rejections", []scriptedResponse{{"t0", []scriptedCall{reply("a", "")}}, {"t1", []scriptedCall{reply("b", "")}}}, wantEmptyErr},
 	} {
@@ -135,19 +134,15 @@ func TestClassifyRejectsDecisionNotStrictlyAfterRejection(t *testing.T) {
 				d, err := classifyScripted(t, scriptedRounds(t, tc.rounds, reverse, nil))
 				require.Equal(t, Decision{}, d)
 				require.Error(t, err)
-				if reverse && tc.name == "same response mixed" || reverse && tc.name == "retry response also rejects" {
-					// The first recorded failure depends on release order, but
-					// the classification must fail either way.
-					require.True(t, strings.HasPrefix(err.Error(), "responder tool call invalid: "), err.Error())
-					return
-				}
-				require.EqualError(t, err, tc.wantErr)
+				require.True(t, strings.HasPrefix(err.Error(), tc.wantErr), err.Error())
 			})
 		}
 	}
 }
 
-func TestClassifyRetryFailsClosedOnUnreliableCorrelation(t *testing.T) {
+// Correlation only feeds telemetry: unreliable session events leave every
+// response index at -1 and never change the classification.
+func TestDecisionTelemetryUncorrelatedOnUnreliableEvents(t *testing.T) {
 	rounds := []scriptedResponse{{"t0", []scriptedCall{reply("a", "")}}, {"t1", []scriptedCall{reply("b", "Blue")}}}
 	ptr := func(s string) *string { return &s }
 	agent := "sub-agent"
@@ -198,11 +193,6 @@ func TestClassifyRetryFailsClosedOnUnreliableCorrelation(t *testing.T) {
 			e[2].AgentID = &agent
 			return e
 		}},
-		{name: "turn id reused out of order", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent {
-			e[2].Data.(*copilot.AssistantMessageData).TurnID = ptr("t0")
-			e[3].Data.(*copilot.ToolExecutionCompleteData).TurnID = ptr("t0")
-			return e
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := []scriptedResponse{
@@ -212,14 +202,22 @@ func TestClassifyRetryFailsClosedOnUnreliableCorrelation(t *testing.T) {
 			if tc.ids != nil {
 				r = tc.ids(r)
 			}
+			logs := captureLogs(t)
 			d, err := classifyScripted(t, scriptedRounds(t, r, false, tc.mutate))
 			require.Equal(t, Decision{}, d)
 			require.EqualError(t, err, wantEmptyErr)
+			entry := decodeTelemetryLog(t, logs)
+			require.Len(t, entry.Calls, 2)
+			for _, call := range entry.Calls {
+				require.Equal(t, -1, call.ResponseIndex)
+			}
 		})
 	}
 }
 
-func TestClassifyRetryRequiresSuccessfulExecution(t *testing.T) {
+// A rejected call also fails when the turn itself did not succeed; telemetry
+// is still emitted.
+func TestClassifyRejectionWithFailedExecution(t *testing.T) {
 	rounds := []scriptedResponse{{"t0", []scriptedCall{reply("a", "")}}, {"t1", []scriptedCall{reply("b", "Blue")}}}
 	for _, tc := range []struct {
 		name  string
@@ -241,11 +239,37 @@ func TestClassifyRetryRequiresSuccessfulExecution(t *testing.T) {
 				require.NoError(t, err)
 				return tc.alter(resp)
 			}}
+			logs := captureLogs(t)
 			d, err := classifyScripted(t, exec)
 			require.Equal(t, Decision{}, d)
 			require.EqualError(t, err, wantEmptyErr)
+			require.Len(t, decodeTelemetryLog(t, logs).Calls, 2)
 		})
 	}
+}
+
+type telemetryLog struct {
+	Msg       string            `json:"msg"`
+	CallCount int               `json:"call_count"`
+	Calls     []decisionCallLog `json:"calls"`
+}
+
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &logs
+}
+
+func decodeTelemetryLog(t *testing.T, logs *bytes.Buffer) telemetryLog {
+	t.Helper()
+	var entry telemetryLog
+	require.NoError(t, json.Unmarshal(logs.Bytes(), &entry), logs.String())
+	require.Equal(t, "responder decision call rejected", entry.Msg)
+	require.Equal(t, len(entry.Calls), entry.CallCount)
+	return entry
 }
 
 func TestClassifySetsResponderToolAllowlist(t *testing.T) {
@@ -262,50 +286,48 @@ func TestClassifySetsResponderToolAllowlist(t *testing.T) {
 }
 
 func TestDecisionTelemetryOmitsArgumentsAndIdentifiers(t *testing.T) {
+	private := func(prefix string) func(string) string {
+		return func(id string) string { return prefix + strings.ToUpper(id) }
+	}
 	for _, tc := range []struct {
-		name       string
-		rounds     []scriptedResponse
-		wantResult string
-		wantReason string
-		wantIndex  []int64
-		wantOut    []string
+		name    string
+		rounds  []scriptedResponse
+		want    []decisionCallLog
+		wantIdx []int64
 	}{
-		{"retry accepted", []scriptedResponse{
+		{"observed empty empty stop", observedEmptyEmptyStop(private("PRIVATE_CALL_"), private("PRIVATE_TURN_")), []decisionCallLog{
+			{ResponseIndex: 0, Tool: toolRespond, Outcome: outcomeRejectedEmpty},
+			{ResponseIndex: 1, Tool: toolRespond, Outcome: outcomeRejectedEmpty},
+			{ResponseIndex: 2, Tool: toolStop, Outcome: outcomeAccepted},
+		}, []int64{0, 1, 2}},
+		{"rejected then reply", []scriptedResponse{
 			{"PRIVATE_TURN_A", []scriptedCall{reply("PRIVATE_CALL_A", " ")}},
 			{"PRIVATE_TURN_B", []scriptedCall{reply("PRIVATE_CALL_B", secretAnswer)}},
-		}, resultRetryAccepted, "", []int64{0, 1}, []string{outcomeRejectedEmpty, outcomeAccepted}},
-		{"same response rejected", []scriptedResponse{
+		}, []decisionCallLog{
+			{ResponseIndex: 0, Tool: toolRespond, Outcome: outcomeRejectedEmpty, AnswerLength: 1},
+			{ResponseIndex: 1, Tool: toolRespond, Outcome: outcomeAccepted, AnswerLength: len(secretAnswer)},
+		}, []int64{0, 1}},
+		{"same response", []scriptedResponse{
 			{"PRIVATE_TURN_A", []scriptedCall{reply("PRIVATE_CALL_A", " "), reply("PRIVATE_CALL_B", secretAnswer)}},
-		}, resultRejected, reasonNotEarlier, []int64{0, 0}, []string{outcomeRejectedEmpty, outcomeAccepted}},
+		}, []decisionCallLog{
+			{ResponseIndex: 0, Tool: toolRespond, Outcome: outcomeRejectedEmpty, AnswerLength: 1},
+			{ResponseIndex: 0, Tool: toolRespond, Outcome: outcomeAccepted, AnswerLength: len(secretAnswer)},
+		}, []int64{0, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var logs bytes.Buffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-			t.Cleanup(func() { slog.SetDefault(previous) })
+			logs := captureLogs(t)
 			spans := tracetest.NewSpanRecorder()
 			provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
 			ctx, span := provider.Tracer("test").Start(t.Context(), "classify")
 
 			c := New(scriptedRounds(t, tc.rounds, false, nil), models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
-			_, _ = c.Classify(ctx, "Synthetic question?")
+			d, err := c.Classify(ctx, "Synthetic question?")
 			span.End()
+			require.Equal(t, Decision{}, d)
+			require.Error(t, err)
 
-			var entry struct {
-				Msg       string            `json:"msg"`
-				Result    string            `json:"result"`
-				Reason    string            `json:"reason"`
-				CallCount int               `json:"call_count"`
-				Calls     []decisionCallLog `json:"calls"`
-			}
-			require.NoError(t, json.Unmarshal(logs.Bytes(), &entry), logs.String())
-			require.Equal(t, tc.wantResult, entry.Result)
-			require.Equal(t, tc.wantReason, entry.Reason)
-			require.Equal(t, 2, entry.CallCount)
-			require.Equal(t, []decisionCallLog{
-				{ResponseIndex: int(tc.wantIndex[0]), Tool: toolRespond, Outcome: tc.wantOut[0], AnswerLength: 1},
-				{ResponseIndex: int(tc.wantIndex[1]), Tool: toolRespond, Outcome: tc.wantOut[1], AnswerLength: len(secretAnswer)},
-			}, entry.Calls)
+			entry := decodeTelemetryLog(t, logs)
+			require.Equal(t, tc.want, entry.Calls)
 
 			ended := spans.Ended()
 			require.Len(t, ended, 1)
@@ -316,10 +338,18 @@ func TestDecisionTelemetryOmitsArgumentsAndIdentifiers(t *testing.T) {
 			for _, kv := range event.Attributes {
 				attrs[string(kv.Key)] = kv.Value.AsInterface()
 			}
-			require.Equal(t, tc.wantResult, attrs[string(attrResponderResult)])
-			require.Equal(t, tc.wantIndex, attrs[string(attrResponderResponseIndex)])
-			require.Equal(t, tc.wantOut, attrs[string(attrResponderCallOutcome)])
-			require.Equal(t, []int64{1, int64(len(secretAnswer))}, attrs[string(attrResponderCallAnswerSize)])
+			require.Equal(t, int64(len(tc.want)), attrs[string(attrResponderCallCount)])
+			require.Equal(t, tc.wantIdx, attrs[string(attrResponderResponseIndex)])
+			tools, outcomes, lengths := []string{}, []string{}, []int64{}
+			for _, call := range tc.want {
+				tools = append(tools, call.Tool)
+				outcomes = append(outcomes, call.Outcome)
+				lengths = append(lengths, int64(call.AnswerLength))
+			}
+			require.Equal(t, tools, attrs[string(attrResponderCallTool)])
+			require.Equal(t, outcomes, attrs[string(attrResponderCallOutcome)])
+			require.Equal(t, lengths, attrs[string(attrResponderCallAnswerSize)])
+			require.Len(t, attrs, 5, "only the documented attributes are emitted")
 
 			rendered, err := json.Marshal(attrs)
 			require.NoError(t, err)
@@ -332,10 +362,7 @@ func TestDecisionTelemetryOmitsArgumentsAndIdentifiers(t *testing.T) {
 }
 
 func TestDecisionTelemetryNotEmittedWithoutRejection(t *testing.T) {
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	logs := captureLogs(t)
 	d, err := classifyScripted(t, scriptedRounds(t, []scriptedResponse{{"t0", []scriptedCall{reply("a", "Blue")}}}, false, nil))
 	require.NoError(t, err)
 	require.Equal(t, Decision{Kind: DecisionReply, Answer: "Blue"}, d)
@@ -344,7 +371,7 @@ func TestDecisionTelemetryNotEmittedWithoutRejection(t *testing.T) {
 
 // The SDK dispatches each call on its own goroutine; under -race, unordered
 // parallel handlers must leave the same deterministic result.
-func TestClassifyRetryPolicyUnderConcurrentHandlers(t *testing.T) {
+func TestClassifyRejectionUnderConcurrentHandlers(t *testing.T) {
 	for range 50 {
 		exec := &fakeExecutor{respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
 			turn := "t0"

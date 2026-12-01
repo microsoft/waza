@@ -8,20 +8,13 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Telemetry emitted when a responder turn records a rejected or conflicting
-// decision-tool call. Only categorical metadata is recorded: response index,
-// tool name, outcome category, and answer length. Argument values, tool-call
-// identifiers, and turn identifiers are never emitted.
-const (
-	responderDecisionEventName = "waza.responder.decision_calls"
-
-	resultRetryAccepted = "retry_accepted"
-	resultRejected      = "rejected"
-)
+// Telemetry emitted when a responder turn fails because a decision-tool call
+// was rejected or duplicated. Only categorical metadata is recorded: response
+// index, tool name, outcome category, and answer length. Argument values,
+// tool-call identifiers, and turn identifiers are never emitted.
+const responderDecisionEventName = "waza.responder.decision_calls"
 
 var (
-	attrResponderResult         = attribute.Key("waza.responder.decision.result")
-	attrResponderReason         = attribute.Key("waza.responder.decision.reason")
 	attrResponderCallCount      = attribute.Key("waza.responder.decision.call_count")
 	attrResponderResponseIndex  = attribute.Key("waza.responder.decision.call.response_index")
 	attrResponderCallTool       = attribute.Key("waza.responder.decision.call.tool")
@@ -29,19 +22,10 @@ var (
 	attrResponderCallAnswerSize = attribute.Key("waza.responder.decision.call.answer_length")
 )
 
-// Reason categories for rejected responder turns.
-const (
-	reasonConflict        = "conflicting_decisions"
-	reasonNoDecision      = "no_valid_decision"
-	reasonExecutionFailed = "execution_failed"
-	reasonCorrelation     = "correlation_unavailable"
-	reasonNotEarlier      = "rejection_not_in_earlier_response"
-)
-
-// emitDecisionTelemetry records the per-call metadata of a responder turn that
-// contained a rejected or duplicate decision call, as a structured log warning
-// and as an event on the active span (a no-op when tracing is disabled).
-func emitDecisionTelemetry(ctx context.Context, result, reason string, calls []decisionCall) {
+// emitDecisionTelemetry records the per-call metadata of a rejected responder
+// turn as a structured log warning and as an event on the active span (a no-op
+// when tracing is disabled).
+func emitDecisionTelemetry(ctx context.Context, calls []decisionCall) {
 	indices := make([]int, len(calls))
 	tools := make([]string, len(calls))
 	outcomes := make([]string, len(calls))
@@ -54,15 +38,11 @@ func emitDecisionTelemetry(ctx context.Context, result, reason string, calls []d
 	}
 
 	slog.WarnContext(ctx, "responder decision call rejected",
-		slog.String("result", result),
-		slog.String("reason", reason),
 		slog.Int("call_count", len(calls)),
 		slog.Any("calls", logCallValues(calls)),
 	)
 
 	trace.SpanFromContext(ctx).AddEvent(responderDecisionEventName, trace.WithAttributes(
-		attrResponderResult.String(result),
-		attrResponderReason.String(reason),
 		attrResponderCallCount.Int(len(calls)),
 		attrResponderResponseIndex.IntSlice(indices),
 		attrResponderCallTool.StringSlice(tools),

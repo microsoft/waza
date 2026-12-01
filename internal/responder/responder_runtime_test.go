@@ -231,34 +231,33 @@ func TestResponderTerminalRuntime(t *testing.T) {
 }
 
 // The SDK returns a rejected terminal call to the model and continues the
-// turn, so the model may issue a valid decision in a later model response.
-// The tool invocation alone does not identify its model response, so the
-// responder correlates each call's toolCallId with the session events' turnId:
-// a decision in a strictly later response than every rejection is accepted,
-// while a valid call batched with a rejection fails regardless of order, and
-// missing correlation data fails closed.
+// turn, so the model may issue a stop or valid decision in a later model
+// response. The responder never lets a later decision supersede a rejected
+// call: the classification fails with the first rejection whether the valid
+// call arrives in a later response, the same batch, or not at all. The
+// observed sequence is two empty replies followed by a stop, each in its own
+// model response.
 func TestResponderRejectedDecisionRuntime(t *testing.T) {
 	cli := responderRuntimeCLI(t)
 	call := func(id, name, args string) map[string]any {
 		return map[string]any{"id": id, "type": "function", "function": map[string]any{"name": name, "arguments": args}}
 	}
 	empty := call("empty", toolRespond, `{"answer":""}`)
+	emptyAgain := call("empty-again", toolRespond, `{"answer":""}`)
+	stopCall := call("stop", toolStop, `{}`)
 	valid := call("valid", toolRespond, `{"answer":"synthetic answer"}`)
 	const wantErr = "responder tool call invalid: responder_reply called with empty answer"
-	accepted := Decision{Kind: DecisionReply, Answer: "synthetic answer"}
 	for _, tc := range []struct {
 		name         string
 		rounds       [][]any
-		dropEvents   bool
 		wantCalls    int32
 		wantRequests int32
-		want         *Decision
 	}{
-		{"rejected then valid", [][]any{{empty}, {valid}}, false, 2, 2, &accepted},
-		{"rejected then valid without events", [][]any{{empty}, {valid}}, true, 2, 2, nil},
-		{"rejected then text", [][]any{{empty}, nil}, false, 1, 2, nil},
-		{"batched valid and rejected", [][]any{{valid, empty}}, false, 2, 0, nil},
-		{"batched rejected and valid", [][]any{{empty, valid}}, false, 2, 0, nil},
+		{"empty empty stop", [][]any{{empty}, {emptyAgain}, {stopCall}}, 3, 3},
+		{"rejected then valid", [][]any{{empty}, {valid}}, 2, 2},
+		{"rejected then text", [][]any{{empty}, nil}, 1, 2},
+		{"batched valid and rejected", [][]any{{valid, empty}}, 2, 0},
+		{"batched rejected and valid", [][]any{{empty, valid}}, 2, 0},
 	} {
 		for _, phase := range []string{"initial", "resumed"} {
 			t.Run(tc.name+"/"+phase, func(t *testing.T) {
@@ -309,11 +308,7 @@ func TestResponderRejectedDecisionRuntime(t *testing.T) {
 							return handler(inv)
 						}
 					}
-					resp, err := engine.Execute(ctx, req)
-					if tc.dropEvents && resp != nil {
-						resp.Events = nil
-					}
-					return resp, err
+					return engine.Execute(ctx, req)
 				}}
 				classifier := New(exec, models.ResponderConfig{Instructions: "Use the synthetic decision."}, "gpt-4.1")
 				turns := 1
@@ -337,11 +332,6 @@ func TestResponderRejectedDecisionRuntime(t *testing.T) {
 					require.Equal(t, tc.wantCalls, callbacks.Load(), "every synthetic decision call must reach the real recorder")
 					if tc.wantRequests > 0 {
 						require.Equal(t, tc.wantRequests, requests.Load(), "the SDK must continue after the rejection and stop after a decision or text")
-					}
-					if tc.want != nil {
-						require.NoError(t, err)
-						require.Equal(t, *tc.want, d)
-						continue
 					}
 					require.Equal(t, Decision{}, d)
 					require.EqualError(t, err, wantErr)
