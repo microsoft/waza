@@ -7,8 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.2] - Unreleased
+
+Candidate preparation only; not qualified, tagged or published. This scope
+includes the responder changes in #1155. The final merged source frontier,
+date and qualification/publication evidence will be recorded after the
+release blockers tracked in [#1140](https://github.com/microsoft/waza/issues/1140)
+are resolved.
+
+### Added
+
+- Completed grader results preceding an operational grading error are retained
+  as unscored `partial_validations` in results `1.9`, including checkpoint
+  errors. The run remains an error; incomplete results are not scored (#1151).
+- `waza.responder.decision_calls` span event and `responder decision call
+  rejected` log warning for responder turns with rejected or duplicate decision
+  calls. They record only each call's response index, tool, outcome category,
+  and answer length; never answer text or call or turn IDs (#1155).
+
+### Changed
+
+- Adaptive responder sessions expose only the three decision tools
+  (`responder_reply`, `responder_stop`, `responder_abstain`); built-in and
+  other tools are denied (#1155). In bounded Windows runs of the #1123 fixture,
+  the responder issued empty `responder_reply` calls only when other tools were
+  offered; this is evidence on one fixture and model, not a confirmed root cause
+  of every reported empty-answer failure (related to #1123). Rejected decision
+  calls still fail the run, even when a stop or valid reply follows. Denied tool
+  attempts also fail the run even if a decision is recorded, retaining any
+  reported execution or cleanup failure. `responder_stop` requires an explicit
+  empty object (`{}`); missing, null, non-object and nonempty arguments are
+  rejected as malformed. Verification of the original fixture on the final
+  candidate remains pending.
+- Opt-in OpenTelemetry traces use observed actor-turn boundaries and
+  `waza.usage` events with explicit scope, state and provider rather than
+  synthesized model-call spans. This changes the trace shape but not saved
+  evaluation billing or dashboard billing (#1145).
+- Dashboard development dependencies update `typescript-eslint` to address the
+  `minimatch` advisory and `cross-spawn` to 7.1.2 (#1147, #1160).
+- Deterministic SDK-runtime regression coverage exercises responder decision
+  rejection (#1150).
+- The v0.42.1 publication record adds bounded post-publication SDK v2 evidence
+  for Windows amd64, macOS arm64 and containerized Linux amd64, including the
+  Linux resume-event limitation (#1154). This does not verify v0.42.2.
+- Release tooling adds a native smoke workflow for published assets and a
+  policy-restricted registry-sync handoff (#1141, #1156).
+
 ### Fixed
 
+- Trigger probes report failed execution responses and cancel early only for
+  the identified target skill; unidentified invocations remain incomplete
+  evidence (#1144).
+- Free-form tool arguments no longer appear in projection warning logs (#1149).
 - On Linux, mitigate unjoined Copilot runtime cleanup by confirming identified
   child reaps where possible and reporting unconfirmed cleanup, not claiming a
   reap guarantee. Requests capable of automatic restart that overlap graceful
@@ -16,20 +66,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   usage-fallback resumption. Pending-start cancellation retains force-stop
   intent if startup finishes before its cleanup worker runs. Auto-starts outside
   cleanup and exits before identification remain limitations; Windows and macOS retain their existing
-  behavior (#1140).
+  behavior (#1157).
 - Go PR receipt capture errors fail their producer jobs, so an older valid
   same-run receipt cannot mask a failed recapture. Legitimate partial reruns
-  still retain same-source evidence for untouched units (#1140).
+  still retain same-source evidence for untouched units (#1159).
 - PR completeness admission downloads only the newest retained receipt per unit,
   avoiding broken superseded artifact blobs on reruns while rejecting missing,
-  ambiguous or invalid current evidence without falling back (#1140).
-
-## [0.42.2] - Unreleased
-
-Preparation only; not published or qualified. Final merged scope, dated source
-frontier, and qualification/publication evidence will be recorded after the
-release blockers tracked in [#1140](https://github.com/microsoft/waza/issues/1140)
-are resolved. No unmerged fix is claimed in this placeholder.
+  ambiguous or invalid current evidence without falling back (#1158). PR
+  metadata edits retain only verified same-source validation (#1148).
 
 ## [0.42.1] - 2026-11-30
 

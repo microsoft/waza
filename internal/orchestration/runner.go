@@ -3295,7 +3295,7 @@ func markToolPolicyViolation(resp *execution.ExecutionResponse) {
 	}
 	resp.Success = false
 	if resp.ErrorMsg == "" {
-		resp.ErrorMsg = fmt.Sprintf("tool policy violation: %d tool call(s) denied by .agent.md `tools:` policy", len(resp.ToolPolicyDenials))
+		resp.ErrorMsg = execution.ToolPolicyViolationMessage(len(resp.ToolPolicyDenials))
 	}
 }
 
