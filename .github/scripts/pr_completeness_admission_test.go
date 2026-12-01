@@ -69,6 +69,7 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 	}
 	expectedPermissions := map[string]string{"contents": "read"}
 	if mode == "admission" {
+		expectedPermissions["actions"] = "read"
 		expectedPermissions["pull-requests"] = "read"
 	}
 	if !reflect.DeepEqual(workflow.Permissions, expectedPermissions) || len(workflow.Jobs) != 1 {
@@ -117,12 +118,11 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 				reflect.DeepEqual(step.With, map[string]string{
 					"name": "${{ inputs.pr_completeness_plan }}", "path": "${{ runner.temp }}/pr-completeness-plan",
 				})
-		case "Download receipts from all attempts of this run":
-			receiptDownload = strings.HasPrefix(step.Uses, "actions/download-artifact@") &&
-				reflect.DeepEqual(step.With, map[string]string{
-					"pattern":        "pr-completeness-receipt-*-${{ github.run_id }}-*",
-					"merge-multiple": "false", "path": "${{ runner.temp }}/pr-completeness-receipts",
-				})
+		case "Download newest receipt for each unit of this run":
+			receiptDownload = mode == "admission" && step.ID == "receipts" && step.Shell == "bash" && step.Uses == "" &&
+				len(step.With) == 0 &&
+				step.Run == `node .github/scripts/pr-completeness-admission.cjs download "$RUNNER_TEMP/pr-completeness-receipts"` &&
+				reflect.DeepEqual(step.Env, map[string]string{"GH_TOKEN": "${{ github.token }}"})
 		case "Admit current source and all applicable evidence":
 			caller = mode == "admission" && step.ID == "admit" && step.Shell == "bash" &&
 				strings.TrimSpace(step.Run) == `node .github/scripts/pr-completeness-admission.cjs admit \
@@ -180,7 +180,12 @@ func TestCompletenessAdmissionWorkflowSource(t *testing.T) {
 			{"if-no-files-found: error", "if-no-files-found: ignore"},
 			{"plan.json", "steps.json"},
 			{"steps.plan.outputs.dashboard", "steps.plan.outputs.tools"},
-			{"merge-multiple: false", "merge-multiple: true"},
+			{"admission.cjs download", "admission.cjs plan"},
+			{"pr-completeness-receipts\"\n", "pr-completeness-plan\"\n"},
+			{"actions: read", "actions: write"},
+			{"  actions: read\n", ""},
+			{"GH_TOKEN: ${{ github.token }}\n        run: node", "GH_TOKEN: ''\n        run: node"},
+			{"id: receipts\n", "id: receipts\n        continue-on-error: true\n"},
 			{"github.run_attempt", "github.run_number"},
 			{"name: ${{ inputs.pr_completeness_plan }}", "name: unrelated-plan"},
 			{"name: ${{ inputs.pr_completeness_plan }}", "run-id: 123\n          name: ${{ inputs.pr_completeness_plan }}"},
@@ -208,7 +213,7 @@ func TestCompletenessAdmissionWorkflowSource(t *testing.T) {
 
 func TestCompletenessAdmissionProductionCallers(t *testing.T) {
 	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-completeness-admission.test.cjs")
-	for _, metric := range []string{"# tests 6", "# pass 6", "# fail 0", "# cancelled 0", "# skipped 0"} { //nolint:misspell // Node TAP field name.
+	for _, metric := range []string{"# tests 10", "# pass 10", "# fail 0", "# cancelled 0", "# skipped 0"} { //nolint:misspell // Node TAP field name.
 		if !strings.Contains(string(output), metric+"\n") && !strings.Contains(string(output), metric+"\r\n") {
 			t.Fatalf("production admission callers lack %s evidence:\n%s", metric, output)
 		}

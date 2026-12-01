@@ -2,6 +2,7 @@ package scripts
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -132,6 +133,11 @@ func checkGoCompletenessWiring(goCI, native, remaining []byte) error {
 		completeness.With["dependency_results"] != "${{ toJSON(needs) }}" {
 		return fmt.Errorf("completeness must always admit every dependency result for pull requests")
 	}
+	// The reusable admission cannot exceed the caller's ceiling; it lists
+	// same-run receipt artifacts through the Actions API.
+	if !maps.Equal(completeness.Permissions, map[string]string{"actions": "read", "contents": "read", "pull-requests": "read"}) {
+		return fmt.Errorf("completeness caller must grant exactly the admission read permissions")
+	}
 	return nil
 }
 
@@ -167,6 +173,7 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{remaining: true, old: "        id: remaining_tests\n"},
 		{old: "    uses: ./.github/workflows/docker-ci.yml\n    with:\n      pr_completeness_plan: ${{ needs.pr-scope.outputs.plan_artifact }}", replacement: "    uses: ./.github/workflows/docker-ci.yml"},
 		{old: `"$receipt_dir/plan.json" go "lint"`, replacement: `"$receipt_dir/plan.json" go "linux"`},
+		{old: "      actions: read\n      contents: read\n      pull-requests: read\n    uses: ./.github/workflows/pr-completeness-admission.yml", replacement: "      contents: read\n      pull-requests: read\n    uses: ./.github/workflows/pr-completeness-admission.yml"},
 	} {
 		source := &goCI
 		if mutation.native {

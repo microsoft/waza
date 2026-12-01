@@ -129,10 +129,16 @@ exactly-once assignments, and valid coverage across all four selected
 receipts. The merged coverage artifact is replaceable on retry so rerunning
 its producer does not fail on an existing artifact name.
 
-PR completeness receipts are also retained per workflow attempt, and admission
-downloads receipts from all attempts of the same run. For each unit, the
-newest receipt is authoritative; a failed newer receipt cannot fall back to an
-older passing one.
+PR completeness receipts are also retained per workflow attempt. Admission lists
+the run's artifacts through the Actions REST API (`actions: read`) and, for each
+unit, downloads only the receipt from the newest attempt no later than the
+current one. Superseded receipts are logged and never fetched, because their
+blobs can become inaccessible after a rerun. The newest receipt is
+authoritative: a missing, inaccessible, digest-mismatched, malformed or failed
+newer receipt fails admission and cannot fall back to an older passing one.
+Duplicate newest receipts, future attempts, other runs' artifacts, expired
+artifacts and unknown units also fail closed. Units that were not rerun keep
+their genuinely retained earlier-attempt receipts.
 
 For issue #825, acceptance remains three distinct successful main-push runs
 after merge, each with native shard max/min `<= 1.25` and total Go CI
@@ -202,7 +208,9 @@ filesystem confinement or independent attestation guarantee.
 
 Only after assembling local evidence does admission read the current PR using
 the job's read-only GitHub token. `contents: read` permits checkout; admission
-also declares `pull-requests: read` for this fresh snapshot. Other permissions
+also declares `pull-requests: read` for this fresh snapshot and `actions: read`
+to list and download same-run receipt artifacts. The Go CI caller grants
+exactly these three read permissions. Other permissions
 are none, existing workflow defaults are unchanged, and reusable calls cannot
 raise the caller's permission ceiling. Tokens are never written to plans,
 dependency inputs, receipts, results or summaries. A missing token or an API

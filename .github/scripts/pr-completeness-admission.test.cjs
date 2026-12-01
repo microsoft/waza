@@ -1,7 +1,9 @@
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { execFileSync, spawnSync } = require('node:child_process');
 const test = require('node:test');
 const { captureReceipt, contracts, producerTitle } = require('./pr-completeness.cjs');
@@ -11,12 +13,61 @@ const planWorkflow = fs.readFileSync(path.join(root, '.github/workflows/pr-compl
 const admissionWorkflow = fs.readFileSync(path.join(root, '.github/workflows/pr-completeness-admission.yml'), 'utf8');
 function workflowCommands(planSource, admissionSource) {
   const planCommand = planSource.replace(/\r\n/g, '\n').match(/^        run: (node .+)$/m)?.[1];
+  const downloadCommand = admissionSource.replace(/\r\n/g, '\n').match(/^        run: (node .+ download .+)$/m)?.[1];
   const admissionCommand = admissionSource.replace(/\r\n/g, '\n')
     .match(/^        run: \|\n((?:          .+\n)+)/m)?.[1].replace(/^          /gm, '');
-  assert.ok(planCommand && admissionCommand, 'execute actual production workflow commands, not handwritten substitutes');
-  return { planCommand, admissionCommand };
+  assert.ok(planCommand && downloadCommand && admissionCommand,
+    'execute actual production workflow commands, not handwritten substitutes');
+  return { planCommand, downloadCommand, admissionCommand };
 }
 const commands = workflowCommands(planWorkflow, admissionWorkflow);
+
+// Matches the Actions artifact zip shape: one deflated entry with a data descriptor.
+function zipReceipt(content, { name = 'receipt.json', entries = 1 } = {}) {
+  const data = Buffer.from(content);
+  const compressed = zlib.deflateRawSync(data);
+  const crc = zlib.crc32(data);
+  const fileName = Buffer.from(name);
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (let i = 0; i < entries; i += 1) {
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(fileName.length, 26);
+    const descriptor = Buffer.alloc(16);
+    descriptor.writeUInt32LE(0x08074b50, 0);
+    descriptor.writeUInt32LE(crc, 4);
+    descriptor.writeUInt32LE(compressed.length, 8);
+    descriptor.writeUInt32LE(data.length, 12);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(8, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(fileName.length, 28);
+    central.writeUInt32LE(offset, 42);
+    const entry = Buffer.concat([local, fileName, compressed, descriptor]);
+    locals.push(entry);
+    centrals.push(Buffer.concat([central, fileName]));
+    offset += entry.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries, 8);
+  end.writeUInt16LE(entries, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
 
 function browser(title = 'selected assertion', file = 'feature.spec.ts') {
   return {
@@ -76,14 +127,33 @@ function fixture(t, changed = 'AGENTS.md', retarget = false, selectedCommands = 
   fs.mkdirSync(path.join(directory, 'runner'));
   fs.mkdirSync(path.join(directory, 'bin'));
   write('gh.go', `package main
-import ("fmt"; "os"; "strings")
+import ("fmt"; "os"; "path/filepath"; "regexp"; "strings")
 func main() {
-  expected := []string{"api", "--hostname", "github.com", "repos/microsoft/waza/pulls/900"}
-  if strings.Join(os.Args[1:], "|") != strings.Join(expected, "|") { os.Exit(91) }
-  if err := os.WriteFile(os.Getenv("ADMISSION_API_LOG"), []byte(strings.Join(os.Args[1:], "|")), 0600); err != nil { os.Exit(92) }
+  args := os.Args[1:]
+  if len(args) != 4 || strings.Join(args[:3], "|") != "api|--hostname|github.com" { os.Exit(91) }
+  route := args[3]
+  if page := regexp.MustCompile(\`^repos/microsoft/waza/actions/runs/123/artifacts\\?per_page=100&page=([1-9][0-9]*)$\`).FindStringSubmatch(route); page != nil {
+    serve(route, filepath.Join(os.Getenv("ADMISSION_ARTIFACT_STORE"), "page-"+page[1]+".json"))
+    return
+  }
+  if id := regexp.MustCompile(\`^repos/microsoft/waza/actions/artifacts/([1-9][0-9]*)/zip$\`).FindStringSubmatch(route); id != nil {
+    serve(route, filepath.Join(os.Getenv("ADMISSION_ARTIFACT_STORE"), id[1]+".zip"))
+    return
+  }
+  if route != "repos/microsoft/waza/pulls/900" { os.Exit(91) }
+  if err := os.WriteFile(os.Getenv("ADMISSION_API_LOG"), []byte(strings.Join(args, "|")), 0600); err != nil { os.Exit(92) }
   if os.Getenv("ADMISSION_API_FAIL") == "1" { fmt.Fprintln(os.Stderr, "Resource not accessible by integration (HTTP 403)"); os.Exit(1) }
   bytes, err := os.ReadFile(os.Getenv("ADMISSION_API_PR"))
   if err != nil { os.Exit(93) }
+  os.Stdout.Write(bytes)
+}
+func serve(route, file string) {
+  log, err := os.OpenFile(os.Getenv("ADMISSION_ARTIFACT_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+  if err != nil { os.Exit(94) }
+  fmt.Fprintln(log, route)
+  log.Close()
+  bytes, err := os.ReadFile(file)
+  if err != nil { fmt.Fprintln(os.Stderr, "gh: Not Found (HTTP 404)"); os.Exit(1) }
   os.Stdout.Write(bytes)
 }
 `);
@@ -112,20 +182,36 @@ func main() {
   const admissionEnvironment = { ...env };
   const needs = { 'pr-scope': { result: 'success' } };
   const receipts = [];
+  const capture = (family, unit, attempt = plan.source.run_attempt) => {
+    const commandsForUnit = contracts[family].units[unit];
+    const steps = Object.fromEntries(commandsForUnit.map((command) => [command, { outcome: 'success', conclusion: 'success' }]));
+    steps.checkout.outputs = { commit: tested };
+    const reports = family === 'assurance' ? { browser: browser(producerTitle, 'assurance.spec.ts') } :
+      family === 'site' ? { browser: browser(), chat: browser(), chat_unavailable: browser() } :
+        family === 'dashboard' ? { browser: browser() } : undefined;
+    const source = { ...plan.source, run_attempt: attempt };
+    return captureReceipt({ ...plan, source }, family, unit, steps, tested, reports, source);
+  };
   for (const [family, contract] of Object.entries(contracts)) {
     if (!plan.applicable[family]) continue;
     for (const dependency of contract.needs) needs[dependency] = { result: 'success' };
-    for (const [unit, commands] of Object.entries(contract.units)) {
-      const steps = Object.fromEntries(commands.map((command) => [command, { outcome: 'success', conclusion: 'success' }]));
-      steps.checkout.outputs = { commit: tested };
-      const reports = family === 'assurance' ? { browser: browser(producerTitle, 'assurance.spec.ts') } :
-        family === 'site' ? { browser: browser(), chat: browser(), chat_unavailable: browser() } :
-          family === 'dashboard' ? { browser: browser() } : undefined;
-      receipts.push(captureReceipt(plan, family, unit, steps, tested, reports, plan.source));
-    }
+    for (const unit of Object.keys(contract.units)) receipts.push(capture(family, unit));
   }
   let invocation = 0;
-  const admit = (mutate = () => {}, alterFiles = () => {}) => {
+  let nextArtifact = 1000;
+  // Artifacts mirror the Actions REST listing; a missing zip is served as HTTP 404.
+  const artifact = (name, content, overrides = {}) => {
+    const zip = content === undefined ? undefined : zipReceipt(content);
+    return {
+      meta: {
+        id: nextArtifact++, name, size_in_bytes: zip?.length ?? 0, expired: false,
+        digest: `sha256:${crypto.createHash('sha256').update(zip ?? '').digest('hex')}`,
+        workflow_run: { id: 123 }, ...overrides,
+      },
+      zip,
+    };
+  };
+  const admit = (mutate = () => {}, alterFiles = () => {}, alterArtifacts = () => {}) => {
     const input = structuredClone({ plan, needs, receipts, currentPR });
     invocation += 1;
     const prefix = `attempt-${invocation}`;
@@ -133,19 +219,39 @@ func main() {
     for (const key of Object.keys(env)) delete env[key];
     Object.assign(env, admissionEnvironment);
     env.RUNNER_TEMP = path.join(directory, prefix);
+    env.ADMISSION_ARTIFACT_STORE = path.join(directory, prefix, 'store');
+    env.ADMISSION_ARTIFACT_LOG = path.join(directory, prefix, 'artifact-api.log');
     mutate(input, env);
     json(`${prefix}/pr-completeness-plan/plan.json`, input.plan);
-    for (const receipt of input.receipts) {
-      json(`${prefix}/pr-completeness-receipts/${receipt.artifact_name}/receipt.json`, receipt);
+    const artifacts = [
+      artifact(env.WAZA_COMPLETENESS_PLAN, '{}'),
+      ...input.receipts.map((receipt) => artifact(receipt.artifact_name, JSON.stringify(receipt))),
+    ];
+    alterArtifacts(artifacts, { artifact, capture, input });
+    fs.mkdirSync(env.ADMISSION_ARTIFACT_STORE);
+    for (const { meta, zip } of artifacts) if (zip) fs.writeFileSync(path.join(env.ADMISSION_ARTIFACT_STORE, `${meta.id}.zip`), zip);
+    const total = artifacts.length;
+    for (let page = 1; page === 1 || (page - 1) * 100 < total; page += 1) {
+      json(`${prefix}/store/page-${page}.json`, {
+        total_count: total, artifacts: artifacts.slice((page - 1) * 100, page * 100).map(({ meta }) => meta),
+      });
     }
     json('pr.json', input.currentPR);
     env.WAZA_COMPLETENESS_NEEDS = JSON.stringify(input.needs);
+    const downloaded = run(selectedCommands.downloadCommand);
+    const requests = () => fs.existsSync(env.ADMISSION_ARTIFACT_LOG) ?
+      fs.readFileSync(env.ADMISSION_ARTIFACT_LOG, 'utf8').trim().split('\n') : [];
+    // A failed download step skips admission and result upload in the workflow.
+    if (downloaded.status !== 0) return { ...downloaded, download: downloaded, input, artifacts, requests: requests(), result: undefined };
     alterFiles(input, env);
     const outcome = run(selectedCommands.admissionCommand);
     const resultFile = path.join(env.RUNNER_TEMP, 'pr-completeness-result/result.json');
-    return { ...outcome, input, result: fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile)) : undefined };
+    return {
+      ...outcome, download: downloaded, input, artifacts, requests: requests(),
+      result: fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile)) : undefined,
+    };
   };
-  return { directory, plan, outputs, needs, receipts, env, json, run, admit };
+  return { directory, plan, outputs, needs, receipts, env, json, run, admit, capture };
 }
 
 test('real plan and admission callers validate a stacked merge and expose legitimate non-applicability', (t) => {
@@ -257,10 +363,15 @@ test('caller rechecks API source and rejects denied, stale head/base and closed 
   assert.equal(denied.result, undefined, 'API failure must not invent a result');
   assert.match(denied.stderr, /Resource not accessible by integration \(HTTP 403\)/);
   assert.match(denied.stderr, /Current PR API evidence is unavailable/);
-  const missingToken = control.admit((_, env) => { delete env.GH_TOKEN; });
+  const missingToken = control.admit(() => {}, (_, env) => { delete env.GH_TOKEN; });
   assert.equal(missingToken.status, 1);
   assert.equal(missingToken.result, undefined);
   assert.match(missingToken.stderr, /Missing admission read token/);
+  const missingDownloadToken = control.admit((_, env) => { delete env.GH_TOKEN; });
+  assert.equal(missingDownloadToken.status, 1);
+  assert.equal(missingDownloadToken.result, undefined);
+  assert.match(missingDownloadToken.stderr, /Missing artifact read token/);
+  assert.deepEqual(missingDownloadToken.requests, [], 'no artifact request may be made without a token');
 });
 
 test('caller refuses filtered path plans, foreign attempts and non-validation events', (t) => {
@@ -291,14 +402,16 @@ test('downloaded artifact layout and ambiguous JSON cannot bypass admission', (t
   for (const kind of ['wrong-name', 'extra-file', 'non-receipt', 'extra-plan-file', 'null-needs']) {
     const result = control.admit((input, env) => {
       if (kind === 'wrong-name') input.receipts[0].artifact_name = 'unrelated-artifact';
-      if (kind === 'extra-file') control.json(
-        `${path.relative(control.directory, env.RUNNER_TEMP)}/pr-completeness-receipts/extra/steps.json`, {});
       if (kind === 'non-receipt') input.receipts[0] = { ...input.receipts[0], kind: 'steps' };
       if (kind === 'extra-plan-file') {
         control.json(`${path.relative(control.directory, env.RUNNER_TEMP)}/pr-completeness-plan/extra.json`, {});
       }
       if (kind === 'null-needs') input.needs = null;
+    }, (_, env) => {
+      if (kind === 'extra-file') control.json(
+        `${path.relative(control.directory, env.RUNNER_TEMP)}/pr-completeness-receipts/extra/steps.json`, {});
     });
+    assert.equal(result.download.status, 0, `${kind}: ${result.download.stderr}`);
     assert.equal(result.status, 1, kind);
     if (result.result) assert.equal(result.result.passed, false, kind);
   }
@@ -346,4 +459,162 @@ test('downloaded artifact layout and ambiguous JSON cannot bypass admission', (t
     assert.equal(linked.result, undefined);
     assert.match(linked.stderr, /Expected regular JSON file/);
   }
+});
+
+test('download selects only the newest receipt per unit and never fetches superseded artifacts', (t) => {
+  const control = fixture(t);
+  const stale = [];
+  const full = control.admit(() => {}, () => {}, (artifacts, { artifact, capture, input }) => {
+    // Full rerun: every attempt-1 receipt blob is inaccessible (HTTP 404), as in run 46543244029.
+    for (const receipt of input.receipts) {
+      const old = artifact(capture(receipt.family, receipt.unit, '1').artifact_name, undefined);
+      stale.push(old.meta);
+      artifacts.unshift(old);
+    }
+  });
+  assert.equal(full.download.status, 0, full.download.stderr);
+  assert.equal(full.status, 0, full.stderr);
+  assert.equal(full.result.passed, true);
+  assert.ok(stale.length > 0);
+  for (const meta of stale) {
+    assert.equal(full.requests.some((route) => route.includes(`/artifacts/${meta.id}/`)), false, meta.name);
+    assert.match(full.download.stderr, new RegExp(`Ignoring superseded receipt ${meta.name} \\(artifact ${meta.id}, attempt 1; newest attempt 2\\)`));
+  }
+  const selection = JSON.parse(full.download.stdout);
+  assert.equal(selection.kind, 'waza.pr-completeness-receipt-selection');
+  assert.deepEqual(selection.selected.map(({ name, attempt }) => [name, attempt]),
+    full.input.receipts.map(({ artifact_name: name }) => [name, 2]).sort());
+  for (const { name, id } of selection.selected) {
+    assert.match(full.download.stderr, new RegExp(`Selected receipt ${name} \\(artifact ${id}, attempt 2\\)`));
+    assert.ok(full.requests.includes(`repos/microsoft/waza/actions/artifacts/${id}/zip`));
+  }
+  assert.deepEqual(selection.superseded.map(({ id }) => id).sort(), stale.map(({ id }) => id).sort());
+
+  // Partial rerun: only the first unit reran; the others retain valid attempt-1 evidence.
+  const partial = control.admit(() => {}, () => {}, (artifacts, { artifact, capture, input }) => {
+    artifacts.splice(2);
+    for (const receipt of input.receipts.slice(1)) {
+      const old = capture(receipt.family, receipt.unit, '1');
+      artifacts.push(artifact(old.artifact_name, JSON.stringify(old)));
+    }
+    const first = capture(input.receipts[0].family, input.receipts[0].unit, '1');
+    artifacts.push(artifact(first.artifact_name, JSON.stringify(first)));
+  });
+  assert.equal(partial.download.status, 0, partial.download.stderr);
+  assert.equal(partial.status, 0, partial.stderr);
+  assert.equal(partial.result.passed, true);
+  const attempts = JSON.parse(partial.download.stdout).selected.map(({ attempt }) => attempt);
+  assert.ok(attempts.includes(1) && attempts.includes(2), 'mixed-attempt evidence must be retained');
+});
+
+test('download fails closed on inaccessible or invalid newest evidence without falling back', (t) => {
+  const control = fixture(t);
+  const withOlder = (replaceNewest) => (artifacts, { artifact, capture, input }) => {
+    const older = capture(input.receipts[0].family, input.receipts[0].unit, '1');
+    const entry = artifact(older.artifact_name, JSON.stringify(older));
+    artifacts.push(entry);
+    replaceNewest(artifacts[1], { artifact, capture, input });
+    return entry;
+  };
+  let older;
+  const missing = control.admit(() => {}, () => {}, (artifacts, helpers) => {
+    older = withOlder((newest) => { newest.zip = undefined; })(artifacts, helpers);
+  });
+  assert.equal(missing.download.status, 1);
+  assert.equal(missing.result, undefined);
+  assert.match(missing.download.stderr, /HTTP 404/);
+  assert.equal(missing.requests.some((route) => route.includes(`/artifacts/${older.meta.id}/`)), false);
+
+  const failed = control.admit(() => {}, () => {}, (artifacts, helpers) => {
+    older = withOlder((newest, { artifact, capture, input }) => {
+      const bad = capture(input.receipts[0].family, input.receipts[0].unit, '2');
+      const step = Object.keys(bad.steps).find((name) => name !== 'checkout');
+      bad.steps[step] = { outcome: 'failure', conclusion: 'failure' };
+      Object.assign(newest, artifact(bad.artifact_name, JSON.stringify(bad), { id: newest.meta.id }));
+    })(artifacts, helpers);
+  });
+  assert.equal(failed.download.status, 0, failed.download.stderr);
+  assert.equal(failed.status, 1);
+  assert.equal(failed.result.passed, false);
+  assert.equal(failed.requests.some((route) => route.includes(`/artifacts/${older.meta.id}/`)), false);
+
+  const digest = control.admit(() => {}, () => {}, (artifacts) => { artifacts[1].meta.digest = `sha256:${'0'.repeat(64)}`; });
+  assert.equal(digest.download.status, 1);
+  assert.match(digest.download.stderr, /digest mismatch/);
+  assert.equal(digest.result, undefined);
+
+  const absent = control.admit(() => {}, () => {}, (artifacts) => { artifacts.splice(1, 1); });
+  assert.equal(absent.download.status, 0, absent.download.stderr);
+  assert.equal(absent.status, 1);
+  assert.equal(absent.result.passed, false, 'a missing required unit must not be admitted');
+});
+
+test('download rejects ambiguous, foreign, future, expired and malformed receipt artifacts', (t) => {
+  const control = fixture(t);
+  const receiptOf = (artifacts) => artifacts[1];
+  const cases = {
+    'duplicate-newest': (artifacts) => {
+      const { meta, zip } = receiptOf(artifacts);
+      artifacts.push({ meta: { ...meta, id: 9999 }, zip });
+    },
+    'future-attempt': (artifacts, { artifact, capture, input }) => {
+      const future = capture(input.receipts[0].family, input.receipts[0].unit, '2');
+      artifacts.push(artifact(future.artifact_name.replace(/-2$/, '-3'), JSON.stringify(future)));
+    },
+    'cross-run-name': (artifacts, { artifact, input }) => {
+      artifacts.push(artifact(input.receipts[0].artifact_name.replace(/-123-2$/, '-124-1'), JSON.stringify(input.receipts[0])));
+    },
+    'cross-run-metadata': (artifacts) => { receiptOf(artifacts).meta.workflow_run = { id: 124 }; },
+    expired: (artifacts) => { receiptOf(artifacts).meta.expired = true; },
+    'unknown-unit': (artifacts, { artifact }) => {
+      artifacts.push(artifact('pr-completeness-receipt-go-unknown-123-2', '{}'));
+    },
+    'malformed-name': (artifacts, { artifact }) => { artifacts.push(artifact('pr-completeness-receipt-go', '{}')); },
+    'multi-entry-zip': (artifacts, { input }) => {
+      artifacts[1].zip = zipReceipt(JSON.stringify(input.receipts[0]), { entries: 2 });
+    },
+    'wrong-entry-zip': (artifacts, { input }) => {
+      artifacts[1].zip = zipReceipt(JSON.stringify(input.receipts[0]), { name: 'steps.json' });
+    },
+    'truncated-zip': (artifacts) => { artifacts[1].zip = artifacts[1].zip.subarray(0, artifacts[1].zip.length - 1); },
+  };
+  const reasons = {
+    'duplicate-newest': /Expected one .+ receipt artifact from newest attempt 2, found 2/,
+    'future-attempt': /is from a future attempt/,
+    'cross-run-name': /belongs to another run/,
+    'cross-run-metadata': /belongs to another run/,
+    expired: /is expired/,
+    'unknown-unit': /names an unknown unit/,
+    'malformed-name': /Malformed receipt artifact name/,
+    'multi-entry-zip': /exactly one entry/,
+    'wrong-entry-zip': /must contain exactly receipt\.json/,
+    'truncated-zip': /lacks a plain end record/,
+  };
+  for (const [kind, alter] of Object.entries(cases)) {
+    const result = control.admit(() => {}, () => {}, (artifacts, helpers) => {
+      alter(artifacts, helpers);
+      // Keep digests truthful so the archive validation itself is exercised.
+      if (kind.endsWith('-zip')) {
+        artifacts[1].meta.digest = `sha256:${crypto.createHash('sha256').update(artifacts[1].zip).digest('hex')}`;
+      }
+    });
+    assert.equal(result.download.status, 1, `${kind}: ${result.download.stdout}`);
+    assert.match(result.download.stderr, reasons[kind], kind);
+    assert.equal(result.result, undefined, kind);
+  }
+  const occupied = control.admit((_, env) => { fs.mkdirSync(path.join(env.RUNNER_TEMP, 'pr-completeness-receipts')); });
+  assert.equal(occupied.download.status, 1, 'an existing receipt root must not be merged into');
+  assert.match(occupied.download.stderr, /EEXIST/);
+  assert.equal(occupied.result, undefined);
+});
+
+test('download paginates the run artifact listing and ignores non-receipt artifacts', (t) => {
+  const control = fixture(t);
+  const result = control.admit(() => {}, () => {}, (artifacts, { artifact }) => {
+    for (let i = 0; i < 150; i += 1) artifacts.unshift(artifact(`unrelated-${i}`, undefined));
+  });
+  assert.equal(result.download.status, 0, result.download.stderr);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.requests.includes('repos/microsoft/waza/actions/runs/123/artifacts?per_page=100&page=2'));
+  assert.equal(result.requests.filter((route) => route.endsWith('/zip')).length, result.input.receipts.length);
 });
