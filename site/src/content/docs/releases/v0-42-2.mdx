@@ -1,0 +1,78 @@
+---
+title: "Waza v0.42.2 candidate: patch release in preparation"
+description: An unpublished, unqualified draft of the v0.42.2 patch release notes, listing only fixes already merged to main.
+---
+
+**Candidate draft: not published, qualified or tagged.** Waza v0.42.2 has not
+been released. This page lists only fixes that have already merged to `main`;
+it does not claim that any open pull request has shipped. The final scope,
+source frontier and publication evidence will be recorded after the release
+blockers tracked in [#1140](https://github.com/microsoft/waza/issues/1140) are
+resolved. Until then, the current published release is
+[v0.42.1](../v0-42-1/); see the
+[release and download reference](../../reference/releases/).
+
+Waza v0.42.2 is a patch release that follows [v0.42.1](../v0-42-1/). It does
+not add a new evaluation mode or change result schemas.
+
+## Fixes merged to `main`
+
+- **Trigger probes report failed responses**
+  ([#1133](https://github.com/microsoft/waza/issues/1133),
+  [PR #1144](https://github.com/microsoft/waza/pull/1144)) - A probe whose
+  engine response reports failure without a Go error is now a probe error that
+  keeps its diagnostic and observed evidence. It is never counted as a true
+  negative or true positive.
+- **Trigger probes cancel only on the target skill**
+  ([#1134](https://github.com/microsoft/waza/issues/1134),
+  [PR #1144](https://github.com/microsoft/waza/pull/1144)) - Early
+  cancellation fires only when the target skill is invoked by exact name.
+  Unrelated skills let the probe continue, and invocations whose skill cannot
+  be identified produce an explicit incomplete-evidence error instead of an
+  inferred absence.
+- **Free-form tool arguments stay out of warning logs**
+  ([#1142](https://github.com/microsoft/waza/issues/1142),
+  [PR #1149](https://github.com/microsoft/waza/pull/1149)) - Valid string tool
+  arguments, such as `apply_patch` input, no longer produce warnings that
+  contain their full payload. Other projection failures are logged by tool name
+  and call ID only. Recorded tool events and transcripts are unchanged.
+- **Unconfirmed runtime cleanup is reported on Linux**
+  ([PR #1157](https://github.com/microsoft/waza/pull/1157)) - Waza tracks the
+  Copilot runtime child processes it can identify and reports cleanup as
+  unconfirmed when it cannot confirm their reap within its bounded wait. This
+  is a fail-closed mitigation for an upstream SDK cleanup gap
+  ([microsoft/copilot-sdk#2940](https://github.com/microsoft/copilot-sdk/issues/2940)),
+  not a guarantee that every child is identified or reaped. Windows and macOS
+  behavior is unchanged.
+
+## Development and release tooling
+
+These changes affect contributors and the release process, not the installed
+CLI:
+
+- The dashboard's development-only lint tooling resolves the `minimatch`
+  advisory
+  ([#927](https://github.com/microsoft/waza/issues/927),
+  [PR #1147](https://github.com/microsoft/waza/pull/1147)).
+- Adaptive-responder decision rejection has deterministic regression coverage
+  through the SDK runtime
+  ([PR #1150](https://github.com/microsoft/waza/pull/1150)).
+- A dispatchable workflow smokes already-published release assets on native
+  runners ([PR #1141](https://github.com/microsoft/waza/pull/1141)), and the
+  registry-sync step has a documented handoff when policy denies automated pull
+  request creation ([PR #1156](https://github.com/microsoft/waza/pull/1156)).
+- Pull request validation is more reliable on reruns and metadata edits
+  ([PR #1148](https://github.com/microsoft/waza/pull/1148),
+  [PR #1158](https://github.com/microsoft/waza/pull/1158),
+  [PR #1159](https://github.com/microsoft/waza/pull/1159)).
+
+## Source scope
+
+This draft covers fixes merged to `main` through commit
+`e7454d7c60cca8dacec5c66f006ca6168f1d7072`. Merged source is not evidence of
+candidate qualification or publication. Use the
+[source comparison](https://github.com/microsoft/waza/compare/v0.42.1...e7454d7c60cca8dacec5c66f006ca6168f1d7072)
+and [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md) for
+the complete change history.
+
+Read [Waza v0.42.1](../v0-42-1/) for the preceding release.
