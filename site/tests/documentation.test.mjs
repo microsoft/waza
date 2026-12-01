@@ -773,6 +773,8 @@ function claimsUnsupportedEvaluationPass(text) {
   const sentences = documentationSentences(text);
   const evaluationClaim = /\b(?:windows|linux|macos|authenticated|live|synthetic)\b/i;
   const evaluation = /\b(?:evaluation|live run|create\/resume)\b/i;
+  const authenticatedActivity = /\bauthenticated\b(?:\s+[\w/-]+){0,3}?\s+(?:checks?|tests?|runs?)\b/i;
+  const hasClaimContext = (text) => (evaluation.test(text) && evaluationClaim.test(text)) || authenticatedActivity.test(text);
   const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green)\b/i;
   const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not|never)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/gi;
   const referencedSuccess = /\b(?:it|(?:that|this)\s+(?:evaluation|run))\s+(?:(?:has|was|is|did|does|do)\s+)?(?:(?:\w+ly|also)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/i;
@@ -780,13 +782,40 @@ function claimsUnsupportedEvaluationPass(text) {
   return sentences.some((sentence, index) => {
     if (boundedEvidencePlatform(sentence)) return false;
     const positiveSentence = sentence.replace(negatedSuccess, '');
-    const hasEvaluationContext = evaluation.test(sentence) && evaluationClaim.test(sentence);
+    const hasEvaluationContext = hasClaimContext(sentence);
     const priorSentence = sentences[index - 1] ?? '';
-    const priorHasEvaluationContext = evaluation.test(priorSentence) && evaluationClaim.test(priorSentence);
+    const priorHasEvaluationContext = hasClaimContext(priorSentence);
     return success.test(positiveSentence)
       && (hasEvaluationContext || (priorHasEvaluationContext && referencedSuccess.test(positiveSentence)));
   });
 }
+
+test('authenticated check, test and run claims stay within recorded platform evidence', () => {
+  for (const claim of [
+    'Authenticated SDK checks passed on Windows arm64.',
+    'Authenticated Linux checks passed on a bare-metal host.',
+    'Authenticated SDK tests passed on Linux arm64.',
+    'Authenticated runs succeeded on macOS amd64.',
+    'Authenticated checks passed on native Linux amd64.',
+    'The authenticated SDK test passed on bare-metal Linux.',
+    'Authenticated runs passed on every supported platform.',
+  ]) {
+    assert.equal(claimsUnsupportedEvaluationPass(claim), true, `must reject: ${claim}`);
+  }
+  for (const statement of [
+    'Authenticated behavior on other architectures and bare-metal Linux has not been verified.',
+    'Authenticated SDK checks did not pass on Windows arm64.',
+    'The offline native smoke passed on every published target.',
+  ]) {
+    assert.equal(claimsUnsupportedEvaluationPass(statement), false, `must not reject: ${statement}`);
+  }
+  const changelog = hotfixChangelogEntry().replace(/\s+/g, ' ');
+  for (const platform of ['Windows amd64', 'macOS arm64', 'Linux amd64']) {
+    const [recorded] = boundedAuthenticatedEvidence(changelog, platform);
+    assert.ok(recorded, `CHANGELOG.md: recorded ${platform} evidence must remain accepted`);
+    assert.equal(claimsUnsupportedEvaluationPass(recorded), false, `recorded ${platform} evidence must remain accepted`);
+  }
+});
 
 function hotfixChangelogEntry() {
   const entry = read('CHANGELOG.md').match(/^## \[0\.42\.1\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)^## \[/m);
