@@ -705,7 +705,7 @@ const recordedAuthenticatedScopes = [
     os: /\bmacos\b/gi,
     osArch: /\bmacos arm64\b/gi,
     excluded: /\b(?:windows|linux|darwin|amd64|x64|x86(?:[_-]64)?|rosetta|every|all|any|cross-platform|platforms?)\b/i,
-    continuation: /^(?:macos|arm64|native|resume)$/i,
+    continuation: /^(?:macos|arm64|native|host|resume)$/i,
   },
   {
     // Containerized, not bare-metal; uninstrumented transcripts did not record session.resume (#1152).
@@ -722,9 +722,12 @@ const recordedAuthenticatedScopes = [
 function boundedEvidencePlatform(sentence) {
   const comments = [...sentence.matchAll(new RegExp(recordedObservationLink, 'g'))].map((match) => match[1]);
   if (comments.length === 0) return undefined;
-  return recordedAuthenticatedScopes.find(({ comments: recorded, scope, os, osArch, excluded }) =>
+  // The cited sentence may name only the scope terms its record also permits for a continuation.
+  const namedScope = sentence.match(continuationScopeTerm) ?? [];
+  return recordedAuthenticatedScopes.find(({ comments: recorded, scope, os, osArch, excluded, continuation }) =>
     comments.every((comment) => recorded.includes(comment))
     && scope.test(sentence)
+    && namedScope.every((term) => continuation.test(term))
     && (sentence.match(os) ?? []).length === (sentence.match(osArch) ?? []).length
     && !excluded.test(sentence))?.platform;
 }
@@ -763,10 +766,17 @@ function assertRecordedPlatformEvidence(text, label) {
       ['unscoped Linux', (sentence) => sentence.replaceAll('Linux amd64', 'Linux')],
       ['Linux arm64', (sentence) => sentence.replaceAll('Linux amd64', 'Linux arm64')],
       ['bare-metal host', (sentence) => sentence.replace('container', 'bare-metal host')],
+      ['added bare metal', (sentence) => sentence.replace('Debian 12 container', 'Debian 12 container and on bare metal')],
+      ['added Linux aarch64', (sentence) => sentence.replace('published Linux amd64', 'published Linux amd64 and aarch64')],
       ['unrecorded resume', (sentence) => sentence.replace('two-turn', 'two-turn create/resume')],
       ['every platform', (sentence) => sentence.replace('passed', 'passed on every platform')],
       ['mismatched record', (sentence) => sentence.replace('7294448575', '7293753050')],
     ]],
+    ...windows.map((observation) => [observation, [
+      ['added Windows aarch64', (sentence) => sentence.replace('published Windows amd64', 'published Windows amd64 and aarch64')],
+      ['added Windows x86', (sentence) => sentence.replace('published Windows amd64', 'published Windows amd64 and x86')],
+      ['Windows arm64', (sentence) => sentence.replaceAll('Windows amd64', 'Windows arm64')],
+    ]]),
   ]) {
     for (const continuation of [
       'Those checks passed on Windows arm64.',
