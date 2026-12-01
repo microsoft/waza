@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   avoiding broken superseded artifact blobs on reruns while rejecting missing,
   ambiguous or invalid current evidence without falling back (#1140).
 
+## [0.42.2] - Unreleased
+
+Preparation only; not published or qualified. Final merged scope, dated source
+frontier, and qualification/publication evidence will be recorded after the
+release blockers tracked in [#1140](https://github.com/microsoft/waza/issues/1140)
+are resolved. No unmerged fix is claimed in this placeholder.
+
 ## [0.42.1] - 2026-11-30
 
 Published November 30, 2026 from qualified tag commit `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`.
@@ -1395,7 +1402,8 @@ pip install waza
 - YAML escaping for regex patterns with backslashes
 - Progress bar now shows 100% on completion
 
-[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.1...HEAD
+[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.2...HEAD
+[0.42.2]: https://github.com/microsoft/waza/compare/v0.42.1...v0.42.2
 [0.42.1]: https://github.com/microsoft/waza/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/microsoft/waza/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/microsoft/waza/compare/v0.40.1...v0.41.0

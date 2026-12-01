@@ -732,7 +732,7 @@ func checkReleaseHandoff(jobs map[string]callerJob) error {
 	if smoke.Name != "Native package smoke" ||
 		smoke.Uses != "./.github/workflows/native-package-smoke.yml" || smoke.If != "" ||
 		!slices.Contains(smoke.Needs, "qualification") || !slices.Contains(smoke.Needs, "release-cli") ||
-		!slices.Contains(smoke.Needs, "release-extension") ||
+		!slices.Contains(smoke.Needs, "release-extension") || !slices.Contains(smoke.Needs, "registry-sync") ||
 		smoke.With["source_sha"] != "${{ github.sha }}" || smoke.With["package_revision"] != "" ||
 		smoke.With["version"] != "${{ needs.setup-version.outputs.version }}" ||
 		smoke.With["package_run_attempt"] != "${{ needs.qualification.outputs.evidence_run_attempt }}" ||
@@ -817,7 +817,8 @@ func TestReleaseSmokesExactPublishedPackages(t *testing.T) {
 	}
 	for _, mutation := range [][2]string{
 		{"uses: ./.github/workflows/native-package-smoke.yml", "uses: ./.github/workflows/release-validation.yml"},
-		{"needs: [setup-version, qualification, release-cli, release-extension]", "needs: [setup-version, release-cli, release-extension]"},
+		{"needs: [setup-version, qualification, release-cli, release-extension, registry-sync]", "needs: [setup-version, release-cli, release-extension, registry-sync]"},
+		{"needs: [setup-version, qualification, release-cli, release-extension, registry-sync]", "needs: [setup-version, qualification, release-cli, release-extension]"},
 		{"    uses: ./.github/workflows/native-package-smoke.yml\n    with:\n      source_sha: ${{ github.sha }}",
 			"    uses: ./.github/workflows/native-package-smoke.yml\n    with:\n      source_sha: main"},
 		{"      report_only: true", "      report_only: false"},
