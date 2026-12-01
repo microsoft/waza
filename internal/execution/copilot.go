@@ -1357,8 +1357,8 @@ func (e *CopilotEngine) forceStopClient(client CopilotClient) {
 	if !e.ownsClient {
 		return
 	}
-	if force, ok := client.(interface{ ForceStop() }); ok {
-		force.ForceStop()
+	if _, err := forceStopClient(client); err != nil {
+		slog.Warn("copilot force stop failed")
 	}
 }
 
