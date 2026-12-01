@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -19,6 +20,11 @@ import (
 )
 
 func collectModelTelemetry(t *testing.T) func() []map[string]any {
+	t.Helper()
+	return collectModelTelemetryAt(t, filepath.Join(t.TempDir(), "telemetry.json"))
+}
+
+func collectModelTelemetryAt(t *testing.T, settingsPath string) func() []map[string]any {
 	t.Helper()
 	var mu sync.Mutex
 	var bodies [][]byte
@@ -36,7 +42,7 @@ func collectModelTelemetry(t *testing.T) func() []map[string]any {
 	t.Cleanup(server.Close)
 	t.Cleanup(usagetelemetry.OverrideActivationForTesting(server.URL, server.Client(), true, false))
 	usagetelemetry.Start(usagetelemetry.Resolve(usagetelemetry.Inputs{
-		Getenv: func(string) string { return "" }, SettingsPath: filepath.Join(t.TempDir(), "telemetry.json"),
+		Getenv: func(string) string { return "" }, SettingsPath: settingsPath,
 		WorkDir: t.TempDir(),
 	}), "1.2.3")
 	t.Cleanup(func() { usagetelemetry.Shutdown(0) })
@@ -145,4 +151,53 @@ func TestMockExecutionDoesNotReportModelUsage(t *testing.T) {
 	require.Equal(t, "gpt-4.1", response.ModelID)
 	require.NoError(t, engine.Shutdown(t.Context()))
 	require.Empty(t, events())
+}
+
+func TestCopilotModelTelemetryCallbackDoesNotWaitForInstallationID(t *testing.T) {
+	settingsPath := filepath.Join(t.TempDir(), "telemetry.json")
+	events := collectModelTelemetryAt(t, settingsPath)
+	lock := settingsPath + ".lock"
+	require.NoError(t, os.WriteFile(lock, nil, 0o600), "another process holds the settings lock")
+	ctrl := gomock.NewController(t)
+	client := newClientMock(ctrl)
+	session := newSessionMock(ctrl)
+	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
+	client.EXPECT().DeleteSession(gomock.Any(), "session-contended")
+	session.EXPECT().SessionID().Return("session-contended").AnyTimes()
+	session.EXPECT().Disconnect()
+	var handlers []copilot.SessionEventHandler
+	session.EXPECT().On(gomock.Any()).DoAndReturn(func(h copilot.SessionEventHandler) func() {
+		handlers = append(handlers, h)
+		return func() {}
+	}).AnyTimes()
+	var slowest time.Duration
+	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
+			for _, model := range []string{"gpt-4.1", "gpt-4o", "gpt-4.1"} {
+				for _, handler := range handlers {
+					start := time.Now()
+					handler(copilot.SessionEvent{Data: &copilot.AssistantUsageData{Model: model}})
+					slowest = max(slowest, time.Since(start))
+				}
+			}
+			require.NoError(t, os.Remove(lock), "release before the worker's lock wait expires")
+			return nil, nil
+		})
+	engine := NewCopilotEngineBuilder("gpt-5.4", &CopilotEngineBuilderOptions{
+		NewCopilotClient: func(*copilot.ClientOptions) CopilotClient { return client },
+	}).Build()
+	require.NoError(t, engine.Initialize(t.Context()))
+	_, err := engine.Execute(usagetelemetry.WithModelRole(t.Context(), usagetelemetry.ModelRoleActor),
+		&ExecutionRequest{Message: "hello", NoSkills: true, SkipWorkspaceCapture: true})
+	require.NoError(t, err)
+	require.Less(t, slowest, 100*time.Millisecond, "callbacks must not wait on the 500ms settings lock")
+	require.NoError(t, engine.Shutdown(t.Context()))
+	got := events()
+	models := map[any]bool{}
+	for _, event := range got {
+		require.Equal(t, usagetelemetry.ModelRoleActor, event["model_role"])
+		models[event["model"]] = true
+	}
+	require.Len(t, got, 2, "pairs handed off under contention are delivered once after the lock is released")
+	require.True(t, models["gpt-4.1"] && models["gpt-4o"])
 }

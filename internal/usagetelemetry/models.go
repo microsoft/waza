@@ -43,19 +43,71 @@ func RecordModel(ctx context.Context, observed string) {
 	role, _ := ctx.Value(modelRoleKey{}).(string)
 	role = enumOr(role, "other", ModelRoleActor, ModelRoleJudge, ModelRoleResponder)
 	key := modelKey{model, role}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.models[key] {
+	c.modelMu.Lock()
+	defer c.modelMu.Unlock()
+	if c.modelsClosed || c.models[key] || c.modelsPending[key] {
 		return
 	}
-	if c.enqueueLocked(map[string]any{
-		"schema_version": "1.1", "event": "model_used",
-		"model": model, "model_role": role, "model_source": "sdk_assistant_usage",
-	}) {
-		if c.models == nil {
-			c.models = make(map[modelKey]bool)
+	// SDK callbacks must never wait for installation-ID file locks; the
+	// bounded worker does that and drops pairs when its buffer is full.
+	select {
+	case c.modelReq <- key:
+		c.modelsPending[key] = true
+	default:
+	}
+}
+
+// modelWorker serializes model events off the SDK callback path. A pair that
+// fails to enqueue is released so a later observation can retry it.
+func (c *client) modelWorker() {
+	defer close(c.modelDone)
+	for key := range c.modelReq {
+		ok := c.prepareInstallID()
+		c.mu.Lock()
+		ok = ok && c.enqueueLocked(map[string]any{
+			"schema_version": "1.1", "event": "model_used",
+			"model": key.model, "model_role": key.role, "model_source": "sdk_assistant_usage",
+		})
+		c.mu.Unlock()
+		c.modelMu.Lock()
+		delete(c.modelsPending, key)
+		if ok {
+			c.models[key] = true
 		}
-		c.models[key] = true
+		c.modelMu.Unlock()
+	}
+}
+
+// prepareInstallID initializes the installation ID without holding c.mu, so
+// a contended settings lock delays only this worker, never Shutdown or other
+// recorders waiting for the client.
+func (c *client) prepareInstallID() bool {
+	c.mu.Lock()
+	ready := c.policy.CI || c.idReady
+	c.mu.Unlock()
+	if ready {
+		return true
+	}
+	id, err := loadInstallID(c.policy.settingsPath)
+	if err != nil {
+		return false
+	}
+	c.mu.Lock()
+	if !c.idReady {
+		c.installID, c.idReady = id, true
+	}
+	c.mu.Unlock()
+	return true
+}
+
+// closeModels stops accepting model observations; the worker finishes
+// observations already handed off.
+func (c *client) closeModels() {
+	c.modelMu.Lock()
+	defer c.modelMu.Unlock()
+	if !c.modelsClosed {
+		c.modelsClosed = true
+		close(c.modelReq)
 	}
 }
 

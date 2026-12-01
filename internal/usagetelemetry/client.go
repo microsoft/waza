@@ -73,11 +73,20 @@ type client struct {
 	idReady   bool
 	queue     [][]byte
 	features  map[string]bool
-	models    map[modelKey]bool
 	stopping  bool
-	stop      chan struct{}
-	done      chan struct{}
-	cancel    context.CancelFunc
+
+	// modelMu guards model presence state only and is never held during I/O,
+	// so SDK callbacks never wait on installation-ID initialization.
+	modelMu       sync.Mutex
+	models        map[modelKey]bool
+	modelsPending map[modelKey]bool
+	modelsClosed  bool
+	modelReq      chan modelKey
+	modelDone     chan struct{}
+
+	stop   chan struct{}
+	done   chan struct{}
+	cancel context.CancelFunc
 }
 
 var (
@@ -107,8 +116,11 @@ func Start(p Policy, wazaVersion string) {
 	redirectless.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	ctx, cancel := context.WithCancel(context.Background())
 	active = &client{policy: p, version: normalizeVersion(wazaVersion), httpClient: &redirectless,
-		features: map[string]bool{}, stop: make(chan struct{}), done: make(chan struct{}), cancel: cancel}
+		features: map[string]bool{}, stop: make(chan struct{}), done: make(chan struct{}), cancel: cancel,
+		models: map[modelKey]bool{}, modelsPending: map[modelKey]bool{},
+		modelReq: make(chan modelKey, maxQueuedEvents), modelDone: make(chan struct{})}
 	go active.run(ctx)
+	go active.modelWorker()
 }
 
 // Active reports whether a collecting client is running in this process.
@@ -133,6 +145,7 @@ func discardPending() {
 }
 
 func (c *client) discard() {
+	c.closeModels()
 	c.mu.Lock()
 	c.stopping = true
 	c.queue = nil
@@ -240,7 +253,17 @@ func (c *client) ensureInstallID() bool {
 	if c.idReady {
 		return true
 	}
-	path := c.policy.settingsPath
+	id, err := loadInstallID(c.policy.settingsPath)
+	if err != nil {
+		return false
+	}
+	c.installID, c.idReady = id, true
+	return true
+}
+
+// loadInstallID loads or creates the persisted installation ID. It performs
+// file I/O under the cross-process settings lock and touches no client state.
+func loadInstallID(path string) (string, error) {
 	var id string
 	err := withSettingsLock(path, func() error {
 		s, err := LoadSettings(path)
@@ -259,11 +282,7 @@ func (c *client) ensureInstallID() bool {
 		id = s.InstallationID
 		return nil
 	})
-	if err != nil {
-		return false
-	}
-	c.installID, c.idReady = id, true
-	return true
+	return id, err
 }
 
 // stillPermitted re-reads persistent settings before delivery, so a disable or
@@ -286,12 +305,23 @@ func Shutdown(timeout time.Duration) {
 	if c == nil {
 		return
 	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	c.closeModels()
+	expired := false
+	select {
+	case <-c.modelDone:
+	case <-timer.C:
+		expired = true
+	}
 	c.mu.Lock()
 	c.stopping = true
 	close(c.stop)
 	c.mu.Unlock()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
+	if expired {
+		c.cancel()
+		return
+	}
 	select {
 	case <-c.done:
 	case <-timer.C:

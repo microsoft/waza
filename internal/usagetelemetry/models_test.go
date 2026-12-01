@@ -31,6 +31,7 @@ func TestModelPresencePrivacyAndDeduplication(t *testing.T) {
 	RecordModel(actor, "auto")
 	RecordModel(actor, " UNKNOWN ")
 	RecordModel(WithModelRole(context.Background(), "private-role"), "gpt-4.1")
+	settleModels(t)
 	RecordCommand("run", CommandSuccess, time.Second)
 	Shutdown(5 * time.Second)
 	events := collector.events(t)
@@ -69,6 +70,7 @@ func TestModelEventsRespectDenialAndRevocation(t *testing.T) {
 			Start(Resolve(Inputs{Getenv: env(values), SettingsPath: path, WorkDir: t.TempDir()}), "1.2.3")
 			t.Cleanup(func() { Shutdown(0) })
 			RecordModel(t.Context(), "gpt-4.1")
+			settleModels(t)
 			switch deny {
 			case "disable queued":
 				require.NoError(t, Disable(path))
@@ -120,4 +122,34 @@ func TestModelContractRejectsUnapprovedFieldsAndValues(t *testing.T) {
 		require.NoError(t, err)
 		require.Error(t, ValidateEvent(invalid))
 	}
+}
+
+// settleModels waits until handed-off model observations have been queued, so
+// tests can order them against later events and settings changes.
+func settleModels(t *testing.T) {
+	t.Helper()
+	c := current()
+	if c == nil {
+		return
+	}
+	require.Eventually(t, func() bool {
+		c.modelMu.Lock()
+		defer c.modelMu.Unlock()
+		return len(c.modelsPending) == 0
+	}, 5*time.Second, time.Millisecond)
+}
+
+func TestModelHandoffShutdownHonorsTimeoutUnderContention(t *testing.T) {
+	collector := newFakeCollector(t)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	writeFile(t, path+".lock", "")
+	Start(Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()}), "1.2.3")
+	t.Cleanup(func() { Shutdown(0) })
+	start := time.Now()
+	RecordModel(t.Context(), "gpt-4.1")
+	require.Less(t, time.Since(start), 100*time.Millisecond, "recording never waits on the settings lock")
+	Shutdown(50 * time.Millisecond)
+	require.Less(t, time.Since(start), 400*time.Millisecond, "shutdown does not wait past its timeout for the handoff")
+	require.Empty(t, collector.events(t))
 }
