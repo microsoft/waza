@@ -3,8 +3,8 @@ name: Go Build and Test
 on:
   push:
     branches: [ main, develop, dev, insider ]
-  # Base retargets rerun validation; body and title edits only record skipped,
-  # differently named checks so required results from the last push stand.
+  # Base retargets rerun validation. Body and title edits skip validation and
+  # re-report the required checks of the latest validation run on the same head.
   pull_request:
     types: [opened, synchronize, reopened, edited]
   # Inactive until workflow_dispatch is independently enabled on the default branch.
@@ -239,9 +239,6 @@ jobs:
       - name: Capture PR completeness receipt
         if: always() && github.event_name == 'pull_request'
         id: receipt
-        # A stale-base receipt failure must not fail this required check;
-        # admission still fails closed on the missing receipt.
-        continue-on-error: true
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
         run: |
@@ -350,7 +347,6 @@ jobs:
       - name: Capture PR completeness receipt
         if: always() && github.event_name == 'pull_request'
         id: receipt
-        continue-on-error: true
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
         run: |
@@ -426,9 +422,6 @@ jobs:
       - name: Capture PR completeness receipt
         if: always() && github.event_name == 'pull_request'
         id: receipt
-        # A stale-base receipt failure must not fail this required check;
-        # admission still fails closed on the missing receipt.
-        continue-on-error: true
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
         run: |
@@ -516,9 +509,6 @@ jobs:
       - name: Capture PR completeness receipt
         if: always() && github.event_name == 'pull_request'
         id: receipt
-        # A stale-base receipt failure must not fail this required check;
-        # admission still fails closed on the missing receipt.
-        continue-on-error: true
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
         run: |
@@ -599,9 +589,86 @@ jobs:
       dashboard, documentation, assurance, container, tools, runtime]
     if: ${{ always() && github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     uses: ./.github/workflows/pr-completeness-admission.yml
     with:
       pr_completeness_plan: ${{ needs.pr-scope.outputs.plan_artifact }}
       dependency_results: ${{ toJSON(needs) }}
+
+  # A body- or title-only edit still starts this workflow, and branch rules
+  # evaluate required checks from the newest run on the head. These jobs
+  # re-report each required check from the latest validation run of the same
+  # head, so missing, failed or unfinished validation stays a failure.
+  metadata-validation-wait:
+    name: PR metadata awaits validation
+    if: github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    outputs:
+      source_run_id: ${{ steps.attest.outputs.run_id }}
+      base_sha: ${{ steps.attest.outputs.base_sha }}
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Select the latest validation run on this head
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/pr-metadata-carry-forward.cjs select
+      - name: Download the source-bound validation plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.select.outputs.plan_artifact }}
+          run-id: ${{ steps.select.outputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/carry-forward-plan
+      - name: Attest the validated PR, head and base
+        id: attest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ steps.select.outputs.source_run_id }}
+          PLAN_ATTEMPT: ${{ steps.select.outputs.plan_attempt }}
+        run: node .github/scripts/pr-metadata-carry-forward.cjs attest "$RUNNER_TEMP/carry-forward-plan/plan.json"
+
+  metadata-carry-forward:
+    name: ${{ matrix.check }}
+    needs: [metadata-validation-wait]
+    if: ${{ always() && github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [Lint, ubuntu-latest, windows-latest, completeness / PR completeness]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Re-report the required check from current-head validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRED_CHECK: ${{ matrix.check }}
+          ATTESTED_RUN_ID: ${{ needs.metadata-validation-wait.outputs.source_run_id }}
+          ATTESTED_BASE_SHA: ${{ needs.metadata-validation-wait.outputs.base_sha }}
+        run: node .github/scripts/pr-metadata-carry-forward.cjs verify "$REQUIRED_CHECK"
