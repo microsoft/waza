@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offered; this is evidence on one fixture and model, not a confirmed root
   cause of every reported empty-answer failure (related to #1123). Rejected
   decision calls still fail the run, even when a stop or valid reply follows.
+  Denied tool attempts also fail the run even if a decision is recorded.
   `responder_stop` requires an explicit empty object (`{}`); missing, null,
   non-object and nonempty arguments are rejected as malformed.
 

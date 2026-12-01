@@ -257,6 +257,13 @@ func (c *Classifier) Classify(ctx context.Context, agentMessage string) (Decisio
 		emitRejectedDecisionTelemetry(ctx, rec, resp)
 		return Decision{}, fmt.Errorf("responder tool call invalid: %w", rec.err)
 	}
+	if resp != nil && len(resp.ToolPolicyDenials) > 0 {
+		violation := fmt.Errorf("responder execution failed: tool policy violation: %d tool call(s) denied", len(resp.ToolPolicyDenials))
+		if err != nil {
+			return Decision{}, fmt.Errorf("%v: %w", violation, err)
+		}
+		return Decision{}, violation
+	}
 	if err != nil {
 		if rec.set {
 			return rec.decision, nil

@@ -208,3 +208,77 @@ func TestResponderLoopPreservesExecutionFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestResponderLoopRejectsDeniedToolAfterDecision(t *testing.T) {
+	for _, phase := range []string{"initial", "resumed"} {
+		for _, deniedDecision := range []string{"responder_reply", "responder_stop"} {
+			t.Run(phase+"/"+deniedDecision, func(t *testing.T) {
+				r := newResponderTestRunner(t)
+				calls := 0
+				exec := responderExecutorFunc(func(_ context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+					calls++
+					require.NotNil(t, req.ToolPolicy)
+					require.False(t, req.ToolPolicy.IsAllowed("builtin:bash"))
+					if calls == 1 {
+						require.Empty(t, req.SessionID)
+					} else {
+						require.Equal(t, "responder-session", req.SessionID)
+					}
+
+					name := deniedDecision
+					if phase == "resumed" && calls == 1 {
+						name = "responder_reply"
+					}
+					require.True(t, req.ToolPolicy.IsAllowed("custom:"+name))
+					args := map[string]any{}
+					if name == "responder_reply" {
+						args["answer"] = "continue"
+					}
+					for _, tool := range req.Tools {
+						if tool.Name != name {
+							continue
+						}
+						_, err := tool.Handler(copilot.ToolInvocation{ToolName: name, Arguments: args})
+						require.NoError(t, err)
+						if phase == "resumed" && calls == 1 {
+							return &execution.ExecutionResponse{SessionID: "responder-session", Success: true}, nil
+						}
+						resp := &execution.ExecutionResponse{
+							SessionID:         "responder-session",
+							Success:           false,
+							ToolPolicyDenials: []execution.ToolPolicyDenial{{Tool: "bash", Kind: "shell", Reason: "not allowed"}},
+						}
+						if phase == "resumed" {
+							resp.ErrorMsg = "tool policy violation"
+						}
+						return resp, nil
+					}
+					t.Fatal("expected responder decision tool missing")
+					return nil, nil
+				})
+				r.newClassifier = func(cfg models.ResponderConfig, model string) responderClassifier {
+					return responder.New(exec, cfg, model)
+				}
+				run := r.executeRun(t.Context(), &models.TestCase{Stimulus: models.TaskStimulus{
+					Message: "question", Responder: &models.ResponderConfig{Instructions: "answer", MaxFollowups: 3},
+				}}, 1)
+				raw, err := json.Marshal(run)
+				require.NoError(t, err)
+				var saved models.RunResult
+				require.NoError(t, json.Unmarshal(raw, &saved))
+
+				expectedCalls := 1
+				if phase == "resumed" {
+					expectedCalls = 2
+				}
+				require.Equal(t, expectedCalls, calls)
+				require.Equal(t, models.StatusError, saved.Status)
+				require.NotNil(t, saved.Responder)
+				require.Equal(t, expectedCalls-1, saved.Responder.FollowupsSent)
+				require.Equal(t, models.ResponderOutcomeError, saved.Responder.Outcome)
+				require.Equal(t, "responder execution failed: tool policy violation: 1 tool call(s) denied", saved.Responder.Reason)
+				require.Equal(t, "responder error: "+saved.Responder.Reason, saved.ErrorMsg)
+			})
+		}
+	}
+}

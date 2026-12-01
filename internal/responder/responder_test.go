@@ -251,6 +251,23 @@ func TestClassifyDecisionPrecedence(t *testing.T) {
 	}
 }
 
+func TestClassifyPolicyDenialPreservesExecutionError(t *testing.T) {
+	exec := &fakeExecutor{
+		respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+			_, err := findTool(t, req.Tools, toolStop).Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
+			require.NoError(t, err)
+			return &execution.ExecutionResponse{
+				ToolPolicyDenials: []execution.ToolPolicyDenial{{Tool: "bash", Kind: "shell"}},
+			}, context.Canceled
+		},
+	}
+	classifier := New(exec, models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
+	decision, err := classifier.Classify(t.Context(), "Synthetic question?")
+	require.Equal(t, Decision{}, decision)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "tool policy violation: 1 tool call(s) denied")
+}
+
 // A rejected call always fails the classification, whatever order the
 // handlers run in and whether or not a valid decision accompanies it.
 func TestClassifyRejectedDecisionCallIsOrderIndependent(t *testing.T) {
