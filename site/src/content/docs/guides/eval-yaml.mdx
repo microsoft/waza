@@ -991,6 +991,15 @@ Each successful decision tool ends the responder's classification turn without
 another model round. This does not discard conflicting calls that were already
 issued: multiple decisions in one classification still fail the run.
 
+A malformed decision call, such as `responder_reply` with an empty answer, is
+rejected and never becomes a decision. It fails the classification even if the
+responder model later issues a valid decision: the decision tool callback does
+not identify the model response that issued the call, so the responder does not
+yet distinguish a retry from part of the same parallel batch. (The session event
+stream does record each call's turn and tool-call ID.) The run reports the
+rejection, for example
+`responder tool call invalid: responder_reply called with empty answer`.
+
 #### Complete multi-turn example
 
 Choose **scripted follow-ups** when the next user messages are known in advance.
