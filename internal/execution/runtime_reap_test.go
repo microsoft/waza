@@ -1,0 +1,55 @@
+package execution
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"strconv"
+)
+
+const (
+	fakeStdioRuntimeEnv     = "WAZA_TEST_STDIO_RUNTIME"
+	fakeStdioRuntimePIDFile = "WAZA_TEST_STDIO_RUNTIME_PID_FILE"
+	fakeStdioRuntimeHang    = "WAZA_TEST_STDIO_RUNTIME_HANG"
+)
+
+// runFakeStdioRuntime lets the test binary act as a spawned stdio runtime:
+// it completes the SDK handshake and, in hang mode, ignores stdin closure so
+// only a kill ends it.
+func runFakeStdioRuntime() int {
+	if path := os.Getenv(fakeStdioRuntimePIDFile); path != "" {
+		if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			return 3
+		}
+	}
+	reader := bufio.NewReader(os.Stdin)
+	for {
+		body, err := readTestRPCFrame(reader)
+		if err != nil {
+			if os.Getenv(fakeStdioRuntimeHang) == "1" {
+				select {}
+			}
+			return 0
+		}
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(body, &req) != nil {
+			return 2
+		}
+		if len(req.ID) == 0 {
+			continue
+		}
+		result := map[string]any{}
+		switch req.Method {
+		case "connect":
+			result = map[string]any{"ok": true, "protocolVersion": 4, "version": "offline-stdio"}
+		case "auth.getStatus":
+			result = map[string]any{"isAuthenticated": true}
+		}
+		if writeTestRPCFrame(os.Stdout, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}) != nil {
+			return 2
+		}
+	}
+}

@@ -14,6 +14,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv(fakeStdioRuntimeEnv) == "1" {
+		os.Exit(runFakeStdioRuntime())
+	}
 	if os.Getenv("WAZA_REJECT_COPILOT_PROCESS") == "1" {
 		os.Exit(125)
 	}

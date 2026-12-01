@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/copilot-sdk/go/v2/rpc"
@@ -55,8 +56,10 @@ type CopilotClient interface {
 }
 
 func newCopilotClient(clientOptions *copilot.ClientOptions) CopilotClient {
+	clientOptions, owner := withRuntimeOwner(clientOptions)
 	return &copilotClientWrapper{
 		inner: copilot.NewClient(clientOptions),
+		owner: owner,
 	}
 }
 
@@ -67,8 +70,16 @@ func NewOwnedCopilotClient(clientOptions *copilot.ClientOptions) CopilotClient {
 	return newCopilotClient(clientOptions)
 }
 
+// copilotClientWrapper also confirms that a spawned runtime has been reaped
+// before Stop or ForceStop returns. SDK ForceStop kills the child without
+// joining its reaper, so a process could otherwise exit with the child
+// unreaped.
 type copilotClientWrapper struct {
 	inner *copilot.Client
+	owner string
+
+	runtimeMu sync.Mutex
+	runtime   *runtimeReap
 }
 
 func (w *copilotClientWrapper) CreateSession(ctx context.Context, config *copilot.CreateSessionOptions) (CopilotSession, error) {
@@ -92,15 +103,27 @@ func (w *copilotClientWrapper) ResumeSessionWithOptions(ctx context.Context, ses
 }
 
 func (w *copilotClientWrapper) Start(ctx context.Context) error {
-	return w.inner.Start(ctx)
+	if err := w.inner.Start(ctx); err != nil {
+		return err
+	}
+	w.trackRuntime(true)
+	return nil
 }
 
 func (w *copilotClientWrapper) Stop() error {
-	return w.inner.Stop()
+	w.trackRuntime(false)
+	err := w.inner.Stop()
+	return errors.Join(err, w.awaitRuntime())
 }
 
+// ForceStop has no error result; a reap failure is retained and reported by
+// the owning engine's subsequent Stop.
 func (w *copilotClientWrapper) ForceStop() {
+	w.trackRuntime(false)
 	w.inner.ForceStop()
+	if err := w.awaitRuntime(); err != nil {
+		slog.Debug("copilot runtime was not confirmed reaped after force stop", "error", err)
+	}
 }
 
 func (w *copilotClientWrapper) GetAuthStatus(ctx context.Context) (*copilot.GetAuthStatusResponse, error) {
