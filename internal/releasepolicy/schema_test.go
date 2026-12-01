@@ -125,3 +125,58 @@ func TestPublishedReleaseSchemas(t *testing.T) {
 		}
 	}
 }
+
+// TestReleaseV1ResultsOmitPartialGraderEvidence keeps unscored partial grader
+// evidence (#1114) outside the published closed release 1.0 schema.
+func TestReleaseV1ResultsOmitPartialGraderEvidence(t *testing.T) {
+	var schemaDoc any
+	if err := json.Unmarshal([]byte(schemas.ReleaseArtifactsSchemaJSON), &schemaDoc); err != nil {
+		t.Fatal(err)
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource("release.json", schemaDoc); err != nil {
+		t.Fatal(err)
+	}
+	rowSchema, err := compiler.Compile("release.json#/$defs/releasepolicy_ActualRunRow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial := map[string]models.GraderResults{"completed": {Name: "completed", Passed: true, Score: 1, Weight: 1}}
+	row := ActualRunRow{Run: models.RunResult{RunNumber: 1, Status: models.StatusError, ErrorMsg: "running graders: broken",
+		Validations: map[string]models.GraderResults{}, PartialValidations: partial,
+		Checkpoints: []models.CheckpointOutcome{{AfterTurn: 1, Status: models.StatusError, PartialValidations: partial}}}}
+	toValue := func(v any) any {
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var value any
+		if err := json.Unmarshal(data, &value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	if err := rowSchema.Validate(toValue(row)); err == nil {
+		t.Fatal("closed release 1.0 schema admitted partial_validations; the field must not enter the versioned contract")
+	}
+	data, err := json.Marshal(Results{Version: Version, Rows: []ActualRunRow{row}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var results struct {
+		Rows []json.RawMessage `json:"rows"`
+	}
+	if err := json.Unmarshal(data, &results); err != nil {
+		t.Fatal(err)
+	}
+	var exported any
+	if err := json.Unmarshal(results.Rows[0], &exported); err != nil {
+		t.Fatal(err)
+	}
+	if err := rowSchema.Validate(exported); err != nil {
+		t.Fatalf("release 1.0 projection must satisfy the published schema: %v", err)
+	}
+	if row.Run.PartialValidations == nil || row.Run.Checkpoints[0].PartialValidations == nil {
+		t.Fatal("release projection mutated the source run")
+	}
+}

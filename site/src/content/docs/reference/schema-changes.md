@@ -110,6 +110,38 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
 
 ## Changelog
 
+### Partial grader evidence (additive results 1.9, #1114)
+
+- When an operational grader error stops grading after earlier graders
+  completed, the run keeps those completed results in optional
+  `tasks[].runs[].partial_validations`, keyed by grader name like
+  `validations`. Checkpoint errors use
+  `tasks[].runs[].checkpoints[].partial_validations`; their `validations`
+  still holds only the synthetic `_checkpoint_error` entry. A later final
+  grader error keeps the run's checkpoint outcomes, including their partial
+  results.
+- Partial results are incomplete evidence and are never scored. The run stays
+  `error` with an empty `validations` map, keeps exit code `2`, and is not
+  retried. The erroring and remaining graders are absent, not synthesized.
+  Scores, pass rates, baselines and comparisons are unchanged for readers that
+  ignore the field.
+- The field is omitted when no grader completed or when grading finished.
+  Regrading clears partial results from the source run, including its
+  checkpoint outcomes (which are not regraded), later runs it does not
+  regrade after an error, and selected tasks a mechanical grader stop leaves
+  ungraded, and records only its own. Tasks outside the `--task` selection are
+  saved unchanged. Native
+  text-primitive records reject the field because they cannot certify extra
+  capture evidence. Release-policy `1.0` results artifacts omit it, keeping
+  the published closed `release-artifacts-1.0` schema unchanged, like
+  `infrastructure_diagnostic` (#1060).
+- The dashboard API exposes the first run's run-level partial results as
+  `partialGraderResults` beside an empty `graderResults`, and the run detail
+  view labels them unscored. Checkpoint partial results and later runs are
+  not projected in the dashboard; read them from `results.json`.
+- This is an optional addition under writer `1.9`, not a version bump or a
+  migration. Results written before this change never contain the field.
+
 ### Pairwise baseline summaries (additive results 1.9, v0.42.0 source)
 
 - With `waza run --baseline` and pairwise prompt grading, a task's optional
@@ -359,6 +391,20 @@ Requires a build containing fix #898; not in published v0.41.0.
 - Added optional `checkpoints[]` to task YAML for per-turn graders (`after_turn`, `graders`, `on_failure`). Backward-compatible: 1.0 task files load unchanged.
 - Added optional `checkpoints[]` to `results.json` task results, recording per-turn grader outcomes.
 - Added optional `runs[].tool_events[]` array to `results.json` (issue #366). Each entry captures one tool call with `turn`, `sequence`, `tool_call_id`, `tool_name`, `args`, `result`, `success`, `error`, and `duration_ms`. The legacy `session_digest.tool_calls` field is preserved.
+- `args` preserves the recorded JSON shape, including free-form strings such as
+  an `apply_patch` patch. The transcript retains the same original arguments.
+  The legacy typed `session_digest.tool_calls[].arguments` projection does not
+  invent object fields for free-form tools; empty typed fields are not evidence
+  that the original arguments were empty. Valid strings produce no format warning;
+  other projection failures log tool identity without argument values or decoder
+  error text. Structured arguments keep their existing best-effort projection,
+  including successfully decoded known fields such as `path` when another field
+  is invalid. The digest does not serialize unknown tool-specific keys;
+  `tool_constraint` regrading reads that digest, not the canonical argument bag,
+  so unknown-key constraints can differ between live and saved-result grading.
+  This pre-existing limitation is tracked in [#1153](https://github.com/microsoft/waza/issues/1153).
+  Original arguments remain recorded in `tool_events[].args`.
+  This logging protection does not redact saved artifacts.
 - Bumped `results.json` `schemaVersion` default to `1.1`. Readers accept `1.0` and `1.1` interchangeably (same major).
 
 ### 1.0
