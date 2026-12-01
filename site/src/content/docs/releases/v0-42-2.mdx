@@ -13,9 +13,41 @@ resolved. Until then, the current published release is
 [release and download reference](../../reference/releases/).
 
 Waza v0.42.2 is a patch release that follows [v0.42.1](../v0-42-1/). It does
-not add a new evaluation mode or change result schemas.
+not add a new evaluation mode or bump the results writer version. It adds one
+optional results `1.9` field, `partial_validations`, and changes the shape of
+opt-in OpenTelemetry traces; see the notes below.
 
 ## Fixes merged to `main`
+
+- **Completed grader results are kept as unscored partial evidence**
+  ([#1114](https://github.com/microsoft/waza/issues/1114),
+  [PR #1151](https://github.com/microsoft/waza/pull/1151)) - When an
+  operational grader error stops grading after earlier graders completed, those
+  results are saved in the run's optional `partial_validations` map, and
+  checkpoint errors do the same. The run stays `error` with an empty
+  `validations` map and exit code `2`. Partial results are never scored or
+  counted toward pass/fail, and blocked graders are absent rather than
+  synthesized. `waza grade` records only what it grades itself. Release-policy
+  `1.0` artifacts omit the field. The dashboard run detail labels run-level
+  partial results as unscored. See
+  [schema changes](../../reference/schema-changes/).
+- **Trace timing, usage scope and payloads reflect observed evidence**
+  ([#1099](https://github.com/microsoft/waza/issues/1099),
+  [#1100](https://github.com/microsoft/waza/issues/1100),
+  [PR #1145](https://github.com/microsoft/waza/pull/1145)) - With tracing
+  enabled, a turn span covers only the actor execution. Tool-call spans need
+  an unambiguous, ordered SDK start and completion pair; anything else becomes
+  an untimed observation. Model usage is exported as
+  `waza.model_observation` events rather than synthesized model-call spans.
+  `waza.usage` events carry session deltas with explicit state, scope, provider
+  and premium-request-cost units, and they never repair missing values into
+  zero. Grading and checkpoint phases have their own spans. Free-form tool
+  arguments are hashed or exported from the raw SDK event. **Compatibility:**
+  this intentionally changes the opt-in trace shape. Queries that sum
+  `waza.model_call` usage or use `waza.usage.premium_requests` must move to
+  the `waza.usage` event deltas. Saved artifacts, dashboard billing and
+  `waza runner telemetry` are unchanged, and tracing remains off by default.
+  See the [OpenTelemetry guide](../../guides/otel/).
 
 - **Trigger probes report failed responses**
   ([#1133](https://github.com/microsoft/waza/issues/1133),
@@ -53,7 +85,11 @@ CLI:
 - The dashboard's development-only lint tooling resolves the `minimatch`
   advisory
   ([#927](https://github.com/microsoft/waza/issues/927),
-  [PR #1147](https://github.com/microsoft/waza/pull/1147)).
+  [PR #1147](https://github.com/microsoft/waza/pull/1147)), and its
+  development-only `cross-spawn` dependency is updated to 7.1.2 to resolve a
+  Dependabot advisory
+  ([PR #1160](https://github.com/microsoft/waza/pull/1160)). Neither package
+  is bundled into the dashboard.
 - Adaptive-responder decision rejection has deterministic regression coverage
   through the SDK runtime
   ([PR #1150](https://github.com/microsoft/waza/pull/1150)).
@@ -69,9 +105,9 @@ CLI:
 ## Source scope
 
 This draft covers fixes merged to `main` through commit
-`e7454d7c60cca8dacec5c66f006ca6168f1d7072`. Merged source is not evidence of
+`a9f7cc0f24cba2f8f4115179d4711d787ba741b9`. Merged source is not evidence of
 candidate qualification or publication. Use the
-[source comparison](https://github.com/microsoft/waza/compare/v0.42.1...e7454d7c60cca8dacec5c66f006ca6168f1d7072)
+[source comparison](https://github.com/microsoft/waza/compare/v0.42.1...a9f7cc0f24cba2f8f4115179d4711d787ba741b9)
 and [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md) for
 the complete change history.
 
