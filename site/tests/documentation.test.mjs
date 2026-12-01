@@ -709,7 +709,7 @@ const recordedAuthenticatedScopes = [
     scope: /^(?=.*\bpublished Linux amd64\b)(?=.*\bcontainer\b)/i,
     os: /\blinux\b/gi,
     osArch: /\blinux amd64\b/gi,
-    excluded: /\b(?:windows|macos|darwin|arm64|every|all|any|cross-platform|platforms?|bare-metal)\b|resume/i,
+    excluded: /\b(?:windows|macos|darwin|arm64|every|all|any|cross-platform|platforms?|native|bare-metal)\b|resume/i,
   },
 ];
 
@@ -788,16 +788,17 @@ function claimsUnsupportedEvaluationPass(text) {
   const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/gi;
   const referencedSuccess = /\b(?:it|they|(?:(?:that|this|the|these|those)|(?:all|both|every|each)(?:\s+of)?(?:\s+(?:the|these|those))?)\s+(?:evaluations?|runs?|checks?|tests?))\s+(?:(?:has|have|was|were|is|are|did|does|do)\s+)?(?:been\s+)?(?:(?:\w+ly|also|all|each)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/i;
 
-  // A continuation of recorded evidence may not introduce its own platform, architecture or host scope.
-  const continuationScope = /\b(?:windows|linux|macos|darwin|arm64|amd64|aarch64|x64|x86(?:_64)?|native|bare-metal|hosts?|platforms?|architectures?|operating systems?)\b/i;
-
   return sentences.some((sentence, index) => {
     if (boundedEvidencePlatform(sentence)) return false;
     const positiveSentence = sentence.replace(negatedSuccess, '');
     const hasEvaluationContext = hasClaimContext(sentence);
     const priorSentence = sentences[index - 1] ?? '';
+    const priorPlatform = boundedEvidencePlatform(priorSentence);
+    // Remove only the reference/predicate so quantifiers like "All checks passed" do not widen scope.
+    const continuationWithinRecordedScope = priorPlatform
+      && boundedEvidencePlatform(`${priorSentence} ${positiveSentence.replace(referencedSuccess, '')}`) === priorPlatform;
     const priorHasEvaluationContext = hasClaimContext(priorSentence)
-      && (!boundedEvidencePlatform(priorSentence) || continuationScope.test(positiveSentence));
+      && !continuationWithinRecordedScope;
     return success.test(positiveSentence)
       && (hasEvaluationContext || (priorHasEvaluationContext && referencedSuccess.test(positiveSentence)));
   });
@@ -853,6 +854,16 @@ test('authenticated check, test and run claims stay within recorded platform evi
     assert.ok(recorded, `CHANGELOG.md: recorded ${platform} evidence must remain accepted`);
     assert.equal(claimsUnsupportedEvaluationPass(recorded), false, `recorded ${platform} evidence must remain accepted`);
     assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed.`), false, `recorded ${platform} continuation must remain accepted`);
+    const sameScope = platform === 'Linux amd64'
+      ? 'Linux amd64 in a Debian 12 container on Docker Desktop'
+      : platform;
+    for (const subject of ['Those checks', 'All checks', 'Both tests', 'Every test', 'Each run']) {
+      const continuation = `${subject} passed on ${sameScope}.`;
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${continuation}`), false, `recorded ${platform} same-scope continuation must remain accepted: ${continuation}`);
+    }
+    if (platform === 'macOS arm64') {
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed on native macOS arm64.`), false, 'native macOS arm64 repeats the recorded environment');
+    }
     for (const continuation of [
       'Those checks passed on Windows arm64.',
       'Those checks passed on macOS amd64.',
@@ -860,6 +871,8 @@ test('authenticated check, test and run claims stay within recorded platform evi
       'Those checks passed on bare-metal Linux.',
     ]) {
       assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${continuation}`), true, `recorded ${platform} continuation must not widen scope: ${continuation}`);
+      const negated = continuation.replace('passed', 'did not pass');
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${negated}`), false, `recorded ${platform} negated continuation must remain accepted: ${negated}`);
     }
   }
 });
