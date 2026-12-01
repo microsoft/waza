@@ -265,10 +265,17 @@ test('producer capture failures reject older valid receipts without forbidding p
   const sources = ['go-ci.yml', 'go-native-shards.yml', 'go-remaining-shards.yml'];
   const captures = sources.flatMap((file) => {
     const source = fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8').replace(/\r\n/g, '\n');
-    return [...source.matchAll(/^      - name: Capture PR completeness receipt\n([\s\S]+?)(?=^      - name: Upload PR completeness receipt$)/gm)]
-      .map((match) => ({ file, source: match[1] }));
+    return [...source.matchAll(/^      - name: Capture PR completeness receipt\n([\s\S]+?)^      - name: Upload PR completeness receipt\n        if: (.+)$/gm)]
+      .map((match) => ({ file, source: match[1], uploadIf: match[2] }));
   });
   assert.equal(captures.length, 6, 'exercise every production Go capture block');
+  // The production caller hands every producer job result to admission.
+  const goCI = fs.readFileSync(path.join(root, '.github/workflows/go-ci.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const caller = goCI.match(/^  completeness:\n    needs: \[([^\]]+)\][\s\S]+?^      dependency_results: (.+)$/m);
+  assert.ok(caller, 'go-ci.yml must call admission from its completeness job');
+  const callerNeeds = caller[1].split(',').map((name) => name.trim());
+  assert.equal(caller[2], '${{ toJSON(needs) }}');
+  assert.match(admissionWorkflow.replace(/\r\n/g, '\n'), /^          WAZA_COMPLETENESS_NEEDS: \$\{\{ inputs\.dependency_results \}\}$/m);
   for (const [index, capture] of captures.entries()) {
     const script = capture.source.match(/^        run: \|\n([\s\S]+)$/m)?.[1].replace(/^          /gm, '');
     assert.ok(script, `${capture.file} must execute its actual capture commands`);
@@ -282,6 +289,8 @@ test('producer capture failures reject older valid receipts without forbidding p
         unit.startsWith('linux-remaining-') ? 'linux-remaining-shards' :
           unit === 'linux' ? 'build-and-test' : unit === 'windows' ? 'build-and-test-windows' : unit;
       assert.ok(Object.hasOwn(control.needs, dependency));
+      assert.ok(callerNeeds.includes(dependency), `completeness must receive ${dependency}'s result`);
+      assert.equal(capture.uploadIf, "always() && steps.receipt.outcome == 'success'", 'a failed capture must not upload');
       const steps = Object.fromEntries(contracts.go.units[unit].map((id) =>
         [id, { outcome: 'success', conclusion: 'success' }]));
       steps.checkout.outputs = { commit: control.plan.source.tested_sha };
@@ -316,9 +325,14 @@ test('producer capture failures reject older valid receipts without forbidding p
       assert.match(failed.execution.stderr, /PR completeness:/, 'failure must come from the real capture interpreter');
       assert.throws(() => JSON.parse(fs.readFileSync(failed.receiptFile)), SyntaxError,
         'failed capture must not produce a usable new receipt');
-      // Model Actions' step-to-job conclusion boundary from the production YAML;
-      // selection and admission below execute their real workflow commands.
-      const producerResult = /^        continue-on-error: (?!false$).+$/m.test(capture.source) ? 'success' : 'failure';
+      // Derive the job result from the real capture exit status using Actions'
+      // step semantics: a failed step fails its job unless continue-on-error
+      // is set. The upload guard above skips the failed receipt, so admission
+      // sees only the older receipt plus this producer result.
+      const captureOutcome = failed.execution.status === 0 ? 'success' : 'failure';
+      const tolerated = /^        continue-on-error: (?!false$).+$/m.test(capture.source);
+      const producerResult = captureOutcome === 'failure' && !tolerated ? 'failure' : 'success';
+      assert.equal(producerResult, 'failure', `${capture.file}/${unit} capture failure must fail its producer job`);
       const rejected = admit(producerResult);
       assert.equal(rejected.status, 1, `${capture.file}/${unit} must not hide a failed capture behind an older receipt`);
       assert.equal(rejected.result.passed, false);
