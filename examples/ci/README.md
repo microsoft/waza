@@ -108,7 +108,7 @@ The `waza run` command uses exit codes to indicate success or failure:
 |-----------|---------|-------------------|
 | `0` | All tests passed | Workflow succeeds ✅ |
 | `1` | One or more tests failed | Workflow fails ❌ |
-| `2` | Configuration error | Workflow fails ❌ |
+| `2` | Configuration or runtime error (invalid spec, missing files, or an operational execution/grader error) | Workflow fails ❌ |
 
 This enables proper CI/CD integration - if tests fail, the workflow will fail, preventing merges or deployments.
 
