@@ -153,9 +153,15 @@ func (w *copilotClientWrapper) Stop() error {
 		defer timer.Stop()
 		select {
 		case err := <-done:
+			if errors.Is(err, ErrRuntimeReapUnconfirmed) {
+				return errors.Join(err, w.forceStop(false))
+			}
 			return err
 		case <-timer.C:
-			return w.markReapUnconfirmed("stop did not settle before the cleanup deadline")
+			w.markReapUnconfirmed("stop did not settle before the cleanup deadline")
+			err := w.reapFailure()
+			slog.Warn("copilot runtime cleanup was not confirmed after stop", "error", err)
+			return errors.Join(err, w.forceStop(false))
 		}
 	}
 	return w.stop()
@@ -170,13 +176,19 @@ func (w *copilotClientWrapper) stop() error {
 // ForceStop bounds caller waiting; cleanup may continue after an unconfirmed
 // timeout and never clears that failure.
 func (w *copilotClientWrapper) ForceStop() error {
+	return w.forceStop(true)
+}
+
+func (w *copilotClientWrapper) forceStop(waitForStart bool) error {
 	if w.owner == "" || !runtimeReapSupported {
 		w.inner.ForceStop()
 		return nil
 	}
 	done := make(chan error, 1)
 	go func() {
-		w.awaitStartSettled()
+		if waitForStart {
+			w.awaitStartSettled()
+		}
 		w.trackRuntime(false)
 		w.inner.ForceStop()
 		err := errors.Join(w.awaitRuntime(), w.reapFailure())
@@ -191,7 +203,8 @@ func (w *copilotClientWrapper) ForceStop() error {
 	case err := <-done:
 		return err
 	case <-timer.C:
-		err := w.markReapUnconfirmed("force stop did not settle before the cleanup deadline")
+		w.markReapUnconfirmed("force stop did not settle before the cleanup deadline")
+		err := w.reapFailure()
 		slog.Warn("copilot runtime was not confirmed reaped after force stop", "error", err)
 		return err
 	}

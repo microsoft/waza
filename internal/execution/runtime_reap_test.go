@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"strconv"
+	"time"
 )
 
 const (
@@ -29,7 +30,9 @@ func runFakeStdioRuntime() int {
 		body, err := readTestRPCFrame(reader)
 		if err != nil {
 			if os.Getenv(fakeStdioRuntimeHang) == "1" {
-				select {}
+				for {
+					time.Sleep(time.Hour)
+				}
 			}
 			return 0
 		}

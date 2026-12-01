@@ -105,6 +105,23 @@ func TestStoppedOwnedRuntimeIsReapedBeforeReturn(t *testing.T) {
 	require.True(t, childReaped(t, pid))
 }
 
+func TestGracefulStopDeadlineForcesOwnedRuntimeBeforeShutdownReturns(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	pidFile := filepath.Join(t.TempDir(), "runtime.pid")
+	engine := ownedStdioEngine(t, exe, pidFile, "1")
+	t.Cleanup(func() { engine.ForceStopRunnerText() })
+	require.NoError(t, engine.Initialize(t.Context()))
+	pid := readRuntimePID(t, pidFile)
+	require.False(t, childReaped(t, pid))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.Error(t, engine.Shutdown(ctx))
+	require.NoError(t, ctx.Err(), "cleanup must finish inside the runner shutdown bound")
+	require.True(t, childReaped(t, pid), "the owned runtime was still alive or unreaped after shutdown")
+}
+
 // The confirmation never reaps: with no other waiter it reports a bounded
 // failure, and the real owner can still collect the exit status afterwards.
 func TestOwnedRuntimeWaitNeverStealsReap(t *testing.T) {
@@ -474,7 +491,9 @@ func TestStartedRuntimeReplacesStaleRecordWhenLocatorMisses(t *testing.T) {
 	t.Setenv(fakeStdioRuntimeEnv, "1")
 	t.Setenv(fakeStdioRuntimeHang, "1")
 	t.Setenv(fakeStdioRuntimePIDFile, pidFile)
-	client := newCopilotClient(&copilot.ClientOptions{Mode: copilot.ModeCodingAgent, Runtime: copilot.SpawnedStdioConnection{Path: exe}}).(*copilotClientWrapper)
+	created := newCopilotClient(&copilot.ClientOptions{Mode: copilot.ModeCodingAgent, Runtime: copilot.SpawnedStdioConnection{Path: exe}})
+	client, ok := created.(*copilotClientWrapper)
+	require.True(t, ok)
 	t.Cleanup(func() { _ = client.ForceStop() })
 
 	stale := &runtimeReap{owned: linuxOwnedRuntime{pid: math.MaxInt32, start: "1"}}
@@ -499,13 +518,16 @@ func TestStartedRuntimeReplacesStaleRecordWhenLocatorMisses(t *testing.T) {
 	awaitResult(t, attempt.returned, "SDK Start")
 	unblock()
 	require.NoError(t, awaitResult(t, started, "Start"))
+	require.False(t, attempt.located.Load(), "the test must exercise the post-Start fallback")
 	pid := readRuntimePID(t, pidFile)
 	client.runtimeMu.Lock()
 	tracked := append([]*runtimeReap(nil), client.runtimes...)
 	client.runtimeMu.Unlock()
 	require.Len(t, tracked, 2)
 	require.Same(t, stale, tracked[0])
-	require.Equal(t, pid, tracked[1].owned.(linuxOwnedRuntime).pid)
+	owned, ok := tracked[1].owned.(linuxOwnedRuntime)
+	require.True(t, ok)
+	require.Equal(t, pid, owned.pid)
 	require.NoError(t, client.ForceStop())
 	require.True(t, childReaped(t, pid))
 }

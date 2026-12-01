@@ -258,7 +258,8 @@ func (c *startupClient) waitStop(bounded bool) error {
 	case <-timer.C:
 		err := errors.New("copilot client startup cleanup exceeded 2s; client must unblock Start on cancellation or ForceStop")
 		if owned, ok := c.CopilotClient.(*copilotClientWrapper); ok {
-			return errors.Join(err, owned.markReapUnconfirmed("startup cleanup exceeded its deadline"))
+			owned.markReapUnconfirmed("startup cleanup exceeded its deadline")
+			return errors.Join(err, owned.reapFailure())
 		}
 		return err
 	}

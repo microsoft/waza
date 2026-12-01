@@ -126,16 +126,15 @@ func (w *copilotClientWrapper) trackRuntime(started bool) bool {
 	return owned != nil && err == nil
 }
 
-func (w *copilotClientWrapper) markReapUnconfirmed(reason string) error {
+func (w *copilotClientWrapper) markReapUnconfirmed(reason string) {
 	if w.owner == "" || !runtimeReapSupported {
-		return nil
+		return
 	}
 	w.runtimeMu.Lock()
 	defer w.runtimeMu.Unlock()
 	if w.reapErr == nil {
 		w.reapErr = fmt.Errorf("%w: %s", ErrRuntimeReapUnconfirmed, reason)
 	}
-	return w.reapErr
 }
 
 func (w *copilotClientWrapper) reapFailure() error {
@@ -184,7 +183,8 @@ func (w *copilotClientWrapper) awaitRuntime() error {
 	confirmed := map[*runtimeReap]bool{}
 	for _, r := range tracked {
 		if err := r.wait(); err != nil {
-			errs = append(errs, err, w.markReapUnconfirmed("runtime reap could not be verified"))
+			w.markReapUnconfirmed("runtime reap could not be verified")
+			errs = append(errs, err, w.reapFailure())
 		} else {
 			confirmed[r] = true
 		}
@@ -307,6 +307,11 @@ func (w *copilotClientWrapper) locateStarted(attempt *startAttempt, baseline own
 	ticker := time.NewTicker(startLocatePollInterval)
 	defer ticker.Stop()
 	for {
+		select {
+		case <-attempt.returned:
+			return
+		default:
+		}
 		// A failed poll is retried; stopping reports a persistent failure.
 		if owned, err := pollOwnedRuntime(w.owner); err == nil && owned != nil && owned != baseline {
 			w.recordRuntime(owned)
