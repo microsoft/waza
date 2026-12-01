@@ -79,7 +79,7 @@ type copilotClientWrapper struct {
 	owner string
 
 	runtimeMu sync.Mutex
-	runtime   *runtimeReap
+	runtimes  []*runtimeReap
 	attempt   *startAttempt
 	reapErr   error
 }
@@ -127,8 +127,8 @@ func (w *copilotClientWrapper) ResumeSessionWithOptions(ctx context.Context, ses
 	return &copilotSessionWrapper{inner: sess, client: w.inner}, nil
 }
 
-// Start confirms that a runtime it spawned was reaped before reporting a
-// failure: the SDK kills that runtime without joining its reaper.
+// Start confirms the reap of an identified child or reports uncertainty: the
+// SDK can kill a spawned runtime without joining its reaper.
 func (w *copilotClientWrapper) Start(ctx context.Context) error {
 	startCtx, attempt := w.beginStart(ctx)
 	err := w.inner.Start(startCtx)

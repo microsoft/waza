@@ -428,12 +428,13 @@ type failingOwnedRuntime struct {
 }
 
 func (r failingOwnedRuntime) wait(time.Duration) error { return r.err }
+func (r failingOwnedRuntime) running() bool            { return false }
 
 func TestUnconfirmedOwnedRuntimeFailureIsSticky(t *testing.T) {
 	client, _ := silentStdioClient(t)
 	failure := errors.New("reap check failed")
 	client.runtimeMu.Lock()
-	client.runtime = &runtimeReap{owned: failingOwnedRuntime{err: failure}}
+	client.runtimes = []*runtimeReap{{owned: failingOwnedRuntime{err: failure}}}
 	client.runtimeMu.Unlock()
 
 	err := client.ForceStop()
@@ -476,9 +477,9 @@ func TestStartedRuntimeReplacesStaleRecordWhenLocatorMisses(t *testing.T) {
 	client := newCopilotClient(&copilot.ClientOptions{Mode: copilot.ModeCodingAgent, Runtime: copilot.SpawnedStdioConnection{Path: exe}}).(*copilotClientWrapper)
 	t.Cleanup(func() { _ = client.ForceStop() })
 
-	stale := &runtimeReap{owned: failingOwnedRuntime{err: errors.New("stale runtime")}}
+	stale := &runtimeReap{owned: linuxOwnedRuntime{pid: math.MaxInt32, start: "1"}}
 	client.runtimeMu.Lock()
-	client.runtime = stale
+	client.runtimes = []*runtimeReap{stale}
 	client.runtimeMu.Unlock()
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -500,10 +501,48 @@ func TestStartedRuntimeReplacesStaleRecordWhenLocatorMisses(t *testing.T) {
 	require.NoError(t, awaitResult(t, started, "Start"))
 	pid := readRuntimePID(t, pidFile)
 	client.runtimeMu.Lock()
-	tracked := client.runtime
+	tracked := append([]*runtimeReap(nil), client.runtimes...)
 	client.runtimeMu.Unlock()
-	require.NotSame(t, stale, tracked)
-	require.Equal(t, pid, tracked.owned.(linuxOwnedRuntime).pid)
+	require.Len(t, tracked, 2)
+	require.Same(t, stale, tracked[0])
+	require.Equal(t, pid, tracked[1].owned.(linuxOwnedRuntime).pid)
 	require.NoError(t, client.ForceStop())
 	require.True(t, childReaped(t, pid))
+}
+
+// After the runtime exits unexpectedly, the SDK replaces it inside a later
+// request without a wrapper Start. ForceStop must confirm the replacement's
+// reap rather than the former, already reaped child.
+func TestForceStopAfterSDKRestartReapsReplacementRuntime(t *testing.T) {
+	reaps := observeRuntimeReaps(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	pidFile := filepath.Join(t.TempDir(), "runtime.pid")
+	t.Setenv(fakeStdioRuntimeEnv, "1")
+	t.Setenv(fakeStdioRuntimeHang, "1")
+	t.Setenv(fakeStdioRuntimePIDFile, pidFile)
+	client := newCopilotClient(&copilot.ClientOptions{Mode: copilot.ModeCodingAgent, Runtime: copilot.SpawnedStdioConnection{Path: exe}})
+	t.Cleanup(func() { _ = client.Stop() })
+	wrapper, ok := client.(*copilotClientWrapper)
+	require.True(t, ok)
+
+	require.NoError(t, client.Start(t.Context()))
+	former := readRuntimePID(t, pidFile)
+	require.NoError(t, os.Remove(pidFile))
+	require.NoError(t, syscall.Kill(former, syscall.SIGKILL))
+	require.Eventually(t, func() bool { return childReaped(t, former) }, 10*time.Second, time.Millisecond,
+		"the SDK must reap the unexpectedly exited runtime")
+
+	// A request on the lost connection makes the SDK spawn a replacement.
+	require.Eventually(t, func() bool {
+		_, err := client.GetAuthStatus(t.Context())
+		return err == nil
+	}, 10*time.Second, 10*time.Millisecond, "the SDK never restarted the runtime")
+	replacement := awaitRuntimePID(t, pidFile)
+	require.NotEqual(t, former, replacement)
+	require.False(t, childReaped(t, replacement), "the replacement must be live before stop")
+
+	require.NoError(t, wrapper.ForceStop())
+	require.Contains(t, reaps(), replacement, "ForceStop returned before confirming the replacement's reap")
+	require.True(t, childReaped(t, replacement))
 }

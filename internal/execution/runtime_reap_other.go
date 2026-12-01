@@ -2,8 +2,8 @@
 
 package execution
 
-// runtimeReapSupported is false: Windows has no zombie processes, and on
-// macOS launchd adopts and reaps orphaned children.
+// runtimeReapSupported is false because reap confirmation is implemented
+// only for Linux.
 const runtimeReapSupported = false
 
 // locateOwnedRuntime reports that confirmation is unavailable.

@@ -29,14 +29,15 @@ var runtimeReapTimeout = 2 * time.Second
 // verified within the available lifecycle. It is not proof of a zombie.
 var ErrRuntimeReapUnconfirmed = errors.New("copilot runtime cleanup unconfirmed")
 
-// errRuntimeReapUnsupported reports a platform without zombie processes
-// that could outlive waza: Windows has none, and macOS launchd reaps orphans.
+// errRuntimeReapUnsupported reports a platform without this confirmation mechanism.
 var errRuntimeReapUnsupported = errors.New("runtime reap confirmation is supported only on Linux")
 
 // ownedRuntime is a located direct child runtime. wait returns nil once the
-// SDK has reaped it, without reaping or signaling it itself.
+// SDK has reaped it, without reaping or signaling it itself. running reports
+// whether it is still executing, rather than exited or reaped.
 type ownedRuntime interface {
 	wait(timeout time.Duration) error
+	running() bool
 }
 
 // withRuntimeOwner returns options whose spawned runtime carries a fresh
@@ -89,30 +90,40 @@ func (r *runtimeReap) wait() error {
 	return r.err
 }
 
-// trackRuntime records the owned runtime once. It runs before any stop so the
-// child's environment can still be read; a killed child no longer exposes it.
-// After a (re)start, rescan rather than treating an earlier record as proof
-// that it describes the runtime that just started.
+// trackRuntime records the currently running owned runtime. It runs before
+// any stop so the child's environment can still be read; a killed child no
+// longer exposes it. Every distinct located child is tracked: the SDK can
+// replace an unexpectedly exited runtime internally, without a wrapper Start,
+// so a record of a former child never stands in for its replacement. A stop
+// skips the full process scan while a tracked child is still running, since
+// the SDK replaces its runtime only after the former one exited. After a
+// (re)start, records whose wait already finished describe former children and
+// are retired only after a successful confirmation.
 func (w *copilotClientWrapper) trackRuntime(started bool) bool {
 	if w.owner == "" || !runtimeReapSupported {
 		return false
 	}
 	w.runtimeMu.Lock()
 	defer w.runtimeMu.Unlock()
-	if w.runtime != nil && !started {
-		return true
+	if started {
+		w.retireResolvedLocked()
+	} else {
+		for _, r := range w.runtimes {
+			if r.owned != nil && !r.resolved.Load() && r.owned.running() {
+				return true
+			}
+		}
 	}
-	w.runtime = nil
 	owned, err := locateOwnedRuntime(w.owner)
 	switch {
 	case errors.Is(err, errRuntimeReapUnsupported):
 		slog.Debug("copilot runtime reap confirmation unavailable", "error", err)
 	case err != nil:
-		w.runtime = &runtimeReap{err: err}
+		w.runtimes = append(w.runtimes, &runtimeReap{err: err})
 	case owned != nil:
-		w.runtime = &runtimeReap{owned: owned}
+		w.addRuntimeLocked(owned)
 	}
-	return w.runtime != nil && err == nil
+	return owned != nil && err == nil
 }
 
 func (w *copilotClientWrapper) markReapUnconfirmed(reason string) error {
@@ -133,28 +144,64 @@ func (w *copilotClientWrapper) reapFailure() error {
 	return w.reapErr
 }
 
-// awaitRuntime blocks until the SDK has reaped the tracked runtime. A
+// addRuntimeLocked tracks owned unless an unresolved record already follows
+// that same process. A resolved record of it is refreshed so it is waited on
+// again. Records of other processes are kept: waiting never signals or reaps,
+// and a former child that is already reaped is confirmed immediately.
+func (w *copilotClientWrapper) addRuntimeLocked(owned ownedRuntime) {
+	for i, r := range w.runtimes {
+		if r.owned != owned {
+			continue
+		}
+		if !r.resolved.Load() || r.err != nil {
+			return
+		}
+		w.runtimes[i] = &runtimeReap{owned: owned}
+		return
+	}
+	w.runtimes = append(w.runtimes, &runtimeReap{owned: owned})
+}
+
+func (w *copilotClientWrapper) retireResolvedLocked() {
+	kept := w.runtimes[:0]
+	for _, r := range w.runtimes {
+		if !r.resolved.Load() || r.err != nil {
+			kept = append(kept, r)
+		}
+	}
+	clear(w.runtimes[len(kept):])
+	w.runtimes = kept
+}
+
+// awaitRuntime blocks until the SDK has reaped every tracked runtime. A
 // confirmed reap is forgotten so a restarted client tracks its new child;
 // a failure is retained for the next Stop to report.
 func (w *copilotClientWrapper) awaitRuntime() error {
 	w.runtimeMu.Lock()
-	r := w.runtime
+	tracked := append([]*runtimeReap(nil), w.runtimes...)
 	w.runtimeMu.Unlock()
-	if r == nil {
-		return nil
-	}
-	err := r.wait()
-	if err != nil {
-		return errors.Join(err, w.markReapUnconfirmed("runtime reap could not be verified"))
-	}
-	if err == nil {
-		w.runtimeMu.Lock()
-		if w.runtime == r {
-			w.runtime = nil
+	var errs []error
+	confirmed := map[*runtimeReap]bool{}
+	for _, r := range tracked {
+		if err := r.wait(); err != nil {
+			errs = append(errs, err, w.markReapUnconfirmed("runtime reap could not be verified"))
+		} else {
+			confirmed[r] = true
 		}
+	}
+	if len(confirmed) > 0 {
+		w.runtimeMu.Lock()
+		kept := w.runtimes[:0]
+		for _, r := range w.runtimes {
+			if !confirmed[r] {
+				kept = append(kept, r)
+			}
+		}
+		clear(w.runtimes[len(kept):])
+		w.runtimes = kept
 		w.runtimeMu.Unlock()
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 // startLocatePollInterval is how often an in-flight Start looks for the child
@@ -300,15 +347,13 @@ func (w *copilotClientWrapper) finishStart(attempt *startAttempt, startErr error
 	return located
 }
 
-// recordRuntime tracks a newly located runtime, replacing a record of any
-// other process.
+// recordRuntime tracks a runtime newly spawned by a wrapper Start and retires
+// records of former children whose wait already finished.
 func (w *copilotClientWrapper) recordRuntime(owned ownedRuntime) {
 	w.runtimeMu.Lock()
 	defer w.runtimeMu.Unlock()
-	if w.runtime != nil && w.runtime.owned == owned && !w.runtime.resolved.Load() {
-		return
-	}
-	w.runtime = &runtimeReap{owned: owned}
+	w.retireResolvedLocked()
+	w.addRuntimeLocked(owned)
 }
 
 // awaitStartSettled lets an in-flight Start spawn and locate its runtime
