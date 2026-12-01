@@ -2606,6 +2606,11 @@ inputs:
 
 After each agent turn the responder either **replies** (the answer is sent back, continuing the conversation), **stops** (the agent is done), or **abstains** — which fails the run with a distinct `abstained` outcome, signalling the brief is too vague. If `max_followups` is reached while the agent is still asking questions, the loop stops with outcome `cap_exhausted` and graders evaluate the final state. Each task carries its own responder, so the same skill can be tested against several target configurations.
 
+The responder can call only its three decision tools. A malformed decision or
+denied tool attempt fails the run even if a later decision is recorded;
+reported execution errors remain in the saved responder reason when a tool is
+denied. `responder_stop` requires an empty object (`{}`).
+
 For complete, copyable scripted and adaptive tasks, see the
 [two-question multi-turn example](site/src/content/docs/guides/eval-yaml.mdx#complete-multi-turn-example).
 It includes agent-free preflight, a scripted mock control, real-execution

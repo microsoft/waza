@@ -1330,7 +1330,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		}
 		if resp.Success {
 			resp.Success = false
-			resp.ErrorMsg = fmt.Sprintf("tool policy violation: %d tool call(s) denied by .agent.md `tools:` policy", len(denials))
+			resp.ErrorMsg = ToolPolicyViolationMessage(len(denials))
 		}
 	}
 

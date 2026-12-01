@@ -31,10 +31,31 @@ func TestDecisionToolsRecordReply(t *testing.T) {
 func TestDecisionToolsRecordStop(t *testing.T) {
 	d := &decisionRecorder{}
 	stop := findTool(t, d.tools(), toolStop)
+	require.Equal(t, false, stop.Parameters["additionalProperties"], "stop's advertised schema must reject extra properties")
 	_, err := stop.Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
 	require.NoError(t, err)
 	require.True(t, d.set)
 	require.Equal(t, DecisionStop, d.decision.Kind)
+}
+
+func TestDecisionToolsRejectMalformedStop(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args any
+	}{
+		{name: "missing", args: nil},
+		{name: "extra property", args: map[string]any{"unexpected": "PRIVATE_VALUE"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &decisionRecorder{}
+			stop := findTool(t, d.tools(), toolStop)
+			_, err := stop.Handler(copilot.ToolInvocation{Arguments: tc.args})
+			require.EqualError(t, err, "responder_stop requires an empty argument object")
+			require.False(t, d.set)
+			require.Equal(t, err, d.err)
+			require.Equal(t, []decisionCall{{Tool: toolStop, Outcome: outcomeRejectedMalformed, ResponseIndex: -1}}, d.calls)
+		})
+	}
 }
 
 func TestDecisionToolsRecordAbstain(t *testing.T) {
@@ -140,7 +161,7 @@ func TestClassifyWithoutDecision(t *testing.T) {
 			t.Run(tc.name+"/"+phase, func(t *testing.T) {
 				exec := &fakeExecutor{
 					respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
-						_, err := findTool(t, req.Tools, toolStop).Handler(copilot.ToolInvocation{})
+						_, err := findTool(t, req.Tools, toolStop).Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
 						require.NoError(t, err)
 						return &execution.ExecutionResponse{SessionID: "resp-1", Success: true}, nil
 					},
@@ -230,11 +251,27 @@ func TestClassifyDecisionPrecedence(t *testing.T) {
 	}
 }
 
-// The tool callback does not identify which model round issued the call, and
-// the responder does not consult the session events that do (turnId,
-// toolCallId), so a correction after a rejection is not distinguished from a
-// valid call in the same parallel batch. Any rejected call therefore fails the
-// classification, whatever order the handlers run in.
+func TestClassifyPolicyDenialPreservesExecutionError(t *testing.T) {
+	exec := &fakeExecutor{
+		respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+			_, err := findTool(t, req.Tools, toolStop).Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
+			require.NoError(t, err)
+			return &execution.ExecutionResponse{
+				ErrorMsg:          "synthetic provider rejection",
+				ToolPolicyDenials: []execution.ToolPolicyDenial{{Tool: "bash", Kind: "shell"}},
+			}, context.Canceled
+		},
+	}
+	classifier := New(exec, models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
+	decision, err := classifier.Classify(t.Context(), "Synthetic question?")
+	require.Equal(t, Decision{}, decision)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "tool policy violation: 1 tool call(s) denied")
+	require.ErrorContains(t, err, "synthetic provider rejection")
+}
+
+// A rejected call always fails the classification, whatever order the
+// handlers run in and whether or not a valid decision accompanies it.
 func TestClassifyRejectedDecisionCallIsOrderIndependent(t *testing.T) {
 	valid := map[string]any{"answer": "Blue"}
 	for _, tc := range []struct {

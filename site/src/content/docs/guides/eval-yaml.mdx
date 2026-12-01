@@ -991,14 +991,37 @@ Each successful decision tool ends the responder's classification turn without
 another model round. This does not discard conflicting calls that were already
 issued: multiple decisions in one classification still fail the run.
 
+The responder session exposes only its three decision tools
+(`responder_reply`, `responder_stop` and `responder_abstain`); built-in and
+other tools are denied. A denied tool attempt fails the run even when a
+decision is recorded; any reported execution or cleanup failure remains in the
+saved responder reason.
+
 A malformed decision call, such as `responder_reply` with an empty answer, is
-rejected and never becomes a decision. It fails the classification even if the
-responder model later issues a valid decision: the decision tool callback does
-not identify the model response that issued the call, so the responder does not
-yet distinguish a retry from part of the same parallel batch. (The session event
-stream does record each call's turn and tool-call ID.) The run reports the
-rejection, for example
+rejected and never becomes a decision, and it fails the run. A later stop or
+valid reply does not supersede it, whether it arrives in the same parallel
+batch or in a later model response; Waza never substitutes an answer. A
+rejection after a valid decision and conflicting decisions also fail the run.
+The run reports the first rejection, for example
 `responder tool call invalid: responder_reply called with empty answer`.
+`responder_stop` requires an explicit empty object (`{}`); missing, null,
+non-object and nonempty arguments are rejected.
+
+When a classification records a rejected or duplicate decision call, Waza logs
+a `responder decision call rejected` warning and adds a
+`waza.responder.decision_calls` event to the active trace span. Both carry only
+categorical metadata:
+
+| Attribute (`waza.responder.decision.` prefix) | Meaning |
+|---|---|
+| `call_count` | Number of decision calls in the classification |
+| `call.response_index` | Zero-based root-agent model response of each call, including text-only responses; `-1` for all calls if the event stream cannot be correlated reliably |
+| `call.tool` | Decision tool name of each call |
+| `call.outcome` | `accepted`, `rejected_empty`, `rejected_malformed` or `duplicate_decision` |
+| `call.answer_length` | Byte length of each `responder_reply` answer; `0` for other tools or undecodable arguments |
+
+Answer text, other argument values, tool-call IDs and turn IDs are never
+recorded. The telemetry is diagnostic only and never changes the outcome.
 
 #### Complete multi-turn example
 

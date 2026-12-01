@@ -231,28 +231,36 @@ func TestResponderTerminalRuntime(t *testing.T) {
 }
 
 // The SDK returns a rejected terminal call to the model and continues the
-// turn, so the model may issue a valid decision in a later round. The tool
-// invocation alone does not identify its model round, and the responder does
-// not consult the session events (which carry turnId and toolCallId), so it
-// does not distinguish that retry from a valid call in the same batch; any
-// rejection fails the classification deterministically.
+// turn, so the model may issue a stop or valid decision in a later model
+// response. The responder never lets a later decision supersede a rejected
+// call: the classification fails with the first rejection whether the valid
+// call arrives in a later response, the same batch, or not at all. The
+// observed sequence is two empty replies followed by a stop, each in its own
+// model response.
 func TestResponderRejectedDecisionRuntime(t *testing.T) {
 	cli := responderRuntimeCLI(t)
 	call := func(id, name, args string) map[string]any {
 		return map[string]any{"id": id, "type": "function", "function": map[string]any{"name": name, "arguments": args}}
 	}
 	empty := call("empty", toolRespond, `{"answer":""}`)
+	emptyAgain := call("empty-again", toolRespond, `{"answer":""}`)
+	stopCall := call("stop", toolStop, `{}`)
+	malformedStop := call("malformed-stop", toolStop, `{"unexpected":"synthetic private value"}`)
 	valid := call("valid", toolRespond, `{"answer":"synthetic answer"}`)
-	const wantErr = "responder tool call invalid: responder_reply called with empty answer"
+	const emptyErr = "responder tool call invalid: responder_reply called with empty answer"
 	for _, tc := range []struct {
 		name         string
 		rounds       [][]any
 		wantCalls    int32
 		wantRequests int32
+		wantErr      string
 	}{
-		{"rejected then valid", [][]any{{empty}, {valid}}, 2, 2},
-		{"rejected then text", [][]any{{empty}, nil}, 1, 2},
-		{"batched valid and rejected", [][]any{{valid, empty}}, 2, 0},
+		{"empty empty stop", [][]any{{empty}, {emptyAgain}, {stopCall}}, 3, 3, emptyErr},
+		{"rejected then valid", [][]any{{empty}, {valid}}, 2, 2, emptyErr},
+		{"rejected then text", [][]any{{empty}, nil}, 1, 2, emptyErr},
+		{"batched valid and rejected", [][]any{{valid, empty}}, 2, 0, emptyErr},
+		{"batched rejected and valid", [][]any{{empty, valid}}, 2, 0, emptyErr},
+		{"malformed stop", [][]any{{malformedStop}, nil}, 1, 2, "responder tool call invalid: responder_stop requires an empty argument object"},
 	} {
 		for _, phase := range []string{"initial", "resumed"} {
 			t.Run(tc.name+"/"+phase, func(t *testing.T) {
@@ -329,7 +337,7 @@ func TestResponderRejectedDecisionRuntime(t *testing.T) {
 						require.Equal(t, tc.wantRequests, requests.Load(), "the SDK must continue after the rejection and stop after a decision or text")
 					}
 					require.Equal(t, Decision{}, d)
-					require.EqualError(t, err, wantErr)
+					require.EqualError(t, err, tc.wantErr)
 				}
 				require.Len(t, exec.calls, turns)
 			})
@@ -344,14 +352,27 @@ func TestResponderExecutionErrorRuntime(t *testing.T) {
 			t.Run(outcome+"/"+phase, func(t *testing.T) {
 				var requests, callbacks atomic.Int32
 				var finalTurn atomic.Bool
+				var offeredTools atomic.Value
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					_, err := io.Copy(io.Discard, io.LimitReader(r.Body, 4<<20))
-					if err != nil {
+					var body struct {
+						Tools []struct {
+							Function struct {
+								Name string `json:"name"`
+							} `json:"function"`
+						} `json:"tools"`
+					}
+					if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&body); err != nil {
 						t.Errorf("reading synthetic request: %v", err)
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
+					names := make([]string, 0, len(body.Tools))
+					for _, tool := range body.Tools {
+						names = append(names, tool.Function.Name)
+					}
+					offeredTools.Store(names)
 					requests.Add(1)
+					var err error
 					w.Header().Set("Content-Type", "application/json")
 					if finalTurn.Load() && outcome == "provider failure" {
 						w.WriteHeader(http.StatusBadRequest)
@@ -378,12 +399,13 @@ func TestResponderExecutionErrorRuntime(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				// Keep the default CLI mode and Classify's tool policy, unlike the
-				// terminality probe's empty mode and explicit decision allowlist.
+				// Keep the default CLI mode, which otherwise offers built-in tools,
+				// so the provider-visible tool list proves Classify's allowlist.
 				engine, ctx := newResponderRuntimeEngine(t, cli, server.URL, false)
 				var response *execution.ExecutionResponse
 				exec := &fakeExecutor{respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
-					require.Nil(t, req.ToolPolicy)
+					require.NotNil(t, req.ToolPolicy)
+					require.True(t, req.ToolPolicy.Active())
 					for i := range req.Tools {
 						require.True(t, req.Tools[i].IsTerminal)
 						handler := req.Tools[i].Handler
@@ -418,6 +440,8 @@ func TestResponderExecutionErrorRuntime(t *testing.T) {
 						require.Equal(t, sessionID, response.SessionID)
 					}
 					require.EqualValues(t, 1, requests.Load())
+					require.ElementsMatch(t, []string{toolRespond, toolStop, toolAbstain}, offeredTools.Load(),
+						"the model must be offered only the responder decision tools")
 					if !finalTurn.Load() || outcome == "decision" {
 						require.NoError(t, err)
 						require.True(t, response.Success)

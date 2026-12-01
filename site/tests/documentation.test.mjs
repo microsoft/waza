@@ -1188,6 +1188,33 @@ test('v0.42.0 published article retains production integration limits', () => {
   assert.doesNotMatch(reference + read('README.md'), /v0\.42\.0 preview|still being finalized/);
 });
 
+test('v0.42.2 candidate keeps unpublished scope and responder evidence explicit', () => {
+  const changelog = read('CHANGELOG.md');
+  const candidate = changelog.split('## [0.42.2] - Unreleased')[1]?.split('\n## [')[0] ?? '';
+  const article = read('site/src/content/docs/releases/v0-42-2.mdx').replace(/\s+/g, ' ');
+  const guide = read('site/src/content/docs/guides/otel.mdx').replace(/\s+/g, ' ');
+  const sidebar = read('site/astro.config.mjs');
+  const sourceScope = article.split('## Source scope')[1] ?? '';
+
+  assert.match(candidate, /not qualified, tagged or published/);
+  for (const pr of ['#1145', '#1151', '#1154', '#1155']) {
+    assert.ok(candidate.includes(pr), `candidate changelog must include ${pr}`);
+  }
+  assert.match(candidate.replace(/\s+/g, ' '), /original fixture on the final candidate remains pending/);
+  assert.match(article, /Candidate draft: not published, qualified or tagged/);
+  assert.match(article, /PR #1155\]\(https:\/\/github\.com\/microsoft\/waza\/pull\/1155\)/);
+  assert.match(article, /PR #1154\]\(https:\/\/github\.com\/microsoft\/waza\/pull\/1154\)/);
+  assert.match(article, /It does not establish the root cause/);
+  assert.match(article, /verification of the original fixture on the final candidate remains pending/);
+  assert.match(article, /A final-grader error leaves `validations` empty; a checkpoint error retains `_checkpoint_error` there/);
+  assert.match(sourceScope, /final merged source frontier and comparison will be recorded after the remaining candidate changes merge/);
+  assert.doesNotMatch(sourceScope, /\b[0-9a-f]{40}\b/);
+  assert.match(guide, /\[v0\.42\.2 candidate\]\(\.\.\/\.\.\/releases\/v0-42-2\/\)/);
+  assert.match(guide, /not yet qualified or published/);
+  assert.doesNotMatch(sidebar, /slug: 'releases\/v0-42-2'/);
+  assert.match(sidebar, /slug: 'releases\/v0-42-1'/);
+});
+
 test('v0.42.0 availability labels and Pages publication gate are consistent', () => {
   for (const path of [
     'README.md',

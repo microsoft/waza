@@ -1,12 +1,14 @@
 package orchestration
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -180,6 +182,158 @@ func TestTraceProductionTurnsExcludeFollowUpsAndGrading(t *testing.T) {
 			require.Equal(t, "session_delta", events[1]["waza.usage.scope"])
 			require.Equal(t, "missing", events[2]["waza.usage.state"])
 		})
+	}
+}
+
+func TestTraceResponderFailurePreservesActorUsageAndPrivacy(t *testing.T) {
+	const (
+		prompt       = "PRIVATE_ACTOR_PROMPT"
+		output       = "PRIVATE_ACTOR_OUTPUT"
+		argument     = "PRIVATE_RESPONDER_ARGUMENT"
+		callID       = "PRIVATE_RESPONDER_CALL_ID"
+		turnID       = "PRIVATE_RESPONDER_TURN_ID"
+		decisionTool = "responder_stop"
+	)
+	for _, failure := range []string{"malformed", "policy_denial"} {
+		for _, includePayloads := range []bool{false, true} {
+			name := failure + map[bool]string{false: "/redacted", true: "/payloads"}[includePayloads]
+			t.Run(name, func(t *testing.T) {
+				var logs bytes.Buffer
+				oldLogger := slog.Default()
+				slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+				t.Cleanup(func() { slog.SetDefault(oldLogger) })
+
+				engine := &traceTestEngine{complete: true}
+				actorCalls := 0
+				engine.execute = func(*execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+					actorCalls++
+					return &execution.ExecutionResponse{
+						SessionID: "actor-session", Success: true, FinalOutput: output,
+						Usage: &models.UsageStats{Provider: models.UsageProviderCustom, InputTokens: 17, PremiumRequests: 2},
+					}, nil
+				}
+				runner, read := recordingTraceRunner(t, engine, includePayloads)
+				classifierCalls := 0
+				exec := responderExecutorFunc(func(_ context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+					classifierCalls++
+					require.NotNil(t, req.ToolPolicy)
+					require.Len(t, req.Tools, 3)
+					require.True(t, req.ToolPolicy.IsAllowed("custom:"+decisionTool))
+					require.False(t, req.ToolPolicy.IsAllowed("builtin:bash"))
+					var handler copilot.ToolHandler
+					for _, tool := range req.Tools {
+						if tool.Name == decisionTool {
+							handler = tool.Handler
+						}
+					}
+					require.NotNil(t, handler)
+					args := map[string]any{}
+					if failure == "malformed" {
+						args["unexpected"] = argument
+					}
+					_, err := handler(copilot.ToolInvocation{ToolCallID: callID, Arguments: args})
+					if failure == "malformed" {
+						require.Error(t, err)
+					} else {
+						require.NoError(t, err)
+					}
+					turn := turnID
+					resp := &execution.ExecutionResponse{
+						SessionID: "classifier-session", Success: true,
+						Usage: &models.UsageStats{InputTokens: 999},
+						Events: copilotevents.FromSDK([]copilot.SessionEvent{
+							{Data: &copilot.AssistantMessageData{TurnID: &turn, ToolRequests: []copilot.AssistantMessageToolRequest{{ToolCallID: callID, Name: decisionTool}}}},
+							{Data: &copilot.ToolExecutionCompleteData{ToolCallID: callID, TurnID: &turn, Success: err == nil}},
+						}),
+					}
+					if failure == "policy_denial" {
+						resp.ToolPolicyDenials = []execution.ToolPolicyDenial{{Tool: "bash", Kind: "shell", Reason: "not allowed"}}
+					}
+					return resp, nil
+				})
+				runner.newClassifier = func(cfg models.ResponderConfig, model string) responderClassifier {
+					return responder.New(exec, cfg, model)
+				}
+				outcome, cached := runner.runTest(t.Context(), &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{
+					Message: prompt, Responder: &models.ResponderConfig{Instructions: "answer", MaxFollowups: 1},
+				}}, 1, 1)
+				require.False(t, cached)
+				require.Equal(t, models.StatusError, outcome.Status)
+				require.Len(t, outcome.Runs, 1)
+				run := outcome.Runs[0]
+				require.Equal(t, 1, actorCalls)
+				require.Equal(t, 1, classifierCalls)
+				require.Equal(t, models.StatusError, run.Status)
+				require.NotNil(t, run.Responder)
+				require.Equal(t, models.ResponderOutcomeError, run.Responder.Outcome)
+				require.Zero(t, run.Responder.FollowupsSent)
+				if failure == "malformed" {
+					require.Contains(t, run.ErrorMsg, "responder_stop requires an empty argument object")
+					require.Contains(t, logs.String(), "responder decision call rejected")
+				} else {
+					require.Contains(t, run.ErrorMsg, "tool policy violation: 1 tool call(s) denied")
+				}
+
+				spans := read()
+				var taskSpan, turnSpan *exportedTraceSpan
+				for i := range spans {
+					switch spans[i].Name {
+					case "waza.task":
+						taskSpan = &spans[i]
+					case "waza.turn":
+						require.Nil(t, turnSpan, "classification must not create an actor turn")
+						turnSpan = &spans[i]
+					}
+				}
+				require.NotNil(t, taskSpan)
+				require.NotNil(t, turnSpan)
+				require.Equal(t, taskSpan.SpanContext.SpanID, turnSpan.Parent.SpanID)
+				usage := usageTraceEvents(spans)
+				require.Len(t, usage, 1, "classifier usage must not be attributed to an actor turn")
+				require.Len(t, usageTraceEvents([]exportedTraceSpan{*turnSpan}), 1)
+				require.Equal(t, "available", usage[0]["waza.usage.state"])
+				require.Equal(t, "execution_delta", usage[0]["waza.usage.scope"])
+				require.Equal(t, models.UsageProviderCustom, usage[0]["waza.usage.provider"])
+				require.Equal(t, float64(17), usage[0]["gen_ai.usage.input_tokens"])
+				require.NotContains(t, usage[0], "waza.usage.premium_request_cost")
+				if failure == "malformed" {
+					require.Len(t, taskSpan.Events, 1)
+					event := taskSpan.Events[0]
+					require.Equal(t, "waza.responder.decision_calls", event.Name)
+					require.False(t, event.Time.Before(turnSpan.EndTime))
+					require.False(t, event.Time.After(taskSpan.EndTime))
+					attrs := traceAttributes(event.Attributes)
+					require.Equal(t, float64(1), attrs["waza.responder.decision.call_count"])
+					require.Equal(t, []any{float64(0)}, attrs["waza.responder.decision.call.response_index"])
+					require.Equal(t, []any{decisionTool}, attrs["waza.responder.decision.call.tool"])
+					require.Equal(t, []any{"rejected_malformed"}, attrs["waza.responder.decision.call.outcome"])
+					require.Equal(t, []any{float64(0)}, attrs["waza.responder.decision.call.answer_length"])
+				} else {
+					require.Empty(t, taskSpan.Events)
+				}
+				attrs := traceAttributes(turnSpan.Attributes)
+				require.Contains(t, run.Prompt, prompt)
+				if includePayloads {
+					require.Equal(t, run.Prompt, attrs["gen_ai.prompt"])
+					require.Equal(t, output, attrs["gen_ai.completion"])
+				} else {
+					require.NotContains(t, attrs, "gen_ai.prompt")
+					require.NotContains(t, attrs, "gen_ai.completion")
+					require.NotEmpty(t, attrs["waza.prompt.sha256"])
+					require.NotEmpty(t, attrs["waza.completion.sha256"])
+				}
+				traceJSON, err := json.Marshal(spans)
+				require.NoError(t, err)
+				for _, secret := range []string{argument, callID, turnID} {
+					require.NotContains(t, string(traceJSON), secret)
+					require.NotContains(t, logs.String(), secret)
+				}
+				if !includePayloads {
+					require.NotContains(t, string(traceJSON), prompt)
+					require.NotContains(t, string(traceJSON), output)
+				}
+			})
+		}
 	}
 }
 
