@@ -2,10 +2,15 @@ package execution
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
 	"strconv"
+	"testing"
 	"time"
+
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -40,6 +45,9 @@ func runFakeStdioRuntime() int {
 		var req struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
+			Params struct {
+				SessionID string `json:"sessionId"`
+			} `json:"params"`
 		}
 		if json.Unmarshal(body, &req) != nil {
 			return 2
@@ -65,12 +73,37 @@ func runFakeStdioRuntime() int {
 		case "auth.getStatus":
 			result = map[string]any{"isAuthenticated": true}
 		case "session.create", "session.resume":
-			result = map[string]any{"sessionId": "runtime-session"}
-		case "session.detach":
+			result = map[string]any{"sessionId": req.Params.SessionID}
+		case "session.detach", "session.delete":
 			result = map[string]any{"success": true}
 		}
 		if writeTestRPCFrame(os.Stdout, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}) != nil {
 			return 2
 		}
 	}
+
+}
+
+func TestFakeStdioRuntimeSessionLifecycleContract(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	t.Setenv(fakeStdioRuntimeEnv, "1")
+	client := newCopilotClient(&copilot.ClientOptions{
+		Mode:    copilot.ModeCodingAgent,
+		Runtime: copilot.SpawnedStdioConnection{Path: exe},
+	})
+	t.Cleanup(func() { require.NoError(t, client.Stop()) })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, client.Start(ctx))
+	session, err := client.CreateSession(ctx, &copilot.CreateSessionOptions{})
+	require.NoError(t, err, "the runtime must echo the SDK-generated session ID")
+	require.NotEmpty(t, session.SessionID())
+	id := session.SessionID()
+	require.NoError(t, session.Disconnect())
+	resumed, err := client.ResumeSessionWithOptions(ctx, id, &copilot.ResumeSessionOptions{})
+	require.NoError(t, err)
+	require.Equal(t, id, resumed.SessionID())
+	require.NoError(t, resumed.Disconnect())
+	require.NoError(t, client.DeleteSession(ctx, id), "deletion must acknowledge success")
 }
