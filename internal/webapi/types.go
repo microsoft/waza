@@ -67,26 +67,29 @@ type ModelUsageResponse struct {
 
 // TaskResult is a per-task result within a run.
 type TaskResult struct {
-	ID                 string                      `json:"id,omitempty"`
-	Name               string                      `json:"name"`
-	Prompt             string                      `json:"prompt,omitempty"`
-	Outcome            string                      `json:"outcome"`
-	Score              float64                     `json:"score"`
-	WeightedScore      *float64                    `json:"weightedScore,omitempty"`
-	Duration           float64                     `json:"duration"`
-	GraderResults      []GraderResult              `json:"graderResults"`
-	DependencyModes    []models.DependencyMode     `json:"dependencyModes,omitempty"`
-	CommandInvocations []models.CommandInvocation  `json:"commandInvocations,omitempty"`
-	UserInputRequests  *[]models.UserInputRecord   `json:"userInputRequests,omitempty"`
-	Transcript         []TranscriptEventResponse   `json:"transcript,omitempty"`
-	SessionDigest      *SessionDigestResponse      `json:"sessionDigest,omitempty"`
-	Responder          *ResponderInfoResponse      `json:"responder,omitempty"`
-	BootstrapCI        *ConfidenceIntervalResponse `json:"bootstrapCI,omitempty"`
-	PassRateCI         *ConfidenceIntervalResponse `json:"passRateCI,omitempty"`
-	Trials             *TrialCountsResponse        `json:"trials,omitempty"`
-	EvidenceRuns       []EvidenceRunResponse       `json:"evidenceRuns,omitempty"`
-	PromptJudgingRuns  []PromptJudgingRunResponse  `json:"promptJudgingRuns,omitempty"`
-	InfrastructureRuns []InfrastructureRunResponse `json:"infrastructureRuns,omitempty"`
+	ID            string         `json:"id,omitempty"`
+	Name          string         `json:"name"`
+	Prompt        string         `json:"prompt,omitempty"`
+	Outcome       string         `json:"outcome"`
+	Score         float64        `json:"score"`
+	WeightedScore *float64       `json:"weightedScore,omitempty"`
+	Duration      float64        `json:"duration"`
+	GraderResults []GraderResult `json:"graderResults"`
+	// PartialGraderResults are unscored results from graders that completed
+	// before a later grader errored (#1114). They are not verdicts.
+	PartialGraderResults []GraderResult              `json:"partialGraderResults,omitempty"`
+	DependencyModes      []models.DependencyMode     `json:"dependencyModes,omitempty"`
+	CommandInvocations   []models.CommandInvocation  `json:"commandInvocations,omitempty"`
+	UserInputRequests    *[]models.UserInputRecord   `json:"userInputRequests,omitempty"`
+	Transcript           []TranscriptEventResponse   `json:"transcript,omitempty"`
+	SessionDigest        *SessionDigestResponse      `json:"sessionDigest,omitempty"`
+	Responder            *ResponderInfoResponse      `json:"responder,omitempty"`
+	BootstrapCI          *ConfidenceIntervalResponse `json:"bootstrapCI,omitempty"`
+	PassRateCI           *ConfidenceIntervalResponse `json:"passRateCI,omitempty"`
+	Trials               *TrialCountsResponse        `json:"trials,omitempty"`
+	EvidenceRuns         []EvidenceRunResponse       `json:"evidenceRuns,omitempty"`
+	PromptJudgingRuns    []PromptJudgingRunResponse  `json:"promptJudgingRuns,omitempty"`
+	InfrastructureRuns   []InfrastructureRunResponse `json:"infrastructureRuns,omitempty"`
 }
 
 type InfrastructureRunResponse struct {
