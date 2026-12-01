@@ -31,10 +31,31 @@ func TestDecisionToolsRecordReply(t *testing.T) {
 func TestDecisionToolsRecordStop(t *testing.T) {
 	d := &decisionRecorder{}
 	stop := findTool(t, d.tools(), toolStop)
+	require.Equal(t, false, stop.Parameters["additionalProperties"], "stop's advertised schema must reject extra properties")
 	_, err := stop.Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
 	require.NoError(t, err)
 	require.True(t, d.set)
 	require.Equal(t, DecisionStop, d.decision.Kind)
+}
+
+func TestDecisionToolsRejectMalformedStop(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args any
+	}{
+		{name: "missing", args: nil},
+		{name: "extra property", args: map[string]any{"unexpected": "PRIVATE_VALUE"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &decisionRecorder{}
+			stop := findTool(t, d.tools(), toolStop)
+			_, err := stop.Handler(copilot.ToolInvocation{Arguments: tc.args})
+			require.EqualError(t, err, "responder_stop requires an empty argument object")
+			require.False(t, d.set)
+			require.Equal(t, err, d.err)
+			require.Equal(t, []decisionCall{{Tool: toolStop, Outcome: outcomeRejectedMalformed, ResponseIndex: -1}}, d.calls)
+		})
+	}
 }
 
 func TestDecisionToolsRecordAbstain(t *testing.T) {
@@ -140,7 +161,7 @@ func TestClassifyWithoutDecision(t *testing.T) {
 			t.Run(tc.name+"/"+phase, func(t *testing.T) {
 				exec := &fakeExecutor{
 					respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
-						_, err := findTool(t, req.Tools, toolStop).Handler(copilot.ToolInvocation{})
+						_, err := findTool(t, req.Tools, toolStop).Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
 						require.NoError(t, err)
 						return &execution.ExecutionResponse{SessionID: "resp-1", Success: true}, nil
 					},

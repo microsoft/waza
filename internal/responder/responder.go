@@ -103,10 +103,15 @@ func (d *decisionRecorder) tools() []copilot.Tool {
 			Description: "Signal that the agent has finished and needs no further input. Call this when there is no question to answer.",
 			IsTerminal:  true,
 			Parameters: map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
+				"type":                 "object",
+				"properties":           map[string]any{},
+				"additionalProperties": false,
 			},
 			Handler: func(inv copilot.ToolInvocation) (copilot.ToolResult, error) {
+				args, ok := inv.Arguments.(map[string]any)
+				if !ok || args == nil || len(args) != 0 {
+					return copilot.ToolResult{}, d.fail(inv, toolStop, outcomeRejectedMalformed, 0, fmt.Errorf("%s requires an empty argument object", toolStop))
+				}
 				return copilot.ToolResult{}, d.record(inv, toolStop, 0, Decision{Kind: DecisionStop})
 			},
 		},

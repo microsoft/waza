@@ -1002,6 +1002,8 @@ batch or in a later model response; Waza never substitutes an answer. A
 rejection after a valid decision and conflicting decisions also fail the run.
 The run reports the first rejection, for example
 `responder tool call invalid: responder_reply called with empty answer`.
+`responder_stop` requires an explicit empty object (`{}`); missing, null,
+non-object and nonempty arguments are rejected.
 
 When a classification records a rejected or duplicate decision call, Waza logs
 a `responder decision call rejected` warning and adds a

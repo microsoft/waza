@@ -245,19 +245,22 @@ func TestResponderRejectedDecisionRuntime(t *testing.T) {
 	empty := call("empty", toolRespond, `{"answer":""}`)
 	emptyAgain := call("empty-again", toolRespond, `{"answer":""}`)
 	stopCall := call("stop", toolStop, `{}`)
+	malformedStop := call("malformed-stop", toolStop, `{"unexpected":"synthetic private value"}`)
 	valid := call("valid", toolRespond, `{"answer":"synthetic answer"}`)
-	const wantErr = "responder tool call invalid: responder_reply called with empty answer"
+	const emptyErr = "responder tool call invalid: responder_reply called with empty answer"
 	for _, tc := range []struct {
 		name         string
 		rounds       [][]any
 		wantCalls    int32
 		wantRequests int32
+		wantErr      string
 	}{
-		{"empty empty stop", [][]any{{empty}, {emptyAgain}, {stopCall}}, 3, 3},
-		{"rejected then valid", [][]any{{empty}, {valid}}, 2, 2},
-		{"rejected then text", [][]any{{empty}, nil}, 1, 2},
-		{"batched valid and rejected", [][]any{{valid, empty}}, 2, 0},
-		{"batched rejected and valid", [][]any{{empty, valid}}, 2, 0},
+		{"empty empty stop", [][]any{{empty}, {emptyAgain}, {stopCall}}, 3, 3, emptyErr},
+		{"rejected then valid", [][]any{{empty}, {valid}}, 2, 2, emptyErr},
+		{"rejected then text", [][]any{{empty}, nil}, 1, 2, emptyErr},
+		{"batched valid and rejected", [][]any{{valid, empty}}, 2, 0, emptyErr},
+		{"batched rejected and valid", [][]any{{empty, valid}}, 2, 0, emptyErr},
+		{"malformed stop", [][]any{{malformedStop}, nil}, 1, 2, "responder tool call invalid: responder_stop requires an empty argument object"},
 	} {
 		for _, phase := range []string{"initial", "resumed"} {
 			t.Run(tc.name+"/"+phase, func(t *testing.T) {
@@ -334,7 +337,7 @@ func TestResponderRejectedDecisionRuntime(t *testing.T) {
 						require.Equal(t, tc.wantRequests, requests.Load(), "the SDK must continue after the rejection and stop after a decision or text")
 					}
 					require.Equal(t, Decision{}, d)
-					require.EqualError(t, err, wantErr)
+					require.EqualError(t, err, tc.wantErr)
 				}
 				require.Len(t, exec.calls, turns)
 			})

@@ -1022,6 +1022,8 @@ to distinguish execution failures from successful output without a decision.
 The responder session can use only its three decision tools. A malformed
 decision call, such as an empty `responder_reply` answer, fails the run even
 if the model later stops or replies validly; conflicting decisions also fail.
+`responder_stop` requires an explicit empty object (`{}`); missing, null,
+non-object and nonempty arguments are rejected.
 See the
 [responder guide](../site/src/content/docs/guides/eval-yaml.mdx#responder-interactive-skills)
 for the `waza.responder.decision_calls` telemetry, which records only

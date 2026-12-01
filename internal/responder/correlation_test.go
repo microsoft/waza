@@ -27,7 +27,7 @@ const (
 
 type scriptedCall struct {
 	id, tool string
-	args     map[string]any
+	args     any
 }
 
 type scriptedResponse struct {
@@ -125,6 +125,13 @@ func TestClassifyRejectsAnyRejectedDecisionCall(t *testing.T) {
 			{"t0", []scriptedCall{{id: "a", tool: toolRespond, args: map[string]any{"answer": 7}}}},
 			{"t1", []scriptedCall{stop("b")}},
 		}, "responder tool call invalid: decode responder_reply arguments: "},
+		{"malformed stop then valid stop", []scriptedResponse{
+			{"t0", []scriptedCall{{id: "a", tool: toolStop, args: map[string]any{"unexpected": secretAnswer}}}},
+			{"t1", []scriptedCall{stop("b")}},
+		}, "responder tool call invalid: responder_stop requires an empty argument object"},
+		{"malformed and valid stops in one response", []scriptedResponse{
+			{"t0", []scriptedCall{{id: "a", tool: toolStop, args: map[string]any{"unexpected": secretAnswer}}, stop("b")}},
+		}, "responder tool call invalid: responder_stop requires an empty argument object"},
 		{"empty reason then abstain", []scriptedResponse{
 			{"t0", []scriptedCall{{id: "a", tool: toolAbstain, args: map[string]any{"reason": ""}}}},
 			{"t1", []scriptedCall{{id: "b", tool: toolAbstain, args: map[string]any{"reason": "missing fact"}}}},
@@ -143,6 +150,31 @@ func TestClassifyRejectsAnyRejectedDecisionCall(t *testing.T) {
 				require.True(t, strings.HasPrefix(err.Error(), tc.wantErr), err.Error())
 			})
 		}
+	}
+}
+
+func TestClassifyRejectsMalformedStopArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args any
+	}{
+		{name: "missing or null", args: nil},
+		{name: "typed nil object", args: map[string]any(nil)},
+		{name: "string", args: secretAnswer},
+		{name: "array", args: []any{secretAnswer}},
+		{name: "number", args: float64(1)},
+		{name: "extra property", args: map[string]any{"unexpected": secretAnswer}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			rounds := []scriptedResponse{{"t0", []scriptedCall{{id: "a", tool: toolStop, args: tc.args}}}}
+			decision, err := classifyScripted(t, scriptedRounds(t, rounds, false, nil))
+			require.Equal(t, Decision{}, decision)
+			require.EqualError(t, err, "responder tool call invalid: responder_stop requires an empty argument object")
+			require.NotContains(t, err.Error(), secretAnswer)
+			require.Equal(t, []decisionCallLog{{ResponseIndex: 0, Tool: toolStop, Outcome: outcomeRejectedMalformed}}, decodeTelemetryLog(t, logs).Calls)
+			require.NotContains(t, logs.String(), secretAnswer)
+		})
 	}
 }
 
@@ -471,6 +503,11 @@ func TestDecisionTelemetryOmitsArgumentsAndIdentifiers(t *testing.T) {
 			{ResponseIndex: 0, Tool: toolRespond, Outcome: outcomeRejectedEmpty, AnswerLength: 1},
 			{ResponseIndex: 1, Tool: toolRespond, Outcome: outcomeAccepted, AnswerLength: len(secretAnswer)},
 		}, []int64{0, 1}},
+		{"malformed stop", []scriptedResponse{
+			{"PRIVATE_TURN_A", []scriptedCall{{id: "PRIVATE_CALL_A", tool: toolStop, args: map[string]any{"unexpected": secretAnswer}}}},
+		}, []decisionCallLog{
+			{ResponseIndex: 0, Tool: toolStop, Outcome: outcomeRejectedMalformed},
+		}, []int64{0}},
 		{"leading text response", []scriptedResponse{
 			{"PRIVATE_TURN_A", nil},
 			{"PRIVATE_TURN_B", []scriptedCall{reply("PRIVATE_CALL_A", " ")}},
