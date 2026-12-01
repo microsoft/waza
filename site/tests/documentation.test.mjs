@@ -682,6 +682,9 @@ function documentationSentences(text) {
 }
 
 const recordedObservationLink = /\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-(\d+)\)/;
+const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|has not|have not|hasn't|haven't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:been\s+)?(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/gi;
+// Scope terms a continuation of recorded evidence may repeat; any other named scope widens the record.
+const continuationScopeTerm = /\b(?:windows|linux|macos|darwin|arm64|amd64|aarch64|x64|x86(?:[_-]64)?|native|bare-metal|hosts?|platforms?|architectures?|operating systems?|cross-platform|every|all|any|resume)\b/gi;
 
 // Only post-publication results recorded on #1117 may report authenticated success, and each
 // sentence must stay within the operating system, architecture and environment its record observed.
@@ -693,6 +696,7 @@ const recordedAuthenticatedScopes = [
     os: /\bwindows\b/gi,
     osArch: /\bwindows amd64\b/gi,
     excluded: /\b(?:linux|macos|darwin|arm64|every|all|any|cross-platform|platforms?)\b/i,
+    continuation: /^(?:windows|amd64|x64|resume)$/i,
   },
   {
     platform: 'macOS arm64',
@@ -701,6 +705,7 @@ const recordedAuthenticatedScopes = [
     os: /\bmacos\b/gi,
     osArch: /\bmacos arm64\b/gi,
     excluded: /\b(?:windows|linux|darwin|amd64|every|all|any|cross-platform|platforms?)\b/i,
+    continuation: /^(?:macos|arm64|native|resume)$/i,
   },
   {
     // Containerized, not bare-metal; uninstrumented transcripts did not record session.resume (#1152).
@@ -710,6 +715,7 @@ const recordedAuthenticatedScopes = [
     os: /\blinux\b/gi,
     osArch: /\blinux amd64\b/gi,
     excluded: /\b(?:windows|macos|darwin|arm64|every|all|any|cross-platform|platforms?|native|bare-metal)\b|resume/i,
+    continuation: /^(?:linux|amd64|x64)$/i,
   },
 ];
 
@@ -739,7 +745,7 @@ function assertRecordedPlatformEvidence(text, label) {
   assert.match(linux[0], /Debian 12 container/);
   assert.match(text, /\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1152\)|\(#1152\)/, `${label}: track the missing Linux resume event`);
   assert.doesNotMatch(text, /amd64 only|other platforms remain unverified|stays open|is (?:now )?closed/i, `${label}: superseded or unverified status`);
-  assert.doesNotMatch(text, /\b(?:pass(?:ed|es)?|verified|validated|works?)\s+(?:on|across)\s+(?:all|every)\s+(?:supported\s+)?(?:platforms?|architectures?|operating systems)\b|cross-platform (?:validation|coverage)|bare-metal Linux (?:host )?passed/i, `${label}: overbroad platform claim`);
+  assert.doesNotMatch(text.replace(negatedSuccess, ''), /\b(?:pass(?:ed|es)?|verified|validated|works?)\s+(?:on|across)\s+(?:all|every)\s+(?:supported\s+)?(?:platforms?|architectures?|operating systems)\b|cross-platform (?:validation|coverage)|bare-metal Linux (?:host )?passed/i, `${label}: overbroad platform claim`);
   assert.match(text.replace(/\s+/g, ' '), /bare-metal Linux/, `${label}: disclose that Linux evidence is containerized`);
   for (const [observation, mutations] of [
     [macos[0], [
@@ -785,22 +791,21 @@ function claimsUnsupportedEvaluationPass(text) {
   const authenticatedActivity = /\bauthenticated\b(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)\b/i;
   const hasClaimContext = (text) => (evaluation.test(text) && evaluationClaim.test(text)) || authenticatedActivity.test(text);
   const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green|verified|validated)\b/i;
-  const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/gi;
   const referencedSuccess = /\b(?:it|they|(?:(?:that|this|the|these|those)|(?:all|both|every|each)(?:\s+of)?(?:\s+(?:the|these|those))?)\s+(?:evaluations?|runs?|checks?|tests?))\s+(?:(?:has|have|was|were|is|are|did|does|do)\s+)?(?:been\s+)?(?:(?:\w+ly|also|all|each)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/i;
 
   return sentences.some((sentence, index) => {
     if (boundedEvidencePlatform(sentence)) return false;
     const positiveSentence = sentence.replace(negatedSuccess, '');
-    const hasEvaluationContext = hasClaimContext(sentence);
+    if (!success.test(positiveSentence)) return false;
     const priorSentence = sentences[index - 1] ?? '';
-    const priorPlatform = boundedEvidencePlatform(priorSentence);
-    // Remove only the reference/predicate so quantifiers like "All checks passed" do not widen scope.
-    const continuationWithinRecordedScope = priorPlatform
-      && boundedEvidencePlatform(`${priorSentence} ${positiveSentence.replace(referencedSuccess, '')}`) === priorPlatform;
-    const priorHasEvaluationContext = hasClaimContext(priorSentence)
-      && !continuationWithinRecordedScope;
-    return success.test(positiveSentence)
-      && (hasEvaluationContext || (priorHasEvaluationContext && referencedSuccess.test(positiveSentence)));
+    const isReference = referencedSuccess.test(positiveSentence);
+    const priorScope = recordedAuthenticatedScopes.find(({ platform }) => platform === boundedEvidencePlatform(priorSentence));
+    if (priorScope && isReference) {
+      // Drop the reference and predicate so "All checks passed" is not itself read as widening scope.
+      const namedScope = positiveSentence.replace(referencedSuccess, '').match(continuationScopeTerm) ?? [];
+      return !namedScope.every((term) => priorScope.continuation.test(term));
+    }
+    return hasClaimContext(sentence) || (isReference && hasClaimContext(priorSentence));
   });
 }
 
@@ -857,18 +862,20 @@ test('authenticated check, test and run claims stay within recorded platform evi
     const sameScope = platform === 'Linux amd64'
       ? 'Linux amd64 in a Debian 12 container on Docker Desktop'
       : platform;
-    for (const subject of ['Those checks', 'All checks', 'Both tests', 'Every test', 'Each run']) {
+    for (const subject of ['Those checks', 'All checks', 'Both tests', 'Every test', 'Each run', 'That evaluation']) {
       const continuation = `${subject} passed on ${sameScope}.`;
       assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${continuation}`), false, `recorded ${platform} same-scope continuation must remain accepted: ${continuation}`);
     }
     if (platform === 'macOS arm64') {
       assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed on native macOS arm64.`), false, 'native macOS arm64 repeats the recorded environment');
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed on x64.`), true, 'x64 must not widen the recorded macOS arm64 scope');
     }
     for (const continuation of [
       'Those checks passed on Windows arm64.',
       'Those checks passed on macOS amd64.',
       'Those checks passed on native Linux amd64.',
       'Those checks passed on bare-metal Linux.',
+      'That evaluation passed on every supported platform.',
     ]) {
       assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${continuation}`), true, `recorded ${platform} continuation must not widen scope: ${continuation}`);
       const negated = continuation.replace('passed', 'did not pass');
@@ -896,6 +903,8 @@ test('v0.42.1 changelog discloses SDK v2 limits without an unsupported live eval
   assert.match(entry, /At publication, authenticated create\/resume and live evaluation on the final source were unverified/);
   assert.match(entry, /\[run 46496310126\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46496310126\) passed offline native smoke of the published standalone and extension bytes/);
   assert.equal(assertRecordedPlatformEvidence(entry, 'CHANGELOG.md').length, 1, 'CHANGELOG.md: report the recorded Windows amd64 observation once');
+  assert.doesNotThrow(() => assertRecordedPlatformEvidence(`${entry} Authenticated SDK checks have not been verified on every supported platform.`, 'CHANGELOG.md'), 'a negated platform limitation must remain accepted');
+  assert.throws(() => assertRecordedPlatformEvidence(`${entry} Authenticated SDK checks have been verified on every supported platform.`, 'CHANGELOG.md'), /overbroad platform claim/);
   assert.match(entry, /Authenticated behavior on other architectures and bare-metal Linux has not been verified/);
   assert.doesNotMatch(entry, /final source remain unverified/, 'CHANGELOG.md: label the original limitation as publication-time status');
   assert.equal(claimsUnsupportedEvaluationPass(entry), false);
