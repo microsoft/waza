@@ -1,14 +1,15 @@
 ---
 title: "Waza v0.42.2 candidate: patch release in preparation"
-description: An unpublished, unqualified draft of the v0.42.2 patch release notes, listing only fixes already merged to main.
+description: An unpublished, unqualified draft of the v0.42.2 patch release notes.
 ---
 
 **Candidate draft: not published, qualified or tagged.** Waza v0.42.2 has not
-been released. This page lists only fixes that have already merged to `main`;
-it does not claim that any open pull request has shipped. The final scope,
-source frontier and publication evidence will be recorded after the release
-blockers tracked in [#1140](https://github.com/microsoft/waza/issues/1140) are
-resolved. Until then, the current published release is
+been released. This page describes fixes already merged to `main` and the
+responder changes in [PR #1155](https://github.com/microsoft/waza/pull/1155);
+it does not claim that the candidate has shipped. The final scope, source
+frontier and publication evidence will be recorded after the release blockers
+tracked in [#1140](https://github.com/microsoft/waza/issues/1140) are resolved.
+Until then, the current published release is
 [v0.42.1](../v0-42-1/); see the
 [release and download reference](../../reference/releases/).
 
@@ -24,12 +25,13 @@ opt-in OpenTelemetry traces; see the notes below.
   [PR #1151](https://github.com/microsoft/waza/pull/1151)) - When an
   operational grader error stops grading after earlier graders completed, those
   results are saved in the run's optional `partial_validations` map, and
-  checkpoint errors do the same. The run stays `error` with an empty
-  `validations` map and exit code `2`. Partial results are never scored or
-  counted toward pass/fail, and blocked graders are absent rather than
-  synthesized. `waza grade` records only what it grades itself. Release-policy
-  `1.0` artifacts omit the field. The dashboard run detail labels run-level
-  partial results as unscored. See
+  checkpoint errors do the same. The run stays `error` and exits with code `2`.
+  A final-grader error leaves `validations` empty; a checkpoint error retains
+  `_checkpoint_error` there. Partial results are never scored or counted toward
+  pass/fail, and blocked graders are absent rather than synthesized.
+  `waza grade` records only what it grades itself. Release-policy `1.0`
+  artifacts omit the field. The dashboard run detail labels run-level partial
+  results as unscored. See
   [schema changes](../../reference/schema-changes/).
 - **Trace timing, usage scope and payloads reflect observed evidence**
   ([#1099](https://github.com/microsoft/waza/issues/1099),
@@ -77,6 +79,21 @@ opt-in OpenTelemetry traces; see the notes below.
   not a guarantee that every child is identified or reaped. Windows and macOS
   behavior is unchanged.
 
+## Candidate responder restrictions
+
+[PR #1155](https://github.com/microsoft/waza/pull/1155) restricts adaptive
+responder sessions to `responder_reply`, `responder_stop` and
+`responder_abstain`. Denied tool attempts, malformed calls and duplicate
+decisions fail the run even if a decision is recorded; `responder_stop`
+requires an explicit empty object. Rejection diagnostics contain categorical
+call metadata, not answer text or call IDs. See the
+[OpenTelemetry guide](../../guides/otel/#responder-decision-telemetry).
+
+A bounded Windows comparison of the [#1123](https://github.com/microsoft/waza/issues/1123)
+fixture reproduced empty replies without the allowlist. It does not establish
+the root cause, and verification of the original fixture on the final candidate
+remains pending.
+
 ## Development and release tooling
 
 These changes affect contributors and the release process, not the installed
@@ -104,11 +121,10 @@ CLI:
 
 ## Source scope
 
-This draft covers fixes merged to `main` through commit
-`a9f7cc0f24cba2f8f4115179d4711d787ba741b9`. Merged source is not evidence of
-candidate qualification or publication. Use the
-[source comparison](https://github.com/microsoft/waza/compare/v0.42.1...a9f7cc0f24cba2f8f4115179d4711d787ba741b9)
-and [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md) for
-the complete change history.
+This draft covers candidate changes since v0.42.1. The final merged source
+frontier and comparison will be recorded after the remaining candidate changes
+merge; neither merged source nor this draft is evidence of qualification or
+publication. See the [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md)
+for the change history.
 
 Read [Waza v0.42.1](../v0-42-1/) for the preceding release.

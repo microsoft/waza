@@ -37,6 +37,26 @@ test('CI/CD guide renders readable symbols and preserves Next Steps navigation',
   }
 });
 
+test('unpublished candidate is reachable from telemetry without a release sidebar entry', async ({ page }) => {
+  await page.goto('/waza/guides/otel/');
+  const candidateLink = page.locator('main').getByRole('link', { name: 'v0.42.2 candidate', exact: true });
+  await expect(candidateLink).toHaveJSProperty('href', new URL('/waza/releases/v0-42-2/', page.url()).href);
+  await candidateLink.click();
+
+  await expect(page).toHaveURL(/\/waza\/releases\/v0-42-2\/$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.2 candidate: patch release in preparation');
+  const main = page.locator('main');
+  await expect(main).toContainText('Candidate draft: not published, qualified or tagged.');
+  await expect(main).toContainText('verification of the original fixture on the final candidate remains pending');
+  await expect(main.getByRole('link', { name: 'PR #1155', exact: true }).first())
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1155');
+  await expect(page.getByRole('navigation', { name: 'Main', exact: true })
+    .getByRole('link', { name: /Waza v0\.42\.2/ })).toHaveCount(0);
+
+  await main.getByRole('link', { name: 'release and download reference', exact: true }).click();
+  await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
+});
+
 function htmlFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
