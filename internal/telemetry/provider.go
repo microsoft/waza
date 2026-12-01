@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -143,13 +144,24 @@ func newExporter(ctx context.Context, cfg Config) (sdktrace.SpanExporter, error)
 		if err != nil {
 			return nil, err
 		}
-		// stdouttrace closes its writer on Shutdown via WithWriter; we wrap
-		// the file so the descriptor is released when the provider stops.
-		// No WithPrettyPrint so the file is newline-delimited JSON.
-		return stdouttrace.New(stdouttrace.WithWriter(f))
+		exp, err := stdouttrace.New(stdouttrace.WithWriter(f))
+		if err != nil {
+			return nil, errors.Join(err, f.Close())
+		}
+		return &fileSpanExporter{SpanExporter: exp, file: f}, nil
 	default:
 		return nil, fmt.Errorf("unsupported exporter %q", string(cfg.Exporter))
 	}
+}
+
+// stdouttrace flushes but does not close its caller-owned writer.
+type fileSpanExporter struct {
+	sdktrace.SpanExporter
+	file *os.File
+}
+
+func (e *fileSpanExporter) Shutdown(ctx context.Context) error {
+	return errors.Join(e.SpanExporter.Shutdown(ctx), e.file.Close())
 }
 
 func newResource(ctx context.Context, cfg Config) (*resource.Resource, error) {

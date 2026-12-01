@@ -46,6 +46,13 @@ const (
 	AttrWazaWorkspaceDir = attribute.Key("waza.workspace.dir")
 	AttrWazaToolSuccess  = attribute.Key("waza.tool.success")
 	AttrWazaPremiumReqs  = attribute.Key("waza.usage.premium_requests")
+	AttrWazaTiming       = attribute.Key("waza.observation.timing")
+	AttrWazaUsageState   = attribute.Key("waza.usage.state")
+	AttrWazaUsageScope   = attribute.Key("waza.usage.scope")
+	AttrWazaProvider     = attribute.Key("waza.usage.provider")
+	AttrWazaRequests     = attribute.Key("waza.usage.request_count")
+	AttrWazaRequestCost  = attribute.Key("waza.usage.premium_request_cost")
+	AttrWazaCallID       = attribute.Key("waza.model.call.id")
 
 	// Payload-redaction surrogate keys. When --otel-include-payloads is
 	// off, payloadAttr emits a sha256 + length pair instead of the raw
@@ -63,8 +70,7 @@ const (
 )
 
 // GenAI system value identifying waza-driven runs through the GitHub Copilot
-// engine. We expose a constant so other engines (mock, custom) can override
-// it by passing a different system into StartTurnSpan.
+// engine. Engine identity alone does not establish a model's provider route.
 const GenAISystemCopilot = "github_copilot"
 
 // Operation names per GenAI semconv.

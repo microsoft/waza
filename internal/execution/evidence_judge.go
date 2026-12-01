@@ -108,6 +108,8 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 		}
 		if state != nil {
 			resp.Usage = state.usage.UsageStats()
+			observation := state.usage.Observation()
+			resp.UsageObservation = &observation
 			provider.applyToUsage(resp.Usage)
 			state.mu.Lock()
 			defer state.mu.Unlock()
