@@ -11,11 +11,13 @@ const (
 	fakeStdioRuntimeEnv     = "WAZA_TEST_STDIO_RUNTIME"
 	fakeStdioRuntimePIDFile = "WAZA_TEST_STDIO_RUNTIME_PID_FILE"
 	fakeStdioRuntimeHang    = "WAZA_TEST_STDIO_RUNTIME_HANG"
+	fakeStdioRuntimeSilent  = "WAZA_TEST_STDIO_RUNTIME_SILENT"
 )
 
 // runFakeStdioRuntime lets the test binary act as a spawned stdio runtime:
 // it completes the SDK handshake and, in hang mode, ignores stdin closure so
-// only a kill ends it.
+// only a kill ends it. In silent mode it never answers the handshake, so
+// Start waits until its context ends.
 func runFakeStdioRuntime() int {
 	if path := os.Getenv(fakeStdioRuntimePIDFile); path != "" {
 		if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
@@ -39,6 +41,9 @@ func runFakeStdioRuntime() int {
 			return 2
 		}
 		if len(req.ID) == 0 {
+			continue
+		}
+		if req.Method == "connect" && os.Getenv(fakeStdioRuntimeSilent) == "1" {
 			continue
 		}
 		result := map[string]any{}

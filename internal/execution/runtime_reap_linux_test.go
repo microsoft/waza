@@ -3,12 +3,17 @@
 package execution
 
 import (
+	"context"
 	"errors"
+	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -123,6 +128,165 @@ func TestOwnedRuntimeWaitNeverStealsReap(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, state.Success())
 	require.True(t, childReaped(t, child.Process.Pid))
+}
+
+// A PID whose entry is gone, or that now belongs to a process with another
+// start time, was reaped; a live process with the recorded identity was not.
+func TestOwnedRuntimeIdentityUsesStartTime(t *testing.T) {
+	self := os.Getpid()
+	fields, err := procStat(self)
+	require.NoError(t, err)
+	require.Error(t, (linuxOwnedRuntime{pid: self, start: fields[19]}).wait(10*time.Millisecond))
+	require.NoError(t, (linuxOwnedRuntime{pid: self, start: fields[19] + "0"}).wait(time.Second))
+	require.NoError(t, (linuxOwnedRuntime{pid: math.MaxInt32, start: "1"}).wait(time.Second))
+}
+
+// observeRuntimeReaps records each PID whose reap a stop path confirmed.
+func observeRuntimeReaps(t *testing.T) func() []int {
+	t.Helper()
+	var mu sync.Mutex
+	var pids []int
+	observe := func(pid int) {
+		mu.Lock()
+		defer mu.Unlock()
+		pids = append(pids, pid)
+	}
+	runtimeReapObserved.Store(&observe)
+	t.Cleanup(func() { runtimeReapObserved.Store(nil) })
+	return func() []int {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]int(nil), pids...)
+	}
+}
+
+// silentStdioClient spawns a runtime that never answers the handshake, so
+// Start returns only once its context ends.
+func silentStdioClient(t *testing.T) (*copilotClientWrapper, string) {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	pidFile := filepath.Join(t.TempDir(), "runtime.pid")
+	t.Setenv(fakeStdioRuntimeEnv, "1")
+	t.Setenv(fakeStdioRuntimeHang, "1")
+	t.Setenv(fakeStdioRuntimeSilent, "1")
+	t.Setenv(fakeStdioRuntimePIDFile, pidFile)
+	client := newCopilotClient(&copilot.ClientOptions{Mode: copilot.ModeCodingAgent, Runtime: copilot.SpawnedStdioConnection{Path: exe}})
+	t.Cleanup(func() { _ = client.Stop() })
+	wrapper, ok := client.(*copilotClientWrapper)
+	require.True(t, ok)
+	return wrapper, pidFile
+}
+
+// awaitRuntimePID waits until the spawned runtime has published its PID.
+func awaitRuntimePID(t *testing.T, path string) int {
+	t.Helper()
+	var pid int
+	require.Eventually(t, func() bool {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(string(raw))
+		return err == nil
+	}, 10*time.Second, time.Millisecond)
+	return pid
+}
+
+func awaitResult[T any](t *testing.T, results <-chan T, what string) T {
+	t.Helper()
+	select {
+	case result := <-results:
+		return result
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, what+" did not return")
+		panic("unreachable")
+	}
+}
+
+// Cancelling an in-flight Start makes the SDK kill the runtime it spawned
+// without joining its reaper; Start must confirm the reap before failing.
+func TestCancelledStartRuntimeIsReapedBeforeReturn(t *testing.T) {
+	reaps := observeRuntimeReaps(t)
+	client, pidFile := silentStdioClient(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan error, 1)
+	go func() { started <- client.Start(ctx) }()
+
+	pid := awaitRuntimePID(t, pidFile)
+	cancel()
+	require.ErrorIs(t, awaitResult(t, started, "Start"), context.Canceled)
+	require.Contains(t, reaps(), pid, "Start returned before confirming the reap")
+	require.True(t, childReaped(t, pid))
+}
+
+// The production startup path can force-stop before Start runs; the SDK still
+// spawns for an already cancelled context and kills the runtime unjoined.
+func TestStartAfterForceStopWithCancelledContextReapsRuntime(t *testing.T) {
+	reaps := observeRuntimeReaps(t)
+	client, _ := silentStdioClient(t)
+	client.ForceStop()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, client.Start(ctx), context.Canceled)
+	// The runtime can be killed before it publishes its PID, so use the
+	// owned child whose reap was confirmed.
+	confirmed := reaps()
+	require.Len(t, confirmed, 1, "Start returned before confirming the reap")
+	require.True(t, childReaped(t, confirmed[0]))
+}
+
+// ForceStop can begin while Start has not yet spawned its runtime: holding the
+// fork lock parks Start in exec until ForceStop is waiting. The runtime spawned
+// afterwards must still be confirmed reaped before both return.
+func TestForceStopDuringUnspawnedStartReapsRuntime(t *testing.T) {
+	reaps := observeRuntimeReaps(t)
+	client, pidFile := silentStdioClient(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	syscall.ForkLock.RLock()
+	forkLockHeld := true
+	defer func() {
+		if forkLockHeld {
+			syscall.ForkLock.RUnlock()
+		}
+	}()
+	started := make(chan error, 1)
+	go func() { started <- client.Start(ctx) }()
+	// A pending writer, the spawn, makes further read locks fail.
+	require.Eventually(t, func() bool {
+		if syscall.ForkLock.TryRLock() {
+			syscall.ForkLock.RUnlock()
+			return false
+		}
+		return true
+	}, 10*time.Second, time.Millisecond, "Start never reached the spawn")
+	_, err := os.Stat(pidFile)
+	require.ErrorIs(t, err, fs.ErrNotExist, "the runtime must not have spawned yet")
+
+	cancel()
+	stopped := make(chan struct{})
+	go func() {
+		client.ForceStop()
+		close(stopped)
+	}()
+	require.Eventually(t, func() bool {
+		buf := make([]byte, 1<<20)
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		return strings.Contains(stacks, "awaitStartSettled") ||
+			strings.Contains(stacks, "copilot-sdk/go/v2.(*Client).ForceStop")
+	}, 10*time.Second, time.Millisecond, "ForceStop never began waiting")
+	syscall.ForkLock.RUnlock()
+	forkLockHeld = false
+
+	awaitResult(t, stopped, "ForceStop")
+	require.Error(t, awaitResult(t, started, "Start"))
+	confirmed := reaps()
+	require.Len(t, confirmed, 1, "stop paths returned before confirming the reap")
+	require.True(t, childReaped(t, confirmed[0]))
 }
 
 // A restarted client spawns a new child; confirmation must follow it rather

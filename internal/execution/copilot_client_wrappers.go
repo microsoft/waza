@@ -80,6 +80,7 @@ type copilotClientWrapper struct {
 
 	runtimeMu sync.Mutex
 	runtime   *runtimeReap
+	attempt   *startAttempt
 }
 
 func (w *copilotClientWrapper) CreateSession(ctx context.Context, config *copilot.CreateSessionOptions) (CopilotSession, error) {
@@ -102,11 +103,21 @@ func (w *copilotClientWrapper) ResumeSessionWithOptions(ctx context.Context, ses
 	return &copilotSessionWrapper{inner: sess, client: w.inner}, nil
 }
 
+// Start confirms that a runtime it spawned was reaped before reporting a
+// failure: the SDK kills that runtime without joining its reaper.
 func (w *copilotClientWrapper) Start(ctx context.Context) error {
-	if err := w.inner.Start(ctx); err != nil {
+	startCtx, attempt := w.beginStart(ctx)
+	err := w.inner.Start(startCtx)
+	located := w.finishStart(attempt)
+	if err != nil {
+		if located {
+			return errors.Join(err, w.awaitRuntime())
+		}
 		return err
 	}
-	w.trackRuntime(true)
+	if !located {
+		w.trackRuntime(true)
+	}
 	return nil
 }
 
@@ -117,12 +128,14 @@ func (w *copilotClientWrapper) Stop() error {
 }
 
 // ForceStop has no error result; a reap failure is retained and reported by
-// the owning engine's subsequent Stop.
+// the owning engine's subsequent Stop. An in-flight Start may spawn its
+// runtime first so that runtime is located before it is killed.
 func (w *copilotClientWrapper) ForceStop() {
+	w.awaitStartSettled()
 	w.trackRuntime(false)
 	w.inner.ForceStop()
 	if err := w.awaitRuntime(); err != nil {
-		slog.Debug("copilot runtime was not confirmed reaped after force stop", "error", err)
+		slog.Warn("copilot runtime was not confirmed reaped after force stop", "error", err)
 	}
 }
 

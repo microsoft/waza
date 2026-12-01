@@ -6,29 +6,46 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
-// errRuntimeReapUnsupported reports a kernel or seccomp policy without
-// pidfd_open (Linux 5.3+); confirmation is then skipped, as before this check.
-var errRuntimeReapUnsupported = errors.New("pidfd process tracking is unavailable")
-
-// reapPollInterval is how often a zombie is rechecked: Linux reports exit to
-// a pidfd but has no event for another waiter reaping the child.
+// reapPollInterval is how often the runtime's process entry is rechecked:
+// Linux has no event for another waiter reaping a child.
 const reapPollInterval = 2 * time.Millisecond
 
+// linuxOwnedRuntime identifies a direct child by PID and kernel start time,
+// so a reused PID is never mistaken for it. It needs only procfs, not pidfd.
+// It is a comparable value: equal identities describe the same process.
 type linuxOwnedRuntime struct {
 	pid   int
-	pidfd int
+	start string
 }
 
-// locateOwnedRuntime finds the live direct child carrying token. Only a
-// running child exposes its environment, so call it before stopping.
+// runtimeReapSupported reports that a killed runtime can remain an unreaped
+// zombie that confirmation must wait out.
+const runtimeReapSupported = true
+
+// runtimeReapObserved, when set by tests, receives each PID whose reap was
+// confirmed, so they can prove a stop waited rather than merely raced.
+var runtimeReapObserved atomic.Pointer[func(pid int)]
+
+// childrenFileSupported reports whether the kernel lists each thread's
+// children (CONFIG_PROC_CHILDREN); the main thread's ID is the process ID.
+var childrenFileSupported = sync.OnceValue(func() bool {
+	_, err := os.Stat(fmt.Sprintf("/proc/self/task/%d/children", os.Getpid()))
+	return err == nil
+})
+
+// locateOwnedRuntime finds the live direct child carrying token by scanning
+// every process. Only a running child exposes its environment, so call it
+// before stopping.
 func locateOwnedRuntime(token string) (ownedRuntime, error) {
 	if token == "" {
 		return nil, nil
@@ -37,48 +54,87 @@ func locateOwnedRuntime(token string) (ownedRuntime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing processes: %w", err)
 	}
-	self := os.Getpid()
+	pids := make([]int, 0, len(entries))
 	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || !ownsRuntime(pid, self, token) {
-			continue
+		if pid, err := strconv.Atoi(entry.Name()); err == nil {
+			pids = append(pids, pid)
 		}
-		pidfd, err := unix.PidfdOpen(pid, 0)
-		if err != nil {
-			if errors.Is(err, unix.ESRCH) {
-				return nil, nil
-			}
-			if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EPERM) {
-				return nil, fmt.Errorf("%w: %w", errRuntimeReapUnsupported, err)
-			}
-			return nil, fmt.Errorf("opening runtime process %d: %w", pid, err)
-		}
-		// The pidfd pins the process; recheck that the PID was not reused
-		// between the scan and opening it.
-		if !ownsRuntime(pid, self, token) {
-			_ = unix.Close(pidfd)
-			return nil, nil
-		}
-		return &linuxOwnedRuntime{pid: pid, pidfd: pidfd}, nil
 	}
-	return nil, nil
+	return ownedAmong(token, pids), nil
 }
 
-func ownsRuntime(pid, self int, token string) bool {
+// pollOwnedRuntime is a cheaper locateOwnedRuntime for repeated polling. The
+// kernel's children lists may skip an entry while siblings change, which a
+// later poll repeats, so single-shot lookups use the full scan instead.
+func pollOwnedRuntime(token string) (ownedRuntime, error) {
+	if token == "" || !childrenFileSupported() {
+		return locateOwnedRuntime(token)
+	}
+	tasks, err := os.ReadDir("/proc/self/task")
+	if err != nil {
+		return nil, fmt.Errorf("listing threads: %w", err)
+	}
+	var pids []int
+	for _, task := range tasks {
+		// A thread can exit between listing and reading; its children were
+		// reparented to another thread, which is read too.
+		raw, err := os.ReadFile("/proc/self/task/" + task.Name() + "/children")
+		if err != nil {
+			continue
+		}
+		for _, field := range strings.Fields(string(raw)) {
+			if pid, err := strconv.Atoi(field); err == nil {
+				pids = append(pids, pid)
+			}
+		}
+	}
+	return ownedAmong(token, pids), nil
+}
+
+func ownedAmong(token string, pids []int) ownedRuntime {
+	self := strconv.Itoa(os.Getpid())
+	for _, pid := range pids {
+		start, ok := childStart(pid, self)
+		if !ok || !carriesOwnerToken(pid, token) {
+			continue
+		}
+		// The environment must describe the same process as the start time:
+		// recheck that the PID was not reused between the two reads.
+		if again, ok := childStart(pid, self); !ok || again != start {
+			continue
+		}
+		return linuxOwnedRuntime{pid: pid, start: start}
+	}
+	return nil
+}
+
+// procStat returns the fields after the command name, which may contain
+// spaces or parentheses: state, ppid, ..., starttime at index 19.
+func procStat(pid int) ([]string, error) {
 	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
-		return false
+		return nil, err
 	}
-	// The command name may contain spaces or parentheses; fields resume
-	// after its final ')': state, then ppid.
 	end := bytes.LastIndexByte(stat, ')')
 	if end < 0 {
-		return false
+		return nil, fmt.Errorf("malformed /proc/%d/stat", pid)
 	}
 	fields := strings.Fields(string(stat[end+1:]))
-	if len(fields) < 2 || fields[1] != strconv.Itoa(self) {
-		return false
+	if len(fields) < 20 {
+		return nil, fmt.Errorf("malformed /proc/%d/stat", pid)
 	}
+	return fields, nil
+}
+
+func childStart(pid int, self string) (string, bool) {
+	fields, err := procStat(pid)
+	if err != nil || fields[1] != self {
+		return "", false
+	}
+	return fields[19], true
+}
+
+func carriesOwnerToken(pid int, token string) bool {
 	environ, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
 	if err != nil {
 		return false
@@ -93,36 +149,31 @@ func ownsRuntime(pid, self int, token string) bool {
 	return found
 }
 
-func (r *linuxOwnedRuntime) wait(timeout time.Duration) error {
-	defer func() { _ = unix.Close(r.pidfd) }()
+// wait observes the process entry without signaling or reaping it: the SDK's
+// monitor is the only reaper. The entry persists while the child is a zombie
+// and disappears, or is reused with another start time, once it is reaped.
+func (r linuxOwnedRuntime) wait(timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return fmt.Errorf("copilot runtime process %d was not reaped within %s", r.pid, timeout)
-		}
-		// A pidfd becomes readable once the process exits.
-		fds := []unix.PollFd{{Fd: int32(r.pidfd), Events: unix.POLLIN}}
-		ms := int(min(remaining, reapPollInterval).Milliseconds())
-		if _, err := unix.Poll(fds, max(ms, 1)); err != nil && !errors.Is(err, unix.EINTR) {
-			return fmt.Errorf("waiting for copilot runtime process %d: %w", r.pid, err)
-		}
-		if fds[0].Revents == 0 {
-			continue
-		}
-		// Observe without reaping: the SDK's monitor is the only reaper.
-		var info unix.Siginfo
-		err := unix.Waitid(unix.P_PIDFD, r.pidfd, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil)
+		fields, err := procStat(r.pid)
+		reaped := false
 		switch {
-		case errors.Is(err, unix.ECHILD):
-			return nil
-		case errors.Is(err, unix.EINTR):
-		case errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.EPERM):
-			// waitid(P_PIDFD) needs Linux 5.4 and may be filtered by seccomp.
-			return fmt.Errorf("%w: waitid(P_PIDFD): %w", errRuntimeReapUnsupported, err)
+		case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH):
+			reaped = true
 		case err != nil:
 			return fmt.Errorf("checking copilot runtime process %d: %w", r.pid, err)
+		case fields[19] != r.start:
+			reaped = true
 		}
-		time.Sleep(min(time.Until(deadline), reapPollInterval))
+		if reaped {
+			if observe := runtimeReapObserved.Load(); observe != nil {
+				(*observe)(r.pid)
+			}
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("copilot runtime process %d was not reaped within %s", r.pid, timeout)
+		}
+		time.Sleep(reapPollInterval)
 	}
 }

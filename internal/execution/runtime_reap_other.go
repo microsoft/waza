@@ -2,8 +2,12 @@
 
 package execution
 
-import "errors"
+// runtimeReapSupported is false: Windows has no zombie processes, and on
+// macOS launchd adopts and reaps orphaned children.
+const runtimeReapSupported = false
 
-var errRuntimeReapUnsupported = errors.New("runtime reap confirmation is supported only on Linux")
-
+// locateOwnedRuntime reports that confirmation is unavailable.
 func locateOwnedRuntime(string) (ownedRuntime, error) { return nil, errRuntimeReapUnsupported }
+
+// pollOwnedRuntime reports that confirmation is unavailable.
+func pollOwnedRuntime(string) (ownedRuntime, error) { return nil, errRuntimeReapUnsupported }

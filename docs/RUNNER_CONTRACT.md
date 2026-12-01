@@ -289,9 +289,12 @@ gets a fresh working directory and an environment containing only test-owned
 `HOME`, `COPILOT_HOME`, `TMPDIR`, `PATH`, the override, `NO_COLOR`, and the two
 synthetic fixture controls. Credentials, provider settings and proxy variables
 are not inherited. The SDK additionally injects its
-`COPILOT_RUNTIME_PROCESS_FILE_LOGGING` flag; the fixture records environment key
+`COPILOT_RUNTIME_PROCESS_FILE_LOGGING` flag, and waza adds a random per-client
+`WAZA_RUNTIME_OWNER` marker so it can confirm the SDK reaped the runtime it
+spawned before shutdown returns. The fixture records environment key
 names and asserts the complete inventory, including absence of deliberately
-seeded ambient credential/provider sentinels.
+seeded ambient credential/provider sentinels; terminal output and the RPC log
+must not contain the ownership marker's value.
 
 The controls validate the actual terminal JSON against its schema and
 input-derived identity, the selected task/trial/attempt, grader verdicts, and
