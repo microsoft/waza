@@ -149,6 +149,13 @@ func carriesOwnerToken(pid int, token string) bool {
 	return found
 }
 
+// running reports whether the same process is still executing; a zombie has
+// exited and awaits only the SDK's reap.
+func (r linuxOwnedRuntime) running() bool {
+	fields, err := procStat(r.pid)
+	return err == nil && fields[19] == r.start && fields[0] != "Z" && fields[0] != "X"
+}
+
 // wait observes the process entry without signaling or reaping it: the SDK's
 // monitor is the only reaper. The entry persists while the child is a zombie
 // and disappears, or is reused with another start time, once it is reaped.

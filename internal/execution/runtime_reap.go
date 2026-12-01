@@ -29,9 +29,11 @@ var runtimeReapTimeout = 2 * time.Second
 var errRuntimeReapUnsupported = errors.New("runtime reap confirmation is supported only on Linux")
 
 // ownedRuntime is a located direct child runtime. wait returns nil once the
-// SDK has reaped it, without reaping or signaling it itself.
+// SDK has reaped it, without reaping or signaling it itself. running reports
+// whether it is still executing, rather than exited or reaped.
 type ownedRuntime interface {
 	wait(timeout time.Duration) error
+	running() bool
 }
 
 // withRuntimeOwner returns options whose spawned runtime carries a fresh
@@ -88,7 +90,9 @@ func (r *runtimeReap) wait() error {
 // any stop so the child's environment can still be read; a killed child no
 // longer exposes it. Every distinct located child is tracked: the SDK can
 // replace an unexpectedly exited runtime internally, without a wrapper Start,
-// so a record of a former child never stands in for its replacement. After a
+// so a record of a former child never stands in for its replacement. A stop
+// skips the full process scan while a tracked child is still running, since
+// the SDK replaces its runtime only after the former one exited. After a
 // (re)start, records whose wait already finished describe former children and
 // are retired.
 func (w *copilotClientWrapper) trackRuntime(started bool) {
@@ -99,6 +103,12 @@ func (w *copilotClientWrapper) trackRuntime(started bool) {
 	defer w.runtimeMu.Unlock()
 	if started {
 		w.retireResolvedLocked()
+	} else {
+		for _, r := range w.runtimes {
+			if r.owned != nil && !r.resolved.Load() && r.owned.running() {
+				return
+			}
+		}
 	}
 	owned, err := locateOwnedRuntime(w.owner)
 	switch {
