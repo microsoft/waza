@@ -815,13 +815,34 @@ func TestReconnectEntryPointsRetainCleanupUncertainty(t *testing.T) {
 			require.NoError(t, client.Start(t.Context()))
 			if name == "usage fallback" {
 				request(t, client)
+				require.ErrorIs(t, client.Stop(), ErrRuntimeReapUnconfirmed)
+				require.ErrorIs(t, client.ForceStop(), ErrRuntimeReapUnconfirmed)
 				return
 			}
 			generation := client.beginRuntimeCleanup()
 			request(t, client)
 			require.ErrorIs(t, client.endRuntimeCleanup(generation), ErrRuntimeReapUnconfirmed)
+			require.ErrorIs(t, client.Stop(), ErrRuntimeReapUnconfirmed)
+			require.ErrorIs(t, client.ForceStop(), ErrRuntimeReapUnconfirmed)
 		})
 	}
+}
+
+func TestDeleteSessionCleanupUncertaintyReachesSharedShutdown(t *testing.T) {
+	resetSharedClientForTest()
+	t.Cleanup(resetSharedClientForTest)
+	client, _ := cleanupStdioClient(t)
+	require.NoError(t, client.Start(t.Context()))
+	generation := client.beginRuntimeCleanup()
+	require.NoError(t, client.DeleteSession(t.Context(), "runtime-session"),
+		"a successful delete must not hide its reconnect uncertainty")
+	require.ErrorIs(t, client.endRuntimeCleanup(generation), ErrRuntimeReapUnconfirmed)
+	sharedMu.Lock()
+	sharedClients = map[string]CopilotClient{"reconnect-test": client}
+	sharedMu.Unlock()
+	require.ErrorIs(t, ShutdownSharedClient(t.Context()), ErrRuntimeReapUnconfirmed)
+	require.ErrorIs(t, ShutdownSharedClient(t.Context()), ErrRuntimeReapUnconfirmed,
+		"shared shutdown must retain the failure on subsequent calls")
 }
 
 func TestCompletedRequestDoesNotTaintRuntimeCleanup(t *testing.T) {
