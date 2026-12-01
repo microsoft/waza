@@ -204,9 +204,9 @@ func awaitResult[T any](t *testing.T, results <-chan T, what string) T {
 	}
 }
 
-// Cancelling an in-flight Start makes the SDK kill the runtime it spawned
+// Canceling an in-flight Start makes the SDK kill the runtime it spawned
 // without joining its reaper; Start must confirm the reap before failing.
-func TestCancelledStartRuntimeIsReapedBeforeReturn(t *testing.T) {
+func TestCanceledStartRuntimeIsReapedBeforeReturn(t *testing.T) {
 	reaps := observeRuntimeReaps(t)
 	client, pidFile := silentStdioClient(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -222,8 +222,8 @@ func TestCancelledStartRuntimeIsReapedBeforeReturn(t *testing.T) {
 }
 
 // The production startup path can force-stop before Start runs; the SDK still
-// spawns for an already cancelled context and kills the runtime unjoined.
-func TestStartAfterForceStopWithCancelledContextReapsRuntime(t *testing.T) {
+// spawns for an already canceled context and kills the runtime unjoined.
+func TestStartAfterForceStopWithCanceledContextReapsRuntime(t *testing.T) {
 	reaps := observeRuntimeReaps(t)
 	client, _ := silentStdioClient(t)
 	client.ForceStop()
