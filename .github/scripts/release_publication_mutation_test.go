@@ -81,13 +81,14 @@ func TestReleaseCLITagGateMutations(t *testing.T) {
 func TestReleasePublicationMutations(t *testing.T) {
 	source := readReleaseWorkflow(t, "release.yml")
 	for _, stepName := range []string{"Verify selected Extensions Kit contract", "Sync Version Files", "Create exact extension tag exclusively",
-		"Require package-only extension release", "Publish Extension Provenance", "Create Release PR", "Build Extension"} {
+		"Require package-only extension release", "Publish Extension Provenance", "Prepare registry-sync handoff",
+		"Upload registry-sync handoff", "Create Release PR", "Upload verified registry-sync receipt", "Build Extension"} {
 		for _, field := range []string{"if", "continue-on-error", "run", "shell", "release-flag", "release-flag-absent", "release-flag-job-only"} {
 			if strings.HasPrefix(field, "release-flag") && stepName != "Build Extension" {
 				continue
 			}
 
-			if field == "shell" && stepName != "Sync Version Files" {
+			if field == "shell" && stepName != "Sync Version Files" && stepName != "Create Release PR" {
 				continue
 			}
 			t.Run(stepName+"/"+field, func(t *testing.T) {
@@ -99,7 +100,11 @@ func TestReleasePublicationMutations(t *testing.T) {
 				if err != nil || validateTagRelease(baseline) != nil {
 					t.Fatalf("positive production YAML round trip: %v", err)
 				}
-				job := releaseMappingValue(t, releaseMappingValue(t, wire.Content[0], "jobs"), "release-extension")
+				jobName := "release-extension"
+				if stepName == "Create Release PR" || stepName == "Upload verified registry-sync receipt" {
+					jobName = "registry-sync"
+				}
+				job := releaseMappingValue(t, releaseMappingValue(t, wire.Content[0], "jobs"), jobName)
 				var target *yaml.Node
 				for _, step := range releaseMappingValue(t, job, "steps").Content {
 					if releaseMappingValue(t, step, "name").Value == stepName {
@@ -157,10 +162,10 @@ func TestReleasePublicationMutations(t *testing.T) {
 				if err := yaml.Unmarshal(changed, &actual); err != nil {
 					t.Fatalf("mutation must remain valid YAML: %v", err)
 				}
-				step := releaseSteps(actual.Jobs["release-extension"])[stepName]
+				step := releaseSteps(actual.Jobs[jobName])[stepName]
 				if strings.HasPrefix(field, "release-flag-") {
 					if _, exists := step.Env["REQUIRE_RELEASE_ADMISSION"]; exists ||
-						field == "release-flag-job-only" && actual.Jobs["release-extension"].Env["REQUIRE_RELEASE_ADMISSION"] != "1" {
+						field == "release-flag-job-only" && actual.Jobs[jobName].Env["REQUIRE_RELEASE_ADMISSION"] != "1" {
 						t.Fatal("missing/ambient-only release flag mutation was not established")
 					}
 				}
@@ -200,6 +205,35 @@ func TestReleasePublicationMutations(t *testing.T) {
 	}
 	if err := validateTagRelease(changed); err == nil {
 		t.Fatal("actual sidecar-before-registry ordering admitted")
+	}
+}
+
+func TestReleaseRegistryHandoffWiringMutations(t *testing.T) {
+	source := string(readReleaseWorkflow(t, "release.yml"))
+	for _, mutation := range []struct{ name, old, new string }{
+		{"job-deadline", "timeout-minutes: 40", "timeout-minutes: 5"},
+		{"wait-deadline", "timeout-minutes: 35", "timeout-minutes: 3"},
+		{"missing-wait-deadline", "        timeout-minutes: 35\n", ""},
+		{"wrong-producer", "REGISTRY_HANDOFF_RUN_ATTEMPT: ${{ needs.release-extension.outputs.extension_package_run_attempt }}", "REGISTRY_HANDOFF_RUN_ATTEMPT: ${{ github.run_attempt }}"},
+		{"wrong-download", "name: registry-sync-${{ github.run_id }}-${{ needs.release-extension.outputs.extension_package_run_attempt }}", "name: registry-sync-${{ github.run_id }}-${{ github.run_attempt }}"},
+		{"missing-native-dependency", "needs: [setup-version, qualification, release-cli, release-extension, registry-sync]", "needs: [setup-version, qualification, release-cli, release-extension]"},
+		{"tolerated-verifier", "    name: Registry sync PR\n", "    name: Registry sync PR\n    continue-on-error: true\n"},
+		{"skipped-verifier", "    name: Registry sync PR\n", "    name: Registry sync PR\n    if: 'false'\n"},
+		{"persisted-verifier-credentials", "      - name: Checkout exact registry verifier\n", "      - name: Unverified checkout\n"},
+	} {
+		t.Run(mutation.name, func(t *testing.T) {
+			normalized := strings.ReplaceAll(source, "\r\n", "\n")
+			if err := validateTagRelease([]byte(normalized)); err != nil {
+				t.Fatalf("positive production workflow: %v", err)
+			}
+			changed := strings.Replace(normalized, mutation.old, mutation.new, 1)
+			if changed == normalized {
+				t.Fatal("mutation did not change production workflow")
+			}
+			if err := validateTagRelease([]byte(changed)); err == nil {
+				t.Fatal("unsafe registry handoff wiring admitted")
+			}
+		})
 	}
 }
 
