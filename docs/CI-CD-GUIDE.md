@@ -26,12 +26,47 @@ pending push runs. Release publication is not cancelled by that PR policy.
 An `edited` event that changes the base (`github.event.changes.base`) is a full
 validation run in the PR group, so retargeting a PR reruns the gate and cancels
 the superseded run. A body- or title-only edit uses its own run-ID group and
-cannot cancel validation. Every validation job is skipped on that run, and the
-required jobs (`Lint`, `ubuntu-latest`, `windows-latest`) are renamed
-`PR metadata (<check> not selected)`. The skipped run therefore never publishes
-a context with a required name, so the results from the last push stand.
+cannot cancel validation. Validation jobs are skipped on that run. GitHub records
+the three original required validation jobs under their unevaluated conditional
+name expressions, not the `PR metadata (<check> not selected)` strings declared
+inside those expressions. These skipped entries are distinct from the required
+contexts emitted by the separate carry-forward jobs below.
 
-This is an ordinary `pull_request` workflow with `contents: read`, not
+Branch rules evaluate required checks from the newest run of the workflow on
+the PR head, so a skipped metadata run alone would hide the last push's results
+and block merge. Each metadata-only run therefore re-reports the required
+checks (`Lint`, `ubuntu-latest`, `windows-latest`, and
+`completeness / PR completeness`) through
+`.github/scripts/pr-metadata-carry-forward.cjs`:
+
+- `PR metadata awaits validation` selects the most recently started validation
+  run (or rerun attempt) of the same head SHA, ordered by `run_started_at`
+  rather than run number, and waits until it finishes, up to 100 minutes.
+  If eligible validation runs tie at the newest start time, selection fails
+  closed because second-resolution timestamps cannot order their attempts.
+  Metadata-only runs are excluded before checking for that ambiguity.
+- It downloads that run's newest unexpired source-bound completeness plan
+  (`pr-completeness-plan-<run>-<attempt>`), resolved from the run's actual
+  artifacts rather than job attempts: a partial rerun relabels retained jobs
+  with the new attempt but keeps the original plan. A plan attempt above the
+  run's latest attempt, a duplicate, or an expired newest plan fails. It attests that the plan names this
+  repository, workflow, PR number, head SHA, base ref, and base SHA, and that the
+  PR still has that head and base. A different PR that shares the head, or a
+  base that advanced after validation, fails attestation.
+- One `metadata-carry-forward` job per required check takes that check's name
+  and mirrors that job's conclusion from the attested run only. A base retarget
+  is a newer validation run, so later edits mirror the retargeted result.
+- Failed, cancelled, skipped, missing, unattested, or unfinished validation
+  fails the carried check. So does a head push, a base ref or base SHA change,
+  or a closed PR. The script never reports success without a successful
+  validation job of the same name in the attested run.
+
+Each carried job writes a step-summary table and a notice or error annotation
+naming the check, outcome, reason, and source run and job URLs. Use them to
+trace a carried result to the validation that produced it.
+
+This is an ordinary `pull_request` workflow with `contents: read` (the carry-forward
+jobs add only `actions: read` and `pull-requests: read`), not
 `pull_request_target` or release/dispatch workflows. The existing `Lint`,
 `ubuntu-latest`, and `windows-latest` jobs, five native Linux shards, exhaustive
 test-selection/coverage verification, and pinned lint-schema checks remain
