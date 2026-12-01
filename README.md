@@ -2603,7 +2603,8 @@ After each agent turn the responder either **replies** (the answer is sent back,
 
 The responder can call only its three decision tools. A malformed decision or
 denied tool attempt fails the run even if a later decision is recorded;
-`responder_stop` requires an empty object (`{}`).
+reported execution errors remain in the saved responder reason when a tool is
+denied. `responder_stop` requires an empty object (`{}`).
 
 For complete, copyable scripted and adaptive tasks, see the
 [two-question multi-turn example](site/src/content/docs/guides/eval-yaml.mdx#complete-multi-turn-example).

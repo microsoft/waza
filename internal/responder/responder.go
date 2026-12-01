@@ -255,12 +255,30 @@ func (c *Classifier) Classify(ctx context.Context, agentMessage string) (Decisio
 	// turn: a rejected call is never superseded.
 	if rec.err != nil {
 		emitRejectedDecisionTelemetry(ctx, rec, resp)
-		return Decision{}, fmt.Errorf("responder tool call invalid: %w", rec.err)
+		if resp == nil || len(resp.ToolPolicyDenials) == 0 {
+			return Decision{}, fmt.Errorf("responder tool call invalid: %w", rec.err)
+		}
 	}
 	if resp != nil && len(resp.ToolPolicyDenials) > 0 {
 		violation := fmt.Errorf("responder execution failed: tool policy violation: %d tool call(s) denied", len(resp.ToolPolicyDenials))
+		if !resp.Success && resp.ErrorMsg != "" {
+			detail := resp.ErrorMsg
+			policyMessage := execution.ToolPolicyViolationMessage(len(resp.ToolPolicyDenials))
+			switch {
+			case detail == policyMessage:
+				detail = ""
+			case strings.HasPrefix(detail, policyMessage+"\n"):
+				detail = strings.TrimPrefix(detail, policyMessage+"\n")
+			}
+			if detail != "" && (err == nil || detail != err.Error()) {
+				violation = fmt.Errorf("%w: %s", violation, detail)
+			}
+		}
 		if err != nil {
-			return Decision{}, fmt.Errorf("%v: %w", violation, err)
+			violation = fmt.Errorf("%w: %w", violation, err)
+		}
+		if rec.err != nil {
+			return Decision{}, fmt.Errorf("responder tool call invalid: %w: %w", rec.err, violation)
 		}
 		return Decision{}, violation
 	}

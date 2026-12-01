@@ -34,10 +34,11 @@ are resolved.
   offered; this is evidence on one fixture and model, not a confirmed root cause
   of every reported empty-answer failure (related to #1123). Rejected decision
   calls still fail the run, even when a stop or valid reply follows. Denied tool
-  attempts also fail the run even if a decision is recorded. `responder_stop`
-  requires an explicit empty object (`{}`); missing, null, non-object and
-  nonempty arguments are rejected as malformed. Verification of the original
-  fixture on the final candidate remains pending.
+  attempts also fail the run even if a decision is recorded, retaining any
+  reported execution or cleanup failure. `responder_stop` requires an explicit
+  empty object (`{}`); missing, null, non-object and nonempty arguments are
+  rejected as malformed. Verification of the original fixture on the final
+  candidate remains pending.
 - Opt-in OpenTelemetry traces use observed actor-turn boundaries and
   `waza.usage` events with explicit scope, state and provider rather than
   synthesized model-call spans. This changes the trace shape but not saved

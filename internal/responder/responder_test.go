@@ -257,6 +257,7 @@ func TestClassifyPolicyDenialPreservesExecutionError(t *testing.T) {
 			_, err := findTool(t, req.Tools, toolStop).Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
 			require.NoError(t, err)
 			return &execution.ExecutionResponse{
+				ErrorMsg:          "synthetic provider rejection",
 				ToolPolicyDenials: []execution.ToolPolicyDenial{{Tool: "bash", Kind: "shell"}},
 			}, context.Canceled
 		},
@@ -266,6 +267,7 @@ func TestClassifyPolicyDenialPreservesExecutionError(t *testing.T) {
 	require.Equal(t, Decision{}, decision)
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorContains(t, err, "tool policy violation: 1 tool call(s) denied")
+	require.ErrorContains(t, err, "synthetic provider rejection")
 }
 
 // A rejected call always fails the classification, whatever order the

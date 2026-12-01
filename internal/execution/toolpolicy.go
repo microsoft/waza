@@ -166,6 +166,12 @@ type ToolPolicyDenial struct {
 	Reason string
 }
 
+// ToolPolicyViolationMessage is the default diagnostic when a denial is the
+// only recorded execution failure.
+func ToolPolicyViolationMessage(count int) string {
+	return fmt.Sprintf("tool policy violation: %d tool call(s) denied by .agent.md `tools:` policy", count)
+}
+
 // toolPolicyRecorder collects denials produced by enforceToolPolicy. Safe for
 // concurrent use since the SDK may invoke OnPermissionRequest from multiple
 // goroutines (e.g. subagents running concurrently).

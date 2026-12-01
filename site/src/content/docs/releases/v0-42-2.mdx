@@ -85,8 +85,9 @@ opt-in OpenTelemetry traces; see the notes below.
 responder sessions to `responder_reply`, `responder_stop` and
 `responder_abstain`. Denied tool attempts, malformed calls and duplicate
 decisions fail the run even if a decision is recorded; `responder_stop`
-requires an explicit empty object. Rejection diagnostics contain categorical
-call metadata, not answer text or call IDs. See the
+requires an explicit empty object. A denied attempt also retains any reported
+execution or cleanup failure in the responder reason. Rejection diagnostics
+contain categorical call metadata, not answer text or call IDs. See the
 [OpenTelemetry guide](../../guides/otel/#responder-decision-telemetry).
 
 A bounded Windows comparison of the [#1123](https://github.com/microsoft/waza/issues/1123)
