@@ -169,6 +169,7 @@ func TestModelObservedBeforeResetIsDroppedWhileInitializationBlocked(t *testing.
 	// Another process holding the lock runs reset-id while no ID exists.
 	time.Sleep(20 * time.Millisecond)
 	require.NoError(t, markRevoked(path))
+	afterClockTick(time.Now())
 	require.NoError(t, os.Remove(path+".lock"))
 	settleModels(t)
 	s, err := LoadSettings(path)
@@ -190,7 +191,7 @@ func TestResetIDWithoutInstallationIDRecordsRevocation(t *testing.T) {
 	require.False(t, revokedSince(path, before))
 	require.NoError(t, ResetID(path))
 	assert.True(t, revokedSince(path, before), "reset with no ID still revokes earlier observations")
-	assert.False(t, revokedSince(path, time.Now()), "later observations are unaffected")
+	assert.False(t, revokedSince(path, afterClockTick(time.Now())), "later observations are unaffected")
 	s, err := LoadSettings(path)
 	require.NoError(t, err)
 	assert.Equal(t, Settings{Collection: CollectionEnabled}, s)
@@ -208,9 +209,9 @@ func TestPreResetModelObservationIsDroppedAfterLaterCommandCreatesID(t *testing.
 	t.Cleanup(func() { Shutdown(0) })
 
 	observedAt := time.Now()
-	time.Sleep(time.Millisecond)
+	afterClockTick(observedAt)
 	require.NoError(t, ResetID(path))
-	time.Sleep(time.Millisecond)
+	afterClockTick(time.Now())
 	RecordFeature(FeatureHTTPAPI)
 	s, err := LoadSettings(path)
 	require.NoError(t, err)
@@ -229,4 +230,15 @@ func TestPreResetModelObservationIsDroppedAfterLaterCommandCreatesID(t *testing.
 	events := collector.events(t)
 	require.Len(t, events, 1, "only the post-reset command event is sent")
 	assert.Equal(t, "feature_used", events[0]["event"])
+}
+
+// afterClockTick waits until the wall clock passes t, since coarse clocks
+// (notably Windows) can stamp consecutive calls with the same time.
+func afterClockTick(t time.Time) time.Time {
+	for {
+		if now := time.Now(); now.UnixNano() > t.UnixNano() {
+			return now
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
 }
