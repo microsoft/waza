@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/microsoft/waza/schemas"
 )
@@ -17,6 +18,13 @@ const (
 
 type modelRoleKey struct{}
 type modelKey struct{ model, role string }
+
+// modelObservation carries the callback time so the worker can refuse an
+// observation that a later reset or disable revoked.
+type modelObservation struct {
+	key        modelKey
+	observedAt time.Time
+}
 
 // WithModelRole labels a call without changing its execution configuration.
 func WithModelRole(ctx context.Context, role string) context.Context {
@@ -51,7 +59,7 @@ func RecordModel(ctx context.Context, observed string) {
 	// SDK callbacks must never wait for installation-ID file locks; the
 	// bounded worker does that and drops pairs when its buffer is full.
 	select {
-	case c.modelReq <- key:
+	case c.modelReq <- modelObservation{key, time.Now()}:
 		c.modelsPending[key] = true
 	default:
 	}
@@ -61,13 +69,14 @@ func RecordModel(ctx context.Context, observed string) {
 // fails to enqueue is released so a later observation can retry it.
 func (c *client) modelWorker() {
 	defer close(c.modelDone)
-	for key := range c.modelReq {
-		ok := c.prepareInstallID()
+	for obs := range c.modelReq {
+		key := obs.key
+		ok := c.prepareInstallID(obs.observedAt)
 		c.mu.Lock()
 		ok = ok && c.enqueueLocked(map[string]any{
 			"schema_version": "1.1", "event": "model_used",
 			"model": key.model, "model_role": key.role, "model_source": "sdk_assistant_usage",
-		})
+		}, obs.observedAt)
 		c.mu.Unlock()
 		c.modelMu.Lock()
 		delete(c.modelsPending, key)
@@ -81,14 +90,14 @@ func (c *client) modelWorker() {
 // prepareInstallID initializes the installation ID without holding c.mu, so
 // a contended settings lock delays only this worker, never Shutdown or other
 // recorders waiting for the client.
-func (c *client) prepareInstallID() bool {
+func (c *client) prepareInstallID(observedAt time.Time) bool {
 	c.mu.Lock()
 	ready := c.policy.CI || c.idReady
 	c.mu.Unlock()
 	if ready {
 		return true
 	}
-	id, err := loadInstallID(c.policy.settingsPath)
+	id, err := loadInstallID(c.policy.settingsPath, observedAt)
 	if err != nil {
 		return false
 	}

@@ -81,7 +81,7 @@ type client struct {
 	models        map[modelKey]bool
 	modelsPending map[modelKey]bool
 	modelsClosed  bool
-	modelReq      chan modelKey
+	modelReq      chan modelObservation
 	modelDone     chan struct{}
 
 	stop   chan struct{}
@@ -118,7 +118,7 @@ func Start(p Policy, wazaVersion string) {
 	active = &client{policy: p, version: normalizeVersion(wazaVersion), httpClient: &redirectless,
 		features: map[string]bool{}, stop: make(chan struct{}), done: make(chan struct{}), cancel: cancel,
 		models: map[modelKey]bool{}, modelsPending: map[modelKey]bool{},
-		modelReq: make(chan modelKey, maxQueuedEvents), modelDone: make(chan struct{})}
+		modelReq: make(chan modelObservation, maxQueuedEvents), modelDone: make(chan struct{})}
 	go active.run(ctx)
 	go active.modelWorker()
 }
@@ -211,13 +211,14 @@ func ExecutionOutcome(ctx context.Context, err error, failed, errored int) strin
 }
 
 func (c *client) enqueue(fields map[string]any) {
+	observedAt := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.enqueueLocked(fields)
+	c.enqueueLocked(fields, observedAt)
 }
 
-func (c *client) enqueueLocked(fields map[string]any) bool {
-	if c.stopping || len(c.queue) >= maxQueuedEvents || !c.ensureInstallID() {
+func (c *client) enqueueLocked(fields map[string]any, observedAt time.Time) bool {
+	if c.stopping || len(c.queue) >= maxQueuedEvents || !c.ensureInstallID(observedAt) {
 		return false
 	}
 	if _, ok := fields["schema_version"]; !ok {
@@ -246,14 +247,14 @@ func (c *client) enqueueLocked(fields map[string]any) bool {
 // ensureInstallID loads or lazily creates the installation ID. CI clients
 // never use one. Without a persisted ID nothing is sent, so failures cannot
 // inflate active-installation counts.
-func (c *client) ensureInstallID() bool {
+func (c *client) ensureInstallID(observedAt time.Time) bool {
 	if c.policy.CI {
 		return true
 	}
 	if c.idReady {
 		return true
 	}
-	id, err := loadInstallID(c.policy.settingsPath)
+	id, err := loadInstallID(c.policy.settingsPath, observedAt)
 	if err != nil {
 		return false
 	}
@@ -263,7 +264,9 @@ func (c *client) ensureInstallID() bool {
 
 // loadInstallID loads or creates the persisted installation ID. It performs
 // file I/O under the cross-process settings lock and touches no client state.
-func loadInstallID(path string) (string, error) {
+// An event observed before a recorded reset or disable is refused, so waiting
+// for the lock cannot carry it across a revocation under a fresh ID.
+func loadInstallID(path string, observedAt time.Time) (string, error) {
 	var id string
 	err := withSettingsLock(path, func() error {
 		s, err := LoadSettings(path)
@@ -272,6 +275,9 @@ func loadInstallID(path string) (string, error) {
 		}
 		if s.Collection == CollectionDisabled {
 			return errors.New("telemetry disabled")
+		}
+		if revokedSince(path, observedAt) {
+			return errors.New("telemetry revoked after observation")
 		}
 		if s.InstallationID == "" {
 			s.InstallationID = uuid.NewString()

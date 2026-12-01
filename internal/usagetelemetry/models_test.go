@@ -3,10 +3,12 @@ package usagetelemetry
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -152,4 +154,47 @@ func TestModelHandoffShutdownHonorsTimeoutUnderContention(t *testing.T) {
 	Shutdown(50 * time.Millisecond)
 	require.Less(t, time.Since(start), 400*time.Millisecond, "shutdown does not wait past its timeout for the handoff")
 	require.Empty(t, collector.events(t))
+}
+
+func TestModelObservedBeforeResetIsDroppedWhileInitializationBlocked(t *testing.T) {
+	collector := newFakeCollector(t)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	writeFile(t, path, `{"collection":"enabled"}`)
+	writeFile(t, path+".lock", "")
+	Start(Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()}), "1.2.3")
+	t.Cleanup(func() { Shutdown(0) })
+
+	RecordModel(WithModelRole(t.Context(), ModelRoleActor), "gpt-4.1")
+	// Another process holding the lock runs reset-id while no ID exists.
+	time.Sleep(20 * time.Millisecond)
+	require.NoError(t, markRevoked(path))
+	require.NoError(t, os.Remove(path+".lock"))
+	settleModels(t)
+	s, err := LoadSettings(path)
+	require.NoError(t, err)
+	require.Empty(t, s.InstallationID, "a pre-reset observation never creates a new ID")
+
+	RecordModel(WithModelRole(t.Context(), ModelRoleActor), "gpt-4.1")
+	settleModels(t)
+	Shutdown(2 * time.Second)
+	events := collector.events(t)
+	require.Len(t, events, 1, "an observation after the reset is still recorded")
+	assert.Equal(t, "gpt-4.1", events[0]["model"])
+}
+
+func TestResetIDWithoutInstallationIDRecordsRevocation(t *testing.T) {
+	path := settingsPath(t)
+	writeFile(t, path, `{"collection":"enabled"}`)
+	before := time.Now()
+	require.False(t, revokedSince(path, before))
+	require.NoError(t, ResetID(path))
+	assert.True(t, revokedSince(path, before), "reset with no ID still revokes earlier observations")
+	assert.False(t, revokedSince(path, time.Now()), "later observations are unaffected")
+	s, err := LoadSettings(path)
+	require.NoError(t, err)
+	assert.Equal(t, Settings{Collection: CollectionEnabled}, s)
+
+	writeFile(t, revocationPath(path), "garbage")
+	assert.True(t, revokedSince(path, time.Now()), "a malformed marker fails closed")
 }
