@@ -84,50 +84,91 @@ func (r *runtimeReap) wait() error {
 	return r.err
 }
 
-// trackRuntime records the owned runtime once. It runs before any stop so the
-// child's environment can still be read; a killed child no longer exposes it.
-// After a (re)start, a record whose wait already finished describes a former
-// child and is replaced.
+// trackRuntime records the currently running owned runtime. It runs before
+// any stop so the child's environment can still be read; a killed child no
+// longer exposes it. Every distinct located child is tracked: the SDK can
+// replace an unexpectedly exited runtime internally, without a wrapper Start,
+// so a record of a former child never stands in for its replacement. After a
+// (re)start, records whose wait already finished describe former children and
+// are retired.
 func (w *copilotClientWrapper) trackRuntime(started bool) {
 	if w.owner == "" {
 		return
 	}
 	w.runtimeMu.Lock()
 	defer w.runtimeMu.Unlock()
-	if w.runtime != nil && (!started || !w.runtime.resolved.Load()) {
-		return
+	if started {
+		w.retireResolvedLocked()
 	}
-	w.runtime = nil
 	owned, err := locateOwnedRuntime(w.owner)
 	switch {
 	case errors.Is(err, errRuntimeReapUnsupported):
 		slog.Debug("copilot runtime reap confirmation unavailable", "error", err)
 	case err != nil:
-		w.runtime = &runtimeReap{err: err}
+		w.runtimes = append(w.runtimes, &runtimeReap{err: err})
 	case owned != nil:
-		w.runtime = &runtimeReap{owned: owned}
+		w.addRuntimeLocked(owned)
 	}
 }
 
-// awaitRuntime blocks until the SDK has reaped the tracked runtime. A
+// addRuntimeLocked tracks owned unless an unresolved record already follows
+// that same process. A resolved record of it is refreshed so it is waited on
+// again. Records of other processes are kept: waiting never signals or reaps,
+// and a former child that is already reaped is confirmed immediately.
+func (w *copilotClientWrapper) addRuntimeLocked(owned ownedRuntime) {
+	for i, r := range w.runtimes {
+		if r.owned != owned {
+			continue
+		}
+		if !r.resolved.Load() {
+			return
+		}
+		w.runtimes[i] = &runtimeReap{owned: owned}
+		return
+	}
+	w.runtimes = append(w.runtimes, &runtimeReap{owned: owned})
+}
+
+func (w *copilotClientWrapper) retireResolvedLocked() {
+	kept := w.runtimes[:0]
+	for _, r := range w.runtimes {
+		if !r.resolved.Load() {
+			kept = append(kept, r)
+		}
+	}
+	clear(w.runtimes[len(kept):])
+	w.runtimes = kept
+}
+
+// awaitRuntime blocks until the SDK has reaped every tracked runtime. A
 // confirmed reap is forgotten so a restarted client tracks its new child;
 // a failure is retained for the next Stop to report.
 func (w *copilotClientWrapper) awaitRuntime() error {
 	w.runtimeMu.Lock()
-	r := w.runtime
+	tracked := append([]*runtimeReap(nil), w.runtimes...)
 	w.runtimeMu.Unlock()
-	if r == nil {
-		return nil
-	}
-	err := r.wait()
-	if err == nil {
-		w.runtimeMu.Lock()
-		if w.runtime == r {
-			w.runtime = nil
+	var errs []error
+	confirmed := map[*runtimeReap]bool{}
+	for _, r := range tracked {
+		if err := r.wait(); err != nil {
+			errs = append(errs, err)
+		} else {
+			confirmed[r] = true
 		}
+	}
+	if len(confirmed) > 0 {
+		w.runtimeMu.Lock()
+		kept := w.runtimes[:0]
+		for _, r := range w.runtimes {
+			if !confirmed[r] {
+				kept = append(kept, r)
+			}
+		}
+		clear(w.runtimes[len(kept):])
+		w.runtimes = kept
 		w.runtimeMu.Unlock()
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 // startLocatePollInterval is how often an in-flight Start looks for the child
@@ -257,15 +298,13 @@ func (w *copilotClientWrapper) finishStart(attempt *startAttempt) bool {
 	return attempt.located.Load()
 }
 
-// recordRuntime tracks a newly located runtime, replacing a record of any
-// other process.
+// recordRuntime tracks a runtime newly spawned by a wrapper Start and retires
+// records of former children whose wait already finished.
 func (w *copilotClientWrapper) recordRuntime(owned ownedRuntime) {
 	w.runtimeMu.Lock()
 	defer w.runtimeMu.Unlock()
-	if w.runtime != nil && w.runtime.owned == owned && !w.runtime.resolved.Load() {
-		return
-	}
-	w.runtime = &runtimeReap{owned: owned}
+	w.retireResolvedLocked()
+	w.addRuntimeLocked(owned)
 }
 
 // awaitStartSettled lets an in-flight Start spawn and locate its runtime

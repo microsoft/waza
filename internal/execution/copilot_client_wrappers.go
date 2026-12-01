@@ -79,7 +79,7 @@ type copilotClientWrapper struct {
 	owner string
 
 	runtimeMu sync.Mutex
-	runtime   *runtimeReap
+	runtimes  []*runtimeReap
 	attempt   *startAttempt
 }
 

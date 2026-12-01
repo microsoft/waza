@@ -312,3 +312,40 @@ func TestRestartedOwnedRuntimeIsReapedBeforeReturn(t *testing.T) {
 		require.True(t, childReaped(t, pid), "iteration %d: restarted runtime %d was not reaped", i, pid)
 	}
 }
+
+// After the runtime exits unexpectedly, the SDK replaces it inside a later
+// request without a wrapper Start. ForceStop must confirm the replacement's
+// reap rather than the former, already reaped child.
+func TestForceStopAfterSDKRestartReapsReplacementRuntime(t *testing.T) {
+	reaps := observeRuntimeReaps(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	pidFile := filepath.Join(t.TempDir(), "runtime.pid")
+	t.Setenv(fakeStdioRuntimeEnv, "1")
+	t.Setenv(fakeStdioRuntimeHang, "1")
+	t.Setenv(fakeStdioRuntimePIDFile, pidFile)
+	client := newCopilotClient(&copilot.ClientOptions{Mode: copilot.ModeCodingAgent, Runtime: copilot.SpawnedStdioConnection{Path: exe}})
+	t.Cleanup(func() { _ = client.Stop() })
+	wrapper, ok := client.(*copilotClientWrapper)
+	require.True(t, ok)
+
+	require.NoError(t, client.Start(t.Context()))
+	former := readRuntimePID(t, pidFile)
+	require.NoError(t, os.Remove(pidFile))
+	require.NoError(t, syscall.Kill(former, syscall.SIGKILL))
+	require.Eventually(t, func() bool { return childReaped(t, former) }, 10*time.Second, time.Millisecond,
+		"the SDK must reap the unexpectedly exited runtime")
+
+	// A request on the lost connection makes the SDK spawn a replacement.
+	require.Eventually(t, func() bool {
+		_, err := client.GetAuthStatus(t.Context())
+		return err == nil
+	}, 10*time.Second, 10*time.Millisecond, "the SDK never restarted the runtime")
+	replacement := awaitRuntimePID(t, pidFile)
+	require.NotEqual(t, former, replacement)
+	require.False(t, childReaped(t, replacement), "the replacement must be live before stop")
+
+	wrapper.ForceStop()
+	require.Contains(t, reaps(), replacement, "ForceStop returned before confirming the replacement's reap")
+	require.True(t, childReaped(t, replacement))
+}
