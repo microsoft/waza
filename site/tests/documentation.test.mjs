@@ -663,6 +663,9 @@ test('published hotfix is the current release and is linked from shared navigati
   assert.match(read('site/astro.config.mjs'), /Waza v0\.42\.1.*releases\/v0-42-1/);
   assert.match(reference, /v0\.42\.1: close the dogfood loop/);
   assert.match(read('site/src/content/docs/quick-start.mdx'), /Published standalone `v0\.42\.1`/);
+  const readme = read('README.md').replace(/\s+/g, ' ');
+  assert.match(readme, /\[v0\.42\.1 hotfix\]\(site\/src\/content\/docs\/releases\/v0-42-1\.mdx\), published November 30, 2026/);
+  assert.doesNotMatch(readme, /v0\.42\.1 hotfix candidate|not yet a publication record/, 'README must not describe published v0.42.1 as a candidate');
   for (const path of [
     'README.md', 'CHANGELOG.md', 'docs/blog/v0.42.1-hotfix.md',
     'site/src/content/docs/releases/v0-42-1.mdx',

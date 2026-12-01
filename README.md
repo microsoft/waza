@@ -169,11 +169,11 @@ The registry's six URLs and SHA-256 values match the published archives; this
 does not prove execution on all platforms. Publication and registry
 synchronization are separate gates; check the installed version.
 
-The [v0.42.1 hotfix candidate](site/src/content/docs/releases/v0-42-1.mdx)
-addresses dogfood reports around task generation, explicit scaffold destinations,
-token formats, trigger reports and generated CI. The
+The [v0.42.1 hotfix](site/src/content/docs/releases/v0-42-1.mdx), published
+November 30, 2026, addresses dogfood reports around task generation, explicit
+scaffold destinations, token formats, trigger reports and generated CI. The
 [repository blog post](docs/blog/v0.42.1-hotfix.md) explains the upgrade
-considerations. It is not yet a publication record.
+considerations, and the release article records the publication evidence.
 For supported commands, for example:
 
 ```bash
