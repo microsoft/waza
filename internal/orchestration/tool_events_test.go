@@ -1,12 +1,79 @@
 package orchestration
 
 import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/config"
+	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil/copilotfake"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRunBenchmarkPreservesFreeformToolEvidence(t *testing.T) {
+	const patch = "*** Begin Patch\n*** Add File: report.txt\n+PRIVATE_PATCH_CANARY\n*** End Patch"
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"),
+		[]byte("id: patch\nname: patch\ninputs:\n  prompt: Write the synthetic report.\n"), 0o600))
+	args, err := json.Marshal(patch)
+	require.NoError(t, err)
+	events := decodeEventLines(t,
+		wireEvent("tool.execution_start", `{"toolCallId":"patch-call","toolName":"apply_patch","arguments":`+string(args)+`}`),
+		wireEvent("tool.execution_complete", `{"toolCallId":"patch-call","success":true,"result":{"content":"applied"}}`),
+		wireEvent("assistant.message", `{"content":"done"}`),
+		wireEvent("session.idle", `{}`),
+	)
+	client := &copilotfake.Client{Send: func(*copilot.CreateSessionOptions, copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+		return events, nil
+	}}
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "freeform-evidence"},
+		Config: models.Config{EngineType: "copilot-sdk", ModelID: "actor-model",
+			TrialsPerTask: 1, TimeoutSec: 30},
+		Tasks: []string{"task.yaml"},
+		Graders: []models.GraderConfig{{
+			Kind: models.GraderKindInlineScript, Identifier: "raw-evidence",
+			Parameters: models.InlineScriptGraderParameters{
+				Language: models.LanguageJavascript,
+				Assertions: []string{
+					"tool_calls.length === 1 && tool_calls[0].name === 'apply_patch' && tool_calls[0].success === true",
+					"Object.values(tool_calls[0].arguments).every(v => v === '')",
+					"tool_events.length === 1 && typeof tool_events[0].args === 'string' && tool_events[0].args.includes('PRIVATE_PATCH_CANARY') && tool_events[0].success === true",
+					"transcript.some(e => e.type === 'tool.execution_start' && e.arguments === tool_events[0].args)",
+				},
+			},
+		}},
+	}
+	outcome, err := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), client.Engine()).RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Len(t, outcome.TestOutcomes, 1)
+	require.Len(t, outcome.TestOutcomes[0].Runs, 1)
+	run := outcome.TestOutcomes[0].Runs[0]
+	require.Equal(t, models.StatusPassed, run.Status)
+	require.True(t, run.Validations["raw-evidence"].Passed, "%+v", run.Validations)
+	data, err := json.Marshal(outcome)
+	require.NoError(t, err)
+	restored, err := models.ParseEvaluationOutcome(data, "results.json")
+	require.NoError(t, err)
+	saved := restored.TestOutcomes[0].Runs[0]
+	require.Len(t, saved.ToolEvents, 1)
+	require.Equal(t, patch, saved.ToolEvents[0].Args)
+	require.True(t, saved.ToolEvents[0].Success)
+	require.Len(t, saved.SessionDigest.ToolCalls, 1)
+	require.Equal(t, models.ToolCallArgs{}, saved.SessionDigest.ToolCalls[0].Arguments)
+	require.NotContains(t, logs.String(), "PRIVATE_PATCH_CANARY")
+	require.NotContains(t, logs.String(), "WARN")
+}
 
 func mkEvent(ts time.Time, data copilot.SessionEventData) copilot.SessionEvent {
 	return copilot.SessionEvent{Timestamp: ts, Data: data}

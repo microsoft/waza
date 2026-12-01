@@ -610,6 +610,13 @@ inherit COPILOT_GITHUB_TOKEN. Their output can appear in results.json and
 uploaded artifacts retained for 30 days. Waza does not redact secrets from these
 outputs or artifacts. GitHub log masking does not protect artifacts.
 
+Free-form tool arguments, such as an `apply_patch` patch string, are retained
+in canonical tool events and transcripts, without fabricating a structured
+argument map in the legacy session digest. They do not generate a format
+warning containing the patch. Other argument-projection failures log tool
+identity without payloads or decoder error text. This does not redact the
+saved evidence; review results, transcripts and session logs before sharing.
+
 Store WAZA_COPILOT_TOKEN only in a protected waza-agent environment. In the
 destination repository, create this environment and select only the default
 branch for deployment, require reviewers, then verify those settings before

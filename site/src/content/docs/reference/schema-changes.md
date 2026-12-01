@@ -359,6 +359,20 @@ Requires a build containing fix #898; not in published v0.41.0.
 - Added optional `checkpoints[]` to task YAML for per-turn graders (`after_turn`, `graders`, `on_failure`). Backward-compatible: 1.0 task files load unchanged.
 - Added optional `checkpoints[]` to `results.json` task results, recording per-turn grader outcomes.
 - Added optional `runs[].tool_events[]` array to `results.json` (issue #366). Each entry captures one tool call with `turn`, `sequence`, `tool_call_id`, `tool_name`, `args`, `result`, `success`, `error`, and `duration_ms`. The legacy `session_digest.tool_calls` field is preserved.
+- `args` preserves the recorded JSON shape, including free-form strings such as
+  an `apply_patch` patch. The transcript retains the same original arguments.
+  The legacy typed `session_digest.tool_calls[].arguments` projection does not
+  invent object fields for free-form tools; empty typed fields are not evidence
+  that the original arguments were empty. Valid strings produce no format warning;
+  other projection failures log tool identity without argument values or decoder
+  error text. Structured arguments keep their existing best-effort projection,
+  including successfully decoded known fields such as `path` when another field
+  is invalid. The digest does not serialize unknown tool-specific keys;
+  `tool_constraint` regrading reads that digest, not the canonical argument bag,
+  so unknown-key constraints can differ between live and saved-result grading.
+  This pre-existing limitation is tracked in [#1153](https://github.com/microsoft/waza/issues/1153).
+  Original arguments remain recorded in `tool_events[].args`.
+  This logging protection does not redact saved artifacts.
 - Bumped `results.json` `schemaVersion` default to `1.1`. Readers accept `1.0` and `1.1` interchangeably (same major).
 
 ### 1.0
