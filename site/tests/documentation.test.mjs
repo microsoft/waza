@@ -773,11 +773,11 @@ function claimsUnsupportedEvaluationPass(text) {
   const sentences = documentationSentences(text);
   const evaluationClaim = /\b(?:windows|linux|macos|authenticated|live|synthetic)\b/i;
   const evaluation = /\b(?:evaluation|live run|create\/resume)\b/i;
-  const authenticatedActivity = /\bauthenticated\b(?:\s+[\w/-]+){0,3}?\s+(?:checks?|tests?|runs?)\b/i;
+  const authenticatedActivity = /\bauthenticated\b(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)\b/i;
   const hasClaimContext = (text) => (evaluation.test(text) && evaluationClaim.test(text)) || authenticatedActivity.test(text);
-  const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green)\b/i;
-  const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not|never)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/gi;
-  const referencedSuccess = /\b(?:it|(?:that|this)\s+(?:evaluation|run))\s+(?:(?:has|was|is|did|does|do)\s+)?(?:(?:\w+ly|also)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green)\b/i;
+  const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green|verified|validated)\b/i;
+  const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not|never)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/gi;
+  const referencedSuccess = /\b(?:it|(?:that|this)\s+(?:evaluation|run))\s+(?:(?:has|was|is|did|does|do)\s+)?(?:(?:\w+ly|also)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/i;
 
   return sentences.some((sentence, index) => {
     if (boundedEvidencePlatform(sentence)) return false;
@@ -792,6 +792,11 @@ function claimsUnsupportedEvaluationPass(text) {
 
 test('authenticated check, test and run claims stay within recorded platform evidence', () => {
   for (const claim of [
+    'Authenticated Copilot SDK v2 end-to-end live checks passed on Windows arm64.',
+    'Authenticated SDK checks were verified on Windows arm64.',
+    'Authenticated SDK checks were validated on Linux arm64.',
+    'Authenticated SDK checks ran on macOS amd64. That run was verified.',
+    'Authenticated SDK tests ran on native Linux amd64. That run was validated.',
     'Authenticated SDK checks passed on Windows arm64.',
     'Authenticated Linux checks passed on a bare-metal host.',
     'Authenticated SDK tests passed on Linux arm64.',
@@ -805,6 +810,11 @@ test('authenticated check, test and run claims stay within recorded platform evi
   for (const statement of [
     'Authenticated behavior on other architectures and bare-metal Linux has not been verified.',
     'Authenticated SDK checks did not pass on Windows arm64.',
+    'Authenticated Copilot SDK v2 end-to-end live checks did not pass on Windows arm64.',
+    'Authenticated SDK checks were not verified on Windows arm64.',
+    'Authenticated SDK checks were not validated on Linux arm64.',
+    'Authenticated SDK checks ran on macOS amd64. That run was not verified.',
+    'Authenticated SDK tests ran on native Linux amd64. That run was not validated.',
     'The offline native smoke passed on every published target.',
   ]) {
     assert.equal(claimsUnsupportedEvaluationPass(statement), false, `must not reject: ${statement}`);
