@@ -20,6 +20,7 @@ type startupBarrierClient struct {
 	forces    atomic.Int32
 	authCalls atomic.Int32
 	force     func()
+	stop      func() error
 	auth      func(context.Context) (*copilot.GetAuthStatusResponse, error)
 	authError error
 	stopError error
@@ -32,6 +33,9 @@ func (c *startupBarrierClient) Start(ctx context.Context) error {
 
 func (c *startupBarrierClient) Stop() error {
 	c.stops.Add(1)
+	if c.stop != nil {
+		return c.stop()
+	}
 	return c.stopError
 }
 
@@ -153,6 +157,69 @@ func TestCopilotEngineStartupCancellationCleansPartialClient(t *testing.T) {
 			require.EqualValues(t, 1, client.starts.Load())
 		})
 	}
+}
+
+func TestManagedForceStopCancelsPendingStartup(t *testing.T) {
+	entered := make(chan struct{})
+	canceled := make(chan error, 1)
+	client := &startupBarrierClient{
+		start: func(ctx context.Context) error {
+			close(entered)
+			<-ctx.Done()
+			canceled <- ctx.Err()
+			return ctx.Err()
+		},
+	}
+	managed := manageStartup(client)
+	started := make(chan error, 1)
+	go func() { started <- managed.Start(context.Background()) }()
+	awaitStartup(t, entered)
+
+	require.NoError(t, managed.ForceStop())
+	require.ErrorIs(t, startupResult(t, canceled), context.Canceled)
+	require.ErrorIs(t, startupResult(t, started), context.Canceled)
+	require.Error(t, managed.Start(context.Background()), "force-stopped startup must not restart")
+	require.NoError(t, managed.Stop())
+}
+
+func TestForceStopRunnerTextInterruptsAfterPendingStartupFinishes(t *testing.T) {
+	entered, cleanupEntered, releaseCleanup, forced := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var cleanupOnce, forceOnce sync.Once
+	unblockCleanup := func() { cleanupOnce.Do(func() { close(releaseCleanup) }) }
+	unblockForce := func() { forceOnce.Do(func() { close(forced) }) }
+	hook := func() { close(cleanupEntered); <-releaseCleanup }
+	startupCleanupHook.Store(&hook)
+	t.Cleanup(func() { startupCleanupHook.Store(nil); unblockCleanup(); unblockForce() })
+	client := &startupBarrierClient{
+		start: func(ctx context.Context) error { close(entered); <-ctx.Done(); return nil },
+		force: unblockForce,
+		stop:  func() error { <-forced; return nil },
+	}
+	engine := startupTestEngine(t, client, false)
+	started := make(chan error, 1)
+	go func() { started <- engine.Initialize(t.Context()) }()
+	awaitStartup(t, entered)
+	stopped := make(chan bool, 1)
+	go func() { stopped <- engine.ForceStopRunnerText() }()
+	awaitStartup(t, cleanupEntered)
+	managed, ok := engine.client.(*startupClient)
+	require.True(t, ok)
+	managed.mu.Lock()
+	done := managed.done
+	managed.mu.Unlock()
+	awaitStartup(t, done)
+	require.Zero(t, client.forces.Load(), "startup must finish before cleanup decides whether to force")
+	unblockCleanup()
+	select {
+	case interrupted := <-stopped:
+		require.True(t, interrupted)
+	case <-time.After(5 * time.Second):
+		t.Fatal("runner transport force stop did not return")
+	}
+	require.EqualValues(t, 1, client.forces.Load(), "pending-start force intent must survive startup completion")
+	awaitStartup(t, managed.stopDone)
+	require.ErrorIs(t, startupResult(t, started), context.Canceled)
+	require.NoError(t, engine.Shutdown(t.Context()))
 }
 
 func TestCopilotEngineStartupLifetimeIndependentOfCaller(t *testing.T) {
