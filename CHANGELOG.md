@@ -9,12 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Linux, mitigate unjoined Copilot runtime cleanup by confirming identified
+  child reaps where possible and reporting unconfirmed cleanup, not claiming a
+  reap guarantee. Requests capable of automatic restart that overlap graceful
+  or forced cleanup conservatively retain an unconfirmed result, including
+  usage-fallback resumption. Pending-start cancellation retains force-stop
+  intent if startup finishes before its cleanup worker runs. Auto-starts outside
+  cleanup and exits before identification remain limitations; Windows and macOS retain their existing
+  behavior (#1140).
 - Go PR receipt capture errors fail their producer jobs, so an older valid
   same-run receipt cannot mask a failed recapture. Legitimate partial reruns
   still retain same-source evidence for untouched units (#1140).
 - PR completeness admission downloads only the newest retained receipt per unit,
   avoiding broken superseded artifact blobs on reruns while rejecting missing,
   ambiguous or invalid current evidence without falling back (#1140).
+
+## [0.42.2] - Unreleased
+
+Preparation only; not published or qualified. Final merged scope, dated source
+frontier, and qualification/publication evidence will be recorded after the
+release blockers tracked in [#1140](https://github.com/microsoft/waza/issues/1140)
+are resolved. No unmerged fix is claimed in this placeholder.
 
 ## [0.42.1] - 2026-11-30
 
@@ -1387,7 +1402,8 @@ pip install waza
 - YAML escaping for regex patterns with backslashes
 - Progress bar now shows 100% on completion
 
-[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.1...HEAD
+[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.2...HEAD
+[0.42.2]: https://github.com/microsoft/waza/compare/v0.42.1...v0.42.2
 [0.42.1]: https://github.com/microsoft/waza/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/microsoft/waza/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/microsoft/waza/compare/v0.40.1...v0.41.0

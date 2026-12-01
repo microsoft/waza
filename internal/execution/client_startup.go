@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const startupCleanupTimeout = 2 * time.Second
+
+var startupCleanupHook atomic.Pointer[func()]
 
 type initializationMutex struct {
 	once sync.Once
@@ -45,6 +48,7 @@ type startupClient struct {
 	cancel     context.CancelFunc
 	waiters    int
 	finished   bool
+	forceStop  bool
 	closed     bool
 	closedDone chan struct{}
 	err        error
@@ -55,6 +59,9 @@ type startupClient struct {
 }
 
 func (c *startupClient) closeLocked() {
+	if c.done != nil && !c.finished {
+		c.forceStop = true
+	}
 	if !c.closed {
 		c.closed = true
 		close(c.closedDone)
@@ -153,18 +160,23 @@ func (c *startupClient) stop() (started bool) {
 	c.stopOnce.Do(func() {
 		started = true
 		go func() {
+			if hook := startupCleanupHook.Load(); hook != nil {
+				(*hook)()
+			}
 			c.mu.Lock()
 			pending := c.done != nil && !c.finished
+			force := pending || c.forceStop
 			done := c.done
 			cancel := c.cancel
 			c.mu.Unlock()
+			var forceErr error
+			if force {
+				_, forceErr = forceStopClient(c.CopilotClient)
+			}
 			if pending {
-				if force, ok := c.CopilotClient.(interface{ ForceStop() }); ok {
-					force.ForceStop()
-				}
 				<-done
 			}
-			c.stopErr = c.CopilotClient.Stop()
+			c.stopErr = errors.Join(forceErr, c.CopilotClient.Stop())
 			if cancel != nil {
 				cancel()
 			}
@@ -198,13 +210,15 @@ func (c *startupClient) Stop() error {
 	return c.waitStop(bounded)
 }
 
-func (c *startupClient) ForceStop() {
-	if force, ok := c.CopilotClient.(interface{ ForceStop() }); ok {
-		force.ForceStop()
+func (c *startupClient) ForceStop() error {
+	if c.cancelPending() {
+		return c.waitStop(true)
 	}
+	_, err := forceStopClient(c.CopilotClient)
+	return err
 }
 
-func (c *startupClient) cancelPending() {
+func (c *startupClient) cancelPending() bool {
 	c.mu.Lock()
 	pending := c.done != nil && !c.finished
 	c.closeLocked()
@@ -215,6 +229,7 @@ func (c *startupClient) cancelPending() {
 	if pending {
 		c.stop()
 	}
+	return pending
 }
 
 // replaceable keeps pending cleanup in the shared registry's ownership. A
@@ -254,6 +269,11 @@ func (c *startupClient) waitStop(bounded bool) error {
 	case <-c.stopDone:
 		return c.stopErr
 	case <-timer.C:
-		return errors.New("copilot client startup cleanup exceeded 2s; client must unblock Start on cancellation or ForceStop")
+		err := errors.New("copilot client startup cleanup exceeded 2s; client must unblock Start on cancellation or ForceStop")
+		if owned, ok := c.CopilotClient.(*copilotClientWrapper); ok {
+			owned.markReapUnconfirmed("startup cleanup exceeded its deadline")
+			return errors.Join(err, owned.reapFailure())
+		}
+		return err
 	}
 }
