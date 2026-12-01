@@ -140,6 +140,11 @@ Malformed, cross-run, future-attempt, duplicate-newest and missing required
 artifacts fail selection. For each unit, the newest receipt is authoritative;
 a failed download or invalid newer receipt cannot fall back to an
 older passing one.
+Applicable Go receipt capture failures also fail the producer job. Admission
+rejects that failed dependency even if a valid older receipt for the same
+tested source remains available. Older same-source receipts remain valid for
+untouched units in a partial rerun; admission does not require every receipt
+to come from the current attempt.
 
 For issue #825, acceptance remains three distinct successful main-push runs
 after merge, each with native shard max/min `<= 1.25` and total Go CI
@@ -259,7 +264,11 @@ On `pull_request` events `go-ci.yml` runs `pr-scope` (the plan workflow), then:
   producer fails the check.
 
 `TestGoCompletenessReceiptWiring` rejects removed step ids, unguarded or
-non-`always()` receipts, dropped dependencies and unwired callers.
+non-`always()` receipts, failure-masking capture steps, dropped dependencies
+and unwired callers. Production-caller controls execute all six Go capture
+blocks (including both build platforms), inject a capture error and verify
+admission rejects the failed producer despite an older valid same-run receipt.
+Successful capture and untouched-unit partial reruns remain passing controls.
 
 The dashboard, site/examples, assurance, tools and runtime workflows no longer
 have standalone `pull_request` triggers. Pull requests reach them only through
@@ -271,13 +280,12 @@ caller. Its path-filtered `push` trigger on `main` is unchanged.
 
 Receipt capture stays fail-closed. If GitHub builds the merge commit after
 `main` advanced, the payload `base.sha` is stale and source binding rejects it
-("Merge parents do not match event base and head"). Each `Capture PR
-completeness receipt` step is `continue-on-error: true`, so that race does not
-fail `Lint`, `ubuntu-latest`, `windows-latest` or a native shard. The upload
-step only runs on `steps.receipt.outcome == 'success'`, so admission still fails
-`PR completeness` on the missing receipt and the PR must be updated. Test
-failures inside the job still fail it; `TestGoCompletenessReceiptWiring` rejects
-removing `continue-on-error` from a receipt.
+("Merge parents do not match event base and head"). An applicable `Capture PR
+completeness receipt` failure fails its producer job and therefore `PR
+completeness`, including when the same tested SHA has an older receipt. Update
+the PR head to refresh stale event-base evidence; do not mask capture errors.
+The upload step still runs only on `steps.receipt.outcome == 'success'` and
+rejects missing files. Test failures inside the job continue to fail it.
 
 The proposed ordinary-PR entrypoint is the existing Go workflow, with local
 reusable calls to the existing auxiliary validators. This avoids cross-run

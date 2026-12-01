@@ -218,7 +218,7 @@ func TestCompletenessAdmissionWorkflowSource(t *testing.T) {
 
 func TestCompletenessAdmissionProductionCallers(t *testing.T) {
 	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-completeness-admission.test.cjs")
-	for _, metric := range []string{"# tests 9", "# pass 9", "# fail 0", "# cancelled 0", "# skipped 0"} { //nolint:misspell // Node TAP field name.
+	for _, metric := range []string{"# tests 10", "# pass 10", "# fail 0", "# cancelled 0", "# skipped 0"} { //nolint:misspell // Node TAP field name.
 		if !strings.Contains(string(output), metric+"\n") && !strings.Contains(string(output), metric+"\r\n") {
 			t.Fatalf("production admission callers lack %s evidence:\n%s", metric, output)
 		}

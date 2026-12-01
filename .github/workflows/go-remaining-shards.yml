@@ -141,7 +141,6 @@ jobs:
       - name: Capture PR completeness receipt
         if: always() && inputs.pr_completeness
         id: receipt
-        continue-on-error: true
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
         run: |
