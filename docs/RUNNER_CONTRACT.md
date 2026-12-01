@@ -294,9 +294,19 @@ are not inherited. The SDK additionally injects its
 the SDK reaped an identified runtime; if startup remains pending, identification
 fails, or reaping cannot be confirmed, cleanup is reported as unconfirmed and
 the failure persists even if a later cleanup succeeds. This is a mitigation,
-not a guarantee that every spawned child is identified or reaped. SDK
-`ensureConnected` auto-starts can bypass this tracking, and a runtime can crash
-before identification. Reap confirmation is unsupported on Windows and macOS,
+not a guarantee that every spawned child is identified or reaped. Requests that
+can invoke SDK `ensureConnected`, including usage-fallback resumption, are
+observed across graceful and forced cleanup. If one overlaps cleanup, the
+result remains unconfirmed even if the request finishes first or a known child
+is reaped; the SDK may have spawned an unidentified replacement. Concurrent
+cleanup keeps observation active until each background teardown and reap wait
+finishes, not just until the caller's deadline. This conservatively reports
+uncertainty for overlapping requests that did not actually restart. Ordinary
+session sends do not invoke `ensureConnected` and do not taint cleanup.
+Auto-starts outside cleanup can still evade identification, and a runtime can
+crash before identification; neither absence from procfs nor an early startup
+failure proves the SDK joined its process waiter. Reap confirmation is
+unsupported on Windows and macOS,
 where existing cleanup behavior remains unchanged. See
 [microsoft/copilot-sdk#2940](https://github.com/microsoft/copilot-sdk/issues/2940).
 The fixture records environment key

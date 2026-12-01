@@ -132,8 +132,72 @@ func (w *copilotClientWrapper) markReapUnconfirmed(reason string) {
 	}
 	w.runtimeMu.Lock()
 	defer w.runtimeMu.Unlock()
+	w.markReapUnconfirmedLocked(reason)
+}
+
+func (w *copilotClientWrapper) markReapUnconfirmedLocked(reason string) {
 	if w.reapErr == nil {
 		w.reapErr = fmt.Errorf("%w: %s", ErrRuntimeReapUnconfirmed, reason)
+	}
+}
+
+// Requests that can call SDK ensureConnected may spawn without a wrapper Start.
+// Conservatively retain uncertainty when one overlaps cleanup: a post-kill
+// procfs scan cannot identify a child that exited before its token was read.
+func (w *copilotClientWrapper) beginRuntimeRequest() {
+	if w.owner == "" || !runtimeReapSupported {
+		return
+	}
+	w.runtimeMu.Lock()
+	defer w.runtimeMu.Unlock()
+	w.runtimeRequests++
+	w.requestGeneration++
+	if w.runtimeCleanups > 0 {
+		w.markReapUnconfirmedLocked("an SDK auto-start-capable request overlapped cleanup")
+	}
+}
+
+func (w *copilotClientWrapper) endRuntimeRequest() {
+	if w.owner == "" || !runtimeReapSupported {
+		return
+	}
+	w.runtimeMu.Lock()
+	defer w.runtimeMu.Unlock()
+	w.runtimeRequests--
+}
+
+// Each background cleanup owns a window through SDK teardown and reap
+// observation. Caller timeouts and other cleanups must not close that window.
+func (w *copilotClientWrapper) beginRuntimeCleanup() uint64 {
+	if w.owner == "" || !runtimeReapSupported {
+		return 0
+	}
+	w.runtimeMu.Lock()
+	defer w.runtimeMu.Unlock()
+	w.runtimeCleanups++
+	if w.runtimeRequests > 0 {
+		w.markReapUnconfirmedLocked("an SDK auto-start-capable request was pending during cleanup")
+	}
+	return w.requestGeneration
+}
+
+func (w *copilotClientWrapper) endRuntimeCleanup(generation uint64) error {
+	if w.owner == "" || !runtimeReapSupported {
+		return nil
+	}
+	w.runtimeMu.Lock()
+	defer w.runtimeMu.Unlock()
+	if generation != w.requestGeneration {
+		w.markReapUnconfirmedLocked("an SDK auto-start-capable request overlapped cleanup")
+	}
+	w.runtimeCleanups--
+	return w.reapErr
+}
+
+func (w *copilotClientWrapper) trackRuntimeForCleanup() {
+	w.trackRuntime(false)
+	if hook := runtimeCleanupTrackHook.Load(); hook != nil {
+		(*hook)()
 	}
 }
 
@@ -210,6 +274,7 @@ func (w *copilotClientWrapper) awaitRuntime() error {
 const startLocatePollInterval = 5 * time.Millisecond
 
 var runtimeStartLocateHook atomic.Pointer[func()]
+var runtimeCleanupTrackHook atomic.Pointer[func()]
 
 // startAttempt follows one in-flight Start until it either spawns a newly
 // located runtime or returns.

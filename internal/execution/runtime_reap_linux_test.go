@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -567,4 +568,268 @@ func TestForceStopAfterSDKRestartReapsReplacementRuntime(t *testing.T) {
 	require.NoError(t, wrapper.ForceStop())
 	require.Contains(t, reaps(), replacement, "ForceStop returned before confirming the replacement's reap")
 	require.True(t, childReaped(t, replacement))
+}
+
+func TestForceStopDuringSDKReconnectReportsUnconfirmedCleanup(t *testing.T) {
+	testCleanupDuringSDKReconnect(t, true)
+}
+
+func TestStopDuringSDKReconnectReportsUnconfirmedCleanup(t *testing.T) {
+	testCleanupDuringSDKReconnect(t, false)
+}
+
+func cleanupStdioClient(t *testing.T) (*copilotClientWrapper, string) {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	pidFile := filepath.Join(t.TempDir(), "runtime.pid")
+	t.Setenv(fakeStdioRuntimeEnv, "1")
+	t.Setenv(fakeStdioRuntimeHang, "0")
+	t.Setenv(fakeStdioRuntimePIDFile, pidFile)
+	created := newCopilotClient(&copilot.ClientOptions{Mode: copilot.ModeCodingAgent, Runtime: copilot.SpawnedStdioConnection{Path: exe}})
+	client, ok := created.(*copilotClientWrapper)
+	require.True(t, ok)
+	t.Cleanup(func() { _ = client.Stop() })
+	return client, pidFile
+}
+
+func testCleanupDuringSDKReconnect(t *testing.T, force bool) {
+	t.Helper()
+	for _, pending := range []bool{false, true} {
+		name := "request-after-scan"
+		if pending {
+			name = "request-pending-before-scan"
+		}
+		t.Run(name, func(t *testing.T) {
+			client, pidFile := cleanupStdioClient(t)
+			require.NoError(t, client.Start(t.Context()))
+			former := readRuntimePID(t, pidFile)
+			require.NoError(t, os.Remove(pidFile))
+			require.NoError(t, syscall.Kill(former, syscall.SIGKILL))
+			require.Eventually(t, func() bool { return childReaped(t, former) }, 10*time.Second, time.Millisecond)
+
+			scanned := make(chan struct{})
+			release := make(chan struct{})
+			var releaseOnce, hookOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			hook := func() { hookOnce.Do(func() { close(scanned); <-release }) }
+			runtimeCleanupTrackHook.Store(&hook)
+			t.Cleanup(func() { runtimeCleanupTrackHook.Store(nil); unblock() })
+
+			ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+			defer cancel()
+			requested := make(chan error, 1)
+			request := func() {
+				ticker := time.NewTicker(time.Millisecond)
+				defer ticker.Stop()
+				for {
+					_, err := client.GetAuthStatus(ctx)
+					if err == nil {
+						requested <- nil
+						return
+					}
+					select {
+					case <-ctx.Done():
+						requested <- errors.Join(err, ctx.Err())
+						return
+					case <-ticker.C:
+					}
+				}
+			}
+			forkLocked := false
+			defer func() {
+				if forkLocked {
+					syscall.ForkLock.RUnlock()
+				}
+			}()
+			if pending {
+				syscall.ForkLock.RLock()
+				forkLocked = true
+				go request()
+				require.Eventually(t, func() bool {
+					if syscall.ForkLock.TryRLock() {
+						syscall.ForkLock.RUnlock()
+						return false
+					}
+					return true
+				}, time.Second, time.Millisecond, "request never reached the replacement spawn")
+			}
+
+			stopped := make(chan error, 1)
+			go func() {
+				if force {
+					stopped <- client.ForceStop()
+				} else {
+					stopped <- client.Stop()
+				}
+			}()
+			awaitResult(t, scanned, "pre-stop scan")
+			if pending {
+				syscall.ForkLock.RUnlock()
+				forkLocked = false
+			} else {
+				go request()
+			}
+			require.NoError(t, awaitResult(t, requested, "reconnecting request"))
+			replacement := awaitRuntimePID(t, pidFile)
+			require.NotEqual(t, former, replacement)
+			require.False(t, childReaped(t, replacement))
+			client.runtimeMu.Lock()
+			trackedRuntimes := append([]*runtimeReap(nil), client.runtimes...)
+			client.runtimeMu.Unlock()
+			for _, tracked := range trackedRuntimes {
+				if owned, ok := tracked.owned.(linuxOwnedRuntime); ok {
+					require.NotEqual(t, replacement, owned.pid, "pre-stop scan must have missed replacement")
+				}
+			}
+			select {
+			case err := <-stopped:
+				require.FailNow(t, "cleanup returned before releasing the test barrier", "%v", err)
+			default:
+			}
+			unblock()
+
+			require.ErrorIs(t, awaitResult(t, stopped, "cleanup"), ErrRuntimeReapUnconfirmed)
+			require.ErrorIs(t, client.Stop(), ErrRuntimeReapUnconfirmed)
+		})
+	}
+}
+
+func TestConcurrentCleanupKeepsReconnectObservationActive(t *testing.T) {
+	client, pidFile := cleanupStdioClient(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var visits atomic.Int32
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	hook := func() {
+		if visits.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+	}
+	runtimeCleanupTrackHook.Store(&hook)
+	t.Cleanup(func() { runtimeCleanupTrackHook.Store(nil); unblock() })
+	stopped := make(chan error, 1)
+	go func() { stopped <- client.Stop() }()
+	awaitResult(t, entered, "graceful cleanup")
+	require.NoError(t, client.ForceStop(), "finishing one cleanup must not close the other window")
+	_, err := client.GetAuthStatus(t.Context())
+	require.NoError(t, err)
+	require.False(t, childReaped(t, readRuntimePID(t, pidFile)))
+	unblock()
+	require.ErrorIs(t, awaitResult(t, stopped, "graceful cleanup"), ErrRuntimeReapUnconfirmed)
+	require.ErrorIs(t, client.ForceStop(), ErrRuntimeReapUnconfirmed)
+}
+
+func TestReconnectDuringReapObservationRemainsUnconfirmed(t *testing.T) {
+	client, pidFile := cleanupStdioClient(t)
+	require.NoError(t, client.Start(t.Context()))
+	former := readRuntimePID(t, pidFile)
+	reaped := make(chan struct{})
+	release := make(chan struct{})
+	var hookOnce, releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	hook := func(pid int) {
+		if pid == former {
+			hookOnce.Do(func() { close(reaped); <-release })
+		}
+	}
+	runtimeReapObserved.Store(&hook)
+	t.Cleanup(func() { runtimeReapObserved.Store(nil); unblock() })
+	stopped := make(chan error, 1)
+	go func() { stopped <- client.ForceStop() }()
+	awaitResult(t, reaped, "reap observation")
+	require.True(t, childReaped(t, former), "SDK ForceStop must already have finished")
+	require.NoError(t, os.Remove(pidFile))
+	_, err := client.GetAuthStatus(t.Context())
+	require.NoError(t, err)
+	replacement := readRuntimePID(t, pidFile)
+	require.NotEqual(t, former, replacement)
+	require.False(t, childReaped(t, replacement))
+	unblock()
+	require.ErrorIs(t, awaitResult(t, stopped, "ForceStop"), ErrRuntimeReapUnconfirmed)
+	require.ErrorIs(t, client.ForceStop(), ErrRuntimeReapUnconfirmed)
+	require.True(t, childReaped(t, replacement))
+}
+
+func TestSendAndWaitDoesNotTaintRuntimeCleanup(t *testing.T) {
+	pending := filepath.Join(t.TempDir(), "send.pending")
+	t.Setenv(fakeStdioRuntimeSend, pending)
+	client, pidFile := cleanupStdioClient(t)
+	require.NoError(t, client.Start(t.Context()))
+	pid := readRuntimePID(t, pidFile)
+	session, err := client.CreateSession(t.Context(), &copilot.CreateSessionOptions{})
+	require.NoError(t, err)
+	sent := make(chan error, 1)
+	go func() {
+		_, err := session.SendAndWait(t.Context(), copilot.MessageOptions{Prompt: "remain pending"})
+		sent <- err
+	}()
+	require.Eventually(t, func() bool {
+		body, err := os.ReadFile(pending)
+		return err == nil && string(body) == "session.sendAndWait"
+	}, time.Second, time.Millisecond, "the session send must be in flight")
+	require.NoError(t, client.ForceStop())
+	require.Error(t, awaitResult(t, sent, "SendAndWait"))
+	require.True(t, childReaped(t, pid))
+	require.NoError(t, client.Stop())
+}
+
+func TestReconnectEntryPointsRetainCleanupUncertainty(t *testing.T) {
+	requests := map[string]func(*testing.T, *copilotClientWrapper){
+		"create": func(t *testing.T, client *copilotClientWrapper) {
+			_, err := client.CreateSession(t.Context(), &copilot.CreateSessionOptions{})
+			require.NoError(t, err)
+		},
+		"resume": func(t *testing.T, client *copilotClientWrapper) {
+			_, err := client.ResumeSessionWithOptions(t.Context(), "runtime-session", &copilot.ResumeSessionOptions{})
+			require.NoError(t, err)
+		},
+		"auth": func(t *testing.T, client *copilotClientWrapper) {
+			_, err := client.GetAuthStatus(t.Context())
+			require.NoError(t, err)
+		},
+		"delete": func(t *testing.T, client *copilotClientWrapper) {
+			require.NoError(t, client.DeleteSession(t.Context(), "runtime-session"))
+		},
+		"models": func(t *testing.T, client *copilotClientWrapper) {
+			_, err := client.ListModels(t.Context())
+			require.NoError(t, err)
+		},
+		"usage fallback": func(t *testing.T, client *copilotClientWrapper) {
+			session, err := client.CreateSession(t.Context(), &copilot.CreateSessionOptions{})
+			require.NoError(t, err)
+			require.NoError(t, session.Disconnect())
+			// Start observation only after session setup, so its CreateSession
+			// cannot hide missing coverage of the direct resume fallback.
+			generation := client.beginRuntimeCleanup()
+			_, err = session.ShutdownUsage(t.Context())
+			require.ErrorContains(t, err, "no final session.shutdown event")
+			require.ErrorIs(t, client.endRuntimeCleanup(generation), ErrRuntimeReapUnconfirmed)
+		},
+	}
+	for name, request := range requests {
+		t.Run(name, func(t *testing.T) {
+			client, _ := cleanupStdioClient(t)
+			require.NoError(t, client.Start(t.Context()))
+			if name == "usage fallback" {
+				request(t, client)
+				return
+			}
+			generation := client.beginRuntimeCleanup()
+			request(t, client)
+			require.ErrorIs(t, client.endRuntimeCleanup(generation), ErrRuntimeReapUnconfirmed)
+		})
+	}
+}
+
+func TestCompletedRequestDoesNotTaintRuntimeCleanup(t *testing.T) {
+	client, pidFile := cleanupStdioClient(t)
+	require.NoError(t, client.Start(t.Context()))
+	pid := readRuntimePID(t, pidFile)
+	_, err := client.GetAuthStatus(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, client.ForceStop())
+	require.True(t, childReaped(t, pid))
 }

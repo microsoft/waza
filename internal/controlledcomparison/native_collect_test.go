@@ -228,7 +228,15 @@ func TestNativeCollectionDefaultClientDoesNotAllocateCommandMockRuntime(t *testi
 	for _, attempt := range decision.Native.Attempts {
 		require.Equal(t, "failed", attempt.Lifecycle["initialize"].State)
 		require.Equal(t, "not_attempted", attempt.Lifecycle["execute"].State)
-		require.Equal(t, "completed", attempt.Lifecycle["shutdown"].State)
+		shutdown := attempt.Lifecycle["shutdown"]
+		if runtime.GOOS == "linux" && shutdown.State == "failed" {
+			// A runtime that exits before identification has no public SDK
+			// join evidence; Linux must retain that uncertainty, not success.
+			require.Contains(t, shutdown.Reason, execution.ErrRuntimeReapUnconfirmed.Error())
+		} else {
+			require.Equal(t, "completed", shutdown.State)
+			require.Empty(t, shutdown.Reason)
+		}
 		require.Equal(t, "unavailable", attempt.OutputAvailability)
 	}
 	registries, err := filepath.Glob(filepath.Join(scratch, "waza-command-mocks-*"))
