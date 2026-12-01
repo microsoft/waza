@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- PR completeness admission downloads only the newest retained receipt per unit,
+  avoiding broken superseded artifact blobs on reruns while rejecting missing,
+  ambiguous or invalid current evidence without falling back (#1140).
+
 ## [0.42.2] - Unreleased
 
 Preparation only; not published or qualified. Final merged scope, dated source
