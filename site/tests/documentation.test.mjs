@@ -759,6 +759,15 @@ function assertRecordedPlatformEvidence(text, label) {
       ['mismatched record', (sentence) => sentence.replace('7294448575', '7293753050')],
     ]],
   ]) {
+    for (const continuation of [
+      'Those checks passed on Windows arm64.',
+      'Those checks passed on macOS amd64.',
+      'Those checks passed on native Linux amd64.',
+      'Those checks passed on bare-metal Linux.',
+    ]) {
+      assert.equal(claimsUnsupportedEvaluationPass(`${observation} ${continuation}`), true, `${label}: continuation must not widen recorded scope: ${continuation}`);
+    }
+    assert.equal(claimsUnsupportedEvaluationPass(`${observation} Those checks passed.`), false, `${label}: unscoped continuation of recorded evidence must remain accepted`);
     assert.equal(claimsUnsupportedEvaluationPass(observation.replace(recordedObservationLink, '](https://example.invalid)')), true, `${label}: the observation must be accepted only because it is bounded`);
     for (const [control, mutate] of mutations) {
       const claim = mutate(observation);
@@ -777,14 +786,18 @@ function claimsUnsupportedEvaluationPass(text) {
   const hasClaimContext = (text) => (evaluation.test(text) && evaluationClaim.test(text)) || authenticatedActivity.test(text);
   const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|worked|green|verified|validated)\b/i;
   const negatedSuccess = /\b(?:did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/gi;
-  const referencedSuccess = /\b(?:it|they|(?:that|this|the|these|those)\s+(?:evaluations?|runs?|checks?|tests?))\s+(?:(?:has|have|was|were|is|are|did|does|do)\s+)?(?:been\s+)?(?:(?:\w+ly|also|all|each)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/i;
+  const referencedSuccess = /\b(?:it|they|(?:(?:that|this|the|these|those)|(?:all|both|every|each)(?:\s+of)?(?:\s+(?:the|these|those))?)\s+(?:evaluations?|runs?|checks?|tests?))\s+(?:(?:has|have|was|were|is|are|did|does|do)\s+)?(?:been\s+)?(?:(?:\w+ly|also|all|each)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|worked|green|verified|validated)\b/i;
+
+  // A continuation of recorded evidence may not introduce its own platform, architecture or host scope.
+  const continuationScope = /\b(?:windows|linux|macos|darwin|arm64|amd64|aarch64|x64|x86(?:_64)?|native|bare-metal|hosts?|platforms?|architectures?|operating systems?)\b/i;
 
   return sentences.some((sentence, index) => {
     if (boundedEvidencePlatform(sentence)) return false;
     const positiveSentence = sentence.replace(negatedSuccess, '');
     const hasEvaluationContext = hasClaimContext(sentence);
     const priorSentence = sentences[index - 1] ?? '';
-    const priorHasEvaluationContext = !boundedEvidencePlatform(priorSentence) && hasClaimContext(priorSentence);
+    const priorHasEvaluationContext = hasClaimContext(priorSentence)
+      && (!boundedEvidencePlatform(priorSentence) || continuationScope.test(positiveSentence));
     return success.test(positiveSentence)
       && (hasEvaluationContext || (priorHasEvaluationContext && referencedSuccess.test(positiveSentence)));
   });
@@ -802,6 +815,10 @@ test('authenticated check, test and run claims stay within recorded platform evi
     'Authenticated SDK tests ran on native Linux amd64. Those tests passed.',
     'Authenticated SDK runs ran on Windows arm64. These runs succeeded.',
     'Authenticated SDK checks ran on bare-metal Linux. They have been verified.',
+    'Authenticated SDK checks ran on macOS amd64. All checks passed.',
+    'Authenticated SDK runs ran on Windows arm64. Both runs passed.',
+    'Authenticated SDK tests ran on Linux arm64. Every test passed.',
+    'Authenticated SDK checks ran on bare-metal Linux. Each of the checks was verified.',
     'Authenticated SDK checks passed on Windows arm64.',
     'Authenticated Linux checks passed on a bare-metal host.',
     'Authenticated SDK tests passed on Linux arm64.',
@@ -824,6 +841,8 @@ test('authenticated check, test and run claims stay within recorded platform evi
     'Authenticated SDK checks ran on macOS amd64. The checks did not pass.',
     'Authenticated SDK tests ran on native Linux amd64. Those tests have not been verified.',
     'Authenticated SDK runs ran on Windows arm64. These runs were not validated.',
+    'Authenticated SDK checks ran on macOS amd64. All checks did not pass.',
+    'Authenticated SDK runs ran on Windows arm64. Both runs have not been verified.',
     'The offline native smoke passed on every published target.',
   ]) {
     assert.equal(claimsUnsupportedEvaluationPass(statement), false, `must not reject: ${statement}`);
@@ -834,6 +853,14 @@ test('authenticated check, test and run claims stay within recorded platform evi
     assert.ok(recorded, `CHANGELOG.md: recorded ${platform} evidence must remain accepted`);
     assert.equal(claimsUnsupportedEvaluationPass(recorded), false, `recorded ${platform} evidence must remain accepted`);
     assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed.`), false, `recorded ${platform} continuation must remain accepted`);
+    for (const continuation of [
+      'Those checks passed on Windows arm64.',
+      'Those checks passed on macOS amd64.',
+      'Those checks passed on native Linux amd64.',
+      'Those checks passed on bare-metal Linux.',
+    ]) {
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${continuation}`), true, `recorded ${platform} continuation must not widen scope: ${continuation}`);
+    }
   }
 });
 
