@@ -36,7 +36,7 @@ type scriptedResponse struct {
 // scriptedRounds runs each model response's handlers concurrently, released in
 // the order given (or reversed), and returns the session events the SDK emits
 // for those responses. mutate may tamper with the events before return.
-func scriptedRounds(t *testing.T, rounds []scriptedResponse, reverse bool, mutate func([]copilot.SessionEvent) []copilot.SessionEvent) *fakeExecutor {
+func scriptedRounds(t *testing.T, rounds []scriptedResponse, reverse bool, mutate func(*testing.T, []copilot.SessionEvent) []copilot.SessionEvent) *fakeExecutor {
 	t.Helper()
 	return &fakeExecutor{respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
 		var events []copilot.SessionEvent
@@ -67,7 +67,7 @@ func scriptedRounds(t *testing.T, rounds []scriptedResponse, reverse bool, mutat
 			}
 		}
 		if mutate != nil {
-			events = mutate(events)
+			events = mutate(t, events)
 		}
 		return &execution.ExecutionResponse{SessionID: "resp-1", Success: true, Events: copilotevents.FromSDK(events)}, nil
 	}}
@@ -89,9 +89,9 @@ func stop(id string) scriptedCall {
 	return scriptedCall{id: id, tool: toolStop, args: map[string]any{}}
 }
 
-// observedEmptyEmptyStop is the decision sequence the published v0.42.1
-// fixture produced on Windows when built-in tools were offered: two empty
-// replies and then a stop, each in its own model response.
+// observedEmptyEmptyStop is the decision sequence seen in the no-allowlist
+// candidate ablation of the v0.42.1 issue fixture on Windows: two empty replies
+// and then a stop, each in its own model response.
 func observedEmptyEmptyStop(callID func(string) string, turnID func(string) string) []scriptedResponse {
 	return []scriptedResponse{
 		{turnID("t0"), []scriptedCall{reply(callID("a"), "")}},
@@ -148,10 +148,10 @@ func TestDecisionTelemetryUncorrelatedOnUnreliableEvents(t *testing.T) {
 	agent := "sub-agent"
 	for _, tc := range []struct {
 		name   string
-		mutate func([]copilot.SessionEvent) []copilot.SessionEvent
+		mutate func(*testing.T, []copilot.SessionEvent) []copilot.SessionEvent
 		ids    func([]scriptedResponse) []scriptedResponse
 	}{
-		{name: "no events", mutate: func([]copilot.SessionEvent) []copilot.SessionEvent { return nil }},
+		{name: "no events", mutate: func(*testing.T, []copilot.SessionEvent) []copilot.SessionEvent { return nil }},
 		{name: "missing tool call id", ids: func(r []scriptedResponse) []scriptedResponse {
 			r[1].calls[0].id = ""
 			return r
@@ -160,36 +160,55 @@ func TestDecisionTelemetryUncorrelatedOnUnreliableEvents(t *testing.T) {
 			r[1].calls[0].id = "a"
 			return r
 		}},
-		{name: "missing turn id", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent {
-			e[2].Data.(*copilot.AssistantMessageData).TurnID = nil
+		{name: "missing turn id", mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+			require.Len(t, e, 4)
+			message, ok := e[2].Data.(*copilot.AssistantMessageData)
+			require.True(t, ok, "event 2 must contain assistant message data, got %T", e[2].Data)
+			require.NotNil(t, message.TurnID)
+			require.Equal(t, "t1", *message.TurnID)
+			message.TurnID = nil
 			return e
 		}},
-		{name: "unknown request name", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent {
-			e[2].Data.(*copilot.AssistantMessageData).ToolRequests[0].Name = "custom:" + toolRespond
+		{name: "unknown request name", mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+			require.Len(t, e, 4)
+			message, ok := e[2].Data.(*copilot.AssistantMessageData)
+			require.True(t, ok, "event 2 must contain assistant message data, got %T", e[2].Data)
+			require.Len(t, message.ToolRequests, 1)
+			require.Equal(t, toolRespond, message.ToolRequests[0].Name)
+			message.ToolRequests[0].Name = "custom:" + toolRespond
 			return e
 		}},
-		{name: "missing completion", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent { return e[:3] }},
-		{name: "duplicate completion", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent { return append(e, e[3]) }},
-		{name: "completion before request", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent {
+		{name: "missing completion", mutate: func(_ *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent { return e[:3] }},
+		{name: "duplicate completion", mutate: func(_ *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent { return append(e, e[3]) }},
+		{name: "completion before request", mutate: func(_ *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
 			return []copilot.SessionEvent{e[0], e[1], e[3], e[2]}
 		}},
-		{name: "completion turn mismatch", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent {
-			e[3].Data.(*copilot.ToolExecutionCompleteData).TurnID = ptr("t0")
+		{name: "completion turn mismatch", mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+			require.Len(t, e, 4)
+			completion, ok := e[3].Data.(*copilot.ToolExecutionCompleteData)
+			require.True(t, ok, "event 3 must contain tool completion data, got %T", e[3].Data)
+			require.NotNil(t, completion.TurnID)
+			require.Equal(t, "t1", *completion.TurnID)
+			completion.TurnID = ptr("t0")
 			return e
 		}},
-		{name: "success mismatch", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent {
-			e[1].Data.(*copilot.ToolExecutionCompleteData).Success = true
+		{name: "success mismatch", mutate: func(t *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
+			require.Len(t, e, 4)
+			completion, ok := e[1].Data.(*copilot.ToolExecutionCompleteData)
+			require.True(t, ok, "event 1 must contain tool completion data, got %T", e[1].Data)
+			require.False(t, completion.Success)
+			completion.Success = true
 			return e
 		}},
-		{name: "turn reappears", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent {
+		{name: "turn reappears", mutate: func(_ *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
 			again := "t0"
 			return append(e, copilot.SessionEvent{Data: &copilot.AssistantMessageData{TurnID: &again,
 				ToolRequests: []copilot.AssistantMessageToolRequest{{ToolCallID: "b", Name: toolRespond}}}})
 		}},
-		{name: "request repeated", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent {
+		{name: "request repeated", mutate: func(_ *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
 			return append([]copilot.SessionEvent{e[0], e[1], e[2], e[2]}, e[3:]...)
 		}},
-		{name: "sub-agent request", mutate: func(e []copilot.SessionEvent) []copilot.SessionEvent {
+		{name: "sub-agent request", mutate: func(_ *testing.T, e []copilot.SessionEvent) []copilot.SessionEvent {
 			e[2].AgentID = &agent
 			return e
 		}},
