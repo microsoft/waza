@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Go PR receipt capture errors fail their producer jobs, so an older valid
+  same-run receipt cannot mask a failed recapture. Legitimate partial reruns
+  still retain same-source evidence for untouched units (#1140).
 - PR completeness admission downloads only the newest retained receipt per unit,
   avoiding broken superseded artifact blobs on reruns while rejecting missing,
   ambiguous or invalid current evidence without falling back (#1140).
