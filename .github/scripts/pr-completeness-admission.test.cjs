@@ -259,6 +259,96 @@ test('selection skips broken superseded blobs on a full rerun and retains mixed-
   assert.match(partial.selection.stderr, /ID=900 name=.+-123-1 attempt=1/);
 });
 
+test('producer capture failures reject older valid receipts without forbidding partial reruns', (t) => {
+  const control = fixture(t);
+  const environment = { ...control.env };
+  const sources = ['go-ci.yml', 'go-native-shards.yml', 'go-remaining-shards.yml'];
+  const captures = sources.flatMap((file) => {
+    const source = fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8').replace(/\r\n/g, '\n');
+    return [...source.matchAll(/^      - name: Capture PR completeness receipt\n([\s\S]+?)^      - name: Upload PR completeness receipt\n        if: (.+)$/gm)]
+      .map((match) => ({ file, source: match[1], uploadIf: match[2] }));
+  });
+  assert.equal(captures.length, 6, 'exercise every production Go capture block');
+  // The production caller hands every producer job result to admission.
+  const goCI = fs.readFileSync(path.join(root, '.github/workflows/go-ci.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const caller = goCI.match(/^  completeness:\n    needs: \[([^\]]+)\][\s\S]+?^      dependency_results: (.+)$/m);
+  assert.ok(caller, 'go-ci.yml must call admission from its completeness job');
+  const callerNeeds = caller[1].split(',').map((name) => name.trim());
+  assert.equal(caller[2], '${{ toJSON(needs) }}');
+  assert.match(admissionWorkflow.replace(/\r\n/g, '\n'), /^          WAZA_COMPLETENESS_NEEDS: \$\{\{ inputs\.dependency_results \}\}$/m);
+  for (const [index, capture] of captures.entries()) {
+    const script = capture.source.match(/^        run: \|\n([\s\S]+)$/m)?.[1].replace(/^          /gm, '');
+    assert.ok(script, `${capture.file} must execute its actual capture commands`);
+    const matrixUnit = "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}";
+    for (const platform of script.includes(matrixUnit) ? ['linux', 'windows'] : ['linux']) {
+      const command = script.replaceAll(matrixUnit, platform).replaceAll('${{ matrix.shard }}', '0');
+      assert.equal(command.includes('${{'), false, 'all runner expressions must be resolved');
+      const unit = command.match(/"\$receipt_dir\/plan.json" go "([^"]+)"/)?.[1];
+      assert.ok(Object.hasOwn(contracts.go.units, unit), `known production receipt unit: ${unit}`);
+      const dependency = unit.startsWith('native-') ? 'native-test-shards' :
+        unit.startsWith('linux-remaining-') ? 'linux-remaining-shards' :
+          unit === 'linux' ? 'build-and-test' : unit === 'windows' ? 'build-and-test-windows' : unit;
+      assert.ok(Object.hasOwn(control.needs, dependency));
+      assert.ok(callerNeeds.includes(dependency), `completeness must receive ${dependency}'s result`);
+      assert.equal(capture.uploadIf, "always() && steps.receipt.outcome == 'success'", 'a failed capture must not upload');
+      const steps = Object.fromEntries(contracts.go.units[unit].map((id) =>
+        [id, { outcome: 'success', conclusion: 'success' }]));
+      steps.checkout.outputs = { commit: control.plan.source.tested_sha };
+      const runCapture = (attempt, invalid = false) => {
+        Object.assign(control.env, environment, {
+          RUNNER_TEMP: path.join(control.directory, `producer-${index}-${platform}-${attempt}-${invalid}`),
+          GITHUB_RUN_ATTEMPT: attempt,
+          WAZA_COMPLETENESS_STEPS: invalid ? '{invalid-json' : JSON.stringify(steps),
+        });
+        fs.mkdirSync(control.env.RUNNER_TEMP);
+        const execution = control.run(command);
+        const receiptDirectory = fs.readdirSync(control.env.RUNNER_TEMP).find((name) => name.startsWith('pr-completeness-receipt-'));
+        const receiptFile = path.join(control.env.RUNNER_TEMP, receiptDirectory, 'receipt.json');
+        return { execution, receiptFile };
+      };
+      const older = runCapture('1');
+      assert.equal(older.execution.status, 0, older.execution.stderr);
+      const oldReceipt = JSON.parse(fs.readFileSync(older.receiptFile));
+      assert.equal(oldReceipt.source.run_attempt, '1');
+      assert.equal(oldReceipt.tested_sha, control.plan.source.tested_sha);
+      const admit = (result, newer) => control.admit((input) => {
+        input.needs[dependency].result = result;
+        input.receipts = input.receipts.filter((receipt) => receipt.family !== 'go' || receipt.unit !== unit);
+        input.receipts.push(oldReceipt, ...(newer ? [newer] : []));
+      }, () => {}, () => {});
+      const partial = admit('success');
+      assert.equal(partial.status, 0, partial.stderr);
+      assert.equal(partial.result.scopes.go, 'validated', 'untouched units retain valid older same-source evidence');
+      assert.match(partial.selection.stderr, new RegExp(`go-${unit}-123-1 attempt=1`));
+      const failed = runCapture('2', true);
+      assert.equal(failed.execution.status, 1, failed.execution.stderr);
+      assert.match(failed.execution.stderr, /PR completeness:/, 'failure must come from the real capture interpreter');
+      assert.throws(() => JSON.parse(fs.readFileSync(failed.receiptFile)), SyntaxError,
+        'failed capture must not produce a usable new receipt');
+      // Derive the job result from the real capture exit status using Actions'
+      // step semantics: a failed step fails its job unless continue-on-error
+      // is set. The upload guard above skips the failed receipt, so admission
+      // sees only the older receipt plus this producer result.
+      const captureOutcome = failed.execution.status === 0 ? 'success' : 'failure';
+      const tolerated = /^        continue-on-error: (?!false$).+$/m.test(capture.source);
+      const producerResult = captureOutcome === 'failure' && !tolerated ? 'failure' : 'success';
+      assert.equal(producerResult, 'failure', `${capture.file}/${unit} capture failure must fail its producer job`);
+      const rejected = admit(producerResult);
+      assert.equal(rejected.status, 1, `${capture.file}/${unit} must not hide a failed capture behind an older receipt`);
+      assert.equal(rejected.result.passed, false);
+      assert.ok(rejected.result.diagnostics.some((message) => message.includes(dependency) && message.includes('failure')));
+      const successful = runCapture('2');
+      assert.equal(successful.execution.status, 0, successful.execution.stderr);
+      const newReceipt = JSON.parse(fs.readFileSync(successful.receiptFile));
+      const admitted = admit('success', newReceipt);
+      assert.equal(admitted.status, 0, admitted.stderr);
+      assert.equal(admitted.result.scopes.go, 'validated');
+      assert.match(admitted.selection.stderr, new RegExp(`go-${unit}-123-2 attempt=2`));
+      assert.equal(admitted.selection.stderr.includes(`go-${unit}-123-1 attempt=1`), false);
+    }
+  }
+});
+
 test('newest selection never falls back after transfer or content failure', (t) => {
   const control = fixture(t);
   for (const failure of ['download', 'content']) {
