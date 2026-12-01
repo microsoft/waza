@@ -682,7 +682,7 @@ function documentationSentences(text) {
 }
 
 const recordedObservationLink = /\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-(\d+)\)/;
-const negatedSuccess = /\b(?:no\s+authenticated(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)|did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|has not|have not|hasn't|haven't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:been\s+)?(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|work(?:s|ed)?|green|verified|validated)\b/gi;
+const negatedSuccess = /\b(?:no\s+authenticated(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)(?:\s+(?:has|have|had|was|were|is|are|did|does|do))?|did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|has not|have not|hasn't|haven't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:been\s+)?(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|work(?:s|ed)?|green|verified|validated)\b/gi;
 // Recognized scope terms for this bounded regression guard, not arbitrary prose analysis.
 const continuationScopeTerm = /\b(?:windows|linux|macos|darwin|arm64|amd64|aarch64|x64|x86(?:[_-]64)?|native|bare[ -]metal|rosetta|hosts?|platforms?|architectures?|operating systems?|cross-platform|every|all|any|resume)\b/gi;
 
@@ -704,7 +704,7 @@ const recordedAuthenticatedScopes = [
     scope: /\bpublished macOS arm64\b/i,
     os: /\bmacos\b/gi,
     osArch: /\bmacos arm64\b/gi,
-    excluded: /\b(?:windows|linux|darwin|amd64|every|all|any|cross-platform|platforms?)\b/i,
+    excluded: /\b(?:windows|linux|darwin|amd64|x64|x86(?:[_-]64)?|rosetta|every|all|any|cross-platform|platforms?)\b/i,
     continuation: /^(?:macos|arm64|native|resume)$/i,
   },
   {
@@ -751,6 +751,9 @@ function assertRecordedPlatformEvidence(text, label) {
     [macos[0], [
       ['unscoped macOS', (sentence) => sentence.replaceAll('macOS arm64', 'macOS')],
       ['macOS amd64', (sentence) => sentence.replaceAll('macOS arm64', 'macOS amd64')],
+      ['added macOS x64', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 and x64')],
+      ['added macOS x86_64', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 and x86_64')],
+      ['macOS under Rosetta', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 under Rosetta')],
       ['added Linux', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 and Linux')],
       ['all features', (sentence) => sentence.replace('passed', 'passed for all SDK features')],
       ['unpublished build', (sentence) => sentence.replace('published macOS arm64', 'macOS arm64')],
@@ -828,6 +831,41 @@ test('authenticated evidence guard handles the reviewed environment, work and no
   assert.deepEqual(
     cases.map(([claim]) => ({ claim, unsupported: claimsUnsupportedEvaluationPass(claim) })),
     cases.map(([claim, unsupported]) => ({ claim, unsupported })),
+  );
+});
+
+test('authenticated evidence guard accepts negated subjects with auxiliaries', () => {
+  const cases = [
+    ['No authenticated SDK checks have passed on Windows arm64.', false],
+    ['No authenticated SDK checks have been verified on every supported platform.', false],
+    ['No authenticated SDK tests had been validated on Linux arm64.', false],
+    ['No authenticated SDK run was successful on macOS amd64.', false],
+    ['No authenticated SDK tests were green on Linux arm64.', false],
+    ['No authenticated SDK checks do work on Linux arm64.', false],
+    ['No authenticated SDK checks have passed on Windows arm64, but authenticated SDK checks work on Linux arm64.', true],
+    ['No authenticated SDK checks have been verified on every supported platform, but authenticated SDK checks passed on Windows arm64.', true],
+  ];
+  assert.deepEqual(
+    cases.map(([claim]) => ({ claim, unsupported: claimsUnsupportedEvaluationPass(claim) })),
+    cases.map(([claim, unsupported]) => ({ claim, unsupported })),
+  );
+});
+
+test('recorded platform assertion accepts negated subjects with auxiliaries', () => {
+  const entry = hotfixChangelogEntry();
+  for (const limitation of [
+    'No authenticated SDK checks have passed on Windows arm64.',
+    'No authenticated SDK checks have been verified on every supported platform.',
+  ]) {
+    assert.doesNotThrow(() => assertRecordedPlatformEvidence(`${entry} ${limitation}`, 'CHANGELOG.md'), limitation);
+    const affirmative = limitation.replace(/^No /, '');
+    assert.notEqual(affirmative, limitation);
+    assert.equal(claimsUnsupportedEvaluationPass(affirmative), true, `must reject: ${affirmative}`);
+  }
+  assert.throws(
+    () => assertRecordedPlatformEvidence(`${entry} No authenticated SDK checks have passed on Windows arm64, but authenticated SDK checks have been verified on every supported platform.`, 'CHANGELOG.md'),
+    /overbroad platform claim/,
+    'a negated subject must not hide a later affirmative claim',
   );
 });
 
