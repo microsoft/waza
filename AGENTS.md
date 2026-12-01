@@ -504,16 +504,20 @@ using `npm ci && npm run build` in `web/` with Node 22 as in release CI. Review
 and land the generated tracked output, validate the PR in CI, and let release
 qualification verify the clean-source match. Never hand-write hashed asset names.
 
-Before dispatching Release Qualification, verify that the manual candidate
-version in `.github/workflows/release-qualification.yml` matches the committed
-`version.txt` and `extension.yaml`. The manual path currently hard-codes
-`0.42.0`; for a different version, update and test its resolution in a reviewed
-workflow change before qualification. Dispatch for the exact current `main` SHA
+Before dispatching Release Qualification, verify that the committed
+`version.txt` and `extension.yaml` agree. The manual path in
+`.github/workflows/release-qualification.yml` takes only `candidate_sha` and
+reads the candidate version from that commit's `version.txt`; there is no
+separate manual version to update. Dispatch for the exact current `main` SHA
 and tag only that qualified commit. Any later source change invalidates that evidence.
 Inspect each publisher and its artifacts independently: a failed overall
-workflow can follow successful external publication. If the workflow did not
-create the registry-sync PR because policy denied permission, open it manually
-from the pushed `release/vX.Y.Z` branch. Before any retry, inspect existing
+workflow can follow successful external publication. For policy-denied
+registry-sync PR creation, follow the run/attempt-bound handoff artifact while
+the separate Registry sync PR job waits; preserve its exact head/body and use
+an authorized account, never credentials in Actions. Timeout or API/identity
+failure remains a failed release. Retry only the verifier after inspection,
+not publication. See [the handoff procedure](docs/RELEASE.md#policy-restricted-registry-sync-handoff).
+Before any retry, inspect existing
 tags, releases, registry state, and artifacts; do not assume a rerun is safe.
 If native smoke was skipped, dispatch native-platform evidence separately and
 describe a same-source rebuild as such, not as testing the published bytes.

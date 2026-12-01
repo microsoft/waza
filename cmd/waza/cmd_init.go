@@ -801,7 +801,7 @@ permissions:
 
 env:
   # Standalone release; azd extension availability is a separate contract.
-  WAZA_VERSION: '0.42.1'
+  WAZA_VERSION: '0.42.2'
 
 jobs:
   validate:
@@ -965,7 +965,7 @@ func initReadme(projectName string) string {
    `+"`"+``+"`"+``+"`"+`
 
 5. Open a pull request for automatic **offline configuration inventory**.
-   CI installs checksum-verified standalone Waza 0.42.1 (not the azd extension)
+   CI installs checksum-verified standalone Waza 0.42.2 (not the azd extension)
    and prints the installed version. It runs preflight without starting an agent,
    model, or grader subprocess. Invalid configuration fails; unresolved runtime
    prerequisites warn and are not verified readiness. No eval files means an

@@ -267,8 +267,12 @@ func stopSharedClient(ctx context.Context, client CopilotClient) error {
 	case <-ctx.Done():
 	}
 
-	if force, ok := client.(interface{ ForceStop() }); ok {
-		go force.ForceStop()
+	if canForceStopClient(client) {
+		go func() {
+			if _, err := forceStopClient(client); err != nil {
+				slog.Warn("shared copilot force stop failed")
+			}
+		}()
 	}
 	timer := time.NewTimer(startupCleanupTimeout)
 	defer timer.Stop()

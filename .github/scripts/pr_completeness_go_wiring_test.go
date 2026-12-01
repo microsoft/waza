@@ -54,7 +54,7 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		return fmt.Errorf("%s must record the tested checkout only for completeness callers", label)
 	}
 	if receipt == nil || upload == nil || job.Steps[len(job.Steps)-1].Name != upload.Name ||
-		receipt.ID != "receipt" || receipt.If != "always() && "+guard || !receipt.ContinueOnError ||
+		receipt.ID != "receipt" || receipt.If != "always() && "+guard || receipt.ContinueOnError ||
 		receipt.Env["WAZA_COMPLETENESS_STEPS"] != "${{ toJSON(steps) }}" ||
 		!strings.Contains(receipt.Run, `pr-completeness.cjs receipt \`+"\n"+`  "$receipt_dir/plan.json" go "`+unit+`"`) {
 		return fmt.Errorf("%s must capture its go/%s receipt after every step", label, unit)
@@ -162,8 +162,9 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "      dashboard, documentation,", replacement: "      documentation,"},
 		{old: "if: ${{ always() && github.event_name == 'pull_request' && " + goValidationIf + " }}", replacement: "if: ${{ always() && github.event_name == 'pull_request' }}"},
 		{old: "    if: github.event_name == 'pull_request' && " + goValidationIf + "\n", replacement: "    if: github.event_name == 'pull_request'\n"},
-		{old: "        id: receipt\n        # A stale-base receipt failure must not fail this required check;\n        # admission still fails closed on the missing receipt.\n        continue-on-error: true\n", replacement: "        id: receipt\n"},
-		{native: true, old: "        continue-on-error: true\n"},
+		{old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
+		{native: true, old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
+		{remaining: true, old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
 		{remaining: true, old: "        id: remaining_tests\n"},
 		{old: "    uses: ./.github/workflows/docker-ci.yml\n    with:\n      pr_completeness_plan: ${{ needs.pr-scope.outputs.plan_artifact }}", replacement: "    uses: ./.github/workflows/docker-ci.yml"},
 		{old: `"$receipt_dir/plan.json" go "lint"`, replacement: `"$receipt_dir/plan.json" go "linux"`},
