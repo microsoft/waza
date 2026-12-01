@@ -169,11 +169,11 @@ The registry's six URLs and SHA-256 values match the published archives; this
 does not prove execution on all platforms. Publication and registry
 synchronization are separate gates; check the installed version.
 
-The [v0.42.1 hotfix candidate](site/src/content/docs/releases/v0-42-1.mdx)
-addresses dogfood reports around task generation, explicit scaffold destinations,
-token formats, trigger reports and generated CI. The
+The [v0.42.1 hotfix](site/src/content/docs/releases/v0-42-1.mdx), published
+November 30, 2026, addresses dogfood reports around task generation, explicit
+scaffold destinations, token formats, trigger reports and generated CI. The
 [repository blog post](docs/blog/v0.42.1-hotfix.md) explains the upgrade
-considerations. It is not yet a publication record.
+considerations, and the release article records the publication evidence.
 For supported commands, for example:
 
 ```bash
@@ -958,7 +958,7 @@ Run an evaluation benchmark from a spec file.
 | `--skip-graders` | | Skip grading (execution only); grade later with `waza grade` |
 | `--keep-workspace` | | Preserve temp workspaces after execution for debugging |
 | `--auto-file-issue` | | Auto-file or update a GitHub issue for failing runs (requires `gh` and `GITHUB_REPOSITORY`) |
-| `--otel-exporter` | | Export OpenTelemetry traces using `otlp`, `stdout`, or `file`. Off by default. See [OpenTelemetry Tracing](https://microsoft.github.io/waza/guides/otel/). |
+| `--otel-exporter` | | Export OpenTelemetry traces using `otlp`, `stdout`, or `file`. Off by default; observed tool spans and explicitly scoped usage/untimed observation events are distinct. See [OpenTelemetry Tracing](https://microsoft.github.io/waza/guides/otel/). |
 | `--otel-endpoint` | | OTLP endpoint (host:port or URL); only used with `--otel-exporter=otlp` |
 | `--otel-headers` | | Comma-separated `key=value` OTLP headers (e.g. for auth) |
 | `--otel-file` | | File path for span JSON when `--otel-exporter=file` |

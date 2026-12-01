@@ -107,10 +107,32 @@ extension, [installed from the Waza registry](https://github.com/microsoft/waza/
 into an isolated azd configuration, also passed an authenticated two-turn
 create/resume scenario through `azd waza run` with the bundled runtime.
 [Additional Windows amd64 checks](https://github.com/microsoft/waza/issues/1117#issuecomment-7290505233)
-covered a file-tool scenario and a skill-invocation scenario. This evidence
-covers Windows amd64 only, and these checks do not cover every SDK feature,
-provider, tool policy or integration. Authenticated create/resume and live
-evaluation on other platforms remain unverified.
+covered a file-tool scenario and a skill-invocation scenario.
+
+The same kind of check then ran on macOS and Linux. On a native Apple Silicon
+Mac, the published macOS arm64 standalone binary and the registry-installed
+extension each passed an authenticated two-turn create/resume evaluation with
+the bundled runtime, as [recorded for macOS arm64](https://github.com/microsoft/waza/issues/1117#issuecomment-7293753050).
+In a Debian 12 container on Docker Desktop, the published Linux amd64
+standalone binary and the registry-installed extension each passed an
+authenticated two-turn evaluation with the bundled runtime, as
+[recorded for Linux amd64](https://github.com/microsoft/waza/issues/1117#issuecomment-7294448575).
+That Linux evidence comes from a container, not a bare-metal Linux host.
+None of the three uninstrumented Linux results, two standalone and one
+extension, recorded a `session.resume` event in its saved transcript, although
+each contained both turns. A separate proxy-instrumented run confirmed the
+resume request and captured the event. A matching v0.42.0 Linux run also lacked
+the event; the investigation is tracked in
+[#1152](https://github.com/microsoft/waza/issues/1152). Not every Linux attempt
+succeeded: the first installed-extension run using Auto failed because the
+model routing service was busy, and the extension result above comes from a
+later run with an explicit model.
+
+Together, these are representative authenticated scenarios on Windows amd64,
+macOS arm64 and containerized Linux amd64. They do not cover every SDK feature,
+provider, tool policy or integration, and authenticated behavior on the other
+published architectures has not been verified. The published-byte native smoke
+below reaches more targets, but it runs offline.
 
 ## Upgrade with the release's limits in view
 
@@ -174,8 +196,8 @@ evaluation on other platforms remain unverified.
   native checks on six standalone targets (Linux, macOS and Windows on amd64 and
   arm64) and three extension targets (linux/amd64, darwin/arm64 and
   windows/amd64) under a guard that rejects Copilot runtime launch. It did not
-  use signed-in sessions; the authenticated Windows amd64 checks are described
-  under [Copilot SDK v2 migration](#copilot-sdk-v2-migration).
+  use signed-in sessions; the authenticated checks are described under
+  [Copilot SDK v2 migration](#copilot-sdk-v2-migration).
 
 ## Source scope
 
