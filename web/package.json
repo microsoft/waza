@@ -21,7 +21,7 @@
     "@tanstack/react-table": "^9.3.1",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
-    "lucide-react": "^1.75.0",
+    "lucide-react": "^1.83.0",
     "react": "^19.2.8",
     "react-dom": "^19.3.1"
   },
@@ -29,7 +29,7 @@
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.0",
     "@tailwindcss/vite": "^4.3.5",
-    "@types/react": "^19.2.18",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "eslint": "^10.15.0",
