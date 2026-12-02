@@ -89,14 +89,16 @@ A bounded Windows comparison of the [#1123](https://github.com/microsoft/waza/is
 fixture reproduced empty replies without the allowlist. It does not establish
 the root cause.
 
-On final source `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`, the unmodified
-#1123 fixture ran exactly three times in sequence, with paid model use and no
+Before publication, as verification of the merged source
+`0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f` completed at about 23:00 UTC on
+December 1, 2026, the unmodified #1123 fixture ran exactly three times in sequence, with paid model use and no
 retries. In all three runs the responder was clean, stopped after one
 follow-up, and recorded zero rejected decision calls, with zero task errors.
 The fixture's original `text` grader (`contains_cs: BLUE`) failed in all three
 runs because the actor answered `Blue.`, so each run exited with code `1`. Each
 run also logged one `Session not found` warning when reading final usage and
-used the session-event usage fallback.
+used the session-event usage fallback. This is pre-publication source
+verification, not an evaluation of the published v0.42.2 binaries.
 
 This is a bounded, partial mitigation of the responder behavior. It is not a
 full fixture pass or a proven root cause, and
@@ -162,9 +164,9 @@ CLI:
   extension platforms that were not smoked.
 
 Checksums and provenance establish the identity of the published bytes, not
-their execution. Authenticated sessions and live evaluation of the published
-v0.42.2 binaries are not recorded here, beyond the bounded #1123 fixture result
-above.
+their execution. The published v0.42.2 binaries have no recorded authenticated
+evaluation. The #1123 fixture result above is pre-publication verification of
+the merged source, not evidence about the published binaries.
 
 ## Source scope
 

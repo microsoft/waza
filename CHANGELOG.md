@@ -56,14 +56,17 @@ publication or registry synchronization. Release tracking remains in
   attempts also fail the run even if a decision is recorded, retaining any
   reported execution or cleanup failure. `responder_stop` requires an explicit
   empty object (`{}`); missing, null, non-object and nonempty arguments are
-  rejected as malformed. On the final source `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`,
-  exactly three sequential paid runs of the unmodified #1123 fixture, with no
+  rejected as malformed. Before publication, as verification of the merged
+  source `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f` (completed at about
+  23:00 UTC on December 1, 2026), exactly three sequential paid runs of the unmodified #1123 fixture, with no
   retries, each recorded a clean responder that stopped after one follow-up,
   with zero rejected decision calls and zero task errors. The fixture's
   original `text` grader (`contains_cs: BLUE`) failed in all three runs because
   the actor answered `Blue.`, so each run exited 1. Each run also logged one
   `Session not found` final-usage warning and used the session-event usage
-  fallback. This is a bounded, partial mitigation: it is not a full fixture
+  fallback. This is pre-publication source verification, not an evaluation of
+  the published binaries, which have no recorded authenticated evaluation. This
+  is a bounded, partial mitigation: it is not a full fixture
   pass or a proven root cause, and #1123 remains open
   ([evidence](https://github.com/microsoft/waza/issues/1123#issuecomment-7328647527)).
 - Opt-in OpenTelemetry traces use observed actor-turn boundaries and

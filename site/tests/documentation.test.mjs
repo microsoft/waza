@@ -1216,7 +1216,10 @@ test('published v0.42.2 records publication and bounded responder evidence', () 
     assert.match(text, /not a full fixture pass or a proven root cause/);
     assert.match(text, /issues\/1123#issuecomment-7328647527/);
     assert.doesNotMatch(text, /original fixture on the final candidate remains pending/);
+    assert.match(text, /pre-publication source verification, not an evaluation of(?: the)? published (?:v0\.42\.2 )?binaries/);
+    assert.match(text, /no recorded authenticated evaluation/);
   }
+  assert.doesNotMatch(article, /beyond the bounded #1123/);
   assert.doesNotMatch(article, /Candidate draft/);
   assert.match(article, /PR #1155\]\(https:\/\/github\.com\/microsoft\/waza\/pull\/1155\)/);
   assert.match(article, /PR #1154\]\(https:\/\/github\.com\/microsoft\/waza\/pull\/1154\)/);
