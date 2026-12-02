@@ -40,7 +40,7 @@
 
 - **Preferred:** gpt-6-luna
 - **Rationale:** Cross-document synthesis, information architecture, and editorial review.
-- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` (different family from the author).
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` for GPT-family authors; if the author model is unknown or MAI-family, do not claim family independence and stop for a review-model decision.
 
 ## Completion Evidence
 
