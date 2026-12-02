@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -478,6 +479,55 @@ graders:
 	require.NoError(t, json.Unmarshal([]byte(output), &parsed))
 	require.Equal(t, true, parsed["passed"])
 	require.Equal(t, 1.0, parsed["overall_score"])
+}
+
+func TestGradeCommand_ToolConstraintUsesCanonicalSavedArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		field   string
+		query   string
+		passing bool
+	}{
+		{"expect matching", "expect_tools", "auth", true},
+		{"reject matching", "reject_tools", "auth", false},
+		{"expect different", "expect_tools", "other", false},
+		{"reject different", "reject_tools", "other", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			specPath := gradeSpec(t, dir, minimalSpec)
+			writeTaskFile(t, dir, "task.yaml", fmt.Sprintf(`id: task-tool-constraint
+name: Tool Constraint
+inputs:
+  prompt: "Call search"
+graders:
+  - name: search_argument
+    type: tool_constraint
+    config:
+      %s:
+        - tool: ^search$
+          args:
+            query:
+              equals: auth
+`, tc.field))
+			results := gradeResultsFile(t, dir, outcomeWithTasks(models.TestOutcome{
+				TestID: "task-tool-constraint",
+				Runs: []models.RunResult{{
+					RunNumber: 1,
+					SessionDigest: models.SessionDigest{SessionID: "s-search", ToolCallCount: 1,
+						ToolsUsed: []string{"search"}, ToolCalls: []models.ToolCall{{ID: "call-1", Name: "search",
+							Arguments: models.ToolCallArgs{Extra: map[string]any{"query": tc.query}}, Success: true}}},
+					ToolEvents: []models.ToolEvent{{ToolCallID: "call-1", ToolName: "search",
+						Args: map[string]any{"query": tc.query, "command": []string{"invalid"}}, Success: true}},
+				}},
+			}))
+			output, err := executeGrade(t, specPath, "--task", "task-tool-constraint", "--results", results)
+			require.NoError(t, err)
+			var parsed map[string]any
+			require.NoError(t, json.Unmarshal([]byte(output), &parsed))
+			require.Equal(t, tc.passing, parsed["passed"])
+		})
+	}
 }
 
 func TestGradeCommand_CodeGraderReadsHostLifecycleFromResults(t *testing.T) {

@@ -1049,7 +1049,7 @@ For forbidden-only configs, unrelated skill invocations are allowed and the grad
 
 ## Tool Constraint (`tool_constraint`)
 
-Validates which tools an agent should or shouldn't use. Reads from the **session digest** to check tool usage.
+Validates which tools an agent should or shouldn't use. Reads tool calls from the **session digest** and, for argument checks, uses matching canonical `tool_events` when available.
 
 ```yaml
 - type: tool_constraint
@@ -1234,6 +1234,14 @@ score: { range: { gt: 0.0 } }
 ```
 
 Argument matchers apply on top of the existing required/forbidden checks — a tool must still be present (or absent) and *also* satisfy its matchers to count as a pass.
+
+Live grading and saved-result `waza grade --results` use the same recorded
+`tool_events[].args` object when it matches one digest call by ID, or by sequence
+when either record has no ID. This preserves custom argument keys that the typed
+digest cannot save. A duplicate identity or conflicting tool name produces a
+grading error. Older results without matching raw arguments retain typed digest
+matching; missing custom keys cannot be reconstructed. Non-object raw arguments
+do not satisfy named argument matchers.
 
 ---
 
