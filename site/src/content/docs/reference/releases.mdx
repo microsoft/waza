@@ -412,12 +412,20 @@ waza --version
 
 Install waza as an [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/) extension.
 
-The [published extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.1)
-is `0.42.1`, with seven assets including six platform archives, separate from the standalone release.
-The repository registry lists through `0.42.1`. Artifact publication and
+The [published extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.2)
+is `0.42.2`, with seven assets including six platform archives, separate from the standalone release.
+The repository registry lists through `0.42.2`. Artifact publication and
 registry synchronization remain separate gates; publishing archives alone
 does not update the registry.
-The installation source below follows `main`. The v0.42.1 registry update is
+The installation source below follows `main`. The v0.42.2 registry update is
+tracked in [release-sync PR #1172](https://github.com/microsoft/waza/pull/1172),
+opened manually after [the Release run](https://github.com/microsoft/waza/actions/runs/46772608601)
+published the archives and provenance but the Actions token could not create
+the PR. Its six platform URLs and SHA-256 values match GitHub's published asset
+digests; this does not establish execution on all six platforms or prove that an
+existing installation has updated to v0.42.2.
+
+The previous v0.42.1 registry update is
 tracked in [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137),
 opened manually after [the Release run](https://github.com/microsoft/waza/actions/runs/46339374353)
 published the archives and provenance but enterprise policy denied the Actions
