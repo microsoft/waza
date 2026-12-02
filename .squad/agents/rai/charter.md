@@ -92,6 +92,6 @@ external services merely because a review was requested.
 
 ## Model
 
-- **Preferred:** hydrafusion
-- **Rationale:** Review assignment under the Fusion review policy; careful risk analysis grounded in the actual Waza boundary.
+- **Preferred:** mai-code-2
+- **Rationale:** Review assignment under the review-model policy; careful risk analysis grounded in the actual Waza boundary.
 - **Fallback:** Follow `.squad/model-policy.md`; report an unavailable review model.

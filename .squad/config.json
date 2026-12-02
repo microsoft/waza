@@ -15,7 +15,7 @@
     "virgil": "gpt-6.1-sol",
     "scribe": "gpt-6-luna",
     "ralph": "gpt-6-luna",
-    "rai": "hydrafusion",
-    "fact-checker": "hydrafusion"
+    "rai": "mai-code-2",
+    "fact-checker": "mai-code-2"
   }
 }

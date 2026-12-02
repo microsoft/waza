@@ -42,8 +42,8 @@ only for bounded work under `.squad/governance.md`.
 |------|------|---------|-----------------|
 | Scribe | Session Logger | `.squad/agents/scribe/charter.md` | `gpt-6-luna` |
 | Ralph | Work Monitor | `.squad/agents/ralph/charter.md` | `gpt-6-luna` |
-| Rai | Responsible AI Reviewer | `.squad/agents/rai/charter.md` | `hydrafusion` |
-| Fact Checker | Evidence & Claim Verification | `.squad/agents/fact-checker/charter.md` | `hydrafusion` |
+| Rai | Responsible AI Reviewer | `.squad/agents/rai/charter.md` | `mai-code-2` |
+| Fact Checker | Evidence & Claim Verification | `.squad/agents/fact-checker/charter.md` | `mai-code-2` |
 
 ## AI-only Membership
 

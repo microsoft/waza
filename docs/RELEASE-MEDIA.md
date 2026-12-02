@@ -83,14 +83,14 @@ prove which model a host actually ran or establish a benchmark ranking:
 The selection is based on task fit, not a claim that one model is universally
 best: Tess's `gpt-6.1-sol` preference is for repeatable browser/CLI capture,
 editing automation, and export checks; Danny's `gpt-6-luna` preference fits
-narrative and copy; Rusty's `hydrafusion` review remains the independent technical
+narrative and copy; Rusty's `mai-code-2` review remains the independent technical
 and evidence gate.
 
 | Work | Owner and model preference |
 |---|---|
 | Capture, editing workflow, export checks, and artifact organization | Tess — `gpt-6.1-sol` |
 | Hooks, storyboard, narrative, captions, and social-copy drafts | Danny — `gpt-6-luna` |
-| Independent technical, product-claim, and evidence review | Rusty — `hydrafusion` |
+| Independent technical, product-claim, and evidence review | Rusty — `mai-code-2` |
 | Editorial or documentation-style check, only when useful | Saul — `gpt-6-luna` |
 
 Rusty's review is an independent technical/evidence gate. Saul's editorial
