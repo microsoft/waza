@@ -13,6 +13,7 @@ import (
 
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/projectconfig"
+	"github.com/stretchr/testify/require"
 )
 
 func makeOutcome(runID, skill, model string, passed, total int) *models.EvaluationOutcome {
@@ -434,6 +435,53 @@ func TestLocalStore_InvalidJSON(t *testing.T) {
 	}
 }
 
+func TestLocalStoreSkipsPartialRecoveryArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	partialDir := filepath.Join(dir, ".partial")
+	require.NoError(t, os.MkdirAll(partialDir, 0o755))
+
+	partial := makeOutcome("partial-run", "skill-x", "model-y", 1, 1)
+	partial.Metadata = map[string]any{"incomplete": true}
+	partialData, err := json.Marshal(partial)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(partialDir, "recovery.json"), partialData, 0o600))
+
+	complete := makeOutcome("complete-run", "skill-x", "model-y", 1, 1)
+	completeData, err := json.Marshal(complete)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "complete.json"), completeData, 0o600))
+
+	store := NewLocalStore(dir)
+	results, err := store.List(t.Context(), ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, "complete-run", results[0].RunID)
+}
+
+func TestLocalStore_DuplicateRunIDsFailExplicitly(t *testing.T) {
+	dir := t.TempDir()
+	firstPath := filepath.Join(dir, "model-a.json")
+	secondPath := filepath.Join(dir, "model-b.json")
+
+	first := makeOutcome("run-duplicate", "skill-x", "model-a", 1, 1)
+	second := makeOutcome("run-duplicate", "skill-x", "model-b", 1, 1)
+	for path, outcome := range map[string]*models.EvaluationOutcome{
+		firstPath:  first,
+		secondPath: second,
+	} {
+		data, err := json.Marshal(outcome)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, data, 0o600))
+	}
+
+	store := NewLocalStore(dir)
+	_, err := store.List(t.Context(), ListOptions{})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `duplicate eval_id "run-duplicate"`)
+	require.Contains(t, err.Error(), fmt.Sprintf("%q", firstPath))
+	require.Contains(t, err.Error(), fmt.Sprintf("%q", secondPath))
+}
+
 func TestLocalStore_NonResultJSON(t *testing.T) {
 	dir := t.TempDir()
 
@@ -459,6 +507,34 @@ func TestLocalStore_NonResultJSON(t *testing.T) {
 	// Should skip non-result JSON
 	if len(results) != 1 {
 		t.Errorf("List() returned %d, want 1 (non-result JSON should be skipped)", len(results))
+	}
+}
+
+func TestLocalStore_LoadSkipsIncompatibleResultJSON(t *testing.T) {
+	dir := t.TempDir()
+
+	badResult := `{"schemaVersion":"2.0","eval_name":"future","tasks":[]}`
+	if err := os.WriteFile(filepath.Join(dir, "future.json"), []byte(badResult), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outcome := makeOutcome("valid-run", "skill-x", "model-y", 5, 10)
+	data, _ := json.MarshalIndent(outcome, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, "valid.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewLocalStore(dir)
+	results, err := store.List(context.Background(), ListOptions{})
+	if err != nil {
+		t.Fatalf("List() error: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("List() returned %d, want 1 (incompatible result JSON should be skipped)", len(results))
+	}
+	if results[0].RunID != "valid-run" {
+		t.Errorf("RunID = %q, want valid-run", results[0].RunID)
 	}
 }
 

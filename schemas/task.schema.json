@@ -9,6 +9,7 @@
     "name",
     "inputs"
   ],
+  "additionalProperties": false,
   "properties": {
     "id": {
       "type": "string",
@@ -28,6 +29,10 @@
       "type": "boolean",
       "description": "Whether this task is active. Defaults to true when omitted."
     },
+    "golden": {
+      "type": "boolean",
+      "description": "Existing must-pass task designation. Selected release policies require first-attempt passes in both arms for every planned trial."
+    },
     "context_dir": {
       "type": "string",
       "description": "Override the context/fixtures directory for this task."
@@ -36,6 +41,12 @@
       "type": "integer",
       "minimum": 1,
       "description": "Per-task timeout in seconds, overriding the eval-level default."
+    },
+    "first_event_timeout_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "description": "Per-task override for the eval-level first_event_timeout_seconds. 0 disables the first-event (session-start hang) watchdog for this task."
     },
     "tags": {
       "type": "array",
@@ -50,29 +61,277 @@
     "expected": {
       "$ref": "#/$defs/expected"
     },
+    "requirements": {
+      "type": "array",
+      "description": "Descriptive task-local intent linked to explicit existing grader declarations. Not runtime enforcement or proof of satisfaction.",
+      "items": {
+        "type": "object",
+        "required": ["id", "category", "description"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "category": {"enum": ["outcome", "boundary", "recovery", "quality"]},
+          "description": {"type": "string", "minLength": 1},
+          "checks": {
+            "type": "array",
+            "description": "Empty or absent means uncovered/unresolved, not success.",
+            "items": {
+              "type": "object",
+              "required": ["scope", "grader"],
+              "additionalProperties": false,
+              "properties": {
+                "scope": {"enum": ["eval", "task", "checkpoint"]},
+                "grader": {"type": "string", "minLength": 1},
+                "after_turn": {"type": "integer", "minimum": 1}
+              },
+              "if": {"properties": {"scope": {"const": "checkpoint"}}},
+              "then": {"required": ["after_turn"]},
+              "else": {"not": {"required": ["after_turn"]}}
+            }
+          }
+        }
+      }
+    },
     "graders": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/validatorInline"
       },
       "description": "Task-level graders applied to this task's output."
+    },
+    "checkpoints": {
+      "type": "array",
+      "description": "Graders run after an intermediate turn, using the same configuration as task graders.",
+      "items": {
+        "type": "object",
+        "required": ["after_turn", "graders"],
+        "additionalProperties": false,
+        "properties": {
+          "after_turn": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "graders": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "allOf": [
+                {"$ref": "#/$defs/validatorInline"},
+                {"properties": {"config": {"not": {"required": ["evidence_context"]}}}}
+              ]
+            }
+          },
+          "on_failure": {
+            "type": "string",
+            "enum": ["continue", "stop"],
+            "default": "continue"
+          }
+        }
+      }
+    },
+    "skill_directories": {
+      "type": "array",
+      "description": "List of directories containing agent skills for this task (overrides eval-level skill_directories)",
+      "items": {
+        "type": "string"
+      }
+    },
+    "instruction_files": {
+      "type": "array",
+      "description": "Instruction files to apply to this task in addition to eval-level instruction_files. Paths are resolved relative to the active context/fixtures directory.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "command_mocks": {
+      "type": "array",
+      "description": "Task-level command mocks; when present, replaces the eval-level command_mocks list. Use an empty list to disable inherited mocks for this task.",
+      "items": {
+        "$ref": "#/$defs/commandMock"
+      }
+    },
+    "user_input_responses": {
+      "type": "array",
+      "description": "Ordered scripted answers to native Copilot SDK user-input (ask_user) requests. Requires config.native_user_input: true in the eval, which controls whether the SDK callback is registered. An omitted or empty list provides no scripted answers; a configured adaptive responder still answers questions, and any other question fails the run. Unexpected or unused entries fail the run.",
+      "items": {
+        "$ref": "#/$defs/userInputResponse"
+      }
+    },
+    "mcp_mocks": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Task-level MCP mocks. Each entry replaces the eval-level mock with the same name for this task only, and a new name adds a mock; other eval-level mocks still apply. Requires an enclosing eval schemaVersion of 1.1 or newer and executor copilot-sdk; finite sequences require scenario 2.0. Omit the field to use the eval-level list.",
+      "items": {
+        "$ref": "#/$defs/mcpMock"
+      }
     }
   },
   "$defs": {
+    "userInputResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer"],
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional RE2 pattern that must match the whole question. When omitted, the entry answers the next question."
+        },
+        "answer": {
+          "type": "string",
+          "description": "Answer sent to the agent. Equal to an offered choice selects it; otherwise it is a typed answer."
+        }
+      }
+    },
+    "commandMock": {
+      "type": "object",
+      "required": ["name", "responses"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "expect_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "responses": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/commandMockResponse"
+          }
+        }
+      }
+    },
+    "commandMockResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "args_regex": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "workdir": {
+          "type": "string"
+        },
+        "stdout": {},
+        "stderr": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 0
+        },
+        "fixture": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequence": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/commandMockStep"
+          },
+          "description": "Finite per-matcher outputs; accepted at runtime only when the enclosing eval uses scenario schema 2.0."
+        }
+      },
+      "oneOf": [
+        { "required": ["args"] },
+        { "required": ["args_regex"] }
+      ],
+      "allOf": [
+        { "not": { "required": ["args", "args_regex"] } },
+        { "not": { "required": ["stdout", "fixture"] } },
+        {
+          "if": { "required": ["sequence"] },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["stdout"] },
+                { "required": ["stderr"] },
+                { "required": ["exit_code"] },
+                { "required": ["fixture"] }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "commandMockStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        { "required": ["stdout"] },
+        { "required": ["stderr"] },
+        { "required": ["exit_code"] },
+        { "required": ["fixture"] }
+      ],
+      "properties": {
+        "stdout": {},
+        "stderr": { "type": "string" },
+        "exit_code": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "fixture": { "type": "string", "minLength": 1 },
+        "delay_ms": { "type": "integer", "minimum": 0, "maximum": 300000 }
+      },
+      "not": {
+        "required": ["stdout", "fixture"]
+      }
+    },
     "inputs": {
       "type": "object",
-      "required": [
-        "prompt"
+      "additionalProperties": false,
+      "description": "Input stimulus for the task. Must specify either prompt or prompt_file (not both).",
+      "not": {
+        "required": [
+          "responder",
+          "follow_up_prompts"
+        ]
+      },
+      "oneOf": [
+        {
+          "required": [
+            "prompt"
+          ]
+        },
+        {
+          "required": [
+            "prompt_file"
+          ]
+        }
       ],
-      "description": "Input stimulus for the task.",
       "properties": {
         "prompt": {
           "type": "string",
           "description": "The prompt message sent to the agent."
         },
+        "prompt_file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to a file containing the prompt message, relative to the task YAML directory."
+        },
         "context": {
           "type": "object",
-          "description": "Arbitrary key-value metadata passed to the agent."
+          "description": "Arbitrary key-value metadata passed to the agent. If fixture is set to a relative path, files from that fixture file or directory are copied into the task workspace.",
+          "properties": {
+            "fixture": {
+              "type": "string",
+              "description": "Relative path to a file or directory whose contents are copied into the task workspace before the agent runs."
+            }
+          },
+          "additionalProperties": true
         },
         "files": {
           "type": "array",
@@ -81,17 +340,58 @@
           },
           "description": "File references or inline content provided to the agent."
         },
+        "repos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gitResource"
+          },
+          "description": "Local git repositories materialized into the workspace before the task runs (e.g. via 'git worktree add')."
+        },
+        "workdir": {
+          "type": "string",
+          "description": "Optional relative path inside the workspace to use as the agent's working directory. Must not contain path traversal."
+        },
         "environment": {
           "type": "object",
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Environment variables set during task execution."
+          "description": "Unsupported compatibility field; values are not applied during task execution. Non-empty maps produce a task-load warning and an unsupported task.environment preflight diagnostic."
+        },
+        "follow_up_prompts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Sequential follow-up prompts sent after the initial prompt, reusing the same session and workspace. Mutually exclusive with responder."
+        },
+        "responder": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["instructions", "max_followups"],
+          "description": "LLM-backed surrogate user that answers the skill's follow-up questions. Mutually exclusive with follow_up_prompts.",
+          "properties": {
+            "model": {
+              "type": "string",
+              "description": "Model used for the responder LLM. Defaults to the eval-level config.model."
+            },
+            "instructions": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Describes the target configuration the responder represents and the rule for abstaining."
+            },
+            "max_followups": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Maximum number of responder replies before the loop stops."
+            }
+          }
         }
       }
     },
     "resourceRef": {
       "type": "object",
+      "additionalProperties": false,
       "description": "A file reference by path or inline content.",
       "properties": {
         "path": {
@@ -104,8 +404,36 @@
         }
       }
     },
+    "gitResource": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A local git repository to materialize into the workspace.",
+      "required": ["type", "source", "dest"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["worktree"],
+          "description": "Materialization strategy. Currently only 'worktree' (uses `git worktree add` against a local source repo) is supported."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Local filesystem path to a git repository to source the checkout from."
+        },
+        "commit": {
+          "type": "string",
+          "description": "Optional commit SHA, branch, or tag to check out. Defaults to the source repo's HEAD. Branch/tag names use `--detach` so they don't conflict with the source checkout."
+        },
+        "dest": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required relative subdirectory under the workspace where the repo is materialized. `git worktree add` refuses targets that already exist, and the workspace root is created up-front, so `dest` must point at a non-existent subdirectory. Must not contain `..` segments."
+        }
+      }
+    },
     "expected": {
       "type": "object",
+      "additionalProperties": false,
       "description": "Expected outcomes and constraints for grading.",
       "properties": {
         "outcomes": {
@@ -144,6 +472,7 @@
     },
     "outcomeSpec": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "type": {
           "type": "string",
@@ -160,6 +489,7 @@
     },
     "behaviorRules": {
       "type": "object",
+      "additionalProperties": false,
       "description": "Behavioral constraints for the agent during this task.",
       "properties": {
         "max_tool_calls": {
@@ -190,11 +520,17 @@
             "type": "string"
           },
           "description": "Tools that must not be used during execution."
+        },
+        "max_response_time_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum allowed response time in milliseconds."
         }
       }
     },
     "validatorInline": {
       "type": "object",
+      "additionalProperties": false,
       "required": [
         "name"
       ],
@@ -217,8 +553,10 @@
             "behavior",
             "action_sequence",
             "skill_invocation",
+            "trigger",
             "diff",
-            "tool_constraint"
+            "tool_constraint",
+            "tool_calls"
           ],
           "description": "The grader type."
         },
@@ -243,6 +581,15 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "properties": {"type": {"const": "tool_calls"}},
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {"config": {"$ref": "#/$defs/toolCallsGraderConfig"}}
+          }
+        },
         {
           "if": {
             "properties": {
@@ -296,25 +643,6 @@
             "properties": {
               "config": {
                 "$ref": "#/$defs/fileGraderConfig"
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "const": "keyword"
-              }
-            },
-            "required": [
-              "type"
-            ]
-          },
-          "then": {
-            "properties": {
-              "config": {
-                "$ref": "#/$defs/keywordGraderConfig"
               }
             }
           }
@@ -399,6 +727,28 @@
                 "$ref": "#/$defs/toolConstraintGraderConfig"
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "trigger"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/triggerGraderConfig"
+              }
+            },
+            "required": [
+              "config"
+            ]
           }
         },
         {
@@ -675,36 +1025,6 @@
         }
       }
     },
-    "keywordGraderConfig": {
-      "type": "object",
-      "additionalProperties": false,
-      "anyOf": [
-        {
-          "required": [
-            "must_contain"
-          ]
-        },
-        {
-          "required": [
-            "must_not_contain"
-          ]
-        }
-      ],
-      "properties": {
-        "must_contain": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "must_not_contain": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      }
-    },
     "behaviorGraderConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -789,11 +1109,48 @@
     },
     "skillInvocationGraderConfig": {
       "type": "object",
-      "required": [
-        "mode",
-        "required_skills"
-      ],
       "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "required_skills"
+          ],
+          "properties": {
+            "required_skills": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "forbidden_skills"
+          ],
+          "properties": {
+            "forbidden_skills": {
+              "minItems": 1
+            }
+          }
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "required_skills"
+            ],
+            "properties": {
+              "required_skills": {
+                "minItems": 1
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "mode"
+            ]
+          }
+        }
+      ],
       "properties": {
         "mode": {
           "type": "string",
@@ -805,7 +1162,12 @@
         },
         "required_skills": {
           "type": "array",
-          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "forbidden_skills": {
+          "type": "array",
           "items": {
             "type": "string"
           }
@@ -813,6 +1175,105 @@
         "allow_extra": {
           "type": "boolean",
           "default": true
+        }
+      }
+    },
+    "triggerGraderConfig": {
+      "type": "object",
+      "required": [
+        "skill_path",
+        "mode"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "skill_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "positive",
+            "negative"
+          ]
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.6
+        }
+      }
+    },
+    "toolArgumentMatchers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "equals": {},
+          "regex": {
+            "type": "string",
+            "minLength": 1
+          },
+          "contains": {
+            "type": "string",
+            "minLength": 1
+          },
+          "range": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": false,
+            "properties": {
+              "gte": {
+                "type": "number"
+              },
+              "lte": {
+                "type": "number"
+              },
+              "gt": {
+                "type": "number"
+              },
+              "lt": {
+                "type": "number"
+              }
+            }
+          },
+          "json_schema": {
+            "type": "object",
+            "minProperties": 1
+          }
+        }
+      }
+    },
+    "toolCallsGraderConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {"required": ["required_tools"]},
+        {"required": ["forbidden_tools"]},
+        {"required": ["min_calls"]},
+        {"required": ["max_calls"]},
+        {"required": ["expect"]}
+      ],
+      "properties": {
+        "required_tools": {"type": "array", "items": {"type": "string"}},
+        "forbidden_tools": {"type": "array", "items": {"type": "string"}},
+        "min_calls": {"type": "integer", "minimum": 0},
+        "max_calls": {"type": "integer", "minimum": 0},
+        "expect": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["tool"],
+            "additionalProperties": false,
+            "properties": {
+              "tool": {"type": "string", "minLength": 1},
+              "args": {"$ref": "#/$defs/toolArgumentMatchers"}
+            }
+          }
         }
       }
     },
@@ -828,6 +1289,11 @@
         {
           "required": [
             "reject_tools"
+          ]
+        },
+        {
+          "required": [
+            "allow_only"
           ]
         }
       ],
@@ -853,6 +1319,9 @@
               },
               "path_pattern": {
                 "type": "string"
+              },
+              "args": {
+                "$ref": "#/$defs/toolArgumentMatchers"
               }
             }
           }
@@ -878,6 +1347,37 @@
               },
               "path_pattern": {
                 "type": "string"
+              },
+              "args": {
+                "$ref": "#/$defs/toolArgumentMatchers"
+              }
+            }
+          }
+        },
+        "allow_only": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "tool"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "tool": {
+                "type": "string",
+                "minLength": 1
+              },
+              "command_pattern": {
+                "type": "string"
+              },
+              "skill_pattern": {
+                "type": "string"
+              },
+              "path_pattern": {
+                "type": "string"
+              },
+              "args": {
+                "$ref": "#/$defs/toolArgumentMatchers"
               }
             }
           }
@@ -886,17 +1386,36 @@
     },
     "promptGraderConfig": {
       "type": "object",
-      "required": [
-        "prompt"
+      "allOf": [{
+        "if": {"required": ["evidence_context"]},
+        "then": {"properties": {
+          "continue_session": {"const": false},
+          "mode": {"const": "independent"}
+        }}
+      }],
+      "anyOf": [
+        {"required": ["prompt"]},
+        {"required": ["rubric"]}
       ],
       "additionalProperties": false,
       "properties": {
+        "evidence_context": {"$ref": "#/$defs/promptEvidenceContext"},
         "prompt": {
           "type": "string",
           "minLength": 1
         },
+        "rubric": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Existing built-in rubric name or local markdown rubric path; descriptive task metadata does not change judge execution."
+        },
         "model": {
           "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "xhigh", "max"],
+          "description": "Override the eval judge_reasoning_effort; requires executor copilot-sdk."
         },
         "continue_session": {
           "type": "boolean",
@@ -910,6 +1429,34 @@
           ],
           "default": "independent"
         }
+      }
+    },
+    "promptEvidenceContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Required frozen actor evidence for a fresh isolated final prompt judge. Not supported in checkpoints.",
+      "properties": {
+        "files": {"$ref": "#/$defs/judgeEvidencePaths"},
+        "evaluator_only": {"$ref": "#/$defs/judgeEvidencePaths"},
+        "non_secret_literals": {
+          "type": "array", "maxItems": 64, "uniqueItems": true,
+          "description": "Evaluator-authored non-secret fixture identifiers only. Exact whole-token preservation; never derive from actor/tool output or list real credentials.",
+          "items": {"type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._%+@-]{1,126}[A-Za-z0-9]$"}
+        }
+      }
+    },
+    "judgeEvidencePaths": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024,
+        "allOf": [
+          {"not": {"pattern": "[\\\\:*?\\[\\]\\x00]"}},
+          {"not": {"pattern": "(^/|/$|//|(^|/)\\.{1,2}(/|$))"}}
+        ]
       }
     },
     "jsonSchemaGraderConfig": {
@@ -933,6 +1480,11 @@
         },
         "schema_file": {
           "type": "string"
+        },
+        "extract_json": {
+          "type": "boolean",
+          "default": false,
+          "description": "Extract exactly one JSON object or array from prose or a Markdown JSON code block before validation."
         }
       }
     },
@@ -976,6 +1528,10 @@
         },
         "context_dir": {
           "type": "string"
+        },
+        "update_snapshots": {
+          "type": "boolean",
+          "default": false
         }
       }
     },
@@ -1013,6 +1569,150 @@
             "type": "string"
           }
         }
+      }
+    },
+    "mcpMock": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "A deterministic MCP mock server backed by inline tools and/or JSON fixture files.",
+      "anyOf": [
+        {
+          "required": [
+            "fixtures"
+          ]
+        },
+        {
+          "required": [
+            "tools"
+          ]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "MCP server name exposed to the agent."
+        },
+        "fixtures": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Directory containing JSON fixture files, resolved relative to eval.yaml, not the task file. Each file can define one tool or a {\"tools\": {...}} bundle."
+        },
+        "tools": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/mcpMockTool"
+          },
+          "description": "Inline mocked tools keyed by MCP tool name."
+        }
+      }
+    },
+    "mcpMockTool": {
+      "type": "object",
+      "required": [
+        "responses"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Tool description returned from tools/list."
+        },
+        "input_schema": {
+          "type": ["object", "null"],
+          "description": "JSON Schema input schema returned from tools/list. Omit it or use null for the default tool schema."
+        },
+        "responses": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/mcpMockResponse"
+          },
+          "description": "Ordered fixture responses. The first matching response is returned."
+        }
+      }
+    },
+    "mcpMockResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "return"
+          ]
+        },
+        {
+          "required": [
+            "error"
+          ]
+        },
+        {
+          "required": [
+            "sequence"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": { "required": ["sequence"] },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["return"] },
+                { "required": ["error"] }
+              ]
+            }
+          }
+        }
+      ],
+      "properties": {
+        "match": {
+          "type": "object",
+          "description": "Exact full-arguments match for this response."
+        },
+        "match_schema": {
+          "type": "object",
+          "description": "JSON Schema that call arguments must satisfy."
+        },
+        "match_regex": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Per-field regular expressions matched against stringified argument values."
+        },
+        "return": {
+          "description": "JSON value returned by the mocked tool."
+        },
+        "error": {
+          "type": "string",
+          "description": "Fixture error returned by the mocked tool."
+        },
+        "sequence": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/mcpMockStep"
+          },
+          "description": "Finite per-matcher results consumed once per call; scenario eval schema 2.0 only."
+        }
+      }
+    },
+    "mcpMockStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        { "required": ["return"] },
+        { "required": ["error"] }
+      ],
+      "properties": {
+        "return": {},
+        "error": { "type": "string", "minLength": 1 },
+        "delay_ms": { "type": "integer", "minimum": 0, "maximum": 300000 }
       }
     }
   }

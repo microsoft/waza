@@ -3,11 +3,14 @@ package graders
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/schemaloader"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // Grader is the interface for all validators
@@ -22,23 +25,51 @@ type Grader interface {
 	Grade(ctx context.Context, gradingContext *Context) (*models.GraderResults, error)
 }
 
+// Executor is the narrow execution surface prompt graders need for judge turns.
+type Executor interface {
+	Execute(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error)
+}
+
 // Context provides context for validation
 type Context struct {
 	TestCase   *models.TestCase
 	Transcript []models.TranscriptEvent
 	Output     string
-	Outcome    map[string]any
-	DurationMS int64
-	Metadata   map[string]any
+	// OutputPresent opts independent prompt grading into byte-exact injection,
+	// including an explicitly present empty output. False preserves legacy rendering.
+	OutputPresent bool
+	Outcome       map[string]any
+	DurationMS    int64
+	Metadata      map[string]any
 
 	// WorkspaceDir is the sandbox folder we used for this session - it should contain any edits
 	// or other changes we've made. This can be useful for things like the [FileGrader],
 	// where you want to verify artifacts or outputs.
 	WorkspaceDir string
 
+	// WorkspaceFiles holds post-execution workspace file contents captured before the
+	// session disconnects. Graders should prefer these over reading from WorkspaceDir
+	// because the filesystem may be modified after session disconnect.
+	WorkspaceFiles map[string][]byte
+
 	// Session holds the session digest with tool call counts, token usage, and tools used.
 	// Used by the behavior grader to validate agent behavior constraints.
 	Session *models.SessionDigest
+
+	// ToolEvents holds the canonical per-call tool records for this run. Newer
+	// result files preserve arbitrary MCP/custom tool arguments here even when
+	// legacy SessionDigest.ToolCalls only has typed built-in fields.
+	ToolEvents []models.ToolEvent
+
+	// HostLifecycle holds model-turn and host shell evidence; nil means unavailable.
+	HostLifecycle *models.HostLifecycle
+
+	// CommandInvocations holds sanitized arguments for mocked CLI calls.
+	CommandInvocations []models.CommandInvocation
+
+	// UserInputRequests holds native SDK user-input requests and the
+	// scripted answers (or rejections) recorded for this run.
+	UserInputRequests []models.UserInputRecord
 
 	// SkillInvocations is a chronological list of skills invoked during the session.
 	// Used by the skill_invocation grader to verify orchestration workflows.
@@ -48,155 +79,160 @@ type Context struct {
 	SessionID string
 
 	// BaselineOutput is the agent output from the baseline (no-skill) run.
-	// Populated when running in baseline mode; used by pairwise prompt grading.
-	BaselineOutput string
+	// BaselineOutputPresent distinguishes an observed empty output from missing evidence.
+	BaselineOutput        string
+	BaselineOutputPresent bool
+
+	// Executor runs model-backed grader prompts through the same execution layer
+	// as task prompts. Only prompt graders require it.
+	Executor            Executor
+	EvidenceExecutor    Executor
+	JudgeModelFallback  string
+	JudgeEvidence       *models.JudgeEvidence
+	JudgeOrigin         models.EvidenceOrigin
+	RecordPromptJudging func(models.PromptJudgeObservation)
+	JudgingPurpose      string
+
+	RecordUsage func(models.SessionDigest)
+	// RecordResponseUsage preserves the engine's cumulative/per-turn semantics.
+	// When set it supersedes RecordUsage.
+	RecordResponseUsage func(*execution.ExecutionResponse)
+	// ObserveResponseUsage receives the producer, requested session and possibly
+	// nil response for every attempted execution, without changing billing.
+	ObserveResponseUsage func(Executor, string, *execution.ExecutionResponse)
 }
 
 // Create creates a validator from the global registry
-func Create(graderType models.GraderKind, identifier string, params map[string]any) (Grader, error) {
-	switch graderType {
-	case models.GraderKindInlineScript:
-		var v *struct {
-			Assertions []string
-			Language   Language
+func Create(identifier string, params models.GraderParameters) (Grader, error) {
+	if p, ok := params.(models.InlineScriptGraderParameters); ok {
+		return NewInlineScriptGrader(identifier, p)
+	}
+	return createLocalGrader(identifier, params)
+}
+
+// ValidateConfig checks static parameters without filesystem, subprocess, or
+// model I/O. Files, interpreter syntax, and live readiness need separate checks.
+// It also rejects inert text checks and malformed regex/schema configuration
+// that legacy constructors defer until Grade; Create retains its behavior.
+func ValidateConfig(identifier string, params models.GraderParameters) error {
+	switch p := params.(type) {
+	case models.ProgramGraderParameters:
+		return validateProgramParameters(identifier, p)
+	case models.InlineScriptGraderParameters:
+		if len(p.Assertions) == 0 {
+			return fmt.Errorf("code grader %q has no assertions", identifier)
 		}
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
+		for _, assertion := range p.Assertions {
+			if strings.TrimSpace(assertion) == "" {
+				return fmt.Errorf("code grader %q has an empty assertion", identifier)
+			}
 		}
-
-		if v.Language == "" {
-			v.Language = LanguagePython
+		switch p.Language {
+		case "", models.LanguagePython, models.LanguageJavascript:
+			return nil
+		default:
+			return fmt.Errorf("language '%s' is not yet supported with inline scripts", p.Language)
 		}
-
-		return NewInlineScriptGrader(identifier, v.Language, v.Assertions)
-	case models.GraderKindText:
-		var v TextGraderArgs
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
+	case models.TextGraderParameters:
+		if len(p.Contains)+len(p.NotContains)+len(p.ContainsCS)+len(p.NotContainsCS)+len(p.RegexMatch)+len(p.RegexNotMatch) == 0 {
+			return fmt.Errorf("text grader %q has no checks", identifier)
 		}
-
-		v.Name = identifier
-		return NewTextGrader(v)
-	case models.GraderKindFile:
-		var v *struct {
-			MustExist       []string `mapstructure:"must_exist"`
-			MustNotExist    []string `mapstructure:"must_not_exist"`
-			ContentPatterns []struct {
-				Path         string   `mapstructure:"path"`
-				MustMatch    []string `mapstructure:"must_match"`
-				MustNotMatch []string `mapstructure:"must_not_match"`
-			} `mapstructure:"content_patterns"`
+		for _, checks := range [][]string{p.Contains, p.NotContains, p.ContainsCS, p.NotContainsCS, p.RegexMatch, p.RegexNotMatch} {
+			if err := nonemptyChecks(checks); err != nil {
+				return err
+			}
 		}
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
+		for _, pattern := range append(append([]string{}, p.RegexMatch...), p.RegexNotMatch...) {
+			if _, err := regexp.Compile(pattern); err != nil {
+				return fmt.Errorf("text grader regex: %w", err)
+			}
 		}
-
-		var contentPatterns []FileContentPattern
-		for _, cp := range v.ContentPatterns {
-			contentPatterns = append(contentPatterns, FileContentPattern{
-				Path:         cp.Path,
-				MustMatch:    cp.MustMatch,
-				MustNotMatch: cp.MustNotMatch,
-			})
+	case models.FileGraderParameters:
+		if err := nonemptyChecks(append(append([]string{}, p.MustExist...), p.MustNotExist...)); err != nil {
+			return err
 		}
-
-		return NewFileGrader(FileGraderArgs{
-			Name:            identifier,
-			MustExist:       v.MustExist,
-			MustNotExist:    v.MustNotExist,
-			ContentPatterns: contentPatterns,
-		})
-	case models.GraderKindBehavior:
-		var v BehaviorGraderParams
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
+		for _, content := range p.ContentPatterns {
+			if content.Path == "" || len(content.MustMatch)+len(content.MustNotMatch) == 0 {
+				return fmt.Errorf("file grader %q has an empty content check", identifier)
+			}
+			if err := nonemptyChecks(append(append([]string{}, content.MustMatch...), content.MustNotMatch...)); err != nil {
+				return err
+			}
+			for _, pattern := range append(append([]string{}, content.MustMatch...), content.MustNotMatch...) {
+				if _, err := regexp.Compile(pattern); err != nil {
+					return fmt.Errorf("file grader regex: %w", err)
+				}
+			}
 		}
-
-		return NewBehaviorGrader(identifier, v)
-	case models.GraderKindActionSequence:
-		var v ActionSequenceGraderParams
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
+	case models.JSONSchemaGraderParameters:
+		if p.Schema != nil {
+			compiler := jsonschema.NewCompiler()
+			compiler.UseLoader(schemaloader.Offline{})
+			const location = "memory://waza-grader-schema.json"
+			if err := compiler.AddResource(location, p.Schema); err != nil {
+				return fmt.Errorf("adding grader schema: %w", err)
+			}
+			if _, err := compiler.Compile(location); err != nil {
+				return fmt.Errorf("compiling grader schema: %w", err)
+			}
 		}
-
-		return NewActionSequenceGrader(identifier, v)
-	case models.GraderKindSkillInvocation:
-		var v SkillInvocationGraderParams
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
+	case models.ToolCallsGraderParameters:
+		_, err := newToolCallsGraderWithLoader(identifier, p, schemaloader.Offline{})
+		return err
+	case models.ToolConstraintGraderParameters:
+		_, err := newToolConstraintGraderWithLoader(identifier, p, schemaloader.Offline{})
+		return err
+	case models.TriggerHeuristicGraderParameters:
+		_, _, err := validateTriggerParameters(identifier, p)
+		return err
+	case models.PromptGraderParameters:
+		if err := validatePromptSeed(identifier, p); err != nil {
+			return err
 		}
+		g := models.GraderConfig{Identifier: identifier, Kind: models.GraderKindPrompt, Parameters: p}
+		return g.Validate()
+	}
+	_, err := createLocalGrader(identifier, params)
+	return err
+}
 
-		return NewSkillInvocationGrader(identifier, v)
-	case models.GraderKindToolConstraint:
-		var v ToolConstraintGraderConfig
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
+func nonemptyChecks(checks []string) error {
+	for _, check := range checks {
+		if check == "" {
+			return fmt.Errorf("static grader configuration contains an empty check")
 		}
+	}
+	return nil
+}
 
-		return NewToolConstraintGrader(identifier, v)
-	case models.GraderKindDiff:
-		var v *struct {
-			ExpectedFiles []struct {
-				Path     string   `mapstructure:"path"`
-				Snapshot string   `mapstructure:"snapshot"`
-				Contains []string `mapstructure:"contains"`
-			} `mapstructure:"expected_files"`
-			ContextDir string `mapstructure:"context_dir"`
-		}
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
-		}
-
-		var expectedFiles []ExpectedFile
-		for _, ef := range v.ExpectedFiles {
-			expectedFiles = append(expectedFiles, ExpectedFile{
-				Path:     ef.Path,
-				Snapshot: ef.Snapshot,
-				Contains: ef.Contains,
-			})
-		}
-
-		return NewDiffGrader(DiffGraderArgs{
-			Name:          identifier,
-			ExpectedFiles: expectedFiles,
-			ContextDir:    v.ContextDir,
-		})
-	case models.GraderKindPrompt:
-		var v PromptGraderArgs
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
-		}
-
-		return NewPromptGrader(identifier, v)
-	case models.GraderKindJSONSchema:
-		var v JSONSchemaGraderArgs
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
-		}
-
-		v.Name = identifier
-		return NewJSONSchemaGrader(v)
-	case models.GraderKindProgram:
-		var v ProgramGraderArgs
-
-		if err := mapstructure.Decode(params, &v); err != nil {
-			return nil, err
-		}
-
-		v.Name = identifier
-		return NewProgramGrader(v)
+func createLocalGrader(identifier string, params models.GraderParameters) (Grader, error) {
+	switch p := params.(type) {
+	case models.TextGraderParameters:
+		return NewTextGrader(identifier, p)
+	case models.FileGraderParameters:
+		return NewFileGrader(identifier, p)
+	case models.BehaviorGraderParameters:
+		return NewBehaviorGrader(identifier, p)
+	case models.ActionSequenceGraderParameters:
+		return NewActionSequenceGrader(identifier, p)
+	case models.SkillInvocationGraderParameters:
+		return NewSkillInvocationGrader(identifier, p)
+	case models.ToolConstraintGraderParameters:
+		return NewToolConstraintGrader(identifier, p)
+	case models.ToolCallsGraderParameters:
+		return NewToolCallsGrader(identifier, p)
+	case models.DiffGraderParameters:
+		return NewDiffGrader(identifier, p)
+	case models.PromptGraderParameters:
+		return NewPromptGrader(identifier, p)
+	case models.JSONSchemaGraderParameters:
+		return NewJSONSchemaGrader(identifier, p)
+	case models.ProgramGraderParameters:
+		return NewProgramGrader(identifier, p)
+	case models.TriggerHeuristicGraderParameters:
+		return NewTriggerHeuristicGrader(identifier, p)
 	default:
-		return nil, fmt.Errorf("'%s' is not a valid grader type", graderType)
+		return nil, fmt.Errorf("grader with identifier %q is using an unsupported grader type. Valid grader types: %s", identifier, strings.Join(models.AllGraderKinds(), ", "))
 	}
 }
 

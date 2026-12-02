@@ -40,6 +40,8 @@ env/
 # Eval results (keep examples, ignore user runs)
 results.json
 results-*.json
+!/internal/testdata/compatibility/v1/results-1.0.json
+!/internal/testdata/compatibility/v1/results-1.4.json
 *.results.json
 /output/
 
@@ -62,6 +64,8 @@ logs/
 .env
 .env.local
 *.pem
+# Public verification key for the provenance Lab e2e fixture (not a secret).
+!web/e2e/fixtures/provenance/signing.pub.pem
 *.key
 secrets.yaml
 azure-functions-eval/
@@ -98,6 +102,9 @@ vendor/
 # Go coverage
 coverage.out
 coverage.txt
+/coverage.txt.all
+/coverage.txt.selected
+/coverage.txt.evidence.json
 coverage.html
 
 # Downloaded tools
@@ -114,3 +121,10 @@ web/blob-report/
 
 # Internal research docs
 docs/research/
+.squad/orchestration-log/
+.squad/log/
+.squad/decisions/inbox/
+.squad/sessions/
+.squad/.cache/
+.squad-workstream
+.impeccable/

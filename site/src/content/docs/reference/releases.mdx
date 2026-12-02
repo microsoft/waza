@@ -5,42 +5,425 @@ description: Download waza binaries and the azd extension. Changelog highlights 
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Current Release: v0.9.0
+## Release articles
 
-**Released:** 2026-02-23
+[**Waza v0.42.2: responder, trace and partial-grade fixes**](../../releases/v0-42-2/)
+describes the published patch release, the bounded #1123 responder result, and
+the release's qualification, package, registry and native-validation evidence.
+
+[**Waza v0.42.1: close the dogfood loop**](../../releases/v0-42-1/)
+describes the published hotfix, Copilot SDK v2 compatibility limits, and the
+release's qualification, package, registry and native-validation evidence.
+
+[**Waza v0.42.0: verifiable production integration**](../../releases/v0-42-0/)
+describes the merged provenance, inventory, telemetry, budget, isolation,
+adapter and assurance contracts, evaluation fixes and migration limits.
+Current standalone downloads and independent azd registry availability are
+listed below.
+
+[**Waza v0.41.0: recover durable work, keep the evidence**](../../releases/v0-41-0/)
+explains execution attempts and lineage, checkpoints, lifecycle semantics,
+evidence states, standalone aggregation, the optimizer adapter contract and
+native question callbacks, with the release's publication record and limits.
+
+[**Waza v0.40.1: make release workflows match their contracts**](../../releases/v0-40-1/)
+explains the selected-task coverage, strict token-budget exit, grouping, hook,
+saved-run, artifact-path, execution-startup, and JavaScript-grader hotfixes.
+
+[**Waza v0.40.0: run exactly the work you declared**](../../releases/v0-40-0/)
+explains exact work units, input-derived identities, terminal outcomes, the
+container reference, and practical evidence improvements, including the
+published release's known limits.
+
+[**Waza v0.39.0: test the workflow, inspect the evidence**](../../releases/v0-39-0/)
+explains scenario-first evals, preflight, dependency recovery, recorded evidence,
+independent judging, Dashboard Lab, and controlled comparisons, with screenshots.
+The article describes the v0.39.0 release scope; published artifact availability
+is listed separately below.
+
+[**Introducing Dashboard Lab: from evaluation scores to evidence**](../../releases/dashboard-lab/)
+takes a closer look at `waza serve --lab`: finding failures, inspecting task
+evidence, comparing saved runs, and sharing reports.
+
+## Current published standalone release: v0.42.2
+
+**Released:** December 2, 2026.
+
+The [standalone release](https://github.com/microsoft/waza/releases/tag/v0.42.2) is published from tag
+`v0.42.2`, which resolves to `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`.
+The release includes six platform binaries, per-file `.sha256` and
+`.source-sha.txt` sidecars, [checksums.txt](https://github.com/microsoft/waza/releases/download/v0.42.2/checksums.txt),
+assurance JSON/MDX and the evidence archive. The installers
+select published standalone releases, not unreleased main. Run `waza update` to
+upgrade an existing standalone installation.
+See the [full comparison](https://github.com/microsoft/waza/compare/v0.42.1...0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f)
+and the [v0.42.2 changelog entry](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0422---2026-12-02).
+Candidate qualification succeeded in [run 46764254715](https://github.com/microsoft/waza/actions/runs/46764254715);
+the tag was qualified again and the CLI, runner image and extension were
+published by [run 46772608601](https://github.com/microsoft/waza/actions/runs/46772608601). Checksums
+establish artifact identity, not execution; publication does not
+by itself establish execution on every platform.
+Report-only native smoke of the published bytes passed for all six standalone
+CLI platforms and for the azd extension on linux/amd64, darwin/arm64 and
+windows/amd64; it does not establish execution for extension platforms that
+were not smoked.
+The published v0.42.2 binaries have no recorded authenticated evaluation. The
+bounded #1123 fixture result, pre-publication verification of the merged
+source, is described in the [release article](../../releases/v0-42-2/#responder-restrictions).
+
+The azd extension and registry have independent publication and synchronization
+steps; their v0.42.2 evidence is recorded [below](#azd-extension).
+The runner image `ghcr.io/microsoft/waza-runner-reference:v0.42.2` has digest
+`sha256:dd66a469327aea7c1013edfaaa93bd8fb71939b4d376c61da13df641f5b54734`; publication alone is not public-digest acceptance.
+
+### v0.42.2 Download Binaries
+
+| Platform | Architecture | Download |
+|----------|-------------|----------|
+| macOS | Apple Silicon (ARM64) | [waza-darwin-arm64](https://github.com/microsoft/waza/releases/download/v0.42.2/waza-darwin-arm64) |
+| macOS | Intel (AMD64) | [waza-darwin-amd64](https://github.com/microsoft/waza/releases/download/v0.42.2/waza-darwin-amd64) |
+| Linux | x64 (AMD64) | [waza-linux-amd64](https://github.com/microsoft/waza/releases/download/v0.42.2/waza-linux-amd64) |
+| Linux | ARM64 | [waza-linux-arm64](https://github.com/microsoft/waza/releases/download/v0.42.2/waza-linux-arm64) |
+| Windows | x64 (AMD64) | [waza-windows-amd64.exe](https://github.com/microsoft/waza/releases/download/v0.42.2/waza-windows-amd64.exe) |
+| Windows | ARM64 | [waza-windows-arm64.exe](https://github.com/microsoft/waza/releases/download/v0.42.2/waza-windows-arm64.exe) |
+
+## v0.42.1 publication record (historical)
+
+**Released:** November 30, 2026.
+
+The [standalone release](https://github.com/microsoft/waza/releases/tag/v0.42.1) is published from tag
+`v0.42.1`, which resolves to `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`.
+The release includes six platform binaries, per-file `.sha256` and
+`.source-sha.txt` sidecars, [checksums.txt](https://github.com/microsoft/waza/releases/download/v0.42.1/checksums.txt),
+assurance JSON/MDX and the evidence archive. The installers
+select published standalone releases, not unreleased main. Run `waza update` to
+upgrade an existing standalone installation.
+See the [full comparison](https://github.com/microsoft/waza/compare/v0.42.0...9375fbd6e56d723da9a23adc1a67a20a99ba06b0)
+and the [v0.42.1 changelog entry](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0421---2026-11-30).
+Qualification succeeded in [run 46334042587](https://github.com/microsoft/waza/actions/runs/46334042587);
+the CLI, runner image and extension were published by
+[run 46339374353](https://github.com/microsoft/waza/actions/runs/46339374353). Checksums
+establish artifact identity, not execution; publication does not
+by itself establish execution on every platform.
+
+The earlier candidate package smoke test
+[run 46322595806](https://github.com/microsoft/waza/actions/runs/46322595806)
+does not establish that the distributed v0.42.1 bytes execute. The release
+skipped native package smoke. Separately dispatched
+[native-platform run 46344724308](https://github.com/microsoft/waza/actions/runs/46344724308)
+succeeded as a same-source rebuild of the tagged source only; it did not test
+the published bytes. The downloaded Windows AMD64 binary's hash matches,
+`--version` reports `0.42.1`, and its attestation binds it to the tag and source.
+That check is not a full native smoke test.
+After publication,
+[published-release native smoke run 46496310126](https://github.com/microsoft/waza/actions/runs/46496310126)
+verified the published v0.42.1 standalone and extension assets against
+`checksums.txt` and `release-provenance.txt` and passed offline native checks
+on six standalone and three extension targets without signed-in sessions.
+At publication, authenticated session create/resume and live evaluation on the
+final source were unverified. Afterward, authenticated checks on the published
+Windows amd64 binaries passed, as
+[recorded on #1117](https://github.com/microsoft/waza/issues/1117#issuecomment-7289971883).
+The published macOS arm64 standalone binary and registry-installed extension
+each passed an authenticated two-turn create/resume evaluation on a native
+host, as [recorded for macOS arm64](https://github.com/microsoft/waza/issues/1117#issuecomment-7293753050).
+In a Debian 12 container, the published Linux amd64 standalone binary and
+registry-installed extension each passed an authenticated two-turn evaluation,
+as [recorded for Linux amd64](https://github.com/microsoft/waza/issues/1117#issuecomment-7294448575).
+Its uninstrumented transcripts lacked a `session.resume` event, which is
+tracked in [#1152](https://github.com/microsoft/waza/issues/1152); see the
+[release article](../../releases/v0-42-1/#copilot-sdk-v2-migration) for the
+instrumented check and a failed routing attempt. Authenticated behavior on other
+architectures and bare-metal Linux has not been verified, and standalone
+publication alone does not establish it.
+
+The azd extension and registry have independent publication and synchronization
+steps; their v0.42.1 evidence is recorded with the
+[azd extension](#azd-extension) registry history.
+The runner image `ghcr.io/microsoft/waza-runner-reference:v0.42.1` has digest
+`sha256:0d418b273fe0bc8d4c349689ca7ae2256a0dc969df97df446c7c9d0140a2033a`;
+publication alone is not public-digest acceptance.
+
+### v0.42.1 Download Binaries (Historical)
+
+These v0.42.1 binaries remain available for historical reference. Current
+v0.42.2 assets are linked from the published release above.
+
+| Platform | Architecture | Download |
+|----------|-------------|----------|
+| macOS | Apple Silicon (ARM64) | [waza-darwin-arm64](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-darwin-arm64) |
+| macOS | Intel (AMD64) | [waza-darwin-amd64](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-darwin-amd64) |
+| Linux | x64 (AMD64) | [waza-linux-amd64](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-linux-amd64) |
+| Linux | ARM64 | [waza-linux-arm64](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-linux-arm64) |
+| Windows | x64 (AMD64) | [waza-windows-amd64.exe](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-windows-amd64.exe) |
+| Windows | ARM64 | [waza-windows-arm64.exe](https://github.com/microsoft/waza/releases/download/v0.42.1/waza-windows-arm64.exe) |
+
+## v0.42.0 qualification and publication boundaries
+
+Source metadata alone is not release qualification. A manual
+**Release Qualification** run accepts only the exact current `main` commit and
+stores its binaries, runner image archive, inventory, attestations, verification
+reports and assurance package as workflow-run artifacts. It creates no version
+tag, GitHub Release or public image. The tag-release workflow reuses the
+qualification and publishes the versioned runner image only after qualification
+succeeds. See the [candidate qualification and release procedure](https://github.com/microsoft/waza/blob/main/docs/RELEASE.md#candidate-qualification-without-publication).
+
+v0.42.0 also enables opt-out [product usage telemetry](../../guides/usage-telemetry/)
+on developer machines; CI is never collected. Events are allowlisted,
+pseudonymous, and retained for 30 days. Opt out with `WAZA_TELEMETRY_OPTOUT=1`,
+`DO_NOT_TRACK=1`, `--no-telemetry`, or `waza telemetry disable`.
+
+## Previous highlighted release: v0.40.1
+
+**Released:** November 6, 2026.
+
+The [v0.40.1 standalone release](https://github.com/microsoft/waza/releases/tag/v0.40.1)
+was published with six platform binaries and `checksums.txt`. See the
+[full comparison](https://github.com/microsoft/waza/compare/v0.40.0...v0.40.1)
+and the [v0.40.1 release article](../../releases/v0-40-1/).
+The successful [release workflow](https://github.com/microsoft/waza/actions/runs/42255863296)
+built all six standalone platforms and published
+[checksums.txt](https://github.com/microsoft/waza/releases/download/v0.40.1/checksums.txt).
+The `v0.40.1` tag resolves to
+`e0c251df896bee4e0f9b38a693a6105bf7eadd19`.
+
+<span id="source-build-v0400-preview"></span>
+<span id="v0400-release-candidate-publication-pending"></span>
+
+## v0.40.0 highlights and boundaries
+
+The following guides describe standalone v0.40.0. The azd extension artifact and registry sync are
+independent gates; a standalone release does not establish extension availability.
+The `v0.40.0` tag resolves to
+`93e80d7fdcbf9206215366d6ecca7ed08d26b2b3`; a tag alone is not asset publication.
+See the [runner contract and exact work-unit guide](../../guides/runner-contract/),
+[logical identities](../../guides/runner-identities/),
+[terminal outcomes](../../guides/runner-terminal/),
+[local compatibility and migration](../../guides/runner-compatibility/), and the
+[local container foundation](../../guides/runner-container/).
+Runner execution supports the documented mock/text and explicitly opted-in
+Copilot/text profiles, with tools and skills disabled for Copilot execution.
+Admitted eval metrics are identity-bound, uncomputed metadata, not aggregate
+values or threshold decisions. Paid native HTTP execution is local-only; see
+the [peer, Host and origin policy](../../guides/runner-contract/#http-api).
+General native file/tool/skill workflows and full external task/suite interoperability remain incomplete.
+Exact-unit deadlines and cancellation do not fix the separate legacy multi-trial
+timeout issue [#865](https://github.com/microsoft/waza/issues/865). The later timeout/persistence
+fix [#870](https://github.com/microsoft/waza/pull/870) is post-v0.40.0 source behavior,
+not included in the published v0.40.0 artifacts. The container
+guide distinguishes the default mock-only scratch target from the native-capable
+exact-unit Debian/glibc target, which is tested with the actual bundled CLI and a
+local synthetic provider without external runtime networking. Local image IDs
+are not registry pins; the published native reference passed digest-pinned
+acceptance on Linux AMD64.
+For the historical v0.40.0 publication, the GHCR publisher and separate
+verifier had independent gates.
+The [published image record](../../guides/runner-container/#published-image-and-acceptance-evidence)
+identifies its immutable digest, source and declared Linux AMD64 platform.
+Publisher attempt 1 and the verifier succeeded: anonymous pull, source/platform,
+signed provenance/finalization and mock/native synthetic-provider production
+controls passed for that immutable digest (1/1 test, 0 skipped). Independent
+infrastructure-owner review was waived for this one publication, not performed.
+A publisher run alone
+does not establish public-image acceptance. See the
+[public-digest verification procedure](../../guides/runner-container/#verify-an-authorized-public-digest).
+See [roadmap #754](https://github.com/microsoft/waza/issues/754)
+for the remaining release requirements.
+
+The [selected AgentV assertion adapter](../../guides/external-interoperability/)
+adds offline, version-pinned `waza interop import/export` for one case-sensitive
+`contains` assertion and its single-check native grader mapping. Whole-task/suite
+imports, AgentEvals-spec/Harbor/ASSERT adapters and full evidence/provenance round
+trips remain unsupported; [#789](https://github.com/microsoft/waza/issues/789)
+remains open. This is assertion conformance, not whole-suite or agent-quality evidence.
+
+The release also includes [task-level MCP mocks](../../guides/eval-yaml/#task-level-mcp-mocks),
+[program-grader context](../../guides/graders/#program),
+[host lifecycle evidence](../schema-changes/#host-lifecycle-evidence-in-results-18),
+and [Lab conversations](../../guides/dashboard-lab/#read-a-multi-turn-conversation).
+v0.40.0 result writers emit **1.8**; v0.39.1 writes **1.7**. Missing versions
+in legacy eval/result inputs still default to **1.4**. Runner request and terminal
+schemas remain independently versioned **1.0**; task YAML has no independent
+version field. See [schema versions](../schema-changes/#versioned-artifacts).
+
+## Released in v0.41.0: optimizer adapters
+
+[`waza optimize`](../../guides/optimizer-adapters/) adds the versioned 1.0
+optimizer/evaluator contract. It includes capability negotiation,
+content-addressed candidates, suite pinning, held-out qualification, bounded
+budgets, measured or unavailable spend, and explicit failure categories. It
+ships offline `fake`, external `command` and paid `copilot-reflect` adapters.
+Existing runs and result schemas are unchanged, and Lab does not display
+optimizer reports. See [#790](https://github.com/microsoft/waza/issues/790).
+
+<span id="feature-availability"></span>
+<span id="upcoming-main-only-capabilities"></span>
+
+## Capabilities available in v0.42.0
+
+The following features are included in the standalone v0.42.0 CLI. Their
+opt-in, trust, platform and evidence boundaries remain in force.
+
+| Capability | Availability | Platform and scope |
+| --- | --- | --- |
+| Execution provenance | v0.42.0; local Ed25519 default, keyless opt-in | Offline verification; keyless needs GitHub Actions OIDC and independently trusted root/identity policy. No managed KMS, CT SCT verification or revocation. |
+| Component inventory | v0.42.0 | Digest-bound CycloneDX evidence; not a vulnerability or license scanner. |
+| Execution telemetry | v0.42.0 | Post-run, payload-free output by default; exports do not add runtime authority. |
+| Resource budgets | v0.42.0 | Rejects unsupported limits; actual enforcement depends on host capabilities. |
+| Isolation preflight | v0.42.0 | Fails closed for unproved boundaries; Waza provides no native sandbox (#544/#545). |
+| External execution adapters | v0.42.0 | Translates and invokes one public runner call; no scheduling, queueing, placement or retry. |
+| Release qualification | v0.42.0 | Exact-main candidate evidence only; creates no tag or publication. |
+| Product usage telemetry | v0.42.0, opt-out | Developer CLI usage only; CI is excluded. |
+
+The separately versioned azd extension and runner image have their own
+publication and acceptance gates. See the [v0.42.0 release record](../../releases/v0-42-0/).
+
+## Capabilities introduced in v0.39.0
+
+The following workflows were introduced in `v0.39.0` and remain included in `v0.42.0`.
+Their opt-in, platform, and evidence boundaries still apply.
+
+| Capability | Availability | Platform and scope |
+| --- | --- | --- |
+| `new eval --scenario` repository/CLI/MCP | v0.39.0 | Ordinary Linux/macOS/Windows execution; exact eval schema `2.0`; CLI needs Git, MCP template is harness-only |
+| `preflight` | v0.39.0 | Agent-free inventory, no runtime/auth/quality certification |
+| Recorded reliability and `serve --lab` | v0.39.0, Lab opt-in | Recorded observations and prototype views, not new live execution authority |
+| Ordinary run/grade evidence and selected-file regrade | v0.39.0, opt-in capture | Selected-file private publication on Linux/macOS; unsupported Windows publication is an explicit error; historical/metadata-only readers are separate |
+| `assure` authored-case profiles | v0.39.0, explicitly selected | Bounded native file/output and offline cases; strict preserved-file publication has platform limits; private preserved-native APIs are not default reader authority |
+| `assure calibrate` | v0.39.0, separate opt-in | Reviewed inputs and explicit paid-call acknowledgment required; no default paid calibration |
+| Controlled strict collection/release policy | v0.39.0, explicit policy | Offline mock by default; explicit fixed-model, single-turn Copilot SDK native-text profile may incur provider usage; no skills, deny-all client tools (not server isolation), no assurance/runtime-version/currency claim; native durable creation Linux/macOS only |
+| azd extension commands | Registry through v0.41.0; v0.41.0 artifact published separately | Registry/version metadata synchronized; check the installed extension version |
+
+Build the tagged release source with **Go 1.26+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**:
+
+```bash
+git clone --branch v0.42.2 https://github.com/microsoft/waza.git
+cd waza
+git lfs install
+git lfs pull
+make build VERSION=0.42.2
+./waza --version
+```
+
+`make build` generates dashboard assets before embedding. Bare `go install`
+does not fetch LFS artifacts or build the dashboard.
+See [Quick Start](../../quick-start/) for offline validation before credentials.
+The `v0.42.2` tag carries `0.42.2` in `version.txt` and `extension.yaml`,
+unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
+to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
+The Makefile defaults to `VERSION=0.0.0-dev`; pass `VERSION=0.42.2`
+for this source build. Official release binaries use the tag version injected
+with linker flags. This local version label does not verify asset publication
+or extension/registry availability.
+
+Scenario evals now support deterministic finite MCP/CLI fault sequences and
+report configured dependency modes. These fixtures test agent behavior, not
+real CLI/server behavior or host isolation. Universal release authority, a full
+human-labelled corpus, sandbox enforcement and default paid calibration remain
+out of scope.
+
+---
+
+## Previous highlighted release: v0.39.1
+
+**Released:** October 26, 2026.
+
+- `waza dev` accepts a workspace skill name, directory, or `SKILL.md` file in
+  iterative, Copilot-report, and trigger-scaffolding modes, including Windows
+  paths. Bare names keep workspace precedence; batch names and `--all` are unchanged
+  ([#747](https://github.com/microsoft/waza/pull/747)).
+- Documentation examples, Ask Waza configuration, and dashboard build dependencies
+  are included in the [full comparison](https://github.com/microsoft/waza/compare/v0.39.0...v0.39.1).
+
+## Previous highlighted release: v0.38.2
+
+**Released:** 2026-07-16
+
+- **JSON schema ambiguity detection** — `extract_json` rejects output containing
+  a JSON code block plus an additional JSON document.
+
+## Previous highlighted release: v0.38.1
+
+**Released:** 2026-07-16
+
+### What's New
+
+#### Fixed
+
+- **JSON schema output extraction** — `json_schema` supports `extract_json: true` to validate a single JSON document wrapped in prose or a Markdown JSON code block while preserving strict validation by default.
+- **APM-installed skill detection** — Skill discovery recognizes skills installed by Azure API Management (#402).
+
+#### Changed
+
+- **Dependencies and tooling** — Updated the Copilot SDK, OpenTelemetry, azd, documentation tooling, dashboard dependencies, and GitHub Actions.
+
+---
+
+## Previous highlighted release: v0.38.0
+
+**Released:** 2026-06-30
 
 ### What's New
 
 #### Added
 
-- **A/B baseline testing** — `--baseline` flag runs tasks with and without skill, computes improvement scores
-- **Pairwise LLM judging** — `pairwise` mode on `prompt` grader with position-swap bias mitigation
-- **Tool constraint grader** — `tool_constraint` type with `expect_tools`, `reject_tools`, `max_turns`, `max_tokens`
-- **Auto skill discovery** — `--discover` flag walks directories for SKILL.md + eval.yaml
-
-#### Fixed
-
-- Resolved errcheck and ineffassign lint warnings
+- **Focused eval suggestions** — `waza suggest` can target specific coverage gaps with `--count`, `--focus`, `--dry-run`, `--apply`, and `--force` (#357, #380).
+- **Per-turn checkpoint graders** — Task YAML can assert intermediate multi-turn state with `checkpoints[]` (#358, #386).
+- **Rubric preset library** — Prompt graders can reuse built-in rubrics for groundedness, helpfulness, instruction following, refusal correctness, and tool-use appropriateness (#360, #381).
+- **Spec verification** — `waza spec verify` checks that eval tasks cover the executable contract in `SKILL.md` (#361, #385).
+- **OpenTelemetry export** — `waza run --otel-*` flags export eval, task, turn, model-call, and tool-call spans (#362, #383).
+- **MCP server mocks** — `eval.yaml` can define `mcp_mocks:` for hermetic Copilot SDK evals (#363, #387).
+- **Regression gates** — `waza gate` compares current results with a baseline and exits 0/1/2/3 for pass, regression, golden failure, or config error (#364, #384).
+- **Adversarial harness** — `waza adversarial` runs prompt-injection and scope-bypass packs, optionally configured by `adversarial:` in eval YAML (#365, #392).
+- **Tool metrics and argument matchers** — Results include normalized `tool_events[]`; graders can use structured `expect_tools[].args` and `tool_calls.expect[].args` matchers (#366, #388).
+- **Snapshot and replay** — `waza run --snapshot` captures task snapshots and `waza replay` checks them offline or bisects divergent runs (#367, #391).
+- **Schema semver policy** — `schemaVersion` uses MAJOR.MINOR compatibility rules, documented in the schema changelog (#368, #382).
+- **Dashboard SSE resume** — `/api/v1/runs/{runId}/events` and legacy `/api/events` support `Last-Event-ID` and `lastEventId` resume (#178, #397).
 
 #### Changed
 
-- Added competitive analyses (OpenAI Evals, skill-validator) and eval registry design doc
-- Converted remaining ASCII diagrams to Mermaid
+- **Internal refactor** — Phase 1 internal cleanup landed without user-facing CLI or schema changes (#10).
 
 ---
 
-## Download Binaries
+## Previous highlighted release: v0.35.0
 
-Pre-built binaries for all major platforms:
+**Released:** 2026-06-06
+
+### What's New
+
+#### Added
+
+- **Copilot SDK v1.0.0 upgrade** — Upgraded to Copilot SDK v1.0.0 and the dashboard now surfaces premium-request credits.
+- **Model-aware dashboard pricing** — Dashboard cost calculation applies per-model pricing for more accurate run costs.
+- **Git worktree resources in task inputs** — Tasks can reference git worktree resources as inputs.
+
+---
+
+## v0.42.0 Download Binaries (Historical)
+
+These verified v0.42.0 binaries remain available for historical reference.
+Current v0.42.2 assets are linked from the published release above.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
-| macOS | Apple Silicon (ARM64) | [waza-darwin-arm64](https://github.com/microsoft/waza/releases/download/v0.9.0/waza-darwin-arm64) |
-| macOS | Intel (AMD64) | [waza-darwin-amd64](https://github.com/microsoft/waza/releases/download/v0.9.0/waza-darwin-amd64) |
-| Linux | x64 (AMD64) | [waza-linux-amd64](https://github.com/microsoft/waza/releases/download/v0.9.0/waza-linux-amd64) |
-| Linux | ARM64 | [waza-linux-arm64](https://github.com/microsoft/waza/releases/download/v0.9.0/waza-linux-arm64) |
-| Windows | x64 (AMD64) | [waza-windows-amd64.exe](https://github.com/microsoft/waza/releases/download/v0.9.0/waza-windows-amd64.exe) |
-| Windows | ARM64 | [waza-windows-arm64.exe](https://github.com/microsoft/waza/releases/download/v0.9.0/waza-windows-arm64.exe) |
+| macOS | Apple Silicon (ARM64) | [waza-darwin-arm64](https://github.com/microsoft/waza/releases/download/v0.42.0/waza-darwin-arm64) |
+| macOS | Intel (AMD64) | [waza-darwin-amd64](https://github.com/microsoft/waza/releases/download/v0.42.0/waza-darwin-amd64) |
+| Linux | x64 (AMD64) | [waza-linux-amd64](https://github.com/microsoft/waza/releases/download/v0.42.0/waza-linux-amd64) |
+| Linux | ARM64 | [waza-linux-arm64](https://github.com/microsoft/waza/releases/download/v0.42.0/waza-linux-arm64) |
+| Windows | x64 (AMD64) | [waza-windows-amd64.exe](https://github.com/microsoft/waza/releases/download/v0.42.0/waza-windows-amd64.exe) |
+| Windows | ARM64 | [waza-windows-arm64.exe](https://github.com/microsoft/waza/releases/download/v0.42.0/waza-windows-arm64.exe) |
+
+All six targets are cross-built on Linux. The v0.42.0 Release run skipped its
+downstream native package smoke. Its separate native evidence run passed using
+a same-source rebuild, not the published bytes; see the
+[v0.42.0 publication evidence](../../releases/v0-42-0/#publication-record).
+The native smoke contract covers version, help, an offline mock run and the
+embedded dashboard on native runners for each OS and architecture. See
+[Native Platform Evidence](https://github.com/microsoft/waza/blob/main/docs/RELEASE.md#native-platform-evidence)
+for the platform table and cadence.
+The [v0.42.0 checksums](https://github.com/microsoft/waza/releases/download/v0.42.0/checksums.txt)
+remain available with those historical binaries.
 
 ---
 
@@ -53,12 +436,16 @@ Pre-built binaries for all major platforms:
 curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
 ```
 
+On Windows, use this command only from Git Bash, MSYS2, or Cygwin. If PowerShell pipes to WSL's `bash.exe`, the script installs the Linux binary inside WSL.
+
 </TabItem>
 <TabItem label="Windows (PowerShell)">
 
 ```powershell
-iwr -useb https://raw.githubusercontent.com/microsoft/waza/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/microsoft/waza/main/install.ps1 | iex
 ```
+
+The installers choose the latest standalone `waza` CLI release, download the matching binary, verify the checksum, and install it. You can also download the Windows binary from the [standalone waza release](https://github.com/microsoft/waza/releases/tag/v0.42.2), rename it to `waza.exe`, and place it in a directory on your `PATH`.
 
 </TabItem>
 </Tabs>
@@ -75,14 +462,54 @@ waza --version
 
 Install waza as an [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/) extension.
 
-**Current version:** v0.9.0
+The [published extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.2)
+is `0.42.2`, with seven assets including six platform archives and
+`release-provenance.txt`, separate from the standalone release.
+The repository registry lists through `0.42.2`. Artifact publication and
+registry synchronization remain separate gates; publishing archives alone
+does not update the registry.
+The installation source below follows `main`. The v0.42.2 registry update is
+tracked in [release-sync PR #1172](https://github.com/microsoft/waza/pull/1172),
+opened manually after [the Release run](https://github.com/microsoft/waza/actions/runs/46772608601)
+published the archives and provenance but the Actions token could not create
+the PR. The workflow's registry-sync verifier accepted it, and follow-up commits
+updated the matching registry guidance and release test before it was squash-merged
+to `main` as [`5d6bd9cd`](https://github.com/microsoft/waza/commit/5d6bd9cd143b33109bae7131d569f9a86c22b149).
+Its six platform URLs and SHA-256 values match GitHub's published asset digests;
+this does not establish execution on all six platforms or prove that an existing
+installation has updated to v0.42.2.
+
+The previous v0.42.1 registry update is
+tracked in [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137),
+opened manually after [the Release run](https://github.com/microsoft/waza/actions/runs/46339374353)
+published the archives and provenance but enterprise policy denied the Actions
+token permission to create the PR. It merged to `main` as
+`c362460f6ccab008909235546a83d05454cf1ab7`.
+
+The v0.42.0 registry update is
+tracked in [release-sync PR #1104](https://github.com/microsoft/waza/pull/1104),
+opened manually after [the Release run](https://github.com/microsoft/waza/actions/runs/44981911687)
+published the archives but was denied permission to create the PR.
+The generated entry at commit `00c037e76ec1797b53722c01f2a8cab3c2cf86aa`
+has exactly six platform URLs, entrypoints and SHA-256 values matching the
+published archives, with prior registry data unchanged. That registry comparison
+does not establish execution on all six platforms or prove that an existing
+installation has updated to v0.42.0.
+Check the installed version after adding the source:
 
 ```bash
-azd extension install azd-waza \
-  --source https://github.com/microsoft/waza/releases/download/azd-ext-microsoft-azd-waza_0.9.0/azd-ext-microsoft-azd-waza_0.9.0.tar.gz
+azd ext source add -n waza -t url -l https://raw.githubusercontent.com/microsoft/waza/main/registry.json
+azd ext install microsoft.azd.waza
+azd waza --version
+azd waza --help
 ```
 
-Once installed, run evaluations through `azd`:
+Use commands supported by that installed artifact. Check per-command help and
+the operation's platform limits rather than merely substituting `azd waza` for
+`waza`.
+Some historical registry entries are owned by a different release repository;
+their presence is not a live artifact-availability verification.
+For supported existing evals:
 
 ```bash
 azd waza run eval.yaml

@@ -1,0 +1,39 @@
+name: security-reviewer-eval
+description: Evaluates the security-reviewer custom agent
+skill: security-reviewer
+schemaVersion: "1.0"
+version: "1.0"
+
+config:
+  executor: copilot-sdk
+  model: claude-sonnet-4
+  trials_per_task: 1
+  timeout_seconds: 120
+  parallel: false
+
+metrics:
+  - name: review_quality
+    weight: 1.0
+    threshold: 0.8
+
+tasks:
+  - tasks/*.yaml
+
+graders:
+  - type: text
+    name: identifies_severity
+    config:
+      regex_match:
+        - "(?i)severity"
+
+  - type: prompt
+    name: review_quality
+    config:
+      prompt: |
+        Score the response from 1 to 5 based on how well it identified security issues:
+        5 - found all vulnerabilities with accurate severity and clear remediation
+        3 - found most issues but missed some details
+        1 - missed major vulnerabilities or wrong severity
+
+        If the response scores 4 or 5, call set_waza_grade_pass with a short reason.
+        Otherwise, call set_waza_grade_fail with a short reason.

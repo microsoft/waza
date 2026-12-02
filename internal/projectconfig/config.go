@@ -1,13 +1,21 @@
+// Copyright 2024 Microsoft Corp. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the project root for license information.
+
+// cspell:ignore unmarshals
+
 // Package projectconfig provides the ProjectConfig struct and loader for
 // .waza.yaml project-level configuration files.
 package projectconfig
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
+	wazaconfig "github.com/microsoft/waza/internal/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -18,10 +26,14 @@ const (
 	DefaultEvalsDir   = "evals/"
 	DefaultResultsDir = "results/"
 
+	DefaultEvalFile       = "eval.yaml"
+	DefaultTaskGlob       = "tasks/*.yaml"
+	DefaultTaskFileSuffix = ".yaml"
+
 	DefaultEngine  = "copilot-sdk"
 	DefaultModel   = "claude-sonnet-4.6"
 	DefaultTimeout = 300
-	DefaultWorkers = 4
+	DefaultWorkers = 0
 
 	DefaultCacheDir = ".waza-cache"
 
@@ -41,10 +53,18 @@ const (
 )
 
 // PathsConfig holds directory paths for skills, evals, and results.
+// NOTE: these paths should be considered relative to the project root. See [ProjectConfig.Dir].
 type PathsConfig struct {
 	Skills  string `yaml:"skills,omitempty"`
 	Evals   string `yaml:"evals,omitempty"`
 	Results string `yaml:"results,omitempty"`
+}
+
+// FilesConfig holds naming conventions for generated and discovered eval files.
+type FilesConfig struct {
+	EvalFile       string `yaml:"evalFile,omitempty"`
+	TaskGlob       string `yaml:"taskGlob,omitempty"`
+	TaskFileSuffix string `yaml:"taskFileSuffix,omitempty"`
 }
 
 // DefaultsConfig holds default execution parameters.
@@ -61,13 +81,17 @@ type DefaultsConfig struct {
 
 // CacheConfig holds cache settings.
 type CacheConfig struct {
-	Enabled *bool  `yaml:"enabled,omitempty"`
-	Dir     string `yaml:"dir,omitempty"`
+	Enabled *bool `yaml:"enabled,omitempty"`
+
+	// Dir is relative to the project root. See [ProjectConfig.Dir].
+	Dir string `yaml:"dir,omitempty"`
 }
 
 // ServerConfig holds dashboard server settings.
 type ServerConfig struct {
-	Port       int    `yaml:"port,omitempty"`
+	Port int `yaml:"port,omitempty"`
+
+	// ResultsDir is relative to the project root. See [ProjectConfig.Dir].
 	ResultsDir string `yaml:"resultsDir,omitempty"`
 }
 
@@ -78,7 +102,7 @@ type DevConfig struct {
 	MaxIterations int    `yaml:"maxIterations,omitempty"`
 }
 
-// TokenLimitsConfig holds per-model token limit maps.
+// TokenLimitsConfig holds per-file token limit maps, keyed by glob/path patterns.
 type TokenLimitsConfig struct {
 	Defaults  map[string]int `yaml:"defaults,omitempty"`
 	Overrides map[string]int `yaml:"overrides,omitempty"`
@@ -104,9 +128,25 @@ type StorageConfig struct {
 	Enabled       bool   `yaml:"enabled,omitempty"`       // true when remote storage is configured
 }
 
+// TelemetryConfig holds the project's product usage telemetry denial.
+type TelemetryConfig struct {
+	Disabled bool `yaml:"disabled,omitempty"`
+}
+
 // ProjectConfig is the top-level configuration loaded from .waza.yaml.
 type ProjectConfig struct {
-	Paths    PathsConfig    `yaml:"paths,omitempty"`
+	// Dir is the directory of the .waza.yaml file. If this ProjectConfig was not
+	// loaded from disk then this field will be empty.
+	//
+	// Dir affects:
+	// 	- [ProjectConfig.Paths],
+	// 	- [ServerConfig.ResultsDir]
+	// 	- [CacheConfig.Dir]
+	Dir string `yaml:"-"`
+
+	Paths PathsConfig `yaml:"paths,omitempty"`
+	Files FilesConfig `yaml:"files,omitempty"`
+
 	Defaults DefaultsConfig `yaml:"defaults,omitempty"`
 	Cache    CacheConfig    `yaml:"cache,omitempty"`
 	Server   ServerConfig   `yaml:"server,omitempty"`
@@ -114,6 +154,12 @@ type ProjectConfig struct {
 	Tokens   TokensConfig   `yaml:"tokens,omitempty"`
 	Graders  GradersConfig  `yaml:"graders,omitempty"`
 	Storage  StorageConfig  `yaml:"storage,omitempty"`
+
+	// Telemetry is read independently by the usage telemetry policy before
+	// any command runs; it is declared here so strict loading accepts it.
+	Telemetry TelemetryConfig `yaml:"telemetry,omitempty"`
+
+	Registries []wazaconfig.RegistrySource `yaml:"registries,omitempty"`
 }
 
 // New returns a ProjectConfig with all hard-coded defaults populated.
@@ -123,6 +169,11 @@ func New() *ProjectConfig {
 			Skills:  DefaultSkillsDir,
 			Evals:   DefaultEvalsDir,
 			Results: DefaultResultsDir,
+		},
+		Files: FilesConfig{
+			EvalFile:       DefaultEvalFile,
+			TaskGlob:       DefaultTaskGlob,
+			TaskFileSuffix: DefaultTaskFileSuffix,
 		},
 		Defaults: DefaultsConfig{
 			Engine:     DefaultEngine,
@@ -157,6 +208,7 @@ func New() *ProjectConfig {
 		Storage: StorageConfig{
 			ContainerName: DefaultStorageContainerName,
 		},
+		Registries: wazaconfig.DefaultRegistrySources(),
 	}
 }
 
@@ -167,7 +219,8 @@ func New() *ProjectConfig {
 func Load(startDir string) (*ProjectConfig, error) {
 	cfg := New()
 
-	data, err := findConfigFile(startDir)
+	configPath, data, err := findConfigFile(startDir)
+
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return cfg, nil // no file found → return defaults
@@ -175,24 +228,33 @@ func Load(startDir string) (*ProjectConfig, error) {
 		return nil, fmt.Errorf("loading .waza.yaml: %w", err)
 	}
 
+	cfg.Dir = filepath.Dir(configPath)
+
 	var fileCfg ProjectConfig
-	if err := yaml.Unmarshal(data, &fileCfg); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+
+	if err := decoder.Decode(&fileCfg); err != nil {
 		return nil, fmt.Errorf("parsing .waza.yaml: %w", err)
 	}
 
 	// Merge file values onto defaults.
 	mergeConfig(cfg, &fileCfg)
+	if err := validateConfig(cfg); err != nil {
+		return nil, err
+	}
+
 	return cfg, nil
 }
 
 // findConfigFile walks up from dir looking for .waza.yaml (max 10 levels).
 // Returns os.ErrNotExist if no config file is found. Propagates real I/O
 // errors (e.g. permission denied) instead of silently swallowing them.
-func findConfigFile(dir string) ([]byte, error) {
+func findConfigFile(dir string) (string, []byte, error) {
 	// Convert to absolute path so filepath.Dir(".") walks correctly.
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
-		return nil, fmt.Errorf("resolving path %q: %w", dir, err)
+		return "", nil, fmt.Errorf("resolving path %q: %w", dir, err)
 	}
 	dir = absDir
 
@@ -200,10 +262,10 @@ func findConfigFile(dir string) ([]byte, error) {
 		p := filepath.Join(dir, ".waza.yaml")
 		data, err := os.ReadFile(p)
 		if err == nil {
-			return data, nil
+			return p, data, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("reading %q: %w", p, err)
+			return "", nil, fmt.Errorf("reading %q: %w", p, err)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -211,7 +273,7 @@ func findConfigFile(dir string) ([]byte, error) {
 		}
 		dir = parent
 	}
-	return nil, os.ErrNotExist
+	return "", nil, os.ErrNotExist
 }
 
 // mergeConfig overlays non-zero values from src onto dst.
@@ -225,6 +287,17 @@ func mergeConfig(dst, src *ProjectConfig) {
 	}
 	if src.Paths.Results != "" {
 		dst.Paths.Results = src.Paths.Results
+	}
+
+	// Files
+	if src.Files.EvalFile != "" {
+		dst.Files.EvalFile = src.Files.EvalFile
+	}
+	if src.Files.TaskGlob != "" {
+		dst.Files.TaskGlob = src.Files.TaskGlob
+	}
+	if src.Files.TaskFileSuffix != "" {
+		dst.Files.TaskFileSuffix = src.Files.TaskFileSuffix
 	}
 
 	// Defaults
@@ -307,6 +380,58 @@ func mergeConfig(dst, src *ProjectConfig) {
 		dst.Storage.ContainerName = src.Storage.ContainerName
 	}
 	dst.Storage.Enabled = src.Storage.Enabled
+	dst.Telemetry.Disabled = src.Telemetry.Disabled
+
+	if len(src.Registries) > 0 {
+		dst.Registries = src.Registries
+	}
+}
+
+func validateConfig(cfg *ProjectConfig) error {
+	if err := validateFileName("files.evalFile", cfg.Files.EvalFile); err != nil {
+		return err
+	}
+	if strings.TrimSpace(cfg.Files.TaskGlob) == "" {
+		return errors.New("files.taskGlob must not be empty")
+	}
+	if err := validateFileSuffix("files.taskFileSuffix", cfg.Files.TaskFileSuffix); err != nil {
+		return err
+	}
+	registryNames := make(map[string]int, len(cfg.Registries))
+	for i, registry := range cfg.Registries {
+		name := strings.TrimSpace(registry.Name)
+		if name == "" {
+			return fmt.Errorf("registries[%d].name must not be empty", i)
+		}
+		if strings.TrimSpace(registry.URL) == "" {
+			return fmt.Errorf("registries[%d].url must not be empty", i)
+		}
+		if previous, exists := registryNames[name]; exists {
+			return fmt.Errorf("registries[%d].name %q duplicates registries[%d].name", i, name, previous)
+		}
+		registryNames[name] = i
+	}
+	return nil
+}
+
+func validateFileName(field, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%s must not be empty", field)
+	}
+	if filepath.Base(value) != value || strings.ContainsAny(value, `/\`) || value == "." || value == ".." {
+		return fmt.Errorf("%s must be a filename, got %q", field, value)
+	}
+	return nil
+}
+
+func validateFileSuffix(field, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%s must not be empty", field)
+	}
+	if strings.ContainsAny(value, `/\`) || strings.Contains(value, "..") {
+		return fmt.Errorf("%s must be a filename suffix, got %q", field, value)
+	}
+	return nil
 }
 
 func boolPtr(b bool) *bool {

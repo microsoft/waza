@@ -2,15 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/microsoft/waza/main/schemas/eval.schema.json",
   "title": "Waza Eval Specification",
-  "description": "Schema for waza eval.yaml files that define skill evaluation suites. Validates the complete evaluation specification including config, metrics, graders, hooks, and task references.",
+  "description": "Schema for scenario, skill and custom-agent evaluation suites.",
   "type": "object",
   "required": [
     "name",
-    "skill",
-    "version",
     "config",
-    "metrics",
-    "tasks"
+    "metrics"
   ],
   "additionalProperties": false,
   "properties": {
@@ -23,10 +20,21 @@
       "type": "string",
       "description": "Detailed description of what this evaluation tests."
     },
+    "scenario": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Workflow identity, independent of optional skill or custom-agent context. Requires explicit eval schemaVersion 2.0 so older executables reject new discovery semantics."
+    },
     "skill": {
       "type": "string",
       "minLength": 1,
-      "description": "Name of the skill being evaluated."
+      "description": "Optional skill or custom-agent context for a scenario; required for legacy skill suites. Existing discovery precedence is preserved."
+    },
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "default": "1.4",
+      "description": "Legacy evals default to 1.4. Scenario evals require explicit 2.0; tasks and results remain 1.x."
     },
     "version": {
       "type": "string",
@@ -39,6 +47,20 @@
     "hooks": {
       "$ref": "#/$defs/hooksConfig"
     },
+    "mcp_mocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/mcpMock"
+      },
+      "description": "Deterministic MCP mock servers launched for hermetic evals. Requires schemaVersion 1.1 when present."
+    },
+    "command_mocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/commandMock"
+      },
+      "description": "Deterministic executable shims for CLI-dependent evals. Requires schemaVersion 1.3 or newer and executor copilot-sdk."
+    },
     "inputs": {
       "type": "object",
       "additionalProperties": {
@@ -48,7 +70,7 @@
     },
     "tasks_from": {
       "type": "string",
-      "description": "External file path to load additional task definitions from."
+      "description": "CSV dataset path, resolved relative to the eval directory unless absolute. When nonempty, takes precedence over tasks."
     },
     "range": {
       "type": "array",
@@ -77,7 +99,6 @@
     },
     "tasks": {
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "string",
         "minLength": 1
@@ -90,6 +111,137 @@
       "description": "When true, marks this as a baseline run for comparison."
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": ["config"],
+        "properties": {
+          "config": {
+            "required": ["native_user_input"],
+            "properties": { "native_user_input": { "const": true } }
+          }
+        }
+      },
+      "then": {
+        "required": ["schemaVersion", "config"],
+        "properties": {
+          "schemaVersion": { "const": "2.0" },
+          "config": {
+            "required": ["executor"],
+            "properties": { "executor": { "const": "copilot-sdk" } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "required": ["schemaVersion"],
+          "properties": { "schemaVersion": { "const": "2.0" } }
+        }
+      },
+      "then": {
+        "properties": {
+          "command_mocks": {
+            "items": {
+              "properties": {
+                "responses": { "items": { "not": { "required": ["sequence"] } } }
+              }
+            }
+          },
+          "mcp_mocks": {
+            "items": {
+              "properties": {
+                "tools": {
+                  "additionalProperties": {
+                    "properties": {
+                      "responses": { "items": { "not": { "required": ["sequence"] } } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "anyOf": [
+        { "required": ["skill"] },
+        { "required": ["scenario"] }
+      ]
+    },
+    {
+      "if": { "required": ["scenario"] },
+      "then": {
+        "required": ["schemaVersion"],
+        "properties": {
+          "schemaVersion": { "const": "2.0" }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["schemaVersion"],
+        "properties": { "schemaVersion": { "const": "2.0" } }
+      },
+      "then": { "required": ["scenario"] }
+    },
+    {
+      "anyOf": [
+        {
+          "required": ["tasks_from"],
+          "properties": {"tasks_from": {"minLength": 1}}
+        },
+        {
+          "required": ["tasks"],
+          "properties": {"tasks": {"minItems": 1}}
+        }
+      ]
+    },
+    {
+      "if": {
+        "required": ["config"],
+        "properties": {
+          "config": {
+            "required": ["executor"],
+            "properties": {
+              "executor": { "not": { "const": "copilot-sdk" } }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "graders": {
+            "items": {
+              "properties": {
+                "config": { "not": { "anyOf": [
+                  {"required": ["reasoning_effort"]},
+                  {"required": ["evidence_context"]}
+                ] } }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["command_mocks"]
+      },
+      "then": {
+        "properties": {
+          "schemaVersion": { "pattern": "^(?:0*1\\.0*(?:[3-9]|[1-9][0-9]+)|0*(?:[2-9]|[1-9][0-9]+)\\.[0-9]+)$" },
+          "config": {
+            "properties": {
+              "executor": { "const": "copilot-sdk" }
+            }
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "config": {
       "type": "object",
@@ -112,15 +264,21 @@
           "minimum": 1,
           "description": "Maximum time in seconds for each task execution."
         },
+        "first_event_timeout_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Maximum time in seconds to wait for the first session event before treating a run as a session-start hang and aborting it. Intended to be much shorter than timeout_seconds, which must cover the slowest legitimate full turn. 0 (the default) disables the check."
+        },
         "parallel": {
           "type": "boolean",
           "default": false,
           "description": "When true, run tasks in parallel."
         },
-        "max_workers": {
+        "workers": {
           "type": "integer",
-          "minimum": 1,
-          "description": "Maximum number of concurrent workers when parallel is true."
+          "minimum": 0,
+          "description": "Maximum number of concurrent workers when parallel is true. Use 0 or omit to auto-size workers."
         },
         "fail_fast": {
           "type": "boolean",
@@ -135,6 +293,12 @@
           ],
           "description": "Execution engine to use. 'copilot-sdk' for real evaluations, 'mock' for testing."
         },
+        "workspace_capture": {
+          "type": "string",
+          "enum": ["full", "none"],
+          "default": "full",
+          "description": "Post-turn workspace capture. 'none' is allowed only for explicitly supported output/tool graders and does not restrict actor workspace access."
+        },
         "model": {
           "type": "string",
           "minLength": 1,
@@ -145,6 +309,11 @@
             "gpt-4o-mini"
           ]
         },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "xhigh", "max"],
+          "description": "Reasoning effort for copilot-sdk task and responder sessions."
+        },
         "max_attempts": {
           "type": "integer",
           "minimum": 1,
@@ -152,11 +321,17 @@
         },
         "group_by": {
           "type": "string",
-          "description": "Field name to group results by in the output."
+          "enum": ["", "model", "tags"],
+          "description": "Group results by model or by each task's complete ordered tag set."
         },
         "judge_model": {
           "type": "string",
           "description": "Separate model to use for prompt-based grading (overrides the default model for prompt graders)."
+        },
+        "judge_reasoning_effort": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "xhigh", "max"],
+          "description": "Default reasoning effort for copilot-sdk prompt-grader sessions."
         },
         "skill_directories": {
           "type": "array",
@@ -164,6 +339,35 @@
             "type": "string"
           },
           "description": "Additional directories to search for skill definitions."
+        },
+        "instruction_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Instruction files to apply to every task, resolved relative to the active context/fixtures directory."
+        },
+        "inject_skill_body": {
+          "type": "boolean",
+          "default": true,
+          "description": "When false, do not inject the target SKILL.md or .agent.md body into the system prompt. Copilot SDK skill discovery remains enabled, but Waza does not emit a synthetic available_skills summary."
+        },
+        "trigger_skill_routing": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true with inject_skill_body=false, append an eval-only routing instruction that asks the agent to invoke the target skill when the task is in scope. This preserves ordinary eval behavior unless explicitly enabled."
+        },
+        "native_user_input": {
+          "type": "boolean",
+          "default": false,
+          "description": "Give the agent the Copilot SDK ask_user tool. Questions are answered by task user_input_responses first, then the task's adaptive responder; anything else fails the run. Requires a scenario eval (schemaVersion 2.0) and executor copilot-sdk."
+        },
+        "disabled_skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Skills to disable. Use [\"*\"] to disable all skills, or list specific skill directory names to exclude."
         },
         "required_skills": {
           "type": "array",
@@ -177,6 +381,283 @@
           "additionalProperties": true,
           "description": "MCP server configurations keyed by server name."
         }
+      },
+      "allOf": [
+        {
+          "if": {
+            "anyOf": [
+              { "required": ["reasoning_effort"] },
+              { "required": ["judge_reasoning_effort"] }
+            ]
+          },
+          "then": {
+            "properties": {
+              "executor": { "const": "copilot-sdk" }
+            }
+          }
+        }
+      ]
+    },
+    "mcpMock": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "A deterministic MCP mock server backed by inline tools and/or JSON fixture files.",
+      "anyOf": [
+        {
+          "required": [
+            "fixtures"
+          ]
+        },
+        {
+          "required": [
+            "tools"
+          ]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "MCP server name exposed to the agent."
+        },
+        "fixtures": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Directory containing JSON fixture files, resolved relative to eval.yaml. Each file can define one tool or a {\"tools\": {...}} bundle."
+        },
+        "tools": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/mcpMockTool"
+          },
+          "description": "Inline mocked tools keyed by MCP tool name."
+        }
+      }
+    },
+    "commandMock": {
+      "type": "object",
+      "required": ["name", "responses"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "description": "Executable name to intercept (for example, az or gh)."
+        },
+        "expect_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Exact number of invocations expected during this task."
+        },
+        "responses": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/commandMockResponse"
+          },
+          "description": "Ordered responses; the first matching argument and environment rule is used."
+        }
+      }
+    },
+    "commandMockResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Exact argument vector, excluding the executable name."
+        },
+        "args_regex": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Argument vector matched positionally using full-string regular expressions."
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Environment variables that must exactly match for this response."
+        },
+        "workdir": {
+          "type": "string",
+          "description": "Workspace-relative working directory required for this response."
+        },
+        "stdout": {
+          "description": "Output written to stdout. Structured values are emitted as JSON."
+        },
+        "stderr": {
+          "type": "string",
+          "description": "Output written to stderr."
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 0
+        },
+        "fixture": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative path to a file whose contents are written to stdout."
+        },
+        "sequence": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/commandMockStep"
+          },
+          "description": "Finite per-matcher outputs consumed once per call; scenario eval schema 2.0 only."
+        }
+      },
+      "oneOf": [
+        { "required": ["args"] },
+        { "required": ["args_regex"] }
+      ],
+      "allOf": [
+        { "not": { "required": ["args", "args_regex"] } },
+        { "not": { "required": ["stdout", "fixture"] } },
+        {
+          "if": { "required": ["sequence"] },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["stdout"] },
+                { "required": ["stderr"] },
+                { "required": ["exit_code"] },
+                { "required": ["fixture"] }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "commandMockStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        { "required": ["stdout"] },
+        { "required": ["stderr"] },
+        { "required": ["exit_code"] },
+        { "required": ["fixture"] }
+      ],
+      "properties": {
+        "stdout": {},
+        "stderr": { "type": "string" },
+        "exit_code": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "fixture": { "type": "string", "minLength": 1 },
+        "delay_ms": { "type": "integer", "minimum": 0, "maximum": 300000 }
+      },
+      "not": {
+        "required": ["stdout", "fixture"]
+      }
+    },
+    "mcpMockTool": {
+      "type": "object",
+      "required": [
+        "responses"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Tool description returned from tools/list."
+        },
+        "input_schema": {
+          "type": ["object", "null"],
+          "description": "JSON Schema input schema returned from tools/list. Omit it or use null for the default tool schema."
+        },
+        "responses": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/mcpMockResponse"
+          },
+          "description": "Ordered fixture responses. The first matching response is returned."
+        }
+      }
+    },
+    "mcpMockResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "return"
+          ]
+        },
+        {
+          "required": [
+            "error"
+          ]
+        },
+        {
+          "required": [
+            "sequence"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": { "required": ["sequence"] },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["return"] },
+                { "required": ["error"] }
+              ]
+            }
+          }
+        }
+      ],
+      "properties": {
+        "match": {
+          "type": "object",
+          "description": "Exact full-arguments match for this response."
+        },
+        "match_schema": {
+          "type": "object",
+          "description": "JSON Schema that call arguments must satisfy."
+        },
+        "match_regex": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Per-field regular expressions matched against stringified argument values."
+        },
+        "return": {
+          "description": "JSON value returned by the mocked tool."
+        },
+        "error": {
+          "type": "string",
+          "description": "Fixture error returned by the mocked tool."
+        },
+        "sequence": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/mcpMockStep"
+          },
+          "description": "Finite per-matcher results consumed once per call; scenario eval schema 2.0 only."
+        }
+      }
+    },
+    "mcpMockStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        { "required": ["return"] },
+        { "required": ["error"] }
+      ],
+      "properties": {
+        "return": {},
+        "error": { "type": "string", "minLength": 1 },
+        "delay_ms": { "type": "integer", "minimum": 0, "maximum": 300000 }
       }
     },
     "hooksConfig": {
@@ -284,13 +765,27 @@
     },
     "graderConfig": {
       "type": "object",
-      "required": [
-        "type",
-        "name"
-      ],
       "additionalProperties": false,
       "description": "Configuration for a grader that scores agent output.",
+      "anyOf": [
+        {
+          "required": [
+            "ref"
+          ]
+        },
+        {
+          "required": [
+            "type",
+            "name"
+          ]
+        }
+      ],
       "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Go-module-style remote grader reference resolved by waza get."
+        },
         "type": {
           "type": "string",
           "enum": [
@@ -303,8 +798,10 @@
             "behavior",
             "action_sequence",
             "skill_invocation",
+            "trigger",
             "diff",
-            "tool_constraint"
+            "tool_constraint",
+            "tool_calls"
           ],
           "description": "The grader type."
         },
@@ -337,6 +834,15 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "properties": {"type": {"const": "tool_calls"}},
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {"config": {"$ref": "#/$defs/toolCallsGraderConfig"}}
+          }
+        },
         {
           "if": {
             "properties": {
@@ -474,6 +980,28 @@
                 "$ref": "#/$defs/toolConstraintGraderConfig"
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "trigger"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/triggerGraderConfig"
+              }
+            },
+            "required": [
+              "config"
+            ]
           }
         },
         {
@@ -855,12 +1383,49 @@
     },
     "skillInvocationGraderConfig": {
       "type": "object",
-      "required": [
-        "mode",
-        "required_skills"
-      ],
       "additionalProperties": false,
       "description": "Config for the skill invocation grader. Validates that specific skills were invoked during execution.",
+      "anyOf": [
+        {
+          "required": [
+            "required_skills"
+          ],
+          "properties": {
+            "required_skills": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "forbidden_skills"
+          ],
+          "properties": {
+            "forbidden_skills": {
+              "minItems": 1
+            }
+          }
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "required_skills"
+            ],
+            "properties": {
+              "required_skills": {
+                "minItems": 1
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "mode"
+            ]
+          }
+        }
+      ],
       "properties": {
         "mode": {
           "type": "string",
@@ -869,20 +1434,130 @@
             "in_order",
             "any_order"
           ],
-          "description": "How to compare actual skill invocations against expected."
+          "description": "How to compare actual skill invocations against expected required skills. Required when required_skills is set; ignored for forbidden-only configs."
         },
         "required_skills": {
           "type": "array",
-          "minItems": 1,
           "items": {
             "type": "string"
           },
           "description": "Skill names that must be invoked."
         },
+        "forbidden_skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Skill names that must not be invoked."
+        },
         "allow_extra": {
           "type": "boolean",
           "default": true,
-          "description": "When true, extra skill invocations beyond the required list are allowed."
+          "description": "When true, extra skill invocations beyond the required list are allowed. Ignored for forbidden-only configs."
+        }
+      }
+    },
+    "triggerGraderConfig": {
+      "type": "object",
+      "required": [
+        "skill_path",
+        "mode"
+      ],
+      "additionalProperties": false,
+      "description": "Config for the trigger heuristic grader. Scores whether a prompt should activate a skill.",
+      "properties": {
+        "skill_path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to the skill SKILL.md used for keyword extraction."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "positive",
+            "negative"
+          ],
+          "description": "positive expects trigger relevance >= threshold; negative expects relevance < threshold."
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.6,
+          "description": "Relevance threshold between 0 and 1."
+        }
+      }
+    },
+    "toolArgumentMatchers": {
+      "type": "object",
+      "description": "Argument-name to matcher mapping. Each matcher must define exactly one of equals, regex, contains, range, or json_schema.",
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "equals": {},
+          "regex": {
+            "type": "string",
+            "minLength": 1
+          },
+          "contains": {
+            "type": "string",
+            "minLength": 1
+          },
+          "range": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": false,
+            "properties": {
+              "gte": {
+                "type": "number"
+              },
+              "lte": {
+                "type": "number"
+              },
+              "gt": {
+                "type": "number"
+              },
+              "lt": {
+                "type": "number"
+              }
+            }
+          },
+          "json_schema": {
+            "type": "object",
+            "minProperties": 1
+          }
+        }
+      }
+    },
+    "toolCallsGraderConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {"required": ["required_tools"]},
+        {"required": ["forbidden_tools"]},
+        {"required": ["min_calls"]},
+        {"required": ["max_calls"]},
+        {"required": ["expect"]}
+      ],
+      "properties": {
+        "required_tools": {"type": "array", "items": {"type": "string"}},
+        "forbidden_tools": {"type": "array", "items": {"type": "string"}},
+        "min_calls": {"type": "integer", "minimum": 0},
+        "max_calls": {"type": "integer", "minimum": 0},
+        "expect": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["tool"],
+            "additionalProperties": false,
+            "properties": {
+              "tool": {"type": "string", "minLength": 1},
+              "args": {"$ref": "#/$defs/toolArgumentMatchers"}
+            }
+          }
         }
       }
     },
@@ -899,6 +1574,11 @@
         {
           "required": [
             "reject_tools"
+          ]
+        },
+        {
+          "required": [
+            "allow_only"
           ]
         }
       ],
@@ -928,6 +1608,9 @@
               "path_pattern": {
                 "type": "string",
                 "description": "Optional regex matched against the path argument (case-insensitive)."
+              },
+              "args": {
+                "$ref": "#/$defs/toolArgumentMatchers"
               }
             }
           },
@@ -958,29 +1641,84 @@
               "path_pattern": {
                 "type": "string",
                 "description": "Optional regex matched against the path argument (case-insensitive)."
+              },
+              "args": {
+                "$ref": "#/$defs/toolArgumentMatchers"
               }
             }
           },
           "description": "Tool specs that MUST NOT be used during execution."
+        },
+        "allow_only": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "tool"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "tool": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Exact tool name (case-insensitive). NOT a regex — an entry 'bash' does not match 'bashful'."
+              },
+              "command_pattern": {
+                "type": "string",
+                "description": "Optional regex matched against serialized tool arguments (case-insensitive)."
+              },
+              "skill_pattern": {
+                "type": "string",
+                "description": "Optional regex matched against the skill argument (case-insensitive)."
+              },
+              "path_pattern": {
+                "type": "string",
+                "description": "Optional regex matched against the path argument (case-insensitive)."
+              },
+              "args": {
+                "$ref": "#/$defs/toolArgumentMatchers"
+              }
+            }
+          },
+          "description": "Allow-list of tool specs (upper bound). Any observed tool call that does not match at least one entry is a policy violation. Declared tools do NOT need to be exercised. An empty array denies all tool use. This is the field that .agent.md 'tools:' frontmatter is desugared into."
         }
       }
     },
     "promptGraderConfig": {
       "type": "object",
-      "required": [
-        "prompt"
+      "allOf": [{
+        "if": {"required": ["evidence_context"]},
+        "then": {"properties": {
+          "continue_session": {"const": false},
+          "mode": {"const": "independent"}
+        }}
+      }],
+      "anyOf": [
+        {"required": ["prompt"]},
+        {"required": ["rubric"]}
       ],
       "additionalProperties": false,
       "description": "Config for the prompt grader. Uses an LLM to evaluate agent output against a rubric or prompt.",
       "properties": {
+        "evidence_context": {"$ref": "#/$defs/promptEvidenceContext"},
         "prompt": {
           "type": "string",
           "minLength": 1,
           "description": "Grading prompt/instructions sent to the judge LLM."
         },
+        "rubric": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Existing built-in rubric name or local markdown rubric path."
+        },
         "model": {
           "type": "string",
           "description": "Override the judge model for this grader."
+        },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "xhigh", "max"],
+          "description": "Override the default reasoning effort for this judge session."
         },
         "continue_session": {
           "type": "boolean",
@@ -996,6 +1734,34 @@
           "default": "independent",
           "description": "'independent': grade output alone. 'pairwise': compare baseline vs skill output with position bias detection."
         }
+      }
+    },
+    "promptEvidenceContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Required frozen actor evidence for a fresh isolated final prompt judge. Never resumes an actor or exposes its workspace.",
+      "properties": {
+        "files": {"$ref": "#/$defs/judgeEvidencePaths"},
+        "evaluator_only": {"$ref": "#/$defs/judgeEvidencePaths"},
+        "non_secret_literals": {
+          "type": "array", "maxItems": 64, "uniqueItems": true,
+          "description": "Evaluator-authored non-secret fixture identifiers only. Exact whole-token preservation; never derive from actor/tool output or list real credentials.",
+          "items": {"type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._%+@-]{1,126}[A-Za-z0-9]$"}
+        }
+      }
+    },
+    "judgeEvidencePaths": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024,
+        "allOf": [
+          {"not": {"pattern": "[\\\\:*?\\[\\]\\x00]"}},
+          {"not": {"pattern": "(^/|/$|//|(^|/)\\.{1,2}(/|$))"}}
+        ]
       }
     },
     "jsonSchemaGraderConfig": {
@@ -1022,6 +1788,11 @@
         "schema_file": {
           "type": "string",
           "description": "Path to a JSON Schema file used for validation."
+        },
+        "extract_json": {
+          "type": "boolean",
+          "default": false,
+          "description": "Extract exactly one JSON object or array from prose or a Markdown JSON code block before validation."
         }
       }
     },
@@ -1072,6 +1843,11 @@
         "context_dir": {
           "type": "string",
           "description": "Base directory for resolving snapshot paths."
+        },
+        "update_snapshots": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, create or overwrite snapshot files with actual workspace content."
         }
       }
     },

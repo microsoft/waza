@@ -4,14 +4,18 @@ package webserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/microsoft/waza/internal/projectconfig"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
 // Config holds the HTTP server configuration.
@@ -19,6 +23,7 @@ type Config struct {
 	Port          int
 	ResultsDir    string
 	NoBrowser     bool
+	Lab           bool
 	Logger        *slog.Logger
 	StorageConfig *projectconfig.StorageConfig // Optional storage config
 }
@@ -48,7 +53,7 @@ func New(cfg Config) (*Server, error) {
 		logger: cfg.Logger,
 		srv: &http.Server{
 			Addr:              fmt.Sprintf("127.0.0.1:%d", cfg.Port),
-			Handler:           mux,
+			Handler:           recordUsage(mux),
 			ReadHeaderTimeout: 10 * time.Second,
 		},
 	}
@@ -59,9 +64,25 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
+// recordUsage notes, once per process, that the REST API or dashboard was used.
+// Only the feature category is recorded; paths and requests are never sent.
+func recordUsage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			usagetelemetry.RecordFeature(usagetelemetry.FeatureHTTPAPI)
+		} else {
+			usagetelemetry.RecordFeature(usagetelemetry.FeatureDashboard)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // ListenAndServe starts the HTTP server and optionally opens a browser.
 func (s *Server) ListenAndServe(ctx context.Context) error {
-	url := fmt.Sprintf("http://localhost:%d", s.cfg.Port)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.srv.BaseContext = func(net.Listener) context.Context { return ctx }
+	url := s.dashboardURL()
 	s.logger.Info("HTTP server starting", "address", s.srv.Addr, "url", url)
 	fmt.Printf("waza dashboard: %s\n", url)
 
@@ -76,20 +97,35 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	}
 
 	// Graceful shutdown on context cancellation.
+	shutdown := make(chan error, 1)
 	go func() {
 		<-ctx.Done()
 		s.logger.Info("shutting down HTTP server")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		shutdownCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
 		if err := s.srv.Shutdown(shutdownCtx); err != nil {
-			s.logger.Error("HTTP server shutdown error", "error", err)
+			shutdown <- errors.Join(fmt.Errorf("HTTP server shutdown: %w", err), s.srv.Close())
+			return
 		}
+		shutdown <- nil
 	}()
 
-	if err := s.srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		return fmt.Errorf("HTTP server error: %w", err)
+	err := s.srv.ListenAndServe()
+	cancel()
+	if err == http.ErrServerClosed {
+		err = nil
+	} else if err != nil {
+		err = fmt.Errorf("HTTP server error: %w", err)
 	}
-	return nil
+	return errors.Join(err, <-shutdown)
+}
+
+func (s *Server) dashboardURL() string {
+	url := fmt.Sprintf("http://localhost:%d", s.cfg.Port)
+	if s.cfg.Lab {
+		url += "/#/lab"
+	}
+	return url
 }
 
 // Handler returns the underlying http.Handler (useful for testing).

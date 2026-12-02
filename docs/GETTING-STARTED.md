@@ -1,6 +1,16 @@
 # Getting Started with Waza
 
-A complete walkthrough for creating, testing, and validating AI agent skills.
+A skill walkthrough within Waza's workflow, skill and custom-agent evaluation
+platform. Begin with [Concepts](../site/src/content/docs/concepts.mdx) and the
+[offline workflow Quick Start](../site/src/content/docs/quick-start.mdx).
+Scenario authoring/preflight are available in published `v0.39.0`
+(October 20, 2026). Install the release or run `waza update`; see
+[availability and platform limits](../site/src/content/docs/reference/releases.mdx).
+Before any real SDK run, read the
+[authentication, permissions and possible-cost prerequisites](../site/src/content/docs/getting-started.mdx#authenticate-before-real-execution).
+The mock config below checks harness wiring only, not agent quality.
+
+> **Custom Agents:** Waza also supports evaluating VS Code custom agents (`.agent.md` files) with automatic tool constraint validation. This guide focuses on `SKILL.md`-based skills — see the [Custom Agents guide](https://microsoft.github.io/waza/guides/custom-agents/) for `.agent.md` evaluation.
 
 ## Prerequisites
 
@@ -9,6 +19,14 @@ A complete walkthrough for creating, testing, and validating AI agent skills.
 - A text editor for SKILL.md and eval configuration
 
 ## Two Workflows: Project vs Standalone
+
+For a workflow without a target skill, use `waza new eval inventory --scenario`
+then `waza run evals/inventory/eval.yaml`. This runs a real Copilot SDK agent
+against sanitized repository fixtures and requires normal runtime/authentication.
+Scenario evals explicitly select exact schema `2.0`; tasks/results remain
+`1.x`. See [scenario examples](../examples/scenarios/README.md) for CLI/MCP
+templates, optional skill/custom-agent context, and offline harness limitations.
+The project/standalone skill workflows below remain unchanged.
 
 Waza supports two skill development workflows:
 
@@ -26,15 +44,13 @@ Choose **Project Mode** if you're building multiple skills or contributing to [m
 ### Step 1: Initialize Your Project
 
 ```bash
-# Create a new project directory
-mkdir my-skills-repo
+# Create a project without the interactive skill prompt
+waza init my-skills-repo --no-skill
 cd my-skills-repo
-
-# Initialize the workspace
-waza init
 ```
 
 This creates:
+
 ```
 my-skills-repo/
 ├── skills/           # Skill definitions
@@ -44,19 +60,17 @@ my-skills-repo/
 └── README.md
 ```
 
-You'll be prompted to create your first skill. You can:
-- Type a skill name (e.g., `code-explainer`) and continue
-- Type `skip` to initialize without a skill
-- Use `--no-skill` flag to skip the prompt entirely
+In a TTY, plain `waza init` can prompt for a first skill. This example uses
+`--no-skill` so the next command creates it exactly once.
 
 ### Step 2: Create a New Skill
 
 ```bash
-cd my-skills-repo
-waza new code-explainer
+waza new skill code-explainer
 ```
 
 This scaffolds:
+
 ```
 my-skills-repo/
 ├── skills/
@@ -80,7 +94,6 @@ Edit `skills/code-explainer/SKILL.md`:
 ```yaml
 ---
 name: code-explainer
-type: utility
 description: |
   USE FOR: Explaining code, analyzing code patterns, refactoring suggestions
   DO NOT USE FOR: Running code, generating boilerplate
@@ -117,7 +130,7 @@ tags:
   - basic
   - happy-path
 inputs:
-  prompt: "Explain this function"
+  prompt: "Read sample.py and explain how the function works, what each parameter means, and how its return value is computed. Include any edge cases."
   files:
     - path: sample.py
 expected:
@@ -129,10 +142,10 @@ expected:
     - type: task_completed
   behavior:
     max_tool_calls: 5
-    max_response_time_ms: 30000
 ```
 
 Create additional tasks in `evals/code-explainer/tasks/` as needed:
+
 - `edge-case.yaml` — boundary conditions, error handling
 - `should-not-trigger.yaml` — negative tests (prompt doesn't match skill intent)
 - `advanced.yaml` — complex scenarios
@@ -142,6 +155,7 @@ Create additional tasks in `evals/code-explainer/tasks/` as needed:
 Place test files in `evals/code-explainer/fixtures/`:
 
 **fixtures/sample.py:**
+
 ```python
 def fibonacci(n):
     """Calculate the nth Fibonacci number."""
@@ -151,6 +165,7 @@ def fibonacci(n):
 ```
 
 **fixtures/complex.py:**
+
 ```python
 class DataProcessor:
     def __init__(self, data):
@@ -176,6 +191,10 @@ config:
   parallel: false              # Run tasks sequentially
   executor: mock               # Use mock executor (no API calls)
   model: gpt-4o
+metrics:
+  - name: task_completion
+    weight: 1
+    threshold: 1
 
 graders:
   - type: code
@@ -187,16 +206,15 @@ graders:
   - type: text
     name: explains_concepts
     config:
-      pattern: "(?i)(function|variable|parameter|return|logic)"
+      regex_match: ["(?i)(function|variable|parameter|return|logic)"]
   
   - type: behavior
     name: reasonable_cost
     config:
       max_tool_calls: 10
-      max_response_time_ms: 30000
 
 tasks:
-  - "tasks/*.yaml"
+  - "tasks/basic-usage.yaml"
 ```
 
 ### Step 7: Run Evaluations
@@ -215,15 +233,11 @@ waza run code-explainer -v
 waza run code-explainer -o results.json
 ```
 
-Example output:
-```
-Running evaluations for code-explainer...
-  ✓ basic-usage-001 passed (has_output, explains_concepts, reasonable_cost)
-  ✓ edge-case-001 passed
-  ✓ should-not-trigger-001 passed
-
-Results: 3/3 tasks passed ✓
-```
+Expect exit **0** and **1/1 selected tasks passed**: `basic-usage-001`.
+Only the explanation task edited above is selected. Other scaffolded tasks
+remain on disk; add task-appropriate predicates before selecting them.
+This mock result checks harness wiring, not an agent's explanation quality.
+The native `code` grader in this example requires Python.
 
 ### Step 8: Check Skill Readiness
 
@@ -241,6 +255,7 @@ waza dev code-explainer --target high --auto
 ```
 
 Output:
+
 ```
 🔍 Skill Readiness Check
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -289,10 +304,11 @@ Use this for a single skill, quick prototypes, or when you don't need a workspac
 ### Step 1: Create a Standalone Skill
 
 ```bash
-waza new my-translator
+waza new skill my-translator
 ```
 
 This creates a self-contained directory:
+
 ```
 my-translator/
 ├── SKILL.md                    # Skill definition
@@ -383,10 +399,11 @@ waza run              # Run all discovered skills
 Create skills with guided metadata collection:
 
 ```bash
-waza new code-formatter --interactive
+waza new skill code-formatter
 ```
 
 The wizard asks:
+
 - Skill name
 - Type (utility, analysis, generation, etc.)
 - Triggers (example prompts)
@@ -400,6 +417,7 @@ And generates a complete SKILL.md.
 ## Migration: Old Layout to New Separated Layout
 
 If you have an old co-located layout:
+
 ```
 my-skills-repo/
 └── code-explainer/
@@ -439,7 +457,7 @@ waza run code-explainer
 waza init my-project && cd my-project
 
 # 2. Create a skill
-waza new my-skill
+waza new skill my-skill
 
 # 3. Define the skill
 edit skills/my-skill/SKILL.md
@@ -472,10 +490,31 @@ git push
 # 11. CI runs automatically, results posted to PR
 ```
 
+### Delegate eval work to an agent
+
+The public [Writing Eval Specs guide](https://microsoft.github.io/waza/guides/eval-yaml/)
+includes an agent-ready workflow and copyable delegation prompt. Give the agent:
+
+- The target `SKILL.md` or `.agent.md`
+- The issue, implementation diff, or behavior being added
+- The existing eval directory, when updating an established suite
+- The Writing Eval Specs guide
+
+The agent is expected to treat the JSON schemas as authoritative, preserve
+stable task IDs and unrelated coverage, use fixtures or `mcp_mocks` instead of
+live state where possible, and report the exact verification commands and
+results.
+
+For `SKILL.md` targets, verification includes `waza spec verify`. That command
+does not accept `.agent.md`; for custom agents, validate `eval.yaml` and task
+files against `schemas/eval.schema.json` and `schemas/task.schema.json`, then
+run the changed task and the full relevant suite with `waza run`.
+
 ---
 
 ## Next Steps
 
+- **[Agent-ready Eval Authoring](https://microsoft.github.io/waza/guides/eval-yaml/#agent-ready-workflow)** — Delegate creation and maintenance safely
 - **[Grader Reference](GRADERS.md)** — Understand all grader types
 - **[Eval Spec Format](../README.md#eval-spec-format)** — Full YAML schema
 - **[CI/CD Integration](SKILLS_CI_INTEGRATION.md)** — GitHub Actions setup
@@ -487,16 +526,21 @@ git push
 ## Troubleshooting
 
 ### "skill not found in workspace"
+
 Make sure you're in a project with `skills/` directory or a standalone skill with `SKILL.md`.
 
 ### "eval.yaml not found"
+
 Check that:
+
 - File is at `evals/{skill-name}/eval.yaml` (project mode)
 - Or at `{skill}/evals/eval.yaml` (standalone)
 - Or at `{skill}/eval.yaml` (legacy/co-located)
 
 ### "No tasks in eval.yaml"
+
 Ensure your `eval.yaml` has:
+
 ```yaml
 tasks:
   - "tasks/*.yaml"
@@ -505,7 +549,8 @@ tasks:
 And that you have `.yaml` files in `tasks/` directory.
 
 ### "Mock executor always passes"
-The `mock` executor is meant for local iteration without API calls. For real evaluation, use `executor: copilot-sdk` and set `GITHUB_TOKEN`.
+
+The `mock` executor is meant for local iteration without API calls. For real evaluation, use `executor: copilot-sdk` with the default Copilot route or configure a custom Copilot SDK provider with `COPILOT_BASE_URL` / `COPILOT_PROVIDER_BASE_URL`.
 
 ---
 

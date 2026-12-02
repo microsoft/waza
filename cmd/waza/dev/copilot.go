@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/spinner"
 	"github.com/microsoft/waza/internal/trigger"
@@ -58,24 +59,32 @@ func runDevCopilot(cfg *devConfig) error {
 	}
 
 	engine := newDevEngine(cfg.ModelID)
+
+	if err := engine.Initialize(ctx); err != nil {
+		return err
+	}
+
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if shutdownErr := engine.Shutdown(shutdownCtx); shutdownErr != nil && errOut != nil {
 			fprintf(errOut, "\n- ⚠️ Copilot engine shutdown error: %v\n", shutdownErr)
 		}
+		if shutdownErr := execution.ShutdownSharedClient(shutdownCtx); shutdownErr != nil && errOut != nil {
+			fprintf(errOut, "\n- ⚠️ Shared Copilot client shutdown error: %v\n", shutdownErr)
+		}
 	}()
 
-	stopSpinner := startDevSpinner(errOut, "Generating report with Copilot...")
-	defer stopSpinner()
-
-	triggerSpec, triggerErr := discoverTriggerSpec(sk.Frontmatter.Name)
+	triggerSpec, triggerErr := discoverTriggerSpec(sk.Frontmatter.Name, cfg.SkillDir)
 	if triggerErr != nil {
 		if errOut != nil {
 			fprintf(errOut, "⚠️  %s\n", "Failed to load trigger prompts: "+triggerErr.Error())
 		}
 		triggerSpec = nil
 	}
+
+	stopSpinner := startDevSpinner(errOut, "Generating report with Copilot...")
+	defer stopSpinner()
 
 	suggestions, err := getCopilotSuggestions(ctx, engine, skillPath, triggerSpec)
 	if err != nil {
@@ -98,16 +107,14 @@ func runDevCopilot(cfg *devConfig) error {
 	return nil
 }
 
-func discoverTriggerSpec(skillName string) (*trigger.TestSpec, error) {
-	evalDir := resolveWorkspaceEvalDir(skillName)
-	if evalDir == "" {
-		return nil, nil
+func discoverTriggerSpec(skillName, skillDir string) (*trigger.TestSpec, error) {
+	if evalDir := resolveWorkspaceEvalDir(skillName); evalDir != "" {
+		spec, err := trigger.Discover(evalDir)
+		if err != nil || spec != nil {
+			return spec, err
+		}
 	}
-	spec, err := trigger.Discover(evalDir)
-	if err != nil {
-		return nil, err
-	}
-	return spec, nil
+	return trigger.Discover(filepath.Join(skillDir, "tests"))
 }
 
 func resolveWorkspaceEvalDir(skillName string) string {
@@ -118,7 +125,11 @@ func resolveWorkspaceEvalDir(skillName string) string {
 	if err != nil {
 		return ""
 	}
-	ctx, err := workspace.DetectContext(wd)
+	cfg, err := projectconfig.Load(wd)
+	if err != nil {
+		cfg = projectconfig.New()
+	}
+	ctx, err := workspace.DetectContext(wd, workspace.WithSkillsDir(cfg.Paths.Skills), workspace.WithEvalsDir(cfg.Paths.Evals), workspace.WithEvalFile(cfg.Files.EvalFile))
 	if err != nil || ctx.Type == workspace.ContextNone {
 		return ""
 	}
@@ -144,10 +155,11 @@ func getCopilotSuggestions(ctx context.Context, engine execution.AgentEngine, sk
 		prompt.WriteString(formatTriggerExamples(triggerSpec))
 	}
 
-	res, err := engine.Execute(ctx, &execution.ExecutionRequest{
+	execCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	res, err := engine.Execute(execCtx, &execution.ExecutionRequest{
 		Message: prompt.String(),
-		Timeout: 120 * time.Second,
 	})
+	cancel()
 	if err != nil {
 		return "", fmt.Errorf("getting Copilot suggestions: %w", err)
 	}

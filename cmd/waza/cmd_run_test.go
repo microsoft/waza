@@ -2,25 +2,45 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/config"
+	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/executionisolation"
+	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/statistics"
+	"github.com/microsoft/waza/internal/webapi"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 // resetRunGlobals zeroes the package-level flag vars so prior tests don't leak.
 func resetRunGlobals() {
 	contextDir = ""
 	outputPath = ""
+	plannedOutputFiles = nil
 	outputDir = ""
 	verbose = false
 	transcriptDir = ""
@@ -28,6 +48,7 @@ func resetRunGlobals() {
 	tagFilters = nil
 	parallel = false
 	workers = 0
+	trials = 0
 	interpret = false
 	format = "default"
 	enableCache = false
@@ -41,6 +62,33 @@ func resetRunGlobals() {
 	noSummary = false
 	reporters = nil
 	suggestFlag = false
+	updateSnapshots = false
+	keepWorkspace = false
+	autoFileIssue = false
+	isolationRequestPath = ""
+	isolationHostPath = ""
+	isolationReportPath = ""
+	admittedIsolation = nil
+	pendingIsolationReport = nil
+	publishedIsolationReport = nil
+	otelExporter = ""
+	otelFile = ""
+	isolationProviders = executionisolation.DefaultProviders
+	autoIssueLookPathFn = exec.LookPath
+	autoIssueRunCommandFn = func(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error {
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		return cmd.Run()
+	}
+	autoIssueNowFn = time.Now
+	autoIssueGetenvFn = os.Getenv
+	newCopilotClientFn = nil
+	newBenchmarkRunner = func(cfg *config.EvalConfig, engine execution.AgentEngine, opts ...orchestration.RunnerOption) benchmarkRunner {
+		return orchestration.NewEvalRunner(cfg, engine, opts...)
+	}
+	shutdownSharedClientForRun = execution.ShutdownSharedClient
+	runSharedClientShutdownTimeout = 30 * time.Second
 }
 
 // helper creates a valid minimal eval spec YAML in a temp dir,
@@ -119,6 +167,7 @@ tasks:
 // ---------------------------------------------------------------------------
 
 func TestRunCommand_RequiresExactlyOneArg(t *testing.T) {
+	t.Chdir(isolatedCLITempDir(t))
 	tests := []struct {
 		name string
 		args []string
@@ -133,6 +182,9 @@ func TestRunCommand_RequiresExactlyOneArg(t *testing.T) {
 			cmd.SetArgs(tt.args)
 			err := cmd.Execute()
 			assert.Error(t, err, "expected error for args=%v", tt.args)
+			if len(tt.args) == 0 {
+				assert.ErrorContains(t, err, "no eval.yaml specified and workspace detection failed")
+			}
 		})
 	}
 }
@@ -158,6 +210,7 @@ func TestRunCommand_FlagsParsed(t *testing.T) {
 		"--context-dir", tmpCtx,
 		"--output", tmpOut,
 		"--verbose",
+		"--update-snapshots",
 	}))
 
 	val, err := cmd.Flags().GetString("context-dir")
@@ -171,6 +224,10 @@ func TestRunCommand_FlagsParsed(t *testing.T) {
 	boolVal, err := cmd.Flags().GetBool("verbose")
 	require.NoError(t, err)
 	assert.True(t, boolVal)
+
+	updateVal, err := cmd.Flags().GetBool("update-snapshots")
+	require.NoError(t, err)
+	assert.True(t, updateVal)
 }
 
 func TestRunCommand_ShortFlags(t *testing.T) {
@@ -306,6 +363,68 @@ func TestRunCommand_OutputJSON(t *testing.T) {
 	assert.Equal(t, "test-skill", result["skill"])
 }
 
+func TestRunCommand_GroupByTags(t *testing.T) {
+	resetRunGlobals()
+
+	dir := t.TempDir()
+	taskPath := filepath.Join(dir, "task.yaml")
+	require.NoError(t, os.WriteFile(taskPath, []byte(`id: smoke
+name: Smoke
+tags: [smoke]
+inputs:
+  prompt: "Reply DOGFOOD_OK."
+`), 0o644))
+
+	specPath := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(`schemaVersion: "2.0"
+name: grouping-repro
+scenario: synthetic-reply
+version: "1.0"
+config:
+  executor: mock
+  model: offline
+  trials_per_task: 1
+  timeout_seconds: 5
+  group_by: tags
+metrics:
+  - name: accuracy
+    weight: 1
+    threshold: 1
+tasks: ["task.yaml"]
+graders:
+  - type: text
+    name: response
+    config:
+      regex_match: ["(?s).+"]
+`), 0o644))
+
+	outFile := filepath.Join(dir, "result.json")
+	var output bytes.Buffer
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{specPath, "--output", outFile})
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+
+	require.NoError(t, cmd.Execute())
+	assert.Contains(t, output.String(), "RESULTS BY GROUP")
+	assert.Contains(t, output.String(), "smoke:")
+	assert.NotContains(t, output.String(), "unknown group_by")
+
+	data, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+	var outcome models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(data, &outcome))
+	require.Len(t, outcome.TestOutcomes, 1)
+	assert.Equal(t, "smoke", outcome.TestOutcomes[0].Group)
+	require.Len(t, outcome.Digest.Groups, 1)
+	assert.Equal(t, models.GroupStats{
+		Name:     "smoke",
+		Passed:   1,
+		Total:    1,
+		AvgScore: 1,
+	}, outcome.Digest.Groups[0])
+}
+
 func TestRunCommand_ReporterJUnit(t *testing.T) {
 	resetRunGlobals()
 
@@ -326,6 +445,59 @@ func TestRunCommand_ReporterJUnit(t *testing.T) {
 	assert.Contains(t, content, "<testsuite")
 	assert.Contains(t, content, "<testcase")
 	assert.Contains(t, content, "test-eval")
+}
+
+func TestRunCommand_ReporterJUnitGradingFailure(t *testing.T) {
+	for _, writeFailure := range []bool{false, true} {
+		t.Run(fmt.Sprintf("writeFailure=%t", writeFailure), func(t *testing.T) {
+			resetRunGlobals()
+			t.Cleanup(resetRunGlobals)
+			specPath := createTestSpec(t, "mock")
+			spec, err := os.ReadFile(specPath)
+			require.NoError(t, err)
+			spec = append(spec, []byte(`
+graders:
+  - type: text
+    name: must-contain-never-match
+    config:
+      regex_match:
+        - "NEVER_MATCH_VALUE_12345"
+`)...)
+			require.NoError(t, os.WriteFile(specPath, spec, 0o644))
+			dir := t.TempDir()
+			junitFile := filepath.Join(dir, "results.xml")
+			if writeFailure {
+				require.NoError(t, os.Mkdir(junitFile, 0o755))
+			}
+			outputFile := filepath.Join(dir, "results.json")
+			cmd := newRunCommand()
+			cmd.SetArgs([]string{specPath, "--output", outputFile, "--reporter", "junit:" + junitFile})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			err = cmd.Execute()
+			require.Error(t, err)
+			var failure *TestFailureError
+			require.ErrorAs(t, err, &failure)
+			assert.Contains(t, err.Error(), "benchmark completed:")
+			data, readErr := os.ReadFile(outputFile)
+			require.NoError(t, readErr)
+			var outcome models.EvaluationOutcome
+			require.NoError(t, json.Unmarshal(data, &outcome))
+			require.Len(t, outcome.TestOutcomes, 1)
+			assert.Equal(t, 1, outcome.Digest.Failed)
+			assert.Zero(t, outcome.Digest.Errors)
+			if writeFailure {
+				assert.Contains(t, err.Error(), "failed to write JUnit XML")
+				var pathErr *os.PathError
+				assert.ErrorAs(t, err, &pathErr)
+			} else {
+				data, readErr := os.ReadFile(junitFile)
+				require.NoError(t, readErr)
+				assert.Contains(t, string(data), "<failure")
+				assert.Contains(t, string(data), `name="Test Task"`)
+			}
+		})
+	}
 }
 
 func TestRunCommand_ReporterFlagParsed(t *testing.T) {
@@ -484,6 +656,53 @@ func TestRunCommand_ParallelFlagDefaultWorkers(t *testing.T) {
 	intVal, err := cmd.Flags().GetInt("workers")
 	require.NoError(t, err)
 	assert.Equal(t, 0, intVal, "workers should default to 0 (runner defaults to 4)")
+}
+
+func TestRunCommand_TrialsFlagParsed(t *testing.T) {
+	cmd := newRunCommand()
+	require.NoError(t, cmd.ParseFlags([]string{"--trials", "5"}))
+
+	intVal, err := cmd.Flags().GetInt("trials")
+	require.NoError(t, err)
+	assert.Equal(t, 5, intVal)
+}
+
+func TestRunCommand_TrialsFlagInvalidValue(t *testing.T) {
+	resetRunGlobals()
+
+	specPath := createTestSpec(t, "mock")
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{specPath, "--trials", "0"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--trials must be at least 1")
+}
+
+func TestRunCommand_TrialsOverridesSpec(t *testing.T) {
+	resetRunGlobals()
+
+	specPath := createTestSpec(t, "mock")
+	outFile := filepath.Join(t.TempDir(), "results.json")
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{specPath, "--trials", "3", "--output", outFile})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+
+	err := cmd.Execute()
+	require.NoError(t, err)
+
+	data, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+
+	var result models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(data, &result))
+	require.NotEmpty(t, result.TestOutcomes)
+	assert.Equal(t, 3, result.Setup.RunsPerTest)
+	assert.Len(t, result.TestOutcomes[0].Runs, 3)
+	assert.Equal(t, 3, result.TestOutcomes[0].Stats.TotalRuns)
 }
 
 func TestRunCommand_ParallelRunsMock(t *testing.T) {
@@ -755,6 +974,33 @@ func TestRunCommand_ModelFlagEdgeCases(t *testing.T) {
 			assert.Equal(t, tt.expected, vals)
 		})
 	}
+}
+
+func TestParseSnapshotUpdates_DirectTypedSlice(t *testing.T) {
+	input := []graders.SnapshotUpdate{
+		{Path: "a.txt", Snapshot: "expected/a.txt", Status: "updated", LinesChanged: 2},
+	}
+
+	updates, err := parseSnapshotUpdates(input)
+	require.NoError(t, err)
+	require.Len(t, updates, 1)
+	assert.Equal(t, "updated", updates[0].Status)
+}
+
+func TestParseSnapshotUpdates_JSONCompatibleShape(t *testing.T) {
+	input := []map[string]any{
+		{
+			"path":          "b.txt",
+			"snapshot":      "expected/b.txt",
+			"status":        "created",
+			"lines_changed": 1,
+		},
+	}
+
+	updates, err := parseSnapshotUpdates(input)
+	require.NoError(t, err)
+	require.Len(t, updates, 1)
+	assert.Equal(t, "created", updates[0].Status)
 }
 
 func TestRunCommand_ModelOverridesSpec(t *testing.T) {
@@ -1333,6 +1579,211 @@ func TestBuildOutputPath(t *testing.T) {
 	}
 }
 
+func TestTriageSummaryHeadline_PrefersBulletAndTruncates(t *testing.T) {
+	assert.Equal(t, "permission denied", triageSummaryHeadline("**Error Patterns:**\n- permission denied\n- timeout"))
+
+	longSummary := strings.Repeat("x", 170)
+	headline := triageSummaryHeadline(longSummary)
+	assert.Len(t, headline, 160)
+	assert.True(t, strings.HasSuffix(headline, "..."))
+}
+
+func TestTriageHighlights_CollectsFailureArtifactSummaries(t *testing.T) {
+	outcome := &models.EvaluationOutcome{
+		TestOutcomes: []models.TestOutcome{
+			{
+				DisplayName: "task-a",
+				Runs: []models.RunResult{
+					{
+						RunNumber: 1,
+						FailureArtifacts: &models.FailureArtifacts{
+							TriageSummary: "**Error Patterns:**\n- timeout",
+						},
+					},
+				},
+			},
+			{
+				DisplayName: "task-b",
+				Runs: []models.RunResult{
+					{
+						RunNumber: 2,
+					},
+				},
+			},
+		},
+	}
+
+	highlights := triageHighlights(outcome)
+	require.Equal(t, []string{"task-a (run 1): timeout"}, highlights)
+}
+
+func TestBuildAutoIssueReport(t *testing.T) {
+	now := time.Date(2026, 1, 10, 8, 30, 0, 0, time.UTC)
+	skillResults := []skillRunResult{
+		{
+			skillName: "code-explainer",
+			outcomes: []modelResult{
+				{
+					modelID: "gpt-4o",
+					outcome: &models.EvaluationOutcome{
+						BenchName: "weekly-regression",
+						Setup:     models.OutcomeSetup{ModelID: "gpt-4o"},
+						Digest:    models.OutcomeDigest{Failed: 1, Errors: 0},
+						TestOutcomes: []models.TestOutcome{
+							{
+								DisplayName: "missing-fixtures",
+								Status:      models.StatusFailed,
+								Runs: []models.RunResult{
+									{
+										RunNumber: 1,
+										FailureArtifacts: &models.FailureArtifacts{
+											TriageSummary: "**Recommendations:**\n- Ensure all required files/fixtures are in the context directory\n",
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	report, ok := buildAutoIssueReport(skillResults, now)
+	require.True(t, ok)
+	assert.Contains(t, report.Marker, "waza-auto-triage:")
+	assert.Equal(t, "Waza auto-triage: failures in weekly-regression", report.Title)
+	assert.Contains(t, report.Body, "**Failed tests:** 1")
+	assert.Contains(t, report.Body, "**Failing runs with artifacts:** 1")
+	assert.Contains(t, report.Body, "- missing-fixtures")
+	assert.Contains(t, report.Body, "- Ensure all required files/fixtures are in the context directory")
+	assert.Contains(t, report.Comment, "### New Waza regression signal")
+
+	report, ok = buildAutoIssueReport([]skillRunResult{
+		{
+			outcomes: []modelResult{
+				{
+					outcome: &models.EvaluationOutcome{Digest: models.OutcomeDigest{Failed: 0, Errors: 0}},
+				},
+			},
+		},
+	}, now)
+	assert.False(t, ok)
+	assert.Equal(t, autoIssueReport{}, report)
+}
+
+func TestMaybeAutoFileIssue_CreatesAndUpdatesIssues(t *testing.T) {
+	makeResults := func() []skillRunResult {
+		return []skillRunResult{
+			{
+				skillName: "code-explainer",
+				outcomes: []modelResult{
+					{
+						outcome: &models.EvaluationOutcome{
+							BenchName: "weekly-regression",
+							Setup:     models.OutcomeSetup{ModelID: "gpt-4o"},
+							Digest:    models.OutcomeDigest{Failed: 1, Errors: 0},
+							TestOutcomes: []models.TestOutcome{
+								{
+									DisplayName: "task-a",
+									Status:      models.StatusFailed,
+									Runs: []models.RunResult{
+										{
+											RunNumber: 1,
+											FailureArtifacts: &models.FailureArtifacts{
+												TriageSummary: "**Recommendations:**\n- Review execution logs for detailed failure analysis\n",
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	origLookPath := autoIssueLookPathFn
+	origRunCommand := autoIssueRunCommandFn
+	origNow := autoIssueNowFn
+	origGetenv := autoIssueGetenvFn
+	origAutoFileIssue := autoFileIssue
+	defer func() {
+		autoIssueLookPathFn = origLookPath
+		autoIssueRunCommandFn = origRunCommand
+		autoIssueNowFn = origNow
+		autoIssueGetenvFn = origGetenv
+		autoFileIssue = origAutoFileIssue
+	}()
+
+	autoFileIssue = true
+	autoIssueNowFn = func() time.Time { return time.Date(2026, 1, 10, 8, 30, 0, 0, time.UTC) }
+	autoIssueGetenvFn = func(key string) string {
+		if key == "GITHUB_REPOSITORY" {
+			return "microsoft/waza"
+		}
+		return ""
+	}
+	autoIssueLookPathFn = func(file string) (string, error) { return "/usr/bin/gh", nil }
+
+	t.Run("creates issue when none exists", func(t *testing.T) {
+		var listCalls, createCalls int
+		autoIssueRunCommandFn = func(_ context.Context, _ string, args []string, stdout, _ io.Writer) error {
+			switch {
+			case len(args) >= 2 && args[0] == "issue" && args[1] == "list":
+				listCalls++
+				_, _ = io.WriteString(stdout, "[]")
+				return nil
+			case len(args) >= 2 && args[0] == "issue" && args[1] == "create":
+				createCalls++
+				return nil
+			default:
+				return fmt.Errorf("unexpected gh args: %v", args)
+			}
+		}
+
+		cmd := &cobra.Command{}
+		cmd.SetContext(context.Background())
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(io.Discard)
+		maybeAutoFileIssue(cmd, makeResults())
+
+		assert.Equal(t, 1, listCalls)
+		assert.Equal(t, 1, createCalls)
+		assert.Contains(t, out.String(), "Auto-file issue: created follow-up issue")
+	})
+
+	t.Run("updates issue when marker exists", func(t *testing.T) {
+		var listCalls, commentCalls int
+		autoIssueRunCommandFn = func(_ context.Context, _ string, args []string, stdout, _ io.Writer) error {
+			switch {
+			case len(args) >= 2 && args[0] == "issue" && args[1] == "list":
+				listCalls++
+				_, _ = io.WriteString(stdout, `[{"number":42}]`)
+				return nil
+			case len(args) >= 2 && args[0] == "issue" && args[1] == "comment":
+				commentCalls++
+				return nil
+			default:
+				return fmt.Errorf("unexpected gh args: %v", args)
+			}
+		}
+
+		cmd := &cobra.Command{}
+		cmd.SetContext(context.Background())
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(io.Discard)
+		maybeAutoFileIssue(cmd, makeResults())
+
+		assert.Equal(t, 1, listCalls)
+		assert.Equal(t, 1, commentCalls)
+		assert.Contains(t, out.String(), "Auto-file issue: updated #42")
+	})
+}
+
 // ---------------------------------------------------------------------------
 // Multi-skill output integration test
 // ---------------------------------------------------------------------------
@@ -1685,7 +2136,7 @@ tasks:
 	// Run skill 1 with multi-model
 	modelOverrides = []string{"gpt-4o", "claude-sonnet"}
 
-	outcomes1, err := runCommandForSpec(nil, skillSpecPath{specPath: eval1, skillName: "code-explainer"})
+	outcomes1, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: eval1, skillName: "code-explainer"}, []string{})
 	if err != nil {
 		var testErr *TestFailureError
 		if !errors.As(err, &testErr) {
@@ -1698,7 +2149,7 @@ tasks:
 	})
 
 	// Run skill 2 with multi-model
-	outcomes2, err := runCommandForSpec(nil, skillSpecPath{specPath: eval2, skillName: "sql-generator"})
+	outcomes2, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: eval2, skillName: "sql-generator"}, []string{})
 	if err != nil {
 		var testErr *TestFailureError
 		if !errors.As(err, &testErr) {
@@ -1823,8 +2274,103 @@ func TestRunCommand_OutputDirMutualExclusion(t *testing.T) {
 	assert.Contains(t, err.Error(), "--output and --output-dir are mutually exclusive")
 }
 
+func TestRunCommand_OutputDirSingleSkill(t *testing.T) {
+	resetRunGlobals()
+	defer resetRunGlobals()
+
+	specPath := createTestSpec(t, "mock")
+	outDir := filepath.Join(t.TempDir(), "results")
+
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{specPath, "--output-dir", outDir})
+
+	err := cmd.Execute()
+	require.NoError(t, err)
+
+	// Find a timestamped subdirectory (e.g. 2025-06-15T103045.000)
+	entries, err := os.ReadDir(outDir)
+	require.NoError(t, err)
+
+	var runDir string
+	for _, e := range entries {
+		if e.IsDir() && len(e.Name()) >= len("2006-01-02T150405") {
+			if _, terr := time.Parse("2006-01-02T150405", e.Name()[:len("2006-01-02T150405")]); terr == nil {
+				runDir = filepath.Join(outDir, e.Name())
+				break
+			}
+		}
+	}
+	require.NotEmpty(t, runDir, "expected a timestamped subdirectory in --output-dir")
+
+	// Find and validate the JSON result file inside the timestamped subdirectory
+	runEntries, err := os.ReadDir(runDir)
+	require.NoError(t, err)
+	require.NotEmpty(t, runEntries, "expected output files in run subdirectory")
+
+	var found bool
+	for _, e := range runEntries {
+		if filepath.Ext(e.Name()) == ".json" {
+			data, err := os.ReadFile(filepath.Join(runDir, e.Name()))
+			require.NoError(t, err)
+			var outcome models.EvaluationOutcome
+			require.NoError(t, json.Unmarshal(data, &outcome))
+			assert.Equal(t, "test-eval", outcome.BenchName)
+			found = true
+		}
+	}
+	assert.True(t, found, "expected at least one .json result in run subdirectory")
+}
+
+func TestRunCommand_MultiModelOutputHasDistinctDashboardRuns(t *testing.T) {
+	resetRunGlobals()
+	defer resetRunGlobals()
+
+	fixedTime := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	newBenchmarkRunner = func(cfg *config.EvalConfig, engine execution.AgentEngine, opts ...orchestration.RunnerOption) benchmarkRunner {
+		opts = append(opts, orchestration.WithClock(func() time.Time {
+			return fixedTime
+		}))
+		return orchestration.NewEvalRunner(cfg, engine, opts...)
+	}
+
+	specPath := createTestSpec(t, "mock")
+	outDir := filepath.Join(t.TempDir(), "results")
+
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{
+		specPath,
+		"--model", "model-a",
+		"--model", "model-b",
+		"--output-dir", outDir,
+	})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	require.NoError(t, cmd.Execute())
+
+	store := webapi.NewFileStore(outDir)
+	handler := webapi.NewHandlers(store)
+	request := httptest.NewRequest(http.MethodGet, "/api/runs", nil)
+	response := httptest.NewRecorder()
+	handler.HandleRuns(response, request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+
+	var runs []webapi.RunSummary
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&runs))
+	require.Len(t, runs, 2)
+
+	runIDs := map[string]struct{}{}
+	models := map[string]struct{}{}
+	for _, run := range runs {
+		runIDs[run.ID] = struct{}{}
+		models[run.Model] = struct{}{}
+	}
+	require.Len(t, runIDs, 2, "each model result must retain a distinct dashboard identity")
+	require.Equal(t, map[string]struct{}{"model-a": {}, "model-b": {}}, models)
+}
+
 func TestWriteOutputDir_SingleSkill(t *testing.T) {
 	dir := t.TempDir()
+	fixedTime := time.Date(2025, 6, 15, 10, 30, 45, 0, time.UTC)
 
 	// Single skill with single model
 	results := []skillRunResult{
@@ -1844,11 +2390,14 @@ func TestWriteOutputDir_SingleSkill(t *testing.T) {
 		},
 	}
 
-	err := writeOutputDir(dir, results)
+	err := writeOutputDirAt(dir, results, fixedTime)
 	require.NoError(t, err)
 
-	// Single-skill mode: files written directly to output dir
-	resultPath := filepath.Join(dir, "gpt-4o.json")
+	// Single-skill mode: files written inside timestamped run directory
+	runDir := filepath.Join(dir, "2025-06-15T103045.000")
+	assert.DirExists(t, runDir)
+
+	resultPath := filepath.Join(runDir, "gpt-4o.json")
 	assert.FileExists(t, resultPath)
 
 	// Verify JSON content
@@ -1862,6 +2411,7 @@ func TestWriteOutputDir_SingleSkill(t *testing.T) {
 
 func TestWriteOutputDir_MultiSkill(t *testing.T) {
 	dir := t.TempDir()
+	fixedTime := time.Date(2025, 6, 15, 10, 30, 45, 0, time.UTC)
 
 	// Multi-skill with multiple models
 	results := []skillRunResult{
@@ -1895,12 +2445,13 @@ func TestWriteOutputDir_MultiSkill(t *testing.T) {
 		},
 	}
 
-	err := writeOutputDir(dir, results)
+	err := writeOutputDirAt(dir, results, fixedTime)
 	require.NoError(t, err)
 
-	// Multi-skill mode: subdirectories created per skill
-	explainerDir := filepath.Join(dir, "code-explainer")
-	reviewerDir := filepath.Join(dir, "code-reviewer")
+	// Multi-skill mode: timestamped run dir with skill subdirectories
+	runDir := filepath.Join(dir, "2025-06-15T103045.000")
+	explainerDir := filepath.Join(runDir, "code-explainer")
+	reviewerDir := filepath.Join(runDir, "code-reviewer")
 
 	assert.DirExists(t, explainerDir)
 	assert.DirExists(t, reviewerDir)
@@ -1921,6 +2472,7 @@ func TestWriteOutputDir_MultiSkill(t *testing.T) {
 
 func TestWriteOutputDir_SanitizesPaths(t *testing.T) {
 	dir := t.TempDir()
+	fixedTime := time.Date(2025, 6, 15, 10, 30, 45, 0, time.UTC)
 
 	// Skill and model names with special chars
 	// Multi-skill to test subdirectory creation
@@ -1949,16 +2501,49 @@ func TestWriteOutputDir_SanitizesPaths(t *testing.T) {
 		},
 	}
 
-	err := writeOutputDir(dir, results)
+	err := writeOutputDirAt(dir, results, fixedTime)
 	require.NoError(t, err)
 
-	// Paths should be sanitized
-	explainerDir := filepath.Join(dir, "code-explainer")
-	reviewerDir := filepath.Join(dir, "code-reviewer")
+	// Paths should be sanitized, inside timestamped run dir
+	runDir := filepath.Join(dir, "2025-06-15T103045.000")
+	explainerDir := filepath.Join(runDir, "code-explainer")
+	reviewerDir := filepath.Join(runDir, "code-reviewer")
 	assert.DirExists(t, explainerDir)
 	assert.DirExists(t, reviewerDir)
 	assert.FileExists(t, filepath.Join(explainerDir, "gpt-4o-latest.json"))
 	assert.FileExists(t, filepath.Join(reviewerDir, "claude-sonnet.json"))
+}
+
+func TestWriteOutputDir_RepeatRunsDoNotCollide(t *testing.T) {
+	dir := t.TempDir()
+
+	results := []skillRunResult{
+		{
+			skillName: "code-explainer",
+			outcomes: []modelResult{
+				{
+					modelID: "gpt-4o",
+					outcome: &models.EvaluationOutcome{
+						Digest: models.OutcomeDigest{TotalTests: 3, Succeeded: 2},
+					},
+				},
+			},
+		},
+	}
+
+	t1 := time.Date(2025, 6, 15, 10, 30, 45, 0, time.UTC)
+	t2 := time.Date(2025, 6, 15, 11, 0, 0, 0, time.UTC)
+
+	require.NoError(t, writeOutputDirAt(dir, results, t1))
+	require.NoError(t, writeOutputDirAt(dir, results, t2))
+
+	// Both timestamped subdirectories should exist independently
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 2, "expected two timestamped subdirectories")
+
+	assert.FileExists(t, filepath.Join(dir, "2025-06-15T103045.000", "gpt-4o.json"))
+	assert.FileExists(t, filepath.Join(dir, "2025-06-15T110000.000", "gpt-4o.json"))
 }
 
 // ---------------------------------------------------------------------------
@@ -2008,17 +2593,14 @@ tasks:
 	require.NoError(t, os.WriteFile(specPath, []byte(spec), 0o644))
 
 	// Change to dir so projectconfig.Load(".") finds .waza.yaml
-	origDir, err := os.Getwd()
-	require.NoError(t, err)
-	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) })
+	t.Chdir(dir)
 
 	cmd := newRunCommand()
 	cmd.SetArgs([]string{specPath})
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 
-	err = cmd.Execute()
+	err := cmd.Execute()
 	assert.NoError(t, err)
 
 	// After execution, the globals should have been set from .waza.yaml
@@ -2074,10 +2656,7 @@ tasks:
 	require.NoError(t, os.WriteFile(specPath, []byte(spec), 0o644))
 
 	// Change to dir so projectconfig.Load(".") finds .waza.yaml
-	origDir, err := os.Getwd()
-	require.NoError(t, err)
-	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) })
+	t.Chdir(dir)
 
 	cmd := newRunCommand()
 	// Explicitly set CLI flags that should override .waza.yaml
@@ -2090,7 +2669,7 @@ tasks:
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 
-	err = cmd.Execute()
+	err := cmd.Execute()
 	assert.NoError(t, err)
 
 	// CLI flags should override .waza.yaml values
@@ -2103,4 +2682,285 @@ tasks:
 	assert.True(t, enableCache, "cache should be enabled from .waza.yaml (not overridden)")
 	assert.True(t, verbose, "verbose should be true from .waza.yaml (not overridden)")
 	assert.True(t, sessionLog, "session-log should be true from .waza.yaml (not overridden)")
+}
+
+func TestRunCommandForSpec_NilCmd_OverridesTrials(t *testing.T) {
+	resetRunGlobals()
+
+	// Setup
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "eval.yaml")
+	taskPath := filepath.Join(tmp, "task.yaml")
+
+	// Create task file
+	require.NoError(t, os.WriteFile(taskPath, []byte(`
+id: t1
+name: test-task
+inputs:
+  prompt: test
+`), 0644))
+
+	// Create spec file pointing to task file
+	specYAML := fmt.Sprintf(`
+name: test-spec
+skill: test-skill
+version: 1.0.0
+config:
+  trials_per_task: 1
+  timeout_seconds: 10
+  executor: mock
+  model: mock-model
+tasks:
+  - %s
+graders:
+  - type: text
+    name: check
+metrics: []
+`, filepath.Base(taskPath))
+
+	require.NoError(t, os.WriteFile(specPath, []byte(specYAML), 0644))
+
+	// Set flags
+	trials = 3
+	outputPath = ""
+	contextDir = tmp // Use temp dir so task.yaml is found
+	format = "default"
+
+	// Call
+	results, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: specPath}, nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.NotNil(t, results[0].outcome)
+
+	// Check overrides
+	require.Len(t, results[0].outcome.TestOutcomes, 1)
+	assert.Len(t, results[0].outcome.TestOutcomes[0].Runs, 3)
+}
+
+func TestRun_Skills_RunAtRoot_NoArgs(t *testing.T) {
+	resetRunGlobals()
+	evals, skills := testWazaRun(t, "", []string{})
+	require.Equal(t, []string{"eval-a", "eval-b"}, evals)
+	require.Equal(t, []string{"root", "test-skill-a", "test-skill-b"}, skills)
+}
+
+func TestRun_Skills_RunAtRoot_SpecificEval(t *testing.T) {
+	resetRunGlobals()
+	evals, skills := testWazaRun(t, "", []string{".github/evals/test-skill-a/eval.yaml"})
+	require.Equal(t, []string{"eval-a"}, evals)
+	require.Equal(t, []string{"root", "test-skill-a", "test-skill-b"}, skills)
+}
+
+func TestRun_Skills_RunInsideSkillFolder(t *testing.T) {
+	resetRunGlobals()
+
+	for _, td := range [][]string{
+		{filepath.Join(".github", "skills", "test-skill-a"), "eval-a"},
+		{filepath.Join(".github", "skills", "test-skill-b"), "eval-b"},
+	} {
+		t.Run(fmt.Sprintf("cwd=%s", td[0]), func(t *testing.T) {
+			evals, skills := testWazaRun(t, td[0], []string{})
+			require.Equal(t, []string{td[1]}, evals)
+			require.Equal(t, []string{"test-skill-a", "test-skill-b"}, skills)
+		})
+	}
+}
+
+func TestRun_Skills_RunAtSkillRoot(t *testing.T) {
+	resetRunGlobals()
+
+	evals, skills := testWazaRun(t, filepath.Join(".github", "skills"), []string{})
+	require.Equal(t, []string{"eval-a", "eval-b"}, evals)
+	require.Equal(t, []string{"skills", "test-skill-a", "test-skill-b"}, skills)
+
+}
+
+func TestRun_Skills_RunAtEvalsRoot(t *testing.T) {
+	resetRunGlobals()
+
+	evals, skills := testWazaRun(t, filepath.Join(".github", "evals"), []string{})
+	require.Equal(t, []string{"eval-a", "eval-b"}, evals)
+	require.Equal(t, []string{"evals", "test-skill-a", "test-skill-b"}, skills)
+}
+
+func TestRun_Skills_RunInsideEvalFolder(t *testing.T) {
+	resetRunGlobals()
+
+	for _, td := range [][]string{
+		{filepath.Join(".github", "evals", "test-skill-a"), "eval-a"},
+		{filepath.Join(".github", "evals", "test-skill-b"), "eval-b"},
+	} {
+		t.Run(fmt.Sprintf("cwd=%s", td[0]), func(t *testing.T) {
+			evals, skills := testWazaRun(t, td[0], []string{"eval.yaml"})
+			require.Equal(t, []string{td[1]}, evals)
+			require.Equal(t, []string{"test-skill-a", "test-skill-b"}, skills)
+		})
+	}
+}
+
+func mustCreateFiles(t *testing.T) string {
+	tmp := t.TempDir()
+	tmp = filepath.Join(tmp, "root")
+
+	err := os.Mkdir(tmp, 0755)
+	require.NoError(t, err)
+
+	destFS := os.DirFS("testdata/run/eval-skill-search")
+
+	err = os.CopyFS(tmp, destFS)
+	require.NoError(t, err)
+
+	return tmp
+}
+
+func testWazaRun(t *testing.T, cwd string, args []string) (evalNames []string, skillsLoaded []string) {
+	tmp := mustCreateFiles(t)
+
+	cwd = filepath.Join(tmp, cwd)
+
+	// This helper derives which evals were selected by inspecting EvaluationOutcome.BenchName in the output folder.
+	ctrl := gomock.NewController(t)
+
+	newCopilotClientFn = func(clientOptions *copilot.ClientOptions) execution.CopilotClient {
+		client := newClientMock(ctrl)
+		sess := newSessionMock(ctrl)
+
+		// currently, each run of an eval spec requires us a new copilot engine.
+		client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, config *copilot.CreateSessionOptions) (execution.CopilotSession, error) {
+			require.NotEmpty(t, config.Skills.Directories, "all of our tests expect some skills to be found")
+
+			for _, sp := range config.Skills.Directories {
+				skillsLoaded = append(skillsLoaded, filepath.Base(sp))
+			}
+
+			return sess, nil
+		}).AnyTimes()
+
+		sessionIDCounter := &atomic.Int32{}
+
+		sess.EXPECT().SessionID().DoAndReturn(func() string {
+			id := sessionIDCounter.Add(1)
+			return fmt.Sprintf("ID: %d", id)
+		}).AnyTimes()
+		sess.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).AnyTimes()
+		sess.EXPECT().On(gomock.Any()).Return(func() {}).AnyTimes()
+		sess.EXPECT().Disconnect().AnyTimes()
+		client.EXPECT().DeleteSession(gomock.Any(), gomock.Any()).AnyTimes()
+
+		return client
+	}
+
+	t.Chdir(cwd)
+
+	cmd := newRunCommand()
+
+	outputFolder := filepath.Join(tmp, "output")
+	args = append(args, "--output-dir", outputFolder)
+	cmd.SetArgs(args)
+
+	err := cmd.Execute()
+	require.NoError(t, err)
+
+	evalNamesMap := map[string]bool{}
+
+	err = filepath.WalkDir(outputFolder, func(path string, d fs.DirEntry, err error) error {
+		require.NoError(t, err)
+
+		if filepath.Ext(d.Name()) != ".json" {
+			return nil
+		}
+
+		var eo *models.EvaluationOutcome
+
+		// deserialize, uniqify the names, and use that to validate which skills were invoked.
+		jsonBytes, err := os.ReadFile(path)
+		require.NoError(t, err)
+
+		err = json.Unmarshal(jsonBytes, &eo)
+		require.NoError(t, err)
+
+		// ex: "eval-a"
+		evalNamesMap[eo.BenchName] = true
+		return nil
+	})
+	require.NoError(t, err)
+
+	sort.Strings(skillsLoaded)
+
+	return slices.Sorted(maps.Keys(evalNamesMap)), slices.Compact(skillsLoaded)
+}
+
+func TestFormatPassHatK(t *testing.T) {
+	assert.Equal(t, "pass^1=83%  pass^2=71%  pass^3=62%", formatPassHatK([]float64{0.8333, 0.7083, 0.625}))
+	assert.Empty(t, formatPassHatK(nil))
+}
+
+func TestPrintSummary_PartialReliabilityCurve(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		curve []float64
+		want  string
+	}{
+		{"absent", nil, ""},
+		{"empty", []float64{}, ""},
+		{"single-recorded-zero", []float64{0}, "Reliability:    pass^1=0%"},
+		{"single-recorded-estimate", []float64{5.0 / 6.0}, "Reliability:    pass^1=83%"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outcome := &models.EvaluationOutcome{
+				Digest: models.OutcomeDigest{Statistics: &models.StatisticalSummary{PassHatK: tc.curve}},
+			}
+			var output bytes.Buffer
+			require.NoError(t, printSummary(&output, outcome))
+			out := output.String()
+			if tc.want == "" {
+				assert.NotContains(t, out, "Reliability:")
+			} else {
+				assert.Contains(t, out, tc.want)
+				assert.NotContains(t, out, "pass^2=")
+			}
+		})
+	}
+}
+
+func TestPrintSummary_ReportsPassRateIntervalsAndReliability(t *testing.T) {
+	outcome := &models.EvaluationOutcome{
+		Digest: models.OutcomeDigest{
+			TotalTests: 2, Succeeded: 1, Failed: 1, SuccessRate: 0.5,
+			Statistics: &models.StatisticalSummary{
+				SuccessRateCI: new(statistics.WilsonCI(1, 2, 0.95)),
+				PassHatK:      []float64{0.6667, 0.5, 0.5},
+			},
+		},
+		TestOutcomes: []models.TestOutcome{{
+			DisplayName: "flaky-task",
+			Status:      models.StatusFailed,
+			Stats: &models.TestStats{
+				PassRate:   2.0 / 3.0,
+				PassRateCI: new(statistics.WilsonCI(2, 3, 0.95)),
+			},
+		}},
+	}
+
+	var output bytes.Buffer
+	require.NoError(t, printSummary(&output, outcome))
+	out := output.String()
+
+	assert.Contains(t, out, "Success CI95:   [9.5%, 90.5%]")
+	assert.Contains(t, out, "Reliability:    pass^1=67%  pass^2=50%  pass^3=50%")
+	assert.Contains(t, out, "pass_rate=66.7% [CI95 21-94%]")
+}
+
+func TestPrintSummary_OmitsIntervalMissingFromOlderResults(t *testing.T) {
+	// Results written before schema 1.5 have summary statistics but no success_rate_ci.
+	outcome := &models.EvaluationOutcome{
+		Digest: models.OutcomeDigest{TotalTests: 2, Statistics: &models.StatisticalSummary{}},
+	}
+
+	var output bytes.Buffer
+	require.NoError(t, printSummary(&output, outcome))
+	out := output.String()
+
+	assert.NotContains(t, out, "Success CI95")
+	assert.NotContains(t, out, "Reliability")
 }

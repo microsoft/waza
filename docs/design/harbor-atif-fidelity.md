@@ -35,7 +35,7 @@ flowchart LR
 Harbor sources below are pinned to
 [`e4268312d95b1b69734bfe9c74bea21be1ba4858`](https://github.com/laude-institute/harbor/tree/e4268312d95b1b69734bfe9c74bea21be1ba4858).
 Waza behavior was inspected at
-[`a91317ebc5db43b1823220ab3dcd890096695207`](https://github.com/microsoft/waza/tree/a91317ebc5db43b1823220ab3dcd890096695207).
+[`b767170ab49ebf744630058322e4a5270202bf2d`](https://github.com/microsoft/waza/tree/b767170ab49ebf744630058322e4a5270202bf2d).
 
 Authoritative Harbor references:
 

@@ -1,6 +1,5 @@
 import { test, expect } from "@playwright/test";
 import { mockAllAPIs, mockEmptyAPIs } from "./helpers/api-mock";
-import { SUMMARY, RUNS } from "./fixtures/mock-data";
 
 test.describe("Dashboard", () => {
   test("page loads and shows waza branding in nav", async ({ page }) => {
@@ -23,7 +22,8 @@ test.describe("Dashboard", () => {
     await expect(cards.getByText("Total Tasks")).toBeVisible();
     await expect(cards.getByText("Pass Rate")).toBeVisible();
     await expect(cards.getByText("Avg Tokens")).toBeVisible();
-    await expect(cards.getByText("Avg Cost")).toBeVisible();
+    await expect(cards.getByText("Avg AI Credits")).toBeVisible();
+    await expect(cards.getByText(/Cost/)).toHaveCount(0);
     await expect(cards.getByText("Avg Duration")).toBeVisible();
   });
 
@@ -42,8 +42,12 @@ test.describe("Dashboard", () => {
     await expect(cards.getByText("85%")).toBeVisible();
     // avgTokens: 15230 → "15.2K"
     await expect(cards.getByText("15.2K")).toBeVisible();
-    // avgCost: 1.47 → "$1.47"
-    await expect(cards.getByText("$1.47")).toBeVisible();
+    // avgAICredits: 3.25 → "3.25" (scoped to the Avg AI Credits card).
+    const avgCreditsCard = cards
+      .locator("div")
+      .filter({ hasText: /^Avg AI Credits$/ })
+      .locator("..");
+    await expect(avgCreditsCard).toContainText("3.25");
     // avgDuration: 42s → "42s"
     await expect(cards.getByText("42s")).toBeVisible();
   });
@@ -72,6 +76,24 @@ test.describe("Runs Table", () => {
     await expect(page.getByText("code-explainer")).toBeVisible();
     await expect(page.getByText("skill-checker")).toBeVisible();
     await expect(page.getByText("doc-writer")).toBeVisible();
+  });
+
+  test("AI Credits column renders values and an unavailable state", async ({
+    page,
+  }) => {
+    await mockAllAPIs(page);
+    await page.goto("/");
+
+    await expect(page.getByText("code-explainer")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "AI Credits", exact: true }),
+    ).toBeVisible();
+
+    // RUNS fixture: aiCredits = 2.5, 4.75, and run-003 has none (legacy artifact).
+    const tbody = page.locator("tbody");
+    await expect(tbody.getByText("2.50", { exact: true })).toBeVisible();
+    await expect(tbody.getByText("4.75", { exact: true })).toBeVisible();
+    await expect(tbody.getByText("—", { exact: true }).first()).toBeVisible();
   });
 
   test("column sorting works", async ({ page }) => {

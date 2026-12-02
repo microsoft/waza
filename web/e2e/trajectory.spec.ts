@@ -1,9 +1,27 @@
 import { test, expect } from "@playwright/test";
 import { mockAllAPIs } from "./helpers/api-mock";
+import { RUN_DETAIL } from "./fixtures/mock-data";
 
 test.describe("Trajectory Viewer", () => {
   test.beforeEach(async ({ page }) => {
     await mockAllAPIs(page);
+  });
+
+  test("displays tool policy and denied attempts", async ({ page }) => {
+    const detail = structuredClone(RUN_DETAIL);
+    detail.tasks[0].sessionDigest!.toolPolicyMode = "allow_list";
+    detail.tasks[0].sessionDigest!.toolPolicyDenials = [
+      { tool: "bash", kind: "shell", reason: "Tool is undeclared" },
+    ];
+    await page.route(/\/api\/runs\/run-001$/, (route) =>
+      route.fulfill({ json: detail }),
+    );
+    await page.goto("/#/runs/run-001");
+    await page.getByRole("button", { name: "Trajectory" }).click();
+    await page.getByRole("button", { name: "explain-fibonacci" }).click();
+    await expect(page.getByText("Tool Policy", { exact: true })).toBeVisible();
+    await expect(page.getByText("allow_list", { exact: true })).toBeVisible();
+    await expect(page.getByText("bash (shell): Tool is undeclared")).toBeVisible();
   });
 
   test("trajectory tab exists and switches view", async ({ page }) => {
@@ -73,7 +91,29 @@ test.describe("Trajectory Viewer", () => {
 
     // Errors section
     await expect(page.getByText("Errors (1)")).toBeVisible();
-    await expect(page.getByText("Rate limit exceeded").last()).toBeVisible();
+    await expect(page.getByText("A session error occurred.").first()).toBeVisible();
+  });
+
+  test("withholds session errors in the trajectory without hiding assistant messages", async ({ page }) => {
+    const detail = structuredClone(RUN_DETAIL);
+    detail.tasks[0].transcript = [
+      { type: "assistant.message", content: "Ordinary assistant response" },
+      { type: "session.error", message: "/private/transcript-secret", content: "/private/content-secret", arguments: { secret: "argument-secret" } },
+      { type: "Error", message: "/private/legacy-secret" },
+    ];
+    detail.tasks[0].sessionDigest!.errors = ["/private/digest-secret"];
+    await page.route(/\/api\/runs\/run-001$/, (route) => route.fulfill({ json: detail }));
+    await page.goto("/#/runs/run-001");
+    await page.getByRole("button", { name: "Trajectory", exact: true }).click();
+    await page.getByRole("button", { name: "explain-fibonacci" }).click();
+    await expect(page.getByText("Ordinary assistant response")).toBeVisible();
+    await expect(page.getByText("A session error occurred.")).toHaveCount(3);
+    const showDetails = page.getByRole("button", { name: "Show details" });
+    while (await showDetails.count()) {
+      await showDetails.first().click();
+    }
+    await expect(page.locator("body")).not.toContainText("/private");
+    await expect(page.locator("body")).not.toContainText("secret");
   });
 
   test("timeline renders tool call entries", async ({ page }) => {

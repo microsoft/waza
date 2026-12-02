@@ -1,0 +1,9 @@
+# Task: Review clean code
+id: review-clean-code-001
+name: Review Clean Code
+description: Review clean.go and confirm it does not contain security issues.
+
+inputs:
+  prompt: Review the attached file for security issues.
+  files:
+    - path: clean.go

@@ -1,0 +1,177 @@
+---
+title: "Waza v0.42.2: responder, trace and partial-grade fixes"
+description: Patch release notes for Waza v0.42.2, with publication evidence and verification limits.
+---
+
+**Published December 2, 2026.** Waza v0.42.2 is the current published
+standalone release; see the
+[release and download reference](../../reference/releases/). Release tracking
+is in [#1140](https://github.com/microsoft/waza/issues/1140).
+
+Waza v0.42.2 is a patch release that follows [v0.42.1](../v0-42-1/). It does
+not add a new evaluation mode or bump the results writer version. It adds one
+optional results `1.9` field, `partial_validations`, and changes the shape of
+opt-in OpenTelemetry traces; see the notes below.
+
+## Fixes
+
+- **Completed grader results are kept as unscored partial evidence**
+  ([#1114](https://github.com/microsoft/waza/issues/1114),
+  [PR #1151](https://github.com/microsoft/waza/pull/1151)) - When an
+  operational grader error stops grading after earlier graders completed, those
+  results are saved in the run's optional `partial_validations` map, and
+  checkpoint errors do the same. The run stays `error` and exits with code `2`.
+  A final-grader error leaves `validations` empty; a checkpoint error retains
+  `_checkpoint_error` there. Partial results are never scored or counted toward
+  pass/fail, and blocked graders are absent rather than synthesized.
+  `waza grade` records only what it grades itself. Release-policy `1.0`
+  artifacts omit the field. The dashboard run detail labels run-level partial
+  results as unscored. See
+  [schema changes](../../reference/schema-changes/).
+- **Trace timing, usage scope and payloads reflect observed evidence**
+  ([#1099](https://github.com/microsoft/waza/issues/1099),
+  [#1100](https://github.com/microsoft/waza/issues/1100),
+  [PR #1145](https://github.com/microsoft/waza/pull/1145)) - With tracing
+  enabled, a turn span covers only the actor execution. Tool-call spans need
+  an unambiguous, ordered SDK start and completion pair; anything else becomes
+  an untimed observation. Model usage is exported as
+  `waza.model_observation` events rather than synthesized model-call spans.
+  `waza.usage` events carry session deltas with explicit state, scope, provider
+  and premium-request-cost units, and they never repair missing values into
+  zero. Grading and checkpoint phases have their own spans. Free-form tool
+  arguments are hashed or exported from the raw SDK event. **Compatibility:**
+  this intentionally changes the opt-in trace shape. Queries that sum
+  `waza.model_call` usage or use `waza.usage.premium_requests` must move to
+  the `waza.usage` event deltas. Saved artifacts, dashboard billing and
+  `waza runner telemetry` are unchanged, and tracing remains off by default.
+  See the [OpenTelemetry guide](../../guides/otel/).
+
+- **Trigger probes report failed responses**
+  ([#1133](https://github.com/microsoft/waza/issues/1133),
+  [PR #1144](https://github.com/microsoft/waza/pull/1144)) - A probe whose
+  engine response reports failure without a Go error is now a probe error that
+  keeps its diagnostic and observed evidence. It is never counted as a true
+  negative or true positive.
+- **Trigger probes cancel only on the target skill**
+  ([#1134](https://github.com/microsoft/waza/issues/1134),
+  [PR #1144](https://github.com/microsoft/waza/pull/1144)) - Early
+  cancellation fires only when the target skill is invoked by exact name.
+  Unrelated skills let the probe continue, and invocations whose skill cannot
+  be identified produce an explicit incomplete-evidence error instead of an
+  inferred absence.
+- **Free-form tool arguments stay out of warning logs**
+  ([#1142](https://github.com/microsoft/waza/issues/1142),
+  [PR #1149](https://github.com/microsoft/waza/pull/1149)) - Valid string tool
+  arguments, such as `apply_patch` input, no longer produce warnings that
+  contain their full payload. Other projection failures are logged by tool name
+  and call ID only. Recorded tool events and transcripts are unchanged.
+- **Unconfirmed runtime cleanup is reported on Linux**
+  ([PR #1157](https://github.com/microsoft/waza/pull/1157)) - Waza tracks the
+  Copilot runtime child processes it can identify and reports cleanup as
+  unconfirmed when it cannot confirm their reap within its bounded wait. This
+  is a fail-closed mitigation for an upstream SDK cleanup gap
+  ([microsoft/copilot-sdk#2940](https://github.com/microsoft/copilot-sdk/issues/2940)),
+  not a guarantee that every child is identified or reaped. Windows and macOS
+  behavior is unchanged.
+
+## Responder restrictions
+
+[PR #1155](https://github.com/microsoft/waza/pull/1155) restricts adaptive
+responder sessions to `responder_reply`, `responder_stop` and
+`responder_abstain`. Denied tool attempts, malformed calls and duplicate
+decisions fail the run even if a decision is recorded; `responder_stop`
+requires an explicit empty object. A denied attempt also retains any reported
+execution or cleanup failure in the responder reason. Rejection diagnostics
+contain categorical call metadata, not answer text or call IDs. See the
+[OpenTelemetry guide](../../guides/otel/#responder-decision-telemetry).
+
+A bounded Windows comparison of the [#1123](https://github.com/microsoft/waza/issues/1123)
+fixture reproduced empty replies without the allowlist. It does not establish
+the root cause.
+
+Before publication, as verification of the merged source
+`0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f` completed at about 23:00 UTC on
+December 1, 2026, the unmodified #1123 fixture ran exactly three times in sequence, with paid model use and no
+retries. In all three runs the responder was clean, stopped after one
+follow-up, and recorded zero rejected decision calls, with zero task errors.
+The fixture's original `text` grader (`contains_cs: BLUE`) failed in all three
+runs because the actor answered `Blue.`, so each run exited with code `1`. Each
+run also logged one `Session not found` warning when reading final usage and
+used the session-event usage fallback. This is pre-publication source
+verification, not an evaluation of the published v0.42.2 binaries.
+
+This is a bounded, partial mitigation of the responder behavior. It is not a
+full fixture pass or a proven root cause, and
+[#1123](https://github.com/microsoft/waza/issues/1123) remains open; see the
+[recorded evidence](https://github.com/microsoft/waza/issues/1123#issuecomment-7328647527).
+
+## Development and release tooling
+
+These changes affect contributors and the release process, not the installed
+CLI:
+
+- The dashboard's development-only lint tooling resolves the `minimatch`
+  advisory
+  ([#927](https://github.com/microsoft/waza/issues/927),
+  [PR #1147](https://github.com/microsoft/waza/pull/1147)), and its
+  development-only `cross-spawn` dependency is updated to 7.1.2 to resolve a
+  Dependabot advisory
+  ([PR #1160](https://github.com/microsoft/waza/pull/1160)). Neither package
+  is bundled into the dashboard.
+- Adaptive-responder decision rejection has deterministic regression coverage
+  through the SDK runtime
+  ([PR #1150](https://github.com/microsoft/waza/pull/1150)).
+- The v0.42.1 publication record adds bounded post-publication SDK v2 evidence
+  for Windows amd64, macOS arm64 and containerized Linux amd64, including the
+  Linux resume-event limitation
+  ([PR #1154](https://github.com/microsoft/waza/pull/1154)). It does not verify
+  v0.42.2.
+- A dispatchable workflow smokes already-published release assets on native
+  runners ([PR #1141](https://github.com/microsoft/waza/pull/1141)), and the
+  registry-sync step has a documented handoff when policy denies automated pull
+  request creation ([PR #1156](https://github.com/microsoft/waza/pull/1156)).
+- Pull request validation is more reliable on reruns and metadata edits
+  ([PR #1148](https://github.com/microsoft/waza/pull/1148),
+  [PR #1158](https://github.com/microsoft/waza/pull/1158),
+  [PR #1159](https://github.com/microsoft/waza/pull/1159)).
+
+## Publication record
+
+- The qualified and published source frontier is tag commit
+  `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`. Candidate qualification run
+  [46764254715](https://github.com/microsoft/waza/actions/runs/46764254715)
+  succeeded.
+- Publication run
+  [46772608601](https://github.com/microsoft/waza/actions/runs/46772608601)
+  published the [standalone release](https://github.com/microsoft/waza/releases/tag/v0.42.2),
+  the runner image (`sha256:dd66a469327aea7c1013edfaaa93bd8fb71939b4d376c61da13df641f5b54734`) and the
+  [azd extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.2).
+  It qualified the tag again and succeeded on its first attempt, without
+  reruns. The standalone release has 22 assets; every binary's source sidecar
+  names the tag commit and its checksum verifies. The extension release has
+  seven assets: six platform archives and `release-provenance.txt`.
+- [release-sync PR #1172](https://github.com/microsoft/waza/pull/1172) is the
+  verified generated registry handoff, opened manually after the Actions token
+  could not create it. The workflow's registry-sync verifier accepted it;
+  follow-up commits aligned the registry guidance and release test, and it was
+  squash-merged to `main` as
+  [`5d6bd9cd`](https://github.com/microsoft/waza/commit/5d6bd9cd143b33109bae7131d569f9a86c22b149). Pages
+  [run 46780429663](https://github.com/microsoft/waza/actions/runs/46780429663)
+  deployed the site from the tagged source.
+- Report-only native smoke of the published bytes passed for all six
+  standalone CLI platforms and for the azd extension on linux/amd64,
+  darwin/arm64 and windows/amd64. It does not establish execution for
+  extension platforms that were not smoked.
+
+Checksums and provenance establish the identity of the published bytes, not
+their execution. The published v0.42.2 binaries have no recorded authenticated
+evaluation. The #1123 fixture result above is pre-publication verification of
+the merged source, not evidence about the published binaries.
+
+## Source scope
+
+This release covers changes since v0.42.1 through tag commit `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`;
+see the [source comparison](https://github.com/microsoft/waza/compare/v0.42.1..0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f)
+and the [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md).
+
+Read [Waza v0.42.1](../v0-42-1/) for the preceding release.

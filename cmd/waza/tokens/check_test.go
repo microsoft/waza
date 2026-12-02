@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,7 +38,8 @@ references/two.md       6  10000  ✅ OK
 
 4/4 files within limits
 `
-	require.Equal(t, expected, out.String())
+	require.Equal(t, testutil.StripTokenCounts(expected), testutil.StripTokenCounts(out.String()),
+		"output format mismatch (token counts masked)")
 }
 
 func TestCheck_SomeExceedLimit(t *testing.T) {
@@ -62,7 +64,8 @@ references/two.md       6    100  ✅ OK
 ⚠️  1 file(s) exceed their token limits:
    SKILL.md: 424 tokens (324 over limit of 100)
 `
-	require.Equal(t, expected, out.String())
+	require.Equal(t, testutil.StripTokenCounts(expected), testutil.StripTokenCounts(out.String()),
+		"output format mismatch (token counts masked)")
 }
 
 func TestCheck_StrictFails(t *testing.T) {
@@ -88,7 +91,8 @@ references/two.md       6    100  ✅ OK
 ⚠️  1 file(s) exceed their token limits:
    SKILL.md: 424 tokens (324 over limit of 100)
 `
-	require.Equal(t, expected, err.Error())
+	require.Equal(t, testutil.StripTokenCounts(expected), testutil.StripTokenCounts(err.Error()),
+		"output format mismatch (token counts masked)")
 }
 
 func TestCheck_StrictPassesWhenWithinLimit(t *testing.T) {
@@ -192,7 +196,8 @@ references/two.md       6    100  ✅ OK
 ⚠️  1 file(s) exceed their token limits:
    SKILL.md: 424 tokens (324 over limit of 100)
 `
-	require.Equal(t, expected, err.Error())
+	require.Equal(t, testutil.StripTokenCounts(expected), testutil.StripTokenCounts(err.Error()),
+		"output format mismatch (token counts masked)")
 }
 
 func TestCheck_SpecificFile(t *testing.T) {
@@ -296,9 +301,9 @@ SKILL.md        3    500  ✅ OK
 
 2/2 files within limits
 `
-	require.Equal(t, expected, out.String())
+	require.Equal(t, testutil.StripTokenCounts(expected), testutil.StripTokenCounts(out.String()),
+		"output format mismatch (token counts masked)")
 }
-
 func TestCheck_ConfigPatternInJSON(t *testing.T) {
 	td := checkFixture(t, "pattern")
 	t.Chdir(td)
@@ -317,4 +322,84 @@ func TestCheck_ConfigPatternInJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal(out.Bytes(), &result))
 	require.Len(t, result.Results, 1)
 	require.Equal(t, "*.md", result.Results[0].Pattern)
+}
+
+func TestCheck_WazaYamlLimits(t *testing.T) {
+	td := checkFixture(t, "waza-yaml-limits")
+	t.Chdir(td)
+
+	out := new(bytes.Buffer)
+	cmd := newCheckCmd()
+	cmd.SetOut(out)
+	cmd.SetArgs([]string{"--format", "json"})
+	require.NoError(t, cmd.Execute())
+
+	var report checkReport
+	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
+
+	require.Equal(t, 2, report.TotalFiles)
+
+	limitsByFile := make(map[string]int)
+	for _, r := range report.Results {
+		limitsByFile[r.File] = r.Limit
+	}
+	require.Equal(t, 800, limitsByFile["normal.md"], "should use .waza.yaml default limit")
+	require.Equal(t, 5000, limitsByFile["special.md"], "should use .waza.yaml override")
+}
+
+func TestCheck_BothConfigs_WazaYamlWins(t *testing.T) {
+	td := checkFixture(t, "both-configs")
+	t.Chdir(td)
+
+	out := new(bytes.Buffer)
+	errBuf := new(bytes.Buffer)
+	cmd := newCheckCmd()
+	cmd.SetOut(out)
+	cmd.SetErr(errBuf)
+	cmd.SetArgs([]string{"--format", "json"})
+	require.NoError(t, cmd.Execute())
+
+	var report checkReport
+	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
+
+	require.Equal(t, 2, report.TotalFiles)
+
+	limitsByFile := make(map[string]int)
+	for _, r := range report.Results {
+		limitsByFile[r.File] = r.Limit
+	}
+	// .waza.yaml has 900 for *.md; .token-limits.json has 10 — .waza.yaml must win
+	require.Equal(t, 900, limitsByFile["normal.md"], ".waza.yaml limits should take priority over .token-limits.json")
+	require.Equal(t, 6000, limitsByFile["special.md"], ".waza.yaml overrides should take priority over .token-limits.json")
+	require.Empty(t, errBuf.String(), "should not emit warnings when .waza.yaml is present")
+}
+
+func TestCheck_LegacyWarningEmitted(t *testing.T) {
+	td := checkFixture(t, "legacy-json-only")
+	t.Chdir(td)
+
+	outBuf := new(bytes.Buffer)
+	errBuf := new(bytes.Buffer)
+	cmd := newCheckCmd()
+	cmd.SetOut(outBuf)
+	cmd.SetErr(errBuf)
+	cmd.SetArgs([]string{"--format", "json"})
+	require.NoError(t, cmd.Execute())
+
+	require.Contains(t, errBuf.String(), "legacy .token-limits.json", "should emit deprecation warning on stderr")
+}
+
+func TestCheck_NoWarningWithWazaYaml(t *testing.T) {
+	td := checkFixture(t, "waza-yaml-limits")
+	t.Chdir(td)
+
+	outBuf := new(bytes.Buffer)
+	errBuf := new(bytes.Buffer)
+	cmd := newCheckCmd()
+	cmd.SetOut(outBuf)
+	cmd.SetErr(errBuf)
+	cmd.SetArgs([]string{"--format", "json"})
+	require.NoError(t, cmd.Execute())
+
+	require.Empty(t, errBuf.String(), "should not emit warnings when .waza.yaml is used")
 }

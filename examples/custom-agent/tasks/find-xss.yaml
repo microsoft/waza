@@ -1,0 +1,9 @@
+# Task: Find XSS
+id: find-xss-001
+name: Find XSS
+description: Review xss.html for cross-site scripting issues.
+
+inputs:
+  prompt: Review the attached file for security issues.
+  files:
+    - path: xss.html

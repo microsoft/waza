@@ -1,0 +1,75 @@
+# Linux race/atomic test duration estimates (seconds), refreshed 2026-11-19
+# for the bundled Copilot CLI 1.0.112 payload, whose larger embedded runtime
+# makes every captured test executable slower than the prior 1.0.105 samples.
+# Costs are top-level PASS spans from PR #1078 Go Build and Test run
+# 44461066367 attempt 1, checkout
+# 3d3c42e5aac5ba805825da76410c181273ba90b1 (merge of head
+# b6c5358a8de9db2d9f416eea6c3fbf40bd9c67d3). Shards 0, 2, and 3 succeeded;
+# shard 1 reached its 30-minute deadline inside
+# TestNativeReaderFrozen15cDecisionParity after its other tests passed, so that
+# test has no PASS span. Its 900 is a projection above the 690s it had already
+# run, not an observation. Zero costs are sub-centisecond PASS spans or, for
+# TestAssuredBuiltCLIWorkflow, a skip. These are placement costs only, not
+# acceptance evidence; refresh them from successful main-push runs once this
+# payload lands.
+# https://github.com/microsoft/waza/actions/runs/44461066367
+TestAssuredBuiltCLIWorkflow	0.00
+TestAssuredCollectionRealOfflineVerifierAndRegrade	105.95
+TestAssuredCurrentReviewRevocationAndArmSwap	63.68
+TestAssuredCurrentSourceChangesRejectBeforeCollection	70.15
+TestAssuredFullRowsAndRegradeCannotAdoptPass	46.24
+TestAssuredRechecksAfterActualVerifier	31.01
+TestAssuredUnreviewedRemainsNonpass	39.47
+TestNativeArtifactPublicWireBoundBeforeOpen	0.00
+TestNativeArtifactRejectsFIFOReplacementBeforeOpen	0.00
+TestNativeArtifactsAreRequiredAndConfined	191.78
+TestNativeCollectionAcceptedAndFrozenReader	171.39
+TestNativeCollectionDefaultClientDoesNotAllocateCommandMockRuntime	70.05
+TestNativeCollectionDiscoveryOrder	121.29
+TestNativeCollectionObservedFailureDisconnect	91.44
+TestNativeCollectionObservedFailureEmptyOutput	110.38
+TestNativeCollectionObservedFailureExecute	109.54
+TestNativeCollectionObservedFailureInitialize	109.78
+TestNativeCollectionObservedFailureReachedBudget	105.56
+TestNativeCollectionObservedFailureRetry	97.85
+TestNativeCollectionObservedFailureShutdown	109.33
+TestNativeCollectionObservedFailureUnknownBudget	87.05
+TestNativeCollectionObservedFailureUnknownUsage	91.57
+TestNativeCollectionProductionLifecycle	131.24
+TestNativeCollectionPublicPayloadCarriageReturn	136.26
+TestNativeCollectionPublicPayloadLargeOutput	123.51
+TestNativeCollectionPublicPayloadLargeRequest	237.20
+TestNativeCollectionPublicPayloadStreamOverflow	136.85
+TestNativeFrozenResourcesReachFreshSDKWorkspace	48.00
+TestNativeInnerProfileRejectsFrozenPolicyMemberOracle	0.00
+TestNativeLateFailureBeforePublication	81.48
+TestNativeLateFailureBeforeStart	17.68
+TestNativeLateFailureBetweenAttempts	77.86
+TestNativeLateFailureDuringExecution	75.25
+TestNativeLateFailureDuringShutdown	62.72
+TestNativeLateFailureOvershoot	78.13
+TestNativeLateFailurePublicationConflict	70.08
+TestNativeLateFailureReusedSession	65.75
+TestNativeReadSelectedDecisionCaptureVerification	368.69
+TestNativeReaderFrozen15cDecisionParity	900.00
+TestNativeReaderFrozen15cDecisionParityAdditionalInputs	817.24
+TestNativeReaderPreservesPrePolicyCoreFailures	136.00
+TestNativeReaderSuppliedDecisionProcess	17.18
+TestNativeSourceCurrentnessBeforeSideEffectsEval	50.90
+TestNativeSourceCurrentnessBeforeSideEffectsFixture	40.86
+TestNativeSourceCurrentnessBeforeSideEffectsInstruction	43.45
+TestNativeSourceCurrentnessBeforeSideEffectsPrompt	43.95
+TestNativeSourceCurrentnessBeforeSideEffectsTask	51.36
+TestNativeStaticRequirementsAndConfiguration	12.92
+TestNativeTerminalPolicyAndLateStop	202.08
+TestNativeUnsupportedPlatformBeforeEffects	0.00
+TestOriginalMockGuardAndLockErrorParity	3.71
+TestOriginalMockPolicyGoldenUnionParity	5.94
+TestOriginalMockSourceProjectionParity	14.46
+TestPlanningInputRequiresExplicitFields	0.00
+TestReadSelectedDecisionBindsEveryCoreArtifactConsumedByAssessment	355.24
+TestReadSelectedDecisionRejectsCollectionReplacedAfterSelection	113.68
+TestReadSelectedDecisionRejectsMockCollectionReplacedAfterSelection	8.46
+TestSourceBoundCollection	5.17
+TestSourceDriftBeforeBegin	1.85
+TestSourcePlanBoundaries	11.94

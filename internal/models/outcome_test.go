@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -177,10 +178,112 @@ func TestAggregateUsageStats(t *testing.T) {
 	require.Equal(t, 1400, agg.ModelMetrics["gpt-4o"].InputTokens)
 }
 
+func TestAggregateUsageStats_PreservesCustomProviderWhenConsistent(t *testing.T) {
+	stats := []*UsageStats{
+		{
+			InputTokens:     100,
+			PremiumRequests: 1,
+			Provider:        UsageProviderCustom,
+			ProviderHost:    "waza-test-resource.openai.azure.com",
+		},
+		{
+			OutputTokens:    50,
+			PremiumRequests: 1,
+			Provider:        UsageProviderCustom,
+			ProviderHost:    "waza-test-resource.openai.azure.com",
+		},
+	}
+
+	agg := AggregateUsageStats(stats)
+	require.NotNil(t, agg)
+	require.Equal(t, UsageProviderCustom, agg.Provider)
+	require.Equal(t, "waza-test-resource.openai.azure.com", agg.ProviderHost)
+}
+
+func TestAggregateUsageStats_MarksProviderMixedWhenInconsistent(t *testing.T) {
+	stats := []*UsageStats{
+		{
+			InputTokens:     100,
+			PremiumRequests: 1,
+		},
+		{
+			OutputTokens:    50,
+			PremiumRequests: 1,
+			Provider:        UsageProviderCustom,
+			ProviderHost:    "waza-test-resource.openai.azure.com",
+		},
+	}
+
+	agg := AggregateUsageStats(stats)
+	require.NotNil(t, agg)
+	require.Equal(t, UsageProviderMixed, agg.Provider)
+	require.Empty(t, agg.ProviderHost)
+}
+
 func TestAggregateUsageStats_AllNil(t *testing.T) {
 	require.Nil(t, AggregateUsageStats([]*UsageStats{nil, nil}))
 }
 
 func TestAggregateUsageStats_Empty(t *testing.T) {
 	require.Nil(t, AggregateUsageStats(nil))
+}
+
+func TestResponderInfoSerializes(t *testing.T) {
+	rr := RunResult{
+		RunNumber: 1,
+		Status:    StatusError,
+		Responder: &ResponderInfo{
+			FollowupsSent: 3,
+			Outcome:       "abstained",
+			Reason:        "brief too vague",
+		},
+	}
+	data, err := json.Marshal(rr)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"responder"`)
+	require.Contains(t, string(data), `"outcome":"abstained"`)
+
+	data2, err := json.Marshal(RunResult{RunNumber: 1, Status: StatusPassed})
+	require.NoError(t, err)
+	require.NotContains(t, string(data2), `"responder"`)
+}
+
+func TestAggregateUsageStats_AICredits(t *testing.T) {
+	credits := func(v float64) *float64 { return &v }
+
+	agg := AggregateUsageStats([]*UsageStats{
+		{
+			InputTokens: 100,
+			AICredits:   credits(1.5),
+			ModelMetrics: map[string]ModelUsage{
+				"gpt-4o": {InputTokens: 100, AICredits: credits(1.5)},
+			},
+		},
+		{
+			// Legacy stats make the aggregate incomplete.
+			InputTokens: 50,
+			ModelMetrics: map[string]ModelUsage{
+				"gpt-4o": {InputTokens: 50},
+			},
+		},
+		{
+			InputTokens: 25,
+			AICredits:   credits(0.5),
+			ModelMetrics: map[string]ModelUsage{
+				"gpt-4o": {InputTokens: 25, AICredits: credits(0.5)},
+			},
+		},
+	})
+
+	require.NotNil(t, agg)
+	require.Nil(t, agg.AICredits)
+	require.Nil(t, agg.ModelMetrics["gpt-4o"].AICredits)
+	require.Equal(t, 175, agg.InputTokens)
+}
+
+func TestAggregateUsageStats_AICreditsUnavailable(t *testing.T) {
+	agg := AggregateUsageStats([]*UsageStats{{InputTokens: 100, PremiumRequests: 1}})
+
+	require.NotNil(t, agg)
+	require.Nil(t, agg.AICredits)
 }

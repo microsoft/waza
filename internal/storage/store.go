@@ -1,10 +1,11 @@
 // Package storage defines the ResultStore interface for persisting and
 // retrieving evaluation outcomes. Implementations include a local filesystem
-// adapter and (planned) an Azure Blob Storage adapter.
+// adapter and an Azure Blob Storage adapter.
 package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"time"
@@ -30,6 +31,26 @@ type ResultStore interface {
 	Compare(ctx context.Context, runID1, runID2 string) (*ComparisonReport, error)
 }
 
+// ResultsRefresher optionally refreshes a local result snapshot transactionally.
+// Remote stores need not implement this capability.
+type ResultsRefresher interface {
+	Reload() error
+}
+
+// ListedResultDownloader optionally loads a listed result using its known path,
+// avoiding another lookup by run ID in remote stores.
+type ListedResultDownloader interface {
+	DownloadListedResult(context.Context, ResultSummary) (*models.EvaluationOutcome, error)
+}
+
+// DownloadListedResult uses a store's direct path support when available.
+func DownloadListedResult(ctx context.Context, store ResultStore, result ResultSummary) (*models.EvaluationOutcome, error) {
+	if direct, ok := store.(ListedResultDownloader); ok {
+		return direct.DownloadListedResult(ctx, result)
+	}
+	return store.Download(ctx, result.RunID)
+}
+
 // ListOptions controls filtering and pagination for List.
 type ListOptions struct {
 	Skill string
@@ -41,12 +62,31 @@ type ListOptions struct {
 // ResultSummary is a lightweight representation of a stored evaluation run,
 // suitable for listing without loading the full outcome.
 type ResultSummary struct {
+	skillUnavailable bool
+
 	RunID     string    `json:"run_id"`
 	Skill     string    `json:"skill"`
 	Model     string    `json:"model"`
 	Timestamp time.Time `json:"timestamp"`
 	PassRate  float64   `json:"pass_rate"`
 	BlobPath  string    `json:"blob_path"`
+}
+
+// HasSkill distinguishes recorded blanks from unavailable artifact metadata.
+func (s ResultSummary) HasSkill() bool {
+	return s.Skill != "" || !s.skillUnavailable
+}
+
+func (s ResultSummary) MarshalJSON() ([]byte, error) {
+	type alias ResultSummary
+	var skill *string
+	if s.HasSkill() {
+		skill = &s.Skill
+	}
+	return json.Marshal(struct {
+		alias
+		Skill *string `json:"skill,omitempty"`
+	}{alias(s), skill})
 }
 
 // ComparisonReport holds the result of comparing two evaluation runs.

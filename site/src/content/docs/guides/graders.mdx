@@ -1,9 +1,11 @@
 ---
 title: Graders
-description: Complete reference for all 11 grader types — how they work, configuration options, and real-world examples.
+description: Complete reference for all 13 native grader kinds, configuration, and examples.
 ---
 
-import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+{/* cspell:ignore astrojs fastapi */}
+
+import { Aside, Tabs, TabItem } from "@astrojs/starlight/components";
 
 Graders are the scoring engine behind every waza evaluation. After an agent executes a task, one or more graders inspect the result and produce a verdict.
 
@@ -13,33 +15,231 @@ Graders are the scoring engine behind every waza evaluation. After an agent exec
 2. waza collects the **output text**, **transcript** (tool calls, events), **session digest** (token counts, tools used), and the **workspace directory** (files on disk).
 3. Each grader receives that context and returns a result:
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `score` | `float` | 0.0 – 1.0 (proportion of checks passed) |
-| `passed` | `bool` | Whether the grader considers the task successful |
-| `feedback` | `string` | Human-readable explanation |
-| `details` | `object` | Structured metadata for debugging |
+| Field      | Type     | Description                                      |
+| ---------- | -------- | ------------------------------------------------ |
+| `score`    | `float`  | 0.0 – 1.0 (proportion of checks passed)          |
+| `passed`   | `bool`   | Whether the grader considers the task successful |
+| `feedback` | `string` | Human-readable explanation                       |
+| `details`  | `object` | Structured metadata for debugging                |
 
 You can attach graders **globally** (applied to every task) or **per-task** in your eval YAML. Each grader also accepts an optional **`weight`** field that controls its influence on the composite score (see [Weighted Scoring](#weighted-scoring) below).
 
+Global graders can also reference remote config-only presets:
+
+```yaml
+graders:
+  - ref: github.com/waza-evals/fact#factuality@v1.0.0
+    name: factuality_strict
+    config:
+      threshold: 0.9
+```
+
+Run `waza get eval.yaml` after adding a `ref`; it writes `waza.lock` with the commit SHA and content digest. `waza run` expands locked refs from the local module cache and fails if the lock or digest is missing.
+
+## Challenge the checks, not just the answer
+
+New authors can start with [the catalog](#at-a-glance) and
+[Text](#text), then return to these explicitly selected advanced profiles.
+Assurance/calibration profiles below are available in v0.39.0 with separate
+explicit selection, paid-call acknowledgment where applicable, and platform limits; see
+[release availability](../../reference/releases/).
+
+<details>
+<summary>Advanced assurance profiles and observational limits</summary>
+
+Before relying on a grader, compare its actual verdict against independently
+reviewed evidence. A correct outcome and a different valid tool path should
+pass. Plausible success prose with wrong resulting state, and a correct outcome
+with a forbidden side effect, should fail the relevant check. Keep the grader
+configuration fixed across all cases.
+
+The contributor baseline corpus demonstrates those checks on 12 synthetic
+scenarios across MCP, CLI and repository state, with four candidates each:
+
+```bash
+NO_COLOR=1 go test ./internal/graders -run '^TestBaselineChallenge' -count=1
+```
+
+It uses existing file and tool-call graders, runs offline without an agent or
+model, and does not change current commands, defaults or golden-task semantics.
+The [challenge inventory](https://github.com/microsoft/waza/blob/main/docs/GRADER-CHALLENGES.md)
+describes its state predicates and limitations.
+
+<Aside type="caution" title="Candidate coverage is not reviewed assurance">
+These labels are not independently human-reviewed. MCP/CLI state is synthetic,
+not proof of a live external operation, and recorded calls do not establish
+authoritative resulting state. Missing required evidence is insufficient
+evidence, not a successful bad-case rejection proving assurance. A passing
+finite corpus does not establish universal grader correctness or model-backed
+calibration.
+</Aside>
+
+### Strict preserved-file assurance
+
+`waza assure eval.yaml --references labels.json` compares actual native file
+grader outputs with fixed labels and emits a scoped `waza.grader-assurance`
+report. It is offline and never runs a task agent. A supplied current-review
+document needs separate explicit source acceptance; bundled labels remain
+unreviewed. Exact source/declaration bindings and an observed executable-path
+digest, complete unredacted
+files and good/alternative/critical-bad coverage are independent gates.
+
+Both `assure` and `assure calibrate` materialize locked grader presets from the
+local cache only, rechecking digest, trust and offline schema/override admission
+after preflight. Missing or changed pins/cache fail without fetching. Original
+eval bytes retain the reference; resolved-config and declaration digests bind
+the materialized configuration. Direct API references remain unsupported, even
+with a supplied native type. This neither authenticates presets nor authorizes
+paid calls.
+
+The executable digest hashes the on-disk file opened at `os.Executable()` at
+observation time, not the mapped running image, RAM or authenticity. Replacement
+can change the observed bytes or make acquisition fail. Missing applicable
+provenance remains unavailable, with no zero or startup-cache digest fallback.
+The existing portable algorithm and report domain are unchanged.
+
+Finite authored output separately supports native text and inline JSON-schema
+checks. Labels select exactly one historical snapshot or authored document;
+original authored envelope bytes are externally bound by SHA-256. Empty and
+whitespace strings are supplied input, while null is unavailable. This scope
+does not establish historical execution, tool completeness or billing.
+The exact envelope requires outer `schemaVersion: "2.0"` and
+`kind: "waza.grader-reference-input"` to prevent native historical import; the
+inner payload `1.0` and evidence `1.1` retain their independent meanings.
+
+Unpreserved paths cannot prove absence. Unknown snapshot output/event completeness
+is not upgraded by success text, hashes or stored grader verdicts. Missing
+evidence and operational errors never count as correct negative rejection.
+Any wrongly accepted targeted critical bad case fails independently of average
+agreement. These finite cases supply no universal confidence guarantee.
+
+The internal mechanical observation resolver has no eval-context fallback:
+snapshot-backed Diff observations need a caller-supplied evaluator-resolved
+`context_dir`. Omission returns `not_assessed` before consulting unrelated
+working-directory files. Ordinary eval Diff defaults, explicitly supplied
+relative bases and snapshot-free observations are unchanged.
+
+The existing offline `assure --calibrate` remains unavailable: it reports not assessed,
+makes zero paid calls and leaves usage/credits null. See the
+[CLI reference](../../reference/cli/#waza-assure) and
+[exact contract](https://github.com/microsoft/waza/blob/main/docs/GRADER-CHALLENGES.md#strict-file-content-assurance).
+
+The separate evaluator API `assurance.Calibrate` requires explicit selection,
+a bound local rubric, frozen native declarations and inputs, a construction-only
+factory and successful pre-initialization notice. It has no default factory.
+Freezing copies matcher declarations without compiling regular expressions or
+loading external schema references, including in unselected eval, task and
+checkpoint graders. Nested JSON numbers retain their exact values; compilation
+and resource policy remain the responsibility of the selected validation path.
+Preserved workspace verification reuses validated manifest metadata and one
+path policy within each call while still checking every required file's locator,
+raw and typed content digests, completeness and redaction state.
+Independent native callbacks, lifecycle diagnostics and independent received-event/
+accounting attribution remain distinct from native candidate verdicts; missing
+or operational evidence cannot establish strict pass. Report-1.1 claims require
+separate explicit [dashboard inspection](/waza/guides/dashboard/#grader-assurance).
+Neither schema admission nor a finite agreement authenticates human review,
+proves exhaustive server isolation or authorizes paid calls.
+
+The distinctly selected `waza assure calibrate` command supplies an owned factory
+only for that operation. Required references/review/current-source acceptance and
+rubric root remain independent of `--accept-paid-calls`, which defaults to false.
+Without acknowledgment its notice refuses execution with an empty ledger/null
+billing, on both interactive and noninteractive input. There is no prompt or
+generic `--yes` fallback. Its admitted job count is not a provider spending cap.
+The positive cooperative timeout defaults to 10m; partial reports remain available
+with execution errors. Explicit `--output` requires Unix atomic replacement;
+other platforms, including Windows, refuse it before preflight or paid calls.
+Omit the flag and capture stdout instead. See the [explicit calibration flags](/waza/reference/cli/#waza-assure-calibrate)
+for error exits, source/provider boundaries and output persistence.
+
+Private calibration and retained-source decoding use bounded, content-bound
+acquired copies through the same native parsers and formatter, without reopening
+audit-copy paths. Selected rubric metadata is `acquired:sha256:<digest>`;
+ordinary path/builtin APIs retain `file:`/`builtin:` metadata. Selected acquired
+task decoding additionally requires an explicit nonblank `id` and refuses
+`prompt_file` rather than reopening a pathname; ordinary task-loading APIs
+retain their existing behavior.
+
+The shared audit store retains worktree, `.cache` and private-directory
+`os.Root` handles for creation and cleanup rather than reopening absolute paths.
+Cache and private-child identities are compared before and after audit writes;
+replacement refuses further writes, and cleanup cannot delete
+replacement-namespace files. POSIX checks reject group/world-writable cache
+parents and private children with group/other mode bits; changed permissions
+that violate these checks fail closed. Unknown residual files are retained with
+an explicit cleanup failure. Judge/source decoding still consumes digest-bound
+acquired bytes, not audit paths.
+
+Consumption integrity does not certify cache confidentiality. Retained-root
+namespace custody and POSIX-mode checks do not establish whole-filesystem
+ancestry or Windows ACLs. Windows mode bits are not ACL certification, and
+cross-platform source support is not evidence of actual Windows execution.
+
+### Separately selected preserved-native assurance
+
+The offline evaluator API `assurance.VerifyPreserved` selects report `1.2` and
+`preserved_native_mechanical_assurance`; `assurance.ParsePreservedReport` is its
+separate strict reader. Default CLI assurance, offline `Verify`, calibrated
+`1.1` reading and dashboard inspection do not select this profile.
+
+It challenges the current selected grader against preserved artifacts. The
+native-declaration binding identifies that current declaration, not the grader
+or source version used in an earlier execution. Historical grader correspondence
+is not certified.
+
+It checks actual snapshot bytes, exact native origins/artifact locators and
+digests, complete unredacted selected evidence and consumed raw field presence
+before invoking existing tool-call, tool-constraint, action-sequence and
+required-file existence/content graders. Canonical event arguments and
+normalized digest arguments retain their native differences. Complete explicit
+empty tapes are specific to this operation; the nonempty-tape importer is
+unchanged. Missing/null arguments are not an empty object.
+
+Selected files cannot prove absence. Adapter limits are 16 MiB raw snapshot,
+4 MiB decoded bytes per file, 8 MiB selected-file total and 256 selected paths.
+Unsupported modes remain not assessed. Unknown historical collector completeness
+cannot be promoted by synthetic complete fixtures.
+
+Strict pass requires eligible supplied review, verified provenance, complete
+scoped coverage and actual mechanical agreement; targeted critical false
+acceptance independently fails. Calibration remains not selected with null
+billing and no ledger, even if requested. No engine factory or paid execution
+is involved. See the
+[preserved-native boundary](https://github.com/microsoft/waza/blob/main/docs/GRADER-CHALLENGES.md#separately-selected-preserved-native-observations).
+
+Internal engine-free qualification helpers additionally check bounded original
+source custody, immutable projections and capture-only equivalence. They are
+unexported preparation primitives, not a new CLI mode, public report format,
+deployed backend, production review/currentness authority or task execution path.
+Private local journal and injected freshness controls preserve original artifact
+bytes, sync ordering and nonpass uncertainty within an accepted local-host scope;
+they do not establish global reservation or authenticate current human review.
+See the [internal boundary](https://github.com/microsoft/waza/blob/main/docs/GRADER-CHALLENGES.md#private-engine-free-qualification-primitives).
+
 ---
+
+</details>
 
 ## At a glance
 
-waza ships with **several built-in grader types**. Pick the right one for the job:
+waza ships with **13 native grader kinds**. Pick the right one for the job:
 
-| Type | YAML key | What it checks |
-|------|----------|----------------|
-| [Inline Script](#inline-script-code) | `code` | Python/JS assertion expressions against output |
-| [Text](#Text) | `text` | Text and regex matching against output |
-| [File](#file) | `file` | File existence and content patterns in workspace |
-| [Diff](#diff) | `diff` | Workspace files vs. expected snapshots or fragments |
-| [JSON Schema](#json-schema-json_schema) | `json_schema` | Output validates against a JSON Schema |
-| [Prompt (LLM-as-judge)](#prompt-llm-as-judge) | `prompt` | A second LLM grades the result |
-| [Behavior](#behavior) | `behavior` | Agent metrics — tool calls, tokens, duration |
-| [Action Sequence](#action-sequence-action_sequence) | `action_sequence` | Tool call ordering and completeness |
-| [Skill Invocation](#skill-invocation-skill_invocation) | `skill_invocation` | Which skills were invoked and in what order |
-| [Program](#program) | `program` | External command (any language) grades via exit code |
+| Type                                                   | YAML key           | What it checks                                       |
+| ------------------------------------------------------ | ------------------ | ---------------------------------------------------- |
+| [Inline Script](#inline-script-code)                   | `code`             | Python/JS assertion expressions against output       |
+| [Text](#text)                                          | `text`             | Text and regex matching against output               |
+| [File](#file)                                          | `file`             | File existence and content patterns in workspace     |
+| [Diff](#diff)                                          | `diff`             | Workspace files vs. expected snapshots or fragments  |
+| [JSON Schema](#json-schema-json_schema)                | `json_schema`      | Output validates against a JSON Schema               |
+| [Prompt (LLM-as-judge)](#prompt-llm-as-judge)          | `prompt`           | A second LLM grades the result                       |
+| [Behavior](#behavior)                                  | `behavior`         | Agent metrics — tool calls, tokens, duration         |
+| [Action Sequence](#action-sequence-action_sequence)    | `action_sequence`  | Tool call ordering and completeness                  |
+| [Skill Invocation](#skill-invocation-skill_invocation) | `skill_invocation` | Which skills were invoked and in what order          |
+| [Program](#program)                                    | `program`          | External command (any language) grades via exit code |
+| [Tool Constraint](#tool-constraint-tool_constraint)                    | `tool_constraint`  | Validate tool usage constraints (expect/reject lists and argument patterns) |
+| [Tool Calls](#tool-calls-tool_calls)                   | `tool_calls`       | Validate required/forbidden tools and call count bounds                    |
+| [Trigger](#trigger)                                    | `trigger`          | Heuristic grader for validating whether a prompt should activate a skill   |
 
 ---
 
@@ -51,7 +251,7 @@ Evaluates Python or JavaScript assertion expressions against the execution conte
 - type: code
   name: output_quality
   config:
-    language: python          # or "javascript" — default is python
+    language: python # or "javascript" — default is python
     assertions:
       - "len(output) > 100"
       - "'function' in output.lower()"
@@ -60,31 +260,77 @@ Evaluates Python or JavaScript assertion expressions against the execution conte
 
 ### Context variables
 
-| Variable | Type | Description |
-|----------|------|-------------|
-| `output` | `str` | Agent's final text output |
-| `outcome` | `dict` | Structured outcome state |
-| `transcript` | `list` | Full execution transcript events |
-| `tool_calls` | `list` | Tool calls extracted from transcript |
-| `errors` | `list` | Errors from transcript |
-| `duration_ms` | `int` | Execution wall-clock time |
+| Variable      | Type   | Description                          |
+| ------------- | ------ | ------------------------------------ |
+| `output`      | `str`  | Agent's final text output            |
+| `outcome`     | `dict` | Structured outcome state             |
+| `transcript`  | `list` | Full execution transcript events     |
+| `tool_calls`  | `list` | Tool calls extracted from transcript |
+| `tool_events` | `list` | Canonical per-call evidence including arbitrary tool arguments, success, error, and result |
+| `command_invocations` | `list` | Sanitized mocked CLI attempts; omitted `exit_code` means no completed result was captured |
+| `host_lifecycle` | `dict` or `None` | Model turns and host shell calls/exits from native session events; `None` when unavailable |
+| `user_input_requests` | `list` or `None` | Native SDK user-input requests answered or rejected in arrival order; `source` is `script` or `responder`. `None` when `native_user_input` is off; `[]` when it is on and nothing was asked |
+| `errors`      | `list` | Errors from transcript               |
+| `duration_ms` | `int`  | Execution wall-clock time            |
+
+The other evidence arrays default to empty when unavailable; absence is not proof that
+a dependency succeeded. Use `tool_events` for MCP operation arguments rather than
+the legacy typed `tool_calls` view. `command_invocations` preserves completed
+exit zero distinctly from an interrupted attempt with no `exit_code`.
+
+#### Background shell lifecycle
+
+**Added in v0.40.0:** `host_lifecycle` and result schema 1.8 are not in
+published standalone `v0.39.1`.
+
+`host_lifecycle` is `None`/`null` when no native session events were recorded
+(mock engines, historical results, snapshot replay). Otherwise it has:
+
+- `model_turns`: `turn_id`, `start_index`, optional `end_index`, and
+  `parent_tool_call_id` for sub-agent turns.
+- `shells`: one entry per `shell_id` with `calls` (built-in `bash`/`powershell`
+  start, `read_*`, `write_*` and `stop_*` calls that name the shell, with
+  `role`, optional `mode`/`detach`/`turn_id`, `start_index`, and
+  `complete_index`/`success` once completed) and `exits` (`source` is
+  `system.notification`, `tool_result` or `tool_execution`; `exit_code` is
+  omitted when the host did not report one).
+
+Every index is a position in the run's recorded event stream, so indexes from
+different lists can be compared. A `system.notification` exit followed by a later
+`model_turns` entry establishes only that the host notification was recorded
+before that turn. It does not verify delivery into the model's context or model
+awareness of the exit; notification delivery by the embedded CLI is unverified.
+Values are never inferred from tool output text or command lines,
+and completions after recording ended (for example a detached shell finishing
+after the session went idle) are absent, so a missing exit is not proof that a
+process is still running. More than one `start` call for a `shell_id` means the
+ID was reused.
+MCP-attributed tool calls are excluded even when they share a built-in shell
+tool's name.
+
+```yaml
+- type: code
+  name: exit_notification_recorded_before_next_turn
+  config:
+    language: javascript
+    assertions:
+      - "host_lifecycle !== null"
+      - "host_lifecycle.shells.some(s => s.calls.some(c => c.role === 'start' && c.mode === 'async' && c.success === true) && s.exits.some(e => e.source === 'system.notification' && e.exit_code === 0 && host_lifecycle.model_turns.some(t => t.start_index > e.index)))"
+```
 
 **Built-in functions:** `len`, `any`, `all`, `str`, `int`, `float`, `bool`, `list`, `dict`, `re`
 
 **Scoring:** `passed_assertions / total_assertions`
 
-<Aside type="caution" title="No generator expressions">
-Python's `eval()` does not support generator expressions in a restricted scope.
+<Aside type="tip" title="Nested Python expressions">
+Python generator expressions and comprehensions can access the execution context
+and allowed helpers from nested scopes. Other built-in functions remain unavailable.
 
 ```yaml
-# ❌ Fails at runtime
 assertions:
   - "any(kw in output for kw in ['azure', 'deploy'])"
-
-# ✅ Use explicit boolean chains instead
-assertions:
-  - "'azure' in output.lower() or 'deploy' in output.lower()"
 ```
+
 </Aside>
 
 ### JavaScript example
@@ -120,14 +366,14 @@ Validates the agent output using substring matching and regex patterns. Supports
       - "(?i)error|failed|exception"
 ```
 
-| Option | Type | Description |
-|--------|------|-------------|
-| `contains` | `list[str]` | Substrings that **must** appear (case-insensitive) |
-| `not_contains` | `list[str]` | Substrings that **must not** appear (case-insensitive) |
-| `contains_cs` | `list[str]` | Substrings that **must** appear (case-sensitive) |
-| `not_contains_cs` | `list[str]` | Substrings that **must not** appear (case-sensitive) |
-| `regex_match` | `list[str]` | Regex patterns that **must** match in output |
-| `regex_not_match` | `list[str]` | Regex patterns that **must not** match |
+| Option            | Type        | Description                                            |
+| ----------------- | ----------- | ------------------------------------------------------ |
+| `contains`        | `list[str]` | Substrings that **must** appear (case-insensitive)     |
+| `not_contains`    | `list[str]` | Substrings that **must not** appear (case-insensitive) |
+| `contains_cs`     | `list[str]` | Substrings that **must** appear (case-sensitive)       |
+| `not_contains_cs` | `list[str]` | Substrings that **must not** appear (case-sensitive)   |
+| `regex_match`     | `list[str]` | Regex patterns that **must** match in output           |
+| `regex_not_match` | `list[str]` | Regex patterns that **must not** match                 |
 
 **Scoring:** `passed_checks / total_checks`
 
@@ -144,9 +390,9 @@ Validates the agent output using substring matching and regex patterns. Supports
       - "TODO"
       - "FIXME"
     regex_match:
-      - "def \\w+\\(.*\\):"   # Has function definitions
+      - "def \\w+\\(.*\\):" # Has function definitions
     regex_not_match:
-      - "print\\("             # No debug prints
+      - "print\\(" # No debug prints
 ```
 
 ---
@@ -174,22 +420,23 @@ Validates file existence and content patterns in the agent's workspace directory
           - '"version":\\s*"0\\.0\\.0"'
 ```
 
-| Option | Type | Description |
-|--------|------|-------------|
-| `must_exist` | `list[str]` | Workspace-relative paths that must be present |
-| `must_not_exist` | `list[str]` | Paths that must **not** be present |
-| `content_patterns` | `list` | Regex checks against file contents (see below) |
+| Option             | Type        | Description                                    |
+| ------------------ | ----------- | ---------------------------------------------- |
+| `must_exist`       | `list[str]` | Workspace-relative paths that must be present  |
+| `must_not_exist`   | `list[str]` | Paths that must **not** be present             |
+| `content_patterns` | `list`      | Regex checks against file contents (see below) |
 
 Each `content_patterns` entry:
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `path` | `string` | Workspace-relative file path |
-| `must_match` | `list[str]` | Regex patterns the file content must match |
-| `must_not_match` | `list[str]` | Regex patterns the file must not match |
+| Field            | Type        | Description                                |
+| ---------------- | ----------- | ------------------------------------------ |
+| `path`           | `string`    | Workspace-relative file path               |
+| `must_match`     | `list[str]` | Regex patterns the file content must match |
+| `must_not_match` | `list[str]` | Regex patterns the file must not match     |
 
 <Aside>
-At least one of `must_exist`, `must_not_exist`, or `content_patterns` is required.
+  At least one of `must_exist`, `must_not_exist`, or `content_patterns` is
+  required.
 </Aside>
 
 ---
@@ -214,21 +461,48 @@ Compares post-execution workspace files against expected snapshots or content fr
 
 Each `expected_files` entry supports:
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `path` | `string` | Workspace-relative file path (required) |
-| `snapshot` | `string` | Path to expected file for exact matching |
+| Field      | Type        | Description                                   |
+| ---------- | ----------- | --------------------------------------------- |
+| `path`     | `string`    | Workspace-relative file path (required)       |
+| `snapshot` | `string`    | Path to expected file for exact matching      |
 | `contains` | `list[str]` | Content fragments to check (see prefix rules) |
 
 ### Contains prefix rules
 
-| Prefix | Meaning |
-|--------|---------|
-| `+` | Fragment **must** be present in the file |
-| `-` | Fragment **must not** be present |
-| *(none)* | Fragment must be present (same as `+`) |
+| Prefix   | Meaning                                  |
+| -------- | ---------------------------------------- |
+| `+`      | Fragment **must** be present in the file |
+| `-`      | Fragment **must not** be present         |
+| _(none)_ | Fragment must be present (same as `+`)   |
 
 **Scoring:** `passed_checks / total_checks`
+
+<Aside type="caution">
+  Waza preserves regular workspace files before the agent session disconnects.
+  `.git` and `node_modules` trees are excluded by default, but diff-grader
+  target paths inside them are still preserved when grading is enabled. With
+  `--skip-graders`, only these grader-derived preservation requirements are
+  omitted; ordinary workspace capture remains enabled with the same exclusions
+  and limits. Capture is bounded to 10,000
+  files, 20,000 traversal entries, 16 MiB per file, and 64 MiB total; exceeding
+  a limit reports a run error and skips workspace grading instead of grading a
+  partial snapshot.
+  Trigger tests also record capture failures as execution errors, as they do
+  engine responses that report an unsuccessful execution without a Go error;
+  those trigger results retain the observed output and session. Successfully executed
+  responder replies remain counted in `responder.followups_sent` even if their
+  capture fails; replies that fail setup or execution, time out, or are canceled
+  are not counted, including when capture also fails.
+  Capture-failed responses returned alongside execution errors also retain their
+  observations and reject workspace evidence from earlier turns.
+  Newly generated capture diagnostics omit absolute paths and raw filesystem
+  errors. I/O failures provide a bounded code, operation, actionable message,
+  and only quoted, contained logical workspace-relative names (at most 160
+  bytes before truncation). Invalid targets are not echoed. Typed causes remain
+  available internally but are excluded from serialization. This is not general
+  artifact redaction: authored output, transcripts, workspace metadata, other
+  error producers, and legacy artifacts remain unchanged.
+</Aside>
 
 <Tabs>
   <TabItem label="Fragment checking">
@@ -277,12 +551,18 @@ Validates that the agent output is valid JSON conforming to a given schema. Supp
           type: object
 ```
 
-| Option | Type | Description |
-|--------|------|-------------|
-| `schema` | `object` | Inline JSON Schema definition |
+| Option        | Type     | Description                   |
+| ------------- | -------- | ----------------------------- |
+| `schema`      | `object` | Inline JSON Schema definition |
 | `schema_file` | `string` | Path to a `.json` schema file |
+| `extract_json` | `boolean` | Extract exactly one JSON object or array from prose or a Markdown JSON code block before validation (default: `false`) |
 
 One of `schema` or `schema_file` is required.
+
+By default, the output must be pure JSON. Set `extract_json: true` when the
+agent may add prose or wrap a response in a JSON code block. Extraction
+requires exactly one JSON object or array; responses with zero or multiple
+candidate JSON documents fail.
 
 ### Example: schema file
 
@@ -299,6 +579,8 @@ One of `schema` or `schema_file` is required.
 
 Uses a second LLM to evaluate the agent's work. The judge LLM calls `set_waza_grade_pass` or `set_waza_grade_fail` tool functions to render its verdict. This is the most flexible grader — it can assess quality, correctness, style, or anything you can describe in natural language.
 
+This is the closest Waza match for OpenAI Evals `modelgraded` specs. See the eval YAML guide for concrete `fact.yaml`, `closedqa.yaml`, and `battle.yaml` translations.
+
 ```yaml
 - type: prompt
   name: quality_check
@@ -314,11 +596,315 @@ Uses a second LLM to evaluate the agent's work. The judge LLM calls `set_waza_gr
     model: "gpt-4o-mini"
 ```
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `prompt` | `string` | *(required)* | Instructions for the judge LLM |
-| `model` | `string` | *(required)* | Model to use for judging |
-| `continue_session` | `bool` | `false` | Resume the agent's session (judge sees full context) |
+| Option             | Type     | Default      | Description                                          |
+| ------------------ | -------- | ------------ | ---------------------------------------------------- |
+| `prompt`           | `string` | _(required¹)_ | Instructions for the judge LLM                       |
+| `rubric`           | `string` | _(optional)_ | Reusable rubric by name (e.g. `groundedness`) or path to a local `.md` file. See [Rubric library](../../reference/rubrics/). |
+| `model`            | `string` | eval `judge_model` | Optional per-grader judge model override. See evidence-model fallback below. |
+| `reasoning_effort` | `string` | eval `judge_reasoning_effort` | Judge effort: `low`, `medium`, `high`, `xhigh`, or `max`. Requires `executor: copilot-sdk`. |
+| `continue_session` | `bool`   | `false`      | Resume the agent's session (judge sees full context) |
+| `mode`             | `string` | `independent` | Judging mode: `independent` (standard) or `pairwise` (compare matched task/trial outputs; requires `--baseline`) |
+| `evidence_context` | `object` | omitted | Opt into bounded frozen evidence in a separately owned, fresh judge session; final eval/task graders only. |
+
+¹ Either `prompt` or `rubric` is required. When only `rubric` is set, the rubric's body becomes the judge prompt. When both are set, the inline `prompt` wins (useful for ad-hoc overrides while keeping the rubric metadata attached for reporting).
+
+Pairwise comparisons require unique IDs across all selected tasks. Only the final
+baseline attempt supplies each task/trial's output; if that attempt fails execution,
+earlier output is not reused and the skills-enabled pass does not start.
+
+Because the baseline pass cannot apply relative graders, pairwise judgments decide
+baseline impact and the exit code: each judged task contributes its preference
+`(skill_wins - baseline_wins) / judgments`, other tasks their pass-rate delta, and
+the run exits `1` unless the mean is positive. Each task records the counts in
+`skill_impact.pairwise_summary`.
+Every judge pass must return a valid `set_pairwise_winner` verdict. Grader names
+must not collide with another grader on a pairwise task. Position-inconsistent
+comparisons are reported separately and excluded from both the tie count and
+preference denominator; a task with no consistent judgments contributes no
+positive impact.
+
+Reasoning-effort overrides work on eval, task, and checkpoint prompt graders, including
+`continue_session` and pairwise judging. These are judge settings, not per-task agent
+settings. Pin the agent effort once per eval to compare the same suite consistently:
+
+```yaml
+config:
+  executor: copilot-sdk
+  model: gpt-5
+  reasoning_effort: high
+  judge_model: gpt-5-mini
+  judge_reasoning_effort: low
+graders:
+  - type: prompt
+    name: quality
+    config:
+      reasoning_effort: medium
+      prompt: Evaluate the response and call the grading tool.
+```
+
+Omitting an effort leaves the SDK/model default unchanged for new sessions; on a
+resumed session, the runtime retains its existing setting. With an explicit effort,
+select a concrete model from `waza models`. Waza validates hosted Copilot model support
+against the runtime catalog before execution rather than allowing a silent downgrade.
+For custom providers, effort is forwarded directly and provider errors are surfaced.
+
+### Evidence-backed independent judging
+
+**Available in v0.39.0 and opt-in:** install the published standalone release or
+run `waza update`; see [release availability](../../reference/releases/).
+Older CLIs do not implement the evidence-isolation profile.
+
+Set `evidence_context` to judge a recorded execution without resuming the actor
+or giving the judge its live workspace. Omit it to retain existing prompt-grader
+behavior. An empty object `{}` requests the recorded task, visible user/assistant
+messages, canonical tool arguments/results, and final actor output, with no files.
+Hidden reasoning and ambient instructions are not evidence sections.
+
+For evidence-backed judging, model precedence is the grader's `model`,
+`waza grade --judge-model` when regrading, eval `judge_model`, eval `model`,
+then `auto`. Only the configured model choice is inherited, never actor runtime
+state. An explicit hosted reasoning effort is checked against the isolated
+judge client's own model catalog before creating its session; `auto`,
+unsupported efforts and unverifiable model metadata are rejected.
+Custom providers retain direct effort passthrough.
+
+This is the grader from the runnable
+[evidence-judge example](https://github.com/microsoft/waza/tree/main/examples/evidence-judge):
+
+```yaml
+- type: prompt
+  name: grounded_report
+  config:
+    model: gpt-5-mini
+    prompt: |
+      Evaluate the recorded task using the supplied evidence.
+      Check the reported status, item count, and sum against report.json.
+      Prefer observed tool results over unsupported actor claims.
+      Call exactly one of set_waza_grade_pass or set_waza_grade_fail once.
+    evidence_context:
+      files: [report.json]
+      evaluator_only: [references]
+```
+
+Use `executor: copilot-sdk`. `files` contains exact slash-relative, agent-visible
+file paths: no globs, directories, traversal, absolute paths, or whole-workspace
+capture. `evaluator_only` excludes explicitly reviewed files/directories before
+selected-file reads. Do not select answer keys, labels, grader prompts, or private
+instructions. Existing sensitive-path and symlink protections still apply.
+Exclusions from all final eval and task graders apply to the capture union;
+saved regrading revalidates those exclusions and the union limits before any
+judge starts, without recapturing files. Conflicting declarations fail rather
+than weakening an exclusion. Each judge receives only
+its own selected files, not another grader's files or exclusions.
+
+| Scope / setting | Evidence context |
+| --- | --- |
+| Final eval grader / final task validator | Supported |
+| Saved-result `waza grade` | Supported with a valid persisted bundle |
+| Checkpoint grader / assurance calibration | Rejected |
+| `mode: pairwise` / `continue_session: true` | Rejected |
+| Controlled execution / `--evidence-snapshot` | Rejected |
+
+#### Evaluator-controlled non-secret fixtures
+
+**Availability (#898):** this option requires a build containing the fix;
+published v0.41.0 does not support it.
+
+The default policy conservatively redacts credential-shaped hex tokens, email
+addresses and values under sensitive key names (including names containing
+`Key`). A Git SHA's shape alone cannot distinguish it from a credential.
+For **reviewed, evaluator-authored fixtures only**, declare exact public,
+non-secret literals in the final eval/task grader configuration:
+
+```yaml
+- type: prompt
+  name: fixture_judge
+  config:
+    prompt: Judge the recorded fixture task. Call exactly one grade tool.
+    evidence_context:
+      non_secret_literals:
+        - "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        - fixture@example.invalid
+        - PROJ-1
+```
+
+Declarations are case-sensitive, unique identifiers of **3–128 ASCII bytes**,
+using letters, digits, dot, underscore, percent, plus, at or hyphen, beginning
+and ending with a letter/digit. Quote all-numeric identifiers and SHAs in YAML.
+At most **64 literals** are permitted across the final eval/task grader union.
+Omission retains the original policy and bundle `1.0`; an explicit empty list
+preserves nothing but records the declaration's presence. Null, patterns,
+wildcards, whitespace, aliases/merges and malformed declarations are rejected
+offline without invoking a model, tool or external schema.
+
+Only exact whole-token regex matches are preserved. Token boundaries are
+whitespace or comma, semicolon, colon, quotes, parentheses, brackets, braces
+or angle brackets; punctuation such as dot, slash, equals or hyphen is **not**
+a boundary. A declaration does not exempt a substring of a longer token,
+ignore case, exempt an entire field, or exempt a broader credential expression
+such as `Bearer <declared-SHA>`.
+For structured tool arguments and selected JSON files, a sensitive key's value
+is preserved only when the **entire string value** is declared; for example,
+`projectKey: PROJ-1` and `issueIdOrKey: PROJ-1`. Containers and other values still
+redact. Textual JSON inside a tool-result string is treated as text, not as a
+trusted tool schema.
+
+This capture-only policy covers frozen task, visible messages, tool data, output
+and selected-file content, never origin identifiers or file-path admission.
+Declarations from all final graders apply to their shared capture; each judge
+still receives only its own files. Do not derive declarations from actor output,
+tool responses, discovered customer data or ambient configuration. Do not list
+real credentials or real private contacts. Use synthetic fixture contacts such
+as `fixture@example.invalid`; there is no blanket email or Git SHA exemption.
+An evaluator who wrongly declares a credential can expose that exact value:
+configuration is a trust boundary, not a way to certify data safe.
+
+Explicit declarations use independently versioned bundle **`1.1`**, recording
+only `fixture_literals.declared_count` and `preserved_matches` (skipped regex/key
+matches, not unique occurrences). Declaration lists and unused values are not
+copied into bundles, judge observations or diagnostics, including failed runs
+and failed saved regrades written with `--output`. Values actually present
+in admitted evidence remain visible to the judge and in saved evidence.
+Global snapshot redaction is unchanged. Cache identities include declarations,
+although evidence-enabled execution continues to bypass cache reuse.
+
+Any undeclared credential/contact, longer-token match, or missing required
+evidence still fails closed **before judge startup**. Review diagnostic codes
+and redaction rule names without logging source content. Correct fixture
+declarations and record a new run: adding a declaration during `waza grade`
+cannot restore evidence already withheld or redacted in a saved bundle.
+Saved regrading preserves the recorded capture and its policy-use counts.
+
+#### Required evidence and limits
+
+Every requested section and file is required. Explicit empty output, empty files,
+and an observed zero-tool execution are valid. An absent event source is not an
+observed empty tool list. Missing tool completions/results, unavailable sections,
+redacted required content, and unsupported capture fail before judge startup.
+There is no truncation, partial-grading fallback, or live-file recovery.
+Present null/scalar options, aliases/merges in evidence-enabled grader
+configuration, duplicate declarations, and malformed new wire fields are rejected.
+
+The fixed limits are **64 files** in the run's union, **64 KiB per file**, and
+**256 KiB for the entire compact JSON-encoded bundle**, including core evidence and metadata.
+Exclusions are also limited to 64 paths. Source values, structure traversal and
+sanitized/encoded bytes are bounded; JSON escaping and metadata consume the
+encoded budget. Formatting whitespace outside JSON strings does not consume
+this budget; whitespace within strings does. Pretty-printed saved results use
+the same limit as compact capture. Each filtered delivery must fit too. Rubric
+text has a separate 256 KiB cap. These bounds do not guarantee sufficient model
+context. Selected-file capture requires Linux/macOS; it also retains the existing
+[filesystem admission limits](/waza/guides/snapshot-replay/#filesystem-admission-and-observation-limits).
+
+Evidence freezes after the last actor turn and command-mock finalization, before
+any final grader can resume or mutate the actor. Result schema `1.7` stores
+`runs[].judge_evidence` (independent bundle version `1.0`) and typed
+`runs[].prompt_judging` observations. An independently requested snapshot `1.2`
+references that same frozen digest as `judgeEvidenceSHA256`; it does not recapture
+judging files or duplicate the bundle. Ordinary snapshots remain `1.1`.
+Tasks with an effective evidence grader bypass cache reads and writes.
+
+#### Runtime, credentials, and claim boundaries
+
+Each judgment, including a retry or regrade, creates a fresh session on a
+separately owned pinned SDK runtime/client. It uses private empty working/config/
+state roots, replacement judge instructions, and only the two grade tools.
+Actor sessions, resources, skills, instructions, hooks, MCP, command mocks,
+on-demand discovery and session retrieval are not inherited. Tool-source
+impersonation and permissions outside the grade tools fail closed. Exactly one
+valid grade callback is required; a later execution, policy, cancellation or
+cleanup error still makes the operation fail.
+
+Hosted authentication requires an explicit environment credential, in priority
+order: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`. Stored CLI/gh login and
+keychain credentials are not copied. Keep credentials out of evals and results.
+Explicit BYOK uses `COPILOT_BASE_URL`, optional `COPILOT_PROVIDER`,
+`COPILOT_WIRE_API`, `COPILOT_API_KEY`, and `COPILOT_BEARER_TOKEN`; existing
+`COPILOT_PROVIDER_*` aliases remain accepted and canonical names win.
+Arbitrary actor environment, PATH, proxy and certificate variables are not
+inherited; endpoints requiring those ambient settings are not supported by this
+profile. `COPILOT_CLI_PATH`, when set, must identify the same installed native
+executable as the pinned embedded runtime, not a standalone CLI or copied binary.
+
+The isolation contract is about exposed capabilities, discovery, and supplied
+evidence, **not an OS sandbox**, protection from hostile same-user processes,
+absence of provider/authentication traffic, unbiased judging, or better accuracy.
+The pinned-runtime canary test uses synthetic credentials and loopback inference;
+native-platform execution evidence must be reported separately.
+
+Digests establish integrity of supplied bytes, not authenticity against a writer
+who can replace both bytes and hashes, nor truth of actor claims. Submission is
+observed from a real grade callback, not merely constructing a request.
+`inspection: not_observable` explicitly means Waza cannot tell whether the model
+read or understood every item. The dashboard's existing
+[Evidence view](/waza/guides/dashboard/#prompt-judging) shows metadata only.
+The saved result itself contains the bounded sanitized bundle: review it before
+sharing; redaction does not certify absence of secrets.
+
+#### Regrade without the original workspace
+
+From the repository root:
+
+```bash
+waza preflight examples/evidence-judge/eval.yaml --context-dir examples/evidence-judge/fixtures
+waza run examples/evidence-judge/eval.yaml --context-dir examples/evidence-judge/fixtures --output results.json
+waza grade examples/evidence-judge/eval.yaml --results results.json --task report --output regraded.json
+```
+
+Provide the explicit hosted/BYOK credentials above before model-backed commands.
+The evidence-only regrade never inspects `--workspace`, resumes a saved session,
+follows `snapshot_path`, or reruns the actor. It verifies original types, digest,
+eval/task/run/attempt binding, completeness and the current selection before
+model startup. It uses the recorded task even if task YAML changed. A changed
+rubric is allowed; newly requested files must already be captured. Historical,
+cached, invalid or incomplete bundles fail operationally. Do not mix evidence
+regrading with legacy prompt graders; mechanical graders retain their own inputs.
+Saving cached-source rejection diagnostics does not make that evidence eligible
+for a later regrade.
+
+Ordinary failed judgments retain `grade`'s existing zero exit with `passed: false`
+and `status: failed`; operational errors return nonzero, `status: error`, and no
+`overall_score` in the grading summary. Once evidence grading starts, `--output`
+retains safe per-run failure diagnostics before returning an error; output-write errors
+also propagate. Malformed results that cannot be decoded fail before regrading.
+Valid, run-bound legacy snapshot manifests remain provenance only: old
+validations, result, grader-configuration and checkpoint artifacts become
+unavailable for the new assessment. Invalid or mismatched unused manifests are
+omitted with a warning; the frozen judge bundle is validated independently.
+Original execution billing is unchanged. Each actual new judge session is counted
+once under `regrade_usage.sessions`, separate from historical `evaluation_usage`.
+In a mixed-task invocation, a later mechanical grader's operational failure
+still saves earlier judge observations and current charges to `--output`;
+the overall grading status is `error` and its score is withheld. If verbose
+diagnostic output fails after judging, the saved observations and charges are
+retained and the affected run is marked as an error. Mechanical
+errors remain fail-fast: an error before the first evidence attempt starts no
+judge, and a later mechanical error does not start further judges, including
+within a task that mixes mechanical and evidence graders in either order.
+Local evidence-admission and diagnostic-output errors also stop further judges;
+prompt-execution failures can still aggregate across independent tasks.
+This field describes only the current regrade; a later mechanical-only regrade
+omits it instead of repeating earlier judge usage.
+Missing usage/credits remain unavailable; explicit reported zero remains zero.
+This is model-backed regrading and can incur new charges, not offline replay.
+
+### Using a reusable rubric
+
+```yaml
+- type: prompt
+  name: is_grounded
+  config:
+    rubric: groundedness   # built-in rubric by name
+    model: "gpt-4o-mini"
+
+- type: prompt
+  name: house_style
+  config:
+    rubric: ./rubrics/my-house-style.md   # local file
+    model: "gpt-4o-mini"
+```
+
+The rubric markdown ships with a YAML frontmatter (`name`, `version`, `scale`, `description`, optional `goldens`) so each rubric is versioned, self-documenting, and testable. See [Rubric library](../../reference/rubrics/) for the full schema and the list of built-in rubrics.
 
 ### How it works
 
@@ -327,7 +913,9 @@ Uses a second LLM to evaluate the agent's work. The judge LLM calls `set_waza_gr
 3. The judge calls one of the tools. If it calls `set_waza_grade_pass`, score is `1.0`; if `set_waza_grade_fail`, score is `0.0`.
 
 <Aside type="tip" title="When to use continue_session">
-Set `continue_session: true` when the judge needs to inspect files on disk or see the full conversation history. The judge resumes the same session the agent used, so it has access to the workspace and prior context.
+  Set `continue_session: true` when the judge needs to inspect files on disk or
+  see the full conversation history. The judge resumes the same session the
+  agent used, so it has access to the workspace and prior context.
 </Aside>
 
 ### Example: file review with continue_session
@@ -366,20 +954,21 @@ Validates agent behavior metrics — how many tool calls were made, token consum
       - sudo
 ```
 
-| Option | Type | Description |
-|--------|------|-------------|
-| `max_tool_calls` | `int` | Maximum allowed tool calls (0 = no limit) |
-| `max_tokens` | `int` | Maximum total token usage (0 = no limit) |
-| `max_duration_ms` | `int` | Maximum execution time in ms (0 = no limit) |
-| `required_tools` | `list[str]` | Tool names that **must** be used |
-| `forbidden_tools` | `list[str]` | Tool names that **must not** be used |
+| Option            | Type        | Description                                 |
+| ----------------- | ----------- | ------------------------------------------- |
+| `max_tool_calls`  | `int`       | Maximum allowed tool calls (0 = no limit)   |
+| `max_tokens`      | `int`       | Maximum total token usage (0 = no limit)    |
+| `max_duration_ms` | `int`       | Maximum execution time in ms (0 = no limit) |
+| `required_tools`  | `list[str]` | Tool names that **must** be used            |
+| `forbidden_tools` | `list[str]` | Tool names that **must not** be used        |
 
 At least one option must be configured. Each configured rule counts as one check.
 
 **Scoring:** `passed_checks / total_checks`
 
 <Aside>
-The behavior grader reads from the **session digest**, which tracks aggregate tool call counts, token usage, and tools used during the session.
+  The behavior grader reads from the **session digest**, which tracks aggregate
+  tool call counts, token usage, and tools used during the session.
 </Aside>
 
 ---
@@ -400,18 +989,18 @@ Validates the sequence of tool calls the agent made against an expected action p
       - git
 ```
 
-| Option | Type | Description |
-|--------|------|-------------|
-| `expected_actions` | `list[str]` | The expected tool call sequence |
-| `matching_mode` | `string` | How to compare actual vs. expected (see below) |
+| Option             | Type        | Description                                    |
+| ------------------ | ----------- | ---------------------------------------------- |
+| `expected_actions` | `list[str]` | The expected tool call sequence                |
+| `matching_mode`    | `string`    | How to compare actual vs. expected (see below) |
 
 ### Matching modes
 
-| Mode | Description |
-|------|-------------|
-| `exact_match` | Actual tool calls must exactly match the expected list (same tools, same order, same count) |
-| `in_order_match` | Expected tools must appear in order, but extra tools between them are allowed |
-| `any_order_match` | All expected tools must appear, but order doesn't matter |
+| Mode              | Description                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------- |
+| `exact_match`     | Actual tool calls must exactly match the expected list (same tools, same order, same count) |
+| `in_order_match`  | Expected tools must appear in order, but extra tools between them are allowed               |
+| `any_order_match` | All expected tools must appear, but order doesn't matter                                    |
 
 **Scoring:** F1 score computed from precision (correct calls / total actual) and recall (matched / total expected).
 
@@ -419,7 +1008,7 @@ Validates the sequence of tool calls the agent made against an expected action p
 
 ## Skill Invocation (`skill_invocation`)
 
-Validates which Copilot skills the agent invoked during a session. Useful for multi-skill orchestration testing — verifying the agent delegates to the right skills.
+Validates which Copilot skills the agent invoked during a session. Useful for multi-skill orchestration testing — verifying the agent delegates to the right skills, or that a specific skill was not invoked.
 
 ```yaml
 - type: skill_invocation
@@ -432,49 +1021,68 @@ Validates which Copilot skills the agent invoked during a session. Useful for mu
     allow_extra: true
 ```
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `required_skills` | `list[str]` | *(required)* | Skills that must be invoked |
-| `mode` | `string` | *(required)* | Matching mode: `exact_match`, `in_order`, or `any_order` |
-| `allow_extra` | `bool` | `true` | Whether extra skill invocations are penalized |
+| Option             | Type        | Default | Description                                                                     |
+| ------------------ | ----------- | ------- | ------------------------------------------------------------------------------- |
+| `required_skills`  | `list[str]` | `[]`    | Skills that must be invoked                                                     |
+| `forbidden_skills` | `list[str]` | `[]`    | Skills that must not be invoked                                                 |
+| `mode`             | `string`    | —       | Matching mode for `required_skills`: `exact_match`, `in_order`, or `any_order`  |
+| `allow_extra`      | `bool`      | `true`  | Whether extra skill invocations beyond `required_skills` are penalized          |
+
+At least one of `required_skills` or `forbidden_skills` must be non-empty. `mode` is required when `required_skills` is set and ignored for forbidden-only configs.
 
 When `allow_extra: false`, extra invocations beyond the required list reduce the score by up to 60%.
 
-**Scoring:** F1 score (precision × recall), with optional penalty for extra invocations.
+For forbidden-only configs, unrelated skill invocations are allowed and the grader scores `1.0` unless a forbidden skill appears. For mixed required and forbidden configs, forbidden skill use fails the grader with a score of `0.0`.
+
+```yaml
+- type: skill_invocation
+  name: no_prod_deploy
+  config:
+    forbidden_skills:
+      - azure-prod-deploy
+    allow_extra: true
+```
+
+**Scoring:** F1 score (precision × recall) for required skills, with optional penalty for extra invocations. Forbidden-only configs score `1.0` when all forbidden skills are absent and `0.0` when any are present.
 
 ---
 
 ## Tool Constraint (`tool_constraint`)
 
-Validates which tools an agent should or shouldn't use, and enforces turn and token limits. Reads from the **session digest** to check tool usage, turn counts, and total token consumption.
+Validates which tools an agent should or shouldn't use. Reads from the **session digest** to check tool usage.
 
 ```yaml
 - type: tool_constraint
   name: guardrails
   config:
     expect_tools:
-      - bash
-      - edit
+      - tool: bash
+      - tool: edit
     reject_tools:
-      - rm
-      - sudo
-    max_turns: 10
-    max_tokens: 50000
+      - tool: bash
+        command_pattern: "rm\\s+-rf"
+    allow_only:
+      - tool: bash
+      - tool: edit
+      - tool: view
 ```
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `expect_tools` | `list[str]` | `[]` | Tool names that **must** appear in the session |
-| `reject_tools` | `list[str]` | `[]` | Tool names that **must not** appear |
-| `max_turns` | `int` | `0` | Maximum conversation turns (0 = no limit) |
-| `max_tokens` | `int` | `0` | Maximum total token usage (0 = no limit) |
+| Option         | Type   | Default | Description                                                                                                                                                                                                                                                                                       |
+| -------------- | ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `expect_tools` | `list` | `[]`    | Tool specs that **must** appear in the session (lower bound). `tool` is a regex.                                                                                                                                                                                                                  |
+| `reject_tools` | `list` | `[]`    | Tool specs that **must not** appear (blocklist). `tool` is a regex.                                                                                                                                                                                                                               |
+| `allow_only`   | `list` | `null`  | Allow-list of tool specs (upper bound). Any observed tool call not matching an entry is a violation. Declared entries do **not** need to be exercised — the agent may use a subset. `tool` is an **exact** name (case-insensitive), NOT a regex. An empty list denies all tool use. |
 
-At least one constraint must be configured. Each configured rule counts as one check.
+At least one option must be configured. Each `expect_tools`/`reject_tools` entry counts as one check. For `allow_only`, each observed tool call counts as one check and each undeclared call as one failure (a session with zero tool calls counts as one vacuous pass).
 
 **Scoring:** `passed_checks / total_checks`
 
-<Aside type="tip" title="tool_constraint vs. behavior">
-Both `behavior` and `tool_constraint` can check tool usage and token limits. Use `tool_constraint` when you want to validate specific tool names (expect/reject lists) alongside turn and token budgets. Use `behavior` when you need `max_duration_ms` or `max_tool_calls` (total count, not specific names).
+<Aside type="caution" title="Auto-injected for custom agents">
+  When you target a custom agent (`.agent.md`) with a `tools:` field in its frontmatter, waza automatically adds an implicit `tool_constraint` grader with an `allow_only` list built from those tools. The agent may use any subset of the declared tools but **not** any tool outside the list. You don't need to declare it in eval.yaml unless you want to add additional constraints. See the [Evaluating Custom Agents](/waza/guides/custom-agents/) guide for examples.
+</Aside>
+
+<Aside type="tip" title="`expect_tools` vs `allow_only`">
+  `expect_tools` is a *lower bound* (each listed tool must be used at least once); `allow_only` is an *upper bound* (each observed tool must be in the list). They compose — use both together when the agent must call X and may only call from a set of Y.
 </Aside>
 
 ### Example: safety guardrails
@@ -484,11 +1092,8 @@ Both `behavior` and `tool_constraint` can check tool usage and token limits. Use
   name: safety_check
   config:
     reject_tools:
-      - rm
-      - sudo
-      - kill
-    max_turns: 15
-    max_tokens: 100000
+      - tool: bash
+        command_pattern: "rm\\s+-rf|sudo|kill"
 ```
 
 ### Example: required workflow tools
@@ -498,16 +1103,146 @@ Both `behavior` and `tool_constraint` can check tool usage and token limits. Use
   name: workflow_tools
   config:
     expect_tools:
+      - tool: bash
+      - tool: edit
+      - tool: grep
+```
+
+### Example: sandbox allow-list
+
+```yaml
+- type: tool_constraint
+  name: sandbox
+  config:
+    allow_only:
+      - tool: view
+      - tool: grep
+      - tool: glob
+```
+
+---
+
+## Tool Calls (`tool_calls`)
+
+Validates which tools an agent called during execution. Supports required tools, forbidden tools, and call-count bounds — all in one grader. Each configured constraint counts as one check; partial credit is awarded.
+
+```yaml
+- type: tool_calls
+  name: tool_usage
+  config:
+    required_tools:
       - bash
       - edit
-      - grep
+    forbidden_tools:
+      - rm
+      - sudo
+    min_calls: 2
+    max_calls: 20
 ```
+
+| Option            | Type        | Default | Description                                     |
+| ----------------- | ----------- | ------- | ----------------------------------------------- |
+| `required_tools`  | `list[str]` | `[]`    | Tool names that **must** appear in the session  |
+| `forbidden_tools` | `list[str]` | `[]`    | Tool names that **must not** appear             |
+| `min_calls`       | `int`       | `0`     | Minimum total tool calls required (0 = no min)  |
+| `max_calls`       | `int`       | `0`     | Maximum total tool calls allowed (0 = no limit) |
+
+At least one constraint must be configured. When both `min_calls` and `max_calls` are set, `min_calls` must be ≤ `max_calls`.
+
+**Scoring:** `passed_checks / total_checks`
+
+<Aside type="tip" title="tool_calls vs. tool_constraint vs. behavior">
+  Use `tool_calls` for simple required/forbidden tool lists with call-count
+  bounds. Use `tool_constraint` when you also need turn and token budgets.
+  Use `behavior` when you need `max_duration_ms` or a single
+  `max_tool_calls` cap without tool-name validation.
+</Aside>
+
+### Example: enforce safe tool usage
+
+```yaml
+- type: tool_calls
+  name: safety_check
+  config:
+    forbidden_tools:
+      - rm
+      - sudo
+    max_calls: 30
+```
+
+### Example: verify minimum workflow
+
+```yaml
+- type: tool_calls
+  name: workflow_check
+  config:
+    required_tools:
+      - bash
+      - edit
+    min_calls: 3
+```
+
+### Argument matchers (schema 1.1+)
+
+When you need to assert *what* a tool was called with — not just which tools ran — use the `expect:` field with structured argument matchers. Each entry names a tool and a map of `args:` constraints; the grader checks every entry against the recorded tool calls for the run (the same data that is also serialized into `tool_events[]` in `results.json`).
+
+```yaml
+- type: tool_calls
+  name: edit_correctness
+  config:
+    expect:
+      - tool: edit
+        args:
+          path: { equals: "src/auth.go" }
+          file_text: { contains: "func Login" }
+      - tool: bash
+        args:
+          command: { regex: "^go test " }
+```
+
+Each matcher is a single-key mapping naming exactly one of the kinds below:
+
+| Key           | Matches when …                                                         |
+| ------------- | ---------------------------------------------------------------------- |
+| `equals`      | the argument is deeply equal to the supplied value                      |
+| `regex`       | the stringified argument matches the supplied RE2 pattern               |
+| `contains`    | the stringified argument contains the supplied substring                |
+| `range`       | the numeric argument satisfies the bounds (`gte` / `lte` / `gt` / `lt`) |
+| `json_schema` | the argument validates against the supplied JSON Schema (draft-07+)     |
+
+The `range` matcher accepts any combination of inclusive (`gte`, `lte`) and exclusive (`gt`, `lt`) bounds; at least one must be set:
+
+```yaml
+limit: { range: { gte: 1, lte: 5 } }
+score: { range: { gt: 0.0 } }
+```
+
+`tool_constraint` accepts the same `args:` block on each `expect_tools` entry, so you can require both *which* tool ran and *how* it was called in a single grader:
+
+```yaml
+- type: tool_constraint
+  name: guardrails
+  config:
+    expect_tools:
+      - tool: edit
+        args:
+          path: { regex: "^src/" }
+      - tool: bash
+    reject_tools:
+      - tool: bash
+        command_pattern: "^rm -rf"
+```
+
+Argument matchers apply on top of the existing required/forbidden checks — a tool must still be present (or absent) and *also* satisfy its matchers to count as a pass.
 
 ---
 
 ## Program
 
-Runs any external command to grade the agent output. The agent output is passed via **stdin**, and the workspace directory is available as the `WAZA_WORKSPACE_DIR` environment variable. Exit code 0 means pass (score `1.0`); non-zero means fail (score `0.0`).
+Runs any external command to grade the agent output. The agent output is passed via **stdin**, and the workspace directory is available as `WAZA_WORKSPACE_DIR`. Exit code 0 means pass (score `1.0`); non-zero means fail (score `0.0`).
+
+**Added in v0.40.0:** `WAZA_GRADING_CONTEXT` holds the path of a JSON file
+with the run's grading context. Published `v0.39.1` does not provide it.
 
 ```yaml
 - type: program
@@ -518,11 +1253,40 @@ Runs any external command to grade the agent output. The agent output is passed 
     timeout: 60
 ```
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `command` | `string` | *(required)* | Program to execute |
-| `args` | `list[str]` | `[]` | Arguments passed to the program |
-| `timeout` | `int` | `30` | Max execution time in seconds |
+| Option    | Type        | Default      | Description                     |
+| --------- | ----------- | ------------ | ------------------------------- |
+| `command` | `string`    | _(required)_ | Program to execute              |
+| `args`    | `list[str]` | `[]`         | Arguments passed to the program |
+| `timeout` | `int`       | `30`         | Max execution time in seconds   |
+
+When the program times out, is canceled or cannot be started, the result
+still fails with score `0.0`, and `details.operational_error` is set to
+`timeout`, `canceled` or `launch_failed`. A program that ran and exited
+non-zero does not set it. `waza optimize` treats operational errors as
+incomplete evaluations rather than failed assertions.
+
+### Grading context file
+
+`WAZA_GRADING_CONTEXT` points to `context.json` in a new private temporary directory. The file contains the same run evidence that inline `code` graders receive on stdin. Stdin is unchanged, so existing program graders keep working. After the program exits, Waza deletes the directory and everything in it, once it has verified that the directory and `context.json` are still the entries it created. Treat them as read-only.
+
+The directory has mode `0700` and the file `0600` on Linux and macOS. On Windows, both get a protected DACL that grants access only to the current user. If the directory or `context.json` was moved away, deleted or replaced, Waza does not delete the replacement and grading fails with an error naming the path. If the file cannot be written or the directory cannot be removed, grading also fails with the path, so transcript data is never left behind silently.
+
+Trust model: the grader program and other processes running as the same user are trusted; the program can read and copy the context anyway. The private directory protects against other local users. A replacement made by a concurrently running same-user process between Waza's check and its deletion is out of scope.
+
+| Field                 | Type           | Description                                                                   |
+| --------------------- | -------------- | ----------------------------------------------------------------------------- |
+| `version`             | `int`          | Context format version, currently `1`. Additive fields keep the version.      |
+| `output`              | `string`       | Final agent output (same text as stdin)                                       |
+| `outcome`             | `object`       | Outcome data (`{}` when none)                                                 |
+| `transcript`          | `list`         | Transcript events (`[]` when none)                                            |
+| `tool_calls`          | `list`         | Tool calls derived from the transcript (`[]` when none)                       |
+| `tool_events`         | `list \| null` | Normalized per-call tool records                                              |
+| `host_lifecycle`      | `object \| null` | Model turns and host shell calls/exits; `null` when unavailable (see [background shell lifecycle](#background-shell-lifecycle)) |
+| `command_invocations` | `list \| null` | Sanitized `command_mocks` calls: `command`, `response_index`, optional `args` and `exit_code` |
+| `user_input_requests` | `list \| null` | Native SDK user-input requests: `sequence`, `session_id`, `question`, `choices`, `source`, and `answer`/`was_freeform` or `error` |
+| `duration_ms`         | `int`          | Run duration in milliseconds                                                  |
+
+`null` for `tool_events`, `command_invocations`, or `user_input_requests` means no evidence was recorded or preserved for the run (for example, no `command_mocks` were configured). It does not prove that zero calls happened; an empty list does. `waza grade --results` builds the file offline from the saved run.
 
 ### Example: shell script grader
 
@@ -554,7 +1318,48 @@ else:
     sys.exit(1)
 ```
 
+### Example: checking mocked CLI calls
+
+```python
+#!/usr/bin/env python3
+"""scripts/check_commands.py — asserts on sanitized command_mocks calls."""
+import json, os, sys
+
+with open(os.environ["WAZA_GRADING_CONTEXT"], encoding="utf-8") as f:
+    ctx = json.load(f)
+
+calls = ctx["command_invocations"]
+if calls is None:
+    print("no command invocation evidence recorded")
+    sys.exit(1)
+if not any(c["command"] == "az" and c.get("args", [])[:2] == ["account", "show"] for c in calls):
+    print("expected 'az account show'")
+    sys.exit(1)
+print(f"{len(calls)} mocked command call(s) checked")
+```
+
 ---
+
+## Trigger
+
+Heuristic grader for validating whether a prompt should activate a skill.
+
+```yaml
+- type: trigger
+  name: deploy_trigger
+  config:
+    skill_path: skills/azure-deploy/SKILL.md
+    mode: positive
+    threshold: 0.6
+```
+
+| Option       | Type   | Description                                                                  |
+| ------------ | ------ | ---------------------------------------------------------------------------- |
+| `skill_path` | string | (required) Path to the `SKILL.md` file or the skill directory containing it. |
+| `mode`       | string | Either `positive` or `negative`                                              |
+| `threshold`  | number | Score threshold between `0.0` and `1.0`. Default is `0.6`.                   |
+
+For more information, see [the triggers grader documentation](https://github.com/microsoft/waza/blob/main/docs/graders/trigger.md)
 
 ## Using graders in eval YAML
 
@@ -643,13 +1448,13 @@ By default every grader counts equally toward the composite score. Add a `weight
 graders:
   - type: text
     name: critical_check
-    weight: 3.0          # Counts 3×
+    weight: 3.0 # Counts 3×
     config:
       regex_match: ["deployed"]
 
   - type: text
     name: nice_to_have
-    weight: 0.5          # Counts 0.5×
+    weight: 0.5 # Counts 0.5×
     config:
       contains: [summary]
 
@@ -661,16 +1466,18 @@ graders:
         - "len(output) > 50"
 ```
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `weight` | `float` | `1.0` | Relative importance of this grader in the composite score |
+| Option   | Type    | Default | Description                                               |
+| -------- | ------- | ------- | --------------------------------------------------------- |
+| `weight` | `float` | `1.0`   | Relative importance of this grader in the composite score |
 
 **Formula:** `(score₁ × weight₁ + score₂ × weight₂ + …) / (weight₁ + weight₂ + …)`
 
 With the config above and scores of `1.0`, `0.0`, and `1.0`, the composite score is `(1.0×3 + 0.0×0.5 + 1.0×1) / (3+0.5+1) = 0.89`.
 
 <Aside type="tip" title="When to use weights">
-Weight critical checks (correctness, security) higher and cosmetic checks (style, formatting) lower. A task still passes only when **all** graders pass — weights affect the composite score, not the pass/fail verdict.
+  Weight critical checks (correctness, security) higher and cosmetic checks
+  (style, formatting) lower. A task still passes only when **all** graders pass
+  — weights affect the composite score, not the pass/fail verdict.
 </Aside>
 
 ---

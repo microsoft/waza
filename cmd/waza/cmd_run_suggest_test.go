@@ -6,7 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -20,7 +21,7 @@ func TestResolveSuggestionSkillPaths_DedupesAndSorts(t *testing.T) {
 	require.NoError(t, os.MkdirAll(a, 0o755))
 	require.NoError(t, os.MkdirAll(b, 0o755))
 
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		Config: models.Config{
 			SkillPaths: []string{b, a, b},
 		},
@@ -39,7 +40,7 @@ func TestResolveSuggestionSkillPaths_IncludesEvaluatedSkillDirectory(t *testing.
 	require.NoError(t, os.MkdirAll(evaluatedSkillDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(evaluatedSkillDir, "SKILL.md"), []byte("# My Skill"), 0o644))
 
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		SkillName: "my-skill",
 		Config: models.Config{
 			SkillPaths: []string{skillRoot},
@@ -55,7 +56,7 @@ func TestMaybeGenerateSuggestionReport_SkipsWhenNoFailures(t *testing.T) {
 	suggestFlag = true
 	t.Cleanup(func() { suggestFlag = oldSuggest })
 
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		SkillName: "test-skill",
 		Config: models.Config{
 			EngineType: "mock",
@@ -84,6 +85,42 @@ func TestMaybeGenerateSuggestionReport_SkipsWhenNoFailures(t *testing.T) {
 	assert.Empty(t, report)
 }
 
+func TestGenerateEvalAnalysis_MockEngineErroredTriggerProbes(t *testing.T) {
+	spec := &models.EvalSpec{
+		SkillName: "test-skill",
+		Config:    models.Config{EngineType: "mock", ModelID: "test-model"},
+	}
+	outcome := &models.EvaluationOutcome{TestOutcomes: []models.TestOutcome{{TestID: "pass-1", Status: models.StatusPassed}}}
+	errored := models.TriggerResult{
+		Prompt:        "Write me a new API endpoint",
+		ShouldTrigger: false,
+		DidTrigger:    false,
+		ErrorMsg:      "trigger execution failed: send failed",
+	}
+	mismatch := models.TriggerResult{Prompt: "Use the skill", ShouldTrigger: true, DidTrigger: false}
+	passing := models.TriggerResult{Prompt: "Unrelated", ShouldTrigger: false, DidTrigger: false}
+	specPath := filepath.Join(t.TempDir(), "eval.yaml")
+
+	t.Run("error only", func(t *testing.T) {
+		report, err := generateEvalAnalysis(context.Background(), nil, spec, specPath, outcome, []models.TriggerResult{errored, passing})
+		require.NoError(t, err)
+		assert.Contains(t, report, "1. Resolve the 1 inconclusive trigger probe(s) that ended with an error before drawing routing conclusions:\n")
+		assert.Contains(t, report, `   - Prompt "Write me a new API endpoint": trigger execution failed: send failed`+"\n")
+		assert.NotContains(t, report, "Fix trigger routing")
+		assert.NotContains(t, report, "failing case(s)")
+	})
+
+	t.Run("mixed", func(t *testing.T) {
+		report, err := generateEvalAnalysis(context.Background(), nil, spec, specPath, outcome, []models.TriggerResult{errored, mismatch, passing})
+		require.NoError(t, err)
+		assert.Contains(t, report, "1. Focus on resolving the 1 failing case(s) from this run")
+		assert.Contains(t, report, "2. Fix trigger routing for the 1 failed trigger prompt(s)")
+		assert.Contains(t, report, "3. Resolve the 1 inconclusive trigger probe(s)")
+		assert.Contains(t, report, `   - Prompt "Write me a new API endpoint": trigger execution failed: send failed`+"\n")
+		assert.NotContains(t, report, `Prompt "Use the skill"`)
+	})
+}
+
 func TestBuildNoSuggestionsError_IncludesSessionTranscript(t *testing.T) {
 	msg := "Need more details before answering."
 	toolName := "rg"
@@ -92,31 +129,27 @@ func TestBuildNoSuggestionsError_IncludesSessionTranscript(t *testing.T) {
 	toolResultText := "matched 1 file"
 
 	err := buildNoSuggestionsError(&execution.ExecutionResponse{
-		Events: []copilot.SessionEvent{
+		Events: copilotevents.FromSDK([]copilot.SessionEvent{
 			{
-				Type: copilot.AssistantMessage,
-				Data: copilot.Data{Content: &msg},
+				Data: &copilot.AssistantMessageData{Content: msg},
 			},
 			{
-				Type: copilot.ToolExecutionStart,
-				Data: copilot.Data{
-					ToolName:   &toolName,
-					ToolCallID: &toolCallID,
+				Data: &copilot.ToolExecutionStartData{
+					ToolName:   toolName,
+					ToolCallID: toolCallID,
 					Arguments:  map[string]any{"pattern": "foo"},
 				},
 			},
 			{
-				Type: copilot.ToolExecutionComplete,
-				Data: copilot.Data{
-					ToolName:   &toolName,
-					ToolCallID: &toolCallID,
-					Success:    &succeeded,
-					Result: &copilot.Result{
+				Data: &copilot.ToolExecutionCompleteData{
+					ToolCallID: toolCallID,
+					Success:    succeeded,
+					Result: &copilot.ToolExecutionCompleteResult{
 						Content: toolResultText,
 					},
 				},
 			},
-		},
+		}),
 	})
 
 	require.Error(t, err)
@@ -128,13 +161,13 @@ func TestBuildNoSuggestionsError_IncludesSessionTranscript(t *testing.T) {
 
 func TestBuildNoSuggestionsError_FallsBackToEventTypes(t *testing.T) {
 	err := buildNoSuggestionsError(&execution.ExecutionResponse{
-		Events: []copilot.SessionEvent{
-			{Type: copilot.SessionIdle},
-		},
+		Events: copilotevents.FromSDK([]copilot.SessionEvent{
+			{Data: &copilot.SessionIdleData{}},
+		}),
 	})
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "event[1]: "+string(copilot.SessionIdle))
+	assert.Contains(t, err.Error(), "event[1]: "+string(copilot.SessionEventTypeSessionIdle))
 }
 
 func TestBuildNoSuggestionsError_WithNoEvents(t *testing.T) {
@@ -147,7 +180,7 @@ func TestBuildRunSuggestionPrompt_IncludesOnlyFailureEvidence(t *testing.T) {
 	secretContent := "UNIQUE_SKILL_CONTENT_SHOULD_NOT_APPEAR_IN_PROMPT"
 	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(secretContent), 0o644))
 
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		SkillName: "test-skill",
 		Config: models.Config{
 			EngineType: "copilot-sdk",
@@ -158,7 +191,7 @@ func TestBuildRunSuggestionPrompt_IncludesOnlyFailureEvidence(t *testing.T) {
 			{
 				Kind:       models.GraderKindText,
 				Identifier: "must-mention-foo",
-				Parameters: map[string]any{"contains": "foo"},
+				Parameters: models.TextGraderParameters{Contains: []string{"foo"}},
 			},
 		},
 	}
@@ -190,28 +223,24 @@ func TestBuildRunSuggestionPrompt_IncludesOnlyFailureEvidence(t *testing.T) {
 					Transcript: []models.TranscriptEvent{
 						{
 							SessionEvent: copilot.SessionEvent{
-								Type: copilot.AssistantMessage,
-								Data: copilot.Data{Content: &msg},
+								Data: &copilot.AssistantMessageData{Content: msg},
 							},
 						},
 						{
 							SessionEvent: copilot.SessionEvent{
-								Type: copilot.ToolExecutionStart,
-								Data: copilot.Data{
-									ToolName:   &toolName,
-									ToolCallID: &toolCallID,
+								Data: &copilot.ToolExecutionStartData{
+									ToolName:   toolName,
+									ToolCallID: toolCallID,
 									Arguments:  map[string]any{"pattern": "foo"},
 								},
 							},
 						},
 						{
 							SessionEvent: copilot.SessionEvent{
-								Type: copilot.ToolExecutionComplete,
-								Data: copilot.Data{
-									ToolName:   &toolName,
-									ToolCallID: &toolCallID,
-									Success:    &succeeded,
-									Result: &copilot.Result{
+								Data: &copilot.ToolExecutionCompleteData{
+									ToolCallID: toolCallID,
+									Success:    succeeded,
+									Result: &copilot.ToolExecutionCompleteResult{
 										Content: toolResultText,
 									},
 								},
@@ -254,7 +283,7 @@ func TestBuildRunSuggestionPrompt_IncludesOnlyFailureEvidence(t *testing.T) {
 }
 
 func TestBuildRunSuggestionPrompt_OmitsBenchmarkSectionWhenNoBenchmarkFailures(t *testing.T) {
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		SkillName: "test-skill",
 		Config: models.Config{
 			EngineType: "copilot-sdk",
@@ -277,8 +306,25 @@ func TestBuildRunSuggestionPrompt_OmitsBenchmarkSectionWhenNoBenchmarkFailures(t
 	assert.NotContains(t, prompt, "### Test:")
 }
 
+func TestBuildRunSuggestionPrompt_ErroredTriggerIsInconclusive(t *testing.T) {
+	spec := &models.EvalSpec{SkillName: "test-skill"}
+	failedTriggers := []models.TriggerResult{
+		{
+			Prompt:        "Write me a new API endpoint",
+			ShouldTrigger: false,
+			DidTrigger:    true,
+			ErrorMsg:      "trigger execution failed: send failed",
+		},
+	}
+
+	prompt := buildRunAnalysisPrompt(spec, nil, failedTriggers, nil)
+
+	assert.Contains(t, prompt, `This probe was inconclusive because it ended with an error, so its trigger result is not an observed classification. Error: "trigger execution failed: send failed"`)
+	assert.NotContains(t, prompt, "however it did")
+}
+
 func TestBuildRunSuggestionPrompt_OmitsTriggerSectionWhenNoTriggerFailures(t *testing.T) {
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		SkillName: "test-skill",
 		Config: models.Config{
 			EngineType: "copilot-sdk",
@@ -305,7 +351,7 @@ func TestBuildRunSuggestionPrompt_OmitsTriggerSectionWhenNoTriggerFailures(t *te
 }
 
 func TestBuildRunSuggestionPrompt_IncludesGraderDocs(t *testing.T) {
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		SkillName: "test-skill",
 		Config: models.Config{
 			EngineType: "copilot-sdk",
@@ -350,13 +396,13 @@ func TestBuildRunSuggestionPrompt_IncludesGraderDocs(t *testing.T) {
 }
 
 func TestBuildGraderDocsSection_EmptyWhenNoGraders(t *testing.T) {
-	spec := &models.BenchmarkSpec{}
+	spec := &models.EvalSpec{}
 	result := buildGraderDocsSection(spec, nil)
 	assert.Empty(t, result)
 }
 
 func TestCollectFailedGraderKinds(t *testing.T) {
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		Graders: []models.GraderConfig{
 			{Kind: models.GraderKindInlineScript, Identifier: "assertions"},
 		},
@@ -396,12 +442,11 @@ func TestWriteSuggestionTranscript_WritesFile(t *testing.T) {
 		FinalOutput: "Suggestion report text",
 		Success:     true,
 		DurationMs:  1500,
-		Events: []copilot.SessionEvent{
+		Events: copilotevents.FromSDK([]copilot.SessionEvent{
 			{
-				Type: copilot.AssistantMessage,
-				Data: copilot.Data{Content: &msg},
+				Data: &copilot.AssistantMessageData{Content: msg},
 			},
-		},
+		}),
 	}
 
 	writeSuggestionTranscript("test prompt", res)
@@ -442,7 +487,7 @@ func TestLoadSkillResources_LoadsTextFiles(t *testing.T) {
 
 	paths := make(map[string]string)
 	for _, r := range resources {
-		paths[r.Path] = r.Content
+		paths[r.Path] = string(r.Content)
 	}
 
 	assert.Equal(t, "# My Skill", paths["SKILL.md"])
@@ -481,7 +526,7 @@ func TestLoadSkillResources_DeduplicatesAcrossPaths(t *testing.T) {
 	for _, r := range resources {
 		if r.Path == "SKILL.md" {
 			count++
-			assert.Equal(t, "first", r.Content, "first occurrence should win")
+			assert.Equal(t, []byte("first"), r.Content, "first occurrence should win")
 		}
 	}
 	assert.Equal(t, 1, count, "SKILL.md should appear once")

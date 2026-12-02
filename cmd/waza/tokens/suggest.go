@@ -155,9 +155,17 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 	var engine execution.AgentEngine
 	if copilot {
 		engine = newChatEngine(modelID)
+
+		if err := engine.Initialize(cmd.Context()); err != nil {
+			return err
+		}
+
 		defer func() {
 			if shutdownErr := engine.Shutdown(cmd.Context()); shutdownErr != nil {
 				fmt.Fprintf(errOut, "⚠️  error shutting down Copilot engine: %v\n", shutdownErr) //nolint:errcheck
+			}
+			if shutdownErr := execution.ShutdownSharedClient(cmd.Context()); shutdownErr != nil {
+				fmt.Fprintf(errOut, "⚠️  error shutting down shared Copilot client: %v\n", shutdownErr) //nolint:errcheck
 			}
 		}()
 	}
@@ -193,8 +201,12 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 // collectFileAnalyses discovers and analyzes files in rootDir.
 // When engine is non-nil, Copilot-based analysis is used; otherwise heuristic analysis.
 func collectFileAnalyses(rootDir string, paths []string, counter tokens.Counter, engine execution.AgentEngine, cmd *cobra.Command, workspaceRelPrefix string) ([]fileAnalysis, error) {
+	cfg, usedLegacy := resolveLimitsConfig(rootDir)
+	if usedLegacy {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "⚠️  Using legacy .token-limits.json — consider moving limits to .waza.yaml\n")
+	}
 	checker := &checks.TokenLimitsChecker{
-		Config:             resolveLimitsConfig(rootDir),
+		Config:             cfg,
 		Paths:              paths,
 		WorkspaceRelPrefix: workspaceRelPrefix,
 	}
@@ -674,10 +686,11 @@ func wrapText(text string, width int) string {
 }
 
 func copilotReport(ctx context.Context, engine execution.AgentEngine, content string) (string, error) {
-	res, err := engine.Execute(ctx, &execution.ExecutionRequest{
+	execCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	res, err := engine.Execute(execCtx, &execution.ExecutionRequest{
 		Message: suggestionPrompt + content,
-		Timeout: 60 * time.Second,
 	})
+	cancel()
 	if err != nil {
 		return "", err
 	}

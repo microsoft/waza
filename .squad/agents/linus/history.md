@@ -4,13 +4,13 @@
 - **Project:** waza — CLI tool for evaluating Agent Skills
 - **Stack:** Go (primary), React 19 + Tailwind CSS v4 (web UI)
 - **User:** Shayne Boyer (spboyer)
-- **Repo:** spboyer/waza
+- **Repo:** microsoft/waza
 - **Universe:** The Usual Suspects
 
 ## Key Learnings
 
 ### Go Architecture
-- **Model directive:** Coding in Claude Opus 4.6 (user requirement)
+- **Model directive:** Code generation in GPT-5.3-Codex; review/verification in Claude Opus 4.6 (user requirement)
 - **Code structure:** Functional options pattern for configuration
 - **Interfaces:** AgentEngine, Validator, Grader (extensible design)
 - **Testing:** Unit tests in internal packages, integration tests for CLI
@@ -91,4 +91,30 @@ All code roles now use `claude-opus-4.6`. Docs/Scribe/diversity use `gemini-3-pr
 - **Branch:** `squad/287-suggest-command`
 - **Files changed:** `cmd/waza/cmd_suggest.go` (new), `cmd/waza/cmd_suggest_test.go` (new), `internal/suggest/prompt.go` (new), `internal/suggest/suggest.go` (new), `internal/suggest/suggest_test.go` (new), `cmd/waza/root.go`, `README.md`, `site/src/content/docs/reference/cli.mdx`
 - **What:** Added `waza suggest <skill-path>` for LLM-driven eval generation. Command supports `--model`, `--dry-run` (default), `--apply`, `--output-dir`, and `--format yaml|json`. New `internal/suggest` package builds prompt context from SKILL.md + grader types + eval schema summary + example eval, parses structured YAML responses, validates generated `eval_yaml`, and writes `eval.yaml`/task/fixture files when applying.
-- **Key learning:** A robust parser needs to handle both structured wrapper YAML (`eval_yaml` + files) and fenced YAML blocks from models. Validating generated `eval_yaml` against `models.BenchmarkSpec.Validate()` catches malformed model output early before writing files.
+- **Key learning:** A robust parser needs to handle both structured wrapper YAML (`eval_yaml` + files) and fenced YAML blocks from models. Validating generated `eval_yaml` against `models.EvalSpec.Validate()` catches malformed model output early before writing files.
+
+### #166 — Vocabulary Renames: Benchmark/Test → Eval/Task (PR #222)
+- **Date:** 2026-02-21
+- **Branch:** `squad/166-vocabulary-renames`
+- **Files changed:** 35 files across `cmd/waza/`, `internal/`, `README.md`, `AGENTS.md`
+- **What:** Completed vocabulary renames across Go codebase. `BenchmarkSpec`→`EvalSpec`, `LoadBenchmarkSpec`→`LoadEvalSpec`, `BenchmarkConfig`→`EvalConfig`, `NewBenchmarkConfig`→`NewEvalConfig`, `TestRunner`→`EvalRunner`, `TestStimulus`→`TaskStimulus`, `TestExpectation`→`TaskExpectation`. Added backward-compat type aliases and wrapper functions for all exported names. YAML/JSON tags unchanged. `TestCase` intentionally kept (Go convention).
+- **Key learning:** Bulk sed renames of `TestRunner` will also catch test function names like `func TestRunnerXxx(t *testing.T)` — these must be restored to `func TestEvalRunnerXxx` to keep the `Test` prefix required by `go test`. Always verify test function names after bulk renames.
+
+### #225 — Custom Agent (.agent.md) File Discovery & Parsing (PR pending)
+- **Date:** 2026-02-23
+- **Branch:** `squad/225-custom-agent-eval`
+- **Files changed:** `internal/skill/agent.go` (new), `internal/skill/agent_test.go` (new), `internal/execution/copilot.go`, `internal/orchestration/skill_discovery.go`, `internal/orchestration/skill_discovery_test.go`, `internal/workspace/workspace.go`, `cmd/waza/cmd_coverage.go`, `cmd/waza/cmd_coverage_test.go`
+- **What:** Added P0 support for `.agent.md` files (custom agent definitions) across 5 packages. New `AgentFrontmatter` type embeds existing `Frontmatter` with agent-specific fields (tools, model, handoffs, mcp-servers, agents). SKILL.md always takes priority when both exist in the same directory. Extended `loadSkillDefinition`, `discoverSkills`, `tryParseSkill`, and `discoverSkillFiles` with .agent.md fallback logic. 12 new test functions.
+- **Key learning:** `filepath.WalkDir` visits files alphabetically, so `.agent.md` (lowercase dot) sorts before `SKILL.md` (uppercase S). When enforcing SKILL.md priority in a WalkDir callback, you must explicitly check for SKILL.md existence before processing .agent.md, rather than relying on visit order.
+
+### #225 — Auto-inject tool_constraint from agent frontmatter (PR #226)
+- **Date:** 2026-02-23
+- **Branch:** `squad/225-custom-agent-eval`
+- **Files changed:** `internal/skill/agent.go`, `internal/orchestration/agent_graders.go` (new), `internal/orchestration/agent_graders_test.go` (new), `internal/orchestration/runner.go`, `examples/custom-agent/` (new)
+- **What:** P1 scope — auto-inject `tool_constraint` grader when eval targets a `.agent.md` with `tools:` frontmatter. Added `LoadAgentDefinition()` helper, `augmentGradersFromAgent()` injection logic, `resolveAgentPath()` for runtime agent file discovery from skill paths. Opt-out: if user already declares a `tool_constraint` grader, injection is skipped. Created `examples/custom-agent/` with security-reviewer agent, 3 tasks, and realistic fixture files. 9 new tests.
+- **Key learning:** Resolving the agent path from `Config.SkillPaths` at `runNormalBenchmark` time is cleaner than adding a transient field to `EvalSpec` — avoids schema changes and keeps injection logic isolated in one file.
+
+## Learnings
+- Windows local test runs can fail in `cmd/waza/tokens/internal/git` when temporary repos inherit strict CRLF behavior; setting `core.autocrlf=false` and `core.safecrlf=false` inside test repo setup makes these tests cross-platform stable.
+- PR conflict resolution for `copilot/migrate-copilot-client-usage` in `internal/execution/copilot_test.go` should keep the `TestCopilotExecute_InitializePropagatesStartError` variant from main to preserve startup error propagation coverage.
+- Mock engine contract: the mock must echo task metadata (name, description), context values, and file content (capped at 1KB) in its response. Without this, `output_contains` graders can't validate anything meaningful in CI since the mock doesn't reason about code. The `ExecutionRequest` now carries `TaskName` and `TaskDescription` fields to support this.

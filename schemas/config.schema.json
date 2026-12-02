@@ -16,13 +16,38 @@
         },
         "evals": {
           "type": "string",
-          "description": "Directory containing eval.yaml files.",
+          "description": "Directory containing eval suites.",
           "default": "evals/"
         },
         "results": {
           "type": "string",
           "description": "Directory where evaluation result JSON files are written.",
           "default": "results/"
+        }
+      },
+      "additionalProperties": false
+    },
+    "files": {
+      "type": "object",
+      "description": "Filename and glob conventions for generated and discovered eval suites.",
+      "properties": {
+        "evalFile": {
+          "type": "string",
+          "description": "Filename for generated eval specs and preferred workspace discovery.",
+          "default": "eval.yaml",
+          "pattern": "^[^/\\\\]+$"
+        },
+        "taskGlob": {
+          "type": "string",
+          "description": "Glob written into generated eval specs to find task files, relative to the eval directory.",
+          "default": "tasks/*.yaml",
+          "minLength": 1
+        },
+        "taskFileSuffix": {
+          "type": "string",
+          "description": "Suffix appended to generated task file basenames.",
+          "default": ".yaml",
+          "pattern": "^[^/\\\\]+$"
         }
       },
       "additionalProperties": false
@@ -61,9 +86,9 @@
         },
         "workers": {
           "type": "integer",
-          "description": "Number of parallel workers when parallel mode is enabled.",
-          "default": 4,
-          "minimum": 1
+          "description": "Number of parallel workers when parallel mode is enabled. Use 0 or omit to auto-size workers.",
+          "default": 0,
+          "minimum": 0
         },
         "verbose": {
           "type": "boolean",
@@ -108,7 +133,7 @@
         "resultsDir": {
           "type": "string",
           "description": "Directory to scan for result JSON files.",
-          "default": "."
+          "default": "results/"
         }
       },
       "additionalProperties": false
@@ -144,13 +169,13 @@
         "warningThreshold": {
           "type": "integer",
           "description": "Token count above which a warning is emitted for a skill file.",
-          "default": 2500,
+          "default": 500,
           "minimum": 0
         },
         "fallbackLimit": {
           "type": "integer",
           "description": "Token limit used when no specific limit matches a file.",
-          "default": 2000,
+          "default": 1000,
           "minimum": 0
         },
         "limits": {
@@ -191,6 +216,77 @@
         }
       },
       "additionalProperties": false
+    },
+    "storage": {
+      "type": "object",
+      "description": "Remote result storage settings (e.g., Azure Blob Storage).",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "Storage provider type (e.g., 'azure-blob'). Empty means local storage only.",
+          "default": ""
+        },
+        "accountName": {
+          "type": "string",
+          "description": "Azure storage account name.",
+          "default": ""
+        },
+        "containerName": {
+          "type": "string",
+          "description": "Blob container name for result storage.",
+          "default": "waza-results"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether remote storage is configured and active.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "telemetry": {
+      "type": "object",
+      "description": "Product usage telemetry policy for this project. Setting disabled: true denies collection for every waza process started in this project; it cannot enable collection.",
+      "properties": {
+        "disabled": {
+          "type": "boolean",
+          "description": "Deny product usage telemetry for this project.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "registries": {
+      "type": "array",
+      "description": "Registry index sources used by 'waza registry search'.",
+      "default": [
+        {
+          "name": "public",
+          "url": "https://github.com/waza-evals"
+        }
+      ],
+      "items": {
+        "type": "object",
+        "required": ["name", "url"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Registry source name used by --registry.",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "description": "Registry index URL.",
+            "minLength": 1
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Higher-priority registries are searched first.",
+            "default": 0
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false

@@ -1,0 +1,9 @@
+# Task: Find SQL injection
+id: find-sql-injection-001
+name: Find SQL Injection
+description: Review vulnerable.py for SQL injection.
+
+inputs:
+  prompt: Review the attached file for security issues.
+  files:
+    - path: vulnerable.py

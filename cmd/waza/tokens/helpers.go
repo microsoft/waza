@@ -25,20 +25,6 @@ func nowISO() string {
 	return time.Now().UTC().Format(time.RFC3339Nano)
 }
 
-// countLines returns the number of lines in s. An empty string has 0 lines.
-// A trailing newline does not count as an additional line (matches wc -l behavior
-// for files that end with a newline).
-func countLines(s string) int {
-	if s == "" {
-		return 0
-	}
-	n := strings.Count(s, "\n")
-	if !strings.HasSuffix(s, "\n") {
-		n++
-	}
-	return n
-}
-
 var excludedDirs = map[string]bool{
 	"node_modules": true,
 	".git":         true,
@@ -106,29 +92,53 @@ func ConfigDetectOptions() []workspace.DetectOption {
 	return []workspace.DetectOption{
 		workspace.WithSkillsDir(cfg.Paths.Skills),
 		workspace.WithEvalsDir(cfg.Paths.Evals),
+		workspace.WithEvalFile(cfg.Files.EvalFile),
 	}
 }
 
 // resolveLimitsConfig returns a TokenLimitsConfig using .waza.yaml as the
-// primary source. Falls back to .token-limits.json (handled by Check()),
-// then built-in defaults when neither provides limits.
-func resolveLimitsConfig(skillDir string) checks.TokenLimitsConfig {
-	// Skill-level .token-limits.json takes precedence — let Check() load it.
-	if _, err := os.Stat(filepath.Join(skillDir, ".token-limits.json")); err == nil {
-		return checks.TokenLimitsConfig{}
-	}
+// primary source and a flag indicating whether the deprecated .token-limits.json
+// was used as fallback. When usedLegacy is true the caller should emit a
+// deprecation warning. Falls back to built-in defaults (via Check()) when
+// neither source provides limits.
+//
+// Priority:
+//  1. .waza.yaml tokens.limits (primary)
+//  2. .token-limits.json (deprecated; migrate to .waza.yaml)
+//  3. Built-in defaults
+func resolveLimitsConfig(skillDir string) (cfg checks.TokenLimitsConfig, usedLegacy bool) {
+	// Primary: .waza.yaml tokens.limits
 	pcfg, err := projectconfig.Load(skillDir)
-	if err != nil || pcfg.Tokens.Limits == nil || pcfg.Tokens.Limits.Defaults == nil {
-		return checks.TokenLimitsConfig{}
+	if err == nil && hasConfiguredTokenLimits(pcfg.Tokens.Limits) {
+		defaults := pcfg.Tokens.Limits.Defaults
+		if defaults == nil {
+			defaults = make(map[string]int)
+		}
+		overrides := pcfg.Tokens.Limits.Overrides
+		if overrides == nil {
+			overrides = make(map[string]int)
+		}
+		return checks.TokenLimitsConfig{
+			Defaults:  defaults,
+			Overrides: overrides,
+		}, false
 	}
-	overrides := pcfg.Tokens.Limits.Overrides
-	if overrides == nil {
-		overrides = make(map[string]int)
+
+	// Legacy fallback: .token-limits.json — let Check() load it.
+	if _, statErr := os.Stat(filepath.Join(skillDir, ".token-limits.json")); statErr == nil {
+		return checks.TokenLimitsConfig{}, true
 	}
-	return checks.TokenLimitsConfig{
-		Defaults:  pcfg.Tokens.Limits.Defaults,
-		Overrides: overrides,
-	}
+
+	// Neither source has limits — Check() will apply built-in defaults.
+	return checks.TokenLimitsConfig{}, false
+}
+
+// hasConfiguredTokenLimits reports whether the user declared a token limits
+// section in .waza.yaml. A non-nil pointer means the section is present and
+// authoritative — even if both maps are empty (e.g. `tokens.limits: {}`).
+// This prevents fallback to the deprecated .token-limits.json.
+func hasConfiguredTokenLimits(limits *projectconfig.TokenLimitsConfig) bool {
+	return limits != nil
 }
 
 // computeWorkspaceRelPrefix returns the forward-slash-separated path from

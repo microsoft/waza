@@ -193,6 +193,68 @@ func TestDiscoverEvalsSubdir(t *testing.T) {
 	}
 }
 
+func TestDiscoverProjectLayout(t *testing.T) {
+	// Simulates the layout produced by `waza new` in project mode:
+	//   project-root/skills/{name}/SKILL.md
+	//   project-root/evals/{name}/eval.yaml
+	root := t.TempDir()
+
+	setupSkillDir(t, filepath.Join(root, "skills", "my-skill"))
+	setupEvalFile(t, filepath.Join(root, "evals", "my-skill", "eval.yaml"))
+
+	skills, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(skills) != 1 {
+		t.Fatalf("expected 1 skill, got %d", len(skills))
+	}
+	if skills[0].Name != "my-skill" {
+		t.Errorf("expected my-skill, got %s", skills[0].Name)
+	}
+	if !skills[0].HasEval() {
+		t.Error("my-skill should have eval (project layout evals/{name}/eval.yaml)")
+	}
+	// Check structural aspects: eval.yaml should be inside an evals/my-skill/ directory.
+	// Avoid exact path comparison because filepath.EvalSymlinks can expand short
+	// Windows paths (e.g. RUNNER~1 → runneradmin), making exact matches unreliable.
+	if filepath.Base(skills[0].EvalPath) != "eval.yaml" {
+		t.Errorf("expected eval.yaml filename, got %s", filepath.Base(skills[0].EvalPath))
+	}
+	if filepath.Base(filepath.Dir(skills[0].EvalPath)) != "my-skill" {
+		t.Errorf("expected eval inside my-skill dir, got %s", filepath.Dir(skills[0].EvalPath))
+	}
+	if filepath.Base(filepath.Dir(filepath.Dir(skills[0].EvalPath))) != "evals" {
+		t.Errorf("expected eval inside evals/ dir, got %s", filepath.Dir(filepath.Dir(skills[0].EvalPath)))
+	}
+}
+
+func TestDiscoverProjectLayoutCustomEvalFile(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".waza.yaml"), []byte("files:\n  evalFile: waza-eval.yaml\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	setupSkillDir(t, filepath.Join(root, "skills", "my-skill"))
+	setupEvalFile(t, filepath.Join(root, "evals", "my-skill", "waza-eval.yaml"))
+
+	skills, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(skills) != 1 {
+		t.Fatalf("expected 1 skill, got %d", len(skills))
+	}
+	if !skills[0].HasEval() {
+		t.Fatal("my-skill should have eval")
+	}
+	if filepath.Base(skills[0].EvalPath) != "waza-eval.yaml" {
+		t.Errorf("expected waza-eval.yaml filename, got %s", filepath.Base(skills[0].EvalPath))
+	}
+}
+
 func TestDiscoverNonexistentRoot(t *testing.T) {
 	_, err := Discover("/nonexistent/path/that/does/not/exist")
 	if err == nil {
@@ -227,5 +289,100 @@ func TestFilterWithEval(t *testing.T) {
 	}
 	if withoutEval[0].Name != "no-eval" {
 		t.Errorf("expected no-eval, got %s", withoutEval[0].Name)
+	}
+}
+
+func TestDiscoverGitHubSkillsDir(t *testing.T) {
+	// Discover() finds skills under .github/skills/
+	root := t.TempDir()
+
+	setupSkillDir(t, filepath.Join(root, ".github", "skills", "github-skill"))
+	setupEvalFile(t, filepath.Join(root, ".github", "skills", "github-skill", "eval.yaml"))
+
+	skills, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(skills) != 1 {
+		t.Fatalf("expected 1 skill, got %d", len(skills))
+	}
+	if skills[0].Name != "github-skill" {
+		t.Errorf("expected github-skill, got %s", skills[0].Name)
+	}
+	if !skills[0].HasEval() {
+		t.Error("github-skill should have eval")
+	}
+}
+
+func TestDiscoverOtherHiddenDirsStillSkipped(t *testing.T) {
+	// .github is exempted, but other hidden dirs (.hidden, .secret) are still skipped
+	root := t.TempDir()
+
+	// .github/skills/ should be found
+	setupSkillDir(t, filepath.Join(root, ".github", "skills", "github-skill"))
+	setupEvalFile(t, filepath.Join(root, ".github", "skills", "github-skill", "eval.yaml"))
+
+	// .hidden/ should be skipped
+	setupSkillDir(t, filepath.Join(root, ".hidden", "secret-skill"))
+	setupEvalFile(t, filepath.Join(root, ".hidden", "secret-skill", "eval.yaml"))
+
+	// .secret/ should be skipped
+	setupSkillDir(t, filepath.Join(root, ".secret", "another-skill"))
+	setupEvalFile(t, filepath.Join(root, ".secret", "another-skill", "eval.yaml"))
+
+	skills, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(skills) != 1 {
+		t.Fatalf("expected 1 skill (.github only), got %d", len(skills))
+	}
+	if skills[0].Name != "github-skill" {
+		t.Errorf("expected github-skill, got %s", skills[0].Name)
+	}
+}
+
+func TestDiscoverSkipsNonSkillsUnderGitHubDir(t *testing.T) {
+	root := t.TempDir()
+
+	setupSkillDir(t, filepath.Join(root, ".github", "skills", "github-skill"))
+	setupEvalFile(t, filepath.Join(root, ".github", "skills", "github-skill", "eval.yaml"))
+	setupSkillDir(t, filepath.Join(root, ".github", "workflows", "not-a-skill"))
+	setupEvalFile(t, filepath.Join(root, ".github", "workflows", "not-a-skill", "eval.yaml"))
+
+	skills, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(skills) != 1 {
+		t.Fatalf("expected 1 skill from .github/skills only, got %d", len(skills))
+	}
+	if skills[0].Name != "github-skill" {
+		t.Errorf("expected github-skill, got %s", skills[0].Name)
+	}
+}
+
+func TestMergeSkillsByName(t *testing.T) {
+	base := []DiscoveredSkill{
+		{Name: "base"},
+		{Name: "shared", Dir: "skills-shared"},
+	}
+	additional := []DiscoveredSkill{
+		{Name: "shared", Dir: "github-shared"},
+		{Name: "github-only"},
+	}
+
+	merged := mergeSkillsByName(base, additional)
+	if len(merged) != 3 {
+		t.Fatalf("expected 3 skills, got %d", len(merged))
+	}
+	if merged[1].Dir != "skills-shared" {
+		t.Fatalf("expected base entry to win duplicate, got %q", merged[1].Dir)
+	}
+	if merged[2].Name != "github-only" {
+		t.Fatalf("expected github-only appended, got %q", merged[2].Name)
 	}
 }

@@ -3,6 +3,7 @@ package projectconfig
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -14,13 +15,18 @@ func TestNew_ReturnsAllDefaults(t *testing.T) {
 	assertEqual(t, "Paths.Evals", "evals/", cfg.Paths.Evals)
 	assertEqual(t, "Paths.Results", "results/", cfg.Paths.Results)
 
+	// Files
+	assertEqual(t, "Files.EvalFile", "eval.yaml", cfg.Files.EvalFile)
+	assertEqual(t, "Files.TaskGlob", "tasks/*.yaml", cfg.Files.TaskGlob)
+	assertEqual(t, "Files.TaskFileSuffix", ".yaml", cfg.Files.TaskFileSuffix)
+
 	// Defaults
 	assertEqual(t, "Defaults.Engine", "copilot-sdk", cfg.Defaults.Engine)
 	assertEqual(t, "Defaults.Model", "claude-sonnet-4.6", cfg.Defaults.Model)
 	assertEqual(t, "Defaults.JudgeModel", "", cfg.Defaults.JudgeModel)
 	assertEqualInt(t, "Defaults.Timeout", 300, cfg.Defaults.Timeout)
 	assertBoolPtr(t, "Defaults.Parallel", false, cfg.Defaults.Parallel)
-	assertEqualInt(t, "Defaults.Workers", 4, cfg.Defaults.Workers)
+	assertEqualInt(t, "Defaults.Workers", 0, cfg.Defaults.Workers)
 	assertBoolPtr(t, "Defaults.Verbose", false, cfg.Defaults.Verbose)
 	assertBoolPtr(t, "Defaults.SessionLog", false, cfg.Defaults.SessionLog)
 
@@ -46,6 +52,12 @@ func TestNew_ReturnsAllDefaults(t *testing.T) {
 
 	// Graders
 	assertEqualInt(t, "Graders.ProgramTimeout", 30, cfg.Graders.ProgramTimeout)
+
+	if len(cfg.Registries) != 1 {
+		t.Fatalf("Registries length = %d, want 1", len(cfg.Registries))
+	}
+	assertEqual(t, "Registries[0].Name", "public", cfg.Registries[0].Name)
+	assertEqual(t, "Registries[0].URL", "https://github.com/waza-evals", cfg.Registries[0].URL)
 }
 
 func TestLoad_FullConfig(t *testing.T) {
@@ -55,6 +67,10 @@ paths:
   skills: "custom-skills/"
   evals: "custom-evals/"
   results: "custom-results/"
+files:
+  evalFile: "waza-eval.yaml"
+  taskGlob: "tasks/*.waza-task.yaml"
+  taskFileSuffix: ".waza-task.yaml"
 defaults:
   engine: mock
   model: gpt-4o
@@ -84,6 +100,12 @@ tokens:
       gpt-4o: 8192
 graders:
   programTimeout: 60
+registries:
+  - name: public
+    url: https://github.com/waza-evals
+  - name: company
+    url: https://github.com/myorg/waza-registry
+    priority: 10
 `)
 
 	cfg, err := Load(dir)
@@ -94,6 +116,9 @@ graders:
 	assertEqual(t, "Paths.Skills", "custom-skills/", cfg.Paths.Skills)
 	assertEqual(t, "Paths.Evals", "custom-evals/", cfg.Paths.Evals)
 	assertEqual(t, "Paths.Results", "custom-results/", cfg.Paths.Results)
+	assertEqual(t, "Files.EvalFile", "waza-eval.yaml", cfg.Files.EvalFile)
+	assertEqual(t, "Files.TaskGlob", "tasks/*.waza-task.yaml", cfg.Files.TaskGlob)
+	assertEqual(t, "Files.TaskFileSuffix", ".waza-task.yaml", cfg.Files.TaskFileSuffix)
 	assertEqual(t, "Defaults.Engine", "mock", cfg.Defaults.Engine)
 	assertEqual(t, "Defaults.Model", "gpt-4o", cfg.Defaults.Model)
 	assertEqual(t, "Defaults.JudgeModel", "claude-sonnet-4.6", cfg.Defaults.JudgeModel)
@@ -121,6 +146,12 @@ graders:
 		t.Errorf("Tokens.Limits.Overrides[gpt-4o] = %d, want 8192", cfg.Tokens.Limits.Overrides["gpt-4o"])
 	}
 	assertEqualInt(t, "Graders.ProgramTimeout", 60, cfg.Graders.ProgramTimeout)
+	if len(cfg.Registries) != 2 {
+		t.Fatalf("Registries length = %d, want 2", len(cfg.Registries))
+	}
+	assertEqual(t, "Registries[1].Name", "company", cfg.Registries[1].Name)
+	assertEqual(t, "Registries[1].URL", "https://github.com/myorg/waza-registry", cfg.Registries[1].URL)
+	assertEqualInt(t, "Registries[1].Priority", 10, cfg.Registries[1].Priority)
 }
 
 func TestLoad_PartialConfig_LegacyTwoField(t *testing.T) {
@@ -142,6 +173,9 @@ defaults:
 
 	// Defaults preserved
 	assertEqual(t, "Paths.Skills", "skills/", cfg.Paths.Skills)
+	assertEqual(t, "Files.EvalFile", "eval.yaml", cfg.Files.EvalFile)
+	assertEqual(t, "Files.TaskGlob", "tasks/*.yaml", cfg.Files.TaskGlob)
+	assertEqual(t, "Files.TaskFileSuffix", ".yaml", cfg.Files.TaskFileSuffix)
 	assertEqualInt(t, "Defaults.Timeout", 300, cfg.Defaults.Timeout)
 	assertBoolPtr(t, "Defaults.Parallel", false, cfg.Defaults.Parallel)
 	assertEqualInt(t, "Server.Port", 3000, cfg.Server.Port)
@@ -178,6 +212,78 @@ defaults:
 	}
 }
 
+func TestLoad_DuplicateRegistryNames_ReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, ".waza.yaml", `
+registries:
+  - name: public
+    url: https://github.com/waza-evals
+  - name: public
+    url: https://github.com/example/waza-evals
+`)
+
+	_, err := Load(dir)
+	if err == nil {
+		t.Fatal("Load() should reject duplicate registry names")
+	}
+	if !strings.Contains(err.Error(), "duplicates") {
+		t.Fatalf("error %q does not report the duplicate registry name", err)
+	}
+}
+
+func TestLoad_UnknownFields_ReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, ".waza.yaml", `
+defaults:
+  engine: mock
+  unknownField: should cause error
+`)
+	_, err := Load(dir)
+	if err == nil {
+		t.Fatal("Load() should return error for unknown fields")
+	}
+}
+
+func TestLoad_InvalidFilesConfig_ReturnsError(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{
+			name: "eval file path",
+			content: `
+files:
+  evalFile: nested/eval.yaml
+`,
+			want: "files.evalFile",
+		},
+		{
+			name: "task suffix path",
+			content: `
+files:
+  taskFileSuffix: ../task.yaml
+`,
+			want: "files.taskFileSuffix",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, ".waza.yaml", tc.content)
+
+			_, err := Load(dir)
+			if err == nil {
+				t.Fatal("Load() should return error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tc.want)
+			}
+		})
+	}
+}
+
 func TestLoad_WalksUpDirectories(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".waza.yaml", `
@@ -194,6 +300,8 @@ defaults:
 	if err != nil {
 		t.Fatalf("Load() error: %v", err)
 	}
+
+	assertEqual(t, "Dir", root, cfg.Dir)
 
 	assertEqual(t, "Defaults.Engine", "found-it", cfg.Defaults.Engine)
 	// Other defaults still populated

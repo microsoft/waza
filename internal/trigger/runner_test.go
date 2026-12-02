@@ -2,16 +2,42 @@ package trigger
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/mcpmock"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/require"
 )
+
+func TestTriggerCaptureFailureRetainsRuntimeCause(t *testing.T) {
+	cause := errors.New("safe capture diagnostic")
+	for _, executionErr := range []error{nil, errors.New("send failed")} {
+		response := &execution.ExecutionResponse{
+			WorkspaceCaptureError: cause.Error(),
+			WorkspaceCaptureCause: cause,
+		}
+		runner := NewRunner(&TestSpec{Skill: "my-skill"}, &responseEngine{response: response, err: executionErr},
+			config.NewEvalConfig(&models.EvalSpec{}, config.WithSpecDir(t.TempDir())), nil)
+		_, err := runner.testTrigger(t.Context(), "harmless prompt")
+		require.ErrorIs(t, err, cause)
+		if executionErr == nil {
+			require.EqualError(t, err, "trigger workspace capture failed: safe capture diagnostic")
+		} else {
+			require.ErrorIs(t, err, executionErr)
+		}
+	}
+}
 
 func TestDiscover(t *testing.T) {
 	t.Run("finds trigger_tests.yaml", func(t *testing.T) {
@@ -85,7 +111,7 @@ func TestDiscoverExampleFixture(t *testing.T) {
 	_ = spec // ensure it parses without error
 }
 
-func TestRunnerWithMockEngine(t *testing.T) {
+func TestEvalRunnerWithMockEngine(t *testing.T) {
 	spec := &TestSpec{
 		Skill: "mock-skill",
 		ShouldTriggerPrompts: []TestPrompt{
@@ -97,7 +123,7 @@ func TestRunnerWithMockEngine(t *testing.T) {
 	}
 
 	engine := &stubEngine{skill: "mock-skill"}
-	cfg := config.NewBenchmarkConfig(&models.BenchmarkSpec{SkillName: "mock-skill"})
+	cfg := config.NewEvalConfig(&models.EvalSpec{SkillName: "mock-skill"})
 	r := NewRunner(spec, engine, cfg, nil)
 	m, err := r.Run(t.Context())
 	if err != nil {
@@ -134,7 +160,14 @@ func (e *stubEngine) Execute(_ context.Context, req *execution.ExecutionRequest)
 	}, nil
 }
 
-func TestRunnerRunConfig(t *testing.T) {
+func TestEvalRunnerRunConfig(t *testing.T) {
+	injectSkillBody := false
+	specDir := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(specDir, "SKILL.md"),
+		[]byte("---\nname: my-skill\ndescription: test\n---\n"),
+		0644,
+	))
 	spec := &TestSpec{
 		Skill: "my-skill",
 		ShouldTriggerPrompts: []TestPrompt{
@@ -143,41 +176,108 @@ func TestRunnerRunConfig(t *testing.T) {
 	}
 
 	engine := &capturingEngine{}
-	cfg := config.NewBenchmarkConfig(
-		&models.BenchmarkSpec{
+	cfg := config.NewEvalConfig(
+		&models.EvalSpec{
 			SkillName: "my-skill",
 			Config: models.Config{
-				TimeoutSec: 120,
-				SkillPaths: []string{"skills/a", "skills/b"},
+				TimeoutSec:          120,
+				SkillPaths:          []string{"skills/a", "skills/b"},
+				InjectSkillBody:     &injectSkillBody,
+				TriggerSkillRouting: true,
 			},
 		},
-		config.WithSpecDir("/base"),
+		config.WithSpecDir(specDir),
 	)
 	r := NewRunner(spec, engine, cfg, nil)
+	start := time.Now()
 	if _, err := r.Run(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	require.NotNil(t, engine.lastReq, "expected a captured request")
-	require.Equal(t, float64(120), engine.lastReq.Timeout.Seconds())
-	if len(engine.lastReq.SkillPaths) != 2 {
-		t.Errorf("SkillPaths = %v, want 2 entries", engine.lastReq.SkillPaths)
+	require.NotNil(t, engine.LastReq(), "expected a captured request")
+	deadline, ok := engine.LastDeadline()
+	require.True(t, ok, "expected trigger timeout as context deadline")
+	require.WithinDuration(t, start.Add(120*time.Second), deadline, time.Second)
+	if len(engine.LastReq().SkillPaths) != 2 {
+		t.Errorf("SkillPaths = %v, want 2 entries", engine.LastReq().SkillPaths)
 	}
+	require.True(t, engine.LastReq().SuppressSkillBody)
+	require.True(t, engine.LastReq().TriggerSkillRouting)
+}
+
+func TestEvalRunnerRunConfig_DisabledTargetDoesNotRoute(t *testing.T) {
+	injectSkillBody := false
+	specDir := t.TempDir()
+	skillDir := filepath.Join(t.TempDir(), "custom-directory-name")
+	otherDir := filepath.Join(t.TempDir(), "other")
+	require.NoError(t, os.MkdirAll(skillDir, 0755))
+	require.NoError(t, os.MkdirAll(otherDir, 0755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(skillDir, "SKILL.md"),
+		[]byte("---\nname: my-skill\ndescription: test\n---\n"),
+		0644,
+	))
+	spec := &TestSpec{
+		Skill: "my-skill",
+		ShouldTriggerPrompts: []TestPrompt{
+			{Prompt: "hello"},
+		},
+	}
+
+	engine := &capturingEngine{}
+	cfg := config.NewEvalConfig(&models.EvalSpec{
+		SkillName: "my-skill",
+		Config: models.Config{
+			TimeoutSec:          120,
+			SkillPaths:          []string{skillDir, otherDir},
+			InjectSkillBody:     &injectSkillBody,
+			TriggerSkillRouting: true,
+			DisabledSkills:      []string{skillDir},
+		},
+	}, config.WithSpecDir(specDir))
+	r := NewRunner(spec, engine, cfg, nil)
+
+	if _, err := r.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	require.NotNil(t, engine.LastReq(), "expected a captured request")
+	require.False(t, engine.LastReq().TriggerSkillRouting)
+	require.Len(t, engine.LastReq().SkillPaths, 1)
+	require.Equal(t, otherDir, engine.LastReq().SkillPaths[0])
 }
 
 type capturingEngine struct {
-	lastReq *execution.ExecutionRequest
+	mu           sync.Mutex
+	lastReq      *execution.ExecutionRequest
+	lastDeadline time.Time
+	hasDeadline  bool
 }
 
 func (e *capturingEngine) Initialize(context.Context) error       { return nil }
 func (e *capturingEngine) Shutdown(context.Context) error         { return nil }
 func (e *capturingEngine) SessionUsage(string) *models.UsageStats { return nil }
 
-func (e *capturingEngine) Execute(_ context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+func (e *capturingEngine) Execute(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	e.mu.Lock()
 	e.lastReq = req
+	e.lastDeadline, e.hasDeadline = ctx.Deadline()
+	e.mu.Unlock()
 	return &execution.ExecutionResponse{FinalOutput: "ok", Success: true}, nil
 }
 
-func TestRunnerNeverTriggers(t *testing.T) {
+func (e *capturingEngine) LastReq() *execution.ExecutionRequest {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.lastReq
+}
+
+func (e *capturingEngine) LastDeadline() (time.Time, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.lastDeadline, e.hasDeadline
+}
+
+func TestEvalRunnerNeverTriggers(t *testing.T) {
 	spec := &TestSpec{
 		Skill: "my-skill",
 		ShouldTriggerPrompts: []TestPrompt{
@@ -189,7 +289,7 @@ func TestRunnerNeverTriggers(t *testing.T) {
 	}
 
 	engine := &noTriggerEngine{}
-	cfg := config.NewBenchmarkConfig(&models.BenchmarkSpec{SkillName: "my-skill"})
+	cfg := config.NewEvalConfig(&models.EvalSpec{SkillName: "my-skill"})
 	r := NewRunner(spec, engine, cfg, nil)
 	m, err := r.Run(t.Context())
 	if err != nil {
@@ -211,7 +311,7 @@ func TestRunnerNeverTriggers(t *testing.T) {
 	}
 }
 
-func TestRunnerPartialErrors(t *testing.T) {
+func TestEvalRunnerPartialErrors(t *testing.T) {
 	spec := &TestSpec{
 		Skill: "my-skill",
 		ShouldTriggerPrompts: []TestPrompt{
@@ -221,7 +321,7 @@ func TestRunnerPartialErrors(t *testing.T) {
 	}
 
 	engine := &errorOnPromptEngine{errorPrompt: "bad", skill: "my-skill"}
-	cfg := config.NewBenchmarkConfig(&models.BenchmarkSpec{SkillName: "my-skill"})
+	cfg := config.NewEvalConfig(&models.EvalSpec{SkillName: "my-skill"})
 	r := NewRunner(spec, engine, cfg, nil)
 	m, err := r.Run(t.Context())
 	if err != nil {
@@ -243,7 +343,7 @@ func TestRunnerPartialErrors(t *testing.T) {
 	}
 }
 
-func TestRunnerAllErrors(t *testing.T) {
+func TestEvalRunnerAllErrors(t *testing.T) {
 	spec := &TestSpec{
 		Skill: "my-skill",
 		ShouldTriggerPrompts: []TestPrompt{
@@ -252,7 +352,7 @@ func TestRunnerAllErrors(t *testing.T) {
 	}
 
 	engine := &errorOnPromptEngine{errorPrompt: "bad", skill: "my-skill"}
-	cfg := config.NewBenchmarkConfig(&models.BenchmarkSpec{SkillName: "my-skill"})
+	cfg := config.NewEvalConfig(&models.EvalSpec{SkillName: "my-skill"})
 	r := NewRunner(spec, engine, cfg, nil)
 	m, err := r.Run(t.Context())
 	if err != nil {
@@ -264,6 +364,99 @@ func TestRunnerAllErrors(t *testing.T) {
 	}
 	if m.Errors != 1 {
 		t.Errorf("Errors = %d, want 1", m.Errors)
+	}
+}
+
+type responseEngine struct {
+	response *execution.ExecutionResponse
+	err      error
+}
+
+func (e *responseEngine) Initialize(context.Context) error       { return nil }
+func (e *responseEngine) Shutdown(context.Context) error         { return nil }
+func (e *responseEngine) SessionUsage(string) *models.UsageStats { return nil }
+func (e *responseEngine) Execute(context.Context, *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	return e.response, e.err
+}
+
+func TestRunDetailedCaptureFailureIsExecutionError(t *testing.T) {
+	captureError := "workspace capture incomplete: file exceeds per-file limit"
+	executionError := fmt.Errorf("synthetic execution error")
+	for _, test := range []struct {
+		name          string
+		shouldTrigger bool
+		invoked       bool
+		success       bool
+		captureError  string
+		responseError string
+		executionErr  error
+		wantError     string
+		wantAlso      string
+	}{
+		{name: "negative_control", success: true},
+		{name: "positive_control", shouldTrigger: true, invoked: true, success: true},
+		{name: "capture_failure", captureError: captureError, responseError: captureError, wantError: captureError},
+		{name: "capture_failure_without_error_message", captureError: captureError, wantError: captureError},
+		{name: "capture_failure_after_invocation", shouldTrigger: true, invoked: true, captureError: captureError, wantError: captureError},
+		{name: "capture_failure_despite_success_flag", success: true, captureError: captureError, wantError: captureError},
+		{name: "execution_error_preserved", captureError: captureError, executionErr: executionError, wantError: executionError.Error()},
+		{name: "execution_and_capture_failure", captureError: captureError, responseError: "send failed", wantError: "trigger execution failed: send failed", wantAlso: captureError},
+		{name: "combined_response_and_capture_failure", captureError: captureError, responseError: "send failed; " + captureError, wantError: "trigger execution failed: send failed", wantAlso: captureError},
+		{name: "go_error_and_capture_failure", captureError: captureError, executionErr: executionError, wantError: executionError.Error(), wantAlso: captureError},
+		// #1133: a failed response with a nil Go error observed nothing and is
+		// an operational error, not a true negative or a true positive.
+		{name: "failed_response_negative", responseError: "send failed", wantError: "trigger execution failed: send failed"},
+		{name: "failed_response_positive", shouldTrigger: true, responseError: "send failed", wantError: "trigger execution failed: send failed"},
+		{name: "failed_response_after_invocation", shouldTrigger: true, invoked: true, responseError: "send failed", wantError: "send failed"},
+		{name: "failed_response_without_diagnostic", wantError: errFailedResponseWithoutDiagnostic},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			resp := &execution.ExecutionResponse{
+				Success: test.success, ErrorMsg: test.responseError, WorkspaceCaptureError: test.captureError,
+				FinalOutput: "observed output", SessionID: "observed-session",
+			}
+			if test.invoked {
+				resp.SkillInvocations = []execution.SkillInvocation{{Name: "my-skill"}}
+			}
+			spec := &TestSpec{Skill: "my-skill"}
+			if test.shouldTrigger {
+				spec.ShouldTriggerPrompts = []TestPrompt{{Prompt: "synthetic positive"}}
+			} else {
+				spec.ShouldNotTriggerPrompts = []TestPrompt{{Prompt: "synthetic negative"}}
+			}
+			runner := NewRunner(spec, &responseEngine{response: resp, err: test.executionErr},
+				config.NewEvalConfig(&models.EvalSpec{}, config.WithSpecDir(t.TempDir())), nil)
+			results, metrics, err := runner.RunDetailed(t.Context())
+			require.NoError(t, err)
+			raw, err := json.Marshal(results)
+			require.NoError(t, err)
+			var saved []models.TriggerResult
+			require.NoError(t, json.Unmarshal(raw, &saved))
+			require.Len(t, saved, 1)
+			if test.wantError != "" {
+				require.Equal(t, 1, metrics.Errors)
+				require.Zero(t, metrics.TN)
+				require.Zero(t, metrics.TP)
+				require.Zero(t, metrics.Accuracy)
+				require.Contains(t, saved[0].ErrorMsg, test.wantError)
+				if test.wantAlso != "" {
+					require.Contains(t, saved[0].ErrorMsg, test.wantAlso)
+					require.Equal(t, 1, strings.Count(saved[0].ErrorMsg, test.wantAlso))
+				}
+				require.NotEqual(t, saved[0].ShouldTrigger, saved[0].DidTrigger)
+				require.Equal(t, "observed output", saved[0].FinalOutput, "observed evidence is retained on error")
+				require.Equal(t, "observed-session", saved[0].SessionID)
+				if test.executionErr != nil {
+					_, err := runner.testTrigger(t.Context(), "synthetic negative")
+					require.ErrorIs(t, err, test.executionErr)
+				}
+			} else {
+				require.Zero(t, metrics.Errors)
+				require.Equal(t, float64(1), metrics.Accuracy)
+				require.Empty(t, saved[0].ErrorMsg)
+				require.Equal(t, saved[0].ShouldTrigger, saved[0].DidTrigger)
+			}
+		})
 	}
 }
 
@@ -300,4 +493,194 @@ func (e *errorOnPromptEngine) Execute(_ context.Context, req *execution.Executio
 		},
 		Success: true,
 	}, nil
+}
+
+func TestEvalRunnerPassesFixturesToExecutionRequest(t *testing.T) {
+	// Create a fixture directory with files
+	fixtureDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(fixtureDir, "main.go"), []byte("package main"), 0644))
+
+	subDir := filepath.Join(fixtureDir, "sub")
+	require.NoError(t, os.MkdirAll(subDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(subDir, "helper.go"), []byte("package sub"), 0644))
+
+	spec := &TestSpec{
+		Skill:                "my-skill",
+		ShouldTriggerPrompts: []TestPrompt{{Prompt: "hello"}},
+	}
+
+	engine := &capturingEngine{}
+	cfg := config.NewEvalConfig(
+		&models.EvalSpec{SkillName: "my-skill"},
+		config.WithFixtureDir(fixtureDir),
+		config.WithSpecDir("/some/spec/dir"),
+	)
+	r := NewRunner(spec, engine, cfg, nil)
+
+	_, err := r.Run(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, engine.LastReq())
+
+	// Should have loaded 2 fixture files
+	require.Len(t, engine.LastReq().Resources, 2, "expected 2 fixture files")
+
+	// Check paths are relative
+	paths := make(map[string]bool)
+	for _, res := range engine.LastReq().Resources {
+		paths[res.Path] = true
+	}
+	require.True(t, paths["main.go"], "expected main.go in resources")
+	require.True(t, paths[filepath.Join("sub", "helper.go")], "expected sub/helper.go in resources")
+
+	// Should have SourceDir set
+	require.Equal(t, "/some/spec/dir", engine.LastReq().SourceDir)
+}
+
+func TestEvalRunnerSkipsHiddenAndVendorInFixtures(t *testing.T) {
+	fixtureDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(fixtureDir, "visible.txt"), []byte("ok"), 0644))
+
+	// Hidden dir should be skipped
+	hidden := filepath.Join(fixtureDir, ".hidden")
+	require.NoError(t, os.MkdirAll(hidden, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(hidden, "secret.txt"), []byte("skip"), 0644))
+
+	// vendor dir should be skipped
+	vendor := filepath.Join(fixtureDir, "vendor")
+	require.NoError(t, os.MkdirAll(vendor, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(vendor, "dep.go"), []byte("skip"), 0644))
+
+	resources := loadFixtureDir(fixtureDir)
+	require.Len(t, resources, 1)
+	require.Equal(t, "visible.txt", resources[0].Path)
+}
+
+func TestEvalRunnerPassesMCPServers(t *testing.T) {
+	spec := &TestSpec{
+		Skill:                "my-skill",
+		ShouldTriggerPrompts: []TestPrompt{{Prompt: "hello"}},
+	}
+
+	engine := &capturingEngine{}
+	cfg := config.NewEvalConfig(
+		&models.EvalSpec{
+			SkillName: "my-skill",
+			Config: models.Config{
+				ServerConfigs: map[string]any{
+					"test-mcp": map[string]any{
+						"type":    "stdio",
+						"command": "echo",
+					},
+				},
+			},
+		},
+	)
+	r := NewRunner(spec, engine, cfg, nil)
+
+	_, err := r.Run(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, engine.LastReq())
+	require.Len(t, engine.LastReq().MCPServers, 1, "expected 1 MCP server")
+	require.Contains(t, engine.LastReq().MCPServers, "test-mcp")
+	stdio, ok := engine.LastReq().MCPServers["test-mcp"].(copilot.MCPStdioServerConfig)
+	require.True(t, ok)
+	require.Equal(t, []string{"*"}, stdio.Tools)
+}
+
+func TestTriggerRejectsInvalidExternalMCPBeforeExecution(t *testing.T) {
+	for _, response := range []string{`{"sequence":[]}`, `{"sequence":[{"return":"ready","delay_ms":300001}]}`} {
+		t.Run(response, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(dir, "mocks"), 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "mocks", "request.json"), []byte(`{"responses":[`+response+`]}`), 0600))
+			cfg := config.NewEvalConfig(&models.EvalSpec{
+				SchemaVersion: models.ScenarioSchemaVersion,
+				Scenario:      "recovery",
+				MCPMocks:      []models.MCPMockConfig{{Name: "dependency", Fixtures: "mocks"}},
+			}, config.WithSpecDir(dir))
+			engine := &capturingEngine{}
+			runner := NewRunner(&TestSpec{ShouldTriggerPrompts: []TestPrompt{{Prompt: "inspect"}}}, engine, cfg, nil)
+			results, metrics, err := runner.RunDetailed(t.Context())
+			require.ErrorContains(t, err, "MCP mock admission")
+			require.Nil(t, results)
+			require.Nil(t, metrics)
+			require.Nil(t, engine.LastReq(), "invalid dependencies must not reach the engine")
+		})
+	}
+}
+
+func TestNewRunnerPassesScenarioVersionForFiniteMCPMocks(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("TMPDIR", tempDir)
+	spec := &models.EvalSpec{
+		SchemaVersion: models.ScenarioSchemaVersion,
+		Scenario:      "recovery",
+		MCPMocks: []models.MCPMockConfig{{
+			Name: "dependency",
+			Tools: map[string]models.MCPMockTool{
+				"request": {Responses: []models.MCPMockResponse{{Sequence: []models.MCPMockStep{{Error: "temporary"}, {Return: "ready"}}}}},
+			},
+		}},
+	}
+	cfg := config.NewEvalConfig(spec, config.WithSpecDir(tempDir))
+
+	engine := &capturingEngine{}
+	runner := NewRunner(&TestSpec{ShouldTriggerPrompts: []TestPrompt{{Prompt: "Recover from a dependency failure."}}}, engine, cfg, nil)
+	_, err := runner.Run(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, engine.LastReq())
+	require.Contains(t, engine.LastReq().MCPServers, "dependency")
+	dependency, ok := engine.LastReq().MCPServers["dependency"].(copilot.MCPStdioServerConfig)
+	require.True(t, ok)
+	require.Len(t, dependency.Args, 3)
+	require.Equal(t, []string{"__mcp-mock", "--config-file"}, dependency.Args[:2])
+	data, err := os.ReadFile(dependency.Args[2])
+	require.NoError(t, err)
+	var captured mcpmock.Config
+	require.NoError(t, json.Unmarshal(data, &captured))
+	require.Len(t, captured.Tools["request"].Responses, 1)
+	require.Len(t, captured.Tools["request"].Responses[0].Sequence, 2)
+	require.Equal(t, "temporary", captured.Tools["request"].Responses[0].Sequence[0].Error)
+	require.Equal(t, "ready", captured.Tools["request"].Responses[0].Sequence[1].Return)
+}
+
+func TestLoadFixtureDir_EmptyDir(t *testing.T) {
+	require.Nil(t, loadFixtureDir(""))
+	require.Nil(t, loadFixtureDir("/nonexistent/path"))
+	require.Nil(t, loadFixtureDir(t.TempDir())) // empty dir
+}
+
+func TestConvertMCPServers_SkipsNonMapEntries(t *testing.T) {
+	result := convertMCPServers(map[string]any{
+		"good":  map[string]any{"type": "stdio"},
+		"bad":   "not-a-map",
+		"good2": map[string]any{"type": "sse"},
+	}, nil, "", "")
+	require.Len(t, result, 2)
+	require.Contains(t, result, "good")
+	require.Contains(t, result, "good2")
+}
+
+func TestEvalRunnerSetsCancelOnSkillInvocation(t *testing.T) {
+	spec := &TestSpec{
+		Skill:                   "my-skill",
+		ShouldTriggerPrompts:    []TestPrompt{{Prompt: "trigger me"}},
+		ShouldNotTriggerPrompts: []TestPrompt{{Prompt: "don't trigger"}},
+	}
+
+	engine := &capturingEngine{}
+	cfg := config.NewEvalConfig(&models.EvalSpec{
+		SkillName: "my-skill",
+		Config:    models.Config{TimeoutSec: 10},
+	})
+
+	r := NewRunner(spec, engine, cfg, nil)
+	_, err := r.Run(t.Context())
+	require.NoError(t, err)
+
+	require.NotNil(t, engine.LastReq(), "engine should have received a request")
+	require.True(t, engine.LastReq().CancelOnSkillInvocation,
+		"trigger runner must set CancelOnSkillInvocation=true")
+	require.Equal(t, "my-skill", engine.LastReq().CancelOnSkillName,
+		"trigger runner must restrict early cancellation to the target skill")
 }

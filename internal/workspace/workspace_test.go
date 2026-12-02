@@ -3,6 +3,8 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -89,6 +91,114 @@ func TestDetectContext_MultiSkillWithSkillsDir(t *testing.T) {
 	}
 	if !names["alpha"] || !names["beta"] {
 		t.Errorf("expected skills alpha and beta, got %v", names)
+	}
+}
+
+func TestDetectContext_ClassicSkillsLayout(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "skills", "classic-skill")
+	writeFile(t, filepath.Join(skillDir, "SKILL.md"), skillMD("classic-skill"))
+
+	ctx, err := DetectContext(root)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ctx.Type != ContextMultiSkill {
+		t.Fatalf("expected ContextMultiSkill, got %d", ctx.Type)
+	}
+	if len(ctx.Skills) != 1 {
+		t.Fatalf("expected 1 skill, got %d", len(ctx.Skills))
+	}
+	if ctx.Skills[0].Name != "classic-skill" {
+		t.Errorf("expected 'classic-skill', got %q", ctx.Skills[0].Name)
+	}
+	if ctx.Skills[0].Dir != skillDir {
+		t.Errorf("expected classic dir %q, got %q", skillDir, ctx.Skills[0].Dir)
+	}
+	if ctx.Skills[0].SourceDir != "" {
+		t.Errorf("expected empty SourceDir for classic skill, got %q", ctx.Skills[0].SourceDir)
+	}
+}
+
+func TestDetectContext_APMSkillsLayout(t *testing.T) {
+	root := t.TempDir()
+	sourceDir := filepath.Join(root, "skills", "apm-skill")
+	compiledDir := filepath.Join(sourceDir, ".apm", "skills", "apm-skill")
+	writeFile(t, filepath.Join(sourceDir, "apm.yml"), "name: apm-skill\n")
+	writeFile(t, filepath.Join(compiledDir, "SKILL.md"), skillMD("apm-skill"))
+
+	ctx, err := DetectContext(root)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ctx.Type != ContextMultiSkill {
+		t.Fatalf("expected ContextMultiSkill, got %d", ctx.Type)
+	}
+	if len(ctx.Skills) != 1 {
+		t.Fatalf("expected 1 skill, got %d", len(ctx.Skills))
+	}
+	if ctx.Skills[0].Name != "apm-skill" {
+		t.Errorf("expected 'apm-skill', got %q", ctx.Skills[0].Name)
+	}
+	if ctx.Skills[0].Dir != compiledDir {
+		t.Errorf("expected compiled dir %q, got %q", compiledDir, ctx.Skills[0].Dir)
+	}
+	if ctx.Skills[0].SourceDir != sourceDir {
+		t.Errorf("expected source dir %q, got %q", sourceDir, ctx.Skills[0].SourceDir)
+	}
+}
+
+func TestDetectContext_ClassicSkillWinsOverAPMSameName(t *testing.T) {
+	root := t.TempDir()
+	classicDir := filepath.Join(root, "skills", "shared-skill")
+	compiledDir := filepath.Join(classicDir, ".apm", "skills", "shared-skill")
+	writeFile(t, filepath.Join(classicDir, "SKILL.md"), skillMD("shared-skill"))
+	writeFile(t, filepath.Join(compiledDir, "SKILL.md"), skillMD("shared-skill"))
+
+	ctx, err := DetectContext(root)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ctx.Type != ContextMultiSkill {
+		t.Fatalf("expected ContextMultiSkill, got %d", ctx.Type)
+	}
+	if len(ctx.Skills) != 1 {
+		t.Fatalf("expected 1 deduped skill, got %d", len(ctx.Skills))
+	}
+	if ctx.Skills[0].Dir != classicDir {
+		t.Errorf("expected classic dir %q to win, got %q", classicDir, ctx.Skills[0].Dir)
+	}
+	if ctx.Skills[0].SkillPath != filepath.Join(classicDir, "SKILL.md") {
+		t.Errorf("expected classic SKILL.md to win, got %q", ctx.Skills[0].SkillPath)
+	}
+	if ctx.Skills[0].SourceDir != "" {
+		t.Errorf("expected classic skill source dir to be empty, got %q", ctx.Skills[0].SourceDir)
+	}
+}
+
+func TestDetectContext_MultiSkillNestedCategories(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "skills", "development", "skill-creator", "SKILL.md"), skillMD("skill-creator"))
+	writeFile(t, filepath.Join(root, "skills", "testing", "eval-harness", "SKILL.md"), skillMD("eval-harness"))
+	writeFile(t, filepath.Join(root, "skills", "vendor", "ignored", "SKILL.md"), skillMD("ignored"))
+
+	ctx, err := DetectContext(root)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ctx.Type != ContextMultiSkill {
+		t.Fatalf("expected ContextMultiSkill, got %d", ctx.Type)
+	}
+
+	names := map[string]bool{}
+	for _, s := range ctx.Skills {
+		names[s.Name] = true
+	}
+	if !names["skill-creator"] || !names["eval-harness"] {
+		t.Errorf("expected nested skills skill-creator and eval-harness, got %v", names)
+	}
+	if names["ignored"] {
+		t.Errorf("did not expect skills under vendor to be discovered: %v", names)
 	}
 }
 
@@ -197,6 +307,29 @@ func TestFindEval_Colocated(t *testing.T) {
 	expected := filepath.Join(skillDir, "eval.yaml")
 	if evalPath != expected {
 		t.Errorf("expected %q, got %q", expected, evalPath)
+	}
+}
+
+func TestFindEval_APMSourceDirColocated(t *testing.T) {
+	root := t.TempDir()
+	sourceDir := filepath.Join(root, "skills", "my-skill")
+	compiledDir := filepath.Join(sourceDir, ".apm", "skills", "my-skill")
+	writeFile(t, filepath.Join(compiledDir, "SKILL.md"), skillMD("my-skill"))
+	writeFile(t, filepath.Join(sourceDir, "eval.yaml"), "name: test\n")
+
+	ctx, err := DetectContext(root)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	evalPath, err := FindEval(ctx, "my-skill")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	expected := filepath.Join(sourceDir, "eval.yaml")
+	if evalPath != expected {
+		t.Errorf("expected source eval %q, got %q", expected, evalPath)
 	}
 }
 
@@ -424,5 +557,214 @@ func TestFindEval_WithCustomEvalsDir(t *testing.T) {
 	expected := filepath.Join(root, "my-evals", "my-skill", "eval.yaml")
 	if evalPath != expected {
 		t.Errorf("expected %q, got %q", expected, evalPath)
+	}
+}
+
+func TestFindEval_WithCustomEvalFile(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "skills", "my-skill", "SKILL.md"), skillMD("my-skill"))
+	writeFile(t, filepath.Join(root, "evals", "my-skill", "waza-eval.yaml"), "name: test\n")
+
+	ctx, err := DetectContext(root, WithEvalFile("waza-eval.yaml"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ctx.EvalFile != "waza-eval.yaml" {
+		t.Fatalf("expected EvalFile 'waza-eval.yaml', got %q", ctx.EvalFile)
+	}
+
+	evalPath, err := FindEval(ctx, "my-skill")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	expected := filepath.Join(root, "evals", "my-skill", "waza-eval.yaml")
+	if evalPath != expected {
+		t.Errorf("expected %q, got %q", expected, evalPath)
+	}
+}
+
+func TestFindEval_CustomEvalFileFallsBackToLegacy(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "skills", "my-skill", "SKILL.md"), skillMD("my-skill"))
+	writeFile(t, filepath.Join(root, "evals", "my-skill", "eval.yaml"), "name: test\n")
+
+	ctx, err := DetectContext(root, WithEvalFile("waza-eval.yaml"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	evalPath, err := FindEval(ctx, "my-skill")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	expected := filepath.Join(root, "evals", "my-skill", "eval.yaml")
+	if evalPath != expected {
+		t.Errorf("expected legacy fallback %q, got %q", expected, evalPath)
+	}
+}
+
+func TestDetectContext_GitHubSkillsDir(t *testing.T) {
+	// Skills in .github/skills/ are auto-discovered
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, ".github", "skills", "github-skill", "SKILL.md"), skillMD("github-skill"))
+
+	ctx, err := DetectContext(root)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ctx.Type != ContextMultiSkill {
+		t.Fatalf("expected ContextMultiSkill, got %d", ctx.Type)
+	}
+	if len(ctx.Skills) != 1 {
+		t.Fatalf("expected 1 skill, got %d", len(ctx.Skills))
+	}
+	if ctx.Skills[0].Name != "github-skill" {
+		t.Errorf("expected 'github-skill', got %q", ctx.Skills[0].Name)
+	}
+}
+
+func TestDetectContext_BothSkillsDirs(t *testing.T) {
+	// Skills in both skills/ and .github/skills/ are merged
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "skills", "regular-skill", "SKILL.md"), skillMD("regular-skill"))
+	writeFile(t, filepath.Join(root, ".github", "skills", "github-skill", "SKILL.md"), skillMD("github-skill"))
+
+	ctx, err := DetectContext(root)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ctx.Type != ContextMultiSkill {
+		t.Fatalf("expected ContextMultiSkill, got %d", ctx.Type)
+	}
+	if len(ctx.Skills) != 2 {
+		t.Fatalf("expected 2 skills, got %d", len(ctx.Skills))
+	}
+
+	names := map[string]bool{}
+	for _, s := range ctx.Skills {
+		names[s.Name] = true
+	}
+	if !names["regular-skill"] || !names["github-skill"] {
+		t.Errorf("expected skills regular-skill and github-skill, got %v", names)
+	}
+}
+
+func TestDetectContext_GitHubSkillsDirDedup(t *testing.T) {
+	// Same skill name in both dirs: configured skills/ wins
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "skills", "shared-name", "SKILL.md"), skillMD("shared-name"))
+	writeFile(t, filepath.Join(root, ".github", "skills", "shared-name", "SKILL.md"), skillMD("shared-name"))
+
+	ctx, err := DetectContext(root)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ctx.Type != ContextMultiSkill {
+		t.Fatalf("expected ContextMultiSkill, got %d", ctx.Type)
+	}
+	if len(ctx.Skills) != 1 {
+		t.Fatalf("expected 1 skill (deduped), got %d", len(ctx.Skills))
+	}
+	if ctx.Skills[0].Name != "shared-name" {
+		t.Errorf("expected 'shared-name', got %q", ctx.Skills[0].Name)
+	}
+	// Verify that skills/ directory won (not .github/skills/)
+	expectedDir := filepath.Join(root, "skills", "shared-name")
+	if ctx.Skills[0].Dir != expectedDir {
+		t.Errorf("expected dir %q (configured should win), got %q", expectedDir, ctx.Skills[0].Dir)
+	}
+}
+
+func TestDetectContext_GitHubSkillsDirWithCustomOverride(t *testing.T) {
+	// Custom paths.skills + .github/skills/ both work
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "my-skills", "custom-skill", "SKILL.md"), skillMD("custom-skill"))
+	writeFile(t, filepath.Join(root, ".github", "skills", "github-skill", "SKILL.md"), skillMD("github-skill"))
+
+	ctx, err := DetectContext(root, WithSkillsDir("my-skills"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ctx.Type != ContextMultiSkill {
+		t.Fatalf("expected ContextMultiSkill, got %d", ctx.Type)
+	}
+	if len(ctx.Skills) != 2 {
+		t.Fatalf("expected 2 skills, got %d", len(ctx.Skills))
+	}
+
+	names := map[string]bool{}
+	for _, s := range ctx.Skills {
+		names[s.Name] = true
+	}
+	if !names["custom-skill"] || !names["github-skill"] {
+		t.Errorf("expected skills custom-skill and github-skill, got %v", names)
+	}
+}
+
+func TestDetectContext_GitHubSkillsDirCustomPathNoDuplicateScan(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, ".github", "skills", "github-skill", "SKILL.md"), skillMD("github-skill"))
+
+	ctx, err := DetectContext(root, WithSkillsDir(filepath.Join(".github", "skills")))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(ctx.Skills) != 1 {
+		t.Fatalf("expected 1 skill without duplicate scan, got %d", len(ctx.Skills))
+	}
+	if ctx.Skills[0].Name != "github-skill" {
+		t.Errorf("expected 'github-skill', got %q", ctx.Skills[0].Name)
+	}
+}
+
+func TestSamePath(t *testing.T) {
+	root := t.TempDir()
+
+	if !samePath(filepath.Join(root, "a", "..", "b"), filepath.Join(root, "b")) {
+		t.Fatal("expected cleaned equivalent paths to match")
+	}
+
+	targetDir := filepath.Join(root, "target")
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		t.Fatalf("creating target dir: %v", err)
+	}
+	linkDir := filepath.Join(root, "link")
+	if err := os.Symlink(targetDir, linkDir); err != nil {
+		t.Skipf("symlink not supported in this environment: %v", err)
+	}
+	if !samePath(linkDir, targetDir) {
+		t.Fatal("expected symlink path and target path to match")
+	}
+
+	if runtime.GOOS == "windows" {
+		if !samePath(strings.ToUpper(targetDir), strings.ToLower(targetDir)) {
+			t.Fatal("expected path comparison to be case-insensitive on windows")
+		}
+	}
+
+	if samePath(filepath.Join(root, "b"), filepath.Join(root, "c")) {
+		t.Fatal("expected different paths to not match")
+	}
+}
+
+func TestMergeSkillsByName(t *testing.T) {
+	base := []SkillInfo{
+		{Name: "base"},
+		{Name: "shared", Dir: "skills-shared"},
+	}
+	additional := []SkillInfo{
+		{Name: "shared", Dir: "github-shared"},
+		{Name: "github-only"},
+	}
+
+	merged := mergeSkillsByName(base, additional)
+	if len(merged) != 3 {
+		t.Fatalf("expected 3 merged skills, got %d", len(merged))
+	}
+	if merged[1].Dir != "skills-shared" {
+		t.Fatalf("expected base skill to win for duplicates, got %q", merged[1].Dir)
+	}
+	if merged[2].Name != "github-only" {
+		t.Fatalf("expected github-only to be appended, got %q", merged[2].Name)
 	}
 }

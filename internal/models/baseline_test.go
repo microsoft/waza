@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestBenchmarkSpec_BaselineYAMLSerialization(t *testing.T) {
+func TestEvalSpec_BaselineYAMLSerialization(t *testing.T) {
 	tests := []struct {
 		name           string
 		yamlContent    string
@@ -66,8 +67,10 @@ tasks: []
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var spec BenchmarkSpec
-			err := yaml.Unmarshal([]byte(tt.yamlContent), &spec)
+			var spec EvalSpec
+			decoder := yaml.NewDecoder(bytes.NewReader([]byte(tt.yamlContent)))
+			decoder.KnownFields(true)
+			err := decoder.Decode(&spec)
 			require.NoError(t, err)
 			assert.Equal(t, tt.expectBaseline, spec.Baseline)
 		})
@@ -252,4 +255,36 @@ func TestSkillImpactMetric_PairwiseIncluded(t *testing.T) {
 	assert.Equal(t, "skill", decoded.Pairwise.Winner)
 	assert.Equal(t, "much-better", decoded.Pairwise.Magnitude)
 	assert.True(t, decoded.Pairwise.PositionConsistent)
+}
+
+func TestBaselineImpact_PairwiseAndLegacyRules(t *testing.T) {
+	task := func(delta float64, pairwise *PairwiseSummary) TestOutcome {
+		return TestOutcome{SkillImpact: &SkillImpactMetric{Delta: delta, PairwiseSummary: pairwise}}
+	}
+	withDigest := func(rate float64, tasks ...TestOutcome) *EvaluationOutcome {
+		return &EvaluationOutcome{Digest: OutcomeDigest{SuccessRate: rate}, TestOutcomes: tasks}
+	}
+	baseline := withDigest(0.5)
+
+	legacy := BaselineImpact(withDigest(0.75, task(-1, nil)), baseline)
+	assert.False(t, legacy.Pairwise)
+	assert.InDelta(t, 0.25, legacy.Score, 1e-9, "without judgments the success-rate rule is unchanged")
+
+	noJudgments := BaselineImpact(withDigest(0.5, task(0, &PairwiseSummary{})), baseline)
+	assert.False(t, noJudgments.Pairwise, "missing judgments are not a tie")
+
+	mixed := BaselineImpact(withDigest(0, // absolute rates must not decide pairwise impact
+		task(0, &PairwiseSummary{SkillWins: 1, Ties: 1, Judgments: 2, Preference: 0.5}),
+		task(-0.25, nil),
+	), baseline)
+	assert.True(t, mixed.Pairwise)
+	assert.Equal(t, 1, mixed.SkillWins)
+	assert.Equal(t, 1, mixed.Ties)
+	assert.InDelta(t, 0.125, mixed.Score, 1e-9)
+
+	regressed := BaselineImpact(withDigest(1,
+		task(0, &PairwiseSummary{SkillWins: 1, Judgments: 2, BaselineWins: 1}),
+		task(-0.5, nil),
+	), baseline)
+	assert.Less(t, regressed.Score, 0.0, "a non-pairwise regression outweighs a pairwise tie")
 }

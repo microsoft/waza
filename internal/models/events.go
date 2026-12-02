@@ -1,19 +1,25 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
 	"log/slog"
 
-	copilot "github.com/github/copilot-sdk/go"
 	"github.com/go-viper/mapstructure/v2"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/copilotevents"
 )
 
 // ToolCall represents a tool invocation
 type ToolCall struct {
-	Name      string          `json:"name"`
-	Arguments ToolCallArgs    `json:"arguments,omitempty"`
-	Result    *copilot.Result `json:"result,omitempty"`
-	Success   bool            `json:"success"`
+	// ID is the engine-assigned identifier for this call (e.g. the
+	// Copilot SDK's ToolCallID). Used to correlate tool invocations in
+	// observability backends.
+	ID        string                               `json:"id,omitempty"`
+	Name      string                               `json:"name"`
+	Arguments ToolCallArgs                         `json:"arguments,omitempty"`
+	Result    *copilot.ToolExecutionCompleteResult `json:"result,omitempty"`
+	Success   bool                                 `json:"success"`
 }
 
 type ToolCallArgs struct {
@@ -27,69 +33,151 @@ type ToolCallArgs struct {
 
 	// filled out for skill invocations
 	Skill string `json:"skill" mapstructure:"skill"`
+
+	// Extra captures any tool-specific argument keys that aren't part of
+	// the fixed fields above (e.g. `query`/`limit` for search tools,
+	// MCP-specific payloads). Populated automatically by mapstructure's
+	// ",remain" support so argument matchers in tool_calls /
+	// tool_constraint graders can see the full argument bag.
+	//
+	// Excluded from JSON marshaling: callers consuming arguments as a
+	// generic map should use graders.normalizeToolCallArgs, which merges
+	// Extra into the known fields. Persisting the raw bag in results.json
+	// happens through RunResult.ToolEvents instead, which preserves the
+	// engine's original argument value verbatim.
+	Extra map[string]any `json:"-" mapstructure:",remain"`
 }
 
 type TranscriptEvent struct {
 	copilot.SessionEvent `json:"-"`
 }
 
+type transcriptEventJSON struct {
+	Content    *string                              `json:"content,omitempty"`
+	Type       copilot.SessionEventType             `json:"type"`
+	Message    *string                              `json:"message,omitempty"`
+	Arguments  any                                  `json:"arguments,omitempty"`
+	Success    *bool                                `json:"success,omitempty"`
+	ToolCallID *string                              `json:"tool_call_id,omitempty"`
+	ToolName   *string                              `json:"tool_name,omitempty"`
+	ToolResult *copilot.ToolExecutionCompleteResult `json:"tool_result,omitempty"`
+}
+
 func (te TranscriptEvent) MarshalJSON() ([]byte, error) {
-	v := struct {
-		Content *string                  `json:"content,omitempty"`
-		Type    copilot.SessionEventType `json:"type"`
+	v := transcriptEventJSON{
+		Type: te.Type(),
+	}
 
-		Message *string `json:"message,omitempty"`
-
-		// tool call fields
-		Arguments  any             `json:"arguments,omitempty"`
-		Success    *bool           `json:"success,omitempty"`
-		ToolCallID *string         `json:"tool_call_id,omitempty"`
-		ToolName   *string         `json:"tool_name,omitempty"`
-		ToolResult *copilot.Result `json:"tool_result,omitempty"`
-	}{
-		Type: te.Type,
-
-		// response messages
-		Content: te.Data.Content,
-		Message: te.Data.Message,
-
-		// tool call related fields
-		ToolCallID: te.Data.ToolCallID,
-		ToolName:   te.Data.ToolName,
-		Arguments:  te.Data.Arguments,
-		ToolResult: te.Data.Result,
-		Success:    te.Data.Success,
+	if content, ok := copilotevents.Content(te.SessionEvent); ok {
+		v.Content = &content
+	}
+	if message, ok := copilotevents.Message(te.SessionEvent); ok {
+		v.Message = &message
+	}
+	if start, ok := copilotevents.ToolStart(te.SessionEvent); ok {
+		v.ToolCallID = &start.ToolCallID
+		v.ToolName = &start.ToolName
+		v.Arguments = start.Arguments
+	}
+	if complete, ok := copilotevents.ToolComplete(te.SessionEvent); ok {
+		v.ToolCallID = &complete.ToolCallID
+		v.ToolResult = complete.Result
+		v.Success = &complete.Success
+	}
+	if output, toolCallID, ok := copilotevents.ToolOutput(te.SessionEvent); ok {
+		v.ToolCallID = &toolCallID
+		v.Message = &output
 	}
 
 	return json.Marshal(v)
 }
 
 func (te *TranscriptEvent) UnmarshalJSON(data []byte) error {
-	var v struct {
-		Content    *string                  `json:"content,omitempty"`
-		Type       copilot.SessionEventType `json:"type"`
-		Message    *string                  `json:"message,omitempty"`
-		Arguments  any                      `json:"arguments,omitempty"`
-		Success    *bool                    `json:"success,omitempty"`
-		ToolCallID *string                  `json:"tool_call_id,omitempty"`
-		ToolName   *string                  `json:"tool_name,omitempty"`
-		ToolResult *copilot.Result          `json:"tool_result,omitempty"`
-	}
+	return te.unmarshalJSON(data, false)
+}
 
-	if err := json.Unmarshal(data, &v); err != nil {
+func (te *TranscriptEvent) unmarshalJSON(data []byte, exact bool) error {
+	var v transcriptEventJSON
+	var err error
+	if exact {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.UseNumber()
+		err = decoder.Decode(&v)
+	} else {
+		err = json.Unmarshal(data, &v)
+	}
+	if err != nil {
 		return err
 	}
 
-	te.Type = v.Type
-	te.Data.Content = v.Content
-	te.Data.Message = v.Message
-	te.Data.ToolCallID = v.ToolCallID
-	te.Data.ToolName = v.ToolName
-	te.Data.Arguments = v.Arguments
-	te.Data.Result = v.ToolResult
-	te.Data.Success = v.Success
+	te.Data = transcriptData(v.Type, v.Content, v.Message, v.ToolCallID, v.ToolName, v.Arguments, v.ToolResult, v.Success)
 
 	return nil
+}
+
+func transcriptData(
+	eventType copilot.SessionEventType,
+	content *string,
+	message *string,
+	toolCallID *string,
+	toolName *string,
+	arguments any,
+	toolResult *copilot.ToolExecutionCompleteResult,
+	success *bool,
+) copilot.SessionEventData {
+	switch eventType {
+	case copilot.SessionEventTypeUserMessage:
+		return &copilot.UserMessageData{Content: derefString(content)}
+	case copilot.SessionEventTypeAssistantMessage:
+		return &copilot.AssistantMessageData{Content: derefString(content)}
+	case copilot.SessionEventTypeAssistantMessageDelta:
+		return &copilot.AssistantMessageDeltaData{DeltaContent: derefString(content)}
+	case copilot.SessionEventTypeToolExecutionStart:
+		return &copilot.ToolExecutionStartData{
+			Arguments:  arguments,
+			ToolCallID: derefString(toolCallID),
+			ToolName:   derefString(toolName),
+		}
+	case copilot.SessionEventTypeToolExecutionComplete:
+		return &copilot.ToolExecutionCompleteData{
+			Result:     toolResult,
+			Success:    derefBool(success),
+			ToolCallID: derefString(toolCallID),
+		}
+	case copilot.SessionEventTypeToolShellOutput:
+		return &copilot.ToolShellOutputData{
+			Text:       derefString(message),
+			ToolCallID: derefString(toolCallID),
+		}
+	case "tool.execution_partial_result":
+		return copilotevents.RawData(eventType, map[string]any{
+			"partialOutput": derefString(message),
+			"toolCallId":    derefString(toolCallID),
+		})
+	case copilot.SessionEventTypeSessionError:
+		return &copilot.SessionErrorData{Message: derefString(message)}
+	default:
+		return copilotevents.RawData(eventType, map[string]any{
+			"content":      content,
+			"message":      message,
+			"arguments":    arguments,
+			"success":      success,
+			"tool_call_id": toolCallID,
+			"tool_name":    toolName,
+			"tool_result":  toolResult,
+		})
+	}
+}
+
+func derefString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func derefBool(value *bool) bool {
+	return value != nil && *value
 }
 
 // FilterToolCalls goes through the list of session events and correlates tool starts
@@ -99,36 +187,41 @@ func FilterToolCalls(sessionEvents []copilot.SessionEvent) []ToolCall {
 	var toolCallIDs []string // preserve the start order of the events.
 
 	for _, evt := range sessionEvents {
-		switch evt.Type {
-		case copilot.ToolExecutionStart:
-			if evt.Data.ToolName == nil || evt.Data.ToolCallID == nil {
+		switch evt.Type() {
+		case copilot.SessionEventTypeToolExecutionStart:
+			start, ok := copilotevents.ToolStart(evt)
+			if !ok || start.ToolName == "" || start.ToolCallID == "" {
 				continue
 			}
 
 			tc := &ToolCall{
-				Name: *evt.Data.ToolName,
+				ID:   start.ToolCallID,
+				Name: start.ToolName,
 			}
 
-			if err := mapstructure.Decode(evt.Data.Arguments, &tc.Arguments); err != nil {
-				slog.Warn("tool argument format wasn't recognized", "error", err, "name", *evt.Data.ToolName, "args", evt.Data.Arguments)
+			// Free-form tools have no structured projection. Their original
+			// arguments remain in the transcript and canonical ToolEvents.
+			if _, freeform := start.Arguments.(string); !freeform {
+				if err := mapstructure.Decode(start.Arguments, &tc.Arguments); err != nil {
+					// Decode errors can embed argument values as well as keys.
+					slog.Warn("tool arguments could not be projected into the session digest", "name", start.ToolName, "tool_call_id", start.ToolCallID)
+				}
 			}
 
-			toolCallsMap[*evt.Data.ToolCallID] = tc
-			toolCallIDs = append(toolCallIDs, *evt.Data.ToolCallID)
-		case copilot.ToolExecutionComplete, copilot.ToolExecutionPartialResult:
-			if evt.Data.ToolCallID == nil {
+			toolCallsMap[start.ToolCallID] = tc
+			toolCallIDs = append(toolCallIDs, start.ToolCallID)
+		case copilot.SessionEventTypeToolExecutionComplete:
+			complete, ok := copilotevents.ToolComplete(evt)
+			if !ok || complete.ToolCallID == "" {
 				continue
 			}
-			tc := toolCallsMap[*evt.Data.ToolCallID]
+			tc := toolCallsMap[complete.ToolCallID]
 			if tc == nil {
 				continue
 			}
 
-			if evt.Data.Success != nil {
-				tc.Success = *evt.Data.Success
-			}
-
-			tc.Result = evt.Data.Result
+			tc.Success = complete.Success
+			tc.Result = complete.Result
 		}
 	}
 

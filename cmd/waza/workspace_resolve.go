@@ -3,10 +3,52 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/workspace"
 )
+
+type projectWorkspaceDetectPaths struct {
+	configDir string
+	skillsDir string
+	evalsDir  string
+	evalFile  string
+}
+
+func loadProjectWorkspaceDetectPaths(root string) (projectWorkspaceDetectPaths, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return projectWorkspaceDetectPaths{}, fmt.Errorf("resolving workspace path: %w", err)
+	}
+	cfg, err := projectconfig.Load(absRoot)
+	if err != nil {
+		return projectWorkspaceDetectPaths{}, fmt.Errorf("loading workspace configuration: %w", err)
+	}
+
+	resolveDir := func(dir string) string {
+		if filepath.IsAbs(dir) {
+			return filepath.Clean(dir)
+		}
+		// Without a config file, let the detector anchor defaults to its own root.
+		return filepath.Join(cfg.Dir, dir)
+	}
+
+	return projectWorkspaceDetectPaths{
+		configDir: cfg.Dir,
+		skillsDir: resolveDir(cfg.Paths.Skills),
+		evalsDir:  resolveDir(cfg.Paths.Evals),
+		evalFile:  cfg.Files.EvalFile,
+	}, nil
+}
+
+func (p projectWorkspaceDetectPaths) options() []workspace.DetectOption {
+	return []workspace.DetectOption{
+		workspace.WithSkillsDir(p.skillsDir),
+		workspace.WithEvalsDir(p.evalsDir),
+		workspace.WithEvalFile(p.evalFile),
+	}
+}
 
 // configDetectOptions returns workspace DetectOptions derived from project config.
 func configDetectOptions() []workspace.DetectOption {
@@ -14,14 +56,11 @@ func configDetectOptions() []workspace.DetectOption {
 	if err != nil {
 		return nil
 	}
-	cfg, err := projectconfig.Load(wd)
+	paths, err := loadProjectWorkspaceDetectPaths(wd)
 	if err != nil {
 		return nil
 	}
-	return []workspace.DetectOption{
-		workspace.WithSkillsDir(cfg.Paths.Skills),
-		workspace.WithEvalsDir(cfg.Paths.Evals),
-	}
+	return paths.options()
 }
 
 // resolveWorkspace uses workspace detection to resolve skills from CLI args.
@@ -37,6 +76,7 @@ func resolveWorkspace(args []string) (*workspace.WorkspaceContext, error) {
 	if err != nil {
 		return nil, fmt.Errorf("getting working directory: %w", err)
 	}
+
 	ctx, err := workspace.DetectContext(wd, configDetectOptions()...)
 	if err != nil {
 		return nil, fmt.Errorf("detecting workspace: %w", err)
@@ -72,27 +112,27 @@ func resolveEvalPath(si *workspace.SkillInfo) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("getting working directory: %w", err)
 	}
-	ctx, err := workspace.DetectContext(wd, configDetectOptions()...)
+	wsCtx, err := workspace.DetectContext(wd, configDetectOptions()...)
 	if err != nil {
 		return "", fmt.Errorf("detecting workspace: %w", err)
 	}
 	// Ensure the skill is in the context so FindEval can locate it
 	found := false
-	for _, s := range ctx.Skills {
+	for _, s := range wsCtx.Skills {
 		if s.Name == si.Name {
 			found = true
 			break
 		}
 	}
 	if !found {
-		ctx.Skills = append(ctx.Skills, *si)
+		wsCtx.Skills = append(wsCtx.Skills, *si)
 	}
-	evalPath, err := workspace.FindEval(ctx, si.Name)
+	evalPath, err := workspace.FindEval(wsCtx, si.Name)
 	if err != nil {
 		return "", err
 	}
 	if evalPath == "" {
-		return "", fmt.Errorf("no eval.yaml found for skill %q", si.Name)
+		return "", fmt.Errorf("no eval file found for skill %q", si.Name)
 	}
 	return evalPath, nil
 }

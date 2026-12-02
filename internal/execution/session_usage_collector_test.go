@@ -3,40 +3,39 @@ package execution
 import (
 	"testing"
 
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/utils"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSessionUsageCollector_UsageFromShutdown(t *testing.T) {
 	coll := NewSessionUsageCollector()
 
-	premReqs := float64(5)
 	coll.On(copilot.SessionEvent{
-		Type: copilot.SessionIdle,
-		Data: copilot.Data{
-			TotalPremiumRequests: &premReqs,
-			ModelMetrics: map[string]copilot.ModelMetric{
+		Data: &copilot.SessionShutdownData{
+			TotalPremiumRequests: copilot.Float64(5),
+			ModelMetrics: map[string]copilot.ShutdownModelMetric{
 				"claude-sonnet-4": {
-					Usage: copilot.Usage{
+					Usage: copilot.ShutdownModelMetricUsage{
 						InputTokens:      1000,
 						OutputTokens:     500,
 						CacheReadTokens:  200,
 						CacheWriteTokens: 100,
 					},
-					Requests: copilot.Requests{
-						Count: 3,
-						Cost:  3,
+					Requests: copilot.ShutdownModelMetricRequests{
+						Count: utils.Ptr(int64(3)),
+						Cost:  copilot.Float64(3),
 					},
 				},
 				"gpt-4o": {
-					Usage: copilot.Usage{
+					Usage: copilot.ShutdownModelMetricUsage{
 						InputTokens:  800,
 						OutputTokens: 300,
 					},
-					Requests: copilot.Requests{
-						Count: 2,
-						Cost:  2,
+					Requests: copilot.ShutdownModelMetricRequests{
+						Count: utils.Ptr(int64(2)),
+						Cost:  copilot.Float64(2),
 					},
 				},
 			},
@@ -66,23 +65,23 @@ func TestSessionUsageCollector_UsageFromShutdown(t *testing.T) {
 func TestSessionUsageCollector_UsageFromAssistantUsage(t *testing.T) {
 	coll := NewSessionUsageCollector()
 
-	in1, out1, cost1 := float64(500), float64(200), float64(1)
+	in1, out1, cost1 := int64(500), int64(200), float64(1)
 	coll.On(copilot.SessionEvent{
-		Type: copilot.AssistantUsage,
-		Data: copilot.Data{
+		Data: &copilot.AssistantUsageData{
 			InputTokens:  &in1,
 			OutputTokens: &out1,
 			Cost:         &cost1,
+			Model:        "gpt-4o",
 		},
 	})
 
-	in2, out2, cost2 := float64(300), float64(100), float64(1)
+	in2, out2, cost2 := int64(300), int64(100), float64(1)
 	coll.On(copilot.SessionEvent{
-		Type: copilot.AssistantUsage,
-		Data: copilot.Data{
+		Data: &copilot.AssistantUsageData{
 			InputTokens:  &in2,
 			OutputTokens: &out2,
 			Cost:         &cost2,
+			Model:        "gpt-4o",
 		},
 	})
 
@@ -97,8 +96,7 @@ func TestSessionUsageCollector_NoUsageReturnsNil(t *testing.T) {
 	coll := NewSessionUsageCollector()
 
 	coll.On(copilot.SessionEvent{
-		Type: copilot.SessionIdle,
-		Data: copilot.Data{},
+		Data: &copilot.SessionIdleData{},
 	})
 
 	require.Nil(t, coll.UsageStats())
@@ -108,28 +106,26 @@ func TestSessionUsageCollector_ShutdownOverridesTurnUsage(t *testing.T) {
 	coll := NewSessionUsageCollector()
 
 	// Per-turn usage first
-	in1, out1 := float64(500), float64(200)
+	in1, out1 := int64(500), int64(200)
 	coll.On(copilot.SessionEvent{
-		Type: copilot.AssistantUsage,
-		Data: copilot.Data{
+		Data: &copilot.AssistantUsageData{
 			InputTokens:  &in1,
 			OutputTokens: &out1,
+			Model:        "gpt-4o",
 		},
 	})
 
 	// Shutdown event with authoritative totals should override
-	premReqs := float64(3)
 	coll.On(copilot.SessionEvent{
-		Type: copilot.SessionIdle,
-		Data: copilot.Data{
-			TotalPremiumRequests: &premReqs,
-			ModelMetrics: map[string]copilot.ModelMetric{
+		Data: &copilot.SessionShutdownData{
+			TotalPremiumRequests: copilot.Float64(3),
+			ModelMetrics: map[string]copilot.ShutdownModelMetric{
 				"gpt-4o": {
-					Usage: copilot.Usage{
+					Usage: copilot.ShutdownModelMetricUsage{
 						InputTokens:  1200,
 						OutputTokens: 600,
 					},
-					Requests: copilot.Requests{Count: 3, Cost: 3},
+					Requests: copilot.ShutdownModelMetricRequests{Count: utils.Ptr(int64(3)), Cost: copilot.Float64(3)},
 				},
 			},
 		},
@@ -146,18 +142,17 @@ func TestSessionUsageCollector_ShutdownOverridesTurnUsage(t *testing.T) {
 func TestSessionUsageCollector_SessionErrorCapturesUsage(t *testing.T) {
 	coll := NewSessionUsageCollector()
 
-	premReqs := float64(2)
 	coll.On(copilot.SessionEvent{
-		Type: copilot.SessionError,
-		Data: copilot.Data{
-			TotalPremiumRequests: &premReqs,
-			ModelMetrics: map[string]copilot.ModelMetric{
+		Data: &copilot.SessionShutdownData{
+			ShutdownType:         copilot.ShutdownType("error"),
+			TotalPremiumRequests: copilot.Float64(2),
+			ModelMetrics: map[string]copilot.ShutdownModelMetric{
 				"gpt-4o": {
-					Usage: copilot.Usage{
+					Usage: copilot.ShutdownModelMetricUsage{
 						InputTokens:  400,
 						OutputTokens: 100,
 					},
-					Requests: copilot.Requests{Count: 2, Cost: 2},
+					Requests: copilot.ShutdownModelMetricRequests{Count: utils.Ptr(int64(2)), Cost: copilot.Float64(2)},
 				},
 			},
 		},
@@ -174,16 +169,12 @@ func TestSessionUsageCollector_TurnsFromAssistantTurnStart(t *testing.T) {
 
 	// Send three AssistantTurnStart events
 	for range 3 {
-		coll.On(copilot.SessionEvent{Type: copilot.AssistantTurnStart})
+		coll.On(copilot.SessionEvent{Data: &copilot.AssistantTurnStartData{}})
 	}
 
 	// Also send a session-level event so UsageStats() returns non-nil
-	premReqs := float64(1)
 	coll.On(copilot.SessionEvent{
-		Type: copilot.SessionIdle,
-		Data: copilot.Data{
-			TotalPremiumRequests: &premReqs,
-		},
+		Data: &copilot.SessionShutdownData{TotalPremiumRequests: copilot.Float64(1)},
 	})
 
 	usage := coll.UsageStats()
@@ -195,14 +186,13 @@ func TestSessionUsageCollector_TurnsWithTurnUsageFallback(t *testing.T) {
 	coll := NewSessionUsageCollector()
 
 	// AssistantTurnStart events increment the counter
-	coll.On(copilot.SessionEvent{Type: copilot.AssistantTurnStart})
-	coll.On(copilot.SessionEvent{Type: copilot.AssistantTurnStart})
+	coll.On(copilot.SessionEvent{Data: &copilot.AssistantTurnStartData{}})
+	coll.On(copilot.SessionEvent{Data: &copilot.AssistantTurnStartData{}})
 
 	// Per-turn usage (no session-level event) triggers fallback path
-	in := float64(100)
+	in := int64(100)
 	coll.On(copilot.SessionEvent{
-		Type: copilot.AssistantUsage,
-		Data: copilot.Data{InputTokens: &in},
+		Data: &copilot.AssistantUsageData{InputTokens: &in, Model: "gpt-4o"},
 	})
 
 	usage := coll.UsageStats()
@@ -214,21 +204,17 @@ func TestSessionUsageCollector_TurnsWithTurnUsageFallback(t *testing.T) {
 func TestSessionUsageCollector_PremiumRequestsOnlyFallsBackToTurnTokens(t *testing.T) {
 	coll := NewSessionUsageCollector()
 
-	in1, out1 := float64(500), float64(200)
+	in1, out1 := int64(500), int64(200)
 	coll.On(copilot.SessionEvent{
-		Type: copilot.AssistantUsage,
-		Data: copilot.Data{
+		Data: &copilot.AssistantUsageData{
 			InputTokens:  &in1,
 			OutputTokens: &out1,
+			Model:        "gpt-4o",
 		},
 	})
 
-	premReqs := float64(3)
 	coll.On(copilot.SessionEvent{
-		Type: copilot.SessionIdle,
-		Data: copilot.Data{
-			TotalPremiumRequests: &premReqs,
-		},
+		Data: &copilot.SessionShutdownData{TotalPremiumRequests: copilot.Float64(3)},
 	})
 
 	usage := coll.UsageStats()
@@ -236,4 +222,52 @@ func TestSessionUsageCollector_PremiumRequestsOnlyFallsBackToTurnTokens(t *testi
 	require.Equal(t, 3.0, usage.PremiumRequests)
 	require.Equal(t, 500, usage.InputTokens)
 	require.Equal(t, 200, usage.OutputTokens)
+}
+
+func TestSessionUsageCollector_AICreditsFromShutdown(t *testing.T) {
+	coll := NewSessionUsageCollector()
+
+	coll.On(copilot.SessionEvent{
+		Data: &copilot.SessionShutdownData{
+			TotalNanoAiu: copilot.Float64(1_500_000_000),
+			ModelMetrics: map[string]copilot.ShutdownModelMetric{
+				"claude-sonnet-4": {
+					Usage:        copilot.ShutdownModelMetricUsage{InputTokens: 1000, OutputTokens: 500},
+					TotalNanoAiu: copilot.Float64(1_000_000_000),
+				},
+				"gpt-4o": {
+					Usage: copilot.ShutdownModelMetricUsage{InputTokens: 800, OutputTokens: 300},
+					// No TotalNanoAiu: older runtimes omit per-model credits.
+				},
+			},
+		},
+	})
+
+	usage := coll.UsageStats()
+	require.NotNil(t, usage)
+	require.NotNil(t, usage.AICredits)
+	require.InDelta(t, 1.5, *usage.AICredits, 1e-9)
+
+	sonnet := usage.ModelMetrics["claude-sonnet-4"]
+	require.NotNil(t, sonnet.AICredits)
+	require.InDelta(t, 1.0, *sonnet.AICredits, 1e-9)
+
+	require.Nil(t, usage.ModelMetrics["gpt-4o"].AICredits)
+}
+
+func TestSessionUsageCollector_AICreditsUnavailable(t *testing.T) {
+	coll := NewSessionUsageCollector()
+
+	coll.On(copilot.SessionEvent{
+		Data: &copilot.SessionShutdownData{
+			TotalPremiumRequests: copilot.Float64(2),
+			ModelMetrics: map[string]copilot.ShutdownModelMetric{
+				"gpt-4o": {Usage: copilot.ShutdownModelMetricUsage{InputTokens: 100, OutputTokens: 50}},
+			},
+		},
+	})
+
+	usage := coll.UsageStats()
+	require.NotNil(t, usage)
+	require.Nil(t, usage.AICredits, "legacy runtimes without nano-AIU totals must not fabricate credits")
 }

@@ -2,10 +2,14 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -20,7 +24,10 @@ type LocalStore struct {
 
 	mu     sync.RWMutex
 	cache  map[string]*models.EvaluationOutcome
+	files  map[string]struct{}
 	loaded bool
+
+	dashboardCache *DashboardResultCache
 }
 
 // NewLocalStore creates a LocalStore that reads/writes results in dir.
@@ -28,7 +35,16 @@ func NewLocalStore(dir string) *LocalStore {
 	return &LocalStore{
 		dir:   dir,
 		cache: make(map[string]*models.EvaluationOutcome),
+		files: make(map[string]struct{}),
 	}
+}
+
+// NewDashboardLocalStore creates a LocalStore whose refreshes reuse parsed
+// artifacts when their content digest is unchanged.
+func NewDashboardLocalStore(dir string) *LocalStore {
+	store := NewLocalStore(dir)
+	store.dashboardCache = NewDashboardResultCache()
+	return store
 }
 
 // Upload writes an evaluation outcome as a JSON file to the local results directory.
@@ -56,6 +72,7 @@ func (ls *LocalStore) Upload(_ context.Context, outcome *models.EvaluationOutcom
 	// Update cache.
 	ls.mu.Lock()
 	ls.cache[outcome.RunID] = outcome
+	ls.files[path] = struct{}{}
 	ls.mu.Unlock()
 
 	return nil
@@ -136,65 +153,229 @@ func (ls *LocalStore) load() error {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 
-	ls.cache = make(map[string]*models.EvaluationOutcome)
-
-	if ls.dir == "" {
-		ls.loaded = true
-		return nil
+	var (
+		cache map[string]*models.EvaluationOutcome
+		files map[string]struct{}
+		err   error
+	)
+	if ls.dashboardCache != nil {
+		cache, files, err = ReadLocalResultsForDashboard(ls.dir, ls.files, ls.dashboardCache)
+	} else {
+		cache, files, err = ReadLocalResults(ls.dir, ls.files)
 	}
-
-	if _, err := os.Stat(ls.dir); err != nil {
-		if os.IsNotExist(err) {
-			ls.loaded = true
-			return nil
-		}
+	if err != nil {
 		return err
 	}
+	ls.cache = cache
+	ls.files = files
+	ls.loaded = true
+	return nil
+}
 
-	err := filepath.WalkDir(ls.dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil // skip inaccessible paths
+// Reload replaces the local cache only after a successful artifact scan.
+func (ls *LocalStore) Reload() error {
+	return ls.load()
+}
+
+// ReadLocalResults builds a replacement snapshot without mutating the caller's
+// cache. Previously admitted file paths must remain readable valid artifacts;
+// newly introduced unrelated or malformed files retain tolerant admission.
+func ReadLocalResults(dir string, previousFiles map[string]struct{}) (map[string]*models.EvaluationOutcome, map[string]struct{}, error) {
+	return readLocalResults(dir, previousFiles, filepath.WalkDir)
+}
+
+func readLocalResults(dir string, previousFiles map[string]struct{}, walk func(string, fs.WalkDirFunc) error) (map[string]*models.EvaluationOutcome, map[string]struct{}, error) {
+	return readLocalResultsWithLoader(dir, previousFiles, walk, readLocalResult)
+}
+
+type dashboardResultCacheEntry struct {
+	digest  [sha256.Size]byte
+	outcome *models.EvaluationOutcome
+}
+
+// DashboardResultCache retains parsed local result artifacts for dashboard
+// refreshes. Content digests, rather than timestamps and sizes, determine reuse.
+// Retained outcomes are private; each refresh returns a detached snapshot.
+type DashboardResultCache struct {
+	mu      sync.Mutex
+	entries map[string]dashboardResultCacheEntry
+}
+
+// NewDashboardResultCache creates an empty dashboard refresh cache.
+func NewDashboardResultCache() *DashboardResultCache {
+	return &DashboardResultCache{entries: make(map[string]dashboardResultCacheEntry)}
+}
+
+// ReadLocalResultsForDashboard refreshes a dashboard snapshot while reusing
+// parsed outcomes whose file content is unchanged. Returned outcomes never alias
+// retained state. Cache replacement is transactional with the result snapshot.
+func ReadLocalResultsForDashboard(dir string, previousFiles map[string]struct{}, cache *DashboardResultCache) (map[string]*models.EvaluationOutcome, map[string]struct{}, error) {
+	if cache == nil {
+		return ReadLocalResults(dir, previousFiles)
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+
+	next := make(map[string]dashboardResultCacheEntry)
+	results, files, err := readLocalResultsWithLoader(dir, previousFiles, filepath.WalkDir, func(path string, known bool) (*models.EvaluationOutcome, error) {
+		data, err := readLocalResultData(path, known)
+		if err != nil || data == nil {
+			return nil, err
 		}
+		digest := sha256.Sum256(data)
+		entry, ok := cache.entries[path]
+		if !ok || entry.digest != digest {
+			outcome, err := parseLocalResult(path, data, known)
+			if err != nil || outcome == nil {
+				return outcome, err
+			}
+			entry = dashboardResultCacheEntry{digest: digest, outcome: outcome}
+		}
+		snapshot, err := cloneDashboardValue(reflect.ValueOf(entry.outcome))
+		if err != nil {
+			return nil, fmt.Errorf("isolating dashboard results artifact %q: %w", path, err)
+		}
+		outcome, ok := snapshot.Interface().(*models.EvaluationOutcome)
+		if !ok {
+			return nil, fmt.Errorf("isolating dashboard results artifact %q: unexpected snapshot type %s", path, snapshot.Type())
+		}
+		next[path] = entry
+		return outcome, nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	cache.entries = next
+	return results, files, nil
+}
+
+func readLocalResultsWithLoader(
+	dir string,
+	previousFiles map[string]struct{},
+	walk func(string, fs.WalkDirFunc) error,
+	load func(string, bool) (*models.EvaluationOutcome, error),
+) (map[string]*models.EvaluationOutcome, map[string]struct{}, error) {
+	results := make(map[string]*models.EvaluationOutcome)
+	resultPaths := make(map[string]string)
+	files := make(map[string]struct{})
+	if dir == "" {
+		return results, files, nil
+	}
+
+	info, err := os.Stat(dir)
+	if err != nil {
+		if os.IsNotExist(err) && len(previousFiles) == 0 {
+			return results, files, nil
+		}
+		return nil, nil, fmt.Errorf("reading results directory: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, nil, fmt.Errorf("results path %q is not a directory", dir)
+	}
+
+	err = walk(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			knownSubtree := path == dir
+			for file := range previousFiles {
+				if file == path || strings.HasPrefix(file, path+string(filepath.Separator)) {
+					knownSubtree = true
+					break
+				}
+			}
+			if knownSubtree {
+				return fmt.Errorf("walking results path %q: %w", path, err)
+			}
+			return nil
+		}
+		_, known := previousFiles[path]
 		if d.IsDir() {
+			if path != dir && d.Name() == ".partial" {
+				return fs.SkipDir
+			}
+			if known {
+				return fmt.Errorf("previously loaded results artifact %q is now a directory", path)
+			}
 			return nil
 		}
 		if !strings.HasSuffix(d.Name(), ".json") {
 			return nil
 		}
 
-		data, err := os.ReadFile(path)
+		outcome, err := load(path, known)
 		if err != nil {
-			return nil
+			return err
 		}
-
-		var outcome models.EvaluationOutcome
-		if err := json.Unmarshal(data, &outcome); err != nil {
-			return nil
-		}
-
-		// Skip non-EvaluationOutcome JSON files.
-		if outcome.BenchName == "" && outcome.Digest.TotalTests == 0 {
+		if outcome == nil {
 			return nil
 		}
 
 		if outcome.RunID == "" {
-			relPath, relErr := filepath.Rel(ls.dir, path)
+			relPath, relErr := filepath.Rel(dir, path)
 			if relErr != nil {
 				relPath = d.Name()
 			}
 			outcome.RunID = strings.TrimSuffix(filepath.ToSlash(relPath), ".json")
 		}
 
-		ls.cache[outcome.RunID] = &outcome
+		if existingPath, ok := resultPaths[outcome.RunID]; ok {
+			return fmt.Errorf("duplicate eval_id %q in result artifacts %q and %q",
+				outcome.RunID, existingPath, path)
+		}
+		results[outcome.RunID] = outcome
+		resultPaths[outcome.RunID] = path
+		files[path] = struct{}{}
 		return nil
 	})
 
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
-	ls.loaded = true
-	return nil
+	return results, files, nil
+}
+
+func readLocalResult(path string, known bool) (*models.EvaluationOutcome, error) {
+	data, err := readLocalResultData(path, known)
+	if err != nil || data == nil {
+		return nil, err
+	}
+	return parseLocalResult(path, data, known)
+}
+
+func readLocalResultData(path string, known bool) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if known {
+			return nil, fmt.Errorf("reading previously loaded results artifact %q: %w", path, err)
+		}
+		return nil, nil
+	}
+	return data, nil
+}
+
+func parseLocalResult(path string, data []byte, known bool) (*models.EvaluationOutcome, error) {
+	_, ok, err := models.ProbeEvaluationOutcomeSchemaVersion(data)
+	if err != nil {
+		if known {
+			return nil, fmt.Errorf("probing previously loaded results artifact %q: %w", path, err)
+		}
+		return nil, nil
+	}
+	if !ok {
+		if known {
+			return nil, fmt.Errorf("previously loaded results artifact %q is no longer a results object", path)
+		}
+		return nil, nil
+	}
+	outcome, err := models.ParseEvaluationOutcome(data, path)
+	if err != nil {
+		if known {
+			return nil, fmt.Errorf("decoding previously loaded results artifact %q: %w", path, err)
+		}
+		slog.Warn("skipping unreadable results artifact", "path", path, "error", err)
+		return nil, nil
+	}
+	return outcome, nil
 }
 
 // ensureLoaded triggers a load if data hasn't been read yet.
@@ -215,12 +396,13 @@ func outcomeToResultSummary(o *models.EvaluationOutcome, dir string) ResultSumma
 		passRate = float64(o.Digest.Succeeded) / float64(o.Digest.TotalTests) * 100.0
 	}
 	return ResultSummary{
-		RunID:     o.RunID,
-		Skill:     o.SkillTested,
-		Model:     o.Setup.ModelID,
-		Timestamp: o.Timestamp,
-		PassRate:  passRate,
-		BlobPath:  filepath.Join(dir, sanitizeFilename(o.RunID)+".json"),
+		skillUnavailable: !o.HasSkillTested(),
+		RunID:            o.RunID,
+		Skill:            o.SkillTested,
+		Model:            o.Setup.ModelID,
+		Timestamp:        o.Timestamp,
+		PassRate:         passRate,
+		BlobPath:         filepath.Join(dir, sanitizeFilename(o.RunID)+".json"),
 	}
 }
 

@@ -1,32 +1,48 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"maps"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/cache"
 	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/discovery"
 	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/recommend"
+	"github.com/microsoft/waza/internal/registry"
 	"github.com/microsoft/waza/internal/reporting"
+	"github.com/microsoft/waza/internal/runnerunit"
 	"github.com/microsoft/waza/internal/session"
+	"github.com/microsoft/waza/internal/snapshot"
 	"github.com/microsoft/waza/internal/storage"
+	"github.com/microsoft/waza/internal/telemetry"
 	"github.com/microsoft/waza/internal/trigger"
 	"github.com/microsoft/waza/internal/utils"
 	"github.com/microsoft/waza/internal/workspace"
@@ -34,37 +50,95 @@ import (
 )
 
 var (
-	contextDir     string
-	outputPath     string
-	outputDir      string
-	verbose        bool
-	transcriptDir  string
-	taskFilters    []string
-	tagFilters     []string
-	parallel       bool
-	workers        int
-	interpret      bool
-	format         string
-	enableCache    bool
-	disableCache   bool
-	runCacheDir    string
-	modelOverrides []string
-	recommendFlag  bool
-	baselineFlag   bool
-	suggestFlag    bool
-	sessionLog     bool
-	sessionDir     string
-	noSummary      bool
-	judgeModel     string
-	reporters      []string
-	discoverFlag   bool
-	strictFlag     bool
+	contextDir string
+	outputPath string
+	// plannedOutputFiles are the result files --output will produce for the
+	// selected skills and models, excluded from cache fingerprints.
+	plannedOutputFiles []string
+	outputDir          string
+	verbose            bool
+	transcriptDir      string
+	taskFilters        []string
+	tagFilters         []string
+	parallel           bool
+	workers            int
+	trials             int
+	interpret          bool
+	format             string
+	enableCache        bool
+	disableCache       bool
+	runCacheDir        string
+	modelOverrides     []string
+	recommendFlag      bool
+	baselineFlag       bool
+	suggestFlag        bool
+	sessionLog         bool
+	sessionDir         string
+	noSummary          bool
+	judgeModel         string
+	reporters          []string
+	discoverFlag       bool
+	strictFlag         bool
+	updateSnapshots    bool
+	skipGradersFlag    bool
+	noSkillsFlag       bool
+	keepWorkspace      bool
+	autoFileIssue      bool
+
+	isolationRequestPath string
+	isolationHostPath    string
+	isolationReportPath  string
+
+	otelExporter        string
+	otelEndpoint        string
+	otelHeaders         string
+	otelFile            string
+	otelIncludePayloads bool
+
+	snapshotDir           string
+	snapshotEnvAllow      []string
+	snapshotRedactPath    string
+	snapshotFiles         []string
+	snapshotEvaluatorOnly []string
+	snapshotMaxFileBytes  int64
+	snapshotMaxTotalBytes int64
+
+	// runTelemetry holds the configured OpenTelemetry provider for the
+	// current `waza run` invocation. It is initialized in runCommandE and
+	// passed to every constructed runner via WithTelemetry. nil when
+	// telemetry is disabled.
+	runTelemetry *telemetry.Provider
+
+	// newCopilotClientFn allows you to override the client used by the copilot engine, for this command.
+	newCopilotClientFn func(clientOptions *copilot.ClientOptions) execution.CopilotClient
+
+	newBenchmarkRunner = func(cfg *config.EvalConfig, engine execution.AgentEngine, opts ...orchestration.RunnerOption) benchmarkRunner {
+		return orchestration.NewEvalRunner(cfg, engine, opts...)
+	}
+	shutdownSharedClientForRun     = execution.ShutdownSharedClient
+	runSharedClientShutdownTimeout = 30 * time.Second
+
+	autoIssueLookPathFn   = exec.LookPath
+	autoIssueRunCommandFn = func(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error {
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		return cmd.Run()
+	}
+	autoIssueNowFn    = time.Now
+	autoIssueGetenvFn = os.Getenv
 )
+
+type benchmarkRunner interface {
+	OnProgress(orchestration.ProgressListener)
+	RunBenchmark(context.Context) (*models.EvaluationOutcome, error)
+}
 
 // modelResult pairs a model identifier with its evaluation outcome.
 type modelResult struct {
-	modelID string
-	outcome *models.EvaluationOutcome
+	modelID     string
+	outcome     *models.EvaluationOutcome
+	partialPath string
 }
 
 func newRunCommand() *cobra.Command {
@@ -81,20 +155,29 @@ With no arguments, uses workspace detection to find eval.yaml automatically:
   - Multi-skill workspace → runs ALL evals sequentially with summary
 
 You can also specify a skill name to run its eval:
-  waza run code-explainer`,
-		Args: cobra.MaximumNArgs(1),
-		RunE: runCommandE,
+  waza run code-explainer
+
+Scenario suites use an explicit eval file, without requiring a skill:
+  waza new eval inventory --scenario
+  waza run evals/inventory/eval.yaml
+
+Scenario evals require schemaVersion 2.0; tasks/results remain 1.x.
+config.executor: mock checks only the harness, not agent quality.`,
+		Args:          cobra.MaximumNArgs(1),
+		RunE:          runCommandE,
+		SilenceErrors: true,
 	}
 
 	cmd.Flags().StringVar(&contextDir, "context-dir", "", "Context directory for fixtures (default: ./fixtures relative to spec)")
 	cmd.Flags().StringVarP(&outputPath, "output", "o", "", "Output JSON file for results")
-	cmd.Flags().StringVar(&outputDir, "output-dir", "", "Directory for structured output (mutually exclusive with --output)")
+	cmd.Flags().StringVar(&outputDir, "output-dir", "", "Directory for structured output; each run creates a UTC-timestamped subdirectory. Mutually exclusive with --output.")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Verbose output with detailed progress")
 	cmd.Flags().StringVar(&transcriptDir, "transcript-dir", "", "Directory to save per-task transcript JSON files")
 	cmd.Flags().StringArrayVar(&taskFilters, "task", nil, "Filter tasks by name/ID glob pattern (can be repeated).")
 	cmd.Flags().StringArrayVar(&tagFilters, "tags", nil, "Filter tasks by tags, using glob patterns (can be repeated)")
 	cmd.Flags().BoolVar(&parallel, "parallel", false, "Run tasks concurrently")
-	cmd.Flags().IntVar(&workers, "workers", 0, "Number of concurrent workers (default: 4, requires --parallel)")
+	cmd.Flags().IntVar(&workers, "workers", 0, "Number of concurrent workers (default: auto, requires --parallel)")
+	cmd.Flags().IntVar(&trials, "trials", 0, "Number of trials per task (overrides config.trials_per_task only when explicitly provided)")
 	cmd.Flags().BoolVar(&interpret, "interpret", false, "Print a plain-language interpretation of the results")
 	cmd.Flags().StringVar(&format, "format", "default", "Output format: default, github-comment")
 	cmd.Flags().BoolVar(&enableCache, "cache", false, "Enable result caching (default: false)")
@@ -111,11 +194,83 @@ You can also specify a skill name to run its eval:
 	cmd.Flags().StringArrayVar(&reporters, "reporter", nil, "Output reporters: json (default), junit:path.xml (can be repeated)")
 	cmd.Flags().BoolVar(&discoverFlag, "discover", false, "Walk directory tree to discover and run all skill evals")
 	cmd.Flags().BoolVar(&strictFlag, "strict", false, "With --discover, fail if any SKILL.md lacks an eval.yaml")
+	cmd.Flags().BoolVar(&updateSnapshots, "update-snapshots", false, "Update or create diff grader snapshot files to match current workspace output")
+	cmd.Flags().BoolVar(&skipGradersFlag, "skip-graders", false, "Skip grading (execution only); use with waza grade to grade later")
+	cmd.Flags().BoolVar(&noSkillsFlag, "no-skills", false, "Disable all skill loading for the evaluation")
+	cmd.Flags().BoolVar(&keepWorkspace, "keep-workspace", false, "Preserve temp workspace directories after execution for debugging")
+	cmd.Flags().BoolVar(&autoFileIssue, "auto-file-issue", false, "Auto-file or update a GitHub issue for failing runs (requires gh and GITHUB_REPOSITORY)")
+	cmd.Flags().Bool("runner-compat", false, "Route one explicit inline mock/text suite through runner 1.0; reject unsupported mappings")
+	cmd.Flags().StringVar(&isolationRequestPath, "isolation-request", "", "Isolation request JSON; requested boundaries that no provider can prove are rejected before execution")
+	cmd.Flags().StringVar(&isolationHostPath, "isolation-host", "", "Host isolation declaration JSON whose claims are probed before execution")
+	cmd.Flags().StringVar(&isolationReportPath, "isolation-report", "", "Write the isolation preflight report to this file")
+
+	// OpenTelemetry trace export (off by default).
+	cmd.Flags().StringVar(&otelExporter, "otel-exporter", "", "Export OpenTelemetry traces using exporter: otlp|stdout|file (default: disabled)")
+	cmd.Flags().StringVar(&otelEndpoint, "otel-endpoint", "", "OTLP endpoint (host:port or URL); only used with --otel-exporter=otlp")
+	cmd.Flags().StringVar(&otelHeaders, "otel-headers", "", "Comma-separated key=value OTLP headers (e.g. for auth)")
+	cmd.Flags().StringVar(&otelFile, "otel-file", "", "File path for span JSON when --otel-exporter=file")
+	cmd.Flags().BoolVar(&otelIncludePayloads, "otel-include-payloads", false, "Include prompt/tool-arg/tool-result/completion content in spans (default: redacted, only sha256+length emitted)")
+
+	cmd.Flags().StringVar(&snapshotDir, "snapshot", "", "Write per-task snapshot.json files for offline consistency checks; preserves workspace contents only with explicit --snapshot-file selections (see `waza replay`)")
+	cmd.Flags().StringArrayVar(&snapshotEnvAllow, "snapshot-env-allow", nil, "Environment variables to capture in snapshots (supports trailing-* wildcards). Default-deny.")
+	cmd.Flags().StringVar(&snapshotRedactPath, "redact", "", "Optional path to a custom redaction policy YAML applied during snapshot capture")
+	cmd.Flags().StringArrayVar(&snapshotFiles, "snapshot-file", nil, "Reviewed agent-visible UTF-8 workspace file to preserve (repeatable; requires --snapshot)")
+	cmd.Flags().StringArrayVar(&snapshotEvaluatorOnly, "snapshot-evaluator-only", nil, "Evaluator-only file or directory to exclude from workspace capture (repeatable; requires --snapshot and --snapshot-file; metadata inventory capped at 256 inspections/depth 32)")
+	cmd.Flags().Int64Var(&snapshotMaxFileBytes, "snapshot-max-file-bytes", 1<<20, "Maximum input and sanitized bytes per preserved file")
+	cmd.Flags().Int64Var(&snapshotMaxTotalBytes, "snapshot-max-total-bytes", 10<<20, "Maximum aggregate input and sanitized bytes for preserved files")
 
 	return cmd
 }
 
-func runCommandE(cmd *cobra.Command, args []string) error {
+func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
+	// Runner compatibility rejects isolation flags through its allowlist, so it
+	// runs before the gate and never publishes an isolation report.
+	if enabled, err := cmd.Flags().GetBool("runner-compat"); err != nil {
+		return err
+	} else if enabled {
+		return runLocalCompatibility(cmd, args, runnerunit.NewService(nil))
+	}
+	if err := runIsolationGate(cmd.Context(), isolationRequestPath, isolationHostPath, isolationReportPath, cmd.ErrOrStderr(), append(slices.Clone(args), outputPath, telemetryFilePath())...); err != nil {
+		return err
+	}
+	defer func() {
+		retErr = withIsolationEvidence(retErr)
+	}()
+	if len(snapshotFiles) > 0 && snapshotDir == "" {
+		return fmt.Errorf("--snapshot-file requires --snapshot")
+	}
+	if len(snapshotEvaluatorOnly) > 0 && snapshotDir == "" {
+		return fmt.Errorf("--snapshot-evaluator-only requires --snapshot")
+	}
+	if len(snapshotEvaluatorOnly) > 0 && len(snapshotFiles) == 0 {
+		return fmt.Errorf("--snapshot-evaluator-only requires --snapshot-file")
+	}
+	if len(snapshotFiles) > 0 && (snapshotMaxFileBytes <= 0 || snapshotMaxTotalBytes <= 0) {
+		return fmt.Errorf("workspace snapshot byte limits must be positive")
+	}
+	parentCtx := cmd.Context()
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	runCtx, stopRunSignals := signal.NotifyContext(parentCtx, os.Interrupt, syscall.SIGTERM)
+	cmd.SetContext(runCtx)
+	defer func() {
+		cmd.SetContext(parentCtx)
+		stopRunSignals()
+	}()
+
+	// Stop the process-wide Copilot SDK client at the end of the run, after
+	// every per-model engine has been Shutdown. Engines built on the shared
+	// client (production path) leave it running so subsequent models and
+	// graders can reuse one SDK process. See
+	// docs/design/135-improve-concurrency.md (R2).
+	defer func() {
+		if err := shutdownSharedClientAfterRun(cmd.Context()); err != nil {
+			slog.Warn("shared copilot client shutdown failed", "error", err)
+			retErr = errors.Join(retErr, err)
+		}
+	}()
+
 	// Load .waza.yaml project config and apply defaults for unset flags
 	cfg, err := projectconfig.Load(".")
 	if err != nil || cfg == nil {
@@ -147,6 +302,45 @@ func runCommandE(cmd *cobra.Command, args []string) error {
 	if outputPath != "" && outputDir != "" {
 		return fmt.Errorf("--output and --output-dir are mutually exclusive")
 	}
+	if cmd.Flags().Changed("trials") && trials < 1 {
+		return fmt.Errorf("--trials must be at least 1")
+	}
+
+	// Initialize OpenTelemetry trace export if requested. The provider
+	// outlives every per-model engine and runner so spans share one root
+	// flush at process exit.
+	otelHeadersMap, err := telemetry.ParseHeaders(otelHeaders)
+	if err != nil {
+		return fmt.Errorf("--otel-headers: %w", err)
+	}
+	telemetryCfg := telemetry.Config{
+		Exporter:        telemetry.ExporterKind(otelExporter),
+		Endpoint:        otelEndpoint,
+		Headers:         otelHeadersMap,
+		FilePath:        otelFile,
+		IncludePayloads: otelIncludePayloads,
+		ServiceName:     "waza",
+		ServiceVersion:  version,
+	}
+	tp, err := telemetry.New(cmd.Context(), telemetryCfg)
+	if err != nil {
+		return fmt.Errorf("init opentelemetry: %w", err)
+	}
+	runTelemetry = tp
+	if tp.Enabled() {
+		// Register globally so libraries that read from the global tracer
+		// provider (e.g. instrumented HTTP clients) can attach to the same
+		// trace. Best-effort — engines without OTel support are unaffected.
+		tp.SetGlobal()
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := tp.Shutdown(shutdownCtx); err != nil {
+			slog.Warn("opentelemetry shutdown failed", "error", err)
+		}
+		runTelemetry = nil
+	}()
 
 	// Apply config defaults for output-dir when not explicitly set
 	if outputDir == "" && !cmd.Flags().Changed("output-dir") && outputPath == "" {
@@ -170,10 +364,76 @@ func runCommandE(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	plannedOutputFiles = plannedOutputPaths(outputPath, specPaths, modelOverrides)
+	isolatedSpecs := make([]string, 0, len(specPaths))
+	for _, sp := range specPaths {
+		isolatedSpecs = append(isolatedSpecs, sp.evalSpecPath)
+	}
+	if err := admitIsolationSpecs(isolatedSpecs); err != nil {
+		return err
+	}
+
+	var skillFolders []string
+
+	// load up the skills from the .waza.yaml's skills folder
+	if cfg.Dir != "" {
+		skillsPath := filepath.Join(cfg.Dir, cfg.Paths.Skills)
+
+		stat, err := os.Stat(skillsPath)
+
+		// it's possible for the user to run waza where all they care about is what's in the current folder
+		// and it won't conform to our default .waza.yaml structure. We'll bypass this skill discovery
+		// if the skill folder doesn't exist.
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			slog.Warn("skills folder does not exist, skipping skills discovery",
+				slog.String("path", skillsPath))
+		case err != nil:
+			slog.Warn("error accessing skills folder, will not do skills discovery",
+				slog.String("error", err.Error()),
+				slog.String("path", skillsPath))
+		case !stat.IsDir():
+			slog.Warn("skills folder is not a directory, will not do skills discovery",
+				slog.String("path", skillsPath))
+		default:
+			skillFolders, err = discovery.SkillDirectories(skillsPath)
+			if err != nil {
+				return err
+			}
+
+			slog.Debug("Workspace skills added", "skills", skillFolders, "base", skillsPath)
+		}
+	}
 
 	if len(specPaths) == 1 {
-		results, err := runCommandForSpec(cmd, specPaths[0])
+		results, err := runCommandForSpec(cmd, specPaths[0], skillFolders)
+
+		// Only write outputs when the run produced meaningful results:
+		// either success or completed benchmarks (including operational errors).
+		// For other errors (spec load/parse failures), skip writing and return early.
+		if err != nil {
+			if !completedBenchmarkError(err) {
+				return err
+			}
+		}
+
+		// Write structured directory output when --output-dir is specified
+		if outputDir != "" {
+			if wErr := writeOutputDir(outputDir, []skillRunResult{
+				{skillName: specPaths[0].skillName, outcomes: results},
+			}); wErr != nil {
+				return fmt.Errorf("failed to write output directory: %w", wErr)
+			}
+			if err := removePartialOutcomes(results); err != nil {
+				return err
+			}
+		}
+
+		// Auto-upload after all local writes succeed
 		autoUploadOutcomes(cmd, cfg, results)
+		maybeAutoFileIssue(cmd, []skillRunResult{
+			{skillName: specPaths[0].skillName, outcomes: results},
+		})
 		return err
 	}
 
@@ -187,13 +447,12 @@ func runCommandE(cmd *cobra.Command, args []string) error {
 	for _, sp := range specPaths {
 		fmt.Printf("\n=== %s ===\n\n", sp.skillName)
 		result := skillRunResult{skillName: sp.skillName}
-		outcomes, err := runCommandForSpec(cmd, sp)
+		outcomes, err := runCommandForSpec(cmd, sp, skillFolders)
 		result.outcomes = outcomes
 		if err != nil {
-			var testErr *TestFailureError
-			if errors.As(err, &testErr) {
+			if completedBenchmarkError(err) {
 				result.err = err
-				lastErr = err
+				lastErr = errors.Join(lastErr, err)
 			} else {
 				return err
 			}
@@ -248,19 +507,26 @@ func runCommandE(cmd *cobra.Command, args []string) error {
 		if err := writeOutputDir(outputDir, allSkillResults); err != nil {
 			return fmt.Errorf("failed to write output directory: %w", err)
 		}
+		for _, result := range allSkillResults {
+			if err := removePartialOutcomes(result.outcomes); err != nil {
+				return err
+			}
+		}
 	}
 
 	// Auto-upload to configured storage
 	for _, sr := range allSkillResults {
 		autoUploadOutcomes(cmd, cfg, sr.outcomes)
 	}
+	maybeAutoFileIssue(cmd, allSkillResults)
 
 	return lastErr
 }
 
 type skillSpecPath struct {
-	specPath  string
-	skillName string
+	evalSpecPath string
+	skillName    string
+	skillDir     string
 }
 
 type skillRunResult struct {
@@ -275,7 +541,7 @@ func resolveSpecPaths(args []string) ([]skillSpecPath, error) {
 		arg := args[0]
 		// If it looks like a path, use directly
 		if workspace.LooksLikePath(arg) {
-			return []skillSpecPath{{specPath: arg}}, nil
+			return []skillSpecPath{standaloneSkillSpecPath(arg)}, nil
 		}
 		// Treat as skill name
 		wsCtx, err := resolveWorkspace(args)
@@ -289,7 +555,11 @@ func resolveSpecPaths(args []string) ([]skillSpecPath, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []skillSpecPath{{specPath: evalPath, skillName: wsCtx.Skills[0].Name}}, nil
+		return []skillSpecPath{{
+			evalSpecPath: evalPath,
+			skillName:    wsCtx.Skills[0].Name,
+			skillDir:     wsCtx.Skills[0].Dir,
+		}}, nil
 	}
 
 	// No args — workspace detection
@@ -308,7 +578,7 @@ func resolveSpecPaths(args []string) ([]skillSpecPath, error) {
 			fmt.Printf("⚠️  Skipping %s: %v\n", si.Name, err)
 			continue
 		}
-		paths = append(paths, skillSpecPath{specPath: evalPath, skillName: si.Name})
+		paths = append(paths, skillSpecPath{evalSpecPath: evalPath, skillName: si.Name, skillDir: si.Dir})
 	}
 
 	if len(paths) == 0 {
@@ -316,6 +586,35 @@ func resolveSpecPaths(args []string) ([]skillSpecPath, error) {
 	}
 
 	return paths, nil
+}
+
+// standaloneSkillSpecPath loads the owning skill for an explicit eval inside a
+// single-skill workspace, which has no configured skills folder to discover it.
+func standaloneSkillSpecPath(evalPath string) skillSpecPath {
+	wsCtx, err := resolveWorkspace(nil)
+	if err != nil {
+		return skillSpecPath{evalSpecPath: evalPath}
+	}
+	return standaloneSkillSpecPathInWorkspace(evalPath, wsCtx)
+}
+
+func standaloneSkillSpecPathInWorkspace(evalPath string, wsCtx *workspace.WorkspaceContext) skillSpecPath {
+	sp := skillSpecPath{evalSpecPath: evalPath}
+	if wsCtx == nil || wsCtx.Type != workspace.ContextSingleSkill || len(wsCtx.Skills) != 1 {
+		return sp
+	}
+
+	absEval, err := filepath.Abs(evalPath)
+	if err != nil {
+		return sp
+	}
+	skill := wsCtx.Skills[0]
+	rel, err := filepath.Rel(skill.Dir, absEval)
+	if err != nil || !filepath.IsLocal(rel) {
+		return sp
+	}
+	sp.skillDir = skill.Dir
+	return sp
 }
 
 func printSkillRunSummary(results []skillRunResult) {
@@ -365,13 +664,31 @@ func printSkillRunSummary(results []skillRunResult) {
 }
 
 // runCommandForSpec runs the evaluation for a single spec path.
-func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath) ([]modelResult, error) {
-	specPath := sp.specPath
+// defaultSkills - skills found under the workspace folder, specified by .waza.yaml
+func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []string) ([]modelResult, error) {
+	specPath := sp.evalSpecPath
+	if sp.skillDir != "" && !slices.Contains(defaultSkills, sp.skillDir) {
+		defaultSkills = append(defaultSkills, sp.skillDir)
+	}
 
 	// Load spec
-	spec, err := models.LoadBenchmarkSpec(specPath)
+	spec, err := models.LoadEvalSpec(specPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load spec: %w", err)
+	}
+	if err := checkSpecIsolation(spec); err != nil {
+		return nil, err
+	}
+	resolver, err := registry.NewResolver()
+	if err != nil {
+		return nil, err
+	}
+	resolveCtx := context.Background()
+	if cmd != nil {
+		resolveCtx = cmd.Context()
+	}
+	if err := resolver.ExpandLockedGraders(resolveCtx, spec, specPath); err != nil {
+		return nil, err
 	}
 
 	// CLI flags override spec config
@@ -381,8 +698,20 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath) ([]modelResult, err
 	if workers > 0 {
 		spec.Config.Workers = workers
 	}
+	// Dual-path: when invoked via CLI, use Changed() so default 0 doesn't
+	// override spec; when cmd is nil (tests), fall back to trials > 0.
+	shouldOverrideTrials := trials > 0
+	if cmd != nil {
+		shouldOverrideTrials = cmd.Flags().Changed("trials")
+	}
+	if shouldOverrideTrials {
+		spec.Config.TrialsPerTask = trials
+	}
 	if baselineFlag {
 		spec.Baseline = true
+	}
+	if noSkillsFlag {
+		spec.Config.DisabledSkills = []string{"*"}
 	}
 	if judgeModel != "" {
 		spec.Config.JudgeModel = judgeModel
@@ -414,19 +743,22 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath) ([]modelResult, err
 	for _, modelID := range modelsToRun {
 		// Override spec model for this iteration
 		spec.Config.ModelID = modelID
-
-		outcome, err := runSingleModel(cmd, spec, specPath)
+		partialPath, err := allocatePartialOutcomePath(spec)
 		if err != nil {
-			var testErr *TestFailureError
-			if errors.As(err, &testErr) {
-				// Test failures are recorded but don't stop a multi-model run
-				allResults = append(allResults, modelResult{modelID: modelID, outcome: outcome})
-				lastErr = err
+			return nil, err
+		}
+
+		outcome, err := runSingleModelWithPartialPath(cmd, spec, specPath, defaultSkills, partialPath)
+		if err != nil {
+			if completedBenchmarkError(err) {
+				// Completed failures retain artifacts and don't stop other models.
+				allResults = append(allResults, modelResult{modelID: modelID, outcome: outcome, partialPath: partialPath})
+				lastErr = errors.Join(lastErr, err)
 				continue
 			}
 			return nil, err
 		}
-		allResults = append(allResults, modelResult{modelID: modelID, outcome: outcome})
+		allResults = append(allResults, modelResult{modelID: modelID, outcome: outcome, partialPath: partialPath})
 	}
 
 	// Print comparison table when multiple models were evaluated
@@ -465,26 +797,50 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath) ([]modelResult, err
 		}
 	}
 
-	if lastErr != nil {
-		return allResults, lastErr
-	}
-
 	// Write reporter outputs for the last model result
 	if len(allResults) > 0 {
 		last := allResults[len(allResults)-1]
 		if last.outcome != nil {
 			if err := writeReporters(last.outcome); err != nil {
-				return allResults, err
+				return allResults, errors.Join(lastErr, err)
 			}
 		}
 	}
 
-	return allResults, nil
+	return allResults, lastErr
+}
+
+func shutdownSharedClientAfterRun(parent context.Context) error {
+	if parent == nil {
+		parent = context.Background()
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), runSharedClientShutdownTimeout)
+	stopCancellation := context.AfterFunc(parent, cancel)
+	defer func() {
+		stopCancellation()
+		cancel()
+	}()
+	if parent.Err() != nil {
+		cancel()
+	}
+	err := shutdownSharedClientForRun(shutdownCtx)
+	if err == nil {
+		err = shutdownCtx.Err()
+	}
+	return errors.Join(parent.Err(), err)
 }
 
 // runSingleModel executes a benchmark for one model and returns the outcome.
 // It prints the per-model summary and saves output for single-model runs.
-func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath string) (*models.EvaluationOutcome, error) {
+func runSingleModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string, defaultSkills []string) (*models.EvaluationOutcome, error) {
+	partialPath, err := allocatePartialOutcomePath(spec)
+	if err != nil {
+		return nil, err
+	}
+	return runSingleModelWithPartialPath(cmd, spec, specPath, defaultSkills, partialPath)
+}
+
+func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, specPath string, defaultSkills []string, partialPath string) (*models.EvaluationOutcome, error) {
 	// Get spec directory for resolving relative paths
 	specDir := filepath.Dir(specPath)
 	if !filepath.IsAbs(specDir) {
@@ -505,8 +861,13 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 		}
 	}
 
+	if len(spec.Config.SkillPaths) == 0 && (spec.Scenario == "" || strings.TrimSpace(spec.SkillName) != "") {
+		// ie, the user hasn't configured skill paths explicitly
+		spec.Config.SkillPaths = append(spec.Config.SkillPaths, defaultSkills...)
+	}
+
 	// Create config with both directories
-	cfg := config.NewBenchmarkConfig(spec,
+	cfg := config.NewEvalConfig(spec,
 		config.WithSpecDir(specDir),
 		config.WithFixtureDir(fixtureDir),
 		config.WithVerbose(verbose),
@@ -517,6 +878,10 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 	// Setup cache if enabled
 	var resultCache *cache.Cache
 	useCaching := enableCache && !disableCache
+	if useCaching && spec.Scenario != "" {
+		fmt.Println("Note: Scenario caching disabled because external workflow dependencies are not fully fingerprinted; each task executes again.")
+		useCaching = false
+	}
 
 	if useCaching && cache.HasNonDeterministicGraders(spec) {
 		if verbose {
@@ -536,35 +901,120 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 		}
 	}
 
-	// Create engine based on spec
-	var engine execution.AgentEngine
-
-	switch spec.Config.EngineType {
-	case "mock":
-		engine = execution.NewMockEngine(spec.Config.ModelID)
-	case "copilot-sdk":
-		engine = execution.NewCopilotEngineBuilder(spec.Config.ModelID, nil).Build()
-	default:
-		return nil, fmt.Errorf("unknown engine type: %s", spec.Config.EngineType)
+	// Use signal cancellation so Ctrl+C stops setup hooks and the long-running work.
+	var ctx context.Context
+	var stop context.CancelFunc
+	if cmd != nil {
+		ctx, stop = signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	} else {
+		ctx, stop = signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	}
-	if err := engine.Initialize(context.Background()); err != nil {
+	defer stop()
+	// before_run may generate task inputs, so it runs before tasks are loaded
+	// for MCP admission and before the engine starts. The runner consumes this
+	// setup instead of running before_run again; after_run runs once on every exit.
+	setup, err := orchestration.StartRunSetup(ctx, cfg, verbose)
+	if err != nil {
+		return nil, fmt.Errorf("benchmark failed: %w", err)
+	}
+	defer setup.Teardown(ctx)
+
+	// Admit MCP mocks before the engine starts, against the tasks this run
+	// selects; RunBenchmark repeats the same check. An interrupt during setup or
+	// admission stops here, before any engine is created.
+	triggerSpec, triggerErr := trigger.Discover(specDir)
+	if triggerErr != nil {
+		triggerErr = fmt.Errorf("loading trigger tests: %w", triggerErr)
+	}
+	usesEvalMCP := triggerErr != nil || trigger.UsesEvalMCP(triggerSpec, spec.Config.EngineType)
+	if spec.Config.WorkspaceCapture == "none" && len(snapshotFiles) > 0 {
+		return nil, fmt.Errorf("workspace_capture none cannot be used with --snapshot-file")
+	}
+	admissionErr := orchestration.AdmitEvalMCPMocksForPhases(cfg, taskFilters, tagFilters, usesEvalMCP, skipGradersFlag)
+	if err := errors.Join(triggerErr, admissionErr); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("benchmark failed: %w", err)
+	}
+
+	// Create engine based on spec
+	engine, err := newRunEngine(spec.Config)
+	if err != nil {
+		return nil, err
+	}
+	if keepWorkspace {
+		if wk, ok := engine.(execution.WorkspaceKeeper); ok {
+			wk.SetKeepWorkspace(true)
+		}
+
+	}
+	// The signal handler is already installed, so initialization must observe it.
+	if err := engine.Initialize(ctx); err != nil {
 		return nil, fmt.Errorf("failed to initialize agent: %w", err)
 	}
-	defer func() {
-		if err := engine.Shutdown(context.Background()); err != nil {
-			fmt.Fprintf(os.Stderr, "WARN: engine shutdown: %v\n", err)
+	engineShutdown := false
+	var engineShutdownErr error
+	shutdownEngine := func() error {
+		if engineShutdown {
+			return engineShutdownErr
 		}
+		engineShutdown = true
+		engineShutdownErr = shutdownRunEngine(ctx, engine)
+		if engineShutdownErr != nil {
+			slog.Warn("engine shutdown failed", "error", engineShutdownErr)
+		}
+		return engineShutdownErr
+	}
+	defer func() {
+		_ = shutdownEngine()
 	}()
 
 	// Create runner with optional task filters and cache
 	runnerOpts := []orchestration.RunnerOption{
 		orchestration.WithTaskFilters(taskFilters...),
 		orchestration.WithTagFilters(tagFilters...),
+		orchestration.WithSupplementalEvalMCP(usesEvalMCP),
+	}
+	if partialPath != "" {
+		runnerOpts = append(runnerOpts, orchestration.WithPartialOutcomeWriter(func(outcome *models.EvaluationOutcome) error {
+			return savePartialOutcome(outcome, partialPath)
+		}))
 	}
 	if resultCache != nil {
+		resultCache.ExcludeRunOutputs(runOutputCacheExclusions()...)
 		runnerOpts = append(runnerOpts, orchestration.WithCache(resultCache))
 	}
-	runner := orchestration.NewTestRunner(cfg, engine, runnerOpts...)
+	if updateSnapshots {
+		runnerOpts = append(runnerOpts, orchestration.WithUpdateSnapshots(true))
+	}
+	if skipGradersFlag {
+		runnerOpts = append(runnerOpts, orchestration.WithSkipGraders())
+	}
+	if runTelemetry != nil && runTelemetry.Enabled() {
+		runnerOpts = append(runnerOpts, orchestration.WithTelemetry(runTelemetry))
+	}
+	if snapshotDir != "" {
+		writer := snapshot.NewWriter(snapshotDir)
+		runnerOpts = append(runnerOpts, orchestration.WithSnapshotWriter(writer))
+		runnerOpts = append(runnerOpts, orchestration.WithWazaVersion(version))
+		if len(snapshotFiles) > 0 {
+			runnerOpts = append(runnerOpts, orchestration.WithWorkspaceEvidence(snapshotFiles, snapshotEvaluatorOnly,
+				snapshot.WorkspaceLimits{MaxFileBytes: snapshotMaxFileBytes, MaxTotalBytes: snapshotMaxTotalBytes}))
+		}
+		if len(snapshotEnvAllow) > 0 {
+			runnerOpts = append(runnerOpts, orchestration.WithSnapshotEnvAllow(snapshotEnvAllow))
+		}
+		if snapshotRedactPath != "" {
+			policy, perr := snapshot.LoadPolicy(snapshotRedactPath)
+			if perr != nil {
+				return nil, fmt.Errorf("load redaction policy: %w", perr)
+			}
+			runnerOpts = append(runnerOpts, orchestration.WithRedactionPolicy(policy))
+		}
+	}
+	runnerOpts = append(runnerOpts, orchestration.WithRunSetup(setup))
+	runner := newBenchmarkRunner(cfg, engine, runnerOpts...)
 
 	// Setup session logger if enabled
 	var sessLogger session.Logger = session.NopLogger{}
@@ -595,6 +1045,12 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 		case orchestration.EventTestStart:
 			ev = session.NewEvent(session.EventTaskStart,
 				session.TaskStartData(event.TestName, event.TestNum, event.TotalTests))
+		case orchestration.EventRunComplete:
+			ev = session.NewEvent(session.EventRunComplete, map[string]any{
+				"task_name":      event.TestName,
+				"run_number":     event.RunNum,
+				"session_digest": event.Details["session_digest"],
+			})
 		case orchestration.EventTestComplete:
 			score, _ := event.Details["score"].(float64)          //nolint:errcheck
 			durationMs, _ := event.Details["duration_ms"].(int64) //nolint:errcheck
@@ -621,11 +1077,13 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 		runner.OnProgress(simpleProgressListener)
 	}
 
-	// Run benchmark
-	ctx := context.Background()
-
 	fmt.Printf("Running benchmark: %s\n", spec.Name)
-	fmt.Printf("Skill: %s\n", spec.SkillName)
+	if spec.Scenario != "" {
+		fmt.Printf("Scenario: %s\n", spec.Scenario)
+	}
+	if strings.TrimSpace(spec.SkillName) != "" || spec.Scenario == "" {
+		fmt.Printf("Skill: %s\n", spec.SkillName)
+	}
 	fmt.Printf("Engine: %s\n", spec.Config.EngineType)
 	fmt.Printf("Model: %s\n", spec.Config.ModelID)
 	if spec.Config.JudgeModel != "" {
@@ -634,14 +1092,17 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 	if spec.Config.Concurrent {
 		w := spec.Config.Workers
 		if w <= 0 {
-			w = 4
+			fmt.Printf("Parallel: workers=auto\n")
+		} else {
+			fmt.Printf("Parallel: %d workers requested\n", w)
 		}
-		fmt.Printf("Parallel: %d workers\n", w)
 	}
 
-	if verbose && len(spec.Config.SkillPaths) > 0 {
+	if verbose && spec.Config.AllSkillsDisabled() {
+		fmt.Printf("Skills: disabled (all skills disabled)\n")
+	} else if verbose && len(spec.Config.SkillPaths) > 0 {
 		fmt.Printf("Skill Directories:\n")
-		resolvedPaths := utils.ResolvePaths(spec.Config.SkillPaths, specDir)
+		resolvedPaths := utils.ResolvePaths(spec.Config.FilteredSkillPaths(), specDir)
 		for _, path := range resolvedPaths {
 			fmt.Printf("  - %s\n", path)
 		}
@@ -651,7 +1112,37 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 
 	outcome, err := runner.RunBenchmark(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("benchmark failed: %w", err)
+		if outcome != nil && spec.Baseline {
+			shutdownErr := shutdownEngine()
+			execution.UpdateOutcomeUsage(outcome, engine)
+			benchmarkErr := fmt.Errorf("benchmark failed: %w", err)
+			if shutdownErr != nil {
+				benchmarkErr = errors.Join(benchmarkErr, fmt.Errorf("shutting down engine: %w", shutdownErr))
+			}
+
+			if outputPath != "" {
+				resultPath := outputPath
+				if len(modelOverrides) > 1 {
+					ext := filepath.Ext(outputPath)
+					resultPath = buildOutputPath(strings.TrimSuffix(outputPath, ext), ext, "", spec.Config.ModelID, false, true)
+				}
+				if saveErr := saveOutcome(outcome, resultPath); saveErr != nil {
+					return outcome, errors.Join(benchmarkErr, fmt.Errorf("failed to save output: %w", saveErr))
+				}
+				fmt.Printf("\nResults saved to: %s\n", resultPath)
+			}
+
+			_, completedBaseline := errors.AsType[*orchestration.BaselineExecutionError](err)
+			if completedBaseline && ctx.Err() == nil && shutdownErr == nil {
+				return outcome, &BenchmarkError{
+					Message: fmt.Sprintf("baseline benchmark completed: %d failed and %d error(s)",
+						outcome.Digest.Failed, outcome.Digest.Errors),
+					Cause: err,
+				}
+			}
+			return outcome, benchmarkErr
+		}
+		return outcome, fmt.Errorf("benchmark failed: %w", err)
 	}
 
 	// Log task completion and session summary from outcome data
@@ -663,11 +1154,10 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 	}
 
 	var triggerResults []models.TriggerResult
+	ctx, supplementalUsage := execution.NewUsageScope(ctx)
 
-	// Discover and run trigger tests if present alongside the eval spec
-	if triggerSpec, err := trigger.Discover(specDir); err != nil {
-		return outcome, fmt.Errorf("loading trigger tests: %w", err)
-	} else if triggerSpec != nil {
+	// Run the trigger spec admitted before engine startup, outside task caching.
+	if triggerSpec != nil {
 		var tm *models.TriggerMetrics
 		if spec.Config.EngineType == "mock" {
 			// return perfect results
@@ -696,7 +1186,7 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 				fmt.Println("Running trigger tests...")
 			}
 			if triggerResults, tm, err = tr.RunDetailed(ctx); err != nil {
-				fmt.Fprintf(os.Stderr, "Warning: trigger tests failed: %v\n", err)
+				return outcome, fmt.Errorf("trigger tests failed: %w", err)
 			}
 		}
 		if tm != nil {
@@ -718,7 +1208,7 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 	}
 
 	if suggestFlag {
-		report, err := generateEvalAnalysis(cmd.Context(), engine, spec, specPath, outcome, triggerResults)
+		report, err := generateEvalAnalysis(ctx, engine, spec, specPath, outcome, triggerResults)
 		if err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "error generating suggestions: %v\n", err) //nolint:errcheck
 		} else if report != "" {
@@ -730,8 +1220,14 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 	}
 
 	// shut down the engine and update outcome with final usage data
-	if err := engine.Shutdown(context.Background()); err != nil {
-		fmt.Fprintf(os.Stderr, "WARN: engine shutdown: %v\n", err)
+	if err := shutdownEngine(); err != nil {
+		return nil, fmt.Errorf("shutting down engine: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if outcome.EvaluationUsage != nil {
+		outcome.EvaluationUsage.Sessions = append(outcome.EvaluationUsage.Sessions, supplementalUsage.Snapshot().Sessions...)
 	}
 	execution.UpdateOutcomeUsage(outcome, engine)
 
@@ -740,7 +1236,14 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 	case "github-comment":
 		fmt.Print(FormatGitHubComment(outcome))
 	case "default":
-		printSummary(outcome)
+		var output io.Writer = os.Stdout
+		if cmd != nil {
+			output = cmd.OutOrStdout()
+		}
+		if err := printSummary(output, outcome); err != nil {
+			return nil, fmt.Errorf("printing benchmark summary: %w", err)
+		}
+		printSnapshotUpdateSummary(outcome)
 		if interpret {
 			fmt.Println()
 			fmt.Print(reporting.FormatSummaryReport(outcome))
@@ -761,9 +1264,32 @@ func runSingleModel(cmd *cobra.Command, spec *models.BenchmarkSpec, specPath str
 		fmt.Printf("\nResults saved to: %s\n", outputPath)
 	}
 
+	// Operational errors take precedence over validation and baseline impact.
+	if outcome.Digest.Errors > 0 {
+		return outcome, &BenchmarkError{
+			Message: fmt.Sprintf("benchmark completed: %d failed and %d error(s)", outcome.Digest.Failed, outcome.Digest.Errors),
+		}
+	}
+	if outcome.IsBaseline && outcome.BaselineOutcome.Digest.Errors > 0 {
+		return outcome, &BenchmarkError{
+			Message: fmt.Sprintf("baseline benchmark completed: %d failed and %d error(s)", outcome.BaselineOutcome.Digest.Failed, outcome.BaselineOutcome.Digest.Errors),
+		}
+	}
+
 	// Return test failure as error so caller can decide how to handle it
-	// In baseline mode, exit code is based on skill impact (0=improvement, 1=regression/neutral)
+	// In baseline mode, exit code is based on skill impact (0=improvement, 1=regression/neutral).
+	// Pairwise judgments decide impact because the baseline pass cannot apply relative graders.
 	if outcome.IsBaseline {
+		impact := models.BaselineImpact(outcome, outcome.BaselineOutcome)
+		if impact.Pairwise {
+			if impact.Score <= 0 {
+				return outcome, &TestFailureError{
+					Message: fmt.Sprintf("baseline comparison: pairwise judgments show negative/neutral impact (%d skill wins, %d ties, %d baseline wins, %d position-inconsistent)",
+						impact.SkillWins, impact.Ties, impact.BaselineWins, impact.Inconsistent),
+				}
+			}
+			return outcome, nil
+		}
 		withPassRate := outcome.Digest.SuccessRate
 		withoutPassRate := outcome.BaselineOutcome.Digest.SuccessRate
 
@@ -871,6 +1397,11 @@ func verboseProgressListener(event orchestration.ProgressEvent) {
 	case orchestration.EventRunComplete:
 		duration := time.Duration(event.DurationMs) * time.Millisecond
 		fmt.Printf(" %s (%v)\n", event.Status, duration)
+		if keepWorkspace {
+			if wsDir, ok := event.Details["workspace_dir"].(string); ok && wsDir != "" {
+				fmt.Printf("  Workspace: %s\n", wsDir)
+			}
+		}
 	case orchestration.EventTestComplete:
 		fmt.Printf("  Test %s: %s\n\n", event.TestName, event.Status)
 	case orchestration.EventBenchmarkComplete:
@@ -935,84 +1466,186 @@ func simpleProgressListener(event orchestration.ProgressEvent) {
 	}
 }
 
-func printSummary(outcome *models.EvaluationOutcome) {
-	fmt.Println("=" + strings.Repeat("=", 50))
-	fmt.Println(" BENCHMARK RESULTS")
-	fmt.Println("=" + strings.Repeat("=", 50))
+func printSnapshotUpdateSummary(outcome *models.EvaluationOutcome) {
+	if !updateSnapshots || outcome == nil {
+		return
+	}
+
+	var rows []graders.SnapshotUpdate
+	for _, testOutcome := range outcome.TestOutcomes {
+		for _, run := range testOutcome.Runs {
+			for _, gr := range run.Validations {
+				if gr.Type != models.GraderKindDiff {
+					continue
+				}
+
+				rawUpdates, ok := gr.Details["snapshot_updates"]
+				if !ok {
+					continue
+				}
+
+				parsed, err := parseSnapshotUpdates(rawUpdates)
+				if err != nil {
+					if verbose {
+						fmt.Fprintf(os.Stderr, "warning: failed to parse snapshot_updates for grader %q: %v\n", gr.Name, err)
+					}
+					continue
+				}
+				rows = append(rows, parsed...)
+			}
+		}
+	}
+
+	if len(rows) == 0 {
+		fmt.Println("Snapshot updates: none")
+		fmt.Println()
+		return
+	}
+
+	fmt.Println("Snapshot updates:")
+	for _, row := range rows {
+		switch row.Status {
+		case graders.SnapshotUpdated:
+			fmt.Printf("  %s - updated (%d lines changed)\n", row.Snapshot, row.LinesChanged)
+		case graders.SnapshotCreated:
+			fmt.Printf("  %s - created\n", row.Snapshot)
+		case graders.SnapshotUnchanged:
+			fmt.Printf("  %s - no changes\n", row.Snapshot)
+		default:
+			fmt.Printf("  %s - %s\n", row.Snapshot, row.Status)
+		}
+	}
 	fmt.Println()
+}
+
+func parseSnapshotUpdates(raw any) ([]graders.SnapshotUpdate, error) {
+	switch updates := raw.(type) {
+	case []graders.SnapshotUpdate:
+		return updates, nil
+	case []*graders.SnapshotUpdate:
+		parsed := make([]graders.SnapshotUpdate, 0, len(updates))
+		for _, update := range updates {
+			if update == nil {
+				continue
+			}
+			parsed = append(parsed, *update)
+		}
+		return parsed, nil
+	default:
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return nil, err
+		}
+		var parsed []graders.SnapshotUpdate
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			return nil, err
+		}
+		return parsed, nil
+	}
+}
+
+// formatPassHatK renders a pass^k curve, e.g. "pass^1=83%  pass^2=71%  pass^3=62%".
+func formatPassHatK(curve []float64) string {
+	parts := make([]string, len(curve))
+	for i, v := range curve {
+		parts[i] = fmt.Sprintf("pass^%d=%.0f%%", i+1, v*100)
+	}
+	return strings.Join(parts, "  ")
+}
+
+func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
+	var summary bytes.Buffer
+	w := &summary
+	fmt.Fprintln(w, "="+strings.Repeat("=", 50))
+	fmt.Fprintln(w, " BENCHMARK RESULTS")
+	fmt.Fprintln(w, "="+strings.Repeat("=", 50))
+	fmt.Fprintln(w)
 
 	digest := outcome.Digest
 
-	fmt.Printf("Total Tests:    %d\n", digest.TotalTests)
-	fmt.Printf("Succeeded:      %d\n", digest.Succeeded)
-	fmt.Printf("Failed:         %d\n", digest.Failed)
-	fmt.Printf("Errors:         %d\n", digest.Errors)
-	fmt.Printf("Success Rate:   %.1f%%\n", digest.SuccessRate*100)
-	fmt.Printf("Aggregate Score: %.2f\n", digest.AggregateScore)
-	fmt.Printf("Min Score:      %.2f\n", digest.MinScore)
-	fmt.Printf("Max Score:      %.2f\n", digest.MaxScore)
-	fmt.Printf("Std Dev:        %.4f\n", digest.StdDev)
+	fmt.Fprintf(w, "Total Tests:    %d\n", digest.TotalTests)
+	fmt.Fprintf(w, "Succeeded:      %d\n", digest.Succeeded)
+	fmt.Fprintf(w, "Failed:         %d\n", digest.Failed)
+	fmt.Fprintf(w, "Errors:         %d\n", digest.Errors)
+	fmt.Fprintf(w, "Success Rate:   %.1f%%\n", digest.SuccessRate*100)
+	fmt.Fprintf(w, "Aggregate Score: %.2f\n", digest.AggregateScore)
+	fmt.Fprintf(w, "Min Score:      %.2f\n", digest.MinScore)
+	fmt.Fprintf(w, "Max Score:      %.2f\n", digest.MaxScore)
+	fmt.Fprintf(w, "Std Dev:        %.4f\n", digest.StdDev)
+	if s := digest.Statistics; s != nil {
+		if ci := s.SuccessRateCI; ci != nil {
+			fmt.Fprintf(w, "Success CI95:   [%.1f%%, %.1f%%]\n", ci.Lower*100, ci.Upper*100)
+		}
+		if len(s.PassHatK) > 0 {
+			fmt.Fprintf(w, "Reliability:    %s\n", formatPassHatK(s.PassHatK))
+		}
+	}
 
 	duration := time.Duration(digest.DurationMs) * time.Millisecond
-	fmt.Printf("Duration:       %v\n", duration)
-	fmt.Println()
+	fmt.Fprintf(w, "Duration:       %v\n", duration)
+	fmt.Fprintln(w)
 
 	// Grouped results summary
 	if len(digest.Groups) > 0 {
-		fmt.Println("-" + strings.Repeat("-", 50))
-		fmt.Println(" RESULTS BY GROUP")
-		fmt.Println("-" + strings.Repeat("-", 50))
+		fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+		fmt.Fprintln(w, " RESULTS BY GROUP")
+		fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
 		for _, g := range digest.Groups {
 			pct := 0.0
 			if g.Total > 0 {
 				pct = float64(g.Passed) / float64(g.Total) * 100
 			}
-			fmt.Printf("  %-20s %d/%d passed (%.0f%%)  avg: %.2f\n",
+			fmt.Fprintf(w, "  %-20s %d/%d passed (%.0f%%)  avg: %.2f\n",
 				g.Name+":", g.Passed, g.Total, pct, g.AvgScore)
 		}
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
 
 	// Per-task breakdown
-	fmt.Println("-" + strings.Repeat("-", 50))
-	fmt.Println(" PER-TASK BREAKDOWN")
-	fmt.Println("-" + strings.Repeat("-", 50))
+	fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+	fmt.Fprintln(w, " PER-TASK BREAKDOWN")
+	fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
 	for _, to := range outcome.TestOutcomes {
 		icon := "✓"
 		if to.Status != models.StatusPassed {
 			icon = "✗"
 		}
-		fmt.Printf("  %s %s [%s]\n", icon, to.DisplayName, to.Status)
+		fmt.Fprintf(w, "  %s %s [%s]\n", icon, to.DisplayName, to.Status)
 		if to.Stats != nil {
-			fmt.Printf("      pass_rate=%.1f%%  avg=%.2f  min=%.2f  max=%.2f  stddev=%.4f  avg_dur=%dms\n",
-				to.Stats.PassRate*100, to.Stats.AvgScore,
+			passRate := fmt.Sprintf("%.1f%%", to.Stats.PassRate*100)
+			if ci := to.Stats.PassRateCI; ci != nil {
+				passRate += fmt.Sprintf(" [CI95 %.0f-%.0f%%]", ci.Lower*100, ci.Upper*100)
+			}
+			fmt.Fprintf(w, "      pass_rate=%s  avg=%.2f  min=%.2f  max=%.2f  stddev=%.4f  avg_dur=%dms\n",
+				passRate, to.Stats.AvgScore,
 				to.Stats.MinScore, to.Stats.MaxScore,
 				to.Stats.StdDevScore, to.Stats.AvgDurationMs)
 		}
 	}
-	fmt.Println()
+	fmt.Fprintln(w)
 
 	// Show failed tests
 	if digest.Failed > 0 || digest.Errors > 0 {
-		fmt.Println("Failed Tests:")
+		fmt.Fprintln(w, "Failed Tests:")
 		for _, to := range outcome.TestOutcomes {
 			if to.Status != models.StatusPassed {
-				fmt.Printf("  - %s (%s)\n", to.DisplayName, to.Status)
+				fmt.Fprintf(w, "  - %s (%s)\n", to.DisplayName, to.Status)
 
 				// Show validation failures
 				if len(to.Runs) > 0 {
 					for _, run := range to.Runs {
 						for _, val := range run.Validations {
 							if !val.Passed {
-								fmt.Printf("    • %s: %s\n", val.Name, val.Feedback)
+								fmt.Fprintf(w, "    • %s: %s\n", val.Name, val.Feedback)
 							}
 						}
 					}
 				}
 			}
 		}
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
+	printTriageHighlights(w, outcome)
 
 	// Show flaky tasks
 	var flakyTasks []models.TestOutcome
@@ -1022,81 +1655,442 @@ func printSummary(outcome *models.EvaluationOutcome) {
 		}
 	}
 	if len(flakyTasks) > 0 {
-		fmt.Println("\u26a0 Flaky Tasks (inconsistent pass/fail across trials):")
+		fmt.Fprintln(w, "\u26a0 Flaky Tasks (inconsistent pass/fail across trials):")
 		for _, to := range flakyTasks {
-			fmt.Printf("  - %s  pass_rate=%.0f%%  score=%.2f\u00b1%.2f  CI95=[%.2f, %.2f]\n",
+			fmt.Fprintf(w, "  - %s  pass_rate=%.0f%%  flakiness=%.1f%%  score=%.2f\u00b1%.2f  CI95=[%.2f, %.2f]\n",
 				to.DisplayName,
 				to.Stats.PassRate*100,
+				to.Stats.FlakinessPercent,
 				to.Stats.AvgScore,
 				to.Stats.StdDevScore,
 				to.Stats.CI95Lo,
 				to.Stats.CI95Hi,
 			)
 		}
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
 
 	// Show trigger accuracy if trigger tests were run
 	if outcome.TriggerMetrics != nil {
 		m := outcome.TriggerMetrics
-		fmt.Println("-" + strings.Repeat("-", 50))
-		fmt.Println(" TRIGGER ACCURACY")
-		fmt.Println("-" + strings.Repeat("-", 50))
-		fmt.Printf("  Accuracy:  %.1f%%\n", m.Accuracy*100)
+		fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+		fmt.Fprintln(w, " TRIGGER ACCURACY")
+		fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+		fmt.Fprintf(w, "  Accuracy:  %.1f%%\n", m.Accuracy*100)
 		if m.Errors > 0 {
-			fmt.Printf("  Errors:    %d prompt(s) returned errors\n", m.Errors)
+			fmt.Fprintf(w, "  Errors:    %d prompt(s) returned errors\n", m.Errors)
 		}
-		fmt.Printf("  Precision: %.1f%%  Recall: %.1f%%  F1: %.1f%%\n", m.Precision*100, m.Recall*100, m.F1*100)
-		fmt.Printf("  TP: %d  FP: %d  FN: %d  TN: %d\n", m.TP, m.FP, m.FN, m.TN)
-		fmt.Println()
+		fmt.Fprintf(w, "  Precision: %.1f%%  Recall: %.1f%%  F1: %.1f%%\n", m.Precision*100, m.Recall*100, m.F1*100)
+		fmt.Fprintf(w, "  TP: %d  FP: %d  FN: %d  TN: %d\n", m.TP, m.FP, m.FN, m.TN)
+		fmt.Fprintln(w)
 	}
 
 	// Show usage summary if available
-	printUsageSummary(digest.Usage)
+	printUsageSummary(w, digest.Usage)
+	_, err := summary.WriteTo(output)
+	return err
 }
 
-func printUsageSummary(usage *models.UsageStats) {
+func printTriageHighlights(w io.Writer, outcome *models.EvaluationOutcome) {
+	highlights := triageHighlights(outcome)
+	if len(highlights) == 0 {
+		return
+	}
+
+	_, _ = fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+	_, _ = fmt.Fprintln(w, " TRIAGE HIGHLIGHTS")
+	_, _ = fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+	for _, line := range highlights {
+		_, _ = fmt.Fprintf(w, "  - %s\n", line)
+	}
+	_, _ = fmt.Fprintln(w)
+}
+
+func triageHighlights(outcome *models.EvaluationOutcome) []string {
+	if outcome == nil {
+		return nil
+	}
+
+	var lines []string
+	for _, to := range outcome.TestOutcomes {
+		for _, run := range to.Runs {
+			if run.FailureArtifacts == nil {
+				continue
+			}
+			summary := strings.TrimSpace(run.FailureArtifacts.TriageSummary)
+			if summary == "" {
+				continue
+			}
+			lines = append(lines, fmt.Sprintf("%s (run %d): %s", to.DisplayName, run.RunNumber, triageSummaryHeadline(summary)))
+		}
+	}
+	return lines
+}
+
+func triageSummaryHeadline(summary string) string {
+	lines := strings.Split(summary, "\n")
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "- ") {
+			return strings.TrimPrefix(trimmed, "- ")
+		}
+	}
+
+	trimmed := strings.TrimSpace(summary)
+	if len(trimmed) > 160 {
+		return trimmed[:157] + "..."
+	}
+	return trimmed
+}
+
+type autoIssueReport struct {
+	Marker  string
+	Title   string
+	Body    string
+	Comment string
+}
+
+type autoIssueListItem struct {
+	Number int `json:"number"`
+}
+
+func maybeAutoFileIssue(cmd *cobra.Command, skillResults []skillRunResult) {
+	if !autoFileIssue {
+		return
+	}
+
+	report, ok := buildAutoIssueReport(skillResults, autoIssueNowFn().UTC())
+	if !ok {
+		return
+	}
+
+	repo := strings.TrimSpace(autoIssueGetenvFn("GITHUB_REPOSITORY"))
+	if repo == "" {
+		warnAutoIssue(cmd, "GITHUB_REPOSITORY is not set; skipping")
+		return
+	}
+	if _, err := autoIssueLookPathFn("gh"); err != nil {
+		warnAutoIssue(cmd, "gh CLI not found in PATH; skipping")
+		return
+	}
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	existingIssue, err := findOpenAutoIssue(ctx, repo, report.Marker)
+	if err != nil {
+		warnAutoIssue(cmd, "failed searching for existing issue: %v", err)
+		return
+	}
+
+	if existingIssue > 0 {
+		if err := postAutoIssueComment(ctx, repo, existingIssue, report.Comment); err != nil {
+			warnAutoIssue(cmd, "failed updating issue #%d: %v", existingIssue, err)
+			return
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Auto-file issue: updated #%d\n", existingIssue)
+		return
+	}
+
+	if err := createAutoIssue(ctx, repo, report.Title, report.Body); err != nil {
+		warnAutoIssue(cmd, "failed creating issue: %v", err)
+		return
+	}
+	_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Auto-file issue: created follow-up issue")
+}
+
+func buildAutoIssueReport(skillResults []skillRunResult, now time.Time) (autoIssueReport, bool) {
+	failedTaskNames := map[string]bool{}
+	recommendations := map[string]bool{}
+	modelNames := map[string]bool{}
+	evalNames := map[string]bool{}
+	skillNames := map[string]bool{}
+
+	totalFailed := 0
+	totalErrors := 0
+	totalRuns := 0
+
+	for _, sr := range skillResults {
+		skillName := strings.TrimSpace(sr.skillName)
+		if skillName != "" {
+			skillNames[skillName] = true
+		}
+
+		for _, mr := range sr.outcomes {
+			if mr.outcome == nil {
+				continue
+			}
+			outcome := mr.outcome
+			totalFailed += outcome.Digest.Failed
+			totalErrors += outcome.Digest.Errors
+
+			modelID := strings.TrimSpace(outcome.Setup.ModelID)
+			if modelID != "" {
+				modelNames[modelID] = true
+			}
+			evalName := strings.TrimSpace(outcome.BenchName)
+			if evalName != "" {
+				evalNames[evalName] = true
+			}
+			if outcome.SkillTested != "" {
+				skillNames[outcome.SkillTested] = true
+			}
+
+			for _, to := range outcome.TestOutcomes {
+				if to.Status == models.StatusPassed {
+					continue
+				}
+				failedTaskNames[to.DisplayName] = true
+				for _, run := range to.Runs {
+					if run.FailureArtifacts == nil {
+						continue
+					}
+					totalRuns++
+					for _, rec := range triageRecommendations(run.FailureArtifacts.TriageSummary) {
+						recommendations[rec] = true
+					}
+				}
+			}
+		}
+	}
+
+	if totalFailed == 0 && totalErrors == 0 {
+		return autoIssueReport{}, false
+	}
+
+	evals := autoIssueSortedKeys(evalNames)
+	models := autoIssueSortedKeys(modelNames)
+	skills := autoIssueSortedKeys(skillNames)
+	tasks := autoIssueSortedKeys(failedTaskNames)
+	recs := autoIssueSortedKeys(recommendations)
+
+	key := strings.Join([]string{
+		strings.Join(evals, ","),
+		strings.Join(models, ","),
+		strings.Join(skills, ","),
+	}, "|")
+	sum := sha256.Sum256([]byte(key))
+	marker := "waza-auto-triage:" + hex.EncodeToString(sum[:6])
+
+	evalLabel := "eval"
+	if len(evals) > 0 {
+		evalLabel = strings.Join(evals, ", ")
+	}
+	title := fmt.Sprintf("Waza auto-triage: failures in %s", evalLabel)
+
+	taskLimit := 15
+	if len(tasks) > taskLimit {
+		tasks = tasks[:taskLimit]
+	}
+	recLimit := 6
+	if len(recs) > recLimit {
+		recs = recs[:recLimit]
+	}
+
+	var body strings.Builder
+	fmt.Fprintf(&body, "<!-- %s -->\n", marker)
+	body.WriteString("## Waza auto-triage report\n\n")
+	fmt.Fprintf(&body, "- **Generated at (UTC):** %s\n", now.Format(time.RFC3339))
+	fmt.Fprintf(&body, "- **Failed tests:** %d\n", totalFailed)
+	fmt.Fprintf(&body, "- **Error runs:** %d\n", totalErrors)
+	if len(skills) > 0 {
+		fmt.Fprintf(&body, "- **Skills:** %s\n", strings.Join(skills, ", "))
+	}
+	if len(evals) > 0 {
+		fmt.Fprintf(&body, "- **Evaluations:** %s\n", strings.Join(evals, ", "))
+	}
+	if len(models) > 0 {
+		fmt.Fprintf(&body, "- **Models:** %s\n", strings.Join(models, ", "))
+	}
+	fmt.Fprintf(&body, "- **Failing runs with artifacts:** %d\n", totalRuns)
+	if len(tasks) > 0 {
+		body.WriteString("\n### Failed tasks\n")
+		for _, task := range tasks {
+			fmt.Fprintf(&body, "- %s\n", task)
+		}
+	}
+	if len(recs) > 0 {
+		body.WriteString("\n### Suggested remediation\n")
+		for _, rec := range recs {
+			fmt.Fprintf(&body, "- %s\n", rec)
+		}
+	}
+	body.WriteString("\n_Generated by `waza run --auto-file-issue`._\n")
+
+	comment := "### New Waza regression signal\n\n" + body.String()
+	return autoIssueReport{
+		Marker:  marker,
+		Title:   title,
+		Body:    body.String(),
+		Comment: comment,
+	}, true
+}
+
+func triageRecommendations(summary string) []string {
+	if summary == "" {
+		return nil
+	}
+	lines := strings.Split(summary, "\n")
+	inRecommendations := false
+	var recs []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.EqualFold(trimmed, "**Recommendations:**") {
+			inRecommendations = true
+			continue
+		}
+		if !inRecommendations {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "**") {
+			break
+		}
+		if strings.HasPrefix(trimmed, "- ") {
+			recs = append(recs, strings.TrimPrefix(trimmed, "- "))
+		}
+	}
+	return recs
+}
+
+func autoIssueSortedKeys(m map[string]bool) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func findOpenAutoIssue(ctx context.Context, repo, marker string) (int, error) {
+	query := marker + " in:body"
+	var out bytes.Buffer
+	if err := autoIssueRunCommandFn(ctx, "gh", []string{
+		"issue", "list",
+		"--repo", repo,
+		"--state", "open",
+		"--search", query,
+		"--json", "number",
+		"--limit", "1",
+	}, &out, &out); err != nil {
+		return 0, fmt.Errorf("%w: %s", err, strings.TrimSpace(out.String()))
+	}
+
+	var items []autoIssueListItem
+	if err := json.Unmarshal(out.Bytes(), &items); err != nil {
+		return 0, fmt.Errorf("parsing gh issue list output: %w", err)
+	}
+	if len(items) == 0 {
+		return 0, nil
+	}
+	return items[0].Number, nil
+}
+
+func postAutoIssueComment(ctx context.Context, repo string, issueNumber int, body string) error {
+	var out bytes.Buffer
+	err := autoIssueRunCommandFn(ctx, "gh", []string{
+		"issue", "comment", fmt.Sprintf("%d", issueNumber),
+		"--repo", repo,
+		"--body", body,
+	}, &out, &out)
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out.String()))
+	}
+	return nil
+}
+
+func createAutoIssue(ctx context.Context, repo, title, body string) error {
+	var out bytes.Buffer
+	err := autoIssueRunCommandFn(ctx, "gh", []string{
+		"issue", "create",
+		"--repo", repo,
+		"--title", title,
+		"--body", body,
+	}, &out, &out)
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out.String()))
+	}
+	return nil
+}
+
+func warnAutoIssue(cmd *cobra.Command, format string, args ...any) {
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: auto-file-issue: %s\n", fmt.Sprintf(format, args...))
+}
+
+func printUsageSummary(w *bytes.Buffer, usage *models.UsageStats) {
 	if usage == nil || usage.IsZero() {
 		return
 	}
 
 	printer := message.NewPrinter(language.English)
 
-	fmt.Println("-" + strings.Repeat("-", 50))
-	fmt.Println(" USAGE SUMMARY")
-	fmt.Println("-" + strings.Repeat("-", 50))
+	fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+	fmt.Fprintln(w, " USAGE SUMMARY")
+	fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+
+	switch usage.Provider {
+	case models.UsageProviderCustom:
+		if usage.ProviderHost != "" {
+			fmt.Fprintf(w, "  Provider:                 custom (%s)\n", usage.ProviderHost)
+		} else {
+			fmt.Fprintln(w, "  Provider:                 custom")
+		}
+	case models.UsageProviderMixed:
+		fmt.Fprintln(w, "  Provider:                 mixed")
+	}
 
 	if usage.PremiumRequests > 0 {
-		fmt.Printf("  Premium Requests:         %.0f\n", usage.PremiumRequests)
+		label := "Premium Requests"
+		switch usage.Provider {
+		case models.UsageProviderCustom:
+			label = "Provider Requests"
+		case models.UsageProviderMixed:
+			label = "Requests"
+		}
+		fmt.Fprintf(w, "  %-25s %.0f\n", label+":", usage.PremiumRequests)
+	}
+	if usage.AICredits != nil {
+		fmt.Fprintf(w, "  %-25s %.9f\n", "AI Credits:", *usage.AICredits)
 	}
 	if usage.Turns > 0 {
-		fmt.Printf("  Turns:                    %s\n", printer.Sprint(usage.Turns))
+		fmt.Fprintf(w, "  Turns:                    %s\n", printer.Sprint(usage.Turns))
 	}
-	fmt.Printf("  Input Tokens:             %s\n", printer.Sprint(usage.InputTokens))
-	fmt.Printf("  Output Tokens:            %s\n", printer.Sprint(usage.OutputTokens))
+	fmt.Fprintf(w, "  Input Tokens:             %s\n", printer.Sprint(usage.InputTokens))
+	fmt.Fprintf(w, "  Output Tokens:            %s\n", printer.Sprint(usage.OutputTokens))
 	if usage.CacheReadTokens > 0 {
-		fmt.Printf("  Cached Tokens Read:       %s\n", printer.Sprint(usage.CacheReadTokens))
+		fmt.Fprintf(w, "  Cached Tokens Read:       %s\n", printer.Sprint(usage.CacheReadTokens))
 	}
 	if usage.CacheWriteTokens > 0 {
-		fmt.Printf("  Cached Tokens Written:    %s\n", printer.Sprint(usage.CacheWriteTokens))
+		fmt.Fprintf(w, "  Cached Tokens Written:    %s\n", printer.Sprint(usage.CacheWriteTokens))
 	}
-	fmt.Printf("  Total Tokens (in + out):  %s\n", printer.Sprint(usage.InputTokens+usage.OutputTokens))
+	fmt.Fprintf(w, "  Total Tokens (in + out):  %s\n", printer.Sprint(usage.InputTokens+usage.OutputTokens))
 
 	if len(usage.ModelMetrics) > 1 {
-		fmt.Println()
-		fmt.Printf("  %-25s %-12s %-12s %s\n", "Model", "In", "Out", "Requests")
-		fmt.Println("  " + strings.Repeat("─", 55))
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "  %-25s %-12s %-12s %-10s %s\n", "Model", "In", "Out", "Requests", "AI Credits")
+		fmt.Fprintln(w, "  "+strings.Repeat("─", 73))
 		for _, model := range slices.Sorted(maps.Keys(usage.ModelMetrics)) {
 			mu := usage.ModelMetrics[model]
-			fmt.Printf("  %-25s %-12s %-12s %.0f\n",
+			credits := "n/a"
+			if mu.AICredits != nil {
+				credits = fmt.Sprintf("%.9f", *mu.AICredits)
+			}
+			fmt.Fprintf(w, "  %-25s %-12s %-12s %-10.0f %s\n",
 				truncate(model, 25),
 				printer.Sprint(mu.InputTokens),
 				printer.Sprint(mu.OutputTokens),
 				mu.RequestCount,
+				credits,
 			)
 		}
 	}
-	fmt.Println()
+	fmt.Fprintln(w)
 }
 
 func saveOutcome(outcome *models.EvaluationOutcome, path string) error {
@@ -1105,7 +2099,126 @@ func saveOutcome(outcome *models.EvaluationOutcome, path string) error {
 		return err
 	}
 
-	return os.WriteFile(path, data, 0644)
+	file, publishMode, err := createOutcomeTempFileForSave(path)
+	if err != nil {
+		return err
+	}
+	tempPath := file.Name()
+	defer func() { _ = os.Remove(tempPath) }()
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Chmod(publishMode); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return replaceOutcomeFileForSave(tempPath, path)
+}
+
+var (
+	createOutcomeTempFileForSave = createOutcomeTempFile
+	replaceOutcomeFileForSave    = replaceOutcomeFile
+)
+
+func createOutcomeTempFile(path string) (*os.File, os.FileMode, error) {
+	dir := filepath.Dir(path)
+	base := filepath.Base(path)
+	publishMode := os.FileMode(0)
+	hasPublishMode := false
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return nil, 0, fmt.Errorf("output destination %s is not a regular file", path)
+		}
+		publishMode = info.Mode().Perm()
+		hasPublishMode = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, 0, err
+	}
+
+	if !hasPublishMode {
+		probe, err := createExclusiveOutcomeFile(dir, base+".mode", 0o644)
+		if err != nil {
+			return nil, 0, err
+		}
+		probePath := probe.Name()
+		info, statErr := probe.Stat()
+		closeErr := probe.Close()
+		removeErr := os.Remove(probePath)
+		if statErr != nil {
+			return nil, 0, statErr
+		}
+		if closeErr != nil {
+			return nil, 0, closeErr
+		}
+		if removeErr != nil {
+			return nil, 0, removeErr
+		}
+		publishMode = info.Mode().Perm()
+	}
+
+	file, err := createExclusiveOutcomeFile(dir, base, 0o600)
+	return file, publishMode, err
+}
+
+func createExclusiveOutcomeFile(dir, base string, mode os.FileMode) (*os.File, error) {
+	for range 100 {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return nil, err
+		}
+		tempPath := filepath.Join(dir, fmt.Sprintf(".%s.tmp-%x", base, suffix))
+		file, err := os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return file, nil
+	}
+	return nil, fmt.Errorf("allocate temporary outcome file for %s", filepath.Join(dir, base))
+}
+
+func savePartialOutcome(outcome *models.EvaluationOutcome, path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	return saveOutcome(outcome, path)
+}
+
+func allocatePartialOutcomePath(spec *models.EvalSpec) (string, error) {
+	if outputDir == "" {
+		return "", nil
+	}
+	name := spec.SkillName
+	if strings.TrimSpace(name) == "" {
+		name = spec.Name
+	}
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", fmt.Errorf("allocate partial results path: %w", err)
+	}
+	return filepath.Join(outputDir, ".partial",
+		fmt.Sprintf("%s_%s_%x.json", sanitizePathSegment(name), sanitizePathSegment(spec.Config.ModelID), suffix)), nil
+}
+
+func removePartialOutcomes(results []modelResult) error {
+	for _, result := range results {
+		if result.partialPath == "" {
+			continue
+		}
+		if err := os.Remove(result.partialPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove partial results %s: %w", result.partialPath, err)
+		}
+	}
+	return nil
 }
 
 // autoUploadOutcomes uploads outcomes to configured remote storage.
@@ -1311,11 +2424,115 @@ func saveSummary(summary *models.MultiSkillSummary, path string) error {
 	return os.WriteFile(path, data, 0644)
 }
 
+// outputRunDirLayout names each --output-dir run directory; outputRunDirGlob
+// matches every name it produces.
+const (
+	outputRunDirLayout = "2006-01-02T150405.000"
+	outputRunDirGlob   = "????-??-??T??????.???"
+)
+
+// runOutputCacheExclusions lists the per-run outputs of --output,
+// --reporter junit, --output-dir and --session-log so they never feed back
+// into the cache key when written beneath a skill directory. Only generated
+// names are excluded.
+func runOutputCacheExclusions() []cache.ExcludeEntry {
+	var entries []cache.ExcludeEntry
+	files := slices.Clone(plannedOutputFiles)
+	for _, r := range reporters {
+		if path, ok := strings.CutPrefix(r, "junit:"); ok && path != "" {
+			files = append(files, path)
+		}
+	}
+	for _, path := range files {
+		dir, name := filepath.Split(path)
+		entries = append(entries, cache.ExcludeEntry{Dir: cmp.Or(dir, "."), NamePattern: globLiteral(name)})
+	}
+	if outputDir != "" {
+		entries = append(entries,
+			cache.ExcludeEntry{Dir: outputDir, NamePattern: outputRunDirGlob},
+			cache.ExcludeEntry{Dir: outputDir, NamePattern: ".partial"})
+	}
+	if sessionLog {
+		logDir := sessionDir
+		if logDir == "" {
+			logDir = "."
+		}
+		entries = append(entries, cache.ExcludeEntry{Dir: logDir, NamePattern: session.LogFileGlob})
+	}
+	return entries
+}
+
+// plannedOutputPaths mirrors the --output files written for the selected
+// skills and models: the exact path, per-model files, or per-skill files and
+// the combined summary.
+func plannedOutputPaths(path string, specs []skillSpecPath, models []string) []string {
+	if path == "" {
+		return nil
+	}
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(path, ext)
+	multiModel := len(models) > 1
+	if len(specs) <= 1 {
+		if !multiModel {
+			return []string{path}
+		}
+		paths := make([]string, 0, len(models))
+		for _, model := range models {
+			paths = append(paths, buildOutputPath(base, ext, "", model, false, true))
+		}
+		return paths
+	}
+	var paths []string
+	if !noSummary {
+		paths = append(paths, fmt.Sprintf("%s_summary%s", base, ext))
+	}
+	for _, sp := range specs {
+		if !multiModel {
+			paths = append(paths, buildOutputPath(base, ext, sp.skillName, "", true, false))
+			continue
+		}
+		for _, model := range models {
+			paths = append(paths, buildOutputPath(base, ext, sp.skillName, model, true, true))
+		}
+	}
+	return paths
+}
+
+// globLiteral escapes filepath.Match metacharacters with character classes,
+// which behave the same on every platform.
+func globLiteral(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '*', '?', '[':
+			b.WriteByte('[')
+			b.WriteRune(r)
+			b.WriteByte(']')
+		case '\\':
+			if runtime.GOOS == "windows" {
+				b.WriteRune(r)
+			} else {
+				b.WriteString(`[\\]`)
+			}
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // writeOutputDir writes results to a structured directory hierarchy.
-// For multi-skill runs: {outputDir}/{skillName}/{modelName}.json
-// For single-skill runs: {outputDir}/{modelName}.json
+// Each run creates a timestamped subdirectory to avoid overwriting previous results.
+// For multi-skill runs: {outputDir}/{timestamp}/{skillName}/{modelName}.json
+// For single-skill runs: {outputDir}/{timestamp}/{modelName}.json
 func writeOutputDir(dir string, results []skillRunResult) error {
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	return writeOutputDirAt(dir, results, time.Now())
+}
+
+// writeOutputDirAt is the testable core of writeOutputDir, accepting a timestamp.
+func writeOutputDirAt(dir string, results []skillRunResult, now time.Time) error {
+	runDir := filepath.Join(dir, now.UTC().Format(outputRunDirLayout))
+	if err := os.MkdirAll(runDir, 0755); err != nil {
 		return fmt.Errorf("create output directory: %w", err)
 	}
 
@@ -1330,16 +2547,16 @@ func writeOutputDir(dir string, results []skillRunResult) error {
 			var outPath string
 			if multiSkill {
 				// Multi-skill: create skill subdirectory
-				skillDir := filepath.Join(dir, sanitizePathSegment(skillResult.skillName))
+				skillDir := filepath.Join(runDir, sanitizePathSegment(skillResult.skillName))
 				if err := os.MkdirAll(skillDir, 0755); err != nil {
 					return fmt.Errorf("create skill directory %s: %w", skillDir, err)
 				}
 				modelFile := sanitizePathSegment(mr.modelID) + ".json"
 				outPath = filepath.Join(skillDir, modelFile)
 			} else {
-				// Single-skill: write directly to output dir
+				// Single-skill: write directly to run dir
 				modelFile := sanitizePathSegment(mr.modelID) + ".json"
-				outPath = filepath.Join(dir, modelFile)
+				outPath = filepath.Join(runDir, modelFile)
 			}
 
 			if err := saveOutcome(mr.outcome, outPath); err != nil {
@@ -1358,6 +2575,8 @@ func runDiscoverMode(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		root = args[0]
 	}
+	// Each discovered skill runs as a single spec writing the same --output.
+	plannedOutputFiles = plannedOutputPaths(outputPath, nil, modelOverrides)
 
 	skills, err := discovery.Discover(root)
 	if err != nil {
@@ -1378,7 +2597,7 @@ func runDiscoverMode(cmd *cobra.Command, args []string) error {
 		fmt.Printf("  ✓ %s (%s)\n", s.Name, relEval)
 	}
 	for _, s := range withoutEval {
-		fmt.Printf("  ✗ %s (no eval.yaml found)\n", s.Name)
+		fmt.Printf("  ✗ %s (no eval file found)\n", s.Name)
 	}
 	fmt.Println()
 
@@ -1388,11 +2607,22 @@ func runDiscoverMode(cmd *cobra.Command, args []string) error {
 		for i, s := range withoutEval {
 			names[i] = s.Name
 		}
-		return fmt.Errorf("--strict: %d skills lack eval.yaml: %s", len(withoutEval), strings.Join(names, ", "))
+		return fmt.Errorf("--strict: %d skills lack eval files: %s", len(withoutEval), strings.Join(names, ", "))
 	}
 
 	if len(withEval) == 0 {
-		return fmt.Errorf("no skills with eval.yaml found in %s", root)
+		return fmt.Errorf("no skills with eval files found in %s", root)
+	}
+
+	var skillDirs []string
+	var evalPaths []string
+
+	for _, ds := range withEval {
+		skillDirs = append(skillDirs, ds.Dir)
+		evalPaths = append(evalPaths, ds.EvalPath)
+	}
+	if err := admitIsolationSpecs(evalPaths); err != nil {
+		return err
 	}
 
 	// Run evaluations
@@ -1404,16 +2634,15 @@ func runDiscoverMode(cmd *cobra.Command, args []string) error {
 	for i, s := range withEval {
 		fmt.Printf("\n[%d/%d] %s\n", i+1, len(withEval), s.Name)
 
-		sp := skillSpecPath{specPath: s.EvalPath, skillName: s.Name}
+		sp := skillSpecPath{evalSpecPath: s.EvalPath, skillName: s.Name}
 		result := skillRunResult{skillName: s.Name}
 
-		outcomes, runErr := runCommandForSpec(cmd, sp)
+		outcomes, runErr := runCommandForSpec(cmd, sp, skillDirs)
 		result.outcomes = outcomes
 		if runErr != nil {
-			var testErr *TestFailureError
-			if errors.As(runErr, &testErr) {
+			if completedBenchmarkError(runErr) {
 				result.err = runErr
-				lastErr = runErr
+				lastErr = errors.Join(lastErr, runErr)
 			} else {
 				return runErr
 			}
@@ -1437,6 +2666,17 @@ func runDiscoverMode(cmd *cobra.Command, args []string) error {
 		printSkillRunSummary(allSkillResults)
 	}
 	fmt.Printf("Results: %d skills evaluated, %d passed, %d failed\n", len(allSkillResults), passed, failed)
+
+	if outputDir != "" {
+		if err := writeOutputDir(outputDir, allSkillResults); err != nil {
+			return fmt.Errorf("failed to write output directory: %w", err)
+		}
+		for _, result := range allSkillResults {
+			if err := removePartialOutcomes(result.outcomes); err != nil {
+				return err
+			}
+		}
+	}
 
 	return lastErr
 }

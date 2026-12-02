@@ -1,6 +1,6 @@
 ---
 title: Explore the Dashboard
-description: A visual tour of every waza dashboard view — runs overview, task detail, trajectory, comparison, trends, and live monitoring.
+description: A visual tour of every waza dashboard view — runs overview, task detail, evidence, trajectory, comparison, trends, and live monitoring.
 ---
 
 import ZoomImage from '../../../components/ZoomImage.astro';
@@ -13,15 +13,19 @@ waza serve --results-dir ./results
 
 ## Eval Runs Overview
 
-The landing page shows all evaluation runs at a glance. Six KPI cards summarize your total runs, tasks, pass rate, token usage, cost, and duration. Below the cards, a sortable table lists every run with its spec, model, pass rate, weighted score, task count, tokens, cost, duration, and relative timestamp.
+The landing page shows all evaluation runs at a glance. Six KPI cards summarize your total runs, tasks, pass rate, token usage, AI Credits, and duration. Below the cards, a sortable table lists every run with its spec, model, pass rate, weighted score, task count, tokens, AI Credits, duration, and relative timestamp.
 
 <ZoomImage src="../../images/explore/runs-overview.png" alt="Eval Runs overview showing KPI cards and sortable runs table" />
 
-- **KPI cards** — Total Runs, Total Tasks, Pass Rate, Avg Tokens, Avg Cost, and Avg Duration update in real time as results load
-- **Sortable columns** — click any column header (Spec, Model, Tasks, Tokens, Cost, Duration, When) to sort ascending or descending
+- **KPI cards** — Total Runs, Total Tasks, Pass Rate, Avg Tokens, Avg AI Credits, and Avg Duration update in real time as results load. Avg AI Credits averages only runs with complete reported totals, excluding unavailable runs from its denominator
+- **Sortable columns** — click any column header (Spec, Model, Tasks, Tokens, AI Credits, Duration, When) to sort ascending or descending
+- **AI Credits** — authoritative final usage from the SDK's `session.usage.getMetrics` (nano-AI units ÷ 1e9), with shutdown metrics as fallback. Totals include task, trigger, and prompt-grader sessions this waza run started, counting resumed sessions once; they do not include account usage outside waza. If any contributing session lacks credits, the total shows `—`, not a partial subtotal or estimate. Display preserves up to nine fractional digits
+- Estimated USD is not shown in the primary billing UI; legacy cost fields remain available in the API for compatibility
 - **Judge model indicator** — a ⚖ icon next to the model name indicates a separate judge model was used for grading
-- **Export CSV** — download the full runs table as a CSV file for offline analysis
+- **Export CSV** — download the full runs table for offline analysis. AI Credits preserves the numeric API value without rounding; unavailable credits produce an empty cell
 - **Click any row** to drill into that run's detail view
+
+Storage-backed listings load the stored outcomes to retain complete credit and model usage fields. Azure Blob listings download known blob paths directly, with at most eight concurrent downloads, rather than enumerating the container again for each run. Storage failures are reported instead of presenting partial billing summaries.
 
 ## Run Detail — Tasks
 
@@ -31,8 +35,42 @@ Clicking a run opens its detail page. The Tasks tab shows every task in the eval
 
 - **Outcome badges** — green `pass` and red `fail` badges make it easy to spot problems
 - **Score vs. W. Score** — the raw grader score and the weighted aggregate score are shown side by side
-- **Statistical confidence** — tasks with weighted scores display significance badges (✓ significant / ⚠ not significant) and confidence interval ranges
+- **Statistical confidence** — tasks run with multiple trials show a 95% confidence interval range under the weighted score
+- **Trial Pass Rate** — the recorded pass-rate estimate, Wilson interval, and passed/total trial counts appear separately from the weighted-score interval
+- **Recorded reliability** — the suite success-rate interval and pass^k curve show stored evidence; absent historical fields are **Not assessed**, not reconstructed estimates
 - **Export CSV** — export task-level results for the current run
+
+## Run Detail — Usage by model
+
+Above the tabs, the **Usage by model** table breaks the run's Copilot usage down per model: AI Credits, input tokens, cached-input (cache read) tokens, cache-write tokens, and output tokens.
+
+- **AI Credits** — the SDK-reported final credit total attributed to that model. Models the SDK reported no credit total for show `—`. If a contributing session lacks model attribution, model-credit aggregates are unavailable rather than reported as partial totals
+- **Token categories** — retained as diagnostics; waza never prices them to produce the AI Credit figure
+- **Scope** — like the run-level total, these values cover only the Copilot usage waza initiated
+
+## Run Detail — Evidence
+
+The **Evidence** tab retains each trial's recorded manifest, source origin, runtime metadata, artifact availability, redaction match count, diagnostics, and scoped grader observations. Cached evidence keeps its original source identity rather than implying a new execution.
+
+<ZoomImage src="../../images/explore/evidence-tab.png" alt="Evidence tab showing recorded source identity, artifact availability, and scoped grader observations" />
+
+Missing evaluation or task identifiers display as **unavailable**, including capture-failure envelopes with `origin_unavailable` diagnostics; they are not inferred from the displayed run or task names. Invalid metadata is withheld, while missing historical evidence remains unassessed. Recorded assessments require a displayable manifest; an absent or null manifest withholds their observations instead of presenting recorded evidence. Manifests require non-null origin, runtime and redaction objects; readers do not repair missing objects into zero-valued metadata. Requirement references identify captured artifacts, not unavailable, unrequested, or digest-only entries; partial or redacted captures retain their limitations. Digests are not file contents, requested controls are not verified enforcement, and grader observations do not establish universal requirement satisfaction. The view does not fetch local paths, upload artifacts, or perform live replay.
+
+Requirement reference labels identify **artifact metadata only**. Artifact-relative
+value pointers are unverified without snapshot bytes and are not displayed as
+exact evidence. The API and interpretation report withhold these pointers without
+mutating stored results; explicit content verification remains a separate operation.
+
+## Run Detail — Prompts
+
+Switch to the **Prompts** tab to verify the exact resolved instruction captured for each task. JSON prompts are formatted for readability, and the copy action makes it easy to reuse the prompt while debugging an eval.
+
+<ZoomImage src="../../images/explore/prompts-tab.png" alt="Run detail Prompts tab showing plain-text and formatted JSON task prompts with copy actions" />
+
+- **Resolved content** — shows the raw prompt sent to the agent after file loading and template resolution
+- **Format detection** — JSON objects and arrays are pretty-printed; other prompts remain plain text
+- **Copy action** — copies the captured prompt and reports when browser clipboard access is unavailable
+- **Legacy results** — artifacts created before prompt capture show an explicit unavailable state
 
 ## Run Detail — Trajectory
 
@@ -99,20 +137,20 @@ The Compare view lets you select any two runs and see their differences side by 
 <ZoomImage src="../../images/explore/compare-runs.png" alt="Compare view showing side-by-side metrics and per-task comparison" />
 
 - **Run cards** — each selected run shows its spec, model, and timestamp
-- **Metrics comparison** — Pass Rate, Tokens, Cost, and Duration are compared with delta indicators (↑ increase in red, ↓ decrease in green)
+- **Metrics comparison** — Pass Rate, Tokens, AI Credits, and Duration are compared with delta indicators (↑ increase in red, ↓ decrease in green). The AI Credits delta is shown only when both runs report AI Credits
 - **Pass rate bars** — horizontal bar chart visually compares pass rates
 - **Per-task comparison** — a table shows each task's outcome, score, and duration for both runs, with Δ Score and Δ Duration columns highlighting differences
 - **Click any row** to view a trajectory diff between the two runs
 
 ## Trends
 
-The Trends page charts your evaluation metrics over time. Four line charts show Pass Rate, Tokens per Run, Cost per Run, and Duration per Run across all runs, ordered chronologically.
+The Trends page charts your evaluation metrics over time. Four line charts show Pass Rate, Tokens per Run, AI Credits per Run, and Duration per Run across all runs, ordered chronologically.
 
-<ZoomImage src="../../images/explore/trends.png" alt="Trends page with pass rate, tokens, cost, and duration charts" />
+<ZoomImage src="../../images/explore/trends.png" alt="Trends page with pass rate, tokens, AI credits, and duration charts" />
 
 - **Pass Rate** — track whether your agent skills are improving or regressing
 - **Tokens per Run** — monitor token consumption trends to catch runaway prompts
-- **Cost per Run** — visualize spending patterns across evaluation runs
+- **AI Credits per Run** — track the final AI Credit usage the SDK reports; unavailable runs are not plotted as zero. A visible count identifies excluded runs in the selected model range. If none report credits, the chart displays an explicit unavailable message
 - **Duration per Run** — spot performance regressions in execution time
 - **Model filter** — use the "Model" dropdown (top-right) to filter charts to a specific model (e.g., only gpt-4o runs)
 
@@ -144,11 +182,13 @@ The W. Score column in the Tasks table shows the weighted aggregate score for ea
 
 ## Statistical Confidence
 
-Tasks with weighted scores display statistical significance indicators. These help you determine whether score differences between models or runs are meaningful or just noise.
+Tasks run with more than one trial show a 95% bootstrap confidence interval under the weighted score. It shows how precisely the trials pin down the task's average score: its width depends on how much trial scores varied and on how many trials ran.
 
-<ZoomImage src="../../images/explore/statistical-confidence.png" alt="Task rows showing significance badges and confidence interval ranges" />
+<ZoomImage src="../../images/explore/statistical-confidence.png" alt="Task rows showing confidence interval ranges under the weighted scores" />
 
-- **✓ significant** (green) — the score is statistically significant with tight confidence intervals (e.g., [82.0%, 85.0%])
-- **⚠ not significant** (yellow) — the score has wide confidence intervals (e.g., [45.0%, 90.0%]), meaning more data is needed
-- **Confidence intervals** — shown as [lower%, upper%] ranges below the weighted score
-- **Actionable insight** — significant scores validate your skill's behavior; non-significant scores suggest you need more test cases or the grader criteria need refinement
+- **Narrow range** (e.g., [82.0%, 98.0%]) — the average score is well determined by the trials run
+- **Wide range** — the average score is still uncertain; add trials before trusting it
+- **Pass/fail reliability** — the **Trial Pass Rate** column shows stored Wilson intervals and trial counts. **Recorded reliability** shows the suite success-rate interval (one sample per task) and pass^k estimates (all k trials pass, averaged over tasks), not pass@k or a guarantee. Missing fields show **Not assessed** even if scores or task outcomes are available. See [Statistical Fields](../../reference/statistical-fields/) for definitions.
+- **No significance claim** — score and pass-rate intervals describe this run; they do not test a difference between runs.
+
+<ZoomImage src="../../images/explore/recorded-reliability.png" alt="Recorded suite Wilson interval and pass^k curve, alongside separate task pass-rate and weighted-score intervals" />

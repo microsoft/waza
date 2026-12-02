@@ -9,24 +9,6 @@ import (
 	"github.com/microsoft/waza/internal/models"
 )
 
-// TextGraderArgs holds the arguments for creating a text grader.
-type TextGraderArgs struct {
-	Name string
-
-	// Contains lists substrings that must appear in the output (case-insensitive).
-	Contains []string `mapstructure:"contains"`
-	// NotContains lists substrings that must NOT appear in the output (case-insensitive).
-	NotContains []string `mapstructure:"not_contains"`
-	// ContainsCS lists substrings that must appear in the output (case-sensitive).
-	ContainsCS []string `mapstructure:"contains_cs"`
-	// NotContainsCS lists substrings that must NOT appear in the output (case-sensitive).
-	NotContainsCS []string `mapstructure:"not_contains_cs"`
-	// RegexMatch lists regex patterns that must match somewhere in the output.
-	RegexMatch []string `mapstructure:"regex_match"`
-	// RegexNotMatch lists regex patterns that must NOT match anywhere in the output.
-	RegexNotMatch []string `mapstructure:"regex_not_match"`
-}
-
 // TextGrader validates output using substring matching and regex patterns.
 type TextGrader struct {
 	name          string
@@ -40,9 +22,9 @@ type TextGrader struct {
 
 // NewTextGrader creates a [TextGrader] that checks for substring presence/absence
 // and regex pattern matching in the agent output.
-func NewTextGrader(args TextGraderArgs) (*TextGrader, error) {
+func NewTextGrader(name string, args models.TextGraderParameters) (*TextGrader, error) {
 	return &TextGrader{
-		name:          args.Name,
+		name:          name,
 		contains:      args.Contains,
 		notContains:   args.NotContains,
 		containsCS:    args.ContainsCS,
@@ -58,6 +40,7 @@ func (tg *TextGrader) Kind() models.GraderKind { return models.GraderKindText }
 func (tg *TextGrader) Grade(ctx context.Context, gradingContext *Context) (*models.GraderResults, error) {
 	return measureTime(func() (*models.GraderResults, error) {
 		var failures []string
+		var evaluationErrors []string
 		outputLower := strings.ToLower(gradingContext.Output)
 
 		// Case-insensitive contains
@@ -92,7 +75,9 @@ func (tg *TextGrader) Grade(ctx context.Context, gradingContext *Context) (*mode
 		for _, pattern := range tg.regexMatch {
 			re, err := regexp.Compile(pattern)
 			if err != nil {
-				failures = append(failures, fmt.Sprintf("Invalid regex_match pattern %q: %v", pattern, err))
+				message := fmt.Sprintf("Invalid regex_match pattern %q: %v", pattern, err)
+				failures = append(failures, message)
+				evaluationErrors = append(evaluationErrors, message)
 				continue
 			}
 			if !re.MatchString(gradingContext.Output) {
@@ -104,7 +89,9 @@ func (tg *TextGrader) Grade(ctx context.Context, gradingContext *Context) (*mode
 		for _, pattern := range tg.regexNotMatch {
 			re, err := regexp.Compile(pattern)
 			if err != nil {
-				failures = append(failures, fmt.Sprintf("Invalid regex_not_match pattern %q: %v", pattern, err))
+				message := fmt.Sprintf("Invalid regex_not_match pattern %q: %v", pattern, err)
+				failures = append(failures, message)
+				evaluationErrors = append(evaluationErrors, message)
 				continue
 			}
 			if re.MatchString(gradingContext.Output) {
@@ -127,21 +114,25 @@ func (tg *TextGrader) Grade(ctx context.Context, gradingContext *Context) (*mode
 			feedback = strings.Join(failures, "; ")
 		}
 
+		details := map[string]any{
+			"contains":        tg.contains,
+			"not_contains":    tg.notContains,
+			"contains_cs":     tg.containsCS,
+			"not_contains_cs": tg.notContainsCS,
+			"regex_match":     tg.regexMatch,
+			"regex_not_match": tg.regexNotMatch,
+			"failures":        failures,
+		}
+		if len(evaluationErrors) > 0 {
+			details["evaluation_errors"] = evaluationErrors
+		}
 		return &models.GraderResults{
 			Name:     tg.name,
 			Type:     models.GraderKindText,
 			Score:    score,
 			Passed:   len(failures) == 0,
 			Feedback: feedback,
-			Details: map[string]any{
-				"contains":        tg.contains,
-				"not_contains":    tg.notContains,
-				"contains_cs":     tg.containsCS,
-				"not_contains_cs": tg.notContainsCS,
-				"regex_match":     tg.regexMatch,
-				"regex_not_match": tg.regexNotMatch,
-				"failures":        failures,
-			},
+			Details:  details,
 		}, nil
 	})
 }

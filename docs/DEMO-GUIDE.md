@@ -8,10 +8,57 @@ This guide provides step-by-step instructions for 9 practical demonstrations cov
 
 ## Quick Setup
 
+For the v0.40.0 exact-unit runner, open **Runner contract** in
+`waza serve --lab`, then **Validate selection**. The requested and resolved
+tuple and validation state come from the offline API; this button never runs
+an engine. Execute the same mock-only example explicitly with
+`waza runner run < examples/runner/unit.json`. The validation result also shows
+the input-derived identity hierarchy/version/digest and exports the same JSON;
+identity does not prove execution. See the
+[runner guide](../site/src/content/docs/guides/runner-contract.mdx).
+The separate **Run selected unit** action actually executes once and displays
+the [terminal outcome and diagnostics](../site/src/content/docs/guides/runner-terminal.mdx),
+with an exact terminal JSON export. This demo remains mock-only; opted-in exact
+Copilot/text CLI execution has its own paid-call and disabled-tool/skill boundaries.
+
+For checkpoints (released in v0.41.0), use a clean versioned CLI and
+open **Runner contract → Create or resume an exact-unit checkpoint**. Use an
+existing private `.waza-artifacts` store under the served results directory.
+Create the captured mock example, then resume its finalized digest: new calls
+must be zero while the original terminal outcome and ordinal remain unchanged.
+Failed originals remain failed grading. Unknown progress is unavailable, not
+zero; an incompatible source is withheld. Download the exact protected JSON.
+This is not a whole-evaluation or ordered-lineage demonstration. Stop and join
+the original worker before before-unit recovery; stopping a browser request
+does not prove worker termination. See the [checkpoint workflow](../site/src/content/docs/guides/immutable-artifacts.mdx#checkpoint-public-source-preview).
+
+![Recorded protected mock API checkpoint reuse, not live inference](images/dashboard-lab-checkpoint.png)
+
+For an offline controlled-comparison demo, follow
+[the source-bound planning and collection example](CONTROLLED-COMPARISONS.md).
+Its one-cluster mock design intentionally remains inconclusive (selected gate
+exit `1`), not a release claim. Serve its collection parent and open the
+**Release policies** tab to inspect separate assurance/golden/billing/statistical
+states and complete or interrupted attempt accounting.
+
+This demo stays on the default offline mock collector. A separate, explicitly
+selected native Copilot profile can incur provider usage and supports only a
+bounded fixed-model, single-turn/no-skills/text-check matrix. Do not run it as
+part of the offline demo; see the
+[native collection contract](CONTROLLED-COMPARISONS.md#opt-in-native-copilot-collection)
+for its supported scope, artifacts and limits.
+
+![Native release evidence view with recovered attempts and unavailable values](https://raw.githubusercontent.com/microsoft/waza/main/docs/images/native-release-evidence.png)
+
+*Deterministic SDK-fake illustration of a nonpassing golden-veto decision.
+Runtime version and provider currency are unavailable; native assurance is
+unsupported. This screenshot demonstrates rendering, not paid/live execution
+or model quality.*
+
 Before any demo, ensure waza is installed:
 
 ```bash
-# Option A: Binary install (recommended)
+# Option A: Binary install (macOS/Linux or Windows Git Bash/MSYS/Cygwin)
 curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
 
 # Option B: Build from source
@@ -642,6 +689,24 @@ EOF
 
 **What it shows:** The interactive web dashboard for exploring eval results, comparing runs, and tracking trends over time.
 
+For the experimental evaluation workspace, use `./waza-bin serve --lab
+--results-dir ./results`. It opens `/#/lab` with real saved results and keeps the
+classic dashboard at `/#/`. Show linked charts, history, task evidence,
+stable-task comparisons, and JSON/CSV/print reports. Explain that Current runs
+replays artifact-derived events, not live worker telemetry; readiness, coverage,
+and git revisions are unavailable. The separate `/#/lab/demo` route is synthetic
+and is never used as an API-error fallback.
+
+**Added in v0.40.0:** In the real-results inspector, select **Conversation**
+to read the full recorded
+user/agent exchange without opening individual Trajectory events. Tool events,
+reasoning, and streaming deltas are excluded. This shows only the first
+repetition, not a complete trial export. User/agent labels describe message roles;
+the responder's simulated-user follow-up count does not establish per-message
+provenance. Missing messages stay unavailable. The synthetic demo has no recorded
+conversation; use a saved multi-turn evaluation for this walkthrough.
+Published `v0.39.1` does not include this tab.
+
 ### Setup
 
 - **Prerequisite:** Run an evaluation first to generate results
@@ -687,19 +752,32 @@ echo "🖥️  Start without auto-opening browser:"
 **KPI Cards (Top Section)**
 - Total runs executed
 - Overall pass rate (percentage)
-- Average score across all runs
+- Average tokens, AI Credits (complete reporting runs only), and duration
 
 **Run Table (Main Section)**
-- Sortable columns: Run ID, Date, Model, Overall Score, Pass Rate
+- Sortable spec, model, task count, tokens, AI Credits, duration, and timestamp
 - Click a row to view detailed results
 - Filter by date range or status
+
+**Run Detail**
+- The **Trial Pass Rate** column shows recorded pass-rate estimates, Wilson intervals, and passed/total trial counts when available; the bootstrap interval remains under **W. Score**
+- **Recorded reliability** shows the suite success-rate interval and pass^k estimates (all k trials pass, averaged over tasks); missing fields show **Not assessed**, not zero or inferred success
+- These intervals describe the recorded run, not statistical significance between runs
+- AI Credits includes task, trigger, and prompt-grader sessions; missing contributing metrics show unavailable, never an estimated or partial total
+- Usage by model shows credits and input, cached-input, cache-write, and output tokens
+- Trends visibly count unavailable credit runs; primary billing views do not show estimated USD
+- Open the **Prompts** tab to inspect the raw resolved prompt sent to each task
+- JSON prompts are formatted for readability
+- Copy any captured prompt for debugging or reuse
+- Older result artifacts show an explicit unavailable state when no prompt was recorded
 
 ### Talking Points
 
 1. **Instant Visibility:** "The dashboard gives you instant visibility into skill quality across all eval runs."
 2. **Side-by-Side Comparison:** "Compare models side-by-side to pick the best one for your skill."
 3. **Trend Tracking:** "Track quality trends over time as you iterate on your skill."
-4. **Task Breakdown:** "Drill into individual tasks to see which ones consistently fail."
+4. **Prompt Verification:** "Confirm the exact resolved instruction each task sent to the agent, including formatted JSON prompts."
+5. **Task Breakdown:** "Drill into individual tasks to see which ones consistently fail."
 
 ### Expected Output
 
@@ -707,6 +785,7 @@ echo "🖥️  Start without auto-opening browser:"
 - Browser opens automatically to dashboard
 - Shows KPI cards with summary metrics
 - Run table with sortable columns
+- Prompts tab with captured task prompts and copy actions
 - Navigation menu for different views
 
 ### Variations
@@ -841,4 +920,3 @@ See [docs/GRADERS.md](./GRADERS.md) for implementing custom script graders.
 - **[GRADERS.md](./GRADERS.md)** — Complete grader reference
 - **[DEMO-SCRIPT.md](../DEMO-SCRIPT.md)** — Presentation script for live demos
 - **[examples/README.md](../examples/README.md)** — Example descriptions
-

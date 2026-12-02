@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/microsoft/waza/internal/checks"
+	"github.com/microsoft/waza/internal/clierrors"
 	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
@@ -25,7 +27,7 @@ func newCheckCmd() *cobra.Command {
 
 Limits are resolved in priority order:
   1. .waza.yaml tokens.limits section (primary — workspace-level config)
-  2. .token-limits.json in the skill directory (fallback — standalone use)
+  2. .token-limits.json in the skill directory (deprecated; migrate to .waza.yaml)
   3. Built-in defaults when neither config exists
 
 Paths may be files or directories (scanned recursively for .md/.mdx files).
@@ -117,7 +119,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		// ContextNone or error: fall through to CWD scan
 	}
 
-	results, err := computeCheckResults(rootDir, paths, computeWorkspaceRelPrefix(workspaceRoot, rootDir))
+	results, err := computeCheckResults(rootDir, paths, computeWorkspaceRelPrefix(workspaceRoot, rootDir), cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
@@ -140,7 +142,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		if exceeded > 0 {
 			cmd.SilenceErrors = true
 			cmd.SilenceUsage = true
-			return errors.New(output)
+			return &clierrors.ExitCodeError{Code: 1, Err: errors.New(output)}
 		}
 	}
 
@@ -236,9 +238,13 @@ func checkJSON(results []checkResult) (string, error) {
 }
 
 // computeCheckResults runs the token limits checker and returns sorted results.
-func computeCheckResults(rootDir string, paths []string, workspaceRelPrefix string) ([]checkResult, error) {
+func computeCheckResults(rootDir string, paths []string, workspaceRelPrefix string, errW io.Writer) ([]checkResult, error) {
+	cfg, usedLegacy := resolveLimitsConfig(rootDir)
+	if usedLegacy {
+		_, _ = fmt.Fprintf(errW, "⚠️  Using legacy .token-limits.json — consider moving limits to .waza.yaml\n")
+	}
 	checker := &checks.TokenLimitsChecker{
-		Config:             resolveLimitsConfig(rootDir),
+		Config:             cfg,
 		Paths:              paths,
 		WorkspaceRelPrefix: workspaceRelPrefix,
 	}
@@ -289,6 +295,7 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 	anyExceeded := false
 
 	var skillReports []skillCheckReport
+	var checkErrors []error
 
 	for i, si := range skills {
 		if format == "table" {
@@ -300,8 +307,9 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 			}
 		}
 
-		results, err := computeCheckResults(si.Dir, nil, computeWorkspaceRelPrefix(workspaceRoot, si.Dir))
+		results, err := computeCheckResults(si.Dir, nil, computeWorkspaceRelPrefix(workspaceRoot, si.Dir), cmd.ErrOrStderr())
 		if err != nil {
+			checkErrors = append(checkErrors, fmt.Errorf("checking skill %q: %w", si.Name, err))
 			fmt.Fprintf(cmd.ErrOrStderr(), "  ⚠️  %s: %s\n", si.Name, err) //nolint:errcheck
 			if format == "json" {
 				skillReports = append(skillReports, skillCheckReport{
@@ -355,7 +363,13 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 	if strict && anyExceeded {
 		cmd.SilenceErrors = true
 		cmd.SilenceUsage = true
-		return errors.New("one or more skills have files exceeding token limits")
+		if len(checkErrors) > 0 {
+			return errors.Join(checkErrors...)
+		}
+		return &clierrors.ExitCodeError{
+			Code: 1,
+			Err:  errors.New("one or more skills have files exceeding token limits"),
+		}
 	}
 	return nil
 }

@@ -1,8 +1,9 @@
 # Unified release workflow for Waza CLI + azd extension
 #
-# Two independent flows:
-#   Flow 1: Standalone CLI — parallel matrix build → GitHub Release
-#   Flow 2: azd Extension — sync versions → build → pack → release → publish → PR back
+# Release order:
+#   1. Exact-source qualification and runner-image publication
+#   2. CLI release assets from qualification evidence
+#   3. azd extension build, release, registry publication and sync PR
 #
 # Triggers:
 #   - Tag push matching v*.*.*
@@ -19,7 +20,6 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  statuses: write
 
 jobs:
   # ──────────────────────────────────────────────
@@ -28,130 +28,146 @@ jobs:
   setup-version:
     name: Setup Version
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
+      - name: Check out version admission
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Determine Version
         id: version
+        shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-
-          # Validate semver format (major.minor.patch with optional pre-release)
-          if ! echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?(\+[a-zA-Z0-9.]+)?$'; then
-            echo "::error::Invalid semver: $VERSION"
+          set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" != v* ]]; then
+            printf '::error::Release ref must start with v (for example v1.2.3): %s\n' "$GITHUB_REF_NAME" >&2
             exit 1
           fi
+          VERSION="${GITHUB_REF_NAME#v}"
+
+          bash .github/scripts/release_version_check.sh "$VERSION"
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
           echo "Releasing version: $VERSION (tag: $GITHUB_REF_NAME)"
 
   # ════════════════════════════════════════════════
-  # FLOW 1: Standalone CLI Release
-  # Parallel matrix build, then collect and create GitHub Release
+  # FLOW 1: Qualification, runner image and standalone CLI release
   # ════════════════════════════════════════════════
 
-  build-cli:
-    name: CLI ${{ matrix.os }}/${{ matrix.arch }}
-    needs: setup-version
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - os: linux
-            arch: amd64
-          - os: linux
-            arch: arm64
-          - os: darwin
-            arch: amd64
-          - os: darwin
-            arch: arm64
-          - os: windows
-            arch: amd64
-          - os: windows
-            arch: arm64
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+  qualification:
+    name: Shared candidate and release qualification
+    needs: [setup-version]
+    uses: ./.github/workflows/release-qualification.yml
+    with:
+      release_stage: released
+      source_sha: ${{ github.sha }}
+      version: ${{ needs.setup-version.outputs.version }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
 
-      - name: Setup Go Environment
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.26'
-          cache-dependency-path: go.sum
-
-      - name: Setup Node.js (for web UI build)
-        if: hashFiles('web/package.json') != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Build Web UI
-        if: hashFiles('web/package.json') != ''
-        working-directory: web
-        run: npm ci && npm run build
-
-      - name: Build Binary
-        env:
-          GOOS: ${{ matrix.os }}
-          GOARCH: ${{ matrix.arch }}
-          CGO_ENABLED: '0'
-        run: |
-          VERSION="${{ needs.setup-version.outputs.version }}"
-          BINARY_NAME="waza-${{ matrix.os }}-${{ matrix.arch }}"
-          if [ "${{ matrix.os }}" = "windows" ]; then
-            BINARY_NAME="${BINARY_NAME}.exe"
-          fi
-
-          go build \
-            -ldflags "-X main.version=${VERSION}" \
-            -o "${BINARY_NAME}" \
-            ./cmd/waza
-
-          echo "Built ${BINARY_NAME}"
-
-      - name: Upload Binary Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-waza-${{ matrix.os }}-${{ matrix.arch }}
-          path: waza-${{ matrix.os }}-${{ matrix.arch }}*
-          if-no-files-found: error
+  runner-reference:
+    name: Publish qualified release runner image
+    needs: [setup-version, qualification]
+    uses: ./.github/workflows/publish-runner-reference.yml
+    with:
+      release_stage: released
+      source_sha: ${{ github.sha }}
+      version: ${{ needs.setup-version.outputs.version }}
+      qualification_artifact_name: ${{ needs.qualification.outputs.evidence_artifact_name }}
+      qualification_run_attempt: ${{ needs.qualification.outputs.evidence_run_attempt }}
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
 
   release-cli:
     name: Release CLI
-    needs: [setup-version, build-cli]
+    needs: [setup-version, qualification, runner-reference]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Download CLI Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: cli-*
-          path: artifacts
-          merge-multiple: true
+          name: ${{ needs.qualification.outputs.evidence_artifact_name }}
+          path: qualification
+
+      - name: Download workflow-linked assurance package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.qualification.outputs.package_artifact_name }}
+          path: qualification-package
 
       - name: Generate SHA256 Checksums
-        working-directory: artifacts
         run: |
-          sha256sum * > checksums.txt
+          mkdir -p artifacts
+          expected=(
+            waza-linux-amd64
+            waza-linux-arm64
+            waza-darwin-amd64
+            waza-darwin-arm64
+            waza-windows-amd64.exe
+            waza-windows-arm64.exe
+          )
+          for binary in "${expected[@]}"; do
+            cp "qualification/$binary" artifacts/
+            cp "qualification/$binary.source-sha.txt" artifacts/
+            cp "qualification/$binary.sha256" artifacts/
+            source="${binary}.source-sha.txt"
+            digest="${binary}.sha256"
+            test -f "artifacts/$binary"
+            test -f "artifacts/$source"
+            test -f "artifacts/$digest"
+            source_sha="$(cat "artifacts/$source")"
+            test "$source_sha" = "$GITHUB_SHA"
+            recorded_digest="$(cat "artifacts/$digest")"
+            actual_digest="$(cd qualification && sha256sum "$binary")"
+            test "$recorded_digest" = "$actual_digest"
+          done
+          (cd artifacts && sha256sum "${expected[@]}") > artifacts/checksums.txt
+          cp qualification-package/assurance.json qualification-package/assurance.mdx artifacts/
+          tar -czf artifacts/release-qualification-evidence.tar.gz -C qualification .
           echo "Generated checksums:"
-          cat checksums.txt
+          cat artifacts/checksums.txt
 
-      - name: Create GitHub Release
+      - name: Create or Update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.setup-version.outputs.tag }}"
-          gh release create "$TAG" \
-            --repo "${{ github.repository }}" \
-            --title "Waza $TAG" \
-            --generate-notes \
-            artifacts/*
+          bash .github/scripts/release_tag_check.sh "$TAG"
+          upload_release_assets() {
+            gh release upload "$TAG" artifacts/* \
+              --repo "${{ github.repository }}" \
+              --clobber
+          }
+
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            upload_release_assets
+          elif ! gh release create "$TAG" artifacts/* \
+              --repo "${{ github.repository }}" \
+              --verify-tag --target "$GITHUB_SHA" \
+              --title "Waza $TAG" \
+              --generate-notes; then
+            if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              upload_release_assets
+            else
+              exit 1
+            fi
+          fi
 
   # ════════════════════════════════════════════════
   # FLOW 2: azd Extension Release
@@ -160,36 +176,57 @@ jobs:
 
   release-extension:
     name: Release Extension
-    needs: setup-version
+    needs: [setup-version, qualification, runner-reference]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      extension_package_run_attempt: ${{ steps.extension_handoff.outputs.run_attempt }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.setup-version.outputs.version }}
+      RELEASE_DASHBOARD_MANIFEST_SHA256: ${{ needs.qualification.outputs.dashboard_manifest_sha256 }}
+      RELEASE_DASHBOARD_RUN_ATTEMPT: ${{ needs.qualification.outputs.dashboard_run_attempt }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          lfs: true
+
+      - name: Require exact validated source
+        run: |
+          source_sha="$(git rev-parse HEAD)"
+          test "$source_sha" = "$GITHUB_SHA"
 
       - name: Setup Go Environment
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.26'
           cache-dependency-path: go.sum
 
-      - name: Setup Node.js (for web UI build)
-        if: hashFiles('web/package.json') != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
+      - name: Set dashboard artifact path
+        run: echo "RELEASE_DASHBOARD_ARTIFACT=$RUNNER_TEMP/release-dashboard" >> "$GITHUB_ENV"
 
-      - name: Build Web UI
-        if: hashFiles('web/package.json') != ''
-        working-directory: web
-        run: npm ci && npm run build
+      - name: Download exact-source dashboard
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.qualification.outputs.dashboard_artifact_name }}
+          path: ${{ env.RELEASE_DASHBOARD_ARTIFACT }}
+
+      - name: Download dashboard checker dependency
+        run: go mod download golang.org/x/net golang.org/x/sys
+
+      - name: Install exact-source dashboard
+        run: bash .github/scripts/release_dashboard_handoff.sh install
+
+      - name: Require built dashboard output
+        run: GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check
+
+      - name: Require clean packaged source
+        run: bash .github/scripts/release_source_check.sh
 
       - name: Install Azure Developer CLI
-        uses: Azure/setup-azd@v2
+        uses: Azure/setup-azd@0b7e3a35ab00f2eee7080c845eb39c3f0ebfa553 # v2.4.0
 
       - name: Enable azd Extensions
         run: azd config set alpha.extensions on
@@ -197,21 +234,81 @@ jobs:
       - name: Install azd Extensions Developer Kit
         run: azd extension install microsoft.azd.extensions --source azd
 
-      # ── Sync version files FIRST so all azd commands see the correct version ──
-      - name: Sync Version Files
+      - name: Verify selected Extensions Kit contract
         run: |
-          echo "$VERSION" > version.txt
-          sed -i "s/^version: .*/version: $VERSION/" extension.yaml
-          echo "Synced version.txt and extension.yaml to $VERSION"
+          kit_info="$(azd x version)" || {
+            printf '%s\n' "$kit_info" >&2
+            exit 1
+          }
+          printf '%s\n' "$kit_info"
+          kit_version="$(printf '%s\n' "$kit_info" | sed -n 's/^Version: //p')"
+          if [ "$kit_version" != "0.14.0" ]; then
+            echo "Unverified Extensions Kit version: $kit_version. Review its release and publish contracts before publication." >&2
+            exit 1
+          fi
+
+      # Target metadata must already belong to the validated commit.
+      - name: Sync Version Files
+        shell: bash
+        run: |
+          file_version="$(cat version.txt)"
+          extension_version="$(sed -n -e 's/^version:[[:space:]]*//p' extension.yaml | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//')"
+          case "$extension_version" in
+            "\"$VERSION\""|"'$VERSION'") extension_version="$VERSION" ;;
+          esac
+          if [ "$file_version" != "$VERSION" ] || [ "$extension_version" != "$VERSION" ]; then
+            echo "Commit version.txt and extension.yaml for $VERSION before tagging; publication does not repair validated source." >&2
+            exit 1
+          fi
 
       # ── Build & pack ──
       - name: Build Extension
+        env:
+          REQUIRE_RELEASE_ADMISSION: '1'
         run: azd x build --all --skip-install
 
       - name: Pack Extension
         run: azd x pack -o ./artifacts
 
+      - name: Record extension artifact provenance
+        run: |
+          test -d artifacts
+          shopt -s nullglob
+          packages=(artifacts/*.zip artifacts/*.tar.gz)
+          test "${#packages[@]}" -gt 0
+          for package in "${packages[@]}"; do
+            test -f "$package"
+          done
+          {
+            printf 'source_sha=%s\n' "$GITHUB_SHA"
+            sha256sum "${packages[@]}"
+          } > artifacts/release-provenance.txt
+
+      - name: Record extension package producer attempt
+        id: extension_handoff
+        run: printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      # Non-gating handoff: an artifact outage must not block publication;
+      # the native smoke then reports the missing packages.
+      - name: Upload extension packages for native smoke
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-packages-${{ github.run_id }}-${{ steps.extension_handoff.outputs.run_attempt }}
+          path: artifacts
+          if-no-files-found: error
+
       # ── Release & publish ──
+      - name: Create exact extension tag exclusively
+        run: |
+          extension_tag="azd-ext-microsoft-azd-waza_${VERSION}"
+          created_sha="$(gh api --method POST "repos/${{ github.repository }}/git/refs" \
+            -f "ref=refs/tags/$extension_tag" -f "sha=$GITHUB_SHA" --jq '.object.sha')" || {
+            echo "Cannot create exclusive extension tag $extension_tag. Inspect existing refs and permissions; no existing tag was replaced." >&2
+            exit 1
+          }
+          test "$created_sha" = "$GITHUB_SHA"
+
       - name: Release Extension
         run: |
           azd x release \
@@ -222,6 +319,21 @@ jobs:
             --artifacts "./artifacts/*.zip,./artifacts/*.tar.gz" \
             --confirm
 
+      - name: Require package-only extension release
+        run: |
+          asset_names="$(gh release view "azd-ext-microsoft-azd-waza_${VERSION}" \
+            --repo "${{ github.repository }}" --json assets --jq '.assets[].name')"
+          test -n "$asset_names"
+          while IFS= read -r asset; do
+            case "$asset" in
+              *.zip|*.tar.gz) ;;
+              *)
+                echo "Nonpackage extension asset $asset. Inspect partial publication before retrying; assets were not deleted." >&2
+                exit 1
+                ;;
+            esac
+          done <<< "$asset_names"
+
       - name: Publish Extension
         run: |
           azd x publish \
@@ -230,56 +342,159 @@ jobs:
             --artifacts "./artifacts/*.zip,./artifacts/*.tar.gz" \
             --registry ./registry.json
 
+      - name: Publish Extension Provenance
+        run: |
+          gh release upload "azd-ext-microsoft-azd-waza_${VERSION}" \
+            artifacts/release-provenance.txt \
+            --repo "${{ github.repository }}"
+
       # ── Commit version + registry changes back via PR ──
-      # Enterprise policy blocks GITHUB_TOKEN from creating PRs.
-      # Push the branch and create the PR. Auto-merge if permitted,
-      # otherwise leave the PR open for a maintainer to merge.
-      - name: Create Release PR
+      # Preserve the exact sync before offering a credential-free handoff.
+      - name: Prepare registry-sync handoff
+        shell: bash
         run: |
           BRANCH="release/v${VERSION}"
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Delete existing remote branch if it exists (handle retries)
-          git push origin --delete "$BRANCH" 2>/dev/null || true
-
           git checkout -b "$BRANCH"
           git add registry.json version.txt extension.yaml
-          git commit -m "chore: Update registry and sync versions for v${VERSION}"
-          git push origin "$BRANCH"
+          git commit -m "chore: Update registry and sync versions for v${VERSION}" \
+            -m "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"
 
-          # Try to create PR — if enterprise blocks GITHUB_TOKEN PR creation,
-          # log the branch URL and succeed so the release doesn't fail.
-          PR_URL=$(gh pr create \
-            --title "chore: Release v${VERSION} — registry and version sync" \
-            --body "## Release v${VERSION}
+          # The branch identity is immutable per version. An existing branch is
+          # reused only when it is the same sync (parent and tree); otherwise stop.
+          ls_status=0
+          remote_refs="$(git ls-remote --exit-code origin "refs/heads/$BRANCH")" || ls_status=$?
+          existing_sha=""
+          case "$ls_status" in
+            0)
+              existing_sha="$(printf '%s\n' "$remote_refs" | awk -F '\t' -v ref="refs/heads/$BRANCH" \
+                '$2 == ref {sha = $1; n++} END {if (n != 1) exit 1; print sha}')" || {
+                echo "Cannot identify the existing registry-sync branch $BRANCH; it was not replaced." >&2
+                exit 1
+              }
+              ;;
+            2) ;;
+            *)
+              echo "Cannot inspect remote registry-sync branch $BRANCH; nothing was pushed." >&2
+              exit 1
+              ;;
+          esac
 
-          Automated update from the [Release](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) workflow.
-
-          ### Changes
-          - Updated \`registry.json\` with artifacts for extension version **${VERSION}**
-          - Synced \`version.txt\` and \`extension.yaml\` to **${VERSION}**
-
-          > **Note:** Merge this PR to complete the release." \
-            --base main \
-            --head "$BRANCH" 2>&1) || true
-
-          if echo "$PR_URL" | grep -q "github.com"; then
-            echo "✅ Created PR: $PR_URL"
-
-            # Try to report statuses and auto-merge (best-effort)
-            PR_SHA=$(git rev-parse HEAD)
-            for CONTEXT in "ubuntu-latest" "Lint"; do
-              gh api "repos/${{ github.repository }}/statuses/${PR_SHA}" \
-                -f state=success \
-                -f context="$CONTEXT" \
-                -f description="Skipped — automated release PR (run ${{ github.run_id }})" 2>/dev/null || true
-            done
-
-            gh pr merge "$PR_URL" --squash --delete-branch 2>/dev/null && echo "✅ Auto-merged" || \
-              echo "⚠️ Auto-merge not available — PR is open for manual merge"
+          if [ -n "$existing_sha" ]; then
+            git fetch --quiet --no-tags origin "refs/heads/$BRANCH" || {
+              echo "Cannot fetch existing registry-sync branch $BRANCH for comparison; it was not replaced." >&2
+              exit 1
+            }
+            fetched_sha="$(git rev-parse FETCH_HEAD)"
+            existing_parents="$(git rev-list --parents -n 1 "$existing_sha")"
+            existing_tree="$(git rev-parse "$existing_sha^{tree}")"
+            intended_tree="$(git rev-parse 'HEAD^{tree}')"
+            if [ "$fetched_sha" != "$existing_sha" ] || \
+              [ "$existing_parents" != "$existing_sha $GITHUB_SHA" ] || \
+              [ "$existing_tree" != "$intended_tree" ]; then
+              echo "Registry-sync branch $BRANCH already exists at $existing_sha and is not the registry sync of $GITHUB_SHA. It was not replaced; inspect it, or release a new version." >&2
+              exit 1
+            fi
+            echo "Registry-sync branch $BRANCH already holds this sync at $existing_sha; reusing it without pushing."
           else
-            echo "⚠️ Could not create PR (enterprise restriction). Branch pushed: release/v${VERSION}"
-            echo "   Create PR manually: https://github.com/${{ github.repository }}/compare/main...release/v${VERSION}"
+            # The empty expected value permits creation only, never replacement.
+            push_receipt="$(git push --porcelain --force-with-lease="refs/heads/$BRANCH:" origin "HEAD:refs/heads/$BRANCH")" || {
+              echo "Cannot create exclusive registry-sync branch $BRANCH. Existing or concurrently created refs were not replaced; inspect publication state before retrying." >&2
+              exit 1
+            }
+            if ! printf '%s\n' "$push_receipt" | awk -F '\t' -v ref="HEAD:refs/heads/$BRANCH" \
+              '$1 == "*" && $2 == ref && $3 == "[new branch]" {created++} END {if (created != 1) exit 1}'; then
+              echo "Registry-sync branch creation was not confirmed. An up-to-date competing ref is not owned by this invocation; inspect without replacing it." >&2
+              exit 1
+            fi
           fi
+
+          PR_BODY="$(mktemp)"
+          trap 'rm -f "$PR_BODY"' EXIT
+          awk -v version="$VERSION" -v sha="$GITHUB_SHA" \
+            -v run="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" '
+            $0 == "## Summary" { print; print "\nRegistry synchronization for extension v" version ". Packages and provenance were published by [this workflow](" run ") from " sha "."; next }
+            $0 == "## Related issue" { print; print "\nRelease metadata synchronization; no issue is automatically closed."; next }
+            $0 == "- Scope:" { print "- Scope: Generated registry and already-admitted target version metadata."; next }
+            $0 == "- Key files changed:" { print "- Key files changed: registry.json; version.txt and extension.yaml only if staged changes exist."; next }
+            $0 == "- Important decisions:" { print "- Important decisions: Exclusive branch creation; no existing branch was replaced."; next }
+            $0 == "- Follow-ups or known gaps:" { print "- Follow-ups or known gaps: Normal independent review, workflow approval, and current-head CI remain required."; next }
+            $0 == "- [ ] CI/CD or release change" { print "- [x] CI/CD or release change"; next }
+            $0 == "- [ ] Manual validation completed:" { print "- [ ] Manual validation completed: Not performed by this automated registry-sync job; release admission does not prove this generated PR passed CI."; next }
+            $0 == "- Risk level: Low / Medium / High" { print "- Risk level: Medium"; next }
+            $0 == "- Rollback plan:" { print "- Rollback plan: Inspect existing public release and registry state before a reviewed corrective PR; do not delete source refs."; next }
+            $0 == "## Notes for reviewers" { print; print "\nVerify registry URLs and digests against the published packages. Approving workflow execution is not code approval."; next }
+            { print }
+          ' .github/PULL_REQUEST_TEMPLATE.md > "$PR_BODY"
+
+          sync_sha="${existing_sha:-$(git rev-parse HEAD)}"
+          node .github/scripts/release-registry-pr.cjs prepare "$sync_sha" "$PR_BODY"
+
+      - name: Upload registry-sync handoff
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: registry-sync-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/registry-sync-handoff
+          if-no-files-found: error
+
+  registry-sync:
+    name: Registry sync PR
+    needs: [setup-version, release-extension]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.setup-version.outputs.version }}
+      REGISTRY_HANDOFF_RUN_ATTEMPT: ${{ needs.release-extension.outputs.extension_package_run_attempt }}
+    steps:
+      - name: Checkout exact registry verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download registry-sync handoff
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: registry-sync-${{ github.run_id }}-${{ needs.release-extension.outputs.extension_package_run_attempt }}
+          path: ${{ runner.temp }}/registry-sync-handoff
+
+      - name: Create Release PR
+        id: registry_pr
+        shell: bash
+        timeout-minutes: 35
+        run: node .github/scripts/release-registry-pr.cjs wait
+
+      - name: Upload verified registry-sync receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: registry-sync-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/registry-sync-handoff/receipt.json
+          if-no-files-found: error
+
+  # ════════════════════════════════════════════════
+  # Native execution evidence for the exact published CLI binaries and
+  # extension archives (#905). Reported, not yet a publication gate; see
+  # docs/RELEASE.md#native-platform-evidence for cadence and latency.
+  # ════════════════════════════════════════════════
+
+  native-smoke:
+    name: Native package smoke
+    needs: [setup-version, qualification, release-cli, release-extension, registry-sync]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/native-package-smoke.yml
+    with:
+      source_sha: ${{ github.sha }}
+      version: ${{ needs.setup-version.outputs.version }}
+      package_run_attempt: ${{ needs.qualification.outputs.evidence_run_attempt }}
+      extension_package_run_attempt: ${{ needs.release-extension.outputs.extension_package_run_attempt }}
+      report_only: true

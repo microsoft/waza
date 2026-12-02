@@ -33,6 +33,12 @@ detect_arch() {
   esac
 }
 
+# Detect whether Linux is actually WSL. In that case the Linux binary is the
+# right install target for this shell, but users often expected native Windows.
+is_wsl() {
+  [ -r /proc/sys/kernel/osrelease ] && grep -qiE 'microsoft|wsl' /proc/sys/kernel/osrelease
+}
+
 # Determine install directory
 install_dir() {
   if [ -w /usr/local/bin ]; then
@@ -44,6 +50,29 @@ install_dir() {
   fi
 }
 
+latest_release_tag() {
+  local page response tag
+  page=1
+
+  while true; do
+    response="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=100&page=${page}")"
+    tag="$(printf '%s\n' "$response" \
+      | grep -Eo '"tag_name"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' \
+      | head -1 \
+      | cut -d'"' -f4 || true)"
+
+    if [ -n "$tag" ]; then
+      echo "$tag"
+      return 0
+    fi
+    if ! printf '%s\n' "$response" | grep -q '"tag_name"'; then
+      return 1
+    fi
+
+    page=$((page + 1))
+  done
+}
+
 main() {
   local os arch version tag asset_name install_path
 
@@ -51,10 +80,14 @@ main() {
   arch="$(detect_arch)"
 
   echo "Detected platform: ${os}/${arch}"
+  if [ "$os" = "linux" ] && is_wsl; then
+    echo "Note: Detected WSL; installing the Linux binary inside WSL."
+    echo "For native Windows, download waza-windows-${arch}.exe from the newest vX.Y.Z CLI release at https://github.com/${REPO}/releases."
+  fi
 
-  # Get latest binary release tag (filter for v* tags; skip azd extension releases)
-  tag="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases" \
-    | grep '"tag_name": "v' | head -1 | cut -d'"' -f4)"
+  # Get latest stable CLI release tag. The repository also publishes azd
+  # extension releases, so scan releases and pick the first stable vX.Y.Z tag.
+  tag="$(latest_release_tag || true)"
 
   if [ -z "$tag" ]; then
     echo "Error: could not determine latest release." >&2
@@ -85,12 +118,15 @@ main() {
     "https://github.com/${REPO}/releases/download/${tag}/checksums.txt"
 
   echo "Verifying checksum..."
-  if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$tmpdir" && grep "${asset_name}" checksums.txt | sha256sum -c --status)
-  elif command -v shasum >/dev/null 2>&1; then
+  # Try shasum first (native on macOS and supports -c flag)
+  # Fall back to sha256sum (Linux, but only if it supports -c flag)
+  if command -v shasum >/dev/null 2>&1; then
     (cd "$tmpdir" && grep "${asset_name}" checksums.txt | shasum -a 256 -c --status)
+  elif command -v sha256sum >/dev/null 2>&1 && sha256sum --help 2>&1 | grep -q -- '-c'; then
+    (cd "$tmpdir" && grep "${asset_name}" checksums.txt | sha256sum -c --status)
   else
-    echo "Warning: no sha256sum or shasum found, skipping checksum verification"
+    echo "Error: No compatible checksum utility found (sha256sum or shasum)" >&2
+    exit 1
   fi
   echo "Checksum verified ✓"
 

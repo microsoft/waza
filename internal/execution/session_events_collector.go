@@ -3,8 +3,10 @@ package execution
 import (
 	"fmt"
 	"os"
+	"sync"
 
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/models"
 )
 
@@ -14,17 +16,21 @@ type SessionEventsCollector struct {
 	// SkillInvocations is a chronological list of skills invoked during the session
 	SkillInvocations []SkillInvocation
 
-	sessionEvents []copilot.SessionEvent
-	outputParts   []string
-	errorMsg      string
-	done          chan struct{}
-	intentToolIDs map[string]bool
+	sessionEvents  []copilot.SessionEvent
+	outputParts    []string
+	errorMsg       string
+	done           chan struct{}
+	firstEvent     chan struct{}
+	firstEventOnce sync.Once
+	intentToolIDs  map[string]bool
+	onSkillInvoked func(SkillInvocation) // optional callback fired on each SkillInvoked event
 }
 
 // NewSessionEventsCollector creates a new SessionEvents.
 func NewSessionEventsCollector() *SessionEventsCollector {
 	return &SessionEventsCollector{
 		done:          make(chan struct{}),
+		firstEvent:    make(chan struct{}),
 		intentToolIDs: map[string]bool{},
 	}
 }
@@ -49,26 +55,52 @@ func (coll *SessionEventsCollector) Done() <-chan struct{} {
 	return coll.done
 }
 
+// FirstEvent returns a channel that is closed when the FIRST session event of
+// any type is received. A healthy session emits events promptly once the agent
+// starts its first turn; a session-start hang (the embedded engine launches but
+// never produces a turn) emits nothing at all. Callers use this to arm a
+// short "time to first event" deadline distinct from the overall turn timeout,
+// so a no-first-turn wedge is caught in seconds instead of running out the full
+// (necessarily large) turn budget.
+func (coll *SessionEventsCollector) FirstEvent() <-chan struct{} {
+	return coll.firstEvent
+}
+
+// SetOnSkillInvoked registers a callback that fires every time a SkillInvoked
+// event is received. The callback runs synchronously inside On(), so it can
+// safely cancel a context to abort an in-flight SendAndWait.
+func (coll *SessionEventsCollector) SetOnSkillInvoked(fn func(SkillInvocation)) {
+	coll.onSkillInvoked = fn
+}
+
 // On is a callback, intended to be passed to [copilot.Session.On] to receive
 // events in real-time.
 func (coll *SessionEventsCollector) On(event copilot.SessionEvent) {
-	switch event.Type {
-	case copilot.AssistantMessage, copilot.AssistantMessageDelta:
-		if event.Data.Content != nil {
-			coll.outputParts = append(coll.outputParts, *event.Data.Content)
+	// Signal first contact before anything else: ANY event proves the engine is
+	// alive and has begun the turn, which disarms the first-event watchdog. We
+	// deliberately fire on the first event of any type (not only assistant/tool
+	// events) and err toward never false-aborting a slow-but-live first turn —
+	// a true session-start hang emits no events at all.
+	coll.firstEventOnce.Do(func() { close(coll.firstEvent) })
+
+	switch event.Type() {
+	case copilot.SessionEventTypeAssistantMessage:
+		if content, ok := copilotevents.Content(event); ok {
+			coll.outputParts = append(coll.outputParts, content)
 		}
 
-	case copilot.SkillInvoked:
+	case copilot.SessionEventTypeSkillInvoked:
 		si := SkillInvocation{}
 		// these and Content (the text of the relevant SKILL.md) are the only consistently populated fields
-		if event.Data.Name != nil {
-			si.Name = *event.Data.Name
-		}
-		if event.Data.Path != nil {
-			si.Path = *event.Data.Path
+		if data, ok := copilotevents.SkillInvoked(event); ok {
+			si.Name = data.Name
+			si.Path = data.Path
 		}
 		if si.Name != "" || si.Path != "" {
 			coll.SkillInvocations = append(coll.SkillInvocations, si)
+			if coll.onSkillInvoked != nil {
+				coll.onSkillInvoked(si)
+			}
 		} else {
 			// this shouldn't happen but if it does we at least want to know about it
 			if _, err := fmt.Fprintf(os.Stderr, "warning: received SkillInvoked event with no Name or Path: %+v\n", event); err != nil {
@@ -77,33 +109,38 @@ func (coll *SessionEventsCollector) On(event copilot.SessionEvent) {
 			}
 		}
 
-	case copilot.ToolExecutionStart:
-		if event.Data.ToolName != nil && *event.Data.ToolName == "report_intent" {
+	case copilot.SessionEventTypeToolExecutionStart:
+		if data, ok := copilotevents.ToolStart(event); ok && data.ToolName == "report_intent" {
 			// report_intent always seems to be followed by the actual tool invocation,
 			// so I'm just going to skip these to save a little space.
-			if event.Data.ToolCallID != nil {
-				coll.intentToolIDs[*event.Data.ToolCallID] = true
+			if data.ToolCallID != "" {
+				coll.intentToolIDs[data.ToolCallID] = true
 			}
 			return
 		}
-	case copilot.ToolExecutionProgress,
-		copilot.ToolUserRequested:
-		if event.Data.ToolCallID != nil && coll.intentToolIDs[*event.Data.ToolCallID] {
+	case copilot.SessionEventTypeToolExecutionProgress,
+		copilot.SessionEventTypeToolUserRequested:
+		if toolCallID, ok := copilotevents.ToolCallID(event); ok && coll.intentToolIDs[toolCallID] {
 			return
 		}
 
-	case copilot.ToolExecutionComplete, copilot.ToolExecutionPartialResult:
-		if event.Data.ToolCallID != nil && coll.intentToolIDs[*event.Data.ToolCallID] {
-			delete(coll.intentToolIDs, *event.Data.ToolCallID)
+	case copilot.SessionEventTypeToolShellOutput, "tool.execution_partial_result":
+		if toolCallID, ok := copilotevents.ToolCallID(event); ok && coll.intentToolIDs[toolCallID] {
+			return
+		}
+
+	case copilot.SessionEventTypeToolExecutionComplete:
+		if toolCallID, ok := copilotevents.ToolCallID(event); ok && coll.intentToolIDs[toolCallID] {
+			delete(coll.intentToolIDs, toolCallID)
 			return
 		}
 	// these are both termination events
-	case copilot.SessionIdle, copilot.SessionError:
-		if event.Type == copilot.SessionError {
-			if event.Data.Message == nil || *event.Data.Message == "" {
+	case copilot.SessionEventTypeSessionIdle, copilot.SessionEventTypeSessionError:
+		if event.Type() == copilot.SessionEventTypeSessionError {
+			if message, ok := copilotevents.Message(event); !ok || message == "" {
 				coll.errorMsg = sessionFailedUnknown
 			} else {
-				coll.errorMsg = *event.Data.Message
+				coll.errorMsg = message
 			}
 		}
 

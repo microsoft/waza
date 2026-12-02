@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/scaffold"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 // ── In-Project Mode Tests ──────────────────────────────────────────────────────
@@ -24,7 +26,7 @@ func TestNewCommand_InProjectMode(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -60,6 +62,39 @@ func TestNewCommand_InProjectMode(t *testing.T) {
 	assert.Contains(t, output, "eval.yaml")
 }
 
+func TestNewCommand_InProjectModeCustomFileNaming(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "skills"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".waza.yaml"), []byte(`
+files:
+  evalFile: waza-eval.yaml
+  taskGlob: tasks/*.waza-task.yaml
+  taskFileSuffix: .waza-task.yaml
+`), 0o644))
+
+	origDir, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+
+	var buf bytes.Buffer
+	cmd := newNewSkillCommand()
+	cmd.SetOut(&buf)
+	cmd.SetArgs([]string{"my-skill"})
+	require.NoError(t, cmd.Execute())
+
+	evalPath := filepath.Join(dir, "evals", "my-skill", "waza-eval.yaml")
+	assert.FileExists(t, evalPath)
+	assert.FileExists(t, filepath.Join(dir, "evals", "my-skill", "tasks", "basic-usage.waza-task.yaml"))
+	assert.FileExists(t, filepath.Join(dir, "evals", "my-skill", "tasks", "edge-case.waza-task.yaml"))
+	assert.FileExists(t, filepath.Join(dir, "evals", "my-skill", "tasks", "should-not-trigger.waza-task.yaml"))
+	assert.NoFileExists(t, filepath.Join(dir, "evals", "my-skill", "eval.yaml"))
+
+	data, err := os.ReadFile(evalPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"tasks/*.waza-task.yaml"`)
+}
+
 // ── Standalone Mode Tests ──────────────────────────────────────────────────────
 
 func TestNewCommand_StandaloneMode(t *testing.T) {
@@ -72,7 +107,7 @@ func TestNewCommand_StandaloneMode(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -117,7 +152,7 @@ func TestNewCommand_NoOverwriteSafety(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(customContent), 0o644))
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -127,8 +162,8 @@ func TestNewCommand_NoOverwriteSafety(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, customContent, string(data), "valid SKILL.md should not be overwritten")
 
-	// Output should mention ✓ for skipped file
-	assert.Contains(t, buf.String(), "✓")
+	// Output should mention ✅ for skipped file
+	assert.Contains(t, buf.String(), "✅")
 	assert.FileExists(t, filepath.Join(dir, "evals", "my-skill", "eval.yaml"))
 }
 
@@ -150,7 +185,7 @@ func TestNewCommand_IdempotentWithExistingSkillMD(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(validSkillMD), 0o644))
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -160,8 +195,8 @@ func TestNewCommand_IdempotentWithExistingSkillMD(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, validSkillMD, string(data), "existing SKILL.md should not be overwritten")
 
-	// Output should mention ✓ for skipped file
-	assert.Contains(t, buf.String(), "✓")
+	// Output should mention ✅ for skipped file
+	assert.Contains(t, buf.String(), "✅")
 
 	// Eval files should be created
 	assert.FileExists(t, filepath.Join(dir, "evals", "my-skill", "eval.yaml"))
@@ -179,20 +214,20 @@ func TestNewCommand_IdempotentRunTwice(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
 	// First run
-	cmd1 := newNewCommand()
+	cmd1 := newNewSkillCommand()
 	cmd1.SetOut(&bytes.Buffer{})
 	cmd1.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd1.Execute())
 
 	// Second run should succeed (idempotent, skip all existing)
 	var buf bytes.Buffer
-	cmd2 := newNewCommand()
+	cmd2 := newNewSkillCommand()
 	cmd2.SetOut(&buf)
 	cmd2.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd2.Execute())
 
 	output := buf.String()
-	assert.Contains(t, output, "✓")
+	assert.Contains(t, output, "✅")
 	assert.Contains(t, output, "Project up to date")
 }
 
@@ -213,7 +248,7 @@ func TestNewCommand_EmptySkillMD_NonTTY_OverwritesWithDefaults(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte{}, 0o644))
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -221,13 +256,15 @@ func TestNewCommand_EmptySkillMD_NonTTY_OverwritesWithDefaults(t *testing.T) {
 	// SKILL.md should be overwritten with default content (not empty anymore)
 	data, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md"))
 	require.NoError(t, err)
-	assert.NotEmpty(t, string(data), "empty SKILL.md should be overwritten with defaults")
-	assert.Contains(t, string(data), "name: my-skill", "overwritten SKILL.md should have valid frontmatter")
+	content := string(data)
+	assert.NotEmpty(t, content, "empty SKILL.md should be overwritten with defaults")
+	assert.Contains(t, content, "name: my-skill", "overwritten SKILL.md should have valid frontmatter")
+	assert.NotContains(t, content, "type:", "new SKILL.md frontmatter should not include nonstandard type metadata")
 
 	// Warning should appear in output
 	output := buf.String()
 	assert.Contains(t, output, "empty or malformed")
-	assert.Contains(t, output, "updated")
+	assert.Contains(t, output, "➕")
 
 	// Other eval files should still be created
 	assert.FileExists(t, filepath.Join(dir, "evals", "my-skill", "eval.yaml"))
@@ -248,7 +285,7 @@ func TestNewCommand_MalformedSkillMD_NonTTY_OverwritesWithDefaults(t *testing.T)
 	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("just some text, no frontmatter"), 0o644))
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -256,7 +293,9 @@ func TestNewCommand_MalformedSkillMD_NonTTY_OverwritesWithDefaults(t *testing.T)
 	// SKILL.md should be overwritten
 	data, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md"))
 	require.NoError(t, err)
-	assert.Contains(t, string(data), "name: my-skill", "malformed SKILL.md should be overwritten")
+	content := string(data)
+	assert.Contains(t, content, "name: my-skill", "malformed SKILL.md should be overwritten")
+	assert.NotContains(t, content, "type:", "new SKILL.md frontmatter should not include nonstandard type metadata")
 
 	// Warning should appear
 	assert.Contains(t, buf.String(), "empty or malformed")
@@ -278,7 +317,7 @@ func TestNewCommand_ValidSkillMD_NonTTY_SkipsToInventory(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(validContent), 0o644))
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -307,7 +346,7 @@ func TestNewCommand_NoSkillMD_NonTTY_CreatesEverything(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -315,7 +354,9 @@ func TestNewCommand_NoSkillMD_NonTTY_CreatesEverything(t *testing.T) {
 	// SKILL.md should be created with default content
 	data, err := os.ReadFile(filepath.Join(dir, "skills", "my-skill", "SKILL.md"))
 	require.NoError(t, err)
-	assert.Contains(t, string(data), "name: my-skill")
+	content := string(data)
+	assert.Contains(t, content, "name: my-skill")
+	assert.NotContains(t, content, "type:", "new SKILL.md frontmatter should not include nonstandard type metadata")
 
 	// Output should show "Scaffolding" header
 	output := buf.String()
@@ -342,7 +383,7 @@ func TestNewCommand_EmptySkillMD_EvalFilesPreExist(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(evalDir, "eval.yaml"), []byte("existing eval"), 0o644))
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -357,9 +398,9 @@ func TestNewCommand_EmptySkillMD_EvalFilesPreExist(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "existing eval", string(evalData), "eval.yaml should not be overwritten")
 
-	// Output should show updated for SKILL.md, ✓ for eval.yaml
+	// Output should show ➕ for repaired SKILL.md, ✅ for existing eval.yaml
 	output := buf.String()
-	assert.Contains(t, output, "updated")
+	assert.Contains(t, output, "➕")
 }
 
 // ── Name Validation Tests ──────────────────────────────────────────────────────
@@ -415,7 +456,7 @@ func TestNewCommand_NameValidation(t *testing.T) {
 			require.NoError(t, os.Chdir(dir))
 			t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
-			cmd := newNewCommand()
+			cmd := newNewSkillCommand()
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
 			cmd.SetArgs(tc.args)
@@ -444,7 +485,7 @@ func TestNewCommand_EvalYAMLContent(t *testing.T) {
 	require.NoError(t, os.Chdir(dir))
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"code-analyzer"})
 	require.NoError(t, cmd.Execute())
@@ -483,7 +524,7 @@ func TestNewCommand_WazaYAMLDefaults(t *testing.T) {
 	require.NoError(t, os.Chdir(dir)) //nolint:errcheck
 	defer os.Chdir(origDir)           //nolint:errcheck // best-effort cleanup
 
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -506,7 +547,7 @@ func TestNewCommand_SkillMDContent(t *testing.T) {
 	require.NoError(t, os.Chdir(dir))
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"code-analyzer"})
 	require.NoError(t, cmd.Execute())
@@ -533,7 +574,7 @@ func TestNewCommand_TaskFileIDs(t *testing.T) {
 	require.NoError(t, os.Chdir(dir))
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -562,7 +603,7 @@ func TestNewCommand_TaskFileIDs(t *testing.T) {
 
 func TestNewCommand_InteractiveFlagRemoved(t *testing.T) {
 	// Verify --interactive flag is no longer accepted
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"--interactive", "test-skill"})
@@ -581,7 +622,7 @@ func TestNewCommand_TemplateFlagNote(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"--template", "fancy", "my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -613,7 +654,7 @@ func TestNewCommand_StandaloneCIWorkflowContent(t *testing.T) {
 	require.NoError(t, os.Chdir(dir))
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"code-analyzer"})
 	require.NoError(t, cmd.Execute())
@@ -622,7 +663,10 @@ func TestNewCommand_StandaloneCIWorkflowContent(t *testing.T) {
 	require.NoError(t, err)
 	content := string(data)
 
-	assert.Contains(t, content, "name: Eval Code Analyzer")
+	assert.Contains(t, content, "name: Validate and Evaluate Skills")
+	assert.Contains(t, content, "Offline configuration inventory (not an evaluation)")
+	assert.Contains(t, content, "WAZA_VERSION: '0.42.2'")
+	assert.NotContains(t, content, "/main/")
 	assert.Contains(t, content, "waza run")
 }
 
@@ -634,7 +678,7 @@ func TestNewCommand_StandaloneGitignoreContent(t *testing.T) {
 	require.NoError(t, os.Chdir(dir))
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -655,7 +699,7 @@ func TestNewCommand_StandaloneReadmeContent(t *testing.T) {
 	require.NoError(t, os.Chdir(dir))
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -679,7 +723,7 @@ func TestNewCommand_FixtureContent(t *testing.T) {
 	require.NoError(t, os.Chdir(dir))
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"my-skill"})
 	require.NoError(t, cmd.Execute())
@@ -709,19 +753,6 @@ func TestTitleCase(t *testing.T) {
 	}
 }
 
-// ── Generate Alias Tests ───────────────────────────────────────────────────────
-
-func TestNewCommand_GenerateAlias(t *testing.T) {
-	root := newRootCommand()
-	for _, c := range root.Commands() {
-		if c.Name() == "new" {
-			assert.Contains(t, c.Aliases, "generate", "'new' command should have 'generate' alias")
-			return
-		}
-	}
-	t.Fatal("'new' command not found in root")
-}
-
 // ── Output Dir Flag Tests ──────────────────────────────────────────────────────
 
 func TestNewCommand_OutputDirFlag(t *testing.T) {
@@ -734,7 +765,7 @@ func TestNewCommand_OutputDirFlag(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
 
 	var buf bytes.Buffer
-	cmd := newNewCommand()
+	cmd := newNewSkillCommand()
 	cmd.SetOut(&buf)
 	cmd.SetArgs([]string{"my-skill", "--output-dir", outDir})
 	require.NoError(t, cmd.Execute())
@@ -743,4 +774,119 @@ func TestNewCommand_OutputDirFlag(t *testing.T) {
 	assert.FileExists(t, filepath.Join(outDir, "my-skill", "SKILL.md"))
 	assert.FileExists(t, filepath.Join(outDir, "my-skill", "evals", "eval.yaml"))
 	assert.FileExists(t, filepath.Join(outDir, "my-skill", "evals", "tasks", "basic-usage.yaml"))
+}
+
+func TestNewCommand_OutputDirAncestorWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		outputDir     string
+		explicit      bool
+		targetProject bool
+	}{
+		{name: "absolute new directory", outputDir: "absolute", explicit: true},
+		{name: "relative new directory", outputDir: "output", explicit: true},
+		{name: "explicit current directory", outputDir: ".", explicit: true},
+		{name: "explicit empty directory", explicit: true},
+		{name: "explicit target workspace", outputDir: "output", explicit: true, targetProject: true},
+		{name: "implicit ancestor workspace"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			ancestorSkill := filepath.Join(parent, "skills", "existing-skill", "SKILL.md")
+			require.NoError(t, os.MkdirAll(filepath.Dir(ancestorSkill), 0o755))
+			const existing = "existing ancestor skill must stay unchanged"
+			require.NoError(t, os.WriteFile(ancestorSkill, []byte(existing), 0o644))
+			child := filepath.Join(parent, "child")
+			require.NoError(t, os.Mkdir(child, 0o755))
+			t.Chdir(child)
+
+			outputDir := tc.outputDir
+			if outputDir == "absolute" {
+				outputDir = filepath.Join(child, "output")
+			}
+			target := child
+			if outputDir != "" {
+				target = filepath.Join(child, outputDir)
+				if filepath.IsAbs(outputDir) {
+					target = outputDir
+				}
+			}
+			if tc.targetProject {
+				require.NoError(t, os.MkdirAll(filepath.Join(target, "skills"), 0o755))
+			}
+
+			cmd := newNewSkillCommand()
+			cmd.SetIn(strings.NewReader(""))
+			cmd.SetOut(&bytes.Buffer{})
+			args := []string{"my-skill"}
+			if tc.explicit {
+				args = append(args, "--output-dir", outputDir)
+			}
+			cmd.SetArgs(args)
+			require.NoError(t, cmd.Execute())
+			cwd, err := os.Getwd()
+			require.NoError(t, err)
+			assert.Equal(t, child, cwd, "working directory must be restored")
+
+			skillDir := filepath.Join(target, "my-skill")
+			evalDir := filepath.Join(skillDir, "evals")
+			if tc.targetProject || !tc.explicit {
+				root := target
+				if !tc.explicit {
+					root = parent
+				}
+				skillDir = filepath.Join(root, "skills", "my-skill")
+				evalDir = filepath.Join(root, "evals", "my-skill")
+			}
+			for _, path := range []string{
+				filepath.Join(skillDir, "SKILL.md"),
+				filepath.Join(evalDir, "eval.yaml"),
+				filepath.Join(evalDir, "tasks", "basic-usage.yaml"),
+				filepath.Join(evalDir, "tasks", "edge-case.yaml"),
+				filepath.Join(evalDir, "tasks", "should-not-trigger.yaml"),
+				filepath.Join(evalDir, "fixtures", "sample.py"),
+			} {
+				assert.FileExists(t, path)
+			}
+			if tc.explicit {
+				assert.NoDirExists(t, filepath.Join(parent, "evals"))
+				entries, err := os.ReadDir(filepath.Join(parent, "skills"))
+				require.NoError(t, err)
+				require.Len(t, entries, 1, "explicit output must not create ancestor skills")
+			}
+			data, err := os.ReadFile(ancestorSkill)
+			require.NoError(t, err)
+			assert.Equal(t, existing, string(data))
+			if tc.explicit && !tc.targetProject {
+				assert.FileExists(t, filepath.Join(skillDir, ".github", "workflows", "eval.yml"))
+				assert.FileExists(t, filepath.Join(skillDir, ".gitignore"))
+				assert.FileExists(t, filepath.Join(skillDir, "README.md"))
+			}
+		})
+	}
+}
+
+func TestExtensionExamplesUseSupportedCommands(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "extension.yaml"))
+	require.NoError(t, err)
+	var manifest struct {
+		Examples []struct {
+			Name  string `yaml:"name"`
+			Usage string `yaml:"usage"`
+		} `yaml:"examples"`
+	}
+	require.NoError(t, yaml.Unmarshal(data, &manifest))
+	require.NotEmpty(t, manifest.Examples)
+	for _, example := range manifest.Examples {
+		t.Run(example.Name, func(t *testing.T) {
+			argv := strings.Fields(example.Usage)
+			require.GreaterOrEqual(t, len(argv), 3)
+			require.Equal(t, []string{"azd", "waza"}, argv[:2])
+			cmd, args, err := newRootCommand().Find(argv[2:])
+			require.NoError(t, err, "extension example must name a supported command")
+			require.True(t, cmd.Runnable(), "extension example must name a runnable command")
+			require.NoError(t, cmd.ParseFlags(args), "extension example must use supported flags")
+			require.NoError(t, cmd.ValidateArgs(cmd.Flags().Args()), "extension example must use supported arguments")
+		})
+	}
 }

@@ -3,6 +3,46 @@
 .squad/agents/*/history.md merge=union
 .squad/log/** merge=union
 .squad/orchestration-log/** merge=union
-
 # Set the default behavior, in case people don't have core.autocrlf set.
 * text=auto
+# Shared release admission is executed directly by Bash on every test host.
+.github/scripts/release_version_check.sh text eol=lf
+# Squad commits hash these exact bytes; Windows checkout must retain LF.
+.squad/casting/registry.json text eol=lf
+.squad/casting/history.json text eol=lf
+.squad/casting/legacy-v0.10.0/** -text
+testdata/frozen-assurance-readers/** -text
+schemas/grader-assurance-1.0.schema.json text eol=lf
+schemas/grader-reference-1.0.schema.json text eol=lf
+schemas/evidence-manifest-1.0.schema.json text eol=lf
+examples/grader-challenges/authored-output/eval.yaml text eol=lf
+*.zst filter=lfs diff=lfs merge=lfs -text
+internal/embedded/zcopilotruntimeassets_*.tgz filter=lfs diff=lfs merge=lfs -text
+internal/releasepolicy/testdata/journal_711867044.go.original -text
+internal/nativesnapshot/testdata/g2-original/nativesnapshot-files.go.original -text
+internal/nativesnapshot/testdata/g2-original/nativesnapshot-join.go.original -text
+internal/nativesnapshot/testdata/g2-original/nativesnapshot-snapshot.go.original -text
+internal/nativesnapshot/testdata/g2-original/orchestration-request_files.go.original -text
+internal/nativesnapshot/testdata/g2-original/orchestration-runner.go.original -text
+internal/testutil/readeroracle/testdata/15c/*.original -text
+# Preserve upstream interoperability oracle and fixture checksums on all hosts.
+internal/interop/testdata/agentv/suite.yaml -text
+internal/interop/testdata/agentv/assertions.ts -text
+internal/interop/testdata/agentv/LICENSE -text
+# Immutable manifest vectors are exact-byte hash and serialization oracles.
+internal/artifactmanifest/testdata/** -text
+# Attempt and completion fixtures are exact-byte canonical writer oracles.
+internal/executionattempt/testdata/** -text
+internal/executionledger/testdata/** -text
+# Checkpoint fixtures are exact-byte compatibility and digest oracles.
+internal/executioncheckpoint/testdata/** -text
+# Evidence fixtures are exact-byte canonical writer and digest oracles.
+internal/evidencestate/testdata/** -text
+# Adapter descriptor examples are exact-byte inputs to the Lab fixture.
+examples/runner/adapter/*.json text eol=lf
+# Provenance bundle fixtures are exact-byte digest oracles.
+web/e2e/fixtures/provenance/** -text
+# Component inventory fixtures are exact-byte generator and digest oracles.
+web/e2e/fixtures/inventory/** -text
+# Inventory generator inputs feed exact-byte Lab fixtures.
+internal/inventory/testdata/** -text

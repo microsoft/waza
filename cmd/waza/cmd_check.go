@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/mattn/go-runewidth"
 
@@ -246,15 +245,17 @@ func printCheckSummaryTable(w interface{ Write([]byte) (int, error) }, reports [
 	const maxNameWidth = 25
 	const minNameWidth = 10
 
-	// Compute dynamic column width from the longest skill name.
-	nameWidth := len("Skill")
+	// Compute dynamic column width (in terminal display cells) from the longest
+	// skill name. Display width, rather than the rune count, is used so the
+	// column stays aligned with padRight for wide characters (CJK, emoji).
+	nameWidth := runewidth.StringWidth("Skill")
 	for _, r := range reports {
 		n := r.skillName
 		if n == "" {
 			n = "unnamed"
 		}
-		if runeLen := utf8.RuneCountInString(n); runeLen > nameWidth {
-			nameWidth = runeLen
+		if width := runewidth.StringWidth(n); width > nameWidth {
+			nameWidth = width
 		}
 	}
 	if nameWidth > maxNameWidth {
@@ -337,13 +338,15 @@ func printCheckSummaryTable(w interface{ Write([]byte) (int, error) }, reports [
 	fmt.Fprintf(w, "\n") //nolint:errcheck
 }
 
-// truncateName shortens a name to maxLen runes, replacing the last rune with "…" if needed.
+// truncateName shortens a name so that its terminal display width is at most
+// maxLen cells, appending "…" when truncation happens. Display width is used
+// (rather than the rune count) so that wide characters such as CJK and emoji
+// stay aligned with padRight in the summary table.
 func truncateName(name string, maxLen int) string {
-	runes := []rune(name)
-	if len(runes) <= maxLen {
+	if runewidth.StringWidth(name) <= maxLen {
 		return name
 	}
-	return string(runes[:maxLen-1]) + "…"
+	return runewidth.Truncate(name, maxLen, "…")
 }
 
 // padRight pads s with spaces so its terminal display width reaches width.
@@ -380,8 +383,8 @@ func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readin
 	report.skillName = sk.Frontmatter.Name
 
 	// 3. Run compliance scoring
-	tokenLimit := resolveSkillTokenLimit(filepath.Dir(skillDir))
-	warnThreshold := resolveWarningThreshold(filepath.Dir(skillDir))
+	tokenLimit := resolveSkillTokenLimit(skillDir)
+	warnThreshold := resolveWarningThreshold(skillDir)
 	complianceData, err := (&checks.ComplianceScoreChecker{TokenLimit: tokenLimit, WarningThreshold: warnThreshold}).Score(sk)
 	if err != nil {
 		return nil, err
@@ -408,37 +411,29 @@ func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readin
 
 	// 4b. Check token warning threshold
 	if !report.tokenExceeded {
-		warnThreshold := resolveWarningThreshold(filepath.Dir(skillDir))
 		if warnThreshold > 0 && report.tokenCount >= warnThreshold {
 			report.tokenWarning = true
 		}
 	}
 
-	// 5. Check for eval.yaml (try workspace-aware detection first, then co-located)
+	// 5. Resolve evals from the known workspace or the target skill's ancestors.
 	if wsCtx != nil {
-		if evalPath, findErr := workspace.FindEval(wsCtx, sk.Frontmatter.Name); findErr == nil && evalPath != "" {
-			report.hasEval = true
-			report.evalPath = evalPath
+		report.evalPath, err = workspace.FindEval(wsCtx, sk.Frontmatter.Name)
+		if err != nil {
+			return nil, fmt.Errorf("finding evaluation suite: %w", err)
 		}
 	}
-	if !report.hasEval {
-		// Try workspace detection from the working directory
-		if wd, wdErr := os.Getwd(); wdErr == nil {
-			if autoCtx, ctxErr := workspace.DetectContext(wd); ctxErr == nil {
-				if evalPath, findErr := workspace.FindEval(autoCtx, sk.Frontmatter.Name); findErr == nil && evalPath != "" {
-					report.hasEval = true
-					report.evalPath = evalPath
-				}
-			}
+	if report.evalPath == "" {
+		report.evalPath, err = workspace.FindEvalForSkill(workspace.SkillInfo{
+			Name:      sk.Frontmatter.Name,
+			Dir:       skillDir,
+			SkillPath: skillPath,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("finding evaluation suite: %w", err)
 		}
 	}
-	if !report.hasEval {
-		colocated := filepath.Join(skillDir, "eval.yaml")
-		if _, err := os.Stat(colocated); err == nil {
-			report.hasEval = true
-			report.evalPath = colocated
-		}
-	}
+	report.hasEval = report.evalPath != ""
 
 	// 6. Validate eval.yaml and task schemas
 	if report.hasEval && report.evalPath != "" {
@@ -480,24 +475,30 @@ func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readin
 func resolveSkillTokenLimit(startDir string) int {
 	// Try project config first (.waza.yaml tokens.limits section)
 	if cfg, err := projectconfig.Load(startDir); err == nil && cfg.Tokens.Limits != nil {
-		limCfg := checks.TokenLimitsConfig{
-			Defaults:  cfg.Tokens.Limits.Defaults,
-			Overrides: cfg.Tokens.Limits.Overrides,
+		defaults := cfg.Tokens.Limits.Defaults
+		if defaults == nil {
+			defaults = make(map[string]int)
 		}
-		if limCfg.Defaults != nil {
-			// Compute workspace-relative prefix so workspace-root-relative
-			// patterns (e.g. "plugin/skills/**/SKILL.md") can match.
-			prefix := ""
-			if wd, wdErr := os.Getwd(); wdErr == nil {
-				if abs, absErr := filepath.Abs(startDir); absErr == nil {
-					if rel, relErr := filepath.Rel(wd, abs); relErr == nil && rel != "." {
-						prefix = filepath.ToSlash(rel)
-					}
+		overrides := cfg.Tokens.Limits.Overrides
+		if overrides == nil {
+			overrides = make(map[string]int)
+		}
+		limCfg := checks.TokenLimitsConfig{
+			Defaults:  defaults,
+			Overrides: overrides,
+		}
+		// Compute workspace-relative prefix so workspace-root-relative
+		// patterns (e.g. "plugin/skills/**/SKILL.md") can match.
+		prefix := ""
+		if wd, wdErr := os.Getwd(); wdErr == nil {
+			if abs, absErr := filepath.Abs(startDir); absErr == nil {
+				if rel, relErr := filepath.Rel(wd, abs); relErr == nil && rel != "." {
+					prefix = filepath.ToSlash(rel)
 				}
 			}
-			lr := checks.GetLimitForFile("SKILL.md", limCfg, prefix)
-			return lr.Limit
 		}
+		lr := checks.GetLimitForFile("SKILL.md", limCfg, prefix)
+		return lr.Limit
 	}
 
 	// Try .token-limits.json (fallback)
@@ -895,7 +896,7 @@ func displayReadinessReport(out writer, report *readinessReport) {
 	// 6. Evaluation Check
 	if report.hasEval {
 		writeSection(w, "🧪", "Evaluation Suite", "Found")
-		writeStatus(w, statusIcon("ok"), "eval.yaml detected. Run 'waza run eval.yaml' to test.")
+		writeStatus(w, statusIcon("ok"), fmt.Sprintf("%s detected. Run 'waza run %q' to test.", filepath.Base(report.evalPath), filepath.ToSlash(report.evalPath)))
 	} else {
 		writeSection(w, "🧪", "Evaluation Suite", "Not Found")
 		writeStatus(w, statusIcon("warning"), "No eval.yaml found. Consider creating tests.")
@@ -926,7 +927,7 @@ func displayReadinessReport(out writer, report *readinessReport) {
 		}
 		if !hasEvalSchemaErrs && !hasTaskSchemaErrs {
 			writeSection(w, "📐", "Schema Validation", "Passed")
-			writeStatus(w, statusIcon("ok"), "eval.yaml schema valid")
+			writeStatus(w, statusIcon("ok"), fmt.Sprintf("%s schema valid", filepath.Base(report.evalPath)))
 			taskCount := countValidatedTasks(report)
 			if taskCount > 0 {
 				writeStatus(w, statusIcon("ok"), fmt.Sprintf("%d task file(s) validated", taskCount))
@@ -962,7 +963,7 @@ func displayReadinessReport(out writer, report *readinessReport) {
 		specChecksPassed
 
 	if isReady {
-		fmt.Fprintf(w, "✅ Your skill is ready for submission!\n\n")
+		fmt.Fprintf(w, "✅  Your skill is ready for submission!\n\n")
 	} else {
 		fmt.Fprintf(w, "⚠️  Your skill needs some work before submission.\n\n")
 	}
@@ -975,7 +976,9 @@ func displayReadinessReport(out writer, report *readinessReport) {
 	if len(steps) == 0 {
 		fmt.Fprintf(w, "✨ No action needed! Your skill looks great.\n")
 		fmt.Fprintf(w, "\nConsider:\n")
-		fmt.Fprintf(w, "  • Running 'waza run eval.yaml' to verify functionality\n")
+		if report.hasEval {
+			fmt.Fprintf(w, "  • Running 'waza run %q' to verify functionality\n", filepath.ToSlash(report.evalPath))
+		}
 		fmt.Fprintf(w, "  • Sharing your skill with the community\n")
 	} else {
 		fmt.Fprintf(w, "To improve your skill:\n\n")
@@ -1077,6 +1080,7 @@ func countValidatedTasks(report *readinessReport) int {
 	var spec struct {
 		Tasks []string `yaml:"tasks"`
 	}
+
 	if err := yaml.Unmarshal(data, &spec); err != nil {
 		return 0
 	}

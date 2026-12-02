@@ -2,12 +2,15 @@ import { useState } from "react";
 import { useRuns, useRunDetail } from "../hooks/useApi";
 import type { RunDetail, TaskResult } from "../api/client";
 import TaskTrajectoryCompare from "./TaskTrajectoryCompare";
+import { InfoTooltip } from "./InfoTooltip";
 import {
   formatDuration,
-  formatCost,
+  formatAICredits,
   formatNumber,
   formatPercent,
   formatRelativeTime,
+  AI_CREDITS_TOOLTIP,
+  AI_CREDITS_UNAVAILABLE_TOOLTIP,
 } from "../lib/format";
 
 function Delta({
@@ -15,14 +18,16 @@ function Delta({
   b,
   format,
   higherIsBetter = true,
+  precision = 0.001,
 }: {
   a: number;
   b: number;
   format: (v: number) => string;
   higherIsBetter?: boolean;
+  precision?: number;
 }) {
   const diff = b - a;
-  if (Math.abs(diff) < 0.001)
+  if (Math.abs(diff) < precision)
     return <span className="text-zinc-400">—</span>;
 
   const improved = higherIsBetter ? diff > 0 : diff < 0;
@@ -347,16 +352,30 @@ export default function CompareView() {
                 }
               />
               <MetricCard
-                label="Cost"
-                valueA={formatCost(runA.cost)}
-                valueB={formatCost(runB.cost)}
-                delta={
-                  <Delta
-                    a={runA.cost}
-                    b={runB.cost}
-                    format={formatCost}
-                    higherIsBetter={false}
+                label="AI Credits"
+                labelExtra={
+                  <InfoTooltip
+                    text={
+                      runA.aiCredits == null || runB.aiCredits == null
+                        ? AI_CREDITS_UNAVAILABLE_TOOLTIP
+                        : AI_CREDITS_TOOLTIP
+                    }
                   />
+                }
+                valueA={formatAICredits(runA.aiCredits)}
+                valueB={formatAICredits(runB.aiCredits)}
+                delta={
+                  runA.aiCredits == null || runB.aiCredits == null ? (
+                    <span className="text-zinc-400">—</span>
+                  ) : (
+                    <Delta
+                      a={runA.aiCredits}
+                      b={runB.aiCredits}
+                      format={formatAICredits}
+                      higherIsBetter={false}
+                      precision={0.0000000005}
+                    />
+                  )
                 }
               />
               <MetricCard
@@ -439,15 +458,20 @@ function MetricCard({
   valueA,
   valueB,
   delta,
+  labelExtra,
 }: {
   label: string;
   valueA: string;
   valueB: string;
   delta: React.ReactNode;
+  labelExtra?: React.ReactNode;
 }) {
   return (
     <div className="space-y-2">
-      <p className="text-xs font-medium uppercase text-zinc-400">{label}</p>
+      <p className="inline-flex items-center gap-1 text-xs font-medium uppercase text-zinc-400">
+        {label}
+        {labelExtra}
+      </p>
       <div className="flex items-baseline gap-3">
         <span className="text-lg font-semibold text-zinc-100">{valueA}</span>
         <span className="text-zinc-500">→</span>

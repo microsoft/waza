@@ -3,8 +3,10 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"sort"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
@@ -45,7 +48,7 @@ func NewAzureBlobStore(ctx context.Context, accountName, containerName string) (
 		return nil, fmt.Errorf("azure blob authentication: %w", err)
 	}
 
-	client, err := azblob.NewClient(serviceURL, cred, nil)
+	client, err := azblob.NewClient(serviceURL, cred, azureBlobClientOptions())
 	if err != nil {
 		return nil, fmt.Errorf("creating azure blob client: %w", err)
 	}
@@ -54,6 +57,27 @@ func NewAzureBlobStore(ctx context.Context, accountName, containerName string) (
 		client:        client,
 		containerName: containerName,
 	}, nil
+}
+
+func azureBlobClientOptions() *azblob.ClientOptions {
+	return &azblob.ClientOptions{
+		ClientOptions: policy.ClientOptions{
+			PerRetryPolicies: []policy.Policy{azureBlobServiceVersionPolicy{}},
+		},
+	}
+}
+
+type azureBlobServiceVersionPolicy struct{}
+
+func (azureBlobServiceVersionPolicy) Do(req *policy.Request) (*http.Response, error) {
+	// azblob v1.8.1 defaults to 2026-12-06 before its rollout is complete.
+	// Keep the upstream-recommended version until that rollout is verified:
+	// https://github.com/Azure/azure-sdk-for-go/releases/tag/sdk/storage/azblob/v1.8.1
+	// Generated requests use a lowercase map key; Header.Set alone would add
+	// a second, canonicalized header instead of replacing the SDK's value.
+	delete(req.Raw().Header, "x-ms-version")
+	req.Raw().Header.Set("x-ms-version", "2026-10-06")
+	return req.Next()
 }
 
 // ciEnvVars lists environment variables that indicate a CI/CD environment.
@@ -125,11 +149,13 @@ func (abs *AzureBlobStore) Upload(ctx context.Context, outcome *models.Evaluatio
 	}
 
 	metadata := map[string]*string{
-		"skill":     stringPtr(outcome.SkillTested),
 		"model":     stringPtr(outcome.Setup.ModelID),
 		"passrate":  stringPtr(fmt.Sprintf("%.2f", passRate)),
 		"timestamp": stringPtr(outcome.Timestamp.Format(time.RFC3339)),
 		"runid":     stringPtr(outcome.RunID),
+	}
+	if outcome.HasSkillTested() {
+		metadata["skill"] = stringPtr(outcome.SkillTested)
 	}
 
 	_, err = abs.client.UploadBuffer(ctx, abs.containerName, blobPath, data, &azblob.UploadBufferOptions{
@@ -155,7 +181,8 @@ func (abs *AzureBlobStore) List(ctx context.Context, opts ListOptions) ([]Result
 	}
 
 	pager := abs.client.NewListBlobsFlatPager(abs.containerName, &azblob.ListBlobsFlatOptions{
-		Prefix: &prefix,
+		Prefix:  &prefix,
+		Include: azblob.ListBlobsInclude{Metadata: true},
 	})
 
 	for pager.More() {
@@ -201,11 +228,8 @@ func (abs *AzureBlobStore) List(ctx context.Context, opts ListOptions) ([]Result
 }
 
 // Download retrieves a single evaluation outcome by run ID.
-// Optimization: we first attempt a prefix-scoped list using the runID suffix
-// pattern (*/{runID}.json) to avoid scanning all blobs. If no match is found,
-// we fall back to a full blob scan matching on metadata. The prefix approach is
-// O(1) when the blob naming convention is followed; the fallback is O(N) but
-// handles legacy or misnamed blobs.
+// Without a known path, this requires a container lookup. Callers with a
+// ResultSummary should use DownloadListedResult instead.
 func (abs *AzureBlobStore) Download(ctx context.Context, runID string) (*models.EvaluationOutcome, error) {
 	// Fast path: try a direct download using the known blob naming pattern.
 	// Blobs are stored as {skill}/{runID}.json, so we can list with suffix match.
@@ -227,24 +251,39 @@ func (abs *AzureBlobStore) Download(ctx context.Context, runID string) (*models.
 		return nil, ErrNotFound
 	}
 
-	// Download the blob.
+	return abs.downloadBlob(ctx, blobPath)
+}
+
+// DownloadListedResult avoids enumerating the container again for each run.
+func (abs *AzureBlobStore) DownloadListedResult(ctx context.Context, result ResultSummary) (*models.EvaluationOutcome, error) {
+	if result.BlobPath == "" {
+		return abs.Download(ctx, result.RunID)
+	}
+	return abs.downloadBlob(ctx, result.BlobPath)
+}
+
+func (abs *AzureBlobStore) downloadBlob(ctx context.Context, blobPath string) (outcome *models.EvaluationOutcome, err error) {
 	resp, err := abs.client.DownloadStream(ctx, abs.containerName, blobPath, nil)
 	if err != nil {
 		return nil, fmt.Errorf("azure blob download: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("azure blob download: closing blob: %w", closeErr))
+		}
+	}()
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("azure blob download: reading blob: %w", err)
 	}
 
-	var outcome models.EvaluationOutcome
-	if err := json.Unmarshal(data, &outcome); err != nil {
+	outcome, err = models.ParseEvaluationOutcome(data, blobPath)
+	if err != nil {
 		return nil, fmt.Errorf("azure blob download: unmarshaling outcome: %w", err)
 	}
 
-	return &outcome, nil
+	return outcome, nil
 }
 
 // findBlobBySuffix lists blobs and returns the first whose name ends with suffix.
@@ -323,7 +362,6 @@ func (abs *AzureBlobStore) blobToResultSummary(blob *container.BlobItem) (Result
 	}
 
 	runID := getMetadata(metadata, "runid")
-	skill := getMetadata(metadata, "skill")
 	model := getMetadata(metadata, "model")
 	passRateStr := getMetadata(metadata, "passrate")
 	timestampStr := getMetadata(metadata, "timestamp")
@@ -347,13 +385,31 @@ func (abs *AzureBlobStore) blobToResultSummary(blob *container.BlobItem) (Result
 		blobPath = *blob.Name
 	}
 
+	// Preserve exact-key precedence, including nil; otherwise choose a stable variant.
+	skillValue, canonicalSkill := metadata["skill"]
+	if !canonicalSkill {
+		matchingKey := ""
+		for key := range metadata {
+			if strings.EqualFold(key, "skill") && (matchingKey == "" || key < matchingKey) {
+				matchingKey = key
+			}
+		}
+		if matchingKey != "" {
+			skillValue = metadata[matchingKey]
+		}
+	}
+	skill := ""
+	if skillValue != nil {
+		skill = *skillValue
+	}
 	return ResultSummary{
-		RunID:     runID,
-		Skill:     skill,
-		Model:     model,
-		Timestamp: timestamp,
-		PassRate:  passRate,
-		BlobPath:  blobPath,
+		skillUnavailable: skillValue == nil,
+		RunID:            runID,
+		Skill:            skill,
+		Model:            model,
+		Timestamp:        timestamp,
+		PassRate:         passRate,
+		BlobPath:         blobPath,
 	}, nil
 }
 
@@ -367,12 +423,13 @@ func (abs *AzureBlobStore) outcomeToResultSummary(o *models.EvaluationOutcome) R
 	blobPath := fmt.Sprintf("%s/%s.json", sanitizePathSegment(o.SkillTested), sanitizePathSegment(o.RunID))
 
 	return ResultSummary{
-		RunID:     o.RunID,
-		Skill:     o.SkillTested,
-		Model:     o.Setup.ModelID,
-		Timestamp: o.Timestamp,
-		PassRate:  passRate,
-		BlobPath:  blobPath,
+		skillUnavailable: !o.HasSkillTested(),
+		RunID:            o.RunID,
+		Skill:            o.SkillTested,
+		Model:            o.Setup.ModelID,
+		Timestamp:        o.Timestamp,
+		PassRate:         passRate,
+		BlobPath:         blobPath,
 	}
 }
 

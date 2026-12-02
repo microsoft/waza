@@ -1,281 +1,309 @@
 package execution
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
-	copilot "github.com/github/copilot-sdk/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 )
 
-func TestParseSkillFrontmatter(t *testing.T) {
-	t.Run("valid frontmatter", func(t *testing.T) {
-		content := "---\nname: azure-prepare\ndescription: Prepare Azure resources\n---\nBody content"
-		name, desc := parseSkillFrontmatter(content)
-		assert.Equal(t, "azure-prepare", name)
-		assert.Equal(t, "Prepare Azure resources", desc)
-	})
-
-	t.Run("quoted values", func(t *testing.T) {
-		content := "---\nname: \"my-skill\"\ndescription: 'Deploy things'\n---\nBody"
-		name, desc := parseSkillFrontmatter(content)
-		assert.Equal(t, "my-skill", name)
-		assert.Equal(t, "Deploy things", desc)
-	})
-
-	t.Run("no frontmatter", func(t *testing.T) {
-		content := "# Just a readme\nNo frontmatter here"
-		name, desc := parseSkillFrontmatter(content)
-		assert.Empty(t, name)
-		assert.Empty(t, desc)
-	})
-
-	t.Run("unclosed frontmatter", func(t *testing.T) {
-		content := "---\nname: broken\nno closing delimiter"
-		name, desc := parseSkillFrontmatter(content)
-		assert.Empty(t, name)
-		assert.Empty(t, desc)
-	})
-
-	t.Run("empty frontmatter", func(t *testing.T) {
-		content := "---\n---\nBody"
-		name, desc := parseSkillFrontmatter(content)
-		assert.Empty(t, name)
-		assert.Empty(t, desc)
-	})
-
-	t.Run("name only", func(t *testing.T) {
-		content := "---\nname: solo-skill\n---\nBody"
-		name, desc := parseSkillFrontmatter(content)
-		assert.Equal(t, "solo-skill", name)
-		assert.Empty(t, desc)
-	})
-
-	t.Run("windows line endings", func(t *testing.T) {
-		content := "---\r\nname: win-skill\r\ndescription: Windows style\r\n---\r\nBody"
-		name, desc := parseSkillFrontmatter(content)
-		assert.Equal(t, "win-skill", name)
-		assert.Equal(t, "Windows style", desc)
-	})
+func TestBuildSkillSystemMessage_NoSkills(t *testing.T) {
+	msg := buildSkillSystemMessage([]string{t.TempDir()}, "", true)
+	assert.Empty(t, msg)
 }
 
-func TestLoadSkillDefinition(t *testing.T) {
-	t.Run("directory with SKILL.md", func(t *testing.T) {
-		dir := t.TempDir()
-		skillContent := "---\nname: test-skill\ndescription: A test skill\n---\n# Test Skill\nBody content"
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0644))
+func TestBuildSkillSystemMessage_DirectSkillMD(t *testing.T) {
+	dir := t.TempDir()
+	skillContent := "---\nname: test-skill\ndescription: A test skill\n---\n# Rules\nAlways say hello"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0644))
 
-		sd := loadSkillDefinition(dir)
-		require.NotNil(t, sd)
-		assert.Equal(t, "test-skill", sd.Name)
-		assert.Equal(t, "A test skill", sd.Description)
-		assert.Equal(t, dir, sd.Dir)
-	})
+	msg := buildSkillSystemMessage([]string{dir}, "test-skill", true)
 
-	t.Run("directory without SKILL.md", func(t *testing.T) {
-		dir := t.TempDir()
-		sd := loadSkillDefinition(dir)
-		assert.Nil(t, sd)
-	})
+	// Should include full skill content for target skill
+	assert.Contains(t, msg, "<skill_context>")
+	assert.Contains(t, msg, "Always say hello")
+	assert.Contains(t, msg, "</skill_context>")
 
-	t.Run("SKILL.md with no name", func(t *testing.T) {
-		dir := t.TempDir()
-		skillContent := "---\ndescription: No name\n---\nBody"
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0644))
-
-		sd := loadSkillDefinition(dir)
-		assert.Nil(t, sd)
-	})
-
-	t.Run("nonexistent directory", func(t *testing.T) {
-		sd := loadSkillDefinition("/nonexistent/path/to/skills")
-		assert.Nil(t, sd)
-	})
+	// Regression #578: waza no longer emits its own <available_skills>
+	// inventory — the Copilot SDK advertises the skill via SkillDirectories.
+	assert.NotContains(t, msg, "<available_skills>")
 }
 
-func TestBuildSkillSystemMessage(t *testing.T) {
-	t.Run("no skills found", func(t *testing.T) {
-		dirs := []string{t.TempDir(), t.TempDir()}
-		msg := buildSkillSystemMessage(dirs)
-		assert.Empty(t, msg)
-	})
+func TestBuildSkillSystemMessage_SuppressTargetSkillBody(t *testing.T) {
+	dir := t.TempDir()
+	skillContent := "---\nname: test-skill\ndescription: A test skill\n---\n# Rules\nAlways say hello"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0644))
 
-	t.Run("single skill", func(t *testing.T) {
-		dir := t.TempDir()
-		skillContent := "---\nname: azure-prepare\ndescription: Prepare Azure resources\n---\nBody"
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0644))
+	msg := buildSkillSystemMessage([]string{dir}, "test-skill", false)
 
-		msg := buildSkillSystemMessage([]string{dir})
-		assert.Contains(t, msg, "<available_skills>")
-		assert.Contains(t, msg, "<name>azure-prepare</name>")
-		assert.Contains(t, msg, "<description>Prepare Azure resources</description>")
-		assert.Contains(t, msg, "</available_skills>")
-	})
-
-	t.Run("multiple skills", func(t *testing.T) {
-		dir1 := t.TempDir()
-		dir2 := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir1, "SKILL.md"),
-			[]byte("---\nname: skill-a\ndescription: First skill\n---\nBody"), 0644))
-		require.NoError(t, os.WriteFile(filepath.Join(dir2, "SKILL.md"),
-			[]byte("---\nname: skill-b\ndescription: Second skill\n---\nBody"), 0644))
-
-		msg := buildSkillSystemMessage([]string{dir1, dir2})
-		assert.Contains(t, msg, "<name>skill-a</name>")
-		assert.Contains(t, msg, "<name>skill-b</name>")
-	})
-
-	t.Run("mixed directories with and without skills", func(t *testing.T) {
-		dirWithSkill := t.TempDir()
-		dirWithout := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dirWithSkill, "SKILL.md"),
-			[]byte("---\nname: found-skill\ndescription: I exist\n---\nBody"), 0644))
-
-		msg := buildSkillSystemMessage([]string{dirWithout, dirWithSkill})
-		assert.Contains(t, msg, "<name>found-skill</name>")
-		assert.NotContains(t, msg, "dirWithout")
-	})
-
-	t.Run("skill without description", func(t *testing.T) {
-		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"),
-			[]byte("---\nname: minimal-skill\n---\nBody"), 0644))
-
-		msg := buildSkillSystemMessage([]string{dir})
-		assert.Contains(t, msg, "<name>minimal-skill</name>")
-		assert.NotContains(t, msg, "<description>")
-	})
+	// With injectSkillBody=false and the synthetic inventory removed, the
+	// message is empty — the SDK's SkillDirectories is the sole source of
+	// truth for the skill listing.
+	assert.Empty(t, msg)
 }
 
-func TestCopilotEngine_Execute_InjectsSkillSystemMessage(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	clientMock := NewMockcopilotClient(ctrl)
-	sessionMock := NewMockcopilotSession(ctrl)
+func TestBuildTriggerSkillRoutingSystemMessage(t *testing.T) {
+	msg := buildTriggerSkillRoutingSystemMessage("test-skill", true)
 
-	// Create a skill directory with a SKILL.md
-	skillDir := t.TempDir()
-	skillContent := "---\nname: test-deploy\ndescription: Deploy to test env\n---\n# Test Deploy\nDeploy things"
+	assert.Contains(t, msg, "<skill_routing_control>")
+	assert.Contains(t, msg, `"test-skill"`)
+	assert.Contains(t, msg, "invoke that skill with the skill tool")
+	assert.NotContains(t, msg, "<skill_context>")
+	assert.NotContains(t, msg, "<available_skills>")
+}
+
+func TestBuildTriggerSkillRoutingSystemMessage_Disabled(t *testing.T) {
+	assert.Empty(t, buildTriggerSkillRoutingSystemMessage("test-skill", false))
+	assert.Empty(t, buildTriggerSkillRoutingSystemMessage("", true))
+}
+
+func TestBuildSkillSystemMessage_NestedSkillMD(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "my-skill")
+	require.NoError(t, os.MkdirAll(skillDir, 0755))
+
+	skillContent := "---\nname: nested-skill\ndescription: Nested\n---\nBody content"
 	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillContent), 0644))
 
-	clientMock.EXPECT().Start(gomock.Any())
-	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, config *copilot.SessionConfig) (copilotSession, error) {
-			// Verify that SystemMessage is set with skill definitions
-			require.NotNil(t, config.SystemMessage, "SystemMessage should be set when skills are available")
-			assert.Equal(t, "append", config.SystemMessage.Mode)
-			assert.Contains(t, config.SystemMessage.Content, "<available_skills>")
-			assert.Contains(t, config.SystemMessage.Content, "<name>test-deploy</name>")
-			assert.Contains(t, config.SystemMessage.Content, "<description>Deploy to test env</description>")
-			return sessionMock, nil
-		})
-	sessionMock.EXPECT().Destroy()
-	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
-	clientMock.EXPECT().Stop()
+	msg := buildSkillSystemMessage([]string{root}, "nested-skill", true)
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
-	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
-	sessionMock.EXPECT().SessionID().Return("session-1")
-
-	engine := NewCopilotEngineBuilder("test-model", &CopilotEngineBuilderOptions{
-		NewCopilotClient: func(clientOptions *copilot.ClientOptions) copilotClient { return clientMock },
-	}).Build()
-
-	defer func() {
-		require.NoError(t, engine.Shutdown(context.Background()))
-	}()
-
-	_, err := engine.Execute(context.Background(), &ExecutionRequest{
-		Message:    "deploy my app",
-		Timeout:    time.Minute,
-		SkillPaths: []string{skillDir},
-		SourceDir:  t.TempDir(), // CWD without SKILL.md
-	})
-	require.NoError(t, err)
+	assert.Contains(t, msg, "<skill_context>")
+	assert.Contains(t, msg, "Body content")
+	assert.NotContains(t, msg, "<available_skills>")
 }
 
-func TestCopilotEngine_Execute_NoSystemMessageWithoutSkills(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	clientMock := NewMockcopilotClient(ctrl)
-	sessionMock := NewMockcopilotSession(ctrl)
+func TestBuildSkillSystemMessage_NonTargetSkillSummaryOnly(t *testing.T) {
+	dir := t.TempDir()
+	skillContent := "---\nname: other-skill\ndescription: Other\n---\n# Secret body"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0644))
 
-	sourceDir := t.TempDir() // No SKILL.md here
+	// Target is different skill — with the synthetic inventory removed, the
+	// message is empty for non-target skills (the SDK still advertises them
+	// through SkillDirectories).
+	msg := buildSkillSystemMessage([]string{dir}, "my-target-skill", true)
 
-	clientMock.EXPECT().Start(gomock.Any())
-	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, config *copilot.SessionConfig) (copilotSession, error) {
-			// SystemMessage should be nil when no skills are found
-			assert.Nil(t, config.SystemMessage, "SystemMessage should be nil when no skills found")
-			return sessionMock, nil
-		})
-	sessionMock.EXPECT().Destroy()
-	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
-	clientMock.EXPECT().Stop()
-
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
-	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
-	sessionMock.EXPECT().SessionID().Return("session-1")
-
-	engine := NewCopilotEngineBuilder("test-model", &CopilotEngineBuilderOptions{
-		NewCopilotClient: func(clientOptions *copilot.ClientOptions) copilotClient { return clientMock },
-	}).Build()
-
-	defer func() {
-		require.NoError(t, engine.Shutdown(context.Background()))
-	}()
-
-	_, err := engine.Execute(context.Background(), &ExecutionRequest{
-		Message:   "hello",
-		Timeout:   time.Minute,
-		SourceDir: sourceDir,
-	})
-	require.NoError(t, err)
+	assert.Empty(t, msg)
 }
 
-func TestCopilotEngine_ResumeSession_InjectsSkillSystemMessage(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	clientMock := NewMockcopilotClient(ctrl)
-	sessionMock := NewMockcopilotSession(ctrl)
+func TestBuildSkillSystemMessage_NoFrontmatter_UsesDirectoryName(t *testing.T) {
+	dir := t.TempDir()
+	skillContent := "# No frontmatter skill\nJust body."
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0644))
 
-	// Create a skill directory with a SKILL.md
-	skillDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"),
-		[]byte("---\nname: resume-skill\ndescription: Skill for resume test\n---\nBody"), 0644))
+	// A skill without frontmatter still gets its body injected when it is
+	// the target and the directory name matches.
+	msg := buildSkillSystemMessage([]string{dir}, filepath.Base(dir), true)
 
-	clientMock.EXPECT().Start(gomock.Any())
-	clientMock.EXPECT().ResumeSessionWithOptions(gomock.Any(), "existing-session", gomock.Any()).DoAndReturn(
-		func(ctx context.Context, sessionID string, config *copilot.ResumeSessionConfig) (copilotSession, error) {
-			require.NotNil(t, config.SystemMessage, "SystemMessage should be set on resume when skills are available")
-			assert.Equal(t, "append", config.SystemMessage.Mode)
-			assert.Contains(t, config.SystemMessage.Content, "<name>resume-skill</name>")
-			return sessionMock, nil
-		})
-	sessionMock.EXPECT().Destroy()
-	clientMock.EXPECT().DeleteSession(gomock.Any(), "existing-session")
-	clientMock.EXPECT().Stop()
+	assert.Contains(t, msg, "<skill_context>")
+	assert.Contains(t, msg, "Just body.")
+	assert.NotContains(t, msg, "<available_skills>")
+}
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
-	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
-	sessionMock.EXPECT().SessionID().Return("existing-session")
+func TestBuildSkillSystemMessage_SkipsHiddenAndVendor(t *testing.T) {
+	root := t.TempDir()
 
-	engine := NewCopilotEngineBuilder("test-model", &CopilotEngineBuilderOptions{
-		NewCopilotClient: func(clientOptions *copilot.ClientOptions) copilotClient { return clientMock },
-	}).Build()
+	// Create hidden dir with skill (should be skipped)
+	hidden := filepath.Join(root, ".hidden-skill")
+	require.NoError(t, os.MkdirAll(hidden, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(hidden, "SKILL.md"), []byte("---\nname: hidden\n---\n"), 0644))
 
-	defer func() {
-		require.NoError(t, engine.Shutdown(context.Background()))
-	}()
+	// Create vendor dir with skill (should be skipped)
+	vendor := filepath.Join(root, "vendor")
+	require.NoError(t, os.MkdirAll(vendor, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(vendor, "SKILL.md"), []byte("---\nname: vendored\n---\n"), 0644))
 
-	_, err := engine.Execute(context.Background(), &ExecutionRequest{
-		Message:    "continue",
-		SessionID:  "existing-session",
-		Timeout:    time.Minute,
-		SkillPaths: []string{skillDir},
-		SourceDir:  t.TempDir(),
+	msg := buildSkillSystemMessage([]string{root}, "hidden", true)
+	assert.Empty(t, msg)
+	msg = buildSkillSystemMessage([]string{root}, "vendored", true)
+	assert.Empty(t, msg)
+}
+
+// Regression for #578: a skill authored with a folded block scalar
+// description (as `waza new skill` scaffolds) must still be matchable as the
+// target skill for skill-context injection, and the message must not carry
+// a duplicate <available_skills> inventory with the ">-" indicator as a
+// stand-in description.
+func TestBuildSkillSystemMessage_BlockScalarSkillIsMatchable(t *testing.T) {
+	dir := t.TempDir()
+	skillContent := "---\nname: folded-skill\ndescription: >-\n  Line one\n  Line two.\n---\nbody"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0644))
+
+	msg := buildSkillSystemMessage([]string{dir}, "folded-skill", true)
+
+	assert.Contains(t, msg, "<skill_context>")
+	assert.Contains(t, msg, "body")
+	// The synthetic <available_skills> block is what previously surfaced the
+	// literal ">-" indicator as the description; it must no longer be emitted.
+	assert.NotContains(t, msg, "<available_skills>")
+	assert.NotContains(t, msg, "<description>")
+}
+
+func TestBuildInstructionSystemMessage(t *testing.T) {
+	msg := buildInstructionSystemMessage([]InstructionFile{
+		{
+			Path:    ".github/instructions/project.instructions.md",
+			Content: []byte("Always use table-driven tests."),
+		},
+		{
+			Path:    "docs/task.instructions.md",
+			Content: []byte("Mention edge cases.\n"),
+		},
 	})
+
+	assert.Contains(t, msg, "<instruction_files>")
+	assert.Contains(t, msg, "<path>.github/instructions/project.instructions.md</path>")
+	assert.Contains(t, msg, "Always use table-driven tests.")
+	assert.Contains(t, msg, "<path>docs/task.instructions.md</path>")
+	assert.Contains(t, msg, "Mention edge cases.")
+	assert.Contains(t, msg, "</instruction_files>")
+}
+
+func TestBuildInstructionSystemMessage_NoInstructions(t *testing.T) {
+	assert.Empty(t, buildInstructionSystemMessage(nil))
+}
+
+func TestParseSkillFrontmatter(t *testing.T) {
+	tests := []struct {
+		name         string
+		content      string
+		expectedName string
+		expectedDesc string
+	}{
+		{
+			name:         "valid frontmatter",
+			content:      "---\nname: my-skill\ndescription: Does things\n---\nbody",
+			expectedName: "my-skill",
+			expectedDesc: "Does things",
+		},
+		{
+			name:         "no frontmatter",
+			content:      "# Just markdown",
+			expectedName: "",
+			expectedDesc: "",
+		},
+		{
+			name:         "quoted values",
+			content:      "---\nname: \"quoted-skill\"\ndescription: 'quoted desc'\n---\n",
+			expectedName: "quoted-skill",
+			expectedDesc: "quoted desc",
+		},
+		{
+			name:         "surrounding whitespace",
+			content:      "---\nname: \" target-skill \"\ndescription: \" useful description \"\n---\n",
+			expectedName: "target-skill",
+			expectedDesc: "useful description",
+		},
+		{
+			name:         "unclosed frontmatter",
+			content:      "---\nname: broken\n",
+			expectedName: "",
+			expectedDesc: "",
+		},
+		// Regression #578: folded block scalar (>-) is the format `waza new
+		// skill` scaffolds and the docs recommend. The parser must fold it,
+		// not return the literal indicator.
+		{
+			name:         "folded block scalar description (>-)",
+			content:      "---\nname: folded\ndescription: >-\n  Line one\n  Line two.\n---\nbody",
+			expectedName: "folded",
+			expectedDesc: "Line one Line two.",
+		},
+		{
+			name:         "folded block scalar description (>)",
+			content:      "---\nname: folded-keep\ndescription: >\n  Line one\n  Line two.\n---\nbody",
+			expectedName: "folded-keep",
+			expectedDesc: "Line one Line two.",
+		},
+		{
+			name:         "literal block scalar description (|)",
+			content:      "---\nname: literal\ndescription: |\n  Line one\n  Line two.\n---\nbody",
+			expectedName: "literal",
+			expectedDesc: "Line one\nLine two.",
+		},
+		{
+			name:         "literal block scalar description (|-)",
+			content:      "---\nname: literal-strip\ndescription: |-\n  Line one\n  Line two.\n---\nbody",
+			expectedName: "literal-strip",
+			expectedDesc: "Line one\nLine two.",
+		},
+		{
+			name:         "block scalar with only a name field",
+			content:      "---\nname: >-\n  block-name\n---\nbody",
+			expectedName: "block-name",
+			expectedDesc: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			name, desc := parseSkillFrontmatter(tt.content)
+			assert.Equal(t, tt.expectedName, name)
+			assert.Equal(t, tt.expectedDesc, desc)
+		})
+	}
+}
+
+// Regression for #656: the injected skill body must carry the skill's
+// absolute directory so relative links such as scripts/ and assets/ resolve.
+// This matters most for a manual-only skill (disable-model-invocation: true),
+// whose skill tool call fails, leaving <skill_context> as its only copy.
+func TestBuildSkillSystemMessage_IncludesBaseDirectory(t *testing.T) {
+	dir := t.TempDir()
+	skillContent := "---\nname: manual-skill\ndescription: Manual only\ndisable-model-invocation: true\n---\nRun `scripts/install.sh` and copy `assets/templates/a.txt`."
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0644))
+
+	msg := buildSkillSystemMessage([]string{dir}, "manual-skill", true)
+
+	assert.Contains(t, msg, "<skill_context>\nBase directory for this skill: "+dir+"\n\n"+skillContent+"\n</skill_context>")
+}
+
+func TestBuildSkillSystemMessage_NestedSkillBaseDirectory(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "my-skill")
+	require.NoError(t, os.MkdirAll(skillDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: nested-skill\n---\nbody"), 0644))
+
+	msg := buildSkillSystemMessage([]string{root}, "nested-skill", true)
+
+	assert.Contains(t, msg, "Base directory for this skill: "+skillDir+"\n")
+}
+
+// Skill paths are joined onto the spec directory, which may itself be
+// relative; the agent runs in a temp workspace, so the directory must be
+// absolute to resolve from there.
+func TestBuildSkillSystemMessage_RelativeSkillDirIsAbsolute(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "skills", "rel-skill")
+	require.NoError(t, os.MkdirAll(skillDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: rel-skill\n---\nbody"), 0644))
+	t.Chdir(root)
+
+	msg := buildSkillSystemMessage([]string{filepath.Join("skills", "rel-skill")}, "rel-skill", true)
+
+	wantDir, err := filepath.Abs(filepath.Join("skills", "rel-skill"))
 	require.NoError(t, err)
+	assert.Contains(t, msg, "Base directory for this skill: "+wantDir+"\n")
+}
+
+func TestBuildSkillSystemMessage_AgentFileBaseDirectory(t *testing.T) {
+	dir := t.TempDir()
+	agentContent := "---\nname: my-agent\ndescription: An agent\n---\nRead `docs/guide.md`."
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "my-agent.agent.md"), []byte(agentContent), 0644))
+
+	msg := buildSkillSystemMessage([]string{dir}, "my-agent", true)
+
+	assert.Contains(t, msg, "Base directory for this skill: "+dir+"\n\n"+agentContent)
+}
+
+func TestBuildSkillSystemMessage_BaseDirectoryWithSpaces(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "my skills", "spaced-skill")
+	require.NoError(t, os.MkdirAll(skillDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: spaced-skill\n---\nbody"), 0644))
+
+	msg := buildSkillSystemMessage([]string{filepath.Join(root, "my skills")}, "spaced-skill", true)
+
+	assert.Contains(t, msg, "Base directory for this skill: "+skillDir+"\n")
 }

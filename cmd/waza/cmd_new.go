@@ -2,10 +2,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
@@ -15,13 +16,24 @@ import (
 )
 
 func newNewCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "new",
+		Short: "Create new skills and tasks",
+	}
+
+	cmd.AddCommand(newNewSkillCommand())
+	cmd.AddCommand(newNewTaskCommand())
+	cmd.AddCommand(newEvalNewCommand())
+	return cmd
+}
+
+func newNewSkillCommand() *cobra.Command {
 	var template string
 	var outputDir string
 
 	cmd := &cobra.Command{
-		Use:     "new [skill-name]",
-		Aliases: []string{"generate"},
-		Short:   "Create a new skill with its eval suite",
+		Use:   "skill [skill-name]",
+		Short: "Create a new skill with its eval suite",
 		Long: `Create a new skill and its evaluation suite with a compliant directory structure.
 
 Idempotent: detects what already exists and fills in only the missing pieces.
@@ -31,7 +43,7 @@ regenerated.
 Two modes of operation:
 
   Inside a project (skills/ directory detected):
-    Creates skills/{name}/SKILL.md and evals/{name}/ with eval.yaml,
+    Creates skills/{name}/SKILL.md and evals/{name}/ with an eval file,
     task files, and fixtures.
 
   Standalone (no skills/ directory):
@@ -86,7 +98,7 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 	}
 
 	// Determine mode based on skills/ directory presence
-	projectRoot, inProject := findProjectRoot()
+	projectRoot, inProject := findSkillProjectRoot(outputDir != "" || cmd.Flags().Changed("output-dir"))
 
 	var skillName string
 	var skillMDContent string
@@ -213,6 +225,11 @@ func detectExistingSkillMD(projectRoot string, inProject bool, skillName string)
 // findProjectRoot walks up from CWD looking for a skills/ directory.
 // Returns the directory containing skills/ and true, or ("", false) if not found.
 func findProjectRoot() (string, bool) {
+	return findSkillProjectRoot(false)
+}
+
+// Explicit skill output may use a project at the destination, but not its ancestors.
+func findSkillProjectRoot(explicitOutput bool) (string, bool) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return "", false
@@ -223,6 +240,9 @@ func findProjectRoot() (string, bool) {
 		info, err := os.Stat(candidate)
 		if err == nil && info.IsDir() {
 			return dir, true
+		}
+		if explicitOutput {
+			break
 		}
 
 		parent := filepath.Dir(dir)
@@ -238,6 +258,7 @@ func findProjectRoot() (string, bool) {
 // scaffoldInProject creates files within an existing project structure.
 func scaffoldInProject(cmd *cobra.Command, projectRoot, skillName, skillMD string, existing, overwriteSkill bool) error {
 	engine, model := scaffold.ReadProjectDefaults()
+	files := scaffold.ReadProjectFiles()
 	skillDir := filepath.Join(projectRoot, "skills", skillName)
 	evalDir := filepath.Join(projectRoot, "evals", skillName)
 	tasksDir := filepath.Join(evalDir, "tasks")
@@ -250,35 +271,67 @@ func scaffoldInProject(cmd *cobra.Command, projectRoot, skillName, skillMD strin
 		}
 	}
 
-	files := []fileEntry{
-		{filepath.Join(skillDir, "SKILL.md"), skillMD, "Skill definition", overwriteSkill},
-		{filepath.Join(evalDir, "eval.yaml"), scaffold.EvalYAML(skillName, engine, model), "Eval configuration", false},
+	// If malformed SKILL.md needs replacement, remove it so FileWriter creates fresh
+	if overwriteSkill {
+		if err := os.Remove(filepath.Join(skillDir, "SKILL.md")); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("failed to remove malformed SKILL.md: %w", err)
+		}
+	}
+
+	entries := []scaffold.FileEntry{
+		{Path: filepath.Join(skillDir, "SKILL.md"), Label: "Skill definition", Content: skillMD},
+		{Path: filepath.Join(evalDir, files.EvalFile), Label: "Eval configuration", Content: scaffold.EvalYAMLWithTaskGlob(skillName, engine, model, files.TaskGlob)},
 	}
 
 	// Only add default tasks if the tasks directory is empty
 	if !dirHasFiles(tasksDir) {
-		tasks := scaffold.TaskFiles(skillName)
+		tasks := scaffold.TaskFilesWithSuffix(files.TaskFileSuffix)
 		for name, content := range tasks {
-			files = append(files, fileEntry{filepath.Join(tasksDir, name), content, taskLabel(name), false})
+			entries = append(entries, scaffold.FileEntry{Path: filepath.Join(tasksDir, name), Label: taskLabel(name), Content: content})
 		}
 	}
 
 	// Only add default fixture if the fixtures directory is empty
 	if !dirHasFiles(fixturesDir) {
-		files = append(files, fileEntry{filepath.Join(fixturesDir, "sample.py"), scaffold.Fixture(), "Fixture", false})
+		entries = append(entries, scaffold.FileEntry{Path: filepath.Join(fixturesDir, "sample.py"), Label: "Fixture", Content: scaffold.Fixture()})
 	}
 
-	return writeFiles(cmd, files, skillName, existing, tasksDir, fixturesDir)
+	return writeScaffold(cmd, entries, skillName, existing, tasksDir, fixturesDir, "")
 }
 
 // scaffoldStandalone creates a self-contained skill directory.
 func scaffoldStandalone(cmd *cobra.Command, skillName, skillMD string, existing, overwriteSkill bool) error {
 	engine, model := scaffold.ReadProjectDefaults()
+	files := scaffold.ReadProjectFiles()
 	rootDir := skillName
 	evalsDir := filepath.Join(rootDir, "evals")
 	tasksDir := filepath.Join(evalsDir, "tasks")
 	fixturesDir := filepath.Join(evalsDir, "fixtures")
 	workflowDir := filepath.Join(rootDir, ".github", "workflows")
+	workflowPath := filepath.Join(workflowDir, "eval.yml")
+
+	var workflow string
+	var requiredWorkflow string
+	info, err := os.Stat(workflowPath)
+	if err == nil {
+		if info.IsDir() {
+			return fmt.Errorf("path %s exists but is a directory", workflowPath)
+		}
+		requiredWorkflow = workflowPath
+	} else {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("checking existing workflow %s: %w", workflowPath, err)
+		}
+		if _, lstatErr := os.Lstat(workflowPath); lstatErr == nil {
+			return fmt.Errorf("existing workflow %s cannot be resolved (possibly a dangling symlink): %w", workflowPath, err)
+		} else if !os.IsNotExist(lstatErr) {
+			return fmt.Errorf("checking existing workflow %s: %w", workflowPath, lstatErr)
+		}
+		workflow, err = ciWorkflow("", "evals", files.EvalFile, filepath.Join("evals", files.EvalFile))
+		if err != nil {
+			return err
+		}
+	}
 
 	// Create directories
 	for _, d := range []string{tasksDir, fixturesDir, workflowDir} {
@@ -287,146 +340,119 @@ func scaffoldStandalone(cmd *cobra.Command, skillName, skillMD string, existing,
 		}
 	}
 
-	files := []fileEntry{
-		{filepath.Join(rootDir, "SKILL.md"), skillMD, "Skill definition", overwriteSkill},
-		{filepath.Join(evalsDir, "eval.yaml"), scaffold.EvalYAML(skillName, engine, model), "Eval configuration", false},
+	// If malformed SKILL.md needs replacement, remove it so FileWriter creates fresh
+	if overwriteSkill {
+		if err := os.Remove(filepath.Join(rootDir, "SKILL.md")); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("failed to remove malformed SKILL.md: %w", err)
+		}
+	}
+
+	entries := []scaffold.FileEntry{
+		{Path: filepath.Join(rootDir, "SKILL.md"), Label: "Skill definition", Content: skillMD},
+		{Path: filepath.Join(evalsDir, files.EvalFile), Label: "Eval configuration", Content: scaffold.EvalYAMLWithTaskGlob(skillName, engine, model, files.TaskGlob)},
 	}
 
 	// Only add default tasks if the tasks directory is empty
 	if !dirHasFiles(tasksDir) {
-		tasks := scaffold.TaskFiles(skillName)
+		tasks := scaffold.TaskFilesWithSuffix(files.TaskFileSuffix)
 		for name, content := range tasks {
-			files = append(files, fileEntry{filepath.Join(tasksDir, name), content, taskLabel(name), false})
+			entries = append(entries, scaffold.FileEntry{Path: filepath.Join(tasksDir, name), Label: taskLabel(name), Content: content})
 		}
 	}
 
 	// Only add default fixture if the fixtures directory is empty
 	if !dirHasFiles(fixturesDir) {
-		files = append(files, fileEntry{filepath.Join(fixturesDir, "sample.py"), scaffold.Fixture(), "Fixture", false})
+		entries = append(entries, scaffold.FileEntry{Path: filepath.Join(fixturesDir, "sample.py"), Label: "Fixture", Content: scaffold.Fixture()})
 	}
 
-	files = append(files,
-		fileEntry{filepath.Join(workflowDir, "eval.yml"), defaultCIWorkflow(skillName), "CI pipeline", false},
-		fileEntry{filepath.Join(rootDir, ".gitignore"), defaultGitignore(), "Build artifacts excluded", false},
-		fileEntry{filepath.Join(rootDir, "README.md"), defaultReadme(skillName), "Getting started guide", false},
+	entries = append(entries,
+		scaffold.FileEntry{Path: workflowPath, Label: "CI pipeline", Content: workflow},
+		scaffold.FileEntry{Path: filepath.Join(rootDir, ".gitignore"), Label: "Build artifacts excluded", Content: defaultGitignore()},
+		scaffold.FileEntry{Path: filepath.Join(rootDir, "README.md"), Label: "Getting started guide", Content: defaultReadme(skillName)},
 	)
 
-	return writeFiles(cmd, files, skillName, existing, tasksDir, fixturesDir)
+	return writeScaffold(cmd, entries, skillName, existing, tasksDir, fixturesDir, requiredWorkflow)
 }
 
-// fileEntry pairs a path with its content and display label for batch writing.
-type fileEntry struct {
-	path      string
-	content   string
-	label     string
-	overwrite bool // when true, overwrite existing file (e.g., malformed SKILL.md)
-}
+// writeScaffold uses the shared FileWriter to create missing files, then prints
+// the inventory with header and summary footer.
+func writeScaffold(cmd *cobra.Command, entries []scaffold.FileEntry, skillName string, existing bool, tasksDir, fixturesDir, requiredWorkflow string) error {
+	out := cmd.OutOrStdout()
+	baseDir, _ := os.Getwd() //nolint:errcheck // best-effort for display paths
 
-// writeFiles writes each file, skipping any that already exist.
-// Prints grouped inventory output with header, section heading, and labels.
-// tasksDir and fixturesDir are used to show summary lines for user-owned content.
-func writeFiles(cmd *cobra.Command, files []fileEntry, skillName string, existing bool, tasksDir, fixturesDir string) error {
-	greenCheck := lipgloss.NewStyle().Foreground(lipgloss.Color("2")).Render("✓")
-	yellowPlus := lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Render("+")
+	fw := scaffold.NewFileWriter(baseDir)
+	inv, err := fw.Write(entries)
+	if err != nil {
+		return err
+	}
+	if requiredWorkflow != "" {
+		info, err := os.Stat(requiredWorkflow)
+		if err != nil {
+			return fmt.Errorf("checking existing workflow %s: %w", requiredWorkflow, err)
+		}
+		if info.IsDir() {
+			return fmt.Errorf("path %s exists but is a directory", requiredWorkflow)
+		}
+	}
 
 	if existing {
-		fmt.Fprintf(cmd.OutOrStdout(), "🔧 Checking skill: %s\n", skillName) //nolint:errcheck
+		fmt.Fprintf(out, "🔧 Checking skill: %s\n", skillName) //nolint:errcheck
 	} else {
-		fmt.Fprintf(cmd.OutOrStdout(), "🔧 Scaffolding skill: %s\n", skillName) //nolint:errcheck
+		fmt.Fprintf(out, "🔧 Scaffolding skill: %s\n", skillName) //nolint:errcheck
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "\nSkill structure:\n\n") //nolint:errcheck
+	fmt.Fprintf(out, "\nSkill structure:\n\n") //nolint:errcheck
 
-	baseDir, _ := os.Getwd() //nolint:errcheck // best-effort for display paths
-	created := 0
-	for _, f := range files {
-		relPath := f.path
-		if baseDir != "" {
-			if abs, absErr := filepath.Abs(f.path); absErr == nil {
-				if rel, relErr := filepath.Rel(baseDir, abs); relErr == nil {
-					relPath = rel
-				}
-			}
-		}
-
-		if _, err := os.Stat(f.path); err == nil {
-			if f.overwrite {
-				// Overwrite existing file (e.g., malformed SKILL.md being repaired)
-				if err := os.WriteFile(f.path, []byte(f.content), 0o644); err != nil {
-					return fmt.Errorf("failed to write %s: %w", f.path, err)
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "  %s %-40s %s (updated)\n", yellowPlus, relPath, f.label) //nolint:errcheck
-				created++
-				continue
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "  %s %-40s %s\n", greenCheck, relPath, f.label) //nolint:errcheck
-			continue
-		}
-
-		if err := os.WriteFile(f.path, []byte(f.content), 0o644); err != nil {
-			return fmt.Errorf("failed to write %s: %w", f.path, err)
-		}
-		fmt.Fprintf(cmd.OutOrStdout(), "  %s %-40s %s\n", yellowPlus, relPath, f.label) //nolint:errcheck
-		created++
-	}
+	inv.Fprint(out)
 
 	// Show summary lines for user-owned tasks/fixtures directories
-	if taskCount := dirFileCount(tasksDir); taskCount > 0 {
-		hasDefaultTasks := false
-		for _, f := range files {
-			if filepath.Dir(f.path) == tasksDir {
-				hasDefaultTasks = true
-				break
-			}
-		}
-		if !hasDefaultTasks {
-			relDir := tasksDir
-			if abs, err := filepath.Abs(tasksDir); err == nil {
-				if rel, err := filepath.Rel(baseDir, abs); err == nil {
-					relDir = rel
-				}
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "  %s %-40s %s\n", greenCheck, relDir+string(filepath.Separator), fmt.Sprintf("Tasks (%d files)", taskCount)) //nolint:errcheck
-		}
-	}
-	if fixtureCount := dirFileCount(fixturesDir); fixtureCount > 0 {
-		hasDefaultFixtures := false
-		for _, f := range files {
-			if filepath.Dir(f.path) == fixturesDir {
-				hasDefaultFixtures = true
-				break
-			}
-		}
-		if !hasDefaultFixtures {
-			relDir := fixturesDir
-			if abs, err := filepath.Abs(fixturesDir); err == nil {
-				if rel, err := filepath.Rel(baseDir, abs); err == nil {
-					relDir = rel
-				}
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "  %s %-40s %s\n", greenCheck, relDir+string(filepath.Separator), fmt.Sprintf("Fixtures (%d files)", fixtureCount)) //nolint:errcheck
-		}
-	}
+	printDirSummary(out, inv, tasksDir, baseDir, "Tasks")
+	printDirSummary(out, inv, fixturesDir, baseDir, "Fixtures")
 
-	fmt.Fprintln(cmd.OutOrStdout()) //nolint:errcheck
+	created := inv.CreatedCount()
+
+	fmt.Fprintln(out) //nolint:errcheck
 	if created == 0 {
-		fmt.Fprintf(cmd.OutOrStdout(), "%s Project up to date.\n", greenCheck) //nolint:errcheck
-	} else if created == len(files) {
-		fmt.Fprintf(cmd.OutOrStdout(), "✅ Skill created — %d file(s) scaffolded.\n", created) //nolint:errcheck
+		fmt.Fprintf(out, "✅ Project up to date.\n") //nolint:errcheck
+	} else if created == len(entries) {
+		fmt.Fprintf(out, "✅ Skill created — %d file(s) scaffolded.\n", created) //nolint:errcheck
 	} else {
-		fmt.Fprintf(cmd.OutOrStdout(), "✅ Repaired — %d item(s) added.\n", created) //nolint:errcheck
+		fmt.Fprintf(out, "✅ Repaired — %d item(s) added.\n", created) //nolint:errcheck
 	}
 
 	return nil
 }
 
+// printDirSummary prints a summary line for a directory that has existing files
+// but wasn't part of the scaffolded entries.
+func printDirSummary(out io.Writer, inv *scaffold.Inventory, dir, baseDir, label string) {
+	count := dirFileCount(dir)
+	if count == 0 {
+		return
+	}
+
+	for _, item := range inv.Items {
+		if filepath.Dir(item.Entry.Path) == dir {
+			return
+		}
+	}
+
+	relDir := dir
+	if abs, err := filepath.Abs(dir); err == nil {
+		if rel, err := filepath.Rel(baseDir, abs); err == nil {
+			relDir = rel
+		}
+	}
+	fmt.Fprintf(out, "  ✅  %s  %s (%d files)\n", relDir+string(filepath.Separator), label, count) //nolint:errcheck
+}
+
 // taskLabel returns a descriptive label for a task file.
 func taskLabel(filename string) string {
-	switch filename {
-	case "basic-usage.yaml":
+	switch {
+	case strings.HasPrefix(filename, "basic-usage"):
 		return "Task: basic usage"
-	case "edge-case.yaml":
+	case strings.HasPrefix(filename, "edge-case"):
 		return "Task: edge case"
-	case "should-not-trigger.yaml":
+	case strings.HasPrefix(filename, "should-not-trigger"):
 		return "Task: negative test"
 	default:
 		return "Task file"
@@ -467,7 +493,6 @@ func dirFileCount(dir string) int {
 func defaultSkillMD(name string) string {
 	return fmt.Sprintf(`---
 name: %s
-type: utility
 description: |
   USE FOR: %s tasks, ...
   DO NOT USE FOR: unrelated tasks, ...
@@ -487,33 +512,6 @@ Provide examples of prompts that should trigger this skill.
 
 List any reference documents or APIs this skill depends on.
 `, name, name, scaffold.TitleCase(name))
-}
-
-func defaultCIWorkflow(name string) string {
-	return fmt.Sprintf(`name: Eval %s
-
-on:
-  pull_request:
-    branches: [main]
-
-permissions:
-  contents: read
-
-jobs:
-  run-eval:
-    name: Run Evaluation
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install waza
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
-
-      - name: Run eval
-        run: |
-          waza run evals/eval.yaml --context-dir evals/fixtures -v
-`, scaffold.TitleCase(name))
 }
 
 func defaultGitignore() string {
@@ -538,6 +536,46 @@ A skill for agent evaluation with [waza](https://github.com/microsoft/waza).
 `+"```bash"+`
 waza run evals/eval.yaml --context-dir evals/fixtures -v
 `+"```"+`
+
+## CI
+
+Pull requests run offline configuration inventory, not agent evaluation.
+CI installs checksum-verified standalone Waza 0.42.2 and prints its version.
+Invalid configuration fails; unresolved runtime prerequisites warn. An empty
+inventory is not a successful evaluation.
+
+For intentional agent execution, review the eval, model, tools, graders, and
+dependencies. Use WAZA_COPILOT_TOKEN with model access; CI passes it as
+COPILOT_GITHUB_TOKEN.
+
+**Credential and artifact warning:** Program graders and other eval code
+inherit COPILOT_GITHUB_TOKEN. Their output can appear in results.json and
+uploaded artifacts retained for 30 days. Waza does not redact secrets from these
+outputs or artifacts. GitHub log masking does not protect artifacts.
+
+Store WAZA_COPILOT_TOKEN only in a protected waza-agent environment. In the
+destination repository, create this environment and select only the default
+branch for deployment, require reviewers, then verify those settings before
+adding WAZA_COPILOT_TOKEN. Where independent approval is required, prevent
+self-review and disable admin bypass where available. GitHub auto-creates an
+unknown referenced environment with no protection rules or secrets. The workflow's
+if/ref condition is not the protection boundary: a modified branch workflow
+can remove it.
+
+Protection availability depends on the repository's visibility and GitHub plan.
+Required reviewers are unavailable for private repositories on GitHub Free,
+Pro, or Team. Do not enable the credentialed job if the recommended branch
+restrictions or required reviewers cannot be configured.
+
+Do not define a same-named repository or organization secret. If the environment
+secret is missing, GitHub can silently use that broader-scoped secret.
+
+Manually dispatch on the repository's default
+branch with run-agent enabled and the reviewed eval-path. The unmodified generated
+workflow does not run the agent job for pull requests.
+Execution can incur usage; fixture isolation is not sandboxing.
+The agent-evidence gate requires a fresh, passing copilot-sdk result and rejects
+mock or unknown executors. Existing workflows are never overwritten.
 
 ## Structure
 

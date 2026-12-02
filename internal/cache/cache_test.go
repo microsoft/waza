@@ -1,19 +1,131 @@
 package cache
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 
+	"github.com/microsoft/waza/internal/hooks"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+func TestCacheKeyIncludesFrozenFixtureDeclarationsAtBothScopes(t *testing.T) {
+	for _, taskScope := range []bool{false, true} {
+		t.Run(fmt.Sprintf("task=%t", taskScope), func(t *testing.T) {
+			spec, task := &models.EvalSpec{}, &models.TestCase{}
+			var params models.PromptGraderParameters
+			require.NoError(t, json.Unmarshal([]byte(`{"prompt":"Judge.","evidence_context":{}}`), &params))
+			config := models.GraderConfig{Identifier: "judge", Kind: models.GraderKindPrompt, Parameters: params}
+			set := func() {
+				config.Parameters = params
+				if taskScope {
+					task.Validators = []models.ValidatorInline{{Identifier: config.Identifier, Kind: config.Kind, Parameters: params}}
+				} else {
+					spec.Graders = []models.GraderConfig{config}
+				}
+			}
+			set()
+			baseline, err := CacheKey(spec, task, "")
+			require.NoError(t, err)
+			values := []string{}
+			params.EvidenceContext.NonSecretLiterals = &values
+			set()
+			empty, err := CacheKey(spec, task, "")
+			require.NoError(t, err)
+			require.NotEqual(t, baseline, empty, "explicit empty declaration retains its presence")
+			values = []string{"PROJ-1"}
+			declared, err := CacheKey(spec, task, "")
+			require.NoError(t, err)
+			require.NotEqual(t, empty, declared)
+			values[0] = "PROJ-2"
+			changed, err := CacheKey(spec, task, "")
+			require.NoError(t, err)
+			require.NotEqual(t, declared, changed)
+		})
+	}
+}
+
+func TestCacheKeyMCPEffectiveFixtures(t *testing.T) {
+	dir := t.TempDir()
+	fixtures := filepath.Join(dir, "mcp")
+	require.NoError(t, os.Mkdir(fixtures, 0700))
+	fixture := filepath.Join(fixtures, "read.json")
+	require.NoError(t, os.WriteFile(fixture, []byte(`{"responses":[{"sequence":[{"return":1},{"return":2}]}]}`), 0600))
+	spec := &models.EvalSpec{SchemaVersion: models.ScenarioSchemaVersion,
+		MCPMocks: []models.MCPMockConfig{{Name: "counter", Fixtures: "mcp"}}}
+	task := &models.TestCase{TestID: "cache"}
+	contextDir := t.TempDir()
+	key, err := CacheKeyWithSpecDir(spec, task, contextDir, dir)
+	require.NoError(t, err)
+	legacyCaller, err := CacheKey(spec, task, dir)
+	require.NoError(t, err)
+	require.Equal(t, key, legacyCaller)
+
+	require.NoError(t, os.WriteFile(fixture, []byte(`{"responses":[{"sequence":[{"return":3},{"return":2}]}]}`), 0600))
+	changed, err := CacheKeyWithSpecDir(spec, task, contextDir, dir)
+	require.NoError(t, err)
+	require.NotEqual(t, key, changed)
+
+	spec.MCPMocks[0].Tools = map[string]models.MCPMockTool{"read": {
+		Responses: []models.MCPMockResponse{{Return: "inline override"}},
+	}}
+	overridden, err := CacheKeyWithSpecDir(spec, task, contextDir, dir)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(fixture, []byte(`{"responses":[{"sequence":[{"return":4}]}]}`), 0600))
+	same, err := CacheKeyWithSpecDir(spec, task, contextDir, dir)
+	require.NoError(t, err)
+	require.Equal(t, overridden, same, "overridden fixture responses are not effective behavior")
+	spec.MCPMocks[0].Fixtures = fixtures
+	absolute, err := CacheKeyWithSpecDir(spec, task, contextDir, dir)
+	require.NoError(t, err)
+	require.Equal(t, same, absolute, "equivalent relative and absolute fixture paths resolve identically")
+	require.NoError(t, os.WriteFile(filepath.Join(fixtures, "ignored.txt"), []byte("not a tool"), 0600))
+	ignored, err := CacheKeyWithSpecDir(spec, task, contextDir, dir)
+	require.NoError(t, err)
+	require.Equal(t, same, ignored)
+}
+
+func TestCacheKeyMCPRejectsUnresolvedConfig(t *testing.T) {
+	for _, invalid := range []string{"missing-fixtures", "invalid-version", "external-schema", "unmarshalable-output"} {
+		t.Run(invalid, func(t *testing.T) {
+			dir := t.TempDir()
+			spec := &models.EvalSpec{SchemaVersion: models.ScenarioSchemaVersion,
+				MCPMocks: []models.MCPMockConfig{{Name: "counter", Tools: map[string]models.MCPMockTool{
+					"read": {Responses: []models.MCPMockResponse{{Sequence: []models.MCPMockStep{{Return: 1}}}}},
+				}}}}
+			switch invalid {
+			case "missing-fixtures":
+				spec.MCPMocks[0].Fixtures = "missing"
+			case "invalid-version":
+				spec.SchemaVersion = "1.4"
+			case "external-schema":
+				spec.MCPMocks[0].Tools["read"].Responses[0].MatchSchema = map[string]any{"$ref": "file:///unavailable-cache-schema.json"}
+			case "unmarshalable-output":
+				spec.MCPMocks[0].Tools["read"].Responses[0].Sequence[0].Return = make(chan int)
+			}
+			key, err := CacheKeyWithSpecDir(spec, &models.TestCase{}, dir, dir)
+			require.Error(t, err)
+			require.Empty(t, key)
+			if invalid == "external-schema" {
+				require.ErrorContains(t, err, "external schema references are unavailable offline")
+			}
+			if invalid == "unmarshalable-output" {
+				require.ErrorContains(t, err, "marshaling MCP mocks for cache")
+			}
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Empty(t, entries, "cache resolution must not materialize subprocess configuration or state")
+		})
+	}
+}
+
 func TestCacheKey(t *testing.T) {
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{
 			Name: "test-spec",
 		},
@@ -31,7 +143,7 @@ func TestCacheKey(t *testing.T) {
 	task := &models.TestCase{
 		TestID:      "test-1",
 		DisplayName: "Test Task",
-		Stimulus: models.TestStimulus{
+		Stimulus: models.TaskStimulus{
 			Message: "Do something",
 			Resources: []models.ResourceRef{
 				{Location: "file1.txt"},
@@ -60,8 +172,28 @@ func TestCacheKey(t *testing.T) {
 	assert.Equal(t, key1, key2)
 }
 
+func TestCacheKey_HookInputsChangeKey(t *testing.T) {
+	task := &models.TestCase{TestID: "hook-task", Stimulus: models.TaskStimulus{Message: "go"}}
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "hook-eval"},
+		Config:       models.Config{ModelID: "mock"},
+		Inputs:       map[string]string{"marker": "first"},
+		Hooks: hooks.HooksConfig{
+			BeforeTask: []hooks.HookConfig{{Command: "select {{.Vars.marker}}"}},
+		},
+	}
+
+	first, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	spec.Inputs["marker"] = "second"
+	second, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+
+	require.NotEqual(t, first, second)
+}
+
 func TestCacheKey_DifferentModelChangesKey(t *testing.T) {
-	spec1 := &models.BenchmarkSpec{
+	spec1 := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},
 		SkillName:    "skill",
 		Config: models.Config{
@@ -71,7 +203,7 @@ func TestCacheKey_DifferentModelChangesKey(t *testing.T) {
 		},
 	}
 
-	spec2 := &models.BenchmarkSpec{
+	spec2 := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},
 		SkillName:    "skill",
 		Config: models.Config{
@@ -84,7 +216,7 @@ func TestCacheKey_DifferentModelChangesKey(t *testing.T) {
 	task := &models.TestCase{
 		TestID:      "test-1",
 		DisplayName: "Test",
-		Stimulus: models.TestStimulus{
+		Stimulus: models.TaskStimulus{
 			Message: "Test",
 		},
 	}
@@ -99,7 +231,7 @@ func TestCacheKey_DifferentModelChangesKey(t *testing.T) {
 }
 
 func TestCacheKey_DifferentSkillPathsChangesKey(t *testing.T) {
-	spec1 := &models.BenchmarkSpec{
+	spec1 := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},
 		SkillName:    "skill",
 		Config: models.Config{
@@ -110,7 +242,7 @@ func TestCacheKey_DifferentSkillPathsChangesKey(t *testing.T) {
 		},
 	}
 
-	spec2 := &models.BenchmarkSpec{
+	spec2 := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},
 		SkillName:    "skill",
 		Config: models.Config{
@@ -124,7 +256,7 @@ func TestCacheKey_DifferentSkillPathsChangesKey(t *testing.T) {
 	task := &models.TestCase{
 		TestID:      "test-1",
 		DisplayName: "Test",
-		Stimulus: models.TestStimulus{
+		Stimulus: models.TaskStimulus{
 			Message: "Test",
 		},
 	}
@@ -138,8 +270,63 @@ func TestCacheKey_DifferentSkillPathsChangesKey(t *testing.T) {
 	assert.NotEqual(t, key1, key2, "with-skills and without-skills runs must have different cache keys")
 }
 
+func TestCacheKey_TriggerSkillRoutingChangesKey(t *testing.T) {
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "test"},
+		SkillName:    "skill",
+		Config: models.Config{
+			ModelID:    "gpt-4",
+			EngineType: "copilot-sdk",
+			TimeoutSec: 300,
+		},
+	}
+	task := &models.TestCase{
+		TestID:      "test-1",
+		DisplayName: "Test",
+		Stimulus:    models.TaskStimulus{Message: "Test"},
+	}
+
+	withoutRouting, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+
+	spec.Config.TriggerSkillRouting = true
+	withRouting, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+
+	assert.NotEqual(t, withoutRouting, withRouting)
+}
+
+func TestCacheKey_UserInputResponsesChangeKey(t *testing.T) {
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "test"},
+		Config:       models.Config{ModelID: "gpt-4", EngineType: "copilot-sdk", TimeoutSec: 300},
+	}
+	answer, other := "staging", "prod"
+	variants := []*[]models.UserInputResponseConfig{
+		nil,
+		{},
+		{{Answer: &answer}},
+		{{Question: "Deploy where.*", Answer: &answer}},
+		{{Question: "Deploy where.*", Answer: &other}},
+		{{Question: "Deploy", Answer: &answer}},
+	}
+	seen := make(map[string]int, len(variants))
+	for i, responses := range variants {
+		task := &models.TestCase{TestID: "test-1", Stimulus: models.TaskStimulus{Message: "Test"}, UserInputResponses: responses}
+		key, err := CacheKey(spec, task, "")
+		require.NoError(t, err)
+		repeat, err := CacheKey(spec, task, "")
+		require.NoError(t, err)
+		require.Equal(t, key, repeat)
+		if previous, ok := seen[key]; ok {
+			t.Fatalf("user_input_responses variant %d reused the cache key of variant %d", i, previous)
+		}
+		seen[key] = i
+	}
+}
+
 func TestCacheKey_DifferentFixturesChangesKey(t *testing.T) {
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},
 		SkillName:    "skill",
 		Config: models.Config{
@@ -152,7 +339,7 @@ func TestCacheKey_DifferentFixturesChangesKey(t *testing.T) {
 	task := &models.TestCase{
 		TestID:      "test-1",
 		DisplayName: "Test",
-		Stimulus: models.TestStimulus{
+		Stimulus: models.TaskStimulus{
 			Message: "Test",
 			Resources: []models.ResourceRef{
 				{Location: "file1.txt"},
@@ -314,7 +501,7 @@ func TestHasNonDeterministicGraders(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			spec := &models.BenchmarkSpec{
+			spec := &models.EvalSpec{
 				Graders: tt.graders,
 			}
 			result := HasNonDeterministicGraders(spec)
@@ -323,8 +510,39 @@ func TestHasNonDeterministicGraders(t *testing.T) {
 	}
 }
 
+func TestHasNonDeterministicTaskGraders(t *testing.T) {
+	tests := []struct {
+		name     string
+		task     *models.TestCase
+		expected bool
+	}{
+		{name: "nil task", expected: false},
+		{name: "no task graders", task: &models.TestCase{}, expected: false},
+		{
+			name: "deterministic task grader",
+			task: &models.TestCase{Validators: []models.ValidatorInline{{Kind: models.GraderKindText}}},
+		},
+		{
+			name:     "prompt task grader",
+			task:     &models.TestCase{Validators: []models.ValidatorInline{{Kind: models.GraderKindPrompt}}},
+			expected: true,
+		},
+		{
+			name:     "behavior checkpoint grader",
+			task:     &models.TestCase{Checkpoints: []models.Checkpoint{{Graders: []models.ValidatorInline{{Kind: models.GraderKindBehavior}}}}},
+			expected: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, HasNonDeterministicTaskGraders(tt.task))
+		})
+	}
+}
+
 func TestCacheKey_FixtureOrdering(t *testing.T) {
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},
 		SkillName:    "skill",
 		Config: models.Config{
@@ -338,7 +556,7 @@ func TestCacheKey_FixtureOrdering(t *testing.T) {
 	// because the task structure itself is different. This is acceptable.
 	task1 := &models.TestCase{
 		TestID: "test-1",
-		Stimulus: models.TestStimulus{
+		Stimulus: models.TaskStimulus{
 			Message: "Test",
 			Resources: []models.ResourceRef{
 				{Location: "b.txt"},
@@ -350,7 +568,7 @@ func TestCacheKey_FixtureOrdering(t *testing.T) {
 
 	task2 := &models.TestCase{
 		TestID: "test-1",
-		Stimulus: models.TestStimulus{
+		Stimulus: models.TaskStimulus{
 			Message: "Test",
 			Resources: []models.ResourceRef{
 				{Location: "a.txt"},
@@ -376,7 +594,7 @@ func TestCacheKey_FixtureOrdering(t *testing.T) {
 }
 
 func TestCacheKey_MissingFixtures(t *testing.T) {
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},
 		SkillName:    "skill",
 		Config: models.Config{
@@ -388,7 +606,7 @@ func TestCacheKey_MissingFixtures(t *testing.T) {
 
 	task := &models.TestCase{
 		TestID: "test-1",
-		Stimulus: models.TestStimulus{
+		Stimulus: models.TaskStimulus{
 			Message: "Test",
 			Resources: []models.ResourceRef{
 				{Location: "nonexistent.txt"},
@@ -405,31 +623,31 @@ func TestCacheKey_MissingFixtures(t *testing.T) {
 }
 
 func TestCacheKey_DifferentRunsPerTaskChangesKey(t *testing.T) {
-	spec1 := &models.BenchmarkSpec{
+	spec1 := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},
 		SkillName:    "skill",
 		Config: models.Config{
-			ModelID:     "gpt-4",
-			EngineType:  "copilot-sdk",
-			TimeoutSec:  300,
-			RunsPerTest: 3,
+			ModelID:       "gpt-4",
+			EngineType:    "copilot-sdk",
+			TimeoutSec:    300,
+			TrialsPerTask: 3,
 		},
 	}
 
-	spec2 := &models.BenchmarkSpec{
+	spec2 := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},
 		SkillName:    "skill",
 		Config: models.Config{
-			ModelID:     "gpt-4",
-			EngineType:  "copilot-sdk",
-			TimeoutSec:  300,
-			RunsPerTest: 5, // Different runs
+			ModelID:       "gpt-4",
+			EngineType:    "copilot-sdk",
+			TimeoutSec:    300,
+			TrialsPerTask: 5, // Different runs
 		},
 	}
 
 	task := &models.TestCase{
 		TestID: "test-1",
-		Stimulus: models.TestStimulus{
+		Stimulus: models.TaskStimulus{
 			Message: "Test",
 		},
 	}
@@ -445,31 +663,31 @@ func TestCacheKey_DifferentRunsPerTaskChangesKey(t *testing.T) {
 
 func TestCacheKey_NoHashCollision(t *testing.T) {
 	// Test that field delimiters prevent hash collisions
-	spec1 := &models.BenchmarkSpec{
+	spec1 := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "ab"},
 		SkillName:    "cd",
 		Config: models.Config{
-			ModelID:     "gpt-4",
-			EngineType:  "copilot-sdk",
-			TimeoutSec:  300,
-			RunsPerTest: 1,
+			ModelID:       "gpt-4",
+			EngineType:    "copilot-sdk",
+			TimeoutSec:    300,
+			TrialsPerTask: 1,
 		},
 	}
 
-	spec2 := &models.BenchmarkSpec{
+	spec2 := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "abc"},
 		SkillName:    "d",
 		Config: models.Config{
-			ModelID:     "gpt-4",
-			EngineType:  "copilot-sdk",
-			TimeoutSec:  300,
-			RunsPerTest: 1,
+			ModelID:       "gpt-4",
+			EngineType:    "copilot-sdk",
+			TimeoutSec:    300,
+			TrialsPerTask: 1,
 		},
 	}
 
 	task := &models.TestCase{
 		TestID: "test-1",
-		Stimulus: models.TestStimulus{
+		Stimulus: models.TaskStimulus{
 			Message: "Test",
 		},
 	}

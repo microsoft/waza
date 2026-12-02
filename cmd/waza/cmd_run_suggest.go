@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	waza "github.com/microsoft/waza"
+	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/dataset"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
-	"github.com/microsoft/waza/internal/template"
 	"github.com/microsoft/waza/internal/transcript"
 	"github.com/microsoft/waza/internal/utils"
 	"gopkg.in/yaml.v3"
@@ -41,7 +41,7 @@ var (
 func generateEvalAnalysis(
 	ctx context.Context,
 	engine execution.AgentEngine,
-	spec *models.BenchmarkSpec,
+	spec *models.EvalSpec,
 	specPath string,
 	outcome *models.EvaluationOutcome,
 	triggerResults []models.TriggerResult,
@@ -69,17 +69,18 @@ func generateEvalAnalysis(
 	}
 
 	if spec.Config.EngineType != "copilot-sdk" {
-		return generateFakeSuggestionReport(spec, len(failingTests), len(failedTriggers)), nil
+		return generateFakeSuggestionReport(spec, len(failingTests), failedTriggers), nil
 	}
 
 	resources := loadSkillResources(resolvedSkillPaths)
 	prompt := buildRunAnalysisPrompt(spec, failingTests, failedTriggers, testDefinitions)
-	res, err := engine.Execute(ctx, &execution.ExecutionRequest{
+	execCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	res, err := execution.ExecuteRecorded(execCtx, engine, &execution.ExecutionRequest{
 		Message:    prompt,
-		Timeout:    120 * time.Second,
 		SkillPaths: resolvedSkillPaths,
 		Resources:  resources,
 	})
+	cancel()
 	if err != nil {
 		return "", fmt.Errorf("getting Copilot suggestions: %w", err)
 	}
@@ -97,9 +98,10 @@ func generateEvalAnalysis(
 }
 
 func buildNoSuggestionsError(res *execution.ExecutionResponse) error {
-	trace := extractCopilotTrace(transcript.BuildFromSessionEvents(res.Events))
+	sdkEvents := copilotevents.ToSDK(res.Events)
+	trace := extractCopilotTrace(transcript.BuildFromSessionEvents(sdkEvents))
 	if len(trace) == 0 {
-		trace = summarizeSessionEventTypes(res.Events)
+		trace = summarizeSessionEventTypes(sdkEvents)
 	}
 	if len(trace) == 0 {
 		return errors.New("no suggestions from Copilot (no session events captured)")
@@ -117,28 +119,51 @@ func summarizeSessionEventTypes(events []copilot.SessionEvent) []string {
 	}
 	lines := make([]string, 0, len(events))
 	for i, evt := range events {
-		lines = append(lines, fmt.Sprintf("event[%d]: %s", i+1, evt.Type))
+		lines = append(lines, fmt.Sprintf("event[%d]: %s", i+1, evt.Type()))
 	}
 	return lines
 }
 
-func generateFakeSuggestionReport(spec *models.BenchmarkSpec, failedTests, failedTriggers int) string {
-	totalFailures := failedTests + failedTriggers
+func generateFakeSuggestionReport(spec *models.EvalSpec, failedTests int, failedTriggers []models.TriggerResult) string {
+	// Errored probes are inconclusive, not observed routing mismatches.
+	var routingFailures int
+	var erroredProbes []models.TriggerResult
+	for _, tr := range failedTriggers {
+		if strings.TrimSpace(tr.ErrorMsg) != "" {
+			erroredProbes = append(erroredProbes, tr)
+		} else {
+			routingFailures++
+		}
+	}
+
 	var b strings.Builder
+	step := 0
+	nextStep := func() int {
+		step++
+		return step
+	}
 
 	fmt.Fprintf(&b, "_Deterministic mock suggestion report (engine: `%s`)._\n\n", spec.Config.EngineType)
-	fmt.Fprintf(&b, "1. Focus on resolving the %d failing case(s) from this run before broad skill changes.\n", totalFailures)
-	if failedTests > 0 {
-		fmt.Fprintf(&b, "2. Start with failing benchmark tasks (%d), aligning skill instructions to grader criteria and observed model/tool behavior.\n", failedTests)
+	if totalFailures := failedTests + routingFailures; totalFailures > 0 {
+		fmt.Fprintf(&b, "%d. Focus on resolving the %d failing case(s) from this run before broad skill changes.\n", nextStep(), totalFailures)
 	}
-	if failedTriggers > 0 {
-		fmt.Fprintf(&b, "3. Fix trigger routing for the %d failed trigger prompt(s), ensuring expected invoke/do-not-invoke behavior is explicit in the skill.\n", failedTriggers)
+	if failedTests > 0 {
+		fmt.Fprintf(&b, "%d. Start with failing benchmark tasks (%d), aligning skill instructions to grader criteria and observed model/tool behavior.\n", nextStep(), failedTests)
+	}
+	if routingFailures > 0 {
+		fmt.Fprintf(&b, "%d. Fix trigger routing for the %d failed trigger prompt(s), ensuring expected invoke/do-not-invoke behavior is explicit in the skill.\n", nextStep(), routingFailures)
+	}
+	if len(erroredProbes) > 0 {
+		fmt.Fprintf(&b, "%d. Resolve the %d inconclusive trigger probe(s) that ended with an error before drawing routing conclusions:\n", nextStep(), len(erroredProbes))
+		for _, tr := range erroredProbes {
+			fmt.Fprintf(&b, "   - Prompt %q: %s\n", truncateForPrompt(tr.Prompt, maxSuggestionErrorLen), truncateForPrompt(strings.TrimSpace(tr.ErrorMsg), maxSuggestionErrorLen))
+		}
 	}
 
 	return b.String()
 }
 
-func resolveSuggestionSkillPaths(spec *models.BenchmarkSpec, specPath string) []string {
+func resolveSuggestionSkillPaths(spec *models.EvalSpec, specPath string) []string {
 	specDir := filepath.Dir(specPath)
 	paths := utils.ResolvePaths(spec.Config.SkillPaths, specDir)
 	paths = append(paths, specDir)
@@ -157,7 +182,7 @@ func resolveSuggestionSkillPaths(spec *models.BenchmarkSpec, specPath string) []
 	return unique
 }
 
-func resolveEvaluatedSkillDirs(spec *models.BenchmarkSpec, specDir string, resolvedPaths []string) []string {
+func resolveEvaluatedSkillDirs(spec *models.EvalSpec, specDir string, resolvedPaths []string) []string {
 	if spec == nil || strings.TrimSpace(spec.SkillName) == "" {
 		return nil
 	}
@@ -245,7 +270,7 @@ func loadSkillResources(paths []string) []execution.ResourceFile {
 			seen[rel] = true
 			resources = append(resources, execution.ResourceFile{
 				Path:    rel,
-				Content: string(content),
+				Content: content,
 			})
 			return nil
 		})
@@ -277,7 +302,7 @@ func isTextFile(name string) bool {
 }
 
 func buildRunAnalysisPrompt(
-	spec *models.BenchmarkSpec,
+	spec *models.EvalSpec,
 	failingTests []models.TestOutcome,
 	failedTriggers []models.TriggerResult,
 	testDefinitions map[string]string,
@@ -294,7 +319,7 @@ func buildRunAnalysisPrompt(
 // buildGraderDocsSection collects grader types from the spec and from failed
 // test outcomes, then returns the embedded documentation for each type so the
 // suggestion model understands how graders work and how to fix failures.
-func buildGraderDocsSection(spec *models.BenchmarkSpec, failingTests []models.TestOutcome) string {
+func buildGraderDocsSection(spec *models.EvalSpec, failingTests []models.TestOutcome) string {
 	kinds := collectFailedGraderKinds(spec, failingTests)
 	if len(kinds) == 0 {
 		return ""
@@ -325,7 +350,7 @@ func buildGraderDocsSection(spec *models.BenchmarkSpec, failingTests []models.Te
 
 // collectFailedGraderKinds returns the set of grader kind strings from the
 // spec's global graders and from any failed grader results in test outcomes.
-func collectFailedGraderKinds(spec *models.BenchmarkSpec, failingTests []models.TestOutcome) map[string]bool {
+func collectFailedGraderKinds(spec *models.EvalSpec, failingTests []models.TestOutcome) map[string]bool {
 	kinds := make(map[string]bool)
 
 	// Include global graders from the spec.
@@ -350,7 +375,7 @@ func collectFailedGraderKinds(spec *models.BenchmarkSpec, failingTests []models.
 }
 
 func buildFailingTestEvidence(
-	spec *models.BenchmarkSpec,
+	spec *models.EvalSpec,
 	failingTests []models.TestOutcome,
 	testDefinitions map[string]string,
 ) string {
@@ -419,15 +444,16 @@ func buildFailedTriggerEvidence(failedTriggers []models.TriggerResult) string {
 	var b strings.Builder
 	for _, tr := range failedTriggers {
 		fmt.Fprintf(&b, "### Prompt: %q\n", tr.Prompt)
-		actual := ""
-		expected := " not"
-		if tr.ShouldTrigger {
-			actual = " not"
-			expected = ""
-		}
-		fmt.Fprintf(&b, "Given this prompt the agent should%s have used the skill, however it did%s.\n", expected, actual)
 		if tr.ErrorMsg != "" {
-			fmt.Fprintf(&b, "The agent returned this error: %q\n", truncateForPrompt(tr.ErrorMsg, maxSuggestionErrorLen))
+			fmt.Fprintf(&b, "This probe was inconclusive because it ended with an error, so its trigger result is not an observed classification. Error: %q\n", truncateForPrompt(tr.ErrorMsg, maxSuggestionErrorLen))
+		} else {
+			actual := ""
+			expected := " not"
+			if tr.ShouldTrigger {
+				actual = " not"
+				expected = ""
+			}
+			fmt.Fprintf(&b, "Given this prompt the agent should%s have used the skill, however it did%s.\n", expected, actual)
 		}
 
 		trace := extractCopilotTrace(tr.Transcript)
@@ -464,7 +490,7 @@ func selectFailedTriggerResults(results []models.TriggerResult) []models.Trigger
 	return failed
 }
 
-func loadTestDefinitionYAML(spec *models.BenchmarkSpec, specPath string) (map[string]string, error) {
+func loadTestDefinitionYAML(spec *models.EvalSpec, specPath string) (map[string]string, error) {
 	testCases, err := loadTestCases(spec, specPath)
 	if err != nil {
 		return nil, err
@@ -487,14 +513,14 @@ func loadTestDefinitionYAML(spec *models.BenchmarkSpec, specPath string) (map[st
 	return defs, nil
 }
 
-func loadTestCases(spec *models.BenchmarkSpec, specPath string) ([]*models.TestCase, error) {
+func loadTestCases(spec *models.EvalSpec, specPath string) ([]*models.TestCase, error) {
 	if spec.TasksFrom != "" {
 		return loadTestCasesFromCSV(spec, specPath)
 	}
 	return loadTestCasesFromFiles(spec, specPath)
 }
 
-func loadTestCasesFromFiles(spec *models.BenchmarkSpec, specPath string) ([]*models.TestCase, error) {
+func loadTestCasesFromFiles(spec *models.EvalSpec, specPath string) ([]*models.TestCase, error) {
 	specDir := filepath.Dir(specPath)
 	testFiles := make([]string, 0)
 	for _, pattern := range spec.Tasks {
@@ -516,6 +542,9 @@ func loadTestCasesFromFiles(spec *models.BenchmarkSpec, specPath string) ([]*mod
 		if err != nil {
 			return nil, fmt.Errorf("failed to load test case %s: %w", path, err)
 		}
+		if err := tc.ValidateForExecutor(spec.Config.EngineType); err != nil {
+			return nil, fmt.Errorf("invalid test case %s: %w", path, err)
+		}
 		if tc.Active == nil || *tc.Active {
 			testCases = append(testCases, tc)
 		}
@@ -523,98 +552,8 @@ func loadTestCasesFromFiles(spec *models.BenchmarkSpec, specPath string) ([]*mod
 	return testCases, nil
 }
 
-func loadTestCasesFromCSV(spec *models.BenchmarkSpec, specPath string) ([]*models.TestCase, error) {
-	specDir := filepath.Dir(specPath)
-	csvPath := spec.TasksFrom
-	if !filepath.IsAbs(csvPath) {
-		csvPath = filepath.Join(specDir, csvPath)
-	}
-
-	absSpecDir, err := filepath.Abs(specDir)
-	if err != nil {
-		return nil, fmt.Errorf("resolving spec directory: %w", err)
-	}
-	absCSVPath, err := filepath.Abs(csvPath)
-	if err != nil {
-		return nil, fmt.Errorf("resolving CSV path: %w", err)
-	}
-	if !strings.HasPrefix(absCSVPath, absSpecDir+string(filepath.Separator)) {
-		return nil, fmt.Errorf("tasks_from path %q escapes spec directory", spec.TasksFrom)
-	}
-
-	var rows []dataset.Row
-	if spec.Range != [2]int{} {
-		if spec.Range[0] <= 0 || spec.Range[1] <= 0 {
-			return nil, fmt.Errorf("invalid range: both values must be > 0, got [%d, %d]", spec.Range[0], spec.Range[1])
-		}
-		if spec.Range[0] > spec.Range[1] {
-			return nil, fmt.Errorf("invalid range: start (%d) must be <= end (%d)", spec.Range[0], spec.Range[1])
-		}
-		rows, err = dataset.LoadCSVRange(csvPath, spec.Range[0], spec.Range[1])
-	} else {
-		rows, err = dataset.LoadCSV(csvPath)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("loading CSV dataset: %w", err)
-	}
-
-	now := time.Now()
-	baseCtx := &template.Context{
-		JobID:     fmt.Sprintf("run-%d", now.Unix()),
-		Timestamp: now.Format(time.RFC3339),
-		Vars:      make(map[string]string),
-	}
-	for k, v := range spec.Inputs {
-		baseCtx.Vars[k] = v
-	}
-
-	testCases := make([]*models.TestCase, 0, len(rows))
-	for i, row := range rows {
-		rowNum := i + 1
-		testID := fmt.Sprintf("row-%d", rowNum)
-		if v, ok := row["id"]; ok && v != "" {
-			testID = v
-		} else if v, ok := row["name"]; ok && v != "" {
-			testID = v
-		}
-
-		displayName := fmt.Sprintf("row-%d", rowNum)
-		if v, ok := row["name"]; ok && v != "" {
-			displayName = v
-		}
-
-		rowCtx := &template.Context{
-			JobID:     baseCtx.JobID,
-			TaskName:  displayName,
-			Iteration: 0,
-			Attempt:   0,
-			Timestamp: baseCtx.Timestamp,
-			Vars:      make(map[string]string),
-		}
-		for k, v := range spec.Inputs {
-			rowCtx.Vars[k] = v
-		}
-		for k, v := range row {
-			rowCtx.Vars[k] = v
-		}
-
-		prompt := row["prompt"]
-		if strings.Contains(prompt, "{{") {
-			prompt, err = template.Render(prompt, rowCtx)
-			if err != nil {
-				return nil, fmt.Errorf("resolving prompt template for row %d: %w", rowNum, err)
-			}
-		}
-
-		testCases = append(testCases, &models.TestCase{
-			TestID:      testID,
-			DisplayName: displayName,
-			Stimulus: models.TestStimulus{
-				Message: prompt,
-			},
-		})
-	}
-	return testCases, nil
+func loadTestCasesFromCSV(spec *models.EvalSpec, specPath string) ([]*models.TestCase, error) {
+	return dataset.LoadTasks(spec, filepath.Dir(specPath), time.Now())
 }
 
 func extractCopilotTrace(transcript []models.TranscriptEvent) []string {
@@ -623,59 +562,80 @@ func extractCopilotTrace(transcript []models.TranscriptEvent) []string {
 	}
 
 	lines := make([]string, 0, len(transcript))
+	toolNames := map[string]string{}
 	for _, evt := range transcript {
-		switch evt.Type {
-		case copilot.AssistantMessage:
-			if evt.Data.Content == nil {
+		switch evt.Type() {
+		case copilot.SessionEventTypeAssistantMessage:
+			content, ok := copilotevents.Content(evt.SessionEvent)
+			if !ok {
 				continue
 			}
-			msg := compactWhitespace(*evt.Data.Content)
+			msg := compactWhitespace(content)
 			if msg == "" {
 				continue
 			}
 			lines = append(lines, "agent: "+truncateForPrompt(msg, maxSuggestionTraceEntryLen))
-		case copilot.SkillInvoked:
-			if evt.Data.Message != nil {
-				msg := compactWhitespace(*evt.Data.Message)
+		case copilot.SessionEventTypeSkillInvoked:
+			if skill, ok := copilotevents.SkillInvoked(evt.SessionEvent); ok {
+				msg := compactWhitespace(skill.Name)
+				if msg == "" {
+					msg = compactWhitespace(skill.Path)
+				}
 				if msg != "" {
 					lines = append(lines, "skill invoked: "+truncateForPrompt(msg, maxSuggestionTraceEntryLen))
 				}
 			}
-		case copilot.ToolExecutionStart:
-			name := derefOr(evt.Data.ToolName, "<unknown>")
-			args := marshalForPrompt(evt.Data.Arguments, maxSuggestionToolSummaryLen)
+		case copilot.SessionEventTypeToolExecutionStart:
+			start, ok := copilotevents.ToolStart(evt.SessionEvent)
+			if !ok {
+				continue
+			}
+			name := start.ToolName
+			if name == "" {
+				name = "<unknown>"
+			}
+			if start.ToolCallID != "" {
+				toolNames[start.ToolCallID] = name
+			}
+			args := marshalForPrompt(start.Arguments, maxSuggestionToolSummaryLen)
 			if args == "" {
 				lines = append(lines, fmt.Sprintf("tool start: %s", name))
 				continue
 			}
 			lines = append(lines, fmt.Sprintf("tool start: %s args=%s", name, args))
-		case copilot.ToolExecutionComplete, copilot.ToolExecutionPartialResult:
+		case copilot.SessionEventTypeToolExecutionComplete:
+			complete, ok := copilotevents.ToolComplete(evt.SessionEvent)
+			if !ok {
+				continue
+			}
 			parts := []string{"tool result:"}
-			if evt.Data.ToolName != nil {
-				parts = append(parts, "tool="+*evt.Data.ToolName)
+			if name := toolNames[complete.ToolCallID]; name != "" {
+				parts = append(parts, "tool="+name)
 			}
-			if evt.Data.Success != nil {
-				parts = append(parts, fmt.Sprintf("success=%t", *evt.Data.Success))
-			}
-			if evt.Data.Message != nil {
-				msg := compactWhitespace(*evt.Data.Message)
-				if msg != "" {
-					parts = append(parts, "message="+truncateForPrompt(msg, maxSuggestionToolSummaryLen))
-				}
-			}
-			if result := marshalForPrompt(evt.Data.Result, maxSuggestionToolSummaryLen); result != "" {
+			parts = append(parts, fmt.Sprintf("success=%t", complete.Success))
+			if result := marshalForPrompt(complete.Result, maxSuggestionToolSummaryLen); result != "" {
 				parts = append(parts, "result="+result)
 			}
 			lines = append(lines, strings.Join(parts, " "))
-		case copilot.ToolUserRequested:
-			if evt.Data.Message == nil {
+		case copilot.SessionEventTypeToolShellOutput, "tool.execution_partial_result":
+			output, _, ok := copilotevents.ToolOutput(evt.SessionEvent)
+			if !ok {
 				continue
 			}
-			msg := compactWhitespace(*evt.Data.Message)
-			if msg == "" {
+			text := compactWhitespace(output)
+			if text == "" {
 				continue
 			}
-			lines = append(lines, "tool user request: "+truncateForPrompt(msg, maxSuggestionTraceEntryLen))
+			lines = append(lines, "tool partial result: "+truncateForPrompt(text, maxSuggestionTraceEntryLen))
+		case copilot.SessionEventTypeToolUserRequested:
+			request, ok := copilotevents.ToolUserRequested(evt.SessionEvent)
+			if !ok {
+				continue
+			}
+			msg := compactWhitespace(request.ToolName)
+			if msg != "" {
+				lines = append(lines, "tool user request: "+truncateForPrompt(msg, maxSuggestionTraceEntryLen))
+			}
 		}
 	}
 
@@ -736,13 +696,6 @@ func truncateForPrompt(s string, maxLen int) string {
 	return string(runes[:maxLen]) + "..."
 }
 
-func derefOr(value *string, fallback string) string {
-	if value == nil || strings.TrimSpace(*value) == "" {
-		return fallback
-	}
-	return *value
-}
-
 func displaySuggestionReport(w io.Writer, modelID, report string) {
 	//nolint:errcheck
 	_, _ = fmt.Fprintln(w)
@@ -762,7 +715,7 @@ func writeSuggestionTranscript(prompt string, res *execution.ExecutionResponse) 
 	}
 
 	now := time.Now()
-	events := transcript.BuildFromSessionEvents(res.Events)
+	events := transcript.BuildFromSessionEvents(copilotevents.ToSDK(res.Events))
 
 	status := models.StatusPassed
 	if res.FinalOutput == "" || !res.Success {

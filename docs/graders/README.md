@@ -26,6 +26,7 @@ Graders evaluate skill execution and produce scores. Each grader returns:
 - [`prompt` - LLM-Based Evaluation](prompt.md)
 - [`script` - External Script Grader (not implemented)](script.md)
 - [`skill_invocation` - Skill Invocation Sequence Validation](skill_invocation.md)
+- [`trigger` - Trigger Heuristic Grader](trigger.md)
 - [`text` - Pattern Matching Grader](text.md)
 - [`tool_calls` - Tool Usage Grader (not implemented)](tool_calls.md)
 - [`tool_constraint` - Tool Usage Constraint Grader](tool_constraint.md)
@@ -83,7 +84,7 @@ graders:
 - Complex pattern matching or analysis
 - Integration with external services
 
-The program grader passes agent output via stdin and the workspace directory via the `WAZA_WORKSPACE_DIR` environment variable. Exit code 0 means pass, non-zero means fail. See the [program grader docs](program.md) for details.
+The program grader passes agent output via stdin and the workspace directory via `WAZA_WORKSPACE_DIR`. In **v0.40.0**, `WAZA_GRADING_CONTEXT` also identifies a JSON file with recorded grading evidence; published `v0.39.1` does not provide it. Exit code 0 means pass, non-zero means fail. See the [program grader docs](program.md) for details.
 
 ## Azure ML Evaluator Integration
 
@@ -352,6 +353,16 @@ When a prompt fails to execute (engine error), it counts as an incorrect
 classification — a false negative for should-trigger prompts or a false positive
 for should-not-trigger prompts. The error count is reported separately so you can
 distinguish engine failures from genuine misclassifications.
+
+Execution failures include engine responses that report an unsuccessful
+execution (for example, a failed send or a timeout) without returning a Go
+error. Such a probe is never recorded as an observed true negative or true
+positive. Its result carries the response diagnostic in `error_msg`, and keeps
+any observed output, transcript, tool calls, and session ID. The expected
+cancellation after the target skill is invoked remains a successful
+observation. Errors still affect the run outcome only through the
+`trigger_accuracy` threshold; a separate strict error gate is tracked in
+[#1026](https://github.com/microsoft/waza/issues/1026).
 
 ## Creating Custom Graders
 

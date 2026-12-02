@@ -1,15 +1,58 @@
 package suggest
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	waza "github.com/microsoft/waza"
+	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/skill"
 	"github.com/stretchr/testify/require"
 )
+
+type generateTestEngine struct {
+	responses []*execution.ExecutionResponse
+	callIdx   int
+}
+
+func (e *generateTestEngine) Initialize(context.Context) error { return nil }
+
+func (e *generateTestEngine) Execute(context.Context, *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	if len(e.responses) == 0 {
+		return nil, errors.New("no engine responses configured")
+	}
+	idx := e.callIdx
+	e.callIdx++
+	if idx < len(e.responses) {
+		return e.responses[idx], nil
+	}
+	return e.responses[len(e.responses)-1], nil
+}
+
+func (e *generateTestEngine) Shutdown(context.Context) error { return nil }
+
+func (e *generateTestEngine) SessionUsage(string) *models.UsageStats { return nil }
+
+func writeGenerateSkill(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	raw := `---
+name: suggest-skill
+description: "Useful skill. USE FOR: summarize. DO NOT USE FOR: deploy."
+---
+
+# Suggest Skill
+
+Summarize things.
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(raw), 0o644))
+	return dir
+}
 
 func TestBuildPromptIncludesSkillMetadata(t *testing.T) {
 	raw := `---
@@ -127,6 +170,35 @@ func TestLoadGraderDocsFromEmbeddedFS(t *testing.T) {
 	require.Equal(t, "", docs2)
 }
 
+func TestGenerateSurfacesGraderSelectionEngineError(t *testing.T) {
+	engine := &generateTestEngine{responses: []*execution.ExecutionResponse{
+		{Success: false, ErrorMsg: "upstream rejected grader selection"},
+	}}
+
+	_, err := Generate(context.Background(), engine, Options{
+		SkillPath:  writeGenerateSkill(t),
+		GraderDocs: waza.GraderDocsFS,
+	})
+
+	require.ErrorContains(t, err, "grader selection: engine execution failed: upstream rejected grader selection")
+	require.NotContains(t, err.Error(), "parsing suggest response")
+}
+
+func TestGenerateSurfacesImplementationEngineError(t *testing.T) {
+	engine := &generateTestEngine{responses: []*execution.ExecutionResponse{
+		{Success: true, FinalOutput: "graders:\n  - text\n"},
+		{Success: false, ErrorMsg: "upstream rejected implementation request"},
+	}}
+
+	_, err := Generate(context.Background(), engine, Options{
+		SkillPath:  writeGenerateSkill(t),
+		GraderDocs: waza.GraderDocsFS,
+	})
+
+	require.ErrorContains(t, err, "getting suggestions: engine execution failed: upstream rejected implementation request")
+	require.NotContains(t, err.Error(), "parsing suggest response")
+}
+
 func TestParseResponseStructuredYAML(t *testing.T) {
 	resp := "```yaml\neval_yaml: |\n  name: generated-eval\n  description: generated\n  skill: sample\n  version: \"1.0\"\n  config:\n    trials_per_task: 1\n    timeout_seconds: 120\n    parallel: false\n    executor: mock\n    model: test\n  graders:\n    - type: code\n      name: has_output\n      config:\n        assertions:\n          - \\\"len(output) > 0\\\"\n  metrics:\n    - name: completion\n      weight: 1.0\n      threshold: 0.8\n  tasks:\n    - \"tasks/*.yaml\"\ntasks:\n  - path: tasks/basic.yaml\n    content: |\n      id: basic-001\n      name: Basic\n      inputs:\n        prompt: \"hello\"\nfixtures:\n  - path: fixtures/sample.txt\n    content: |\n      sample\n```"
 
@@ -140,6 +212,11 @@ func TestParseResponseStructuredYAML(t *testing.T) {
 func TestParseResponseInvalid(t *testing.T) {
 	_, err := ParseResponse("not valid yaml")
 	require.Error(t, err)
+}
+
+func TestParseResponseEmpty(t *testing.T) {
+	_, err := ParseResponse("")
+	require.ErrorContains(t, err, "empty suggest response")
 }
 
 // TestParseResponseRejectsBareStringGraders verifies that grader entries
@@ -173,7 +250,7 @@ func TestParseResponseRejectsBareStringGraders(t *testing.T) {
 }
 
 // TestEvalYAMLRoundTrip verifies that valid eval YAML can be marshaled and
-// then unmarshalled back into a BenchmarkSpec without loss.
+// then unmarshaled back into a EvalSpec without loss.
 func TestEvalYAMLRoundTrip(t *testing.T) {
 	evalYAML := `name: roundtrip-eval
 description: test round-trip
@@ -189,7 +266,7 @@ graders:
   - type: text
     name: check_keywords
     config:
-      must_include:
+      contains:
         - hello
   - type: skill_invocation
     name: skill_was_invoked
@@ -284,7 +361,7 @@ metrics:
 tasks:
   - "tasks/*.yaml"`,
 		Tasks: []GeneratedFile{
-			{Path: "tasks/basic.yaml", Content: "id: basic-001\nname: Basic\ninputs:\n  prompt: \"hello\""},
+			{Path: "tasks/basic.yaml", Content: "id: basic-001\nname: Basic\ninputs:\n  prompt: \"hello\"", Confidence: 0.8, Rationale: "matches USE FOR"},
 		},
 		Fixtures: []GeneratedFile{
 			{Path: "fixtures/sample.txt", Content: "sample"},
@@ -292,7 +369,7 @@ tasks:
 	}
 
 	outDir := t.TempDir()
-	written, err := s.WriteToDir(outDir)
+	written, err := s.WriteToDir(outDir, WriteOptions{})
 	require.NoError(t, err)
 	require.Len(t, written, 3)
 
@@ -303,4 +380,38 @@ tasks:
 	taskData, err := os.ReadFile(filepath.Join(outDir, "tasks", "basic.yaml"))
 	require.NoError(t, err)
 	require.True(t, strings.Contains(string(taskData), "id: basic-001"))
+}
+
+func TestValidateInvalidConfigFields(t *testing.T) {
+	invalidEvalYAML := `name: bad-eval
+description: has unknown field
+skill: test-skill
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 120
+  executor: mock
+  model: test
+  unknown_field: should cause error
+`
+	err := validateEvalYAML(invalidEvalYAML)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown_field")
+}
+
+func TestValidateInvalidEvalSpecFields(t *testing.T) {
+	invalidEvalYAML := `name: bad-eval
+description: has unknown field
+skill: test-skill
+version: "1.0"
+unknown_field: should cause error
+config:
+  trials_per_task: 1
+  timeout_seconds: 120
+  executor: mock
+  model: test
+`
+	err := validateEvalYAML(invalidEvalYAML)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown_field")
 }

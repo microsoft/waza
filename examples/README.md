@@ -57,6 +57,75 @@ See [ci/README.md](./ci/README.md) for integration instructions.
 
 ---
 
+### 4. [custom-agent](./custom-agent/)
+**Purpose**: Evaluate a VS Code custom agent (`.agent.md`) with automatic tool constraint validation
+
+**Demonstrates**:
+- Targeting a `.agent.md` file instead of `SKILL.md`
+- Auto-injected `tool_constraint` grader from agent frontmatter
+- Security-focused agent evaluation tasks
+
+**Quick Start**:
+```bash
+waza run examples/custom-agent/eval.yaml --context-dir examples/custom-agent/fixtures -v
+```
+
+---
+
+### 5. [required-skills-demo](./required-skills-demo/)
+**Purpose**: Demonstrate `required_skills` preflight validation
+
+**Demonstrates**:
+- Declaring skill dependencies in eval config
+- Preflight validation before eval execution
+- Orchestration skill evaluation patterns
+
+**Quick Start**:
+See [required-skills-demo/README.md](./required-skills-demo/README.md) for details.
+
+---
+
+### 6. [rubrics](./rubrics/)
+**Purpose**: Pre-built evaluation rubrics adapted from Azure ML built-in evaluators
+
+**Demonstrates**:
+- `prompt` grader rubric configurations
+- Tool call accuracy, selection, and output utilization rubrics
+- Task adherence and intent resolution scoring
+
+**Quick Start**:
+See [rubrics/README.md](./rubrics/README.md) for available rubrics and usage.
+
+---
+
+### 7. [repo-resources](./repo-resources/)
+**Purpose**: Materialize a clean copy of a local git repository into each task's workspace via `git worktree`
+
+**Demonstrates**:
+- `inputs.repos` with the `worktree` strategy
+- `inputs.workdir` to start the agent inside the checked-out repo
+- Per-run isolated checkouts that never touch your real clone
+
+**Quick Start**:
+See [repo-resources/README.md](./repo-resources/README.md) for setup (you need to point `source:` at a local clone).
+
+---
+
+### 8. [evidence-judge](./evidence-judge/)
+
+**Purpose**: Independently judge a report using frozen recorded evidence rather
+than the actor's live workspace. Requires a current source build, explicit
+hosted/BYOK credentials, and Linux/macOS for selected-file capture.
+
+```bash
+waza run examples/evidence-judge/eval.yaml --context-dir examples/evidence-judge/fixtures --output results.json
+waza grade examples/evidence-judge/eval.yaml --results results.json --task report --output regraded.json
+```
+
+The regrade calls the judge model, not the actor, and records new usage separately.
+See the [evidence-judging reference](https://microsoft.github.io/waza/guides/graders/#evidence-backed-independent-judging)
+for required evidence, limits, isolation and claim boundaries.
+
 ## Usage Patterns
 
 ### Running Examples
@@ -107,6 +176,9 @@ waza run examples/<example-name>/eval.yaml -o results.json
 | **code-explainer** | Complete real-world eval | Medium | code, regex, script |
 | **grader-showcase** | Learning grader types | Low | All types |
 | **ci** | GitHub Actions integration | Low | N/A (workflow examples) |
+| **custom-agent** | `.agent.md` evaluation | Low | tool_constraint, output_contains |
+| **required-skills-demo** | Skill dependency validation | Low | Preflight checks |
+| **rubrics** | Prompt grader rubrics | Low | prompt (rubric-based) |
 
 ## Learning Path
 

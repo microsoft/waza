@@ -13,6 +13,7 @@ import (
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/webserver"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 func newServeCommand() *cobra.Command {
@@ -21,6 +22,7 @@ func newServeCommand() *cobra.Command {
 	var httpMode bool
 	var httpPort int
 	var noBrowser bool
+	var lab bool
 	var resultsDir string
 
 	cmd := &cobra.Command{
@@ -30,6 +32,8 @@ func newServeCommand() *cobra.Command {
 
 By default, an HTTP server is started that serves the waza dashboard and API.
 The browser is opened automatically (disable with --no-browser).
+Use --lab to open the experimental dashboard with real evaluation results.
+The current dashboard remains available at the root URL.
 
 Use --tcp to start a JSON-RPC 2.0 server instead (for IDE integration).
 TCP defaults to loopback (127.0.0.1) for security. Use --tcp-allow-remote to bind
@@ -37,7 +41,7 @@ to all interfaces.
 
 JSON-RPC methods (when using --tcp or stdin/stdout):
   eval.run       Run an eval (returns run ID)
-  eval.list      List available evals in a directory
+  eval.list      List canonical evals and native-loadable scenario YAML in a directory
   eval.get       Get eval details
   eval.validate  Validate an eval spec
   task.list      List tasks for an eval
@@ -69,11 +73,15 @@ JSON-RPC methods (when using --tcp or stdin/stdout):
 				ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 				defer stop()
 
-				// Start MCP server on stdio in the background.
-				go func() {
-					logger.Info("MCP server running on stdio")
-					mcp.ServeStdio(ctx, os.Stdin, os.Stdout, logger)
-				}()
+				// Start MCP server on stdio — only when stdin is a
+				// terminal. When backgrounded or piped, the MCP reader
+				// crashes on EOF and kills the HTTP server.
+				if term.IsTerminal(int(os.Stdin.Fd())) {
+					go func() {
+						logger.Info("MCP server running on stdio")
+						mcp.ServeStdio(ctx, os.Stdin, os.Stdout, logger)
+					}()
+				}
 
 				// Prepare storage config if enabled.
 				var storageCfg *projectconfig.StorageConfig
@@ -85,6 +93,7 @@ JSON-RPC methods (when using --tcp or stdin/stdout):
 					Port:          httpPort,
 					ResultsDir:    resultsDir,
 					NoBrowser:     noBrowser,
+					Lab:           lab,
 					Logger:        logger,
 					StorageConfig: storageCfg,
 				})
@@ -105,7 +114,9 @@ JSON-RPC methods (when using --tcp or stdin/stdout):
 	cmd.Flags().BoolVar(&httpMode, "http", false, "Start HTTP dashboard server (default when --tcp is not set)")
 	cmd.Flags().IntVar(&httpPort, "port", 3000, "HTTP server port")
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false, "Don't auto-open the browser")
+	cmd.Flags().BoolVar(&lab, "lab", false, "Open the experimental dashboard with real evaluation results")
 	cmd.Flags().StringVar(&resultsDir, "results-dir", ".", "Directory to read results from")
+	cmd.MarkFlagsMutuallyExclusive("lab", "tcp")
 
 	return cmd
 }

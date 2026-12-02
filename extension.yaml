@@ -4,7 +4,7 @@ namespace: waza
 displayName: Waza - AI Agent Skill Evaluator
 description: A CLI for evaluating AI agent skills — scaffold eval suites, run benchmarks, and compare results across models.
 usage: azd waza <command> [options]
-version: 0.12.0
+version: 0.42.2
 language: go
 capabilities:
   - custom-commands
@@ -12,10 +12,10 @@ capabilities:
 examples:
   - name: init
     description: Scaffold a new eval suite with eval.yaml, tasks/, and fixtures/ directories.
-    usage: azd waza init my-eval --interactive
-  - name: generate
-    description: Generate evals from a SKILL.md file.
-    usage: azd waza generate skills/my-skill/SKILL.md
+    usage: azd waza init my-eval
+  - name: new eval
+    description: Scaffold an eval suite from an existing skill's SKILL.md frontmatter.
+    usage: azd waza new eval my-skill
   - name: run
     description: Run an evaluation benchmark from a spec file.
     usage: azd waza run examples/code-explainer/eval.yaml --context-dir examples/code-explainer/fixtures -v

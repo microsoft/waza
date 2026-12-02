@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTranscriptEventRoundTrip(t *testing.T) {
@@ -16,18 +17,18 @@ func TestTranscriptEventRoundTrip(t *testing.T) {
 
 	original := TranscriptEvent{
 		SessionEvent: copilot.SessionEvent{
-			Type: copilot.ToolExecutionComplete,
-			Data: copilot.Data{
-				Content:    &content,
-				Message:    &message,
-				ToolCallID: &toolCallID,
-				ToolName:   &toolName,
-				Arguments:  map[string]any{"command": "ls"},
-				Result:     &copilot.Result{Content: "file1.go"},
-				Success:    &success,
+			Data: &copilot.ToolExecutionCompleteData{
+				ToolCallID: toolCallID,
+				Result: &copilot.ToolExecutionCompleteResult{
+					Content: "file1.go",
+				},
+				Success: success,
 			},
 		},
 	}
+	_ = content
+	_ = message
+	_ = toolName
 
 	data, err := json.Marshal(original)
 	if err != nil {
@@ -39,30 +40,18 @@ func TestTranscriptEventRoundTrip(t *testing.T) {
 		t.Fatalf("UnmarshalJSON failed: %v", err)
 	}
 
-	if restored.Type != original.Type {
-		t.Errorf("Type: got %v, want %v", restored.Type, original.Type)
+	if restored.Type() != original.Type() {
+		t.Errorf("Type: got %v, want %v", restored.Type(), original.Type())
 	}
-	assertStringPtr(t, "Content", restored.Data.Content, original.Data.Content)
-	assertStringPtr(t, "Message", restored.Data.Message, original.Data.Message)
-	assertStringPtr(t, "ToolCallID", restored.Data.ToolCallID, original.Data.ToolCallID)
-	assertStringPtr(t, "ToolName", restored.Data.ToolName, original.Data.ToolName)
-	assertBoolPtr(t, "Success", restored.Data.Success, original.Data.Success)
-
-	if restored.Data.Result == nil {
+	restoredData, ok := restored.Data.(*copilot.ToolExecutionCompleteData)
+	require.True(t, ok)
+	require.Equal(t, toolCallID, restoredData.ToolCallID)
+	require.Equal(t, success, restoredData.Success)
+	if restoredData.Result == nil {
 		t.Fatal("Result is nil after round-trip")
 	}
-	if restored.Data.Result.Content != original.Data.Result.Content {
-		t.Errorf("Result.Content: got %q, want %q", restored.Data.Result.Content, original.Data.Result.Content)
-	}
 
-	// Arguments round-trips as map[string]any via JSON
-	argsMap, ok := restored.Data.Arguments.(map[string]any)
-	if !ok {
-		t.Fatalf("Arguments: expected map[string]any, got %T", restored.Data.Arguments)
-	}
-	if argsMap["command"] != "ls" {
-		t.Errorf("Arguments[command]: got %v, want %q", argsMap["command"], "ls")
-	}
+	require.Equal(t, "file1.go", restoredData.Result.Content)
 }
 
 func TestTranscriptEventUnmarshalMinimal(t *testing.T) {
@@ -72,38 +61,74 @@ func TestTranscriptEventUnmarshalMinimal(t *testing.T) {
 	if err := json.Unmarshal([]byte(input), &te); err != nil {
 		t.Fatalf("UnmarshalJSON failed: %v", err)
 	}
-	if te.Type != copilot.ToolExecutionStart {
-		t.Errorf("Type: got %v, want %v", te.Type, copilot.ToolExecutionStart)
+	if te.Type() != copilot.SessionEventTypeToolExecutionStart {
+		t.Errorf("Type: got %v, want %v", te.Type(), copilot.SessionEventTypeToolExecutionStart)
 	}
-	if te.Data.Content != nil {
-		t.Errorf("Content should be nil, got %v", te.Data.Content)
-	}
+	_, ok := te.Data.(*copilot.ToolExecutionStartData)
+	require.True(t, ok)
 }
 
-func assertStringPtr(t *testing.T, name string, got, want *string) {
-	t.Helper()
-	if got == nil && want == nil {
-		return
+func TestTranscriptEventRoundTripPreservesToolShellOutput(t *testing.T) {
+	original := TranscriptEvent{
+		SessionEvent: copilot.SessionEvent{
+			Data: &copilot.ToolShellOutputData{
+				Text:       "partial output",
+				ToolCallID: "call-123",
+			},
+		},
 	}
-	if got == nil || want == nil {
-		t.Errorf("%s: got %v, want %v", name, got, want)
-		return
-	}
-	if *got != *want {
-		t.Errorf("%s: got %q, want %q", name, *got, *want)
-	}
+
+	data, err := json.Marshal(original)
+	require.NoError(t, err)
+
+	var restored TranscriptEvent
+	require.NoError(t, json.Unmarshal(data, &restored))
+	require.Equal(t, original.Type(), restored.Type())
+
+	output, ok := restored.Data.(*copilot.ToolShellOutputData)
+	require.True(t, ok)
+	require.Equal(t, "partial output", output.Text)
+	require.Equal(t, "call-123", output.ToolCallID)
 }
 
-func assertBoolPtr(t *testing.T, name string, got, want *bool) {
-	t.Helper()
-	if got == nil && want == nil {
-		return
-	}
-	if got == nil || want == nil {
-		t.Errorf("%s: got %v, want %v", name, got, want)
-		return
-	}
-	if *got != *want {
-		t.Errorf("%s: got %v, want %v", name, *got, *want)
+func TestTranscriptEventRoundTripPreservesLegacyToolPartialResult(t *testing.T) {
+	input := []byte(`{"type":"tool.execution_partial_result","message":"legacy output","tool_call_id":"call-123"}`)
+
+	var restored TranscriptEvent
+	require.NoError(t, json.Unmarshal(input, &restored))
+	require.Equal(t, copilot.SessionEventType("tool.execution_partial_result"), restored.Type())
+
+	data, err := json.Marshal(restored)
+	require.NoError(t, err)
+	require.JSONEq(t, string(input), string(data))
+}
+
+// TestTranscriptEventRoundTripPreservesUncoveredType guards against losing the
+// event type for kinds without a dedicated transcriptData mapping (for example
+// session.idle, session.shutdown, assistant.usage). These fall to the
+// RawSessionEventData default case, which only reports the right Type() if its
+// EventType field is set. mapTranscriptEvents in the web API relies on Type().
+func TestTranscriptEventRoundTripPreservesUncoveredType(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		eventType copilot.SessionEventType
+		data      copilot.SessionEventData
+	}{
+		{"idle", copilot.SessionEventTypeSessionIdle, &copilot.SessionIdleData{}},
+		{"shutdown", copilot.SessionEventTypeSessionShutdown, &copilot.SessionShutdownData{}},
+		{"assistant_usage", copilot.SessionEventTypeAssistantUsage, &copilot.AssistantUsageData{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := TranscriptEvent{SessionEvent: copilot.SessionEvent{Data: tc.data}}
+			require.Equal(t, tc.eventType, original.Type())
+
+			data, err := json.Marshal(original)
+			require.NoError(t, err)
+
+			var restored TranscriptEvent
+			require.NoError(t, json.Unmarshal(data, &restored))
+			require.Equal(t, tc.eventType, restored.Type(),
+				"event type must round-trip through marshal/unmarshal")
+		})
 	}
 }

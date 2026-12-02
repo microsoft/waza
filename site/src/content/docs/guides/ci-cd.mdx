@@ -1,318 +1,1250 @@
 ---
 title: CI/CD Integration
-description: Automate evaluation runs in GitHub Actions.
+description: Integrate waza into your CI/CD pipeline — GitHub Actions, Azure DevOps, GitLab CI, and more.
 ---
 
-Integrate waza evaluations into your GitHub Actions CI/CD pipeline.
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## GitHub Actions Workflow
+Automate waza evaluations in your CI/CD pipeline to catch regressions early and validate agent behavior across models.
 
-Waza scaffolds a ready-to-use workflow with `waza init`:
+## Installation in CI
+
+### Via azd Extension (Recommended)
+
+If your CI environment supports the Azure Developer CLI, use the waza azd extension:
+
+```yaml
+# GitHub Actions example
+- uses: Azure/setup-azd@v2
+
+- run: |
+    azd config set alpha.extensions on
+    azd ext source add -n waza -t url -l https://raw.githubusercontent.com/microsoft/waza/main/registry.json
+    azd ext install microsoft.azd.waza
+
+- run: azd waza run ./evals/my-skill/eval.yaml -v
+```
+
+### Via Binary
+
+Download the latest waza binary for your platform:
+
+```bash
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
+export PATH="$HOME/bin:$PATH"
+```
+
+For Windows, download `waza.exe` from the latest GitHub release assets and add its directory to `PATH`.
+
+### Via Source
+
+Requires Go 1.26.4+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+. Generate the real dashboard
+assets before Go embedding; `go build` alone is not a fresh-checkout setup:
+
+```bash
+git clone https://github.com/microsoft/waza.git
+cd waza
+git lfs install
+git lfs pull
+make build
+```
+
+## Offline setup gate
+
+**Available in v0.39.0:** install the published standalone release or run
+`waza update` before using `preflight` or controlled policy commands.
+Explicit policy selection and platform limits still apply. The azd extension
+is versioned separately; see [availability](../../reference/releases/).
+
+```bash
+waza preflight eval.yaml --format json > preflight.json
+```
+
+This setup gate makes no model/live-service calls and launches no subprocesses
+or mock servers. Invalid config exits 1. Credentials, live readiness, interpreter
+syntax, and external state stay unresolved; default warnings exit 0.
+Use `--strict` only when you deliberately want those unresolved/unsupported
+prerequisites to fail with exit 1. It is not a release-assurance or runtime
+requirement-enforcement policy and does not change existing `run`/`gate` exits.
+See [Offline Eval Preflight](../preflight/) for diagnostics and limitations.
+
+## GitHub Actions
+
+### Quick Start — Scaffold with waza init
+
+The `waza init` command generates a workflow starting point:
 
 ```bash
 waza init my-project
 ```
 
-Creates `.github/workflows/eval.yml`:
+This creates `.github/workflows/eval.yml` with a pinned standalone Waza
+release, commit-pinned actions and Ubuntu 24.04. The default PR path runs
+offline workspace preflight using native skill/evaluation discovery; it does
+not make model calls. Review the
+[init reference](../../reference/cli/#waza-init) and adapt its path filters.
+Standalone `waza new skill` scaffolds use the same policy with their generated
+evaluation filenames.
 
-```yaml
-name: Evaluation
+The offline step runs from the project root and exits 2 if it finds no skills or
+evals. A symlinked skills root, even a relative link inside the project, is
+rejected by workspace preflight; use a regular directory or the generated step
+will fail.
 
-on:
-  push:
-    branches: [main]
-  pull_request:
+Live execution is a separate manual default-branch dispatch with
+`run-agent=true`. Configure the `waza-agent` environment, its approval policy
+and the `WAZA_COPILOT_TOKEN` secret, which the workflow passes as
+`COPILOT_GITHUB_TOKEN`.
 
-jobs:
-  evaluate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Install waza
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
-          echo "$HOME/bin" >> $GITHUB_PATH
-      
-      - name: Run evaluations
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: waza run -v -o results.json
-      
-      - name: Upload results
-        uses: actions/upload-artifact@v4
-        with:
-          name: eval-results
-          path: results.json
+**Credential and artifact warning:** Program graders and other eval code
+inherit COPILOT_GITHUB_TOKEN. Their output can appear in results.json and
+uploaded artifacts retained for 30 days. Waza does not redact secrets from these
+outputs or artifacts. GitHub log masking does not protect artifacts.
+
+Store WAZA_COPILOT_TOKEN only in a protected waza-agent environment. In the
+destination repository, create this environment and select only the default
+branch for deployment, require reviewers, then verify those settings before
+adding WAZA_COPILOT_TOKEN. Where independent approval is required, prevent
+self-review and disable admin bypass where available. GitHub auto-creates an
+unknown referenced environment with no protection rules or secrets. The workflow's
+if/ref condition is not the protection boundary: a modified branch workflow
+can remove it.
+
+Protection availability depends on the repository's visibility and GitHub plan.
+Required reviewers are unavailable for private repositories on GitHub Free,
+Pro, or Team. Do not enable the credentialed job if the recommended branch
+restrictions or required reviewers cannot be configured. See
+[GitHub's environment protection availability](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments).
+
+Do not define a same-named repository or organization secret. If the environment
+secret is missing, GitHub can silently use that broader-scoped secret.
+
+Dispatching opts into agent execution and potential model
+charges. `init` does not create credentials, grant PRs access to secrets or
+rewrite existing workflows. Review the [security guidance](#8-secure-secrets)
+before enabling live execution.
+The agent gate rejects mock results and missing or unknown executor identities;
+a successful mock run is not evidence of agent execution.
+
+For a hand-written pipeline, continue with the
+[complete example](#complete-example-multi-model-testing-on-pr). The repository
+performance evidence and offline challenge assessment below are optional
+specialist paths, not setup requirements.
+
+### Repository CI performance evidence
+
+Waza's existing native Go shards, ordinary Linux/Windows and preview Go jobs,
+and dashboard Chromium job retain sanitized
+`ci-evidence-*` JSON artifacts for **14 days**, named by run and attempt (and
+native shard or ordinary job). They capture the actual checkout SHA separately from the
+workflow SHA, event, platform, runtime versions, execution policy and observed
+dependency-cache hits. Missing cache outputs stay `null`; configured caching is
+not proof of a hit or miss. No model calls or additional full-suite run are
+added. Native exhaustive inventory and atomic-coverage verification remain
+independent required gates.
+Release remaining-package jobs and their native shards share the guarded
+capture and 14-day retention. This describes the workflow wiring, not proof
+of hosted release execution or performance-target attainment.
+
+Ordinary Go CI runs the remaining packages in four deterministic,
+measured-cost shards. `.github/scripts/go_remaining_package_durations.tsv`
+contains package elapsed-time placement data; unmeasured packages use the
+median measured cost. Packages remain atomic scheduling units, keeping all
+`cmd/waza` tests in one test binary. Each worker records the same complete
+package/test inventory and its exact selection, executes with race detection,
+atomic coverage, and a 30-minute test deadline, then uploads coverage, an
+execution receipt, and a shard-bound timing observation. Workers also upload
+the locked npm package's Go sources; the merger restores these same-run sources
+on every event before profile validation. Artifacts remain isolated by attempt;
+the merger selects the newest complete four-shard set from one workflow run
+and attempt, allowing a merger-only rerun to reuse successful worker evidence
+without mixing attempts. It restores the source artifact from that same
+attempt. A package may report `skip` only when it has no selected tests;
+skipped packages with selected tests fail verification. The collector rejects
+missing or failed workers, mismatched inventories, duplicate or omitted
+package/test selections, invalid profiles, and mismatched run/source
+identities before merging the four profiles into the main Linux profile.
+Timing history admits a sample only after validating all four worker
+observations and their shard identities. The existing five native
+shards and full Windows suite are
+unchanged. Timing history determines placement only; it is not acceptance
+evidence. Refresh package costs after material package, test, or runner-topology
+changes using complete successful Linux remaining-test executions; retain the
+source run, attempt, and commit, and exclude canceled or incomplete test
+executions. Issue #825 requires three distinct successful main-push runs after
+merge, each with a native shard max/min ratio `<= 1.25` and total Go CI
+critical-path span `< 25 minutes`; a planned assignment cannot satisfy either
+measured threshold.
+The native source-currentness, late-failure, observed-failure, and public-payload
+cases are separate serial top-level tests, each retaining its isolated fixture,
+planning, collection, and assertions. Their costs average disjoint child PASS
+spans from main-push runs 44123339679 attempt 1
+(`719c9326a7e72ad7237ff1f986476e3e80ab28de`) and 44137275613 attempt 1
+(`fc993836f6ea06ac95fa970e5cc5cda103a3e45b`), before promotion. The initial
+single-run estimate was about 24:50; the two-run mean model projects about 25:17
+and 22:12 across those samples. Both actual runs missed #825's measured
+thresholds, so these projections remain placement diagnostics, not acceptance
+evidence.
+
+PR completeness admission downloads receipts from every attempt of the same
+workflow run, allowing successful units from earlier attempts to be reused
+after a failed-job rerun only when the run and tested source still match. For
+each unit, the newest receipt is authoritative, so a failed retry cannot fall
+back to an older passing receipt. The merged coverage artifact is replaceable
+on retry, avoiding a name collision when its producer is rerun.
+
+Go discovery uses the existing shard `.all`/`.selected` inventories. Top-level
+tests, nested tests and packages have separate observed/executed/pass/fail/skip
+counts. Complete Go admission requires a bounded, unique discovery inventory
+containing every selected target; a shard may select a proper subset. The root
+ordinary capture sidecars `coverage.txt.all`, `coverage.txt.selected` and
+`coverage.txt.evidence.json` are ignored generated outputs so they do not mark a
+subsequently built release binary's source dirty. Unrelated files remain visible.
+`top_level_seconds` sums only top-level target durations, never their
+overlapping subtests; it is **not** wall-clock latency and parallel top-level
+tests can overlap. Playwright discovery is a separate `--list` operation, not
+another test run. Each browser result retains its retry index, so a final pass
+cannot replace a recorded initial failure. Missing, fractional, duplicate or
+nonconsecutive retry indices make the evidence incomplete; indices must start
+at zero. A no-browser producer contract test
+checks the current installed Playwright reporter using tiny pass/fail/skip
+controls before the real suite.
+Go execution and collector process exits are recorded separately from emitted
+test verdicts. A command failure after passing JSON records is not promoted to
+success; late failure without a terminal failing package is explicit incomplete
+evidence. Original command failures still determine the CI exit.
+Finalization failures cannot replace an earlier producer or collector failure.
+Until execution exits are finalized, a Go report remains explicitly incomplete.
+Go test attribute payloads are discarded, not measurements; malformed attributes
+and unknown actions remain diagnostics. A package pass cannot supply missing
+per-test terminal verdicts or timings: those captures remain incomplete.
+Go compiler `ImportPath` records retain build diagnostics in the console, not
+the uploaded report; build failures remain explicit incomplete evidence.
+Browser evidence records the actual discovery and execution step outcomes.
+Failed discovery still attempts sanitized retention, including any available
+inventory; missing execution remains unavailable, not zero. A failing browser
+command with no terminal failure evidence is incomplete, while a fully observed
+test failure remains complete failure evidence. Baselines require successful
+recorded discovery and execution outcomes.
+
+The collectors omit stdout, error messages, stack traces and attachment payloads
+from these new artifacts. Raw Playwright discovery and execution JSON remain
+outside the uploaded test-results directory; only their sanitized report is
+added to retained artifacts. Existing console output and ordinary failure artifacts
+are unchanged. Inputs and individual outputs are bounded to 64 MiB, records to
+1 MiB, and target inventories to 100,000. Malformed/truncated input, missing
+durations, unfinished tests, selection mismatches and cancellations are explicit
+diagnostics with `complete: false`, not invented zero timings or success.
+Once Go report admission reaches its total cap, valid bounded output records
+continue to the console without adding measurements to the incomplete report.
+Capture and discovery forward one bounded console record at a time, waiting for
+write acknowledgment and backpressure drain before reading another record.
+Output errors or premature closure fail the collector; capture saves available
+evidence with explicit diagnostics and `complete: false`.
+Discovery also forwards ordinary package-output diagnostics, not only compiler
+build-output events; discovered test names remain in the inventory. Package
+failures are recorded while the bounded JSON stream drains, so later packages'
+diagnostics survive; failed discovery never publishes an inventory. Hard input
+limits, malformed/truncated records and output errors still reject discovery.
+`collector_seconds` records parser wall time (including input wait for streaming
+Go capture and console backpressure), **not** incremental instrumentation overhead.
+Go `collector_cpu_seconds` observes the collector process's own user/system CPU
+through final report preparation. It excludes child-process startup and artifact
+upload, and is not a claim about added full-pipeline latency.
+
+#### Finalize a completed run without rerunning tests
+
+Automatic job capture cannot observe its own final completion or upload.
+After completion, run this read-only command from the instrumented checkout:
+
+```bash
+node .github/scripts/ci-evidence.cjs actions RUN_ID actions-evidence.json
 ```
 
-## Custom Workflow
+It reads only `microsoft/waza` Actions metadata through the existing `gh`
+identity. Original attempt failures/cancellations remain visible even if the
+final run is green. Retained job IDs are counted once across retries. The
+report separates first-attempt creation-to-start delay, each attempt's new-job
+span and retained-job span, longest observed step, summed elapsed runner-minutes
+by runner OS label, and source-bound artifact bytes. New-job span excludes
+earlier retained jobs. Job span is the observed critical-path
+envelope, not a reconstructed dependency DAG. Retry-request queue time is
+unavailable: the original creation timestamp must not be reused for retries.
+Job attempts must be positive safe integers no later than the queried attempt;
+valid jobs retained from earlier attempts remain admissible.
+Job IDs must be positive safe integers. Nonpositive integer IDs remain readable
+but cannot supply complete aggregates or eligible baseline/history samples.
+Invalid or duplicate job IDs, unverified job sources, conflicting retained jobs,
+or incomplete job pagination withhold the affected attempt's span metrics.
+Elapsed runner-minutes and artifact bytes are **not billed cost**.
+Malformed step rows or invalid step numbers, names, or conclusions produce
+explicit incomplete diagnostics, including when a job was retained from an
+earlier attempt. Unavailable step durations remain null rather than zero; valid
+neighboring observations and independent job timings remain readable. Such
+runs cannot contribute eligible baseline/history samples.
+An observed, complete empty artifact inventory records zero bytes. An inventory
+that was not queried, failed, or remained incomplete records unavailable bytes,
+not zero; unrelated job diagnostics do not erase an observed artifact total.
+Artifact IDs must be unique positive safe integers; byte sizes and their sum
+must be nonnegative safe integers. Overlapping pages, invalid metadata,
+or changing pagination totals withhold the aggregate and baseline eligibility;
+readable test observations remain available as ineligible evidence.
 
-Create your own workflow in `.github/workflows/eval.yml`:
+Collection is capped at 10 attempts and 10 pages of 100 records per
+jobs/artifacts endpoint. An API failure, cap, missing timestamp or unverified
+source produces explicit incomplete evidence; the completed-run collector
+writes the available report and exits nonzero. Expired artifacts can retain
+metadata bytes but their test content is unavailable. Invalid attempt-response
+bodies produce `attempt-api-invalid`, retain unavailable start-time evidence,
+and do not prevent collection of jobs, artifacts, later attempts or other runs.
+Thrown attempt requests retain the separate `attempt-api-failed` diagnostic.
+Readable observations remain ineligible when their run metadata is incomplete.
+Upload steps use
+`always()` where supported; cancellation, timeout, setup failure or runner loss
+can still prevent capture/upload. No cancellation-upload guarantee is made.
+No new workflow, token grant or publication bypass is installed.
+
+#### Opt-in observed cold starts
+
+Existing Go and dashboard workflows declare an optional boolean
+`cold_observation`, defaulting to `false`; reusable native/dashboard calls accept
+the same optional input. Ordinary runs keep their existing cache semantics.
+The Go dispatch declaration is **inactive until separately reviewed default-branch
+activation**. A declaration on a feature branch alone does not authorize or enable
+dispatch. Reusable dashboard capture retains the caller's actual workflow/event;
+called PR validation is not an independent non-PR cold cohort.
+
+This first opt-in implementation supports ephemeral hosted **Linux** runners only:
+remaining Go tests, all five native shards, and dashboard validation. Windows
+continues ordinary caching and reporting; there is no Windows cold-start claim.
+Opt-in disables setup-go restore/save, setup-node's explicit npm cache, and
+setup-node v7 automatic package-manager caching. Disabling actions alone does
+not manufacture a cache miss.
+
+Before dependencies, the rejecting runtime guard, vet or discovery, the producer
+exclusively creates a private invocation root under `RUNNER_TEMP` and empty
+`GOMODCACHE`/`GOCACHE` stores, plus an npm store where applicable. It probes the
+actual Go/npm paths under the candidate environment before publishing
+`GITHUB_ENV`. Ambient stores are neither inspected nor reset. Native shards
+report npm as `not-applicable`. Only complete bound observations produce new
+isolated-store `false` values; unavailable observations remain null, diagnosed
+and ineligible. Existing absent/null/recorded-false reader behavior is preserved.
+
+The optional schema-1 `cache_observation` records `mode: "isolated-empty"`,
+`phase: "before-dependencies"`, Linux scope, disabled restore/save, all applicable
+stores' initial entry counts and actual-path matches, and
+repository/checkout/workflow/run/attempt/job binding. Actual runner
+`ImageOS`/`ImageVersion` and toolchain identity split cohorts when they change.
+Private absolute paths and invocation names are not public evidence or cohort
+keys.
+
+Initialization precedes warming within the job; these are **initial cold-store
+observations, not wholly cold test-only durations**. Populated private stores and
+partial initialization residue remain for ephemeral host teardown, with a
+normalized `RUNNER_TEMP` locator on failure. State/environment write, close,
+ownership and path failures fail explicitly. This is not a rooted race-free,
+transactional, durable or cancellation-cleanup guarantee.
+
+Release and insider validation capture their existing remaining-package command
+once, using the shared nonexecuting discovery and explicit `-count=1` execution.
+They retain sanitized attempt/job artifacts without changing native selection,
+race/atomic coverage, rejecting-runtime checks or publication prerequisites.
+Release capture does not opt release jobs into cold mode. A first genuinely
+eligible public ingestion and three distinct comparable observations remain
+separate prerequisites; neither opt-in configuration nor fixture controls prove
+baseline/history acceptance or timing attainment.
+
+#### Non-blocking trends and reviewed timing history
+
+Finalize up to 10 distinct completed run IDs, without downloading ordinary
+logs or transcript artifacts:
+
+```bash
+node .github/scripts/ci-evidence.cjs trends RUN_ID_1,RUN_ID_2,RUN_ID_3 trends.json
+node .github/scripts/ci-evidence.cjs history RUN_ID_1,RUN_ID_2,RUN_ID_3 history-proposal.json
+```
+
+These commands read only the named sanitized artifacts from `microsoft/waza`,
+verify the GitHub artifact SHA-256 digest and exact single JSON member in memory
+(no archive extraction), and bind run/attempt/workflow source before admitting
+any observation. Local JSON declarations cannot establish this binding.
+Declared event and workflow names must match the authenticated run metadata.
+Missing/expired artifacts, missing server digests and source mismatches are
+unavailable, not eligible samples. The collection is bounded to 100 reports and
+128 MiB aggregate compressed/expanded input; individual expanded files remain
+bounded to 64 MiB. Expanded size is reserved before decompression or JSON parsing
+and remains charged when either fails. Deflate output is limited to its declared
+expanded size; dishonest size declarations are rejected, not decoded against the
+larger per-file cap.
+Complete Go artifacts must supply bounded, typed target rows consumed by history.
+Complete browser artifacts also require bounded result rows with recorded
+durations, consecutive retry indices, matching discovered/selected inventories,
+consistent project/retry policy, and recomputed target/result counts.
+Malformed reports are rejected individually without discarding other available
+observations. Unavailable schema 1 partial targets remain unavailable, not
+fabricated empty arrays.
+Standard pull-request checkout uses GitHub's synthetic merge commit, whereas
+the Actions run API can report the PR source head. These are distinct identities.
+When that binding cannot be established, authenticated artifact observations
+are retained with `checkout_binding: "unavailable-pr-merge"` and the diagnostic
+`pull-request-merge-checkout-binding-unavailable`; they are not invalidated or
+silently assigned the source-head SHA. They cannot supply eligible baseline or
+history samples. This initial collector does not verify historical synthetic
+merge refs.
+Cohorts separate kind, checkout SHA, workflow, event/ref, OS/architecture, exact runtimes, selection,
+execution policy and cache observations. Duplicate run/attempt/job observations
+do not add samples. Eligibility requires complete successful first attempts,
+disabled test-result caching and retries, and observed misses for dependency
+caches. Unknown cache/runtime/source evidence is ineligible.
+Both Go and browser samples require a recognized Go-version response. Invalid
+new probe responses are discarded with diagnostics; historical schema 1 runtime
+values remain unchanged but cannot qualify when missing or unrecognized.
+Three **distinct comparable runs**, not three retries/tests within one run, are necessary before
+assessing any timing target. The initial summary always reports
+`attainment: "not-assessed"`; it installs no hard-fail timing budget.
+
+#### Regression budget policy
+
+`trends` also publishes `budget_policy` (schema 1). It evaluates two separate
+budgets, which never change the exit code:
+
+| Budget | Sample | Cohort | Tolerance |
+|---|---|---|---|
+| Latency (`cohorts[].latency_budget`) | Eligible test execution seconds (Go `top_level_seconds`, Playwright `runner_seconds`) | Evidence cohort above | 20% |
+| Runner consumption (`runner_consumption[]`) | `runner_elapsed_minutes_by_os` for one OS label | Workflow, event, checkout SHA, OS label and the exact set of report cohorts in the run | 20% |
+
+The candidate is the eligible sample with the highest run ID. The baseline is
+the median of every earlier eligible sample in the same cohort. A budget
+reports `regressed` when the candidate exceeds baseline × (1 + tolerance), and
+`within` otherwise. It reports `insufficient-samples` until at least three
+baseline samples exist, so a decision needs four comparable runs.
+
+Runner-consumption samples come only from complete, successful, single-attempt
+non-PR runs with a verified 40-hex head SHA. The run must have succeeded or
+skipped every job and produced at least one verified evidence report. Runner
+minutes are elapsed job time, not billed cost.
+
+Promoting a budget to a required check is a separate reviewed change. That
+change must keep these baseline, cohort and tolerance rules.
+Artifact names alone do not authenticate an upload attempt. Runs whose API
+records more than one attempt retain available observations but cannot supply
+eligible baseline/history samples, even if an artifact claims attempt 1.
+
+`history-proposal.json` writer schema 2 retains individual Go top-level
+measurements with exact run/attempt/checkout provenance and verified report-content
+SHA-256. Each observation's `cohort_id` joins to one content-addressed entry in
+`cohorts`; the complete selection is stored once per cohort, not once per target.
+The writer rejects unsupported proposal versions, changed cohort content and
+missing or source-mismatched references before writing. There is no proposal
+import or automatic planner TSV update. Go and browser artifact readers remain
+schema 1; unsupported artifact versions are rejected, not reinterpreted.
+Browser capture observes `go version` and the checkout at the CLI boundary,
+without invoking subprocesses in the browser JSON parser. Browser baselines
+require both observed Go and Playwright versions; missing or invalid Go versions
+remain explicitly ineligible, including in retained schema-1 artifacts.
+Review the complete source-bound artifacts and final Actions report before
+applying a same-cohort refresh to `.github/scripts/go_test_shard_durations.tsv`
+in a normal reviewed change. Record run, attempt, and checkout SHA for every
+sample; document aggregation and apply it consistently rather than
+cherry-picking. When independent cases are promoted from a parent, use each
+case's disjoint child PASS span, never both parent and child durations. The
+current table averages two successful main-push runs and retains prior
+estimates for tests skipped in both. The canonical planner still
+uses authoritative discovery, longest-first assignment and the median
+historical duration for unknown targets (1 second only with empty history).
+History never admits or
+removes tests, and this instrumentation does not establish #825/#822 timing
+attainment. Locally authored reports and unverified/expired artifact content
+must not be promoted to execution evidence.
+
+#### Dashboard wall-time budget
+
+The `Test dashboard` step in `web-ci.yml` has its own required budget, separate
+from the non-blocking trend policy above. After a successful retry-disabled
+run (`--retries=0`, two workers, no sharding),
+`.github/scripts/ci-evidence-dashboard-budget.cjs` reads the run's Playwright
+JSON report and compares `stats.duration` with the number of executed tests
+(passed, failed and flaky; skipped tests are excluded):
+
+| Limit | Value | Effect |
+|---|---|---|
+| Target | 0.42 s per executed test | Median over three retry-disabled runs; a run above it is reported as `above-target` |
+| Ceiling | 1.25 × target | A single run above it fails the job as `exceeded` |
+
+The budget scales with the suite, so adding tests does not need a new number.
+At 668 tests the target is 280.6 s and the ceiling is 350.7 s, below the
+unoptimized suite's 423 s, so a regression to it fails. The result table
+is written to the job summary. Raising the budget is a reviewed change to the
+script, not a retry or a skipped test.
+
+Before the timed step, `Warm Go build cache for dashboard fixtures` compiles
+`./cmd/waza`, the checkpoint-report helper and the `manifestaggregate` and
+`webserver` test binaries that specs build in `beforeAll`. A pull request that
+changes core Go packages therefore pays its cold compile outside the budget,
+which measures browser tests only.
+
+### Offline challenge assessment
+
+**Optional, explicit opt-in:** add this independent challenge gate only when
+you need grader qualification beyond the ordinary evaluation pipeline.
+
+Use `waza assure eval.yaml --references labels.json` as a separate strict
+file-content challenge gate. It does not change `grade`, `gate`, golden-task or
+evaluation exits. Its standalone report preserves actual observations, scoped
+requirements, evidence bindings, review eligibility and finite-case coverage.
+Missing/unknown evidence, unreviewed labels and critical false acceptance fail
+the gate. Supply a current review source explicitly; do not promote bundled
+candidate labels to reviewed truth in automation.
+
+The existing `assure --calibrate` remains unavailable: requesting it makes no paid calls and
+returns not assessed, with unknown usage/credits remaining null. This offline
+gate does not certify external state, runtime history or statistical confidence.
+
+Do not select `assure calibrate --accept-paid-calls` in an offline CI gate: it is
+a distinct paid-operation acknowledgment, not ordinary assurance or generic
+noninteractive consent. The explicit command still requires eligible current
+review-source acceptance and a rubric root; job ceilings do not cap provider
+credits or money. Deterministic CI uses injected engines and a rejecting runtime
+guard instead.
+
+The **Offline Grader Assurance** repository workflow separately tests the
+evaluator calibration producer through injected deterministic engines. It
+proves a rejecting native-runtime guard before exporting actual API reports,
+requires exact frozen offline-reader rejection of calibrated version `1.1`
+with a passing offline version-`1.0` control, and checks the same returned
+reports in the explicitly selected browser inspector. Fixed test review
+declarations are synthetic, not authenticated human labels. The job does not
+configure a production factory, invoke a paid model or certify runtime/server
+isolation. Full Go and compatibility gates remain independent.
+
+The same guarded workflow exports actual positive/nonpass preserved-native
+mechanical `1.2` reports and proves that exact frozen `1.0` and opt-in `1.1`
+browser readers reject them, retaining actual positive controls for both older
+profiles. It does not rewrite versions or use metadata-only stand-ins.
+The operation evaluates the current selected grader, not historical grader
+correspondence, and is not added to default CLI/dashboard dispatch.
+
+Private engine-free qualification controls run separately under that same
+absolute rejecting runtime guard. Local journal concurrency, sync-failure and
+receipt/clock tests exercise the accepted local implementation and injected
+authority seams; they do not authenticate human review, establish global
+reservation or authorize a native lifecycle. Unsupported backend platforms must
+remain explicit nonpass, not successful durability fallbacks.
+
+### Complete Example: Multi-Model Testing on PR
 
 ```yaml
-name: Run Evaluations
+name: Evaluate Skills
 
 on:
   push:
     branches: [main, develop]
   pull_request:
-    types: [opened, synchronize]
+    branches: [main]
+    paths:
+      - 'evals/**'
+      - 'skills/**'
+      - '.github/workflows/eval.yml'
+
+permissions:
+  contents: read
+  pull-requests: write
 
 jobs:
   evaluate:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        model: [gpt-4o, claude-sonnet-4.6]
+        model: [gpt-4o, claude-sonnet-4.6, claude-opus-4]
+      max-parallel: 3
+    timeout-minutes: 30
     
     steps:
       - uses: actions/checkout@v4
       
       - name: Install waza
         run: |
-          curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
+          curl -fsSL \
+            https://raw.githubusercontent.com/microsoft/waza/v0.41.0/.github/scripts/install-waza-release.sh \
+            -o "$RUNNER_TEMP/install-waza-release.sh"
+          bash "$RUNNER_TEMP/install-waza-release.sh" 0.41.0
       
-      - name: Run evals with ${{ matrix.model }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run evaluations (${{ matrix.model }})
+        id: run-eval
+        continue-on-error: true
         run: |
+          rm -f -- "results-${{ matrix.model }}.json"
           waza run \
             --model "${{ matrix.model }}" \
-            -o "results-${{ matrix.model }}.json" \
-            -v
+            --output "results-${{ matrix.model }}.json" \
+            --verbose
+
+      - name: Validate result contract
+        id: validate
+        if: always()
+        run: |
+          curl -fsSL \
+            https://raw.githubusercontent.com/microsoft/waza/v0.41.0/.github/scripts/validate-waza-result.sh \
+            -o "$RUNNER_TEMP/validate-waza-result.sh"
+          run_exit=1
+          if [ "${{ steps.run-eval.outcome }}" = success ]; then run_exit=0; fi
+          bash "$RUNNER_TEMP/validate-waza-result.sh" \
+            "results-${{ matrix.model }}.json" 0 "$run_exit"
       
       - name: Upload results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: results-${{ matrix.model }}
           path: results-${{ matrix.model }}.json
+          retention-days: 30
+          if-no-files-found: error
+      
+      - name: Comment PR with results
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const results = JSON.parse(fs.readFileSync('results-${{ matrix.model }}.json', 'utf8'));
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `### Eval Results: ${{ matrix.model }}\n\n✅ **Passed:** ${results.summary.succeeded}\n❌ **Failed:** ${results.summary.failed}`
+            });
+
+      - name: Enforce evaluation status
+        if: always()
+        env:
+          RUN_OUTCOME: ${{ steps.run-eval.outcome }}
+          VALIDATION_OUTCOME: ${{ steps.validate.outcome }}
+          EVALUATION_STATUS: ${{ steps.validate.outputs.status }}
+        run: |
+          if [ "$RUN_OUTCOME" != "success" ] || [ "$VALIDATION_OUTCOME" != "success" ] || [ "$EVALUATION_STATUS" != "success" ]; then
+            exit 1
+          fi
 ```
 
-## Multi-Model Matrix
+Removing the old result before execution prevents a stale file from satisfying
+the artifact step. Treat a missing or incomplete result as a workflow failure,
+including when the CLI itself fails; upload the fresh artifact with `if: always()`
+before re-emitting the evaluation failure.
 
-Test across multiple models in parallel:
+Workflow success requires all configured trials and every recorded final and
+checkpoint grader to pass, without grader evaluation errors or failed/stopped
+checkpoints. Contradictory task/run success statuses remain diagnostic evidence,
+not successful workflow outputs.
 
-```yaml
-strategy:
-  matrix:
-    model:
-      - gpt-4o
-      - claude-sonnet-4.6
-      - claude-opus-4
-  max-parallel: 3
+The shared validator is shipped with v0.41.0; publish that release before
+using these cross-repository examples. Repository automatic checks build the
+checked-out Go source with real dashboard assets, use the mock code-explainer
+suite and a rejecting Copilot runtime, and do not download a mutable release.
+An omitted context override leaves fixture resolution to the eval spec; an
+explicit override is forwarded unchanged (including nonexistent paths, which
+the CLI must report rather than silently ignore).
 
-steps:
-  - name: Run evals for ${{ matrix.model }}
-    run: waza run --model "${{ matrix.model }}" -o "results-${{ matrix.model }}.json"
-```
+The repository's `waza-eval.yml` uploads the selected JSON separately, including
+explicit hidden output paths. It stages only the exact regular result file in a
+fresh directory, preserving the basename, so custom paths are not upload patterns.
+Missing files, symlink results, or staging failures fail the workflow rather than
+uploading stale paths. Optional non-hidden transcripts use the
+`<artifact-name>-transcripts` artifact, so transcripts cannot substitute for the
+result and hidden transcript files are not newly exposed.
+An empty or hidden-only optional transcript selection is ignored; missing required
+JSON evidence still fails the workflow.
 
-## Filtering Tasks
+### Recurring Regression Loop (Scheduled)
 
-Run subset of tasks in CI to save time:
+Waza includes a production-ready recurring loop at [`.github/workflows/weekly-regression-loop.yml`](https://github.com/microsoft/waza/blob/main/.github/workflows/weekly-regression-loop.yml). It runs weekly, archives date-stamped results, compares against the latest successful baseline artifact, and upserts a follow-up issue when regressions are detected.
 
-```yaml
-- name: Run fast tests
-  run: waza run --tags "smoke" -v
+Key properties:
 
-- name: Run comprehensive tests (nightly)
-  if: github.event_name == 'schedule'
-  run: waza run -v
-```
+- Runs on `schedule` and `workflow_dispatch`
+- Always uploads artifacts (`results`, session logs, regression report)
+- Uses deterministic comparability checks (`eval_name`, `model_id`, `runs_per_test`)
+- Flags regressions on increased failures/errors, passed→failed flips, and score/success-rate drops beyond thresholds
 
-## Parallel Execution
-
-Run tasks in parallel:
-
-```yaml
-- name: Run evaluations in parallel
-  run: waza run --parallel --workers 8 -v
-```
-
-## Result Artifacts
-
-Save results for later analysis:
-
-```yaml
-- name: Upload evaluation results
-  uses: actions/upload-artifact@v4
-  with:
-    name: eval-results-${{ github.run_id }}
-    path: results.json
-    retention-days: 30
-```
-
-Download in dashboard:
+To run it manually:
 
 ```bash
-gh run download <run-id> -n eval-results-<run-id>
-waza serve
+gh workflow run weekly-regression-loop.yml --repo microsoft/waza
 ```
 
-## PR Comments
+### Regression gates with `waza gate`
 
-Post results as GitHub comment:
+For a focused PR gate, use [`waza gate`](../../reference/cli/#waza-gate). It compares a baseline against the current run and exits with stable codes (`0` pass, `1` regression, `2` golden failure, `3` config error), making it easy to wire into any CI system.
+
+Mark business-critical tasks in your eval YAML with `golden: true` and they must always pass:
 
 ```yaml
-- name: Run evaluations
-  run: waza run -o results.json --format github-comment > comment.md
+tasks:
+  - id: critical-flow
+    golden: true
+    prompt: "..."
+    grader:
+      type: exact_match
+      expected: "OK"
+```
 
-- name: Post comment
-  uses: actions/github-script@v7
+**GitHub Actions** — annotations + step summary, with the baseline pulled from the default branch:
+
+```yaml
+- name: Download baseline from main
+  uses: dawidd6/action-download-artifact@v6
   with:
-    script: |
-      const fs = require('fs');
-      const comment = fs.readFileSync('comment.md', 'utf8');
-      github.rest.issues.createComment({
-        issue_number: context.issue.number,
-        owner: context.repo.owner,
-        repo: context.repo.repo,
-        body: comment
-      });
-```
+    workflow: eval.yml
+    branch: main
+    name: results
+    path: baseline/
 
-## Conditional Execution
+- name: Run current evaluation
+  run: waza run evals/main.yaml --output results.json
 
-Run evaluations only on specific conditions:
-
-```yaml
-- name: Check if eval config changed
-  id: check
+- name: Regression gate
   run: |
-    if git diff-tree --no-commit-id --name-only -r HEAD | grep -q "evals/"; then
-      echo "EVAL_CHANGED=true" >> $GITHUB_OUTPUT
-    fi
-
-- name: Run evaluations
-  if: steps.check.outputs.EVAL_CHANGED == 'true' || github.event_name == 'workflow_dispatch'
-  run: waza run -v
+    waza gate \
+      --baseline baseline/results.json \
+      --current results.json \
+      --max-regression-pct 5 \
+      --on-new-tasks allow \
+      --on-removed-tasks warn \
+      --format github-actions
 ```
 
-## Caching
+The `github-actions` format emits `::error::` / `::warning::` / `::notice::` annotations and appends a markdown summary to `$GITHUB_STEP_SUMMARY`. Non-zero exit fails the step automatically.
 
-Cache evaluation results to speed up repeated runs:
+**Azure DevOps** — exit codes drive task status; `task.logissue` surfaces inline warnings/errors:
 
 ```yaml
-- name: Cache waza results
-  uses: actions/cache@v3
-  with:
-    path: .waza-cache
-    key: waza-cache-${{ hashFiles('evals/**') }}
-    restore-keys: waza-cache-
+- script: |
+    waza gate \
+      --baseline $(Pipeline.Workspace)/baseline/results.json \
+      --current $(Build.ArtifactStagingDirectory)/results.json \
+      --max-regression-pct 5 \
+      --format markdown > $(Build.ArtifactStagingDirectory)/gate-report.md
+    code=$?
+    cat $(Build.ArtifactStagingDirectory)/gate-report.md
+    if [ $code -eq 2 ]; then
+      echo "##vso[task.logissue type=error]Golden task failure"
+    elif [ $code -eq 1 ]; then
+      echo "##vso[task.logissue type=error]Regression exceeded threshold"
+    elif [ $code -eq 3 ]; then
+      echo "##vso[task.logissue type=error]waza gate configuration error"
+    fi
+    exit $code
+  displayName: 'Regression gate'
 
-- name: Run evaluations with cache
-  run: waza run --cache --cache-dir .waza-cache -v
+- publish: $(Build.ArtifactStagingDirectory)/gate-report.md
+  artifact: gate-report
+  condition: always()
 ```
 
-## Scheduled Runs
+### Token Budget Checks
 
-Run evaluations on a schedule (e.g., daily):
+Use `waza tokens compare` to track token usage across PRs and fail if budgets are exceeded:
+
+```yaml
+- name: Check token budget
+  run: |
+    waza tokens compare origin/main HEAD \
+      --format table \
+      --strict
+```
+
+This compares token counts between your main branch and current branch. Exit code is non-zero if any limit is exceeded with `--strict`.
+
+### Spec Coverage Checks
+
+Use `waza spec verify` to ensure eval tasks cover the `SKILL.md` description, `USE FOR` triggers, `DO NOT USE FOR` triggers, and parameter blocks. `--format github-actions` emits annotations on uncovered requirements, and `--fail` exits non-zero when uncovered requirements meet the threshold.
+
+```yaml
+- name: Verify SKILL.md eval coverage
+  run: |
+    waza spec verify skills/my-skill evals/my-skill/eval.yaml \
+      --fail \
+      --threshold 1 \
+      --format github-actions
+```
+
+### Smart Path Filtering
+
+Run evaluations only when relevant files change:
 
 ```yaml
 on:
-  schedule:
-    - cron: '0 0 * * *'  # Daily at midnight UTC
+  pull_request:
+    branches: [main]
+    paths:
+      - 'evals/**'           # Eval config changed
+      - 'skills/**'          # Skill code changed
+      - 'examples/**'        # Examples changed
+      - '.github/workflows/eval.yml'  # Workflow itself changed
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
 ```
 
-## Secrets and Environment Variables
+### Caching Fixtures and Results
 
-Pass credentials safely:
+Cache fixture data to speed up repeated evaluations:
 
 ```yaml
-- name: Run evaluations
-  env:
-    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    API_KEY: ${{ secrets.API_KEY }}
-  run: waza run -v
+- name: Restore fixture cache
+  uses: actions/cache@v4
+  with:
+    path: .waza-cache
+    key: waza-cache-${{ hashFiles('examples/**/fixtures/**') }}
+    restore-keys: waza-cache-
+
+- name: Run with cache
+  run: |
+    waza run \
+      --cache \
+      --cache-dir .waza-cache \
+      --verbose
 ```
 
-## Setup Guide
+## Azure DevOps Pipelines
 
-### 1. Create Workflow File
-
-Create `.github/workflows/eval.yml` in your repository.
-
-### 2. Configure Permissions
-
-If using `github.rest.issues.createComment`:
+### Basic Pipeline YAML
 
 ```yaml
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
+trigger:
+  branches:
+    include:
+      - main
+      - develop
+  paths:
+    include:
+      - evals/**
+      - skills/**
+      - azure-pipelines.yml
+
+pr:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+jobs:
+  - job: EvaluateSkills
+    displayName: Run Waza Evaluations
+    timeoutInMinutes: 30
+    strategy:
+      matrix:
+        GPT4:
+          MODEL: 'gpt-4o'
+        Claude:
+          MODEL: 'claude-sonnet-4.6'
+    
+    steps:
+      - checkout: self
+        fetchDepth: 0  # Full history for diffs
+      
+      - script: |
+          curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
+          echo "##vso[task.prependpath]$HOME/bin"
+        displayName: 'Install waza'
+      
+      - script: |
+          waza run \
+            --model "$(MODEL)" \
+            --output "results-$(MODEL).json" \
+            --verbose
+        displayName: 'Run evaluations ($(MODEL))'
+        env:
+          GITHUB_TOKEN: $(System.AccessToken)
+      
+      - task: PublishBuildArtifacts@1
+        inputs:
+          pathToPublish: 'results-$(MODEL).json'
+          artifactName: 'eval-results-$(MODEL)'
+          publishLocation: 'Container'
+        condition: always()
+      
+      - script: |
+          echo "##vso[task.logissue type=error;]Evaluations failed"
+          exit 1
+        condition: failed()
+        displayName: 'Report failure'
 ```
 
-### 3. Set Up Credentials
-
-GitHub Actions automatically provides `GITHUB_TOKEN`. For other APIs, add secrets in repository settings.
-
-### 4. Test Locally
-
-Test workflow locally with `act`:
-
-```bash
-# Install act
-brew install act
-
-# Run workflow
-act push
-```
-
-## Status Checks
-
-Fail the workflow if evaluation fails:
+### Token Budget in Azure DevOps
 
 ```yaml
-- name: Run evaluations
-  run: waza run -v
-  # Exit code 1 if tasks fail, workflow fails
+- script: |
+    waza tokens compare origin/main HEAD \
+      --format table \
+      --strict
+  displayName: 'Check token budget'
+```
+
+## GitLab CI
+
+### Complete Pipeline
+
+GitLab CI is highly portable and works anywhere your code lives:
+
+```yaml
+stages:
+  - evaluate
+
+evaluate:
+  stage: evaluate
+  image: ubuntu:latest
+  timeout: 30m
+  parallel:
+    matrix:
+      - MODEL: gpt-4o
+      - MODEL: claude-sonnet-4.6
+      - MODEL: claude-opus-4
+  
+  before_script:
+    - apt-get update && apt-get install -y curl ca-certificates
+    - curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
+    - export PATH="$HOME/bin:$PATH"
+  
+  script:
+    - waza run --model $MODEL --output results-$MODEL.json --verbose
+  
+  artifacts:
+    paths:
+      - results-$MODEL.json
+    expire_in: 30 days
+    when: always
+  
+  only:
+    variables:
+      - $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop"
+    changes:
+      - evals/**
+      - skills/**
+      - .gitlab-ci.yml
+  
+  retry:
+    max: 2
+    when: script_failure
 ```
 
 ## Best Practices
 
-1. **Cache fixtures** — Speed up repeated runs
-2. **Matrix testing** — Test multiple models in parallel
-3. **Artifact retention** — Keep results for dashboard analysis
-4. **Conditional runs** — Skip unnecessary evaluations
-5. **Timeout** — Set reasonable timeouts to catch hanging tasks
-6. **Notify on failure** — Post comments or create issues
+### 1. **Run on Specific Triggers**
+
+Avoid running expensive evaluations on every commit. Use path filters:
+
+```yaml
+on:
+  pull_request:
+    paths:
+      - 'evals/**'      # Only if eval files changed
+      - 'skills/**'     # Or if skill code changed
+```
+
+### 2. **Matrix Testing for Multiple Models**
+
+Test across models in parallel to catch model-specific issues:
+
+```yaml
+strategy:
+  matrix:
+    model: [gpt-4o, claude-sonnet-4.6]
+  max-parallel: 2  # Limit concurrency to avoid rate limits
+```
+
+### 3. **Artifact Retention**
+
+Keep results long enough to analyze trends but not forever:
+
+```yaml
+retention-days: 30  # 30 days for typical workflows
+```
+
+### 4. **Timeout Configuration**
+
+Set reasonable task timeouts to avoid hanging CI jobs:
+
+```yaml
+# In eval.yaml
+config:
+  timeout_seconds: 300  # 5 minutes per task
+
+# In CI workflow
+timeout-minutes: 30     # 30 minutes total
+```
+
+### 5. **Fail Fast on Critical Tests**
+
+Stop CI early on critical evaluation failures:
+
+```yaml
+# In eval.yaml
+config:
+  fail_fast: true  # Stop on first failure
+```
+
+### 6. **Token Budget Enforcement**
+
+Prevent models from exceeding token budgets in PRs:
+
+```yaml
+- name: Check token budget
+  run: waza tokens compare origin/main HEAD --format table --strict
+```
+
+### 7. **Cache Results Intelligently**
+
+Cache fixture data across runs, but invalidate on eval config changes:
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: .waza-cache
+    key: waza-cache-${{ hashFiles('evals/**/*.yaml') }}
+```
+
+### 8. **Secure Secrets**
+
+Never hardcode API keys. Use CI secrets:
+
+<Tabs>
+  <TabItem label="GitHub Actions">
+    ```yaml
+    - name: Run evaluations
+      env:
+        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      run: waza run -v
+    ```
+  </TabItem>
+  
+  <TabItem label="Azure DevOps">
+    ```yaml
+    - script: waza run -v
+      env:
+        OPENAI_API_KEY: $(OPENAI_API_KEY)
+    ```
+  </TabItem>
+  
+  <TabItem label="GitLab CI">
+    ```yaml
+    script:
+      - waza run -v
+    variables:
+      OPENAI_API_KEY: $OPENAI_API_KEY
+    ```
+  </TabItem>
+</Tabs>
+
+### 9. **Safe Auto-Merge Boundaries**
+
+If you enable auto-merge for low-risk changes, gate it with explicit safeguards:
+
+- Require a dedicated label (for example, `agent-merge`)
+- Restrict to trusted author associations (owner/member/collaborator)
+- Restrict to your protected default branch (`main`)
+- Keep branch protection and required checks enabled
+
+In this repository, those boundaries are enforced in [`.github/workflows/auto-merge.yml`](https://github.com/microsoft/waza/blob/main/.github/workflows/auto-merge.yml).
 
 ## Troubleshooting
 
 ### "waza: command not found"
 
-Ensure `$HOME/bin` is in PATH:
+Ensure the binary is in your PATH after installation:
 
-```yaml
-- name: Install waza
-  run: |
-    curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
-    echo "$HOME/bin" >> $GITHUB_PATH
+```bash
+# GitHub Actions
+echo "$HOME/bin" >> $GITHUB_PATH
+
+# Azure DevOps
+echo "##vso[task.prependpath]$HOME/bin"
+
+# GitLab CI (in before_script)
+export PATH="$HOME/bin:$PATH"
 ```
 
-### "eval.yaml not found"
+### Evaluations Timeout
 
-Check working directory:
+Increase the timeout in both your CI workflow and eval config:
 
 ```yaml
-- name: Run from correct directory
-  run: |
-    ls -la
-    waza run evals/my-skill/eval.yaml -v
+# CI level: GitHub Actions
+timeout-minutes: 45
+
+# Eval config level
+config:
+  timeout_seconds: 600  # 10 minutes per task
 ```
 
-### Tests timeout
+### High Token Usage
 
-Increase timeout or use `--parallel`:
+Use `waza tokens check` to audit token consumption before running full evaluations:
+
+```bash
+waza tokens check ./skills/my-skill/
+```
+
+### Rate Limiting from API Calls
+
+Reduce parallel workers and add rate-limit awareness:
 
 ```yaml
-- name: Run with longer timeout
-  run: waza run --config.timeout_seconds 600 -v
+config:
+  parallel: false  # Run tasks sequentially
+```
+
+Or use `--workers 1` in your CI command.
+
+## Explicit fixed-design release assessment
+
+**Optional, explicit opt-in:** the release, native collection and independent
+assurance profiles below are not prerequisites for the basic CI pipeline.
+
+Ordinary `gate` defaults and exits stay unchanged. Explicitly select a new
+protocol collection with:
+
+```bash
+waza gate --release-policy policy.json --collection-dir new-collection --format github-actions
+```
+
+Selected invalid, rejected, incomplete or inconclusive evidence exits `1`.
+Do not combine this mode with legacy gate policy flags or manufacture receipts
+from historical result files. Use `compare-plan` and `compare-collect` before
+assessment. They default to the supported offline mock path; a mock run is not
+agent-quality evidence.
+
+Design sampling clusters, retry policy, weights, independent-execution
+justification, endpoint, family bound and precision **before collection**.
+Retries/tasks inside a cluster are not extra independent samples. Required
+golden tasks must pass their first attempt in both arms, even when retry
+recovery is the selected endpoint. Required unavailable billing or assurance
+cannot strict-pass. See [controlled comparisons](/waza/guides/controlled-comparisons/).
+
+### Explicit native Copilot collection
+
+The native SDK collector is never selected by default. Opt in on both planning
+and collection only when provider usage is intended:
+
+Do not run these native commands as part of offline example checks; collection
+may incur provider usage.
+
+```bash
+waza compare-plan --collector native-copilot \
+  --baseline-eval baseline/eval.yaml --candidate-eval candidate/eval.yaml \
+  --design design.json --requirements requirements.json \
+  --output native-policy.json
+waza compare-collect --collector native-copilot \
+  --baseline-eval baseline/eval.yaml --candidate-eval candidate/eval.yaml \
+  --release-policy native-policy.json --collection-dir new-native-collection
+waza gate --release-policy native-policy.json \
+  --collection-dir new-native-collection --format json
+```
+
+This profile supports fixed named models, one turn, no skills, deny-all client
+tools and native text/string checks only. It may incur provider usage; token
+and AI-credit limits are final-observation budgets with best-effort start
+checks, not a hard spend cap, and asynchronous overshoot is possible. Unknown
+required prior usage stops later starts. Runtime version, provider currency
+and authenticated assurance are unavailable. Native durable collection is
+supported only on Linux/macOS. Client-side tool denial is not server isolation.
+The bundled mock example is intentionally not runnable with this collector.
+
+### Independent offline assurance in CI
+
+Required assurance remains nonpassing in the **frozen base 1.0** decision and
+API/dashboard. To select the independent outer profile, first create a new
+exclusive contract with `compare-assurance-plan --output ... --release-policy
+...`, current per-arm `--baseline-eval` / `--candidate-eval`, and
+`--baseline-references` / `--candidate-references`. Optional context overrides
+retain their existing resolution. Collect with explicit `--assurance-contract`
+plus `--release-policy`, then assess with those flags, `--collection-dir` and
+current per-arm inputs.
+
+```bash
+# Illustrative authored source paths; not a ready-to-pass bundled fixture.
+waza gate --release-policy policy.json \
+  --assurance-contract assurance-contract.json \
+  --collection-dir new-assured-collection \
+  --baseline-eval baseline/eval.yaml --candidate-eval candidate/eval.yaml \
+  --baseline-references baseline/references.json \
+  --candidate-references candidate/references.json --format json
+```
+
+Use JSON for the outer machine-readable contract or default human output;
+do not assume selected assurance reproduces legacy CI annotation/markdown
+layouts. Selected nonpass exits `1`. Both fresh exact offline1.0 reports,
+deterministic regrading of retained actual responses and every base
+non-assurance condition must pass. A saved report label is not current evidence.
+Recheck current source/evidence/review after verify and before publication/
+assessment; use the same bound executable throughout.
+
+Per-arm `--review` files and `--accept-review-source` acceptance are separate
+current inputs, not authenticated human review. Supply selected inputs at each
+stage; examples stay unreviewed and test reviews are explicitly synthetic.
+Only mock/no-skills/native-text/finite-authored-output qualification is
+supported. No live SDK assurance, calibration, paid1.1/billing support or automatic paid
+validation. Local hashes establish consistency, not authenticity or globally
+witnessed precommitment. See the
+[profile limits](/waza/guides/controlled-comparisons/#opt-in-separately-to-offline-assurance).
+
+## Advanced Workflows
+
+### Comparing Models with Baseline
+
+Use the `baseline` flag in your eval spec to establish a baseline, then compare new runs:
+
+```yaml
+# baseline-eval.yaml
+baseline: true
+config:
+  model: claude-sonnet-4.6
+```
+
+Then in CI, compare with:
+
+```bash
+waza compare baseline-results.json candidate-results.json
+```
+
+### Multi-Stage Pipeline: PR → Staging → Production
+
+```yaml
+# GitHub Actions example
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  pr-eval:
+    name: "Fast eval (PR)"
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
+          $HOME/bin/waza run --tags "smoke" -v
+
+  full-eval:
+    name: "Full eval (after merge)"
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
+          $HOME/bin/waza run -v
 ```
 
 ## Next Steps
 
-- **[Writing Eval Specs](../eval-yaml/)** — Create evaluation benchmarks
-- **[CLI Reference](../../reference/cli/)** — All commands and flags
-- **[GitHub Repository](https://github.com/microsoft/waza)** — Examples and issues
+- **[Writing Eval Specs](../eval-yaml/)** — Configure your evaluations
+- **[CLI Reference](../../reference/cli/)** — All flags and commands
+- **[Graders Guide](../graders/)** — Set up scoring rules
+- **[Examples](https://github.com/microsoft/waza/tree/main/examples)** — Real eval setups

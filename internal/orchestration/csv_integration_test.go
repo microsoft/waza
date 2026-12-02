@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/models"
@@ -22,12 +23,12 @@ func TestLoadTestCasesFromCSV_BasicLoading(t *testing.T) {
 	tmpDir := t.TempDir()
 	writeCSV(t, tmpDir, "data.csv", "id,prompt\nA,hello\nB,world\nC,foo\n")
 
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		TasksFrom: "data.csv",
 		Config:    models.Config{ModelID: "test-model"},
 	}
-	cfg := config.NewBenchmarkConfig(spec, config.WithSpecDir(tmpDir))
-	runner := NewTestRunner(cfg, nil)
+	cfg := config.NewEvalConfig(spec, config.WithSpecDir(tmpDir))
+	runner := NewEvalRunner(cfg, nil)
 
 	cases, err := runner.loadTestCasesFromCSV()
 	require.NoError(t, err)
@@ -42,12 +43,12 @@ func TestLoadTestCasesFromCSV_TemplateResolution(t *testing.T) {
 	tmpDir := t.TempDir()
 	writeCSV(t, tmpDir, "data.csv", "id,lang,prompt\n1,Go,Explain {{.Vars.lang}}\n2,Rust,Explain {{.Vars.lang}}\n")
 
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		TasksFrom: "data.csv",
 		Config:    models.Config{ModelID: "test-model"},
 	}
-	cfg := config.NewBenchmarkConfig(spec, config.WithSpecDir(tmpDir))
-	runner := NewTestRunner(cfg, nil)
+	cfg := config.NewEvalConfig(spec, config.WithSpecDir(tmpDir))
+	runner := NewEvalRunner(cfg, nil)
 
 	cases, err := runner.loadTestCasesFromCSV()
 	require.NoError(t, err)
@@ -56,17 +57,53 @@ func TestLoadTestCasesFromCSV_TemplateResolution(t *testing.T) {
 	assert.Equal(t, "Explain Rust", cases[1].Stimulus.Message)
 }
 
+func TestRunBenchmarkCSVJobIDMatchesEachModelEvaluationID(t *testing.T) {
+	tmpDir := t.TempDir()
+	writeCSV(t, tmpDir, "data.csv", "id,prompt\nA,evaluation {{.JobID}}\n")
+	now := time.Date(2026, 11, 6, 15, 0, 0, 0, time.UTC)
+
+	var runIDs []string
+	for _, modelID := range []string{"model-a", "model-b"} {
+		spec := &models.EvalSpec{
+			TasksFrom: "data.csv",
+			Config: models.Config{
+				EngineType:     "mock",
+				ModelID:        modelID,
+				TrialsPerTask:  1,
+				TimeoutSec:     30,
+				DisabledSkills: []string{"*"},
+			},
+		}
+		engine := &trackingEngine{}
+		runner := NewEvalRunner(
+			config.NewEvalConfig(spec, config.WithSpecDir(tmpDir)),
+			engine,
+			WithSkipGraders(),
+			WithClock(func() time.Time { return now }),
+		)
+
+		outcome, err := runner.RunBenchmark(t.Context())
+		require.NoError(t, err)
+		require.NotEmpty(t, outcome.RunID)
+		require.Len(t, engine.calls, 1)
+		assert.Equal(t, "evaluation "+outcome.RunID, engine.calls[0].Message)
+		runIDs = append(runIDs, outcome.RunID)
+	}
+
+	assert.NotEqual(t, runIDs[0], runIDs[1], "each model evaluation must receive a distinct ID")
+}
+
 func TestLoadTestCasesFromCSV_RangeFiltering(t *testing.T) {
 	tmpDir := t.TempDir()
 	writeCSV(t, tmpDir, "data.csv", "id,prompt\nA,one\nB,two\nC,three\nD,four\nE,five\n")
 
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		TasksFrom: "data.csv",
 		Range:     [2]int{2, 4},
 		Config:    models.Config{ModelID: "test-model"},
 	}
-	cfg := config.NewBenchmarkConfig(spec, config.WithSpecDir(tmpDir))
-	runner := NewTestRunner(cfg, nil)
+	cfg := config.NewEvalConfig(spec, config.WithSpecDir(tmpDir))
+	runner := NewEvalRunner(cfg, nil)
 
 	cases, err := runner.loadTestCasesFromCSV()
 	require.NoError(t, err)
@@ -91,13 +128,13 @@ func TestLoadTestCasesFromCSV_InvalidRange(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			spec := &models.BenchmarkSpec{
+			spec := &models.EvalSpec{
 				TasksFrom: "data.csv",
 				Range:     tt.rng,
 				Config:    models.Config{ModelID: "test-model"},
 			}
-			cfg := config.NewBenchmarkConfig(spec, config.WithSpecDir(tmpDir))
-			runner := NewTestRunner(cfg, nil)
+			cfg := config.NewEvalConfig(spec, config.WithSpecDir(tmpDir))
+			runner := NewEvalRunner(cfg, nil)
 
 			_, err := runner.loadTestCasesFromCSV()
 			require.Error(t, err)
@@ -112,12 +149,12 @@ func TestLoadTestCasesFromCSV_PathTraversal(t *testing.T) {
 	parentDir := filepath.Dir(tmpDir)
 	writeCSV(t, parentDir, "escape.csv", "id,prompt\nA,bad\n")
 
-	spec := &models.BenchmarkSpec{
+	spec := &models.EvalSpec{
 		TasksFrom: "../escape.csv",
 		Config:    models.Config{ModelID: "test-model"},
 	}
-	cfg := config.NewBenchmarkConfig(spec, config.WithSpecDir(tmpDir))
-	runner := NewTestRunner(cfg, nil)
+	cfg := config.NewEvalConfig(spec, config.WithSpecDir(tmpDir))
+	runner := NewEvalRunner(cfg, nil)
 
 	_, err := runner.loadTestCasesFromCSV()
 	require.Error(t, err)

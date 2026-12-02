@@ -1,5 +1,3 @@
-import type { Page } from "@playwright/test";
-
 /**
  * Mock API responses that match the Go server's JSON shape.
  * Keeping this in one place so every spec file shares the same data.
@@ -10,6 +8,8 @@ export const SUMMARY = {
   totalTasks: 48,
   passRate: 85,
   avgTokens: 15230,
+  avgPremiumRequests: 8,
+  avgAICredits: 3.25,
   avgCost: 1.47,
   avgDuration: 42,
 };
@@ -23,6 +23,25 @@ export const RUNS = [
     passCount: 4,
     taskCount: 4,
     tokens: 12400,
+    premiumRequests: 6,
+    aiCredits: 2.5,
+    modelUsage: [
+      {
+        model: "claude-sonnet-4",
+        inputTokens: 3000,
+        cacheReadTokens: 900,
+        cacheWriteTokens: 400,
+        outputTokens: 1200,
+      },
+      {
+        model: "gpt-4o",
+        aiCredits: 2.5,
+        inputTokens: 8000,
+        cacheReadTokens: 2500,
+        cacheWriteTokens: 1100,
+        outputTokens: 4400,
+      },
+    ],
     cost: 1.24,
     duration: 38,
     weightedScore: 0.92,
@@ -37,6 +56,8 @@ export const RUNS = [
     passCount: 2,
     taskCount: 5,
     tokens: 18100,
+    premiumRequests: 10,
+    aiCredits: 4.75,
     cost: 1.81,
     duration: 55,
     weightedScore: 0.45,
@@ -50,6 +71,8 @@ export const RUNS = [
     passCount: 3,
     taskCount: 3,
     tokens: 9800,
+    premiumRequests: 4,
+    // No aiCredits: legacy artifact that predates AI-credit reporting.
     cost: 0.98,
     duration: 27,
     timestamp: new Date(Date.now() - 86400_000).toISOString(), // 1 day ago
@@ -61,12 +84,12 @@ export const RUN_DETAIL = {
   tasks: [
     {
       name: "explain-fibonacci",
+      prompt: "Explain how the Fibonacci function in fibonacci.py works. Include whether it uses recursion.",
       outcome: "pass",
       score: 1.0,
       weightedScore: 1.0,
       duration: 12,
       bootstrapCI: { lower: 0.82, upper: 0.98, mean: 0.91, confidenceLevel: 0.95 },
-      isSignificant: true,
       graderResults: [
         {
           name: "output-exists",
@@ -105,12 +128,15 @@ export const RUN_DETAIL = {
     },
     {
       name: "explain-quicksort",
+      prompt: `{
+  "task": "Explain the quicksort implementation",
+  "requirements": ["identify pivot selection", "describe partitioning"]
+}`,
       outcome: "pass",
       score: 1.0,
       weightedScore: 1.0,
       duration: 10,
       bootstrapCI: { lower: 0.75, upper: 0.95, mean: 0.85, confidenceLevel: 0.95 },
-      isSignificant: true,
       graderResults: [
         {
           name: "output-exists",
@@ -124,12 +150,12 @@ export const RUN_DETAIL = {
     },
     {
       name: "explain-binary-search",
+      prompt: "Explain the binary search implementation and call out its time complexity.",
       outcome: "fail",
       score: 0.0,
       weightedScore: 0.33,
       duration: 8,
       bootstrapCI: { lower: -0.05, upper: 0.15, mean: 0.05, confidenceLevel: 0.95 },
-      isSignificant: false,
       graderResults: [
         {
           name: "output-exists",

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
+	"github.com/mattn/go-runewidth"
+	"github.com/microsoft/waza/cmd/waza/tokens"
 	"github.com/microsoft/waza/internal/scaffold"
 	"github.com/microsoft/waza/internal/scoring"
 	"github.com/microsoft/waza/internal/validation"
@@ -81,6 +83,55 @@ This is the body of the test skill.
 	result := output.String()
 	assert.Contains(t, result, "test-skill-file-path")
 	assert.Contains(t, result, "Compliance Score:")
+}
+
+func TestCheckTokenBudgetMatchesTokensCountForSameSkill(t *testing.T) {
+	tmpDir := t.TempDir()
+	skillContent := strings.Join([]string{
+		"---",
+		"name: shared-token-count",
+		"description: This skill exists to prove that check and tokens count agree on the token count for the same SKILL.md file.",
+		"---",
+		"",
+		"# Shared Token Count",
+		"",
+		"1. Normalize the content.",
+		"2. Count with the default tokenizer.",
+		"3. Report the same number in both commands.",
+		"",
+		"```bash",
+		"echo consistent",
+		"```",
+		"",
+	}, "\r\n")
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "SKILL.md"), []byte(skillContent), 0644))
+
+	t.Chdir(tmpDir)
+
+	checkCmd := newRootCommand()
+	var checkOut bytes.Buffer
+	checkCmd.SetOut(&checkOut)
+	checkCmd.SetErr(&checkOut)
+	checkCmd.SetArgs([]string{"check", ".", "--format", "json"})
+	require.NoError(t, checkCmd.Execute(), checkOut.String())
+
+	var checkReport checkJSONReport
+	require.NoError(t, json.Unmarshal(checkOut.Bytes(), &checkReport), checkOut.String())
+	require.Len(t, checkReport.Skills, 1)
+
+	countCmd := newRootCommand()
+	var countOut bytes.Buffer
+	countCmd.SetOut(&countOut)
+	countCmd.SetErr(&countOut)
+	countCmd.SetArgs([]string{"tokens", "count", ".", "--format", "json"})
+	require.NoError(t, countCmd.Execute(), countOut.String())
+
+	var countReport tokens.CountJSONOutput
+	require.NoError(t, json.Unmarshal(countOut.Bytes(), &countReport), countOut.String())
+
+	entry, ok := countReport.Files["SKILL.md"]
+	require.True(t, ok, "expected SKILL.md in tokens count output: %s", countOut.String())
+	require.Equal(t, entry.Tokens, checkReport.Skills[0].TokenBudget.Count)
 }
 
 func TestCheckCommandNoSkillMd(t *testing.T) {
@@ -230,6 +281,69 @@ Body content here.
 	assert.Greater(t, report.tokenCount, 0)
 	assert.Equal(t, 500, report.tokenLimit) // Default limit
 	assert.False(t, report.hasEval)
+}
+
+func TestCheckReadiness_WazaYamlOverridesOnly(t *testing.T) {
+	// Regression: resolveSkillTokenLimit must honor overrides even when
+	// defaults is absent from .waza.yaml tokens.limits.
+	tmpDir := t.TempDir()
+
+	wazaYAML := `tokens:
+  limits:
+    overrides:
+      "SKILL.md": 3000
+`
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, ".waza.yaml"), []byte(wazaYAML), 0644))
+
+	skillContent := `---
+name: override-limit-test
+description: This is a test skill to verify that waza check reads token limits from the overrides section of waza yaml config.
+---
+
+# Override Limit Test
+
+Body content here.
+`
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "SKILL.md"), []byte(skillContent), 0644))
+
+	// checkReadiness resolves the token limit via resolveSkillTokenLimit.
+	// Before the fix, an overrides-only config fell through to DefaultLimits
+	// (SKILL.md: 500). After the fix it should pick up the 3000 override.
+	t.Chdir(tmpDir)
+
+	report, err := checkReadiness(tmpDir, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3000, report.tokenLimit, "should use override limit from .waza.yaml, not built-in default 500")
+	assert.False(t, report.tokenExceeded)
+}
+
+func TestCheckReadiness_WazaYamlDefaultsLimit(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	wazaYAML := `tokens:
+  limits:
+    defaults:
+      "SKILL.md": 4000
+`
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, ".waza.yaml"), []byte(wazaYAML), 0644))
+
+	skillContent := `---
+name: defaults-limit-test
+description: This is a test skill to verify that waza check reads token limits from the defaults section of waza yaml config.
+---
+
+# Defaults Limit Test
+
+Body content here.
+`
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "SKILL.md"), []byte(skillContent), 0644))
+
+	t.Chdir(tmpDir)
+
+	report, err := checkReadiness(tmpDir, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 4000, report.tokenLimit, "should use default limit from .waza.yaml")
+	assert.False(t, report.tokenExceeded)
 }
 
 func TestGenerateNextSteps(t *testing.T) {
@@ -435,7 +549,7 @@ Body content.
 }
 
 func TestCheckCommand_ScaffoldedSkillPassesSchemaValidation(t *testing.T) {
-	// Build a workspace that mimics waza init + waza new output:
+	// Build a workspace that mimics waza init + waza new skill output:
 	//   dir/
 	//     skills/my-skill/SKILL.md
 	//     evals/my-skill/eval.yaml
@@ -546,7 +660,7 @@ func TestTruncateName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := truncateName(tt.name, tt.maxLen)
 			assert.Equal(t, tt.want, got)
-			assert.LessOrEqual(t, utf8.RuneCountInString(got), tt.maxLen)
+			assert.LessOrEqual(t, runewidth.StringWidth(got), tt.maxLen)
 		})
 	}
 }
@@ -576,6 +690,52 @@ func TestPrintCheckSummaryTable_DynamicWidth(t *testing.T) {
 			assert.Contains(t, line, "Medium-High")
 		}
 	}
+}
+
+func TestPrintCheckSummaryTable_WideCharAlignment(t *testing.T) {
+	// A skill name with fullwidth (CJK) characters must not break column
+	// alignment. The table pads by terminal display width (see padRight), so the
+	// dynamic name column has to be measured by display width too; otherwise a
+	// wide name overflows its column and shifts every following column right.
+	reports := []*readinessReport{
+		{skillName: "日本語スキル", complianceLevel: "Medium-High", tokenCount: 100, tokenLimit: 500},
+		{skillName: "azure-ai", complianceLevel: "Medium-High", tokenCount: 100, tokenLimit: 500},
+	}
+	var buf bytes.Buffer
+	printCheckSummaryTable(&buf, reports)
+
+	// The display column at which the second column begins must be identical on
+	// the header row ("Compliance") and on every data row ("Medium-High").
+	displayCol := func(line, token string) (int, bool) {
+		idx := strings.Index(line, token)
+		if idx < 0 {
+			return 0, false
+		}
+		return runewidth.StringWidth(line[:idx]), true
+	}
+
+	lines := strings.Split(buf.String(), "\n")
+	var want int
+	found := false
+	for _, line := range lines {
+		if col, ok := displayCol(line, "Compliance"); ok {
+			want, found = col, true
+			break
+		}
+	}
+	require.True(t, found, "header row with the Compliance column was not found")
+
+	dataFound := false
+	for _, line := range lines {
+		if !strings.Contains(line, "Medium-High") {
+			continue
+		}
+		col, ok := displayCol(line, "Medium-High")
+		require.True(t, ok, "data row with the Compliance column was not found")
+		assert.Equal(t, want, col, "second column misaligned for row %q", line)
+		dataFound = true
+	}
+	require.True(t, dataFound, "no data rows were checked")
 }
 
 func TestCheckCommandJSONOutput(t *testing.T) {
@@ -728,17 +888,13 @@ Body.
 	require.NoError(t, err)
 
 	result := output.String()
-	// All sub-item lines with status emojis should use 2-space gap after emoji
+	// Each status-emoji line must have exactly 2 spaces after the emoji (no more, no fewer).
+	emojiSpacing := regexp.MustCompile(`^(✅|❌|⚠️)  \S`)
+	emojiPrefix := regexp.MustCompile(`^(✅|❌|⚠️)`)
 	for _, line := range strings.Split(result, "\n") {
 		trimmed := strings.TrimSpace(line)
-		// Check indented lines starting with status emojis (sub-items)
-		if strings.HasPrefix(line, "   ") {
-			if strings.HasPrefix(trimmed, "✅ ") && !strings.HasPrefix(trimmed, "✅  ") {
-				t.Errorf("inconsistent spacing in line (expected 2 spaces after emoji): %q", line)
-			}
-			if strings.HasPrefix(trimmed, "❌ ") && !strings.HasPrefix(trimmed, "❌  ") {
-				t.Errorf("inconsistent spacing in line (expected 2 spaces after emoji): %q", line)
-			}
+		if emojiPrefix.MatchString(trimmed) && !emojiSpacing.MatchString(trimmed) {
+			t.Errorf("inconsistent spacing in line (expected exactly 2 spaces after emoji): %q", line)
 		}
 	}
 }
