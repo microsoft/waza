@@ -82,6 +82,9 @@ func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEve
 		}
 		event := events[candidates[0]]
 		if event.ToolCallID != "" {
+			if len(byID[event.ToolCallID]) != 1 {
+				return nil, fmt.Errorf("duplicate canonical tool event ID %q", event.ToolCallID)
+			}
 			if selectedIDs[event.ToolCallID] {
 				return nil, fmt.Errorf("duplicate canonical tool event ID %q", event.ToolCallID)
 			}

@@ -91,14 +91,15 @@ func TestToolConstraintSequenceDoesNotStealIDMatchedEvent(t *testing.T) {
 }
 
 func TestToolConstraintSequenceRejectsDuplicateCanonicalIDs(t *testing.T) {
-	calls := []models.ToolCall{{Name: "search"}, {Name: "search"}}
 	events := []models.ToolEvent{
 		{ToolCallID: "x", Sequence: 1, ToolName: "search", Args: map[string]any{"query": "first"}},
 		{ToolCallID: "x", Sequence: 2, ToolName: "search", Args: map[string]any{"query": "second"}},
 	}
-
-	_, err := resolveConstraintToolCalls(calls, events)
-	require.ErrorContains(t, err, "duplicate canonical tool event ID")
+	calls := []models.ToolCall{{Name: "search"}, {Name: "search"}}
+	for _, count := range []int{1, 2} {
+		_, err := resolveConstraintToolCalls(calls[:count], events)
+		require.ErrorContains(t, err, "duplicate canonical tool event ID")
+	}
 }
 
 func TestToolConstraintKnownArgumentUsesCanonicalEvidence(t *testing.T) {
