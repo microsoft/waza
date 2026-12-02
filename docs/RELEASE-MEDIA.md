@@ -93,7 +93,10 @@ and evidence gate.
 | Independent technical, product-claim, and evidence review | Rusty — `mai-code-2` |
 | Editorial or documentation-style check, only when useful | Saul — `mai-code-2` |
 
-Rusty's review is an independent technical/evidence gate. Saul's editorial
+Review preferences apply when the author is a known non-MAI model; for unknown
+or MAI-family authors, follow the independence principle in
+[`.squad/model-policy.md`](../.squad/model-policy.md) and obtain a review-model
+decision. Rusty's review is an independent technical/evidence gate. Saul's editorial
 check is optional and is not a second routine blocking review. A host without
 per-task model control must report that limitation rather than claim these
 preferences were enforced. Do not invent runtime task-model overrides.

@@ -6,7 +6,8 @@ assignments in histories and decisions are historical, not current instructions.
 
 ## Resolve the assignment before selecting its model
 
-1. **Review:** use `mai-code-2` (MAI Code 2) for every Squad review assignment:
+1. **Review:** when the author is a known non-MAI model, use `mai-code-2`
+   (MAI Code 2) for every Squad review assignment:
    code, technical, claim/evidence, Responsible AI and release-media review,
    including reviews by a member other than Rusty. This review-only assignment
    takes precedence over the member's authoring or analysis model. Pass it
@@ -72,7 +73,8 @@ no paid evaluations or paid media services are authorized.
 - For documentation and mechanical support work, try advertised
   `gpt-5.6-luna`, then `gpt-5.4-mini`. Do not upgrade routine logging into a
   premium implementation assignment.
-- Review remains pinned to `mai-code-2`. If it is unavailable, report the
+- For known non-MAI authors, review remains pinned to `mai-code-2`; unknown
+  or MAI-family authors follow the independence principle. If it is unavailable, report the
   blocker and obtain a decision for another complementary reviewer from a family
   other than the author's; do not silently
   substitute the implementation model.

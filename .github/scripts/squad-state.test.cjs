@@ -36,7 +36,7 @@ test('all 14 role models agree across config, active charters and roster', () =>
     const row = roster.split('\n').find((line) => line.includes(`\`${charter}\``));
     assert.ok(row?.includes(`\`${model}\``), `${member}: roster model mismatch`);
   }
-  assert.match(read('.squad/model-policy.md'), /Review:\*\* use `mai-code-2`/);
+  assert.match(read('.squad/model-policy.md'), /Review:\*\* when the author is a known non-MAI model, use `mai-code-2`/);
   assert.match(read('.github/agents/squad.agent.md'), /SQUAD_COORDINATOR_CANARY_a8f3/);
 });
 
