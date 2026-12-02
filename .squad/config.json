@@ -15,7 +15,7 @@
     "virgil": "gpt-6.1-sol",
     "scribe": "gpt-6-luna",
     "ralph": "gpt-6-luna",
-    "rai": "gpt-5.6-terra",
-    "fact-checker": "gpt-5.6-terra"
+    "rai": "hydrafusion",
+    "fact-checker": "hydrafusion"
   }
 }

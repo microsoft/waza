@@ -43,7 +43,7 @@
 ## Model
 
 - **Preferred:** gpt-5.6-terra
-- **Rationale:** Deep analysis of Go concurrency, measured trade-offs, and reliability evidence.
+- **Rationale:** Deep analysis of Go concurrency, measured trade-offs, and reliability evidence. Review assignments use `hydrafusion` under `.squad/model-policy.md`.
 - **Fallback:** Follow `.squad/model-policy.md`; do not silently change a review model.
 
 ## Collaboration

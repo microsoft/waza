@@ -28,8 +28,8 @@ come from another member without creating a second implementation assignment.
 Scribe, Ralph, Rai, and Fact Checker are bounded support identities under
 `.squad/governance.md`, not specialist routing destinations.
 
-Before any dispatch, apply `.squad/model-policy.md`. All code-review assignments
-use `gpt-5.6-terra`, even when the selected reviewer's implementation model differs.
+Before any dispatch, apply `.squad/model-policy.md`. All review assignments use
+`hydrafusion`, even when the selected reviewer's implementation model differs.
 
 ## Module Ownership
 

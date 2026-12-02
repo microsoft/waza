@@ -6,9 +6,11 @@ assignments in histories and decisions are historical, not current instructions.
 
 ## Resolve the assignment before selecting its model
 
-1. **Code review:** use `gpt-5.6-terra`, including reviews by a member other than
-   Rusty. This review-only assignment takes precedence over the member's authoring
-   model. Pass it explicitly to a host that supports per-spawn model selection.
+1. **Review:** use `hydrafusion` (Copilot Fusion) for every Squad review assignment:
+   code, technical, claim/evidence, Responsible AI and release-media review,
+   including reviews by a member other than Rusty. This review-only assignment
+   takes precedence over the member's authoring or analysis model. Pass it
+   explicitly to a host that supports per-spawn model selection.
 2. **Other assignments:** use `.squad/config.json`'s `agentModelOverrides` by
    lowercase member ID, then `defaultModel`. Charters document the same choices.
 3. An explicit user request to change the policy wins. Do not reinterpret a generic
@@ -16,7 +18,8 @@ assignments in histories and decisions are historical, not current instructions.
 
 | Work | Preferred model | Members |
 |------|-----------------|---------|
-| Architecture and independent code review | `gpt-5.6-terra` | Rusty |
+| Architecture and lead/planning work | `gpt-5.6-terra` | Rusty |
+| Independent code, technical, claim and evidence review | `hydrafusion` | Rusty or another qualified non-author |
 | Go implementation and evaluation runtime | `gpt-6.1-sol` | Linus |
 | Test design and test implementation | `gpt-6.1-sol` | Basher |
 | Performance and reliability analysis | `gpt-5.6-terra` | Turk |
@@ -25,9 +28,12 @@ assignments in histories and decisions are historical, not current instructions.
 | Reproducible browser/CLI media capture, editing automation, exports | `gpt-6.1-sol` | Tess |
 | Documentation, information architecture, developer relations | `gpt-6-luna` | Livingston, Saul, Danny |
 | Bounded logging and work monitoring | `gpt-6-luna` | Scribe, Ralph |
-| Responsible AI and evidence verification | `gpt-5.6-terra` | Rai, Fact Checker |
+| Responsible AI review and evidence verification | `hydrafusion` | Rai, Fact Checker |
 
 These are host model IDs, not benchmark rankings or promises of account access.
+`hydrafusion` is the Copilot Fusion model ID advertised by the Copilot app's
+per-spawn `task` model parameter. Hosts that expose Fusion only as an Auto tier
+must select that tier explicitly or report the limitation.
 Do not replace them with older model names from the bundled catalog just because
 that catalog predates the host.
 
@@ -40,7 +46,7 @@ pass the existing host's supported explicit model parameter at dispatch:
 |------------|------------------|----------------|--------------------|
 | Browser/CLI capture, FFmpeg/editing automation, caption timing, reproducible exports and artifact manifest | Tess | `gpt-6.1-sol` | Tool-driven implementation and reproducible technical work |
 | Narrative, storyboard, opening hook, script, caption copy and draft social copy | Danny | `gpt-6-luna` | Audience-aware writing grounded in verified features |
-| Independent technical, claim and code review | Rusty | `gpt-5.6-terra` | Independent evidence/contract gate; never author self-approval |
+| Independent technical, claim and code review | Rusty | `hydrafusion` | Independent evidence/contract gate; never author self-approval |
 | Bounded editorial documentation check, if needed | Saul | `gpt-6-luna` | Documentation consistency; not an automatic second blocking gate |
 
 These are role-fit selections, not empirically benchmarked "best" models.
@@ -60,9 +66,9 @@ no paid evaluations or paid media services are authorized.
 - For documentation and mechanical support work, try advertised
   `gpt-5.6-luna`, then `gpt-5.4-mini`. Do not upgrade routine logging into a
   premium implementation assignment.
-- Code review remains pinned to `gpt-5.6-terra`. If it is unavailable, report
-  the blocker and obtain a different review-model decision; do not silently
-  substitute the implementation model.
+- Review remains pinned to `hydrafusion`. If it is unavailable, report the
+  blocker and obtain a different review-model decision; do not silently
+  substitute the implementation model or another Fusion tier.
 - Retry only confirmed model-availability failures, not arbitrary task, test,
   permission, or tool errors. Try each candidate at most once.
 - Record an actual fallback and briefly surface the changed model. Do not

@@ -92,6 +92,6 @@ external services merely because a review was requested.
 
 ## Model
 
-- **Preferred:** gpt-5.6-terra
-- **Rationale:** Careful risk analysis grounded in the actual Waza boundary.
+- **Preferred:** hydrafusion
+- **Rationale:** Review assignment under the Fusion review policy; careful risk analysis grounded in the actual Waza boundary.
 - **Fallback:** Follow `.squad/model-policy.md`; report an unavailable review model.
