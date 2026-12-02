@@ -53,7 +53,7 @@ pass the existing host's supported explicit model parameter at dispatch:
 | Browser/CLI capture, FFmpeg/editing automation, caption timing, reproducible exports and artifact manifest | Tess | `gpt-6.1-sol` | Tool-driven implementation and reproducible technical work |
 | Narrative, storyboard, opening hook, script, caption copy and draft social copy | Danny | `gpt-6-luna` | Audience-aware writing grounded in verified features |
 | Independent technical, claim and code review | Rusty | `mai-code-2` | Independent evidence/contract gate; never author self-approval |
-| Bounded editorial documentation check, if needed | Saul | `gpt-6-luna` | Documentation consistency; not an automatic second blocking gate |
+| Bounded editorial documentation check, if needed | Saul | `mai-code-2` | Documentation consistency; not an automatic second blocking gate |
 
 These are role-fit selections, not empirically benchmarked "best" models.
 Use the supported `task` tool's `model` parameter (or the host's supported

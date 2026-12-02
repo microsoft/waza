@@ -91,7 +91,7 @@ and evidence gate.
 | Capture, editing workflow, export checks, and artifact organization | Tess — `gpt-6.1-sol` |
 | Hooks, storyboard, narrative, captions, and social-copy drafts | Danny — `gpt-6-luna` |
 | Independent technical, product-claim, and evidence review | Rusty — `mai-code-2` |
-| Editorial or documentation-style check, only when useful | Saul — `gpt-6-luna` |
+| Editorial or documentation-style check, only when useful | Saul — `mai-code-2` |
 
 Rusty's review is an independent technical/evidence gate. Saul's editorial
 check is optional and is not a second routine blocking review. A host without
