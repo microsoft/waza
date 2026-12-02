@@ -7,13 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.42.2] - Unreleased
+## [0.42.2] - 2026-12-02
 
-Candidate preparation only; not qualified, tagged or published. This scope
-includes the responder changes in #1155. The final merged source frontier,
-date and qualification/publication evidence will be recorded after the
-release blockers tracked in [#1140](https://github.com/microsoft/waza/issues/1140)
-are resolved.
+Published December 2, 2026 from qualified tag commit `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`.
+Candidate qualification run [46764254715](https://github.com/microsoft/waza/actions/runs/46764254715)
+succeeded; tag-triggered publication run
+[46772608601](https://github.com/microsoft/waza/actions/runs/46772608601)
+qualified the tag again and succeeded on its first attempt, publishing the
+standalone release, runner image and azd extension.
+[Release-sync PR #1172](https://github.com/microsoft/waza/pull/1172) carried the
+verified generated `registry.json` update; after follow-up commits aligned the
+registry guidance and release test, it was squash-merged to `main` as
+[`5d6bd9cd`](https://github.com/microsoft/waza/commit/5d6bd9cd143b33109bae7131d569f9a86c22b149).
+Pages [run 46780429663](https://github.com/microsoft/waza/actions/runs/46780429663)
+deployed the site from the tagged source. Report-only native smoke of the
+published bytes passed for all six standalone CLI platforms and for the azd
+extension on linux/amd64, darwin/arm64 and windows/amd64; it does not establish
+execution for extension platforms that were not smoked.
+This entry covers the v0.42.2 patch scope, including the responder changes in
+#1155, merged through `main` commit `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`, compared with published
+v0.42.1 (`9375fbd6e56d723da9a23adc1a67a20a99ba06b0`). See the
+[release article](site/src/content/docs/releases/v0-42-2.mdx) and
+[download reference](site/src/content/docs/reference/releases.mdx) for scope,
+registry status and verification caveats. Standalone publication does not
+itself establish native execution, authenticated validation, azd extension
+publication or registry synchronization. Release tracking remains in
+[#1140](https://github.com/microsoft/waza/issues/1140).
 
 ### Added
 
@@ -37,8 +56,19 @@ are resolved.
   attempts also fail the run even if a decision is recorded, retaining any
   reported execution or cleanup failure. `responder_stop` requires an explicit
   empty object (`{}`); missing, null, non-object and nonempty arguments are
-  rejected as malformed. Verification of the original fixture on the final
-  candidate remains pending.
+  rejected as malformed. Before publication, as verification of the merged
+  source `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f` (completed at about
+  23:00 UTC on December 1, 2026), exactly three sequential paid runs of the unmodified #1123 fixture, with no
+  retries, each recorded a clean responder that stopped after one follow-up,
+  with zero rejected decision calls and zero task errors. The fixture's
+  original `text` grader (`contains_cs: BLUE`) failed in all three runs because
+  the actor answered `Blue.`, so each run exited 1. Each run also logged one
+  `Session not found` final-usage warning and used the session-event usage
+  fallback. This is pre-publication source verification, not an evaluation of
+  the published binaries, which have no recorded authenticated evaluation. This
+  is a bounded, partial mitigation: it is not a full fixture
+  pass or a proven root cause, and #1123 remains open
+  ([evidence](https://github.com/microsoft/waza/issues/1123#issuecomment-7328647527)).
 - Opt-in OpenTelemetry traces use observed actor-turn boundaries and
   `waza.usage` events with explicit scope, state and provider rather than
   synthesized model-call spans. This changes the trace shape but not saved
