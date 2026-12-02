@@ -44,7 +44,7 @@ and native snapshot groundwork as private until actual public wiring proves othe
 ## Model
 
 - **Preferred:** gpt-5.6-terra
-- **Rationale:** Deliberate architecture and independent review; retain the user's Terra review preference.
+- **Rationale:** Deliberate architecture and lead work. Review assignments use `mai-code-2` under `.squad/model-policy.md`.
 - **Fallback:** Follow `.squad/model-policy.md`; no silent review-model substitution.
 
 ## Completion Evidence

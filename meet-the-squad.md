@@ -26,14 +26,14 @@ Historical decisions and member records remain intact.
 
 [Governance](.squad/governance.md) gives each task one accountable owner and a
 bounded independent gate. [Model policy](.squad/model-policy.md) applies GPT-first
-role assignments and pins code-review passes to GPT-5.6 Terra. The config does not
+role assignments and pins review passes to MAI Code 2 (`mai-code-2`) for known non-MAI authors; unknown or MAI-family authors require a review-model decision. The config does not
 override a host that cannot select per-agent models or grant access to a model.
 Danny drafts announcements; publishing still requires explicit approval.
 
 Every release has a [gated media task](docs/RELEASE-MEDIA.md), created or reused
 at a manual release-checklist checkpoint. Tess uses `gpt-6.1-sol` for capture and
 exports; Danny uses `gpt-6-luna` for narrative and copy; independent technical
-review uses `gpt-5.6-terra`. Actual footage waits for verified readiness. These
+review uses `mai-code-2` for non-MAI authors. Actual footage waits for verified readiness. These
 are role-fit preferences, not proof of runtime enforcement or benchmark rankings;
 the process neither auto-creates issues nor authorizes publication.
 

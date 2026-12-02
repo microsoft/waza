@@ -455,8 +455,9 @@ After routing determines WHO handles work, select a **response MODE** (Direct / 
 
 **Waza policy hook (project-owned):** Read `.squad/model-policy.md` before selecting
 a model. It overrides the generic model catalog, cost-first choices, and silent
-fallback instructions below and in the managed references. Code-review assignments
-use `gpt-5.6-terra` before applying member authoring preferences. For other work,
+fallback instructions below and in the managed references. Review assignments
+use `mai-code-2` before applying member authoring preferences, because it is a different
+family from the GPT authoring defaults; if the author model is unknown or MAI-family, do not claim family independence and stop for a review-model decision. For other work,
 resolve `.squad/config.json`'s per-agent override, then its default, then charter
 preferences and task-aware selection.
 
