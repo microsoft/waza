@@ -11,6 +11,13 @@ assignments in histories and decisions are historical, not current instructions.
    including reviews by a member other than Rusty. This review-only assignment
    takes precedence over the member's authoring or analysis model. Pass it
    explicitly to a host that supports per-spawn model selection.
+   **Independence principle:** a review model must be complementary in
+   capabilities and from a different model family than the work's author.
+   `mai-code-2` is the default because Squad authoring defaults are GPT-family.
+   If the author model is unknown or MAI-family, do not claim family
+   independence: report the limitation and obtain a decision for a
+   host-advertised reviewer from another family. Never silently fall back to the
+   author's family.
 2. **Other assignments:** use `.squad/config.json`'s `agentModelOverrides` by
    lowercase member ID, then `defaultModel`. Charters document the same choices.
 3. An explicit user request to change the policy wins. Do not reinterpret a generic
@@ -66,7 +73,8 @@ no paid evaluations or paid media services are authorized.
   `gpt-5.6-luna`, then `gpt-5.4-mini`. Do not upgrade routine logging into a
   premium implementation assignment.
 - Review remains pinned to `mai-code-2`. If it is unavailable, report the
-  blocker and obtain a different review-model decision; do not silently
+  blocker and obtain a decision for another complementary reviewer from a family
+  other than the author's; do not silently
   substitute the implementation model.
 - Retry only confirmed model-availability failures, not arbitrary task, test,
   permission, or tool errors. Try each candidate at most once.

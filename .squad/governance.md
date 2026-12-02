@@ -35,7 +35,8 @@ support agent; new support work uses the fixed identity outside the specialist r
 - Ordinary implementation work gets one independent, qualified review gate.
   Rusty normally owns code review; Saul normally owns documentation review.
 - If the gate authored the work, select another qualified member, never self-approve.
-  All review assignments use `mai-code-2` under `model-policy.md`, regardless of authoring model.
+  All review assignments use `mai-code-2` under `model-policy.md`, regardless of authoring
+  model; the reviewer must be from a different model family than the author.
 - High-risk contract, evidence, privacy, or publication changes may have one primary
   gate plus one specifically justified orthogonal gate, not a routine review fan-out.
 - A documentation-impact check is part of acceptance, not automatically another
