@@ -94,5 +94,5 @@ Existing reviewer/author lockouts remain in force.
 
 See `.squad/decisions.md` for team decisions. Notable:
 
-- **Team and models (2026-10-15):** GPT-first assignments, independent Terra code reviews, dedicated frontend, DevRel, and release owners. Supersedes earlier model assignments, not historical project decisions.
+- **Team and models (2026-10-15):** GPT-first assignments, independent different-family reviews (`mai-code-2` by default), dedicated frontend, DevRel, and release owners. Supersedes earlier model assignments, not historical project decisions.
 - **Web UI styling (2026-02-18):** Dashboard colors close to DevEx Token Efficiency Benchmarks, no fancy gradients

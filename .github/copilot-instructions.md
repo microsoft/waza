@@ -55,8 +55,8 @@ You are working on a project that uses **Squad**, an AI team framework. When pic
 The current roster, ownership, and model assignments are in `.squad/team.md`,
 `.squad/routing.md`, `.squad/governance.md`, and `.squad/model-policy.md`.
 Follow these over historical model directives in decisions or member histories.
-Squad review agent passes use `mai-code-2`, a complementary model from a different
-family than the author; do not silently substitute the
+Squad review agent passes use `mai-code-2`, complementary to and a different family
+from the GPT authoring defaults; if the author model is unknown or MAI-family, do not claim family independence and stop for a review-model decision. Do not silently substitute the
 authoring model or another provider. Other Squad assignments use the persisted
 role settings in `.squad/config.json`. Hosts without model control must report
 that limitation rather than claiming these preferences were enforced.

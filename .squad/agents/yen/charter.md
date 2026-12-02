@@ -40,7 +40,7 @@
 
 - **Preferred:** gpt-6.1-sol
 - **Rationale:** Integrated visual reasoning, interaction design, and typed frontend implementation.
-- **Fallback:** Follow `.squad/model-policy.md`; review-only assignments use Terra.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` (different family from the author).
 
 ## Completion Evidence
 

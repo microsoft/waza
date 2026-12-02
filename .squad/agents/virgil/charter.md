@@ -40,7 +40,7 @@ frontend design (Yen), release-note prose (Livingston), or launch/social publica
 
 - **Preferred:** gpt-6.1-sol
 - **Rationale:** Cross-platform implementation and multi-file build/release reasoning.
-- **Fallback:** Follow `.squad/model-policy.md`; code reviews use Terra.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` (different family from the author).
 
 ## Completion Evidence
 

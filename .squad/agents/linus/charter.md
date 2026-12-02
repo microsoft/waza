@@ -41,7 +41,7 @@
 
 - **Preferred:** gpt-6.1-sol
 - **Rationale:** Multi-package Go implementation and runtime reasoning.
-- **Fallback:** Follow `.squad/model-policy.md`; review-only assignments use Terra instead.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` (different family from the author).
 
 ## Completion Evidence
 

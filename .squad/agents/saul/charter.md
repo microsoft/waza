@@ -40,7 +40,7 @@
 
 - **Preferred:** gpt-6-luna
 - **Rationale:** Cross-document synthesis, information architecture, and editorial review.
-- **Fallback:** Follow `.squad/model-policy.md`; code-review assignments use Terra.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` (different family from the author).
 
 ## Completion Evidence
 

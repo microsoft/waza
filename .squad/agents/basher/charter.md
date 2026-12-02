@@ -40,7 +40,7 @@
 
 - **Preferred:** gpt-6.1-sol
 - **Rationale:** Test implementation, adversarial edge cases, and cross-surface regression design.
-- **Fallback:** Follow `.squad/model-policy.md`; code reviews use Terra.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` (different family from the author).
 
 ## Completion Evidence
 

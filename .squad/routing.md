@@ -28,10 +28,9 @@ come from another member without creating a second implementation assignment.
 Scribe, Ralph, Rai, and Fact Checker are bounded support identities under
 `.squad/governance.md`, not specialist routing destinations.
 
-Before any dispatch, apply `.squad/model-policy.md`. All review assignments use
-`mai-code-2`, even when the selected reviewer's implementation model differs. A
-reviewer must come from a different model family than the author; see the policy's
-independence principle.
+Before any dispatch, apply `.squad/model-policy.md`. Review assignments use
+`mai-code-2` for GPT-authored work, even when the selected reviewer's implementation
+model differs. A reviewer must come from a different model family than the author; if the author model is unknown or MAI-family, do not claim family independence and stop for a review-model decision.
 
 ## Module Ownership
 
