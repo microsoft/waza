@@ -77,6 +77,30 @@ func TestToolConstraintCanonicalCorrelation(t *testing.T) {
 	}
 }
 
+func TestToolConstraintSequenceDoesNotStealIDMatchedEvent(t *testing.T) {
+	calls := []models.ToolCall{
+		{Name: "search", Arguments: models.ToolCallArgs{Extra: map[string]any{"query": "first"}}},
+		{ID: "x", Name: "search"},
+	}
+	events := []models.ToolEvent{{ToolCallID: "x", Sequence: 1, ToolName: "search", Args: map[string]any{"query": "second"}}}
+
+	resolved, err := resolveConstraintToolCalls(calls, events)
+	require.NoError(t, err)
+	require.Equal(t, "first", resolved[0].Arguments.Extra["query"])
+	require.Equal(t, "second", resolved[1].Arguments.Extra["query"])
+}
+
+func TestToolConstraintSequenceRejectsDuplicateCanonicalIDs(t *testing.T) {
+	calls := []models.ToolCall{{Name: "search"}, {Name: "search"}}
+	events := []models.ToolEvent{
+		{ToolCallID: "x", Sequence: 1, ToolName: "search", Args: map[string]any{"query": "first"}},
+		{ToolCallID: "x", Sequence: 2, ToolName: "search", Args: map[string]any{"query": "second"}},
+	}
+
+	_, err := resolveConstraintToolCalls(calls, events)
+	require.ErrorContains(t, err, "duplicate canonical tool event ID")
+}
+
 func TestToolConstraintKnownArgumentUsesCanonicalEvidence(t *testing.T) {
 	grader, err := NewToolConstraintGrader("command", models.ToolConstraintGraderParameters{
 		ExpectTools: []models.ToolSpecParameters{{Tool: "^bash$", CommandPattern: "^safe$"}},

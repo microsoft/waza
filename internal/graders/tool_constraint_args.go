@@ -49,6 +49,7 @@ func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEve
 
 	resolved := make([]models.ToolCall, len(calls))
 	copy(resolved, calls)
+	selectedIDs := make(map[string]bool)
 	for i, call := range calls {
 		var candidates []int
 		if call.ID != "" {
@@ -66,7 +67,12 @@ func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEve
 				return nil, fmt.Errorf("duplicate digest tool call ID %q", call.ID)
 			}
 		} else {
-			candidates = bySequence[i+1]
+			for _, candidate := range bySequence[i+1] {
+				eventID := events[candidate].ToolCallID
+				if eventID == "" || callIDs[eventID] == 0 {
+					candidates = append(candidates, candidate)
+				}
+			}
 		}
 		if len(candidates) == 0 {
 			continue
@@ -75,6 +81,12 @@ func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEve
 			return nil, fmt.Errorf("ambiguous canonical tool event for call %q", call.ID)
 		}
 		event := events[candidates[0]]
+		if event.ToolCallID != "" {
+			if selectedIDs[event.ToolCallID] {
+				return nil, fmt.Errorf("duplicate canonical tool event ID %q", event.ToolCallID)
+			}
+			selectedIDs[event.ToolCallID] = true
+		}
 		if !models.MatchesToolCallName(call.Name, event.ToolName) &&
 			!models.MatchesToolCallName(event.ToolName, call.Name) {
 			return nil, fmt.Errorf("conflicting tool names for call %q: %q and %q", call.ID, call.Name, event.ToolName)

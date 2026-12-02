@@ -381,11 +381,31 @@ graders:
       reject_tools:
         - tool: ^view$
           path_pattern: ^report[.]txt$
+  - name: expected_query
+    type: tool_constraint
+    config:
+      expect_tools:
+        - tool: ^view$
+          args:
+            query:
+              equals: auth
+  - name: rejected_query
+    type: tool_constraint
+    config:
+      reject_tools:
+        - tool: ^view$
+          args:
+            query:
+              equals: auth
 `)
 			spec, err := models.LoadEvalSpec(specPath)
 			require.NoError(t, err)
 			spec.Config.EngineType = "copilot-sdk"
-			args := map[string]any{"path": path, "command": []any{"PRIVATE_COMMAND_CANARY"}}
+			query := "other"
+			if path == "report.txt" {
+				query = "auth"
+			}
+			args := map[string]any{"path": path, "query": query, "command": []any{"PRIVATE_COMMAND_CANARY"}}
 			client := &copilotfake.Client{Send: func(*copilot.CreateSessionOptions, copilot.MessageOptions) ([]copilot.SessionEvent, error) {
 				return []copilot.SessionEvent{
 					{Data: &copilot.ToolExecutionStartData{ToolCallID: "read-call", ToolName: "view", Arguments: args}},
@@ -400,9 +420,11 @@ graders:
 			require.Len(t, outcome.TestOutcomes[0].Runs, 1)
 			run := outcome.TestOutcomes[0].Runs[0]
 			require.Len(t, run.SessionDigest.ToolCalls, 1)
-			require.Equal(t, models.ToolCallArgs{Path: path}, run.SessionDigest.ToolCalls[0].Arguments)
+			require.Equal(t, models.ToolCallArgs{Path: path, Extra: map[string]any{"query": query}}, run.SessionDigest.ToolCalls[0].Arguments)
 			require.Equal(t, path == "report.txt", run.Validations["expected_path"].Passed)
 			require.Equal(t, path != "report.txt", run.Validations["rejected_path"].Passed)
+			require.Equal(t, query == "auth", run.Validations["expected_query"].Passed)
+			require.Equal(t, query != "auth", run.Validations["rejected_query"].Passed)
 
 			results := gradeResultsFile(t, dir, outcome)
 			outputPath := filepath.Join(dir, "regraded.json")
@@ -415,13 +437,15 @@ graders:
 			require.Len(t, regraded.TestOutcomes, 1)
 			require.Len(t, regraded.TestOutcomes[0].Runs, 1)
 			saved := regraded.TestOutcomes[0].Runs[0]
-			require.Equal(t, run.SessionDigest.ToolCalls, saved.SessionDigest.ToolCalls)
+			require.Equal(t, models.ToolCallArgs{Path: path}, saved.SessionDigest.ToolCalls[0].Arguments)
 			require.Len(t, saved.ToolEvents, 1)
 			require.Equal(t, args, saved.ToolEvents[0].Args)
 			require.Contains(t, saved.Validations, "expected_path")
 			require.Contains(t, saved.Validations, "rejected_path")
 			require.Equal(t, path == "report.txt", saved.Validations["expected_path"].Passed)
 			require.Equal(t, path != "report.txt", saved.Validations["rejected_path"].Passed)
+			require.Equal(t, run.Validations["expected_query"].Passed, saved.Validations["expected_query"].Passed)
+			require.Equal(t, run.Validations["rejected_query"].Passed, saved.Validations["rejected_query"].Passed)
 		})
 	}
 }
