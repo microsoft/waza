@@ -389,12 +389,17 @@ func readRegular(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return nil, err
-	}
-	if !strings.EqualFold(filepath.Clean(abs), filepath.Clean(resolved)) {
-		return nil, fmt.Errorf("symlinks are unsupported: %s", path)
+	for current := abs; ; current = filepath.Dir(current) {
+		info, err := os.Lstat(current)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("symlinks are unsupported: %s", path)
+		}
+		if filepath.Dir(current) == current {
+			break
+		}
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
