@@ -56,6 +56,7 @@ Unsupported execution features fail explicitly; existing output is never replace
 	child.Flags().StringVar(&opts.VerifierBinary, "verifier-binary", "", "Static Linux waza executable from this revision (default: current executable)")
 	child.Flags().StringVar(&opts.OutputFile, "output-file", "", "Workspace-relative artifact for text/JSON-schema grading")
 	child.Flags().StringVar(&opts.SolutionsDir, "solutions-dir", "", "Reference solutions: <directory>/<task-id>/solve.sh and supporting files")
+	child.Flags().BoolVar(&opts.FilesystemPrograms, "filesystem-programs", false, "Opt program graders into filesystem-only verification without actor transcript context")
 	_ = child.MarkFlagRequired("out")
 	cmd.AddCommand(child)
 	return cmd

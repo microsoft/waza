@@ -20,11 +20,12 @@ import (
 )
 
 type Options struct {
-	OutDir         string
-	ContextDir     string
-	VerifierBinary string
-	OutputFile     string
-	SolutionsDir   string
+	OutDir             string
+	ContextDir         string
+	VerifierBinary     string
+	OutputFile         string
+	SolutionsDir       string
+	FilesystemPrograms bool
 }
 
 var safeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
@@ -89,6 +90,7 @@ func Export(specPath string, opts Options) (_ Metadata, resultErr error) {
 			return Metadata{}, err
 		}
 		tm.OutputFile = filepath.ToSlash(opts.OutputFile)
+		tm.FilesystemPrograms = opts.FilesystemPrograms
 		if err := exportTask(filepath.Join(stage, task.TestID), out, specDir, spec, task, &tm, opts, platform); err != nil {
 			return Metadata{}, fmt.Errorf("task %q: %w", task.TestID, err)
 		}
@@ -97,10 +99,31 @@ func Export(specPath string, opts Options) (_ Metadata, resultErr error) {
 	if err := writeMetadata(filepath.Join(stage, MetadataFile), meta); err != nil {
 		return Metadata{}, err
 	}
-	if err := os.Rename(stage, out); err != nil {
+	if err := publish(stage, out); err != nil {
 		return Metadata{}, err
 	}
 	return meta, nil
+}
+
+func publish(stage, out string) (resultErr error) {
+	if err := os.Mkdir(out, 0o755); err != nil {
+		return fmt.Errorf("reserving output: %w", err)
+	}
+	defer func() {
+		if resultErr != nil {
+			resultErr = errors.Join(resultErr, os.RemoveAll(out))
+		}
+	}()
+	entries, err := os.ReadDir(stage)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := os.Rename(filepath.Join(stage, entry.Name()), filepath.Join(out, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func supportedEval(s *models.EvalSpec) error {
@@ -185,6 +208,9 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 		}
 		names[g.Identifier] = true
 		reason := deferredReason(g.Kind, opts.OutputFile)
+		if g.Kind == models.GraderKindProgram && !opts.FilesystemPrograms {
+			reason = "program graders may require actor output and trajectory context; opt in with --filesystem-programs only for filesystem-only programs"
+		}
 		if reason == "" {
 			var err error
 			g, err = bundleGrader(g, i, base, fixtures, filepath.Join(dir, "tests", "assets"), out)
@@ -270,7 +296,7 @@ func sourceTask(spec *models.EvalSpec, base, id string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if task.TestID == id {
+		if task.TestID == id && (task.Active == nil || *task.Active) {
 			rel, err := filepath.Rel(base, path)
 			return filepath.ToSlash(rel), err
 		}
@@ -300,8 +326,12 @@ func binaryPlatform(path string) (_ string, resultErr error) {
 }
 
 func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out string) error {
-	paths := append(append([]string{}, spec.Config.SkillPaths...), task.SkillPaths...)
-	if len(paths) == 0 && spec.SkillName != "" {
+	paths := spec.Config.FilteredSkillPaths()
+	override := len(task.SkillPaths) > 0 || (spec.Scenario != "" && task.SkillPaths != nil)
+	if override {
+		paths = task.SkillPaths
+	}
+	if len(paths) == 0 && spec.SkillName != "" && !override {
 		paths = []string{"."}
 	}
 	copied := map[string]bool{}
@@ -335,7 +365,7 @@ func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out st
 			copied[name] = true
 		}
 	}
-	if spec.SkillName != "" && !copied[spec.SkillName] {
+	if spec.SkillName != "" && !copied[spec.SkillName] && !override {
 		return fmt.Errorf("skill %q not found; configure skill_directories", spec.SkillName)
 	}
 	return nil
@@ -434,6 +464,31 @@ func writeMetadata(path string, m Metadata) error {
 func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out string) (models.GraderConfig, error) {
 	assetIndex := 0
 	asset := func(source string) (string, error) {
+		evalRoot, err := filepath.Abs(base)
+		if err != nil {
+			return "", err
+		}
+		sourcePath, err := filepath.Abs(source)
+		if err != nil {
+			return "", err
+		}
+		rel, err := filepath.Rel(evalRoot, sourcePath)
+		if err != nil || !filepath.IsLocal(rel) {
+			return "", fmt.Errorf("grader asset must stay inside the eval directory: %s", source)
+		}
+		if fixtures != "" {
+			fixtureRoot, err := filepath.Abs(fixtures)
+			if err != nil {
+				return "", err
+			}
+			sourcePath, err := filepath.Abs(source)
+			if err != nil {
+				return "", err
+			}
+			if rel, err := filepath.Rel(fixtureRoot, sourcePath); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+				return "", fmt.Errorf("verifier dependency %s overlaps agent-visible fixtures; move it outside the fixture directory", source)
+			}
+		}
 		assetIndex++
 		name := fmt.Sprintf("grader-%d/%d-%s", index, assetIndex, filepath.Base(source))
 		target := filepath.Join(dest, filepath.FromSlash(name))
@@ -450,11 +505,17 @@ func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out st
 			context = fixtures
 		}
 		if p.ContextDir != "" {
+			if !safeRelative(filepath.ToSlash(p.ContextDir)) {
+				return g, fmt.Errorf("grader context_dir must be eval-relative without traversal: %s", p.ContextDir)
+			}
 			context = resolve(base, p.ContextDir)
 		}
 		for i := range p.ExpectedFiles {
 			if p.ExpectedFiles[i].Snapshot == "" {
 				continue
+			}
+			if !safeRelative(filepath.ToSlash(p.ExpectedFiles[i].Snapshot)) {
+				return g, fmt.Errorf("snapshot must be relative without traversal: %s", p.ExpectedFiles[i].Snapshot)
 			}
 			src, err := graders.ResolveSnapshotPath(context, p.ExpectedFiles[i].Snapshot)
 			if err != nil {
@@ -470,7 +531,10 @@ func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out st
 		p.UpdateSnapshots = false
 		g.Parameters = p
 	case models.JSONSchemaGraderParameters:
-		if p.SchemaFile != "" {
+		if p.SchemaFile != "" && len(p.Schema) == 0 {
+			if !safeRelative(filepath.ToSlash(p.SchemaFile)) {
+				return g, fmt.Errorf("schema_file must be eval-relative without traversal: %s", p.SchemaFile)
+			}
 			path, err := asset(resolve(base, p.SchemaFile))
 			if err != nil {
 				return g, err
@@ -481,6 +545,9 @@ func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out st
 	case models.ProgramGraderParameters:
 		p.Args = slices.Clone(p.Args)
 		if strings.ContainsAny(p.Command, "/\\") {
+			if !safeRelative(filepath.ToSlash(p.Command)) {
+				return g, fmt.Errorf("program command asset must be eval-relative without traversal: %s", p.Command)
+			}
 			path, err := asset(resolve(base, p.Command))
 			if err != nil {
 				return g, err
@@ -490,6 +557,9 @@ func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out st
 		for i, arg := range p.Args {
 			src := resolve(base, arg)
 			if info, err := os.Stat(src); err == nil && info.Mode().IsRegular() {
+				if !safeRelative(filepath.ToSlash(arg)) {
+					return g, fmt.Errorf("program argument asset must be eval-relative without traversal: %s", arg)
+				}
 				path, err := asset(src)
 				if err != nil {
 					return g, err

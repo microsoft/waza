@@ -1666,7 +1666,7 @@ injection; it does not promise identical agent behavior.
 
 ```bash
 waza export harbor examples/harbor-export/eval.yaml --out ./harbor-tasks \
-  --output-file report.json --solutions-dir examples/harbor-export/solutions
+  --output-file report.json --filesystem-programs --solutions-dir examples/harbor-export/solutions
 harbor run --path ./harbor-tasks -a oracle
 harbor run --path ./harbor-tasks -a copilot-cli
 ```
@@ -1678,6 +1678,7 @@ harbor run --path ./harbor-tasks -a copilot-cli
 | `--verifier-binary` | Current executable | Static Linux amd64/arm64 waza executable from the same revision |
 | `--output-file` | Unset | Workspace-relative artifact used as output by text, JSON-schema and script graders |
 | `--solutions-dir` | Unset | Copy reference solutions from `<directory>/<task-id>/solve.sh` and supporting files |
+| `--filesystem-programs` | `false` | Confirm program graders require no actor output or trajectory/tool context |
 
 The verifier executable must implement `waza grade harbor`. On Linux the current
 binary must be statically linked. Windows/macOS callers must supply a Linux
@@ -1691,7 +1692,12 @@ its task loader validates configuration (there is no `harbor task lint` command)
 
 ### Grading and isolation
 
-The verifier runs `file`, `diff` and `program` graders against the task workspace.
+The verifier runs `file` and `diff` graders against a private regular-file copy of
+the task workspace. Symlinked submissions and special files (including FIFOs)
+fail explicitly; workspace reads are root-confined while capturing the copy.
+Program graders normally receive actor output and trajectory context, so they
+are deferred unless the author explicitly selects `--filesystem-programs`.
+That opt-in runs them with filesystem state and no actor transcript context.
 `code` (inline script) graders require explicit `--output-file` selection;
 without it they are deferred instead of grading an empty actor response.
 Scripts must only depend on filesystem state and,
@@ -1706,9 +1712,15 @@ definitions, schema files, diff snapshots and detected local program/script
 dependencies live there, not in the agent image. Relative program arguments
 that name existing eval-relative files are copied and rebased; indirect imports,
 external tools, and computed paths remain the task author's responsibility.
+Bundled dependencies must use relative paths within the eval directory; absolute,
+traversing and symlinked assets are rejected. Dependencies beneath the fixture
+directory are rejected to prevent expected answers appearing in the agent image.
 The skill directory is copied verbatim; do not put private grader inputs in it.
 Fixture/skill/resource symlinks are unsupported. Sources are never modified,
 and each task gets its own independent fixture copy.
+Task-level skill directories override eval-level directories, including explicit
+empty scenario overrides. Publication reserves a new destination exclusively
+after staging and cleans up only that invocation's destination on failure.
 
 `/logs/verifier/reward.json` contains one numeric key per executed grader and
 `aggregate`, their weighted mean (unset/nonpositive weights mean 1). The name
@@ -1723,6 +1735,9 @@ requirements, instruction files and workdir/skill-routing overrides are rejected
 rather than silently dropped.
 
 ### Export metadata v1
+
+The optional task field `filesystem_programs: true` records the explicit program
+grader projection opt-in; its absence means program graders must remain deferred.
 
 `waza-export.json` at dataset root contains `schema_version: 1`, `source_eval`
 (input path with forward slashes), `skill`, `eval_yaml` (captured source),

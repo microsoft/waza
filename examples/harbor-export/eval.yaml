@@ -45,6 +45,7 @@ graders:
   - name: used_skill
     type: skill_invocation
     config:
+      mode: any_order
       required_skills: [write-report]
 tasks:
   - tasks/*.yaml

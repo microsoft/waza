@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/require"
 )
@@ -35,7 +36,7 @@ func TestExportExampleGolden(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "tasks")
 	opts := Options{
 		OutDir: out, VerifierBinary: testBinary(t), OutputFile: "report.json",
-		SolutionsDir: filepath.Join(base, "solutions"),
+		SolutionsDir: filepath.Join(base, "solutions"), FilesystemPrograms: true,
 	}
 	meta, err := Export(filepath.Join(base, "eval.yaml"), opts)
 	require.NoError(t, err)
@@ -52,6 +53,10 @@ func TestExportExampleGolden(t *testing.T) {
 	require.Len(t, task.Graders, 6)
 	require.Len(t, task.DeferredGraders, 1)
 	require.Equal(t, "used_skill", task.DeferredGraders[0].Grader["name"])
+	deferred, err := decodeGraders([]map[string]any{task.DeferredGraders[0].Grader})
+	require.NoError(t, err)
+	_, err = graders.Create(deferred[0].Identifier, deferred[0].Parameters)
+	require.NoError(t, err)
 	require.Contains(t, task.TaskYAML, "Use the write-report skill")
 	require.Equal(t, "tasks/report.yaml", task.SourceTask)
 	for _, path := range []string{
@@ -85,8 +90,9 @@ func TestExportDefersOutputAndRejectsUnsafeInputs(t *testing.T) {
 	require.NoError(t, err)
 	var meta Metadata
 	require.NoError(t, json.Unmarshal(data, &meta))
-	require.Len(t, meta.Graders, 3)
-	require.Len(t, meta.DeferredGraders, 4)
+	require.Len(t, meta.Graders, 2)
+	require.Len(t, meta.DeferredGraders, 5)
+	require.Contains(t, meta.DeferredGraders[2].Reason, "program graders")
 	_, err = Export(filepath.Join(examplePath(), "eval.yaml"), Options{OutDir: filepath.Join(t.TempDir(), "bad"), VerifierBinary: testBinary(t), OutputFile: "../outside"})
 	require.ErrorContains(t, err, "workspace-relative")
 	_, err = Export(filepath.Join(examplePath(), "eval.yaml"), Options{OutDir: filepath.Join(t.TempDir(), "bad"), VerifierBinary: filepath.Join(examplePath(), "eval.yaml")})
@@ -131,7 +137,9 @@ func TestExportTaskResourcesAndDatasetManifest(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "fixtures"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "fixtures", "input.txt"), []byte("fixture content"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "input.txt"), []byte("wrong eval content"), 0o644))
-	eval := "name: example\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 30\n  executor: mock\ntasks: [first.yaml, second.yaml]\ngraders:\n  - name: diff\n    type: diff\n    config:\n      expected_files:\n        - path: output.txt\n          snapshot: input.txt\n  - name: program\n    type: program\n    config:\n      command: python3\n      args: [check.py]\n"
+	eval := "name: example\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 30\n  executor: mock\ntasks: [first.yaml, second.yaml]\ngraders:\n  - name: diff\n    type: diff\n    config:\n      context_dir: snapshots\n      expected_files:\n        - path: output.txt\n          snapshot: input.txt\n  - name: program\n    type: program\n    config:\n      command: python3\n      args: [check.py]\n"
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "snapshots"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "snapshots", "input.txt"), []byte("expected"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "check.py"), []byte("print(1)"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "eval.yaml"), []byte(eval), 0o644))
 	for _, id := range []string{"first", "second"} {
@@ -139,7 +147,7 @@ func TestExportTaskResourcesAndDatasetManifest(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, id+".yaml"), []byte(task), 0o644))
 	}
 	out := filepath.Join(t.TempDir(), "tasks")
-	manifest, err := Export(filepath.Join(dir, "eval.yaml"), Options{OutDir: out, VerifierBinary: testBinary(t)})
+	manifest, err := Export(filepath.Join(dir, "eval.yaml"), Options{OutDir: out, VerifierBinary: testBinary(t), FilesystemPrograms: true})
 	require.NoError(t, err)
 	require.Equal(t, []string{"first", "second"}, manifest.Tasks)
 	for _, id := range manifest.Tasks {
@@ -239,7 +247,7 @@ func TestVerifyRejectsOperationalAndTrajectoryGraders(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
 			path, reward := filepath.Join(dir, MetadataFile), filepath.Join(dir, "reward.json")
-			require.NoError(t, writeMetadata(path, Metadata{SchemaVersion: 1, TaskID: "report", Graders: []map[string]any{test.grader}}))
+			require.NoError(t, writeMetadata(path, Metadata{SchemaVersion: 1, TaskID: "report", FilesystemPrograms: true, Graders: []map[string]any{test.grader}}))
 			require.ErrorContains(t, Verify(context.Background(), path, dir, reward), test.message)
 			require.NoFileExists(t, reward)
 		})
@@ -254,4 +262,87 @@ func TestVerifyEmptyGradersNotSuccess(t *testing.T) {
 	data, err := os.ReadFile(reward)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"aggregate":0}`, string(data))
+}
+
+func TestPublishRefusesConcurrentDestination(t *testing.T) {
+	stage, out := t.TempDir(), filepath.Join(t.TempDir(), "output")
+	require.NoError(t, os.Mkdir(out, 0o755))
+	require.ErrorContains(t, publish(stage, out), "reserving output")
+	require.DirExists(t, out)
+}
+
+func TestGraderDependencyIsolationAndSchemaPrecedence(t *testing.T) {
+	fixtures := t.TempDir()
+	snapshot := filepath.Join(fixtures, "answer.json")
+	require.NoError(t, os.WriteFile(snapshot, []byte("{}"), 0o644))
+	g := models.GraderConfig{Identifier: "schema", Kind: models.GraderKindJSONSchema,
+		Parameters: models.JSONSchemaGraderParameters{SchemaFile: "answer.json"}}
+	_, err := bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
+	require.ErrorContains(t, err, "overlaps agent-visible fixtures")
+	g.Parameters = models.JSONSchemaGraderParameters{
+		Schema: map[string]any{"type": "object"}, SchemaFile: "missing-unused-schema.json",
+	}
+	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
+	require.NoError(t, err)
+	g.Parameters = models.JSONSchemaGraderParameters{SchemaFile: snapshot}
+	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
+	require.ErrorContains(t, err, "eval-relative")
+	for _, parameters := range []models.GraderParameters{
+		models.ProgramGraderParameters{Command: snapshot},
+		models.ProgramGraderParameters{Command: "python3", Args: []string{snapshot}},
+		models.JSONSchemaGraderParameters{SchemaFile: "../outside.json"},
+	} {
+		g.Parameters = parameters
+		_, err := bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
+		require.ErrorContains(t, err, "eval-relative")
+	}
+}
+
+func TestSourceTaskExcludesDisabledDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"disabled", "active"} {
+		task := "id: same\nname: task\ninputs:\n  prompt: do work\n"
+		if name == "disabled" {
+			task += "enabled: false\n"
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(task), 0o644))
+	}
+	path, err := sourceTask(&models.EvalSpec{Tasks: []string{"disabled.yaml", "active.yaml"}}, dir, "same")
+	require.NoError(t, err)
+	require.Equal(t, "active.yaml", path)
+}
+
+func TestCopySkillsHonorsTaskOverride(t *testing.T) {
+	base := t.TempDir()
+	for _, name := range []string{"eval-skill", "task-skill"} {
+		require.NoError(t, os.Mkdir(filepath.Join(base, name), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(base, name, "SKILL.md"), []byte("skill"), 0o644))
+	}
+	spec := &models.EvalSpec{SkillName: "eval-skill"}
+	spec.Config.SkillPaths = []string{"eval-skill"}
+	dest := t.TempDir()
+	require.NoError(t, copySkills(spec, &models.TestCase{SkillPaths: []string{"task-skill"}}, base, dest, t.TempDir()))
+	require.FileExists(t, filepath.Join(dest, "task-skill", "SKILL.md"))
+	require.NoDirExists(t, filepath.Join(dest, "eval-skill"))
+	spec.Scenario = "without"
+	empty := t.TempDir()
+	require.NoError(t, copySkills(spec, &models.TestCase{SkillPaths: []string{}}, base, empty, t.TempDir()))
+	entries, err := os.ReadDir(empty)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+func TestVerifyRejectsSymlinkToVerifierSnapshot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires Windows privileges")
+	}
+	workspace, private := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(private, "expected"), []byte("answer"), 0o644))
+	require.NoError(t, os.Symlink(filepath.Join(private, "expected"), filepath.Join(workspace, "submission")))
+	path, reward := filepath.Join(private, MetadataFile), filepath.Join(private, "reward.json")
+	require.NoError(t, writeMetadata(path, Metadata{SchemaVersion: 1, TaskID: "test", Graders: []map[string]any{
+		{"name": "exists", "type": "file", "config": map[string]any{"must_exist": []string{"submission"}}},
+	}}))
+	require.ErrorContains(t, Verify(context.Background(), path, workspace, reward), "symlinked submission")
+	require.NoFileExists(t, reward)
 }

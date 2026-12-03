@@ -15,17 +15,18 @@ const SchemaVersion = 1
 // Metadata is shared by the dataset manifest and each task's manifest.
 // Grader objects use eval YAML field names, not models' saved-result JSON names.
 type Metadata struct {
-	SchemaVersion   int              `json:"schema_version"`
-	SourceEval      string           `json:"source_eval"`
-	Skill           string           `json:"skill"`
-	EvalYAML        string           `json:"eval_yaml"`
-	TaskID          string           `json:"task_id,omitempty"`
-	SourceTask      string           `json:"source_task,omitempty"`
-	TaskYAML        string           `json:"task_yaml,omitempty"`
-	Tasks           []string         `json:"tasks,omitempty"`
-	OutputFile      string           `json:"output_file,omitempty"`
-	Graders         []map[string]any `json:"graders"`
-	DeferredGraders []DeferredGrader `json:"deferred_graders"`
+	SchemaVersion      int              `json:"schema_version"`
+	SourceEval         string           `json:"source_eval"`
+	Skill              string           `json:"skill"`
+	EvalYAML           string           `json:"eval_yaml"`
+	TaskID             string           `json:"task_id,omitempty"`
+	SourceTask         string           `json:"source_task,omitempty"`
+	TaskYAML           string           `json:"task_yaml,omitempty"`
+	Tasks              []string         `json:"tasks,omitempty"`
+	OutputFile         string           `json:"output_file,omitempty"`
+	FilesystemPrograms bool             `json:"filesystem_programs,omitempty"`
+	Graders            []map[string]any `json:"graders"`
+	DeferredGraders    []DeferredGrader `json:"deferred_graders"`
 }
 
 type DeferredGrader struct {

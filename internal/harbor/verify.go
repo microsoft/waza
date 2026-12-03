@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/rootedfile"
 )
 
 // Verify runs only the exported filesystem graders. Operational errors produce
@@ -34,6 +37,15 @@ func Verify(ctx context.Context, metadataPath, workspace, rewardPath string) (re
 	if err != nil {
 		return err
 	}
+	snapshot, err := os.MkdirTemp("", "waza-harbor-verify-")
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(snapshot)) }()
+	if err := snapshotWorkspace(workspace, snapshot); err != nil {
+		return fmt.Errorf("capturing regular workspace files: %w", err)
+	}
+	workspace = snapshot
 	output := ""
 	outputMissing := false
 	if m.OutputFile != "" {
@@ -64,6 +76,9 @@ func Verify(ctx context.Context, metadataPath, workspace, rewardPath string) (re
 		}
 		if deferredReason(cfg.Kind, m.OutputFile) != "" {
 			return fmt.Errorf("non-filesystem grader %q in verifier", cfg.Identifier)
+		}
+		if cfg.Kind == models.GraderKindProgram && !m.FilesystemPrograms {
+			return fmt.Errorf("program grader %q requires explicit filesystem_programs opt-in", cfg.Identifier)
 		}
 		if outputMissing && (cfg.Kind == models.GraderKindText || cfg.Kind == models.GraderKindJSONSchema || cfg.Kind == models.GraderKindInlineScript) {
 			rewards[cfg.Identifier] = 0
@@ -104,6 +119,41 @@ func Verify(ctx context.Context, metadataPath, workspace, rewardPath string) (re
 		return err
 	}
 	return writeFile(rewardPath, append(data, '\n'), 0o644)
+}
+
+// Existing graders read native paths; grade a private copy whose entries cannot
+// resolve actor-controlled links into verifier assets uploaded after the run.
+func snapshotWorkspace(workspace, snapshot string) (resultErr error) {
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	return fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlinked submission is unsupported: %s", path)
+		}
+		dst := filepath.Join(snapshot, filepath.FromSlash(path))
+		if entry.IsDir() {
+			return os.MkdirAll(dst, 0o755)
+		}
+		file, err := rootedfile.Open(root, filepath.FromSlash(path))
+		if err != nil {
+			return err
+		}
+		info, statErr := file.Stat()
+		if statErr != nil || !info.Mode().IsRegular() {
+			return errors.Join(fmt.Errorf("submission must contain regular files: %s", path), statErr, file.Close())
+		}
+		data, readErr := io.ReadAll(file)
+		if err := errors.Join(readErr, file.Close()); err != nil {
+			return err
+		}
+		return writeFile(dst, data, info.Mode().Perm())
+	})
 }
 
 func reflectEmpty(value any) bool {

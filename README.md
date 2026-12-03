@@ -1734,10 +1734,12 @@ metadata for host-side grading. Text/JSON-schema graders require an explicit
 `--output-file` artifact, otherwise they are deferred too. Inline code graders
 also require that explicit output projection rather than silently grading an
 empty actor response.
+Program graders are deferred unless `--filesystem-programs` explicitly confirms
+they do not require actor output or transcript/tool context.
 
 ```bash
 waza export harbor examples/harbor-export/eval.yaml --out ./harbor-tasks \
-  --output-file report.json --solutions-dir examples/harbor-export/solutions
+  --output-file report.json --filesystem-programs --solutions-dir examples/harbor-export/solutions
 harbor run --path ./harbor-tasks -a oracle
 harbor run --path ./harbor-tasks -a copilot-cli
 ```
@@ -1749,6 +1751,9 @@ then pass `--verifier-binary ./waza-linux`. The dataset needs neither Go nor waz
 on the execution host. Use `--context-dir` to override task/eval fixtures.
 Unsupported execution features fail explicitly, existing output is never
 replaced, and fixtures are copied rather than modified.
+Keep verifier dependency files inside the eval directory but outside fixtures
+and skills. Verification grades a private regular-file copy of the workspace;
+symlinked and special-file submissions fail explicitly.
 
 See the [CLI reference](https://microsoft.github.io/waza/reference/cli/#waza-export-harbor)
 for flags, metadata fields and compatibility limits. This is a task-format
