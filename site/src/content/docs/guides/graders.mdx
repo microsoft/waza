@@ -1241,8 +1241,11 @@ when either record has no ID. This preserves custom argument keys that the typed
 digest cannot save. A duplicate identity or conflicting tool name produces a
 grading error. Older results without matching raw arguments retain typed digest
 matching; missing custom keys cannot be reconstructed. Non-object raw arguments
-do not satisfy named argument matchers.
-Saved JSON numbers retain their decimal representation for stringified argument matchers.
+do not satisfy named argument matchers. Preserved mechanical grading decodes
+saved evidence with exact JSON number tokens, so stringified matchers there
+retain their decimal representation. Ordinary `waza grade --results` decodes
+dynamic JSON numbers as `float64`, so large integers may be rounded before
+argument matching.
 
 ---
 

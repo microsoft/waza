@@ -57,7 +57,10 @@ name or duplicate call identity stops grading rather than selecting arbitrary
 evidence. If a historical result has no matching raw argument evidence, grading
 falls back to the typed digest; unknown keys lost from that digest cannot be
 recovered. Non-object canonical arguments cannot satisfy named argument matchers.
-Saved JSON numbers retain their decimal representation for stringified argument matchers.
+Preserved mechanical grading decodes saved evidence with exact JSON number tokens,
+so stringified matchers there retain their decimal representation. Ordinary
+`waza grade --results` decodes dynamic JSON numbers as `float64`, so large
+integers may be rounded before argument matching.
 
 | Matcher | Meaning |
 |---------|---------|
