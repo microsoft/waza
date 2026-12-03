@@ -173,6 +173,12 @@ the captured ATIF evidence supports them. Supply **either** `--dataset` or
 imports verifier rewards only; it does not reconstruct the full evaluation.
 Task paths in the Harbor job lock are never read as trusted inputs.
 
+`--dataset` preserves export-time verifier/deferred assignments. `--eval` and
+the one-command engine use the original grader configuration instead: a missing
+reward can fall back to a host-supported grader, whose output checks read ATIF
+text, not the `--output-file` artifact. `--eval` also authorizes host-side program
+execution; choose `--dataset` when you need to retain the exported assignments.
+
 For an independently configured prompt judge, explicitly opt in:
 
 ```bash
@@ -209,8 +215,8 @@ trajectory unless an existing verifier reward supplies the grade.
 
 Output expectations also need agent text; a workspace artifact is not a
 substitute for the final response. A recorded skill call with unknown outcome
-is not proof of successful execution. A grader assigned to the verifier is
-unsupported if its reward is missing, not silently re-graded on the host.
+is not proof of successful execution. With `--dataset`, a grader assigned to
+the verifier is unsupported if its reward is missing, not silently re-graded on the host.
 Host-side program graders receive imported output on stdin and transcript
 context through `WAZA_GRADING_CONTEXT`. `WAZA_WORKSPACE_DIR` points to a new
 empty temporary directory, not the agent's workspace. Put workspace-dependent
