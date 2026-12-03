@@ -185,7 +185,11 @@ func TestRedactProgramResultHidesHostPaths(t *testing.T) {
 	require.NotContains(t, r.Details, "workspace_dir")
 	require.Equal(t, "scripts/grade.py", r.Details["command"])
 	require.Equal(t, []string{"check.py", "--strict", "..data"}, r.Details["args"])
-	for _, s := range []string{r.Feedback, r.Details["exit_error"].(string), r.Details["stderr"].(string)} {
+	exitErr, ok := r.Details["exit_error"].(string)
+	require.True(t, ok)
+	stderr, ok := r.Details["stderr"].(string)
+	require.True(t, ok)
+	for _, s := range []string{r.Feedback, exitErr, stderr} {
 		require.NotContains(t, s, base)
 		require.NotContains(t, s, strings.ReplaceAll(base, `\`, `\\`))
 		require.NotContains(t, s, workspace)
@@ -830,7 +834,9 @@ func TestJSONSchemaFileSupport(t *testing.T) {
 	require.Empty(t, hostSupport(cfg("schema.json"), trial, gradeOptions{programsDir: dir}))
 
 	resolved := resolveHostPaths(cfg("schema.json"), dir)
-	require.Equal(t, filepath.Join(dir, "schema.json"), resolved.Parameters.(models.JSONSchemaGraderParameters).SchemaFile)
+	params, ok := resolved.Parameters.(models.JSONSchemaGraderParameters)
+	require.True(t, ok)
+	require.Equal(t, filepath.Join(dir, "schema.json"), params.SchemaFile)
 }
 
 type usageJudge struct{ fakeJudge }
