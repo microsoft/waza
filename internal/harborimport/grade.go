@@ -244,10 +244,13 @@ func redactProgramDetails(details map[string]any, base string) {
 	}
 	delete(details, "workspace_dir")
 	rel := func(p string) string {
-		if r, err := filepath.Rel(base, p); err == nil && filepath.IsAbs(p) && !strings.HasPrefix(r, "..") {
+		if !filepath.IsAbs(p) {
+			return p
+		}
+		if r, err := filepath.Rel(base, p); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 			return filepath.ToSlash(r)
 		}
-		return p
+		return filepath.Base(p)
 	}
 	if cmd, ok := details["command"].(string); ok {
 		details["command"] = rel(cmd)

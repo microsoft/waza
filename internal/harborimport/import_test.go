@@ -159,6 +159,20 @@ func TestTimingRejectsZeroDuration(t *testing.T) {
 	require.Equal(t, int64(1500), ms)
 }
 
+func TestRedactProgramDetailsHidesHostPaths(t *testing.T) {
+	base := t.TempDir()
+	outside := filepath.Join(filepath.Dir(base), "elsewhere", "check.py")
+	details := map[string]any{
+		"workspace_dir": filepath.Join(base, "ws"),
+		"command":       filepath.Join(base, "scripts", "grade.py"),
+		"args":          []string{outside, "--strict", filepath.Join(base, "..data")},
+	}
+	redactProgramDetails(details, base)
+	require.NotContains(t, details, "workspace_dir")
+	require.Equal(t, "scripts/grade.py", details["command"])
+	require.Equal(t, []string{"check.py", "--strict", "..data"}, details["args"])
+}
+
 func TestDatasetSourceRejectsUnsafeTaskNames(t *testing.T) {
 	src := datasetSource(t.TempDir())
 	for _, task := range []string{"..", "../other-task", `..\other-task`, "a/b", ".", "C:x"} {
