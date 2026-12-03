@@ -78,6 +78,6 @@ Use `README.md`, `CHANGELOG.md`, `schemas/`, affected `cmd/waza/` commands,
 
 ## Model
 
-- **Preferred:** gpt-5.6-terra
-- **Rationale:** Evidence-backed verification and explicit counter-hypotheses.
+- **Preferred:** mai-code-2
+- **Rationale:** Review assignment under the review-model policy; evidence-backed verification and explicit counter-hypotheses.
 - **Fallback:** Follow `.squad/model-policy.md`; do not silently substitute a review model.

@@ -76,7 +76,8 @@ or claim v0.40.0 ready while its scoped work is incomplete.
 
 Task-specific dispatch stays with established identities: Danny uses
 `gpt-6-luna` for narrative and copy; independent technical/claim/code review uses
-Rusty's `gpt-5.6-terra` gate; Saul's bounded editorial checks use `gpt-6-luna`.
+Rusty's `mai-code-2` gate; Saul's bounded editorial review uses `mai-code-2`
+(both subject to the model-policy independence principle).
 Pass supported explicit host model parameters; do not invent task config fields.
 
 ## Completion Evidence

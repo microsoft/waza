@@ -17,16 +17,25 @@ Function key in the browser. See [scope, privacy, and integration handoff](site/
 → [CI regression gates](site/src/content/docs/guides/ci-cd.mdx).
 Mock success checks the harness, not agent quality or live service safety.
 
-**Version boundary (November 30, 2026):** the latest published standalone CLI is
-`v0.42.1` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.1),
-tag `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`). Scenario authoring, preflight, selected-file evidence,
+**Version boundary (December 2, 2026):** the latest published standalone CLI is
+`v0.42.2` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.2),
+tag `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`). Scenario authoring, preflight, selected-file evidence,
 assurance profiles, controlled release policies, recorded reliability, and the
 opt-in dashboard Lab were introduced in `v0.39.0` and remain included.
 Install the published binary or run `waza update`; a source build is optional.
 Platform, explicit opt-in, evidence, and paid-call restrictions still apply. See the
 [feature/platform matrix](site/src/content/docs/reference/releases.mdx#feature-availability).
 
-**v0.42.1 adds** task-generation and scaffold fixes, corrected token-format
+**v0.42.2 adds** unscored `partial_validations` for completed graders before an
+operational grading error, observed-evidence OpenTelemetry trace timing and
+usage events, trigger-probe failure and target-skill fixes, quieter tool-argument
+warnings, Linux runtime-cleanup reporting, and adaptive responders restricted
+to their three decision tools with `waza.responder.decision_calls` telemetry.
+The #1123 responder mitigation is bounded and partial; #1123 remains open. Read the
+[v0.42.2 release notes](https://microsoft.github.io/waza/releases/v0-42-2/)
+and [changelog](CHANGELOG.md#0422---2026-12-02).
+
+**v0.42.1 added** task-generation and scaffold fixes, corrected token-format
 errors, scaffolded trigger reporting, release-pinned generated CI, and the
 Copilot SDK v2 migration with its protocol-4 and optional billing-field
 compatibility limits. Read the
@@ -120,21 +129,21 @@ Requires Go 1.26+, Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 2
 Note: due to the use of LFS artifacts you cannot install waza using `go install`. To install waza outside of a normal release, clone the repository:
 
 ```bash
-git clone --branch v0.42.1 https://github.com/microsoft/waza.git
+git clone --branch v0.42.2 https://github.com/microsoft/waza.git
 cd waza
 
 # ensure git LFS-based artifacts are available (for embedded copilot binaries)
 git lfs install
 git lfs pull
 
-make build VERSION=0.42.1
+make build VERSION=0.42.2
 ./waza <waza command line>
 ```
 
-The `v0.42.1` tag carries `0.42.1` in `version.txt` and `extension.yaml`,
+The `v0.42.2` tag carries `0.42.2` in `version.txt` and `extension.yaml`,
 unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.1` explicitly
+`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.2` explicitly
 when building this tag. Official release builds inject the version from the
 tag with linker flags. A locally stamped binary is not a verified release asset,
 and does not prove extension registry synchronization.
@@ -171,7 +180,10 @@ The registry's six URLs and SHA-256 values match the published archives; this
 does not prove execution on all platforms. Publication and registry
 synchronization are separate gates; check the installed version.
 
-The [v0.42.1 hotfix](site/src/content/docs/releases/v0-42-1.mdx), published
+The [v0.42.2 patch release](site/src/content/docs/releases/v0-42-2.mdx),
+published December 2, 2026, records its publication evidence and the bounded
+#1123 responder result. The
+[v0.42.1 hotfix](site/src/content/docs/releases/v0-42-1.mdx), published
 November 30, 2026, addresses dogfood reports around task generation, explicit
 scaffold destinations, token formats, trigger reports and generated CI. The
 [repository blog post](docs/blog/v0.42.1-hotfix.md) explains the upgrade
@@ -326,6 +338,9 @@ waza run examples/code-explainer/eval.yaml --context-dir examples/code-explainer
 
 # Grade output from a previous `waza run --output results.json ...`
 waza grade eval.yaml --results results.json
+
+# Export a single-turn eval as a Harbor dataset (static Linux waza verifier)
+waza export harbor eval.yaml --out ./harbor-tasks
 
 # Compare results across models
 waza compare results-gpt4.json results-sonnet.json
@@ -1709,6 +1724,42 @@ waza results compare run-20250226-001 run-20250226-002
 # Output as JSON for further processing
 waza results compare run-20250226-001 run-20250226-002 --format json
 ```
+
+### `waza export harbor <eval.yaml>`
+
+Compile single-turn tasks, fixtures and skills into a self-contained Harbor
+dataset. Filesystem graders produce labeled rewards; trajectory-only graders
+are deferred with warnings and preserved in versioned `waza-export.json`
+metadata for host-side grading. Text/JSON-schema graders require an explicit
+`--output-file` artifact, otherwise they are deferred too. Inline code graders
+also require that explicit output projection rather than silently grading an
+empty actor response.
+Program graders are deferred unless `--filesystem-programs` explicitly confirms
+they do not require actor output or transcript/tool context.
+
+```bash
+waza export harbor examples/harbor-export/eval.yaml --out ./harbor-tasks \
+  --output-file report.json --filesystem-programs --solutions-dir examples/harbor-export/solutions
+harbor run --path ./harbor-tasks -a oracle
+harbor run --path ./harbor-tasks -a copilot-cli
+```
+
+Linux uses the current static executable as the verifier. On Windows/macOS,
+cross-compile this revision with `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags copilot_no_inprocess
+-o waza-linux ./cmd/waza` (set environment variables using your shell's syntax),
+then pass `--verifier-binary ./waza-linux`. The dataset needs neither Go nor waza
+on the execution host. Use `--context-dir` to override task/eval fixtures.
+Unsupported execution features fail explicitly, existing output is never
+replaced, and fixtures are copied rather than modified.
+The output parent directory must not be writable by untrusted concurrent processes.
+Keep verifier dependency files inside the eval directory but outside fixtures
+and skills. Verification grades a private regular-file copy of the workspace;
+symlinked and special-file submissions fail explicitly.
+
+See the [CLI reference](https://microsoft.github.io/waza/reference/cli/#waza-export-harbor)
+for flags, metadata fields and compatibility limits. This is a task-format
+conversion to Harbor's native skill discovery, not identical Copilot SDK prompt
+injection or a complete waza verdict from filesystem rewards alone.
 
 ### `waza grade <eval.yaml>`
 
