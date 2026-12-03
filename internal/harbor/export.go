@@ -4,6 +4,7 @@ import (
 	"debug/elf"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/microsoft/waza/internal/hooks"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/rootedfile"
 )
 
 type Options struct {
@@ -200,6 +202,31 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 			return err
 		}
 	}
+	var additionalFixtures []string
+	if value, ok := task.Stimulus.Metadata["fixture"]; ok {
+		path, ok := value.(string)
+		if !ok || !safeRelative(filepath.ToSlash(path)) {
+			return errors.New("inputs.context.fixture must be a nonempty relative path without traversal")
+		}
+		source, err := sourceWithin(base, filepath.FromSlash(path))
+		if err != nil {
+			return err
+		}
+		info, err := os.Stat(source)
+		if err != nil {
+			return err
+		}
+		additionalFixtures = append(additionalFixtures, source)
+		dest := filepath.Join(dir, "environment", "fixtures")
+		if info.IsDir() {
+			err = copyTree(source, dest, out)
+		} else {
+			err = copyFile(source, filepath.Join(dest, filepath.Base(source)))
+		}
+		if err != nil {
+			return err
+		}
+	}
 	for _, ref := range task.Stimulus.Resources {
 		if !safeRelative(ref.Location) {
 			return fmt.Errorf("unsafe resource path %q", ref.Location)
@@ -218,26 +245,6 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 		}
 		if err := writeFile(filepath.Join(dir, "environment", "fixtures", ref.Location), content, 0o644); err != nil {
 			return err
-		}
-	}
-	var additionalFixtures []string
-	if value, ok := task.Stimulus.Metadata["fixture"]; ok {
-		resources, err := orchestration.LoadContextFixtureResources(task, base)
-		if err != nil {
-			return err
-		}
-		path, ok := value.(string)
-		if !ok {
-			return errors.New("inputs.context.fixture must be a string")
-		}
-		additionalFixtures = append(additionalFixtures, resolve(base, path))
-		for _, ref := range resources {
-			if !safeRelative(ref.Path) {
-				return fmt.Errorf("unsafe fixture path %q", ref.Path)
-			}
-			if err := writeFile(filepath.Join(dir, "environment", "fixtures", ref.Path), ref.Content, 0o644); err != nil {
-				return err
-			}
 		}
 	}
 	if err := copySkills(spec, task, base, filepath.Join(dir, "environment", "skills"), out); err != nil {
@@ -441,7 +448,16 @@ func readRegular(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular file (symlinks are unsupported): %s", path)
 	}
-	return os.ReadFile(path)
+	file, err := rootedfile.OpenPath(path)
+	if err != nil {
+		return nil, err
+	}
+	opened, statErr := file.Stat()
+	if statErr != nil || !opened.Mode().IsRegular() {
+		return nil, errors.Join(fmt.Errorf("not a regular file: %s", path), statErr, file.Close())
+	}
+	data, readErr := io.ReadAll(file)
+	return data, errors.Join(readErr, file.Close())
 }
 
 func sourceWithin(root, relative string) (string, error) {

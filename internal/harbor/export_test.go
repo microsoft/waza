@@ -337,6 +337,22 @@ func TestExportRejectsContextFixtureGraderOverlap(t *testing.T) {
 	}
 }
 
+func TestExportExplicitFilesOverrideContextFixture(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "data"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "data", "input.txt"), []byte("original"), 0o644))
+	eval := "name: example\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 30\n  executor: mock\ntasks: [task.yaml]\n"
+	task := "id: report\nname: task\ninputs:\n  prompt: do work\n  context:\n    fixture: data\n  files:\n    - path: input.txt\n      content: customized\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "eval.yaml"), []byte(eval), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte(task), 0o644))
+	out := filepath.Join(t.TempDir(), "tasks")
+	_, err := Export(filepath.Join(dir, "eval.yaml"), Options{OutDir: out, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	content, err := os.ReadFile(filepath.Join(out, "report", "environment", "fixtures", "input.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "customized", string(content))
+}
+
 func TestGraderDependencyIsolationAndSchemaPrecedence(t *testing.T) {
 	fixtures := t.TempDir()
 	snapshot := filepath.Join(fixtures, "answer.json")

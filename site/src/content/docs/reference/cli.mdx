@@ -1717,6 +1717,8 @@ traversing and symlinked assets are rejected. Dependencies beneath the fixture
 directory are rejected to prevent expected answers appearing in the agent image.
 This includes sources materialized through `inputs.context.fixture`, whether the
 source is a directory or a single file.
+Context fixtures accept regular files only and are copied before `inputs.files`,
+so explicitly supplied files override matching context-fixture paths as in native execution.
 The skill directory is copied verbatim; do not put private grader inputs in it.
 Fixture/skill/resource symlinks are unsupported. Sources are never modified,
 and each task gets its own independent fixture copy.
