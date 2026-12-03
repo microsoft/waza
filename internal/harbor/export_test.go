@@ -304,12 +304,19 @@ func TestPublicationCleanupPreservesReplacement(t *testing.T) {
 	require.NoError(t, os.Rename(out, filepath.Join(parent, "displaced")))
 	require.NoError(t, os.Mkdir(out, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(out, "competing.txt"), []byte("keep"), 0o644))
-	require.NoError(t, removeOwnedDirectory(out, owner))
+	require.ErrorContains(t, removeOwnedDirectory(out, owner), "output ownership changed")
 	require.FileExists(t, filepath.Join(out, "competing.txt"))
-	current, err := os.Lstat(out)
+	directory, err = os.Open(out)
 	require.NoError(t, err)
+	current, err := directory.Stat()
+	require.NoError(t, err)
+	require.NoError(t, directory.Close())
 	require.NoError(t, removeOwnedDirectory(out, current))
 	require.NoDirExists(t, out)
+	entries, err := os.ReadDir(parent)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "displaced", entries[0].Name())
 }
 
 func TestExportRejectsContextFixtureGraderOverlap(t *testing.T) {

@@ -1722,8 +1722,10 @@ Fixture/skill/resource symlinks are unsupported. Sources are never modified,
 and each task gets its own independent fixture copy.
 Task-level skill directories override eval-level directories, including explicit
 empty scenario overrides. Publication reserves a new destination exclusively
-after staging and checks directory identity before failure cleanup, leaving a
-competing replacement untouched. `skill_directories: [none]` disables skill
+after staging and quarantines the directory under a private random sibling name
+before identity-checked failure cleanup. A competing replacement is preserved.
+The output parent directory must not be writable by untrusted concurrent processes.
+`skill_directories: [none]` disables skill
 discovery and copying, including for skill-free control tasks.
 
 `/logs/verifier/reward.json` contains one numeric key per executed grader and

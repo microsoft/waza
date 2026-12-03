@@ -136,17 +136,34 @@ func publish(stage, out string) (resultErr error) {
 }
 
 func removeOwnedDirectory(path string, owner fs.FileInfo) error {
-	current, err := os.Lstat(path)
+	// Quarantine atomically before checking identity; never recursively remove
+	// the public name. The output parent must be trusted against concurrent writes.
+	discard, err := os.MkdirTemp(filepath.Dir(path), ".waza-export-discard-")
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(discard); err != nil {
+		return err
+	}
+	err = os.Rename(path, discard)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if !os.SameFile(owner, current) {
-		return nil
+	current, err := os.Lstat(discard)
+	if err != nil {
+		return fmt.Errorf("checking quarantined output %s: %w", discard, err)
 	}
-	return os.RemoveAll(path)
+	if !os.SameFile(owner, current) {
+		ownershipErr := fmt.Errorf("output ownership changed; preserving directory %s", discard)
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			return errors.Join(ownershipErr, err)
+		}
+		return errors.Join(ownershipErr, os.Rename(discard, path))
+	}
+	return os.RemoveAll(discard)
 }
 
 func supportedEval(s *models.EvalSpec) error {

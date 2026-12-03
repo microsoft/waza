@@ -1751,6 +1751,7 @@ then pass `--verifier-binary ./waza-linux`. The dataset needs neither Go nor waz
 on the execution host. Use `--context-dir` to override task/eval fixtures.
 Unsupported execution features fail explicitly, existing output is never
 replaced, and fixtures are copied rather than modified.
+The output parent directory must not be writable by untrusted concurrent processes.
 Keep verifier dependency files inside the eval directory but outside fixtures
 and skills. Verification grades a private regular-file copy of the workspace;
 symlinked and special-file submissions fail explicitly.
