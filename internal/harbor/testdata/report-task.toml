@@ -1,0 +1,15 @@
+schema_version = "1.4"
+
+[metadata]
+category = "programming"
+
+[agent]
+timeout_sec = 300
+
+[verifier]
+timeout_sec = 300
+environment_mode = "shared"
+
+[environment]
+skills_dir = "/skills"
+workdir = "/app"
