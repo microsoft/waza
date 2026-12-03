@@ -199,12 +199,15 @@ trajectory unless an existing verifier reward supplies the grade.
 | `tool_calls` | Deferred. | Recorded tool events; missing success flags are not invented as successful results. |
 | `tool_constraint` | Deferred. | Tool names and captured arguments; producer-specific omissions/renaming limit fidelity. |
 | `behavior` | Deferred. | Tool rules from recorded calls; `max_tokens` needs usage, `max_duration_ms` needs agent timing. |
-| `skill_invocation` | Deferred. | Explicit successful named invocation only, for supported positive requirements already satisfied by recorded events. Absence, exactness and forbidden-skill checks are unsupported. |
+| `skill_invocation` | Deferred. | Explicit named invocation, excluding known failed calls, for supported positive requirements already satisfied by recorded events. Absence, exactness and forbidden-skill checks are unsupported. |
 | `prompt` | Deferred. | Independent output judging with `--judge-model`; pairwise, `continue_session` and frozen `evidence_context` modes are unsupported. ATIF cannot resume an SDK session. |
 | `trigger` | Unsupported. | Unsupported: no skill-routing evaluation evidence. |
 
 Output expectations also need agent text; a workspace artifact is not a
-substitute for the final response. Host-side program graders receive imported
+substitute for the final response. A recorded skill call with unknown outcome
+is not proof of successful execution. A grader assigned to the verifier is
+unsupported if its reward is missing, not silently re-graded on the host.
+Host-side program graders receive imported
 output on stdin and `WAZA_GRADING_CONTEXT`, but an **empty**
 `WAZA_WORKSPACE_DIR`. Put workspace-dependent programs in the verifier and
 install their dependencies in the generated image.
