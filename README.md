@@ -339,6 +339,9 @@ waza run examples/code-explainer/eval.yaml --context-dir examples/code-explainer
 # Grade output from a previous `waza run --output results.json ...`
 waza grade eval.yaml --results results.json
 
+# Export a single-turn eval as a Harbor dataset (static Linux waza verifier)
+waza export harbor eval.yaml --out ./harbor-tasks
+
 # Compare results across models
 waza compare results-gpt4.json results-sonnet.json
 
@@ -1721,6 +1724,36 @@ waza results compare run-20250226-001 run-20250226-002
 # Output as JSON for further processing
 waza results compare run-20250226-001 run-20250226-002 --format json
 ```
+
+### `waza export harbor <eval.yaml>`
+
+Compile single-turn tasks, fixtures and skills into a self-contained Harbor
+dataset. Filesystem graders produce labeled rewards; trajectory-only graders
+are deferred with warnings and preserved in versioned `waza-export.json`
+metadata for host-side grading. Text/JSON-schema graders require an explicit
+`--output-file` artifact, otherwise they are deferred too. Inline code graders
+also require that explicit output projection rather than silently grading an
+empty actor response.
+
+```bash
+waza export harbor examples/harbor-export/eval.yaml --out ./harbor-tasks \
+  --output-file report.json --solutions-dir examples/harbor-export/solutions
+harbor run --path ./harbor-tasks -a oracle
+harbor run --path ./harbor-tasks -a copilot-cli
+```
+
+Linux uses the current static executable as the verifier. On Windows/macOS,
+cross-compile this revision with `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build
+-o waza-linux ./cmd/waza` (set environment variables using your shell's syntax),
+then pass `--verifier-binary ./waza-linux`. The dataset needs neither Go nor waza
+on the execution host. Use `--context-dir` to override task/eval fixtures.
+Unsupported execution features fail explicitly, existing output is never
+replaced, and fixtures are copied rather than modified.
+
+See the [CLI reference](https://microsoft.github.io/waza/reference/cli/#waza-export-harbor)
+for flags, metadata fields and compatibility limits. This is a task-format
+conversion to Harbor's native skill discovery, not identical Copilot SDK prompt
+injection or a complete waza verdict from filesystem rewards alone.
 
 ### `waza grade <eval.yaml>`
 

@@ -1,0 +1,503 @@
+package harbor
+
+import (
+	"debug/elf"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/microsoft/waza/internal/graders"
+	"github.com/microsoft/waza/internal/hooks"
+	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/orchestration"
+)
+
+type Options struct {
+	OutDir         string
+	ContextDir     string
+	VerifierBinary string
+	OutputFile     string
+	SolutionsDir   string
+}
+
+var safeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+// Export never changes the eval, skill, or fixtures, and refuses existing output.
+func Export(specPath string, opts Options) (_ Metadata, resultErr error) {
+	spec, err := models.LoadEvalSpecOffline(specPath)
+	if err != nil {
+		return Metadata{}, err
+	}
+	if err := supportedEval(spec); err != nil {
+		return Metadata{}, err
+	}
+	specDir := filepath.Dir(specPath)
+	tasks, err := orchestration.LoadSelectedTestCasesOffline(spec, specDir, time.Unix(0, 0))
+	if err != nil {
+		return Metadata{}, err
+	}
+	if len(tasks) == 0 {
+		return Metadata{}, errors.New("no active tasks to export")
+	}
+	if opts.OutputFile != "" && !safeRelative(opts.OutputFile) {
+		return Metadata{}, errors.New("--output-file must be a workspace-relative path without traversal")
+	}
+	platform, err := binaryPlatform(opts.VerifierBinary)
+	if err != nil {
+		return Metadata{}, fmt.Errorf("static Linux verifier required (cross-compile waza and pass --verifier-binary): %w", err)
+	}
+	out, err := filepath.Abs(opts.OutDir)
+	if err != nil || opts.OutDir == "" {
+		return Metadata{}, errors.New("--out is required")
+	}
+	if _, err := os.Lstat(out); !os.IsNotExist(err) {
+		return Metadata{}, fmt.Errorf("output must not exist: %s", out)
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return Metadata{}, err
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(out), ".waza-harbor-")
+	if err != nil {
+		return Metadata{}, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(stage)) }()
+	meta := Metadata{
+		SchemaVersion: SchemaVersion, SourceEval: filepath.ToSlash(specPath),
+		Skill: spec.SkillName, EvalYAML: string(spec.SourceBytes()),
+		Graders: []map[string]any{}, DeferredGraders: []DeferredGrader{},
+	}
+	seen := map[string]bool{}
+	for _, task := range tasks {
+		if !safeName.MatchString(task.TestID) || strings.Contains(task.TestID, "..") || seen[strings.ToLower(task.TestID)] {
+			return Metadata{}, fmt.Errorf("unsafe or duplicate Harbor task ID %q", task.TestID)
+		}
+		seen[strings.ToLower(task.TestID)] = true
+		tm := meta
+		tm.Tasks = nil
+		tm.TaskID = task.TestID
+		tm.TaskYAML = string(task.SourceBytes())
+		// Selection preserves source bytes, including prompt_file and grader refs.
+		tm.SourceTask, err = sourceTask(spec, specDir, task.TestID)
+		if err != nil {
+			return Metadata{}, err
+		}
+		tm.OutputFile = filepath.ToSlash(opts.OutputFile)
+		if err := exportTask(filepath.Join(stage, task.TestID), out, specDir, spec, task, &tm, opts, platform); err != nil {
+			return Metadata{}, fmt.Errorf("task %q: %w", task.TestID, err)
+		}
+		meta.Tasks = append(meta.Tasks, task.TestID)
+	}
+	if err := writeMetadata(filepath.Join(stage, MetadataFile), meta); err != nil {
+		return Metadata{}, err
+	}
+	if err := os.Rename(stage, out); err != nil {
+		return Metadata{}, err
+	}
+	return meta, nil
+}
+
+func supportedEval(s *models.EvalSpec) error {
+	if s.TasksFrom != "" || s.Baseline || s.Adversarial != nil || len(s.MCPMocks)+len(s.CommandMocks) > 0 ||
+		len(s.Config.ServerConfigs)+len(s.Config.InstructionFiles)+len(s.Config.DisabledSkills) > 0 ||
+		s.Config.NativeUserInput || s.Config.TriggerSkillRouting ||
+		!reflect.DeepEqual(s.Hooks, hooks.HooksConfig{}) {
+		return errors.New("harbor export does not support CSV tasks, baseline, adversarial packs, mocks, hooks, native user input, MCP servers, instruction files, or skill routing overrides")
+	}
+	return nil
+}
+
+func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestCase, m *Metadata, opts Options, platform string) error {
+	if len(task.Stimulus.FollowUps)+len(task.Stimulus.Repos)+len(task.Checkpoints)+len(task.Requirements)+len(task.InstructionFiles)+len(task.MCPMocks) > 0 ||
+		task.Stimulus.Responder != nil || task.CommandMocks != nil || task.UserInputResponses != nil ||
+		task.Stimulus.WorkDir != "" {
+		return errors.New("multi-turn tasks, repositories, checkpoints, requirements, instruction files, mocks, and workdir overrides are not supported")
+	}
+	for _, sub := range []string{"environment/fixtures", "environment/skills", "tests/assets"} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(sub)), 0o755); err != nil {
+			return err
+		}
+	}
+	fixtures := opts.ContextDir
+	if fixtures == "" {
+		if task.ContextRoot != "" {
+			fixtures = resolve(base, task.ContextRoot)
+		} else if info, err := os.Stat(filepath.Join(base, "fixtures")); err == nil && info.IsDir() {
+			fixtures = filepath.Join(base, "fixtures")
+		}
+	}
+	if fixtures != "" {
+		if err := copyTree(fixtures, filepath.Join(dir, "environment", "fixtures"), out); err != nil {
+			return err
+		}
+	}
+	for _, ref := range task.Stimulus.Resources {
+		if !safeRelative(ref.Location) {
+			return fmt.Errorf("unsafe resource path %q", ref.Location)
+		}
+		content := []byte(ref.Body)
+		if ref.Body == "" {
+			var err error
+			resourceBase := fixtures
+			if resourceBase == "" {
+				resourceBase = filepath.Join(base, "fixtures")
+			}
+			content, err = readRegular(resolve(resourceBase, ref.Location))
+			if err != nil {
+				return err
+			}
+		}
+		if err := writeFile(filepath.Join(dir, "environment", "fixtures", ref.Location), content, 0o644); err != nil {
+			return err
+		}
+	}
+	if _, ok := task.Stimulus.Metadata["fixture"]; ok {
+		resources, err := orchestration.LoadContextFixtureResources(task, base)
+		if err != nil {
+			return err
+		}
+		for _, ref := range resources {
+			if !safeRelative(ref.Path) {
+				return fmt.Errorf("unsafe fixture path %q", ref.Path)
+			}
+			if err := writeFile(filepath.Join(dir, "environment", "fixtures", ref.Path), ref.Content, 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	if err := copySkills(spec, task, base, filepath.Join(dir, "environment", "skills"), out); err != nil {
+		return err
+	}
+	configs := append([]models.GraderConfig{}, spec.Graders...)
+	for _, g := range task.Validators {
+		configs = append(configs, models.GraderConfig{Kind: g.Kind, Identifier: g.Identifier, Weight: g.Weight, Parameters: g.Parameters})
+	}
+	names := map[string]bool{"aggregate": true}
+	for i, g := range configs {
+		if g.Identifier == "" || names[g.Identifier] {
+			return fmt.Errorf("empty, duplicate, or reserved grader name %q", g.Identifier)
+		}
+		names[g.Identifier] = true
+		reason := deferredReason(g.Kind, opts.OutputFile)
+		if reason == "" {
+			var err error
+			g, err = bundleGrader(g, i, base, fixtures, filepath.Join(dir, "tests", "assets"), out)
+			if err != nil {
+				return err
+			}
+		}
+		object, err := graderObject(g)
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			m.DeferredGraders = append(m.DeferredGraders, DeferredGrader{Grader: object, Reason: reason})
+		} else {
+			m.Graders = append(m.Graders, object)
+		}
+	}
+	// Preserve expectations for import; they require final actor output, not files.
+	if len(task.Expectation.MustInclude)+len(task.Expectation.MustExclude)+len(task.Expectation.MayInclude) > 0 {
+		m.DeferredGraders = append(m.DeferredGraders, DeferredGrader{
+			Grader: map[string]any{"name": "_expectations", "type": "expectations", "config": task.Expectation},
+			Reason: "requires final actor output; preserved in task_yaml",
+		})
+	}
+	timeout := spec.Config.TimeoutSec
+	if task.TimeoutSec != nil {
+		timeout = *task.TimeoutSec
+	}
+	toml := fmt.Sprintf("schema_version = \"1.4\"\n\n[metadata]\ncategory = \"programming\"\n\n[agent]\ntimeout_sec = %d\n\n[verifier]\ntimeout_sec = %d\nenvironment_mode = \"shared\"\n\n[environment]\nskills_dir = \"/skills\"\nworkdir = \"/app\"\n", timeout, timeout)
+	dockerfile := fmt.Sprintf("ARG TARGETPLATFORM=%s\nFROM --platform=${TARGETPLATFORM} ubuntu:24.04\nRUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates git python3 nodejs && rm -rf /var/lib/apt/lists/*\nWORKDIR /app\nCOPY fixtures/ /app/\nCOPY skills/ /skills/\n", platform)
+	for path, content := range map[string]string{
+		"instruction.md": task.Stimulus.Message + "\n", "task.toml": toml, "environment/Dockerfile": dockerfile,
+		"tests/test.sh": "#!/bin/bash\nset -euo pipefail\ncd /app\nmkdir -p /logs/verifier\nchmod +x /tests/waza\nexec /tests/waza --no-telemetry --no-update-check grade harbor /tests/waza-export.json --workspace /app --reward /logs/verifier/reward.json\n",
+	} {
+		mode := fs.FileMode(0o644)
+		if strings.HasSuffix(path, ".sh") {
+			mode = 0o755
+		}
+		if err := writeFile(filepath.Join(dir, filepath.FromSlash(path)), []byte(content), mode); err != nil {
+			return err
+		}
+	}
+	if err := copyFile(opts.VerifierBinary, filepath.Join(dir, "tests", "waza")); err != nil {
+		return err
+	}
+	if opts.SolutionsDir != "" {
+		solution := filepath.Join(opts.SolutionsDir, task.TestID)
+		if _, err := os.Stat(filepath.Join(solution, "solve.sh")); err == nil {
+			if err := copyTree(solution, filepath.Join(dir, "solution"), out); err != nil {
+				return err
+			}
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	if err := writeMetadata(filepath.Join(dir, MetadataFile), *m); err != nil {
+		return err
+	}
+	return writeMetadata(filepath.Join(dir, "tests", MetadataFile), *m)
+}
+
+func deferredReason(kind models.GraderKind, outputFile string) string {
+	switch kind {
+	case models.GraderKindFile, models.GraderKindDiff, models.GraderKindProgram:
+		return ""
+	case models.GraderKindText, models.GraderKindJSONSchema, models.GraderKindInlineScript:
+		if outputFile != "" {
+			return ""
+		}
+		return "requires final actor output; use --output-file for a filesystem artifact"
+	default:
+		return "requires host-side trajectory grading"
+	}
+}
+
+func sourceTask(spec *models.EvalSpec, base, id string) (string, error) {
+	paths, err := spec.ResolveTestFiles(base)
+	if err != nil {
+		return "", err
+	}
+	for _, path := range paths {
+		task, err := models.LoadTestCaseOffline(path)
+		if err != nil {
+			return "", err
+		}
+		if task.TestID == id {
+			rel, err := filepath.Rel(base, path)
+			return filepath.ToSlash(rel), err
+		}
+	}
+	return "", fmt.Errorf("source for task %q not found", id)
+}
+
+func binaryPlatform(path string) (_ string, resultErr error) {
+	f, err := elf.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
+	for _, prog := range f.Progs {
+		if prog.Type == elf.PT_INTERP || prog.Type == elf.PT_DYNAMIC {
+			return "", errors.New("verifier must be statically linked (CGO_ENABLED=0)")
+		}
+	}
+	switch f.Machine {
+	case elf.EM_X86_64:
+		return "linux/amd64", nil
+	case elf.EM_AARCH64:
+		return "linux/arm64", nil
+	default:
+		return "", fmt.Errorf("unsupported ELF machine %s", f.Machine)
+	}
+}
+
+func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out string) error {
+	paths := append(append([]string{}, spec.Config.SkillPaths...), task.SkillPaths...)
+	if len(paths) == 0 && spec.SkillName != "" {
+		paths = []string{"."}
+	}
+	copied := map[string]bool{}
+	for _, path := range paths {
+		path = resolve(base, path)
+		candidates := []string{path}
+		if _, err := os.Stat(filepath.Join(path, "SKILL.md")); os.IsNotExist(err) {
+			matches, err := filepath.Glob(filepath.Join(path, "*", "SKILL.md"))
+			if err != nil {
+				return err
+			}
+			candidates = nil
+			for _, match := range matches {
+				candidates = append(candidates, filepath.Dir(match))
+			}
+		}
+		for _, candidate := range candidates {
+			name := filepath.Base(filepath.Clean(candidate))
+			if candidate == filepath.Clean(base) && spec.SkillName != "" {
+				name = spec.SkillName
+			}
+			if !safeName.MatchString(name) || copied[name] {
+				return fmt.Errorf("unsafe or duplicate skill directory %q", name)
+			}
+			if _, err := readRegular(filepath.Join(candidate, "SKILL.md")); err != nil {
+				return err
+			}
+			if err := copyTree(candidate, filepath.Join(dest, name), out); err != nil {
+				return err
+			}
+			copied[name] = true
+		}
+	}
+	if spec.SkillName != "" && !copied[spec.SkillName] {
+		return fmt.Errorf("skill %q not found; configure skill_directories", spec.SkillName)
+	}
+	return nil
+}
+
+func resolve(base, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(base, path)
+}
+
+func safeRelative(path string) bool {
+	return path != "" && path != "." && !strings.ContainsAny(path, "\\:") &&
+		!strings.HasPrefix(path, "/") && filepath.IsLocal(path) &&
+		!strings.Contains("/"+filepath.ToSlash(path)+"/", "/../")
+}
+
+func readRegular(path string) ([]byte, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(filepath.Clean(abs), filepath.Clean(resolved)) {
+		return nil, fmt.Errorf("symlinks are unsupported: %s", path)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file (symlinks are unsupported): %s", path)
+	}
+	return os.ReadFile(path)
+}
+
+func copyFile(src, dst string) error {
+	data, err := readRegular(src)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	return writeFile(dst, data, info.Mode().Perm())
+}
+
+func copyTree(src, dst, out string) error {
+	abs, err := filepath.Abs(src)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(abs, out)
+	if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return fmt.Errorf("output must be outside copied source %s", src)
+	}
+	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlinks are unsupported: %s", path)
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		return copyFile(path, target)
+	})
+}
+
+func writeFile(path string, data []byte, mode fs.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, mode)
+}
+
+func writeMetadata(path string, m Metadata) error {
+	data, err := encodeMetadata(m)
+	if err != nil {
+		return err
+	}
+	return writeFile(path, data, 0o644)
+}
+
+func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out string) (models.GraderConfig, error) {
+	assetIndex := 0
+	asset := func(source string) (string, error) {
+		assetIndex++
+		name := fmt.Sprintf("grader-%d/%d-%s", index, assetIndex, filepath.Base(source))
+		target := filepath.Join(dest, filepath.FromSlash(name))
+		if err := copyFile(source, target); err != nil {
+			return "", err
+		}
+		return "/tests/assets/" + name, nil
+	}
+	switch p := g.Parameters.(type) {
+	case models.DiffGraderParameters:
+		p.ExpectedFiles = slices.Clone(p.ExpectedFiles)
+		context := base
+		if fixtures != "" {
+			context = fixtures
+		}
+		if p.ContextDir != "" {
+			context = resolve(base, p.ContextDir)
+		}
+		for i := range p.ExpectedFiles {
+			if p.ExpectedFiles[i].Snapshot == "" {
+				continue
+			}
+			src, err := graders.ResolveSnapshotPath(context, p.ExpectedFiles[i].Snapshot)
+			if err != nil {
+				return g, err
+			}
+			path, err := asset(src)
+			if err != nil {
+				return g, err
+			}
+			p.ExpectedFiles[i].Snapshot = filepath.Base(path)
+		}
+		p.ContextDir = fmt.Sprintf("/tests/assets/grader-%d", index)
+		p.UpdateSnapshots = false
+		g.Parameters = p
+	case models.JSONSchemaGraderParameters:
+		if p.SchemaFile != "" {
+			path, err := asset(resolve(base, p.SchemaFile))
+			if err != nil {
+				return g, err
+			}
+			p.SchemaFile = path
+		}
+		g.Parameters = p
+	case models.ProgramGraderParameters:
+		p.Args = slices.Clone(p.Args)
+		if strings.ContainsAny(p.Command, "/\\") {
+			path, err := asset(resolve(base, p.Command))
+			if err != nil {
+				return g, err
+			}
+			p.Command = path
+		}
+		for i, arg := range p.Args {
+			src := resolve(base, arg)
+			if info, err := os.Stat(src); err == nil && info.Mode().IsRegular() {
+				path, err := asset(src)
+				if err != nil {
+					return g, err
+				}
+				p.Args[i] = path
+			}
+		}
+		g.Parameters = p
+	}
+	return g, graders.ValidateConfig(g.Identifier, g.Parameters)
+}

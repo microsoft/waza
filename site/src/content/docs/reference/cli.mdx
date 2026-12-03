@@ -1655,6 +1655,106 @@ partial report is output even when the API also returns an error. Cleanup uses
 cooperative deadlines, not forced join. Version-1.1 inspection is explicit and
 does not certify server isolation, current evidence or human identity.
 
+## waza export harbor
+
+Compile a single-turn eval into a [Harbor dataset](https://docs.harborframework.com/tasks/overview).
+Each active task becomes `instruction.md`, `task.toml`, `environment/Dockerfile`,
+`tests/test.sh`, and versioned `waza-export.json` metadata. Local skills are copied
+under `/skills/<directory-name>` and discovered through `environment.skills_dir`.
+This uses Harbor's native skill discovery rather than waza's SDK system-prompt
+injection; it does not promise identical agent behavior.
+
+```bash
+waza export harbor examples/harbor-export/eval.yaml --out ./harbor-tasks \
+  --output-file report.json --solutions-dir examples/harbor-export/solutions
+harbor run --path ./harbor-tasks -a oracle
+harbor run --path ./harbor-tasks -a copilot-cli
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--out` | Required | New dataset directory; existing paths are rejected |
+| `--context-dir` | Task `context_dir`, then eval-adjacent `fixtures/` | Fixtures copied into `/app` |
+| `--verifier-binary` | Current executable | Static Linux amd64/arm64 waza executable from the same revision |
+| `--output-file` | Unset | Workspace-relative artifact used as output by text, JSON-schema and script graders |
+| `--solutions-dir` | Unset | Copy reference solutions from `<directory>/<task-id>/solve.sh` and supporting files |
+
+The verifier executable must implement `waza grade harbor`. On Linux the current
+binary must be statically linked. Windows/macOS callers must supply a Linux
+cross-build (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o waza-linux
+./cmd/waza`, with environment assignments adapted to the shell). The Dockerfile
+selects the binary's Linux architecture. No Go toolchain is needed in the dataset.
+The base image includes Bash, Python 3, Node.js and Git; additional dependencies
+for custom program graders must be installed in the generated image.
+Harbor 0.27 uses `--path` rather than the older proposed `--tasks` spelling;
+its task loader validates configuration (there is no `harbor task lint` command).
+
+### Grading and isolation
+
+The verifier runs `file`, `diff` and `program` graders against the task workspace.
+`code` (inline script) graders require explicit `--output-file` selection;
+without it they are deferred instead of grading an empty actor response.
+Scripts must only depend on filesystem state and,
+when selected, the output artifact; there is no transcript or session context.
+Text and JSON-schema graders run only with `--output-file`; otherwise they are
+deferred. `skill_invocation`, `behavior`, `tool_constraint`, `action_sequence`,
+`prompt`, `tool_calls` and other trajectory-dependent checks are deferred with
+warnings. Output expectations are also preserved for host-side grading.
+
+Harbor uploads `tests/` after the agent finishes. The verifier binary, grader
+definitions, schema files, diff snapshots and detected local program/script
+dependencies live there, not in the agent image. Relative program arguments
+that name existing eval-relative files are copied and rebased; indirect imports,
+external tools, and computed paths remain the task author's responsibility.
+The skill directory is copied verbatim; do not put private grader inputs in it.
+Fixture/skill/resource symlinks are unsupported. Sources are never modified,
+and each task gets its own independent fixture copy.
+
+`/logs/verifier/reward.json` contains one numeric key per executed grader and
+`aggregate`, their weighted mean (unset/nonpositive weights mean 1). The name
+`aggregate` is reserved; duplicate grader names fail export. If all graders are
+deferred, `aggregate` is 0, not a successful verdict. Operational grader errors
+return nonzero and do not leave a reward file. Ordinary failed checks yield
+numeric scores. Partial filesystem rewards are not a complete waza evaluation.
+
+CSV tasks, multi-turn prompts/responders, checkpoints, hooks, mocks, MCP server
+configuration, git resources, baseline comparisons, adversarial packs, task
+requirements, instruction files and workdir/skill-routing overrides are rejected
+rather than silently dropped.
+
+### Export metadata v1
+
+`waza-export.json` at dataset root contains `schema_version: 1`, `source_eval`
+(input path with forward slashes), `skill`, `eval_yaml` (captured source),
+`tasks` (task-ID directory names), `graders: []` and `deferred_graders: []`.
+The original source path is provenance, not a portable runtime dependency.
+
+Each task has the same metadata at both `<task>/waza-export.json` and
+`<task>/tests/waza-export.json`, adding `task_id`, `source_task` (eval-relative),
+`task_yaml` (captured source) and optional `output_file` (workspace-relative).
+Task manifests omit `tasks`. `graders` contains executed grader definitions using
+eval YAML keys (`name`, `type`, optional `weight`, `config`), with dependency
+paths rewritten under `/tests/assets/`. `deferred_graders` contains
+`{"grader": <original definition>, "reason": "<explanation>"}` entries.
+An `_expectations` entry of type `expectations` records output expectations;
+their original YAML fields remain authoritative in `task_yaml`.
+Consumers must reject unsupported `schema_version` values and not interpret
+empty/partial filesystem rewards as all deferred checks passing.
+
+### waza grade harbor
+
+The generated `tests/test.sh` invokes this verifier, disabling usage telemetry
+and update checks inside the task:
+
+```bash
+waza --no-telemetry --no-update-check grade harbor /tests/waza-export.json \
+  --workspace /app --reward /logs/verifier/reward.json
+```
+
+`--workspace` defaults to `/app`; `--reward` defaults to the Harbor verifier reward
+path. Unlike saved-result `waza grade`, this subcommand requires no `--results`
+file and never invokes an agent or judge model.
+
 ## waza grade
 
 Re-grade previous evaluation results without re-executing the agent.

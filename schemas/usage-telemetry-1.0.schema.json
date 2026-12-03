@@ -73,7 +73,7 @@
         "assure", "assure calibrate",
         "cache", "cache clear",
         "check", "compare", "compare-assurance-plan", "compare-collect", "compare-plan", "coverage",
-        "dev", "gate", "get", "grade", "init",
+        "dev", "export", "export harbor", "gate", "get", "grade", "grade harbor", "init",
         "interop", "interop export", "interop import",
         "isolation", "isolation preflight",
         "migrate", "models",

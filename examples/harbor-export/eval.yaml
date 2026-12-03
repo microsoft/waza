@@ -1,0 +1,50 @@
+schemaVersion: "1.0"
+name: harbor-export-example
+skill: write-report
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 300
+  executor: mock
+  inject_skill_body: false
+  skill_directories:
+    - skills/write-report
+graders:
+  - name: report_exists
+    type: file
+    config:
+      must_exist: [report.json]
+  - name: report_text
+    type: text
+    config:
+      contains: ['"status": "ok"']
+  - name: report_schema
+    type: json_schema
+    config:
+      schema:
+        type: object
+        required: [status]
+        properties:
+          status: {const: ok}
+  - name: report_snapshot
+    type: diff
+    config:
+      context_dir: snapshots
+      expected_files:
+        - path: report.json
+          snapshot: report.json
+  - name: report_program
+    type: program
+    config:
+      command: python3
+      args: [check_report.py]
+  - name: report_assertion
+    type: code
+    config:
+      assertions: ['len(output) > 0']
+  - name: used_skill
+    type: skill_invocation
+    config:
+      required_skills: [write-report]
+tasks:
+  - tasks/*.yaml
