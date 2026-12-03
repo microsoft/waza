@@ -69,11 +69,15 @@ func hasDiagnostic(r *Report, code string, state State) bool {
 }
 
 func TestInspectHarborRuntimeRemainsUnresolved(t *testing.T) {
-	path, _ := writeSuite(t, strings.Replace(validEval, "executor: mock", "executor: harbor", 1), validTask)
+	path := filepath.Join("..", "..", "examples", "harbor-run", "eval.yaml")
 	t.Setenv("PATH", t.TempDir())
 	report := Inspect(path, Options{})
+	require.False(t, hasDiagnostic(report, "eval.schema", Invalid), "%+v", report.Diagnostics)
 	require.False(t, hasDiagnostic(report, "runtime.executor", Unsupported))
 	require.True(t, hasDiagnostic(report, "runtime.availability", Unresolved))
+	for _, diagnostic := range report.Diagnostics {
+		require.NotContains(t, diagnostic.Message, "SDK EnableSkills", "Harbor does not enforce native SDK skill discovery")
+	}
 	require.Contains(t, report.Capabilities, Capability{
 		Name: "task_execution", State: Verified,
 		Meaning: "Static implementation supports Harbor batch execution; provider isolation and runtime availability are not verified.",

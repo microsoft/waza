@@ -575,8 +575,12 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 	}
 	if spec.SkillsDisabledForTask(task.SkillPaths) {
 		paths = nil
+		message := "Resolved configuration requests disabled skill discovery; execution uses native SDK EnableSkills=false."
+		if spec.Config.EngineType == "harbor" {
+			message = "Resolved configuration selects no skill files for export; Harbor agent skill discovery is not verified."
+		}
 		r.add("skills.discovery_disabled", Verified, source, task.TestID, "",
-			"Resolved configuration requests disabled skill discovery; execution uses native SDK EnableSkills=false.",
+			message,
 			"Static intent only; preflight does not initialize a session or verify runtime discovery.")
 	}
 	paths = utils.ResolvePaths(paths, base)
