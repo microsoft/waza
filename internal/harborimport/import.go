@@ -90,7 +90,7 @@ func Import(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	res := &Result{}
-	src, sourceName, err := resolveGraderSource(opts, lock, &res.Warnings)
+	src, sourceName, err := resolveGraderSource(opts, &res.Warnings)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ func Import(ctx context.Context, opts Options) (*Result, error) {
 	return res, nil
 }
 
-func resolveGraderSource(opts Options, lock *jobLock, warnings *[]string) (*graderSource, string, error) {
+func resolveGraderSource(opts Options, warnings *[]string) (*graderSource, string, error) {
 	switch {
 	case opts.EvalPath != "":
 		src, err := loadEvalSource(opts.EvalPath)
@@ -217,17 +217,9 @@ func resolveGraderSource(opts Options, lock *jobLock, warnings *[]string) (*grad
 	case opts.DatasetDir != "":
 		return datasetSource(opts.DatasetDir), "export_metadata", nil
 	}
-	// Harbor records each task's path; when it still points at an exported
-	// dataset on this machine, use its waza-export.json automatically.
-	for _, tl := range lock.Trials {
-		if tl.Task.Path == "" {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(tl.Task.Path, exportMetadataFile)); err == nil {
-			return datasetSource(filepath.Dir(filepath.Clean(tl.Task.Path))), "export_metadata", nil
-		}
-	}
-	*warnings = append(*warnings, "no --eval or --dataset given and no waza-export.json found next to the job's task paths; importing verifier rewards only")
+	// Lock task paths are job-supplied provenance and are never dereferenced;
+	// grader metadata must come from an explicit --eval or --dataset.
+	*warnings = append(*warnings, "no --eval or --dataset given; importing verifier rewards only (pass --dataset <exported-dataset-dir> to grade deferred graders)")
 	return nil, "verifier_only", nil
 }
 
@@ -323,7 +315,10 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 		run.Transcript = traj.Transcript
 		run.FinalOutput = traj.FinalOutput
 		run.SkillInvocations = traj.SkillInvocations
-		run.ToolEvents = traj.ToolEvents
+		run.ToolEvents, run.SessionDigest.ToolCalls = knownSuccessTools(traj)
+		if omitted := len(traj.ToolEvents) - len(run.ToolEvents); omitted > 0 {
+			*warnings = append(*warnings, fmt.Sprintf("trial %s: %d tool call(s) have no reported success state; omitted from tool_events and session_digest.tool_calls (still graded)", r.TrialName, omitted))
+		}
 	}
 
 	results, unsupported, gradeErr := gradeTrial(ctx, tg, r.TaskName, rewards, ev, gopts)

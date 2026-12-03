@@ -1731,7 +1731,7 @@ Convert a [Harbor](https://github.com/harbor-framework/harbor) job directory int
 
 - Verifier rewards from each trial's `verifier_result.rewards` become grader results.
 - ATIF trajectories (`agent/trajectory.json`, ATIF v1.0–v1.8) become the run transcript, tool calls, and skill invocations. Transcript graders (`action_sequence`, `behavior`, `tool_constraint`, `tool_calls`, `skill_invocation`, `text`, `json_schema`, and `prompt` with `--judge-model`) run on the host.
-- Grader configuration comes from `--eval`, `--dataset`, or the `waza-export.json` files next to each task in the job lock.
+- Grader configuration comes from `--eval` or `--dataset` (the dataset written by `waza export harbor`). Task paths recorded in the job lock are provenance only and are never read.
 - Agent, model, sandbox, Harbor version, and skill digests are recorded under `metadata.harbor`.
 
 Graders an imported trial cannot support, such as `trigger`, workspace graders without a verifier reward, `prompt` with `continue_session`, or `behavior` limits without usage evidence, are reported as unsupported and make the run an error. `--skip-unsupported` records them in `metadata.harbor.skipped_graders` instead.

@@ -123,6 +123,53 @@ func TestConvertTrajectoryFiltersReportIntent(t *testing.T) {
 	require.Nil(t, ev.StepUsage, "steps without metrics must not produce a partial usage sum")
 }
 
+func TestUnknownToolSuccessIsNotPersistedAsFailure(t *testing.T) {
+	doc := `{"schema_version":"ATIF-v1.6","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":"",
+		 "tool_calls":[
+		   {"tool_call_id":"a","function_name":"view","arguments":{"path":"x"}},
+		   {"tool_call_id":"b","function_name":"bash","arguments":{"command":"ls"}}],
+		 "observation":{"results":[
+		   {"source_call_id":"a","content":"file","extra":{"success":true}},
+		   {"source_call_id":"b","content":"listing"}]}}]}`
+	traj, err := parseTrajectory([]byte(doc))
+	require.NoError(t, err)
+	ev, err := convertTrajectory(traj)
+	require.NoError(t, err)
+	require.Equal(t, []bool{true, false}, ev.SuccessKnown)
+	require.Len(t, ev.ToolCalls, 2, "unknown-success calls remain available to graders")
+
+	events, calls := knownSuccessTools(ev)
+	require.Len(t, events, 1)
+	require.Len(t, calls, 1)
+	require.Equal(t, "view", events[0].ToolName)
+	require.True(t, events[0].Success)
+}
+
+func TestTimingRejectsZeroDuration(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	same := &timing{StartedAt: harborTime{Time: at}, FinishedAt: harborTime{Time: at}}
+	_, ok := same.durationMs()
+	require.False(t, ok, "identical timestamps are placeholder timing")
+
+	later := &timing{StartedAt: harborTime{Time: at}, FinishedAt: harborTime{Time: at.Add(1500 * time.Millisecond)}}
+	ms, ok := later.durationMs()
+	require.True(t, ok)
+	require.Equal(t, int64(1500), ms)
+}
+
+func TestDatasetSourceRejectsUnsafeTaskNames(t *testing.T) {
+	src := datasetSource(t.TempDir())
+	for _, task := range []string{"..", "../other-task", `..\other-task`, "a/b", ".", "C:x"} {
+		_, err := src.lookup(task)
+		require.ErrorContains(t, err, "single path component", task)
+	}
+	tg, err := src.lookup("missing-task")
+	require.NoError(t, err)
+	require.Nil(t, tg)
+}
+
 func TestTrialUsagePrecedenceNeverSums(t *testing.T) {
 	in, out, cached := 10, 2, 1
 	traj := &trajectoryEvidence{

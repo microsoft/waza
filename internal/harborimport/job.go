@@ -54,7 +54,8 @@ type timing struct {
 }
 
 func (t *timing) durationMs() (int64, bool) {
-	if t == nil || t.StartedAt.IsZero() || t.FinishedAt.IsZero() || t.FinishedAt.Before(t.StartedAt.Time) {
+	// Identical timestamps indicate placeholder timing, not a measured run.
+	if t == nil || t.StartedAt.IsZero() || t.FinishedAt.IsZero() || !t.FinishedAt.After(t.StartedAt.Time) {
 		return 0, false
 	}
 	return t.FinishedAt.Sub(t.StartedAt.Time).Milliseconds(), true

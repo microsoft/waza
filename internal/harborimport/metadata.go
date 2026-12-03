@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/microsoft/waza/internal/models"
@@ -113,6 +114,9 @@ func loadEvalSource(evalPath string) (*graderSource, error) {
 func datasetSource(datasetDir string) *graderSource {
 	src := &graderSource{tasks: map[string]*taskGraders{}}
 	src.datasetFn = func(task string) (*taskGraders, string, error) {
+		if !safeTaskName(task) {
+			return nil, "", fmt.Errorf("task name %q is not a single path component", task)
+		}
 		path := filepath.Join(datasetDir, task, exportMetadataFile)
 		meta, err := readExportMetadata(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -125,6 +129,11 @@ func datasetSource(datasetDir string) *graderSource {
 		return tg, meta.Skill, err
 	}
 	return src
+}
+
+// safeTaskName rejects job-supplied task names that could escape the dataset.
+func safeTaskName(task string) bool {
+	return task != "" && task != "." && task != ".." && !strings.ContainsAny(task, `/\:`) && filepath.Base(task) == task
 }
 
 func readExportMetadata(path string) (*exportMetadata, error) {

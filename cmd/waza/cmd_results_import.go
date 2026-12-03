@@ -45,9 +45,9 @@ with the dashboard, waza compare, and baselines.
 Verifier rewards from each trial's result.json become grader results. Graders
 that need the agent transcript (action_sequence, behavior, tool_constraint,
 tool_calls, skill_invocation, text, json_schema, and prompt) run on the host
-against the trial's ATIF trajectory. Grader configuration comes from --eval,
---dataset, or the waza-export.json files that waza export harbor writes next
-to each task.
+against the trial's ATIF trajectory. Grader configuration comes from --eval
+or --dataset (the dataset written by waza export harbor); without either,
+only verifier rewards are imported.
 
 Graders that an imported trial cannot support, such as trigger graders,
 prompt graders that continue the session, or behavior limits without the

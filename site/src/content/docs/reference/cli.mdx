@@ -1439,7 +1439,7 @@ Each Harbor trial becomes one run of its task:
 - **Transcript graders** (`action_sequence`, `behavior`, `tool_constraint`, `tool_calls`, `skill_invocation`, `text`, `json_schema`, and `prompt`) run on the host against the imported evidence. Deferred `program` graders also run there when you opt in (see below).
 - **Tags**: Harbor version, agent, model, sandbox type, and skill digests from the job lock are written to `metadata.harbor`, along with per-trial verifier rewards, cost, and exceptions.
 
-Grader configuration is resolved in this order: `--eval`, `--dataset`, then a `waza-export.json` beside each task path in the job lock (written by `waza export harbor`). Without any of these, only verifier rewards are imported and a warning is printed.
+Grader configuration comes from `--eval` or `--dataset` (the dataset written by `waza export harbor`). Task paths recorded in the job lock are provenance only and are never read. Without either flag, only verifier rewards are imported and a warning is printed.
 
 A grader is **unsupported** when the imported evidence cannot grade it honestly: `trigger` graders, workspace graders (`code`, `file`, `diff`) without a verifier reward, `program` graders without a verifier reward when neither `--eval` nor `--programs-dir` is given, graders on trials with no trajectory or multi-step results, `skill_invocation` with no recorded invocation, `behavior` limits without usage or duration, and `prompt` graders that are pairwise, continue the session, use `evidence_context`, or have no `--judge-model`. Unsupported graders make the run an error; `--skip-unsupported` lists them in `metadata.harbor.skipped_graders` instead.
 

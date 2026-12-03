@@ -79,13 +79,16 @@ type atifFinalMetrics struct {
 
 // trajectoryEvidence is the waza view of one ATIF trajectory.
 type trajectoryEvidence struct {
-	SessionID        string
-	Model            string
-	Prompt           string
-	Transcript       []models.TranscriptEvent
-	ToolCalls        []models.ToolCall
-	ToolsUsed        []string
-	ToolEvents       []models.ToolEvent
+	SessionID  string
+	Model      string
+	Prompt     string
+	Transcript []models.TranscriptEvent
+	ToolCalls  []models.ToolCall
+	ToolsUsed  []string
+	ToolEvents []models.ToolEvent
+	// SuccessKnown is index-aligned with ToolCalls and ToolEvents; false
+	// means the producer reported no success state for that call.
+	SuccessKnown     []bool
 	FinalOutput      string
 	SkillInvocations []models.SkillInvocation
 	AgentTurns       int
@@ -304,6 +307,7 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, sequence *int) error {
 			ToolName:   call.FunctionName,
 			Args:       args,
 		}
+		successKnown := false
 		if result, ok := results[call.ToolCallID]; ok {
 			delete(results, call.ToolCallID)
 			content, err := contentText(result.Content)
@@ -312,6 +316,7 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, sequence *int) error {
 			}
 			toolEvent.Result = content
 			if success, known := toolSuccess(result.Extra, call.Extra); known {
+				successKnown = true
 				toolCall.Success = success
 				toolCall.Result = &copilot.ToolExecutionCompleteResult{Content: content}
 				toolEvent.Success = success
@@ -330,6 +335,7 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, sequence *int) error {
 		ev.ToolCalls = append(ev.ToolCalls, toolCall)
 		ev.ToolsUsed = append(ev.ToolsUsed, call.FunctionName)
 		ev.ToolEvents = append(ev.ToolEvents, toolEvent)
+		ev.SuccessKnown = append(ev.SuccessKnown, successKnown)
 		if isSkillTool(call.FunctionName) {
 			if name, ok := args["skill"].(string); ok && name != "" {
 				ev.SkillInvocations = append(ev.SkillInvocations, models.SkillInvocation{Name: name})

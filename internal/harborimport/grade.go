@@ -335,6 +335,20 @@ func sessionDigest(traj *trajectoryEvidence, usage *models.UsageStats) *models.S
 	return digest
 }
 
+// knownSuccessTools returns the persisted tool records, dropping calls whose
+// success the producer never reported so they are not recorded as failures.
+func knownSuccessTools(traj *trajectoryEvidence) ([]models.ToolEvent, []models.ToolCall) {
+	var events []models.ToolEvent
+	var calls []models.ToolCall
+	for i, known := range traj.SuccessKnown {
+		if known {
+			events = append(events, traj.ToolEvents[i])
+			calls = append(calls, traj.ToolCalls[i])
+		}
+	}
+	return events, calls
+}
+
 func sortedUnsupported(u []unsupportedGrader) []unsupportedGrader {
 	sort.SliceStable(u, func(i, j int) bool { return u[i].Name < u[j].Name })
 	return u
