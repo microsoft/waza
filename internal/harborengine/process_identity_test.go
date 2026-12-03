@@ -3,11 +3,60 @@
 package harborengine
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"syscall"
 	"testing"
 )
+
+// TestSuperviseExitStopsTreeWhenExitRacesCancel covers Harbor exiting at the
+// same moment the context is canceled: select may take either branch, and the
+// tree must be stopped exactly once in both cases.
+func TestSuperviseExitStopsTreeWhenExitRacesCancel(t *testing.T) {
+	for range 200 {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		exited := make(chan error, 1)
+		exited <- nil
+		var stops []int
+		err := superviseExit(ctx, 42, exited, func(pid int) error {
+			stops = append(stops, pid)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("superviseExit error = %v", err)
+		}
+		if len(stops) != 1 || stops[0] != 42 {
+			t.Fatalf("stop calls = %v, want [42]", stops)
+		}
+	}
+}
+
+func TestSuperviseExitSkipsStopOnNormalExit(t *testing.T) {
+	exited := make(chan error, 1)
+	exited <- nil
+	stopped := false
+	if err := superviseExit(context.Background(), 42, exited, func(int) error {
+		stopped = true
+		return nil
+	}); err != nil || stopped {
+		t.Fatalf("superviseExit = %v, stopped = %v; want nil, false", err, stopped)
+	}
+}
+
+func TestSuperviseExitStopsTreeWhenExitUnobservable(t *testing.T) {
+	exited := make(chan error, 1)
+	exited <- syscall.EINVAL
+	stops := 0
+	err := superviseExit(context.Background(), 42, exited, func(int) error {
+		stops++
+		return nil
+	})
+	if stops != 1 || !errors.Is(err, syscall.EINVAL) {
+		t.Fatalf("stops = %d, err = %v; want 1 and EINVAL", stops, err)
+	}
+}
 
 func TestStartTimeHandleSkipsReusedPID(t *testing.T) {
 	for _, tc := range []struct {

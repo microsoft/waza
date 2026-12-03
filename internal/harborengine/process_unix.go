@@ -54,24 +54,39 @@ func runProcessTree(ctx context.Context, cmd *exec.Cmd) (runErr, treeErr error) 
 	pid := cmd.Process.Pid
 	exited := make(chan error, 1)
 	go func() { exited <- waitExited(pid) }()
-	var waitErr error
-	select {
-	case waitErr = <-exited:
-	case <-ctx.Done():
-		treeErr = stopTree(pid)
-		waitErr = <-exited
-	}
-	if waitErr != nil {
-		// Harbor's exit could not be observed; it is still unreaped, so the
-		// group can be stopped safely before cmd.Wait reaps it.
-		treeErr = errors.Join(treeErr, fmt.Errorf("waiting for Harbor: %w", waitErr), stopTree(pid))
-	}
+	treeErr = superviseExit(ctx, pid, exited, stopTree)
 	// Reap anything left in Harbor's group after exit; Harbor is still an
 	// unreaped zombie here, so the PGID cannot have been reused.
 	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, syscall.EPERM) {
 		treeErr = errors.Join(treeErr, fmt.Errorf("killing Harbor process group: %w", err))
 	}
 	return cmd.Wait(), treeErr
+}
+
+// superviseExit waits until Harbor (pid) has exited without reaping it, and
+// runs stop on the tree when the context is canceled. If Harbor exits as the
+// context is canceled, select may pick the exit branch, so cancellation is
+// re-checked afterwards: Harbor is still unreaped, and descendants that left
+// its group must still be stopped.
+func superviseExit(ctx context.Context, pid int, exited <-chan error, stop func(int) error) error {
+	var waitErr, treeErr error
+	stopped := false
+	select {
+	case waitErr = <-exited:
+	case <-ctx.Done():
+		treeErr = stop(pid)
+		stopped = true
+		waitErr = <-exited
+	}
+	if !stopped && (waitErr != nil || ctx.Err() != nil) {
+		treeErr = stop(pid)
+	}
+	if waitErr != nil {
+		// Harbor's exit could not be observed; it is still unreaped, so the
+		// group was stopped safely above before cmd.Wait reaps it.
+		treeErr = errors.Join(treeErr, fmt.Errorf("waiting for Harbor: %w", waitErr))
+	}
+	return treeErr
 }
 
 type procKey struct {
