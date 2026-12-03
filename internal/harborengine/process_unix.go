@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build linux || darwin
 
 package harborengine
 
@@ -14,69 +14,161 @@ import (
 // catch children forked while earlier descendants were being stopped.
 const maxDescendantScans = 5
 
-// runProcessTree runs Harbor in its own process group. Cancellation freezes
-// the group, walks the parent/child tree to find descendants that left the
-// group (for example with setsid), freezes those too, then SIGKILLs the group
-// and every process found. Processes that were already orphaned (reparented
-// away from the Harbor tree) before cancellation cannot be identified this
-// way; see the Harbor engine docs.
-func runProcessTree(_ context.Context, cmd *exec.Cmd) (runErr, treeErr error) {
+// errProcessGone means a listed process exited or its PID now belongs to a
+// different process, so it must not be signaled.
+var errProcessGone = errors.New("process exited or its PID was reused")
+
+// procInfo is one process table entry. start is the kernel start time, which
+// together with the PID identifies a process across PID reuse.
+type procInfo struct {
+	ppid  int
+	start uint64
+}
+
+// procHandle signals one discovered descendant only while it is still the
+// process that was listed.
+type procHandle interface {
+	signal(sig syscall.Signal) error
+	close()
+}
+
+// runProcessTree runs Harbor in its own process group. Harbor is not reaped
+// until every group signal has been sent: waitExited observes its exit without
+// reaping, so Harbor's PID (and therefore its PGID) stays reserved as a zombie
+// and cannot be reused by an unrelated process while waza signals -pid.
+// cmd.Wait, which reaps, runs last. exec's own context cancellation is
+// disabled because it could fire after cmd.Wait has reaped Harbor.
+//
+// Cancellation freezes the group, walks the parent/child tree to find
+// descendants that left the group (for example with setsid), freezes those
+// too, then SIGKILLs the group and every process found. Descendants are
+// signaled through identity-checked handles (see openProcess). Processes that
+// were already orphaned away from the Harbor tree before cancellation cannot
+// be identified this way; see the Harbor engine docs.
+func runProcessTree(ctx context.Context, cmd *exec.Cmd) (runErr, treeErr error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	var cancelErr error
-	cmd.Cancel = func() error {
-		cancelErr = stopTree(cmd.Process.Pid)
-		return cancelErr
-	}
+	cmd.Cancel = func() error { return nil }
 	if err := cmd.Start(); err != nil {
 		return err, nil
 	}
-	runErr = cmd.Wait()
-	// Reap anything still in Harbor's group after a normal exit.
-	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, syscall.EPERM) {
-		cancelErr = errors.Join(cancelErr, fmt.Errorf("killing Harbor process group: %w", err))
+	pid := cmd.Process.Pid
+	exited := make(chan error, 1)
+	go func() { exited <- waitExited(pid) }()
+	var waitErr error
+	select {
+	case waitErr = <-exited:
+	case <-ctx.Done():
+		treeErr = stopTree(pid)
+		waitErr = <-exited
 	}
-	return runErr, cancelErr
+	if waitErr != nil {
+		// Harbor's exit could not be observed; it is still unreaped, so the
+		// group can be stopped safely before cmd.Wait reaps it.
+		treeErr = errors.Join(treeErr, fmt.Errorf("waiting for Harbor: %w", waitErr), stopTree(pid))
+	}
+	// Reap anything left in Harbor's group after exit; Harbor is still an
+	// unreaped zombie here, so the PGID cannot have been reused.
+	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, syscall.EPERM) {
+		treeErr = errors.Join(treeErr, fmt.Errorf("killing Harbor process group: %w", err))
+	}
+	return cmd.Wait(), treeErr
 }
 
+type procKey struct {
+	pid   int
+	start uint64
+}
+
+// stopTree must only be called while root is an unreaped child, so that the
+// group signals below cannot reach a process that reused root's PID.
 func stopTree(root int) error {
 	var errs []error
-	signal := func(pid int, sig syscall.Signal) {
-		if err := syscall.Kill(pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-			errs = append(errs, fmt.Errorf("signaling process %d: %w", pid, err))
+	signalGroup := func(sig syscall.Signal) {
+		if err := syscall.Kill(-root, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+			errs = append(errs, fmt.Errorf("signaling Harbor process group: %w", err))
 		}
 	}
-	signal(-root, syscall.SIGSTOP)
-	found := map[int]bool{root: true}
+	signal := func(key procKey, h procHandle, sig syscall.Signal) {
+		if err := h.signal(sig); err != nil && !errors.Is(err, errProcessGone) {
+			errs = append(errs, fmt.Errorf("signaling process %d: %w", key.pid, err))
+		}
+	}
+	signalGroup(syscall.SIGSTOP)
+	handles := map[procKey]procHandle{}
+	defer func() {
+		for _, h := range handles {
+			h.close()
+		}
+	}()
 	for range maxDescendantScans {
-		parents, err := processParents()
+		table, err := processTable()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("listing Harbor descendants: %w", err))
 			break
 		}
 		added := false
-		for _, pid := range descendants(parents, root) {
-			if !found[pid] {
-				found[pid] = true
-				added = true
-				signal(pid, syscall.SIGSTOP)
+		for _, pid := range descendants(table, root) {
+			key := procKey{pid: pid, start: table[pid].start}
+			if _, ok := handles[key]; ok {
+				continue
 			}
+			h, err := openProcess(pid, table[pid])
+			if errors.Is(err, errProcessGone) {
+				continue
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("opening process %d: %w", pid, err))
+				continue
+			}
+			handles[key] = h
+			added = true
+			signal(key, h, syscall.SIGSTOP)
 		}
 		if !added {
 			break
 		}
 	}
-	signal(-root, syscall.SIGKILL)
-	for pid := range found {
-		signal(pid, syscall.SIGKILL)
+	signalGroup(syscall.SIGKILL)
+	for key, h := range handles {
+		signal(key, h, syscall.SIGKILL)
 	}
 	return errors.Join(errs...)
 }
 
-// descendants returns every transitive child of root in a pid->ppid map.
-func descendants(parents map[int]int, root int) []int {
+// startTimeHandle re-reads the process start time immediately before each
+// signal and skips the signal when the PID now names a different process.
+// A PID reused between that read and the kill is not excluded, but start
+// times are re-checked per signal, which narrows the window to a few syscalls.
+type startTimeHandle struct {
+	pid       int
+	start     uint64
+	readStart func(pid int) (uint64, error)
+	kill      func(pid int, sig syscall.Signal) error
+}
+
+func (h startTimeHandle) signal(sig syscall.Signal) error {
+	start, err := h.readStart(h.pid)
+	if err != nil {
+		return err
+	}
+	if start != h.start {
+		return errProcessGone
+	}
+	if err := h.kill(h.pid, sig); errors.Is(err, syscall.ESRCH) {
+		return errProcessGone
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (startTimeHandle) close() {}
+
+// descendants returns every transitive child of root in the process table.
+func descendants(table map[int]procInfo, root int) []int {
 	children := map[int][]int{}
-	for pid, ppid := range parents {
-		children[ppid] = append(children[ppid], pid)
+	for pid, info := range table {
+		children[info.ppid] = append(children[info.ppid], pid)
 	}
 	var out []int
 	queue := []int{root}

@@ -168,8 +168,12 @@ failures retain results with nonzero exits; importable partial jobs are saved
 with an operational-error exit. Cancellation kills Harbor's whole process tree:
 on Windows Harbor runs in a Job Object that terminates every descendant; on
 Linux and macOS waza stops Harbor's process group and any descendants that left
-it (for example via `setsid`), then kills them. A process that was already
-orphaned away from Harbor's tree before cancellation cannot be traced on Unix.
+it (for example via `setsid`), then kills them. Harbor is not reaped until those
+signals are sent, and each descendant is identified by PID plus start time
+(pinned with a pidfd on Linux, re-checked before every signal on macOS), so a
+reused PID never receives a signal. A process that was already orphaned away
+from Harbor's tree before cancellation cannot be traced on Unix. Other Unix
+platforms refuse to run the Harbor engine.
 Docker containers are owned by the Docker daemon, not Harbor's process tree, so
 containers from an interrupted trial can keep running; remove them with
 `docker compose -p <trial_name>__env down` or

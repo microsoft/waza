@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -18,7 +19,7 @@ import (
 // every descendant, including ones that detach from their parent or console
 // group, inherits the job and is terminated on cancellation or when waza
 // releases the job. If the job cannot be set up, Harbor is not left running.
-func runProcessTree(ctx context.Context, cmd *exec.Cmd) (runErr, treeErr error) {
+func runProcessTree(_ context.Context, cmd *exec.Cmd) (runErr, treeErr error) {
 	job, err := newKillOnCloseJob()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errProcessTreeSetup, err)
@@ -30,28 +31,33 @@ func runProcessTree(ctx context.Context, cmd *exec.Cmd) (runErr, treeErr error) 
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
+	// exec calls Cancel from its own goroutine as soon as ctx is done, which
+	// can be while Harbor is still being assigned and resumed. setupMu makes
+	// Cancel wait for setup so it never races thread resumption or acts on a
+	// still-empty job.
+	var setupMu sync.Mutex
 	var cancelErr error
 	cmd.Cancel = func() error {
+		setupMu.Lock()
+		defer setupMu.Unlock()
 		if err := windows.TerminateJobObject(job, 1); err != nil {
 			cancelErr = fmt.Errorf("terminating Harbor job object: %w", err)
 			return cancelErr
 		}
 		return nil
 	}
+	setupMu.Lock()
 	if err := cmd.Start(); err != nil {
+		setupMu.Unlock()
 		return err, nil
 	}
 	if err := assignAndResume(job, cmd.Process.Pid); err != nil {
+		setupMu.Unlock()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		return nil, fmt.Errorf("%w: %v", errProcessTreeSetup, err)
 	}
-	// Cancel may have run against the still-empty job before assignment.
-	if ctx.Err() != nil {
-		if err := windows.TerminateJobObject(job, 1); err != nil {
-			cancelErr = fmt.Errorf("terminating Harbor job object: %w", err)
-		}
-	}
+	setupMu.Unlock()
 	runErr = cmd.Wait()
 	return runErr, cancelErr
 }
