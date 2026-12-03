@@ -1436,12 +1436,14 @@ Each Harbor trial becomes one run of its task:
 - **Verifier rewards** in the trial's `result.json` become grader results with `details.source: harbor_verifier`. A reward without a matching waza grader is recorded with type `harbor_reward`.
 - **ATIF trajectories** in `agent/trajectory.json` (ATIF v1.0–v1.8) become the transcript, tool events, final output, and skill invocations. Tool results are joined by `source_call_id`, and Copilot `report_intent` calls are dropped to match native runs.
 - **Usage** comes from the trial's `agent_result` first, then ATIF `final_metrics`, then complete per-step metrics. Sources are never summed.
-- **Transcript graders** (`action_sequence`, `behavior`, `tool_constraint`, `tool_calls`, `skill_invocation`, `text`, `json_schema`, and `prompt`) run on the host against the imported evidence.
+- **Transcript graders** (`action_sequence`, `behavior`, `tool_constraint`, `tool_calls`, `skill_invocation`, `text`, `json_schema`, and `prompt`) run on the host against the imported evidence. Deferred `program` graders also run there when you opt in (see below).
 - **Tags**: Harbor version, agent, model, sandbox type, and skill digests from the job lock are written to `metadata.harbor`, along with per-trial verifier rewards, cost, and exceptions.
 
 Grader configuration is resolved in this order: `--eval`, `--dataset`, then a `waza-export.json` beside each task path in the job lock (written by `waza export harbor`). Without any of these, only verifier rewards are imported and a warning is printed.
 
-A grader is **unsupported** when the imported evidence cannot grade it honestly: `trigger` graders, workspace graders (`code`, `file`, `diff`, `program`) without a verifier reward, graders on trials with no trajectory or multi-step results, `skill_invocation` with no recorded invocation, `behavior` limits without usage or duration, and `prompt` graders that are pairwise, continue the session, use `evidence_context`, or have no `--judge-model`. Unsupported graders make the run an error; `--skip-unsupported` lists them in `metadata.harbor.skipped_graders` instead.
+A grader is **unsupported** when the imported evidence cannot grade it honestly: `trigger` graders, workspace graders (`code`, `file`, `diff`) without a verifier reward, `program` graders without a verifier reward when neither `--eval` nor `--programs-dir` is given, graders on trials with no trajectory or multi-step results, `skill_invocation` with no recorded invocation, `behavior` limits without usage or duration, and `prompt` graders that are pairwise, continue the session, use `evidence_context`, or have no `--judge-model`. Unsupported graders make the run an error; `--skip-unsupported` lists them in `metadata.harbor.skipped_graders` instead.
+
+**Program graders.** `waza export harbor` defers `program` graders unless you pass `--filesystem-programs`, because they may read the actor output or transcript. Program graders the verifier scored keep their verifier reward. Deferred ones execute local commands, so they run on the host only when you opt in with `--eval` (relative commands and file arguments resolve against the eval directory) or `--programs-dir`. They receive the imported final output on stdin and the transcript context file through `WAZA_GRADING_CONTEXT`. `WAZA_WORKSPACE_DIR` is an empty temporary directory, because Harbor does not capture the agent workspace; programs that inspect workspace files belong in the verifier.
 
 The importer reads only regular files under the job directory and never writes absolute paths or trial URIs into the results.
 
@@ -1454,6 +1456,7 @@ The importer reads only regular files under the job directory and never writes a
 | `-o, --output <file>` | Write results JSON to this file (default: stdout) |
 | `--skip-unsupported` | Record unsupported graders as skipped instead of failing the run |
 | `--judge-model <model>` | Model for `prompt` graders; enables host-side judging of the imported output |
+| `--programs-dir <dir>` | Run `program` graders on the host, resolving relative commands and file arguments against this directory (default with `--eval`: the eval directory) |
 
 ## waza cache
 

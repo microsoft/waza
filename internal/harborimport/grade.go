@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -38,6 +41,9 @@ type trialEvidence struct {
 type gradeOptions struct {
 	judgeModel string
 	executor   graders.Executor
+	// programsDir is the absolute base for program grader commands and file
+	// arguments. Program graders run host-side only when it is set.
+	programsDir string
 }
 
 // gradeTrial merges verifier rewards with host-side grading of the
@@ -94,8 +100,24 @@ func gradeTrial(ctx context.Context, tg *taskGraders, taskName string, rewards m
 
 	tc := &models.TestCase{TestID: taskName, Expectation: expectation, Stimulus: models.TaskStimulus{Message: ev.prompt}}
 	gCtx := graderContext(tc, ev, opts)
+	if hasProgram(host) {
+		// Harbor does not capture the agent workspace; programs get an empty
+		// directory rather than inheriting the importer's working directory.
+		workspace, err := os.MkdirTemp("", "waza-harbor-import-")
+		if err != nil {
+			return results, unsupported, fmt.Errorf("creating program grader workspace: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(workspace) }()
+		gCtx.WorkspaceDir = workspace
+		for i := range host {
+			host[i] = resolveProgramPaths(host[i], opts.programsDir)
+		}
+	}
 	hostResults, err := graders.RunAll(ctx, host, tc, gCtx, opts.judgeModel, "", false)
 	for name, r := range hostResults {
+		if r.Type == models.GraderKindProgram {
+			redactProgramDetails(r.Details, opts.programsDir)
+		}
 		results[name] = r
 	}
 	return results, unsupported, err
@@ -135,8 +157,12 @@ func hostSupport(cfg models.GraderConfig, ev trialEvidence, opts gradeOptions) s
 		return "grader references are not resolved during import"
 	}
 	switch cfg.Kind {
-	case models.GraderKindFile, models.GraderKindDiff, models.GraderKindInlineScript, models.GraderKindProgram:
+	case models.GraderKindFile, models.GraderKindDiff, models.GraderKindInlineScript:
 		return "requires the agent workspace and Harbor verifier reported no reward for it"
+	case models.GraderKindProgram:
+		if opts.programsDir == "" {
+			return "program graders execute local commands; pass --eval or --programs-dir to run them host-side"
+		}
 	case models.GraderKindTrigger:
 		return "trigger graders need skill-routing evaluation that Harbor does not record"
 	}
@@ -145,7 +171,7 @@ func hostSupport(cfg models.GraderConfig, ev trialEvidence, opts gradeOptions) s
 	}
 	switch cfg.Kind {
 	case models.GraderKindText, models.GraderKindJSONSchema, models.GraderKindActionSequence,
-		models.GraderKindToolConstraint, models.GraderKindToolCalls:
+		models.GraderKindToolConstraint, models.GraderKindToolCalls, models.GraderKindProgram:
 		return ""
 	case models.GraderKindSkillInvocation:
 		if len(ev.traj.SkillInvocations) == 0 {
@@ -168,6 +194,70 @@ func hostSupport(cfg models.GraderConfig, ev trialEvidence, opts gradeOptions) s
 		return promptSupport(cfg, opts)
 	default:
 		return fmt.Sprintf("grader type %q is not supported for Harbor imports", cfg.Kind)
+	}
+}
+
+func hasProgram(cfgs []models.GraderConfig) bool {
+	for _, c := range cfgs {
+		if c.Kind == models.GraderKindProgram {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveProgramPaths anchors an eval-relative program command and existing
+// file arguments at base, matching how `waza export harbor` bundles them.
+func resolveProgramPaths(cfg models.GraderConfig, base string) models.GraderConfig {
+	var p models.ProgramGraderParameters
+	switch v := cfg.Parameters.(type) {
+	case models.ProgramGraderParameters:
+		p = v
+	case *models.ProgramGraderParameters:
+		p = *v
+	default:
+		return cfg
+	}
+	if strings.ContainsAny(p.Command, `/\`) && !filepath.IsAbs(p.Command) {
+		p.Command = filepath.Join(base, p.Command)
+	}
+	p.Args = slices.Clone(p.Args)
+	for i, arg := range p.Args {
+		if arg == "" || filepath.IsAbs(arg) {
+			continue
+		}
+		candidate := filepath.Join(base, arg)
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			p.Args[i] = candidate
+		}
+	}
+	cfg.Parameters = p
+	return cfg
+}
+
+// redactProgramDetails keeps importer-local paths out of results: the
+// workspace was a deleted temp directory, and resolved commands and arguments
+// are reported relative to the programs directory.
+func redactProgramDetails(details map[string]any, base string) {
+	if details == nil {
+		return
+	}
+	delete(details, "workspace_dir")
+	rel := func(p string) string {
+		if r, err := filepath.Rel(base, p); err == nil && filepath.IsAbs(p) && !strings.HasPrefix(r, "..") {
+			return filepath.ToSlash(r)
+		}
+		return p
+	}
+	if cmd, ok := details["command"].(string); ok {
+		details["command"] = rel(cmd)
+	}
+	if args, ok := details["args"].([]string); ok {
+		out := make([]string, len(args))
+		for i, a := range args {
+			out[i] = rel(a)
+		}
+		details["args"] = out
 	}
 }
 

@@ -1736,6 +1736,8 @@ Convert a [Harbor](https://github.com/harbor-framework/harbor) job directory int
 
 Graders an imported trial cannot support, such as `trigger`, workspace graders without a verifier reward, `prompt` with `continue_session`, or `behavior` limits without usage evidence, are reported as unsupported and make the run an error. `--skip-unsupported` records them in `metadata.harbor.skipped_graders` instead.
 
+`program` graders that the Harbor verifier did not score (the default unless exported with `--filesystem-programs`) execute local commands, so they run on the host only with `--eval` (relative paths resolve against the eval directory) or `--programs-dir`. They get the imported output on stdin, the transcript context file, and an empty `WAZA_WORKSPACE_DIR`, because Harbor does not capture the agent workspace.
+
 | Flag | Description |
 |------|-------------|
 | `--eval <path>` | Original `eval.yaml` that supplies grader configuration |
@@ -1743,6 +1745,7 @@ Graders an imported trial cannot support, such as `trigger`, workspace graders w
 | `-o, --output <file>` | Write results JSON to this file (default: stdout) |
 | `--skip-unsupported` | Record unsupported graders as skipped instead of failing the run |
 | `--judge-model <model>` | Model for `prompt` graders; enables host-side judging of the imported output |
+| `--programs-dir <dir>` | Run `program` graders on the host, resolving relative commands and file arguments against this directory (default with `--eval`: the eval directory) |
 
 ```bash
 waza results import harbor jobs/my-job --dataset harbor-dataset -o results/harbor.json

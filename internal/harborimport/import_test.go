@@ -3,6 +3,8 @@ package harborimport
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -309,6 +311,84 @@ inputs:
 	require.Equal(t, models.GraderKind(rewardKind), first.Validations["explanation_file"].Type)
 	// The hello task is absent from this eval, so it imports verifier rewards only.
 	require.Contains(t, strings.Join(res.Warnings, "\n"), "task hello")
+}
+
+const programHelperEnv = "WAZA_HARBOR_IMPORT_PROGRAM_HELPER"
+
+// TestMain lets the test binary act as a program grader: it passes only when
+// the imported output arrives on stdin, the grading context file exists, and
+// the workspace is an empty directory.
+func TestMain(m *testing.M) {
+	if os.Getenv(programHelperEnv) != "1" {
+		os.Exit(m.Run())
+	}
+	in, _ := io.ReadAll(os.Stdin)
+	entries, err := os.ReadDir(os.Getenv("WAZA_WORKSPACE_DIR"))
+	_, ctxErr := os.Stat(os.Getenv("WAZA_GRADING_CONTEXT"))
+	switch {
+	case !strings.Contains(string(in), "prints hello"):
+		fmt.Fprintf(os.Stderr, "unexpected output %q", in)
+		os.Exit(1)
+	case err != nil || len(entries) != 0:
+		fmt.Fprintln(os.Stderr, "workspace is not an empty directory")
+		os.Exit(1)
+	case ctxErr != nil:
+		fmt.Fprintln(os.Stderr, "missing grading context")
+		os.Exit(1)
+	}
+	fmt.Print("output checked")
+	os.Exit(0)
+}
+
+// programDataset writes a one-task dataset whose metadata scores
+// explanation_file as a verifier program grader and defers a host program.
+func programDataset(t *testing.T, command string) string {
+	t.Helper()
+	dir := t.TempDir()
+	meta := map[string]any{
+		"schema_version":      1,
+		"skill":               "code-explainer",
+		"task_id":             "explain",
+		"filesystem_programs": true,
+		"graders": []any{map[string]any{"name": "explanation_file", "type": "program",
+			"config": map[string]any{"command": "/tests/assets/check.sh"}}},
+		"deferred_graders": []any{map[string]any{"reason": "program graders may require actor output",
+			"grader": map[string]any{"name": "checks_output", "type": "program", "config": map[string]any{"command": command}}}},
+	}
+	data, err := json.Marshal(meta)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "explain"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "explain", exportMetadataFile), data, 0o600))
+	return dir
+}
+
+func TestImportProgramGraders(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	t.Setenv(programHelperEnv, "1")
+	programsDir := filepath.Dir(exe)
+	dataset := programDataset(t, "./"+filepath.Base(exe))
+
+	t.Run("deferred programs need an explicit programs directory", func(t *testing.T) {
+		res := importFixture(t, Options{DatasetDir: dataset, SkipUnsupported: true})
+		run := findTask(t, res.Outcome, "explain").Runs[0]
+		require.NotContains(t, run.Validations, "checks_output")
+		require.Contains(t, strings.Join(res.Warnings, "\n"), "--programs-dir")
+	})
+
+	t.Run("runs deferred programs host-side and keeps verifier-scored programs", func(t *testing.T) {
+		res := importFixture(t, Options{DatasetDir: dataset, ProgramsDir: programsDir})
+		task := findTask(t, res.Outcome, "explain")
+		run := task.Runs[0]
+		host := run.Validations["checks_output"]
+		require.True(t, host.Passed, host.Feedback)
+		require.Equal(t, "output checked", host.Feedback)
+		require.NotContains(t, host.Details, "workspace_dir")
+		require.Equal(t, filepath.Base(exe), host.Details["command"], "resolved commands are reported relative to the programs directory")
+		verifier := run.Validations["explanation_file"]
+		require.Equal(t, models.GraderKindProgram, verifier.Type)
+		require.Equal(t, "harbor_verifier", verifier.Details["source"])
+	})
 }
 
 func TestImportOutputRoundTripsWithoutLocalPaths(t *testing.T) {

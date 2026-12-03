@@ -21,6 +21,7 @@ type harborImportFlags struct {
 	output          string
 	skipUnsupported bool
 	judgeModel      string
+	programsDir     string
 }
 
 func newResultsImportCommand() *cobra.Command {
@@ -54,9 +55,16 @@ usage evidence they need, are reported as unsupported. By default they make
 the run an error; --skip-unsupported records them under
 metadata.harbor.skipped_graders instead.
 
+Program graders that the Harbor verifier did not score execute local commands,
+so they run on the host only with --eval (relative paths resolve against the
+eval directory) or --programs-dir. They receive the imported output on stdin
+and the transcript context file, and an empty WAZA_WORKSPACE_DIR because
+Harbor does not capture the agent workspace.
+
 Examples:
   waza results import harbor jobs/2026-05-01__12-00-00 -o results/harbor.json
   waza results import harbor jobs/my-job --dataset harbor-dataset
+  waza results import harbor jobs/my-job --dataset harbor-dataset --programs-dir evals/my-skill
   waza results import harbor jobs/my-job --eval eval.yaml --judge-model gpt-4o`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -68,6 +76,7 @@ Examples:
 	cmd.Flags().StringVarP(&flags.output, "output", "o", "", "Write results JSON to this file (default: stdout)")
 	cmd.Flags().BoolVar(&flags.skipUnsupported, "skip-unsupported", false, "Record unsupported graders as skipped instead of failing the run")
 	cmd.Flags().StringVar(&flags.judgeModel, "judge-model", "", "Model for prompt graders; enables host-side judging of imported output")
+	cmd.Flags().StringVar(&flags.programsDir, "programs-dir", "", "Run program graders on the host, resolving relative commands and file arguments against this directory (default with --eval: the eval directory)")
 	cmd.MarkFlagsMutuallyExclusive("eval", "dataset")
 	return cmd
 }
@@ -79,6 +88,7 @@ func runResultsImportHarbor(cmd *cobra.Command, jobDir string, flags *harborImpo
 		DatasetDir:      flags.datasetDir,
 		SkipUnsupported: flags.skipUnsupported,
 		JudgeModel:      flags.judgeModel,
+		ProgramsDir:     flags.programsDir,
 	}
 	if flags.judgeModel != "" {
 		engine := newHarborJudgeEngine(flags.judgeModel)

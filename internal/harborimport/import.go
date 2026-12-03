@@ -36,6 +36,10 @@ type Options struct {
 	// JudgeExecutor runs prompt graders. Prompt graders are unsupported
 	// without it.
 	JudgeExecutor graders.Executor
+	// ProgramsDir is the base directory for program grader commands and file
+	// arguments. Program graders execute local commands, so they run
+	// host-side only when this is set; it defaults to the --eval directory.
+	ProgramsDir string
 	// Now overrides the clock for deterministic tests.
 	Now func() time.Time
 }
@@ -98,6 +102,15 @@ func Import(ctx context.Context, opts Options) (*Result, error) {
 	gopts := gradeOptions{judgeModel: opts.JudgeModel, executor: opts.JudgeExecutor}
 	if gopts.judgeModel == "" && src != nil {
 		gopts.judgeModel = src.judge
+	}
+	programsDir := opts.ProgramsDir
+	if programsDir == "" && opts.EvalPath != "" {
+		programsDir = filepath.Dir(opts.EvalPath)
+	}
+	if programsDir != "" {
+		if gopts.programsDir, err = filepath.Abs(programsDir); err != nil {
+			return nil, fmt.Errorf("resolving programs directory: %w", err)
+		}
 	}
 
 	for i := range trials {
