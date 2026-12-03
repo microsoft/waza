@@ -272,6 +272,9 @@ the absence of transient edits or external side effects.
 
 ### All Commands
 
+For optional containerized execution, see the
+[Harbor integration guide](https://microsoft.github.io/waza/guides/harbor/).
+
 ```bash
 # Build
 make build
@@ -345,6 +348,9 @@ waza grade eval.yaml --results results.json
 
 # Export a single-turn eval as a Harbor dataset (static Linux waza verifier)
 waza export harbor eval.yaml --out ./harbor-tasks
+
+# Import Harbor job rewards and supported ATIF evidence
+waza results import harbor jobs/my-job --dataset ./harbor-tasks -o harbor-results.json
 
 # Compare results across models
 waza compare results-gpt4.json results-sonnet.json
@@ -1757,6 +1763,9 @@ waza compare results/native.json results/harbor.json
 ```
 
 ### `waza export harbor <eval.yaml>`
+
+See the [Harbor integration guide](https://microsoft.github.io/waza/guides/harbor/)
+for setup, an oracle smoke check, `harbor run --skill`, import, and grader coverage.
 
 Compile single-turn tasks, fixtures and skills into a self-contained Harbor
 dataset. Filesystem graders produce labeled rewards; trajectory-only graders
