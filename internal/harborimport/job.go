@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/microsoft/waza/internal/rootedfile"
 )
 
 const (
@@ -94,6 +96,8 @@ type jobResult struct {
 	ID         string     `json:"id"`
 	StartedAt  harborTime `json:"started_at"`
 	FinishedAt harborTime `json:"finished_at"`
+	// NTotalTrials is the number of trials Harbor planned for the job.
+	NTotalTrials *int `json:"n_total_trials"`
 }
 
 type agentResult struct {
@@ -292,11 +296,21 @@ func readRegularFile(root *os.Root, name string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: not a regular file", filepath.Base(name))
 	}
-	f, err := root.Open(name)
+	// Open nonblocking so a FIFO swapped in after the Lstat cannot hang the
+	// import, then require the opened descriptor to be the same regular file.
+	// On Windows rootedfile.Open is a stat precheck, not an atomic guarantee.
+	f, err := rootedfile.Open(root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close() //nolint:errcheck
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("%s: changed while opening", filepath.Base(name))
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxJSONBytes+1))
 	if err != nil {
 		return nil, err

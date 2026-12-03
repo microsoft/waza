@@ -21,6 +21,10 @@ var atifVersionPattern = regexp.MustCompile(`^ATIF-v1\.([0-8])$`)
 // never records it as a tool call.
 const reportIntentTool = "report_intent"
 
+// errEmptyTrajectory marks a trajectory with no steps; it is not evidence of
+// agent behavior, so the trial is treated as having no trajectory.
+var errEmptyTrajectory = errors.New("ATIF trajectory has no steps")
+
 type atifTrajectory struct {
 	SchemaVersion string `json:"schema_version"`
 	SessionID     string `json:"session_id"`
@@ -44,6 +48,19 @@ type atifStep struct {
 	Metrics         *atifMetrics     `json:"metrics"`
 	LLMCallCount    *int             `json:"llm_call_count"`
 	IsCopiedContext bool             `json:"is_copied_context"`
+	Extra           map[string]any   `json:"extra"`
+}
+
+// syntheticStep reports whether an agent step was synthesized by Harbor's
+// converter (a standalone tool result or a salvaged unparsable event) rather
+// than produced by a model call.
+func (s atifStep) syntheticStep() bool {
+	for _, key := range []string{"source_call_id", "copilot_parse_error", "raw_event"} {
+		if _, ok := s.Extra[key]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 type atifToolCall struct {
@@ -191,6 +208,9 @@ func parseTrajectory(data []byte) (*atifTrajectory, error) {
 	if present(traj.SubagentTrajectories) && strings.TrimSpace(string(traj.SubagentTrajectories)) != "[]" {
 		return nil, errors.New("ATIF subagent trajectories are not supported")
 	}
+	if len(traj.Steps) == 0 {
+		return nil, errEmptyTrajectory
+	}
 	return &traj, nil
 }
 
@@ -201,9 +221,9 @@ func convertTrajectory(traj *atifTrajectory) (*trajectoryEvidence, error) {
 	ev := &trajectoryEvidence{SessionID: traj.SessionID, Model: traj.Agent.ModelName}
 	var final strings.Builder
 	stepUsage := &models.UsageStats{}
-	stepUsageComplete := true
+	stepUsageComplete, cachedComplete := true, true
 	llmCalls, llmCallsComplete := 0, true
-	agentSteps := 0
+	agentSteps, synthetic := 0, 0
 	sequence := 0
 	for _, step := range traj.Steps {
 		if step.IsCopiedContext {
@@ -218,6 +238,11 @@ func convertTrajectory(traj *atifTrajectory) (*trajectoryEvidence, error) {
 		}
 		switch step.Source {
 		case "user":
+			if step.syntheticStep() {
+				synthetic++
+				ev.Transcript = append(ev.Transcript, transcriptEvent(&copilot.SystemMessageData{Content: text, Role: copilot.SystemMessageRoleSystem}))
+				continue
+			}
 			if ev.Prompt == "" {
 				ev.Prompt = text
 			}
@@ -231,19 +256,38 @@ func convertTrajectory(traj *atifTrajectory) (*trajectoryEvidence, error) {
 			return nil, fmt.Errorf("step %d: unknown ATIF source %q", step.StepID, step.Source)
 		}
 
+		if step.syntheticStep() {
+			// Converter-synthesized steps carry no model call; keep their text
+			// as transcript context only, not as agent output or usage.
+			synthetic++
+			if text != "" {
+				ev.Transcript = append(ev.Transcript, transcriptEvent(&copilot.SystemMessageData{Content: text, Role: copilot.SystemMessageRoleSystem}))
+			}
+			if err := ev.addToolCalls(step, max(agentSteps, 1), &sequence); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
 		agentSteps++
 		if step.LLMCallCount != nil {
 			llmCalls += *step.LLMCallCount
 		} else {
 			llmCallsComplete = false
 		}
-		if step.Metrics != nil && step.Metrics.PromptTokens != nil && step.Metrics.CompletionTokens != nil {
+		noCall := step.LLMCallCount != nil && *step.LLMCallCount == 0
+		switch {
+		case step.Metrics != nil && step.Metrics.PromptTokens != nil && step.Metrics.CompletionTokens != nil:
 			stepUsage.InputTokens += *step.Metrics.PromptTokens
 			stepUsage.OutputTokens += *step.Metrics.CompletionTokens
 			if step.Metrics.CachedTokens != nil {
 				stepUsage.CacheReadTokens += *step.Metrics.CachedTokens
+			} else {
+				cachedComplete = false
 			}
-		} else {
+		case noCall && step.Metrics == nil:
+			// An explicit zero-call step legitimately has no usage.
+		default:
 			stepUsageComplete = false
 		}
 		if text != "" {
@@ -258,12 +302,19 @@ func convertTrajectory(traj *atifTrajectory) (*trajectoryEvidence, error) {
 		}
 	}
 	ev.FinalOutput = final.String()
-	ev.OutputPresent = final.Len() > 0
+	ev.OutputPresent = strings.TrimSpace(ev.FinalOutput) != ""
+	if synthetic > 0 {
+		ev.Warnings = append(ev.Warnings, fmt.Sprintf("%d converter-synthesized step(s) excluded from prompt, agent output, turns and usage", synthetic))
+	}
 	if llmCallsComplete && agentSteps > 0 {
 		ev.AgentTurns = llmCalls
 	}
 	if stepUsageComplete && agentSteps > 0 {
 		stepUsage.Turns = ev.AgentTurns
+		if !cachedComplete && stepUsage.CacheReadTokens > 0 {
+			stepUsage.CacheReadTokens = 0
+			ev.Warnings = append(ev.Warnings, "cached token counts are missing on some agent steps; per-step cache_read_tokens is unavailable")
+		}
 		ev.StepUsage = stepUsage
 	}
 	if fm := traj.FinalMetrics; fm != nil {
@@ -357,13 +408,17 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, turn int, sequence *in
 					toolEvent.Error = content
 				}
 				completes = append(completes, transcriptEvent(complete))
+			} else if content != "" {
+				// Keep the output in the transcript without inventing a
+				// success verdict the producer never reported.
+				completes = append(completes, transcriptEvent(&copilot.ToolExecutionProgressData{ToolCallID: call.ToolCallID, ProgressMessage: content}))
 			}
 		}
 		ev.ToolCalls = append(ev.ToolCalls, toolCall)
 		ev.ToolsUsed = append(ev.ToolsUsed, call.FunctionName)
 		ev.ToolEvents = append(ev.ToolEvents, toolEvent)
 		ev.SuccessKnown = append(ev.SuccessKnown, successKnown)
-		if isSkillTool(call.FunctionName) {
+		if isSkillTool(call.FunctionName) && (!successKnown || toolCall.Success) {
 			if name, ok := args["skill"].(string); ok && name != "" {
 				ev.SkillInvocations = append(ev.SkillInvocations, models.SkillInvocation{Name: name})
 			}

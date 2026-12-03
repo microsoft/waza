@@ -2,13 +2,16 @@ package harborimport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/graders"
@@ -46,10 +49,30 @@ type gradeOptions struct {
 	programsDir string
 }
 
+// gradeOutcome is the merged grading of one Harbor trial.
+type gradeOutcome struct {
+	results     map[string]models.GraderResults
+	unsupported []unsupportedGrader
+	// judgeSessions records model usage spent by host-side prompt judges.
+	judgeSessions []models.SessionDigest
+}
+
 // gradeTrial merges verifier rewards with host-side grading of the
 // transcript-dependent graders and returns the unsupported ones separately.
-func gradeTrial(ctx context.Context, tg *taskGraders, taskName string, rewards map[string]float64, ev trialEvidence, opts gradeOptions) (map[string]models.GraderResults, []unsupportedGrader, error) {
+// Grader results that report an operational or evaluation error are kept in
+// the outcome but returned as an error, never scored as a verdict.
+func gradeTrial(ctx context.Context, tg *taskGraders, taskName string, rewards map[string]float64, ev trialEvidence, opts gradeOptions) (gradeOutcome, error) {
+	out, err := gradeTrialResults(ctx, tg, taskName, rewards, ev, opts)
+	if opErr := operationalErrors(out.results); opErr != nil {
+		err = errors.Join(err, opErr)
+	}
+	return out, err
+}
+
+func gradeTrialResults(ctx context.Context, tg *taskGraders, taskName string, rewards map[string]float64, ev trialEvidence, opts gradeOptions) (gradeOutcome, error) {
+	var out gradeOutcome
 	results := map[string]models.GraderResults{}
+	out.results = results
 	configured := map[string]bool{}
 	var host []models.GraderConfig
 	var unsupported []unsupportedGrader
@@ -99,32 +122,78 @@ func gradeTrial(ctx context.Context, tg *taskGraders, taskName string, rewards m
 		hasExpectations = false
 	}
 	if len(host) == 0 && !hasExpectations {
-		return results, unsupported, nil
+		out.unsupported = unsupported
+		return out, nil
 	}
 
 	tc := &models.TestCase{TestID: taskName, Expectation: expectation, Stimulus: models.TaskStimulus{Message: ev.prompt}}
 	gCtx := graderContext(tc, ev, opts)
+	var mu sync.Mutex
+	gCtx.RecordUsage = func(digest models.SessionDigest) {
+		mu.Lock()
+		defer mu.Unlock()
+		out.judgeSessions = append(out.judgeSessions, digest)
+	}
+	gCtx.RecordResponseUsage = func(resp *execution.ExecutionResponse) {
+		mu.Lock()
+		defer mu.Unlock()
+		out.judgeSessions = append(out.judgeSessions, models.SessionDigest{SessionID: resp.SessionID, Usage: resp.Usage})
+	}
+	workspace := ""
 	if hasProgram(host) {
 		// Harbor does not capture the agent workspace; programs get an empty
 		// directory rather than inheriting the importer's working directory.
-		workspace, err := os.MkdirTemp("", "waza-harbor-import-")
+		var err error
+		workspace, err = os.MkdirTemp("", "waza-harbor-import-")
 		if err != nil {
-			return results, unsupported, fmt.Errorf("creating program grader workspace: %w", err)
+			out.unsupported = unsupported
+			return out, fmt.Errorf("creating program grader workspace: %w", err)
 		}
 		defer func() { _ = os.RemoveAll(workspace) }()
 		gCtx.WorkspaceDir = workspace
-		for i := range host {
-			host[i] = resolveProgramPaths(host[i], opts.programsDir)
-		}
+	}
+	for i := range host {
+		host[i] = resolveHostPaths(host[i], opts.programsDir)
 	}
 	hostResults, err := graders.RunAll(ctx, host, tc, gCtx, opts.judgeModel, "", false)
 	for name, r := range hostResults {
 		if r.Type == models.GraderKindProgram {
-			redactProgramDetails(r.Details, opts.programsDir)
+			redactProgramResult(&r, opts.programsDir, workspace)
 		}
 		results[name] = r
 	}
-	return results, unsupported, err
+	out.unsupported = unsupported
+	return out, err
+}
+
+// operationalErrors reports grader results whose details carry an
+// operational or evaluation error. Those runs did not produce a verdict, so
+// they must surface as grading errors rather than ordinary failures.
+func operationalErrors(results map[string]models.GraderResults) error {
+	var errs []error
+	for _, name := range sortedKeys(results) {
+		details := results[name].Details
+		for _, key := range []string{graders.ProgramOperationalErrorKey, "evaluation_errors"} {
+			if value, ok := details[key]; ok && !emptyDetail(value) {
+				errs = append(errs, fmt.Errorf("grader %q: %s: %v", name, key, value))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func emptyDetail(value any) bool {
+	if value == nil {
+		return true
+	}
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.String, reflect.Slice, reflect.Map, reflect.Array:
+		return v.Len() == 0
+	case reflect.Pointer, reflect.Interface:
+		return v.IsNil()
+	}
+	return false
 }
 
 func verifierGraderResult(name string, kind models.GraderKind, score, weight float64) models.GraderResults {
@@ -180,7 +249,9 @@ func hostSupport(cfg models.GraderConfig, ev trialEvidence, opts gradeOptions) s
 		}
 	}
 	switch cfg.Kind {
-	case models.GraderKindText, models.GraderKindJSONSchema, models.GraderKindActionSequence,
+	case models.GraderKindJSONSchema:
+		return schemaFileSupport(cfg, opts)
+	case models.GraderKindText, models.GraderKindActionSequence,
 		models.GraderKindToolConstraint, models.GraderKindToolCalls, models.GraderKindProgram:
 		return ""
 	case models.GraderKindSkillInvocation:
@@ -273,9 +344,23 @@ func hasProgram(cfgs []models.GraderConfig) bool {
 	return false
 }
 
-// resolveProgramPaths anchors an eval-relative program command and existing
-// file arguments at base, matching how `waza export harbor` bundles them.
-func resolveProgramPaths(cfg models.GraderConfig, base string) models.GraderConfig {
+// resolveHostPaths anchors eval-relative program commands, existing program
+// file arguments, and json_schema schema files at base, matching how
+// `waza export harbor` bundles them.
+func resolveHostPaths(cfg models.GraderConfig, base string) models.GraderConfig {
+	switch v := cfg.Parameters.(type) {
+	case models.JSONSchemaGraderParameters:
+		cfg.Parameters = resolveSchemaFile(v, base)
+		return cfg
+	case *models.JSONSchemaGraderParameters:
+		if v != nil {
+			cfg.Parameters = resolveSchemaFile(*v, base)
+		}
+		return cfg
+	}
+	if cfg.Kind != models.GraderKindProgram {
+		return cfg
+	}
 	var p models.ProgramGraderParameters
 	switch v := cfg.Parameters.(type) {
 	case models.ProgramGraderParameters:
@@ -302,10 +387,54 @@ func resolveProgramPaths(cfg models.GraderConfig, base string) models.GraderConf
 	return cfg
 }
 
-// redactProgramDetails keeps importer-local paths out of results: the
-// workspace was a deleted temp directory, and resolved commands and arguments
-// are reported relative to the programs directory.
-func redactProgramDetails(details map[string]any, base string) {
+func resolveSchemaFile(p models.JSONSchemaGraderParameters, base string) models.JSONSchemaGraderParameters {
+	if p.Schema == nil && p.SchemaFile != "" && !filepath.IsAbs(p.SchemaFile) {
+		p.SchemaFile = filepath.Join(base, p.SchemaFile)
+	}
+	return p
+}
+
+// schemaFileSupport returns "" unless a json_schema grader reads a schema
+// file that cannot be resolved from a trusted local base. Relative schema
+// files would otherwise resolve against the importer's working directory.
+func schemaFileSupport(cfg models.GraderConfig, opts gradeOptions) string {
+	var p models.JSONSchemaGraderParameters
+	switch v := cfg.Parameters.(type) {
+	case models.JSONSchemaGraderParameters:
+		p = v
+	case *models.JSONSchemaGraderParameters:
+		if v == nil {
+			return ""
+		}
+		p = *v
+	default:
+		return ""
+	}
+	if p.Schema != nil || p.SchemaFile == "" {
+		return ""
+	}
+	if opts.programsDir == "" {
+		return "schema_file is resolved relative to the eval; pass --eval or --programs-dir so it can be found"
+	}
+	path := p.SchemaFile
+	if !filepath.IsAbs(path) {
+		if !filepath.IsLocal(path) {
+			return "schema_file must stay inside the --eval or --programs-dir directory"
+		}
+		path = filepath.Join(opts.programsDir, path)
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return "schema_file was not found under the --eval or --programs-dir directory"
+	}
+	return ""
+}
+
+// redactProgramResult keeps importer-local paths out of results: the
+// workspace was a deleted temp directory, and resolved commands, arguments,
+// feedback and error text are reported relative to the programs directory.
+func redactProgramResult(r *models.GraderResults, base, workspace string) {
+	r.Feedback = redactPaths(r.Feedback, base, workspace)
+	details := r.Details
 	if details == nil {
 		return
 	}
@@ -329,6 +458,31 @@ func redactProgramDetails(details map[string]any, base string) {
 		}
 		details["args"] = out
 	}
+	for key, value := range details {
+		if s, ok := value.(string); ok && key != "command" {
+			details[key] = redactPaths(s, base, workspace)
+		}
+	}
+}
+
+// redactPaths rewrites occurrences of the programs directory and the
+// temporary workspace in free text, including Go-quoted forms where path
+// separators are escaped (as exec errors print them).
+func redactPaths(s, base, workspace string) string {
+	replace := func(s, dir, prefix, bare string) string {
+		if dir == "" {
+			return s
+		}
+		for _, form := range []string{strings.ReplaceAll(dir, `\`, `\\`), dir} {
+			for _, sep := range []string{`\\`, string(filepath.Separator), "/"} {
+				s = strings.ReplaceAll(s, form+sep, prefix)
+			}
+			s = strings.ReplaceAll(s, form, bare)
+		}
+		return s
+	}
+	s = replace(s, workspace, "<workspace>/", "<workspace>")
+	return replace(s, base, "", ".")
 }
 
 func behaviorParams(p models.GraderParameters) (models.BehaviorGraderParameters, bool) {

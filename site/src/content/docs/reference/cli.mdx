@@ -1445,7 +1445,15 @@ A grader is **unsupported** when the imported evidence cannot grade it honestly:
 
 **Program graders.** `waza export harbor` defers `program` graders unless you pass `--filesystem-programs`, because they may read the actor output or transcript. Program graders the verifier scored keep their verifier reward. Deferred ones execute local commands, so they run on the host only when you opt in with `--eval` (relative commands and file arguments resolve against the eval directory) or `--programs-dir`. They receive the imported final output on stdin and the transcript context file through `WAZA_GRADING_CONTEXT`. `WAZA_WORKSPACE_DIR` is an empty temporary directory, because Harbor does not capture the agent workspace; programs that inspect workspace files belong in the verifier.
 
-The importer reads only regular files under the job directory and never writes absolute paths or trial URIs into the results.
+The importer reads only regular files under the job directory and never writes absolute paths or trial URIs into the results; host paths in program grader output are redacted.
+
+Imports flag their own gaps instead of guessing:
+
+- A trajectory with no steps is treated as missing. Converter-synthesized ATIF steps (orphan tool results and unparsed Copilot events) are kept in the transcript as system events but never count as the prompt, agent output, turns, or usage. Failed `Skill` calls do not count as skill invocations, and tool results without a success flag stay in the transcript as progress events (counted in `metadata.harbor.trials[].tool_events_omitted`).
+- Cached tokens are reported only when every counted step reports them.
+- If the job planned more trials (`n_total_trials`) than the directory contains, the import warns and sets `metadata.harbor.incomplete` and `expected_trials`.
+- A grader that reports an operational error (for example, a program that fails to launch, or a `text` grader with an invalid pattern) makes the run an error, not a failure. LLM judge usage is recorded in the run's `grader_sessions`.
+- Export metadata and eval schemas are decoded offline, so external `$ref` schemas are never fetched. A `json_schema` grader with a relative `schema_file` resolves it against `--programs-dir` (or the eval directory) and is unsupported otherwise. `golden: true` is preserved for `--dataset` imports.
 
 #### Flags
 

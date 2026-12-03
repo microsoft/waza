@@ -27,6 +27,7 @@ type exportMetadata struct {
 	SourceEval      string           `json:"source_eval"`
 	Skill           string           `json:"skill"`
 	TaskID          string           `json:"task_id"`
+	TaskYAML        string           `json:"task_yaml"`
 	Graders         []map[string]any `json:"graders"`
 	DeferredGraders []struct {
 		Grader map[string]any `json:"grader"`
@@ -84,7 +85,7 @@ func (s *graderSource) lookup(task string) (*taskGraders, error) {
 
 // loadEvalSource loads graders from the original eval.yaml and its tasks.
 func loadEvalSource(evalPath string) (*graderSource, error) {
-	spec, err := models.LoadEvalSpec(evalPath)
+	spec, err := models.LoadEvalSpecOffline(evalPath)
 	if err != nil {
 		return nil, fmt.Errorf("loading eval spec: %w", err)
 	}
@@ -153,6 +154,17 @@ func readExportMetadata(datasetDir, task string) (*exportMetadata, error) {
 
 func (m *exportMetadata) taskGraders() (*taskGraders, error) {
 	tg := &taskGraders{DisplayName: m.TaskID}
+	if m.TaskYAML != "" {
+		// Only the golden flag is read; the embedded task is never loaded,
+		// so none of its paths or references are dereferenced.
+		var task struct {
+			Golden bool `yaml:"golden"`
+		}
+		if err := yaml.Unmarshal([]byte(m.TaskYAML), &task); err != nil {
+			return nil, fmt.Errorf("decoding task_yaml: %w", err)
+		}
+		tg.Golden = task.Golden
+	}
 	for _, obj := range m.Graders {
 		tg.Graders = append(tg.Graders, decodeGrader(obj, true))
 	}
@@ -182,7 +194,7 @@ func decodeGrader(obj map[string]any, verifier bool) graderSpec {
 	data, err := yaml.Marshal(obj)
 	if err == nil {
 		var cfg models.GraderConfig
-		if err = yaml.Unmarshal(data, &cfg); err == nil {
+		if cfg, err = models.DecodeGraderConfigOffline(data); err == nil {
 			spec.config = cfg
 			return spec
 		}

@@ -98,9 +98,9 @@ func runResultsImportHarbor(cmd *cobra.Command, jobDir string, flags *harborImpo
 			}
 			return fmt.Errorf("failed to connect to Copilot: %w", err)
 		}
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
 		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
 			_ = engine.Shutdown(shutdownCtx)
 			_ = execution.ShutdownSharedClient(shutdownCtx)
 		}()

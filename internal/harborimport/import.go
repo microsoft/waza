@@ -61,7 +61,11 @@ type harborMetadata struct {
 	Skills         []skillLock         `json:"skills,omitempty"`
 	GraderSource   string              `json:"grader_source"`
 	SkippedGraders []unsupportedGrader `json:"skipped_graders,omitempty"`
-	Trials         []trialMetadata     `json:"trials"`
+	// ExpectedTrials and Incomplete flag jobs whose trial directories do not
+	// match Harbor's planned n_total_trials (for example, interrupted jobs).
+	ExpectedTrials *int            `json:"expected_trials,omitempty"`
+	Incomplete     bool            `json:"incomplete,omitempty"`
+	Trials         []trialMetadata `json:"trials"`
 }
 
 type trialMetadata struct {
@@ -77,6 +81,9 @@ type trialMetadata struct {
 	// StepRewards holds per-step verifier rewards for multi-step trials; the
 	// trial-level rewards are Harbor's selection under the reward strategy.
 	StepRewards map[string]map[string]float64 `json:"step_rewards,omitempty"`
+	// ToolEventsOmitted counts tool calls whose success Harbor did not
+	// report; they are graded but excluded from tool_events and tool metrics.
+	ToolEventsOmitted int `json:"tool_events_omitted,omitempty"`
 }
 
 // Import converts a Harbor job directory into a waza evaluation outcome.
@@ -101,6 +108,11 @@ func Import(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	meta := harborMetadata{JobID: job.ID, HarborVersion: lock.Harbor.Version, GraderSource: sourceName}
+	if n := job.NTotalTrials; n != nil && *n != len(trials) {
+		meta.ExpectedTrials = n
+		meta.Incomplete = true
+		res.Warnings = append(res.Warnings, fmt.Sprintf("Harbor job planned %d trial(s) but %d trial result(s) were found; the import is incomplete", *n, len(trials)))
+	}
 	byTask := map[string]*models.TestOutcome{}
 	var order []string
 	var totalDuration int64
@@ -300,6 +312,10 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 	ev := trialEvidence{multiStep: r.multiStep()}
 	ev.durationMs, ev.hasDur = r.agentDurationMs()
 	traj, err := loadTrajectory(t.root, t.dir)
+	if errors.Is(err, errEmptyTrajectory) {
+		*warnings = append(*warnings, fmt.Sprintf("trial %s: %v; treating the trial as having no trajectory", r.TrialName, err))
+		traj, err = nil, nil
+	}
 	if err != nil {
 		return models.RunResult{}, tm, nil, fmt.Errorf("trial %s: %w", r.TrialName, err)
 	}
@@ -329,12 +345,14 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 		run.SkillInvocations = traj.SkillInvocations
 		run.ToolEvents, run.SessionDigest.ToolCalls = knownSuccessTools(traj)
 		if omitted := len(traj.ToolEvents) - len(run.ToolEvents); omitted > 0 {
+			tm.ToolEventsOmitted = omitted
 			*warnings = append(*warnings, fmt.Sprintf("trial %s: %d tool call(s) have no reported success state; omitted from tool_events and session_digest.tool_calls (still graded)", r.TrialName, omitted))
 		}
 	}
 
-	results, unsupported, gradeErr := gradeTrial(ctx, tg, r.TaskName, rewards, ev, gopts)
-	unsupported = sortedUnsupported(unsupported)
+	graded, gradeErr := gradeTrial(ctx, tg, r.TaskName, rewards, ev, gopts)
+	results, unsupported := graded.results, sortedUnsupported(graded.unsupported)
+	run.GraderSessions = graded.judgeSessions
 	var skipped []unsupportedGrader
 	var problems []string
 	for _, ex := range r.exceptions() {

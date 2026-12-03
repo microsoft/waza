@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -162,18 +165,33 @@ func TestTimingRejectsZeroDuration(t *testing.T) {
 	require.Equal(t, int64(1500), ms)
 }
 
-func TestRedactProgramDetailsHidesHostPaths(t *testing.T) {
+func TestRedactProgramResultHidesHostPaths(t *testing.T) {
 	base := t.TempDir()
+	workspace := filepath.Join(filepath.Dir(base), "waza-harbor-import-1")
 	outside := filepath.Join(filepath.Dir(base), "elsewhere", "check.py")
-	details := map[string]any{
-		"workspace_dir": filepath.Join(base, "ws"),
-		"command":       filepath.Join(base, "scripts", "grade.py"),
-		"args":          []string{outside, "--strict", filepath.Join(base, "..data")},
+	missing := filepath.Join(base, "bin", "missing.sh")
+	quoted := strconv.Quote(missing)
+	r := models.GraderResults{
+		Feedback: "Program exited with error: exec: " + quoted + ": file does not exist",
+		Details: map[string]any{
+			"workspace_dir": workspace,
+			"command":       filepath.Join(base, "scripts", "grade.py"),
+			"args":          []string{outside, "--strict", filepath.Join(base, "..data")},
+			"exit_error":    "exec: " + quoted + ": file does not exist",
+			"stderr":        "wrote " + filepath.Join(workspace, "out.txt"),
+		},
 	}
-	redactProgramDetails(details, base)
-	require.NotContains(t, details, "workspace_dir")
-	require.Equal(t, "scripts/grade.py", details["command"])
-	require.Equal(t, []string{"check.py", "--strict", "..data"}, details["args"])
+	redactProgramResult(&r, base, workspace)
+	require.NotContains(t, r.Details, "workspace_dir")
+	require.Equal(t, "scripts/grade.py", r.Details["command"])
+	require.Equal(t, []string{"check.py", "--strict", "..data"}, r.Details["args"])
+	for _, s := range []string{r.Feedback, r.Details["exit_error"].(string), r.Details["stderr"].(string)} {
+		require.NotContains(t, s, base)
+		require.NotContains(t, s, strings.ReplaceAll(base, `\`, `\\`))
+		require.NotContains(t, s, workspace)
+	}
+	require.Contains(t, r.Feedback, "missing.sh")
+	require.Contains(t, r.Details["stderr"], "<workspace>/out.txt")
 }
 
 func TestDatasetSourceRejectsUnsafeTaskNames(t *testing.T) {
@@ -368,11 +386,11 @@ func TestExpectationsNeedUsableOutput(t *testing.T) {
 		"no traj":    {},
 		"multi-step": {traj: &trajectoryEvidence{OutputPresent: true}, multiStep: true},
 	} {
-		results, unsupported, err := gradeTrial(context.Background(), tg, "t", nil, ev, gradeOptions{})
+		out, err := gradeTrial(context.Background(), tg, "t", nil, ev, gradeOptions{})
 		require.NoError(t, err, name)
-		require.Empty(t, results, name)
-		require.Len(t, unsupported, 1, name)
-		require.Equal(t, "_expectations", unsupported[0].Name, name)
+		require.Empty(t, out.results, name)
+		require.Len(t, out.unsupported, 1, name)
+		require.Equal(t, "_expectations", out.unsupported[0].Name, name)
 	}
 }
 
@@ -632,4 +650,215 @@ func TestImportOutputRoundTripsWithoutLocalPaths(t *testing.T) {
 func TestImportRejectsMissingJob(t *testing.T) {
 	_, err := Import(context.Background(), Options{JobDir: t.TempDir()})
 	require.Error(t, err)
+}
+
+func convertDoc(t *testing.T, doc string) *trajectoryEvidence {
+	t.Helper()
+	traj, err := parseTrajectory([]byte(doc))
+	require.NoError(t, err)
+	ev, err := convertTrajectory(traj)
+	require.NoError(t, err)
+	return ev
+}
+
+func TestImportProgramLaunchFailureIsGradingError(t *testing.T) {
+	programsDir := t.TempDir()
+	dataset := programDataset(t, "bin/missing.sh")
+	res := importFixture(t, Options{DatasetDir: dataset, ProgramsDir: programsDir})
+	run := findTask(t, res.Outcome, "explain").Runs[0]
+	require.Equal(t, models.StatusError, run.Status, "an operational error is not a verdict")
+	require.Contains(t, run.ErrorMsg, "operational_error")
+	require.Empty(t, run.Validations)
+	host, ok := run.PartialValidations["checks_output"]
+	require.True(t, ok)
+	data, err := json.Marshal(run)
+	require.NoError(t, err)
+	for _, needle := range []string{programsDir, strings.ReplaceAll(programsDir, `\`, `\\`), filepath.ToSlash(programsDir)} {
+		require.NotContains(t, string(data), needle, "host paths must not leak into results")
+	}
+	require.Contains(t, host.Feedback, "missing.sh")
+}
+
+func TestOperationalErrorsIgnoreEmptyDetails(t *testing.T) {
+	require.NoError(t, operationalErrors(map[string]models.GraderResults{
+		"ok":    {Details: map[string]any{"evaluation_errors": []string{}}},
+		"empty": {Details: map[string]any{"operational_error": ""}},
+	}))
+	err := operationalErrors(map[string]models.GraderResults{"text": {Details: map[string]any{"evaluation_errors": []string{"bad regex"}}}})
+	require.ErrorContains(t, err, `grader "text": evaluation_errors`)
+}
+
+func TestEmptyTrajectoryIsNotEvidence(t *testing.T) {
+	for _, doc := range []string{`{"schema_version":"ATIF-v1.8"}`, `{"schema_version":"ATIF-v1.8","steps":null}`, `{"schema_version":"ATIF-v1.8","steps":[]}`} {
+		_, err := parseTrajectory([]byte(doc))
+		require.ErrorIs(t, err, errEmptyTrajectory, doc)
+	}
+
+	job := t.TempDir()
+	copyDir(t, fixtureJob, job)
+	path := filepath.Join(job, filepath.Base(explainTrial), filepath.FromSlash(trajectoryRelPath))
+	require.NoError(t, os.WriteFile(path, []byte(`{"schema_version":"ATIF-v1.8","steps":[]}`), 0o600))
+	res := importFixture(t, Options{JobDir: job, DatasetDir: fixtureDataset})
+	run := findTask(t, res.Outcome, "explain").Runs[0]
+	require.Equal(t, models.StatusError, run.Status)
+	require.NotContains(t, run.Validations, "uses_skill_then_reads", "transcript graders must not grade an empty trajectory")
+	require.Contains(t, strings.Join(res.Warnings, "\n"), "no steps")
+}
+
+func TestFailedSkillCallIsNotAnInvocation(t *testing.T) {
+	ev := convertDoc(t, `{"schema_version":"ATIF-v1.7","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":"x","tool_calls":[
+		  {"tool_call_id":"a","function_name":"Skill","arguments":{"skill":"broken"}},
+		  {"tool_call_id":"b","function_name":"Skill","arguments":{"skill":"works"}},
+		  {"tool_call_id":"c","function_name":"Skill","arguments":{"skill":"unknown"}}],
+		 "observation":{"results":[
+		  {"source_call_id":"a","content":"no such skill","extra":{"tool_result_is_error":true}},
+		  {"source_call_id":"b","content":"loaded","extra":{"tool_result_is_error":false}}]}}]}`)
+	require.Equal(t, []models.SkillInvocation{{Name: "works"}, {Name: "unknown"}}, ev.SkillInvocations)
+}
+
+func TestUnknownSuccessToolOutputStaysInTranscript(t *testing.T) {
+	ev := convertDoc(t, `{"schema_version":"ATIF-v1.6","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":"x","tool_calls":[{"tool_call_id":"a","function_name":"view","arguments":{}}],
+		 "observation":{"results":[{"source_call_id":"a","content":"file body"}]}}]}`)
+	var progress *copilot.ToolExecutionProgressData
+	for _, e := range ev.Transcript {
+		if p, ok := e.Data.(*copilot.ToolExecutionProgressData); ok {
+			progress = p
+		}
+		_, complete := e.Data.(*copilot.ToolExecutionCompleteData)
+		require.False(t, complete, "no success verdict may be invented")
+	}
+	require.NotNil(t, progress)
+	require.Equal(t, "file body", progress.ProgressMessage)
+}
+
+func TestStepUsageCompleteness(t *testing.T) {
+	zeroCall := convertDoc(t, `{"schema_version":"ATIF-v1.8","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":"a","llm_call_count":1,"metrics":{"prompt_tokens":10,"completion_tokens":2,"cached_tokens":4}},
+		{"step_id":3,"source":"agent","message":"b","llm_call_count":0}]}`)
+	require.NotNil(t, zeroCall.StepUsage, "a zero-call step without metrics keeps usage complete")
+	require.Equal(t, 10, zeroCall.StepUsage.InputTokens)
+	require.Equal(t, 4, zeroCall.StepUsage.CacheReadTokens)
+
+	partialCache := convertDoc(t, `{"schema_version":"ATIF-v1.8","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":"a","metrics":{"prompt_tokens":10,"completion_tokens":2,"cached_tokens":4}},
+		{"step_id":3,"source":"agent","message":"b","metrics":{"prompt_tokens":5,"completion_tokens":1}}]}`)
+	require.NotNil(t, partialCache.StepUsage)
+	require.Equal(t, 15, partialCache.StepUsage.InputTokens)
+	require.Zero(t, partialCache.StepUsage.CacheReadTokens, "a partial cached-token sum is unavailable, not a total")
+	require.Contains(t, strings.Join(partialCache.Warnings, "\n"), "cached token")
+}
+
+func TestConverterSyntheticStepsAreNotAgentOutput(t *testing.T) {
+	ev := convertDoc(t, `{"schema_version":"ATIF-v1.6","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":"real answer","llm_call_count":1,"metrics":{"prompt_tokens":3,"completion_tokens":1}},
+		{"step_id":3,"source":"agent","message":"Tool result","extra":{"source_call_id":"orphan"}},
+		{"step_id":4,"source":"agent","message":"[unparsed Copilot event]","extra":{"copilot_parse_error":"bad","raw_event":{}}},
+		{"step_id":5,"source":"user","message":"[unparsed Copilot event]","extra":{"copilot_parse_error":"bad","raw_event":{}}}]}`)
+	require.Equal(t, "real answer", ev.FinalOutput)
+	require.Equal(t, "go", ev.Prompt)
+	require.Equal(t, 1, ev.AgentTurns)
+	require.NotNil(t, ev.StepUsage, "synthetic steps without metrics do not make usage incomplete")
+	require.Contains(t, strings.Join(ev.Warnings, "\n"), "3 converter-synthesized step(s)")
+	assistant := 0
+	for _, e := range ev.Transcript {
+		if _, ok := e.Data.(*copilot.AssistantMessageData); ok {
+			assistant++
+		}
+	}
+	require.Equal(t, 1, assistant)
+}
+
+func TestWhitespaceOutputIsNotUsable(t *testing.T) {
+	ev := convertDoc(t, `{"schema_version":"ATIF-v1.8","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":"  \n\t"}]}`)
+	require.False(t, ev.OutputPresent)
+}
+
+func TestImportFlagsIncompleteJob(t *testing.T) {
+	res := importFixture(t, Options{})
+	require.False(t, harborMeta(t, res.Outcome).Incomplete, "the fixture has all 3 planned trials")
+
+	job := t.TempDir()
+	copyDir(t, fixtureJob, job)
+	require.NoError(t, os.RemoveAll(filepath.Join(job, "hello__I7j8K9l")))
+	res = importFixture(t, Options{JobDir: job})
+	meta := harborMeta(t, res.Outcome)
+	require.True(t, meta.Incomplete)
+	require.NotNil(t, meta.ExpectedTrials)
+	require.Equal(t, 3, *meta.ExpectedTrials)
+	require.Contains(t, strings.Join(res.Warnings, "\n"), "planned 3 trial(s) but 2")
+}
+
+func TestDatasetImportKeepsGolden(t *testing.T) {
+	meta := exportMetadata{SchemaVersion: 1, TaskID: "t", TaskYAML: "id: t\ngolden: true\ninputs:\n  prompt: x\n"}
+	tg, err := meta.taskGraders()
+	require.NoError(t, err)
+	require.True(t, tg.Golden)
+}
+
+func TestDecodeGraderDoesNotResolveExternalRefs(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(`{"type":"object"}`))
+	}))
+	defer srv.Close()
+	spec := decodeGrader(map[string]any{"name": "shape", "type": "json_schema",
+		"config": map[string]any{"schema": map[string]any{"$ref": srv.URL + "/schema.json"}}}, false)
+	require.Zero(t, hits, "decoding export metadata must never fetch external $ref schemas")
+	_ = spec
+}
+
+func TestJSONSchemaFileSupport(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "schema.json"), []byte(`{"type":"object"}`), 0o600))
+	cfg := func(file string) models.GraderConfig {
+		return models.GraderConfig{Kind: models.GraderKindJSONSchema, Identifier: "j", Parameters: models.JSONSchemaGraderParameters{SchemaFile: file}}
+	}
+	trial := trialEvidence{traj: &trajectoryEvidence{OutputPresent: true}}
+	require.Contains(t, hostSupport(cfg("schema.json"), trial, gradeOptions{}), "--programs-dir")
+	require.Contains(t, hostSupport(cfg("../schema.json"), trial, gradeOptions{programsDir: dir}), "inside")
+	require.Contains(t, hostSupport(cfg("missing.json"), trial, gradeOptions{programsDir: dir}), "not found")
+	require.Empty(t, hostSupport(cfg("schema.json"), trial, gradeOptions{programsDir: dir}))
+
+	resolved := resolveHostPaths(cfg("schema.json"), dir)
+	require.Equal(t, filepath.Join(dir, "schema.json"), resolved.Parameters.(models.JSONSchemaGraderParameters).SchemaFile)
+}
+
+type usageJudge struct{ fakeJudge }
+
+func (u *usageJudge) Execute(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	resp, err := u.fakeJudge.Execute(ctx, req)
+	if resp != nil {
+		resp.SessionID = "judge-1"
+		resp.Usage = &models.UsageStats{InputTokens: 42, OutputTokens: 7}
+	}
+	return resp, err
+}
+
+func TestImportRecordsJudgeUsage(t *testing.T) {
+	judge := &usageJudge{}
+	res := importFixture(t, Options{DatasetDir: fixtureDataset, JudgeModel: "judge", JudgeExecutor: judge, SkipUnsupported: true})
+	first := findTask(t, res.Outcome, "explain").Runs[0]
+	require.Len(t, first.GraderSessions, 1)
+	require.Equal(t, "judge-1", first.GraderSessions[0].SessionID)
+	require.Equal(t, 42, first.GraderSessions[0].Usage.InputTokens)
+}
+
+func TestReadRegularFileRejectsNonRegular(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "result.json"), 0o755))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+	_, err = readRegularFile(root, "result.json")
+	require.Error(t, err, "a directory where a file is expected must be rejected")
 }
