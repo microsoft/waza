@@ -9,6 +9,16 @@ import test from 'node:test';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (path) => readFileSync(resolve(root, path), 'utf8');
 const serveCommandInput = 'cmd/waza/cmd_serve.go';
+const harborCommandInputs = [
+  'cmd/waza/cmd_run_harbor.go', 'cmd/waza/cmd_run.go',
+  'cmd/waza/cmd_export.go', 'cmd/waza/cmd_results_import.go',
+];
+const harborSampleInputs = [
+  'examples/harbor-run/eval.yaml', 'examples/harbor-run/tasks/report.yaml',
+  'examples/harbor-run/solutions/write-report/solve.sh',
+  'examples/harbor-export/skills/write-report/SKILL.md',
+  'examples/harbor-export/fixtures/input.txt',
+];
 const catalogInputs = {
   native: 'internal/models/outcome.go',
   schema: 'schemas/eval.schema.json',
@@ -91,6 +101,8 @@ test('Harbor guide preserves executable workflows and evidence boundaries', () =
   assert.match(matrix, /`WAZA_WORKSPACE_DIR` points to a new\s+empty temporary directory, not the agent's workspace/);
   assert.match(guide, /CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags copilot_no_inprocess/);
   assert.match(guide, /--skill \.\/examples\/harbor-export\/skills\/write-report/);
+  assert.match(guide, /--context-dir examples\/harbor-export\/fixtures/);
+  assert.equal(read('examples/harbor-export/fixtures/input.txt').trim(), 'ready');
   assert.ok(existsSync(resolve(root, 'examples/harbor-export/skills/write-report/SKILL.md')));
   assert.match(read('examples/harbor-run/eval.yaml'), /name: report_exists/);
   assert.match(read('examples/harbor-run/tasks/report.yaml'), /id: write-report/);
@@ -409,7 +421,7 @@ test('every catalog, release, homepage, Docker and dashboard media input enables
   assertSiteDiscovery(read('.github/workflows/site-ci.yml'),
     [...Object.values(catalogInputs).flat(), ...releaseInputs, ...hotfixReleaseNotes,
       'site/src/content/docs/reference/releases.mdx', ...postPublicationInputs, ...homepageInputs, ...dashboardMediaInputs,
-      '.github/workflows/docker-ci.yml', serveCommandInput]);
+      '.github/workflows/docker-ci.yml', serveCommandInput, ...harborCommandInputs, ...harborSampleInputs]);
 });
 
 test('release manifest discovery rejects omission from either production selector', () => {
@@ -451,8 +463,8 @@ test('serve flag source selects site checks and selector omissions fail closed',
   const site = workflow.match(/^            site:\n([\s\S]*?)(?=^            examples:)/m)?.[1];
   assert.ok(site, 'PR site filter must exist');
   assert.ok(site.includes(`'${serveCommandInput}'`), 'serve source must have an exact PR site selector');
-  assert.doesNotMatch(site, /'(?:cmd\/\*\*|cmd\/waza\/\*\*|cmd\/waza\/cmd_run\.go)'/,
-    'unrelated commands must not select site checks for the serve guard');
+  assert.doesNotMatch(site, /'(?:cmd\/\*\*|cmd\/waza\/\*\*)'/,
+    'unrelated commands must not select site checks');
   for (const [selector, line, diagnostic] of [
     ['PR site filter', `              - '${serveCommandInput}'\n`, /PR site filter excludes documentation input/],
     ['main push', "      - 'cmd/waza/**'\n", /main push gate excludes documentation input/],
@@ -464,6 +476,25 @@ test('serve flag source selects site checks and selector omissions fail closed',
   const exactPush = workflow.replace("      - 'cmd/waza/**'\n", `      - '${serveCommandInput}'\n`);
   assert.notEqual(exactPush, workflow, 'alternative push selector must change the actual workflow');
   assertSiteDiscovery(exactPush, [serveCommandInput]);
+});
+
+test('Harbor documentation dependencies select site checks and omissions fail closed', () => {
+  const workflow = read('.github/workflows/site-ci.yml');
+  assertSiteDiscovery(workflow, [...harborCommandInputs, ...harborSampleInputs]);
+  for (const input of [...harborCommandInputs, ...harborSampleInputs]) {
+    const sampleRoot = input.startsWith('examples/harbor-run/') ? 'examples/harbor-run/**'
+      : 'examples/harbor-export/**';
+    const filter = input.startsWith('cmd/') ? input : sampleRoot;
+    for (const [selector, line, diagnostic] of [
+      ['PR site filter', `              - '${filter}'\n`, /PR site filter excludes documentation input/],
+      ['main push', `      - '${input.startsWith('cmd/') ? 'cmd/waza/**' : sampleRoot}'\n`,
+        /main push gate excludes documentation input/],
+    ]) {
+      const mutated = workflow.replace(line, '');
+      assert.notEqual(mutated, workflow, `${input}: ${selector} mutation must remove the actual selector`);
+      assert.throws(() => assertSiteDiscovery(mutated, [input]), diagnostic, `${input}: ${selector}`);
+    }
+  }
 });
 
 test('Docker guard discovery rejects removal from either production site selector', () => {

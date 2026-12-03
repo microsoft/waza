@@ -114,8 +114,12 @@ writes. Existing output is never replaced:
 
 ```bash
 waza export harbor examples/harbor-run/eval.yaml --out ./harbor-tasks \
+  --context-dir examples/harbor-export/fixtures \
   --verifier-binary ./waza-linux --solutions-dir examples/harbor-run/solutions
 ```
+
+The context override supplies `input.txt` containing `ready`, which the optional
+report-writing skill below requires.
 
 Each active task gets an instruction, `task.toml`, Dockerfile, fixtures, and
 `tests/test.sh`. Local eval/task skills are copied under `/skills` and exposed
