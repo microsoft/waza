@@ -385,22 +385,6 @@ func safeRelative(path string) bool {
 }
 
 func readRegular(path string) ([]byte, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	for current := abs; ; current = filepath.Dir(current) {
-		info, err := os.Lstat(current)
-		if err != nil {
-			return nil, err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("symlinks are unsupported: %s", path)
-		}
-		if filepath.Dir(current) == current {
-			break
-		}
-	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -409,6 +393,26 @@ func readRegular(path string) ([]byte, error) {
 		return nil, fmt.Errorf("not a regular file (symlinks are unsupported): %s", path)
 	}
 	return os.ReadFile(path)
+}
+
+func sourceWithin(root, relative string) (string, error) {
+	if !filepath.IsLocal(relative) {
+		return "", fmt.Errorf("asset escapes source root: %s", relative)
+	}
+	canonical, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	for current := relative; current != "."; current = filepath.Dir(current) {
+		info, err := os.Lstat(filepath.Join(canonical, current))
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("symlinks are unsupported beneath source root: %s", relative)
+		}
+	}
+	return filepath.Join(canonical, relative), nil
 }
 
 func copyFile(src, dst string) error {
@@ -424,22 +428,34 @@ func copyFile(src, dst string) error {
 }
 
 func copyTree(src, dst, out string) error {
-	abs, err := filepath.Abs(src)
+	canonical, err := filepath.EvalSymlinks(src)
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(abs, out)
+	abs, err := filepath.Abs(canonical)
+	if err != nil {
+		return err
+	}
+	outParent, err := filepath.EvalSymlinks(filepath.Dir(out))
+	if err != nil {
+		return err
+	}
+	outParent, err = filepath.Abs(outParent)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(abs, filepath.Join(outParent, filepath.Base(out)))
 	if err == nil && (rel == "." || filepath.IsLocal(rel)) {
 		return fmt.Errorf("output must be outside copied source %s", src)
 	}
-	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
+	return filepath.WalkDir(abs, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("symlinks are unsupported: %s", path)
 		}
-		rel, err := filepath.Rel(src, path)
+		rel, err := filepath.Rel(abs, path)
 		if err != nil {
 			return err
 		}
@@ -481,12 +497,20 @@ func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out st
 		if err != nil || !filepath.IsLocal(rel) {
 			return "", fmt.Errorf("grader asset must stay inside the eval directory: %s", source)
 		}
+		confinedSource, err := sourceWithin(evalRoot, rel)
+		if err != nil {
+			return "", err
+		}
 		if fixtures != "" {
-			fixtureRoot, err := filepath.Abs(fixtures)
+			fixtureRoot, err := filepath.EvalSymlinks(fixtures)
 			if err != nil {
 				return "", err
 			}
-			sourcePath, err := filepath.Abs(source)
+			fixtureRoot, err = filepath.Abs(fixtureRoot)
+			if err != nil {
+				return "", err
+			}
+			sourcePath, err := filepath.Abs(confinedSource)
 			if err != nil {
 				return "", err
 			}
@@ -497,7 +521,7 @@ func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out st
 		assetIndex++
 		name := fmt.Sprintf("grader-%d/%d-%s", index, assetIndex, filepath.Base(source))
 		target := filepath.Join(dest, filepath.FromSlash(name))
-		if err := copyFile(source, target); err != nil {
+		if err := copyFile(confinedSource, target); err != nil {
 			return "", err
 		}
 		return "/tests/assets/" + name, nil

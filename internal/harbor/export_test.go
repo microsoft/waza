@@ -132,6 +132,27 @@ func TestCopyTreeRejectsSymlinksAndRecursiveExport(t *testing.T) {
 	require.ErrorContains(t, copyTree(dir, filepath.Join(t.TempDir(), "copy"), filepath.Join(t.TempDir(), "export")), "symlinks")
 }
 
+func TestExportTrustsSymlinkedRootButRejectsInRootAssetLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires Windows privileges")
+	}
+	parent := t.TempDir()
+	physical, alias := filepath.Join(parent, "physical"), filepath.Join(parent, "alias")
+	out := filepath.Join(t.TempDir(), "tasks")
+	require.NoError(t, copyTree(examplePath(), physical, out))
+	require.NoError(t, os.Symlink(physical, alias))
+	_, err := Export(filepath.Join(alias, "eval.yaml"), Options{
+		OutDir: out, VerifierBinary: testBinary(t), OutputFile: "report.json", FilesystemPrograms: true,
+	})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(out, "write-report", "tests", "assets", "grader-3", "1-report.json"))
+	require.NoError(t, os.Symlink(filepath.Join(physical, "snapshots"), filepath.Join(physical, "linked-assets")))
+	_, err = sourceWithin(alias, filepath.Join("linked-assets", "report.json"))
+	require.ErrorContains(t, err, "symlinks are unsupported beneath source root")
+	err = copyTree(alias, filepath.Join(t.TempDir(), "copy"), filepath.Join(alias, "recursive-output"))
+	require.ErrorContains(t, err, "outside copied source")
+}
+
 func TestExportTaskResourcesAndDatasetManifest(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "fixtures"), 0o755))
