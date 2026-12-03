@@ -7,6 +7,28 @@ description: Complete guide to YAML structure for evaluation benchmarks.
 
 A complete reference for writing `eval.yaml` specifications and task definitions.
 
+## Harbor execution
+
+`config.executor` also accepts `harbor`, an optional batch backend:
+
+```yaml
+config:
+  executor: harbor
+  model: gpt-5.3-codex
+  trials_per_task: 1
+  timeout_seconds: 300
+```
+
+Use `waza run eval.yaml --agent copilot-cli --sandbox docker --n-concurrent 2`.
+`--engine harbor` overrides another executor without editing the eval.
+Agent and sandbox are CLI options, not new YAML fields. Harbor runs one
+exported dataset per model; attempts map back to waza task runs. Per-task timeout
+overrides are exported, while `--harbor-timeout` bounds the complete job.
+Native-only features are rejected and missing trajectory evidence is reported
+unsupported. See the [run reference](../../reference/cli/#harbor-engine) for
+installation, credentials, cross-platform verifier builds, supported options
+and the credential-free oracle example.
+
 **Available in v0.39.0:** scenario authoring and preflight are included in the
 published standalone release. Install it or run `waza update`; see
 [availability and platform limits](../../reference/releases/).
@@ -412,7 +434,7 @@ config:
 | `reasoning_effort`  | string    | model default     | Copilot SDK task/responder effort: `low`, `medium`, `high`, `xhigh`, or `max` |
 | `judge_model`       | string    | (same as `model`) | Model for `prompt`-type graders (LLM-as-judge)              |
 | `judge_reasoning_effort` | string | judge default | Copilot SDK default effort for `prompt` graders, including `continue_session` graders; the grader can override it |
-| `executor`          | string    | `copilot-sdk`     | Executor: `mock` (local, echoes task metadata and file content) or `copilot-sdk` (real API)  |
+| `executor`          | string    | `copilot-sdk`     | Executor: `mock` (harness only), `copilot-sdk` (native agent) or `harbor` (optional container/cloud batch; see Harbor execution above) |
 | `max_attempts`      | int       | 0                 | Maximum retry attempts per task on failure (0 = no retries) |
 | `group_by`          | string    | —                 | Group results by `model` or each task's complete ordered `tags` set; commas/backslashes are escaped and an empty tag is shown as `\0` |
 | `fail_fast`         | bool      | false             | Stop the entire run on first task failure                   |

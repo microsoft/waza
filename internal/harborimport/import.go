@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +26,9 @@ type Options struct {
 	JobDir string
 	// EvalPath is the original eval.yaml used to resolve graders. Optional.
 	EvalPath string
+	// EvalSpec supplies an already validated effective eval with locked graders
+	// expanded. EvalPath still anchors local dependencies and source provenance.
+	EvalSpec *models.EvalSpec
 	// DatasetDir is the `waza export harbor` dataset directory whose per-task
 	// waza-export.json supplies graders. Optional; used when EvalPath is empty.
 	DatasetDir string
@@ -229,7 +233,7 @@ func Import(ctx context.Context, opts Options) (*Result, error) {
 func resolveGraderSource(opts Options, warnings *[]string) (*graderSource, string, error) {
 	switch {
 	case opts.EvalPath != "":
-		src, err := loadEvalSource(opts.EvalPath)
+		src, err := loadEvalSource(opts.EvalPath, opts.EvalSpec)
 		return src, "eval", err
 	case opts.DatasetDir != "":
 		return datasetSource(opts.DatasetDir), "export_metadata", nil
@@ -356,10 +360,11 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 	var skipped []unsupportedGrader
 	var problems []string
 	for _, ex := range r.exceptions() {
+		kind := exceptionKind(ex.ExceptionType)
 		if tm.Exception == "" {
-			tm.Exception = ex.ExceptionType
+			tm.Exception = kind
 		}
-		problems = append(problems, fmt.Sprintf("Harbor trial failed: %s: %s", ex.ExceptionType, ex.ExceptionMessage))
+		problems = append(problems, fmt.Sprintf("Harbor trial failed: %s (exception message withheld; inspect the Harbor job directory for details)", kind))
 	}
 	if gradeErr != nil {
 		problems = append(problems, "grading failed: "+gradeErr.Error())
@@ -450,6 +455,19 @@ func trialCost(r *trialResult, traj *trajectoryEvidence) *float64 {
 		return traj.CostUSD
 	}
 	return nil
+}
+
+// exceptionTypeName matches Python exception class names, optionally
+// module-qualified. Anything else could carry free text from the trial.
+var exceptionTypeName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+
+// exceptionKind returns a safe exception label. Harbor exception messages can
+// echo provider responses, headers or credentials, so they are never imported.
+func exceptionKind(raw string) string {
+	if len(raw) <= 128 && exceptionTypeName.MatchString(raw) {
+		return raw
+	}
+	return "HarborException"
 }
 
 func sortedKeys(m map[string]models.GraderResults) []string {

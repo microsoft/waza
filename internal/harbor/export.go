@@ -22,6 +22,10 @@ import (
 )
 
 type Options struct {
+	// EvalSpec optionally supplies the caller's validated effective configuration,
+	// including workspace defaults and immutable locked grader expansions.
+	// SourceEval/SourceBytes remain original provenance, not runtime overrides.
+	EvalSpec           *models.EvalSpec
 	OutDir             string
 	ContextDir         string
 	VerifierBinary     string
@@ -34,14 +38,21 @@ var safeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 // Export never changes the eval, skill, or fixtures, and refuses existing output.
 func Export(specPath string, opts Options) (_ Metadata, resultErr error) {
-	spec, err := models.LoadEvalSpecOffline(specPath)
-	if err != nil {
-		return Metadata{}, err
+	spec := opts.EvalSpec
+	if spec == nil {
+		var err error
+		spec, err = models.LoadEvalSpecOffline(specPath)
+		if err != nil {
+			return Metadata{}, err
+		}
 	}
 	if err := supportedEval(spec); err != nil {
 		return Metadata{}, err
 	}
 	specDir := filepath.Dir(specPath)
+	if err := orchestration.ValidateRequiredSkillConfiguration(spec, specDir); err != nil {
+		return Metadata{}, err
+	}
 	tasks, err := orchestration.LoadSelectedTestCasesOffline(spec, specDir, time.Unix(0, 0))
 	if err != nil {
 		return Metadata{}, err
@@ -179,6 +190,9 @@ func supportedEval(s *models.EvalSpec) error {
 }
 
 func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestCase, m *Metadata, opts Options, platform string) error {
+	if task.FirstEventTimeoutSec != nil && *task.FirstEventTimeoutSec != 0 {
+		return errors.New("task first_event_timeout_seconds is not supported by Harbor")
+	}
 	if len(task.Stimulus.FollowUps)+len(task.Stimulus.Repos)+len(task.Checkpoints)+len(task.Requirements)+len(task.InstructionFiles)+len(task.MCPMocks) > 0 ||
 		task.Stimulus.Responder != nil || task.CommandMocks != nil || task.UserInputResponses != nil ||
 		task.Stimulus.WorkDir != "" {
@@ -368,7 +382,7 @@ func binaryPlatform(path string) (_ string, resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
 	for _, prog := range f.Progs {
 		if prog.Type == elf.PT_INTERP || prog.Type == elf.PT_DYNAMIC {
-			return "", errors.New("verifier must be statically linked (CGO_ENABLED=0)")
+			return "", errors.New("verifier must be statically linked: build this revision with CGO_ENABLED=0 go build -tags copilot_no_inprocess -buildmode=exe -o waza-linux ./cmd/waza and pass --verifier-binary waza-linux")
 		}
 	}
 	switch f.Machine {

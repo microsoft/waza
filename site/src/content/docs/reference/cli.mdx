@@ -110,6 +110,100 @@ references, capability/dependency plans, and offline limitations.
 
 ## waza run
 
+### Harbor engine
+
+`--engine harbor` (or `config.executor: harbor`) executes one exported dataset
+as one Harbor job, then imports its evidence using the original eval's graders.
+Install the optional CLI with `uv tool install harbor`, put its executable on
+`PATH`, and start Docker for the default sandbox. Other Harbor providers, such
+as Daytona, require their own configuration and credentials.
+
+```bash
+waza run eval.yaml --engine harbor --agent copilot-cli --model gpt-5.3-codex \
+  --sandbox docker --n-concurrent 2 --output results.json
+```
+
+| Harbor flag | Default | Description |
+|---|---|---|
+| `--engine` | eval executor | Override with `harbor`, `copilot-sdk`, or `mock`. |
+| `--agent` | `copilot-cli` | Any installed Harbor agent, including `oracle`. |
+| `--sandbox` | `docker` | Harbor environment provider, forwarded as `harbor run --env`. |
+| `--n-concurrent` | `1` | Positive concurrent trial count; otherwise eval `parallel`/`workers` apply when set. |
+| `--agent-env` | none | Repeatable host variable **name**, never a value; forwarded as `NAME=${NAME}`. |
+| `--verifier-binary` | current executable on Linux | Static Linux waza binary built from the same revision. Required on Windows/macOS. |
+| `--harbor-timeout` | `1h` | Overall job deadline, including builds, setup, agent execution and verification. |
+| `--harbor-output-file` | none | Workspace-relative output file for in-container text/JSON/diff graders. |
+| `--harbor-solutions-dir` | none | Directory containing `<task-id>/solve.sh` for oracle checks. |
+
+Use `--trials N` for Harbor attempts per task. `config.timeout_seconds` and task
+overrides remain Harbor's per-task agent/verifier limits. On Windows PowerShell,
+build the verifier with `$env:CGO_ENABLED='0'; $env:GOOS='linux';
+$env:GOARCH='amd64'; go build -tags copilot_no_inprocess -buildmode=exe -o waza-linux ./cmd/waza`, then restore those
+environment variables before building native tools.
+Linux defaults to the current executable only if it is static. Standard
+repository builds use `copilot_no_inprocess`; custom builds with the SDK's
+in-process FFI enabled must supply a separate tagged verifier too.
+
+Credential values stay in the inherited environment. For Copilot, set
+`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN` before running; Harbor
+handles its agent's authentication. Explicit `--agent-env NAME` uses Harbor's
+environment-template mechanism for other agent variables. Waza never echoes
+child stdout/stderr (even in verbose mode). Treat retained Harbor artifacts as
+sensitive; `--keep-workspace` preserves their location for troubleshooting.
+Without that flag, shutdown removes both dataset and job artifacts.
+
+For a credential-free Docker check from a source checkout:
+
+```bash
+waza run examples/harbor-run/eval.yaml --agent oracle \
+  --harbor-solutions-dir examples/harbor-run/solutions \
+  --verifier-binary ./waza-linux --output oracle-results.json
+```
+
+`oracle` checks the harness and verifier, not model quality. Results retain the
+normal waza JSON schema: `config.engine_type: harbor`, observed
+`metadata.harbor` agent/model/sandbox, and requested `metadata.harbor_request`.
+Reporters and output directories work as with native runs. Complete grading
+failures retain results with nonzero exits; importable partial jobs are saved
+with an operational-error exit. Cancellation kills Harbor's whole process tree:
+on Windows Harbor runs in a Job Object that terminates every descendant; on
+Linux and macOS waza stops Harbor's process group and any descendants that left
+it (for example via `setsid`), then kills them. Harbor is not reaped until those
+signals are sent, and each descendant is identified by PID plus start time
+(pinned with a pidfd on Linux, re-checked before every signal on macOS), so a
+reused PID never receives a signal. On Unix, a process that was already
+orphaned away from Harbor's tree before cancellation cannot be traced, and
+neither can a detached descendant that outlives Harbor's own exit (for example
+when Harbor exits just as the run is canceled): the kernel reparents it to init
+when Harbor exits. Other Unix
+platforms refuse to run the Harbor engine.
+Docker containers are owned by the Docker daemon, not Harbor's process tree, so
+containers from an interrupted trial can keep running; remove them with
+`docker compose -p <trial_name>__env down` or
+`docker ps --filter label=com.docker.compose.project`. Remote sandbox providers
+remain responsible for their own cleanup. Harbor trial exception messages can
+echo provider responses or credentials, so results record only the exception
+type; inspect the job directory (`--keep-workspace`) for the full message.
+The importer rejects a trial directory whose name differs from its
+`trial_name`, so a copied trial cannot stand in for a missing attempt.
+When the job deadline expires but the parent run is still active, completed
+trial evidence is imported and saved as partial evidence with an error exit.
+Workspace skill defaults and locked grader expansions are retained across
+export/import, and required skill declarations are checked before execution.
+Offline preflight recognizes Harbor but leaves installation, static verifier,
+credentials and sandbox readiness unresolved; it does not launch these tools.
+
+The batch engine does not use native per-prompt scheduling or double-grade
+tasks. Native task/tag filters, cache, snapshots, baseline, trigger suites,
+session logging, native retries/fail-fast, eval/task first-event watchdogs and OTel flags are rejected rather
+than ignored. Export also rejects unsupported mocks, hooks, repositories,
+multi-turn tasks and other native-only semantics. Supported grader evidence
+follows the [Harbor fidelity matrix](https://github.com/microsoft/waza/blob/main/docs/design/harbor-atif-fidelity.md);
+unavailable evidence is unsupported, never a fabricated pass or failure.
+Prompt judging is not started implicitly. Product telemetry records Harbor
+under the existing aggregate `live` execution mode; no agent, sandbox,
+credential or model fields are added to the closed telemetry contract.
+
 Run an evaluation benchmark.
 
 ```bash
@@ -1437,7 +1531,7 @@ Each Harbor trial becomes one run of its task:
 - **ATIF trajectories** in `agent/trajectory.json` (ATIF v1.0–v1.8) become the transcript, tool events, final output, and skill invocations. Tool results are joined by `source_call_id`, and Copilot `report_intent` calls are dropped to match native runs.
 - **Usage** comes from the trial's `agent_result` first, then ATIF `final_metrics`, then complete per-step metrics. Sources are never summed.
 - **Transcript graders** (`action_sequence`, `behavior`, `tool_constraint`, `tool_calls`, `skill_invocation`, `text`, `json_schema`, and `prompt`) run on the host against the imported evidence. Deferred `program` graders also run there when you opt in (see below).
-- **Tags**: Harbor version, agent, model, sandbox type, and skill digests from the job lock are written to `metadata.harbor`, along with per-trial verifier rewards, cost, and exceptions.
+- **Tags**: Harbor version, agent, model, sandbox type, and skill digests from the job lock are written to `metadata.harbor`, along with per-trial verifier rewards, cost, and exception types. Exception messages are withheld because they can contain provider responses or credentials; read them from the job directory. Each trial directory name must match its `trial_name`, and duplicate trials are rejected.
 
 Grader configuration comes from `--eval` or `--dataset` (the dataset written by `waza export harbor`). Task paths recorded in the job lock are provenance only and are never read. Without either flag, only verifier rewards are imported and a warning is printed.
 

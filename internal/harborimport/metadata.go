@@ -84,10 +84,13 @@ func (s *graderSource) lookup(task string) (*taskGraders, error) {
 }
 
 // loadEvalSource loads graders from the original eval.yaml and its tasks.
-func loadEvalSource(evalPath string) (*graderSource, error) {
-	spec, err := models.LoadEvalSpecOffline(evalPath)
-	if err != nil {
-		return nil, fmt.Errorf("loading eval spec: %w", err)
+func loadEvalSource(evalPath string, spec *models.EvalSpec) (*graderSource, error) {
+	if spec == nil {
+		var err error
+		spec, err = models.LoadEvalSpecOffline(evalPath)
+		if err != nil {
+			return nil, fmt.Errorf("loading eval spec: %w", err)
+		}
 	}
 	tasks, err := orchestration.LoadSelectedTestCasesOffline(spec, filepath.Dir(evalPath), time.Now())
 	if err != nil {

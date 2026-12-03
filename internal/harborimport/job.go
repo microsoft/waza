@@ -111,9 +111,10 @@ type verifierResult struct {
 	Rewards map[string]float64 `json:"rewards"`
 }
 
+// exceptionInfo deliberately omits exception_message: Harbor messages can
+// contain provider responses or credentials and are never imported.
 type exceptionInfo struct {
-	ExceptionType    string `json:"exception_type"`
-	ExceptionMessage string `json:"exception_message"`
+	ExceptionType string `json:"exception_type"`
 }
 
 type modelInfo struct {
@@ -349,6 +350,7 @@ func loadJob(root *os.Root) (*jobLock, *jobResult, []trial, error) {
 		return nil, nil, nil, err
 	}
 	var trials []trial
+	identities := map[[2]string]bool{}
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			continue
@@ -367,6 +369,16 @@ func loadJob(root *os.Root) (*jobLock, *jobResult, []trial, error) {
 		if tr.TaskName == "" {
 			return nil, nil, nil, fmt.Errorf("trial %s: result.json has no task_name", entry.Name())
 		}
+		// Harbor writes each trial to <job>/<trial_name>. A copied or renamed
+		// directory must not count as another attempt of the same task.
+		if tr.TrialName != dir {
+			return nil, nil, nil, fmt.Errorf("trial directory %s does not match its result trial_name", dir)
+		}
+		identity := [2]string{tr.TaskName, tr.TrialName}
+		if identities[identity] {
+			return nil, nil, nil, fmt.Errorf("trial %s appears more than once", tr.TrialName)
+		}
+		identities[identity] = true
 		t := trial{root: root, dir: dir, result: tr}
 		var own trialLock
 		if err := readJSONFile(root, filepath.Join(dir, lockFileName), &own); err == nil {
