@@ -19,6 +19,7 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/rootedfile"
 )
 
 // rewardKind marks verifier rewards that have no matching configured grader.
@@ -100,7 +101,12 @@ func gradeTrialResults(ctx context.Context, tg *taskGraders, taskName string, re
 				unsupported = append(unsupported, unsupportedGrader{cfg.Identifier, string(cfg.Kind), reason})
 				continue
 			}
-			host = append(host, cfg)
+			resolved, err := resolveHostPaths(cfg, opts.programsDir)
+			if err != nil {
+				unsupported = append(unsupported, unsupportedGrader{cfg.Identifier, string(cfg.Kind), err.Error()})
+				continue
+			}
+			host = append(host, resolved)
 		}
 	}
 	for name, score := range rewards {
@@ -154,9 +160,6 @@ func gradeTrialResults(ctx context.Context, tg *taskGraders, taskName string, re
 		}
 		defer func() { _ = os.RemoveAll(workspace) }()
 		gCtx.WorkspaceDir = workspace
-	}
-	for i := range host {
-		host[i] = resolveHostPaths(host[i], opts.programsDir)
 	}
 	hostResults, err := graders.RunAll(ctx, host, tc, gCtx, opts.judgeModel, "", false)
 	for name, r := range hostResults {
@@ -349,20 +352,24 @@ func hasProgram(cfgs []models.GraderConfig) bool {
 
 // resolveHostPaths anchors eval-relative program commands, existing program
 // file arguments, and json_schema schema files at base, matching how
-// `waza export harbor` bundles them.
-func resolveHostPaths(cfg models.GraderConfig, base string) models.GraderConfig {
+// `waza export harbor` bundles them. A schema file that cannot be loaded
+// is an error, never a path handed to the grader.
+func resolveHostPaths(cfg models.GraderConfig, base string) (models.GraderConfig, error) {
 	switch v := cfg.Parameters.(type) {
 	case models.JSONSchemaGraderParameters:
-		cfg.Parameters = resolveSchemaFile(v, base)
-		return cfg
+		p, err := resolveSchemaFile(v, base)
+		cfg.Parameters = p
+		return cfg, err
 	case *models.JSONSchemaGraderParameters:
 		if v != nil {
-			cfg.Parameters = resolveSchemaFile(*v, base)
+			p, err := resolveSchemaFile(*v, base)
+			cfg.Parameters = p
+			return cfg, err
 		}
-		return cfg
+		return cfg, nil
 	}
 	if cfg.Kind != models.GraderKindProgram {
-		return cfg
+		return cfg, nil
 	}
 	var p models.ProgramGraderParameters
 	switch v := cfg.Parameters.(type) {
@@ -371,7 +378,7 @@ func resolveHostPaths(cfg models.GraderConfig, base string) models.GraderConfig 
 	case *models.ProgramGraderParameters:
 		p = *v
 	default:
-		return cfg
+		return cfg, nil
 	}
 	if strings.ContainsAny(p.Command, `/\`) && !filepath.IsAbs(p.Command) {
 		p.Command = filepath.Join(base, p.Command)
@@ -387,20 +394,22 @@ func resolveHostPaths(cfg models.GraderConfig, base string) models.GraderConfig 
 		}
 	}
 	cfg.Parameters = p
-	return cfg
+	return cfg, nil
 }
 
 // resolveSchemaFile inlines a confined schema file so the grader never
 // opens a host path itself.
-func resolveSchemaFile(p models.JSONSchemaGraderParameters, base string) models.JSONSchemaGraderParameters {
+func resolveSchemaFile(p models.JSONSchemaGraderParameters, base string) (models.JSONSchemaGraderParameters, error) {
 	if p.Schema != nil || p.SchemaFile == "" {
-		return p
+		return p, nil
 	}
-	if schema, err := loadSchemaFile(base, p.SchemaFile); err == nil {
-		p.Schema = schema
-		p.SchemaFile = ""
+	schema, err := loadSchemaFile(base, p.SchemaFile)
+	if err != nil {
+		return p, errors.New("schema_file could not be loaded inside the --eval or --programs-dir directory")
 	}
-	return p
+	p.Schema = schema
+	p.SchemaFile = ""
+	return p, nil
 }
 
 // maxSchemaFileBytes bounds how much of a schema file the importer reads.
@@ -420,7 +429,9 @@ func loadSchemaFile(base, rel string) (map[string]any, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.Open(rel)
+	// Open nonblocking so a FIFO cannot hang the import before the
+	// regular-file check. On Windows rootedfile.Open is a stat precheck.
+	f, err := rootedfile.Open(root, rel)
 	if err != nil {
 		return nil, err
 	}

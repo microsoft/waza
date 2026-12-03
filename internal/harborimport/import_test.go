@@ -891,17 +891,22 @@ func TestJSONSchemaFileSupport(t *testing.T) {
 	if err := os.Symlink(outsideSchema, filepath.Join(dir, "link.json")); err == nil {
 		require.NotEmpty(t, hostSupport(cfg("link.json"), trial, gradeOptions{programsDir: dir}),
 			"a symlink escaping the base must not be followed")
-		unresolved := resolveHostPaths(cfg("link.json"), dir)
-		up, ok := unresolved.Parameters.(models.JSONSchemaGraderParameters)
-		require.True(t, ok)
-		require.Nil(t, up.Schema)
+		_, err := resolveHostPaths(cfg("link.json"), dir)
+		require.Error(t, err)
 	} else {
 		t.Logf("symlink case skipped: %v", err)
 	}
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "dir.json"), 0o755))
 	require.NotEmpty(t, hostSupport(cfg("dir.json"), trial, gradeOptions{programsDir: dir}))
 
-	resolved := resolveHostPaths(cfg("schema.json"), dir)
+	// A schema that disappears after admission is an error, never a
+	// relative path left for the grader to open against the working dir.
+	_, err := resolveHostPaths(cfg("vanished.json"), dir)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), dir)
+
+	resolved, err := resolveHostPaths(cfg("schema.json"), dir)
+	require.NoError(t, err)
 	params, ok := resolved.Parameters.(models.JSONSchemaGraderParameters)
 	require.True(t, ok)
 	require.Equal(t, map[string]any{"type": "object"}, params.Schema, "the confined schema is inlined")
