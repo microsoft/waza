@@ -112,6 +112,9 @@ references, capability/dependency plans, and offline limitations.
 
 ### Harbor engine
 
+See the [Harbor integration guide](../../guides/harbor/) for prerequisites,
+copyable export/run/import examples, and the grader support matrix.
+
 `--engine harbor` (or `config.executor: harbor`) executes one exported dataset
 as one Harbor job, then imports its evidence using the original eval's graders.
 Install the optional CLI with `uv tool install harbor`, put its executable on
@@ -1795,6 +1798,8 @@ cooperative deadlines, not forced join. Version-1.1 inspection is explicit and
 does not certify server isolation, current evidence or human identity.
 
 ## waza export harbor
+
+For an end-to-end walkthrough, see [Harbor Integration](../../guides/harbor/).
 
 Compile a single-turn eval into a [Harbor dataset](https://docs.harborframework.com/tasks/overview).
 Each active task becomes `instruction.md`, `task.toml`, `environment/Dockerfile`,
