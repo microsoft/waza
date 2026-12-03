@@ -89,8 +89,12 @@ func gradeTrial(ctx context.Context, tg *taskGraders, taskName string, rewards m
 		expectation = tg.Expectation
 	}
 	hasExpectations := len(expectation.MustInclude)+len(expectation.MustExclude)+len(expectation.MayInclude) > 0
-	if hasExpectations && (ev.traj == nil || ev.multiStep) {
-		unsupported = append(unsupported, unsupportedGrader{"_expectations", "expectations", noTrajectoryReason(ev)})
+	if hasExpectations && (ev.traj == nil || ev.multiStep || !ev.traj.OutputPresent) {
+		reason := "the trajectory has no usable agent text output, so expectations cannot be checked"
+		if ev.traj == nil || ev.multiStep {
+			reason = noTrajectoryReason(ev)
+		}
+		unsupported = append(unsupported, unsupportedGrader{"_expectations", "expectations", reason})
 		expectation = models.TaskExpectation{}
 		hasExpectations = false
 	}
@@ -228,8 +232,36 @@ func skillSupport(cfg models.GraderConfig, traj *trajectoryEvidence) string {
 		return fmt.Sprintf("skill_invocation mode %q is not supported for Harbor imports", p.Mode)
 	case len(traj.SkillInvocations) == 0:
 		return "the trajectory records no explicit skill invocation; Harbor's converter may have dropped it, so a missing skill cannot be graded"
+	case !observedSkillsProveMatch(p, traj.SkillInvocations):
+		return "the observed skill invocations do not satisfy required_skills, but Harbor's converter may have dropped invocations, so the check cannot fail on partial evidence"
 	}
 	return ""
+}
+
+// observedSkillsProveMatch reports whether the observed invocations already
+// satisfy every required skill. Dropped invocations can only add evidence, so
+// a positive match is conclusive while a mismatch is not.
+func observedSkillsProveMatch(p models.SkillInvocationGraderParameters, observed []models.SkillInvocation) bool {
+	if p.Mode == models.SkillMatchingModeInOrder {
+		next := 0
+		for _, inv := range observed {
+			if next < len(p.RequiredSkills) && inv.Name == p.RequiredSkills[next] {
+				next++
+			}
+		}
+		return next == len(p.RequiredSkills)
+	}
+	counts := make(map[string]int, len(observed))
+	for _, inv := range observed {
+		counts[inv.Name]++
+	}
+	for _, name := range p.RequiredSkills {
+		if counts[name] == 0 {
+			return false
+		}
+		counts[name]--
+	}
+	return true
 }
 
 func hasProgram(cfgs []models.GraderConfig) bool {

@@ -346,6 +346,36 @@ func TestSkillGraderNeedsCompleteCoverageForAbsenceChecks(t *testing.T) {
 	require.Empty(t, hostSupport(ok, trial, gradeOptions{}), "positive observed checks run on partial evidence")
 }
 
+func TestSkillGraderPartialEvidenceNeverFails(t *testing.T) {
+	trial := trialEvidence{traj: &trajectoryEvidence{SkillInvocations: []models.SkillInvocation{{Name: "y"}, {Name: "x"}}}}
+	unproven := map[string]models.SkillInvocationGraderParameters{
+		"missing any_order": {RequiredSkills: []string{"x", "z"}, Mode: models.SkillMatchingModeAnyOrder},
+		"count any_order":   {RequiredSkills: []string{"x", "x"}, Mode: models.SkillMatchingModeAnyOrder},
+		"order in_order":    {RequiredSkills: []string{"x", "y"}, Mode: models.SkillMatchingModeInOrder},
+	}
+	for name, p := range unproven {
+		cfg := models.GraderConfig{Kind: models.GraderKindSkillInvocation, Identifier: "s", Parameters: p}
+		require.Contains(t, hostSupport(cfg, trial, gradeOptions{}), "cannot fail on partial evidence", name)
+	}
+	proven := models.GraderConfig{Kind: models.GraderKindSkillInvocation, Identifier: "s", Parameters: models.SkillInvocationGraderParameters{RequiredSkills: []string{"y", "x"}, Mode: models.SkillMatchingModeInOrder}}
+	require.Empty(t, hostSupport(proven, trial, gradeOptions{}))
+}
+
+func TestExpectationsNeedUsableOutput(t *testing.T) {
+	tg := &taskGraders{Expectation: models.TaskExpectation{MustExclude: []string{"secret"}}}
+	for name, ev := range map[string]trialEvidence{
+		"no output":  {traj: &trajectoryEvidence{}},
+		"no traj":    {},
+		"multi-step": {traj: &trajectoryEvidence{OutputPresent: true}, multiStep: true},
+	} {
+		results, unsupported, err := gradeTrial(context.Background(), tg, "t", nil, ev, gradeOptions{})
+		require.NoError(t, err, name)
+		require.Empty(t, results, name)
+		require.Len(t, unsupported, 1, name)
+		require.Equal(t, "_expectations", unsupported[0].Name, name)
+	}
+}
+
 func TestTrajectoryWithoutTextOutputGatesOutputGraders(t *testing.T) {
 	doc := `{"schema_version":"ATIF-v1.8","steps":[
 		{"step_id":1,"source":"user","message":"go"},
