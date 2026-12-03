@@ -197,11 +197,6 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 			fixtures = filepath.Join(base, "fixtures")
 		}
 	}
-	if fixtures != "" {
-		if err := copyTree(fixtures, filepath.Join(dir, "environment", "fixtures"), out); err != nil {
-			return err
-		}
-	}
 	var additionalFixtures []string
 	if value, ok := task.Stimulus.Metadata["fixture"]; ok {
 		path, ok := value.(string)
@@ -212,44 +207,9 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 		if err != nil {
 			return err
 		}
-		info, err := os.Stat(source)
-		if err != nil {
-			return err
-		}
 		additionalFixtures = append(additionalFixtures, source)
-		dest := filepath.Join(dir, "environment", "fixtures")
-		if info.IsDir() {
-			err = copyTree(source, dest, out)
-		} else {
-			err = copyFile(source, filepath.Join(dest, filepath.Base(source)))
-		}
-		if err != nil {
-			return err
-		}
 	}
-	for _, ref := range task.Stimulus.Resources {
-		if !safeRelative(ref.Location) {
-			return fmt.Errorf("unsafe resource path %q", ref.Location)
-		}
-		content := []byte(ref.Body)
-		if ref.Body == "" {
-			var err error
-			resourceBase := fixtures
-			if resourceBase == "" {
-				resourceBase = filepath.Join(base, "fixtures")
-			}
-			content, err = readRegular(resolve(resourceBase, ref.Location))
-			if err != nil {
-				return err
-			}
-		}
-		if err := writeFile(filepath.Join(dir, "environment", "fixtures", ref.Location), content, 0o644); err != nil {
-			return err
-		}
-	}
-	if err := copySkills(spec, task, base, filepath.Join(dir, "environment", "skills"), out); err != nil {
-		return err
-	}
+	var privateAssets []fs.FileInfo
 	configs := append([]models.GraderConfig{}, spec.Graders...)
 	for _, g := range task.Validators {
 		configs = append(configs, models.GraderConfig{Kind: g.Kind, Identifier: g.Identifier, Weight: g.Weight, Parameters: g.Parameters})
@@ -266,7 +226,7 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 		}
 		if reason == "" {
 			var err error
-			g, err = bundleGrader(g, i, base, fixtures, filepath.Join(dir, "tests", "assets"), out, additionalFixtures...)
+			g, err = bundleGrader(g, i, base, fixtures, filepath.Join(dir, "tests", "assets"), out, &privateAssets, additionalFixtures...)
 			if err != nil {
 				return err
 			}
@@ -280,6 +240,49 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 		} else {
 			m.Graders = append(m.Graders, object)
 		}
+	}
+	dest := filepath.Join(dir, "environment", "fixtures")
+	if fixtures != "" {
+		if err := copyTree(fixtures, dest, out, privateAssets...); err != nil {
+			return err
+		}
+	}
+	for _, source := range additionalFixtures {
+		info, err := os.Stat(source)
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			err = copyTree(source, dest, out, privateAssets...)
+		} else {
+			err = copyFile(source, filepath.Join(dest, filepath.Base(source)), privateAssets...)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for _, ref := range task.Stimulus.Resources {
+		if !safeRelative(ref.Location) {
+			return fmt.Errorf("unsafe resource path %q", ref.Location)
+		}
+		content := []byte(ref.Body)
+		if ref.Body == "" {
+			resourceBase := fixtures
+			if resourceBase == "" {
+				resourceBase = filepath.Join(base, "fixtures")
+			}
+			source := resolve(resourceBase, ref.Location)
+			if err := copyFile(source, filepath.Join(dest, ref.Location), privateAssets...); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := writeFile(filepath.Join(dest, ref.Location), content, 0o644); err != nil {
+			return err
+		}
+	}
+	if err := copySkills(spec, task, base, filepath.Join(dir, "environment", "skills"), out, privateAssets...); err != nil {
+		return err
 	}
 	// Preserve expectations for import; they require final actor output, not files.
 	if len(task.Expectation.MustInclude)+len(task.Expectation.MustExclude)+len(task.Expectation.MayInclude) > 0 {
@@ -378,7 +381,7 @@ func binaryPlatform(path string) (_ string, resultErr error) {
 	}
 }
 
-func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out string) error {
+func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out string, privateAssets ...fs.FileInfo) error {
 	if spec.SkillsDisabledForTask(task.SkillPaths) {
 		return nil
 	}
@@ -415,7 +418,7 @@ func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out st
 			if _, err := readRegular(filepath.Join(candidate, "SKILL.md")); err != nil {
 				return err
 			}
-			if err := copyTree(candidate, filepath.Join(dest, name), out); err != nil {
+			if err := copyTree(candidate, filepath.Join(dest, name), out, privateAssets...); err != nil {
 				return err
 			}
 			copied[name] = true
@@ -480,19 +483,24 @@ func sourceWithin(root, relative string) (string, error) {
 	return filepath.Join(canonical, relative), nil
 }
 
-func copyFile(src, dst string) error {
-	data, err := readRegular(src)
+func copyFile(src, dst string, privateAssets ...fs.FileInfo) error {
+	info, err := os.Stat(src)
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(src)
+	for _, private := range privateAssets {
+		if os.SameFile(info, private) {
+			return fmt.Errorf("agent-visible file %s aliases a private verifier dependency", src)
+		}
+	}
+	data, err := readRegular(src)
 	if err != nil {
 		return err
 	}
 	return writeFile(dst, data, info.Mode().Perm())
 }
 
-func copyTree(src, dst, out string) error {
+func copyTree(src, dst, out string, privateAssets ...fs.FileInfo) error {
 	canonical, err := filepath.EvalSymlinks(src)
 	if err != nil {
 		return err
@@ -528,7 +536,7 @@ func copyTree(src, dst, out string) error {
 		if entry.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		return copyFile(path, target)
+		return copyFile(path, target, privateAssets...)
 	})
 }
 
@@ -547,7 +555,7 @@ func writeMetadata(path string, m Metadata) error {
 	return writeFile(path, data, 0o644)
 }
 
-func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out string, additionalFixtures ...string) (models.GraderConfig, error) {
+func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out string, privateAssets *[]fs.FileInfo, additionalFixtures ...string) (models.GraderConfig, error) {
 	assetIndex := 0
 	asset := func(source string) (string, error) {
 		evalRoot, err := filepath.Abs(base)
@@ -565,6 +573,17 @@ func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out st
 		confinedSource, err := sourceWithin(evalRoot, rel)
 		if err != nil {
 			return "", err
+		}
+		if privateAssets != nil {
+			file, err := rootedfile.OpenPath(confinedSource)
+			if err != nil {
+				return "", err
+			}
+			info, statErr := file.Stat()
+			if err := errors.Join(statErr, file.Close()); err != nil {
+				return "", err
+			}
+			*privateAssets = append(*privateAssets, info)
 		}
 		for _, fixture := range append([]string{fixtures}, additionalFixtures...) {
 			if fixture == "" {

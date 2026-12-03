@@ -353,23 +353,51 @@ func TestExportExplicitFilesOverrideContextFixture(t *testing.T) {
 	require.Equal(t, "customized", string(content))
 }
 
+func TestExportRejectsHardlinkedVerifierAssetsInFixtures(t *testing.T) {
+	for _, fixture := range []string{"fixtures", "data", "data/expected.json"} {
+		t.Run(fixture, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(dir, "snapshots"), 0o755))
+			private := filepath.Join(dir, "snapshots", "expected.json")
+			require.NoError(t, os.WriteFile(private, []byte(`{"secret":"expected"}`), 0o644))
+			fixtureDir := "data"
+			if fixture == "fixtures" {
+				fixtureDir = "fixtures"
+			}
+			require.NoError(t, os.Mkdir(filepath.Join(dir, fixtureDir), 0o755))
+			require.NoError(t, os.Link(private, filepath.Join(dir, fixtureDir, "expected.json")))
+			eval := "name: example\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 30\n  executor: mock\ntasks: [task.yaml]\ngraders:\n  - name: diff\n    type: diff\n    config:\n      context_dir: snapshots\n      expected_files:\n        - path: answer.json\n          snapshot: expected.json\n"
+			task := "id: report\nname: task\ninputs:\n  prompt: do work\n"
+			if fixture != "fixtures" {
+				task += "  context:\n    fixture: " + fixture + "\n"
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "eval.yaml"), []byte(eval), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte(task), 0o644))
+			out := filepath.Join(t.TempDir(), "tasks")
+			_, err := Export(filepath.Join(dir, "eval.yaml"), Options{OutDir: out, VerifierBinary: testBinary(t)})
+			require.ErrorContains(t, err, "aliases a private verifier dependency")
+			require.NoDirExists(t, out)
+		})
+	}
+}
+
 func TestGraderDependencyIsolationAndSchemaPrecedence(t *testing.T) {
 	fixtures := t.TempDir()
 	snapshot := filepath.Join(fixtures, "answer.json")
 	require.NoError(t, os.WriteFile(snapshot, []byte("{}"), 0o644))
 	g := models.GraderConfig{Identifier: "schema", Kind: models.GraderKindJSONSchema,
 		Parameters: models.JSONSchemaGraderParameters{SchemaFile: "answer.json"}}
-	_, err := bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
+	_, err := bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir(), nil)
 	require.ErrorContains(t, err, "overlaps agent-visible fixtures")
 	g.Parameters = models.JSONSchemaGraderParameters{
 		Schema: map[string]any{"type": "object"}, SchemaFile: "missing-unused-schema.json",
 	}
-	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
+	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir(), nil)
 	require.NoError(t, err)
 	g.Parameters = models.JSONSchemaGraderParameters{
 		Schema: map[string]any{}, SchemaFile: "missing.json",
 	}
-	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
+	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir(), nil)
 	require.NoError(t, err)
 	object, err := graderObject(g)
 	require.NoError(t, err)
@@ -380,7 +408,7 @@ func TestGraderDependencyIsolationAndSchemaPrecedence(t *testing.T) {
 	require.NotNil(t, schema.Schema)
 	require.Empty(t, schema.Schema)
 	g.Parameters = models.JSONSchemaGraderParameters{SchemaFile: snapshot}
-	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
+	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir(), nil)
 	require.ErrorContains(t, err, "eval-relative")
 	for _, parameters := range []models.GraderParameters{
 		models.ProgramGraderParameters{Command: snapshot},
@@ -388,7 +416,7 @@ func TestGraderDependencyIsolationAndSchemaPrecedence(t *testing.T) {
 		models.JSONSchemaGraderParameters{SchemaFile: "../outside.json"},
 	} {
 		g.Parameters = parameters
-		_, err := bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
+		_, err := bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir(), nil)
 		require.ErrorContains(t, err, "eval-relative")
 	}
 }
