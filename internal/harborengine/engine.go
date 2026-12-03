@@ -52,6 +52,10 @@ func New(opts Options) *Engine {
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// errProcessTreeSetup means Harbor could not be contained so that
+// cancellation reaches every descendant. Harbor is not run in that case.
+var errProcessTreeSetup = errors.New("could not contain the Harbor process tree")
+
 func (e *Engine) Initialize(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -141,11 +145,13 @@ func (e *Engine) RunBenchmark(ctx context.Context) (*harborimport.Result, error)
 	runCtx, cancel := context.WithTimeout(ctx, e.opts.Timeout)
 	defer cancel()
 	cmd := e.command(runCtx, e.binary, args...)
-	configureProcess(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	// Harbor/agent output may contain credentials. Do not copy child output
 	// into waza logs or errors, including with --verbose.
-	runErr := cmd.Run()
+	runErr, treeErr := runProcessTree(runCtx, cmd)
+	if errors.Is(treeErr, errProcessTreeSetup) {
+		return nil, treeErr
+	}
 	if runCtx.Err() != nil {
 		runErr = fmt.Errorf("harbor job canceled or timed out: %w", runCtx.Err())
 		if ctx.Err() != nil {
@@ -158,6 +164,9 @@ func (e *Engine) RunBenchmark(ctx context.Context) (*harborimport.Result, error)
 		} else {
 			runErr = errors.New("could not start Harbor (check the executable and use --keep-workspace to inspect artifacts)")
 		}
+	}
+	if treeErr != nil {
+		runErr = errors.Join(runErr, fmt.Errorf("stopping Harbor process tree: %w", treeErr))
 	}
 	result, importErr := harborimport.Import(ctx, harborimport.Options{
 		JobDir:   filepath.Join(e.workspace, "jobs", "waza"),

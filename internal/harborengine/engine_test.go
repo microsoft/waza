@@ -48,6 +48,12 @@ func fakeEngine(t *testing.T) *Engine {
 	return e
 }
 
+func helperCmd(mode string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHarborProcess$", "--")
+	cmd.Env = append(os.Environ(), "WAZA_HARBOR_MODE="+mode)
+	return cmd
+}
+
 // TestHarborProcess is a cross-platform fake executable, not a shell script.
 func TestHarborProcess(t *testing.T) {
 	if os.Getenv("WAZA_HARBOR_HELPER") != "1" {
@@ -70,13 +76,25 @@ func TestHarborProcess(t *testing.T) {
 		}
 	}
 	if os.Getenv("WAZA_HARBOR_MODE") == "tree" {
-		child := exec.Command(os.Args[0], "-test.run=^TestHarborProcess$", "--")
-		child.Env = append(os.Environ(), "WAZA_HARBOR_MODE=child")
+		child := helperCmd("child")
 		if err := child.Start(); err != nil {
 			os.Exit(96)
 		}
 		if err := child.Wait(); err != nil {
 			os.Exit(97)
+		}
+		os.Exit(0)
+	}
+	if os.Getenv("WAZA_HARBOR_MODE") == "escape" {
+		if err := startEscapedChild(); err != nil {
+			os.Exit(98)
+		}
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+	if os.Getenv("WAZA_HARBOR_MODE") == "middle" {
+		if err := helperCmd("child").Start(); err != nil {
+			os.Exit(99)
 		}
 		os.Exit(0)
 	}
@@ -296,8 +314,16 @@ func TestInitializationAndPreservation(t *testing.T) {
 }
 
 func TestCancellationStopsDescendants(t *testing.T) {
+	// "escape" detaches a descendant from Harbor's process group/console
+	// group (setsid on Unix, an orphaned grandchild on Windows).
+	for _, mode := range []string{"tree", "escape"} {
+		t.Run(mode, func(t *testing.T) { testCancellationStopsDescendants(t, mode) })
+	}
+}
+
+func testCancellationStopsDescendants(t *testing.T, mode string) {
 	e := fakeEngine(t)
-	t.Setenv("WAZA_HARBOR_MODE", "tree")
+	t.Setenv("WAZA_HARBOR_MODE", mode)
 	heartbeat := filepath.Join(t.TempDir(), "heartbeat")
 	t.Setenv("WAZA_HARBOR_HEARTBEAT", heartbeat)
 	require.NoError(t, e.Initialize(t.Context()))

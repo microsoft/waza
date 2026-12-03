@@ -165,8 +165,20 @@ normal waza JSON schema: `config.engine_type: harbor`, observed
 `metadata.harbor` agent/model/sandbox, and requested `metadata.harbor_request`.
 Reporters and output directories work as with native runs. Complete grading
 failures retain results with nonzero exits; importable partial jobs are saved
-with an operational-error exit. Cancellation kills Harbor's process tree;
-the sandbox provider remains responsible for remote/container cleanup.
+with an operational-error exit. Cancellation kills Harbor's whole process tree:
+on Windows Harbor runs in a Job Object that terminates every descendant; on
+Linux and macOS waza stops Harbor's process group and any descendants that left
+it (for example via `setsid`), then kills them. A process that was already
+orphaned away from Harbor's tree before cancellation cannot be traced on Unix.
+Docker containers are owned by the Docker daemon, not Harbor's process tree, so
+containers from an interrupted trial can keep running; remove them with
+`docker compose -p <trial_name>__env down` or
+`docker ps --filter label=com.docker.compose.project`. Remote sandbox providers
+remain responsible for their own cleanup. Harbor trial exception messages can
+echo provider responses or credentials, so results record only the exception
+type; inspect the job directory (`--keep-workspace`) for the full message.
+The importer rejects a trial directory whose name differs from its
+`trial_name`, so a copied trial cannot stand in for a missing attempt.
 When the job deadline expires but the parent run is still active, completed
 trial evidence is imported and saved as partial evidence with an error exit.
 Workspace skill defaults and locked grader expansions are retained across
@@ -1512,7 +1524,7 @@ Each Harbor trial becomes one run of its task:
 - **ATIF trajectories** in `agent/trajectory.json` (ATIF v1.0–v1.8) become the transcript, tool events, final output, and skill invocations. Tool results are joined by `source_call_id`, and Copilot `report_intent` calls are dropped to match native runs.
 - **Usage** comes from the trial's `agent_result` first, then ATIF `final_metrics`, then complete per-step metrics. Sources are never summed.
 - **Transcript graders** (`action_sequence`, `behavior`, `tool_constraint`, `tool_calls`, `skill_invocation`, `text`, `json_schema`, and `prompt`) run on the host against the imported evidence. Deferred `program` graders also run there when you opt in (see below).
-- **Tags**: Harbor version, agent, model, sandbox type, and skill digests from the job lock are written to `metadata.harbor`, along with per-trial verifier rewards, cost, and exceptions.
+- **Tags**: Harbor version, agent, model, sandbox type, and skill digests from the job lock are written to `metadata.harbor`, along with per-trial verifier rewards, cost, and exception types. Exception messages are withheld because they can contain provider responses or credentials; read them from the job directory. Each trial directory name must match its `trial_name`, and duplicate trials are rejected.
 
 Grader configuration comes from `--eval` or `--dataset` (the dataset written by `waza export harbor`). Task paths recorded in the job lock are provenance only and are never read. Without either flag, only verifier rewards are imported and a warning is printed.
 

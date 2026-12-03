@@ -494,7 +494,7 @@ func TestMultiStepTrialAggregatesStepResults(t *testing.T) {
 		{StepName: "plan", AgentResult: &agentResult{NInputTokens: ip(10), NOutputTokens: ip(2), NCacheTokens: ip(1), CostUSD: fp(0.25)}, AgentExecution: span(1000),
 			VerifierResult: &verifierResult{Rewards: map[string]float64{"reward": 0.5}}},
 		{StepName: "build", AgentResult: &agentResult{NInputTokens: ip(5), NOutputTokens: ip(3), CostUSD: fp(0.5)}, AgentExecution: span(500),
-			ExceptionInfo: &exceptionInfo{ExceptionType: "AgentTimeoutError", ExceptionMessage: "slow"}},
+			ExceptionInfo: &exceptionInfo{ExceptionType: "AgentTimeoutError"}},
 	}}
 	require.True(t, r.multiStep())
 
@@ -833,6 +833,47 @@ func TestWhitespaceOutputIsNotUsable(t *testing.T) {
 		{"step_id":1,"source":"user","message":"go"},
 		{"step_id":2,"source":"agent","message":"  \n\t"}]}`)
 	require.False(t, ev.OutputPresent)
+}
+
+func TestImportRejectsCopiedTrialStandingInForMissingAttempt(t *testing.T) {
+	job := t.TempDir()
+	copyDir(t, fixtureJob, job)
+	// One explain attempt is missing and the other is copied in its place.
+	require.NoError(t, os.RemoveAll(filepath.Join(job, "explain__E4f5G6h")))
+	require.NoError(t, os.CopyFS(filepath.Join(job, "explain__copy"), os.DirFS(explainTrial)))
+	_, err := Import(context.Background(), Options{JobDir: job})
+	require.ErrorContains(t, err, "does not match its result trial_name")
+}
+
+func TestImportWithholdsExceptionMessages(t *testing.T) {
+	const secret = "ghp_secretTokenValue123"
+	job := t.TempDir()
+	copyDir(t, fixtureJob, job)
+	path := filepath.Join(job, "hello__I7j8K9l", "result.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var result map[string]any
+	require.NoError(t, json.Unmarshal(data, &result))
+	result["exception_info"] = map[string]any{
+		"exception_type":    "AgentError",
+		"exception_message": "401 from provider; Authorization: Bearer " + secret,
+	}
+	result["step_results"] = []any{map[string]any{"step_name": "s1", "exception_info": map[string]any{
+		"exception_type": "Leak " + secret, "exception_message": secret,
+	}}}
+	data, err = json.Marshal(result)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+
+	res := importFixture(t, Options{JobDir: job})
+	run := findTask(t, res.Outcome, "hello").Runs[0]
+	require.Equal(t, models.StatusError, run.Status)
+	require.Contains(t, run.ErrorMsg, "AgentError")
+	require.Contains(t, run.ErrorMsg, "HarborException")
+	saved, err := json.Marshal(res.Outcome)
+	require.NoError(t, err)
+	require.NotContains(t, string(saved), secret)
+	require.NotContains(t, strings.Join(res.Warnings, "\n"), secret)
 }
 
 func TestImportFlagsIncompleteJob(t *testing.T) {
