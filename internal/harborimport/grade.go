@@ -170,14 +170,17 @@ func hostSupport(cfg models.GraderConfig, ev trialEvidence, opts gradeOptions) s
 		return noTrajectoryReason(ev)
 	}
 	switch cfg.Kind {
+	case models.GraderKindText, models.GraderKindJSONSchema, models.GraderKindPrompt, models.GraderKindProgram:
+		if !ev.traj.OutputPresent {
+			return "the trajectory has no usable agent text output, so output-dependent grading cannot run"
+		}
+	}
+	switch cfg.Kind {
 	case models.GraderKindText, models.GraderKindJSONSchema, models.GraderKindActionSequence,
 		models.GraderKindToolConstraint, models.GraderKindToolCalls, models.GraderKindProgram:
 		return ""
 	case models.GraderKindSkillInvocation:
-		if len(ev.traj.SkillInvocations) == 0 {
-			return "the trajectory records no explicit skill invocation; Harbor's converter may have dropped it, so absence cannot be graded"
-		}
-		return ""
+		return skillSupport(cfg, ev.traj)
 	case models.GraderKindBehavior:
 		p, ok := behaviorParams(cfg.Parameters)
 		if !ok {
@@ -195,6 +198,38 @@ func hostSupport(cfg models.GraderConfig, ev trialEvidence, opts gradeOptions) s
 	default:
 		return fmt.Sprintf("grader type %q is not supported for Harbor imports", cfg.Kind)
 	}
+}
+
+// skillSupport allows only positive "was observed" skill assertions. Harbor's
+// ATIF converters can drop skill.invoked events, so skill coverage is always
+// partial: absence (forbidden skills), exact sequences and allow_extra=false
+// could pass or fail on missing evidence and are reported unsupported.
+func skillSupport(cfg models.GraderConfig, traj *trajectoryEvidence) string {
+	var p models.SkillInvocationGraderParameters
+	switch v := cfg.Parameters.(type) {
+	case models.SkillInvocationGraderParameters:
+		p = v
+	case *models.SkillInvocationGraderParameters:
+		if v == nil {
+			return "unexpected skill_invocation grader parameters"
+		}
+		p = *v
+	default:
+		return "unexpected skill_invocation grader parameters"
+	}
+	switch {
+	case len(p.ForbiddenSkills) > 0:
+		return "forbidden_skills checks absence, but Harbor trajectories may omit skill invocations"
+	case p.Mode == models.SkillMatchingModeExact:
+		return "exact_match needs complete skill coverage, which Harbor trajectories do not guarantee"
+	case p.AllowExtra != nil && !*p.AllowExtra:
+		return "allow_extra: false needs complete skill coverage, which Harbor trajectories do not guarantee"
+	case p.Mode != models.SkillMatchingModeInOrder && p.Mode != models.SkillMatchingModeAnyOrder:
+		return fmt.Sprintf("skill_invocation mode %q is not supported for Harbor imports", p.Mode)
+	case len(traj.SkillInvocations) == 0:
+		return "the trajectory records no explicit skill invocation; Harbor's converter may have dropped it, so a missing skill cannot be graded"
+	}
+	return ""
 }
 
 func hasProgram(cfgs []models.GraderConfig) bool {
@@ -314,7 +349,7 @@ func graderContext(tc *models.TestCase, ev trialEvidence, opts gradeOptions) *gr
 		TestCase:           tc,
 		Transcript:         traj.Transcript,
 		Output:             traj.FinalOutput,
-		OutputPresent:      true,
+		OutputPresent:      traj.OutputPresent,
 		DurationMS:         ev.durationMs,
 		Metadata:           map[string]any{},
 		Session:            sessionDigest(traj, ev.usage),

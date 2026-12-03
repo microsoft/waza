@@ -74,6 +74,9 @@ type trialMetadata struct {
 	CostUSD    *float64           `json:"cost_usd,omitempty"`
 	UsageFrom  string             `json:"usage_source,omitempty"`
 	Exception  string             `json:"exception,omitempty"`
+	// StepRewards holds per-step verifier rewards for multi-step trials; the
+	// trial-level rewards are Harbor's selection under the reward strategy.
+	StepRewards map[string]map[string]float64 `json:"step_rewards,omitempty"`
 }
 
 // Import converts a Harbor job directory into a waza evaluation outcome.
@@ -81,12 +84,14 @@ func Import(ctx context.Context, opts Options) (*Result, error) {
 	if opts.JobDir == "" {
 		return nil, errors.New("harbor job directory is required")
 	}
-	lock, job, trials, err := loadJob(opts.JobDir)
+	root, err := os.OpenRoot(opts.JobDir)
+	if err != nil {
+		return nil, fmt.Errorf("opening Harbor job directory: %w", err)
+	}
+	defer root.Close() //nolint:errcheck
+	lock, job, trials, err := loadJob(root)
 	if err != nil {
 		return nil, err
-	}
-	if len(trials) == 0 {
-		return nil, fmt.Errorf("no Harbor trials found in %s", opts.JobDir)
 	}
 
 	res := &Result{}
@@ -283,11 +288,18 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 		}
 	}
 
-	ev := trialEvidence{multiStep: r.StepResults != nil}
-	if r.AgentExecution != nil {
-		ev.durationMs, ev.hasDur = r.AgentExecution.durationMs()
+	for _, s := range r.StepResults {
+		if s.VerifierResult != nil && s.StepName != "" {
+			if tm.StepRewards == nil {
+				tm.StepRewards = map[string]map[string]float64{}
+			}
+			tm.StepRewards[s.StepName] = s.VerifierResult.Rewards
+		}
 	}
-	traj, err := loadTrajectory(t.dir)
+
+	ev := trialEvidence{multiStep: r.multiStep()}
+	ev.durationMs, ev.hasDur = r.agentDurationMs()
+	traj, err := loadTrajectory(t.root, t.dir)
 	if err != nil {
 		return models.RunResult{}, tm, nil, fmt.Errorf("trial %s: %w", r.TrialName, err)
 	}
@@ -325,9 +337,11 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 	unsupported = sortedUnsupported(unsupported)
 	var skipped []unsupportedGrader
 	var problems []string
-	if r.ExceptionInfo != nil {
-		tm.Exception = r.ExceptionInfo.ExceptionType
-		problems = append(problems, fmt.Sprintf("Harbor trial failed: %s: %s", r.ExceptionInfo.ExceptionType, r.ExceptionInfo.ExceptionMessage))
+	for _, ex := range r.exceptions() {
+		if tm.Exception == "" {
+			tm.Exception = ex.ExceptionType
+		}
+		problems = append(problems, fmt.Sprintf("Harbor trial failed: %s: %s", ex.ExceptionType, ex.ExceptionMessage))
 	}
 	if gradeErr != nil {
 		problems = append(problems, "grading failed: "+gradeErr.Error())
@@ -365,8 +379,8 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 	return run, tm, skipped, nil
 }
 
-func loadTrajectory(trialDir string) (*trajectoryEvidence, error) {
-	data, err := readRegularFile(filepath.Join(trialDir, filepath.FromSlash(trajectoryRelPath)))
+func loadTrajectory(root *os.Root, trialDir string) (*trajectoryEvidence, error) {
+	data, err := readRegularFile(root, filepath.Join(trialDir, filepath.FromSlash(trajectoryRelPath)))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -381,16 +395,20 @@ func loadTrajectory(trialDir string) (*trajectoryEvidence, error) {
 }
 
 // trialUsage picks one authoritative usage source and never sums sources:
-// Harbor's trial totals, then ATIF final metrics, then complete per-step
-// ATIF metrics. Input tokens include cached prompt tokens.
+// Harbor's trial totals (or complete per-step totals for multi-step trials),
+// then ATIF final metrics, then complete per-step ATIF metrics. Input tokens
+// include cached prompt tokens.
 func trialUsage(r *trialResult, traj *trajectoryEvidence) (*models.UsageStats, string) {
-	if ar := r.AgentResult; ar != nil && ar.NInputTokens != nil && ar.NOutputTokens != nil {
+	if ar := r.totalAgentResult(); ar != nil && ar.NInputTokens != nil && ar.NOutputTokens != nil {
 		u := &models.UsageStats{InputTokens: *ar.NInputTokens, OutputTokens: *ar.NOutputTokens}
 		if ar.NCacheTokens != nil {
 			u.CacheReadTokens = *ar.NCacheTokens
 		}
 		if traj != nil {
 			u.Turns = traj.AgentTurns
+		}
+		if r.AgentResult == nil {
+			return u, "harbor_step_results"
 		}
 		return u, "harbor_agent_result"
 	}
@@ -407,8 +425,8 @@ func trialUsage(r *trialResult, traj *trajectoryEvidence) (*models.UsageStats, s
 }
 
 func trialCost(r *trialResult, traj *trajectoryEvidence) *float64 {
-	if r.AgentResult != nil && r.AgentResult.CostUSD != nil {
-		return r.AgentResult.CostUSD
+	if ar := r.totalAgentResult(); ar != nil && ar.CostUSD != nil {
+		return ar.CostUSD
 	}
 	if traj != nil {
 		return traj.CostUSD

@@ -52,14 +52,17 @@ func harborMeta(t *testing.T, o *models.EvaluationOutcome) harborMetadata {
 }
 
 func TestConvertTrajectoryClaudeFixture(t *testing.T) {
-	ev, err := loadTrajectory(explainTrial)
+	root, err := os.OpenRoot(fixtureJob)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+	ev, err := loadTrajectory(root, filepath.Base(explainTrial))
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"Skill", "Bash", "Read", "Bash"}, ev.ToolsUsed)
 	require.Equal(t, "Use code-explainer to explain example.py.", ev.Prompt)
 	require.Equal(t, "I will invoke code-explainer.Inspect the example and check the environment.The example prints hello.", ev.FinalOutput)
 	require.Equal(t, []models.SkillInvocation{{Name: "code-explainer"}}, ev.SkillInvocations)
-	require.Equal(t, 3, ev.AgentTurns)
+	require.Zero(t, ev.AgentTurns, "the fixture omits llm_call_count, so turns are unavailable")
 
 	require.Len(t, ev.ToolEvents, 4)
 	for i, te := range ev.ToolEvents {
@@ -312,11 +315,11 @@ func TestImportPromptGraderUsesImportedOutput(t *testing.T) {
 }
 
 func TestImportEvidenceGates(t *testing.T) {
-	trial := trialEvidence{traj: &trajectoryEvidence{ToolsUsed: []string{"Read"}}}
+	trial := trialEvidence{traj: &trajectoryEvidence{ToolsUsed: []string{"Read"}, OutputPresent: true}}
 	behavior := models.GraderConfig{Kind: models.GraderKindBehavior, Identifier: "b", Parameters: models.BehaviorGraderParameters{MaxTokens: 10}}
 	require.Contains(t, hostSupport(behavior, trial, gradeOptions{}), "token usage")
 
-	skill := models.GraderConfig{Kind: models.GraderKindSkillInvocation, Identifier: "s", Parameters: models.SkillInvocationGraderParameters{RequiredSkills: []string{"x"}}}
+	skill := models.GraderConfig{Kind: models.GraderKindSkillInvocation, Identifier: "s", Parameters: models.SkillInvocationGraderParameters{RequiredSkills: []string{"x"}, Mode: models.SkillMatchingModeInOrder}}
 	require.NotEmpty(t, hostSupport(skill, trial, gradeOptions{}))
 
 	trial.traj.SkillInvocations = []models.SkillInvocation{{Name: "x"}}
@@ -324,6 +327,130 @@ func TestImportEvidenceGates(t *testing.T) {
 
 	cont := models.GraderConfig{Kind: models.GraderKindPrompt, Identifier: "p", Parameters: models.PromptGraderParameters{Prompt: "x", ContinueSession: true}}
 	require.Contains(t, hostSupport(cont, trial, gradeOptions{executor: &fakeJudge{}}), "continue_session")
+}
+
+func TestSkillGraderNeedsCompleteCoverageForAbsenceChecks(t *testing.T) {
+	trial := trialEvidence{traj: &trajectoryEvidence{SkillInvocations: []models.SkillInvocation{{Name: "x"}}}}
+	no := false
+	cases := map[string]models.SkillInvocationGraderParameters{
+		"forbidden":         {ForbiddenSkills: []string{"y"}},
+		"required+forbid":   {RequiredSkills: []string{"x"}, ForbiddenSkills: []string{"y"}, Mode: models.SkillMatchingModeAnyOrder},
+		"exact":             {RequiredSkills: []string{"x"}, Mode: models.SkillMatchingModeExact},
+		"allow_extra false": {RequiredSkills: []string{"x"}, Mode: models.SkillMatchingModeAnyOrder, AllowExtra: &no},
+	}
+	for name, p := range cases {
+		cfg := models.GraderConfig{Kind: models.GraderKindSkillInvocation, Identifier: "s", Parameters: p}
+		require.NotEmpty(t, hostSupport(cfg, trial, gradeOptions{}), name)
+	}
+	ok := models.GraderConfig{Kind: models.GraderKindSkillInvocation, Identifier: "s", Parameters: models.SkillInvocationGraderParameters{RequiredSkills: []string{"x"}, Mode: models.SkillMatchingModeAnyOrder}}
+	require.Empty(t, hostSupport(ok, trial, gradeOptions{}), "positive observed checks run on partial evidence")
+}
+
+func TestTrajectoryWithoutTextOutputGatesOutputGraders(t *testing.T) {
+	doc := `{"schema_version":"ATIF-v1.8","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":[{"type":"image","source":{"media_type":"image/png","path":"a.png"}}]}]}`
+	traj, err := parseTrajectory([]byte(doc))
+	require.NoError(t, err)
+	ev, err := convertTrajectory(traj)
+	require.NoError(t, err)
+	require.False(t, ev.OutputPresent)
+	require.Len(t, ev.Warnings, 1)
+	require.Contains(t, ev.Warnings[0], "non-text message part(s) dropped")
+
+	trial := trialEvidence{traj: ev}
+	text := models.GraderConfig{Kind: models.GraderKindText, Identifier: "t", Parameters: models.TextGraderParameters{Contains: []string{"x"}}}
+	require.Contains(t, hostSupport(text, trial, gradeOptions{}), "no usable agent text output")
+	prompt := models.GraderConfig{Kind: models.GraderKindPrompt, Identifier: "p", Parameters: models.PromptGraderParameters{Prompt: "x"}}
+	require.Contains(t, hostSupport(prompt, trial, gradeOptions{executor: &fakeJudge{}}), "no usable agent text output")
+
+	doc = `{"schema_version":"ATIF-v1.8","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":"done"}]}`
+	traj, err = parseTrajectory([]byte(doc))
+	require.NoError(t, err)
+	ev, err = convertTrajectory(traj)
+	require.NoError(t, err)
+	require.True(t, ev.OutputPresent)
+	require.Empty(t, hostSupport(text, trialEvidence{traj: ev}, gradeOptions{}))
+}
+
+func TestAgentTurnsUseLLMCallCount(t *testing.T) {
+	convert := func(doc string) *trajectoryEvidence {
+		t.Helper()
+		traj, err := parseTrajectory([]byte(doc))
+		require.NoError(t, err)
+		ev, err := convertTrajectory(traj)
+		require.NoError(t, err)
+		return ev
+	}
+	all := convert(`{"schema_version":"ATIF-v1.8","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":"a","llm_call_count":3},
+		{"step_id":3,"source":"agent","message":"b","llm_call_count":0}]}`)
+	require.Equal(t, 3, all.AgentTurns, "summed llm_call_count, including zero-call steps")
+
+	partial := convert(`{"schema_version":"ATIF-v1.8","steps":[
+		{"step_id":1,"source":"user","message":"go"},
+		{"step_id":2,"source":"agent","message":"a","llm_call_count":2},
+		{"step_id":3,"source":"agent","message":"b"}]}`)
+	require.Zero(t, partial.AgentTurns, "turns are unavailable unless every agent step reports llm_call_count")
+}
+
+func TestMultiStepTrialAggregatesStepResults(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	span := func(ms int) *timing {
+		return &timing{StartedAt: harborTime{Time: at}, FinishedAt: harborTime{Time: at.Add(time.Duration(ms) * time.Millisecond)}}
+	}
+	ip := func(v int) *int { return &v }
+	fp := func(v float64) *float64 { return &v }
+	r := &trialResult{StepResults: []stepResult{
+		{StepName: "plan", AgentResult: &agentResult{NInputTokens: ip(10), NOutputTokens: ip(2), NCacheTokens: ip(1), CostUSD: fp(0.25)}, AgentExecution: span(1000),
+			VerifierResult: &verifierResult{Rewards: map[string]float64{"reward": 0.5}}},
+		{StepName: "build", AgentResult: &agentResult{NInputTokens: ip(5), NOutputTokens: ip(3), CostUSD: fp(0.5)}, AgentExecution: span(500),
+			ExceptionInfo: &exceptionInfo{ExceptionType: "AgentTimeoutError", ExceptionMessage: "slow"}},
+	}}
+	require.True(t, r.multiStep())
+
+	usage, source := trialUsage(r, nil)
+	require.Equal(t, "harbor_step_results", source)
+	require.Equal(t, 15, usage.InputTokens)
+	require.Equal(t, 5, usage.OutputTokens)
+	require.Zero(t, usage.CacheReadTokens, "cache tokens are omitted unless every step reports them")
+	require.InDelta(t, 0.75, *trialCost(r, nil), 1e-9)
+
+	ms, ok := r.agentDurationMs()
+	require.True(t, ok)
+	require.Equal(t, int64(1500), ms)
+	require.Len(t, r.exceptions(), 1)
+
+	r.StepResults[1].AgentExecution = nil
+	r.StepResults[1].AgentResult.CostUSD = nil
+	r.StepResults[1].AgentResult.NInputTokens = nil
+	_, ok = r.agentDurationMs()
+	require.False(t, ok, "an untimed step makes total duration unavailable, never a partial sum")
+	require.Nil(t, trialCost(r, nil), "a step without cost makes total cost unavailable")
+	usage, _ = trialUsage(r, nil)
+	require.Nil(t, usage, "incomplete step usage is unavailable, not zero")
+}
+
+func TestImportRejectsSymlinkedTrialDirEscape(t *testing.T) {
+	job := t.TempDir()
+	copyDir(t, fixtureJob, job)
+	outside := t.TempDir()
+	trialDir := filepath.Join(job, filepath.Base(explainTrial))
+	require.NoError(t, os.Rename(filepath.Join(trialDir, "agent"), filepath.Join(outside, "agent")))
+	if err := os.Symlink(filepath.Join(outside, "agent"), filepath.Join(trialDir, "agent")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	_, err := Import(context.Background(), Options{JobDir: job})
+	require.Error(t, err, "a symlinked agent dir must not redirect reads outside the job")
+	require.NotContains(t, err.Error(), outside, "errors must not leak host paths")
+}
+
+func copyDir(t *testing.T, src, dst string) {
+	t.Helper()
+	require.NoError(t, os.CopyFS(dst, os.DirFS(src)))
 }
 
 func TestImportVerifierOnly(t *testing.T) {

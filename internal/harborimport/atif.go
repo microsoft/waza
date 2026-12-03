@@ -42,6 +42,7 @@ type atifStep struct {
 	ToolCalls       []atifToolCall   `json:"tool_calls"`
 	Observation     *atifObservation `json:"observation"`
 	Metrics         *atifMetrics     `json:"metrics"`
+	LLMCallCount    *int             `json:"llm_call_count"`
 	IsCopiedContext bool             `json:"is_copied_context"`
 }
 
@@ -88,14 +89,19 @@ type trajectoryEvidence struct {
 	ToolEvents []models.ToolEvent
 	// SuccessKnown is index-aligned with ToolCalls and ToolEvents; false
 	// means the producer reported no success state for that call.
-	SuccessKnown     []bool
-	FinalOutput      string
+	SuccessKnown []bool
+	FinalOutput  string
+	// OutputPresent is true only when an agent step produced usable text;
+	// output-dependent graders are unsupported without it.
+	OutputPresent    bool
 	SkillInvocations []models.SkillInvocation
-	AgentTurns       int
-	FinalUsage       *models.UsageStats
-	StepUsage        *models.UsageStats
-	CostUSD          *float64
-	Warnings         []string
+	// AgentTurns is the summed ATIF llm_call_count, or 0 (unavailable)
+	// unless every agent step reports it.
+	AgentTurns int
+	FinalUsage *models.UsageStats
+	StepUsage  *models.UsageStats
+	CostUSD    *float64
+	Warnings   []string
 }
 
 func present(raw json.RawMessage) bool {
@@ -104,29 +110,33 @@ func present(raw json.RawMessage) bool {
 }
 
 // contentText flattens an ATIF message or observation content (a string or a
-// list of content parts) to text. Non-text parts are dropped.
-func contentText(raw json.RawMessage) (string, error) {
+// list of content parts) to text and reports how many non-text parts (for
+// example images) it dropped so callers can surface the loss.
+func contentText(raw json.RawMessage) (string, int, error) {
 	if !present(raw) {
-		return "", nil
+		return "", 0, nil
 	}
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, nil
+		return s, 0, nil
 	}
 	var parts []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}
 	if err := json.Unmarshal(raw, &parts); err != nil {
-		return "", fmt.Errorf("unsupported content shape: %w", err)
+		return "", 0, fmt.Errorf("unsupported content shape: %w", err)
 	}
 	var b strings.Builder
+	dropped := 0
 	for _, part := range parts {
 		if part.Type == "text" {
 			b.WriteString(part.Text)
+		} else {
+			dropped++
 		}
 	}
-	return b.String(), nil
+	return b.String(), dropped, nil
 }
 
 // toolSuccess reads producer-reported success. ATIF itself has no success
@@ -192,14 +202,19 @@ func convertTrajectory(traj *atifTrajectory) (*trajectoryEvidence, error) {
 	var final strings.Builder
 	stepUsage := &models.UsageStats{}
 	stepUsageComplete := true
+	llmCalls, llmCallsComplete := 0, true
+	agentSteps := 0
 	sequence := 0
 	for _, step := range traj.Steps {
 		if step.IsCopiedContext {
 			return nil, fmt.Errorf("step %d: copied-context ATIF steps are not supported", step.StepID)
 		}
-		text, err := contentText(step.Message)
+		text, dropped, err := contentText(step.Message)
 		if err != nil {
 			return nil, fmt.Errorf("step %d message: %w", step.StepID, err)
+		}
+		if dropped > 0 {
+			ev.Warnings = append(ev.Warnings, fmt.Sprintf("step %d: %d non-text message part(s) dropped", step.StepID, dropped))
 		}
 		switch step.Source {
 		case "user":
@@ -216,7 +231,12 @@ func convertTrajectory(traj *atifTrajectory) (*trajectoryEvidence, error) {
 			return nil, fmt.Errorf("step %d: unknown ATIF source %q", step.StepID, step.Source)
 		}
 
-		ev.AgentTurns++
+		agentSteps++
+		if step.LLMCallCount != nil {
+			llmCalls += *step.LLMCallCount
+		} else {
+			llmCallsComplete = false
+		}
 		if step.Metrics != nil && step.Metrics.PromptTokens != nil && step.Metrics.CompletionTokens != nil {
 			stepUsage.InputTokens += *step.Metrics.PromptTokens
 			stepUsage.OutputTokens += *step.Metrics.CompletionTokens
@@ -233,12 +253,16 @@ func convertTrajectory(traj *atifTrajectory) (*trajectoryEvidence, error) {
 				MessageID: "atif-step-" + strconv.Itoa(step.StepID),
 			}))
 		}
-		if err := ev.addToolCalls(step, &sequence); err != nil {
+		if err := ev.addToolCalls(step, agentSteps, &sequence); err != nil {
 			return nil, err
 		}
 	}
 	ev.FinalOutput = final.String()
-	if stepUsageComplete && ev.AgentTurns > 0 {
+	ev.OutputPresent = final.Len() > 0
+	if llmCallsComplete && agentSteps > 0 {
+		ev.AgentTurns = llmCalls
+	}
+	if stepUsageComplete && agentSteps > 0 {
 		stepUsage.Turns = ev.AgentTurns
 		ev.StepUsage = stepUsage
 	}
@@ -258,7 +282,7 @@ func convertTrajectory(traj *atifTrajectory) (*trajectoryEvidence, error) {
 	return ev, nil
 }
 
-func (ev *trajectoryEvidence) addToolCalls(step atifStep, sequence *int) error {
+func (ev *trajectoryEvidence) addToolCalls(step atifStep, turn int, sequence *int) error {
 	results := map[string]atifResult{}
 	if step.Observation != nil {
 		for _, result := range step.Observation.Results {
@@ -301,7 +325,7 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, sequence *int) error {
 		}))
 		toolCall := models.ToolCall{ID: call.ToolCallID, Name: call.FunctionName, Arguments: typedArgs(args)}
 		toolEvent := models.ToolEvent{
-			Turn:       ev.AgentTurns,
+			Turn:       turn,
 			Sequence:   *sequence,
 			ToolCallID: call.ToolCallID,
 			ToolName:   call.FunctionName,
@@ -310,9 +334,12 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, sequence *int) error {
 		successKnown := false
 		if result, ok := results[call.ToolCallID]; ok {
 			delete(results, call.ToolCallID)
-			content, err := contentText(result.Content)
+			content, dropped, err := contentText(result.Content)
 			if err != nil {
 				return fmt.Errorf("step %d result %q: %w", step.StepID, call.ToolCallID, err)
+			}
+			if dropped > 0 {
+				ev.Warnings = append(ev.Warnings, fmt.Sprintf("step %d: %d non-text part(s) dropped from tool result %q", step.StepID, dropped, call.ToolCallID))
 			}
 			toolEvent.Result = content
 			if success, known := toolSuccess(result.Extra, call.Extra); known {

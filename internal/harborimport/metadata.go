@@ -117,8 +117,7 @@ func datasetSource(datasetDir string) *graderSource {
 		if !safeTaskName(task) {
 			return nil, "", fmt.Errorf("task name %q is not a single path component", task)
 		}
-		path := filepath.Join(datasetDir, task, exportMetadataFile)
-		meta, err := readExportMetadata(path)
+		meta, err := readExportMetadata(datasetDir, task)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, "", nil
 		}
@@ -136,9 +135,14 @@ func safeTaskName(task string) bool {
 	return task != "" && task != "." && task != ".." && !strings.ContainsAny(task, `/\:`) && filepath.Base(task) == task
 }
 
-func readExportMetadata(path string) (*exportMetadata, error) {
+func readExportMetadata(datasetDir, task string) (*exportMetadata, error) {
+	root, err := os.OpenRoot(datasetDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close() //nolint:errcheck
 	var meta exportMetadata
-	if err := readJSONFile(path, &meta); err != nil {
+	if err := readJSONFile(root, filepath.Join(task, exportMetadataFile), &meta); err != nil {
 		return nil, err
 	}
 	if meta.SchemaVersion != exportSchemaVersion {
