@@ -2,8 +2,11 @@ package harborimport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -387,11 +390,63 @@ func resolveHostPaths(cfg models.GraderConfig, base string) models.GraderConfig 
 	return cfg
 }
 
+// resolveSchemaFile inlines a confined schema file so the grader never
+// opens a host path itself.
 func resolveSchemaFile(p models.JSONSchemaGraderParameters, base string) models.JSONSchemaGraderParameters {
-	if p.Schema == nil && p.SchemaFile != "" && !filepath.IsAbs(p.SchemaFile) {
-		p.SchemaFile = filepath.Join(base, p.SchemaFile)
+	if p.Schema != nil || p.SchemaFile == "" {
+		return p
+	}
+	if schema, err := loadSchemaFile(base, p.SchemaFile); err == nil {
+		p.Schema = schema
+		p.SchemaFile = ""
 	}
 	return p
+}
+
+// maxSchemaFileBytes bounds how much of a schema file the importer reads.
+const maxSchemaFileBytes = 10 << 20
+
+var errSchemaOutsideBase = errors.New("schema_file must be a relative path inside the --eval or --programs-dir directory")
+
+// loadSchemaFile reads a relative schema file as a regular file through an
+// os.Root anchored at base, so absolute paths, traversal and symlinks that
+// leave base are rejected.
+func loadSchemaFile(base, rel string) (map[string]any, error) {
+	if base == "" || filepath.IsAbs(rel) || !filepath.IsLocal(rel) {
+		return nil, errSchemaOutsideBase
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("schema_file %q is not a regular file", rel)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSchemaFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSchemaFileBytes {
+		return nil, fmt.Errorf("schema_file %q exceeds %d bytes", rel, maxSchemaFileBytes)
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(data, &schema); err != nil {
+		return nil, fmt.Errorf("schema_file %q is not valid JSON: %w", rel, err)
+	}
+	if schema == nil {
+		return nil, fmt.Errorf("schema_file %q is not a JSON object", rel)
+	}
+	return schema, nil
 }
 
 // schemaFileSupport returns "" unless a json_schema grader reads a schema
@@ -416,42 +471,86 @@ func schemaFileSupport(cfg models.GraderConfig, opts gradeOptions) string {
 	if opts.programsDir == "" {
 		return "schema_file is resolved relative to the eval; pass --eval or --programs-dir so it can be found"
 	}
-	path := p.SchemaFile
-	if !filepath.IsAbs(path) {
-		if !filepath.IsLocal(path) {
-			return "schema_file must stay inside the --eval or --programs-dir directory"
-		}
-		path = filepath.Join(opts.programsDir, path)
-	}
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+	_, err := loadSchemaFile(opts.programsDir, p.SchemaFile)
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, errSchemaOutsideBase):
+		return "schema_file must stay inside the --eval or --programs-dir directory"
+	case errors.Is(err, fs.ErrNotExist):
 		return "schema_file was not found under the --eval or --programs-dir directory"
+	default:
+		return "schema_file could not be read inside the --eval or --programs-dir directory as a regular JSON file"
 	}
-	return ""
 }
 
 // redactProgramResult keeps importer-local paths out of results: the
 // workspace was a deleted temp directory, and resolved commands, arguments,
 // feedback and error text are reported relative to the programs directory.
 func redactProgramResult(r *models.GraderResults, base, workspace string) {
-	r.Feedback = redactPaths(r.Feedback, base, workspace)
 	details := r.Details
-	if details == nil {
-		return
+	inside := func(dir, p string) (string, bool) {
+		if dir == "" {
+			return "", false
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return "", false
+		}
+		return rel, true
 	}
-	delete(details, "workspace_dir")
 	rel := func(p string) string {
 		if !filepath.IsAbs(p) {
 			return p
 		}
-		if r, err := filepath.Rel(base, p); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		if r, ok := inside(base, p); ok {
 			return filepath.ToSlash(r)
 		}
 		return filepath.Base(p)
 	}
-	if cmd, ok := details["command"].(string); ok {
+	// Absolute command and arg values outside the programs directory and
+	// the workspace are host paths that redactPaths cannot recognize, so
+	// rewrite them to their basenames wherever they appear.
+	var hostPaths []string
+	addHostPath := func(p string) {
+		if !filepath.IsAbs(p) {
+			return
+		}
+		if _, ok := inside(base, p); ok {
+			return
+		}
+		if _, ok := inside(workspace, p); ok {
+			return
+		}
+		hostPaths = append(hostPaths, p)
+	}
+	cmd, hasCmd := details["command"].(string)
+	if hasCmd {
+		addHostPath(cmd)
+	}
+	args, hasArgs := details["args"].([]string)
+	for _, a := range args {
+		addHostPath(a)
+	}
+	// Longest first so a path is not partially rewritten by its prefix.
+	sort.Slice(hostPaths, func(i, j int) bool { return len(hostPaths[i]) > len(hostPaths[j]) })
+	scrub := func(s string) string {
+		for _, p := range hostPaths {
+			b := filepath.Base(p)
+			s = strings.ReplaceAll(s, strings.ReplaceAll(p, `\`, `\\`), b)
+			s = strings.ReplaceAll(s, p, b)
+		}
+		return redactPaths(s, base, workspace)
+	}
+	r.Feedback = scrub(r.Feedback)
+	if details == nil {
+		return
+	}
+	delete(details, "workspace_dir")
+	if hasCmd {
 		details["command"] = rel(cmd)
 	}
-	if args, ok := details["args"].([]string); ok {
+	if hasArgs {
 		out := make([]string, len(args))
 		for i, a := range args {
 			out[i] = rel(a)
@@ -460,7 +559,7 @@ func redactProgramResult(r *models.GraderResults, base, workspace string) {
 	}
 	for key, value := range details {
 		if s, ok := value.(string); ok && key != "command" {
-			details[key] = redactPaths(s, base, workspace)
+			details[key] = scrub(s)
 		}
 	}
 }

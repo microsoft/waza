@@ -198,6 +198,40 @@ func TestRedactProgramResultHidesHostPaths(t *testing.T) {
 	require.Contains(t, r.Details["stderr"], "<workspace>/out.txt")
 }
 
+func TestRedactProgramResultHidesOutsideCommandAndArgs(t *testing.T) {
+	base := t.TempDir()
+	hostDir := filepath.Join(filepath.Dir(base), "host-only", "bin")
+	tool := filepath.Join(hostDir, "tool")
+	data := filepath.Join(hostDir, "data.txt")
+	quotedTool := strconv.Quote(tool)
+	r := models.GraderResults{
+		Feedback: "Program exited with error: fork/exec " + tool + ": no such file",
+		Details: map[string]any{
+			"command":    tool,
+			"args":       []string{data},
+			"exit_error": "fork/exec " + quotedTool + ": no such file",
+			"stdout":     "reading " + data,
+			"stderr":     "cannot open " + data,
+		},
+	}
+	redactProgramResult(&r, base, "")
+	require.Equal(t, "tool", r.Details["command"])
+	require.Equal(t, []string{"data.txt"}, r.Details["args"])
+	texts := []string{r.Feedback}
+	for _, key := range []string{"exit_error", "stdout", "stderr"} {
+		s, ok := r.Details[key].(string)
+		require.True(t, ok)
+		texts = append(texts, s)
+	}
+	for _, s := range texts {
+		require.NotContains(t, s, hostDir)
+		require.NotContains(t, s, strings.ReplaceAll(hostDir, `\`, `\\`))
+		require.NotContains(t, s, "host-only")
+	}
+	require.Contains(t, r.Feedback, "fork/exec tool")
+	require.Contains(t, texts[3], "cannot open data.txt")
+}
+
 func TestDatasetSourceRejectsUnsafeTaskNames(t *testing.T) {
 	src := datasetSource(t.TempDir())
 	for _, task := range []string{"..", "../other-task", `..\sibling-task`, "a/b", ".", "C:x"} {
@@ -848,10 +882,30 @@ func TestJSONSchemaFileSupport(t *testing.T) {
 	require.Contains(t, hostSupport(cfg("missing.json"), trial, gradeOptions{programsDir: dir}), "not found")
 	require.Empty(t, hostSupport(cfg("schema.json"), trial, gradeOptions{programsDir: dir}))
 
+	outsideDir := t.TempDir()
+	outsideSchema := filepath.Join(outsideDir, "host.json")
+	require.NoError(t, os.WriteFile(outsideSchema, []byte(`{"type":"object"}`), 0o600))
+	require.Contains(t, hostSupport(cfg(outsideSchema), trial, gradeOptions{programsDir: dir}), "inside",
+		"absolute schema files must not bypass confinement")
+	require.Contains(t, hostSupport(cfg(filepath.Join(dir, "schema.json")), trial, gradeOptions{programsDir: dir}), "inside")
+	if err := os.Symlink(outsideSchema, filepath.Join(dir, "link.json")); err == nil {
+		require.NotEmpty(t, hostSupport(cfg("link.json"), trial, gradeOptions{programsDir: dir}),
+			"a symlink escaping the base must not be followed")
+		unresolved := resolveHostPaths(cfg("link.json"), dir)
+		up, ok := unresolved.Parameters.(models.JSONSchemaGraderParameters)
+		require.True(t, ok)
+		require.Nil(t, up.Schema)
+	} else {
+		t.Logf("symlink case skipped: %v", err)
+	}
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "dir.json"), 0o755))
+	require.NotEmpty(t, hostSupport(cfg("dir.json"), trial, gradeOptions{programsDir: dir}))
+
 	resolved := resolveHostPaths(cfg("schema.json"), dir)
 	params, ok := resolved.Parameters.(models.JSONSchemaGraderParameters)
 	require.True(t, ok)
-	require.Equal(t, filepath.Join(dir, "schema.json"), params.SchemaFile)
+	require.Equal(t, map[string]any{"type": "object"}, params.Schema, "the confined schema is inlined")
+	require.Empty(t, params.SchemaFile, "the grader must not reopen a host path")
 }
 
 type usageJudge struct{ fakeJudge }
