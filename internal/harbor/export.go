@@ -109,9 +109,18 @@ func publish(stage, out string) (resultErr error) {
 	if err := os.Mkdir(out, 0o755); err != nil {
 		return fmt.Errorf("reserving output: %w", err)
 	}
+	// Windows Lstat may resolve identity lazily by path, after a replacement.
+	directory, err := os.Open(out)
+	if err != nil {
+		return err
+	}
+	owner, statErr := directory.Stat()
+	if err := errors.Join(statErr, directory.Close()); err != nil {
+		return err
+	}
 	defer func() {
 		if resultErr != nil {
-			resultErr = errors.Join(resultErr, os.RemoveAll(out))
+			resultErr = errors.Join(resultErr, removeOwnedDirectory(out, owner))
 		}
 	}()
 	entries, err := os.ReadDir(stage)
@@ -124,6 +133,20 @@ func publish(stage, out string) (resultErr error) {
 		}
 	}
 	return nil
+}
+
+func removeOwnedDirectory(path string, owner fs.FileInfo) error {
+	current, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(owner, current) {
+		return nil
+	}
+	return os.RemoveAll(path)
 }
 
 func supportedEval(s *models.EvalSpec) error {
@@ -180,11 +203,17 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 			return err
 		}
 	}
-	if _, ok := task.Stimulus.Metadata["fixture"]; ok {
+	var additionalFixtures []string
+	if value, ok := task.Stimulus.Metadata["fixture"]; ok {
 		resources, err := orchestration.LoadContextFixtureResources(task, base)
 		if err != nil {
 			return err
 		}
+		path, ok := value.(string)
+		if !ok {
+			return errors.New("inputs.context.fixture must be a string")
+		}
+		additionalFixtures = append(additionalFixtures, resolve(base, path))
 		for _, ref := range resources {
 			if !safeRelative(ref.Path) {
 				return fmt.Errorf("unsafe fixture path %q", ref.Path)
@@ -213,7 +242,7 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 		}
 		if reason == "" {
 			var err error
-			g, err = bundleGrader(g, i, base, fixtures, filepath.Join(dir, "tests", "assets"), out)
+			g, err = bundleGrader(g, i, base, fixtures, filepath.Join(dir, "tests", "assets"), out, additionalFixtures...)
 			if err != nil {
 				return err
 			}
@@ -326,6 +355,9 @@ func binaryPlatform(path string) (_ string, resultErr error) {
 }
 
 func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out string) error {
+	if spec.SkillsDisabledForTask(task.SkillPaths) {
+		return nil
+	}
 	paths := spec.Config.FilteredSkillPaths()
 	override := len(task.SkillPaths) > 0 || (spec.Scenario != "" && task.SkillPaths != nil)
 	if override {
@@ -482,7 +514,7 @@ func writeMetadata(path string, m Metadata) error {
 	return writeFile(path, data, 0o644)
 }
 
-func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out string) (models.GraderConfig, error) {
+func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out string, additionalFixtures ...string) (models.GraderConfig, error) {
 	assetIndex := 0
 	asset := func(source string) (string, error) {
 		evalRoot, err := filepath.Abs(base)
@@ -501,8 +533,11 @@ func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out st
 		if err != nil {
 			return "", err
 		}
-		if fixtures != "" {
-			fixtureRoot, err := filepath.EvalSymlinks(fixtures)
+		for _, fixture := range append([]string{fixtures}, additionalFixtures...) {
+			if fixture == "" {
+				continue
+			}
+			fixtureRoot, err := filepath.EvalSymlinks(fixture)
 			if err != nil {
 				return "", err
 			}

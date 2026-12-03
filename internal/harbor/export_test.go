@@ -292,6 +292,44 @@ func TestPublishRefusesConcurrentDestination(t *testing.T) {
 	require.DirExists(t, out)
 }
 
+func TestPublicationCleanupPreservesReplacement(t *testing.T) {
+	parent := t.TempDir()
+	out := filepath.Join(parent, "output")
+	require.NoError(t, os.Mkdir(out, 0o755))
+	directory, err := os.Open(out)
+	require.NoError(t, err)
+	owner, err := directory.Stat()
+	require.NoError(t, err)
+	require.NoError(t, directory.Close())
+	require.NoError(t, os.Rename(out, filepath.Join(parent, "displaced")))
+	require.NoError(t, os.Mkdir(out, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(out, "competing.txt"), []byte("keep"), 0o644))
+	require.NoError(t, removeOwnedDirectory(out, owner))
+	require.FileExists(t, filepath.Join(out, "competing.txt"))
+	current, err := os.Lstat(out)
+	require.NoError(t, err)
+	require.NoError(t, removeOwnedDirectory(out, current))
+	require.NoDirExists(t, out)
+}
+
+func TestExportRejectsContextFixtureGraderOverlap(t *testing.T) {
+	for _, fixture := range []string{"data", "data/expected.json"} {
+		t.Run(fixture, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(dir, "data"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "data", "expected.json"), []byte("{}"), 0o644))
+			eval := "name: example\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 30\n  executor: mock\ntasks: [task.yaml]\ngraders:\n  - name: diff\n    type: diff\n    config:\n      context_dir: data\n      expected_files:\n        - path: answer.json\n          snapshot: expected.json\n"
+			task := "id: report\nname: task\ninputs:\n  prompt: do work\n  context:\n    fixture: " + fixture + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "eval.yaml"), []byte(eval), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte(task), 0o644))
+			out := filepath.Join(t.TempDir(), "tasks")
+			_, err := Export(filepath.Join(dir, "eval.yaml"), Options{OutDir: out, VerifierBinary: testBinary(t)})
+			require.ErrorContains(t, err, "overlaps agent-visible fixtures")
+			require.NoDirExists(t, out)
+		})
+	}
+}
+
 func TestGraderDependencyIsolationAndSchemaPrecedence(t *testing.T) {
 	fixtures := t.TempDir()
 	snapshot := filepath.Join(fixtures, "answer.json")
@@ -362,6 +400,12 @@ func TestCopySkillsHonorsTaskOverride(t *testing.T) {
 	empty := t.TempDir()
 	require.NoError(t, copySkills(spec, &models.TestCase{SkillPaths: []string{}}, base, empty, t.TempDir()))
 	entries, err := os.ReadDir(empty)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	spec.Config.SkillPaths = []string{"none"}
+	control := t.TempDir()
+	require.NoError(t, copySkills(spec, &models.TestCase{}, base, control, t.TempDir()))
+	entries, err = os.ReadDir(control)
 	require.NoError(t, err)
 	require.Empty(t, entries)
 }

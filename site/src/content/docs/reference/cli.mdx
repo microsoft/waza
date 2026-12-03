@@ -1715,12 +1715,16 @@ external tools, and computed paths remain the task author's responsibility.
 Bundled dependencies must use relative paths within the eval directory; absolute,
 traversing and symlinked assets are rejected. Dependencies beneath the fixture
 directory are rejected to prevent expected answers appearing in the agent image.
+This includes sources materialized through `inputs.context.fixture`, whether the
+source is a directory or a single file.
 The skill directory is copied verbatim; do not put private grader inputs in it.
 Fixture/skill/resource symlinks are unsupported. Sources are never modified,
 and each task gets its own independent fixture copy.
 Task-level skill directories override eval-level directories, including explicit
 empty scenario overrides. Publication reserves a new destination exclusively
-after staging and cleans up only that invocation's destination on failure.
+after staging and checks directory identity before failure cleanup, leaving a
+competing replacement untouched. `skill_directories: [none]` disables skill
+discovery and copying, including for skill-free control tasks.
 
 `/logs/verifier/reward.json` contains one numeric key per executed grader and
 `aggregate`, their weighted mean (unset/nonpositive weights mean 1). The name
