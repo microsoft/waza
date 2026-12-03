@@ -207,10 +207,10 @@ Output expectations also need agent text; a workspace artifact is not a
 substitute for the final response. A recorded skill call with unknown outcome
 is not proof of successful execution. A grader assigned to the verifier is
 unsupported if its reward is missing, not silently re-graded on the host.
-Host-side program graders receive imported
-output on stdin and `WAZA_GRADING_CONTEXT`, but an **empty**
-`WAZA_WORKSPACE_DIR`. Put workspace-dependent programs in the verifier and
-install their dependencies in the generated image.
+Host-side program graders receive imported output on stdin and transcript
+context through `WAZA_GRADING_CONTEXT`. `WAZA_WORKSPACE_DIR` points to a new
+empty temporary directory, not the agent's workspace. Put workspace-dependent
+programs in the verifier and install their dependencies in the generated image.
 
 Missing evidence produces **unsupported**, not a failed assertion or invented
 pass. By default unsupported graders make the run an error.

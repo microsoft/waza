@@ -88,7 +88,7 @@ test('Harbor guide preserves executable workflows and evidence boundaries', () =
   }
   assert.match(matrix, /--filesystem-programs/);
   assert.match(matrix, /--skip-unsupported/);
-  assert.match(matrix, /empty[\s\S]*WAZA_WORKSPACE_DIR/);
+  assert.match(matrix, /`WAZA_WORKSPACE_DIR` points to a new\s+empty temporary directory, not the agent's workspace/);
   assert.match(guide, /CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags copilot_no_inprocess/);
   assert.match(guide, /--skill \.\/examples\/harbor-export\/skills\/write-report/);
   assert.ok(existsSync(resolve(root, 'examples/harbor-export/skills/write-report/SKILL.md')));
