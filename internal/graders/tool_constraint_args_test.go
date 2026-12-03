@@ -102,6 +102,36 @@ func TestToolConstraintSequenceRejectsDuplicateCanonicalIDs(t *testing.T) {
 	}
 }
 
+func TestToolConstraintGradeRejectsAmbiguousCanonicalArguments(t *testing.T) {
+	gradingContext := &Context{
+		Session: &models.SessionDigest{ToolCalls: []models.ToolCall{{Name: "search"}}},
+		ToolEvents: []models.ToolEvent{
+			{ToolCallID: "x", Sequence: 1, ToolName: "search", Args: map[string]any{"query": "auth"}},
+			{ToolCallID: "x", Sequence: 2, ToolName: "search", Args: map[string]any{"query": "other"}},
+		},
+	}
+	withArgs, err := NewToolConstraintGrader("with_args", models.ToolConstraintGraderParameters{
+		ExpectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: map[string]argmatcher.Matcher{
+			"query": {Kind: argmatcher.KindEquals, Equals: "auth"},
+		}}},
+	})
+	require.NoError(t, err)
+
+	result, err := withArgs.Grade(context.Background(), gradingContext)
+	require.Nil(t, result)
+	require.ErrorContains(t, err, `tool_constraint grader "with_args": duplicate canonical tool event ID "x"`)
+
+	nameOnly, err := NewToolConstraintGrader("name_only", models.ToolConstraintGraderParameters{
+		ExpectTools: []models.ToolSpecParameters{{Tool: "^search$"}},
+	})
+	require.NoError(t, err)
+
+	result, err = nameOnly.Grade(context.Background(), gradingContext)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.True(t, result.Passed)
+}
+
 func TestToolConstraintKnownArgumentUsesCanonicalEvidence(t *testing.T) {
 	grader, err := NewToolConstraintGrader("command", models.ToolConstraintGraderParameters{
 		ExpectTools: []models.ToolSpecParameters{{Tool: "^bash$", CommandPattern: "^safe$"}},
