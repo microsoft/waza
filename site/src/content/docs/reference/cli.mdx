@@ -1681,7 +1681,7 @@ harbor run --path ./harbor-tasks -a copilot-cli
 
 The verifier executable must implement `waza grade harbor`. On Linux the current
 binary must be statically linked. Windows/macOS callers must supply a Linux
-cross-build (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o waza-linux
+cross-build (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags copilot_no_inprocess -o waza-linux
 ./cmd/waza`, with environment assignments adapted to the shell). The Dockerfile
 selects the binary's Linux architecture. No Go toolchain is needed in the dataset.
 The base image includes Bash, Python 3, Node.js and Git; additional dependencies

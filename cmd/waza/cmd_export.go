@@ -19,7 +19,8 @@ Filesystem graders run inside the task; trajectory graders are deferred with
 warnings and preserved for host-side import. Text and JSON-schema graders need
 --output-file to read an artifact rather than the unavailable final agent message.
 The verifier must be a static Linux waza binary from this revision; on Linux
-the current executable is used by default. Cross-compile with CGO_ENABLED=0.
+the current executable is used by default. Cross-compile with CGO_ENABLED=0
+and -tags copilot_no_inprocess, as in the repository's standard CLI build.
 Custom program dependencies must be available in the generated image.
 Unsupported execution features fail explicitly; existing output is never replaced.`,
 		Args: cobra.ExactArgs(1),

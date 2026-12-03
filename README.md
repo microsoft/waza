@@ -1743,7 +1743,7 @@ harbor run --path ./harbor-tasks -a copilot-cli
 ```
 
 Linux uses the current static executable as the verifier. On Windows/macOS,
-cross-compile this revision with `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build
+cross-compile this revision with `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags copilot_no_inprocess
 -o waza-linux ./cmd/waza` (set environment variables using your shell's syntax),
 then pass `--verifier-binary ./waza-linux`. The dataset needs neither Go nor waza
 on the execution host. Use `--context-dir` to override task/eval fixtures.
