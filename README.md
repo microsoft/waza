@@ -1725,6 +1725,30 @@ waza results compare run-20250226-001 run-20250226-002
 waza results compare run-20250226-001 run-20250226-002 --format json
 ```
 
+#### `waza results import harbor <job-dir>`
+
+Convert a [Harbor](https://github.com/harbor-framework/harbor) job directory into waza results JSON so Harbor runs work with the dashboard, `waza compare`, and baselines. Each Harbor trial becomes a run of its task.
+
+- Verifier rewards from each trial's `verifier_result.rewards` become grader results.
+- ATIF trajectories (`agent/trajectory.json`, ATIF v1.0–v1.8) become the run transcript, tool calls, and skill invocations. Transcript graders (`action_sequence`, `behavior`, `tool_constraint`, `tool_calls`, `skill_invocation`, `text`, `json_schema`, and `prompt` with `--judge-model`) run on the host.
+- Grader configuration comes from `--eval`, `--dataset`, or the `waza-export.json` files next to each task in the job lock.
+- Agent, model, sandbox, Harbor version, and skill digests are recorded under `metadata.harbor`.
+
+Graders an imported trial cannot support, such as `trigger`, workspace graders without a verifier reward, `prompt` with `continue_session`, or `behavior` limits without usage evidence, are reported as unsupported and make the run an error. `--skip-unsupported` records them in `metadata.harbor.skipped_graders` instead.
+
+| Flag | Description |
+|------|-------------|
+| `--eval <path>` | Original `eval.yaml` that supplies grader configuration |
+| `--dataset <dir>` | Exported Harbor dataset directory containing `waza-export.json` metadata |
+| `-o, --output <file>` | Write results JSON to this file (default: stdout) |
+| `--skip-unsupported` | Record unsupported graders as skipped instead of failing the run |
+| `--judge-model <model>` | Model for `prompt` graders; enables host-side judging of the imported output |
+
+```bash
+waza results import harbor jobs/my-job --dataset harbor-dataset -o results/harbor.json
+waza compare results/native.json results/harbor.json
+```
+
 ### `waza export harbor <eval.yaml>`
 
 Compile single-turn tasks, fixtures and skills into a self-contained Harbor

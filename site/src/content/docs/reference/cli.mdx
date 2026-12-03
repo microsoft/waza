@@ -1421,6 +1421,40 @@ waza results compare run-id-1 run-id-2 --format json
 |------|-------------|
 | `--format` | Output format: `table` or `json` (default: `table`) |
 
+### waza results import harbor
+
+Convert a Harbor job directory into waza results JSON so Harbor runs work with the dashboard, `waza compare`, and baselines.
+
+```bash
+waza results import harbor jobs/my-job -o results/harbor.json
+waza results import harbor jobs/my-job --dataset harbor-dataset --skip-unsupported
+waza results import harbor jobs/my-job --eval eval.yaml --judge-model gpt-4o
+```
+
+Each Harbor trial becomes one run of its task:
+
+- **Verifier rewards** in the trial's `result.json` become grader results with `details.source: harbor_verifier`. A reward without a matching waza grader is recorded with type `harbor_reward`.
+- **ATIF trajectories** in `agent/trajectory.json` (ATIF v1.0–v1.8) become the transcript, tool events, final output, and skill invocations. Tool results are joined by `source_call_id`, and Copilot `report_intent` calls are dropped to match native runs.
+- **Usage** comes from the trial's `agent_result` first, then ATIF `final_metrics`, then complete per-step metrics. Sources are never summed.
+- **Transcript graders** (`action_sequence`, `behavior`, `tool_constraint`, `tool_calls`, `skill_invocation`, `text`, `json_schema`, and `prompt`) run on the host against the imported evidence.
+- **Tags**: Harbor version, agent, model, sandbox type, and skill digests from the job lock are written to `metadata.harbor`, along with per-trial verifier rewards, cost, and exceptions.
+
+Grader configuration is resolved in this order: `--eval`, `--dataset`, then a `waza-export.json` beside each task path in the job lock (written by `waza export harbor`). Without any of these, only verifier rewards are imported and a warning is printed.
+
+A grader is **unsupported** when the imported evidence cannot grade it honestly: `trigger` graders, workspace graders (`code`, `file`, `diff`, `program`) without a verifier reward, graders on trials with no trajectory or multi-step results, `skill_invocation` with no recorded invocation, `behavior` limits without usage or duration, and `prompt` graders that are pairwise, continue the session, use `evidence_context`, or have no `--judge-model`. Unsupported graders make the run an error; `--skip-unsupported` lists them in `metadata.harbor.skipped_graders` instead.
+
+The importer reads only regular files under the job directory and never writes absolute paths or trial URIs into the results.
+
+#### Flags
+
+| Flag | Description |
+|------|-------------|
+| `--eval <path>` | Original `eval.yaml` that supplies grader configuration |
+| `--dataset <dir>` | Exported Harbor dataset directory containing `waza-export.json` metadata |
+| `-o, --output <file>` | Write results JSON to this file (default: stdout) |
+| `--skip-unsupported` | Record unsupported graders as skipped instead of failing the run |
+| `--judge-model <model>` | Model for `prompt` graders; enables host-side judging of the imported output |
+
 ## waza cache
 
 Manage evaluation result cache.
