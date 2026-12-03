@@ -368,7 +368,7 @@ func binaryPlatform(path string) (_ string, resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
 	for _, prog := range f.Progs {
 		if prog.Type == elf.PT_INTERP || prog.Type == elf.PT_DYNAMIC {
-			return "", errors.New("verifier must be statically linked (CGO_ENABLED=0)")
+			return "", errors.New("verifier must be statically linked: build this revision with CGO_ENABLED=0 go build -tags copilot_no_inprocess -buildmode=exe -o waza-linux ./cmd/waza and pass --verifier-binary waza-linux")
 		}
 	}
 	switch f.Machine {

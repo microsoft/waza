@@ -1,0 +1,16 @@
+schemaVersion: "2.0"
+name: harbor-run-example
+scenario: write-report
+version: "1.0"
+config:
+  executor: harbor
+  model: gpt-5.3-codex
+  trials_per_task: 1
+  timeout_seconds: 60
+graders:
+  - name: report_exists
+    type: file
+    config:
+      must_exist: [report.json]
+tasks:
+  - tasks/*.yaml

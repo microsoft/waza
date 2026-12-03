@@ -276,6 +276,10 @@ the absence of transient edits or external side effects.
 # Build
 make build
 
+# Run through optional Harbor (install: uv tool install harbor; Docker required)
+# Windows/macOS: also pass --verifier-binary <static-Linux-waza-from-this-revision>
+waza run eval.yaml --engine harbor --agent copilot-cli --model gpt-5.3-codex --sandbox docker --n-concurrent 2 -o results.json
+
 # Initialize a project workspace
 waza init [directory]
 
