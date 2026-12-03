@@ -411,7 +411,7 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, turn int, sequence *in
 			} else if content != "" {
 				// Keep the output in the transcript without inventing a
 				// success verdict the producer never reported.
-				completes = append(completes, transcriptEvent(&copilot.ToolExecutionProgressData{ToolCallID: call.ToolCallID, ProgressMessage: content}))
+				completes = append(completes, transcriptEvent(&copilot.ToolShellOutputData{ToolCallID: call.ToolCallID, Text: content}))
 			}
 		}
 		ev.ToolCalls = append(ev.ToolCalls, toolCall)

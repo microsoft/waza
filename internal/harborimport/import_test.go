@@ -727,16 +727,31 @@ func TestUnknownSuccessToolOutputStaysInTranscript(t *testing.T) {
 		{"step_id":1,"source":"user","message":"go"},
 		{"step_id":2,"source":"agent","message":"x","tool_calls":[{"tool_call_id":"a","function_name":"view","arguments":{}}],
 		 "observation":{"results":[{"source_call_id":"a","content":"file body"}]}}]}`)
-	var progress *copilot.ToolExecutionProgressData
+	var output *copilot.ToolShellOutputData
 	for _, e := range ev.Transcript {
-		if p, ok := e.Data.(*copilot.ToolExecutionProgressData); ok {
-			progress = p
+		if p, ok := e.Data.(*copilot.ToolShellOutputData); ok {
+			output = p
 		}
 		_, complete := e.Data.(*copilot.ToolExecutionCompleteData)
 		require.False(t, complete, "no success verdict may be invented")
 	}
-	require.NotNil(t, progress)
-	require.Equal(t, "file body", progress.ProgressMessage)
+	require.NotNil(t, output)
+	require.Equal(t, "file body", output.Text)
+
+	// The output must survive the results JSON round trip.
+	raw, err := json.Marshal(ev.Transcript)
+	require.NoError(t, err)
+	var reloaded []models.TranscriptEvent
+	require.NoError(t, json.Unmarshal(raw, &reloaded))
+	var restored *copilot.ToolShellOutputData
+	for _, e := range reloaded {
+		if p, ok := e.Data.(*copilot.ToolShellOutputData); ok {
+			restored = p
+		}
+	}
+	require.NotNil(t, restored)
+	require.Equal(t, "file body", restored.Text)
+	require.Equal(t, "a", restored.ToolCallID)
 }
 
 func TestStepUsageCompleteness(t *testing.T) {
