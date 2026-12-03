@@ -112,7 +112,9 @@ func runResultsImportHarbor(cmd *cobra.Command, jobDir string, flags *harborImpo
 		return err
 	}
 	for _, w := range res.Warnings {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w); err != nil {
+			return err
+		}
 	}
 
 	if flags.output == "" {
@@ -127,7 +129,7 @@ func runResultsImportHarbor(cmd *cobra.Command, jobDir string, flags *harborImpo
 		return fmt.Errorf("writing results: %w", err)
 	}
 	s := res.Outcome.Digest
-	fmt.Fprintf(cmd.ErrOrStderr(), "Imported %d Harbor task(s) to %s (%d passed, %d failed, %d errors)\n",
+	_, err = fmt.Fprintf(cmd.ErrOrStderr(), "Imported %d Harbor task(s) to %s (%d passed, %d failed, %d errors)\n",
 		s.TotalTests, flags.output, s.Succeeded, s.Failed, s.Errors)
-	return nil
+	return err
 }

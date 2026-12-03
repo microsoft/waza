@@ -175,7 +175,7 @@ func TestRedactProgramDetailsHidesHostPaths(t *testing.T) {
 
 func TestDatasetSourceRejectsUnsafeTaskNames(t *testing.T) {
 	src := datasetSource(t.TempDir())
-	for _, task := range []string{"..", "../other-task", `..\other-task`, "a/b", ".", "C:x"} {
+	for _, task := range []string{"..", "../other-task", `..\sibling-task`, "a/b", ".", "C:x"} {
 		_, err := src.lookup(task)
 		require.ErrorContains(t, err, "single path component", task)
 	}
@@ -259,7 +259,7 @@ func TestImportDatasetGradesAndReportsUnsupported(t *testing.T) {
 
 	hello := findTask(t, o, "hello")
 	require.Equal(t, models.StatusFailed, hello.Runs[0].Status)
-	require.Equal(t, models.GraderKind(rewardKind), hello.Runs[0].Validations["hello_file"].Type)
+	require.Equal(t, rewardKind, hello.Runs[0].Validations["hello_file"].Type)
 	require.False(t, hello.Runs[0].Validations["hello_file"].Passed)
 
 	meta := harborMeta(t, o)
@@ -369,7 +369,7 @@ inputs:
 	first := findTask(t, o, "explain").Runs[0]
 	require.True(t, first.Validations["uses_skill_then_reads"].Passed)
 	// explanation_file is a verifier-only reward with no eval grader of that name.
-	require.Equal(t, models.GraderKind(rewardKind), first.Validations["explanation_file"].Type)
+	require.Equal(t, rewardKind, first.Validations["explanation_file"].Type)
 	// The hello task is absent from this eval, so it imports verifier rewards only.
 	require.Contains(t, strings.Join(res.Warnings, "\n"), "task hello")
 }
