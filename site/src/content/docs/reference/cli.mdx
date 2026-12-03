@@ -161,7 +161,7 @@ waza run examples/harbor-run/eval.yaml --agent oracle \
 ```
 
 `oracle` checks the harness and verifier, not model quality. Results retain the
-normal waza JSON schema: `setup.engine_type: harbor`, observed
+normal waza JSON schema: `config.engine_type: harbor`, observed
 `metadata.harbor` agent/model/sandbox, and requested `metadata.harbor_request`.
 Reporters and output directories work as with native runs. Complete grading
 failures retain results with nonzero exits; importable partial jobs are saved
