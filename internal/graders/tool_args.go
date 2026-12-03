@@ -1,6 +1,7 @@
 package graders
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -56,7 +57,9 @@ func normalizeToolEventArgs(event models.ToolEvent) (map[string]any, error) {
 		return nil, fmt.Errorf("marshaling tool event args: %w", err)
 	}
 	var out map[string]any
-	if err := json.Unmarshal(data, &out); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&out); err != nil {
 		return nil, fmt.Errorf("tool event args must be an object: %w", err)
 	}
 	return out, nil
