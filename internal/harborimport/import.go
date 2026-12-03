@@ -103,7 +103,6 @@ func Import(ctx context.Context, opts Options) (*Result, error) {
 	for i := range trials {
 		t := &trials[i]
 		r := &t.result
-		tagRun(&meta, t, &res.Warnings)
 
 		to, ok := byTask[r.TaskName]
 		if !ok {
@@ -129,6 +128,7 @@ func Import(ctx context.Context, opts Options) (*Result, error) {
 		if err != nil {
 			return nil, err
 		}
+		tagRun(&meta, t, &res.Warnings)
 		meta.SkippedGraders = append(meta.SkippedGraders, skipped...)
 		meta.Trials = append(meta.Trials, tm)
 		totalDuration += run.DurationMs
@@ -289,6 +289,7 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 	if traj != nil {
 		ev.traj = traj
 		ev.prompt = traj.Prompt
+		r.trajectoryModel = traj.Model
 		for _, w := range traj.Warnings {
 			*warnings = append(*warnings, fmt.Sprintf("trial %s: %s", r.TrialName, w))
 		}

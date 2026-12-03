@@ -80,6 +80,7 @@ type atifFinalMetrics struct {
 // trajectoryEvidence is the waza view of one ATIF trajectory.
 type trajectoryEvidence struct {
 	SessionID        string
+	Model            string
 	Prompt           string
 	Transcript       []models.TranscriptEvent
 	ToolCalls        []models.ToolCall
@@ -184,7 +185,7 @@ func parseTrajectory(data []byte) (*atifTrajectory, error) {
 // Tool calls keep step order then array order (duplicates included); results
 // join by source_call_id within the owning step, never by position.
 func convertTrajectory(traj *atifTrajectory) (*trajectoryEvidence, error) {
-	ev := &trajectoryEvidence{SessionID: traj.SessionID}
+	ev := &trajectoryEvidence{SessionID: traj.SessionID, Model: traj.Agent.ModelName}
 	var final strings.Builder
 	stepUsage := &models.UsageStats{}
 	stepUsageComplete := true

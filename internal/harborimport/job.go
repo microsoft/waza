@@ -143,6 +143,10 @@ type trialResult struct {
 	StartedAt      harborTime      `json:"started_at"`
 	AgentExecution *timing         `json:"agent_execution"`
 	StepResults    []any           `json:"step_results"`
+
+	// trajectoryModel is the ATIF agent.model_name, used when Harbor ran the
+	// agent's default model and left model_name null.
+	trajectoryModel string
 }
 
 // model returns the most specific model identifier Harbor recorded.
@@ -156,7 +160,7 @@ func (r *trialResult) model() string {
 		}
 		return r.AgentInfo.ModelInfo.Name
 	}
-	return ""
+	return r.trajectoryModel
 }
 
 func (r *trialResult) agentName() string {

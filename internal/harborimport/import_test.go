@@ -149,6 +149,19 @@ func TestTrialUsagePrecedenceNeverSums(t *testing.T) {
 	require.Empty(t, source)
 }
 
+func TestTrialModelFallsBackToTrajectoryModel(t *testing.T) {
+	traj, err := parseTrajectory([]byte(`{"schema_version":"ATIF-v1.6","agent":{"name":"copilot-cli","model_name":"gpt-6.1-terra"},"steps":[{"step_id":1,"source":"user","message":"hi"}]}`))
+	require.NoError(t, err)
+	ev, err := convertTrajectory(traj)
+	require.NoError(t, err)
+
+	r := &trialResult{trajectoryModel: ev.Model}
+	require.Equal(t, "gpt-6.1-terra", r.model(), "Harbor leaves model_name null for the agent default model")
+
+	r.Config.Agent.ModelName = "openai/gpt-4o"
+	require.Equal(t, "openai/gpt-4o", r.model(), "an explicit Harbor model wins over the trajectory")
+}
+
 func TestImportDatasetGradesAndReportsUnsupported(t *testing.T) {
 	res := importFixture(t, Options{DatasetDir: fixtureDataset})
 	o := res.Outcome
