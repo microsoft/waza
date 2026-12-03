@@ -147,9 +147,11 @@ func (e *Engine) RunBenchmark(ctx context.Context) (*harborimport.Result, error)
 	// into waza logs or errors, including with --verbose.
 	runErr := cmd.Run()
 	if runCtx.Err() != nil {
-		return nil, fmt.Errorf("harbor job canceled or timed out: %w", runCtx.Err())
-	}
-	if runErr != nil {
+		runErr = fmt.Errorf("harbor job canceled or timed out: %w", runCtx.Err())
+		if ctx.Err() != nil {
+			return nil, runErr
+		}
+	} else if runErr != nil {
 		var exit *exec.ExitError
 		if errors.As(runErr, &exit) {
 			runErr = fmt.Errorf("harbor exited with status %d (use --keep-workspace to inspect job artifacts)", exit.ExitCode())
@@ -160,6 +162,7 @@ func (e *Engine) RunBenchmark(ctx context.Context) (*harborimport.Result, error)
 	result, importErr := harborimport.Import(ctx, harborimport.Options{
 		JobDir:   filepath.Join(e.workspace, "jobs", "waza"),
 		EvalPath: e.opts.EvalPath,
+		EvalSpec: e.opts.Export.EvalSpec,
 	})
 	if importErr != nil {
 		return nil, errors.Join(runErr, fmt.Errorf("importing Harbor job: %w", importErr))

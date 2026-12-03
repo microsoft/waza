@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -8,12 +9,25 @@ import (
 
 	"github.com/microsoft/waza/internal/harbor"
 	"github.com/microsoft/waza/internal/harborengine"
+	"github.com/microsoft/waza/internal/harborimport"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/trigger"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
+
+type harborBatchEngine interface {
+	Initialize(context.Context) error
+	RunBenchmark(context.Context) (*harborimport.Result, error)
+	Shutdown(context.Context) error
+	Workspace() string
+}
+
+var newHarborEngine = func(opts harborengine.Options) harborBatchEngine {
+	return harborengine.New(opts)
+}
 
 func addHarborRunFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
@@ -74,6 +88,9 @@ func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string) 
 		spec.Config.GroupBy != "" || spec.Config.JudgeModel != "" {
 		return nil, errors.New("harbor does not support fail_fast, max_attempts > 1, first_event_timeout_seconds, workspace_capture overrides, group_by or judge_model")
 	}
+	if err := orchestration.ValidateRequiredSkillConfiguration(spec, filepath.Dir(specPath)); err != nil {
+		return nil, err
+	}
 	// Native trigger suites would otherwise be silently omitted by the batch
 	// runner. The exporter separately rejects unsupported eval/task semantics.
 	triggers, err := trigger.Discover(filepath.Dir(specPath))
@@ -99,11 +116,12 @@ func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string) 
 	if trialCount == 0 {
 		trialCount = 1
 	}
-	engine := harborengine.New(harborengine.Options{
+	engine := newHarborEngine(harborengine.Options{
 		EvalPath: specPath, Model: spec.Config.ModelID,
 		Agent: agent, Sandbox: sandbox, Concurrent: concurrent, Trials: trialCount,
 		Timeout: timeout, AgentEnv: env, KeepWorkspace: keepWorkspace,
 		Export: harbor.Options{
+			EvalSpec:       spec,
 			VerifierBinary: binary, ContextDir: contextDir, OutputFile: output,
 			SolutionsDir: solutions,
 		},

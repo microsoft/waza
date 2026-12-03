@@ -25,6 +25,9 @@ type Options struct {
 	JobDir string
 	// EvalPath is the original eval.yaml used to resolve graders. Optional.
 	EvalPath string
+	// EvalSpec supplies an already validated effective eval with locked graders
+	// expanded. EvalPath still anchors local dependencies and source provenance.
+	EvalSpec *models.EvalSpec
 	// DatasetDir is the `waza export harbor` dataset directory whose per-task
 	// waza-export.json supplies graders. Optional; used when EvalPath is empty.
 	DatasetDir string
@@ -229,7 +232,7 @@ func Import(ctx context.Context, opts Options) (*Result, error) {
 func resolveGraderSource(opts Options, warnings *[]string) (*graderSource, string, error) {
 	switch {
 	case opts.EvalPath != "":
-		src, err := loadEvalSource(opts.EvalPath)
+		src, err := loadEvalSource(opts.EvalPath, opts.EvalSpec)
 		return src, "eval", err
 	case opts.DatasetDir != "":
 		return datasetSource(opts.DatasetDir), "export_metadata", nil

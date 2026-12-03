@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/microsoft/waza/internal/harbor"
+	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/require"
 )
 
@@ -120,6 +121,9 @@ func TestHarborProcess(t *testing.T) {
 	if os.Getenv("WAZA_HARBOR_MODE") == "partial" {
 		os.Exit(4)
 	}
+	if os.Getenv("WAZA_HARBOR_MODE") == "timeout-partial" {
+		time.Sleep(time.Minute)
+	}
 	os.Exit(0)
 }
 
@@ -184,6 +188,70 @@ func TestBatchRejectsWrongTrialCount(t *testing.T) {
 	require.NotNil(t, result)
 	require.ErrorContains(t, err, "trial counts")
 	require.Equal(t, 1, result.Outcome.Digest.Errors)
+}
+
+func TestTimeoutPreservesCompletedTrialEvidence(t *testing.T) {
+	e := fakeEngine(t)
+	t.Setenv("WAZA_HARBOR_MODE", "timeout-partial")
+	e.opts.Timeout = 3 * time.Second
+	require.NoError(t, e.Initialize(t.Context()))
+	result, err := e.RunBenchmark(t.Context())
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NotNil(t, result)
+	require.Equal(t, 1, result.Outcome.Digest.Errors)
+	require.NotEmpty(t, result.Outcome.TestOutcomes[0].Runs[0].PartialValidations)
+}
+
+func TestBatchUsesEffectiveConfiguration(t *testing.T) {
+	e := fakeEngine(t)
+	original, err := models.LoadEvalSpecOffline(e.opts.EvalPath)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	source := `schemaVersion: "2.0"
+name: effective-eval
+scenario: write-report
+config:
+  executor: harbor
+  model: test-model
+  trials_per_task: 1
+  timeout_seconds: 60
+graders:
+  - ref: example.com/acme/graders#report@v1.0.0
+    name: report_exists
+tasks: [report.yaml]
+`
+	e.opts.EvalPath = filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(e.opts.EvalPath, []byte(source), 0o600))
+	task, err := os.ReadFile(filepath.Join("..", "..", "examples", "harbor-run", "tasks", "report.yaml"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "report.yaml"), task, 0o600))
+	effective, err := models.LoadEvalSpecOffline(e.opts.EvalPath)
+	require.NoError(t, err)
+	effective.Graders = original.Graders
+	skill := filepath.Join(dir, "skills", "test-skill")
+	require.NoError(t, os.MkdirAll(skill, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("---\nname: test-skill\ndescription: A test skill\n---\nTest\n"), 0o600))
+	effective.Config.SkillPaths = []string{skill}
+	effective.Config.RequiredSkills = []string{"test-skill"}
+	e.opts.Export.EvalSpec = effective
+	require.NoError(t, e.Initialize(t.Context()))
+	result, err := e.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Outcome.Digest.Succeeded, "resolved grader must be preserved through export and import")
+	require.FileExists(t, filepath.Join(e.Workspace(), "dataset", "write-report", "environment", "skills", "test-skill", "SKILL.md"))
+	require.Equal(t, source, string(effective.SourceBytes()), "effective overrides must not rewrite provenance")
+}
+
+func TestBatchRejectsTaskWatchdog(t *testing.T) {
+	e := fakeEngine(t)
+	dir := t.TempDir()
+	e.opts.EvalPath = filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(e.opts.EvalPath, []byte("name: watchdog\nskill: test\nconfig:\n  executor: harbor\n  timeout_seconds: 10\n  trials_per_task: 1\ntasks: [task.yaml]\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("id: task\nname: Task\nfirst_event_timeout_seconds: 5\ninputs:\n  prompt: Test\n"), 0o600))
+	require.NoError(t, e.Initialize(t.Context()))
+	_, err := e.RunBenchmark(t.Context())
+	require.ErrorContains(t, err, "first_event_timeout_seconds is not supported")
+	require.NoDirExists(t, filepath.Join(e.Workspace(), "jobs"))
 }
 
 func TestVerifierBuildProducesStaticLinux(t *testing.T) {

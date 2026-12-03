@@ -167,10 +167,16 @@ Reporters and output directories work as with native runs. Complete grading
 failures retain results with nonzero exits; importable partial jobs are saved
 with an operational-error exit. Cancellation kills Harbor's process tree;
 the sandbox provider remains responsible for remote/container cleanup.
+When the job deadline expires but the parent run is still active, completed
+trial evidence is imported and saved as partial evidence with an error exit.
+Workspace skill defaults and locked grader expansions are retained across
+export/import, and required skill declarations are checked before execution.
+Offline preflight recognizes Harbor but leaves installation, static verifier,
+credentials and sandbox readiness unresolved; it does not launch these tools.
 
 The batch engine does not use native per-prompt scheduling or double-grade
 tasks. Native task/tag filters, cache, snapshots, baseline, trigger suites,
-session logging, native retries/fail-fast and OTel flags are rejected rather
+session logging, native retries/fail-fast, eval/task first-event watchdogs and OTel flags are rejected rather
 than ignored. Export also rejects unsupported mocks, hooks, repositories,
 multi-turn tasks and other native-only semantics. Supported grader evidence
 follows the [Harbor fidelity matrix](https://github.com/microsoft/waza/blob/main/docs/design/harbor-atif-fidelity.md);

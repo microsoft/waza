@@ -316,6 +316,11 @@ func inspectCapabilities(r *Report, spec *models.EvalSpec) {
 			"Verify runtime readiness explicitly outside preflight; do not treat a success message as external-state evidence.")
 	case "mock":
 		meaning = "Deterministic harness only; not evidence of agent quality or live side effects."
+	case "harbor":
+		meaning = "Static implementation supports Harbor batch execution; provider isolation and runtime availability are not verified."
+		r.add("runtime.availability", Unresolved, r.Source, "", "",
+			"Harbor installation, static Linux verifier, agent/model credentials and sandbox provider readiness are not checked offline.",
+			"Install the optional Harbor CLI, build a same-revision static verifier and verify provider/agent readiness explicitly before running.")
 	default:
 		state = Unsupported
 		meaning = "Executor is not implemented by this reader."

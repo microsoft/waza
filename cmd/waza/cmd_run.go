@@ -687,6 +687,9 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 		}
 		if engine != "" {
 			spec.Config.EngineType = engine
+			if err := spec.Validate(); err != nil {
+				return nil, fmt.Errorf("invalid configuration for --engine %s: %w", engine, err)
+			}
 		}
 		if err := validateHarborRunFlags(cmd, spec.Config.EngineType); err != nil {
 			return nil, err
@@ -854,9 +857,6 @@ func runSingleModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string, 
 }
 
 func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, specPath string, defaultSkills []string, partialPath string) (*models.EvaluationOutcome, error) {
-	if spec.Config.EngineType == "harbor" {
-		return runHarborModel(cmd, spec, specPath)
-	}
 	// Get spec directory for resolving relative paths
 	specDir := filepath.Dir(specPath)
 	if !filepath.IsAbs(specDir) {
@@ -880,6 +880,9 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	if len(spec.Config.SkillPaths) == 0 && (spec.Scenario == "" || strings.TrimSpace(spec.SkillName) != "") {
 		// ie, the user hasn't configured skill paths explicitly
 		spec.Config.SkillPaths = append(spec.Config.SkillPaths, defaultSkills...)
+	}
+	if spec.Config.EngineType == "harbor" {
+		return runHarborModel(cmd, spec, specPath)
 	}
 
 	// Create config with both directories
