@@ -284,6 +284,19 @@ func TestGraderDependencyIsolationAndSchemaPrecedence(t *testing.T) {
 	}
 	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
 	require.NoError(t, err)
+	g.Parameters = models.JSONSchemaGraderParameters{
+		Schema: map[string]any{}, SchemaFile: "missing.json",
+	}
+	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
+	require.NoError(t, err)
+	object, err := graderObject(g)
+	require.NoError(t, err)
+	configs, err := decodeGraders([]map[string]any{object})
+	require.NoError(t, err)
+	schema, ok := configs[0].Parameters.(models.JSONSchemaGraderParameters)
+	require.True(t, ok)
+	require.NotNil(t, schema.Schema)
+	require.Empty(t, schema.Schema)
 	g.Parameters = models.JSONSchemaGraderParameters{SchemaFile: snapshot}
 	_, err = bundleGrader(g, 0, fixtures, fixtures, t.TempDir(), t.TempDir())
 	require.ErrorContains(t, err, "eval-relative")

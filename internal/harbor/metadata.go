@@ -40,8 +40,19 @@ func graderObject(g models.GraderConfig) (map[string]any, error) {
 		return nil, err
 	}
 	var object map[string]any
-	err = yaml.Unmarshal(data, &object)
-	return object, err
+	if err := yaml.Unmarshal(data, &object); err != nil {
+		return nil, err
+	}
+	if p, ok := g.Parameters.(models.JSONSchemaGraderParameters); ok && p.Schema != nil {
+		config, ok := object["config"].(map[string]any)
+		if !ok {
+			config = map[string]any{}
+			object["config"] = config
+		}
+		// The native grader gives even an empty inline schema precedence.
+		config["schema"] = p.Schema
+	}
+	return object, nil
 }
 
 func decodeGraders(objects []map[string]any) ([]models.GraderConfig, error) {

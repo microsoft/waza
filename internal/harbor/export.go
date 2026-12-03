@@ -531,7 +531,7 @@ func bundleGrader(g models.GraderConfig, index int, base, fixtures, dest, out st
 		p.UpdateSnapshots = false
 		g.Parameters = p
 	case models.JSONSchemaGraderParameters:
-		if p.SchemaFile != "" && len(p.Schema) == 0 {
+		if p.SchemaFile != "" && p.Schema == nil {
 			if !safeRelative(filepath.ToSlash(p.SchemaFile)) {
 				return g, fmt.Errorf("schema_file must be eval-relative without traversal: %s", p.SchemaFile)
 			}
