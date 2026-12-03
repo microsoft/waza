@@ -82,7 +82,7 @@
         "preflight", "quality",
         "registry", "registry add", "registry search",
         "replay",
-        "results", "results compare", "results list",
+        "results", "results compare", "results import", "results import harbor", "results list",
         "run",
         "runner", "runner adapt", "runner adapter", "runner adapter dispatch", "runner adapter translate",
         "runner assurance", "runner assurance build", "runner budgets", "runner capabilities",
