@@ -171,8 +171,11 @@ Linux and macOS waza stops Harbor's process group and any descendants that left
 it (for example via `setsid`), then kills them. Harbor is not reaped until those
 signals are sent, and each descendant is identified by PID plus start time
 (pinned with a pidfd on Linux, re-checked before every signal on macOS), so a
-reused PID never receives a signal. A process that was already orphaned away
-from Harbor's tree before cancellation cannot be traced on Unix. Other Unix
+reused PID never receives a signal. On Unix, a process that was already
+orphaned away from Harbor's tree before cancellation cannot be traced, and
+neither can a detached descendant that outlives Harbor's own exit (for example
+when Harbor exits just as the run is canceled): the kernel reparents it to init
+when Harbor exits. Other Unix
 platforms refuse to run the Harbor engine.
 Docker containers are owned by the Docker daemon, not Harbor's process tree, so
 containers from an interrupted trial can keep running; remove them with

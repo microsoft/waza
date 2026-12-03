@@ -10,10 +10,12 @@ import (
 	"testing"
 )
 
-// TestSuperviseExitStopsTreeWhenExitRacesCancel covers Harbor exiting at the
-// same moment the context is canceled: select may take either branch, and the
-// tree must be stopped exactly once in both cases.
-func TestSuperviseExitStopsTreeWhenExitRacesCancel(t *testing.T) {
+// TestSuperviseExitRunsStopWhenExitRacesCancel covers Harbor exiting at the
+// same moment the context is canceled: select may take either branch, and stop
+// must run exactly once in both cases. This only verifies that stop is invoked;
+// detached descendants already reparented to init by Harbor's exit are out of
+// reach and remain a documented residual.
+func TestSuperviseExitRunsStopWhenExitRacesCancel(t *testing.T) {
 	for range 200 {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

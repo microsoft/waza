@@ -44,7 +44,10 @@ type procHandle interface {
 // too, then SIGKILLs the group and every process found. Descendants are
 // signaled through identity-checked handles (see openProcess). Processes that
 // were already orphaned away from the Harbor tree before cancellation cannot
-// be identified this way; see the Harbor engine docs.
+// be identified this way, and neither can detached descendants (outside
+// Harbor's group) that outlive Harbor's own exit: the kernel reparents them
+// to init as soon as Harbor exits, even while Harbor is unreaped. This is a
+// documented residual; see the Harbor engine docs.
 func runProcessTree(ctx context.Context, cmd *exec.Cmd) (runErr, treeErr error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return nil }
@@ -66,8 +69,10 @@ func runProcessTree(ctx context.Context, cmd *exec.Cmd) (runErr, treeErr error) 
 // superviseExit waits until Harbor (pid) has exited without reaping it, and
 // runs stop on the tree when the context is canceled. If Harbor exits as the
 // context is canceled, select may pick the exit branch, so cancellation is
-// re-checked afterwards: Harbor is still unreaped, and descendants that left
-// its group must still be stopped.
+// re-checked afterwards and stop still runs while Harbor is unreaped. That
+// stops Harbor's group and any descendants still attached to the tree, but
+// detached descendants were reparented to init when Harbor exited and cannot
+// be found through ppid; they are a documented residual.
 func superviseExit(ctx context.Context, pid int, exited <-chan error, stop func(int) error) error {
 	var waitErr, treeErr error
 	stopped := false
