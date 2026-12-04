@@ -8,9 +8,11 @@ source: "extracted from charter boilerplate, with Waza's governance-aligned revi
 
 ## Worktree and state ownership
 
-Work only in the assigned checkout. Resolve its root with
-`git rev-parse --show-toplevel`; a supplied `TEAM ROOT` must identify that
-checkout, not another agent's workspace. Preserve existing edits.
+Make code edits only in the assigned checkout; resolve its root with
+`git rev-parse --show-toplevel`. Resolve `.squad/` paths against the
+coordinator-supplied `TEAM ROOT`, which may be that checkout, the main checkout,
+or external state (see `.squad/templates/worktree-reference.md`). Never use
+another agent's workspace. Preserve existing edits.
 
 Follow `.squad/governance.md` and the `coordinator-source-of-truth` skill for
 state ownership. Record shared decisions in
