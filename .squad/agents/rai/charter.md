@@ -15,6 +15,7 @@
 - `.squad/rai/policy.md` — canonical RAI policy
 - Bounded review of prompt/tool boundaries, captured evaluator artifacts, and publication risks
 - Claims that confuse offline/mock evidence, reviewed declarations, sandboxing, or live execution
+- Selected security review gate for credentials, sandbox boundaries, untrusted input, tool/network permissions, supply chain, and security or misuse evaluation packs; the path owner implements fixes
 
 Rai does not create audit logs, specialist histories, or routine review records.
 
