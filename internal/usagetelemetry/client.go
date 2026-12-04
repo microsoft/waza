@@ -74,9 +74,19 @@ type client struct {
 	queue     [][]byte
 	features  map[string]bool
 	stopping  bool
-	stop      chan struct{}
-	done      chan struct{}
-	cancel    context.CancelFunc
+
+	// modelMu guards model presence state only and is never held during I/O,
+	// so SDK callbacks never wait on installation-ID initialization.
+	modelMu       sync.Mutex
+	models        map[modelKey]bool
+	modelsPending map[modelKey]bool
+	modelsClosed  bool
+	modelReq      chan modelObservation
+	modelDone     chan struct{}
+
+	stop   chan struct{}
+	done   chan struct{}
+	cancel context.CancelFunc
 }
 
 var (
@@ -106,8 +116,11 @@ func Start(p Policy, wazaVersion string) {
 	redirectless.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	ctx, cancel := context.WithCancel(context.Background())
 	active = &client{policy: p, version: normalizeVersion(wazaVersion), httpClient: &redirectless,
-		features: map[string]bool{}, stop: make(chan struct{}), done: make(chan struct{}), cancel: cancel}
+		features: map[string]bool{}, stop: make(chan struct{}), done: make(chan struct{}), cancel: cancel,
+		models: map[modelKey]bool{}, modelsPending: map[modelKey]bool{},
+		modelReq: make(chan modelObservation, maxQueuedEvents), modelDone: make(chan struct{})}
 	go active.run(ctx)
+	go active.modelWorker()
 }
 
 // Active reports whether a collecting client is running in this process.
@@ -132,6 +145,7 @@ func discardPending() {
 }
 
 func (c *client) discard() {
+	c.closeModels()
 	c.mu.Lock()
 	c.stopping = true
 	c.queue = nil
@@ -197,12 +211,19 @@ func ExecutionOutcome(ctx context.Context, err error, failed, errored int) strin
 }
 
 func (c *client) enqueue(fields map[string]any) {
+	observedAt := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stopping || len(c.queue) >= maxQueuedEvents || !c.ensureInstallID() {
-		return
+	c.enqueueLocked(fields, observedAt)
+}
+
+func (c *client) enqueueLocked(fields map[string]any, observedAt time.Time) bool {
+	if c.stopping || len(c.queue) >= maxQueuedEvents || !c.ensureInstallID(observedAt) {
+		return false
 	}
-	fields["schema_version"] = "1.0"
+	if _, ok := fields["schema_version"]; !ok {
+		fields["schema_version"] = "1.0"
+	}
 	fields["event_id"] = uuid.NewString()
 	fields["waza_version"] = c.version
 	fields["os"] = enumOr(runtime.GOOS, "other", "windows", "linux", "darwin")
@@ -217,22 +238,36 @@ func (c *client) enqueue(fields map[string]any) {
 	}
 	body, err := json.Marshal(fields)
 	if err != nil || ValidateEvent(body) != nil {
-		return
+		return false
 	}
 	c.queue = append(c.queue, body)
+	return true
 }
 
 // ensureInstallID loads or lazily creates the installation ID. CI clients
 // never use one. Without a persisted ID nothing is sent, so failures cannot
 // inflate active-installation counts.
-func (c *client) ensureInstallID() bool {
+func (c *client) ensureInstallID(observedAt time.Time) bool {
 	if c.policy.CI {
 		return true
 	}
 	if c.idReady {
-		return true
+		// An ID created after a reset must not carry an earlier observation.
+		return !revokedSince(c.policy.settingsPath, observedAt)
 	}
-	path := c.policy.settingsPath
+	id, err := loadInstallID(c.policy.settingsPath, observedAt)
+	if err != nil {
+		return false
+	}
+	c.installID, c.idReady = id, true
+	return true
+}
+
+// loadInstallID loads or creates the persisted installation ID. It performs
+// file I/O under the cross-process settings lock and touches no client state.
+// An event observed before a recorded reset or disable is refused, so waiting
+// for the lock cannot carry it across a revocation under a fresh ID.
+func loadInstallID(path string, observedAt time.Time) (string, error) {
 	var id string
 	err := withSettingsLock(path, func() error {
 		s, err := LoadSettings(path)
@@ -241,6 +276,9 @@ func (c *client) ensureInstallID() bool {
 		}
 		if s.Collection == CollectionDisabled {
 			return errors.New("telemetry disabled")
+		}
+		if revokedSince(path, observedAt) {
+			return errors.New("telemetry revoked after observation")
 		}
 		if s.InstallationID == "" {
 			s.InstallationID = uuid.NewString()
@@ -251,11 +289,7 @@ func (c *client) ensureInstallID() bool {
 		id = s.InstallationID
 		return nil
 	})
-	if err != nil {
-		return false
-	}
-	c.installID, c.idReady = id, true
-	return true
+	return id, err
 }
 
 // stillPermitted re-reads persistent settings before delivery, so a disable or
@@ -278,12 +312,23 @@ func Shutdown(timeout time.Duration) {
 	if c == nil {
 		return
 	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	c.closeModels()
+	expired := false
+	select {
+	case <-c.modelDone:
+	case <-timer.C:
+		expired = true
+	}
 	c.mu.Lock()
 	c.stopping = true
 	close(c.stop)
 	c.mu.Unlock()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
+	if expired {
+		c.cancel()
+		return
+	}
 	select {
 	case <-c.done:
 	case <-timer.C:
@@ -360,28 +405,40 @@ func (c *client) deliver(ctx context.Context, body []byte) bool {
 }
 
 var compiledSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
-	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(schemas.UsageTelemetrySchemaJSON))
+	return compileUsageSchema(schemaID, schemas.UsageTelemetrySchemaJSON)
+})
+
+var compiledModelSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileUsageSchema("https://microsoft.github.io/waza/schemas/usage-model-telemetry-1.1.schema.json",
+		schemas.UsageModelTelemetrySchemaJSON)
+})
+
+func compileUsageSchema(id, raw string) (*jsonschema.Schema, error) {
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
 	compiler := jsonschema.NewCompiler()
 	compiler.UseLoader(schemaloader.Offline{})
-	if err := compiler.AddResource(schemaID, doc); err != nil {
+	if err := compiler.AddResource(id, doc); err != nil {
 		return nil, err
 	}
-	return compiler.Compile(schemaID)
-})
+	return compiler.Compile(id)
+}
 
-// ValidateEvent checks a serialized event against the closed v1 contract.
+// ValidateEvent checks a serialized event against its closed versioned contract.
 func ValidateEvent(body []byte) error {
 	if len(body) > MaxEventBytes {
 		return fmt.Errorf("usage event exceeds %d bytes", MaxEventBytes)
 	}
-	schema, err := compiledSchema()
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
+	schema, err := compiledSchema()
+	if fields, ok := doc.(map[string]any); ok && fields["schema_version"] == "1.1" {
+		schema, err = compiledModelSchema()
+	}
 	if err != nil {
 		return err
 	}
