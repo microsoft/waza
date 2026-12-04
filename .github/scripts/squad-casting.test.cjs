@@ -27,7 +27,7 @@ test('all delivered casting mutation procedures point to the paired writer', () 
 });
 
 test('casting procedures publish actual locked SDK transactions', {
-  skip: !process.env.SQUAD_SDK_READER && 'Set SQUAD_SDK_READER to the verified Squad 1.0.0 reader',
+  skip: !process.env.SQUAD_SDK_READER && 'Set SQUAD_SDK_READER to the verified Squad 2.0.0 reader',
 }, async (t) => {
   const { updateCastingPair } = await import(pathToFileURL(path.join(__dirname, 'squad-casting.mjs')).href);
   const reader = path.resolve(process.env.SQUAD_SDK_READER);

@@ -38,9 +38,9 @@
 
 ## Model
 
-- **Preferred:** gpt-6-luna
+- **Preferred:** mai-code-2-flash
 - **Rationale:** Bounded synthesis and reliable mechanical record keeping.
-- **Fallback:** Follow `.squad/model-policy.md`; never escalate routine logging to a premium model.
+- **Fallback:** Follow `.squad/model-policy.md`; never escalate routine logging to a Fusion or premium model.
 
 ## Collaboration
 

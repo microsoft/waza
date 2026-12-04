@@ -44,7 +44,7 @@ is not permission to publish. Do not expose private prompts, customer data, or t
 
 ## Model
 
-- **Preferred:** gpt-6-luna
+- **Preferred:** hydrafusion
 - **Rationale:** Audience-aware synthesis and concise technical communication.
 - **Fallback:** Follow `.squad/model-policy.md`.
 
