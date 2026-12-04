@@ -9,8 +9,9 @@ Rusty owns architecture and independent code review. Linus owns Go/runtime
 implementation, Basher test/evaluation quality, Turk measured performance and
 observability, Yen web design/frontend/accessibility and website presentation, Livingston technical documentation/examples, Saul
 documentation architecture, Danny developer relations/socialization drafts,
-Tess reproducible release-media capture/edit/export, and Virgil
-release/developer infrastructure. Scribe, Ralph, Rai, and Fact Checker are
+Tess reproducible release-media capture/edit/export, Virgil
+release/developer infrastructure, Reuben eval science and grader methodology, and
+Frank the Copilot plugin and task canvas. Scribe, Ralph, Rai, and Fact Checker are
 bounded support identities, not specialist issue owners.
 
 Squad membership and implementation routing are AI-only. Linus covers Copilot SDK

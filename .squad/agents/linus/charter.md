@@ -14,7 +14,7 @@
 
 - Cobra commands in `cmd/waza/`, project discovery/configuration, scaffolding, and registry resolution
 - `internal/execution/`, `internal/orchestration/`, `internal/session/`, and SDK skill/tool policy integration
-- Native graders, scoring, quality, requirements, evidence, assurance, and release-policy implementation
+- Quality, requirements, evidence, assurance, and release-policy implementation; Reuben owns grader, scoring, and judge methodology and code
 - `internal/mcp/`, `internal/jsonrpc/`, `internal/webapi/`, `internal/webserver/`, and storage contracts
 - MCP/CLI mock adapters and private fault/native-snapshot work, without prematurely exposing private APIs
 
