@@ -15,6 +15,8 @@ import (
 var siteFilterPaths = []string{
 	"site/**", "docs/**", "README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json", "go.mod",
 	"cmd/waza/cmd_serve.go",
+	"cmd/waza/cmd_run_harbor.go", "cmd/waza/cmd_run.go", "cmd/waza/cmd_export.go", "cmd/waza/cmd_results_import.go",
+	"examples/harbor-run/**", "examples/harbor-export/**",
 	"internal/embedded/**", "internal/models/outcome.go", "internal/models/schema_version.go",
 	"internal/runneridentity/testdata/**", "internal/runnerunit/testdata/**", "internal/runnerterminal/testdata/**",
 	"schemas/**", "web/package.json", "web/playwright.config.ts",
@@ -30,7 +32,8 @@ var exampleFilterPaths = []string{
 }
 
 var sitePushPaths = []string{
-	"site/**", "docs/**", "examples/interop/**", "README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json",
+	"site/**", "docs/**", "examples/interop/**", "examples/harbor-run/**", "examples/harbor-export/**",
+	"README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json",
 	"cmd/waza/**", "internal/**", "schemas/**", "go.mod", "go.sum", "Makefile", "web/**",
 	".github/workflows/site-ci.yml", ".github/workflows/web-ci.yml", ".github/workflows/docker-ci.yml",
 	".github/workflows/release-qualification.yml", ".github/workflows/publish-runner-reference.yml",

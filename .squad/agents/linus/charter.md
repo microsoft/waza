@@ -39,9 +39,9 @@
 
 ## Model
 
-- **Preferred:** gpt-6.1-sol
+- **Preferred:** hydrafusion
 - **Rationale:** Multi-package Go implementation and runtime reasoning.
-- **Fallback:** Follow `.squad/model-policy.md`; review-only assignments use Terra instead.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
 
 ## Completion Evidence
 

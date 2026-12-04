@@ -169,6 +169,7 @@ config.executor: mock checks only the harness, not agent quality.`,
 	}
 
 	cmd.Flags().StringVar(&contextDir, "context-dir", "", "Context directory for fixtures (default: ./fixtures relative to spec)")
+	addHarborRunFlags(cmd)
 	cmd.Flags().StringVarP(&outputPath, "output", "o", "", "Output JSON file for results")
 	cmd.Flags().StringVar(&outputDir, "output-dir", "", "Directory for structured output; each run creates a UTC-timestamped subdirectory. Mutually exclusive with --output.")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Verbose output with detailed progress")
@@ -679,6 +680,21 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 	if err := checkSpecIsolation(spec); err != nil {
 		return nil, err
 	}
+	if cmd != nil {
+		engine, err := cmd.Flags().GetString("engine")
+		if err != nil {
+			return nil, err
+		}
+		if engine != "" {
+			spec.Config.EngineType = engine
+			if err := spec.Validate(); err != nil {
+				return nil, fmt.Errorf("invalid configuration for --engine %s: %w", engine, err)
+			}
+		}
+		if err := validateHarborRunFlags(cmd, spec.Config.EngineType); err != nil {
+			return nil, err
+		}
+	}
 	resolver, err := registry.NewResolver()
 	if err != nil {
 		return nil, err
@@ -864,6 +880,9 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	if len(spec.Config.SkillPaths) == 0 && (spec.Scenario == "" || strings.TrimSpace(spec.SkillName) != "") {
 		// ie, the user hasn't configured skill paths explicitly
 		spec.Config.SkillPaths = append(spec.Config.SkillPaths, defaultSkills...)
+	}
+	if spec.Config.EngineType == "harbor" {
+		return runHarborModel(cmd, spec, specPath)
 	}
 
 	// Create config with both directories
@@ -1231,6 +1250,10 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	}
 	execution.UpdateOutcomeUsage(outcome, engine)
 
+	return finishRunOutcome(cmd, spec, outcome)
+}
+
+func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models.EvaluationOutcome) (*models.EvaluationOutcome, error) {
 	// Print results based on format
 	switch format {
 	case "github-comment":

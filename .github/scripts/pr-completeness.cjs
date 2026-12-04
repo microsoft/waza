@@ -140,6 +140,7 @@ function applicability(paths) {
     dashboard: all || backend || modules || matches('web', 'examples/runner') ||
       paths.some((file) => /^\.github\/scripts\/ci-evidence[^/]*$/.test(file)),
     site: all || matches('site', 'docs', 'README.md', 'CHANGELOG.md', 'version.txt', 'extension.yaml', 'registry.json', 'go.mod', 'cmd/waza/cmd_serve.go', 'schemas', 'internal/embedded',
+      'cmd/waza/cmd_run_harbor.go', 'cmd/waza/cmd_run.go', 'cmd/waza/cmd_export.go', 'cmd/waza/cmd_results_import.go',
       'internal/models', 'internal/runneridentity/testdata', 'internal/runnerunit/testdata', 'internal/runnerterminal/testdata',
       'examples', 'Makefile', 'web/playwright.config.ts', 'web/package.json', 'web/package-lock.json', 'web/e2e/runner-negotiation.spec.ts',
       'web/e2e/screenshots.spec.ts', 'web/e2e/release-screenshots.spec.ts',

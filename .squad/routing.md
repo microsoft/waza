@@ -19,17 +19,17 @@ How to decide who handles what.
 | Release media / capture / video exports | Tess | Release media, feature screenshots, screen recordings, promo clips, short-form video, media artifact organization |
 | Release / developer infrastructure | Virgil | CI, scripts, installers, embedded assets, Docker, azd packaging, Pages, dependency/toolchain maintenance |
 | Architecture / Design decisions | Rusty | System design, component architecture, API contracts, large refactors |
-| Code review | Rusty | Review all PRs, check quality, suggest improvements |
+| Code review | Rusty | Selected independent code gate (rule 10), check quality, suggest improvements |
 | Scope & priorities | Rusty | What to build next, trade-offs, epic planning |
-| Async issue work (bugs, tests, small features) | @copilot 🤖 | Well-defined tasks matching capability profile |
 
 Choose one accountable specialist, not multiple co-owners. Supporting context can
 come from another member without creating a second implementation assignment.
 Scribe, Ralph, Rai, and Fact Checker are bounded support identities under
 `.squad/governance.md`, not specialist routing destinations.
 
-Before any dispatch, apply `.squad/model-policy.md`. All code-review assignments
-use `gpt-5.6-terra`, even when the selected reviewer's implementation model differs.
+Before any dispatch, apply `.squad/model-policy.md`. Review assignments use
+`mai-code-2` for GPT-authored work, even when the selected reviewer's implementation
+model differs. A reviewer must come from a different model family than the author; for Fusion (mixed-family) or MAI-family authors, family independence is unproven: proceed and disclose that limitation in the review record.
 
 ## Module Ownership
 
@@ -77,7 +77,7 @@ independent native approvals, or the project owner's decision authority.
 
 | Label | Action | Who |
 |-------|--------|-----|
-| `squad` | Triage: analyze issue, evaluate @copilot fit, assign `squad:{member}` label | Rusty (Lead) |
+| `squad` | Triage: analyze issue, assign one `squad:{member}` label | Rusty (Lead) |
 | `squad:rusty` | Pick up issue and complete the work | Rusty |
 | `squad:linus` | Pick up issue and complete the work | Linus |
 | `squad:basher` | Pick up issue and complete the work | Basher |
@@ -88,16 +88,18 @@ independent native approvals, or the project owner's decision authority.
 | `squad:danny` | Own a demo, adoption, feedback, or draft socialization task | Danny |
 | `squad:tess` | Own release-media preparation; capture only after the documented readiness gate | Tess |
 | `squad:virgil` | Own build, release, packaging, or developer infrastructure | Virgil |
-| `squad:copilot` | Assign to @copilot for autonomous work (if enabled) | @copilot 🤖 |
 
 ### How Issue Assignment Works
 
-1. When a GitHub issue gets the `squad` label, **Rusty (Lead)** triages it — analyzing content, evaluating @copilot's capability profile, assigning the right `squad:{member}` label, and commenting with triage notes.
-2. **@copilot evaluation:** Rusty checks if the issue matches @copilot's capability profile (🟢 good fit / 🟡 needs review / 🔴 not suitable). If it's a good fit, Rusty may route to `squad:copilot` instead of a squad member.
-3. When a `squad:{member}` label is applied, that member picks up the issue in their next session.
-4. When `squad:copilot` is applied and auto-assign is enabled, `@copilot` is assigned on the issue and picks it up autonomously.
-5. Members can reassign by removing their label and adding another member's label.
-6. The `squad` label is the "inbox" — untriaged issues waiting for Rusty's review.
+1. When a GitHub issue gets the `squad` label, **Rusty (Lead)** triages it — analyzing content, assigning the right `squad:{member}` label, and commenting with triage notes.
+2. When a `squad:{member}` label is applied, that member picks up the issue in their next session.
+3. Members can reassign by removing their label and adding another member's label.
+4. The `squad` label is the "inbox" — untriaged issues waiting for Rusty's review.
+
+The @copilot coding agent is not a Squad member. Triage never routes to it, and
+the heartbeat, label-sync and issue-assignment workflows never create
+`squad:copilot` or assign the coding agent. Historical `squad:copilot` issues and
+labels are preserved; retriage them to a specialist when work resumes.
 
 Release-media issues use `squad:tess` for AI ownership, not a human GitHub
 assignee. The label is not a readiness signal or permission to capture/publish.
@@ -105,16 +107,6 @@ Ralph and dispatched agents must honor the task's unresolved readiness checklist
 Use [the release-media process](../docs/RELEASE-MEDIA.md) for every release.
 Danny owns narrative, storyboards, hooks, scripts and caption copy; Tess owns
 actual capture, editing, caption timing and exports. Virgil verifies release scope.
-
-### Lead Triage Guidance for @copilot
-
-When triaging, Rusty should ask:
-
-1. **Is this well-defined?** Clear title, reproduction steps or acceptance criteria, bounded scope → likely 🟢
-2. **Does it follow existing patterns?** Adding a test, fixing a known bug, updating a dependency → likely 🟢
-3. **Does it need design judgment?** Architecture, API design, UX decisions → likely 🔴
-4. **Is it security-sensitive?** Auth, encryption, access control → always 🔴
-5. **Is it medium complexity with specs?** Feature with clear requirements, refactoring with tests → likely 🟡
 
 ## Rules
 
@@ -125,7 +117,7 @@ When triaging, Rusty should ask:
 5. **"Team, ..." requests coordination, not an unlimited fan-out.** Identify owners and dependencies first; avoid duplicate work.
 6. **Test planning follows scope.** Bring Basher in for concrete acceptance/test-design needs, not speculative downstream work.
 7. **Issue-labeled work** — when a `squad:{member}` label is applied to an issue, route to that member. Rusty handles all `squad` (base label) triage.
-8. **@copilot routing** — when evaluating issues, check @copilot's capability profile in `team.md`. Route 🟢 good-fit tasks to `squad:copilot`. Flag 🟡 needs-review tasks for PR review. Keep 🔴 not-suitable tasks with squad members.
+8. **No coding-agent routing** — @copilot is not a member or routing destination; route every issue to one AI specialist.
 9. **Documentation impact** — Changes to CLI, internal contracts, schemas, and dashboard UX must assess documentation impact using the matrix below. Saul owns that assessment; Livingston writes technical updates. Do not automatically add another mandatory reviewer.
 10. **Selected gate** — Use one independent gate for ordinary work under `.squad/governance.md`. Saul normally gates documentation; Rusty normally gates code. Authors never self-approve.
 11. **Publication is separate** — Danny drafts, Tess prepares media, and Virgil prepares releases. None publishes, uploads, posts, tags, merges, or incurs paid eval usage without the applicable explicit authorization.

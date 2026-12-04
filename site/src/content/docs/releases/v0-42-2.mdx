@@ -1,24 +1,19 @@
 ---
-title: "Waza v0.42.2 candidate: patch release in preparation"
-description: An unpublished, unqualified draft of the v0.42.2 patch release notes.
+title: "Waza v0.42.2: responder, trace and partial-grade fixes"
+description: Patch release notes for Waza v0.42.2, with publication evidence and verification limits.
 ---
 
-**Candidate draft: not published, qualified or tagged.** Waza v0.42.2 has not
-been released. This page describes fixes already merged to `main` and the
-responder changes in [PR #1155](https://github.com/microsoft/waza/pull/1155);
-it does not claim that the candidate has shipped. The final scope, source
-frontier and publication evidence will be recorded after the release blockers
-tracked in [#1140](https://github.com/microsoft/waza/issues/1140) are resolved.
-Until then, the current published release is
-[v0.42.1](../v0-42-1/); see the
-[release and download reference](../../reference/releases/).
+**Published December 2, 2026.** Waza v0.42.2 is the current published
+standalone release; see the
+[release and download reference](../../reference/releases/). Release tracking
+is in [#1140](https://github.com/microsoft/waza/issues/1140).
 
 Waza v0.42.2 is a patch release that follows [v0.42.1](../v0-42-1/). It does
 not add a new evaluation mode or bump the results writer version. It adds one
 optional results `1.9` field, `partial_validations`, and changes the shape of
 opt-in OpenTelemetry traces; see the notes below.
 
-## Fixes merged to `main`
+## Fixes
 
 - **Completed grader results are kept as unscored partial evidence**
   ([#1114](https://github.com/microsoft/waza/issues/1114),
@@ -79,7 +74,7 @@ opt-in OpenTelemetry traces; see the notes below.
   not a guarantee that every child is identified or reaped. Windows and macOS
   behavior is unchanged.
 
-## Candidate responder restrictions
+## Responder restrictions
 
 [PR #1155](https://github.com/microsoft/waza/pull/1155) restricts adaptive
 responder sessions to `responder_reply`, `responder_stop` and
@@ -92,8 +87,23 @@ contain categorical call metadata, not answer text or call IDs. See the
 
 A bounded Windows comparison of the [#1123](https://github.com/microsoft/waza/issues/1123)
 fixture reproduced empty replies without the allowlist. It does not establish
-the root cause, and verification of the original fixture on the final candidate
-remains pending.
+the root cause.
+
+Before publication, as verification of the merged source
+`0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f` completed at about 23:00 UTC on
+December 1, 2026, the unmodified #1123 fixture ran exactly three times in sequence, with paid model use and no
+retries. In all three runs the responder was clean, stopped after one
+follow-up, and recorded zero rejected decision calls, with zero task errors.
+The fixture's original `text` grader (`contains_cs: BLUE`) failed in all three
+runs because the actor answered `Blue.`, so each run exited with code `1`. Each
+run also logged one `Session not found` warning when reading final usage and
+used the session-event usage fallback. This is pre-publication source
+verification, not an evaluation of the published v0.42.2 binaries.
+
+This is a bounded, partial mitigation of the responder behavior. It is not a
+full fixture pass or a proven root cause, and
+[#1123](https://github.com/microsoft/waza/issues/1123) remains open; see the
+[recorded evidence](https://github.com/microsoft/waza/issues/1123#issuecomment-7328647527).
 
 ## Development and release tooling
 
@@ -125,12 +135,43 @@ CLI:
   [PR #1158](https://github.com/microsoft/waza/pull/1158),
   [PR #1159](https://github.com/microsoft/waza/pull/1159)).
 
+## Publication record
+
+- The qualified and published source frontier is tag commit
+  `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`. Candidate qualification run
+  [46764254715](https://github.com/microsoft/waza/actions/runs/46764254715)
+  succeeded.
+- Publication run
+  [46772608601](https://github.com/microsoft/waza/actions/runs/46772608601)
+  published the [standalone release](https://github.com/microsoft/waza/releases/tag/v0.42.2),
+  the runner image (`sha256:dd66a469327aea7c1013edfaaa93bd8fb71939b4d376c61da13df641f5b54734`) and the
+  [azd extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.2).
+  It qualified the tag again and succeeded on its first attempt, without
+  reruns. The standalone release has 22 assets; every binary's source sidecar
+  names the tag commit and its checksum verifies. The extension release has
+  seven assets: six platform archives and `release-provenance.txt`.
+- [release-sync PR #1172](https://github.com/microsoft/waza/pull/1172) is the
+  verified generated registry handoff, opened manually after the Actions token
+  could not create it. The workflow's registry-sync verifier accepted it;
+  follow-up commits aligned the registry guidance and release test, and it was
+  squash-merged to `main` as
+  [`5d6bd9cd`](https://github.com/microsoft/waza/commit/5d6bd9cd143b33109bae7131d569f9a86c22b149). Pages
+  [run 46780429663](https://github.com/microsoft/waza/actions/runs/46780429663)
+  deployed the site from the tagged source.
+- Report-only native smoke of the published bytes passed for all six
+  standalone CLI platforms and for the azd extension on linux/amd64,
+  darwin/arm64 and windows/amd64. It does not establish execution for
+  extension platforms that were not smoked.
+
+Checksums and provenance establish the identity of the published bytes, not
+their execution. The published v0.42.2 binaries have no recorded authenticated
+evaluation. The #1123 fixture result above is pre-publication verification of
+the merged source, not evidence about the published binaries.
+
 ## Source scope
 
-This draft covers candidate changes since v0.42.1. The final merged source
-frontier and comparison will be recorded after the remaining candidate changes
-merge; neither merged source nor this draft is evidence of qualification or
-publication. See the [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md)
-for the change history.
+This release covers changes since v0.42.1 through tag commit `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`;
+see the [source comparison](https://github.com/microsoft/waza/compare/v0.42.1..0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f)
+and the [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md).
 
 Read [Waza v0.42.1](../v0-42-1/) for the preceding release.

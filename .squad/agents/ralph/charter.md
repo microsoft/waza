@@ -25,7 +25,7 @@
 
 ## Model
 
-- **Preferred:** gpt-6-luna
+- **Preferred:** mai-code-2-flash
 - **Rationale:** Bounded triage and status synthesis, without premium implementation work.
 - **Fallback:** Follow `.squad/model-policy.md`.
 

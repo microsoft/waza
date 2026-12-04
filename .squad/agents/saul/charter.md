@@ -38,9 +38,9 @@
 
 ## Model
 
-- **Preferred:** gpt-6-luna
-- **Rationale:** Cross-document synthesis, information architecture, and editorial review.
-- **Fallback:** Follow `.squad/model-policy.md`; code-review assignments use Terra.
+- **Preferred:** hydrafusion
+- **Rationale:** Cross-document synthesis and information architecture; editorial review assignments use the review model.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
 
 ## Completion Evidence
 

@@ -38,9 +38,9 @@
 
 ## Model
 
-- **Preferred:** gpt-6.1-sol
+- **Preferred:** hydrafusion
 - **Rationale:** Test implementation, adversarial edge cases, and cross-surface regression design.
-- **Fallback:** Follow `.squad/model-policy.md`; code reviews use Terra.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
 
 ## Completion Evidence
 

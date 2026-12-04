@@ -25,15 +25,18 @@ native approvals, or change Shayne Boyer's project-owner/requester role.
 Historical decisions and member records remain intact.
 
 [Governance](.squad/governance.md) gives each task one accountable owner and a
-bounded independent gate. [Model policy](.squad/model-policy.md) applies GPT-first
-role assignments and pins code-review passes to GPT-5.6 Terra. The config does not
+bounded independent gate. [Model policy](.squad/model-policy.md) assigns Copilot Fusion
+(`hydrafusion`, or `hydrafusion-max` for Rusty and Turk) to authoring roles,
+`mai-code-2-flash` to Scribe and Ralph, and pins review passes to MAI Code 2
+(`mai-code-2`). Fusion may route to any family, so reviews disclose that family
+independence is unproven rather than claiming it. The config does not
 override a host that cannot select per-agent models or grant access to a model.
 Danny drafts announcements; publishing still requires explicit approval.
 
 Every release has a [gated media task](docs/RELEASE-MEDIA.md), created or reused
-at a manual release-checklist checkpoint. Tess uses `gpt-6.1-sol` for capture and
-exports; Danny uses `gpt-6-luna` for narrative and copy; independent technical
-review uses `gpt-5.6-terra`. Actual footage waits for verified readiness. These
+at a manual release-checklist checkpoint. Tess uses `hydrafusion` for capture and
+exports; Danny uses `hydrafusion` for narrative and copy; independent technical
+review uses `mai-code-2`. Actual footage waits for verified readiness. These
 are role-fit preferences, not proof of runtime enforcement or benchmark rankings;
 the process neither auto-creates issues nor authorizes publication.
 
@@ -43,8 +46,8 @@ Use the pinned CLI rather than assuming a shared/global `squad` installation is
 current. Node.js 22.5 or newer is required.
 
 ```bash
-npm exec --yes --package=@bradygaster/squad-cli@1.0.0 -- squad doctor
-npm exec --yes --package=@bradygaster/squad-cli@1.0.0 -- squad health --json
+npm exec --yes --package=@bradygaster/squad-cli@2.0.0 -- squad doctor
+npm exec --yes --package=@bradygaster/squad-cli@2.0.0 -- squad health --json
 node --test .github/scripts/ralph-triage.test.cjs
 node --test .github/scripts/squad-state.test.cjs
 node --test .github/scripts/squad-worktree.test.cjs
@@ -52,9 +55,23 @@ node --test .github/scripts/squad-casting.test.cjs .github/scripts/squad-triage.
 node --test .github/scripts/squad-governance.test.cjs
 ```
 
-The coordinator and managed templates are Squad 1.0.0; `.mcp.json` pins the same
+The coordinator and managed templates are Squad 2.0.0; `.mcp.json` pins the same
 package for `squad_state`. The repository has no new root Node application or
 global CLI installation requirement.
+
+The 2.0.0 upgrade merged the managed coordinator, its template, the managed
+skills, and `.squad/templates/` while keeping the Waza overrides below. It
+rejected the upgrader's generic Coding Agent block in contributor instructions,
+generated workflow stubs and an extra `squad-ci.yml`, and Rai audit-trail
+persistence. In Squad 2.0, `squad_state_write` rejects static team files
+(`team.md`, `routing.md`, `config.json`, charters, templates, skills) and casting
+files; change them on the source branch, and change casting only through the
+locked helper in [casting transactions](.squad/casting-transactions.md).
+
+The Copilot coding agent (`@copilot`) is not a Squad member. Triage, the
+issue-assignment workflow, Ralph's heartbeat, and label sync never create
+`squad:copilot`, route to it, or assign it. Historical issues and labels remain
+untouched, and the product's Copilot SDK runtime is unaffected.
 
 ## Upgrade without losing Waza configuration
 
@@ -63,7 +80,7 @@ a GitHub tag alone does not prove the corresponding npm package exists.
 Preview with the chosen package version, for example:
 
 ```bash
-npm exec --yes --package=@bradygaster/squad-cli@1.0.0 -- squad upgrade --dry-run
+npm exec --yes --package=@bradygaster/squad-cli@2.0.0 -- squad upgrade --dry-run
 ```
 
 Before applying an upgrade, preserve user-owned state and inspect the proposed
@@ -89,37 +106,27 @@ checks all specialist routes, ambiguous/duplicate matches, and public/Enterprise
 The active `issues:labeled` handler in `.github/workflows/squad-triage.yml` now
 calls `.github/scripts/squad-triage.cjs`, which uses that same shared router.
 This is the deliberate exception to preserving the eleven existing customized
-workflows unchanged; the other ten remain unchanged. It fixes substring routing
+workflows unchanged. The coding-agent removal also edited the heartbeat,
+issue-assignment and label-sync workflows; the other seven remain unchanged. It fixes substring routing
 such as `ui` inside `Build Docker image`, which must route to Virgil, not Yen.
 Actual workflow-script tests retain the event/label gate, existing-owner labels,
-coding-agent capability/assignment opt-in, review warning, and API-failure guards.
+and API-failure guards, and prove that former coding-agent work (bug fixes, tests,
+dependency updates) routes only to specialists even when a stale roster still lists
+`@copilot` or a `## Coding Agent` section. Workflow-source checks reject
+`squad:copilot`, coding-agent assignment, and its token in the Squad workflows.
 Fallback and ambiguous matches use the handler's already-resolved team lead,
 including a Coordinator, rather than a second Lead/Architect-only lookup.
-Coding-agent routing reads the actual `### Capabilities` profile: bold multiline
-tiers and inline comma-separated keywords are supported with LF or CRLF.
-Bullet text and its leading task subjects supply keywords; short task names
-such as `bug fix` remain supported through simple word/plural normalization.
-Red-tier parenthetical examples are also exclusion keywords: `auth`, `encryption`
-and `access control` block coding-agent routing even alongside `bug fix`.
-Unsuitable matches win over review matches, which win over good-fit matches.
-Commas inside parentheses do not split tier entries. Parenthetical
-examples or qualifying `with`/`following` prose in positive tiers do not grant
-standalone eligibility (for example, `acceptance criteria`); unbalanced
-or nested parentheses fail closed instead of dropping exclusions. The same
-rules apply to inline and multiline profiles and preserve base task subjects.
-This remains keyword routing, not proof of semantic eligibility. Missing,
-empty, malformed or duplicate tiers disable coding-agent routing and assignment
-with a diagnostic; there are no hardcoded default capability lists.
+This remains keyword routing, not proof of semantic eligibility.
 The generic router can still parse human roster rows, but Waza's active roster
-and policy configure AI targets only; do not add human fallback rows. Assigning
-`copilot` still requires explicit opt-in and no existing assignee. Existing
-human assignees are left untouched. Real-roster workflow tests exercise
-every declared bullet and both ambiguous-requirements/multi-system exclusions.
+and policy configure AI targets only; do not add human fallback rows.
+Existing human assignees are left untouched.
 On Ubuntu and native Windows it also checks role-model agreement and a real Git
 `core.autocrlf=true` checkout: the hash-bound casting files must stay LF while a
-control file converts to CRLF. CI fetches the integrity-pinned SDK 1.0.0 tarball
+control file converts to CRLF. CI fetches the integrity-pinned SDK 2.0.0 tarball
 without installing dependencies or executing package scripts, then uses its real
-`readCastingRegistryPair` reader to accept the checkout and reject CRLF corruption.
+`readCastingRegistryPair` reader to accept the checkout and reject content
+corruption. Squad 2.0's reader treats Git's CRLF conversion of casting JSON as
+equivalent to LF, but Waza keeps the LF rules so raw-byte hashes stay stable.
 For the same SDK check locally, set `SQUAD_SDK_READER` to that package's
 `dist/casting/durable-registry.js`; without it the SDK-dependent checks report
 skips. CI configures the real reader and requires zero skips, including in the
@@ -127,7 +134,7 @@ linked-worktree child suite.
 Preserve the casting LF rules in `.gitattributes` and do not regenerate the commit
 manifest merely to accommodate checkout line-ending conversion.
 The worktree regression creates an isolated repository and a genuine linked Git
-worktree, then runs the original 31 triage/state checks plus the paired-mutation
+worktree, then runs the triage/state checks plus the paired-mutation
 and actual-workflow-handler regressions there, including the SDK checks when
 configured. Both CI platforms run it. Test scratch directories are bounded
 under the actual checkout root and cleaned afterward; `.git` may be a file, not
@@ -154,13 +161,6 @@ procedure preserve that distinction. The decision-only spawn does not write logs
 specialist histories or durable health reports; it returns its merge result to the
 Coordinator. Backend-aware archival safety remains a separate Coordinator responsibility.
 Preserve these boundaries and their positive/negative source regressions on upgrade.
-
-Production routing also retains specific red-tier subjects before `needing` or
-`requiring` clauses, so abbreviated ambiguous-requirements and multi-system-integration
-requests cannot become Copilot good-fit assignments. Generic one-word subjects such as
-`Changes` are not derived as exclusions, and positive-tier explanations never grant eligibility.
-Handler regressions cover abbreviated titles/bodies, inline/multiline profiles, both
-line endings and assignment settings, plus ordinary bug-fix and generic-subject controls.
 
 Managed help/menu invocation has a project correction too: the `Squad` coordinator
 agent is distinct from the installed `squad` menu skill. Slash invocation is host-dependent;

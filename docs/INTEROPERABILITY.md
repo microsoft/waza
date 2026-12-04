@@ -7,6 +7,9 @@ same native subset back into an AgentV assertion. This is partial work toward
 [#789](https://github.com/microsoft/waza/issues/789), not completion of that issue.
 The bounded assertion adapter is included in standalone v0.40.0.
 
+Harbor job **results** (not tasks or suites) can be converted to waza results
+JSON with `waza results import harbor`; see the CLI reference.
+
 ## Verified sources and distinct roles
 
 The following pins identify the reviewed artifacts, not compatibility with
