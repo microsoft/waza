@@ -26,6 +26,64 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBenchmarkModelTelemetryObservedActorAndJudge(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"),
+		[]byte("id: synthetic\nname: synthetic\ninputs:\n  prompt: synthetic\n"), 0o600))
+	var mu sync.Mutex
+	var pairs []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var event struct {
+			Event string `json:"event"`
+			Model string `json:"model"`
+			Role  string `json:"model_role"`
+		}
+		if json.NewDecoder(r.Body).Decode(&event) == nil && event.Event == "model_used" {
+			mu.Lock()
+			pairs = append(pairs, event.Role+":"+event.Model)
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(usagetelemetry.OverrideActivationForTesting(server.URL, server.Client(), true, false))
+	usagetelemetry.Start(usagetelemetry.Resolve(usagetelemetry.Inputs{Getenv: func(string) string { return "" },
+		SettingsPath: filepath.Join(dir, "telemetry.json"), WorkDir: dir}), "1.2.3")
+	t.Cleanup(func() { usagetelemetry.Shutdown(0) })
+	client := &copilotfake.Client{Send: func(cfg *copilot.CreateSessionOptions, _ copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+		model := "gpt-4.1"
+		for _, tool := range cfg.Tools.Definitions {
+			if tool.Name == "set_waza_grade_pass" {
+				model = "claude-sonnet-4.5"
+				_, err := tool.Handler(copilot.ToolInvocation{Arguments: map[string]any{"description": "synthetic", "reason": "met"}})
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		return []copilot.SessionEvent{
+			{Data: &copilot.AssistantTurnStartData{}},
+			{Data: &copilot.AssistantUsageData{Model: model}},
+			{Data: &copilot.AssistantMessageData{Content: "synthetic"}},
+		}, nil
+	}}
+	spec := &models.EvalSpec{SpecIdentity: models.SpecIdentity{Name: "synthetic"},
+		Config: models.Config{EngineType: "copilot-sdk", ModelID: "configured-actor", TrialsPerTask: 1, TimeoutSec: 30},
+		Tasks:  []string{"task.yaml"},
+		Graders: []models.GraderConfig{{Identifier: "judge", Kind: models.GraderKindPrompt,
+			Parameters: models.PromptGraderParameters{Prompt: "synthetic", Model: "configured-judge"}}},
+	}
+	outcome, err := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), client.Engine()).RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Len(t, outcome.TestOutcomes, 1)
+	require.Equal(t, models.StatusPassed, outcome.TestOutcomes[0].Status)
+	require.EqualValues(t, 2, client.Creates.Load(), "actor and judge must both execute")
+	usagetelemetry.Shutdown(5 * time.Second)
+	mu.Lock()
+	defer mu.Unlock()
+	require.ElementsMatch(t, []string{"actor:gpt-4.1", "judge:claude-sonnet-4.5"}, pairs)
+}
+
 func TestBenchmarkUsageCountsExecutedTasks(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"first", "second"} {

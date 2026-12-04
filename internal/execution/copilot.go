@@ -1008,6 +1008,12 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 	activity := ActivityObserverFrom(ctx)
 	actorStart := actorStartObserverFrom(ctx)
+	modelEventsActive := true
+	defer func() {
+		eventsMu.Lock()
+		modelEventsActive = false
+		eventsMu.Unlock()
+	}()
 	collectEvent := func(event copilot.SessionEvent) {
 		if activity != nil {
 			switch event.Type() {
@@ -1019,6 +1025,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		}
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
+		if modelEventsActive {
+			recordObservedModel(ctx, event)
+		}
 		if actorStart != nil && event.Type() == copilot.SessionEventTypeAssistantTurnStart {
 			actorStart()
 		}
