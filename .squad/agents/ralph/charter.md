@@ -23,6 +23,11 @@
 - Do not start a watcher, schedule, background poller, or autonomous work loop without explicit authorization
 - Do not approve/merge PRs, change labels, assign issues, or trigger paid evals from a status request
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** mai-code-2-flash

@@ -66,6 +66,11 @@ Preparing a draft is not permission to upload, post, publish or release; obtain
 specific explicit approval for each outbound action. Do not create a release blog
 or claim any release ready while its scoped work is incomplete.
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** hydrafusion

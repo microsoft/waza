@@ -855,6 +855,13 @@ type receiptJob struct {
 	guard  string
 }
 
+func receiptCheckoutDepth(family string) string {
+	if family == "lint" {
+		return "0"
+	}
+	return "2"
+}
+
 func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) error {
 	units := spec.units
 	label := family + "/" + strings.Join(units, ",")
@@ -1082,6 +1089,7 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			source = normalizeWorkflowLineEndings(source)
 			check := func(source []byte) error {
 				for _, job := range workflow.jobs {
 					family := workflow.family
@@ -1109,6 +1117,7 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 				{"path: ${{ runner.temp }}/pr-completeness-receipt", "path: ${{ runner.temp }}/unrelated/steps.json #"},
 				{"id: checkout", "id: unrecorded_checkout"},
 				{"fetch-depth: 2", "fetch-depth: 1"},
+				{"fetch-depth: 2", "fetch-depth: 0"},
 			}
 			if workflow.family == "site" {
 				mutations = append(mutations,
@@ -1116,6 +1125,10 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 						old         string
 						replacement string
 					}{"          lfs: true\n          fetch-depth: 2", "          lfs: true\n          fetch-depth: 1"},
+					struct {
+						old         string
+						replacement string
+					}{"          lfs: true\n          fetch-depth: 2", "          lfs: true\n          fetch-depth: 0"},
 					struct {
 						old         string
 						replacement string

@@ -234,6 +234,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
+          fetch-depth: 0
 
       - name: Require exact source
         run: |
@@ -264,6 +265,8 @@ jobs:
         run: bash .github/scripts/lint_test.sh
 
       - name: Verify pinned configuration and run golangci-lint
+        env:
+          LINT_BASELINE_MODE: release
         run: bash .github/scripts/lint.sh
 
   complete:

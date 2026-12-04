@@ -36,6 +36,11 @@
 
 **If I review others' work:** Never — Scribe doesn't review, only records
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** mai-code-2-flash

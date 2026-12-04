@@ -17,6 +17,7 @@
 - UX for runs, comparisons, trajectories, evidence, live activity, assurance, and release reports
 - Responsive layout, keyboard navigation, semantic HTML, contrast, and honest loading/error/empty states
 - Website presentation in `site/src/components/`, `site/src/pages/`, and `site/src/styles/`: landing/product pages, theming, and redesign work. Livingston and Saul own docs content; Virgil owns Pages deployment
+- Web lint rules and UI screenshot evidence
 
 ## How I Work
 
@@ -35,6 +36,11 @@
 (Saul), product architecture (Rusty), release deployment (Virgil), or public campaigns (Danny).
 
 **When I'm unsure:** Ask for the intended user decision and the actual evidence behind the view.
+
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
 
 ## Model
 

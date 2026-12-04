@@ -35,6 +35,11 @@
 
 **If I review others' work:** I check for clarity, completeness, and accuracy. I'll rewrite unclear explanations.
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** hydrafusion

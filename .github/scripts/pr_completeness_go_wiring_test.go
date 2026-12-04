@@ -24,6 +24,9 @@ var goReceiptSteps = map[string][]string{
 func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...string) error {
 	ids := map[string]releaseStep{}
 	var receipt, upload *releaseStep
+	sourceCheckout := false
+	baselineHistory := false
+	lintContext := false
 	for i, step := range job.Steps {
 		if step.ID != "" {
 			if _, duplicate := ids[step.ID]; duplicate {
@@ -37,6 +40,31 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		if step.Name == "Upload PR completeness receipt" {
 			upload = &job.Steps[i]
 		}
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			sourceCheckout = step.With["fetch-depth"] == receiptCheckoutDepth(label)
+		}
+		if step.Name == "Prepare lint baseline history" &&
+			step.Env["LINT_EVENT_NAME"] == "${{ github.event_name }}" &&
+			step.Env["LINT_EVENT_BEFORE"] == "${{ github.event.before }}" &&
+			step.Env["LINT_BASE_REF"] == "${{ github.base_ref }}" &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "$LINT_BASE_REF:refs/remotes/origin/$LINT_BASE_REF"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "$LINT_EVENT_BEFORE"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "main:refs/remotes/origin/main"`) {
+			baselineHistory = true
+		}
+		if step.Name == "Verify configuration and run golangci-lint" &&
+			step.Env["LINT_EVENT_NAME"] == "${{ github.event_name }}" &&
+			step.Env["LINT_EVENT_BEFORE"] == "${{ github.event.before }}" &&
+			step.Env["LINT_BASE_REF"] == "${{ github.base_ref }}" {
+			lintContext = true
+		}
+	}
+	if label == "lint" {
+		if !sourceCheckout || !baselineHistory || !lintContext {
+			return fmt.Errorf("%s must fetch full history and pass the event-specific lint baseline", label)
+		}
+	} else if !sourceCheckout {
+		return fmt.Errorf("%s must fetch both merge parents", label)
 	}
 	for _, contract := range contracts {
 		for _, id := range goReceiptSteps[contract] {
@@ -152,6 +180,12 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		old, replacement  string
 	}{
 		{old: "        id: lint_controls\n"},
+		{old: "          fetch-depth: 0\n\n      - name: Prepare lint baseline history", replacement: "          fetch-depth: 2\n\n      - name: Prepare lint baseline history"},
+		{old: "      - name: Prepare lint baseline history\n"},
+		{old: "          LINT_EVENT_BEFORE: ${{ github.event.before }}", replacement: "          LINT_EVENT_BEFORE: ${{ github.sha }}"},
+		{old: `git fetch --no-tags origin "$LINT_EVENT_BEFORE"`},
+		{old: `git fetch --no-tags origin "main:refs/remotes/origin/main"`},
+		{old: "          fetch-depth: 2", replacement: "          fetch-depth: 0"},
 		{old: "        id: integration\n"},
 		{old: "        id: requirements\n"},
 		{native: true, old: "        id: discovery_controls\n"},
