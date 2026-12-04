@@ -51,9 +51,10 @@ func discoverSkillsWithReporter(directories []string, skipChild func(string) boo
 		if err != nil {
 			continue
 		}
-		var directAgent string
+		hasDirectAgent := false
 		for _, entry := range entries {
 			if !entry.IsDir() && skill.IsAgentFile(entry.Name()) {
+				hasDirectAgent = true
 				agentPath := filepath.Join(dir, entry.Name())
 				agentName, err := parseAgentNameWithReader(agentPath, readFile)
 				if err != nil {
@@ -65,10 +66,12 @@ func discoverSkillsWithReporter(directories []string, skipChild func(string) boo
 				}
 				if agentName != "" {
 					discovered[agentName] = agentPath
-					directAgent = agentName
 				}
 				break // only one agent per directory
 			}
+		}
+		if hasDirectAgent {
+			continue
 		}
 
 		// Collection directories expose ordinary child skills at the same depth
@@ -83,11 +86,19 @@ func discoverSkillsWithReporter(directories []string, skipChild func(string) boo
 				continue
 			}
 			path := filepath.Join(child, "SKILL.md")
-			info, err := os.Lstat(path)
-			if err != nil || !info.Mode().IsRegular() {
+			info, err := os.Stat(path)
+			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			skillName, err := parseSkillNameWithReader(path, readFile)
+			if err == nil && !info.Mode().IsRegular() {
+				err = fmt.Errorf("skill definition %q is not a regular file", path)
+			}
+			var skillName string
+			if err != nil {
+				err = &definitionReadError{path: path, err: err}
+			} else {
+				skillName, err = parseSkillNameWithReader(path, readFile)
+			}
 			if err != nil {
 				if warn == nil {
 					return nil, fmt.Errorf("parsing skill definition: %w", err)
@@ -95,7 +106,7 @@ func discoverSkillsWithReporter(directories []string, skipChild func(string) boo
 				warn(path, err)
 				continue
 			}
-			if skillName != "" && skillName != directAgent {
+			if skillName != "" {
 				discovered[skillName] = path
 			}
 		}
