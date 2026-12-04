@@ -16,7 +16,7 @@
 - Frontend contracts in `web/src/api/`, `web/src/hooks/`, and `web/src/types/`
 - UX for runs, comparisons, trajectories, evidence, live activity, assurance, and release reports
 - Responsive layout, keyboard navigation, semantic HTML, contrast, and honest loading/error/empty states
-- Site presentation changes with Saul; Virgil owns deployment infrastructure
+- Website presentation in `site/src/components/`, `site/src/pages/`, and `site/src/styles/`: landing/product pages, theming, and redesign work. Livingston and Saul own docs content; Virgil owns Pages deployment
 
 ## How I Work
 

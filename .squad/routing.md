@@ -11,10 +11,12 @@ How to decide who handles what.
 | Mock / private native / fault adapters | Linus | `internal/commandmock/`, `internal/mcpmock/`, `internal/faultfixture/`, `internal/faultsequence/`, `internal/nativesnapshot/` |
 | Backend APIs / storage / release policy | Linus | `internal/webapi/`, `internal/webserver/`, `internal/mcp/`, `internal/jsonrpc/`, `internal/storage/`, `internal/releasepolicy/` |
 | Frontend / web design / React / accessibility | Yen | `web/src/`, dashboard views, real-vs-demo Lab states, responsive/keyboard interaction |
+| Website presentation / marketing pages | Yen | `site/src/components/`, `site/src/pages/`, `site/src/styles/`, landing and product pages, site theming, website redesign |
 | Testing / QA / evaluation quality | Basher | Go tests, unit tests, integration tests, CLI isolation, compatibility corpus, schema/reader preservation, Playwright, false-acceptance coverage |
 | Technical documentation / examples | Livingston | README, `docs/`, `site/src/content/docs/`, `examples/`, usage skills, technical release notes |
 | Documentation architecture / review | Saul | Navigation, terminology, style, reference accuracy, documentation impact |
 | Go performance / reliability analysis | Turk | Reproducible profiles/benchmarks, allocation, contention, cancellation, capture/storage scaling |
+| Observability / telemetry | Turk | `internal/telemetry/`, `internal/usagetelemetry/`, `internal/executiontelemetry/`, OpenTelemetry tracing, usage telemetry, diagnostics |
 | Developer relations / socialization | Danny | DevRel, demo narratives, adoption journeys, draft announcements/social copy, community feedback |
 | Release media / capture / video exports | Tess | Release media, feature screenshots, screen recordings, promo clips, short-form video, media artifact organization |
 | Release / developer infrastructure | Virgil | CI, scripts, installers, embedded assets, Docker, azd packaging, Pages, dependency/toolchain maintenance |
@@ -26,6 +28,11 @@ Choose one accountable specialist, not multiple co-owners. Supporting context ca
 come from another member without creating a second implementation assignment.
 Scribe, Ralph, Rai, and Fact Checker are bounded support identities under
 `.squad/governance.md`, not specialist routing destinations.
+
+Security work is implemented by the specialist who owns the affected path. When a
+change touches credentials, sandboxing, untrusted input, tool or network
+permissions, supply chain, or security/misuse evaluation packs, the coordinator
+selects Rai as the security review gate.
 
 Before any dispatch, apply `.squad/model-policy.md`. Review assignments use
 `mai-code-2` for GPT-authored work, even when the selected reviewer's implementation
@@ -41,7 +48,14 @@ model differs. A reviewer must come from a different model family than the autho
 | `web/src/` | Yen | Linus |
 | `web/e2e/` | Basher | Yen |
 | `site/src/content/docs/` | Livingston | Saul |
+| `site/src/components/` | Yen | Saul |
+| `site/src/pages/` | Yen | Saul |
+| `site/src/styles/` | Yen | Saul |
 | `site/e2e/` | Basher | Saul |
+| `internal/telemetry/` | Turk | Linus |
+| `internal/usagetelemetry/` | Turk | Linus |
+| `internal/executiontelemetry/` | Turk | Linus |
+| `.adc-sdk/` | Virgil | Linus |
 | `.github/workflows/` | Virgil | Basher |
 | `.github/scripts/` | Virgil | Basher |
 | `internal/embedded/` | Virgil | Linus |
@@ -53,6 +67,7 @@ model differs. A reviewer must come from a different model family than the autho
 | `README.md` | Livingston | Saul |
 | `examples/` | Livingston | Basher |
 | `skills/` | Livingston | Linus |
+| `waza-runner/` | Livingston | Linus |
 | `DEMO-SCRIPT.md` | Danny | Livingston |
 | `docs/DEMO-GUIDE.md` | Danny | Livingston |
 | `docs/RELEASE-MEDIA.md` | Tess | Livingston |
@@ -83,8 +98,8 @@ independent native approvals, or the project owner's decision authority.
 | `squad:basher` | Pick up issue and complete the work | Basher |
 | `squad:livingston` | Pick up issue and complete the work | Livingston |
 | `squad:saul` | Pick up issue and complete the work | Saul |
-| `squad:turk` | Investigate the bounded performance/reliability question | Turk |
-| `squad:yen` | Own frontend implementation, design, or accessibility | Yen |
+| `squad:turk` | Investigate the bounded performance/reliability question, or own observability/telemetry work | Turk |
+| `squad:yen` | Own dashboard or website frontend implementation, design, or accessibility | Yen |
 | `squad:danny` | Own a demo, adoption, feedback, or draft socialization task | Danny |
 | `squad:tess` | Own release-media preparation; capture only after the documented readiness gate | Tess |
 | `squad:virgil` | Own build, release, packaging, or developer infrastructure | Virgil |
