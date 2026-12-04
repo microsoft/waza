@@ -5,6 +5,10 @@
 .squad/orchestration-log/** merge=union
 # Set the default behavior, in case people don't have core.autocrlf set.
 * text=auto
+# Harbor verifier scripts and exact-byte snapshot/golden fixtures target Linux.
+examples/harbor-export/** text eol=lf
+examples/harbor-run/** text eol=lf
+internal/harbor/testdata/** text eol=lf
 # Shared release admission is executed directly by Bash on every test host.
 .github/scripts/release_version_check.sh text eol=lf
 # Squad commits hash these exact bytes; Windows checkout must retain LF.

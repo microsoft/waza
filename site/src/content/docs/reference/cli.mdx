@@ -110,6 +110,103 @@ references, capability/dependency plans, and offline limitations.
 
 ## waza run
 
+### Harbor engine
+
+See the [Harbor integration guide](../../guides/harbor/) for prerequisites,
+copyable export/run/import examples, and the grader support matrix.
+
+`--engine harbor` (or `config.executor: harbor`) executes one exported dataset
+as one Harbor job, then imports its evidence using the original eval's graders.
+Install the optional CLI with `uv tool install harbor`, put its executable on
+`PATH`, and start Docker for the default sandbox. Other Harbor providers, such
+as Daytona, require their own configuration and credentials.
+
+```bash
+waza run eval.yaml --engine harbor --agent copilot-cli --model gpt-5.3-codex \
+  --sandbox docker --n-concurrent 2 --output results.json
+```
+
+| Harbor flag | Default | Description |
+|---|---|---|
+| `--engine` | eval executor | Override with `harbor`, `copilot-sdk`, or `mock`. |
+| `--agent` | `copilot-cli` | Any installed Harbor agent, including `oracle`. |
+| `--sandbox` | `docker` | Harbor environment provider, forwarded as `harbor run --env`. |
+| `--n-concurrent` | `1` | Positive concurrent trial count; otherwise eval `parallel`/`workers` apply when set. |
+| `--agent-env` | none | Repeatable host variable **name**, never a value; forwarded as `NAME=${NAME}`. |
+| `--verifier-binary` | current executable on Linux | Static Linux waza binary built from the same revision. Required on Windows/macOS. |
+| `--harbor-timeout` | `1h` | Overall job deadline, including builds, setup, agent execution and verification. |
+| `--harbor-output-file` | none | Workspace-relative output file for in-container text/JSON/diff graders. |
+| `--harbor-solutions-dir` | none | Directory containing `<task-id>/solve.sh` for oracle checks. |
+
+Use `--trials N` for Harbor attempts per task. `config.timeout_seconds` and task
+overrides remain Harbor's per-task agent/verifier limits. On Windows PowerShell,
+build the verifier with `$env:CGO_ENABLED='0'; $env:GOOS='linux';
+$env:GOARCH='amd64'; go build -tags copilot_no_inprocess -buildmode=exe -o waza-linux ./cmd/waza`, then restore those
+environment variables before building native tools.
+Linux defaults to the current executable only if it is static. Standard
+repository builds use `copilot_no_inprocess`; custom builds with the SDK's
+in-process FFI enabled must supply a separate tagged verifier too.
+
+Credential values stay in the inherited environment. For Copilot, set
+`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN` before running; Harbor
+handles its agent's authentication. Explicit `--agent-env NAME` uses Harbor's
+environment-template mechanism for other agent variables. Waza never echoes
+child stdout/stderr (even in verbose mode). Treat retained Harbor artifacts as
+sensitive; `--keep-workspace` preserves their location for troubleshooting.
+Without that flag, shutdown removes both dataset and job artifacts.
+
+For a credential-free Docker check from a source checkout:
+
+```bash
+waza run examples/harbor-run/eval.yaml --agent oracle \
+  --harbor-solutions-dir examples/harbor-run/solutions \
+  --verifier-binary ./waza-linux --output oracle-results.json
+```
+
+`oracle` checks the harness and verifier, not model quality. Results retain the
+normal waza JSON schema: `config.engine_type: harbor`, observed
+`metadata.harbor` agent/model/sandbox, and requested `metadata.harbor_request`.
+Reporters and output directories work as with native runs. Complete grading
+failures retain results with nonzero exits; importable partial jobs are saved
+with an operational-error exit. Cancellation kills Harbor's whole process tree:
+on Windows Harbor runs in a Job Object that terminates every descendant; on
+Linux and macOS waza stops Harbor's process group and any descendants that left
+it (for example via `setsid`), then kills them. Harbor is not reaped until those
+signals are sent, and each descendant is identified by PID plus start time
+(pinned with a pidfd on Linux, re-checked before every signal on macOS), so a
+reused PID never receives a signal. On Unix, a process that was already
+orphaned away from Harbor's tree before cancellation cannot be traced, and
+neither can a detached descendant that outlives Harbor's own exit (for example
+when Harbor exits just as the run is canceled): the kernel reparents it to init
+when Harbor exits. Other Unix
+platforms refuse to run the Harbor engine.
+Docker containers are owned by the Docker daemon, not Harbor's process tree, so
+containers from an interrupted trial can keep running; remove them with
+`docker compose -p <trial_name>__env down` or
+`docker ps --filter label=com.docker.compose.project`. Remote sandbox providers
+remain responsible for their own cleanup. Harbor trial exception messages can
+echo provider responses or credentials, so results record only the exception
+type; inspect the job directory (`--keep-workspace`) for the full message.
+The importer rejects a trial directory whose name differs from its
+`trial_name`, so a copied trial cannot stand in for a missing attempt.
+When the job deadline expires but the parent run is still active, completed
+trial evidence is imported and saved as partial evidence with an error exit.
+Workspace skill defaults and locked grader expansions are retained across
+export/import, and required skill declarations are checked before execution.
+Offline preflight recognizes Harbor but leaves installation, static verifier,
+credentials and sandbox readiness unresolved; it does not launch these tools.
+
+The batch engine does not use native per-prompt scheduling or double-grade
+tasks. Native task/tag filters, cache, snapshots, baseline, trigger suites,
+session logging, native retries/fail-fast, eval/task first-event watchdogs and OTel flags are rejected rather
+than ignored. Export also rejects unsupported mocks, hooks, repositories,
+multi-turn tasks and other native-only semantics. Supported grader evidence
+follows the [Harbor fidelity matrix](https://github.com/microsoft/waza/blob/main/docs/design/harbor-atif-fidelity.md);
+unavailable evidence is unsupported, never a fabricated pass or failure.
+Prompt judging is not started implicitly. Product telemetry records Harbor
+under the existing aggregate `live` execution mode; no agent, sandbox,
+credential or model fields are added to the closed telemetry contract.
+
 Run an evaluation benchmark.
 
 ```bash
@@ -1421,6 +1518,51 @@ waza results compare run-id-1 run-id-2 --format json
 |------|-------------|
 | `--format` | Output format: `table` or `json` (default: `table`) |
 
+### waza results import harbor
+
+Convert a Harbor job directory into waza results JSON so Harbor runs work with the dashboard, `waza compare`, and baselines.
+
+```bash
+waza results import harbor jobs/my-job -o results/harbor.json
+waza results import harbor jobs/my-job --dataset harbor-dataset --skip-unsupported
+waza results import harbor jobs/my-job --eval eval.yaml --judge-model gpt-4o
+```
+
+Each Harbor trial becomes one run of its task:
+
+- **Verifier rewards** in the trial's `result.json` become grader results with `details.source: harbor_verifier`. A reward without a matching waza grader is recorded with type `harbor_reward`.
+- **ATIF trajectories** in `agent/trajectory.json` (ATIF v1.0–v1.8) become the transcript, tool events, final output, and skill invocations. Tool results are joined by `source_call_id`, and Copilot `report_intent` calls are dropped to match native runs.
+- **Usage** comes from the trial's `agent_result` first, then ATIF `final_metrics`, then complete per-step metrics. Sources are never summed.
+- **Transcript graders** (`action_sequence`, `behavior`, `tool_constraint`, `tool_calls`, `skill_invocation`, `text`, `json_schema`, and `prompt`) run on the host against the imported evidence. Deferred `program` graders also run there when you opt in (see below).
+- **Tags**: Harbor version, agent, model, sandbox type, and skill digests from the job lock are written to `metadata.harbor`, along with per-trial verifier rewards, cost, and exception types. Exception messages are withheld because they can contain provider responses or credentials; read them from the job directory. Each trial directory name must match its `trial_name`, and duplicate trials are rejected.
+
+Grader configuration comes from `--eval` or `--dataset` (the dataset written by `waza export harbor`). Task paths recorded in the job lock are provenance only and are never read. Without either flag, only verifier rewards are imported and a warning is printed.
+
+A grader is **unsupported** when the imported evidence cannot grade it honestly: `trigger` graders, workspace graders (`code`, `file`, `diff`) without a verifier reward, `program` graders without a verifier reward when neither `--eval` nor `--programs-dir` is given, graders on trials with no trajectory or multi-step results, output-dependent graders (`text`, `json_schema`, `prompt`, `program`) and task output expectations when the trajectory has no usable agent text, `skill_invocation` with no recorded invocation, with observed invocations that do not already satisfy `required_skills`, or with absence/exactness checks (`forbidden_skills`, `exact_match`, `allow_extra: false`) because Harbor trajectories may omit skill events, `behavior` limits without usage or duration, and `prompt` graders that are pairwise, continue the session, use `evidence_context`, or have no `--judge-model`. Unsupported graders make the run an error; `--skip-unsupported` lists them in `metadata.harbor.skipped_graders` instead. For multi-step trials, usage, cost, and agent duration are summed from Harbor's `step_results` only when every step reports them, and per-step rewards appear in `metadata.harbor.trials[].step_rewards`.
+
+**Program graders.** `waza export harbor` defers `program` graders unless you pass `--filesystem-programs`, because they may read the actor output or transcript. Program graders the verifier scored keep their verifier reward. Deferred ones execute local commands, so they run on the host only when you opt in with `--eval` (relative commands and file arguments resolve against the eval directory) or `--programs-dir`. They receive the imported final output on stdin and the transcript context file through `WAZA_GRADING_CONTEXT`. `WAZA_WORKSPACE_DIR` is an empty temporary directory, because Harbor does not capture the agent workspace; programs that inspect workspace files belong in the verifier.
+
+The importer reads only regular files under the job directory and never writes absolute paths or trial URIs into the results; host paths in program grader output, including absolute commands and arguments outside the programs directory, are reduced to relative paths or basenames.
+
+Imports flag their own gaps instead of guessing:
+
+- A trajectory with no steps is treated as missing. Converter-synthesized ATIF steps (orphan tool results and unparsed Copilot events) are kept in the transcript as system events but never count as the prompt, agent output, turns, or usage. Failed `Skill` calls do not count as skill invocations, and tool results without a success flag stay in the transcript as progress events (counted in `metadata.harbor.trials[].tool_events_omitted`).
+- Cached tokens are reported only when every counted step reports them.
+- If the job planned more trials (`n_total_trials`) than the directory contains, the import warns and sets `metadata.harbor.incomplete` and `expected_trials`.
+- A grader that reports an operational error (for example, a program that fails to launch, or a `text` grader with an invalid pattern) makes the run an error, not a failure. LLM judge usage is recorded in the run's `grader_sessions`.
+- Export metadata and eval schemas are decoded offline, so external `$ref` schemas are never fetched. A `json_schema` grader's `schema_file` must be a relative path that resolves to a regular file inside `--programs-dir` (or the eval directory); absolute paths, traversal, and symlinks that leave that directory mark the grader unsupported. `golden: true` is preserved for `--dataset` imports.
+
+#### Flags
+
+| Flag | Description |
+|------|-------------|
+| `--eval <path>` | Original `eval.yaml` that supplies grader configuration |
+| `--dataset <dir>` | Exported Harbor dataset directory containing `waza-export.json` metadata |
+| `-o, --output <file>` | Write results JSON to this file (default: stdout) |
+| `--skip-unsupported` | Record unsupported graders as skipped instead of failing the run |
+| `--judge-model <model>` | Model for `prompt` graders; enables host-side judging of the imported output |
+| `--programs-dir <dir>` | Run `program` graders on the host, resolving relative commands and file arguments against this directory (default with `--eval`: the eval directory) |
+
 ## waza cache
 
 Manage evaluation result cache.
@@ -1654,6 +1796,133 @@ operational, canceled, notice-I/O, output or root-close failure exits 2. A nonni
 partial report is output even when the API also returns an error. Cleanup uses
 cooperative deadlines, not forced join. Version-1.1 inspection is explicit and
 does not certify server isolation, current evidence or human identity.
+
+## waza export harbor
+
+For an end-to-end walkthrough, see [Harbor Integration](../../guides/harbor/).
+
+Compile a single-turn eval into a [Harbor dataset](https://docs.harborframework.com/tasks/overview).
+Each active task becomes `instruction.md`, `task.toml`, `environment/Dockerfile`,
+`tests/test.sh`, and versioned `waza-export.json` metadata. Local skills are copied
+under `/skills/<directory-name>` and discovered through `environment.skills_dir`.
+This uses Harbor's native skill discovery rather than waza's SDK system-prompt
+injection; it does not promise identical agent behavior.
+
+```bash
+waza export harbor examples/harbor-export/eval.yaml --out ./harbor-tasks \
+  --output-file report.json --filesystem-programs --solutions-dir examples/harbor-export/solutions
+harbor run --path ./harbor-tasks -a oracle
+harbor run --path ./harbor-tasks -a copilot-cli
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--out` | Required | New dataset directory; existing paths are rejected |
+| `--context-dir` | Task `context_dir`, then eval-adjacent `fixtures/` | Fixtures copied into `/app` |
+| `--verifier-binary` | Current executable | Static Linux amd64/arm64 waza executable from the same revision |
+| `--output-file` | Unset | Workspace-relative artifact used as output by text, JSON-schema and script graders |
+| `--solutions-dir` | Unset | Copy reference solutions from `<directory>/<task-id>/solve.sh` and supporting files |
+| `--filesystem-programs` | `false` | Confirm program graders require no actor output or trajectory/tool context |
+
+The verifier executable must implement `waza grade harbor`. On Linux the current
+binary must be statically linked. Windows/macOS callers must supply a Linux
+cross-build (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags copilot_no_inprocess -o waza-linux
+./cmd/waza`, with environment assignments adapted to the shell). The Dockerfile
+selects the binary's Linux architecture. No Go toolchain is needed in the dataset.
+The base image includes Bash, Python 3, Node.js and Git; additional dependencies
+for custom program graders must be installed in the generated image.
+Harbor 0.27 uses `--path` rather than the older proposed `--tasks` spelling;
+its task loader validates configuration (there is no `harbor task lint` command).
+
+### Grading and isolation
+
+The verifier runs `file` and `diff` graders against a private regular-file copy of
+the task workspace. Symlinked submissions and special files (including FIFOs)
+fail explicitly; workspace reads are root-confined while capturing the copy.
+Program graders normally receive actor output and trajectory context, so they
+are deferred unless the author explicitly selects `--filesystem-programs`.
+That opt-in runs them with filesystem state and no actor transcript context.
+`code` (inline script) graders require explicit `--output-file` selection;
+without it they are deferred instead of grading an empty actor response.
+Scripts must only depend on filesystem state and,
+when selected, the output artifact; there is no transcript or session context.
+Text and JSON-schema graders run only with `--output-file`; otherwise they are
+deferred. `skill_invocation`, `behavior`, `tool_constraint`, `action_sequence`,
+`prompt`, `tool_calls` and other trajectory-dependent checks are deferred with
+warnings. Output expectations are also preserved for host-side grading.
+
+Harbor uploads `tests/` after the agent finishes. The verifier binary, grader
+definitions, schema files, diff snapshots and detected local program/script
+dependencies live there, not in the agent image. Relative program arguments
+that name existing eval-relative files are copied and rebased; indirect imports,
+external tools, and computed paths remain the task author's responsibility.
+Bundled dependencies must use relative paths within the eval directory; absolute,
+traversing and symlinked assets are rejected. Dependencies beneath the fixture
+directory are rejected to prevent expected answers appearing in the agent image.
+This includes sources materialized through `inputs.context.fixture`, whether the
+source is a directory or a single file.
+Private dependency identities are also checked when copying fixtures and skills,
+so hardlinked aliases cannot publish verifier-only bytes in the agent image.
+Context fixtures accept regular files only and are copied before `inputs.files`,
+so explicitly supplied files override matching context-fixture paths as in native execution.
+The skill directory is copied verbatim; do not put private grader inputs in it.
+Fixture/skill/resource symlinks are unsupported. Sources are never modified,
+and each task gets its own independent fixture copy.
+Task-level skill directories override eval-level directories, including explicit
+empty scenario overrides. Publication reserves a new destination exclusively
+after staging and quarantines the directory under a private random sibling name
+before identity-checked failure cleanup. A competing replacement is preserved.
+The output parent directory must not be writable by untrusted concurrent processes.
+`skill_directories: [none]` disables skill
+discovery and copying, including for skill-free control tasks.
+
+`/logs/verifier/reward.json` contains one numeric key per executed grader and
+`aggregate`, their weighted mean (unset/nonpositive weights mean 1). The name
+`aggregate` is reserved; duplicate grader names fail export. If all graders are
+deferred, `aggregate` is 0, not a successful verdict. Operational grader errors
+return nonzero and do not leave a reward file. Ordinary failed checks yield
+numeric scores. Partial filesystem rewards are not a complete waza evaluation.
+
+CSV tasks, multi-turn prompts/responders, checkpoints, hooks, mocks, MCP server
+configuration, git resources, baseline comparisons, adversarial packs, task
+requirements, instruction files and workdir/skill-routing overrides are rejected
+rather than silently dropped.
+
+### Export metadata v1
+
+The optional task field `filesystem_programs: true` records the explicit program
+grader projection opt-in; its absence means program graders must remain deferred.
+
+`waza-export.json` at dataset root contains `schema_version: 1`, `source_eval`
+(input path with forward slashes), `skill`, `eval_yaml` (captured source),
+`tasks` (task-ID directory names), `graders: []` and `deferred_graders: []`.
+The original source path is provenance, not a portable runtime dependency.
+
+Each task has the same metadata at both `<task>/waza-export.json` and
+`<task>/tests/waza-export.json`, adding `task_id`, `source_task` (eval-relative),
+`task_yaml` (captured source) and optional `output_file` (workspace-relative).
+Task manifests omit `tasks`. `graders` contains executed grader definitions using
+eval YAML keys (`name`, `type`, optional `weight`, `config`), with dependency
+paths rewritten under `/tests/assets/`. `deferred_graders` contains
+`{"grader": <original definition>, "reason": "<explanation>"}` entries.
+An `_expectations` entry of type `expectations` records output expectations;
+their original YAML fields remain authoritative in `task_yaml`.
+Consumers must reject unsupported `schema_version` values and not interpret
+empty/partial filesystem rewards as all deferred checks passing.
+
+### waza grade harbor
+
+The generated `tests/test.sh` invokes this verifier, disabling usage telemetry
+and update checks inside the task:
+
+```bash
+waza --no-telemetry --no-update-check grade harbor /tests/waza-export.json \
+  --workspace /app --reward /logs/verifier/reward.json
+```
+
+`--workspace` defaults to `/app`; `--reward` defaults to the Harbor verifier reward
+path. Unlike saved-result `waza grade`, this subcommand requires no `--results`
+file and never invokes an agent or judge model.
 
 ## waza grade
 

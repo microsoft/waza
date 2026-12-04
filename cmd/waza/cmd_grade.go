@@ -79,6 +79,7 @@ Example:
 	cmd.Flags().StringVarP(&outputPath, "output", "o", "", "write full EvaluationOutcome JSON to file (grading results merged with the original task outcomes)")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "verbose output")
 	_ = cmd.MarkFlagRequired("results")
+	cmd.AddCommand(newHarborGradeCommand())
 
 	return cmd
 }

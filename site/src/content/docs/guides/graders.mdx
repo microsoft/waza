@@ -1618,6 +1618,9 @@ graders:
 
 ## Best practices
 
+Running through Harbor? Use the [Harbor grader support matrix](../harbor/#grader-support-matrix)
+to choose in-sandbox workspace verification versus host-side ATIF grading.
+
 1. **Start simple** — Begin with `keyword` or `regex` graders, then add stricter graders as you identify failure modes.
 2. **Layer your checks** — Combine output graders (`regex`, `keyword`) with workspace graders (`file`, `diff`) and behavior graders for comprehensive coverage.
 3. **Use descriptive names** — `checks_auth_flow` beats `grader1`. Names appear in the dashboard and CLI output.

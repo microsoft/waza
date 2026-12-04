@@ -272,9 +272,16 @@ the absence of transient edits or external side effects.
 
 ### All Commands
 
+For optional containerized execution, see the
+[Harbor integration guide](https://microsoft.github.io/waza/guides/harbor/).
+
 ```bash
 # Build
 make build
+
+# Run through optional Harbor (install: uv tool install harbor; Docker required)
+# Windows/macOS: also pass --verifier-binary <static-Linux-waza-from-this-revision>
+waza run eval.yaml --engine harbor --agent copilot-cli --model gpt-5.3-codex --sandbox docker --n-concurrent 2 -o results.json
 
 # Initialize a project workspace
 waza init [directory]
@@ -338,6 +345,12 @@ waza run examples/code-explainer/eval.yaml --context-dir examples/code-explainer
 
 # Grade output from a previous `waza run --output results.json ...`
 waza grade eval.yaml --results results.json
+
+# Export a single-turn eval as a Harbor dataset (static Linux waza verifier)
+waza export harbor eval.yaml --out ./harbor-tasks
+
+# Import Harbor job rewards and supported ATIF evidence
+waza results import harbor jobs/my-job --dataset ./harbor-tasks -o harbor-results.json
 
 # Compare results across models
 waza compare results-gpt4.json results-sonnet.json
@@ -1721,6 +1734,72 @@ waza results compare run-20250226-001 run-20250226-002
 # Output as JSON for further processing
 waza results compare run-20250226-001 run-20250226-002 --format json
 ```
+
+#### `waza results import harbor <job-dir>`
+
+Convert a [Harbor](https://github.com/harbor-framework/harbor) job directory into waza results JSON so Harbor runs work with the dashboard, `waza compare`, and baselines. Each Harbor trial becomes a run of its task.
+
+- Verifier rewards from each trial's `verifier_result.rewards` become grader results.
+- ATIF trajectories (`agent/trajectory.json`, ATIF v1.0–v1.8) become the run transcript, tool calls, and skill invocations. Transcript graders (`action_sequence`, `behavior`, `tool_constraint`, `tool_calls`, `skill_invocation`, `text`, `json_schema`, and `prompt` with `--judge-model`) run on the host.
+- Grader configuration comes from `--eval` or `--dataset` (the dataset written by `waza export harbor`). Task paths recorded in the job lock are provenance only and are never read.
+- Agent, model, sandbox, Harbor version, and skill digests are recorded under `metadata.harbor`.
+
+Graders an imported trial cannot support, such as `trigger`, workspace graders without a verifier reward, `prompt` with `continue_session`, or `behavior` limits without usage evidence, are reported as unsupported and make the run an error. `--skip-unsupported` records them in `metadata.harbor.skipped_graders` instead.
+
+`program` graders that the Harbor verifier did not score (the default unless exported with `--filesystem-programs`) execute local commands, so they run on the host only with `--eval` (relative paths resolve against the eval directory) or `--programs-dir`. They get the imported output on stdin, the transcript context file, and an empty `WAZA_WORKSPACE_DIR`, because Harbor does not capture the agent workspace.
+
+| Flag | Description |
+|------|-------------|
+| `--eval <path>` | Original `eval.yaml` that supplies grader configuration |
+| `--dataset <dir>` | Exported Harbor dataset directory containing `waza-export.json` metadata |
+| `-o, --output <file>` | Write results JSON to this file (default: stdout) |
+| `--skip-unsupported` | Record unsupported graders as skipped instead of failing the run |
+| `--judge-model <model>` | Model for `prompt` graders; enables host-side judging of the imported output |
+| `--programs-dir <dir>` | Run `program` graders on the host, resolving relative commands and file arguments against this directory (default with `--eval`: the eval directory) |
+
+```bash
+waza results import harbor jobs/my-job --dataset harbor-dataset -o results/harbor.json
+waza compare results/native.json results/harbor.json
+```
+
+### `waza export harbor <eval.yaml>`
+
+See the [Harbor integration guide](https://microsoft.github.io/waza/guides/harbor/)
+for setup, an oracle smoke check, `harbor run --skill`, import, and grader coverage.
+
+Compile single-turn tasks, fixtures and skills into a self-contained Harbor
+dataset. Filesystem graders produce labeled rewards; trajectory-only graders
+are deferred with warnings and preserved in versioned `waza-export.json`
+metadata for host-side grading. Text/JSON-schema graders require an explicit
+`--output-file` artifact, otherwise they are deferred too. Inline code graders
+also require that explicit output projection rather than silently grading an
+empty actor response.
+Program graders are deferred unless `--filesystem-programs` explicitly confirms
+they do not require actor output or transcript/tool context.
+
+```bash
+waza export harbor examples/harbor-export/eval.yaml --out ./harbor-tasks \
+  --output-file report.json --filesystem-programs --solutions-dir examples/harbor-export/solutions
+harbor run --path ./harbor-tasks -a oracle
+harbor run --path ./harbor-tasks -a copilot-cli
+```
+
+Linux uses the current static executable as the verifier. On Windows/macOS,
+cross-compile this revision with `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags copilot_no_inprocess
+-o waza-linux ./cmd/waza` (set environment variables using your shell's syntax),
+then pass `--verifier-binary ./waza-linux`. The dataset needs neither Go nor waza
+on the execution host. Use `--context-dir` to override task/eval fixtures.
+Unsupported execution features fail explicitly, existing output is never
+replaced, and fixtures are copied rather than modified.
+The output parent directory must not be writable by untrusted concurrent processes.
+Keep verifier dependency files inside the eval directory but outside fixtures
+and skills. Verification grades a private regular-file copy of the workspace;
+symlinked and special-file submissions fail explicitly.
+
+See the [CLI reference](https://microsoft.github.io/waza/reference/cli/#waza-export-harbor)
+for flags, metadata fields and compatibility limits. This is a task-format
+conversion to Harbor's native skill discovery, not identical Copilot SDK prompt
+injection or a complete waza verdict from filesystem rewards alone.
 
 ### `waza grade <eval.yaml>`
 

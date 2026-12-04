@@ -289,9 +289,10 @@
           "type": "string",
           "enum": [
             "copilot-sdk",
-            "mock"
+            "mock",
+            "harbor"
           ],
-          "description": "Execution engine to use. 'copilot-sdk' for real evaluations, 'mock' for testing."
+          "description": "Execution engine: copilot-sdk for native evaluations, mock for harness testing, harbor for optional container/cloud batch execution. Configure the Harbor agent and sandbox with waza run flags."
         },
         "workspace_capture": {
           "type": "string",

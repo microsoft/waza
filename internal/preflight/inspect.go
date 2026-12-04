@@ -316,6 +316,11 @@ func inspectCapabilities(r *Report, spec *models.EvalSpec) {
 			"Verify runtime readiness explicitly outside preflight; do not treat a success message as external-state evidence.")
 	case "mock":
 		meaning = "Deterministic harness only; not evidence of agent quality or live side effects."
+	case "harbor":
+		meaning = "Static implementation supports Harbor batch execution; provider isolation and runtime availability are not verified."
+		r.add("runtime.availability", Unresolved, r.Source, "", "",
+			"Harbor installation, static Linux verifier, agent/model credentials and sandbox provider readiness are not checked offline.",
+			"Install the optional Harbor CLI, build a same-revision static verifier and verify provider/agent readiness explicitly before running.")
 	default:
 		state = Unsupported
 		meaning = "Executor is not implemented by this reader."
@@ -570,8 +575,12 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 	}
 	if spec.SkillsDisabledForTask(task.SkillPaths) {
 		paths = nil
+		message := "Resolved configuration requests disabled skill discovery; execution uses native SDK EnableSkills=false."
+		if spec.Config.EngineType == "harbor" {
+			message = "Resolved configuration selects no skill files for export; Harbor agent skill discovery is not verified."
+		}
 		r.add("skills.discovery_disabled", Verified, source, task.TestID, "",
-			"Resolved configuration requests disabled skill discovery; execution uses native SDK EnableSkills=false.",
+			message,
 			"Static intent only; preflight does not initialize a session or verify runtime discovery.")
 	}
 	paths = utils.ResolvePaths(paths, base)

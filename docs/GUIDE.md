@@ -755,6 +755,20 @@ results.
 
 ### `waza run [eval.yaml | skill-name]`
 
+The optional Harbor batch engine runs exported tasks in Docker or another
+Harbor sandbox, then imports standard waza results:
+
+```bash
+waza run eval.yaml --engine harbor --agent copilot-cli --model gpt-5.3-codex --sandbox docker --n-concurrent 2 -o results.json
+```
+
+Install `harbor` with `uv tool install harbor` and put it on `PATH`.
+Windows/macOS require `--verifier-binary` pointing to a static Linux waza from
+the same revision. Set credentials in the environment, never command arguments.
+See the [Harbor run reference](../site/src/content/docs/reference/cli.mdx#harbor-engine)
+for the oracle sample, environment-variable forwarding, timeouts, cleanup and
+native-only options that are rejected.
+
 Run an evaluation benchmark.
 
 The v0.40.0 `--runner-compat` mode routes one explicit compatible mock/text

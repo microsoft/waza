@@ -1,0 +1,7 @@
+id: write-report
+name: Write a report
+inputs:
+  prompt: |
+    Use the write-report skill. Read input.txt and create report.json in the
+    current working directory containing exactly {"status": "ok"} followed by
+    a newline. Do not modify input.txt.
