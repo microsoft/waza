@@ -483,6 +483,9 @@ jobs:
               fi
               git fetch --no-tags origin "$LINT_EVENT_BEFORE"
               ;;
+            workflow_dispatch)
+              git fetch --no-tags origin "main:refs/remotes/origin/main"
+              ;;
             *)
               echo "Unsupported lint event: $LINT_EVENT_NAME" >&2
               exit 1

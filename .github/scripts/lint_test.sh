@@ -23,10 +23,19 @@ case "$name" in
         if [ "$CASE" = main-push-missing-before ]; then exit 1; fi
         if [ "$CASE" = main-push-baseline-head ]; then printf '%s\n' "$head"; else printf '%s\n' "$before"; fi
         ;;
-      "rev-parse --verify refs/remotes/origin/main^{commit}") printf '%s\n' "$base" ;;
-      "merge-base $head $base") printf '%s\n' "$base" ;;
+      "rev-parse --verify refs/remotes/origin/main^{commit}")
+        if [ "$CASE" = workflow-dispatch-missing-origin-main ]; then exit 1; fi
+        printf '%s\n' "$base"
+        ;;
+      "merge-base $head $base")
+        if [ "$CASE" = workflow-dispatch-main ] || [ "$CASE" = workflow-dispatch-root ]; then
+          printf '%s\n' "$head"
+        else
+          printf '%s\n' "$base"
+        fi
+        ;;
       "rev-parse --verify $head^")
-        if [ "$CASE" = release-shallow ]; then exit 1; fi
+        if [ "$CASE" = release-shallow ] || [ "$CASE" = workflow-dispatch-root ]; then exit 1; fi
         printf '%s\n' "$tag"
         ;;
       "merge-base --is-ancestor $base $head"|"merge-base --is-ancestor $before $head"|"merge-base --is-ancestor $tag $head")
@@ -52,7 +61,8 @@ case "$name" in
         ;;
       run)
         case "$CASE" in
-          pull-request) baseline="$base" ;;
+          pull-request|workflow-dispatch-feature) baseline="$base" ;;
+          workflow-dispatch-main) baseline="$tag" ;;
           release-ready) baseline="$tag" ;;
           *) baseline="$before" ;;
         esac
@@ -90,6 +100,7 @@ while IFS='|' read -r scenario expected_status expected_calls; do
   baseline_mode=event
   case "$scenario" in
     pull-request) event_name=pull_request; base_ref=main ;;
+    workflow-dispatch-*) event_name=workflow_dispatch; event_before= ;;
     main-push-zero-before) event_before=0000000000000000000000000000000000000000 ;;
     release-ready|release-shallow) baseline_mode=release; event_name=; event_before= ;;
   esac
@@ -108,6 +119,12 @@ while IFS='|' read -r scenario expected_status expected_calls; do
     echo "$scenario: expected $expected_status/$expected_calls, got $status/$calls" >&2
     exit 1
   fi
+  if [ "$event_name" = workflow_dispatch ] && [ "$status" -eq 0 ] &&
+    ! grep -Fq "new-issues-only check against baseline" "$test_dir/output"; then
+    cat "$test_dir/output" >&2
+    echo "$scenario: missing new-issues-only baseline message" >&2
+    exit 1
+  fi
   remaining="$(find "$test_dir/tmp" -mindepth 1 -print)"
   if [ -n "$remaining" ]; then
     echo "$scenario: schema temporary file was not cleaned up: $remaining" >&2
@@ -117,6 +134,10 @@ while IFS='|' read -r scenario expected_status expected_calls; do
 done <<'EOF'
 main-push-valid-before|0|golangci-lint,git,git,git,curl,sha256sum,golangci-lint,golangci-lint
 pull-request|0|golangci-lint,git,git,git,git,curl,sha256sum,golangci-lint,golangci-lint
+workflow-dispatch-feature|0|golangci-lint,git,git,git,git,curl,sha256sum,golangci-lint,golangci-lint
+workflow-dispatch-main|0|golangci-lint,git,git,git,git,git,curl,sha256sum,golangci-lint,golangci-lint
+workflow-dispatch-missing-origin-main|1|golangci-lint,git,git
+workflow-dispatch-root|1|golangci-lint,git,git,git,git
 release-ready|0|golangci-lint,git,git,git,curl,sha256sum,golangci-lint,golangci-lint
 main-push-baseline-head|1|golangci-lint,git,git
 main-push-missing-before|1|golangci-lint,git,git

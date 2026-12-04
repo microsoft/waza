@@ -46,8 +46,25 @@ case "${LINT_BASELINE_MODE:-event}" in
           exit 1
         }
         ;;
+      workflow_dispatch)
+        base="$(resolve_commit refs/remotes/origin/main)" || {
+          echo "Workflow-dispatch lint cannot resolve origin/main; fetch main into refs/remotes/origin/main." >&2
+          exit 1
+        }
+        baseline="$(git merge-base "$head" "$base")" || {
+          echo "Workflow-dispatch lint cannot compute a merge-base with origin/main; fetch complete main history." >&2
+          exit 1
+        }
+        if [ "$baseline" = "$head" ]; then
+          baseline="$(git rev-parse --verify "${head}^" 2>/dev/null)" || {
+            echo "Workflow-dispatch lint on main cannot resolve HEAD's first parent; fetch complete main history." >&2
+            exit 1
+          }
+        fi
+        echo "Workflow-dispatch lint is a new-issues-only check against baseline $baseline; it does not certify the full release backlog." >&2
+        ;;
       *)
-        echo "Unsupported lint event ${LINT_EVENT_NAME:-<unset>}; set LINT_EVENT_NAME to pull_request or push, or select an explicit baseline mode." >&2
+        echo "Unsupported lint event ${LINT_EVENT_NAME:-<unset>}; set LINT_EVENT_NAME to pull_request, push, or workflow_dispatch, or select an explicit baseline mode." >&2
         exit 1
         ;;
     esac

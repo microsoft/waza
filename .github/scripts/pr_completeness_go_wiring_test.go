@@ -48,7 +48,8 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 			step.Env["LINT_EVENT_BEFORE"] == "${{ github.event.before }}" &&
 			step.Env["LINT_BASE_REF"] == "${{ github.base_ref }}" &&
 			strings.Contains(step.Run, `git fetch --no-tags origin "$LINT_BASE_REF:refs/remotes/origin/$LINT_BASE_REF"`) &&
-			strings.Contains(step.Run, `git fetch --no-tags origin "$LINT_EVENT_BEFORE"`) {
+			strings.Contains(step.Run, `git fetch --no-tags origin "$LINT_EVENT_BEFORE"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "main:refs/remotes/origin/main"`) {
 			baselineHistory = true
 		}
 		if step.Name == "Verify configuration and run golangci-lint" &&
@@ -183,6 +184,7 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "      - name: Prepare lint baseline history\n"},
 		{old: "          LINT_EVENT_BEFORE: ${{ github.event.before }}", replacement: "          LINT_EVENT_BEFORE: ${{ github.sha }}"},
 		{old: `git fetch --no-tags origin "$LINT_EVENT_BEFORE"`},
+		{old: `git fetch --no-tags origin "main:refs/remotes/origin/main"`},
 		{old: "          fetch-depth: 2", replacement: "          fetch-depth: 0"},
 		{old: "        id: integration\n"},
 		{old: "        id: requirements\n"},
