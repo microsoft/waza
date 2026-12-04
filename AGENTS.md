@@ -30,82 +30,6 @@ in `.squad/config.json`, with code-review and fallback rules in
 - When completing work, update the relevant GitHub issue
 - Reference issue numbers in commit messages (e.g., `feat: Add tokens command #47`)
 
-## Code Structure (Go)
-
-```
-cmd/waza/                  # CLI entrypoint
-├── main.go                # Process entrypoint and exit handling
-├── root.go                # Root command and subcommand registration
-└── cmd_*.go               # Command constructors and handlers
-internal/
-├── config/                # Configuration with functional options
-├── execution/             # AgentEngine interface and implementations
-│   ├── engine.go          # Core engine interface
-│   ├── mock.go            # Mock engine for testing
-│   └── copilot.go         # Copilot SDK integration
-├── graders/               # Grader interface and Create() factory
-│   ├── grader.go          # Grader interface + Create() switch over grader kinds
-│   ├── text_grader.go     # Text grader (one file per grader kind)
-│   └── file_grader.go     # File grader
-├── models/                # Data structures
-│   ├── spec.go            # EvalSpec (eval configuration)
-│   ├── testcase.go        # TestCase (task definition)
-│   ├── grader_params.go   # models.*GraderParameters types
-│   └── outcome.go         # EvaluationOutcome (results)
-├── orchestration/         # EvalRunner for coordinating execution
-│   └── runner.go          # Eval orchestration
-└── scoring/               # Skill-adherence heuristic scoring
-    └── scoring.go         # Scorer / HeuristicScorer
-go.mod
-go.sum
-Makefile                   # Build and test commands
-.golangci.yml
-```
-
-## Go Naming Conventions
-
-The Go implementation uses idiomatic Go naming:
-
-| Concept | Go Name | Defined in |
-|---------|---------|------------|
-| Eval configuration | `EvalSpec` | `internal/models/spec.go` |
-| Executor | `AgentEngine` | `internal/execution/engine.go` |
-| Grader | `Grader` | `internal/graders/grader.go` |
-| Task | `TestCase` | `internal/models/testcase.go` |
-| Result | `EvaluationOutcome` | `internal/models/outcome.go` |
-
-## Key Go Patterns
-
-### Functional Options for Configuration
-```go
-cfg := config.NewEvalConfig(spec,
-    config.WithSpecDir("evals"),
-    config.WithVerbose(true),
-)
-```
-
-### Builder for Engine Construction
-```go
-// options may be nil in production; tests pass a NewCopilotClient factory
-engine := execution.NewCopilotEngineBuilder(modelID, nil).Build()
-```
-
-### Interface-based Design
-```go
-type AgentEngine interface {
-    Initialize(ctx context.Context) error
-    Execute(ctx context.Context, req *ExecutionRequest) (*ExecutionResponse, error)
-    Shutdown(ctx context.Context) error
-    SessionUsage(sessionID string) *models.UsageStats
-}
-```
-
-### Grader Factory
-```go
-// Create() switches over the models.*GraderParameters type to build a Grader
-g, err := graders.Create(identifier, params)
-```
-
 ## Review-derived Engineering Standards
 
 These standards come from the last 150 merged PRs reviewed on 2026-10-15
@@ -295,6 +219,15 @@ Direct `go build`, `go vet`, and `go test` commands do not build embedded dashbo
 assets: run `make build-web` first when those assets are missing or stale. Use
 genuine dashboard builds for asset tests and delivery, not compilation stubs.
 
+`web/dist/index.html` is tracked; its hashed assets are ignored. Inspect the
+generated diff after a build. Deliver matching physical assets for dashboard
+changes; for unrelated builds, restore only your own generated changes to their
+pre-build bytes. Preserve existing edits and never force-add ignored bundles.
+
+Before staging explicit paths, inspect `git status --short`, `git diff --stat`,
+and `git diff --check`. Do not stage dependency directories or tooling scratch
+such as `.impeccable/`; remove only task-owned scratch, not pre-existing work.
+
 ### Offline Go checks
 
 Before Go tests, reuse the same rejecting Copilot runtime guard as CI. This
@@ -329,16 +262,6 @@ replace `make test` inside this guarded block with the applicable commands.
 The compatibility corpus also requires Git and a working `python3` or `python`.
 Intentional live evaluations are separate, explicitly authorized work, not an
 offline validation step.
-
-### Testing Requirements
-
-**Every PR must leave tests in a passing state.** This is non-negotiable:
-
-- **All existing tests must pass** — run the full Go suite using the [offline setup](#offline-go-checks) before pushing code. If your change breaks an existing test, fix it. Instruction-only prose changes use the documentation-only check below.
-- **New features require new tests** — every new command, flag, grader, or internal function needs test coverage. No shipping untested code.
-- **Bug fixes require regression tests** — if you fix a bug, add a test that would have caught it.
-- **Playwright e2e tests** — if you change the dashboard (`web/`), run the dashboard checks in the matrix below and fix any failures.
-- **CI is the gate** — required current-head checks must pass. Read the active repository rulesets rather than relying on copied job names.
 
 ### Regression evidence and required checks
 
@@ -406,78 +329,23 @@ requires source-bound receipts from the same workflow run and attempt.
 Preserve this wiring when changing CI: an unrelated green job, a stale receipt,
 or a skipped applicable family is not evidence that the current PR is complete.
 
-Linux executes `internal/controlledcomparison` in five deterministic shards
-through `.github/workflows/go-native-shards.yml`, balanced longest-first using
-observed top-level durations in `.github/scripts/go_test_shard_durations.tsv`.
-Python 3 computes placement only; discovery remains authoritative and new tests
-use the median historical duration. The remaining packages run in four
-deterministic package-level shards through
-`.github/workflows/go-remaining-shards.yml`, balanced from
-`.github/scripts/go_remaining_package_durations.tsv`; an unmeasured package
-uses the median measured package duration. Package assignment keeps every test
-in a package together, including all of `cmd/waza`. Each worker discovers the
-same complete remaining-package and test inventories, executes only its
-assigned packages with `-p=4`, race detection, atomic coverage, and a
-30-minute test deadline, then retains its selection and execution receipt plus
-a shard-bound timing observation. Workers also retain the locked npm package's
-Go source files; the merger restores those same-run sources on every event
-before validating the combined coverage profile.
-Refresh package costs after material package, test, or runner-topology changes
-from complete successful Linux remaining-test executions; retain the run,
-attempt, and source commit, and never time from canceled or incomplete
-executions.
-The collector requires all four successful receipts, identical inventories,
-exactly-once package and test selection, and valid atomic coverage before
-merging the four remaining profiles into the single main profile. Windows
-continues to execute the complete suite in one job.
+When changing sharding or release wiring, preserve exhaustive, exactly-once
+selection, same-run receipts and source restoration, atomic coverage, rejecting
+runtime checks, native Windows execution, and failure on missing, skipped or
+cancelled validation. Refresh timing inputs only from complete successful runs,
+retaining run, attempt and source commit. The workflows and their executable
+controls are authoritative for topology and artifact formats:
 
-The required `ubuntu-latest` gate explicitly fails if the build, any native or
-remaining-package shard, or the coverage merger fails, is cancelled, or is
-skipped. It requires the five native profiles and the merged remaining profile
-(six atomic profiles total), identical native inventories, and exactly-once
-native selection before uploading coverage. Do not replace it with a skipped
-dependent job or remove a package without providing exhaustive required shards.
-Exercise native and remaining-shard discovery, selection, failure handling, and
-coverage merging with `bash .github/scripts/go_test_shard_test.sh` and
-`bash .github/scripts/go_remaining_shard_test.sh`.
+- `bash .github/scripts/go_test_shard_test.sh`
+- `bash .github/scripts/go_remaining_shard_test.sh`
+- `go test -count=1 ./.github/scripts` (inside the offline Go setup)
+- `bash .github/scripts/release_gate_test.sh`
 
-Squad Release and Squad Insider Release reuse the same five native shards and
-30-minute race/atomic package deadline, running remaining validation in parallel.
-Their publication job explicitly rejects failed, cancelled, or skipped validation
-branches and verifies all six coverage profiles and exactly-once native selection
-before publishing the tested binary artifact. Test the release wiring with
-`go test -count=1 ./.github/scripts` and the offline runtime/integration controls
-with `bash .github/scripts/release_gate_test.sh`. Release, ordinary Go, preview,
-and native-shard tests install a verified rejecting Copilot runtime. The ordinary
-and release mock integration requires a fresh saved JSON outcome with the four
-expected tasks and all three trials,
-consistent summary/task/run/grader statuses, and zero errors, skips, or cached
-tasks. Exit 1 is accepted only for completed grader failures, never task/runtime
-errors, cancellation, or missing/incomplete evidence. Any attempted runtime launch
-also fails the gate.
-Inline grader exceptions and text-grader regex configuration errors carry
-`details.evaluation_errors` separately from false assertions and are rejected by
-the integration gate. Both inline runtimes convert each caught exception to a
-message once and reuse it for ordinary failures and structured error evidence.
-The fixed mock example permits no checkpoint results and
-requires grader scores to agree with verdicts (1 for pass, less than 1 for fail).
-Each native shard checks
-its own rejecting runtime marker after tests, including tolerated launches.
-Publication uses `!cancelled()` as well as explicit shard-result checks.
-The SIGTERM regression holds the production CLI inside a blocking grader
-subprocess until cancellation, rather than synchronizing on console output.
-The release workflows execute the production-CLI regression controls
-in `.github/scripts`, including the otherwise indistinguishable task-error exit 1.
-The shared integration requires `jq` on each runner.
-The fixed release example is hook-free, requires one recorded attempt per run,
-and pins each named grader result to its expected type; retries must not hide
-discarded evaluation exceptions or substitute executable-launch failures.
-Before execution it requires a complete offline preflight report, rejects invalid
-configuration and colliding final grader names (including synthesized expectation
-names), and leaves interpreter/model availability unresolved for the actual guarded
-run to prove. This fixed integration admission does not change legacy runtime overwrite
-behavior or preflight's default non-strict exit policy.
-This is offline harness evidence, not live agent-quality evidence.
+Keep fixed mock-integration admission strict: complete offline preflight and
+fresh saved results, consistent statuses and scores, no runtime/evaluation
+errors, skips or cached tasks. Exit 1 alone cannot distinguish grader failure
+from task/runtime failure. Never weaken the evidence checks or runtime guard
+to accept it. Offline harness results are not live agent-quality evidence.
 
 The Go lint job uses `.github/scripts/lint.sh` to require configuration
 validation against a checksum-pinned upstream release schema before running lint.
@@ -541,16 +409,9 @@ unexecuted checks passed.
 
 ## Fixture Isolation
 
-Each task execution gets a **fresh temp workspace** with fixtures copied in:
-
-1. Runner reads files from original `--context-dir` (fixtures folder)
-2. Executor creates new temp workspace (e.g., `/tmp/waza-abc123/`)
-3. Files copied into temp workspace
-4. Agent works in temp workspace (edits happen here)
-5. Temp workspace destroyed after task
-6. Next task starts fresh with original fixtures
-
-**The original fixtures directory is never modified.** This ensures task isolation.
+Keep task workspaces isolated: copy fixtures into a fresh temporary workspace
+for each task, never modify the original `--context-dir`, and release the
+workspace after execution.
 
 CLI tests additionally allocate their temporary storage outside project ancestry,
 even when `TMPDIR` points into a checkout. Their `TestMain` fails closed if the
@@ -576,42 +437,10 @@ existing exit assertions.
 
 **Use Mermaid for all diagrams** in markdown files (docs, design docs, plans). No ASCII art diagrams.
 
-**Always update documentation when making changes.** The following files must be kept in sync:
-
-| File | Purpose | Update When |
-|------|---------|-------------|
-| `README.md` | Main project overview | Any CLI change, new feature |
-| `docs/PRD.md` | Product requirements | Feature scope changes |
-| `AGENTS.md` | Agent coding guidelines | Process/pattern changes |
-| `site/` (GitHub Pages) | Public docs site (microsoft.github.io/waza) | Any feature add/change |
-| `web/` (Dashboard) | Interactive eval dashboard | New data in results JSON, new views needed |
-
-### Documentation Checklist
-
-When adding or updating any feature:
-- [ ] Check if `site/src/content/docs/` pages need updating (graders, CLI reference, guides, eval YAML)
-- [ ] Check if the dashboard (`web/`) needs updates or new views to surface the feature
-- [ ] Update `README.md` if user-facing
-- [ ] Update the root `README.md` usage section if CLI changes
-- [ ] Build the docs site to verify: `cd site && npm run build`
-- [ ] Add example in appropriate docs
-- [ ] Update the relevant feature or delivery tracker if related to the roadmap
-
-When adding a new CLI command or flag:
-- [ ] Add to `site/src/content/docs/reference/cli.mdx`
-- [ ] Add to `site/src/content/docs/guides/` if it needs a guide
-- [ ] Update `README.md` Commands section
-
-When completing a feature:
-- [ ] Close related GitHub issue with comment
-- [ ] Update the relevant feature or delivery tracker
-- [ ] Verify GitHub Pages site reflects the change (pages deploy on merge to main)
-
-## Documentation Maintenance
-
-Documentation must be updated in real-time as features change. This is enforced by Saul (Documentation Lead) who reviews all PRs for doc impact.
-
-### When to Update Docs
+Update directly affected documentation, examples, tests and telemetry with the
+change. Update `docs/PRD.md` for scope changes and this file for process changes.
+Use the [required checks](#regression-evidence-and-required-checks) for validation;
+do not rebuild unrelated surfaces for instruction-only prose.
 
 | Change Type | Required Doc Updates |
 |---|---|
@@ -622,6 +451,10 @@ Documentation must be updated in real-time as features change. This is enforced 
 | New grader | README.md "Available Grader Types" section, `site/` graders page, docs/GUIDE.md |
 | New sensei/dev feature | `site/` sensei guide, README.md |
 | New data in results JSON | Check if dashboard (`web/`) needs a new view, column, or chart to surface it |
+
+New CLI commands and flags also need
+`site/src/content/docs/reference/cli.mdx`. Update the relevant tracker and verify
+deployed documentation after merge; close issues only when their scope is complete.
 
 ### Screenshot Maintenance
 
@@ -652,31 +485,6 @@ Sources: [invalid copied YAML](https://github.com/microsoft/waza/pull/672#discus
 [deployed-base link](https://github.com/microsoft/waza/pull/666#discussion_r4236175862),
 [wrong screenshot destination](https://github.com/microsoft/waza/pull/632#discussion_r4146731214),
 [duplicated guidance](https://github.com/microsoft/waza/pull/633#discussion_r4168690483).
-
-## Adding New Features
-
-### Adding a CLI Command
-
-1. Add a command constructor and handler in `cmd/waza/cmd_<command>.go`, following neighboring commands.
-2. Register the command in `newRootCommand()` in `cmd/waza/root.go`; keep `main.go` focused on process entry and exit handling.
-3. Implement logic in the appropriate `internal/` package.
-4. Add tests in `*_test.go` files, including command registration and public behavior.
-5. Update the root `README.md` and the CLI reference in `site/`.
-
-### Adding a Grader
-
-1. Implement the `Grader` interface in `internal/graders/` (one file per grader kind)
-2. Add a `models.<Kind>GraderParameters` type in `internal/models/grader_params.go`
-3. Add the matching `case` to `Create()` in `internal/graders/grader.go`
-4. Add tests
-5. Document in README and `site/`
-
-### Adding an Engine (Executor)
-
-1. Implement `AgentEngine` interface in `internal/execution/`
-2. Add configuration options
-3. Add tests
-4. Document usage
 
 ## Code Ownership and Review
 
@@ -735,34 +543,3 @@ Use conventional commits:
 - `refactor:` Code restructuring
 
 **Reference issues:** `feat: Add tokens command #47`
-
-## Files to Ignore
-
-These are generated/temporary and should not be committed:
-- `results.json` - Eval results
-- `coverage.txt` - Test coverage
-- `waza` (binary) - Built executable
-
-## Quick Reference
-
-### Build and run
-```bash
-make build
-./waza --help
-```
-
-### Run tests
-Use the [guarded offline Go checks](#offline-go-checks); `make test` alone does not
-install the rejecting runtime guard.
-
-### Key CLI flags
-- `-v, --verbose` - Verbose output
-- `-o, --output` - Save results JSON
-- `--context-dir` - Fixtures directory
-
-## Epics and Priorities
-
-See the active [feature tracker #657](https://github.com/microsoft/waza/issues/657)
-and [delivery tracker #866](https://github.com/microsoft/waza/issues/866) for current
-scope, priorities, and status; do not maintain a second priority list here. The
-[platform roadmap #8](https://github.com/microsoft/waza/issues/8) is historical.

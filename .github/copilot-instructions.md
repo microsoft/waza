@@ -5,46 +5,12 @@ Read [AGENTS.md](../AGENTS.md) before changing this repository. Its
 [required checks](../AGENTS.md#regression-evidence-and-required-checks), and
 [completion gates](../AGENTS.md#required-review-and-completion-gates) apply to
 ordinary Copilot work as well as Squad work. Keep detailed standards there;
-this file is the execution checklist, not a second specification.
+this file adds only Squad activation and routing guidance.
 
-## Before handing off any change
-
-- Trace changed values through every affected consumer: native loaders,
-  eval/task/checkpoint schemas, preflight, execution/resume, cache keys,
-  run/regrade serialization, API, UI, exports, and documentation. Reuse shared
-  effective-config/path/tool-name helpers; check overrides and disabled paths.
-- Preserve omitted/null/empty/zero/false distinctions and intentional legacy
-  compatibility. Keep artifact reader defaults and writer versions separate.
-  Do not invent missing scores, billing, provenance, or verified evidence.
-- Keep offline/static validation free of model, subprocess, ambient-config, and
-  external-schema side effects. Aggregate independent diagnostics; unresolved
-  prerequisites must not hide invalid configuration. Failures must propagate
-  to final status/exit policy, not only an error message.
-- For filesystem changes, test containment, symlink/parent replacement,
-  exclusive creation, and write/close/cleanup failures. Retain owned handles
-  for guarantees that require them; never delete competing/user-owned files or
-  claim transaction, durability, or platform support that is not implemented.
-- Add a regression through the production caller, not just the helper. Prove
-  fixtures/setup exercise the intended case and assert the actual contract,
-  including negative and alternative-valid cases. Historical compatibility
-  needs a frozen oracle; two matching new outputs prove only repeatability.
-- Review dependency updates for caller API changes, peer/engine minimums,
-  coordinated modules, CI/deploy runtimes, lockfiles, and embedded SDK/CLI
-  bundles. A package version bump is not automatically integration-safe.
-- Run the applicable checks in `AGENTS.md` and record exact commands/results
-  against the tested head/platform. Missing tools, skipped jobs/test families,
-  cross-compilation, and helper-only smoke tests are not execution evidence.
-  Use the [guarded offline Go setup](../AGENTS.md#offline-go-checks) before Go
-  tests; direct Go commands also require current embedded dashboard assets.
-  Instruction-only prose does not require Go/frontend builds.
-- Read review bodies and conversation comments as well as inline threads,
-  including **Previously missed** and suppressed findings. Do not equate
-  "0 open findings" or green CI with completed review. Verify fixes before
-  resolving threads; document demonstrated false positives or agreed deferrals.
-- Keep the PR template, scope, docs/examples, and current generated output in
-  sync with the full final diff, including stacked changes. Recheck after the
-  last source/base update; obtain independent approval and required checks
-  without silently bypassing branch protection.
+Use the [guarded offline Go setup](../AGENTS.md#offline-go-checks) for Go tests,
+the [build guidance](../AGENTS.md#building-and-testing) for embedded assets and
+worktree hygiene, and [Releasing](../AGENTS.md#releasing) plus
+[docs/RELEASE.md](../docs/RELEASE.md) for release work.
 
 ## Squad-specific Instructions
 
@@ -120,85 +86,3 @@ If you make a decision that affects other team members, write it to:
 .squad/decisions/inbox/copilot-{brief-slug}.md
 ```
 The Scribe will merge it into the shared decisions file.
-
-## Repository Gotchas (learned from past sessions)
-
-These come up repeatedly across sessions. Handle them proactively.
-
-### 1. Check embedded dashboard assets before Go commands
-
-The Go binary embeds the dashboard via `//go:embed all:dist` (`web/embed.go`).
-If there are no embeddable files, compilation fails. Create only missing stubs
-when needed for compilation:
-
-```bash
-mkdir -p web/dist
-if [ ! -f web/dist/index.html ]; then
-  printf '<html><body>stub</body></html>\n' > web/dist/index.html
-fi
-if [ ! -f web/dist/favicon.svg ]; then
-  printf '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n' > web/dist/favicon.svg
-fi
-```
-
-Never overwrite existing assets. Stubs satisfy embedding, not the full asset
-tests or dashboard delivery.
-If tests require hashed files referenced by the tracked index, build the matching
-dashboard and inspect the resulting diff.
-
-### 2. Preserve dashboard builds and existing worktree edits
-
-`web/dist/assets/*` is gitignored but `web/dist/index.html` **is tracked**. Running
-`cd web && npm run build` rewrites `index.html` with new hashed asset refs, which then
-shows up as a diff. Before `git add`, inspect it:
-
-```bash
-git diff -- web/dist/index.html
-git status --short
-```
-
-Only commit `web/dist/index.html` changes when intentionally delivering a
-dashboard change, with the matching physical embedded assets. For an unrelated
-build, restore only your own generated changes to their pre-build bytes; preserve
-pre-existing edits and ask if ownership is unclear. Do not blindly check out the
-index from Git or force-add ignored bundles.
-
-### 3. Standard verify chain: format → test → lint
-
-Format only changed Go files with `gofmt -w`, then use the
-[change-specific check matrix](../AGENTS.md#regression-evidence-and-required-checks).
-Do not pass `./...` to `gofmt`; it is a Go package pattern, not a filesystem path.
-Run real lint: `make lint` can return success without running it when the binary
-is missing. The canonical Go CI lint job must retain the checksum-pinned schema validation
-in `.github/scripts/lint.sh`.
-
-For dashboard/site changes, build and execute the applicable Chromium suites;
-verify newly added specs are selected by CI. Build success alone does not prove
-browser behavior, navigation, exports, or current screenshots.
-
-### 4. Clean up scratch dirs before committing
-
-Agent tooling can leave `.impeccable/` in the worktree, and Node builds create
-`web/node_modules/` and `site/node_modules/`. Do not stage these. Inspect the full
-tracked and untracked diff before staging explicit paths:
-
-```bash
-git status --short
-git diff --stat
-git diff --check
-```
-
-Remove only identified scratch artifacts created by this task, not pre-existing
-work or installed dependencies indiscriminately. Avoid root-level `git add -A`;
-stage only the intended paths.
-
-### 5. Releases follow the AGENTS.md checklist
-
-Before preparing, tagging, or publishing a release, follow
-[Releasing](../AGENTS.md#releasing) and [docs/RELEASE.md](../docs/RELEASE.md).
-In particular, rebuild a stale `web/dist/index.html` with locked dependencies
-and validate it in CI before qualification. Verify that manual qualification
-uses the committed release version, qualify the exact `main` SHA you tag, and
-check whether the release workflow created the registry-sync PR. If enterprise
-policy denied PR creation, open it manually from the pushed `release/vX.Y.Z`
-branch.
