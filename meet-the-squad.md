@@ -6,8 +6,8 @@ distribution. The canonical roster and exact GPT model IDs are in
 [team.md](.squad/team.md); use [routing.md](.squad/routing.md) to assign work.
 
 Rusty owns architecture and independent code review. Linus owns Go/runtime
-implementation, Basher test/evaluation quality, Turk measured performance, Yen web
-design/frontend/accessibility, Livingston technical documentation/examples, Saul
+implementation, Basher test/evaluation quality, Turk measured performance and
+observability, Yen web design/frontend/accessibility and website presentation, Livingston technical documentation/examples, Saul
 documentation architecture, Danny developer relations/socialization drafts,
 Tess reproducible release-media capture/edit/export, and Virgil
 release/developer infrastructure. Scribe, Ralph, Rai, and Fact Checker are
