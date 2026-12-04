@@ -32,6 +32,11 @@
 
 Adding this identity does not clear existing author/reviewer lockouts.
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** hydrafusion

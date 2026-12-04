@@ -37,6 +37,11 @@ frontend design (Yen), release-note prose (Livingston), or launch/social publica
 
 **When I'm unsure:** Stop before a publishing or credential change and identify the exact approval needed.
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** hydrafusion

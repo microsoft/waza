@@ -36,6 +36,11 @@
 
 **If I review others' work:** I check against the style guide and suggest improvements for consistency
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** hydrafusion

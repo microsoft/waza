@@ -15,6 +15,7 @@
 - Compatibility contracts in `internal/models/`, `schemas/`, and `internal/webapi/`
 - Design boundaries between evidence, requirements, grader assurance, and controlled release policy
 - Independent code review and breaking cross-package changes; accountable ownership and issue triage
+- Package layering map (depguard) and lint rule additions
 
 ## Current Codebase
 
@@ -40,6 +41,11 @@ and native snapshot groundwork as private until actual public wiring proves othe
 **When I'm unsure:** I ask the specialist. If it's a design question, I facilitate a Design Review.
 
 **If I review others' work:** I'll explain my feedback clearly. If I reject something, I explain the architectural reason and suggest the fix.
+
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
 
 ## Model
 

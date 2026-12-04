@@ -76,6 +76,11 @@ Do not invent benchmark rankings, adoption metrics, supported models, or release
 Use `README.md`, `CHANGELOG.md`, `schemas/`, affected `cmd/waza/` commands,
 `site/src/content/docs/`, and the original artifact only as the bounded assignment requires.
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** mai-code-2

@@ -460,7 +460,34 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
-          fetch-depth: 2
+          fetch-depth: 0
+
+      - name: Prepare lint baseline history
+        env:
+          LINT_EVENT_NAME: ${{ github.event_name }}
+          LINT_EVENT_BEFORE: ${{ github.event.before }}
+          LINT_BASE_REF: ${{ github.base_ref }}
+        run: |
+          case "$LINT_EVENT_NAME" in
+            pull_request)
+              if [ -z "$LINT_BASE_REF" ]; then
+                echo "Pull-request lint requires github.base_ref." >&2
+                exit 1
+              fi
+              git fetch --no-tags origin "$LINT_BASE_REF:refs/remotes/origin/$LINT_BASE_REF"
+              ;;
+            push)
+              if [ -z "$LINT_EVENT_BEFORE" ] || [ "$LINT_EVENT_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+                echo "Push lint requires a non-zero github.event.before SHA." >&2
+                exit 1
+              fi
+              git fetch --no-tags origin "$LINT_EVENT_BEFORE"
+              ;;
+            *)
+              echo "Unsupported lint event: $LINT_EVENT_NAME" >&2
+              exit 1
+              ;;
+          esac
 
       - name: Record receipt checkout
         if: github.event_name == 'pull_request'
@@ -504,6 +531,10 @@ jobs:
 
       - name: Verify configuration and run golangci-lint
         id: lint
+        env:
+          LINT_EVENT_NAME: ${{ github.event_name }}
+          LINT_EVENT_BEFORE: ${{ github.event.before }}
+          LINT_BASE_REF: ${{ github.base_ref }}
         run: bash .github/scripts/lint.sh
 
       - name: Capture PR completeness receipt

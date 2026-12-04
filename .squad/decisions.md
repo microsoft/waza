@@ -463,3 +463,16 @@ both on `hydrafusion`: **Reuben** (Eval Science & Grader Methodology) owns
 calibration, saturation and grader cascades, offloading Linus; **Frank** (Waza
 Plugin & Canvas) owns `plugins/waza/` and the task canvas. Existing author/reviewer
 lockouts and in-progress Linus assignments are unchanged.
+
+## 2026-12-04: Code is memory: checks over prose
+
+**Status:** Active
+**Source:** User-approved code-quality proposal on `main` at `8e1a9807`.
+
+Comments explain only "why": an external contract, a spec quirk, or a measured
+performance reason. No narration, workaround notes, TODOs, or commented-out code.
+Exported Go doc comments remain.
+
+When a review finding recurs, the fix adds a lint rule, test, or type rather than
+prose. Charters carry the rule: prefer refactor > lint rule > test >
+comment/instruction, and no workaround without a linked issue and a check.

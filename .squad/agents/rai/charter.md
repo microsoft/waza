@@ -91,6 +91,11 @@ and actual spend limits. Danny's drafts require explicit approval before publish
 Do not run broad credential scans or send repository/private artifact contents to
 external services merely because a review was requested.
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** mai-code-2
