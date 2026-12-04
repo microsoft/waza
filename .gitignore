@@ -62,7 +62,10 @@ logs/
 
 # Secrets (never commit)
 .env
-.env.local
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 *.pem
 # Public verification key for the provenance Lab e2e fixture (not a secret).
 !web/e2e/fixtures/provenance/signing.pub.pem
