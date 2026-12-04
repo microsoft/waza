@@ -175,7 +175,14 @@ func trackedFiles(ctx context.Context, root string, pathspecs ...string) ([]stri
 }
 
 func trackedGeneratedArtifacts(ctx context.Context, root string) ([]string, error) {
-	return trackedFiles(ctx, root, ":(glob)**/results.json", ":(glob)**/coverage.txt", ":(top,literal)waza")
+	return trackedFiles(ctx, root,
+		":(glob)**/results.json",
+		":(glob)**/coverage.txt",
+		":(top,literal)waza",
+		":(top,literal)waza-bin",
+		":(top,literal)waza_debug",
+		":(top,literal)cmd/waza/waza",
+	)
 }
 
 func trackedEnvironmentFiles(ctx context.Context, root string) ([]string, error) {
@@ -237,7 +244,7 @@ func TestNoTrackedGeneratedArtifactsControls(t *testing.T) {
 		t.Fatal("expected an error for an inaccessible repository")
 	}
 	for path, content := range map[string]string{
-		".gitignore":             "results.json\ncoverage.txt\n/waza\n",
+		".gitignore":             "results.json\ncoverage.txt\n/waza\n/waza-bin\n/waza_debug\n/cmd/waza/waza\n",
 		"cmd/waza/main.go":       "package main\n",
 		"fixtures/results.json":  "{}\n",
 		"fixtures/coverage.txt":  "coverage\n",
@@ -245,20 +252,26 @@ func TestNoTrackedGeneratedArtifactsControls(t *testing.T) {
 		"coverage.txt":           "coverage\n",
 		"results.json":           "{}\n",
 		"waza":                   "binary\n",
+		"waza-bin":               "binary\n",
+		"waza_debug":             "binary\n",
+		"cmd/waza/waza":          "binary\n",
 	} {
 		writeGitIndexFixture(t, root, path, content)
+	}
+	for _, name := range []string{"waza", "waza-bin", "waza_debug", "cmd/waza/waza"} {
+		runGit("check-ignore", "--quiet", "--", name)
 	}
 	runGit("add", "--", ".gitignore", "cmd/waza/main.go", "fixtures/expected.json")
 	files, err := trackedGeneratedArtifacts(t.Context(), root)
 	if err != nil || len(files) != 0 {
 		t.Fatalf("untracked generated files and ordinary fixtures: %q, %v", files, err)
 	}
-	runGit("add", "--force", "--", "fixtures/results.json", "fixtures/coverage.txt", "coverage.txt", "results.json", "waza")
+	runGit("add", "--force", "--", "fixtures/results.json", "fixtures/coverage.txt", "coverage.txt", "results.json", "waza", "waza-bin", "waza_debug", "cmd/waza/waza")
 	files, err = trackedGeneratedArtifacts(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"coverage.txt", "fixtures/coverage.txt", "fixtures/results.json", "results.json", "waza"}
+	want := []string{"cmd/waza/waza", "coverage.txt", "fixtures/coverage.txt", "fixtures/results.json", "results.json", "waza", "waza-bin", "waza_debug"}
 	if !reflect.DeepEqual(files, want) {
 		t.Fatalf("tracked generated files = %q, want %q", files, want)
 	}
