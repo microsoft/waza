@@ -99,7 +99,7 @@ test('pinned Squad state tools reject static team files and casting writes', {
   assert.doesNotMatch(transactions, /backend-supported\s+equivalent atomic paired transaction/);
 });
 
-test('Git CRLF checkout preserves the hash-bound casting pair', async (t) => {
+test('CRLF casting files preserve the hash-bound pair', async (t) => {
   // Keep scratch state inside this checkout, including on native Windows runners.
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(root), '.squad-checkout-test-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -130,22 +130,16 @@ test('Git CRLF checkout preserves the hash-bound casting pair', async (t) => {
   }
   assertPair(checkedCasting);
 
-  // Keep CRLF conversion deterministic for JSON across Git platforms.
-  const attributes = read('.gitattributes').replace(/\r\n/g, '\n').split('\n')
-    .filter((line) => !/^\.squad\/casting\/(?:registry|history|\*)\.json /.test(line));
-  attributes.push(
-    '.squad/casting/registry.json text eol=crlf',
-    '.squad/casting/history.json text eol=crlf',
-  );
-  fs.writeFileSync(path.join(source, '.gitattributes'), attributes.join('\n'));
-  git('-c', 'core.autocrlf=false', 'add', '.gitattributes');
-  git('-c', 'core.autocrlf=true', 'checkout-index', '--all', '--force',
-    `--prefix=${checkout.replaceAll('\\', '/')}/`);
-  assert.match(git('check-attr', 'eol', '--', '.squad/casting/registry.json').trim(), /eol: crlf$/);
+  // Emulate CRLF worktree bytes directly; text=auto heuristics vary for JSON.
+  for (const file of files.slice(0, 2)) {
+    const filePath = path.join(checkedCasting, file);
+    const contents = fs.readFileSync(filePath, 'utf8').replace(/\r?\n/g, '\n');
+    fs.writeFileSync(filePath, contents.replace(/\n/g, '\r\n'));
+  }
   assert.match(fs.readFileSync(path.join(checkedCasting, 'registry.json'), 'utf8'), /\r\n/,
-    'control must prove Git converted casting JSON without the LF rule');
+    'fixture must contain CRLF line endings');
 
-  await t.test('pinned Squad SDK accepts CRLF checkout but rejects content corruption', {
+  await t.test('pinned Squad SDK accepts CRLF files but rejects content corruption', {
     skip: !process.env.SQUAD_SDK_READER && 'Set SQUAD_SDK_READER to the Squad 2.0.0 durable-registry.js',
   }, async () => {
     const reader = path.resolve(process.env.SQUAD_SDK_READER);
