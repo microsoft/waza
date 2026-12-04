@@ -26,10 +26,10 @@ test('casting pair matches its committed transaction and byte hashes', () => {
   assertPair(path.join(root, casting));
 });
 
-test('all 14 role models agree across config, active charters and roster', () => {
+test('all 16 role models agree across config, active charters and roster', () => {
   const config = JSON.parse(read('.squad/config.json'));
   const roster = read('.squad/team.md');
-  assert.equal(Object.keys(config.agentModelOverrides).length, 14);
+  assert.equal(Object.keys(config.agentModelOverrides).length, 16);
   for (const [member, model] of Object.entries(config.agentModelOverrides)) {
     const charter = `.squad/agents/${member}/charter.md`;
     assert.ok(read(charter).includes(model), `${charter}: missing ${model}`);

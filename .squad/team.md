@@ -32,6 +32,8 @@
 | Danny | Developer Relations & Socialization | `.squad/agents/danny/charter.md` | `hydrafusion` | ✅ Active |
 | Tess | Release Media Producer | `.squad/agents/tess/charter.md` | `hydrafusion` | ✅ Active |
 | Virgil | Release & Developer Infrastructure | `.squad/agents/virgil/charter.md` | `hydrafusion` | ✅ Active |
+| Reuben | Eval Science & Grader Methodology | `.squad/agents/reuben/charter.md` | `hydrafusion` | ✅ Active |
+| Frank | Waza Plugin & Canvas | `.squad/agents/frank/charter.md` | `hydrafusion` | ✅ Active |
 
 ## Built-in Support
 
