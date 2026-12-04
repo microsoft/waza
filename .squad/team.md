@@ -62,6 +62,12 @@ The @copilot coding agent is not a Squad member or routing destination
 but triage, heartbeat, label sync and issue assignment no longer route or assign
 work to it. The product's Copilot SDK runtime is unaffected.
 
+## Alumni
+
+Edie and Kobayashi were pre-casting contributors with no charter or active
+casting record. Their histories are preserved under `.squad/agents/_alumni/`;
+they are not routing destinations.
+
 ## Key Decisions
 
 See `.squad/decisions.md` for team decisions. Notable:
