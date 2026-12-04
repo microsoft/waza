@@ -149,6 +149,8 @@ test('Git autocrlf checkout preserves the hash-bound casting pair', async (t) =>
       read('.gitattributes').split('\n').filter((line) =>
         !/^\.squad\/casting\/(?:registry|history|\*)\.json /.test(line)).join('\n'));
     git('-c', 'core.autocrlf=false', 'add', '.gitattributes');
+    // Racily clean entries match by content, so --force alone may skip rewriting them.
+    fs.rmSync(checkedCasting, { recursive: true, force: true });
     git('-c', 'core.autocrlf=true', 'checkout-index', '--all', '--force',
       `--prefix=${checkout.replaceAll('\\', '/')}/`);
     assert.match(fs.readFileSync(path.join(checkedCasting, 'registry.json'), 'utf8'), /\r\n/,
