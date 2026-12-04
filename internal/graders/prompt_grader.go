@@ -322,7 +322,7 @@ func executePromptGrader(ctx context.Context, gradingContext *Context, req *exec
 	}
 	execCtx, cancel := context.WithTimeout(ctx, resolvePromptGraderTimeoutWithRedaction(gradingContext.OutputPresent))
 	defer cancel()
-	resp, err := execution.ExecuteRecorded(execCtx, gradingContext.Executor, req)
+	resp, err := execution.ExecuteRecorded(usagetelemetry.WithModelRole(execCtx, usagetelemetry.ModelRoleJudge), gradingContext.Executor, req)
 	if resp != nil {
 		if gradingContext.RecordResponseUsage != nil {
 			gradingContext.RecordResponseUsage(resp)
