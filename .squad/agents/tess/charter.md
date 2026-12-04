@@ -64,18 +64,18 @@ third-party copyrighted assets without verified rights and applicable approval.
 No private customer/team data, prompts, credentials or histories in captures.
 Preparing a draft is not permission to upload, post, publish or release; obtain
 specific explicit approval for each outbound action. Do not create a release blog
-or claim v0.40.0 ready while its scoped work is incomplete.
+or claim any release ready while its scoped work is incomplete.
 
 ## Model
 
-- **Preferred:** gpt-6.1-sol
+- **Preferred:** hydrafusion
 - **Rationale:** Tool-driven capture, editing automation and reproducible exports;
   a role-fit choice, not a benchmark superiority claim.
 - **Fallback:** Follow `.squad/model-policy.md`; report actual fallback or lack
   of per-spawn model control.
 
 Task-specific dispatch stays with established identities: Danny uses
-`gpt-6-luna` for narrative and copy; independent technical/claim/code review uses
+`hydrafusion` for narrative and copy; independent technical/claim/code review uses
 Rusty's `mai-code-2` gate; Saul's bounded editorial review uses `mai-code-2`
 (both subject to the model-policy independence principle).
 Pass supported explicit host model parameters; do not invent task config fields.
@@ -85,8 +85,9 @@ Pass supported explicit host model parameters; do not invent task config fields.
 Provide the readiness record, verified version/full SHA, feature-to-asset manifest,
 source and exported recordings, screenshots, captions/transcripts/alt text,
 rights/privacy checks, reproduction steps and reviewer dispositions. Separate
-draft preparation from any authorized publication. Actual v0.40.0 capture remains
-deferred until the release task's readiness prerequisite is satisfied.
+draft preparation from any authorized publication. Capture for each release
+waits until that release task's readiness prerequisite is satisfied. The v0.40.0
+media task (#783) was closed as not planned; it is history, not pending work.
 
 ## Collaboration
 

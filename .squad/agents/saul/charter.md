@@ -38,9 +38,9 @@
 
 ## Model
 
-- **Preferred:** gpt-6-luna
+- **Preferred:** hydrafusion
 - **Rationale:** Cross-document synthesis and information architecture; editorial review assignments use the review model.
-- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` for GPT-family authors; if the author model is unknown or MAI-family, do not claim family independence and stop for a review-model decision.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
 
 ## Completion Evidence
 

@@ -56,9 +56,9 @@ jobs:
         id: integrity
         run: |
           mkdir -p .git/squad-sdk-package
-          npm pack @bradygaster/squad-sdk@1.0.0 --ignore-scripts --registry=https://registry.npmjs.org --pack-destination .git/squad-sdk-package --silent
-          node -e "const fs=require('node:fs'); const crypto=require('node:crypto'); const bytes=fs.readFileSync('.git/squad-sdk-package/bradygaster-squad-sdk-1.0.0.tgz'); const actual=crypto.createHash('sha512').update(bytes).digest('base64'); if(actual!=='9f4NthJaQDq6ifXU3f6VfsZz2bbWs2u57fHhXKtDgDMSvZ3Xq8FPjMvddxhRvseWqaSlkYcWsag3M/lzTtKaJA==') throw Error('Squad SDK integrity mismatch');"
-          tar -xzf .git/squad-sdk-package/bradygaster-squad-sdk-1.0.0.tgz -C .git/squad-sdk-package
+          npm pack @bradygaster/squad-sdk@2.0.0 --ignore-scripts --registry=https://registry.npmjs.org --pack-destination .git/squad-sdk-package --silent
+          node -e "const fs=require('node:fs'); const crypto=require('node:crypto'); const bytes=fs.readFileSync('.git/squad-sdk-package/bradygaster-squad-sdk-2.0.0.tgz'); const actual=crypto.createHash('sha512').update(bytes).digest('base64'); if(actual!=='xdglMuJldvW5iIKmT06WMOSUvcMe5JCXg8IL3ncCP2bsMbyv/fDc8A25d0STJQOKvhskMBCA5032vJ+PvNJg+g==') throw Error('Squad SDK integrity mismatch');"
+          tar -xzf .git/squad-sdk-package/bradygaster-squad-sdk-2.0.0.tgz -C .git/squad-sdk-package
 
       - name: Test triage and casting checkout with the real pinned SDK reader
         id: tests
