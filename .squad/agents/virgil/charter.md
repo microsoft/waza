@@ -38,9 +38,9 @@ frontend design (Yen), release-note prose (Livingston), or launch/social publica
 
 ## Model
 
-- **Preferred:** gpt-6.1-sol
+- **Preferred:** hydrafusion
 - **Rationale:** Cross-platform implementation and multi-file build/release reasoning.
-- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` for GPT-family authors; if the author model is unknown or MAI-family, do not claim family independence and stop for a review-model decision.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
 
 ## Completion Evidence
 

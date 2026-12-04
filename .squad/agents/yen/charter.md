@@ -38,9 +38,9 @@
 
 ## Model
 
-- **Preferred:** gpt-6.1-sol
+- **Preferred:** hydrafusion
 - **Rationale:** Integrated visual reasoning, interaction design, and typed frontend implementation.
-- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` for GPT-family authors; if the author model is unknown or MAI-family, do not claim family independence and stop for a review-model decision.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
 
 ## Completion Evidence
 

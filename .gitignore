@@ -131,3 +131,4 @@ docs/research/
 .squad/.cache/
 .squad-workstream
 .impeccable/
+.squad/backend/

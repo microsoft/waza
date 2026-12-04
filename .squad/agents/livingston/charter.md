@@ -37,7 +37,7 @@
 
 ## Model
 
-- **Preferred:** gpt-6-luna
+- **Preferred:** hydrafusion
 - **Rationale:** Technical synthesis and clear, grounded documentation.
 - **Fallback:** Follow `.squad/model-policy.md`.
 
