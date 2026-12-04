@@ -99,7 +99,7 @@ test('pinned Squad state tools reject static team files and casting writes', {
   assert.doesNotMatch(transactions, /backend-supported\s+equivalent atomic paired transaction/);
 });
 
-test('Git autocrlf checkout preserves the hash-bound casting pair', async (t) => {
+test('CRLF casting files preserve the hash-bound pair', async (t) => {
   // Keep scratch state inside this checkout, including on native Windows runners.
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(root), '.squad-checkout-test-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -130,9 +130,19 @@ test('Git autocrlf checkout preserves the hash-bound casting pair', async (t) =>
   }
   assertPair(checkedCasting);
 
-  await t.test('pinned Squad SDK accepts checkout and line-ending conversion but rejects content corruption', {
+  // Emulate CRLF worktree bytes directly; text=auto heuristics vary for JSON.
+  for (const file of files.slice(0, 2)) {
+    const filePath = path.join(checkedCasting, file);
+    const contents = fs.readFileSync(filePath, 'utf8').replace(/\r?\n/g, '\n');
+    fs.writeFileSync(filePath, contents.replace(/\n/g, '\r\n'));
+  }
+  assert.match(fs.readFileSync(path.join(checkedCasting, 'registry.json'), 'utf8'), /\r\n/,
+    'fixture must contain CRLF line endings');
+
+  const transactionId = JSON.parse(read(`${casting}/${files[2]}`)).transaction_id;
+  await t.test('pinned Squad SDK accepts CRLF files but rejects content corruption', {
     skip: !process.env.SQUAD_SDK_READER && 'Set SQUAD_SDK_READER to the Squad 2.0.0 durable-registry.js',
-  }, async () => {
+  }, async (sdkT) => {
     const reader = path.resolve(process.env.SQUAD_SDK_READER);
     const { readCastingRegistryPair } = await import(pathToFileURL(reader).href);
     const pair = readCastingRegistryPair(checkedCasting, 1);
@@ -141,26 +151,27 @@ test('Git autocrlf checkout preserves the hash-bound casting pair', async (t) =>
     const provenance = parseAgentProvenanceRegistry(pair.registry);
     assert.equal(provenance.completeness, 'complete');
     assert.deepEqual(provenance.diagnostics, []);
-    const transactionId = JSON.parse(read(`${casting}/${files[2]}`)).transaction_id;
     assert.equal(pair.transactionId, transactionId);
-
-    // Squad 2.0 treats Git's CRLF worktree conversion as equivalent to canonical LF.
-    fs.writeFileSync(path.join(source, '.gitattributes'),
-      read('.gitattributes').split('\n').filter((line) =>
-        !/^\.squad\/casting\/(?:registry|history|\*)\.json /.test(line)).join('\n'));
-    git('-c', 'core.autocrlf=false', 'add', '.gitattributes');
-    // Racily clean entries match by content, so --force alone may skip rewriting them.
-    fs.rmSync(checkedCasting, { recursive: true, force: true });
-    git('-c', 'core.autocrlf=true', 'checkout-index', '--all', '--force',
-      `--prefix=${checkout.replaceAll('\\', '/')}/`);
-    assert.match(fs.readFileSync(path.join(checkedCasting, 'registry.json'), 'utf8'), /\r\n/,
-      'control must prove Git converted casting JSON without the LF rule');
-    assert.equal(readCastingRegistryPair(checkedCasting, 1).transactionId, transactionId);
 
     // Any change beyond line endings still breaks the hash-bound pair.
     const registry = path.join(checkedCasting, 'registry.json');
     fs.writeFileSync(registry, `${fs.readFileSync(registry, 'utf8')} `);
     assert.throws(() => readCastingRegistryPair(checkedCasting, 1),
       /bytes do not match the stable commit manifest/);
+
+    await sdkT.test('Git autocrlf converts casting JSON when attributes allow it', () => {
+      // Squad 2.0 treats Git's CRLF worktree conversion as equivalent to canonical LF.
+      fs.writeFileSync(path.join(source, '.gitattributes'),
+        read('.gitattributes').split('\n').filter((line) =>
+          !/^\.squad\/casting\/(?:registry|history|\*)\.json /.test(line)).join('\n'));
+      git('-c', 'core.autocrlf=false', 'add', '.gitattributes');
+      // Racily clean entries match by content, so --force alone may skip rewriting them.
+      fs.rmSync(checkedCasting, { recursive: true, force: true });
+      git('-c', 'core.autocrlf=true', 'checkout-index', '--all', '--force',
+        `--prefix=${checkout.replaceAll('\\', '/')}/`);
+      assert.match(fs.readFileSync(path.join(checkedCasting, 'registry.json'), 'utf8'), /\r\n/,
+        'control must prove Git converted casting JSON without the LF rule');
+      assert.equal(readCastingRegistryPair(checkedCasting, 1).transactionId, transactionId);
+    });
   });
 });
