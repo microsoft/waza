@@ -7,7 +7,9 @@ How to decide who handles what.
 | Work Type | Route To | Examples |
 |-----------|----------|----------|
 | Go backend / CLI / SDK execution | Linus | `cmd/waza/`, `internal/execution/`, `internal/orchestration/`, configuration, discovery, tool policies |
-| Graders / requirements / evidence / assurance | Linus | `internal/graders/`, `internal/requirements/`, `internal/evidence/`, `internal/assurance/`, source/schema validation |
+| Graders / requirements / evidence / assurance | Linus | `internal/requirements/`, `internal/evidence/`, `internal/assurance/`, source/schema validation |
+| Eval science / grader methodology | Reuben | `internal/graders/`, `internal/scoring/`, `internal/judgeevidence/`, judge calibration, agreement metrics, drift, saturation, task discrimination, grader cascade, rubric design |
+| Copilot plugin / task canvas | Frank | `plugins/waza/`, Copilot plugin packaging, `/waza` skill entry point, task canvas, approval-gated plugin actions |
 | Mock / private native / fault adapters | Linus | `internal/commandmock/`, `internal/mcpmock/`, `internal/faultfixture/`, `internal/faultsequence/`, `internal/nativesnapshot/` |
 | Backend APIs / storage / release policy | Linus | `internal/webapi/`, `internal/webserver/`, `internal/mcp/`, `internal/jsonrpc/`, `internal/storage/`, `internal/releasepolicy/` |
 | Frontend / web design / React / accessibility | Yen | `web/src/`, dashboard views, real-vs-demo Lab states, responsive/keyboard interaction |
@@ -44,6 +46,10 @@ model differs. A reviewer must come from a different model family than the autho
 |--------|---------|-----------|
 | `cmd/waza/` | Linus | Rusty |
 | `internal/` | Linus | Rusty |
+| `internal/graders/` | Reuben | Linus |
+| `internal/scoring/` | Reuben | Linus |
+| `internal/judgeevidence/` | Reuben | Linus |
+| `plugins/waza/` | Frank | Livingston |
 | `schemas/` | Linus | Basher |
 | `web/src/` | Yen | Linus |
 | `web/e2e/` | Basher | Yen |
@@ -103,6 +109,8 @@ independent native approvals, or the project owner's decision authority.
 | `squad:danny` | Own a demo, adoption, feedback, or draft socialization task | Danny |
 | `squad:tess` | Own release-media preparation; capture only after the documented readiness gate | Tess |
 | `squad:virgil` | Own build, release, packaging, or developer infrastructure | Virgil |
+| `squad:reuben` | Own grader, judge calibration, or evaluation-methodology work | Reuben |
+| `squad:frank` | Own Copilot plugin or task-canvas work | Frank |
 
 ### How Issue Assignment Works
 

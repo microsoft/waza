@@ -11,6 +11,10 @@
     {
       "universe": "Ocean's Eleven",
       "used_at": "2026-10-28T17:51:06.508Z"
+    },
+    {
+      "universe": "Ocean's Eleven",
+      "used_at": "2026-12-04T12:45:27.178Z"
     }
   ],
   "assignment_cast_snapshots": {
@@ -47,8 +51,16 @@
       "agents": [
         "tess"
       ]
+    },
+    "member-add-r3": {
+      "universe": "Ocean's Eleven",
+      "created_at": "2026-12-04T12:45:27.178Z",
+      "agents": [
+        "reuben",
+        "frank"
+      ]
     }
   },
-  "transaction_id": "ad3752ee-1f19-4bf6-85b4-c1e99c6266e4",
-  "registry_revision": 2
+  "transaction_id": "9314a5bd-f8c3-4713-b66d-a1fbd20cbb8e",
+  "registry_revision": 3
 }
