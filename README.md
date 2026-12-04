@@ -210,7 +210,12 @@ Run `waza update` to download and execute the official OS-specific installer aft
 Product usage telemetry is enabled by default in released Waza builds on
 developer machines and is never collected in CI. It records which commands and
 features are used, command and evaluation outcomes, bucketed durations and task
-counts, and basic version, OS, and architecture information. Events include a
+counts, allowlisted live SDK-observed model names and roles (actor, judge,
+responder, or other), and basic version, OS, and architecture information.
+Custom model identifiers are reduced to `other`; configured models alone do
+not prove usage. Model events require collector schema 1.1 support before they
+can appear in analytics; see the [ingestion handoff](docs/USAGE-TELEMETRY.md#model-usage-and-ingestion).
+Events include a
 random, resettable installation identifier; it is pseudonymous, not anonymous.
 
 Telemetry never includes source code, prompts, model outputs, skill or file

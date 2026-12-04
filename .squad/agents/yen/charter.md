@@ -16,7 +16,7 @@
 - Frontend contracts in `web/src/api/`, `web/src/hooks/`, and `web/src/types/`
 - UX for runs, comparisons, trajectories, evidence, live activity, assurance, and release reports
 - Responsive layout, keyboard navigation, semantic HTML, contrast, and honest loading/error/empty states
-- Site presentation changes with Saul; Virgil owns deployment infrastructure
+- Website presentation in `site/src/components/`, `site/src/pages/`, and `site/src/styles/`: landing/product pages, theming, and redesign work. Livingston and Saul own docs content; Virgil owns Pages deployment
 
 ## How I Work
 
@@ -38,9 +38,9 @@
 
 ## Model
 
-- **Preferred:** gpt-6.1-sol
+- **Preferred:** hydrafusion
 - **Rationale:** Integrated visual reasoning, interaction design, and typed frontend implementation.
-- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` for GPT-family authors; if the author model is unknown or MAI-family, do not claim family independence and stop for a review-model decision.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
 
 ## Completion Evidence
 

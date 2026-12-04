@@ -16,6 +16,7 @@
 - `install.sh`, `install.ps1`, `internal/embedded/`, and bundled Copilot runtime distribution
 - Release synchronization across `version.txt`, `extension.yaml`, `registry.json`, and `.github/workflows/release.yml`
 - Azure Developer CLI extension packaging, Pages deployment, dependency/action maintenance, and Squad upgrade plumbing
+- The vendored ADC sandbox SDK module in `.adc-sdk/` (dependency, toolchain, and sync maintenance; Linus owns ADC execution behavior)
 
 ## How I Work
 
@@ -38,9 +39,9 @@ frontend design (Yen), release-note prose (Livingston), or launch/social publica
 
 ## Model
 
-- **Preferred:** gpt-6.1-sol
+- **Preferred:** hydrafusion
 - **Rationale:** Cross-platform implementation and multi-file build/release reasoning.
-- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2` for GPT-family authors; if the author model is unknown or MAI-family, do not claim family independence and stop for a review-model decision.
+- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
 
 ## Completion Evidence
 

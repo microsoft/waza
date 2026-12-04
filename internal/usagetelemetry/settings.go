@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -219,7 +221,7 @@ func Disable(path string) error {
 	// Waiting past staleLockAge lets a disable break an abandoned lock without
 	// ever racing a live installation-ID writer.
 	return withSettingsLockWait(path, staleLockAge+settingsLockWait, func() error {
-		return SaveSettings(path, Settings{Collection: CollectionDisabled})
+		return errors.Join(markRevoked(path), SaveSettings(path, Settings{Collection: CollectionDisabled}))
 	})
 }
 
@@ -236,22 +238,60 @@ func Enable(path string) error {
 }
 
 // ResetID deletes the installation ID; a new random one is created only when
-// an event is next sent by an active, non-CI client.
+// an event is next sent by an active, non-CI client. It always records a
+// revocation, even when no ID exists, so other processes still initializing an
+// ID drop events observed before the reset.
 func ResetID(path string) error {
-	if s, err := LoadSettings(path); err == nil && s.InstallationID == "" {
-		return nil
-	}
 	return withSettingsLock(path, func() error {
 		s, err := LoadSettings(path)
 		if err != nil {
 			return err
 		}
+		markErr := markRevoked(path)
 		if s.InstallationID == "" {
-			return nil
+			return markErr
 		}
 		s.InstallationID = ""
-		return SaveSettings(path, s)
+		return errors.Join(markErr, SaveSettings(path, s))
 	})
+}
+
+// revocationPath is a sidecar rather than a settings key because older
+// releases reject unknown settings keys.
+func revocationPath(path string) string { return path + ".revoked" }
+
+// markRevoked records the latest reset/disable time. Callers hold the
+// settings lock.
+func markRevoked(path string) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".telemetry-revoked-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	_, writeErr := tmp.WriteString(strconv.FormatInt(time.Now().UnixNano(), 10) + "\n")
+	closeErr := tmp.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		return errors.Join(err, os.Remove(tmpName))
+	}
+	if err := os.Rename(tmpName, revocationPath(path)); err != nil {
+		return errors.Join(err, os.Remove(tmpName))
+	}
+	return nil
+}
+
+// revokedSince reports whether a reset or disable was recorded at or after
+// observedAt. An unreadable or malformed marker fails closed.
+func revokedSince(path string, observedAt time.Time) bool {
+	data, err := readRegularFile(revocationPath(path), 64)
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	at, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	return err != nil || at >= observedAt.UnixNano()
 }
 
 func validUUIDv4(value string) bool {

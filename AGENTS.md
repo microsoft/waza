@@ -16,7 +16,7 @@ When making changes, follow these guidelines to maintain consistency and quality
 See [Meet the Squad](meet-the-squad.md) for current owners, the pinned Squad
 tooling, and upgrade/verification procedures. `.squad/team.md` and
 `.squad/routing.md` define the active team; `.squad/governance.md` defines bounded
-collaboration and independent review. Persisted GPT-first role assignments live
+collaboration and independent review. Persisted Fusion/MAI role assignments live
 in `.squad/config.json`, with code-review and fallback rules in
 `.squad/model-policy.md`. Historical model directives are superseded.
 

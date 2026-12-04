@@ -14,7 +14,7 @@
 - `README.md`, `docs/GUIDE.md`, tutorials, and runnable examples under `examples/`
 - Command, grader, eval-YAML, custom-agent, and scenario authoring documentation in `site/src/content/docs/`
 - Explanations of snapshot/evidence inspection, grader assurance, controlled release policy, and Dashboard Lab limits
-- Waza skill instructions in `skills/waza/` and `skills/waza-interactive/`, coordinated with Linus on executable behavior
+- Waza skill instructions in `skills/waza/`, `skills/waza-interactive/`, and `waza-runner/`, coordinated with Linus on executable behavior
 - Technical release-note content with Virgil; Danny owns audience-specific launch messaging
 
 ## How I Work
@@ -37,7 +37,7 @@
 
 ## Model
 
-- **Preferred:** gpt-6-luna
+- **Preferred:** hydrafusion
 - **Rationale:** Technical synthesis and clear, grounded documentation.
 - **Fallback:** Follow `.squad/model-policy.md`.
 

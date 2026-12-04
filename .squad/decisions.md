@@ -441,3 +441,25 @@ historical references; Scribe remains an active fixed support identity.
 and "Web UI model assignments"), 2026-02-20 ("Model assignment overhaul"), and the
 model portions of 2026-03-05 ("Model + Workflow Directive"). Existing worktree,
 compatibility, documentation, and green-CI requirements remain in force.
+
+## 2026-12-04: Team evaluation — alumni, ownership gaps, Reuben and Frank
+
+**Status:** Active
+**Source:** User-approved team evaluation on `main` at `b18bd4e3`.
+
+Edie and Kobayashi had no charter and are retired to `.squad/agents/_alumni/`;
+legacy `.squad-templates/` is removed. Scribe's inactive casting record stays as
+documented above.
+
+Ownership gaps are closed without new routing destinations for support identities:
+Yen owns website presentation under `site/src/` (Livingston/Saul keep docs content),
+Turk owns observability and telemetry, Virgil owns the vendored `.adc-sdk/`,
+Livingston owns `waza-runner/`, and Rai is the selected security review gate while
+path owners implement fixes.
+
+Two specialists join the Ocean's Eleven cast through the locked casting transaction,
+both on `hydrafusion`: **Reuben** (Eval Science & Grader Methodology) owns
+`internal/graders/`, `internal/scoring/`, `internal/judgeevidence/`, judge
+calibration, saturation and grader cascades, offloading Linus; **Frank** (Waza
+Plugin & Canvas) owns `plugins/waza/` and the task canvas. Existing author/reviewer
+lockouts and in-progress Linus assignments are unchanged.

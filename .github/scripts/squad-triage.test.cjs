@@ -12,6 +12,27 @@ const script = workflow.match(/          script: \|\n([\s\S]+)/)[1]
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const runWorkflow = new AsyncFunction('require', 'github', 'context', 'core', script);
 
+const STALE_CODING_AGENT = `## Coding Agent
+
+<!-- copilot-auto-assign: true -->
+
+| Name | Role | Charter | Status |
+|------|------|---------|--------|
+| @copilot | Coding Agent | — | 🤖 Coding Agent |
+
+### Capabilities
+
+**🟢 Good fit — auto-route when enabled:**
+- Bug fixes with clear reproduction steps
+- Test coverage (adding missing tests, fixing flaky tests)
+
+**🟡 Needs review — route to @copilot but flag for squad member PR review:**
+- Medium features with clear specs and acceptance criteria
+
+**🔴 Not suitable — route to squad member instead:**
+- Security-critical changes (auth, encryption, access control)
+`;
+
 async function invoke(t, title, options = {}) {
   const scratch = fs.mkdtempSync(path.join(root, '.squad-triage-test-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -29,30 +50,13 @@ async function invoke(t, title, options = {}) {
   let team = fs.readFileSync(path.join(root, '.squad/team.md'), 'utf8');
   if (options.coordinatorLead) team = team.replace('| Rusty | Lead / Architect |', '| Rusty | Coordinator |');
   if (options.onlyCoordinator) team = team.replace(/Documentation Lead \/ Information Architecture/g, 'Documentation Specialist');
-  if (options.autoAssign) team = team.replace('copilot-auto-assign: false', 'copilot-auto-assign: true');
-  if (options.noCopilot) team = team.replace('🤖 Coding Agent', 'Disabled coding agent');
   if (options.noLead) team = team.replace(/lead|architect|coordinator/gi, 'specialist');
-  if (options.genericQualifiedExclusions) team = team
-    .replace('Ambiguous requirements needing clarification', 'Changes needing clarification')
-    .replace('Multi-system integration requiring coordination', 'Changes requiring coordination');
-  if (options.inlineCapabilities) {
-    team = team.replace(/### Capabilities[\s\S]*?(?=\n## )/,
-      '### Capabilities\n\n🟢 Good fit: mechanical task, simple task\n' +
-      '🟡 Needs review: custom refactor\n🔴 Not suitable: dangerous task\n');
+  if (options.staleCodingAgent) {
+    team = team.replace(/\r\n/g, '\n')
+      .replace('| Virgil | Release & Developer Infrastructure |',
+        '| @copilot | Coding Agent | — | — | 🤖 Coding Agent |\n| Virgil | Release & Developer Infrastructure |')
+      .replace('## Key Decisions', STALE_CODING_AGENT + '\n## Key Decisions');
   }
-  if (options.realInlineCapabilities) {
-    team = team.replace(/\r\n/g, '\n').replace(
-      /(\*\*[🟢🟡🔴][^\n]*\n)((?:- [^\n]*\n)+)/gu,
-      (_, heading, bullets) => `${heading.trimEnd()} ${bullets.trim().split('\n')
-        .map((line) => line.replace(/^- /, '')).join(', ')}\n`);
-  }
-  if (options.unbalancedExamples) team = team.replace('(auth, encryption, access control)', '(auth, encryption, access control');
-  if (options.nestedExamples) team = team.replace('(auth, encryption, access control)', '(auth, (encryption), access control)');
-  if (options.missingCapabilities) team = team.replace(/### Capabilities[\s\S]*?(?=\n## )/, '');
-  if (options.emptyTier) team = team.replace(/\*\*🔴 Not suitable[^\n]+\n(?:- [^\n]+\n)*/, '**🔴 Not suitable:**\n');
-  if (options.malformedCapabilities) team = team.replace('🟢 Good fit', 'Good');
-  if (options.duplicateTier) team = team.replace('## Key Decisions', '**🟢 Good fit:** extra task\n\n## Key Decisions');
-  if (options.punctuationTier) team = team.replace(/\*\*🔴 Not suitable[^\n]+\n(?:- [^\n]+\n)*/, '**🔴 Not suitable:** !!!\n');
   if (options.crlf) team = team.replace(/\r?\n/g, '\r\n');
   if (!options.missingTeam) fs.writeFileSync(path.join(scratch, directory, 'team.md'), team);
   if (!options.missingRouting) fs.copyFileSync(path.join(root, '.squad/routing.md'),
@@ -156,33 +160,6 @@ test('missing routing falls back to lead rather than substring UI matching', asy
   const result = await invoke(t, 'Build Docker image', { missingRouting: true });
   assert.deepEqual(result.calls[0].params.labels, ['squad:rusty']);
 });
-test('coding-agent eligibility and explicit assignment opt-in are preserved', async (t) => {
-  const disabled = await invoke(t, 'bug fix');
-  assert.deepEqual(disabled.calls[0].params.labels, ['squad:copilot']);
-  assert.ok(!disabled.calls.some((call) => call.method === 'addAssignees'));
-  const enabled = await invoke(t, 'bug fix', { autoAssign: true });
-  assert.deepEqual(enabled.calls.find((call) => call.method === 'addAssignees').params.assignees, ['copilot']);
-  const existing = await invoke(t, 'bug fix', { autoAssign: true, issue: { assignees: [{ login: 'human' }] } });
-  assert.ok(!existing.calls.some((call) => call.method === 'addAssignees'));
-});
-test('needs-review routing retains review warning and assignment failures are surfaced', async (t) => {
-  const result = await invoke(t, 'medium feature', { autoAssign: true, apiFailure: 'addAssignees' });
-  assert.match(result.calls.at(-1).params.body, /PR review recommended/);
-  assert.match(result.warnings[0], /fixture API rejection/);
-});
-test('unsuitable capability cannot become a coding-agent assignment', async (t) => {
-  const result = await invoke(t, 'security architecture bug fix', { autoAssign: true });
-  assert.deepEqual(result.calls[0].params.labels, ['squad:rusty']);
-  assert.ok(!result.calls.some((call) => call.method === 'addAssignees'));
-});
-test('absent coding agent uses shared domain routing', async (t) => {
-  const result = await invoke(t, 'Build Docker image', { noCopilot: true });
-  assert.deepEqual(result.calls[0].params.labels, ['squad:virgil']);
-});
-test('explicit inline capability tiers retain their declared keywords', async (t) => {
-  const result = await invoke(t, 'mechanical task', { inlineCapabilities: true });
-  assert.deepEqual(result.calls[0].params.labels, ['squad:copilot']);
-});
 test('label failures propagate instead of claiming successful triage', async (t) => {
   await assert.rejects(invoke(t, 'Build Docker image', { apiFailure: 'addLabels' }),
     /fixture API rejection/);
@@ -208,156 +185,50 @@ test('Coordinator fallback does not override a valid module or routing owner', a
   }
 });
 
+const formerCodingAgentTitles = [
+  'bug fix', 'Bug fixes with clear reproduction steps', 'Bug fix: pagination',
+  'Test coverage (adding missing tests, fixing flaky tests)', 'Lint/format fixes and code style cleanup',
+  'Dependency updates and version bumps', 'Medium features with clear specs and acceptance criteria',
+  'Refactoring with existing test coverage', 'mechanical task',
+];
 for (const crlf of [false, true]) {
-  for (const autoAssign of [false, true]) {
-    for (const title of [
-      'Bug fix: ambiguous requirements needing clarification',
-      'Bug fix: multi-system integration requiring coordination',
-      'Bug fix: auth',
-      'Bug fix: encryption',
-      'Bug fix: access control',
-      'Bug fixes with clear reproduction steps: ambiguous requirements needing clarification',
-      'Bug fixes with clear reproduction steps: multi-system integration requiring coordination',
-      'Bug fixes with clear reproduction steps: security-critical changes (auth, encryption, access control)',
-      'Bug fixes with clear reproduction steps: architecture decisions and system design',
-      'Bug fixes with clear reproduction steps: performance-critical paths requiring benchmarking',
-      'Bug fixes with clear reproduction steps: changes requiring cross-team discussion',
-    ]) {
-      test(`real roster unsuitable wins for "${title}" (CRLF=${crlf}, opt-in=${autoAssign})`, async (t) => {
-        const result = await invoke(t, title, { crlf, autoAssign });
-        assert.notDeepEqual(result.calls[0].params.labels, ['squad:copilot']);
-        assert.ok(!result.calls.some((call) => call.method === 'addAssignees'));
-        assert.match(result.calls.at(-1).params.body, /Not suitable - outside/);
-        assert.deepEqual(result.warnings, []);
-      });
-    }
-    for (const [title, review] of [
-      ['Bug fixes with clear reproduction steps', false],
-      ['Bug fix: repair report formatting', false],
-      ['Bug fix: author display', false],
-      ['Test coverage (adding missing tests, fixing flaky tests)', false],
-      ['Lint/format fixes and code style cleanup', false],
-      ['Dependency updates and version bumps', false],
-      ['Small isolated features with clear specs', false],
-      ['Boilerplate/scaffolding generation', false],
-      ['Documentation fixes and README updates', false],
-      ['Medium features with clear specs and acceptance criteria', true],
-      ['Refactoring with existing test coverage', true],
-      ['CLI command additions following established patterns', true],
-      ['Internal package additions following established patterns', true],
-    ]) {
-      test(`real roster routes declared "${title}" (CRLF=${crlf}, opt-in=${autoAssign})`, async (t) => {
-        const result = await invoke(t, title, { crlf, autoAssign });
-        assert.deepEqual(result.calls[0].params.labels, ['squad:copilot']);
-        assert.equal(result.calls.some((call) => call.method === 'addAssignees'), autoAssign);
-        assert.equal(/PR review recommended/.test(result.calls.at(-1).params.body), review);
-        assert.deepEqual(result.warnings, []);
-      });
-    }
-  }
-}
-for (const [name, option] of [
-  ['missing', 'missingCapabilities'], ['empty tier', 'emptyTier'],
-  ['malformed tier', 'malformedCapabilities'], ['duplicate tier', 'duplicateTier'],
-  ['punctuation-only tier', 'punctuationTier'],
-]) {
-  for (const crlf of [false, true]) {
-    test(`${name} capability policy fails closed (CRLF=${crlf})`, async (t) => {
-      for (const autoAssign of [false, true]) {
-        const result = await invoke(t, 'bug fix', { [option]: true, autoAssign, crlf });
-        assert.notDeepEqual(result.calls[0].params.labels, ['squad:copilot']);
-        assert.ok(!result.calls.some((call) => call.method === 'addAssignees'));
-        assert.match(result.warnings.join('\n'), /capability profile.*disabled/i);
-        assert.match(result.calls.at(-1).params.body, /capability profile.*disabled/i);
+  for (const staleCodingAgent of [false, true]) {
+    test(`former coding-agent work routes only to specialists (CRLF=${crlf}, stale roster=${staleCodingAgent})`, async (t) => {
+      for (const title of formerCodingAgentTitles) {
+        const result = await invoke(t, title, { crlf, staleCodingAgent });
+        const label = result.calls[0].params.labels[0];
+        assert.match(label, /^squad:(?!copilot$)[a-z]+$/, title);
+        assert.ok(!result.calls.some((call) => call.method === 'addAssignees'), title);
+        const body = result.calls.at(-1).params.body;
+        assert.doesNotMatch(body, /copilot|coding agent/i, title);
+        assert.match(body, /Team roster:/, title);
+        assert.deepEqual(result.warnings, [], title);
       }
     });
   }
 }
-for (const [title, copilot, review] of [
-  ['mechanical task', true, false], ['custom refactor', true, true],
-  ['dangerous task mechanical task', false, false], ['bug fix', false, false],
-  ['mechanical task custom refactor', true, true],
-]) {
-  test(`inline profile remains authoritative for "${title}"`, async (t) => {
-    const result = await invoke(t, title, { inlineCapabilities: true, autoAssign: true });
-    assert.equal(result.calls[0].params.labels[0] === 'squad:copilot', copilot);
-    assert.equal(result.calls.some((call) => call.method === 'addAssignees'), copilot);
-    assert.equal(/PR review recommended/.test(result.calls.at(-1).params.body), review);
-    assert.deepEqual(result.warnings, []);
-  });
-}
-test('real roster exclusions in the issue body override an otherwise good title', async (t) => {
-  for (const body of ['Ambiguous requirements needing clarification',
-    'Multi-system integration requiring coordination', 'Ambiguous requirements',
-    'Multi-system integration', 'auth', 'encryption', 'access control']) {
-    const result = await invoke(t, 'bug fix', { autoAssign: true, issue: { body } });
-    assert.notDeepEqual(result.calls[0].params.labels, ['squad:copilot']);
-    assert.ok(!result.calls.some((call) => call.method === 'addAssignees'));
-    assert.match(result.calls.at(-1).params.body, /Not suitable - outside/);
+test('stale coding-agent roster rows do not change specialist routing', async (t) => {
+  for (const [title, owner] of [['Build Docker image', 'virgil'], ['Unclassified request', 'rusty']]) {
+    const result = await invoke(t, title, { staleCodingAgent: true });
+    assert.deepEqual(result.calls[0].params.labels, [`squad:${owner}`]);
   }
 });
 
-const deliveredRoster = fs.readFileSync(path.join(root, '.squad/team.md'), 'utf8').replace(/\r\n/g, '\n');
-const redSection = deliveredRoster.split('**🔴 Not suitable')[1].split('\n## ')[0];
-const declaredExclusions = [...redSection.matchAll(/^- (.+)$/gm)].map((match) => match[1]);
-const declaredExamples = [...redSection.matchAll(/\(([^()]*)\)/g)]
-  .flatMap((match) => match[1].split(',').map((value) => value.trim()));
-
-test('real roster and routing agree on explicit security exclusion aliases', () => {
-  assert.deepEqual(declaredExamples, ['auth', 'encryption', 'access control']);
-  assert.equal(declaredExclusions.length, 6);
+test('delivered roster and routing no longer define a coding-agent member', () => {
+  const team = fs.readFileSync(path.join(root, '.squad/team.md'), 'utf8');
   const routing = fs.readFileSync(path.join(root, '.squad/routing.md'), 'utf8');
-  assert.match(routing, /Auth, encryption, access control → always 🔴/);
+  assert.doesNotMatch(team, /## Coding Agent|🤖 Coding Agent|copilot-auto-assign|### Capabilities/);
+  assert.doesNotMatch(routing, /\| `squad:copilot` \||\| @copilot 🤖 \||Lead Triage Guidance for @copilot/);
+  assert.doesNotMatch(routing, /Review all PRs/);
+  assert.match(routing, /\| Code review \| Rusty \| Selected independent code gate \(rule 10\)/);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, '.github/scripts/squad-triage.cjs'), 'utf8'),
+    /addAssignees|squad:copilot|parseCapabilities/);
 });
 
-for (const crlf of [false, true]) {
-  for (const autoAssign of [false, true]) {
-    for (const realInlineCapabilities of [false, true]) {
-      const format = `CRLF=${crlf}, opt-in=${autoAssign}, inline=${realInlineCapabilities}`;
-      const options = { crlf, autoAssign, realInlineCapabilities };
-      test(`every real-roster exclusion and security alias defeats good-fit (${format})`, async (t) => {
-        for (const exclusion of [...declaredExclusions, ...declaredExamples,
-          'security', 'security-critical', 'Security-critical changes',
-          'architecture decisions', 'system design', 'performance', 'performance-critical',
-          'ambiguous requirements', 'multi-system integration',
-          declaredExamples.join(', ')]) {
-          const result = await invoke(t, `Bug fix: ${exclusion}`, options);
-          assert.notDeepEqual(result.calls[0].params.labels, ['squad:copilot'], exclusion);
-          assert.ok(!result.calls.some((call) => call.method === 'addAssignees'), exclusion);
-          assert.match(result.calls.at(-1).params.body, /Not suitable - outside/, exclusion);
-          assert.deepEqual(result.warnings, [], exclusion);
-        }
-      });
-      test(`real-roster good-fit, generic subjects and whole-word near-misses stay eligible (${format})`, async (t) => {
-        for (const title of ['Bug fix: pagination', 'Bug fix: author column width',
-          'Bug fix: microencryption label typo', 'Bug fix: access controller caption',
-          'Bug fix: changes to pagination']) {
-          for (const genericQualifiedExclusions of [false, true]) {
-            const result = await invoke(t, title, { ...options, genericQualifiedExclusions });
-            assert.deepEqual(result.calls[0].params.labels, ['squad:copilot'], title);
-            assert.equal(result.calls.some((call) => call.method === 'addAssignees'), autoAssign, title);
-            assert.match(result.calls.at(-1).params.body, /Good fit for @copilot/, title);
-            assert.deepEqual(result.warnings, [], title);
-          }
-        }
-      });
-      test(`positive parenthetical prose is not a standalone capability (${format})`, async (t) => {
-        for (const title of ['adding missing tests', 'fixing flaky tests', 'clear reproduction steps',
-          'acceptance criteria', 'established patterns', 'clear specs']) {
-          const result = await invoke(t, title, options);
-          assert.notDeepEqual(result.calls[0].params.labels, ['squad:copilot'], title);
-          assert.ok(!result.calls.some((call) => call.method === 'addAssignees'), title);
-          assert.deepEqual(result.warnings, [], title);
-        }
-      });
-    }
-  }
-}
-for (const option of ['unbalancedExamples', 'nestedExamples']) {
-  test(`unsupported ${option} fail closed rather than dropping exclusions`, async (t) => {
-    const result = await invoke(t, 'Bug fix: auth', { [option]: true, autoAssign: true });
-    assert.notDeepEqual(result.calls[0].params.labels, ['squad:copilot']);
-    assert.ok(!result.calls.some((call) => call.method === 'addAssignees'));
-    assert.match(result.warnings.join('\n'), /capability profile.*disabled/i);
+for (const file of ['squad-heartbeat.yml', 'squad-issue-assign.yml', 'sync-squad-labels.yml', 'squad-triage.yml']) {
+  test(`${file} neither creates squad:copilot nor assigns the coding agent`, () => {
+    const source = fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8');
+    assert.doesNotMatch(source,
+      /squad:copilot|COPILOT_ASSIGN_TOKEN|copilot-swe-agent|addAssignees|\/assignees|copilot-auto-assign|🤖 Coding Agent/);
   });
 }
