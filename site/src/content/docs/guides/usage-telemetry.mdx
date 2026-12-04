@@ -14,8 +14,9 @@ and which platforms to support. It is separate from:
 - model provider calls made by the agent or LLM judges;
 - the [automatic update check](/waza/reference/cli/#automatic-update-check).
 
-None of these are product usage telemetry, and product usage telemetry never
-reads or forwards their data.
+None of these are product usage telemetry. The only model-call data product
+telemetry reads is the model identifier on a live SDK assistant usage event,
+reduced to the approved enum described below; it never forwards call payloads.
 
 ## Telemetry and privacy
 
@@ -24,7 +25,8 @@ developer machines. It is **never collected in CI**: when a CI environment is
 detected, Waza sends nothing and creates no installation identifier.
 
 Telemetry records which commands and features are used, command and
-evaluation outcomes, bucketed durations and task counts, and basic version,
+evaluation outcomes, bucketed durations and task counts, allowlisted observed
+model names and roles, and basic version,
 OS, architecture, and distribution information. Events from developer machines
 include a random, resettable installation identifier. This identifier is
 pseudonymous, not anonymous: it is not derived from your machine or account,
@@ -75,11 +77,11 @@ themselves collected.
 | `waza telemetry enable` | Remove a persistent disable; other opt-outs still apply |
 | `waza telemetry reset-id` | Delete the installation ID |
 
-Settings are stored in `~/.waza/telemetry.json`. Updates are serialized across waza processes with a short-lived `telemetry.json.lock` file. Other running waza processes re-check these settings before every request, so a `disable` or `reset-id` also stops their pending events.
+Settings are stored in `~/.waza/telemetry.json`. Updates are serialized across waza processes with a short-lived `telemetry.json.lock` file. Other running waza processes re-check these settings before every request, so a `disable` or `reset-id` also stops their pending events. Both commands also record the revocation time in `telemetry.json.revoked`; an event observed before that time is never sent, even when no installation ID existed yet.
 
 ## What is collected
 
-Every event follows the closed v1 contract
+Command, execution, and feature events follow the unchanged closed v1 contract
 [`schemas/usage-telemetry-1.0.schema.json`](/waza/schemas/usage-telemetry-1.0.schema.json).
 Events are at most 4 KiB, and Waza drops any event that fails validation.
 Every value is an approved enum, a bucket, a boolean, or a random UUIDv4.
@@ -117,6 +119,46 @@ outputs, arguments, flag values, paths, file or skill names, raw errors,
 environment values, URLs, hashes, or OpenTelemetry attributes. The
 installation ID is pseudonymous: it is random, is not derived from your machine
 or account, and is deleted by `disable` or `reset-id`.
+
+## Model usage and ingestion
+
+`model_used` events use the separate closed
+[`schemas/usage-model-telemetry-1.1.schema.json`](/waza/schemas/usage-model-telemetry-1.1.schema.json)
+contract. Common metadata and privacy controls are the same as for 1.0.
+The additional fields are `model` (an exact allowlisted public identifier,
+`other` for unrecognized/custom identifiers, or `unknown` for a missing
+identifier), `model_role` (`actor`, `judge`, `responder`, or `other` for
+unclassified callers), and `model_source` (always `sdk_assistant_usage`).
+Matching is case-sensitive with no prefix, suffix, or whitespace normalization.
+Blank identifiers and `auto`/`unknown` placeholders (ignoring case and surrounding
+whitespace) are `unknown`. Raw custom identifiers never leave the process.
+Allowlist additions require a reviewed schema change in both sender and collector.
+
+Only live Copilot SDK assistant usage events qualify, including the isolated
+evidence judge. Configured/requested model names and response `ModelID` values
+are not observations. Mock execution, cache hits, saved results, and historical
+or cumulative session metrics do not generate model events. Subsequent execution
+failure does not erase already observed usage. SDK calls that do not emit an
+assistant usage event are unobserved, not proof of no model use. Models reported
+only in nested token details, shutdown, or metrics RPC data are not included.
+
+Each canonical model-role pair is queued at most once per process, sharing the
+existing bounded queue and best-effort delivery. SDK usage callbacks hand
+observations to a bounded background worker without waiting for installation
+ID setup; an observation is dropped when that handoff buffer is full. This measures **presence**, not
+model-call frequency, tokens, billing, or complete usage. Queue pressure,
+shutdown deadlines, absent events, and unrecognized identifiers limit coverage.
+
+**Collector rollout required:** inspection of the collector source on 2026-12-01
+found that it accepts only 1.0 and rejects the new event. Before model usage can
+appear in `WazaUsage_CL` or its dashboard, the collector must accept both contracts,
+add `model_used` and its closed enums to validation/deserialization, map
+`model`, `model_role`, and `model_source` in its ingestion sink, add corresponding
+table and data collection rule columns/projections, and update adoption queries
+and contract tests. Deploy the collector changes before a Waza release containing
+this sender. Existing 1.0 events remain unchanged; an old collector drops new
+model events. This repository change does not deploy ingestion or enable model
+charts, and historical rows cannot be backfilled from configured models.
 
 ## Delivery
 
