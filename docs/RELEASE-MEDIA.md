@@ -6,16 +6,15 @@ a dashboard `waza dashboard --lab` journey and other features actually included
 in the release. It does not create an announcement, publish assets, or change
 the release workflow.
 
-For the initial rollout, the planning target is v0.40.0. Issue #754 and #757
-through #762 are planning references only; verify the eventual merged release
-scope and readiness before selecting features or recording anything. This
-document does not assert that v0.40.0 is ready or that any referenced work has
-shipped.
+History: the initial rollout targeted v0.40.0, with issue #754 and #757
+through #762 as planning references. Its media task,
+[issue #783](https://github.com/microsoft/waza/issues/783), was closed as not
+planned on 2026-11-30 without capture; no v0.40.0 media deliverable exists or is
+pending. Do not reopen it or treat v0.40.0 as an outstanding media target.
 
-The concrete v0.40.0 media follow-up is [issue #783](https://github.com/microsoft/waza/issues/783),
-labeled `squad:tess` and `type:chore`, currently unassigned, with capture
-explicitly deferred until readiness is verified. This is a release-media
-follow-up, not core roadmap scope.
+Every later release still uses the per-release task and readiness gates below:
+verify that release's merged scope and readiness before selecting features or
+recording anything.
 
 ## Plan one task per release
 
@@ -26,10 +25,10 @@ than creating a duplicate. If none exists, create one from
 its URL to the release plan. This is a **manual checkpoint**; there is no
 automatic task creator or release watcher.
 
-Use the title `Release media: vX.Y.Z screenshots and short videos`. For the
-initial v0.40.0 task, replace the template's version placeholder with `v0.40.0`
-and keep the references above explicitly conditional on readiness and merged
-scope.
+Use the title `Release media: vX.Y.Z screenshots and short videos`, replacing
+the template's version placeholder with the target release and keeping planning
+references conditional on readiness and merged scope. A closed-as-not-planned
+task for an earlier version, such as #783, is history rather than a task to reuse.
 
 The accountable Squad owner is Tess, Release Media Producer (`squad:tess`).
 This is AI-only issue ownership; do not assign a GitHub human. Tess owns capture
@@ -81,22 +80,21 @@ Model routing follows the role-fit preferences in
 prove which model a host actually ran or establish a benchmark ranking:
 
 The selection is based on task fit, not a claim that one model is universally
-best: Tess's `gpt-6.1-sol` preference is for repeatable browser/CLI capture,
-editing automation, and export checks; Danny's `gpt-6-luna` preference fits
+best: Tess's Copilot Fusion (`hydrafusion`) preference is for repeatable browser/CLI capture,
+editing automation, and export checks; Danny's `hydrafusion` preference fits
 narrative and copy; Rusty's `mai-code-2` review remains the independent technical
 and evidence gate.
 
 | Work | Owner and model preference |
 |---|---|
-| Capture, editing workflow, export checks, and artifact organization | Tess — `gpt-6.1-sol` |
-| Hooks, storyboard, narrative, captions, and social-copy drafts | Danny — `gpt-6-luna` |
+| Capture, editing workflow, export checks, and artifact organization | Tess — `hydrafusion` |
+| Hooks, storyboard, narrative, captions, and social-copy drafts | Danny — `hydrafusion` |
 | Independent technical, product-claim, and evidence review | Rusty — `mai-code-2` |
 | Editorial or documentation-style check, only when useful | Saul — `mai-code-2` |
 
-Review preferences apply when the author is a known non-MAI model; for unknown
-or MAI-family authors, follow the independence principle in
-[`.squad/model-policy.md`](../.squad/model-policy.md) and obtain a review-model
-decision. Rusty's review is an independent technical/evidence gate. Saul's editorial
+Fusion may route to any model family, including MAI, so a review of Fusion
+work discloses that family independence is unproven, following the independence
+principle in [`.squad/model-policy.md`](../.squad/model-policy.md). Rusty's review is an independent technical/evidence gate. Saul's editorial
 check is optional and is not a second routine blocking review. A host without
 per-task model control must report that limitation rather than claim these
 preferences were enforced. Do not invent runtime task-model overrides.
