@@ -62,7 +62,7 @@ func validateDashboardAcceptance(source []byte) error {
 	checkout := action("Checkout accepted source",
 		"actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
 		map[string]string{"ref": acceptanceSource, "persist-credentials": "false"})
-	goSetup := action("Setup Go", "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e",
+	goSetup := action("Setup Go", "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
 		map[string]string{"go-version": "1.26", "cache-dependency-path": "go.sum"})
 	dependencies := releaseStep{Name: "Prepare offline checker dependencies"}
 	pack := run("Pack accepted-source dashboard")
