@@ -44,9 +44,9 @@ not report the actual author model, record that limitation; never guess.
 | Responsible AI review and evidence verification | `mai-code-2` | Rai, Fact Checker |
 
 `hydrafusion` and `hydrafusion-max` are the Copilot Fusion model IDs advertised
-by the Copilot app's per-spawn `task` model parameter. Where a host exposes
-Fusion only as an Auto routing tier, select model `auto` with tier `hydrafusion`
-and report that `hydrafusion-max` was not selectable.
+by the Copilot app's per-spawn `task` model parameter. Squad delegation must
+never use `auto`; if the host rejects `hydrafusion`, retry with explicit
+`mai-code-2` as described in rule 1.
 These are host model IDs, not benchmark rankings or promises of account access.
 `mai-code-2` and `mai-code-2-flash` are MAI model IDs advertised by the same
 per-spawn `task` model parameter.
