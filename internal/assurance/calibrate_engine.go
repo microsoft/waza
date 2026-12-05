@@ -157,7 +157,7 @@ func calibrationErrorDiagnostics(err error) []execution.ExecutionDiagnostic {
 		if cause == nil {
 			return
 		}
-		if diagnostic, ok := cause.(*execution.DiagnosticError); ok {
+		if diagnostic, ok := any(cause).(*execution.DiagnosticError); ok {
 			if diagnostic != nil {
 				if stage, code, valid := calibrationDiagnostic(diagnostic.Diagnostic); valid {
 					diagnostics = append(diagnostics, execution.ExecutionDiagnostic{Stage: stage, Code: code})
@@ -165,13 +165,15 @@ func calibrationErrorDiagnostics(err error) []execution.ExecutionDiagnostic {
 			}
 			return
 		}
-		switch cause := cause.(type) {
+		// Preserve the current error tree while collecting diagnostics from every
+		// branch; errors.As would stop at the first diagnostic in an aggregate.
+		switch wrapped := any(cause).(type) {
 		case interface{ Unwrap() []error }:
-			for _, child := range cause.Unwrap() {
+			for _, child := range wrapped.Unwrap() {
 				visit(child)
 			}
 		case interface{ Unwrap() error }:
-			visit(cause.Unwrap())
+			visit(wrapped.Unwrap())
 		default:
 			var diagnostic *execution.DiagnosticError
 			if errors.As(cause, &diagnostic) && diagnostic != nil {

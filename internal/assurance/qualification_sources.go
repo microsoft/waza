@@ -581,7 +581,7 @@ func qualificationSourceYAML(data []byte, allowLockedGraders bool) error {
 		return errors.New("qualification: snapshot YAML invalid")
 	}
 	var trailing yaml.Node
-	if decoder.Decode(&trailing) != io.EOF {
+	if !errors.Is(decoder.Decode(&trailing), io.EOF) {
 		return errors.New("qualification: multiple YAML documents unsupported")
 	}
 	allowed := map[*yaml.Node]bool{}

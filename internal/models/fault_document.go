@@ -31,7 +31,7 @@ func MockResponseSources(data []byte) ([]MockResponseSource, error) {
 		return nil, fmt.Errorf("mock source YAML: %w", err)
 	}
 	var extra yaml.Node
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err != nil {
 			return nil, fmt.Errorf("mock source YAML: %w", err)
 		}

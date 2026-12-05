@@ -264,7 +264,9 @@ func (s *Store) inspectMarker(ctx context.Context, digest string, r *Receipt) er
 
 // Joined read failures do not establish absence merely by containing ErrMissing.
 func onlyMissing(err error) bool {
-	switch cause := err.(type) {
+	// Inspect one wrapper node at a time so an outer aggregate cannot disappear
+	// behind a traversing errors.As lookup.
+	switch cause := any(err).(type) {
 	case interface{ Unwrap() []error }:
 		causes := cause.Unwrap()
 		if len(causes) == 0 {

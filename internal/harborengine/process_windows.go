@@ -22,7 +22,7 @@ import (
 func runProcessTree(_ context.Context, cmd *exec.Cmd) (runErr, treeErr error) {
 	job, err := newKillOnCloseJob()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errProcessTreeSetup, err)
+		return nil, fmt.Errorf("%w: %w", errProcessTreeSetup, err)
 	}
 	// Closing the last handle terminates anything Harbor left behind.
 	defer func() { _ = windows.CloseHandle(job) }()
@@ -55,7 +55,7 @@ func runProcessTree(_ context.Context, cmd *exec.Cmd) (runErr, treeErr error) {
 		setupMu.Unlock()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		return nil, fmt.Errorf("%w: %v", errProcessTreeSetup, err)
+		return nil, fmt.Errorf("%w: %w", errProcessTreeSetup, err)
 	}
 	setupMu.Unlock()
 	runErr = cmd.Wait()

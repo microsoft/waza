@@ -112,7 +112,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 	err := s.srv.ListenAndServe()
 	cancel()
-	if err == http.ErrServerClosed {
+	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
 	} else if err != nil {
 		err = fmt.Errorf("HTTP server error: %w", err)

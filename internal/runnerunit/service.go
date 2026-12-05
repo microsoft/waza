@@ -395,7 +395,7 @@ func finishBudget(result Report, meter *executionbudget.Meter) Report {
 		if result.failure == nil {
 			result.executionError("execution", exceeded)
 		} else {
-			result.failure = fmt.Errorf("%w; attempt error: %v", exceeded, result.failure)
+			result.failure = fmt.Errorf("%w; attempt error: %w", exceeded, result.failure)
 		}
 	}
 	return result

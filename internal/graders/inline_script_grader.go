@@ -126,7 +126,8 @@ func (isg *InlineScriptGrader) Grade(ctx context.Context, gradingContext *Contex
 			Score:    score,
 			Passed:   allPassed,
 			Feedback: feedback,
-			// TODO: can we mapstructure.encode or something similar - this is a contract, like any other.
+			// Details intentionally uses the GraderResults map wire shape so its
+			// key presence and value types remain compatible with stored results.
 			Details: details,
 		}, nil
 	})
@@ -178,8 +179,9 @@ func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Co
 		return nil, 0, nil, fmt.Errorf("failed to deserialize output (%s) from assertions: %w", string(outputBytes), err)
 	}
 
-	// TODO: it might be nice to get more rich results here. Currently the script returns
-	// a Results slice with one entry per assertion, where:
+	// The wrapper currently returns one string per assertion, with evaluation
+	// errors in a separate map. Richer per-assertion diagnostics are tracked in #1205.
+	// The current wire semantics are:
 	//   ""     => assertion passed
 	//   "fail" => assertion failed with no additional message
 	//   other  => assertion failed and the value is an error message.

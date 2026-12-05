@@ -42,8 +42,8 @@ func (p *runnerWindowsProcess) event(ctx context.Context, kind string) (runnerWi
 			return accept(event)
 		default:
 		}
-		return runnerWindowsMessage{}, fmt.Errorf("Windows controller exited before %s: %v; stdout=%s; stderr=%s",
-			kind, p.err, p.stdout.snapshot(), p.stderr.snapshot())
+		return runnerWindowsMessage{}, fmt.Errorf("Windows controller exited before %s: %s; stdout=%s; stderr=%s",
+			kind, fmt.Sprint(p.err), p.stdout.snapshot(), p.stderr.snapshot())
 	case <-ctx.Done():
 		return runnerWindowsMessage{}, fmt.Errorf("waiting for Windows controller %s: %w", kind, ctx.Err())
 	}
@@ -726,7 +726,7 @@ func runRunnerWindowsController() (resultErr error) {
 			}
 			exit, ok := errors.AsType[*exec.ExitError](waitErr)
 			if !ok {
-				return fmt.Errorf("expected CLI cancellation exit after CTRL_BREAK, got %v", waitErr)
+				return fmt.Errorf("expected CLI cancellation exit after CTRL_BREAK, got %s", fmt.Sprint(waitErr))
 			}
 			if err := events.Encode(runnerWindowsMessage{
 				Kind: "result", PID: request.PID, Code: exit.ExitCode(),

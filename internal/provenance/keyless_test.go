@@ -477,7 +477,7 @@ func TestKeylessGenerateOIDCContextError(t *testing.T) {
 					calls++
 					require.NoError(t, req.Context().Err())
 					require.Equal(t, "Bearer "+secret, req.Header.Get("Authorization"))
-					if want == context.Canceled {
+					if errors.Is(want, context.Canceled) {
 						cancel()
 					}
 					<-req.Context().Done()

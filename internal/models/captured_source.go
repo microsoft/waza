@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -27,7 +28,7 @@ func validateCapturedModelSource(data []byte, task bool) (*yaml.Node, error) {
 		return nil, fmt.Errorf("captured source requires one nonnull mapping document")
 	}
 	var extra yaml.Node
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("captured source must contain exactly one YAML document")
 	}
 	target := reflect.TypeFor[EvalSpec]()
