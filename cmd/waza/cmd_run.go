@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -115,6 +116,9 @@ var (
 	newBenchmarkRunner = func(cfg *config.EvalConfig, engine execution.AgentEngine, opts ...orchestration.RunnerOption) benchmarkRunner {
 		return orchestration.NewEvalRunner(cfg, engine, opts...)
 	}
+	newSessionLogger = func(path string) (session.Logger, error) {
+		return session.NewJSONLogger(path)
+	}
 	shutdownSharedClientForRun     = execution.ShutdownSharedClient
 	runSharedClientShutdownTimeout = 30 * time.Second
 
@@ -132,6 +136,42 @@ var (
 type benchmarkRunner interface {
 	OnProgress(orchestration.ProgressListener)
 	RunBenchmark(context.Context) (*models.EvaluationOutcome, error)
+}
+
+type sessionLogFailures struct {
+	mu       sync.Mutex
+	logError error
+	closeErr error
+}
+
+func (f *sessionLogFailures) recordLogError(err error) {
+	if err == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.logError == nil {
+		f.logError = err
+	}
+}
+
+func (f *sessionLogFailures) recordCloseError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closeErr = err
+}
+
+func (f *sessionLogFailures) summary() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	failures := make([]string, 0, 2)
+	if f.logError != nil {
+		failures = append(failures, fmt.Sprintf("write: %v", f.logError))
+	}
+	if f.closeErr != nil {
+		failures = append(failures, fmt.Sprintf("close: %v", f.closeErr))
+	}
+	return strings.Join(failures, "; ")
 }
 
 // modelResult pairs a model identifier with its evaluation outcome.
@@ -1037,20 +1077,31 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 
 	// Setup session logger if enabled
 	var sessLogger session.Logger = session.NopLogger{}
+	var logFailures sessionLogFailures
 	if sessionLog {
 		logDir := sessionDir
 		if logDir == "" {
 			logDir = "."
 		}
 		logPath := session.DefaultLogPath(logDir)
-		jl, err := session.NewJSONLogger(logPath)
+		jl, err := newSessionLogger(logPath)
 		if err != nil {
 			return nil, fmt.Errorf("creating session logger: %w", err)
 		}
-		defer jl.Close() //nolint:errcheck
+		var stderr io.Writer = os.Stderr
+		if cmd != nil {
+			stderr = cmd.ErrOrStderr()
+		}
+		// Session logging is a diagnostic sidecar, so failures warn without changing the benchmark result or exit status.
+		defer func() {
+			logFailures.recordCloseError(jl.Close())
+			if summary := logFailures.summary(); summary != "" {
+				_, _ = fmt.Fprintf(stderr, "Warning: session log %s is incomplete: %s\n", logPath, summary)
+			}
+		}()
 		sessLogger = jl
 		if verbose {
-			fmt.Printf("Session log: %s\n", jl.Path())
+			fmt.Printf("Session log: %s\n", logPath)
 		}
 	}
 
@@ -1086,7 +1137,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		default:
 			return
 		}
-		sessLogger.Log(ev) //nolint:errcheck
+		logFailures.recordLogError(sessLogger.Log(ev))
 	})
 
 	// Add progress listener
@@ -1169,7 +1220,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		d := outcome.Digest
 		ev := session.NewEvent(session.EventSessionEnd,
 			session.SessionCompleteData(d.TotalTests, d.Succeeded, d.Failed, d.Errors, d.DurationMs))
-		sessLogger.Log(ev) //nolint:errcheck
+		logFailures.recordLogError(sessLogger.Log(ev))
 	}
 
 	var triggerResults []models.TriggerResult

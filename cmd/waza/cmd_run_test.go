@@ -28,6 +28,7 @@ import (
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/session"
 	"github.com/microsoft/waza/internal/statistics"
 	"github.com/microsoft/waza/internal/webapi"
 	"github.com/spf13/cobra"
@@ -87,8 +88,76 @@ func resetRunGlobals() {
 	newBenchmarkRunner = func(cfg *config.EvalConfig, engine execution.AgentEngine, opts ...orchestration.RunnerOption) benchmarkRunner {
 		return orchestration.NewEvalRunner(cfg, engine, opts...)
 	}
+	newSessionLogger = func(path string) (session.Logger, error) {
+		return session.NewJSONLogger(path)
+	}
 	shutdownSharedClientForRun = execution.ShutdownSharedClient
 	runSharedClientShutdownTimeout = 30 * time.Second
+}
+
+type failingSessionLogger struct {
+	logErr   error
+	closeErr error
+}
+
+func (l failingSessionLogger) Log(session.Event) error { return l.logErr }
+func (l failingSessionLogger) Close() error            { return l.closeErr }
+
+func runSessionLogWarningTest(t *testing.T, logger session.Logger) (string, string, error) {
+	t.Helper()
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+
+	newBenchmarkRunner = func(*config.EvalConfig, execution.AgentEngine, ...orchestration.RunnerOption) benchmarkRunner {
+		return &policyLogRunner{}
+	}
+	var logPath string
+	newSessionLogger = func(path string) (session.Logger, error) {
+		logPath = path
+		return logger, nil
+	}
+
+	dir := t.TempDir()
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{createTestSpec(t, "mock"), "--session-log", "--session-dir", dir})
+	cmd.SetOut(io.Discard)
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	return logPath, stderr.String(), err
+}
+
+func TestRunCommandSessionLogWriteFailureWarnsWithoutFailingRun(t *testing.T) {
+	logPath, stderr, err := runSessionLogWarningTest(t, failingSessionLogger{
+		logErr: errors.New("encode failed"),
+	})
+
+	require.NoError(t, err)
+	require.Contains(t, stderr, logPath)
+	require.Contains(t, stderr, "is incomplete")
+	require.Contains(t, stderr, "write: encode failed")
+	require.NotContains(t, stderr, "close:")
+	require.Equal(t, 1, strings.Count(stderr, "Warning: session log"))
+}
+
+func TestRunCommandSessionLogCloseFailureWarnsWithoutFailingRun(t *testing.T) {
+	logPath, stderr, err := runSessionLogWarningTest(t, failingSessionLogger{
+		closeErr: errors.New("close failed"),
+	})
+
+	require.NoError(t, err)
+	require.Contains(t, stderr, logPath)
+	require.Contains(t, stderr, "is incomplete")
+	require.Contains(t, stderr, "close: close failed")
+	require.NotContains(t, stderr, "write:")
+	require.Equal(t, 1, strings.Count(stderr, "Warning: session log"))
+}
+
+func TestRunCommandSessionLogSuccessDoesNotWarn(t *testing.T) {
+	_, stderr, err := runSessionLogWarningTest(t, failingSessionLogger{})
+
+	require.NoError(t, err)
+	require.Empty(t, stderr)
 }
 
 // helper creates a valid minimal eval spec YAML in a temp dir,

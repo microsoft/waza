@@ -316,6 +316,75 @@ func TestInlineScriptGrader(t *testing.T) {
 	})
 }
 
+func TestInlineScriptTempFileCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		language  models.Language
+		assertion string
+		passed    bool
+	}{
+		{name: "python passing", language: models.LanguagePython, assertion: "True", passed: true},
+		{name: "python failing", language: models.LanguagePython, assertion: "False"},
+		{name: "javascript passing", language: models.LanguageJavascript, assertion: "true", passed: true},
+		{name: "javascript failing", language: models.LanguageJavascript, assertion: "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.language == models.LanguagePython {
+				skipIfNoPython(t)
+			} else {
+				skipIfNoJavascript(t)
+			}
+
+			tempDir := t.TempDir()
+			t.Setenv("TMPDIR", tempDir)
+			t.Setenv("TMP", tempDir)
+			t.Setenv("TEMP", tempDir)
+
+			grader, err := NewInlineScriptGrader("cleanup", models.InlineScriptGraderParameters{
+				Language: tc.language, Assertions: []string{tc.assertion},
+			})
+			require.NoError(t, err)
+			result, err := grader.Grade(t.Context(), &Context{})
+			require.NoError(t, err)
+			require.Equal(t, tc.passed, result.Passed)
+
+			matches, err := filepath.Glob(filepath.Join(tempDir, "waza-inline-script-*"))
+			require.NoError(t, err)
+			require.Empty(t, matches, "temporary inline script files remained: %v", matches)
+		})
+	}
+}
+
+func TestInlineScriptWriteFailureRemovesTempFile(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("TMPDIR", tempDir)
+	t.Setenv("TMP", tempDir)
+	t.Setenv("TEMP", tempDir)
+
+	original := writeInlineScriptFile
+	t.Cleanup(func() { writeInlineScriptFile = original })
+	writeErr := errors.New("disk full")
+	var attempted string
+	writeInlineScriptFile = func(name string, data []byte, perm os.FileMode) error {
+		attempted = name
+		// Leave partial content behind, as a real failed write can.
+		require.NoError(t, original(name, data[:1], perm))
+		return writeErr
+	}
+
+	grader, err := NewInlineScriptGrader("write-failure", models.InlineScriptGraderParameters{
+		Language: models.LanguagePython, Assertions: []string{"True"},
+	})
+	require.NoError(t, err)
+	_, err = grader.Grade(t.Context(), &Context{})
+	require.ErrorIs(t, err, writeErr)
+	require.NotEmpty(t, attempted)
+
+	matches, err := filepath.Glob(filepath.Join(tempDir, "waza-inline-script-*"))
+	require.NoError(t, err)
+	require.Empty(t, matches, "temporary inline script files remained: %v", matches)
+}
+
 func TestEmptyAssertions(t *testing.T) {
 	grader, err := NewInlineScriptGrader("test", models.InlineScriptGraderParameters{Language: models.LanguagePython, Assertions: []string{}})
 	require.NoError(t, err)

@@ -983,7 +983,7 @@ Run an evaluation benchmark from a spec file.
 | `--model <name>` | | Override model (repeatable for multi-model comparison) |
 | `--recommend` | | Generate heuristic recommendation after multi-model run |
 | `--judge-model <model>` | | Model for LLM-as-judge graders (overrides execution model) |
-| `--session-log` | | Enable session event logging (NDJSON) |
+| `--session-log` | | Enable session event logging (NDJSON); write or close failures warn on stderr without changing the run's exit status |
 | `--session-dir <dir>` | | Directory for session log files (default: current directory) |
 | `--no-summary` | | Skip writing combined summary.json for multi-skill runs |
 | `--update-snapshots` | | Update or create diff grader snapshot files to match current output |

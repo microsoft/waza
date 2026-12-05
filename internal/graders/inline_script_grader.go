@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -132,6 +134,9 @@ func (isg *InlineScriptGrader) Grade(ctx context.Context, gradingContext *Contex
 	})
 }
 
+// writeInlineScriptFile is a seam for injecting write failures in tests.
+var writeInlineScriptFile = os.WriteFile
+
 func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Context) (failures []string, passed int, evaluationErrors []string, err error) {
 	stdinText, err := getStdinTextForScript(gradingContext, isg.assertions)
 
@@ -146,19 +151,23 @@ func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Co
 		return nil, 0, nil, err
 	}
 
+	tempScriptPath := tempScriptFile.Name()
 	defer func() {
-		os.Remove(tempScriptFile.Name()) //nolint:errcheck
+		if err := os.Remove(tempScriptPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("failed to remove inline script temporary file", "path", tempScriptPath, "error", err)
+		}
 	}()
 
-	if _, err := tempScriptFile.Write([]byte(isg.scriptContents)); err != nil {
-		return nil, 0, nil, err
-	}
-
+	// Close before writing so no handle can stay open when the write fails; Windows cannot remove open files.
 	if err := tempScriptFile.Close(); err != nil {
 		return nil, 0, nil, err
 	}
 
-	cmd := exec.CommandContext(ctx, isg.scriptBin, tempScriptFile.Name())
+	if err := writeInlineScriptFile(tempScriptPath, []byte(isg.scriptContents), 0o600); err != nil {
+		return nil, 0, nil, fmt.Errorf("failed to write inline script: %w", err)
+	}
+
+	cmd := exec.CommandContext(ctx, isg.scriptBin, tempScriptPath)
 
 	cmd.Stdin = bytes.NewReader(stdinText)
 	cmd.Stderr = os.Stderr
