@@ -80,7 +80,7 @@ func displayInventory(out io.Writer, absDir string, opts ...workspace.DetectOpti
 	wsCtx, wsErr := workspace.DetectContext(absDir, opts...)
 	if wsErr == nil && wsCtx != nil {
 		for _, si := range wsCtx.Skills {
-			evalPath, _ := workspace.FindEval(wsCtx, si.Name) //nolint:errcheck // missing eval is expected
+			evalPath, _ := workspace.FindEval(wsCtx, si.Name)
 			inventory = append(inventory, skillEntry{
 				Name:     si.Name,
 				Dir:      si.Dir,

@@ -378,7 +378,7 @@ func scaffoldStandalone(cmd *cobra.Command, skillName, skillMD string, existing,
 // the inventory with header and summary footer.
 func writeScaffold(cmd *cobra.Command, entries []scaffold.FileEntry, skillName string, existing bool, tasksDir, fixturesDir, requiredWorkflow string) error {
 	out := cmd.OutOrStdout()
-	baseDir, _ := os.Getwd() //nolint:errcheck // best-effort for display paths
+	baseDir, _ := os.Getwd()
 
 	fw := scaffold.NewFileWriter(baseDir)
 	inv, err := fw.Write(entries)

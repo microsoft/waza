@@ -383,7 +383,7 @@ func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath str
 	}
 	for _, capability := range report.Dimensions {
 		if capability.Effective == executionisolation.EffectiveRestricted {
-			_, _ = fmt.Fprintf(stderr, "isolation: %s restricted (enforced by %s)\n", capability.Dimension, capability.EnforcementSource) //nolint:errcheck // diagnostics only
+			_, _ = fmt.Fprintf(stderr, "isolation: %s restricted (enforced by %s)\n", capability.Dimension, capability.EnforcementSource)
 		}
 	}
 	return nil
