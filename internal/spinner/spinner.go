@@ -21,11 +21,11 @@ func Start(w io.Writer, message string) (stop func()) {
 		for {
 			select {
 			case <-done:
-				fmt.Fprintf(w, "\r%s\r", strings.Repeat(" ", len(message)+2)) //nolint:errcheck
+				fmt.Fprintf(w, "\r%s\r", strings.Repeat(" ", len(message)+2)) //nolint:errcheck // the spinner goroutine has no caller to report to; a missed clear is cosmetic
 				close(cleared)
 				return
 			case <-time.After(80 * time.Millisecond):
-				fmt.Fprintf(w, "\r%s %s", frames[i%len(frames)], message) //nolint:errcheck
+				fmt.Fprintf(w, "\r%s %s", frames[i%len(frames)], message) //nolint:errcheck // the spinner goroutine has no caller to report to; a missed frame is cosmetic
 				i++
 			}
 		}

@@ -99,7 +99,7 @@ func Import(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening Harbor job directory: %w", err)
 	}
-	defer root.Close() //nolint:errcheck
+	defer root.Close() //nolint:errcheck // the job root is only read; reads report their own errors
 	lock, job, trials, err := loadJob(root)
 	if err != nil {
 		return nil, err
