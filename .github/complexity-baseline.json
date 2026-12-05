@@ -1,0 +1,4150 @@
+{
+  "algorithm": "github.com/fzipp/gocyclo@v0.6.0",
+  "threshold": 15,
+  "targets": [
+    "linux/amd64",
+    "windows/amd64"
+  ],
+  "entries": [
+    {
+      "file": ".github/scripts/ci_evidence_workflow_test.go",
+      "function": "TestCIEvidenceLintVisibilityContract",
+      "complexity": 16
+    },
+    {
+      "file": ".github/scripts/ci_evidence_workflow_test.go",
+      "function": "TestCIEvidenceWorkflowContracts",
+      "complexity": 31
+    },
+    {
+      "file": ".github/scripts/ci_evidence_workflow_test.go",
+      "function": "checkBrowserEvidence",
+      "complexity": 35
+    },
+    {
+      "file": ".github/scripts/ci_evidence_workflow_test.go",
+      "function": "checkColdWorkflow",
+      "complexity": 39
+    },
+    {
+      "file": ".github/scripts/ci_evidence_workflow_test.go",
+      "function": "checkNativeEvidence",
+      "complexity": 21
+    },
+    {
+      "file": ".github/scripts/ci_evidence_workflow_test.go",
+      "function": "checkOrdinaryEvidence",
+      "complexity": 30
+    },
+    {
+      "file": ".github/scripts/ci_evidence_workflow_test.go",
+      "function": "checkRemainingShardEvidence",
+      "complexity": 25
+    },
+    {
+      "file": ".github/scripts/ci_go_capture_test.go",
+      "function": "TestCIGoCaptureActualMockCommandTerminals",
+      "complexity": 28
+    },
+    {
+      "file": ".github/scripts/ci_go_capture_test.go",
+      "function": "TestCIGoCaptureProductionSelectionAndExit",
+      "complexity": 42
+    },
+    {
+      "file": ".github/scripts/ci_go_capture_test.go",
+      "function": "TestCIGoCaptureSpinnerTerminalEvidence",
+      "complexity": 31
+    },
+    {
+      "file": ".github/scripts/docker_ci_test.go",
+      "function": "TestDockerRunnerBuildInputs",
+      "complexity": 31
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "(*workflowTrigger).UnmarshalYAML",
+      "complexity": 30
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "TestGoCIRequiresEmbeddedDashboardAssetTests",
+      "complexity": 21
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "TestGoCIRequiresNativeWindowsReleaseDashboardChecker",
+      "complexity": 32
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "TestGoLintExecutesReleaseAssetHelper",
+      "complexity": 44
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "TestGoRemainingShardWorkflowContract",
+      "complexity": 24
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "TestGoWorkflowTriggers",
+      "complexity": 21
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "TestOrdinaryShellOverridesAndDisabledPaths",
+      "complexity": 20
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "TestOrdinaryWorkflowsUseFailClosedOfflineValidation",
+      "complexity": 21
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "checkCanonicalGoWorkflow",
+      "complexity": 70
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "checkOrdinaryOfflineValidation",
+      "complexity": 35
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "checkOrdinaryTestSelection",
+      "complexity": 26
+    },
+    {
+      "file": ".github/scripts/go_ci_test.go",
+      "function": "checkWorkflowSafetyDeclarations",
+      "complexity": 23
+    },
+    {
+      "file": ".github/scripts/internal/dashboarddocument/document.go",
+      "function": "UniqueAttributes",
+      "complexity": 37
+    },
+    {
+      "file": ".github/scripts/internal/dashboarddocument/document.go",
+      "function": "check",
+      "complexity": 67
+    },
+    {
+      "file": ".github/scripts/internal/dashboarddocument/document.go",
+      "function": "walk",
+      "complexity": 16
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/evidence.go",
+      "function": "collectEvidence",
+      "complexity": 42
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/evidence.go",
+      "function": "readReceipt",
+      "complexity": 16
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/evidence.go",
+      "function": "readReceiptArtifact",
+      "complexity": 22
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/main.go",
+      "function": "run",
+      "complexity": 19
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/main.go",
+      "function": "runSmoke",
+      "complexity": 29
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/package.go",
+      "function": "readArchive",
+      "complexity": 17
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/smoke_test.go",
+      "function": "TestCandidateWorkflowSmokesItsOwnPackages",
+      "complexity": 20
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/smoke_test.go",
+      "function": "TestCollectEvidence",
+      "complexity": 23
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/smoke_test.go",
+      "function": "TestPublishedReleaseWorkflowSmokesVerifiedReleaseAssets",
+      "complexity": 35
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/smoke_test.go",
+      "function": "TestWorkflowMatricesMatchNativePlatforms",
+      "complexity": 19
+    },
+    {
+      "file": ".github/scripts/native-package-smoke/smoke_test.go",
+      "function": "checkReleaseHandoff",
+      "complexity": 33
+    },
+    {
+      "file": ".github/scripts/powershell_build_test.go",
+      "function": "TestPowerShellBuildNativeFree",
+      "complexity": 21
+    },
+    {
+      "file": ".github/scripts/pr_completeness_admission_test.go",
+      "function": "checkAdmissionWorkflow",
+      "complexity": 65
+    },
+    {
+      "file": ".github/scripts/pr_completeness_go_wiring_test.go",
+      "function": "checkGoCompletenessWiring",
+      "complexity": 22
+    },
+    {
+      "file": ".github/scripts/pr_completeness_go_wiring_test.go",
+      "function": "checkGoReceiptJob",
+      "complexity": 36
+    },
+    {
+      "file": ".github/scripts/pr_completeness_test.go",
+      "function": "TestCompletenessControlsSelectedByGoLint",
+      "complexity": 24
+    },
+    {
+      "file": ".github/scripts/pr_completeness_test.go",
+      "function": "TestCompletenessGoLintShellExecution",
+      "complexity": 35
+    },
+    {
+      "file": ".github/scripts/pr_completeness_test.go",
+      "function": "TestCompletenessRuntimeImportClosure",
+      "complexity": 20
+    },
+    {
+      "file": ".github/scripts/pr_completeness_test.go",
+      "function": "TestCompletenessWindowsControlsSelectedByNativeJob",
+      "complexity": 67
+    },
+    {
+      "file": ".github/scripts/pr_completeness_test.go",
+      "function": "TestWorkflowTriggerTypedInputs",
+      "complexity": 41
+    },
+    {
+      "file": ".github/scripts/pr_completeness_test.go",
+      "function": "checkAuxiliaryReceiptJob",
+      "complexity": 64
+    },
+    {
+      "file": ".github/scripts/pr_completeness_test.go",
+      "function": "checkCompletenessControlSelection",
+      "complexity": 27
+    },
+    {
+      "file": ".github/scripts/publish_runner_reference_workflow_test.go",
+      "function": "TestReleaseQualificationCandidateVersionUsesExactSource",
+      "complexity": 18
+    },
+    {
+      "file": ".github/scripts/publish_runner_reference_workflow_test.go",
+      "function": "TestReleaseQualificationSeparatesCandidateAndTagPublication",
+      "complexity": 89
+    },
+    {
+      "file": ".github/scripts/publish_runner_reference_workflow_test.go",
+      "function": "TestReleaseVersionAdmissionParity",
+      "complexity": 45
+    },
+    {
+      "file": ".github/scripts/publish_runner_reference_workflow_test.go",
+      "function": "TestRunnerReferencePublisherIsReleaseOnlyAndLeastPrivilege",
+      "complexity": 152
+    },
+    {
+      "file": ".github/scripts/publish_runner_reference_workflow_test.go",
+      "function": "TestRunnerReferenceVerifierIsManualAnonymousAndUsesPublishedDigest",
+      "complexity": 82
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/descriptors_test.go",
+      "function": "TestInstalledCallerUnderDescriptorLimit",
+      "complexity": 18
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/install.go",
+      "function": "executeInstall",
+      "complexity": 28
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/install_controls_test.go",
+      "function": "TestInstallMissingStaticAndProtectedDist",
+      "complexity": 21
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/install_controls_test.go",
+      "function": "TestOmittedForbiddenFlagsAndLegacyVerifyDestination",
+      "complexity": 20
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/install_test.go",
+      "function": "TestInstallAndVerifyInstalledRoundTrip",
+      "complexity": 19
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/install_test.go",
+      "function": "TestInstallLateFaultsAndCompetitorPreservation",
+      "complexity": 33
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/main.go",
+      "function": "(*session).inventoryWithDirectories",
+      "complexity": 28
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/main.go",
+      "function": "(snapshot).validate",
+      "complexity": 18
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/main.go",
+      "function": "decodeManifest",
+      "complexity": 16
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/main.go",
+      "function": "execute",
+      "complexity": 36
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/main.go",
+      "function": "run",
+      "complexity": 17
+    },
+    {
+      "file": ".github/scripts/release-assets-helper/manifest_binding_test.go",
+      "function": "TestObservedManifestMutationThroughEveryCaller",
+      "complexity": 16
+    },
+    {
+      "file": ".github/scripts/release_assets_workflow_test.go",
+      "function": "TestReleaseDashboardHandoffCaller",
+      "complexity": 76
+    },
+    {
+      "file": ".github/scripts/release_assets_workflow_test.go",
+      "function": "validateReleaseDashboardConsumer",
+      "complexity": 16
+    },
+    {
+      "file": ".github/scripts/release_assets_workflow_test.go",
+      "function": "validateReleaseDashboardProducer",
+      "complexity": 17
+    },
+    {
+      "file": ".github/scripts/release_builder_test.go",
+      "function": "TestReleaseDashboardCheckerDistribution",
+      "complexity": 16
+    },
+    {
+      "file": ".github/scripts/release_builder_test.go",
+      "function": "TestReleaseLastBuilderAdmission",
+      "complexity": 25
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "TestReleasePublishersRequireValidation",
+      "complexity": 18
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "TestReleaseWorkflowGates",
+      "complexity": 16
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testBranchReleaseCreation",
+      "complexity": 18
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testBranchVersionPropagation",
+      "complexity": 28
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testExtensionProvenance",
+      "complexity": 17
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testNativeShardRuntimeGate",
+      "complexity": 16
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testQualifiedTagRelease",
+      "complexity": 52
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testReleaseBinaryHandoff",
+      "complexity": 24
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testReleaseCandidateDetection",
+      "complexity": 19
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testReleaseDashboardMutations",
+      "complexity": 23
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testReleaseDashboardOutput",
+      "complexity": 119
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testReleaseRunnerContracts",
+      "complexity": 18
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testReleaseVersionMutations",
+      "complexity": 23
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testTagCLIArtifactVerification",
+      "complexity": 28
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "testTagVersionPropagation",
+      "complexity": 27
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "validateBranchPublisher",
+      "complexity": 54
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "validateQualifiedTagRelease",
+      "complexity": 77
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "validateReleaseValidation",
+      "complexity": 96
+    },
+    {
+      "file": ".github/scripts/release_ci_test.go",
+      "function": "validateTagRelease",
+      "complexity": 57
+    },
+    {
+      "file": ".github/scripts/release_dashboard_acceptance_test.go",
+      "function": "TestDashboardAcceptanceShellBoundaries",
+      "complexity": 22
+    },
+    {
+      "file": ".github/scripts/release_integration_test.go",
+      "function": "TestReleaseIntegrationProductionOutcomes",
+      "complexity": 185
+    },
+    {
+      "file": ".github/scripts/release_metadata_test.go",
+      "function": "TestReleaseCommittedVersionAdmission",
+      "complexity": 17
+    },
+    {
+      "file": ".github/scripts/release_publication_mutation_test.go",
+      "function": "TestReleasePublicationMutations",
+      "complexity": 53
+    },
+    {
+      "file": ".github/scripts/release_publication_mutation_test.go",
+      "function": "TestReleaseStableTagGateMutations",
+      "complexity": 19
+    },
+    {
+      "file": ".github/scripts/release_publication_test.go",
+      "function": "TestReleaseExtensionPublicationBoundary",
+      "complexity": 28
+    },
+    {
+      "file": ".github/scripts/release_publication_test.go",
+      "function": "TestReleaseRegistryBranchExclusive",
+      "complexity": 49
+    },
+    {
+      "file": ".github/scripts/release_publication_test.go",
+      "function": "TestReleaseStableCandidateTagAdmission",
+      "complexity": 17
+    },
+    {
+      "file": ".github/scripts/release_publication_test.go",
+      "function": "validateRegistrySync",
+      "complexity": 20
+    },
+    {
+      "file": ".github/scripts/runner_native_test.go",
+      "function": "TestRunnerNativeProductionProcess",
+      "complexity": 30
+    },
+    {
+      "file": ".github/scripts/site_ci_test.go",
+      "function": "validateSiteWorkflow",
+      "complexity": 80
+    },
+    {
+      "file": ".github/scripts/verify-runner-reference-guard/publication.go",
+      "function": "requireFinalizedRun",
+      "complexity": 40
+    },
+    {
+      "file": ".github/scripts/verify-runner-reference-guard/publication_test.go",
+      "function": "TestRunPublication",
+      "complexity": 66
+    },
+    {
+      "file": ".github/scripts/web_deps_test.go",
+      "function": "TestLocalWebDependencyPreparation",
+      "complexity": 40
+    },
+    {
+      "file": "cmd/waza/cmd_adversarial.go",
+      "function": "runAdversarial",
+      "complexity": 38
+    },
+    {
+      "file": "cmd/waza/cmd_assure.go",
+      "function": "newAssureCommand",
+      "complexity": 25
+    },
+    {
+      "file": "cmd/waza/cmd_assure_calibrate.go",
+      "function": "newAssureCalibrateCommandWithOptions",
+      "complexity": 45
+    },
+    {
+      "file": "cmd/waza/cmd_assure_calibrate_test.go",
+      "function": "TestAssureCalibrateInputFailuresNeverReachProducer",
+      "complexity": 19
+    },
+    {
+      "file": "cmd/waza/cmd_assure_calibrate_test.go",
+      "function": "TestAssureCalibrateNativeAdmissionFailures",
+      "complexity": 22
+    },
+    {
+      "file": "cmd/waza/cmd_assure_calibrate_test.go",
+      "function": "TestAssureCalibrateReportErrorAndSinkMatrix",
+      "complexity": 34
+    },
+    {
+      "file": "cmd/waza/cmd_assure_locked_test.go",
+      "function": "TestLoadAssuranceEvalSpecOfflineAdmission",
+      "complexity": 25
+    },
+    {
+      "file": "cmd/waza/cmd_check.go",
+      "function": "buildSkillJSON",
+      "complexity": 31
+    },
+    {
+      "file": "cmd/waza/cmd_check.go",
+      "function": "checkReadiness",
+      "complexity": 20
+    },
+    {
+      "file": "cmd/waza/cmd_check.go",
+      "function": "displayReadinessReport",
+      "complexity": 50
+    },
+    {
+      "file": "cmd/waza/cmd_check.go",
+      "function": "generateNextSteps",
+      "complexity": 22
+    },
+    {
+      "file": "cmd/waza/cmd_check.go",
+      "function": "printCheckSummaryTable",
+      "complexity": 19
+    },
+    {
+      "file": "cmd/waza/cmd_check.go",
+      "function": "runCheck",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/cmd_compare.go",
+      "function": "computeToolMetrics",
+      "complexity": 18
+    },
+    {
+      "file": "cmd/waza/cmd_compare.go",
+      "function": "printComparisonTable",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/cmd_compare_collect.go",
+      "function": "newCompareCollectCommand",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/cmd_coverage.go",
+      "function": "buildCoverageReport",
+      "complexity": 25
+    },
+    {
+      "file": "cmd/waza/cmd_coverage.go",
+      "function": "discoverEvalFiles",
+      "complexity": 18
+    },
+    {
+      "file": "cmd/waza/cmd_coverage.go",
+      "function": "discoverSkillFiles",
+      "complexity": 19
+    },
+    {
+      "file": "cmd/waza/cmd_gate.go",
+      "function": "buildGateReport",
+      "complexity": 24
+    },
+    {
+      "file": "cmd/waza/cmd_grade.go",
+      "function": "gradeRunWithJudge",
+      "complexity": 38
+    },
+    {
+      "file": "cmd/waza/cmd_grade.go",
+      "function": "runGradeWithJudge",
+      "complexity": 84
+    },
+    {
+      "file": "cmd/waza/cmd_grade_judge_test.go",
+      "function": "TestEvidenceSavedGradeOperationalFailuresSaveDiagnosticsBeforeReturningError",
+      "complexity": 19
+    },
+    {
+      "file": "cmd/waza/cmd_init.go",
+      "function": "detectPaths",
+      "complexity": 29
+    },
+    {
+      "file": "cmd/waza/cmd_init.go",
+      "function": "initCommandE",
+      "complexity": 95
+    },
+    {
+      "file": "cmd/waza/cmd_init_ci_test.go",
+      "function": "TestInitCI_RelocatedEvalSymlinks",
+      "complexity": 30
+    },
+    {
+      "file": "cmd/waza/cmd_init_ci_test.go",
+      "function": "TestInitCI_SelectedExecutionResultContract",
+      "complexity": 27
+    },
+    {
+      "file": "cmd/waza/cmd_init_ci_test.go",
+      "function": "TestInitCI_WorkspaceLinkedDirectoryDescriptionDoesNotChangeResolution",
+      "complexity": 16
+    },
+    {
+      "file": "cmd/waza/cmd_init_ci_test.go",
+      "function": "TestInitCI_WorkspaceLinkedDirectoryUsesTaskRelativeResources",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/cmd_init_ci_test.go",
+      "function": "TestInitCI_WorkspaceRetainsRequestedEvalsWithPartialAncestor",
+      "complexity": 23
+    },
+    {
+      "file": "cmd/waza/cmd_isolation.go",
+      "function": "reportClearOfRunOutputs",
+      "complexity": 23
+    },
+    {
+      "file": "cmd/waza/cmd_isolation.go",
+      "function": "runIsolationGate",
+      "complexity": 16
+    },
+    {
+      "file": "cmd/waza/cmd_new.go",
+      "function": "newCommandE",
+      "complexity": 26
+    },
+    {
+      "file": "cmd/waza/cmd_new_task.go",
+      "function": "newTaskFromPromptCmd",
+      "complexity": 22
+    },
+    {
+      "file": "cmd/waza/cmd_optimize.go",
+      "function": "runOptimize",
+      "complexity": 22
+    },
+    {
+      "file": "cmd/waza/cmd_preflight.go",
+      "function": "inspectWorkspacePreflight",
+      "complexity": 47
+    },
+    {
+      "file": "cmd/waza/cmd_preflight.go",
+      "function": "newPreflightCommand",
+      "complexity": 34
+    },
+    {
+      "file": "cmd/waza/cmd_preflight.go",
+      "function": "separatedWorkspaceEvals",
+      "complexity": 25
+    },
+    {
+      "file": "cmd/waza/cmd_preflight_permissions_linux_test.go",
+      "function": "TestPreflightWorkspaceRejectsNonregularSkillDefinitions",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/cmd_preflight_test.go",
+      "function": "TestPreflightWorkspaceSkillsDirOverridesRequiredSkills",
+      "complexity": 32
+    },
+    {
+      "file": "cmd/waza/cmd_release.go",
+      "function": "renderControlledDecision",
+      "complexity": 19
+    },
+    {
+      "file": "cmd/waza/cmd_replay.go",
+      "function": "buildModelReplayReport",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/cmd_results.go",
+      "function": "newResultsListCommand",
+      "complexity": 19
+    },
+    {
+      "file": "cmd/waza/cmd_run.go",
+      "function": "buildAutoIssueReport",
+      "complexity": 25
+    },
+    {
+      "file": "cmd/waza/cmd_run.go",
+      "function": "finishRunOutcome",
+      "complexity": 23
+    },
+    {
+      "file": "cmd/waza/cmd_run.go",
+      "function": "printSummary",
+      "complexity": 26
+    },
+    {
+      "file": "cmd/waza/cmd_run.go",
+      "function": "printUsageSummary",
+      "complexity": 16
+    },
+    {
+      "file": "cmd/waza/cmd_run.go",
+      "function": "runCommandE",
+      "complexity": 81
+    },
+    {
+      "file": "cmd/waza/cmd_run.go",
+      "function": "runCommandForSpec",
+      "complexity": 44
+    },
+    {
+      "file": "cmd/waza/cmd_run.go",
+      "function": "runDiscoverMode",
+      "complexity": 22
+    },
+    {
+      "file": "cmd/waza/cmd_run.go",
+      "function": "runSingleModelWithPartialPath",
+      "complexity": 95
+    },
+    {
+      "file": "cmd/waza/cmd_run.go",
+      "function": "verboseProgressListener",
+      "complexity": 25
+    },
+    {
+      "file": "cmd/waza/cmd_run_compat.go",
+      "function": "runLocalCompatibility",
+      "complexity": 35
+    },
+    {
+      "file": "cmd/waza/cmd_run_harbor.go",
+      "function": "runHarborModel",
+      "complexity": 23
+    },
+    {
+      "file": "cmd/waza/cmd_run_suggest.go",
+      "function": "extractCopilotTrace",
+      "complexity": 25
+    },
+    {
+      "file": "cmd/waza/cmd_run_suggest.go",
+      "function": "loadSkillResources",
+      "complexity": 16
+    },
+    {
+      "file": "cmd/waza/cmd_runner_assurance.go",
+      "function": "newRunnerAssuranceCommand",
+      "complexity": 16
+    },
+    {
+      "file": "cmd/waza/cmd_runner_checkpoint.go",
+      "function": "newRunnerCheckpointCommandWithBackend",
+      "complexity": 21
+    },
+    {
+      "file": "cmd/waza/cmd_runner_checkpoint_process_linux_test.go",
+      "function": "killCheckpointProcessAtBoundary",
+      "complexity": 22
+    },
+    {
+      "file": "cmd/waza/cmd_runner_console_readiness_test.go",
+      "function": "TestRunnerTerminalConsoleReadinessController",
+      "complexity": 29
+    },
+    {
+      "file": "cmd/waza/cmd_runner_http_trust_test.go",
+      "function": "TestRunnerCopilotHTTPTrustBoundary",
+      "complexity": 18
+    },
+    {
+      "file": "cmd/waza/cmd_runner_identity_test.go",
+      "function": "TestRunnerIdentityOriginalWireCLIHTTP",
+      "complexity": 25
+    },
+    {
+      "file": "cmd/waza/cmd_runner_inventory.go",
+      "function": "newInventoryGenerateCommand",
+      "complexity": 23
+    },
+    {
+      "file": "cmd/waza/cmd_runner_inventory_test.go",
+      "function": "TestRunnerInventoryImageAndPlugin",
+      "complexity": 18
+    },
+    {
+      "file": "cmd/waza/cmd_runner_inventory_unix_test.go",
+      "function": "TestRunnerInventoryRejectsWriterlessFIFOs",
+      "complexity": 18
+    },
+    {
+      "file": "cmd/waza/cmd_runner_numbers_test.go",
+      "function": "TestRunnerIntegerSpellingsCLIHTTP",
+      "complexity": 22
+    },
+    {
+      "file": "cmd/waza/cmd_runner_provenance.go",
+      "function": "newProvenanceGenerateCommand",
+      "complexity": 23
+    },
+    {
+      "file": "cmd/waza/cmd_runner_provenance.go",
+      "function": "newProvenanceVerifyCommand",
+      "complexity": 16
+    },
+    {
+      "file": "cmd/waza/cmd_runner_provenance_test.go",
+      "function": "TestRunnerProvenanceGenerateVerifyAndTamper",
+      "complexity": 35
+    },
+    {
+      "file": "cmd/waza/cmd_runner_provenance_test.go",
+      "function": "copyProvenanceFixture",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/cmd_runner_read_progress_test.go",
+      "function": "(*runnerReadProgressStream).Write",
+      "complexity": 19
+    },
+    {
+      "file": "cmd/waza/cmd_runner_read_progress_test.go",
+      "function": "TestRunnerTerminalReadProgressCheckout",
+      "complexity": 18
+    },
+    {
+      "file": "cmd/waza/cmd_runner_read_progress_test.go",
+      "function": "runnerReadProgressOverlay",
+      "complexity": 22
+    },
+    {
+      "file": "cmd/waza/cmd_runner_telemetry.go",
+      "function": "newRunnerTelemetryCommand",
+      "complexity": 16
+    },
+    {
+      "file": "cmd/waza/cmd_runner_terminal_test.go",
+      "function": "TestRunnerTerminalCancellationJoinsInputAndPreservesHandle",
+      "complexity": 19
+    },
+    {
+      "file": "cmd/waza/cmd_runner_terminal_test.go",
+      "function": "TestRunnerTerminalCompiledProcess",
+      "complexity": 16
+    },
+    {
+      "file": "cmd/waza/cmd_runner_terminal_windows_test.go",
+      "function": "TestRunnerTerminalWindowsInheritedStdinCancellation",
+      "complexity": 28
+    },
+    {
+      "file": "cmd/waza/cmd_runner_terminal_windows_test.go",
+      "function": "runRunnerWindowsController",
+      "complexity": 82
+    },
+    {
+      "file": "cmd/waza/cmd_runner_unit_test.go",
+      "function": "TestRunnerUnitInputCancellationAndFailures",
+      "complexity": 24
+    },
+    {
+      "file": "cmd/waza/cmd_scenario.go",
+      "function": "scenarioNewCommandE",
+      "complexity": 23
+    },
+    {
+      "file": "cmd/waza/cmd_spec.go",
+      "function": "runSpecVerifyCommand",
+      "complexity": 21
+    },
+    {
+      "file": "cmd/waza/cmd_suggest.go",
+      "function": "runSuggestCommand",
+      "complexity": 22
+    },
+    {
+      "file": "cmd/waza/compatibility_corpus_test.go",
+      "function": "TestCompatibilityRunOracleRejectsDeterministicDrift",
+      "complexity": 23
+    },
+    {
+      "file": "cmd/waza/dev/links.go",
+      "function": "(LinkScorer).Score",
+      "complexity": 16
+    },
+    {
+      "file": "cmd/waza/dev/links.go",
+      "function": "findOrphanedFiles",
+      "complexity": 18
+    },
+    {
+      "file": "cmd/waza/dev/loop.go",
+      "function": "runDev",
+      "complexity": 36
+    },
+    {
+      "file": "cmd/waza/dev/loop.go",
+      "function": "runDevBatch",
+      "complexity": 22
+    },
+    {
+      "file": "cmd/waza/dev/loop.go",
+      "function": "runDevLoop",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/judge_error_classification_test.go",
+      "function": "TestJudgeErrorClassificationCLIProcess",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/mcp_attempt_runtime_test.go",
+      "function": "TestMCPMockSequenceSpansNativeRuntimeTurns",
+      "complexity": 20
+    },
+    {
+      "file": "cmd/waza/newtask/converters.go",
+      "function": "createTestCaseFromCopilotEvents",
+      "complexity": 30
+    },
+    {
+      "file": "cmd/waza/process_diagnostic_unix_test.go",
+      "function": "TestProcessDiagnosticsRealProcess",
+      "complexity": 45
+    },
+    {
+      "file": "cmd/waza/program_context_lock_windows_test.go",
+      "function": "lockUndeletableEntry",
+      "complexity": 27
+    },
+    {
+      "file": "cmd/waza/recovery_output_unix_test.go",
+      "function": "TestRecoveryCommandMockOutput",
+      "complexity": 18
+    },
+    {
+      "file": "cmd/waza/recovery_output_unix_test.go",
+      "function": "TestRecoveryCommandMockPassThroughOutput",
+      "complexity": 19
+    },
+    {
+      "file": "cmd/waza/recovery_output_unix_test.go",
+      "function": "testRecoveryCommandMockDelayCancellationWithFullStderr",
+      "complexity": 24
+    },
+    {
+      "file": "cmd/waza/recovery_process_test.go",
+      "function": "TestRecoveryCommandMockPassThroughInterruption",
+      "complexity": 18
+    },
+    {
+      "file": "cmd/waza/reporter.go",
+      "function": "FormatGitHubComment",
+      "complexity": 26
+    },
+    {
+      "file": "cmd/waza/root.go",
+      "function": "shouldRunUpdateCheck",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/runner_operation_child.go",
+      "function": "init",
+      "complexity": 16
+    },
+    {
+      "file": "cmd/waza/runner_operation_child.go",
+      "function": "writeRunnerOperationOutputChild",
+      "complexity": 27
+    },
+    {
+      "file": "cmd/waza/runner_stdout_windows_test.go",
+      "function": "TestRunnerTerminalWindowsInheritedStdout",
+      "complexity": 28
+    },
+    {
+      "file": "cmd/waza/tokens/check.go",
+      "function": "runCheck",
+      "complexity": 21
+    },
+    {
+      "file": "cmd/waza/tokens/check.go",
+      "function": "runCheckBatch",
+      "complexity": 19
+    },
+    {
+      "file": "cmd/waza/tokens/compare.go",
+      "function": "calculateSummary",
+      "complexity": 17
+    },
+    {
+      "file": "cmd/waza/tokens/compare.go",
+      "function": "compareFilesets",
+      "complexity": 23
+    },
+    {
+      "file": "cmd/waza/tokens/compare.go",
+      "function": "compareTable",
+      "complexity": 25
+    },
+    {
+      "file": "cmd/waza/tokens/compare.go",
+      "function": "runCompare",
+      "complexity": 34
+    },
+    {
+      "file": "cmd/waza/tokens/count.go",
+      "function": "runCount",
+      "complexity": 24
+    },
+    {
+      "file": "cmd/waza/tokens/profile.go",
+      "function": "runProfile",
+      "complexity": 18
+    },
+    {
+      "file": "cmd/waza/tokens/suggest.go",
+      "function": "analyzeFile",
+      "complexity": 21
+    },
+    {
+      "file": "cmd/waza/tokens/suggest.go",
+      "function": "runSuggest",
+      "complexity": 27
+    },
+    {
+      "file": "cmd/waza/tokens/suggest.go",
+      "function": "wrapText",
+      "complexity": 16
+    },
+    {
+      "file": "examples/grader-challenges/authored-output/main.go",
+      "function": "generate",
+      "complexity": 27
+    },
+    {
+      "file": "internal/artifactmanifest/azure_failure_test.go",
+      "function": "TestAzurePublicationCloseFailuresPreserveObservedMarker",
+      "complexity": 18
+    },
+    {
+      "file": "internal/artifactmanifest/completed_test.go",
+      "function": "TestReadCompletedRejectsCurrentReplacementAndMarkerConflict",
+      "complexity": 17
+    },
+    {
+      "file": "internal/artifactmanifest/completed_test.go",
+      "function": "TestReadCompletedRetainsSamePassAndDetachedBytes",
+      "complexity": 27
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics.go",
+      "function": "(*DiagnosticScope).Commit",
+      "complexity": 18
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_test.go",
+      "function": "TestDiagnosticsAdmissionAndPendingBeforeIO",
+      "complexity": 25
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_test.go",
+      "function": "TestDiagnosticsAzureConfiguredTryTimeoutPreservesUnknown",
+      "complexity": 36
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_test.go",
+      "function": "TestDiagnosticsAzureDefaultRetriesPreserveUnknown",
+      "complexity": 21
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_test.go",
+      "function": "TestDiagnosticsAzureLostResponseAndOccupiedReadFailure",
+      "complexity": 17
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_test.go",
+      "function": "TestDiagnosticsConcurrentSuccessorAndStaleWriters",
+      "complexity": 18
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_test.go",
+      "function": "TestDiagnosticsCreatedReadbackValidationAndCancellation",
+      "complexity": 22
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_test.go",
+      "function": "TestDiagnosticsPredecessorAndOccupiedContext",
+      "complexity": 19
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_test.go",
+      "function": "TestDiagnosticsProviderContract",
+      "complexity": 28
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_test.go",
+      "function": "TestDiagnosticsUnknownCommitAndReadOnlyReconciliation",
+      "complexity": 21
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_wire.go",
+      "function": "encodeDiagnostic",
+      "complexity": 17
+    },
+    {
+      "file": "internal/artifactmanifest/diagnostics_wire.go",
+      "function": "parseDiagnostic",
+      "complexity": 20
+    },
+    {
+      "file": "internal/artifactmanifest/failure_test.go",
+      "function": "TestLocalConfinedReadsRetainRootAndRejectSpecialObjects",
+      "complexity": 17
+    },
+    {
+      "file": "internal/artifactmanifest/failure_test.go",
+      "function": "TestPublicationInterruptedFinalizationRecovery",
+      "complexity": 16
+    },
+    {
+      "file": "internal/artifactmanifest/failure_test.go",
+      "function": "TestPublicationMarkerObservation",
+      "complexity": 34
+    },
+    {
+      "file": "internal/artifactmanifest/failure_test.go",
+      "function": "TestPublicationRejectsUnavailableBackendsAndInvalidAzureConfiguration",
+      "complexity": 16
+    },
+    {
+      "file": "internal/artifactmanifest/local.go",
+      "function": "(*Local).createObject",
+      "complexity": 17
+    },
+    {
+      "file": "internal/artifactmanifest/manifest_test.go",
+      "function": "TestManifestArtifactAndCollectionLimits",
+      "complexity": 16
+    },
+    {
+      "file": "internal/artifactmanifest/namespace_reader_test.go",
+      "function": "TestNamespaceReaderRejectsInvalidConstruction",
+      "complexity": 21
+    },
+    {
+      "file": "internal/artifactmanifest/namespace_reader_test.go",
+      "function": "TestNamespaceReaderSharesPreReadBudgetWithCompletedStore",
+      "complexity": 43
+    },
+    {
+      "file": "internal/artifactmanifest/namespace_test.go",
+      "function": "TestNamespaceKeyBoundsMissingAndCancellation",
+      "complexity": 19
+    },
+    {
+      "file": "internal/artifactmanifest/namespace_test.go",
+      "function": "TestNamespaceRawBytesAndStrictArtifactBoundary",
+      "complexity": 24
+    },
+    {
+      "file": "internal/artifactmanifest/production_test.go",
+      "function": "TestProductionRunnerPublicationMatchesFrozenBytes",
+      "complexity": 20
+    },
+    {
+      "file": "internal/artifactmanifest/store.go",
+      "function": "(*Store).inspect",
+      "complexity": 32
+    },
+    {
+      "file": "internal/artifactmanifest/store_test.go",
+      "function": "(*fakeAzure).Do",
+      "complexity": 25
+    },
+    {
+      "file": "internal/artifactmanifest/store_test.go",
+      "function": "TestLocalProductionStagingFailuresAndReplacement",
+      "complexity": 22
+    },
+    {
+      "file": "internal/artifactmanifest/store_test.go",
+      "function": "TestPublicationBackendContracts",
+      "complexity": 40
+    },
+    {
+      "file": "internal/assurance/authored_output.go",
+      "function": "ParseAuthoredOutput",
+      "complexity": 26
+    },
+    {
+      "file": "internal/assurance/calibrate.go",
+      "function": "Calibrate",
+      "complexity": 92
+    },
+    {
+      "file": "internal/assurance/calibrate.go",
+      "function": "newCalibrationRubricStore",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/calibrate.go",
+      "function": "reduceCalibrationReport",
+      "complexity": 44
+    },
+    {
+      "file": "internal/assurance/calibrate_engine.go",
+      "function": "(*calibrationExecution).Execute",
+      "complexity": 17
+    },
+    {
+      "file": "internal/assurance/calibrate_engine.go",
+      "function": "calibrationRequestIdentity",
+      "complexity": 36
+    },
+    {
+      "file": "internal/assurance/calibrate_engine.go",
+      "function": "calibrationUsageValid",
+      "complexity": 18
+    },
+    {
+      "file": "internal/assurance/calibrate_engine.go",
+      "function": "executeCalibrationJob",
+      "complexity": 31
+    },
+    {
+      "file": "internal/assurance/calibrate_freeze.go",
+      "function": "freezeCalibrationRequest",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/calibrate_test.go",
+      "function": "TestCalibrateCancellationAtOwnedCallbackBoundaries",
+      "complexity": 25
+    },
+    {
+      "file": "internal/assurance/calibrate_test.go",
+      "function": "TestCalibrateIndependentModelAndAccountingChannels",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/calibrated_report.go",
+      "function": "validateCalibratedPass",
+      "complexity": 65
+    },
+    {
+      "file": "internal/assurance/calibrated_report.go",
+      "function": "validateJudgeLedger",
+      "complexity": 33
+    },
+    {
+      "file": "internal/assurance/evidence.go",
+      "function": "prepareLocalEvidence",
+      "complexity": 32
+    },
+    {
+      "file": "internal/assurance/evidence_resolver_benchmark_test.go",
+      "function": "repeatedEvidenceVerificationFixture",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/observe.go",
+      "function": "ObserveMechanical",
+      "complexity": 20
+    },
+    {
+      "file": "internal/assurance/preserved_mechanical.go",
+      "function": "observePreservedMechanical",
+      "complexity": 99
+    },
+    {
+      "file": "internal/assurance/preserved_mechanical.go",
+      "function": "preservedConsumesArguments",
+      "complexity": 17
+    },
+    {
+      "file": "internal/assurance/preserved_mechanical.go",
+      "function": "preservedConsumesKnownField",
+      "complexity": 20
+    },
+    {
+      "file": "internal/assurance/preserved_mechanical.go",
+      "function": "preservedSelectedFileSize",
+      "complexity": 22
+    },
+    {
+      "file": "internal/assurance/preserved_mechanical.go",
+      "function": "projectPreservedTape",
+      "complexity": 33
+    },
+    {
+      "file": "internal/assurance/preserved_mechanical.go",
+      "function": "verifyPreservedFiles",
+      "complexity": 21
+    },
+    {
+      "file": "internal/assurance/preserved_mechanical_test.go",
+      "function": "TestPreservedMechanicalAdapterOwnedSizeCaps",
+      "complexity": 16
+    },
+    {
+      "file": "internal/assurance/preserved_mechanical_test.go",
+      "function": "TestPreservedMechanicalNativeFinite12By4",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/preserved_report.go",
+      "function": "ParsePreservedReport",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/preserved_report.go",
+      "function": "preservedToolCallsResult",
+      "complexity": 17
+    },
+    {
+      "file": "internal/assurance/preserved_report.go",
+      "function": "reducePreserved",
+      "complexity": 62
+    },
+    {
+      "file": "internal/assurance/preserved_report.go",
+      "function": "validatePreservedObservation",
+      "complexity": 45
+    },
+    {
+      "file": "internal/assurance/preserved_report.go",
+      "function": "validatePreservedReview",
+      "complexity": 20
+    },
+    {
+      "file": "internal/assurance/qualification_artifacts.go",
+      "function": "qualificationAcquireArtifactsBounded",
+      "complexity": 18
+    },
+    {
+      "file": "internal/assurance/qualification_artifacts.go",
+      "function": "qualificationDeriveCoreAndTape",
+      "complexity": 23
+    },
+    {
+      "file": "internal/assurance/qualification_artifacts.go",
+      "function": "qualificationDeriveInventory",
+      "complexity": 82
+    },
+    {
+      "file": "internal/assurance/qualification_artifacts_test.go",
+      "function": "TestQualificationArtifactActualCoreTapeCutoff",
+      "complexity": 26
+    },
+    {
+      "file": "internal/assurance/qualification_currentness.go",
+      "function": "(*qualificationFreshnessSession).Check",
+      "complexity": 35
+    },
+    {
+      "file": "internal/assurance/qualification_currentness.go",
+      "function": "(*qualificationFreshnessSession).verify",
+      "complexity": 31
+    },
+    {
+      "file": "internal/assurance/qualification_currentness.go",
+      "function": "qualificationOpenFreshnessSessionBounded",
+      "complexity": 39
+    },
+    {
+      "file": "internal/assurance/qualification_currentness_test.go",
+      "function": "TestQualificationFreshnessNegativeProofTimeAndIdentityStop",
+      "complexity": 21
+    },
+    {
+      "file": "internal/assurance/qualification_journal.go",
+      "function": "(*qualificationLocalJournal).Claim",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/qualification_journal.go",
+      "function": "(*qualificationLocalJournal).mutate",
+      "complexity": 36
+    },
+    {
+      "file": "internal/assurance/qualification_journal.go",
+      "function": "(*qualificationLocalJournal).readChildWithReplay",
+      "complexity": 45
+    },
+    {
+      "file": "internal/assurance/qualification_journal.go",
+      "function": "(*qualificationLocalJournal).reserveCurrentness",
+      "complexity": 21
+    },
+    {
+      "file": "internal/assurance/qualification_journal_unix.go",
+      "function": "qualificationSecureRead",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/qualification_locked_test.go",
+      "function": "TestQualificationLockedPresetOfflineAdmissionFailures",
+      "complexity": 18
+    },
+    {
+      "file": "internal/assurance/qualification_manifest.go",
+      "function": "qualificationParseEventBoundedView",
+      "complexity": 101
+    },
+    {
+      "file": "internal/assurance/qualification_manifest.go",
+      "function": "qualificationParseManifestProjection",
+      "complexity": 20
+    },
+    {
+      "file": "internal/assurance/qualification_manifest.go",
+      "function": "qualificationParseTerminalBoundedView",
+      "complexity": 78
+    },
+    {
+      "file": "internal/assurance/qualification_manifest.go",
+      "function": "qualificationProtocolBlobPreflight",
+      "complexity": 32
+    },
+    {
+      "file": "internal/assurance/qualification_manifest.go",
+      "function": "qualificationRecomputeJobs",
+      "complexity": 77
+    },
+    {
+      "file": "internal/assurance/qualification_primitives.go",
+      "function": "(*qualificationBlobScanner).value",
+      "complexity": 23
+    },
+    {
+      "file": "internal/assurance/qualification_primitives.go",
+      "function": "qualificationBase64Span",
+      "complexity": 23
+    },
+    {
+      "file": "internal/assurance/qualification_primitives.go",
+      "function": "qualificationParseAcknowledgment",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/qualification_primitives.go",
+      "function": "qualificationParseCurrentnessAcknowledgmentBounded",
+      "complexity": 21
+    },
+    {
+      "file": "internal/assurance/qualification_primitives.go",
+      "function": "qualificationPreflightBlobJSON",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/qualification_primitives.go",
+      "function": "qualificationProjectionSize",
+      "complexity": 70
+    },
+    {
+      "file": "internal/assurance/qualification_primitives.go",
+      "function": "qualificationScanBlobArray",
+      "complexity": 20
+    },
+    {
+      "file": "internal/assurance/qualification_primitives.go",
+      "function": "qualificationShape",
+      "complexity": 26
+    },
+    {
+      "file": "internal/assurance/qualification_primitives_test.go",
+      "function": "TestQualificationArtifactParserPreflightsBeforeMaterialization",
+      "complexity": 19
+    },
+    {
+      "file": "internal/assurance/qualification_projection.go",
+      "function": "qualificationBuildInputs",
+      "complexity": 55
+    },
+    {
+      "file": "internal/assurance/qualification_projection.go",
+      "function": "qualificationParseCurrentnessPolicy",
+      "complexity": 18
+    },
+    {
+      "file": "internal/assurance/qualification_projection.go",
+      "function": "qualificationValidateSelectors",
+      "complexity": 34
+    },
+    {
+      "file": "internal/assurance/qualification_projection_test.go",
+      "function": "TestQualificationInputsRejectInventoryMetadataAndSelectorSubstitution",
+      "complexity": 18
+    },
+    {
+      "file": "internal/assurance/qualification_replay.go",
+      "function": "(*qualificationReplayState).advance",
+      "complexity": 39
+    },
+    {
+      "file": "internal/assurance/qualification_replay_oracle_test.go",
+      "function": "qualificationOldDerivePrefix",
+      "complexity": 44
+    },
+    {
+      "file": "internal/assurance/qualification_sources.go",
+      "function": "qualificationLoadSelectionOwned",
+      "complexity": 84
+    },
+    {
+      "file": "internal/assurance/qualification_sources.go",
+      "function": "qualificationNativeYAMLShape",
+      "complexity": 21
+    },
+    {
+      "file": "internal/assurance/qualification_sources.go",
+      "function": "qualificationParseSourcesBounded",
+      "complexity": 32
+    },
+    {
+      "file": "internal/assurance/qualification_sources.go",
+      "function": "qualificationReadSource",
+      "complexity": 16
+    },
+    {
+      "file": "internal/assurance/qualification_sources.go",
+      "function": "qualificationRetainedEval",
+      "complexity": 16
+    },
+    {
+      "file": "internal/assurance/qualification_sources.go",
+      "function": "qualificationSourceYAML",
+      "complexity": 21
+    },
+    {
+      "file": "internal/assurance/qualification_sources.go",
+      "function": "qualificationValidateScopedSources",
+      "complexity": 26
+    },
+    {
+      "file": "internal/assurance/qualification_sources_test.go",
+      "function": "TestQualificationSourceAcquisitionRejectsUnsafeAndUnselectedInputs",
+      "complexity": 21
+    },
+    {
+      "file": "internal/assurance/reference.go",
+      "function": "exactDocumentFields",
+      "complexity": 18
+    },
+    {
+      "file": "internal/assurance/reference.go",
+      "function": "validateReferenceDocument",
+      "complexity": 78
+    },
+    {
+      "file": "internal/assurance/review.go",
+      "function": "CheckAuthorReview",
+      "complexity": 17
+    },
+    {
+      "file": "internal/assurance/review_lifecycle.go",
+      "function": "(*ReviewLifecycle).Apply",
+      "complexity": 16
+    },
+    {
+      "file": "internal/assurance/verify.go",
+      "function": "ReadDocument",
+      "complexity": 16
+    },
+    {
+      "file": "internal/assurance/verify.go",
+      "function": "Verify",
+      "complexity": 75
+    },
+    {
+      "file": "internal/assurance/verify.go",
+      "function": "verifyFileCase",
+      "complexity": 40
+    },
+    {
+      "file": "internal/assurance/verify_preserved.go",
+      "function": "preservedCase",
+      "complexity": 25
+    },
+    {
+      "file": "internal/assurance/verify_preserved.go",
+      "function": "verifyPreserved",
+      "complexity": 27
+    },
+    {
+      "file": "internal/cache/cache.go",
+      "function": "CacheKeyWithInputs",
+      "complexity": 38
+    },
+    {
+      "file": "internal/cache/cache.go",
+      "function": "hashSkillDir",
+      "complexity": 23
+    },
+    {
+      "file": "internal/checks/spec_checks.go",
+      "function": "(*SpecSecurityChecker).Check",
+      "complexity": 17
+    },
+    {
+      "file": "internal/commandmock/native_dispatch.go",
+      "function": "(*Session).nativeCapture",
+      "complexity": 28
+    },
+    {
+      "file": "internal/commandmock/native_dispatch.go",
+      "function": "RunNativeCommand",
+      "complexity": 38
+    },
+    {
+      "file": "internal/commandmock/native_dispatch.go",
+      "function": "parseNativeReceipt",
+      "complexity": 21
+    },
+    {
+      "file": "internal/commandmock/native_dispatch_test.go",
+      "function": "TestNativeExactAttemptCountsAndReceiptGuard",
+      "complexity": 18
+    },
+    {
+      "file": "internal/commandmock/native_dispatch_test.go",
+      "function": "TestNativeExitCodeRangeBeforeEmission",
+      "complexity": 19
+    },
+    {
+      "file": "internal/commandmock/native_dispatch_test.go",
+      "function": "TestNativeFailClosedAndCancellation",
+      "complexity": 23
+    },
+    {
+      "file": "internal/commandmock/native_dispatch_test.go",
+      "function": "TestNativeOpaqueRoundtripAndActualSanitizedReceipt",
+      "complexity": 20
+    },
+    {
+      "file": "internal/commandmock/native_dispatch_test.go",
+      "function": "TestNativePreparationSnapshotSkipsLegacyMaterialization",
+      "complexity": 20
+    },
+    {
+      "file": "internal/commandmock/native_dispatch_test.go",
+      "function": "TestNativeReceiptFailureConsumesWithoutReemission",
+      "complexity": 19
+    },
+    {
+      "file": "internal/commandmock/native_dispatch_test.go",
+      "function": "TestNativeReceiptRejectsCorruptionWithoutFabricatedInvocations",
+      "complexity": 20
+    },
+    {
+      "file": "internal/commandmock/session.go",
+      "function": "NewNativeSession",
+      "complexity": 32
+    },
+    {
+      "file": "internal/commandmock/session.go",
+      "function": "findMock",
+      "complexity": 16
+    },
+    {
+      "file": "internal/commandmock/session_test.go",
+      "function": "TestInvokeRegexEnvironmentWorkDirAndFixture",
+      "complexity": 17
+    },
+    {
+      "file": "internal/commandmock/session_test.go",
+      "function": "TestInvokeSequenceRecoversExhaustsAndResetsPerSession",
+      "complexity": 23
+    },
+    {
+      "file": "internal/controlledcomparison/assurance_read.go",
+      "function": "AssessWithAssurance",
+      "complexity": 35
+    },
+    {
+      "file": "internal/controlledcomparison/assurance_source.go",
+      "function": "prepareAssuranceWithVerifier",
+      "complexity": 61
+    },
+    {
+      "file": "internal/controlledcomparison/collect.go",
+      "function": "collectControlled",
+      "complexity": 25
+    },
+    {
+      "file": "internal/controlledcomparison/native_boundaries_test.go",
+      "function": "testNativeLateFailurePreservesEveryStartedAttempt",
+      "complexity": 27
+    },
+    {
+      "file": "internal/controlledcomparison/native_collect.go",
+      "function": "collectNative",
+      "complexity": 35
+    },
+    {
+      "file": "internal/controlledcomparison/native_collect.go",
+      "function": "executeNativeAttempt",
+      "complexity": 40
+    },
+    {
+      "file": "internal/controlledcomparison/native_collect.go",
+      "function": "preserveNativeResponse",
+      "complexity": 16
+    },
+    {
+      "file": "internal/controlledcomparison/native_collect_test.go",
+      "function": "testNativeCollectionObservedFailure",
+      "complexity": 23
+    },
+    {
+      "file": "internal/controlledcomparison/native_core_failure_test.go",
+      "function": "TestNativeReaderPreservesPrePolicyCoreFailures",
+      "complexity": 17
+    },
+    {
+      "file": "internal/controlledcomparison/native_policy.go",
+      "function": "DecodeNativePolicy",
+      "complexity": 22
+    },
+    {
+      "file": "internal/controlledcomparison/native_policy.go",
+      "function": "PlanNative",
+      "complexity": 18
+    },
+    {
+      "file": "internal/controlledcomparison/native_policy.go",
+      "function": "verifyNativeCapture",
+      "complexity": 18
+    },
+    {
+      "file": "internal/controlledcomparison/native_read.go",
+      "function": "nativeArtifactWithOpener",
+      "complexity": 29
+    },
+    {
+      "file": "internal/controlledcomparison/native_read.go",
+      "function": "readDecisionRootContext",
+      "complexity": 72
+    },
+    {
+      "file": "internal/controlledcomparison/native_read.go",
+      "function": "verifyNativeGrades",
+      "complexity": 19
+    },
+    {
+      "file": "internal/controlledcomparison/original_mock_test.go",
+      "function": "originalPlan",
+      "complexity": 24
+    },
+    {
+      "file": "internal/controlledcomparison/original_mock_test.go",
+      "function": "originalPrepare",
+      "complexity": 36
+    },
+    {
+      "file": "internal/controlledcomparison/source.go",
+      "function": "planProjections",
+      "complexity": 22
+    },
+    {
+      "file": "internal/controlledcomparison/source.go",
+      "function": "prepare",
+      "complexity": 22
+    },
+    {
+      "file": "internal/controlledcomparison/source_test.go",
+      "function": "TestSourceBoundCollection",
+      "complexity": 18
+    },
+    {
+      "file": "internal/controlledcomparison/source_test.go",
+      "function": "TestSourcePlanBoundaries",
+      "complexity": 16
+    },
+    {
+      "file": "internal/controlledprojection/projection.go",
+      "function": "plan",
+      "complexity": 18
+    },
+    {
+      "file": "internal/controlledprojection/projection.go",
+      "function": "validateMetadataValue",
+      "complexity": 16
+    },
+    {
+      "file": "internal/controlledprojection/projection.go",
+      "function": "validateNative",
+      "complexity": 48
+    },
+    {
+      "file": "internal/copilotconfig/mcp.go",
+      "function": "(*MCPMockAttempt).Close",
+      "complexity": 16
+    },
+    {
+      "file": "internal/copilotconfig/mcp.go",
+      "function": "(*MCPMockAttempt).removeEntry",
+      "complexity": 26
+    },
+    {
+      "file": "internal/copilotconfig/mcp.go",
+      "function": "(*MCPMockAttempt).serverConfig",
+      "complexity": 17
+    },
+    {
+      "file": "internal/copilotconfig/mcp.go",
+      "function": "convertMCPServers",
+      "complexity": 21
+    },
+    {
+      "file": "internal/copilotconfig/mcp_attempt_test.go",
+      "function": "TestMCPMockAttemptClosePreservesReplacementDirectories",
+      "complexity": 26
+    },
+    {
+      "file": "internal/copilotevents/bridge.go",
+      "function": "kindFromSDK",
+      "complexity": 20
+    },
+    {
+      "file": "internal/copilotevents/events_test.go",
+      "function": "TestTypedAccessors",
+      "complexity": 16
+    },
+    {
+      "file": "internal/dataset/tasks.go",
+      "function": "loadTasks",
+      "complexity": 24
+    },
+    {
+      "file": "internal/discovery/discovery.go",
+      "function": "Discover",
+      "complexity": 20
+    },
+    {
+      "file": "internal/evidence/explain.go",
+      "function": "ExplainRequirements",
+      "complexity": 17
+    },
+    {
+      "file": "internal/evidence/explain.go",
+      "function": "resolveResult",
+      "complexity": 22
+    },
+    {
+      "file": "internal/evidence/manifest.go",
+      "function": "Validate",
+      "complexity": 48
+    },
+    {
+      "file": "internal/evidence/manifest.go",
+      "function": "verifyArtifactContent",
+      "complexity": 18
+    },
+    {
+      "file": "internal/evidence/reference_input.go",
+      "function": "validateReferenceInputProfile",
+      "complexity": 33
+    },
+    {
+      "file": "internal/evidencestate/capture_index.go",
+      "function": "ParseCapture",
+      "complexity": 24
+    },
+    {
+      "file": "internal/evidencestate/capture_report.go",
+      "function": "CaptureReport",
+      "complexity": 49
+    },
+    {
+      "file": "internal/evidencestate/capture_report.go",
+      "function": "PersistOwnedCapture",
+      "complexity": 19
+    },
+    {
+      "file": "internal/evidencestate/capture_report_test.go",
+      "function": "TestCaptureOversizePayloadUsesMeasuredBoundAndNoTruncation",
+      "complexity": 20
+    },
+    {
+      "file": "internal/evidencestate/capture_report_test.go",
+      "function": "TestCaptureWithheldReliabilityRemovesUnmatchedFreeTextBeforePersistence",
+      "complexity": 20
+    },
+    {
+      "file": "internal/evidencestate/capture_report_test.go",
+      "function": "TestCaptureWithholdsCredentialShapedFreeformKeysBeforePersistence",
+      "complexity": 21
+    },
+    {
+      "file": "internal/evidencestate/capture_report_test.go",
+      "function": "TestCapturedMockCategoriesUseActualOwnerAndCurrentSource",
+      "complexity": 18
+    },
+    {
+      "file": "internal/evidencestate/category_inspection.go",
+      "function": "InspectCategories",
+      "complexity": 46
+    },
+    {
+      "file": "internal/evidencestate/category_payload.go",
+      "function": "categoryShape",
+      "complexity": 33
+    },
+    {
+      "file": "internal/evidencestate/evidence.go",
+      "function": "Parse",
+      "complexity": 21
+    },
+    {
+      "file": "internal/evidencestate/evidence.go",
+      "function": "verifyReferencedArtifacts",
+      "complexity": 19
+    },
+    {
+      "file": "internal/evidencestate/evidence_test.go",
+      "function": "TestEachCategoryAndState",
+      "complexity": 17
+    },
+    {
+      "file": "internal/evidencestate/evidence_test.go",
+      "function": "TestSourceVerificationDoesNotAttestCompletenessOrRewriteVerdict",
+      "complexity": 16
+    },
+    {
+      "file": "internal/evidencestate/publication.go",
+      "function": "inspectDocument",
+      "complexity": 16
+    },
+    {
+      "file": "internal/evidencestate/publication_failure_test.go",
+      "function": "TestPublicationWriteAndPostPublicationReadFailuresWithholdEvidence",
+      "complexity": 16
+    },
+    {
+      "file": "internal/evidencestate/publication_test.go",
+      "function": "TestPersistedCategoryDegradationDoesNotCreateAcceptance",
+      "complexity": 17
+    },
+    {
+      "file": "internal/evidencestate/publication_test.go",
+      "function": "TestPublicationRejectsInvalidTerminalEvenWhenNotSelected",
+      "complexity": 29
+    },
+    {
+      "file": "internal/evidencestate/publication_test.go",
+      "function": "TestPublicationUsesFinalizedCurrentSourcesAndSeparateBlob",
+      "complexity": 30
+    },
+    {
+      "file": "internal/evidencestate/usage.go",
+      "function": "admitUsage",
+      "complexity": 16
+    },
+    {
+      "file": "internal/execution/auth_cleanup_test.go",
+      "function": "TestCopilotAuthenticationCleanupOwnership",
+      "complexity": 17
+    },
+    {
+      "file": "internal/execution/client_startup.go",
+      "function": "(*startupClient).Start",
+      "complexity": 16
+    },
+    {
+      "file": "internal/execution/copilot.go",
+      "function": "(*CopilotEngine).Initialize",
+      "complexity": 19
+    },
+    {
+      "file": "internal/execution/copilot.go",
+      "function": "(*CopilotEngine).execute",
+      "complexity": 139
+    },
+    {
+      "file": "internal/execution/copilot.go",
+      "function": "NewCopilotEngineBuilder",
+      "complexity": 16
+    },
+    {
+      "file": "internal/execution/copilot.go",
+      "function": "findSkillDefinitionWithReader",
+      "complexity": 16
+    },
+    {
+      "file": "internal/execution/copilot.go",
+      "function": "loadSkillDefinitionWithReader",
+      "complexity": 18
+    },
+    {
+      "file": "internal/execution/copilot_events_test.go",
+      "function": "TestCopilotExecuteSnapshotsActiveTerminalEvent",
+      "complexity": 18
+    },
+    {
+      "file": "internal/execution/copilot_shutdown_overlap_test.go",
+      "function": "TestShutdownUsageDoesNotReenterAbandonedDisconnect",
+      "complexity": 30
+    },
+    {
+      "file": "internal/execution/diagnostics.go",
+      "function": "(*CopilotEngine).initializeDiagnostic",
+      "complexity": 18
+    },
+    {
+      "file": "internal/execution/diagnostics.go",
+      "function": "(*CopilotEngine).shutdownDiagnostic",
+      "complexity": 17
+    },
+    {
+      "file": "internal/execution/diagnostics_policy_transport_test.go",
+      "function": "TestDiagnosticNativeTransportCallbackPolicy",
+      "complexity": 31
+    },
+    {
+      "file": "internal/execution/diagnostics_test.go",
+      "function": "TestDiagnosticOperationFailuresAreInvocationLocal",
+      "complexity": 18
+    },
+    {
+      "file": "internal/execution/diagnostics_transport_test.go",
+      "function": "TestDiagnosticNativeTransportConcurrentLifetimeDrain",
+      "complexity": 19
+    },
+    {
+      "file": "internal/execution/evidence_judge.go",
+      "function": "(*EvidenceJudgeExecutor).Execute",
+      "complexity": 40
+    },
+    {
+      "file": "internal/execution/evidence_judge.go",
+      "function": "(*evidenceJudgeState).validateEventLocked",
+      "complexity": 32
+    },
+    {
+      "file": "internal/execution/evidence_judge.go",
+      "function": "validateEvidenceJudgeRequest",
+      "complexity": 44
+    },
+    {
+      "file": "internal/execution/evidence_judge_runtime_test.go",
+      "function": "TestEvidenceJudgePinnedRuntimeIsolation",
+      "complexity": 19
+    },
+    {
+      "file": "internal/execution/evidence_judge_test.go",
+      "function": "TestEvidenceJudgeFailuresRemainFailuresAfterGrade",
+      "complexity": 17
+    },
+    {
+      "file": "internal/execution/evidence_judge_test.go",
+      "function": "TestEvidenceJudgeSDKErrorsHidePayloadsAndPreserveCauses",
+      "complexity": 19
+    },
+    {
+      "file": "internal/execution/evidence_judge_test.go",
+      "function": "TestEvidenceJudgeSourceQualifiedPermissionsAndCallbacks",
+      "complexity": 22
+    },
+    {
+      "file": "internal/execution/evidence_judge_test.go",
+      "function": "evidenceJudgeTestExecutor",
+      "complexity": 16
+    },
+    {
+      "file": "internal/execution/evidence_judge_transport_test.go",
+      "function": "TestEvidenceJudgeSDKWireAndBoundedDisconnect",
+      "complexity": 57
+    },
+    {
+      "file": "internal/execution/mock.go",
+      "function": "(*MockEngine).Execute",
+      "complexity": 26
+    },
+    {
+      "file": "internal/execution/runner_text_test.go",
+      "function": "TestRunnerTextDiscoveryTransport",
+      "complexity": 20
+    },
+    {
+      "file": "internal/execution/runner_text_test.go",
+      "function": "TestRunnerTextUsageFallbackTransport",
+      "complexity": 18
+    },
+    {
+      "file": "internal/execution/runtime_reap_test.go",
+      "function": "runFakeStdioRuntime",
+      "complexity": 19
+    },
+    {
+      "file": "internal/execution/session_events_collector.go",
+      "function": "(*SessionEventsCollector).On",
+      "complexity": 27
+    },
+    {
+      "file": "internal/execution/session_usage_collector.go",
+      "function": "(*SessionUsageCollector).extractSessionUsage",
+      "complexity": 18
+    },
+    {
+      "file": "internal/execution/session_usage_collector.go",
+      "function": "ObserveSessionEventModels",
+      "complexity": 63
+    },
+    {
+      "file": "internal/execution/toolpolicy.go",
+      "function": "canonicalPermissionToolName",
+      "complexity": 18
+    },
+    {
+      "file": "internal/execution/usage.go",
+      "function": "UpdateOutcomeUsage",
+      "complexity": 21
+    },
+    {
+      "file": "internal/execution/usage_rpc_test.go",
+      "function": "usageRPCSession",
+      "complexity": 21
+    },
+    {
+      "file": "internal/execution/usage_scope.go",
+      "function": "EvaluationSessionStats",
+      "complexity": 19
+    },
+    {
+      "file": "internal/execution/workspace_capture.go",
+      "function": "captureWorkspaceFilesWithLimits",
+      "complexity": 32
+    },
+    {
+      "file": "internal/execution/workspace_capture.go",
+      "function": "walkWorkspaceCapture",
+      "complexity": 21
+    },
+    {
+      "file": "internal/executionattempt/profile.go",
+      "function": "ValidateLineage",
+      "complexity": 16
+    },
+    {
+      "file": "internal/executionattempt/profile_test.go",
+      "function": "TestOriginalWirePresenceAndTypes",
+      "complexity": 18
+    },
+    {
+      "file": "internal/executionbudget/check.go",
+      "function": "(*Report).CheckTerminal",
+      "complexity": 42
+    },
+    {
+      "file": "internal/executionbudget/meter.go",
+      "function": "(*Meter).Finish",
+      "complexity": 18
+    },
+    {
+      "file": "internal/executioncheckpoint/before_concurrency_test.go",
+      "function": "TestBeforePublicationSerializesConcurrentCreatorMutations",
+      "complexity": 20
+    },
+    {
+      "file": "internal/executioncheckpoint/before_test.go",
+      "function": "TestBeforeCheckpointPresentCompletionNeverTreatsMissingEvidenceAsAbsent",
+      "complexity": 16
+    },
+    {
+      "file": "internal/executioncheckpoint/checkpoint.go",
+      "function": "ValidateContext",
+      "complexity": 23
+    },
+    {
+      "file": "internal/executioncheckpoint/checkpoint_test.go",
+      "function": "TestDeclaredCompatibilityMatrix",
+      "complexity": 23
+    },
+    {
+      "file": "internal/executioncheckpoint/checkpoint_test.go",
+      "function": "TestOriginalCompletionContext",
+      "complexity": 21
+    },
+    {
+      "file": "internal/executioncheckpoint/checkpoint_test.go",
+      "function": "TestStrictWireAndBoundaryContents",
+      "complexity": 17
+    },
+    {
+      "file": "internal/executioncheckpoint/checkpoint_test.go",
+      "function": "checkpointContextIn",
+      "complexity": 17
+    },
+    {
+      "file": "internal/executioncheckpoint/finalized_test.go",
+      "function": "TestFinalizedCheckpointReadsOriginalProducerStatuses",
+      "complexity": 21
+    },
+    {
+      "file": "internal/executioncheckpoint/finalized_test.go",
+      "function": "TestFinalizedCheckpointRejectsCompatibilityContextAndCurrentCorruption",
+      "complexity": 22
+    },
+    {
+      "file": "internal/executioncheckpoint/owned_test.go",
+      "function": "TestCreatorFailureSeparatesRequestAndPublicationContexts",
+      "complexity": 16
+    },
+    {
+      "file": "internal/executioncheckpoint/owned_test.go",
+      "function": "TestOwnedFinalizedCheckpointRejectsForeignCreatorAndRequestRetag",
+      "complexity": 18
+    },
+    {
+      "file": "internal/executioncheckpoint/owned_test.go",
+      "function": "TestOwnedFinalizedCheckpointUsesRetainedCreatorAndOriginalStoredTerminal",
+      "complexity": 16
+    },
+    {
+      "file": "internal/executioncheckpoint/storage_test.go",
+      "function": "TestCheckpointImmutableBlobPersistence",
+      "complexity": 32
+    },
+    {
+      "file": "internal/executioncheckpoint/storage_test.go",
+      "function": "TestCheckpointPublicationAndReadFailures",
+      "complexity": 36
+    },
+    {
+      "file": "internal/executionisolation/contract.go",
+      "function": "checkEvidence",
+      "complexity": 16
+    },
+    {
+      "file": "internal/executionledger/completion.go",
+      "function": "admitContext",
+      "complexity": 20
+    },
+    {
+      "file": "internal/executionledger/completion_test.go",
+      "function": "TestCompletionOriginalContextAndHashes",
+      "complexity": 34
+    },
+    {
+      "file": "internal/executionledger/decision.go",
+      "function": "(*Ledger).HasDistinctDecision",
+      "complexity": 18
+    },
+    {
+      "file": "internal/executionledger/lineage.go",
+      "function": "(*Ledger).Lineage",
+      "complexity": 23
+    },
+    {
+      "file": "internal/executionledger/lineage.go",
+      "function": "(*Ledger).project",
+      "complexity": 40
+    },
+    {
+      "file": "internal/executionledger/lineage_test.go",
+      "function": "TestLineageFailsClosedOnTruncationAndCorruptRecords",
+      "complexity": 16
+    },
+    {
+      "file": "internal/executionledger/lineage_test.go",
+      "function": "TestLineageOrdersRetriesAndRecordsReuseWithoutCollapsing",
+      "complexity": 32
+    },
+    {
+      "file": "internal/executionledger/lineage_test.go",
+      "function": "TestLineageReviewedEdgeCases",
+      "complexity": 20
+    },
+    {
+      "file": "internal/executionledger/owner_test.go",
+      "function": "TestCompletionFaultsPreserveSameCreatorRetry",
+      "complexity": 25
+    },
+    {
+      "file": "internal/executionledger/owner_test.go",
+      "function": "TestCreatorCompletionRequiresOriginalOwnerAndFinalizedContent",
+      "complexity": 23
+    },
+    {
+      "file": "internal/executionledger/owner_test.go",
+      "function": "TestOwnerAdmissionAndDecisionErrors",
+      "complexity": 19
+    },
+    {
+      "file": "internal/executionledger/owner_test.go",
+      "function": "TestOwnerParentsAndVerifiedReuse",
+      "complexity": 24
+    },
+    {
+      "file": "internal/executionledger/owner_test.go",
+      "function": "TestReservationErrorsNeverMintCapability",
+      "complexity": 22
+    },
+    {
+      "file": "internal/executionledger/owner_test.go",
+      "function": "TestReusePinnedRejectsChangedHistoricalSidecars",
+      "complexity": 17
+    },
+    {
+      "file": "internal/executionledger/publication_test.go",
+      "function": "TestCompletionRejectsAnotherExecutionReservationArtifact",
+      "complexity": 25
+    },
+    {
+      "file": "internal/executionledger/publication_test.go",
+      "function": "TestPureReuseAdmissionRetainsPublishedFailure",
+      "complexity": 49
+    },
+    {
+      "file": "internal/executionledger/publication_unknown_test.go",
+      "function": "TestUnknownPublicationCannotAuthorizeCompletionOrReuse",
+      "complexity": 17
+    },
+    {
+      "file": "internal/executionledger/read_completion_test.go",
+      "function": "TestReadCompletionDistinguishesMissingAndInvalidWithoutHydration",
+      "complexity": 23
+    },
+    {
+      "file": "internal/executionlifecycle/derive.go",
+      "function": "Derive",
+      "complexity": 31
+    },
+    {
+      "file": "internal/executionlifecycle/derive.go",
+      "function": "deriveTerminal",
+      "complexity": 19
+    },
+    {
+      "file": "internal/executionlifecycle/journal.go",
+      "function": "Read",
+      "complexity": 16
+    },
+    {
+      "file": "internal/executionlifecycle/lifecycle_test.go",
+      "function": "TestDerive",
+      "complexity": 18
+    },
+    {
+      "file": "internal/executiontelemetry/build.go",
+      "function": "(*builder).build",
+      "complexity": 36
+    },
+    {
+      "file": "internal/executiontelemetry/source.go",
+      "function": "Load",
+      "complexity": 39
+    },
+    {
+      "file": "internal/executiontelemetry/source.go",
+      "function": "selectLineage",
+      "complexity": 26
+    },
+    {
+      "file": "internal/faultfixture/adapter.go",
+      "function": "bindConfiguration",
+      "complexity": 16
+    },
+    {
+      "file": "internal/faultfixture/command_adapter.go",
+      "function": "NewCommandAdapter",
+      "complexity": 18
+    },
+    {
+      "file": "internal/faultfixture/mcp_adapter.go",
+      "function": "NewMCPAdapter",
+      "complexity": 19
+    },
+    {
+      "file": "internal/faultsequence/sequence_test.go",
+      "function": "TestKilledReservationProcessDoesNotRollBackOrResetOtherAttempts",
+      "complexity": 19
+    },
+    {
+      "file": "internal/graders/acquired_rubric.go",
+      "function": "RunAllWithAcquiredRubrics",
+      "complexity": 21
+    },
+    {
+      "file": "internal/graders/argmatcher/matcher.go",
+      "function": "(*Matcher).CompileWithLoader",
+      "complexity": 21
+    },
+    {
+      "file": "internal/graders/argmatcher/matcher.go",
+      "function": "(*Matcher).DecodeYAMLWithLoader",
+      "complexity": 16
+    },
+    {
+      "file": "internal/graders/argmatcher/matcher.go",
+      "function": "(*Matcher).UnmarshalJSON",
+      "complexity": 16
+    },
+    {
+      "file": "internal/graders/config_purity_test.go",
+      "function": "TestValidateConfigProgramUsesPureValidation",
+      "complexity": 18
+    },
+    {
+      "file": "internal/graders/evidence_prompt_grader.go",
+      "function": "(*promptGrader).gradeEvidence",
+      "complexity": 47
+    },
+    {
+      "file": "internal/graders/grader.go",
+      "function": "ValidateConfig",
+      "complexity": 30
+    },
+    {
+      "file": "internal/graders/prompt_grader.go",
+      "function": "(*promptGrader).gradeIndependent",
+      "complexity": 23
+    },
+    {
+      "file": "internal/graders/text_grader.go",
+      "function": "(*TextGrader).Grade",
+      "complexity": 18
+    },
+    {
+      "file": "internal/graders/tool_calls_grader.go",
+      "function": "(*ToolCallsGrader).Grade",
+      "complexity": 16
+    },
+    {
+      "file": "internal/graders/tool_calls_grader.go",
+      "function": "validateToolCallsFields",
+      "complexity": 16
+    },
+    {
+      "file": "internal/harbor/export.go",
+      "function": "Export",
+      "complexity": 23
+    },
+    {
+      "file": "internal/harbor/export.go",
+      "function": "bundleGrader",
+      "complexity": 41
+    },
+    {
+      "file": "internal/harbor/export.go",
+      "function": "copySkills",
+      "complexity": 22
+    },
+    {
+      "file": "internal/harbor/export.go",
+      "function": "exportTask",
+      "complexity": 52
+    },
+    {
+      "file": "internal/harbor/verify.go",
+      "function": "Verify",
+      "complexity": 38
+    },
+    {
+      "file": "internal/harborengine/engine.go",
+      "function": "(*Engine).RunBenchmark",
+      "complexity": 24
+    },
+    {
+      "file": "internal/harborengine/engine_test.go",
+      "function": "TestHarborProcess",
+      "complexity": 23
+    },
+    {
+      "file": "internal/harborimport/atif.go",
+      "function": "(*trajectoryEvidence).addToolCalls",
+      "complexity": 25
+    },
+    {
+      "file": "internal/harborimport/atif.go",
+      "function": "convertTrajectory",
+      "complexity": 34
+    },
+    {
+      "file": "internal/harborimport/grade.go",
+      "function": "gradeTrialResults",
+      "complexity": 24
+    },
+    {
+      "file": "internal/harborimport/grade.go",
+      "function": "hostSupport",
+      "complexity": 20
+    },
+    {
+      "file": "internal/harborimport/grade.go",
+      "function": "redactProgramResult",
+      "complexity": 21
+    },
+    {
+      "file": "internal/harborimport/import.go",
+      "function": "Import",
+      "complexity": 35
+    },
+    {
+      "file": "internal/harborimport/import.go",
+      "function": "importTrial",
+      "complexity": 27
+    },
+    {
+      "file": "internal/harborimport/job.go",
+      "function": "loadJob",
+      "complexity": 20
+    },
+    {
+      "file": "internal/hooks/hooks.go",
+      "function": "(*Runner).runHook",
+      "complexity": 16
+    },
+    {
+      "file": "internal/hooks/hooks.go",
+      "function": "splitTemplateCommand",
+      "complexity": 34
+    },
+    {
+      "file": "internal/interop/agentv.go",
+      "function": "ImportContains",
+      "complexity": 25
+    },
+    {
+      "file": "internal/interop/agentv.go",
+      "function": "safeNode",
+      "complexity": 23
+    },
+    {
+      "file": "internal/inventory/inventory_test.go",
+      "function": "TestImageInventoryRoundTrip",
+      "complexity": 20
+    },
+    {
+      "file": "internal/jsonrpc/handlers.go",
+      "function": "(*HandlerContext).handleEvalList",
+      "complexity": 16
+    },
+    {
+      "file": "internal/jsonutil/json.go",
+      "function": "ObjectMemberRange",
+      "complexity": 16
+    },
+    {
+      "file": "internal/jsonutil/json.go",
+      "function": "ValidateUnicodeEscapes",
+      "complexity": 16
+    },
+    {
+      "file": "internal/jsonutil/json.go",
+      "function": "read",
+      "complexity": 16
+    },
+    {
+      "file": "internal/jsonutil/parse_differential_test.go",
+      "function": "FuzzUnicodeEscapeScanMatchesByteWalk",
+      "complexity": 18
+    },
+    {
+      "file": "internal/judgeevidence/evidence.go",
+      "function": "(*projectionBudget).inspect",
+      "complexity": 26
+    },
+    {
+      "file": "internal/judgeevidence/evidence.go",
+      "function": "Capture",
+      "complexity": 58
+    },
+    {
+      "file": "internal/judgeevidence/evidence.go",
+      "function": "Verify",
+      "complexity": 41
+    },
+    {
+      "file": "internal/judgeevidence/evidence.go",
+      "function": "VerifyIntegrity",
+      "complexity": 20
+    },
+    {
+      "file": "internal/judgeevidence/evidence.go",
+      "function": "projectEvents",
+      "complexity": 23
+    },
+    {
+      "file": "internal/judgeevidence/evidence.go",
+      "function": "selectionUnion",
+      "complexity": 22
+    },
+    {
+      "file": "internal/judgeevidence/metadata.go",
+      "function": "ProjectRun",
+      "complexity": 32
+    },
+    {
+      "file": "internal/manifestaggregate/aggregate.go",
+      "function": "Build",
+      "complexity": 36
+    },
+    {
+      "file": "internal/manifestaggregate/aggregate.go",
+      "function": "loadMember",
+      "complexity": 29
+    },
+    {
+      "file": "internal/manifestaggregate/codec.go",
+      "function": "accounting",
+      "complexity": 47
+    },
+    {
+      "file": "internal/manifestaggregate/usage.go",
+      "function": "sumRecordedUsage",
+      "complexity": 37
+    },
+    {
+      "file": "internal/mcpmock/config.go",
+      "function": "fromEvalConfig",
+      "complexity": 23
+    },
+    {
+      "file": "internal/mcpmock/config.go",
+      "function": "loadFixtureDir",
+      "complexity": 21
+    },
+    {
+      "file": "internal/mcpmock/serving_hooks.go",
+      "function": "dispatchToolCall",
+      "complexity": 18
+    },
+    {
+      "file": "internal/mcpmock/serving_owned_test.go",
+      "function": "TestOwnedMCPExecutionDeliveryProtections",
+      "complexity": 21
+    },
+    {
+      "file": "internal/mcpmock/source_config.go",
+      "function": "FromEvalConfigWithSources",
+      "complexity": 21
+    },
+    {
+      "file": "internal/models/captured_metrics.go",
+      "function": "validateCapturedMetric",
+      "complexity": 16
+    },
+    {
+      "file": "internal/models/captured_source.go",
+      "function": "checkCapturedFields",
+      "complexity": 53
+    },
+    {
+      "file": "internal/models/captured_source.go",
+      "function": "validateCapturedModelSource",
+      "complexity": 18
+    },
+    {
+      "file": "internal/models/command_mock.go",
+      "function": "ValidateCommandMocks",
+      "complexity": 28
+    },
+    {
+      "file": "internal/models/eval_classifier_test.go",
+      "function": "TestClassifyEvalSpecDeclaredScenarioSchemaParity",
+      "complexity": 18
+    },
+    {
+      "file": "internal/models/eval_classifier_test.go",
+      "function": "TestClassifyEvalSpecDoesNotLoadNativeMatcherResources",
+      "complexity": 18
+    },
+    {
+      "file": "internal/models/eval_classifier_test.go",
+      "function": "TestClassifyEvalSpecHeaderParity",
+      "complexity": 28
+    },
+    {
+      "file": "internal/models/eval_classifier_test.go",
+      "function": "TestClassifyEvalSpecScenarioPresenceMatrix",
+      "complexity": 26
+    },
+    {
+      "file": "internal/models/fault_document.go",
+      "function": "MockResponseSources",
+      "complexity": 37
+    },
+    {
+      "file": "internal/models/fault_document.go",
+      "function": "detachedFaultNode",
+      "complexity": 23
+    },
+    {
+      "file": "internal/models/fault_document.go",
+      "function": "faultPathPresent",
+      "complexity": 20
+    },
+    {
+      "file": "internal/models/fault_document.go",
+      "function": "lookupFaultValue",
+      "complexity": 19
+    },
+    {
+      "file": "internal/models/fault_document.go",
+      "function": "walkFaultEffectiveFields",
+      "complexity": 16
+    },
+    {
+      "file": "internal/models/fault_source.go",
+      "function": "validateResponse",
+      "complexity": 16
+    },
+    {
+      "file": "internal/models/fault_source.go",
+      "function": "validateSequence",
+      "complexity": 17
+    },
+    {
+      "file": "internal/models/grader_params.go",
+      "function": "decodeGraderParameters",
+      "complexity": 18
+    },
+    {
+      "file": "internal/models/grader_params_test.go",
+      "function": "TestLoadEvalSpec_PolymorphicGraderParameters",
+      "complexity": 16
+    },
+    {
+      "file": "internal/models/judge_evidence.go",
+      "function": "(*JudgeEvidence).UnmarshalJSON",
+      "complexity": 20
+    },
+    {
+      "file": "internal/models/judge_evidence.go",
+      "function": "validatePromptEvidenceNode",
+      "complexity": 20
+    },
+    {
+      "file": "internal/models/native_evidence.go",
+      "function": "inspectNativeJSONMembers",
+      "complexity": 33
+    },
+    {
+      "file": "internal/models/native_evidence.go",
+      "function": "nativeJSONFields",
+      "complexity": 21
+    },
+    {
+      "file": "internal/models/native_evidence.go",
+      "function": "validateNativeJSONKeys",
+      "complexity": 17
+    },
+    {
+      "file": "internal/models/offline_schema_guard.go",
+      "function": "guardOfflineModelSchemas",
+      "complexity": 22
+    },
+    {
+      "file": "internal/models/outcome.go",
+      "function": "AggregateUsageStats",
+      "complexity": 19
+    },
+    {
+      "file": "internal/models/scenario_test.go",
+      "function": "TestScenarioPresenceNativeSchemaMatrix",
+      "complexity": 17
+    },
+    {
+      "file": "internal/models/spec.go",
+      "function": "(*EvalSpec).Validate",
+      "complexity": 33
+    },
+    {
+      "file": "internal/models/spec.go",
+      "function": "(*GraderConfig).Validate",
+      "complexity": 38
+    },
+    {
+      "file": "internal/models/spec.go",
+      "function": "parseEvalSpec",
+      "complexity": 18
+    },
+    {
+      "file": "internal/models/testcase.go",
+      "function": "(*TestCase).Validate",
+      "complexity": 31
+    },
+    {
+      "file": "internal/models/testcase.go",
+      "function": "(*ValidatorInline).Validate",
+      "complexity": 35
+    },
+    {
+      "file": "internal/models/testcase.go",
+      "function": "parseTestCase",
+      "complexity": 16
+    },
+    {
+      "file": "internal/models/trigger_metrics_test.go",
+      "function": "TestComputeTriggerMetrics",
+      "complexity": 16
+    },
+    {
+      "file": "internal/models/workspace_capture.go",
+      "function": "ValidateWorkspaceCapture",
+      "complexity": 19
+    },
+    {
+      "file": "internal/nativesnapshot/association_validation.go",
+      "function": "boundAssociationStrings",
+      "complexity": 28
+    },
+    {
+      "file": "internal/nativesnapshot/association_validation.go",
+      "function": "scanAssociationValue",
+      "complexity": 30
+    },
+    {
+      "file": "internal/nativesnapshot/association_validation.go",
+      "function": "validateArmAssociations",
+      "complexity": 90
+    },
+    {
+      "file": "internal/nativesnapshot/association_validation.go",
+      "function": "validateProjectionInputOwnership",
+      "complexity": 30
+    },
+    {
+      "file": "internal/nativesnapshot/capture_associations.go",
+      "function": "marshalCaptureAssociations",
+      "complexity": 19
+    },
+    {
+      "file": "internal/nativesnapshot/capture_associations_test.go",
+      "function": "TestG2CaptureOldIdentityAndRootFreeReconstruction",
+      "complexity": 21
+    },
+    {
+      "file": "internal/nativesnapshot/capture_associations_test.go",
+      "function": "TestG2OwnedTraceRejectsTamperingAndNoPartialOutput",
+      "complexity": 26
+    },
+    {
+      "file": "internal/nativesnapshot/collection.go",
+      "function": "ReadCollectionCapture",
+      "complexity": 23
+    },
+    {
+      "file": "internal/nativesnapshot/files.go",
+      "function": "(*capturedFiles).ReadDir",
+      "complexity": 25
+    },
+    {
+      "file": "internal/nativesnapshot/files.go",
+      "function": "(*capturedFiles).readFile",
+      "complexity": 37
+    },
+    {
+      "file": "internal/nativesnapshot/g2_discovery_test.go",
+      "function": "TestG2WalkRejectsPartialTapeAndEmptyDirectoryOmission",
+      "complexity": 24
+    },
+    {
+      "file": "internal/nativesnapshot/join.go",
+      "function": "validatedSources",
+      "complexity": 19
+    },
+    {
+      "file": "internal/nativesnapshot/oracle_checkout_test.go",
+      "function": "TestPinnedOriginalFixturesPreserveCheckoutBytes",
+      "complexity": 16
+    },
+    {
+      "file": "internal/nativesnapshot/projection_reconstruction.go",
+      "function": "matchCapturedPattern",
+      "complexity": 22
+    },
+    {
+      "file": "internal/nativesnapshot/projection_reconstruction.go",
+      "function": "reconstructArm",
+      "complexity": 57
+    },
+    {
+      "file": "internal/nativesnapshot/reader_parity_test.go",
+      "function": "TestCollectionReaderFrozen15cParity",
+      "complexity": 25
+    },
+    {
+      "file": "internal/nativesnapshot/retry_join.go",
+      "function": "(*RetryJoined).derive",
+      "complexity": 46
+    },
+    {
+      "file": "internal/nativesnapshot/retry_join_test.go",
+      "function": "retryJoinWithSlots",
+      "complexity": 16
+    },
+    {
+      "file": "internal/nativesnapshot/slot_validation.go",
+      "function": "boundSlotProjections",
+      "complexity": 31
+    },
+    {
+      "file": "internal/nativesnapshot/slot_validation.go",
+      "function": "compareSourcePolicy",
+      "complexity": 19
+    },
+    {
+      "file": "internal/nativesnapshot/slot_validation.go",
+      "function": "deriveSlotsBudget",
+      "complexity": 57
+    },
+    {
+      "file": "internal/nativesnapshot/slot_validation.go",
+      "function": "pairSlotJoined",
+      "complexity": 30
+    },
+    {
+      "file": "internal/nativesnapshot/slot_validation.go",
+      "function": "preflightSlotInput",
+      "complexity": 26
+    },
+    {
+      "file": "internal/nativesnapshot/slot_validation.go",
+      "function": "slotSetEnvelope",
+      "complexity": 19
+    },
+    {
+      "file": "internal/nativesnapshot/slots.go",
+      "function": "CheckSlotJoin",
+      "complexity": 17
+    },
+    {
+      "file": "internal/nativesnapshot/slots_boundary_test.go",
+      "function": "TestSlotJoinedPreflightPairingAndSubstitution",
+      "complexity": 24
+    },
+    {
+      "file": "internal/nativesnapshot/slots_boundary_test.go",
+      "function": "TestSlotSetAllocationLookupGuards",
+      "complexity": 19
+    },
+    {
+      "file": "internal/nativesnapshot/slots_boundary_test.go",
+      "function": "TestSlotSetRetainedMutationAndLocalReseals",
+      "complexity": 19
+    },
+    {
+      "file": "internal/nativesnapshot/slots_boundary_test.go",
+      "function": "TestSlotSetRetainedPreflight",
+      "complexity": 19
+    },
+    {
+      "file": "internal/nativesnapshot/slots_boundary_test.go",
+      "function": "TestSlotSetSupplementAndRawSourceContradictions",
+      "complexity": 22
+    },
+    {
+      "file": "internal/nativesnapshot/slots_test.go",
+      "function": "TestSlotSetRawPolicyPlansNumbersGoldenAndRequirements",
+      "complexity": 25
+    },
+    {
+      "file": "internal/nativesnapshot/snapshot.go",
+      "function": "bind",
+      "complexity": 27
+    },
+    {
+      "file": "internal/nativesnapshot/snapshot.go",
+      "function": "captureArmRecorded",
+      "complexity": 75
+    },
+    {
+      "file": "internal/nativesnapshot/snapshot.go",
+      "function": "recaptureNative",
+      "complexity": 17
+    },
+    {
+      "file": "internal/nativetask/admission.go",
+      "function": "Admit",
+      "complexity": 18
+    },
+    {
+      "file": "internal/nativetask/admission.go",
+      "function": "DecodeProfile",
+      "complexity": 29
+    },
+    {
+      "file": "internal/nativetask/admission.go",
+      "function": "Prepare",
+      "complexity": 18
+    },
+    {
+      "file": "internal/nativetask/admission.go",
+      "function": "PrepareVerifiedCaptured",
+      "complexity": 23
+    },
+    {
+      "file": "internal/nativetask/admission.go",
+      "function": "projectRequest",
+      "complexity": 48
+    },
+    {
+      "file": "internal/nativetask/match.go",
+      "function": "matchSnapshot",
+      "complexity": 52
+    },
+    {
+      "file": "internal/nativetask/match_test.go",
+      "function": "TestMatchSnapshotRequestAndSourceRejection",
+      "complexity": 45
+    },
+    {
+      "file": "internal/nativetask/nativetask_test.go",
+      "function": "TestPrepareRejectsUnsupportedInputs",
+      "complexity": 21
+    },
+    {
+      "file": "internal/nativetask/nativetask_test.go",
+      "function": "TestRecordRejectsUnsupportedEvidenceAndContradictoryGrades",
+      "complexity": 17
+    },
+    {
+      "file": "internal/nativetask/nativetask_test.go",
+      "function": "TestRecordStrictRawAndCrossFieldValidation",
+      "complexity": 17
+    },
+    {
+      "file": "internal/nativetask/prepare_parity_test.go",
+      "function": "TestPrepareFrozenSourceParity",
+      "complexity": 20
+    },
+    {
+      "file": "internal/nativetask/prepare_parity_test.go",
+      "function": "originalPrepare",
+      "complexity": 62
+    },
+    {
+      "file": "internal/nativetask/tape.go",
+      "function": "createTape",
+      "complexity": 18
+    },
+    {
+      "file": "internal/nativetask/tape.go",
+      "function": "verifyPrefix",
+      "complexity": 42
+    },
+    {
+      "file": "internal/nativetask/tape_durable_test.go",
+      "function": "TestTapeDurablePayloadBeforeTerminalAndCrashPrefixes",
+      "complexity": 18
+    },
+    {
+      "file": "internal/nativetask/validation.go",
+      "function": "DecodeRecord",
+      "complexity": 139
+    },
+    {
+      "file": "internal/nativetask/validation.go",
+      "function": "checkShape",
+      "complexity": 36
+    },
+    {
+      "file": "internal/nativetask/validation.go",
+      "function": "validateOutput",
+      "complexity": 32
+    },
+    {
+      "file": "internal/nativetask/validation.go",
+      "function": "validateUsage",
+      "complexity": 21
+    },
+    {
+      "file": "internal/optimizer/candidate.go",
+      "function": "validateFiles",
+      "complexity": 16
+    },
+    {
+      "file": "internal/optimizer/command_test.go",
+      "function": "TestHelperAdapterProcess",
+      "complexity": 22
+    },
+    {
+      "file": "internal/optimizer/contract.go",
+      "function": "Negotiate",
+      "complexity": 18
+    },
+    {
+      "file": "internal/optimizer/evaluator.go",
+      "function": "(*HarnessEvaluator).Evaluate",
+      "complexity": 16
+    },
+    {
+      "file": "internal/optimizer/evaluator.go",
+      "function": "(*HarnessEvaluator).run",
+      "complexity": 21
+    },
+    {
+      "file": "internal/optimizer/loop.go",
+      "function": "(*runState).execute",
+      "complexity": 30
+    },
+    {
+      "file": "internal/optimizer/suite.go",
+      "function": "PinSuite",
+      "complexity": 31
+    },
+    {
+      "file": "internal/orchestration/attempt_cleanup_test.go",
+      "function": "TestAttemptCleanupRetainsTypedCausesAndArtifacts",
+      "complexity": 22
+    },
+    {
+      "file": "internal/orchestration/controlled.go",
+      "function": "(*EvalRunner).executeControlledAttempt",
+      "complexity": 16
+    },
+    {
+      "file": "internal/orchestration/controlled.go",
+      "function": "validateSingleTurnTextConfiguration",
+      "complexity": 43
+    },
+    {
+      "file": "internal/orchestration/g2_original_constructor_test.go",
+      "function": "frozenOriginalLoadContextFixtureResources",
+      "complexity": 29
+    },
+    {
+      "file": "internal/orchestration/host_lifecycle.go",
+      "function": "buildHostLifecycle",
+      "complexity": 32
+    },
+    {
+      "file": "internal/orchestration/inline.go",
+      "function": "ValidateInlineConfiguration",
+      "complexity": 24
+    },
+    {
+      "file": "internal/orchestration/request_files.go",
+      "function": "ValidateNativeSnapshotConfiguration",
+      "complexity": 56
+    },
+    {
+      "file": "internal/orchestration/runner.go",
+      "function": "(*EvalRunner).executeAttemptWithRequest",
+      "complexity": 101
+    },
+    {
+      "file": "internal/orchestration/runner.go",
+      "function": "(*EvalRunner).preparePairwiseTasksFor",
+      "complexity": 18
+    },
+    {
+      "file": "internal/orchestration/runner.go",
+      "function": "(*EvalRunner).runTest",
+      "complexity": 19
+    },
+    {
+      "file": "internal/orchestration/runner.go",
+      "function": "loadContextFixtureResources",
+      "complexity": 28
+    },
+    {
+      "file": "internal/orchestration/task_selection.go",
+      "function": "loadSelectedTestCases",
+      "complexity": 18
+    },
+    {
+      "file": "internal/orchestration/telemetry.go",
+      "function": "(*EvalRunner).emitTraceUsage",
+      "complexity": 40
+    },
+    {
+      "file": "internal/orchestration/telemetry.go",
+      "function": "emitOperationObservations",
+      "complexity": 22
+    },
+    {
+      "file": "internal/orchestration/telemetry_test.go",
+      "function": "TestTraceResponderFailurePreservesActorUsageAndPrivacy",
+      "complexity": 16
+    },
+    {
+      "file": "internal/orchestration/tool_events.go",
+      "function": "buildToolEvents",
+      "complexity": 20
+    },
+    {
+      "file": "internal/orchestration/workspace_capture_test.go",
+      "function": "TestSkipGradersOmitsOnlyGraderWorkspaceCapturePaths",
+      "complexity": 28
+    },
+    {
+      "file": "internal/ownedsubmission/capture.go",
+      "function": "CaptureHooks",
+      "complexity": 24
+    },
+    {
+      "file": "internal/preflight/graders.go",
+      "function": "inspectGraders",
+      "complexity": 36
+    },
+    {
+      "file": "internal/preflight/inspect.go",
+      "function": "Inspect",
+      "complexity": 27
+    },
+    {
+      "file": "internal/preflight/inspect.go",
+      "function": "discoverTasks",
+      "complexity": 20
+    },
+    {
+      "file": "internal/preflight/inspect.go",
+      "function": "inspectMCP",
+      "complexity": 17
+    },
+    {
+      "file": "internal/preflight/inspect.go",
+      "function": "inspectTask",
+      "complexity": 39
+    },
+    {
+      "file": "internal/preflight/offline_error_precedence_test.go",
+      "function": "TestInspectOfflineErrorPrecedence",
+      "complexity": 21
+    },
+    {
+      "file": "internal/preflight/offline_fixture_cache_test.go",
+      "function": "TestInspectOfflineFixtureMixedResponseStates",
+      "complexity": 18
+    },
+    {
+      "file": "internal/preflight/offline_fixture_cache_test.go",
+      "function": "TestInspectOfflineLockedGraderMixedStates",
+      "complexity": 26
+    },
+    {
+      "file": "internal/preflight/offline_input_schema_test.go",
+      "function": "TestInspectOfflineInputSchemaAfterResponseError",
+      "complexity": 20
+    },
+    {
+      "file": "internal/preflight/offline_nonmatcher_precedence_test.go",
+      "function": "TestInspectOfflineSameGraderNonMatcherPrecedence",
+      "complexity": 29
+    },
+    {
+      "file": "internal/preflight/offline_requirement_identity_test.go",
+      "function": "TestInspectOfflineRequirementIdentity",
+      "complexity": 26
+    },
+    {
+      "file": "internal/preflight/requirements.go",
+      "function": "resolveRequirements",
+      "complexity": 19
+    },
+    {
+      "file": "internal/projectconfig/config.go",
+      "function": "mergeConfig",
+      "complexity": 30
+    },
+    {
+      "file": "internal/provenance/derive.go",
+      "function": "deriveArtifacts",
+      "complexity": 17
+    },
+    {
+      "file": "internal/provenance/keyless.go",
+      "function": "(*keylessSigner).signEvidence",
+      "complexity": 21
+    },
+    {
+      "file": "internal/provenance/keyless.go",
+      "function": "requestGithubOIDCToken",
+      "complexity": 20
+    },
+    {
+      "file": "internal/provenance/keyless_test.go",
+      "function": "TestKeylessGenerateVerifyOffline",
+      "complexity": 28
+    },
+    {
+      "file": "internal/provenance/provenance_test.go",
+      "function": "TestGenerateAndVerifyDirectoryBundle",
+      "complexity": 18
+    },
+    {
+      "file": "internal/provenance/verify.go",
+      "function": "(*verification).verifyArtifacts",
+      "complexity": 23
+    },
+    {
+      "file": "internal/provenance/verify.go",
+      "function": "(*verification).verifyClaims",
+      "complexity": 22
+    },
+    {
+      "file": "internal/provenance/verify.go",
+      "function": "(*verification).verifyEnvelope",
+      "complexity": 23
+    },
+    {
+      "file": "internal/registry/resolver.go",
+      "function": "(*Resolver).ensureCached",
+      "complexity": 16
+    },
+    {
+      "file": "internal/registry/resolver.go",
+      "function": "mergeGraderConfig",
+      "complexity": 17
+    },
+    {
+      "file": "internal/registry/resolver_test.go",
+      "function": "TestResolverResolveAndExpandLockedGrader",
+      "complexity": 16
+    },
+    {
+      "file": "internal/releasepolicy/admission.go",
+      "function": "ValidatePolicy",
+      "complexity": 61
+    },
+    {
+      "file": "internal/releasepolicy/admission.go",
+      "function": "ValidateUsage",
+      "complexity": 22
+    },
+    {
+      "file": "internal/releasepolicy/admission.go",
+      "function": "validateChanges",
+      "complexity": 24
+    },
+    {
+      "file": "internal/releasepolicy/admission.go",
+      "function": "validatePlan",
+      "complexity": 46
+    },
+    {
+      "file": "internal/releasepolicy/assess.go",
+      "function": "Assess",
+      "complexity": 68
+    },
+    {
+      "file": "internal/releasepolicy/assess.go",
+      "function": "compareActualRuntime",
+      "complexity": 16
+    },
+    {
+      "file": "internal/releasepolicy/assurance.go",
+      "function": "DecodeAssuranceContract",
+      "complexity": 47
+    },
+    {
+      "file": "internal/releasepolicy/assurance.go",
+      "function": "ReadAssuranceLedgerContext",
+      "complexity": 79
+    },
+    {
+      "file": "internal/releasepolicy/assurance.go",
+      "function": "exactAssuranceNames",
+      "complexity": 16
+    },
+    {
+      "file": "internal/releasepolicy/binding_test.go",
+      "function": "TestPublishedArtifactBinding",
+      "complexity": 32
+    },
+    {
+      "file": "internal/releasepolicy/collect.go",
+      "function": "collect",
+      "complexity": 84
+    },
+    {
+      "file": "internal/releasepolicy/dimension_test.go",
+      "function": "TestMonotonicMixedArmDimensions",
+      "complexity": 17
+    },
+    {
+      "file": "internal/releasepolicy/files_test.go",
+      "function": "TestFixedArtifactSymlinksNeverPass",
+      "complexity": 21
+    },
+    {
+      "file": "internal/releasepolicy/journal.go",
+      "function": "replayEvents",
+      "complexity": 77
+    },
+    {
+      "file": "internal/releasepolicy/journal.go",
+      "function": "validateAttempt",
+      "complexity": 30
+    },
+    {
+      "file": "internal/releasepolicy/journal.go",
+      "function": "validateRuntime",
+      "complexity": 18
+    },
+    {
+      "file": "internal/releasepolicy/policy_test.go",
+      "function": "TestIncompleteAndSelectedRequiredDimensions",
+      "complexity": 17
+    },
+    {
+      "file": "internal/releasepolicy/policy_test.go",
+      "function": "TestPrecollectionAndCrashBoundaries",
+      "complexity": 17
+    },
+    {
+      "file": "internal/releasepolicy/raw_verdict_test.go",
+      "function": "TestReleaseRawVerdictsCannotDefault",
+      "complexity": 20
+    },
+    {
+      "file": "internal/releasepolicy/read.go",
+      "function": "readDecisionProfile",
+      "complexity": 40
+    },
+    {
+      "file": "internal/releasepolicy/required.go",
+      "function": "requireFields",
+      "complexity": 30
+    },
+    {
+      "file": "internal/releasepolicy/results.go",
+      "function": "VerifyRunRow",
+      "complexity": 22
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix.go",
+      "function": "(*retryBudget).value",
+      "complexity": 59
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix.go",
+      "function": "(*retryJSONScan).read",
+      "complexity": 28
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix.go",
+      "function": "deriveRetry",
+      "complexity": 38
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix.go",
+      "function": "preflightReplayExpansion",
+      "complexity": 46
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix.go",
+      "function": "preflightRetryInputs",
+      "complexity": 28
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix.go",
+      "function": "strictRetryEvent",
+      "complexity": 16
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix_test.go",
+      "function": "TestRetryActualExpandedRepresentationBoundaries",
+      "complexity": 18
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix_test.go",
+      "function": "TestRetryActualInputBoundaries",
+      "complexity": 30
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix_test.go",
+      "function": "TestRetryContextBoundaries",
+      "complexity": 16
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix_test.go",
+      "function": "TestRetryPinnedOriginalJournalOracle",
+      "complexity": 35
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix_test.go",
+      "function": "TestRetryPlannedSamplesBeforeReplay",
+      "complexity": 18
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix_test.go",
+      "function": "TestRetryPrefixEveryAcceptedBoundary",
+      "complexity": 20
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix_test.go",
+      "function": "TestRetryPrefixMissingTornInvalidAndSealed",
+      "complexity": 32
+    },
+    {
+      "file": "internal/releasepolicy/retry_prefix_test.go",
+      "function": "TestRetryRawConditionalStrictnessAndNestedNull",
+      "complexity": 36
+    },
+    {
+      "file": "internal/reporting/interpreter.go",
+      "function": "FormatSummaryReport",
+      "complexity": 27
+    },
+    {
+      "file": "internal/requirements/resolve.go",
+      "function": "ResolveGrader",
+      "complexity": 19
+    },
+    {
+      "file": "internal/responder/correlation.go",
+      "function": "correlateResponses",
+      "complexity": 30
+    },
+    {
+      "file": "internal/responder/responder.go",
+      "function": "(*Classifier).Classify",
+      "complexity": 23
+    },
+    {
+      "file": "internal/responder/responder_runtime_test.go",
+      "function": "TestResponderExecutionErrorRuntime",
+      "complexity": 17
+    },
+    {
+      "file": "internal/responder/responder_runtime_test.go",
+      "function": "TestResponderTerminalRuntime",
+      "complexity": 18
+    },
+    {
+      "file": "internal/runneradapter/dispatch.go",
+      "function": "MapReply",
+      "complexity": 28
+    },
+    {
+      "file": "internal/runneradapter/translate.go",
+      "function": "Translate",
+      "complexity": 24
+    },
+    {
+      "file": "internal/runnerassurance/assurance.go",
+      "function": "hashEvidenceFiles",
+      "complexity": 16
+    },
+    {
+      "file": "internal/runnerassurance/assurance.go",
+      "function": "validatePackage",
+      "complexity": 49
+    },
+    {
+      "file": "internal/runnercheckpoint/availability.go",
+      "function": "(*Service).Availability",
+      "complexity": 42
+    },
+    {
+      "file": "internal/runnercheckpoint/availability_test.go",
+      "function": "TestAvailabilityFailsClosedWithActionableDiagnostics",
+      "complexity": 18
+    },
+    {
+      "file": "internal/runnercheckpoint/availability_test.go",
+      "function": "TestAvailabilityReportsResumeActionWithoutWriting",
+      "complexity": 33
+    },
+    {
+      "file": "internal/runnercheckpoint/combined_failure_test.go",
+      "function": "TestCapturedReusePinnedReadFailureCloseProjection",
+      "complexity": 17
+    },
+    {
+      "file": "internal/runnercheckpoint/crash_unix_test.go",
+      "function": "TestActualProcessKillAndFreshOwnerRecoveryAtBothBoundaries",
+      "complexity": 44
+    },
+    {
+      "file": "internal/runnercheckpoint/discovery_limit_test.go",
+      "function": "TestCheckpointWrappedMockIsRejectedBeforeLifecycle",
+      "complexity": 16
+    },
+    {
+      "file": "internal/runnercheckpoint/discovery_limit_test.go",
+      "function": "TestFreshCheckpointSubmitBeyondDiscoveryLimitDoesNotAuthorizeRecovery",
+      "complexity": 22
+    },
+    {
+      "file": "internal/runnercheckpoint/publication_policy_test.go",
+      "function": "TestCheckpointAdapterRetainsActualProtectedPublicationAndReuseAdmission",
+      "complexity": 25
+    },
+    {
+      "file": "internal/runnercheckpoint/publication_policy_test.go",
+      "function": "TestFinalizedResumePinsHistoricalSidecarsThroughReuseDecision",
+      "complexity": 42
+    },
+    {
+      "file": "internal/runnercheckpoint/publication_policy_test.go",
+      "function": "TestOriginalCompletionDuringFreshChildReservationBlocksBeforeFactory",
+      "complexity": 27
+    },
+    {
+      "file": "internal/runnercheckpoint/publication_unix_test.go",
+      "function": "TestJoinedTerminalArtifactWriteFailureCannotPublishCompletionOrFinalizedCheckpoint",
+      "complexity": 18
+    },
+    {
+      "file": "internal/runnercheckpoint/result.go",
+      "function": "validateOperationError",
+      "complexity": 30
+    },
+    {
+      "file": "internal/runnercheckpoint/result.go",
+      "function": "validateOperationSourceLinkage",
+      "complexity": 16
+    },
+    {
+      "file": "internal/runnercheckpoint/result.go",
+      "function": "validateResult",
+      "complexity": 32
+    },
+    {
+      "file": "internal/runnercheckpoint/result_test.go",
+      "function": "TestOperationErrorPreservesBeforeUnitResumeWithoutCompletion",
+      "complexity": 19
+    },
+    {
+      "file": "internal/runnercheckpoint/result_test.go",
+      "function": "TestOperationErrorResultCodecAndPreservation",
+      "complexity": 30
+    },
+    {
+      "file": "internal/runnercheckpoint/result_test.go",
+      "function": "TestResultCodecAdmitsActualProductionOperationShapes",
+      "complexity": 21
+    },
+    {
+      "file": "internal/runnercheckpoint/result_test.go",
+      "function": "TestResultCodecRejectsNearMissWireAndCoherentSourceSubstitution",
+      "complexity": 19
+    },
+    {
+      "file": "internal/runnercheckpoint/service.go",
+      "function": "(*Service).Resume",
+      "complexity": 26
+    },
+    {
+      "file": "internal/runnercheckpoint/service_test.go",
+      "function": "TestLargeUnescapedRequestSurvivesSubmitAndBothRecoveryBoundaries",
+      "complexity": 32
+    },
+    {
+      "file": "internal/runnercheckpoint/service_test.go",
+      "function": "TestResumeRejectsPresentInvalidSourceAndChangedCompatibilityBeforeSubmission",
+      "complexity": 33
+    },
+    {
+      "file": "internal/runnercheckpoint/service_test.go",
+      "function": "TestSubmitBoundaryHooksAndFinalizedRestorePreserveOriginalTerminal",
+      "complexity": 45
+    },
+    {
+      "file": "internal/runnercheckpoint/service_test.go",
+      "function": "TestSubmitFinalizedCreatorFailureRetainsOriginalDeclarationContext",
+      "complexity": 19
+    },
+    {
+      "file": "internal/runnercompat/adapter.go",
+      "function": "adapt",
+      "complexity": 41
+    },
+    {
+      "file": "internal/runnercompat/adapter.go",
+      "function": "validateChecks",
+      "complexity": 16
+    },
+    {
+      "file": "internal/runnercontract/negotiation.go",
+      "function": "negotiate",
+      "complexity": 19
+    },
+    {
+      "file": "internal/runneridentity/canonical.go",
+      "function": "encodeNode",
+      "complexity": 18
+    },
+    {
+      "file": "internal/runnerterminal/terminal.go",
+      "function": "bounds",
+      "complexity": 23
+    },
+    {
+      "file": "internal/runnerterminal/terminal.go",
+      "function": "consistent",
+      "complexity": 38
+    },
+    {
+      "file": "internal/runnerunit/lifecycle_process_test.go",
+      "function": "TestKilledOwnerIsOrphanedAndRetryPreservesRecords",
+      "complexity": 18
+    },
+    {
+      "file": "internal/runnerunit/lifecycle_test.go",
+      "function": "TestSubmitRecordsOwnerLifecycle",
+      "complexity": 19
+    },
+    {
+      "file": "internal/runnerunit/report_shape_test.go",
+      "function": "shapeRef",
+      "complexity": 26
+    },
+    {
+      "file": "internal/runnerunit/service.go",
+      "function": "executeWithProjection",
+      "complexity": 18
+    },
+    {
+      "file": "internal/runnerunit/service.go",
+      "function": "resolve",
+      "complexity": 34
+    },
+    {
+      "file": "internal/runnerunit/submission_admission_test.go",
+      "function": "TestSubmitCaptureAdmissionPrecedesReservationAndFactory",
+      "complexity": 16
+    },
+    {
+      "file": "internal/runnerunit/submission_artifacts_test.go",
+      "function": "TestSubmitArtifactObserverFailuresCannotComplete",
+      "complexity": 23
+    },
+    {
+      "file": "internal/runnerunit/submission_artifacts_test.go",
+      "function": "TestSubmitBindsDetachedObserverBytesInOriginalFinalizedManifest",
+      "complexity": 28
+    },
+    {
+      "file": "internal/runnerunit/submission_concurrency_test.go",
+      "function": "TestConcurrentDuplicateSubmissionsBindDistinctOriginalAttempts",
+      "complexity": 23
+    },
+    {
+      "file": "internal/runnerunit/submission_concurrency_test.go",
+      "function": "TestSubmissionRejectsReplacementAttemptArtifactBeforePublication",
+      "complexity": 36
+    },
+    {
+      "file": "internal/runnerunit/submission_publication_test.go",
+      "function": "TestSubmitPublicationPolicyPrecedesObserversAndNeverTransformsReuse",
+      "complexity": 24
+    },
+    {
+      "file": "internal/runnerunit/submission_report_test.go",
+      "function": "BenchmarkSubmitReportCapture",
+      "complexity": 18
+    },
+    {
+      "file": "internal/runnerunit/submission_report_test.go",
+      "function": "TestHistoricalSourceRequiresOriginalSelectionAndAdmission",
+      "complexity": 40
+    },
+    {
+      "file": "internal/runnerunit/submission_report_test.go",
+      "function": "TestSubmissionReportSnapshotPreservesProducerPresenceAndOriginalBinding",
+      "complexity": 26
+    },
+    {
+      "file": "internal/runnerunit/submission_result.go",
+      "function": "validateSubmissionResult",
+      "complexity": 33
+    },
+    {
+      "file": "internal/runnerunit/submission_result_test.go",
+      "function": "TestSubmissionResultBindsCallerBeforeDecision",
+      "complexity": 16
+    },
+    {
+      "file": "internal/runnerunit/submission_result_test.go",
+      "function": "TestSubmissionResultCodecChecksActualProducerAndSourceContext",
+      "complexity": 31
+    },
+    {
+      "file": "internal/runnerunit/submit.go",
+      "function": "(*Service).Submit",
+      "complexity": 76
+    },
+    {
+      "file": "internal/runnerunit/submit.go",
+      "function": "validateSourceReport",
+      "complexity": 41
+    },
+    {
+      "file": "internal/runnerunit/submit_test.go",
+      "function": "TestSubmitCancellationAfterReservationRetainsTerminalWithoutRuntime",
+      "complexity": 17
+    },
+    {
+      "file": "internal/runnerunit/submit_test.go",
+      "function": "TestSubmitReservesBeforeFactoryAndRetainsObservedFailureOnReuse",
+      "complexity": 34
+    },
+    {
+      "file": "internal/runnerunit/terminal.go",
+      "function": "terminal",
+      "complexity": 22
+    },
+    {
+      "file": "internal/runnerunit/terminal_test.go",
+      "function": "TestTerminalProductionOutcomes",
+      "complexity": 19
+    },
+    {
+      "file": "internal/scaffold/scenario.go",
+      "function": "ScenarioFiles",
+      "complexity": 32
+    },
+    {
+      "file": "internal/scaffold/writer.go",
+      "function": "(*FileWriter).write",
+      "complexity": 17
+    },
+    {
+      "file": "internal/scaffold/writer.go",
+      "function": "(*FileWriter).writeRootedEntry",
+      "complexity": 22
+    },
+    {
+      "file": "internal/snapshot/artifact_redaction_test.go",
+      "function": "TestArtifactProjectionNormalizationAndNoOpChanges",
+      "complexity": 23
+    },
+    {
+      "file": "internal/snapshot/capture.go",
+      "function": "Capture",
+      "complexity": 61
+    },
+    {
+      "file": "internal/snapshot/capture.go",
+      "function": "buildEvidence",
+      "complexity": 20
+    },
+    {
+      "file": "internal/snapshot/fixtures.go",
+      "function": "HashFixturesExcluding",
+      "complexity": 19
+    },
+    {
+      "file": "internal/snapshot/materialize.go",
+      "function": "VerifyWorkspace",
+      "complexity": 34
+    },
+    {
+      "file": "internal/snapshot/materialize_unix.go",
+      "function": "materializeWithHooks",
+      "complexity": 57
+    },
+    {
+      "file": "internal/snapshot/materialize_unix_test.go",
+      "function": "TestMaterializeNoFollowAndExclusiveFiles",
+      "complexity": 20
+    },
+    {
+      "file": "internal/snapshot/materialize_unix_test.go",
+      "function": "TestMaterializePrivateRequiredRestoration",
+      "complexity": 16
+    },
+    {
+      "file": "internal/snapshot/materialize_unix_test.go",
+      "function": "TestMaterializePublicationIdentity",
+      "complexity": 18
+    },
+    {
+      "file": "internal/snapshot/private_directory_unix_test.go",
+      "function": "TestPrivateDirectoryFailuresReleaseDescriptors",
+      "complexity": 18
+    },
+    {
+      "file": "internal/snapshot/private_residual_unix_test.go",
+      "function": "TestPrivateWriterResidualObservationFailuresReleaseDescriptors",
+      "complexity": 24
+    },
+    {
+      "file": "internal/snapshot/private_writer_unix.go",
+      "function": "openPrivateDirectoryWithOps",
+      "complexity": 16
+    },
+    {
+      "file": "internal/snapshot/private_writer_unix.go",
+      "function": "verifyPrivateResidual",
+      "complexity": 26
+    },
+    {
+      "file": "internal/snapshot/private_writer_unix.go",
+      "function": "writePrivateSnapshotWithHooks",
+      "complexity": 36
+    },
+    {
+      "file": "internal/snapshot/private_writer_unix_test.go",
+      "function": "TestPrivateWriterDoesNotOverwrite",
+      "complexity": 16
+    },
+    {
+      "file": "internal/snapshot/private_writer_unix_test.go",
+      "function": "TestPrivateWriterPublicationReplacement",
+      "complexity": 18
+    },
+    {
+      "file": "internal/snapshot/replay.go",
+      "function": "Compare",
+      "complexity": 16
+    },
+    {
+      "file": "internal/snapshot/sanitize.go",
+      "function": "checkJSONPayload",
+      "complexity": 18
+    },
+    {
+      "file": "internal/snapshot/workspace.go",
+      "function": "CaptureWorkspaceWithAccounting",
+      "complexity": 19
+    },
+    {
+      "file": "internal/snapshot/workspace_test.go",
+      "function": "TestWorkspaceAccounting",
+      "complexity": 20
+    },
+    {
+      "file": "internal/snapshot/workspace_test.go",
+      "function": "TestWorkspaceCaptureSortedSanitizedDetached",
+      "complexity": 18
+    },
+    {
+      "file": "internal/snapshot/workspace_unix.go",
+      "function": "(*workspaceRoot).admitInventoryEntry",
+      "complexity": 17
+    },
+    {
+      "file": "internal/snapshot/workspace_unix.go",
+      "function": "(*workspaceRoot).readFile",
+      "complexity": 22
+    },
+    {
+      "file": "internal/specverify/coverage.go",
+      "function": "Verify",
+      "complexity": 16
+    },
+    {
+      "file": "internal/specverify/parse.go",
+      "function": "parseParameterLine",
+      "complexity": 18
+    },
+    {
+      "file": "internal/storage/azure_blob_test.go",
+      "function": "TestAzureBlobServiceVersion",
+      "complexity": 17
+    },
+    {
+      "file": "internal/storage/dashboard_clone.go",
+      "function": "cloneDashboardValue",
+      "complexity": 29
+    },
+    {
+      "file": "internal/storage/local.go",
+      "function": "readLocalResultsWithLoader",
+      "complexity": 22
+    },
+    {
+      "file": "internal/suggest/suggest.go",
+      "function": "(*Suggestion).WriteToDir",
+      "complexity": 28
+    },
+    {
+      "file": "internal/testutil/manifestfixture/fixture.go",
+      "function": "PublishWith",
+      "complexity": 18
+    },
+    {
+      "file": "internal/tokens/bpe/byte_pair_encode.go",
+      "function": "BytePairEncode",
+      "complexity": 16
+    },
+    {
+      "file": "internal/tokens/bpe/tokenizer.go",
+      "function": "(*Tokenizer).EncodeTrimPrefix",
+      "complexity": 17
+    },
+    {
+      "file": "internal/trigger/runner.go",
+      "function": "(*Runner).RunDetailed",
+      "complexity": 25
+    },
+    {
+      "file": "internal/trigger/runner.go",
+      "function": "(*Runner).testTrigger",
+      "complexity": 16
+    },
+    {
+      "file": "internal/usagetelemetry/policy.go",
+      "function": "Resolve",
+      "complexity": 21
+    },
+    {
+      "file": "internal/validation/schema.go",
+      "function": "ValidateEvalFile",
+      "complexity": 19
+    },
+    {
+      "file": "internal/webapi/additional_test.go",
+      "function": "TestFileStoreGetRunSummaryAndReload",
+      "complexity": 18
+    },
+    {
+      "file": "internal/webapi/additional_test.go",
+      "function": "TestOutcomeToDetailMapsStatsTranscriptAndDigest",
+      "complexity": 26
+    },
+    {
+      "file": "internal/webapi/checkpoint_operations.go",
+      "function": "registerCheckpointOperationRoutes",
+      "complexity": 17
+    },
+    {
+      "file": "internal/webapi/handlers.go",
+      "function": "(*Handlers).HandleRunEvents",
+      "complexity": 19
+    },
+    {
+      "file": "internal/webapi/handlers_test.go",
+      "function": "TestHandleRunDetailWithTranscriptAndDigest",
+      "complexity": 16
+    },
+    {
+      "file": "internal/webapi/release_test.go",
+      "function": "TestReleaseAPIMissingInvalidAndSymlink",
+      "complexity": 17
+    },
+    {
+      "file": "internal/webapi/runner.go",
+      "function": "authorizeNativeRunnerHTTP",
+      "complexity": 19
+    },
+    {
+      "file": "internal/webapi/runner.go",
+      "function": "runTerminal",
+      "complexity": 21
+    },
+    {
+      "file": "internal/webapi/runner_diagnostics_test.go",
+      "function": "TestRunnerDiagnosticsBlockedSinkDoesNotBlockHandlersOrCallbacks",
+      "complexity": 16
+    },
+    {
+      "file": "internal/webapi/store.go",
+      "function": "outcomeToDetail",
+      "complexity": 35
+    },
+    {
+      "file": "internal/webapi/store.go",
+      "function": "outcomeToSummary",
+      "complexity": 19
+    },
+    {
+      "file": "internal/webapi/submission_operations.go",
+      "function": "registerSubmissionRoutes",
+      "complexity": 21
+    },
+    {
+      "file": "internal/webserver/runner_transport_test.go",
+      "function": "runRunnerProductionTransportAdmission",
+      "complexity": 19
+    },
+    {
+      "file": "internal/webserver/runner_transport_test.go",
+      "function": "runnerTransportRunFilter",
+      "complexity": 22
+    },
+    {
+      "file": "internal/workspace/workspace.go",
+      "function": "DetectContext",
+      "complexity": 38
+    },
+    {
+      "file": "internal/workspace/workspace.go",
+      "function": "FindEvalForSkill",
+      "complexity": 16
+    },
+    {
+      "file": "internal/workspace/workspace.go",
+      "function": "directoryContainsSkill",
+      "complexity": 25
+    },
+    {
+      "file": "internal/workspace/workspace.go",
+      "function": "skillDefinitionPath",
+      "complexity": 16
+    },
+    {
+      "file": "internal/workspace/workspace_unix_test.go",
+      "function": "TestDetectContextRejectsNonRegularSkillDefinitions",
+      "complexity": 17
+    }
+  ]
+}

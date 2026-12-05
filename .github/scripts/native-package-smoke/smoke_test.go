@@ -994,11 +994,14 @@ func TestPublishedReleaseWorkflowSmokesVerifiedReleaseAssets(t *testing.T) {
 		}
 		write(path, change(string(data)))
 	}
+	remove := func(path string) {
+		removeTestFile(t, path)
+	}
 	mutations := map[string]func(root string){
 		"published assets": func(string) {},
 		"tampered binary":  func(root string) { write(filepath.Join(root, "cli", "waza-linux-arm64"), "tampered") },
-		"missing binary":   func(root string) { os.Remove(filepath.Join(root, "cli", "waza-windows-arm64.exe")) },
-		"missing sidecar":  func(root string) { os.Remove(filepath.Join(root, "cli", "waza-darwin-amd64.sha256")) },
+		"missing binary":   func(root string) { remove(filepath.Join(root, "cli", "waza-windows-arm64.exe")) },
+		"missing sidecar":  func(root string) { remove(filepath.Join(root, "cli", "waza-darwin-amd64.sha256")) },
 		"sidecar mismatch": func(root string) {
 			write(filepath.Join(root, "cli", "waza-darwin-arm64.sha256"), strings.Repeat("0", 64)+"  waza-darwin-arm64\n")
 		},
@@ -1015,7 +1018,7 @@ func TestPublishedReleaseWorkflowSmokesVerifiedReleaseAssets(t *testing.T) {
 				return s + digest([]byte("waza-linux-amd64")) + "  waza-linux-amd64\n"
 			})
 		},
-		"missing provenance": func(root string) { os.Remove(filepath.Join(root, "extension", "release-provenance.txt")) },
+		"missing provenance": func(root string) { remove(filepath.Join(root, "extension", "release-provenance.txt")) },
 		"provenance other source": func(root string) {
 			edit(filepath.Join(root, "extension", "release-provenance.txt"), func(s string) string {
 				return strings.Replace(s, testSHA, testRevision, 1)
@@ -1024,7 +1027,7 @@ func TestPublishedReleaseWorkflowSmokesVerifiedReleaseAssets(t *testing.T) {
 		"tampered archive": func(root string) {
 			write(filepath.Join(root, "extension", "microsoft-azd-waza-linux-amd64.tar.gz"), "tampered")
 		},
-		"missing archive": func(root string) { os.Remove(filepath.Join(root, "extension", "microsoft-azd-waza-darwin-amd64.zip")) },
+		"missing archive": func(root string) { remove(filepath.Join(root, "extension", "microsoft-azd-waza-darwin-amd64.zip")) },
 		"unlisted archive": func(root string) {
 			edit(filepath.Join(root, "extension", "release-provenance.txt"), func(s string) string {
 				return strings.Replace(s, "artifacts/microsoft-azd-waza-windows-arm64.zip", "microsoft-azd-waza-windows-arm64.zip", 1)
