@@ -226,7 +226,7 @@ jobs:
         run: bash .github/scripts/release_source_check.sh
 
       - name: Install Azure Developer CLI
-        uses: Azure/setup-azd@0b7e3a35ab00f2eee7080c845eb39c3f0ebfa553 # v2.4.0
+        uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08 # v2.4.1
 
       - name: Enable azd Extensions
         run: azd config set alpha.extensions on
