@@ -94,7 +94,7 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 		if err := os.Chdir(outputDir); err != nil {
 			return fmt.Errorf("changing to output directory: %w", err)
 		}
-		defer os.Chdir(origDir) //nolint:errcheck // best-effort cwd restore during deferred cleanup; the scaffolded files are already written
+		defer os.Chdir(origDir) //nolint:errcheck // best-effort cwd restore on every exit path; the unnamed error return cannot carry a restore failure
 	}
 
 	// Determine mode based on skills/ directory presence
