@@ -142,6 +142,8 @@ var writeInlineScript = func(f *os.File, data []byte) error {
 	return err
 }
 
+var removeInlineScript = os.Remove
+
 func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Context) (failures []string, passed int, evaluationErrors []string, err error) {
 	stdinText, err := getStdinTextForScript(gradingContext, isg.assertions)
 
@@ -158,7 +160,7 @@ func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Co
 
 	tempScriptPath := tempScriptFile.Name()
 	defer func() {
-		if err := os.Remove(tempScriptPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := removeInlineScript(tempScriptPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			slog.Warn("failed to remove inline script temporary file", "path", tempScriptPath, "error", err)
 		}
 	}()

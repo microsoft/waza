@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -798,6 +799,59 @@ func TestInlineScriptNativeUserInputEvidence(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, tc.pass, result.Passed, "%+v", result)
 			}
+		})
+	}
+}
+
+func TestInlineScriptRemovalFailureWarning(t *testing.T) {
+	skipIfNoPython(t)
+
+	tests := []struct {
+		name     string
+		injected error
+		wantWarn bool
+	}{
+		{name: "removal failure is logged", injected: errors.New("injected removal failure"), wantWarn: true},
+		{name: "not-exist removal is silent", injected: fmt.Errorf("already gone: %w", os.ErrNotExist), wantWarn: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var removedPath string
+			prevRemove := removeInlineScript
+			removeInlineScript = func(path string) error {
+				removedPath = path
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+				return tc.injected
+			}
+			t.Cleanup(func() { removeInlineScript = prevRemove })
+
+			var logs bytes.Buffer
+			prevLogger := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+			grader, err := Create("remove", models.InlineScriptGraderParameters{
+				Language:   models.LanguagePython,
+				Assertions: []string{"1 == 1"},
+			})
+			require.NoError(t, err)
+
+			result, err := grader.Grade(t.Context(), &Context{})
+			require.NoError(t, err)
+			require.True(t, result.Passed, "%+v", result)
+			require.Contains(t, removedPath, "waza-inline-script-")
+			require.NoFileExists(t, removedPath)
+
+			out := logs.String()
+			if !tc.wantWarn {
+				require.NotContains(t, out, "failed to remove inline script temporary file")
+				return
+			}
+			require.Contains(t, out, "failed to remove inline script temporary file")
+			require.Contains(t, out, "waza-inline-script-")
+			require.Contains(t, out, "injected removal failure")
 		})
 	}
 }
