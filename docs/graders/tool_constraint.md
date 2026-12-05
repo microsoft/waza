@@ -48,6 +48,20 @@ At least one option must be configured.
 
 `args` supports the same structured matchers used by the `tool_calls` grader:
 
+For argument checks, live grading and saved-result regrading prefer the recorded
+`tool_events[].args` object when the event can be matched to exactly one digest
+call by ID (or by sequence when either record has no ID). Built-in aliases such as
+`view` and `fileRead` are accepted for this correlation. The canonical object
+overrides typed digest fields, including unknown tool-specific keys. A conflicting
+name or duplicate call identity stops grading rather than selecting arbitrary
+evidence. If a historical result has no matching raw argument evidence, grading
+falls back to the typed digest; unknown keys lost from that digest cannot be
+recovered. Non-object canonical arguments cannot satisfy named argument matchers.
+Preserved mechanical grading decodes saved evidence with exact JSON number tokens,
+so stringified matchers there retain their decimal representation. Ordinary
+`waza grade --results` decodes dynamic JSON numbers as `float64`, so large
+integers may be rounded before argument matching.
+
 | Matcher | Meaning |
 |---------|---------|
 | `equals` | Deep equality with the supplied value |

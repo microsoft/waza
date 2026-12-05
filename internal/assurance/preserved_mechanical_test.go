@@ -404,7 +404,7 @@ func TestPreservedMechanicalArgumentBoundariesAndNativeSemantics(t *testing.T) {
 		}, nil)
 		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
 	})
-	t.Run("canonical empty string differs from legacy digest", func(t *testing.T) {
+	t.Run("canonical empty string reaches both argument graders", func(t *testing.T) {
 		matchers := map[string]argmatcher.Matcher{"path": {Kind: argmatcher.KindEquals, Equals: ""}}
 		f := newPreservedFixture(t, models.GraderKindToolCalls,
 			models.ToolCallsGraderParameters{Expect: []models.ToolExpectation{{Tool: "^write$", Args: matchers}}},
@@ -413,7 +413,7 @@ func TestPreservedMechanicalArgumentBoundariesAndNativeSemantics(t *testing.T) {
 		f.input.Spec.Graders[0].Parameters = models.ToolConstraintGraderParameters{
 			ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}},
 		}
-		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), false, 0, "Expected tool not used")
+		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
 	})
 	t.Run("MCP nested Extra plus known fields", func(t *testing.T) {
 		matchers := map[string]argmatcher.Matcher{
@@ -823,7 +823,7 @@ func TestPreservedMechanicalNativeEmptyStringNormalizationCompatibility(t *testi
 				pass   bool
 			}{
 				{"canonical tool_calls", models.ToolCallsGraderParameters{Expect: []models.ToolExpectation{{Tool: "^write$", Args: matchers}}}, true},
-				{"legacy digest tool_constraint", models.ToolConstraintGraderParameters{ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}}}, key == "mcp_extra"},
+				{"canonical tool_constraint", models.ToolConstraintGraderParameters{ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}}}, true},
 			} {
 				t.Run(candidate.name, func(t *testing.T) {
 					f := newPreservedFixture(t, models.GraderKindToolCalls, candidate.params,
@@ -856,6 +856,40 @@ func TestPreservedMechanicalNativeEmptyStringNormalizationCompatibility(t *testi
 			delete(f.event(0), "args")
 			f.seal(t)
 			require.Equal(t, InsufficientEvidence, ObservePreservedMechanical(t.Context(), f.input).State)
+		})
+	}
+}
+
+func TestPreservedMechanicalToolConstraintKeepsExactNumericArguments(t *testing.T) {
+	const exact = "9007199254740993"
+	const adjacent = "9007199254740992"
+	for _, tc := range []struct {
+		name     string
+		argument string
+		reject   bool
+		pass     bool
+	}{
+		{"expect exact", exact, false, true},
+		{"expect adjacent", adjacent, false, false},
+		{"reject exact", exact, true, false},
+		{"reject adjacent", adjacent, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := models.ToolSpecParameters{Tool: "^search$", Args: map[string]argmatcher.Matcher{
+				"query": {Kind: argmatcher.KindRegex, Regex: "^" + exact + "$"},
+			}}
+			params := models.ToolConstraintGraderParameters{}
+			if tc.reject {
+				params.RejectTools = []models.ToolSpecParameters{spec}
+			} else {
+				params.ExpectTools = []models.ToolSpecParameters{spec}
+			}
+			f := newPreservedFixture(t, models.GraderKindToolConstraint, params,
+				[]any{preservedEvent("search", 1, map[string]any{"query": json.Number(tc.argument)})}, nil)
+			observation := ObservePreservedMechanical(t.Context(), f.input)
+			require.Equal(t, Observed, observation.State, "%v", observation.Err)
+			require.NotNil(t, observation.Result)
+			require.Equal(t, tc.pass, observation.Result.Passed)
 		})
 	}
 }
