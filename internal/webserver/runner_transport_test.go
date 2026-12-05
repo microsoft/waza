@@ -203,7 +203,7 @@ func runRunnerProductionTransportAdmission(t *testing.T, action string) {
 			}
 			conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
 			require.NoError(t, err)
-			defer conn.Close() //nolint:errcheck
+			defer func() { require.NoError(t, conn.Close()) }()
 			require.NoError(t, conn.SetDeadline(time.Now().Add(7*time.Second)))
 			length := len(tc.body)
 			if tc.partial {

@@ -42,7 +42,7 @@ func ListSessions(dir string) ([]SessionFile, error) {
 		}
 
 		path := filepath.Join(dir, e.Name())
-		n, _ := countLines(path) //nolint:errcheck
+		n, _ := countLines(path)
 		files = append(files, SessionFile{
 			Path:      path,
 			Name:      e.Name(),
@@ -64,7 +64,7 @@ func countLines(path string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close() //nolint:errcheck
+	defer f.Close() //nolint:errcheck // read-only handle; scanner.Err reports read failures
 	n := 0
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
@@ -79,7 +79,7 @@ func ReadEvents(path string) ([]Event, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening session file: %w", err)
 	}
-	defer f.Close() //nolint:errcheck
+	defer f.Close() //nolint:errcheck // read-only handle; scanner.Err reports read failures
 
 	var events []Event
 	scanner := bufio.NewScanner(f)
@@ -119,20 +119,20 @@ func RenderTimeline(w io.Writer, events []Event) {
 
 		switch ev.Type {
 		case EventSessionStart:
-			model, _ := ev.Data["model"].(string)   //nolint:errcheck
-			engine, _ := ev.Data["engine"].(string) //nolint:errcheck
+			model, _ := ev.Data["model"].(string)
+			engine, _ := ev.Data["engine"].(string)
 			taskCount := jsonNumber(ev.Data["task_count"])
 			fmt.Fprintf(w, "[%s] 🚀 Session started  model=%s  engine=%s  tasks=%d\n", ts, model, engine, taskCount)
 
 		case EventTaskStart:
-			name, _ := ev.Data["task_name"].(string) //nolint:errcheck
+			name, _ := ev.Data["task_name"].(string)
 			num := jsonNumber(ev.Data["task_num"])
 			total := jsonNumber(ev.Data["total_tasks"])
 			fmt.Fprintf(w, "[%s] ▶  Task %d/%d: %s\n", ts, num, total, name)
 
 		case EventGraderResult:
-			grader, _ := ev.Data["grader_name"].(string) //nolint:errcheck
-			passed, _ := ev.Data["passed"].(bool)        //nolint:errcheck
+			grader, _ := ev.Data["grader_name"].(string)
+			passed, _ := ev.Data["passed"].(bool)
 			score := jsonFloat(ev.Data["score"])
 			icon := "✗"
 			if passed {
@@ -141,8 +141,8 @@ func RenderTimeline(w io.Writer, events []Event) {
 			fmt.Fprintf(w, "[%s]    %s Grader %s  score=%.2f\n", ts, icon, grader, score)
 
 		case EventTaskComplete:
-			name, _ := ev.Data["task_name"].(string) //nolint:errcheck
-			status, _ := ev.Data["status"].(string)  //nolint:errcheck
+			name, _ := ev.Data["task_name"].(string)
+			status, _ := ev.Data["status"].(string)
 			dur := jsonNumber(ev.Data["duration_ms"])
 			icon := "✓"
 			if status != "passed" {
@@ -151,7 +151,7 @@ func RenderTimeline(w io.Writer, events []Event) {
 			fmt.Fprintf(w, "[%s] %s  Task complete: %s [%s] (%dms)\n", ts, icon, name, status, dur)
 
 		case EventError:
-			msg, _ := ev.Data["message"].(string) //nolint:errcheck
+			msg, _ := ev.Data["message"].(string)
 			fmt.Fprintf(w, "[%s] ❌ Error: %s\n", ts, msg)
 
 		case EventSessionEnd:
@@ -184,7 +184,7 @@ func jsonNumber(v any) int {
 	case int:
 		return n
 	case json.Number:
-		i, _ := n.Int64() //nolint:errcheck
+		i, _ := n.Int64()
 		return int(i)
 	}
 	return 0
@@ -197,7 +197,7 @@ func jsonFloat(v any) float64 {
 	case int:
 		return float64(n)
 	case json.Number:
-		f, _ := n.Float64() //nolint:errcheck
+		f, _ := n.Float64()
 		return f
 	}
 	return 0
