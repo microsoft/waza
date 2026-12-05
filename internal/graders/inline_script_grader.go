@@ -134,8 +134,13 @@ func (isg *InlineScriptGrader) Grade(ctx context.Context, gradingContext *Contex
 	})
 }
 
-// writeInlineScriptFile is a seam for injecting write failures in tests.
-var writeInlineScriptFile = os.WriteFile
+// writeInlineScript writes via the exclusively created handle, never by
+// reopening the path, so a replaced path cannot redirect the write. It is also
+// a seam for injecting write failures in tests.
+var writeInlineScript = func(f *os.File, data []byte) error {
+	_, err := f.Write(data)
+	return err
+}
 
 func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Context) (failures []string, passed int, evaluationErrors []string, err error) {
 	stdinText, err := getStdinTextForScript(gradingContext, isg.assertions)
@@ -158,13 +163,14 @@ func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Co
 		}
 	}()
 
-	// Close before writing so no handle can stay open when the write fails; Windows cannot remove open files.
-	if err := tempScriptFile.Close(); err != nil {
-		return nil, 0, nil, err
+	// Write through the handle CreateTemp returned and close it before exec or
+	// removal; Windows cannot remove open files.
+	if err := writeInlineScript(tempScriptFile, []byte(isg.scriptContents)); err != nil {
+		return nil, 0, nil, errors.Join(fmt.Errorf("failed to write inline script: %w", err), tempScriptFile.Close())
 	}
 
-	if err := writeInlineScriptFile(tempScriptPath, []byte(isg.scriptContents), 0o600); err != nil {
-		return nil, 0, nil, fmt.Errorf("failed to write inline script: %w", err)
+	if err := tempScriptFile.Close(); err != nil {
+		return nil, 0, nil, err
 	}
 
 	cmd := exec.CommandContext(ctx, isg.scriptBin, tempScriptPath)

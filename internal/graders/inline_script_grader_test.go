@@ -361,14 +361,15 @@ func TestInlineScriptWriteFailureRemovesTempFile(t *testing.T) {
 	t.Setenv("TMP", tempDir)
 	t.Setenv("TEMP", tempDir)
 
-	original := writeInlineScriptFile
-	t.Cleanup(func() { writeInlineScriptFile = original })
+	original := writeInlineScript
+	t.Cleanup(func() { writeInlineScript = original })
 	writeErr := errors.New("disk full")
 	var attempted string
-	writeInlineScriptFile = func(name string, data []byte, perm os.FileMode) error {
-		attempted = name
+	writeInlineScript = func(f *os.File, data []byte) error {
+		attempted = f.Name()
 		// Leave partial content behind, as a real failed write can.
-		require.NoError(t, original(name, data[:1], perm))
+		_, err := f.Write(data[:1])
+		require.NoError(t, err)
 		return writeErr
 	}
 
