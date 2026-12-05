@@ -293,11 +293,15 @@ func TestHandleRunEventsStreamsNewEventsUntilTerminal(t *testing.T) {
 		store.setRun(final)
 	}()
 
-	resp, err := http.Get(ts.URL + "/api/v1/runs/run-live/events") //nolint:gosec,noctx
+	resp, err := http.Get(ts.URL + "/api/v1/runs/run-live/events")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close() //nolint:errcheck
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
@@ -351,12 +355,17 @@ func TestHandleRunEventsConcurrentClients(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp, err := http.Get(ts.URL + "/api/v1/runs/run-001/events") //nolint:gosec,noctx
+			resp, err := http.Get(ts.URL + "/api/v1/runs/run-001/events")
 			if err != nil {
 				errCh <- err
 				return
 			}
-			defer resp.Body.Close() //nolint:errcheck
+			defer func() {
+				// wg.Wait keeps the test running until this goroutine returns.
+				if err := resp.Body.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
 			if resp.StatusCode != http.StatusOK {
 				errCh <- &statusError{status: resp.StatusCode}
 			}
