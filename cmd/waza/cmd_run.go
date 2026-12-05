@@ -1229,7 +1229,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	if suggestFlag {
 		report, err := generateEvalAnalysis(ctx, engine, spec, specPath, outcome, triggerResults)
 		if err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "error generating suggestions: %v\n", err) //nolint:errcheck
+			fmt.Fprintf(cmd.ErrOrStderr(), "error generating suggestions: %v\n", err) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 		} else if report != "" {
 			if outcome.Metadata == nil {
 				outcome.Metadata = make(map[string]any)

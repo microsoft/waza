@@ -171,7 +171,7 @@ func sortResults(results []FileResult, by string) {
 
 func outputCountTable(w io.Writer, results []FileResult, showTotal bool) {
 	if len(results) == 0 {
-		fmt.Fprintln(w, "No markdown files found.") //nolint:errcheck
+		fmt.Fprintln(w, "No markdown files found.") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		return
 	}
 
@@ -183,23 +183,23 @@ func outputCountTable(w io.Writer, results []FileResult, showTotal bool) {
 	}
 
 	header := fmt.Sprintf("%-*s  %8s  %8s  %6s", maxPath, "File", "Tokens", "Chars", "Lines")
-	fmt.Fprintln(w, header)                           //nolint:errcheck
-	fmt.Fprintln(w, strings.Repeat("-", len(header))) //nolint:errcheck
+	fmt.Fprintln(w, header)                           //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(w, strings.Repeat("-", len(header))) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
 	for _, r := range results {
-		fmt.Fprintf(w, "%-*s  %8d  %8d  %6d\n", maxPath, r.Path, r.Tokens, r.Characters, r.Lines) //nolint:errcheck
+		fmt.Fprintf(w, "%-*s  %8d  %8d  %6d\n", maxPath, r.Path, r.Tokens, r.Characters, r.Lines) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
 
 	if showTotal {
-		fmt.Fprintln(w, strings.Repeat("-", len(header))) //nolint:errcheck
+		fmt.Fprintln(w, strings.Repeat("-", len(header))) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		var totalTokens, totalChars, totalLines int
 		for _, r := range results {
 			totalTokens += r.Tokens
 			totalChars += r.Characters
 			totalLines += r.Lines
 		}
-		fmt.Fprintf(w, "%-*s  %8d  %8d  %6d\n", maxPath, "Total", totalTokens, totalChars, totalLines) //nolint:errcheck
-		fmt.Fprintf(w, "\n%d file(s) scanned\n", len(results))                                         //nolint:errcheck
+		fmt.Fprintf(w, "%-*s  %8d  %8d  %6d\n", maxPath, "Total", totalTokens, totalChars, totalLines) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+		fmt.Fprintf(w, "\n%d file(s) scanned\n", len(results))                                         //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
 }
 
