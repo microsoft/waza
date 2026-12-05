@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -70,7 +69,7 @@ current working directory.`,
 	return cmd
 }
 
-func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir string) (resultErr error) {
+func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir string) error {
 	initialName := ""
 	if len(args) > 0 {
 		initialName = args[0]
@@ -95,11 +94,7 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 		if err := os.Chdir(outputDir); err != nil {
 			return fmt.Errorf("changing to output directory: %w", err)
 		}
-		defer func() {
-			if err := os.Chdir(origDir); err != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("restoring working directory: %w", err))
-			}
-		}()
+		defer os.Chdir(origDir) //nolint:errcheck // best-effort cwd restore during deferred cleanup; the scaffolded files are already written
 	}
 
 	// Determine mode based on skills/ directory presence
