@@ -102,7 +102,7 @@ func validateDashboardAcceptance(source []byte) error {
 				action("Download same-run dashboard", "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
 					map[string]string{"name": acceptanceArtifact, "path": acceptancePath}),
 				install,
-				action("Setup original Azure Developer CLI", "Azure/setup-azd@0b7e3a35ab00f2eee7080c845eb39c3f0ebfa553", nil),
+				action("Setup original Azure Developer CLI", "Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08", nil),
 				run("Exercise original configured Kit bootstrap"),
 			},
 		},
