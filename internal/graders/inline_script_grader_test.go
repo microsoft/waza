@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -314,6 +315,76 @@ func TestInlineScriptGrader(t *testing.T) {
 			DurationMs: 0,
 		}, results)
 	})
+}
+
+func TestInlineScriptTempFileCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		language  models.Language
+		assertion string
+		passed    bool
+	}{
+		{name: "python passing", language: models.LanguagePython, assertion: "True", passed: true},
+		{name: "python failing", language: models.LanguagePython, assertion: "False"},
+		{name: "javascript passing", language: models.LanguageJavascript, assertion: "true", passed: true},
+		{name: "javascript failing", language: models.LanguageJavascript, assertion: "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.language == models.LanguagePython {
+				skipIfNoPython(t)
+			} else {
+				skipIfNoJavascript(t)
+			}
+
+			tempDir := t.TempDir()
+			t.Setenv("TMPDIR", tempDir)
+			t.Setenv("TMP", tempDir)
+			t.Setenv("TEMP", tempDir)
+
+			grader, err := NewInlineScriptGrader("cleanup", models.InlineScriptGraderParameters{
+				Language: tc.language, Assertions: []string{tc.assertion},
+			})
+			require.NoError(t, err)
+			result, err := grader.Grade(t.Context(), &Context{})
+			require.NoError(t, err)
+			require.Equal(t, tc.passed, result.Passed)
+
+			matches, err := filepath.Glob(filepath.Join(tempDir, "waza-inline-script-*"))
+			require.NoError(t, err)
+			require.Empty(t, matches, "temporary inline script files remained: %v", matches)
+		})
+	}
+}
+
+func TestInlineScriptWriteFailureRemovesTempFile(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("TMPDIR", tempDir)
+	t.Setenv("TMP", tempDir)
+	t.Setenv("TEMP", tempDir)
+
+	original := writeInlineScript
+	t.Cleanup(func() { writeInlineScript = original })
+	writeErr := errors.New("disk full")
+	var attempted string
+	writeInlineScript = func(f *os.File, data []byte) error {
+		attempted = f.Name()
+		// Leave partial content behind, as a real failed write can.
+		_, err := f.Write(data[:1])
+		require.NoError(t, err)
+		return writeErr
+	}
+
+	grader, err := NewInlineScriptGrader("write-failure", models.InlineScriptGraderParameters{
+		Language: models.LanguagePython, Assertions: []string{"True"},
+	})
+	require.NoError(t, err)
+	_, err = grader.Grade(t.Context(), &Context{})
+	require.ErrorIs(t, err, writeErr)
+	require.NotEmpty(t, attempted)
+
+	matches, err := filepath.Glob(filepath.Join(tempDir, "waza-inline-script-*"))
+	require.NoError(t, err)
+	require.Empty(t, matches, "temporary inline script files remained: %v", matches)
 }
 
 func TestEmptyAssertions(t *testing.T) {
@@ -728,6 +799,59 @@ func TestInlineScriptNativeUserInputEvidence(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, tc.pass, result.Passed, "%+v", result)
 			}
+		})
+	}
+}
+
+func TestInlineScriptRemovalFailureWarning(t *testing.T) {
+	skipIfNoPython(t)
+
+	tests := []struct {
+		name     string
+		injected error
+		wantWarn bool
+	}{
+		{name: "removal failure is logged", injected: errors.New("injected removal failure"), wantWarn: true},
+		{name: "not-exist removal is silent", injected: fmt.Errorf("already gone: %w", os.ErrNotExist), wantWarn: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var removedPath string
+			prevRemove := removeInlineScript
+			removeInlineScript = func(path string) error {
+				removedPath = path
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+				return tc.injected
+			}
+			t.Cleanup(func() { removeInlineScript = prevRemove })
+
+			var logs bytes.Buffer
+			prevLogger := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+			grader, err := Create("remove", models.InlineScriptGraderParameters{
+				Language:   models.LanguagePython,
+				Assertions: []string{"1 == 1"},
+			})
+			require.NoError(t, err)
+
+			result, err := grader.Grade(t.Context(), &Context{})
+			require.NoError(t, err)
+			require.True(t, result.Passed, "%+v", result)
+			require.Contains(t, removedPath, "waza-inline-script-")
+			require.NoFileExists(t, removedPath)
+
+			out := logs.String()
+			if !tc.wantWarn {
+				require.NotContains(t, out, "failed to remove inline script temporary file")
+				return
+			}
+			require.Contains(t, out, "failed to remove inline script temporary file")
+			require.Contains(t, out, "waza-inline-script-")
+			require.Contains(t, out, "injected removal failure")
 		})
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -132,6 +134,16 @@ func (isg *InlineScriptGrader) Grade(ctx context.Context, gradingContext *Contex
 	})
 }
 
+// writeInlineScript writes via the exclusively created handle, never by
+// reopening the path, so a replaced path cannot redirect the write. It is also
+// a seam for injecting write failures in tests.
+var writeInlineScript = func(f *os.File, data []byte) error {
+	_, err := f.Write(data)
+	return err
+}
+
+var removeInlineScript = os.Remove
+
 func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Context) (failures []string, passed int, evaluationErrors []string, err error) {
 	stdinText, err := getStdinTextForScript(gradingContext, isg.assertions)
 
@@ -146,19 +158,24 @@ func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Co
 		return nil, 0, nil, err
 	}
 
+	tempScriptPath := tempScriptFile.Name()
 	defer func() {
-		os.Remove(tempScriptFile.Name()) //nolint:errcheck
+		if err := removeInlineScript(tempScriptPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("failed to remove inline script temporary file", "path", tempScriptPath, "error", err)
+		}
 	}()
 
-	if _, err := tempScriptFile.Write([]byte(isg.scriptContents)); err != nil {
-		return nil, 0, nil, err
+	// Write through the handle CreateTemp returned and close it before exec or
+	// removal; Windows cannot remove open files.
+	if err := writeInlineScript(tempScriptFile, []byte(isg.scriptContents)); err != nil {
+		return nil, 0, nil, errors.Join(fmt.Errorf("failed to write inline script: %w", err), tempScriptFile.Close())
 	}
 
 	if err := tempScriptFile.Close(); err != nil {
 		return nil, 0, nil, err
 	}
 
-	cmd := exec.CommandContext(ctx, isg.scriptBin, tempScriptFile.Name())
+	cmd := exec.CommandContext(ctx, isg.scriptBin, tempScriptPath)
 
 	cmd.Stdin = bytes.NewReader(stdinText)
 	cmd.Stderr = os.Stderr
