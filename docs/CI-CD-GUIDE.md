@@ -94,6 +94,15 @@ This is cross-target analysis, not native runtime testing. Set `RUNNER_TEMP` to
 an existing scratch directory before invoking it locally. Other linter findings
 are never admitted by the complexity baseline.
 
+Before measurement or lint execution, configuration admission requires the
+exact approved enabled-linter and formatter sets, linter settings, test scope,
+and uncapped reporting settings. Ordering within these sets is immaterial.
+Missing, extra, or duplicate members, exclusions, alternate defaults/disable
+fields, unknown fields, YAML aliases/merges, and multiple documents fail closed.
+Changing `.golangci.yml` therefore also requires reviewing its independent
+coverage contract in `internal/lintbaseline/config.go`; schema validity alone
+does not prove full-tree coverage.
+
 The native package receipt reader preserves GitHub's canonical `cancelled`
 conclusion; its one literal-scoped spelling exception does not admit other
 spellings or statuses. Native smoke tooling propagates resource-close,

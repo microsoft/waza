@@ -12,6 +12,7 @@ import (
 )
 
 func TestProductionComplexityMutations(t *testing.T) {
+	config := productionCoverageConfig(t)
 	root, err := os.MkdirTemp(".", ".complexity-command-controls-")
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +40,6 @@ func TestProductionComplexityMutations(t *testing.T) {
 	t.Cleanup(func() { os.Args = originalArgs })
 	os.Args = []string{"complexity", "check"}
 	write("go.mod", "module example\n\ngo 1.26.4\n")
-	const config = "version: \"2\"\nissues:\n  max-issues-per-linter: 0\n  max-same-issues: 0\n  uniq-by-line: false\nrun:\n  tests: true\nlinters:\n  settings:\n    gocyclo:\n      min-complexity: 15\n"
 	write(".golangci.yml", config)
 	git := func(args ...string) string {
 		t.Helper()
@@ -108,6 +108,7 @@ func TestProductionComplexityMutations(t *testing.T) {
 		t.Fatal("production check admitted revision-scoped configuration")
 	}
 	write(".golangci.yml", config)
+	testProductionCoverageMutations(t, config, write)
 	if err := os.Remove(filepath.FromSlash(lintbaseline.BaselinePath)); err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +123,30 @@ func TestProductionComplexityMutations(t *testing.T) {
 	if err := run(); err == nil {
 		t.Fatal("production check silently rebootstrapped after deletion")
 	}
+}
+
+func productionCoverageConfig(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", ".golangci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
+}
+
+func testProductionCoverageMutations(t *testing.T, config string, write func(string, string)) {
+	t.Helper()
+	for _, mutation := range []string{
+		strings.Replace(config, "    - govet\n", "", 1),
+		strings.Replace(config, "    - gofmt\n", "", 1),
+		strings.Replace(config, "linters:\n", "linters:\n  exclusions:\n    paths: [.*]\n", 1),
+	} {
+		write(".golangci.yml", mutation)
+		if err := run(); err == nil || !strings.Contains(err.Error(), "lint configuration") {
+			t.Fatalf("production check did not reject coverage before measurement: %v", err)
+		}
+	}
+	write(".golangci.yml", config)
 }
 
 func testHiddenPackageMutations(t *testing.T, write func(string, string), saveBaseline func([]lintbaseline.Entry), high lintbaseline.Entry) {
