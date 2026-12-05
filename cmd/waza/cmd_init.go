@@ -627,7 +627,11 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 		if err := os.Chdir(absDir); err != nil {
 			return fmt.Errorf("failed to change to project directory: %w", err)
 		}
-		defer os.Chdir(origDir) //nolint:errcheck // best-effort cwd restore on return; no caller left to report a failure to
+		defer func() {
+			if err := os.Chdir(origDir); err != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("restoring working directory: %w", err))
+			}
+		}()
 
 		fmt.Fprintln(out) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		if err := newCommandE(cmd, nil, "", ""); err != nil {
