@@ -257,7 +257,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--strict` | | bool | false | Fail if any SKILL.md lacks eval coverage (use with `--discover`) |
 | `--suggest` | | bool | false | Generate a Copilot suggestion report based on test outcomes |
 | `--recommend` | | bool | false | Generate heuristic recommendation after multi-model run |
-| `--session-log` | | bool | false | Enable session event logging (NDJSON); write or close failures warn on stderr and mark the log incomplete without changing the run's exit status or results |
+| `--session-log` | | bool | false | Enable session event logging (NDJSON); write or close failures warn on stderr without changing the run's exit status or results |
 | `--session-dir` | | string | `.` | Directory for session log files |
 | `--no-summary` | | bool | false | Skip combined summary.json for multi-skill runs |
 | `--interpret` | | bool | false | Print optional interpretation with per-trial scoped requirement observations/evidence metadata when present; legacy no-metadata text is unchanged and malformed evidence is withheld. |
@@ -350,9 +350,9 @@ waza run eval.yaml --keep-workspace -v
 GITHUB_REPOSITORY=microsoft/waza waza run eval.yaml --auto-file-issue
 ```
 
-If session-log writing or closing fails, the command emits one stderr warning
-identifying the incomplete log and error without changing the exit status or
-result JSON.
+If session-log writing or closing fails, the command emits a stderr warning
+for each affected session log (one per model in multi-model runs), naming the
+log path and error, without changing the exit status or result JSON.
 
 ## waza init
 
