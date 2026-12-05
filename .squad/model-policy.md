@@ -18,8 +18,9 @@ support work.
    `gpt-6*` reviewer. For every other author, prefer `hydrafusion-max`, then
    `hydrafusion`, when available and not the author's exact model; otherwise use
    `mai-code-2`. Do not use GPT for a non-MAI author.
-3. **Non-code review:** retain Rai, Fact Checker, Saul editorial, and other
-   configured defaults, except apply the MAI-author exception above.
+3. **Non-code review:** Saul's bounded editorial review uses `mai-code-2`, and
+   Rai and Fact Checker use `mai-code-2`; the MAI-author exception above
+   (`gpt-6*`) applies to all three. Retain any other configured defaults.
 4. **Other assignments:** use `.squad/config.json`'s `agentModelOverrides` by
    lowercase member ID, then `defaultModel`. Charters document the same choices.
 5. An explicit user request to change the policy wins. Do not reinterpret a generic
@@ -63,7 +64,7 @@ pass the existing host's supported explicit model parameter at dispatch:
 | Browser/CLI capture, FFmpeg/editing automation, caption timing, reproducible exports and artifact manifest | Tess | `hydrafusion` | Tool-driven implementation and reproducible technical work |
 | Narrative, storyboard, opening hook, script, caption copy and draft social copy | Danny | `hydrafusion` | Audience-aware writing grounded in verified features |
 | Independent technical, claim and code review | Rusty | Policy matrix | Independent evidence/contract gate; never author self-approval |
-| Bounded editorial documentation check, if needed | Saul | `mai-code-2` | Documentation consistency; not an automatic second blocking gate |
+| Bounded editorial documentation check, if needed | Saul | `mai-code-2` (MAI-author exception applies) | Documentation consistency; not an automatic second blocking gate |
 
 These are role-fit selections, not empirically benchmarked "best" models.
 Use the supported `task` tool's `model` parameter (or the host's supported
