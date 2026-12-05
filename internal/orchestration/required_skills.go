@@ -17,7 +17,7 @@ import (
 func ValidateRequiredSkillConfiguration(spec *models.EvalSpec, baseDir string) error {
 	return validateRequiredSkillConfiguration(spec, baseDir, func(paths []string, skipChild func(string) bool) (map[string]string, error) {
 		var readErrors []error
-		discovered, err := discoverSkillsWithReporter(paths, skipChild, readSkillDefinition, func(path string, err error) {
+		discovered, err := discoverSkillsWithReporter(paths, spec.Config.RequiredSkills, skipChild, readSkillDefinition, func(path string, err error) {
 			var readErr *definitionReadError
 			if errors.As(err, &readErr) {
 				readErrors = append(readErrors, err)

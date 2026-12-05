@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/microsoft/waza/internal/skill"
@@ -15,12 +16,12 @@ import (
 // files and returns a map of skill/agent names to their file paths.
 // SKILL.md takes priority over .agent.md when both exist in the same directory.
 func discoverSkills(directories []string, skipChild func(string) bool) (map[string]string, error) {
-	return discoverSkillsWithReporter(directories, skipChild, os.ReadFile, func(path string, err error) {
+	return discoverSkillsWithReporter(directories, nil, skipChild, os.ReadFile, func(path string, err error) {
 		fmt.Fprintf(os.Stderr, "warning: failed to parse %s: %v\n", path, err)
 	})
 }
 
-func discoverSkillsWithReporter(directories []string, skipChild func(string) bool, readFile func(string) ([]byte, error), warn func(string, error)) (map[string]string, error) {
+func discoverSkillsWithReporter(directories, required []string, skipChild func(string) bool, readFile func(string) ([]byte, error), warn func(string, error)) (map[string]string, error) {
 	discovered := make(map[string]string)
 
 	for _, dir := range directories {
@@ -51,31 +52,39 @@ func discoverSkillsWithReporter(directories []string, skipChild func(string) boo
 		if err != nil {
 			continue
 		}
-		hasDirectAgent := false
+		var directAgentName string
+		invalidDirectAgent := false
 		for _, entry := range entries {
 			if !entry.IsDir() && skill.IsAgentFile(entry.Name()) {
-				hasDirectAgent = true
 				agentPath := filepath.Join(dir, entry.Name())
 				agentName, err := parseAgentNameWithReader(agentPath, readFile)
 				if err != nil {
 					if warn == nil {
 						return nil, fmt.Errorf("parsing agent definition: %w", err)
 					}
+					invalidDirectAgent = true
 					warn(agentPath, err)
 					continue
 				}
+				directAgentName = agentName
 				if agentName != "" {
 					discovered[agentName] = agentPath
 				}
 				break // only one agent per directory
 			}
 		}
-		if hasDirectAgent {
+		if invalidDirectAgent {
+			continue
+		}
+		// A direct agent satisfies its own name without examining children. For
+		// other required names, the runtime falls back to the collection.
+		if directAgentName != "" && len(required) != 0 &&
+			!slices.ContainsFunc(required, func(name string) bool { return name != directAgentName }) {
 			continue
 		}
 
 		// Collection directories expose ordinary child skills at the same depth
-		// as runtime discovery. Keep direct definitions and agent files unchanged.
+		// as runtime discovery.
 		for _, entry := range entries {
 			name := entry.Name()
 			if !entry.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
@@ -106,7 +115,7 @@ func discoverSkillsWithReporter(directories []string, skipChild func(string) boo
 				warn(path, err)
 				continue
 			}
-			if skillName != "" {
+			if skillName != "" && skillName != directAgentName {
 				discovered[skillName] = path
 			}
 		}

@@ -558,11 +558,14 @@ func TestPreflightAndRunRequiredSkillsPreserveDirectDefinitions(t *testing.T) {
 		second     bool
 		malformed  bool
 		childSkill bool
+		missing    bool
 	}{
 		{name: "direct agent with nonregular child", definition: "first.agent.md", required: "first"},
 		{name: "direct skill with nonregular child", definition: "SKILL.md", required: "first"},
 		{name: "first direct agent", definition: "first.agent.md", required: "first", second: true},
-		{name: "later direct agent is not selected", definition: "first.agent.md", required: "later", second: true},
+		{name: "valid direct agent allows child fallback", definition: "first.agent.md", required: "child", childSkill: true},
+		{name: "valid direct skill blocks child fallback", definition: "SKILL.md", required: "child", childSkill: true, missing: true},
+		{name: "later direct agent is not selected", definition: "first.agent.md", required: "later", second: true, missing: true},
 		{name: "invalid selected agent", definition: "first.agent.md", required: "first", malformed: true},
 		{name: "invalid selected skill", definition: "SKILL.md", required: "first", malformed: true},
 		{name: "invalid direct agent blocks child fallback", definition: "first.agent.md", required: "child", malformed: true, childSkill: true},
@@ -578,7 +581,7 @@ func TestPreflightAndRunRequiredSkillsPreserveDirectDefinitions(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(childDefinition), 0o700))
 				require.NoError(t, os.WriteFile(childDefinition,
 					[]byte("---\nname: child\ndescription: Valid child\n---\nBody\n"), 0o600))
-			} else if !tc.malformed {
+			} else if !tc.malformed && !tc.missing {
 				require.NoError(t, os.MkdirAll(childDefinition, 0o700))
 				info, err := os.Lstat(childDefinition)
 				require.NoError(t, err)
@@ -604,7 +607,7 @@ func TestPreflightAndRunRequiredSkillsPreserveDirectDefinitions(t *testing.T) {
 				require.Equal(t, []string{"first.agent.md", "later.agent.md"}, agents)
 			}
 			expect := requiredSkillCLIExpectation{required: tc.required, directory: "definitions"}
-			if tc.malformed || tc.required != "first" {
+			if tc.malformed || tc.missing {
 				expect.preflightError = "required skills not found:\n  - " + tc.required + "\n"
 				expect.runError = expect.preflightError
 			}
