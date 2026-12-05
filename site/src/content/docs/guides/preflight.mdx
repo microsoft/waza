@@ -171,9 +171,12 @@ cleaned to `.`) are invalid for resource/instruction and file/diff checks,
 including inline resource destinations. `inputs.context.fixture`
 accepts files or directories from the eval directory with runtime symlink
 containment rules. Explicit skill directories resolve from the eval directory;
-`required_skills` follows existing eval-level declaration discovery. Relative Git
-source paths resolve from process cwd, as at runtime. Source existence is local
-evidence, not verification of a commit or successful worktree creation.
+`required_skills` checks eval-level declarations. With `skill_directories: [skills]`,
+it can find `skills/example/SKILL.md` without listing the child separately,
+provided the parent has no `SKILL.md` of its own. Collection lookup is one level
+deep. Relative Git source paths resolve from process cwd, as at runtime. Source
+existence is local evidence, not verification of a commit or successful worktree
+creation.
 
 Legacy suites and scenarios with an explicit target also receive the same
 read-only `.waza.yaml` workspace skill-directory defaults as `waza run` when eval

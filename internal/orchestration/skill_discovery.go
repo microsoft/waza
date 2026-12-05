@@ -14,13 +14,13 @@ import (
 // discoverSkills scans the provided directories for SKILL.md and .agent.md
 // files and returns a map of skill/agent names to their file paths.
 // SKILL.md takes priority over .agent.md when both exist in the same directory.
-func discoverSkills(directories []string) (map[string]string, error) {
-	return discoverSkillsWithReporter(directories, os.ReadFile, func(path string, err error) {
+func discoverSkills(directories []string, skipChild func(string) bool) (map[string]string, error) {
+	return discoverSkillsWithReporter(directories, skipChild, os.ReadFile, func(path string, err error) {
 		fmt.Fprintf(os.Stderr, "warning: failed to parse %s: %v\n", path, err)
 	})
 }
 
-func discoverSkillsWithReporter(directories []string, readFile func(string) ([]byte, error), warn func(string, error)) (map[string]string, error) {
+func discoverSkillsWithReporter(directories []string, skipChild func(string) bool, readFile func(string) ([]byte, error), warn func(string, error)) (map[string]string, error) {
 	discovered := make(map[string]string)
 
 	for _, dir := range directories {
@@ -51,8 +51,10 @@ func discoverSkillsWithReporter(directories []string, readFile func(string) ([]b
 		if err != nil {
 			continue
 		}
+		hasDirectAgent := false
 		for _, entry := range entries {
 			if !entry.IsDir() && skill.IsAgentFile(entry.Name()) {
+				hasDirectAgent = true
 				agentPath := filepath.Join(dir, entry.Name())
 				agentName, err := parseAgentNameWithReader(agentPath, readFile)
 				if err != nil {
@@ -66,6 +68,46 @@ func discoverSkillsWithReporter(directories []string, readFile func(string) ([]b
 					discovered[agentName] = agentPath
 				}
 				break // only one agent per directory
+			}
+		}
+		if hasDirectAgent {
+			continue
+		}
+
+		// Collection directories expose ordinary child skills at the same depth
+		// as runtime discovery. Keep direct definitions and agent files unchanged.
+		for _, entry := range entries {
+			name := entry.Name()
+			if !entry.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
+				continue
+			}
+			child := filepath.Join(dir, name)
+			if skipChild != nil && skipChild(child) {
+				continue
+			}
+			path := filepath.Join(child, "SKILL.md")
+			info, err := os.Stat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err == nil && !info.Mode().IsRegular() {
+				err = fmt.Errorf("skill definition %q is not a regular file", path)
+			}
+			var skillName string
+			if err != nil {
+				err = &definitionReadError{path: path, err: err}
+			} else {
+				skillName, err = parseSkillNameWithReader(path, readFile)
+			}
+			if err != nil {
+				if warn == nil {
+					return nil, fmt.Errorf("parsing skill definition: %w", err)
+				}
+				warn(path, err)
+				continue
+			}
+			if skillName != "" {
+				discovered[skillName] = path
 			}
 		}
 	}
