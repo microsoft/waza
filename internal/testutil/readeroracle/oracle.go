@@ -145,14 +145,15 @@ func Describe(err error) *Error {
 	}
 	result := &Error{Type: fmt.Sprintf("%T", err), Message: err.Error(),
 		Canceled: errors.Is(err, context.Canceled), Deadline: errors.Is(err, context.DeadlineExceeded)}
-	switch typed := err.(type) {
+	// This oracle records the exact current node; wrapped causes are separate rows.
+	switch typed := any(err).(type) {
 	case *json.SyntaxError:
 		result.Offset = typed.Offset
 	case *json.UnmarshalTypeError:
 		result.Offset, result.Value, result.Target = typed.Offset, typed.Value, typed.Type.String()
 		result.Struct, result.Field = typed.Struct, typed.Field
 	}
-	switch typed := err.(type) {
+	switch typed := any(err).(type) {
 	case interface{ Unwrap() []error }:
 		for _, cause := range typed.Unwrap() {
 			if described := Describe(cause); described != nil {

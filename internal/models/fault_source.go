@@ -232,7 +232,7 @@ func DecodeFaultSource(data []byte, format FaultSourceFormat) (FaultSourceObject
 			return nil, nil, err
 		}
 		var extra any
-		if err := decoder.Decode(&extra); err != io.EOF {
+		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 			if err != nil {
 				return nil, nil, fmt.Errorf("decoding trailing mock response YAML: %w", err)
 			}
@@ -304,7 +304,7 @@ func DecodeFaultObject(data []byte) (FaultSourceObject, []string, error) {
 		return nil, nil, fmt.Errorf("closing mock response object: %w", err)
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("decoding trailing mock response JSON: %w", err)
 		}

@@ -150,7 +150,7 @@ func TestTerminalInlineDeadlinePrecedence(t *testing.T) {
 						require.ErrorIs(t, result.failure, context.DeadlineExceeded)
 					} else {
 						require.NotErrorIs(t, result.failure, context.DeadlineExceeded)
-						if control.cause != context.Canceled {
+						if !errors.Is(control.cause, context.Canceled) {
 							require.NotErrorIs(t, result.failure, context.Canceled, "cleanup cancellation must not be added")
 						}
 					}

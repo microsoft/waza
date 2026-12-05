@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -61,7 +62,7 @@ func (sa *StorageAdapter) GetRun(id string) (*RunDetail, error) {
 
 	outcome, err := sa.store.Download(ctx, id)
 	if err != nil {
-		if err == storage.ErrNotFound {
+		if errors.Is(err, storage.ErrNotFound) {
 			return nil, ErrRunNotFound
 		}
 		return nil, err

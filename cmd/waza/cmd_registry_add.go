@@ -89,7 +89,7 @@ func runRegistryAdd(cmd *cobra.Command, ref string, opts registryAddOptions) err
 		// eval when the lock cannot be written so the repository is not left
 		// with a grader entry that has no corresponding resolution metadata.
 		if rollbackErr := os.WriteFile(opts.evalPath, originalEval, evalInfo.Mode().Perm()); rollbackErr != nil {
-			return fmt.Errorf("updating registry lock: %w; restoring %s: %v", err, opts.evalPath, rollbackErr)
+			return fmt.Errorf("updating registry lock: %w; restoring %s: %w", err, opts.evalPath, rollbackErr)
 		}
 		return err
 	}

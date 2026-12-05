@@ -97,7 +97,7 @@ func selectRegistrySources(sources []wazaconfig.RegistrySource, name string) ([]
 }
 
 func searchRegistryIndexes(query, kind string, registries []wazaconfig.RegistrySource) []registrySearchResult {
-	// TODO: call registry index API for each configured source.
+	// Live registry index integration is tracked by #1202.
 	catalog := []registrySearchResult{
 		{
 			Ref:         "github.com/waza-evals/fact#factuality@v1.0.0",
