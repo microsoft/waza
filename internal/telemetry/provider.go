@@ -88,7 +88,7 @@ func New(ctx context.Context, cfg Config) (*Provider, error) {
 	if err != nil {
 		// Closing the exporter here is best-effort; we are about to return an
 		// error and the caller never sees the provider.
-		_ = exp.Shutdown(ctx) //nolint:errcheck
+		_ = exp.Shutdown(ctx)
 		return nil, fmt.Errorf("telemetry: create resource: %w", err)
 	}
 

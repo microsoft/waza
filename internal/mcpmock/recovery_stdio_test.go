@@ -83,8 +83,8 @@ func TestRecoveryStdioRootCancellationClosesBlockedRead(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	input, send := io.Pipe()
 	receive, output := io.Pipe()
-	defer send.Close()    //nolint:errcheck
-	defer receive.Close() //nolint:errcheck
+	defer send.Close()    //nolint:errcheck // io.PipeWriter.Close always returns nil
+	defer receive.Close() //nolint:errcheck // io.PipeReader.Close always returns nil
 	done := make(chan error, 1)
 	go func() { done <- ServeCancelableStdio(ctx, &Config{Name: "dependency"}, input, output, nil) }()
 	cancel()

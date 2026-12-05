@@ -83,7 +83,7 @@ func TestNewSessionEventsCollector(t *testing.T) {
 	reader, err := os.Open("../testdata/copilot_events_using_skill.json")
 	require.NoError(t, err)
 
-	defer reader.Close() //nolint:errcheck
+	defer func() { require.NoError(t, reader.Close()) }()
 
 	decoder := json.NewDecoder(reader)
 

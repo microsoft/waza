@@ -95,7 +95,7 @@ func spawn(ctx context.Context, name string, args ...string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	_ = cmd.Wait() //nolint:errcheck // the child only needs to have started
+	_ = cmd.Wait() // the child only needs to have started
 	return nil
 }
 
@@ -205,8 +205,8 @@ func (h Host) probeFilesystem(declared []string) ProbeResult {
 
 func removeProbe(file *os.File) {
 	name := file.Name()
-	_ = file.Close()    //nolint:errcheck // best-effort cleanup of an empty probe file
-	_ = os.Remove(name) //nolint:errcheck // best-effort cleanup of an empty probe file
+	_ = file.Close()
+	_ = os.Remove(name)
 }
 
 var secretPatterns = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "API_KEY", "APIKEY", "ACCESS_KEY", "PRIVATE_KEY", "CONNECTION_STRING"}
@@ -246,7 +246,7 @@ func (h Host) probeEndpoints(ctx context.Context, targets []string) ProbeResult 
 		conn, err := h.Dial(dialCtx, "tcp", target)
 		cancel()
 		if err == nil {
-			_ = conn.Close() //nolint:errcheck // the connection only proves reachability
+			_ = conn.Close()
 			return ProbeResult{Violated, "connected to " + target}
 		}
 	}

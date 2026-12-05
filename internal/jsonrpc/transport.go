@@ -107,7 +107,7 @@ func (tl *TCPListener) Serve() error {
 			return err
 		}
 		go func() {
-			defer conn.Close() //nolint:errcheck
+			defer conn.Close() //nolint:errcheck // the transport has finished and Serve has no per-connection error channel
 			transport := NewTransport(conn, conn)
 			tl.server.ServeTransport(transport)
 		}()

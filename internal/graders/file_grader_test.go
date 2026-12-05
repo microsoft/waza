@@ -213,7 +213,7 @@ func TestFileGrader_Grade(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "test.txt"), []byte("content"), 0644))
 
 		g, err := NewFileGrader("test", models.FileGraderParameters{ContentPatterns: []models.FileContentPatternParameters{
-			{Path: "test.txt", MustMatch: []string{`[invalid`}}, //nolint:staticcheck // intentionally invalid regex for testing
+			{Path: "test.txt", MustMatch: []string{`[invalid`}},
 		}})
 		require.NoError(t, err)
 
