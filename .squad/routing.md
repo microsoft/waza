@@ -36,9 +36,8 @@ change touches credentials, sandboxing, untrusted input, tool or network
 permissions, supply chain, or security/misuse evaluation packs, the coordinator
 selects Rai as the security review gate.
 
-Before any dispatch, apply `.squad/model-policy.md`. Review assignments use
-`mai-code-2` for GPT-authored work, even when the selected reviewer's implementation
-model differs. A reviewer must come from a different model family than the author; for Fusion (mixed-family) or MAI-family authors, family independence is unproven: proceed and disclose that limitation in the review record.
+Before any dispatch, apply `.squad/model-policy.md` for delegation, reviewer
+selection, fallbacks, evidence, and lockout-preserving identity requirements.
 
 ## Module Ownership
 

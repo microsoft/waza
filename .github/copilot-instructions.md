@@ -21,12 +21,11 @@ You are working on a project that uses **Squad**, an AI team framework. When pic
 The current roster, ownership, and model assignments are in `.squad/team.md`,
 `.squad/routing.md`, `.squad/governance.md`, and `.squad/model-policy.md`.
 Follow these over historical model directives in decisions or member histories.
-Squad authoring uses Copilot Fusion (`hydrafusion`/`hydrafusion-max`) and review
-passes use `mai-code-2`. Fusion may route to any family, including MAI, so family
-independence is unproven: proceed and disclose that limitation in the review
-record. Never review with the author's exact model, and do not silently
-substitute a provider outside the Fusion/MAI candidates. Other Squad assignments use the persisted
-role settings in `.squad/config.json`. Hosts without model control must report
+`.squad/model-policy.md` is authoritative for reviewer selection, explicit
+fallbacks, exceptions, and evidence. Use `--agent squad --model hydrafusion`
+for Squad delegation; if the host rejects `hydrafusion`, explicitly retry with
+`mai-code-2`, never omitting or silently changing the model. Other Squad
+assignments use `.squad/config.json`. Hosts without model control must report
 that limitation rather than claiming these preferences were enforced.
 
 These files configure Squad; they do not turn ordinary Copilot work into a Squad

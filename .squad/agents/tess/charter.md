@@ -80,9 +80,8 @@ or claim any release ready while its scoped work is incomplete.
   of per-spawn model control.
 
 Task-specific dispatch stays with established identities: Danny uses
-`hydrafusion` for narrative and copy; independent technical/claim/code review uses
-Rusty's `mai-code-2` gate; Saul's bounded editorial review uses `mai-code-2`
-(both subject to the model-policy independence principle).
+`hydrafusion` for narrative and copy; independent technical/claim/code review and
+Saul's bounded editorial review use the models selected by `.squad/model-policy.md`.
 Pass supported explicit host model parameters; do not invent task config fields.
 
 ## Completion Evidence
