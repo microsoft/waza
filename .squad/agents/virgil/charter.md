@@ -46,7 +46,7 @@ frontend design (Yen), release-note prose (Livingston), or launch/social publica
 
 - **Preferred:** hydrafusion
 - **Rationale:** Cross-platform implementation and multi-file build/release reasoning.
-- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
+- **Fallback:** Follow `.squad/model-policy.md`; review model follows that policy.
 
 ## Completion Evidence
 

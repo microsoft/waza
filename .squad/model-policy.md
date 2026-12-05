@@ -1,38 +1,38 @@
 # Waza Squad Model Policy
 
-Effective 2026-12-03, superseding the 2026-10-15 GPT-first assignments. This
+Effective 2026-12-05, superseding the 2026-12-03 and 2026-10-15 assignments. This
 project policy takes precedence over the generic model selection and silent
 fallback guidance in Squad's managed templates. Earlier model assignments in
 histories and decisions are historical, not current instructions.
 
-Waza prefers Copilot Fusion for authoring and MAI models for review and bounded
+Waza prefers Copilot Fusion for authoring and configured defaults for bounded
 support work.
 
 ## Resolve the assignment before selecting its model
 
-1. **Review:** use `mai-code-2` (MAI Code 2) for every Squad review assignment:
-   code, technical, claim/evidence, Responsible AI and release-media review,
-   including reviews by a member other than Rusty. This review-only assignment
-   takes precedence over the member's authoring or analysis model. Pass it
-   explicitly to a host that supports per-spawn model selection.
-   **Independence principle (disclosed limitation):** a review model should be
-   complementary to, and preferably from a different family than, the work's
-   author. Copilot Fusion may route to any family, including MAI, so a Fusion
-   author's family is unknown. For Fusion or MAI-family authors, proceed with
-   `mai-code-2` and state in the review record that family independence is
-   unproven; do not claim it. Never review with the author's exact model: if the
-   author used `mai-code-2`, review with `hydrafusion-max` and disclose the same
-   limitation. Review independence also still requires a different identity from
-   the author and the existing lockouts.
-2. **Other assignments:** use `.squad/config.json`'s `agentModelOverrides` by
+1. **Squad delegation:** use `agent_type` `Squad` and explicit model
+   `hydrafusion`. If the host rejects `hydrafusion`, retry with explicit
+   `mai-code-2`; never silently fall back or omit the model.
+2. **Code review:** select from the actual author's model. For MAI-family
+   authors (`mai-code-2`, `mai-code-2-flash`, and related IDs), use an available
+   `gpt-6*` reviewer. For every other author, prefer `hydrafusion-max`, then
+   `hydrafusion`, when available and not the author's exact model; otherwise use
+   `mai-code-2`. Do not use GPT for a non-MAI author.
+3. **Non-code review:** retain Rai, Fact Checker, Saul editorial, and other
+   configured defaults, except apply the MAI-author exception above.
+4. **Other assignments:** use `.squad/config.json`'s `agentModelOverrides` by
    lowercase member ID, then `defaultModel`. Charters document the same choices.
-3. An explicit user request to change the policy wins. Do not reinterpret a generic
+5. An explicit user request to change the policy wins. Do not reinterpret a generic
    request for speed or a larger context window as permission to change providers.
+
+Never review with the author's exact model. Review independence also requires a
+different identity from the author and the existing lockouts. If the host does
+not report the actual author model, record that limitation; never guess.
 
 | Work | Preferred model | Members |
 |------|-----------------|---------|
 | Architecture and lead/planning work | `hydrafusion-max` | Rusty |
-| Independent code, technical, claim and evidence review | `mai-code-2` | Rusty or another qualified non-author |
+| Independent code, technical, claim and evidence review | `.squad/model-policy.md` matrix | Rusty or another qualified non-author |
 | Go implementation and evaluation runtime | `hydrafusion` | Linus |
 | Test design and test implementation | `hydrafusion` | Basher |
 | Performance and reliability analysis | `hydrafusion-max` | Turk |
@@ -62,7 +62,7 @@ pass the existing host's supported explicit model parameter at dispatch:
 |------------|------------------|----------------|--------------------|
 | Browser/CLI capture, FFmpeg/editing automation, caption timing, reproducible exports and artifact manifest | Tess | `hydrafusion` | Tool-driven implementation and reproducible technical work |
 | Narrative, storyboard, opening hook, script, caption copy and draft social copy | Danny | `hydrafusion` | Audience-aware writing grounded in verified features |
-| Independent technical, claim and code review | Rusty | `mai-code-2` | Independent evidence/contract gate; never author self-approval |
+| Independent technical, claim and code review | Rusty | Policy matrix | Independent evidence/contract gate; never author self-approval |
 | Bounded editorial documentation check, if needed | Saul | `mai-code-2` | Documentation consistency; not an automatic second blocking gate |
 
 These are role-fit selections, not empirically benchmarked "best" models.
@@ -78,22 +78,24 @@ no paid evaluations or paid media services are authorized.
 - Verify against the current host's advertised models. A syntactically valid ID
   does not prove entitlement, availability, or successful execution.
 - For authoring, try the other advertised Fusion ID (`hydrafusion-max` or
-  `hydrafusion`), then `mai-code-2`; a `mai-code-2` author then needs the
-  `hydrafusion-max` reviewer above.
+  `hydrafusion`), then explicit `mai-code-2`.
 - For mechanical support work, try advertised `mai-code-2-flash`, then
   `mai-code-1.1-flash`. Do not upgrade routine logging into a Fusion or premium
   implementation assignment.
-- If `mai-code-2` is unavailable for review, report the blocker and obtain a
-  decision for another complementary reviewer; never silently substitute the
-  author's model.
+- Apply the review matrix above; if no permitted reviewer is available, report
+  the blocker and obtain a decision. Never silently substitute the author's model.
 - Retry only confirmed model-availability failures, not arbitrary task, test,
   permission, or tool errors. Try each candidate at most once.
 - Record an actual fallback and briefly surface the changed model. Do not
   silently omit the model parameter or switch to a provider outside the Fusion
   and MAI candidates. If they are exhausted, ask before using GPT or another
-  provider.
+  provider, except for the permitted `gpt-6*` MAI-author review exception.
 - On hosts without per-spawn model control, report that limitation. Do not claim
   that a charter or JSON preference changed the host's actual model.
+
+PR evidence must record actual author and reviewer models, any fallback or
+exception, and that Fusion underlying-family independence is unverified when
+Fusion is involved. Never invent selector IDs.
 
 ## Maintaining the policy
 

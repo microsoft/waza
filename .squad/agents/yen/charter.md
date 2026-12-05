@@ -46,7 +46,7 @@
 
 - **Preferred:** hydrafusion
 - **Rationale:** Integrated visual reasoning, interaction design, and typed frontend implementation.
-- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
+- **Fallback:** Follow `.squad/model-policy.md`; review model follows that policy.
 
 ## Completion Evidence
 
