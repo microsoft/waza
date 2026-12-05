@@ -23,7 +23,7 @@ func TestNewCommand_InProjectMode(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	var buf bytes.Buffer
 	cmd := newNewSkillCommand()
@@ -75,7 +75,7 @@ files:
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	var buf bytes.Buffer
 	cmd := newNewSkillCommand()
@@ -104,7 +104,7 @@ func TestNewCommand_StandaloneMode(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	var buf bytes.Buffer
 	cmd := newNewSkillCommand()
@@ -143,7 +143,7 @@ func TestNewCommand_NoOverwriteSafety(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	// Pre-create SKILL.md with valid frontmatter — this should NOT be overwritten
 	skillDir := filepath.Join(dir, "skills", "my-skill")
@@ -176,7 +176,7 @@ func TestNewCommand_IdempotentWithExistingSkillMD(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	// Pre-create SKILL.md with valid frontmatter
 	skillDir := filepath.Join(dir, "skills", "my-skill")
@@ -211,7 +211,7 @@ func TestNewCommand_IdempotentRunTwice(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	// First run
 	cmd1 := newNewSkillCommand()
@@ -240,7 +240,7 @@ func TestNewCommand_EmptySkillMD_NonTTY_OverwritesWithDefaults(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	// Pre-create an empty SKILL.md (0 bytes)
 	skillDir := filepath.Join(dir, "skills", "my-skill")
@@ -277,7 +277,7 @@ func TestNewCommand_MalformedSkillMD_NonTTY_OverwritesWithDefaults(t *testing.T)
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	// Pre-create a SKILL.md with invalid content (no frontmatter)
 	skillDir := filepath.Join(dir, "skills", "my-skill")
@@ -308,7 +308,7 @@ func TestNewCommand_ValidSkillMD_NonTTY_SkipsToInventory(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	// Pre-create a valid SKILL.md
 	skillDir := filepath.Join(dir, "skills", "my-skill")
@@ -343,7 +343,7 @@ func TestNewCommand_NoSkillMD_NonTTY_CreatesEverything(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	var buf bytes.Buffer
 	cmd := newNewSkillCommand()
@@ -371,7 +371,7 @@ func TestNewCommand_EmptySkillMD_EvalFilesPreExist(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	// Pre-create empty SKILL.md AND some eval files
 	skillDir := filepath.Join(dir, "skills", "my-skill")
@@ -454,7 +454,7 @@ func TestNewCommand_NameValidation(t *testing.T) {
 			origDir, err := os.Getwd()
 			require.NoError(t, err)
 			require.NoError(t, os.Chdir(dir))
-			t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+			t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 			cmd := newNewSkillCommand()
 			cmd.SetOut(&bytes.Buffer{})
@@ -483,7 +483,7 @@ func TestNewCommand_EvalYAMLContent(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
@@ -521,8 +521,8 @@ func TestNewCommand_WazaYAMLDefaults(t *testing.T) {
 
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
-	require.NoError(t, os.Chdir(dir)) //nolint:errcheck
-	defer os.Chdir(origDir)           //nolint:errcheck // best-effort cleanup
+	require.NoError(t, os.Chdir(dir))
+	defer os.Chdir(origDir) //nolint:errcheck // best-effort cleanup
 
 	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
@@ -545,7 +545,7 @@ func TestNewCommand_SkillMDContent(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
@@ -572,7 +572,7 @@ func TestNewCommand_TaskFileIDs(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
@@ -619,7 +619,7 @@ func TestNewCommand_TemplateFlagNote(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	var buf bytes.Buffer
 	cmd := newNewSkillCommand()
@@ -652,7 +652,7 @@ func TestNewCommand_StandaloneCIWorkflowContent(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
@@ -676,7 +676,7 @@ func TestNewCommand_StandaloneGitignoreContent(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
@@ -697,7 +697,7 @@ func TestNewCommand_StandaloneReadmeContent(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
@@ -721,7 +721,7 @@ func TestNewCommand_FixtureContent(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	cmd := newNewSkillCommand()
 	cmd.SetOut(&bytes.Buffer{})
@@ -762,7 +762,7 @@ func TestNewCommand_OutputDirFlag(t *testing.T) {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(origDir) }) //nolint:errcheck // best-effort cleanup
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	var buf bytes.Buffer
 	cmd := newNewSkillCommand()

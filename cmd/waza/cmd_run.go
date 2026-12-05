@@ -345,7 +345,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 
 	// Apply config defaults for output-dir when not explicitly set
 	if outputDir == "" && !cmd.Flags().Changed("output-dir") && outputPath == "" {
-		wd, _ := os.Getwd() //nolint:errcheck
+		wd, _ := os.Getwd()
 		if cfg, err := projectconfig.Load(wd); err == nil && cfg != nil && cfg.Paths.Results != projectconfig.DefaultResultsDir {
 			resultsPath := cfg.Paths.Results
 			cleaned := filepath.Clean(resultsPath)
@@ -1071,16 +1071,16 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 				"session_digest": event.Details["session_digest"],
 			})
 		case orchestration.EventTestComplete:
-			score, _ := event.Details["score"].(float64)          //nolint:errcheck
-			durationMs, _ := event.Details["duration_ms"].(int64) //nolint:errcheck
+			score, _ := event.Details["score"].(float64)
+			durationMs, _ := event.Details["duration_ms"].(int64)
 			ev = session.NewEvent(session.EventTaskComplete,
 				session.TaskCompleteData(event.TestName, string(event.Status), score, durationMs))
 		case orchestration.EventGraderResult:
-			grader, _ := event.Details["grader"].(string)          //nolint:errcheck
-			graderType, _ := event.Details["grader_type"].(string) //nolint:errcheck
-			passed, _ := event.Details["passed"].(bool)            //nolint:errcheck
-			score, _ := event.Details["score"].(float64)           //nolint:errcheck
-			feedback, _ := event.Details["feedback"].(string)      //nolint:errcheck
+			grader, _ := event.Details["grader"].(string)
+			graderType, _ := event.Details["grader_type"].(string)
+			passed, _ := event.Details["passed"].(bool)
+			score, _ := event.Details["score"].(float64)
+			feedback, _ := event.Details["feedback"].(string)
 			ev = session.NewEvent(session.EventGraderResult,
 				session.GraderResultData(grader, graderType, passed, score, feedback))
 		default:
