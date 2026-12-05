@@ -94,7 +94,7 @@ func runRegistryAdd(cmd *cobra.Command, ref string, opts registryAddOptions) err
 		return err
 	}
 
-	fmt.Fprintf(cmd.OutOrStdout(), "Added %s to %s\n", ref, opts.evalPath) //nolint:errcheck
+	fmt.Fprintf(cmd.OutOrStdout(), "Added %s to %s\n", ref, opts.evalPath) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	return nil
 }
 

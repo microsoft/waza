@@ -79,7 +79,7 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 	}
 
 	if templatePack != "" {
-		fmt.Fprintln(cmd.OutOrStdout(), "Note: template packs coming soon. Using default template.") //nolint:errcheck
+		fmt.Fprintln(cmd.OutOrStdout(), "Note: template packs coming soon. Using default template.") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
 
 	// If --output-dir is specified, chdir so scaffolding writes there
@@ -94,7 +94,7 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 		if err := os.Chdir(outputDir); err != nil {
 			return fmt.Errorf("changing to output directory: %w", err)
 		}
-		defer os.Chdir(origDir) //nolint:errcheck
+		defer os.Chdir(origDir) //nolint:errcheck // best-effort cwd restore on every exit path; the unnamed error return cannot carry a restore failure
 	}
 
 	// Determine mode based on skills/ directory presence
@@ -124,7 +124,7 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 				existingSkill = true
 			case skillMDMalformed:
 				// File exists but is empty/malformed — warn, then run wizard to fill it
-				fmt.Fprintf(cmd.OutOrStdout(), "⚠️  SKILL.md for '%s' exists but is empty or malformed — launching wizard to populate it.\n\n", initialName) //nolint:errcheck
+				fmt.Fprintf(cmd.OutOrStdout(), "⚠️  SKILL.md for '%s' exists but is empty or malformed — launching wizard to populate it.\n\n", initialName) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 				overwriteSkillMD = true
 				// Fall through to wizard below
 			case skillMDNotFound:
@@ -145,7 +145,7 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 			_, postStatus := detectExistingSkillMD(projectRoot, inProject, skillName)
 			switch postStatus {
 			case skillMDValid:
-				fmt.Fprintf(cmd.OutOrStdout(), "Skill '%s' already exists — checking inventory...\n", skillName) //nolint:errcheck
+				fmt.Fprintf(cmd.OutOrStdout(), "Skill '%s' already exists — checking inventory...\n", skillName) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 				existingSkill = true
 			case skillMDMalformed:
 				overwriteSkillMD = true
@@ -169,7 +169,7 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 			skillMDContent = existingContent
 			existingSkill = true
 		case skillMDMalformed:
-			fmt.Fprintf(cmd.OutOrStdout(), "⚠️  SKILL.md for '%s' exists but is empty or malformed — using defaults.\n", skillName) //nolint:errcheck
+			fmt.Fprintf(cmd.OutOrStdout(), "⚠️  SKILL.md for '%s' exists but is empty or malformed — using defaults.\n", skillName) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 			skillMDContent = defaultSkillMD(skillName)
 			overwriteSkillMD = true
 		case skillMDNotFound:
@@ -396,11 +396,11 @@ func writeScaffold(cmd *cobra.Command, entries []scaffold.FileEntry, skillName s
 	}
 
 	if existing {
-		fmt.Fprintf(out, "🔧 Checking skill: %s\n", skillName) //nolint:errcheck
+		fmt.Fprintf(out, "🔧 Checking skill: %s\n", skillName) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	} else {
-		fmt.Fprintf(out, "🔧 Scaffolding skill: %s\n", skillName) //nolint:errcheck
+		fmt.Fprintf(out, "🔧 Scaffolding skill: %s\n", skillName) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
-	fmt.Fprintf(out, "\nSkill structure:\n\n") //nolint:errcheck
+	fmt.Fprintf(out, "\nSkill structure:\n\n") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
 	inv.Fprint(out)
 
@@ -410,13 +410,13 @@ func writeScaffold(cmd *cobra.Command, entries []scaffold.FileEntry, skillName s
 
 	created := inv.CreatedCount()
 
-	fmt.Fprintln(out) //nolint:errcheck
+	fmt.Fprintln(out) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	if created == 0 {
-		fmt.Fprintf(out, "✅ Project up to date.\n") //nolint:errcheck
+		fmt.Fprintf(out, "✅ Project up to date.\n") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	} else if created == len(entries) {
-		fmt.Fprintf(out, "✅ Skill created — %d file(s) scaffolded.\n", created) //nolint:errcheck
+		fmt.Fprintf(out, "✅ Skill created — %d file(s) scaffolded.\n", created) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	} else {
-		fmt.Fprintf(out, "✅ Repaired — %d item(s) added.\n", created) //nolint:errcheck
+		fmt.Fprintf(out, "✅ Repaired — %d item(s) added.\n", created) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
 
 	return nil
@@ -442,7 +442,7 @@ func printDirSummary(out io.Writer, inv *scaffold.Inventory, dir, baseDir, label
 			relDir = rel
 		}
 	}
-	fmt.Fprintf(out, "  ✅  %s  %s (%d files)\n", relDir+string(filepath.Separator), label, count) //nolint:errcheck
+	fmt.Fprintf(out, "  ✅  %s  %s (%d files)\n", relDir+string(filepath.Separator), label, count) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 }
 
 // taskLabel returns a descriptive label for a task file.

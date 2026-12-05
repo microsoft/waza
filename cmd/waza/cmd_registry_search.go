@@ -73,7 +73,7 @@ func runRegistrySearch(cmd *cobra.Command, query string, opts registrySearchOpti
 		return enc.Encode(results)
 	}
 
-	fmt.Fprintln(cmd.ErrOrStderr(), "Note: registry search is using bundled sample results; live index integration is pending.") //nolint:errcheck
+	fmt.Fprintln(cmd.ErrOrStderr(), "Note: registry search is using bundled sample results; live index integration is pending.") //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 	renderRegistrySearchTable(cmd, results)
 	return nil
 }
@@ -146,14 +146,14 @@ func searchRegistryIndexes(query, kind string, registries []wazaconfig.RegistryS
 func renderRegistrySearchTable(cmd *cobra.Command, results []registrySearchResult) {
 	w := cmd.OutOrStdout()
 	if len(results) == 0 {
-		fmt.Fprintln(w, "No registry results found.") //nolint:errcheck
+		fmt.Fprintln(w, "No registry results found.") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		return
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "REF\tKIND\tREGISTRY\tDESCRIPTION\tSTARS") //nolint:errcheck
+	fmt.Fprintln(tw, "REF\tKIND\tREGISTRY\tDESCRIPTION\tSTARS") //nolint:errcheck // tabwriter output goes to the CLI stream; a failed write is not actionable
 	for _, result := range results {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\n", result.Ref, result.Kind, result.Registry, result.Description, result.Stars) //nolint:errcheck
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\n", result.Ref, result.Kind, result.Registry, result.Description, result.Stars) //nolint:errcheck // tabwriter output goes to the CLI stream; a failed write is not actionable
 	}
-	tw.Flush() //nolint:errcheck
+	tw.Flush() //nolint:errcheck // tabwriter output goes to the CLI stream; a failed write is not actionable
 }

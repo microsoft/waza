@@ -222,8 +222,8 @@ func TestRunnerTerminalCancellationJoinsInputAndPreservesHandle(t *testing.T) {
 		t.Run(control, func(t *testing.T) {
 			input, producer, err := os.Pipe()
 			require.NoError(t, err)
-			defer input.Close()    //nolint:errcheck
-			defer producer.Close() //nolint:errcheck
+			defer input.Close()    //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
+			defer producer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 			if err := input.SetReadDeadline(time.Time{}); err != nil {
 				require.ErrorIs(t, err, os.ErrNoDeadline)
 				if control == "pollable-file" {
@@ -405,7 +405,7 @@ func TestRunnerTerminalUnsupportedDeadlinePreservesCallerFile(t *testing.T) {
 		t.Run(map[bool]string{false: "active", true: "canceled"}[canceled], func(t *testing.T) {
 			input, err := os.CreateTemp(t.TempDir(), "runner-input")
 			require.NoError(t, err)
-			defer input.Close() //nolint:errcheck
+			defer input.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 			_, err = input.Write(raw)
 			require.NoError(t, err)
 			_, err = input.Seek(0, io.SeekStart)
