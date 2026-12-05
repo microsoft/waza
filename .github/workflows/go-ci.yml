@@ -462,35 +462,16 @@ jobs:
           lfs: true
           fetch-depth: 0
 
-      - name: Prepare lint baseline history
+      - name: Prepare complexity guard history
         env:
-          LINT_EVENT_NAME: ${{ github.event_name }}
-          LINT_EVENT_BEFORE: ${{ github.event.before }}
-          LINT_BASE_REF: ${{ github.base_ref }}
+          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}
         run: |
-          case "$LINT_EVENT_NAME" in
-            pull_request)
-              if [ -z "$LINT_BASE_REF" ]; then
-                echo "Pull-request lint requires github.base_ref." >&2
-                exit 1
-              fi
-              git fetch --no-tags origin "$LINT_BASE_REF:refs/remotes/origin/$LINT_BASE_REF"
-              ;;
-            push)
-              if [ -z "$LINT_EVENT_BEFORE" ] || [ "$LINT_EVENT_BEFORE" = "0000000000000000000000000000000000000000" ]; then
-                echo "Push lint requires a non-zero github.event.before SHA." >&2
-                exit 1
-              fi
-              git fetch --no-tags origin "$LINT_EVENT_BEFORE"
-              ;;
-            workflow_dispatch)
-              git fetch --no-tags origin "main:refs/remotes/origin/main"
-              ;;
-            *)
-              echo "Unsupported lint event: $LINT_EVENT_NAME" >&2
-              exit 1
-              ;;
-          esac
+          test -n "$WAZA_COMPLEXITY_BASE"
+          if [ "$WAZA_COMPLEXITY_BASE" = refs/remotes/origin/main ]; then
+            git fetch --no-tags origin "main:refs/remotes/origin/main"
+          else
+            git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"
+          fi
 
       - name: Record receipt checkout
         if: github.event_name == 'pull_request'
@@ -530,14 +511,12 @@ jobs:
 
       - name: Test Go workflow trigger selection
         id: workflow_controls
-        run: go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper
+        run: go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper ./.github/scripts/complexity
 
       - name: Verify configuration and run golangci-lint
         id: lint
         env:
-          LINT_EVENT_NAME: ${{ github.event_name }}
-          LINT_EVENT_BEFORE: ${{ github.event.before }}
-          LINT_BASE_REF: ${{ github.base_ref }}
+          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}
         run: bash .github/scripts/lint.sh
 
       - name: Capture PR completeness receipt

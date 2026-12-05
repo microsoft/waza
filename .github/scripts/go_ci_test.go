@@ -918,8 +918,8 @@ func checkOrdinaryRuntimeMarker(t *testing.T, command string, shellArguments []s
 		output, err := cmd.CombinedOutput()
 		status := 0
 		if err != nil {
-			exit, ok := err.(*exec.ExitError)
-			if !ok {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
 				return fmt.Errorf("execute runtime marker check: %w", err)
 			}
 			status = exit.ExitCode()
@@ -985,9 +985,10 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 			}
 			expectedCondition := ""
 			if workflowName == "go-ci.yml" {
-				if name == required[1] {
+				switch name {
+				case required[1]:
 					expectedCondition = "matrix.os == 'ubuntu-latest'"
-				} else if name == "Execute Tests" {
+				case "Execute Tests":
 					expectedCondition = "matrix.os == 'windows-latest'"
 				}
 			}
@@ -1018,7 +1019,7 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 		if !strings.Contains(testCommand, "bash .github/scripts/ci_go_test_capture.sh ") {
 			return fmt.Errorf("%s: broad Go tests must use the verified uncached capture caller", jobName)
 		}
-		if !(workflowName == "go-ci.yml" && jobName == "build-and-test") {
+		if workflowName != "go-ci.yml" || jobName != "build-and-test" {
 			if err := checkOrdinaryTestSelection(t, testCommand, platform, packages, false, shells[required[2]]); err != nil {
 				return fmt.Errorf("%s: %w", jobName, err)
 			}
@@ -1102,7 +1103,7 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 						break
 					}
 					offset += position + len(anchor)
-					for _, value := range []string{"false", "FALSE", "true", "null", "''", "\"false\"", "[]", "{}", "${{ always() }}"} { //nolint:misspell // GitHub expression.
+					for _, value := range []string{"false", "FALSE", "true", "null", "''", "\"false\"", "[]", "{}", "${{ always() }}"} {
 						mutated := string(source[:offset]) + "        continue-on-error: " + value + "\n" + string(source[offset:])
 						err := checkOrdinaryOfflineValidation(t, []byte(mutated), name, packages)
 						if (err == nil) != strings.EqualFold(value, "false") {

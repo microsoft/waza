@@ -43,25 +43,21 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		if strings.HasPrefix(step.Uses, "actions/checkout@") {
 			sourceCheckout = step.With["fetch-depth"] == receiptCheckoutDepth(label)
 		}
-		if step.Name == "Prepare lint baseline history" &&
-			step.Env["LINT_EVENT_NAME"] == "${{ github.event_name }}" &&
-			step.Env["LINT_EVENT_BEFORE"] == "${{ github.event.before }}" &&
-			step.Env["LINT_BASE_REF"] == "${{ github.base_ref }}" &&
-			strings.Contains(step.Run, `git fetch --no-tags origin "$LINT_BASE_REF:refs/remotes/origin/$LINT_BASE_REF"`) &&
-			strings.Contains(step.Run, `git fetch --no-tags origin "$LINT_EVENT_BEFORE"`) &&
-			strings.Contains(step.Run, `git fetch --no-tags origin "main:refs/remotes/origin/main"`) {
+		if step.Name == "Prepare complexity guard history" &&
+			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" &&
+			strings.Contains(step.Run, `test -n "$WAZA_COMPLEXITY_BASE"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "main:refs/remotes/origin/main"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`) {
 			baselineHistory = true
 		}
 		if step.Name == "Verify configuration and run golangci-lint" &&
-			step.Env["LINT_EVENT_NAME"] == "${{ github.event_name }}" &&
-			step.Env["LINT_EVENT_BEFORE"] == "${{ github.event.before }}" &&
-			step.Env["LINT_BASE_REF"] == "${{ github.base_ref }}" {
+			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" {
 			lintContext = true
 		}
 	}
 	if label == "lint" {
 		if !sourceCheckout || !baselineHistory || !lintContext {
-			return fmt.Errorf("%s must fetch full history and pass the event-specific lint baseline", label)
+			return fmt.Errorf("%s must fetch full history and pass the authoritative complexity guard base", label)
 		}
 	} else if !sourceCheckout {
 		return fmt.Errorf("%s must fetch both merge parents", label)
@@ -180,11 +176,12 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		old, replacement  string
 	}{
 		{old: "        id: lint_controls\n"},
-		{old: "          fetch-depth: 0\n\n      - name: Prepare lint baseline history", replacement: "          fetch-depth: 2\n\n      - name: Prepare lint baseline history"},
-		{old: "      - name: Prepare lint baseline history\n"},
-		{old: "          LINT_EVENT_BEFORE: ${{ github.event.before }}", replacement: "          LINT_EVENT_BEFORE: ${{ github.sha }}"},
-		{old: `git fetch --no-tags origin "$LINT_EVENT_BEFORE"`},
+		{old: "          fetch-depth: 0\n\n      - name: Prepare complexity guard history", replacement: "          fetch-depth: 2\n\n      - name: Prepare complexity guard history"},
+		{old: "      - name: Prepare complexity guard history\n"},
+		{old: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}"},
+		{old: `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`},
 		{old: `git fetch --no-tags origin "main:refs/remotes/origin/main"`},
+		{old: `test -n "$WAZA_COMPLEXITY_BASE"`},
 		{old: "          fetch-depth: 2", replacement: "          fetch-depth: 0"},
 		{old: "        id: integration\n"},
 		{old: "        id: requirements\n"},

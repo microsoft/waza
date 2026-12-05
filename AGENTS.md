@@ -293,7 +293,7 @@ tests while iterating, then the applicable completion gates:
 | Change | Required checks |
 |---|---|
 | Instruction-only prose (`AGENTS.md`, Copilot instructions) | `git diff --check`; verify referenced paths, commands, and consistency between both instruction files. No Go/frontend build is required. |
-| Go code | `go vet ./...`, `NO_COLOR=1 go test ./...`, `golangci-lint run`; add `-race -count=1` coverage for affected concurrency/lifecycle packages. |
+| Go code | `go vet ./...`, `NO_COLOR=1 go test ./...`, `make lint`; add `-race -count=1` coverage for affected concurrency/lifecycle packages. |
 | Existing workflow, loader, grader, result, or billing behavior | `NO_COLOR=1 make test-compat` in addition to the Go checks; see [the compatibility contract](docs/COMPATIBILITY.md). |
 | Dashboard | From `web/`: `npm run lint`, `npm run build`, `npx --no-install playwright test --project=chromium --retries=0`. |
 | Published site | From `site/`: `npm run build`, `npm run test:e2e -- --project=chromium --retries=0`. |
@@ -303,10 +303,10 @@ tests while iterating, then the applicable completion gates:
 | Dependencies/releases | Run affected Go/site/dashboard gates and verify generated assets and version/changelog metadata agree with the actual diff. |
 
 A missing tool, skipped test family, or unexecuted step is not a passing check.
-`make lint` currently exits successfully when golangci-lint is absent: that is
-not lint evidence. CI additionally validates the pinned release schema via
-`bash .github/scripts/lint.sh` before linting; preserve that validation when
-changing lint tooling. Offline gates must explicitly disable live-test opt-ins
+`make lint` uses the fail-closed `.github/scripts/lint.sh` entrypoint, including
+the pinned release schema and complexity ratchet; it requires `RUNNER_TEMP`
+to name an existing scratch directory. Preserve that validation when changing
+lint tooling. Offline gates must explicitly disable live-test opt-ins
 and prove that the chosen runtimes work. `ENABLE_COPILOT_TESTS=false` alone does
 not prevent ordinary SDK execution; use the [offline Go setup](#offline-go-checks).
 Never claim native Windows coverage from cross-compilation or Unix tests.
@@ -349,6 +349,11 @@ to accept it. Offline harness results are not live agent-quality evidence.
 
 The Go lint job uses `.github/scripts/lint.sh` to require configuration
 validation against a checksum-pinned upstream release schema before running lint.
+It explicitly checks the root-module `./...` and `./.github/scripts/...` package
+union, including tests, on Linux/amd64 and Windows/amd64 without revision filters
+or diagnostic caps. Exact gocyclo
+admission and shrink-only baseline maintenance are documented in
+[the contributor lint procedure](docs/CI-CD-GUIDE.md#full-tree-lint-and-shrinking-complexity-debt).
 When upgrading golangci-lint, update the workflow version and the script's
 version check, upstream release commit, and schema checksum together.
 

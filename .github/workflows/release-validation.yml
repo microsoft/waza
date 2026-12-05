@@ -264,9 +264,12 @@ jobs:
       - name: Test lint script failure handling
         run: bash .github/scripts/lint_test.sh
 
+      - name: Test complexity command mutation controls
+        run: go test -count=1 -v ./.github/scripts/complexity
+
       - name: Verify pinned configuration and run golangci-lint
         env:
-          LINT_BASELINE_MODE: release
+          WAZA_COMPLEXITY_BASE: ${{ github.sha }}
         run: bash .github/scripts/lint.sh
 
   complete:

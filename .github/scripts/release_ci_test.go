@@ -149,7 +149,9 @@ func TestReleaseWorkflowGates(t *testing.T) {
 		{"tolerated-lint", "      - name: Verify pinned configuration and run golangci-lint\n", "      - name: Verify pinned configuration and run golangci-lint\n        continue-on-error: true\n"},
 		{"tolerated-lint-job", "  lint:\n", "  lint:\n    continue-on-error: true\n"},
 		{"shallow-release-lint", "  lint:\n    name: Release lint\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - name: Checkout Repository\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          lfs: true\n          fetch-depth: 0", "  lint:\n    name: Release lint\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - name: Checkout Repository\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          lfs: true\n          fetch-depth: 1"},
-		{"release-lint-missing-mode", "          LINT_BASELINE_MODE: release\n", ""},
+		{"release-lint-missing-base", "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}\n", ""},
+		{"release-lint-missing-complexity-controls", "        run: go test -count=1 -v ./.github/scripts/complexity\n", ""},
+		{"release-lint-skipped-complexity-controls", "      - name: Test complexity command mutation controls\n", "      - name: Test complexity command mutation controls\n        if: false\n"},
 		{"skipped-build-source", "      - name: Require exact source\n", "      - name: Require exact source\n        if: 'false'\n"},
 		{"different-download", "          name: ${{ needs.build-test.outputs.release_tested_artifact_name }}\n          path: .", "          name: other-binary\n          path: ."},
 		{"unbound-tested-artifact-name", "${{ needs.build-test.outputs.release_tested_artifact_name }}", "release-tested-unbound"},
@@ -2236,8 +2238,11 @@ func validateReleaseValidation(source []byte) error {
 	}
 	lintSteps := releaseSteps(lint)
 	if lintSteps["Test lint script failure handling"].Run != "bash .github/scripts/lint_test.sh" ||
+		lintSteps["Test complexity command mutation controls"].Run != "go test -count=1 -v ./.github/scripts/complexity" ||
+		lintSteps["Test complexity command mutation controls"].If != "" ||
+		lintSteps["Test complexity command mutation controls"].ContinueOnError ||
 		lintSteps["Verify pinned configuration and run golangci-lint"].Run != "bash .github/scripts/lint.sh" ||
-		lintSteps["Verify pinned configuration and run golangci-lint"].Env["LINT_BASELINE_MODE"] != "release" ||
+		lintSteps["Verify pinned configuration and run golangci-lint"].Env["WAZA_COMPLEXITY_BASE"] != "${{ github.sha }}" ||
 		lintSteps["Checkout Repository"].With["fetch-depth"] != "0" {
 		return fmt.Errorf("release validation must retain pinned lint schema verification with complete candidate history")
 	}
