@@ -627,5 +627,3 @@ glossary("Glossary (G to Z)", [
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "waza-explained-simply.pptx")
 prs.save(out)
 print(out, len(prs.slides))
-
-
