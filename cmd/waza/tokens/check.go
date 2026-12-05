@@ -300,17 +300,17 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 	for i, si := range skills {
 		if format == "table" {
 			if i > 0 && !quiet {
-				fmt.Fprintln(out) //nolint:errcheck
+				fmt.Fprintln(out) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 			}
 			if !quiet {
-				fmt.Fprintf(out, "─── %s ───\n", si.Name) //nolint:errcheck
+				fmt.Fprintf(out, "─── %s ───\n", si.Name) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 			}
 		}
 
 		results, err := computeCheckResults(si.Dir, nil, computeWorkspaceRelPrefix(workspaceRoot, si.Dir), cmd.ErrOrStderr())
 		if err != nil {
 			checkErrors = append(checkErrors, fmt.Errorf("checking skill %q: %w", si.Name, err))
-			fmt.Fprintf(cmd.ErrOrStderr(), "  ⚠️  %s: %s\n", si.Name, err) //nolint:errcheck
+			fmt.Fprintf(cmd.ErrOrStderr(), "  ⚠️  %s: %s\n", si.Name, err) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 			if format == "json" {
 				skillReports = append(skillReports, skillCheckReport{
 					Skill: si.Name,

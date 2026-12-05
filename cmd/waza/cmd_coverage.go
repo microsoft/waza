@@ -480,14 +480,14 @@ func inferSkillNameFromEvalPath(evalPath string) string {
 }
 
 func renderCoverageText(w io.Writer, report *coverageReport) {
-	fmt.Fprintln(w, "📊 Eval Coverage Grid")                                                                              //nolint:errcheck
-	fmt.Fprintf(w, "Coverage: %.1f%% (%d/%d fully covered)\n\n", report.CoveragePct, report.Covered, report.TotalSkills) //nolint:errcheck
+	fmt.Fprintln(w, "📊 Eval Coverage Grid")                                                                              //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintf(w, "Coverage: %.1f%% (%d/%d fully covered)\n\n", report.CoveragePct, report.Covered, report.TotalSkills) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
 	// Use placeholders for emoji to avoid tabwriter alignment issues
 	var buf strings.Builder
 	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "Skill\tTasks\tGraders\tCoverage") //nolint:errcheck
-	fmt.Fprintln(tw, "-----\t-----\t-------\t--------") //nolint:errcheck
+	fmt.Fprintln(tw, "Skill\tTasks\tGraders\tCoverage") //nolint:errcheck // tabwriter writes into an in-memory builder; cannot fail
+	fmt.Fprintln(tw, "-----\t-----\t-------\t--------") //nolint:errcheck // tabwriter writes into an in-memory builder; cannot fail
 	for _, row := range report.Skills {
 		graders := "—"
 		if len(row.Graders) > 0 {
@@ -497,7 +497,7 @@ func renderCoverageText(w io.Writer, report *coverageReport) {
 		coverage = strings.Replace(coverage, "✅", "{CHECK}", 1)
 		coverage = strings.Replace(coverage, "⚠️", "{WARN}", 1)
 		coverage = strings.Replace(coverage, "❌", "{CROSS}", 1)
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", row.Skill, row.Tasks, graders, coverage) //nolint:errcheck
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", row.Skill, row.Tasks, graders, coverage) //nolint:errcheck // tabwriter writes into an in-memory builder; cannot fail
 	}
 	_ = tw.Flush()
 
@@ -505,19 +505,19 @@ func renderCoverageText(w io.Writer, report *coverageReport) {
 	result = strings.ReplaceAll(result, "{CHECK}", "✅")
 	result = strings.ReplaceAll(result, "{WARN}", "⚠️")
 	result = strings.ReplaceAll(result, "{CROSS}", "❌")
-	fmt.Fprint(w, result) //nolint:errcheck
+	fmt.Fprint(w, result) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 }
 
 func renderCoverageMarkdown(w io.Writer, report *coverageReport) {
-	fmt.Fprintln(w, "📊 Eval Coverage Grid")                   //nolint:errcheck
-	fmt.Fprintln(w, "| Skill | Tasks | Graders | Coverage |") //nolint:errcheck
-	fmt.Fprintln(w, "|-------|-------|---------|----------|") //nolint:errcheck
+	fmt.Fprintln(w, "📊 Eval Coverage Grid")                   //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(w, "| Skill | Tasks | Graders | Coverage |") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(w, "|-------|-------|---------|----------|") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	for _, row := range report.Skills {
 		graders := "—"
 		if len(row.Graders) > 0 {
 			graders = strings.Join(row.Graders, ", ")
 		}
-		fmt.Fprintf(w, "| %s | %d | %s | %s |\n", row.Skill, row.Tasks, graders, row.Coverage) //nolint:errcheck
+		fmt.Fprintf(w, "| %s | %d | %s | %s |\n", row.Skill, row.Tasks, graders, row.Coverage) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
 }
 
