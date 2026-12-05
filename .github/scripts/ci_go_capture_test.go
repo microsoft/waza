@@ -3,6 +3,7 @@ package scripts
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -82,8 +83,8 @@ func TestSpinner(t *testing.T) {
 			stream, err := producer.Output()
 			exit := 0
 			if err != nil {
-				failure, ok := err.(*exec.ExitError)
-				if !ok {
+				var failure *exec.ExitError
+				if !errors.As(err, &failure) {
 					t.Fatal(err)
 				}
 				exit = failure.ExitCode()
@@ -352,8 +353,8 @@ if [ "$FAIL_PHASE" = execution ] && [ "$phase" = execution ]; then exit 9; fi
 				output, err := cmd.CombinedOutput()
 				status := 0
 				if err != nil {
-					exit, ok := err.(*exec.ExitError)
-					if !ok {
+					var exit *exec.ExitError
+					if !errors.As(err, &exit) {
 						t.Fatal(err)
 					}
 					status = exit.ExitCode()

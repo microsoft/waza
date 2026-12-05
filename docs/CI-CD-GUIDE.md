@@ -85,6 +85,64 @@ actual workflow sources. Shard and lint failure-handling checks use
 `bash .github/scripts/go_remaining_shard_test.sh`, and
 `bash .github/scripts/lint_test.sh`.
 
+### Full-tree lint and shrinking complexity debt
+
+`bash .github/scripts/lint.sh` validates the checksum-pinned v2.10.1 schema,
+checks the complexity ratchet, and runs every enabled linter without revision
+filters or diagnostic caps on the Linux/amd64 and Windows/amd64 build targets.
+This is cross-target analysis, not native runtime testing. Set `RUNNER_TEMP` to
+an existing scratch directory before invoking it locally. Other linter findings
+are never admitted by the complexity baseline.
+
+Before measurement or lint execution, configuration admission requires the
+exact approved enabled-linter and formatter sets, linter settings, test scope,
+and uncapped reporting settings. Ordering within these sets is immaterial.
+Missing, extra, or duplicate members, exclusions, alternate defaults/disable
+fields, unknown fields, YAML aliases/merges, and multiple documents fail closed.
+Changing `.golangci.yml` therefore also requires reviewing its independent
+coverage contract in `internal/lintbaseline/config.go`; schema validity alone
+does not prove full-tree coverage.
+
+The native package receipt reader preserves GitHub's canonical `cancelled`
+conclusion; its one literal-scoped spelling exception does not admit other
+spellings or statuses. Native smoke tooling propagates resource-close,
+workspace-cleanup and reporting failures, and publishes a success receipt only
+after reporting and workspace cleanup succeed.
+`make lint` invokes this same entrypoint. A direct `golangci-lint run` emits
+the raw backlog and is not a substitute for exact baseline admission.
+
+The baseline at `.github/complexity-baseline.json` uses the exact
+`github.com/fzipp/gocyclo` v0.6.0 algorithm embedded in golangci-lint v2.10.1.
+The existing `min-complexity: 15` setting reports **strictly greater than 15**,
+not 15 itself. Identities are repository-relative file plus the upstream
+receiver/function name, never line numbers. Generic receiver type arguments
+are normalized by upstream; ambiguous identities fail rather than merging.
+The root-module source union explicitly combines `./...` with
+`./.github/scripts/...`, including workflow/release tests and the complexity
+command that Go's ordinary wildcard omits. Tests are included and each distinct
+admitted file is measured once. Both measurement and lint share this inventory;
+nested modules, vendored packages, and installed `node_modules` dependencies
+are excluded. Infrastructure controls also retain their separate execution gates.
+
+To shrink debt, refactor the existing function, then run
+`go run ./.github/scripts/complexity snapshot` and replace the baseline with
+that output. Review the baseline diff: still-high improvements must reduce
+their recorded complexity; removed or at-most-15 functions must lose their
+entry. New over-threshold functions, increases, duplicate/malformed entries,
+and stale values fail `go test ./internal/lintbaseline` and the lint entrypoint.
+The snapshot command only prints measurements; it does not authorize growth.
+
+The separate Git base guard rejects baseline additions or increases even if
+source and snapshot change together. Local checks use `origin/main`;
+`WAZA_COMPLEXITY_BASE` can specify the actual selected base commit for a stack.
+CI passes the authoritative PR base SHA, push-before SHA, freshly fetched main
+for dispatch, or exact release source SHA, and retains the necessary history. Missing/unresolved base
+evidence fails. The initial reviewed bootstrap is allowed only against
+`ed7f940dd7364e7c4193a2745dac0eac1c5903a7`; a later deletion cannot reactivate it.
+Run `go run ./.github/scripts/complexity check` to exercise both the current-tree
+ratchet and this base guard. Release checks compare the already-landed source
+baseline to itself; PR, push, and dispatch admission enforce shrink-only changes.
+
 The five native Linux shards use deterministic longest-first duration balancing.
 `.github/scripts/go_test_shard_durations.tsv` records observed top-level
 race/atomic durations and their source runs. Record run, attempt, and checkout

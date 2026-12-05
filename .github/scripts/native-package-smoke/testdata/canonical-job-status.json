@@ -1,0 +1,8 @@
+{
+  "schema": "waza.native-package-smoke-status/1",
+  "kind": "cli",
+  "target": "linux/amd64",
+  "run_id": "123456789",
+  "run_attempt": 2,
+  "status": "cancelled"
+}

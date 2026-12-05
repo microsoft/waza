@@ -188,7 +188,7 @@ func TestCIEvidenceLintVisibilityContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const command = "go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper"
+	const command = "go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper ./.github/scripts/complexity"
 	check := func(source []byte) error {
 		var workflow releaseWorkflow
 		if err := yaml.Unmarshal(source, &workflow); err != nil {
@@ -222,6 +222,7 @@ func TestCIEvidenceLintVisibilityContract(t *testing.T) {
 		{command, strings.Replace(command, " -v", " -v -list .", 1)},
 		{command, strings.Replace(command, " -count=1", "", 1)},
 		{command, "go test -count=1 -v ./.github/scripts"},
+		{command, strings.TrimSuffix(command, " ./.github/scripts/complexity")},
 		{"      - name: Test Go workflow trigger selection\n", "      - name: Test Go workflow trigger selection\n        if: false\n"},
 		{"      - name: Test Go workflow trigger selection\n", "      - name: Test Go workflow trigger selection\n        continue-on-error: true\n"},
 		{"'Lint' }}\n    if: " + goValidationIf + "\n", "'Lint' }}\n    if: false\n"},
