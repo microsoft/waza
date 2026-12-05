@@ -144,7 +144,7 @@ func readExportMetadata(datasetDir, task string) (*exportMetadata, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close() //nolint:errcheck
+	defer root.Close() //nolint:errcheck // the dataset root is only read; readJSONFile reports read errors
 	var meta exportMetadata
 	if err := readJSONFile(root, filepath.Join(task, exportMetadataFile), &meta); err != nil {
 		return nil, err

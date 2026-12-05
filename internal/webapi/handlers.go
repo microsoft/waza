@@ -270,7 +270,7 @@ func CORSMiddleware(next http.Handler, allowedOrigins ...string) http.Handler {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v) //nolint:errcheck
+	json.NewEncoder(w).Encode(v) //nolint:errcheck // status and headers are already written; the client can no longer be told about an encode failure
 }
 
 func writeError(w http.ResponseWriter, code int, msg string) {

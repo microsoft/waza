@@ -602,8 +602,8 @@ func TestInlineScriptJavascriptPausedLargeStdin(t *testing.T) {
 	require.NoError(t, os.WriteFile(script, []byte(g.scriptContents), 0o600))
 	stdinReader, stdinWriter, err := os.Pipe()
 	require.NoError(t, err)
-	defer stdinReader.Close() //nolint:errcheck
-	defer stdinWriter.Close() //nolint:errcheck
+	defer stdinReader.Close() //nolint:errcheck // failure-path cleanup; the success path closes and checks it after cmd.Start, so this returns os.ErrClosed
+	defer stdinWriter.Close() //nolint:errcheck // failure-path cleanup; the success path closes and checks it after writing the tail, so this returns os.ErrClosed
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -709,7 +709,11 @@ func loadSampleEvents(t *testing.T) []copilot.SessionEvent {
 	reader, err := os.Open(filepath.Join("..", "testdata", "copilot_events_using_skill.json"))
 	require.NoError(t, err)
 
-	defer reader.Close() //nolint:errcheck
+	defer func() {
+		if err := reader.Close(); err != nil {
+			t.Errorf("closing sample events: %v", err)
+		}
+	}()
 
 	decoder := json.NewDecoder(reader)
 

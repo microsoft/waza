@@ -100,7 +100,7 @@ func spaHandler() (http.Handler, error) {
 			// Check if the file exists in the embedded FS.
 			cleanPath := strings.TrimPrefix(path, "/")
 			if f, err := distFS.Open(cleanPath); err == nil {
-				f.Close() //nolint:errcheck
+				f.Close() //nolint:errcheck // embed.FS files are in memory and Close always returns nil
 				fileServer.ServeHTTP(w, r)
 				return
 			}
