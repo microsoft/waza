@@ -162,10 +162,10 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 
 		defer func() {
 			if shutdownErr := engine.Shutdown(cmd.Context()); shutdownErr != nil {
-				fmt.Fprintf(errOut, "⚠️  error shutting down Copilot engine: %v\n", shutdownErr) //nolint:errcheck
+				fmt.Fprintf(errOut, "⚠️  error shutting down Copilot engine: %v\n", shutdownErr) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 			}
 			if shutdownErr := execution.ShutdownSharedClient(cmd.Context()); shutdownErr != nil {
-				fmt.Fprintf(errOut, "⚠️  error shutting down shared Copilot client: %v\n", shutdownErr) //nolint:errcheck
+				fmt.Fprintf(errOut, "⚠️  error shutting down shared Copilot client: %v\n", shutdownErr) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 			}
 		}()
 	}
@@ -191,10 +191,10 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprint(out, s) //nolint:errcheck
+		fmt.Fprint(out, s) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		return nil
 	}
-	fmt.Fprint(out, suggestionText(analyses)) //nolint:errcheck
+	fmt.Fprint(out, suggestionText(analyses)) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	return nil
 }
 
@@ -285,7 +285,7 @@ func collectFileAnalyses(rootDir string, paths []string, counter tokens.Counter,
 				return nil, ctx.Err()
 			}
 			if r.err != nil {
-				fmt.Fprintf(errOut, "⚠️  %s\n", r.err) //nolint:errcheck
+				fmt.Fprintf(errOut, "⚠️  %s\n", r.err) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 				continue
 			}
 			analyses = append(analyses, r.analysis)
@@ -294,7 +294,7 @@ func collectFileAnalyses(rootDir string, paths []string, counter tokens.Counter,
 		for _, f := range files {
 			a, aErr := analyzeFile(counter, f, rootDir, limitsByFile)
 			if aErr != nil {
-				fmt.Fprintf(errOut, "⚠️  Error analyzing %s: %s\n", f, aErr) //nolint:errcheck
+				fmt.Fprintf(errOut, "⚠️  Error analyzing %s: %s\n", f, aErr) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 				continue
 			}
 			analyses = append(analyses, *a)
@@ -322,7 +322,7 @@ func runSuggestBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format st
 		engine = newChatEngine(modelID)
 		defer func() {
 			if shutdownErr := engine.Shutdown(cmd.Context()); shutdownErr != nil {
-				fmt.Fprintf(errOut, "⚠️  error shutting down Copilot engine: %v\n", shutdownErr) //nolint:errcheck
+				fmt.Fprintf(errOut, "⚠️  error shutting down Copilot engine: %v\n", shutdownErr) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 			}
 		}()
 	}
@@ -330,15 +330,15 @@ func runSuggestBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format st
 	var allAnalyses []fileAnalysis
 	for i, si := range skills {
 		if i > 0 && format != "json" {
-			fmt.Fprintln(out) //nolint:errcheck
+			fmt.Fprintln(out) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		}
 		if format != "json" {
-			fmt.Fprintf(out, "─── %s ───\n", si.Name) //nolint:errcheck
+			fmt.Fprintf(out, "─── %s ───\n", si.Name) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		}
 
 		analyses, aErr := collectFileAnalyses(si.Dir, nil, counter, engine, cmd, computeWorkspaceRelPrefix(workspaceRoot, si.Dir))
 		if aErr != nil {
-			fmt.Fprintf(errOut, "  ⚠️  %s: %s\n", si.Name, aErr) //nolint:errcheck
+			fmt.Fprintf(errOut, "  ⚠️  %s: %s\n", si.Name, aErr) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 			continue
 		}
 		analyses = filterSuggestions(analyses, minSavings)
@@ -349,7 +349,7 @@ func runSuggestBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format st
 			}
 			allAnalyses = append(allAnalyses, analyses...)
 		} else {
-			fmt.Fprint(out, suggestionText(analyses)) //nolint:errcheck
+			fmt.Fprint(out, suggestionText(analyses)) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		}
 	}
 
@@ -358,7 +358,7 @@ func runSuggestBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format st
 		if err != nil {
 			return err
 		}
-		fmt.Fprint(out, s) //nolint:errcheck
+		fmt.Fprint(out, s) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
 	return nil
 }
