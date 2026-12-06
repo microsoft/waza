@@ -2,7 +2,7 @@
 
 <!-- 2-4 sentences: describe the bug, feature request, documentation gap, or task. -->
 
-Create this issue with the title `Release media: [release version] screenshots and short videos`. Prepare accurate feature screenshots and short promotional videos for **[release version]** after its release-candidate or shipped scope is verified. Include the dashboard `waza dashboard --lab` journey and other features actually present in the release. This is a reusable task body; create or reuse one issue per release, and do not begin capture until the readiness evidence below is recorded.
+Create this issue with the title `Release media: [release version] screenshots and short videos`. Prepare accurate feature screenshots and short promotional videos for **[release version]** after its release-candidate or shipped scope is verified. Include the dashboard `waza serve --lab` journey and other features actually present in the release. This is a reusable task body; create or reuse one issue per release, and do not begin capture until the readiness evidence below is recorded.
 
 ## Type of issue
 
@@ -17,7 +17,7 @@ Create this issue with the title `Release media: [release version] screenshots a
 <!-- Make this actionable for a coding agent. Include constraints, likely files, and what not to change. -->
 
 - Goal: Produce review-ready media drafts for [release version], tied to verified product behavior.
-- In scope: Feature screenshot set; 15–45 second short-video drafts with readable 9:16 framing; dashboard `waza dashboard --lab` journey; other in-scope features; captions, transcripts, screenshot alt text, provenance, and reproduction notes.
+- In scope: Feature screenshot set; 15–45 second short-video drafts with readable 9:16 framing; dashboard `waza serve --lab` journey; other in-scope features; captions, transcripts, screenshot alt text, provenance, and reproduction notes.
 - Out of scope: Product code changes, unmerged feature coverage, release verification, release blog/announcement, uploading, social posting, or publication.
 - Likely files or areas: `docs/RELEASE-MEDIA.md`; verified release source and deterministic capture paths recorded below; use a release-specific artifact directory such as `release-media/[release-version]/` in the session Library or approved artifact storage, not tracked binary files.
 - Dependencies or related issues: Release plan: [URL]; readiness evidence must be verified and recorded before capture. Search open and closed issues for an existing task before creating this one; reuse an appropriate issue rather than duplicating it.

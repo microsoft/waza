@@ -99,7 +99,7 @@ process.stdout.write(JSON.stringify(require("./pr-completeness.cjs").applicabili
 
 func TestCompletenessProductionCLIControls(t *testing.T) {
 	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-completeness.test.cjs")
-	for metric, count := range map[string]int{"tests": 20, "pass": 20, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+	for metric, count := range map[string]int{"tests": 23, "pass": 23, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
 		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
 		if !pattern.Match(output) {
 			t.Fatalf("production Node controls lack expected %s=%d evidence:\n%s", metric, count, output)
@@ -205,11 +205,45 @@ func effectiveWindowsEnv(name string, scopes ...map[string]yaml.Node) (yaml.Node
 	return effective, present, nil
 }
 
+func replaceCompletenessWorkflowText(t *testing.T, source []byte, old, replacement string) []byte {
+	t.Helper()
+	newline := "\n"
+	if bytes.Contains(source, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	old = strings.ReplaceAll(old, "\n", newline)
+	replacement = strings.ReplaceAll(replacement, "\n", newline)
+	changed := bytes.Replace(source, []byte(old), []byte(replacement), 1)
+	if bytes.Equal(changed, source) {
+		t.Fatal("mutation did not change the actual production workflow")
+	}
+	return changed
+}
+
 func TestCompletenessControlsSelectedByGoLint(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-ci.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	lf := normalizeWorkflowLineEndings(source)
+	for _, variant := range []struct {
+		name   string
+		source []byte
+	}{
+		{name: "LF", source: lf},
+		{name: "CRLF", source: bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n"))},
+	} {
+		if bytes.Equal(variant.source, nil) {
+			t.Fatalf("%s workflow variant is empty", variant.name)
+		}
+		t.Run("line-endings="+variant.name, func(t *testing.T) {
+			testCompletenessControlsSelectedByGoLint(t, variant.source)
+		})
+	}
+}
+
+func testCompletenessControlsSelectedByGoLint(t *testing.T, source []byte) {
+	t.Helper()
 	check := checkCompletenessControlSelection
 	if err := check(source); err != nil {
 		t.Fatal(err)
@@ -217,22 +251,18 @@ func TestCompletenessControlsSelectedByGoLint(t *testing.T) {
 	if err := check([]byte(strings.Replace(string(source), "go test -count=1 -v", "go test -count=1", 1))); err != nil {
 		t.Fatalf("unfiltered nonverbose controls must remain valid: %v", err)
 	}
-	lintHeader := regexp.MustCompile(`(?m)^  lint:\n`).FindIndex(source)
+	lintHeader := regexp.MustCompile(`(?m)^  lint:\r?\n`).FindIndex(source)
 	if lintHeader == nil {
 		t.Fatal("actual production Lint block is missing")
 	}
 	lintEnd := len(source)
-	if nextJob := regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:\n`).FindIndex(source[lintHeader[1]:]); nextJob != nil {
+	if nextJob := regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:\r?\n`).FindIndex(source[lintHeader[1]:]); nextJob != nil {
 		lintEnd = lintHeader[1] + nextJob[0]
 	}
 	mutateLint := func(old, replacement string) []byte {
 		t.Helper()
-		original := string(source[lintHeader[0]:lintEnd])
-		block := strings.Replace(original, old, replacement, 1)
-		if block == original {
-			t.Fatalf("mutation did not change the actual Lint block: %q", old)
-		}
-		mutated := []byte(string(source[:lintHeader[0]]) + block + string(source[lintEnd:]))
+		block := replaceCompletenessWorkflowText(t, source[lintHeader[0]:lintEnd], old, replacement)
+		mutated := append(append(append([]byte(nil), source[:lintHeader[0]]...), block...), source[lintEnd:]...)
 		end := lintHeader[0] + len(block)
 		if !bytes.Equal(mutated[:lintHeader[0]], source[:lintHeader[0]]) ||
 			!bytes.Equal(mutated[end:], source[lintEnd:]) {
@@ -264,11 +294,7 @@ func TestCompletenessControlsSelectedByGoLint(t *testing.T) {
 			"job":      "  lint:\n    env:\n      GOFLAGS: " + value + "\n",
 			"step":     "      - name: Test Go workflow trigger selection\n        env:\n          GOFLAGS: " + value + "\n",
 		}
-		mutated := strings.Replace(string(source), anchors[scope], replacements[scope], 1)
-		if mutated == string(source) {
-			t.Fatalf("%s GOFLAGS control did not change the actual workflow", scope)
-		}
-		return []byte(mutated)
+		return replaceCompletenessWorkflowText(t, source, anchors[scope], replacements[scope])
 	}
 	for _, scope := range []string{"workflow", "job", "step"} {
 		t.Run(scope+"-literal-empty-valid", func(t *testing.T) {
@@ -983,7 +1009,7 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 		"assurance":           {"checkout", "build", "custody", "guard", "qualification", "export", "preserved_export", "consent", "reader", "preserved_reader", "browser"},
 		"tools":               {"checkout", "integrity", "tests"},
 		"runtime":             {"checkout", "tests"},
-		"dashboard":           {"checkout", "node", "install", "go", "lint", "build", "chromium", "tests"},
+		"dashboard":           {"checkout", "node", "install", "go", "guard", "lint", "build", "chromium", "tests", "release-media", "no_launch"},
 		"site":                {"checkout", "node", "install", "build", "metadata", "chromium", "tests", "chat-tests"},
 		"examples":            {"checkout", "build", "examples"},
 		"container/image":     {"checkout", "build", "version"},
@@ -1044,7 +1070,7 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 	if !upload {
 		return fmt.Errorf("%s receipt artifact upload is missing", label)
 	}
-	browserSteps := map[string][]string{"assurance": {"browser"}, "dashboard": {"tests"}, "site": {"tests", "chat-tests"}}[family]
+	browserSteps := map[string][]string{"assurance": {"browser"}, "dashboard": {"tests", "release-media"}, "site": {"tests", "chat-tests"}}[family]
 	for _, id := range browserSteps {
 		reported := 0
 		for _, command := range strings.Split(steps[id].Run, "&&") {

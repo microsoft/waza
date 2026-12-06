@@ -196,7 +196,7 @@ test("video: retries, lineage and lifecycle", async ({ browser }) => {
   test.setTimeout(90_000);
   await clip(browser, "v0.41.0-lineage-lifecycle", async (page, captions) => {
     await openRunner(page);
-    await captions.say("waza dashboard --lab: experimental views over your saved results", 3500);
+    await captions.say("waza serve --lab: experimental views over your saved results", 3500);
     await routeLineage(page);
     const { panel, result } = await loadLineage(page);
     await scrollTo(page, panel);
@@ -210,7 +210,7 @@ test("video: retries, lineage and lifecycle", async ({ browser }) => {
     await captions.say("Lifecycle: state, cancellation and deadline per attempt", 3500);
     await lifecycle.evaluate((element) => element.scrollTo({ left: element.scrollWidth, behavior: "smooth" }));
     await captions.say("Plus partial work and advisory retry eligibility", 3500);
-    await captions.say("Sample data from a test fixture. Try it: waza dashboard --lab", 3500);
+    await captions.say("Sample data from a test fixture. Try it: waza serve --lab", 3500);
   });
 });
 
@@ -227,7 +227,7 @@ test("video: checkpoint resume", async ({ browser }) => {
     await captions.say("A finished original is reused, even a failed one, so results stay honest", 5000);
     await page.mouse.wheel(0, 500);
     await captions.say("Zero new engine calls: the original outcome is preserved, not regraded", 4000);
-    await captions.say("Sample data from a test fixture. Try it: waza dashboard --lab", 3500);
+    await captions.say("Sample data from a test fixture. Try it: waza serve --lab", 3500);
   });
 });
 
@@ -245,6 +245,6 @@ test("video: evidence states in aggregates", async ({ browser }) => {
     await captions.say("Each category is present, unavailable, incomplete, redacted or conflicting", 5000);
     await scrollTo(page, result.getByRole("list", { name: "Evidence lineage" }).first());
     await captions.say("Resumed members link to their retained evidence lineage", 4500);
-    await captions.say("Report from a generated test fixture. Try it: waza dashboard --lab", 3500);
+    await captions.say("Report from a generated test fixture. Try it: waza serve --lab", 3500);
   });
 });

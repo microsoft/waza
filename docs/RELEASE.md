@@ -624,6 +624,16 @@ Follow the complete evidence, capture, review, and publication boundaries in
 [`docs/RELEASE-MEDIA.md`](RELEASE-MEDIA.md). The release-media deliverables are
 review-ready drafts, not an announcement or permission to publish.
 
+### Beginner deck refresh
+
+Also perform the every-release beginner-deck check in
+[`.docs/README.md`](../.docs/README.md). This is a separately owned,
+nonblocking learning-material handoff, not a release qualification or
+publication gate. If generator source and `.pptx` regeneration land in
+authorized linked PRs, record the exact generator merge SHA and say explicitly
+that the source-only PR did not regenerate the presentation; the deck owner
+must link the later regenerated and visually checked artifact PR back.
+
 ## Production Integration Assurance (v0.42.0)
 
 Before tagging v0.42.0, validate the versioned production-integration package

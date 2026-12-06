@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,7 +21,8 @@ var siteFilterPaths = []string{
 	"internal/embedded/**", "internal/models/outcome.go", "internal/models/schema_version.go",
 	"internal/runneridentity/testdata/**", "internal/runnerunit/testdata/**", "internal/runnerterminal/testdata/**",
 	"schemas/**", "web/package.json", "web/playwright.config.ts",
-	"web/e2e/screenshots.spec.ts", "web/e2e/release-screenshots.spec.ts", "web/e2e/runner-negotiation.spec.ts",
+	"web/e2e/screenshots.spec.ts", "web/e2e/release-screenshots.spec.ts", "web/e2e/release-media.spec.ts",
+	"web/e2e/runner-negotiation.spec.ts",
 	".github/workflows/site-ci.yml", ".github/workflows/web-ci.yml", ".github/workflows/docker-ci.yml",
 	".github/workflows/release-qualification.yml", ".github/workflows/publish-runner-reference.yml",
 	".github/workflows/verify-runner-reference.yml", ".github/workflows/pages.yml",
@@ -34,7 +36,10 @@ var exampleFilterPaths = []string{
 var sitePushPaths = []string{
 	"site/**", "docs/**", "examples/interop/**", "examples/harbor-run/**", "examples/harbor-export/**",
 	"README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json",
-	"cmd/waza/**", "internal/**", "schemas/**", "go.mod", "go.sum", "Makefile", "web/**",
+	"cmd/waza/**", "internal/**", "schemas/**", "go.mod", "go.sum", "Makefile",
+	"web/package.json", "web/package-lock.json", "web/playwright.config.ts",
+	"web/e2e/screenshots.spec.ts", "web/e2e/release-screenshots.spec.ts", "web/e2e/release-media.spec.ts",
+	"web/e2e/runner-negotiation.spec.ts",
 	".github/workflows/site-ci.yml", ".github/workflows/web-ci.yml", ".github/workflows/docker-ci.yml",
 	".github/workflows/release-qualification.yml", ".github/workflows/publish-runner-reference.yml",
 	".github/workflows/verify-runner-reference.yml", ".github/workflows/pages.yml",
@@ -163,6 +168,15 @@ func TestSiteWorkflowParallelChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, variant := range siteWorkflowLineEndings(source) {
+		t.Run("line-endings="+variant.name, func(t *testing.T) {
+			testSiteWorkflowParallelChecks(t, variant.source)
+		})
+	}
+}
+
+func testSiteWorkflowParallelChecks(t *testing.T, source []byte) {
+	t.Helper()
 	if err := validateSiteWorkflow(source); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +192,8 @@ func TestSiteWorkflowParallelChecks(t *testing.T) {
 		{"site-filter-regression", "              - 'internal/models/outcome.go'\n", ""},
 		{"missing-release-manifest-site", "              - 'extension.yaml'\n", ""},
 		{"missing-dashboard-media-input", "              - 'web/package.json'\n", ""},
+		{"missing-release-media-input", "              - 'web/e2e/release-media.spec.ts'\n", ""},
+		{"near-miss-release-media-input", "              - 'web/e2e/release-media.spec.ts'\n", "              - 'web/e2e/release-media-near-miss.spec.ts'\n"},
 		{"missing-dashboard-workflow-push", "      - '.github/workflows/web-ci.yml'\n", ""},
 		{"broad-dashboard-site-selection", "              - 'web/package.json'\n", "              - 'web/**'\n"},
 		{"missing-push-build", "needs.changes.outputs.site == 'true' || github.event_name == 'push'", "needs.changes.outputs.site == 'true'"},
@@ -196,11 +212,8 @@ func TestSiteWorkflowParallelChecks(t *testing.T) {
 		{"missing-required-check-gate", "    if: ${{ !cancelled() }}\n", ""}, //nolint:misspell // GitHub expression.
 	} {
 		t.Run(mutation.name, func(t *testing.T) {
-			changed := strings.Replace(string(source), mutation.old, mutation.new, 1)
-			if changed == string(source) {
-				t.Fatal("mutation did not alter production site workflow")
-			}
-			if err := validateSiteWorkflow([]byte(changed)); err == nil {
+			changed := replaceSiteWorkflowText(t, source, mutation.old, mutation.new)
+			if err := validateSiteWorkflow(changed); err == nil {
 				t.Fatal("unsafe site workflow mutation was admitted")
 			}
 		})
@@ -218,6 +231,35 @@ func TestSiteWorkflowParallelChecks(t *testing.T) {
 		}
 	}
 	testSiteFilterSelection(t, source)
+}
+
+func siteWorkflowLineEndings(source []byte) []struct {
+	name   string
+	source []byte
+} {
+	lf := strings.ReplaceAll(string(source), "\r\n", "\n")
+	return []struct {
+		name   string
+		source []byte
+	}{
+		{name: "LF", source: []byte(lf)},
+		{name: "CRLF", source: []byte(strings.ReplaceAll(lf, "\n", "\r\n"))},
+	}
+}
+
+func replaceSiteWorkflowText(t *testing.T, source []byte, old, replacement string) []byte {
+	t.Helper()
+	newline := "\n"
+	if bytes.Contains(source, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	old = strings.ReplaceAll(old, "\n", newline)
+	replacement = strings.ReplaceAll(replacement, "\n", newline)
+	changed := bytes.Replace(source, []byte(old), []byte(replacement), 1)
+	if bytes.Equal(changed, source) {
+		t.Fatal("mutation did not alter production site workflow")
+	}
+	return changed
 }
 
 func TestSiteChatEvidenceFailurePropagation(t *testing.T) {
@@ -297,11 +339,15 @@ func testSiteFilterSelection(t *testing.T, source []byte) {
 		{"internal/execution/copilot.go", false, true},
 		{"examples/interop/tasks/example.yaml", false, true},
 		{"web/src/App.tsx", false, true},
+		{"web/e2e/release-media.spec.ts", true, true},
+		{"web/e2e/release-media-near-miss.spec.ts", false, true},
 		{"CHANGELOG.md", true, false},
 		{"extension.yaml", true, false},
 		{"extension.yaml.backup", false, false},
 		{".github/workflows/pages.yml", true, false},
 		{"AGENTS.md", false, false},
+		{".docs/README.md", false, false},
+		{".docs/build_deck.py", false, false},
 		{"site-near-miss/file", false, false},
 	} {
 		for _, event := range []string{"pull_request", "push"} {

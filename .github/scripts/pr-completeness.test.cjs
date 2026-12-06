@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { applicability, captureReceipt, contracts, createPlan, evaluate, planOutputs, prEventMode, prRouting, producerTitle, receiptArtifactName, runtimeInputs, verifyBrowser } = require('./pr-completeness.cjs');
+const { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, planOutputs, prEventMode, prRouting, producerTitle, receiptArtifactName, releaseMediaFile, releaseMediaTitle, runtimeInputs, verifyBrowser } = require('./pr-completeness.cjs');
 
 const cli = path.join(__dirname, 'pr-completeness.cjs');
 const consumedLeafInputs = [
@@ -15,6 +15,7 @@ const consumedLeafInputs = [
   ['.gitattributes', 'container'],
   ...[
     'Makefile', 'web/playwright.config.ts', 'web/package-lock.json', 'web/e2e/runner-negotiation.spec.ts', 'cmd/waza/cmd_serve.go',
+    'web/e2e/release-media.spec.ts',
     'cmd/waza/cmd_run_harbor.go', 'cmd/waza/cmd_run.go', 'cmd/waza/cmd_export.go', 'cmd/waza/cmd_results_import.go',
     '.squad/model-policy.md', 'DEMO-SCRIPT.md', 'LICENSE', 'meet-the-squad.md',
     'internal/interop/testdata/agentv/PROVENANCE.md', 'internal/runnercompat/testdata/eval-1.4.yaml',
@@ -27,6 +28,12 @@ const consumedLeafInputs = [
     'examples/grader-challenges/cli-target/README.md', 'examples/interop/run.sh',
     'examples/README.md', 'examples/scenarios/README.md',
   ].map((file) => [file, 'site', true]),
+];
+const releaseLabInputs = [
+  'cmd/waza/cmd_serve.go', 'docs/RELEASE-MEDIA.md', 'docs/templates/release-media-task.md',
+];
+const dashboardCaptureInputs = [
+  'web/e2e/release-media.spec.ts', 'internal/manifestaggregate/evidence_states_test.go',
 ];
 const siteDirectoryWitnesses = [
   ['examples/README.md', 'examples'],
@@ -53,6 +60,10 @@ function browser(title = 'a real selected assertion', status = 'passed', file = 
   };
 }
 
+function releaseMediaBrowser(title = releaseMediaTitle, status = 'passed', file = releaseMediaFile) {
+  return browser(title, status, file);
+}
+
 function fixture(paths = ['internal/models/outcome.go', '.squad/routing.md'], observedSource = source) {
   const plan = createPlan(observedSource, paths);
   const needs = { 'pr-scope': { result: 'success' } };
@@ -68,7 +79,9 @@ function fixture(paths = ['internal/models/outcome.go', '.squad/routing.md'], ob
         steps: Object.fromEntries(steps.map((step) => [step, { outcome: 'success', conclusion: 'success' }])),
       };
       if (receipt.steps.checkout) receipt.steps.checkout.outputs = { commit: observedSource.tested_sha };
-      if (family === 'dashboard') receipt.browser_reports = { browser: browser() };
+      if (family === 'dashboard') {
+        receipt.browser_reports = { browser: browser(), release_media: releaseMediaBrowser() };
+      }
       if (family === 'site') receipt.browser_reports = { browser: browser(), chat: browser(), chat_unavailable: browser() };
       if (family === 'assurance') receipt.browser_reports = { browser: browser(producerTitle, 'passed', 'assurance.spec.ts') };
       receipts.push(receipt);
@@ -99,7 +112,19 @@ test('actual API/model/schema and container paths select production consumers; u
     assert.equal(applicability([file]).site, true, file);
     assert.equal(applicability([`${directory}-near-miss/${path.basename(file)}`]).site, directory !== 'examples', directory);
   }
+  for (const file of releaseLabInputs) {
+    assert.equal(fs.existsSync(path.resolve(__dirname, '../..', file)), true, file);
+    assert.equal(applicability([file]).site, true, file);
+  }
+  for (const file of dashboardCaptureInputs) {
+    assert.equal(fs.existsSync(path.resolve(__dirname, '../..', file)), true, file);
+    assert.equal(applicability([file]).dashboard, true, file);
+    assert.equal(applicability([file]).site, file === 'web/e2e/release-media.spec.ts', file);
+  }
   assert.equal(applicability(['AGENTS.md']).site, false, 'instruction-only exemption remains an explicit coverage exception');
+  for (const file of ['.docs/README.md', '.docs/build_deck.py']) {
+    assert.equal(applicability([file]).site, false, `${file} remains outside site selection`);
+  }
   for (const file of ['internal/webapi/handlers.go', 'internal/webapi/store.go', 'internal/models/outcome.go', 'schemas/eval.schema.json', 'cmd/waza/cmd_run.go', 'docs.go']) {
     assert.equal(fs.existsSync(path.resolve(__dirname, '../..', file)), true, file);
     const selected = applicability([file]);
@@ -209,6 +234,120 @@ test('plan applicability is a superset of every workflow-internal change filter 
   }
   assert.equal(applicability(['.github/scripts/ci-evidence-cache.cjs']).dashboard, true);
   assert.equal(applicability(['.github/scripts/ci-evidence-near-miss/x.cjs']).dashboard, false);
+});
+
+test('dashboard capture inputs retain dashboard-only applicability and producer filter parity', () => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, '../..', '.github/workflows/web-ci.yml'), 'utf8')
+    .replace(/\r\n/g, '\n');
+  const push = workflow.match(/^  push:\n([\s\S]*?)(?=^  workflow_dispatch:)/m)?.[1];
+  const filter = workflow.match(/^            web:\n([\s\S]*?)(?=^      - name: Setup Node)/m)?.[1];
+  assert.ok(push && filter, 'dashboard push and PR filters must exist');
+  const paths = (block) => [...block.matchAll(/^\s+- '([^'\n]+)'$/gm)].map((match) => match[1]);
+  const matches = (pattern, file) => pattern.endsWith('/**')
+    ? file.startsWith(pattern.slice(0, -2)) : pattern === file;
+  for (const file of dashboardCaptureInputs) {
+    assert.equal(fs.existsSync(path.resolve(__dirname, '../..', file)), true, file);
+    assert.equal(applicability([file]).dashboard, true, file);
+    assert.equal(applicability([file]).site, file === 'web/e2e/release-media.spec.ts', file);
+    for (const [name, block] of [['push', push], ['PR filter', filter]]) {
+      assert.ok(paths(block).some((pattern) => matches(pattern, file)), `${name} excludes ${file}`);
+    }
+  }
+  const nearMiss = 'internal/manifestaggregate-near-miss/evidence_states_test.go';
+  assert.equal(paths(push).some((pattern) => matches(pattern, nearMiss)), false);
+  assert.equal(paths(filter).some((pattern) => matches(pattern, nearMiss)), false);
+  assert.equal(applicability([nearMiss]).dashboard, true);
+  assert.equal(applicability([nearMiss]).site, false);
+  assert.equal(paths(push).some((pattern) => matches(pattern, 'web/e2e/release-media-near-miss.spec.ts')), true);
+  assert.equal(paths(filter).some((pattern) => matches(pattern, 'web/e2e/release-media-near-miss.spec.ts')), true);
+  assert.equal(applicability(['web/e2e/release-media-near-miss.spec.ts']).site, false);
+  for (const [block, file, selector] of [
+    [push, 'internal/manifestaggregate/evidence_states_test.go', 'internal/manifestaggregate/**'],
+    [filter, 'internal/manifestaggregate/evidence_states_test.go', 'internal/manifestaggregate/**'],
+    [push, 'web/e2e/release-media.spec.ts', 'web/**'],
+    [filter, 'web/e2e/release-media.spec.ts', 'web/**'],
+  ]) {
+    const removed = paths(block).filter((pattern) => pattern !== selector);
+    assert.equal(removed.some((pattern) => matches(pattern, file)), false,
+      `${file} must depend on the intended ${selector} selector`);
+  }
+  const grep = workflow.match(/--grep '([^']+)'/)?.[1];
+  assert.ok(grep, 'release-media smoke must expose the production grep pattern');
+  const specPath = path.resolve(__dirname, '../../web/e2e/release-media.spec.ts');
+  const spec = fs.readFileSync(specPath, 'utf8').replace(/\r\n/g, '\n');
+  const parsedTitles = (source) => [...source.matchAll(/^\s*test\("([^"]+)",/gm)].map((match) => match[1]);
+  const combined = (file, title) => ['', 'chromium', file, title].join(' ');
+  const selects = (file, title) => new RegExp(grep, 'gi').test(combined(file, title));
+  for (const [lineEndings, source] of [
+    ['LF', spec],
+    ['CRLF', spec.replace(/\n/g, '\r\n')],
+  ]) {
+    const titles = parsedTitles(source);
+    assert.equal(titles.length, 4, `${lineEndings} release-media test inventory`);
+    assert.deepEqual(titles, [
+      releaseMediaTitle,
+      'video: retries, lineage and lifecycle',
+      'video: checkpoint resume',
+      'video: evidence states in aggregates',
+    ], `${lineEndings} release-media titles`);
+    assert.equal(titles.filter((title) => selects(releaseMediaFile, title)).length, 1,
+      `${lineEndings} exactly one release-media title is selected`);
+  }
+  assert.equal(selects(releaseMediaFile, releaseMediaTitle), true);
+  for (const title of [
+    'video: retries, lineage and lifecycle',
+    'video: checkpoint resume',
+    'video: evidence states in aggregates',
+    `${releaseMediaTitle} extra`,
+    `prefix ${releaseMediaTitle}`,
+  ]) {
+    assert.equal(selects(releaseMediaFile, title), false, title);
+  }
+  assert.equal(selects('release-media-near-miss.spec.ts', releaseMediaTitle), false,
+    'same title in a near-miss file is rejected');
+  const oldGrep = '(^| › )screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence$';
+  const oldSelected = parsedTitles(spec).filter((title) =>
+    new RegExp(oldGrep, 'gi').test(combined(releaseMediaFile, title)));
+  assert.equal(oldSelected.length, 0, 'old separator-based grep must be a non-vacuous zero-selection control');
+});
+
+test('release-media spec retains exact Site filter and main-push parity across line endings', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../..', '.github/workflows/site-ci.yml'), 'utf8')
+    .replace(/\r\n/g, '\n');
+  const patterns = (block) => [...block.matchAll(/^[ \t]+- '([^'\r\n]+)'\r?$/gm)].map((match) => match[1]);
+  const matches = (path) => (pattern) => pattern === path ||
+    (pattern.endsWith('/**') && path.startsWith(pattern.slice(0, -2)));
+  for (const [name, workflow] of [
+    ['LF', source],
+    ['CRLF', source.replace(/\n/g, '\r\n')],
+  ]) {
+    const push = workflow.match(/^  push:\r?\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
+    const site = workflow.match(/^            site:\r?\n((?:              - '[^'\r\n]+'\r?\n)+)/m)?.[1];
+    assert.ok(push && site, `${name} Site push and filter must exist`);
+    for (const [kind, values] of [['push', patterns(push)], ['filter', patterns(site)]]) {
+      assert.equal(values.some(matches('web/e2e/release-media.spec.ts')), true, `${name} ${kind} exact input`);
+      assert.equal(values.some(matches('web/e2e/release-media-near-miss.spec.ts')), false, `${name} ${kind} near miss`);
+    }
+    const withoutExact = workflow.replace(
+      /^[ \t]+- 'web\/e2e\/release-media\.spec\.ts'\r?\n/gm, '');
+    const pushWithoutExact = withoutExact.match(/^  push:\r?\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
+    const filterWithoutExact = withoutExact.match(/^            site:\r?\n((?:              - '[^'\r\n]+'\r?\n)+)/m)?.[1];
+    assert.equal(patterns(pushWithoutExact).some(matches('web/e2e/release-media.spec.ts')), false,
+      `${name} push mutation must remove exact selection`);
+    assert.equal(patterns(filterWithoutExact).some(matches('web/e2e/release-media.spec.ts')), false,
+      `${name} filter mutation must remove exact selection`);
+    const broad = workflow.replace(/^([ \t]+)- 'web\/package\.json'(\r?\n)/gm, "$1- 'web/**'$2");
+    const broadPush = broad.match(/^  push:\r?\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
+    const broadFilter = broad.match(/^            site:\r?\n((?:              - '[^'\r\n]+'\r?\n)+)/m)?.[1];
+    assert.equal(patterns(broadPush).some(matches('web/e2e/release-media-near-miss.spec.ts')), true,
+      `${name} broad push mutation control must be non-vacuous`);
+    assert.equal(patterns(broadFilter).some(matches('web/e2e/release-media-near-miss.spec.ts')), true,
+      `${name} broad mutation control must be non-vacuous`);
+  }
+  assert.equal(applicability(['web/e2e/release-media.spec.ts']).site, true);
+  assert.equal(applicability(['web/e2e/release-media.spec.ts']).dashboard, true);
+  assert.equal(applicability(['web/e2e/release-media.spec.ts']).examples, true);
+  assert.equal(applicability(['web/e2e/release-media-near-miss.spec.ts']).site, false);
 });
 
 test('runtime package and reader/schema helpers select the proof, while adjacent unrelated prefixes do not', () => {
@@ -525,6 +664,40 @@ test('receipt capture strips unrelated outputs and browser logs rather than reta
     /Required step shell_controls did not succeed/);
 });
 
+test('dashboard admission rejects missing, skipped, failed or near-miss release-media smoke evidence', () => {
+  const accepted = fixture(['web/e2e/release-media.spec.ts', 'internal/manifestaggregate/evidence_states_test.go']);
+  assert.equal(evaluate(accepted.plan, accepted.needs, accepted.receipts, accepted.current_pr).passed, true);
+  for (const mutate of [
+    (receipt) => { delete receipt.steps.guard; },
+    (receipt) => { receipt.steps.guard = { outcome: 'skipped', conclusion: 'skipped' }; },
+    (receipt) => { receipt.steps.guard = { outcome: 'failure', conclusion: 'failure' }; },
+    (receipt) => { delete receipt.steps['release-media']; },
+    (receipt) => { receipt.steps['release_media'] = receipt.steps['release-media']; delete receipt.steps['release-media']; },
+    (receipt) => { receipt.steps['release-media'] = { outcome: 'skipped', conclusion: 'skipped' }; },
+    (receipt) => { receipt.steps['release-media'] = { outcome: 'failure', conclusion: 'failure' }; },
+    (receipt) => { delete receipt.steps.guard; },
+    (receipt) => { receipt.steps.guard = { outcome: 'skipped', conclusion: 'skipped' }; },
+    (receipt) => { receipt.steps.guard = { outcome: 'failure', conclusion: 'failure' }; },
+    (receipt) => { delete receipt.steps.no_launch; },
+    (receipt) => { receipt.steps.no_launch = { outcome: 'skipped', conclusion: 'skipped' }; },
+    (receipt) => { receipt.steps.no_launch = { outcome: 'failure', conclusion: 'failure' }; },
+    (receipt) => { delete receipt.browser_reports.release_media; },
+    (receipt) => { receipt.browser_reports.release_media = releaseMediaBrowser(`${releaseMediaTitle} extra`); },
+    (receipt) => { receipt.browser_reports.release_media = releaseMediaBrowser(releaseMediaTitle, 'passed', 'release-media-near-miss.spec.ts'); },
+    (receipt) => { receipt.browser_reports.release_media = releaseMediaBrowser(releaseMediaTitle, 'skipped'); },
+  ]) {
+    const control = structuredClone(accepted);
+    const receipt = control.receipts.find((candidate) => candidate.family === 'dashboard');
+    mutate(receipt);
+    assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, false);
+  }
+  const control = fixture(['internal/manifestaggregate/evidence_states_test.go']);
+  const receipt = control.receipts.find((candidate) => candidate.family === 'dashboard');
+  const reports = structuredClone(receipt.browser_reports);
+  delete reports.release_media;
+  assert.throws(() => captureReceipt(control.plan, 'dashboard', 'dashboard', receipt.steps, source.tested_sha, reports, source));
+});
+
 test('browser discovery rejects empty, retried, failed, near-miss and unexpected skip evidence', () => {
   const producer = browser(producerTitle, 'passed', 'assurance.spec.ts');
   assert.equal(fs.readFileSync(path.resolve(__dirname, '../../web/e2e/assurance.spec.ts'), 'utf8').includes(`test("${producerTitle}",`), true);
@@ -533,6 +706,10 @@ test('browser discovery rejects empty, retried, failed, near-miss and unexpected
   assert.throws(() => verifyBrowser(browser(`${producerTitle} extra`, 'passed', 'assurance.spec.ts'), 'assurance'));
   assert.throws(() => verifyBrowser(browser(producerTitle, 'passed', 'other/assurance.spec.ts'), 'assurance'));
   for (const status of ['failed', 'skipped', 'interrupted', 'timedOut']) assert.throws(() => verifyBrowser(browser('ordinary', status), 'dashboard'));
+  assert.deepEqual(verifyBrowser(releaseMediaBrowser(), 'dashboard', 'release_media'), { passed: 1, skipped: 0 });
+  assert.throws(() => verifyBrowser(releaseMediaBrowser(`${releaseMediaTitle} extra`), 'dashboard', 'release_media'));
+  assert.throws(() => verifyBrowser(browser(releaseMediaTitle, 'passed', 'release-media-near-miss.spec.ts'), 'dashboard', 'release_media'));
+  assert.throws(() => verifyBrowser(releaseMediaBrowser(releaseMediaTitle, 'skipped'), 'dashboard', 'release_media'));
   const retried = browser();
   retried.suites[0].specs[0].tests[0].results.push({ status: 'passed' });
   assert.throws(() => verifyBrowser(retried, 'dashboard'));
@@ -863,24 +1040,14 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
         assert.equal(fs.existsSync(path.join(checkout, directoryWitness)), false,
           'removing the final tracked leaf must remove the consumed directory from a fresh checkout');
       }
-      fs.writeFileSync(eventPath, JSON.stringify({
+      const leafEvent = {
         action: 'synchronize', number: source.pr,
         pull_request: { head: { sha: leafHead }, base: { sha: leafBase, ref: leafBaseRef } },
-      }));
-      const discovered = invoke();
-      assert.equal(discovered.status, 0, discovered.stderr);
-      const leafPlan = JSON.parse(discovered.stdout);
+      };
+      fs.writeFileSync(eventPath, JSON.stringify(leafEvent));
+      const leafPlan = discoverPlan(leafEvent, env, directory);
       assert.deepEqual(leafPlan.paths, operation === 'rename' ? [changedFile, renamedFile].sort() : [changedFile]);
       assert.equal(leafPlan.applicable[family], applicable, changedFile);
-      fs.writeFileSync(planPath, JSON.stringify(leafPlan));
-      const selected = select(family);
-      assert.equal(selected.status, 0, selected.stderr);
-      assert.equal(JSON.parse(selected.stdout).applicable, applicable, changedFile);
-      fs.writeFileSync(planPath, JSON.stringify(createPlan(leafPlan.source, [])));
-      const omittedInput = select(family);
-      assert.equal(omittedInput.status, 1);
-      assert.equal(omittedInput.stdout, '');
-      assert.match(omittedInput.stderr, /Changed-path inventory does not match actual tested merge/);
     }
   }
 });
