@@ -271,6 +271,9 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	} else if enabled {
 		return runLocalCompatibility(cmd, args, runnerunit.NewService(nil))
 	}
+	if err := validateReporters(reporters); err != nil {
+		return err
+	}
 	if err := runIsolationGate(cmd.Context(), isolationRequestPath, isolationHostPath, isolationReportPath, cmd.ErrOrStderr(), append(slices.Clone(args), outputPath, telemetryFilePath())...); err != nil {
 		return err
 	}
@@ -2331,6 +2334,23 @@ func autoUploadOutcomes(cmd *cobra.Command, cfg *projectconfig.ProjectConfig, re
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "☁️  Results uploaded to %s\n", provider)
 		}
 	}
+}
+
+// validateReporters checks --reporter values up front so a typo fails before
+// any (potentially expensive) evaluation runs.
+func validateReporters(specs []string) error {
+	for _, r := range specs {
+		switch {
+		case r == "json":
+		case strings.HasPrefix(r, "junit:"):
+			if strings.TrimPrefix(r, "junit:") == "" {
+				return fmt.Errorf("--reporter junit requires a file path (e.g. junit:results.xml)")
+			}
+		default:
+			return fmt.Errorf("unknown reporter: %s (supported: json, junit:<path>)", r)
+		}
+	}
+	return nil
 }
 
 // writeReporters processes --reporter flags and writes the requested outputs.
