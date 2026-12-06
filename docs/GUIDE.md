@@ -215,9 +215,30 @@ only generated tasks, not evals, fixtures or metadata: use `fixtures/*.yaml`
 instead of `fixtures/*`, which also selects `.gitkeep`. Disabling
 the last eval skill directory does not re-enable ambient discovery.
 Whitespace-only optional `skill` values are absent for scenario discovery and
-do not import workspace-default skills. Scenario `required_skills` validation
-searches only enabled directories; disabled paths, `["*"]` or `none` cannot
-satisfy a required skill. Legacy discovery and validation behavior is unchanged.
+do not import workspace-default skills. Scenario `required_skills` admission
+searches enabled eval-level directories and excludes disabled paths and
+immediate children identified by path or directory name.
+`disabled_skills: ["*"]`, `skill_directories: [none]`, or `--no-skills`
+leaves no eligible paths. Excluding a named child from admission does not prove
+SDK exclusion: Waza can pass its enabled parent without a named
+`DisabledSkills` filter. Legacy admission does not filter named disabled
+entries and skips the check when all skills are disabled. Task overrides can
+change availability after admission; a passing check does not guarantee invocation.
+
+For required-skill admission, a configured directory can hold a direct
+definition or a collection of immediate child skill directories. A direct
+`SKILL.md` takes precedence even when its name does not match; otherwise matching
+direct `.agent.md` files take precedence, and a valid nonmatching direct agent
+does not by itself suppress child discovery. The search skips dot-prefixed
+children, `node_modules`, and `vendor` and does not recurse into grandchildren.
+Names match case-insensitively.
+For a successfully parsed, nonempty `SKILL.md` without a name, the directory
+basename is used; admission trims `.agent.md` names and uses the filename
+without `.agent.md` when the result is empty. Runtime target lookup preserves
+the raw name, so padded names can pass admission without matching the target. See the
+[schema reference](../site/src/content/docs/reference/schema.mdx#required_skills)
+for selection and fallback details.
+
 Scenario generation rejects symlinked parents in the selected output path;
 replace them with physical directories or choose a physical `--output` path.
 Relative output starts at the retained working directory, and absolute output

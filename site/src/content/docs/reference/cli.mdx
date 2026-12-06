@@ -192,7 +192,8 @@ The importer rejects a trial directory whose name differs from its
 When the job deadline expires but the parent run is still active, completed
 trial evidence is imported and saved as partial evidence with an error exit.
 Workspace skill defaults and locked grader expansions are retained across
-export/import, and required skill declarations are checked before execution.
+export/import. Required skill declarations are checked at eval level before
+execution, not against each task override or as proof of invocation.
 Offline preflight recognizes Harbor but leaves installation, static verifier,
 credentials and sandbox readiness unresolved; it does not launch these tools.
 
@@ -262,7 +263,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--no-summary` | | bool | false | Skip combined summary.json for multi-skill runs |
 | `--interpret` | | bool | false | Print optional interpretation with per-trial scoped requirement observations/evidence metadata when present; legacy no-metadata text is unchanged and malformed evidence is withheld. |
 | `--skip-graders` | | bool | false | Skip grading (execution only); grade later with `waza grade` |
-| `--no-skills` | | bool | false | Disable all skill loading for the evaluation |
+| `--no-skills` | | bool | false | Disable all skill loading; scenario required skills cannot be satisfied |
 | `--transcript-dir` | | string | | Save per-task transcript JSON files |
 | `--no-cache` | | bool | false | Explicitly disable result caching |
 | `--keep-workspace` | | bool | false | Preserve temp workspaces after execution for debugging |
@@ -1873,11 +1874,13 @@ The skill directory is copied verbatim; do not put private grader inputs in it.
 Fixture/skill/resource symlinks are unsupported. Sources are never modified,
 and each task gets its own independent fixture copy.
 Task-level skill directories override eval-level directories, including explicit
-empty scenario overrides. Publication reserves a new destination exclusively
-after staging and quarantines the directory under a private random sibling name
-before identity-checked failure cleanup. A competing replacement is preserved.
+empty scenario overrides. Required-skill admission is eval-level and does not
+prove which skills a task can invoke. Publication reserves a new destination
+exclusively after staging and quarantines the directory under a private random
+sibling name before identity-checked failure cleanup. A competing replacement
+is preserved.
 The output parent directory must not be writable by untrusted concurrent processes.
-`skill_directories: [none]` disables skill
+Setting eval-level `config.skill_directories` to `[none]` disables skill
 discovery and copying, including for skill-free control tasks.
 
 `/logs/verifier/reward.json` contains one numeric key per executed grader and

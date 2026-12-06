@@ -2038,11 +2038,6 @@
     },
     {
       "file": "internal/execution/copilot.go",
-      "function": "findSkillDefinitionWithReader",
-      "complexity": 16
-    },
-    {
-      "file": "internal/execution/copilot.go",
       "function": "loadSkillDefinitionWithReader",
       "complexity": 18
     },
