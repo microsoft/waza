@@ -155,14 +155,22 @@ func validateReleaseDashboardProducer(source []byte) error {
 		!reflect.DeepEqual(upload.With, map[string]string{"name": dashboardArtifactName, "path": dashboardArtifactPath, "if-no-files-found": "error"}) {
 		return fmt.Errorf("producer must carry exact manifest digest independently through reusable outputs")
 	}
-	count := 0
-	for _, job := range workflow.Jobs {
+	// build-test produces the published handoff; windows-test compiles a
+	// test-only copy for native Windows tests that is never uploaded.
+	expectedCompilations := map[string]int{"build-test": 1, "windows-test": 1}
+	for name, job := range workflow.Jobs {
+		count := 0
 		for _, step := range job.Steps {
 			count += strings.Count(step.Run, "npm run build")
 		}
+		if count != expectedCompilations[name] {
+			return fmt.Errorf("require exactly %d dashboard compilation in %s, got %d", expectedCompilations[name], name, count)
+		}
 	}
-	if count != 1 {
-		return fmt.Errorf("require exactly one dashboard compilation, got %d", count)
+	for _, step := range workflow.Jobs["windows-test"].Steps {
+		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && strings.Contains(step.With["path"], "release-dashboard") {
+			return fmt.Errorf("windows-test dashboard build must not be published")
+		}
 	}
 	return orderedReleaseSteps(build, []string{"Build Web UI", "Require built dashboard output",
 		"Require clean packaged source", "Pack exact-source dashboard", "Upload exact-source dashboard", "Build Release Binary"})
@@ -190,6 +198,12 @@ func TestReleaseDashboardWorkflowHandoff(t *testing.T) {
 		{"if-no-files-found: error", "if-no-files-found: warn"},
 		{dashboardArtifactName, "release-dashboard-other-source"},
 		{"run: npm ci && npm run build", "run: npm ci && npm run build && npm run build\n"},
+		{"      - name: Install and prove Windows rejecting runtime guard\n",
+			"      - name: Rebuild dashboard\n        working-directory: web\n        run: npm run build\n\n      - name: Install and prove Windows rejecting runtime guard\n"},
+		{"      - name: Install and prove Windows rejecting runtime guard\n",
+			"      - name: Publish Windows dashboard\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          path: ${{ runner.temp }}/release-dashboard\n\n      - name: Install and prove Windows rejecting runtime guard\n"},
+		{"        run: npm ci && npm run build\n\n      - name: Require built dashboard output\n        run: GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check\n\n      - name: Run Go Vet\n",
+			"        run: npm ci\n\n      - name: Require built dashboard output\n        run: GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check\n\n      - name: Run Go Vet\n"},
 	} {
 		changed := strings.Replace(string(producer), mutation.old, mutation.new, 1)
 		if changed == string(producer) {
