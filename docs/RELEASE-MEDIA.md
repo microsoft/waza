@@ -82,15 +82,15 @@ prove which model a host actually ran or establish a benchmark ranking:
 The selection is based on task fit, not a claim that one model is universally
 best: Tess's Copilot Fusion (`hydrafusion`) preference is for repeatable browser/CLI capture,
 editing automation, and export checks; Danny's `hydrafusion` preference fits
-narrative and copy; Rusty's `mai-code-2` review remains the independent technical
-and evidence gate.
+narrative and copy; Rusty's independent technical and evidence gate follows the
+author-aware matrix in [`.squad/model-policy.md`](../.squad/model-policy.md).
 
 | Work | Owner and model preference |
 |---|---|
 | Capture, editing workflow, export checks, and artifact organization | Tess — `hydrafusion` |
 | Hooks, storyboard, narrative, captions, and social-copy drafts | Danny — `hydrafusion` |
-| Independent technical, product-claim, and evidence review | Rusty — `mai-code-2` |
-| Editorial or documentation-style check, only when useful | Saul — `mai-code-2` |
+| Independent technical, product-claim, and evidence review | Rusty — [author-aware matrix](../.squad/model-policy.md) |
+| Editorial or documentation-style check, only when useful | Saul — `mai-code-2`, subject to the MAI-author exception |
 
 Fusion may route to any model family, including MAI, so a review of Fusion
 work discloses that family independence is unproven, following the independence
