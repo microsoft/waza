@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Copilot runtime dependencies** — Go SDK to `2.0.6` and bundled CLI to `1.0.114` (#1229). The bundled CLI is unchanged; SDK 2.0.2 through 2.0.6 add only optional Go APIs and keep protocol 4 negotiation.
+
 ## [0.42.2] - 2026-12-02
 
 Published December 2, 2026 from qualified tag commit `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`.
