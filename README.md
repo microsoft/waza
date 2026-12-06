@@ -2149,7 +2149,10 @@ a target or explicit skill directories, scenarios disable ambient skill loading.
 Disabling the last eval-level directory also leaves target-free discovery disabled.
 Whitespace-only optional `skill` values do not opt into workspace-default or
 ambient discovery. Scenario `required_skills` checks search enabled directories
-only; disabled paths, `["*"]` or `none` cannot satisfy a required skill.
+only; disabled paths, `["*"]` or `none` cannot satisfy a required skill. A
+configured directory without its own `SKILL.md` can contain immediate child
+skill directories, such as `skills/code-analyzer/SKILL.md` with
+`skill_directories: [skills]`.
 An explicit empty task `skill_directories: []` disables discovery for that task;
 `--no-skills` overrides every task. Legacy suites keep their existing defaults.
 Native YAML/JSON parsing checks whether `scenario` is present: null, non-string

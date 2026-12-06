@@ -110,7 +110,7 @@ Another test skill.
 	// skill3 has no SKILL.md
 
 	t.Run("discovers all skills", func(t *testing.T) {
-		discovered, err := discoverSkills([]string{skill1Dir, skill2Dir, skill3Dir})
+		discovered, err := discoverSkills([]string{skill1Dir, skill2Dir, skill3Dir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 2)
 		assert.Contains(t, discovered, "test-skill-1")
@@ -121,14 +121,14 @@ Another test skill.
 
 	t.Run("handles non-existent directory", func(t *testing.T) {
 		nonExistentDir := filepath.Join(tmpDir, "does-not-exist")
-		discovered, err := discoverSkills([]string{skill1Dir, nonExistentDir})
+		discovered, err := discoverSkills([]string{skill1Dir, nonExistentDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "test-skill-1")
 	})
 
 	t.Run("handles empty directory list", func(t *testing.T) {
-		discovered, err := discoverSkills([]string{})
+		discovered, err := discoverSkills([]string{}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 0)
 	})
@@ -318,7 +318,7 @@ You are a security reviewer.
 	require.NoError(t, os.WriteFile(filepath.Join(agentDir, "security-reviewer.agent.md"), []byte(agentContent), 0644))
 
 	t.Run("discovers agent files", func(t *testing.T) {
-		discovered, err := discoverSkills([]string{agentDir})
+		discovered, err := discoverSkills([]string{agentDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "security-reviewer")
@@ -338,7 +338,7 @@ Skill body.
 		require.NoError(t, os.WriteFile(filepath.Join(bothDir, "SKILL.md"), []byte(skillContent), 0644))
 		require.NoError(t, os.WriteFile(filepath.Join(bothDir, "my.agent.md"), []byte(agentContent), 0644))
 
-		discovered, err := discoverSkills([]string{bothDir})
+		discovered, err := discoverSkills([]string{bothDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "skill-wins")
@@ -356,7 +356,7 @@ Body only.
 `
 		require.NoError(t, os.WriteFile(filepath.Join(noNameDir, "fallback.agent.md"), []byte(noNameContent), 0644))
 
-		discovered, err := discoverSkills([]string{noNameDir})
+		discovered, err := discoverSkills([]string{noNameDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "fallback")
@@ -401,4 +401,59 @@ Body.
 		_, err := parseAgentName(filepath.Join(tmpDir, "nope.agent.md"))
 		require.Error(t, err)
 	})
+}
+
+func TestRequiredSkillDiscoveryFromCollection(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill := func(relativeDir, name string) {
+		t.Helper()
+		skillDir := filepath.Join(dir, relativeDir)
+		require.NoError(t, os.MkdirAll(skillDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"),
+			[]byte("---\nname: "+name+"\ndescription: Test skill\n---\nBody\n"), 0o600))
+	}
+	writeSkill("collection/folder", "example-skill")
+	writeSkill("collection/category/deeper", "deep-skill")
+	writeSkill("collection/.hidden", "hidden-skill")
+	writeSkill("collection/node_modules", "dependency-skill")
+	writeSkill("collection/vendor", "vendored-skill")
+	writeSkill("direct", "explicit-skill")
+	writeSkill("direct/child", "shadowed-skill")
+
+	tests := []struct {
+		name, path, required, disabled string
+		found                          bool
+	}{
+		{name: "collection", path: "collection", required: "example-skill", found: true},
+		{name: "explicit child", path: "collection/folder", required: "example-skill", found: true},
+		{name: "exact name", path: "collection", required: "Example-Skill"},
+		{name: "one level only", path: "collection", required: "deep-skill"},
+		{name: "hidden", path: "collection", required: "hidden-skill"},
+		{name: "node modules", path: "collection", required: "dependency-skill"},
+		{name: "vendor", path: "collection", required: "vendored-skill"},
+		{name: "direct skill", path: "direct", required: "explicit-skill", found: true},
+		{name: "direct skill takes priority", path: "direct", required: "shadowed-skill"},
+		{name: "disabled child basename", path: "collection", required: "example-skill", disabled: "folder"},
+		{name: "disabled child path", path: "collection", required: "example-skill", disabled: filepath.Join("collection", "folder")},
+		{name: "disabled child absolute path", path: "collection", required: "example-skill", disabled: filepath.ToSlash(filepath.Join(dir, "collection", "folder"))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := &models.EvalSpec{Scenario: "collection", Config: models.Config{
+				SkillPaths: []string{tt.path}, RequiredSkills: []string{tt.required},
+			}}
+			if tt.disabled != "" {
+				spec.Config.DisabledSkills = []string{tt.disabled}
+			}
+			runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), nil)
+			for _, err := range []error{runner.validateRequiredSkills(), ValidateRequiredSkillConfiguration(spec, dir)} {
+				if tt.found {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, "required skills not found:")
+					require.ErrorContains(t, err, "  - "+tt.required+"\n")
+				}
+			}
+		})
+	}
 }

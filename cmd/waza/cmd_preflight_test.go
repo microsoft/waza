@@ -550,6 +550,260 @@ tasks: [task.yaml]
 	}
 }
 
+func TestPreflightAndRunRequiredSkillsPreserveDirectDefinitions(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		definition string
+		required   string
+		second     bool
+		malformed  bool
+		childSkill bool
+		missing    bool
+	}{
+		{name: "direct agent with nonregular child", definition: "first.agent.md", required: "first"},
+		{name: "direct skill with nonregular child", definition: "SKILL.md", required: "first"},
+		{name: "first direct agent", definition: "first.agent.md", required: "first", second: true},
+		{name: "valid direct agent allows child fallback", definition: "first.agent.md", required: "child", childSkill: true},
+		{name: "valid direct skill blocks child fallback", definition: "SKILL.md", required: "child", childSkill: true, missing: true},
+		{name: "later direct agent is not selected", definition: "first.agent.md", required: "later", second: true, missing: true},
+		{name: "invalid selected agent", definition: "first.agent.md", required: "first", malformed: true},
+		{name: "invalid selected skill", definition: "SKILL.md", required: "first", malformed: true},
+		{name: "invalid direct agent blocks child fallback", definition: "first.agent.md", required: "child", malformed: true, childSkill: true},
+		{name: "invalid direct skill blocks child fallback", definition: "SKILL.md", required: "child", malformed: true, childSkill: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, validateCLIIsolation(dir))
+			definitions := filepath.Join(dir, "definitions")
+			childDefinition := filepath.Join(definitions, "child", "SKILL.md")
+			require.NoError(t, os.MkdirAll(definitions, 0o700))
+			if tc.childSkill {
+				require.NoError(t, os.MkdirAll(filepath.Dir(childDefinition), 0o700))
+				require.NoError(t, os.WriteFile(childDefinition,
+					[]byte("---\nname: child\ndescription: Valid child\n---\nBody\n"), 0o600))
+			} else if !tc.malformed && !tc.missing {
+				require.NoError(t, os.MkdirAll(childDefinition, 0o700))
+				info, err := os.Lstat(childDefinition)
+				require.NoError(t, err)
+				require.True(t, info.IsDir(), "the unselected child definition must be nonregular")
+			}
+
+			content := "---\nname: first\ndescription: Direct definition\n---\nBody\n"
+			if tc.malformed {
+				content = "---\nname: [invalid\n---\nBody\n"
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(definitions, tc.definition), []byte(content), 0o600))
+			if tc.second {
+				require.NoError(t, os.WriteFile(filepath.Join(definitions, "later.agent.md"),
+					[]byte("---\nname: later\ndescription: Later agent\n---\nBody\n"), 0o600))
+				entries, err := os.ReadDir(definitions)
+				require.NoError(t, err)
+				var agents []string
+				for _, entry := range entries {
+					if strings.HasSuffix(entry.Name(), ".agent.md") {
+						agents = append(agents, entry.Name())
+					}
+				}
+				require.Equal(t, []string{"first.agent.md", "later.agent.md"}, agents)
+			}
+			expect := requiredSkillCLIExpectation{required: tc.required, directory: "definitions"}
+			if tc.malformed || tc.missing {
+				expect.preflightError = "required skills not found:\n  - " + tc.required + "\n"
+				expect.runError = expect.preflightError
+			}
+			checkRequiredSkillCLI(t, dir, expect)
+		})
+	}
+}
+
+func TestPreflightAndRunRequiredSkillsFromCollection(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		explicit    bool
+		linked      bool
+		missing     bool
+		disabled    bool
+		nonregular  bool
+		metadataErr bool
+	}{
+		{name: "collection"},
+		{name: "explicit child", explicit: true},
+		{name: "linked child definition", linked: true},
+		{name: "explicit linked child definition", explicit: true, linked: true},
+		{name: "missing skill", missing: true},
+		{name: "disabled child", disabled: true},
+		{name: "nonregular child", nonregular: true},
+		{name: "child metadata error", metadataErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, validateCLIIsolation(dir))
+			child := filepath.Join(dir, "collection", "child")
+			require.NoError(t, os.MkdirAll(child, 0o700))
+			definition := filepath.Join(child, "SKILL.md")
+			content := []byte("---\nname: wanted\ndescription: Required skill\n---\nBody\n")
+			if tc.linked {
+				target := filepath.Join(dir, "definition.md")
+				require.NoError(t, os.WriteFile(target, content, 0o600))
+				scenarioDirectoryLink(t, target, definition)
+				info, err := os.Lstat(definition)
+				require.NoError(t, err)
+				require.NotZero(t, info.Mode()&os.ModeSymlink)
+			} else {
+				require.NoError(t, os.WriteFile(definition, content, 0o600))
+			}
+			expect := requiredSkillCLIExpectation{required: "wanted", directory: "collection"}
+			if tc.explicit {
+				expect.directory = "collection/child"
+			}
+			if tc.missing {
+				expect.required = "missing"
+			}
+			if tc.disabled {
+				expect.disabled = "child"
+			}
+			if tc.missing || tc.disabled {
+				expect.preflightError = "required skills not found:\n  - " + expect.required + "\n"
+				expect.runError = expect.preflightError
+			}
+			if tc.nonregular || tc.metadataErr {
+				other := filepath.Join(dir, "collection", "other", "SKILL.md")
+				require.NoError(t, os.MkdirAll(filepath.Dir(other), 0o700))
+				if tc.nonregular {
+					require.NoError(t, os.Mkdir(other, 0o700))
+					expect.preflightError = fmt.Sprintf("skill definition %q is not a regular file", other)
+				} else {
+					scenarioDirectoryLink(t, "SKILL.md", other)
+					_, err := os.Stat(other)
+					require.Error(t, err, "fixture must produce a metadata error other than absence")
+					require.NotErrorIs(t, err, os.ErrNotExist)
+					expect.preflightError = fmt.Sprintf("reading skill definition %q", other)
+				}
+			}
+			checkRequiredSkillCLI(t, dir, expect)
+		})
+	}
+}
+
+func TestPreflightAndRunRequiredSkillsRejectParentMetadataError(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, validateCLIIsolation(dir))
+	collection := filepath.Join(dir, "collection")
+	child := filepath.Join(collection, "child")
+	require.NoError(t, os.MkdirAll(child, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(child, "SKILL.md"),
+		[]byte("---\nname: wanted\ndescription: Valid child\n---\nBody\n"), 0o600))
+	parent := filepath.Join(collection, "SKILL.md")
+	scenarioDirectoryLink(t, "SKILL.md", parent)
+	_, err := os.Stat(parent)
+	require.Error(t, err, "the higher-priority parent must fail metadata inspection")
+	require.NotErrorIs(t, err, os.ErrNotExist)
+
+	checkRequiredSkillCLI(t, dir, requiredSkillCLIExpectation{
+		required: "wanted", directory: "collection",
+		preflightError: fmt.Sprintf("reading skill definition %q", parent),
+		runError:       "required skills not found:\n  - wanted\n",
+	})
+}
+
+type requiredSkillCLIExpectation struct {
+	required, directory, disabled string
+	preflightError, runError      string
+}
+
+func checkRequiredSkillCLI(t *testing.T, dir string, expect requiredSkillCLIExpectation) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "fixtures"), 0o700))
+	evalPath := filepath.Join(dir, "eval.yaml")
+	disabled := ""
+	if expect.disabled != "" {
+		disabled = fmt.Sprintf("  disabled_skills: [%q]\n", expect.disabled)
+	}
+	require.NoError(t, os.WriteFile(evalPath, []byte(fmt.Sprintf(`schemaVersion: "1.4"
+name: direct-definitions
+skill: %s
+version: "1.0"
+config:
+  executor: mock
+  model: harness
+  trials_per_task: 1
+  timeout_seconds: 10
+  skill_directories: [%q]
+  required_skills: [%s]
+%smetrics: [{name: accuracy, weight: 1, threshold: 0.8}]
+tasks: [task.yaml]
+`, expect.required, expect.directory, expect.required, disabled)), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"),
+		[]byte("id: task\nname: Task\ninputs: {prompt: ready}\n"), 0o600))
+
+	out, preflightErr := initCIShell(t, dir, `waza preflight eval.yaml --format json > preflight.json`,
+		map[string]string{"WAZA_INIT_CI_MODE": "reject"})
+	data, err := os.ReadFile(filepath.Join(dir, "preflight.json"))
+	require.NoError(t, err, out)
+	var report preflight.Report
+	require.NoError(t, json.Unmarshal(data, &report), "%s\n%s", out, data)
+	require.Equal(t, "eval.yaml", report.Source)
+	require.Equal(t, "mock", report.Executor)
+	require.Len(t, report.Tasks, 1)
+	require.Equal(t, "task", report.Tasks[0].ID)
+	require.NoFileExists(t, filepath.Join(dir, "runtime-invoked"), "preflight must remain offline")
+
+	var requiredDiagnostics []preflight.Diagnostic
+	for _, diagnostic := range report.Diagnostics {
+		if diagnostic.Code == "skill.required" {
+			requiredDiagnostics = append(requiredDiagnostics, diagnostic)
+		}
+		if expect.preflightError == "" {
+			require.NotEqual(t, preflight.Invalid, diagnostic.State, "%+v", diagnostic)
+		}
+	}
+	if expect.preflightError == "" {
+		require.NoError(t, preflightErr, "%s\n%s", out, data)
+		require.Empty(t, requiredDiagnostics)
+	} else {
+		require.Error(t, preflightErr, "%s\n%s", out, data)
+		require.Len(t, requiredDiagnostics, 1)
+		require.Equal(t, preflight.Invalid, requiredDiagnostics[0].State)
+		require.Contains(t, requiredDiagnostics[0].Message, expect.preflightError)
+	}
+
+	runOut, runErr := initCIShell(t, dir, `waza run eval.yaml --output results.json`,
+		map[string]string{"WAZA_INIT_CI_MODE": "record-skills"})
+	resultPath := filepath.Join(dir, "results.json")
+	if expect.runError != "" {
+		require.Error(t, runErr, runOut)
+		require.Contains(t, runOut, expect.runError)
+		require.NoFileExists(t, resultPath, "rejected definitions must not produce a success artifact")
+		require.NoFileExists(t, filepath.Join(dir, "session-skill-paths"), "validation must precede task execution")
+		return
+	}
+	require.NoError(t, runErr, runOut)
+	data, err = os.ReadFile(resultPath)
+	require.NoError(t, err, runOut)
+	var outcome models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(data, &outcome), string(data))
+	require.Equal(t, "direct-definitions", outcome.BenchName)
+	require.Equal(t, expect.required, outcome.SkillTested)
+	require.Equal(t, "mock", outcome.Setup.EngineType)
+	require.Equal(t, 1, outcome.Digest.TotalTests)
+	require.Equal(t, 1, outcome.Digest.Succeeded)
+	require.Zero(t, outcome.Digest.Failed)
+	require.Zero(t, outcome.Digest.Errors)
+	require.Zero(t, outcome.Digest.Skipped)
+	require.Len(t, outcome.TestOutcomes, 1)
+	task := outcome.TestOutcomes[0]
+	require.Equal(t, "task", task.TestID)
+	require.Equal(t, models.StatusPassed, task.Status)
+	require.False(t, task.Cached)
+	require.Len(t, task.Runs, 1)
+	require.Equal(t, models.StatusPassed, task.Runs[0].Status)
+	require.Empty(t, task.Runs[0].ErrorMsg)
+	require.NotEmpty(t, task.Runs[0].FinalOutput)
+	paths, err := os.ReadFile(filepath.Join(dir, "session-skill-paths"))
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, expect.directory)+"\n", strings.ReplaceAll(string(paths), "\r\n", "\n"))
+}
+
 func TestPreflightWorkspaceSkillsDirOverridesRequiredSkills(t *testing.T) {
 	const skill = "---\nname: %s\ndescription: Local skill\n---\n# %s\n"
 	const eval = `schemaVersion: "1.4"

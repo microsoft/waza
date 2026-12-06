@@ -25,12 +25,14 @@ func TestPreflightWorkspaceRequiredSkillDefinitionsAreRegular(t *testing.T) {
 		configured bool
 		override   bool
 		explicit   bool
+		collection bool
 	}{
 		{name: "implicit skill", definition: "SKILL.md", skillsRoot: "skills"},
 		{name: "configured skill", definition: "SKILL.md", skillsRoot: "configured-skills", configured: true},
 		{name: "overridden skill", definition: "SKILL.md", skillsRoot: "selected-skills", override: true},
 		{name: "explicit skill", definition: "SKILL.md", skillsRoot: "skills", explicit: true},
 		{name: "explicit agent", definition: "helper.agent.md", skillsRoot: "skills", explicit: true},
+		{name: "explicit collection", definition: "SKILL.md", skillsRoot: "extra", explicit: true, collection: true},
 	} {
 		for _, fifo := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/fifo=%t", tc.name, fifo), func(t *testing.T) {
@@ -46,7 +48,7 @@ func TestPreflightWorkspaceRequiredSkillDefinitionsAreRegular(t *testing.T) {
 				require.NoError(t, os.MkdirAll(reviewed, 0o700))
 				require.NoError(t, os.WriteFile(filepath.Join(reviewed, "SKILL.md"), []byte("---\nname: reviewed\ndescription: Valid\n---\n"), 0o600))
 				other := filepath.Join(dir, tc.skillsRoot, "other")
-				if tc.explicit {
+				if tc.explicit && !tc.collection {
 					other = filepath.Join(dir, "extra", "other")
 				}
 				require.NoError(t, os.MkdirAll(other, 0o700))
@@ -65,7 +67,9 @@ func TestPreflightWorkspaceRequiredSkillDefinitionsAreRegular(t *testing.T) {
 				require.NoError(t, err)
 				before := string(data)
 				extra := ", required_skills: [reviewed]"
-				if tc.explicit {
+				if tc.collection {
+					extra += ", skill_directories: [../../" + tc.skillsRoot + "]"
+				} else if tc.explicit {
 					extra += ", skill_directories: [../../skills/reviewed, ../../extra/other]"
 				}
 				after := strings.Replace(before, "timeout_seconds: 5}", "timeout_seconds: 5"+extra+"}", 1)
