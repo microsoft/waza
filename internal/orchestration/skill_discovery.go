@@ -70,7 +70,10 @@ func (d *skillDiscovery) discoverDirectory(dir string) error {
 func (d *skillDiscovery) discoverDirectSkill(dir string) (bool, error) {
 	path := filepath.Join(dir, "SKILL.md")
 	if _, err := os.Stat(path); err != nil {
-		return false, nil
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return true, d.report(path, "skill", &definitionReadError{path: path, err: err})
 	}
 	name, err := parseSkillNameWithReader(path, d.readFile)
 	if err != nil {

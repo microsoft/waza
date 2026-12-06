@@ -685,6 +685,27 @@ func TestPreflightAndRunRequiredSkillsFromCollection(t *testing.T) {
 	}
 }
 
+func TestPreflightAndRunRequiredSkillsRejectParentMetadataError(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, validateCLIIsolation(dir))
+	collection := filepath.Join(dir, "collection")
+	child := filepath.Join(collection, "child")
+	require.NoError(t, os.MkdirAll(child, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(child, "SKILL.md"),
+		[]byte("---\nname: wanted\ndescription: Valid child\n---\nBody\n"), 0o600))
+	parent := filepath.Join(collection, "SKILL.md")
+	scenarioDirectoryLink(t, "SKILL.md", parent)
+	_, err := os.Stat(parent)
+	require.Error(t, err, "the higher-priority parent must fail metadata inspection")
+	require.NotErrorIs(t, err, os.ErrNotExist)
+
+	checkRequiredSkillCLI(t, dir, requiredSkillCLIExpectation{
+		required: "wanted", directory: "collection",
+		preflightError: fmt.Sprintf("reading skill definition %q", parent),
+		runError:       "required skills not found:\n  - wanted\n",
+	})
+}
+
 type requiredSkillCLIExpectation struct {
 	required, directory, disabled string
 	preflightError, runError      string
