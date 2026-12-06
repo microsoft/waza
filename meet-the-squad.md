@@ -28,18 +28,19 @@ Historical decisions and member records remain intact.
 [Governance](.squad/governance.md) gives each task one accountable owner and a
 bounded independent gate. [Model policy](.squad/model-policy.md) assigns Copilot Fusion
 (`hydrafusion`, or `hydrafusion-max` for Rusty and Turk) to authoring roles,
-`mai-code-2-flash` to Scribe and Ralph, and pins review passes to MAI Code 2
-(`mai-code-2`). Fusion may route to any family, so reviews disclose that family
-independence is unproven rather than claiming it. The config does not
+`mai-code-2-flash` to Scribe and Ralph, and selects reviews through its
+author-aware matrix. Fusion may route to any family, so reviews disclose that
+family independence is unproven rather than claiming it. The config does not
 override a host that cannot select per-agent models or grant access to a model.
 Danny drafts announcements; publishing still requires explicit approval.
 
 Every release has a [gated media task](docs/RELEASE-MEDIA.md), created or reused
 at a manual release-checklist checkpoint. Tess uses `hydrafusion` for capture and
 exports; Danny uses `hydrafusion` for narrative and copy; independent technical
-review uses `mai-code-2`. Actual footage waits for verified readiness. These
-are role-fit preferences, not proof of runtime enforcement or benchmark rankings;
-the process neither auto-creates issues nor authorizes publication.
+review follows the [author-aware matrix](.squad/model-policy.md). Actual footage
+waits for verified readiness. These are role-fit preferences, not proof of
+runtime enforcement or benchmark rankings; the process neither auto-creates
+issues nor authorizes publication.
 
 ## Verify the installation
 
