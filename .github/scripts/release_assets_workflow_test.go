@@ -168,12 +168,44 @@ func validateReleaseDashboardProducer(source []byte) error {
 		}
 	}
 	for _, step := range workflow.Jobs["windows-test"].Steps {
-		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && strings.Contains(step.With["path"], "release-dashboard") {
-			return fmt.Errorf("windows-test dashboard build must not be published")
+		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && step.With["path"] != "coverage.txt.evidence.json" {
+			return fmt.Errorf("windows-test may upload only its Go execution evidence, got %q", step.With["path"])
 		}
 	}
 	return orderedReleaseSteps(build, []string{"Build Web UI", "Require built dashboard output",
 		"Require clean packaged source", "Pack exact-source dashboard", "Upload exact-source dashboard", "Build Release Binary"})
+}
+
+func TestReleaseDashboardCompilationScope(t *testing.T) {
+	producer := readReleaseWorkflow(t, "release-validation.yml")
+	if err := validateReleaseDashboardProducer(producer); err != nil {
+		t.Fatal(err)
+	}
+	extraBuild := func(anchor string) string {
+		return "      - name: Rebuild dashboard\n        working-directory: web\n        run: npm run build\n\n" + anchor
+	}
+	upload := func(path, anchor string) string {
+		return "      - name: Publish extra artifact\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          path: " + path + "\n\n" + anchor
+	}
+	linuxAnchor := "      - name: Require clean packaged source\n"
+	windowsAnchor := "      - name: Install and prove Windows rejecting runtime guard\n"
+	lintAnchor := "      - name: Install golangci-lint\n"
+	for _, mutation := range []struct{ old, new, want string }{
+		{linuxAnchor, extraBuild(linuxAnchor), "exactly 1 dashboard compilation in build-test, got 2"},
+		{windowsAnchor, extraBuild(windowsAnchor), "exactly 1 dashboard compilation in windows-test, got 2"},
+		{lintAnchor, extraBuild(lintAnchor), "exactly 0 dashboard compilation in lint, got 1"},
+		{windowsAnchor, upload("web/dist", windowsAnchor), `windows-test may upload only its Go execution evidence, got "web/dist"`},
+		{windowsAnchor, upload("${{ runner.temp }}/release-dashboard", windowsAnchor), "windows-test may upload only its Go execution evidence"},
+	} {
+		changed := strings.Replace(string(producer), mutation.old, mutation.new, 1)
+		if changed == string(producer) {
+			t.Fatalf("mutation did not change source: %q", mutation.old)
+		}
+		err := validateReleaseDashboardProducer([]byte(changed))
+		if err == nil || !strings.Contains(err.Error(), mutation.want) {
+			t.Fatalf("mutation %q: want error containing %q, got %v", mutation.want, mutation.want, err)
+		}
+	}
 }
 
 func TestReleaseDashboardWorkflowHandoff(t *testing.T) {
@@ -198,10 +230,6 @@ func TestReleaseDashboardWorkflowHandoff(t *testing.T) {
 		{"if-no-files-found: error", "if-no-files-found: warn"},
 		{dashboardArtifactName, "release-dashboard-other-source"},
 		{"run: npm ci && npm run build", "run: npm ci && npm run build && npm run build\n"},
-		{"      - name: Install and prove Windows rejecting runtime guard\n",
-			"      - name: Rebuild dashboard\n        working-directory: web\n        run: npm run build\n\n      - name: Install and prove Windows rejecting runtime guard\n"},
-		{"      - name: Install and prove Windows rejecting runtime guard\n",
-			"      - name: Publish Windows dashboard\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          path: ${{ runner.temp }}/release-dashboard\n\n      - name: Install and prove Windows rejecting runtime guard\n"},
 		{"        run: npm ci && npm run build\n\n      - name: Require built dashboard output\n        run: GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check\n\n      - name: Run Go Vet\n",
 			"        run: npm ci\n\n      - name: Require built dashboard output\n        run: GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check\n\n      - name: Run Go Vet\n"},
 	} {
