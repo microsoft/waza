@@ -28,9 +28,7 @@ func TestRequiredSkillDiscoverySelectsRuntimeAndOfflineReaders(t *testing.T) {
 				require.NoError(t, os.Mkdir(path, 0o700))
 			} else {
 				require.NoError(t, os.Mkdir(filepath.Join(bad, "directory"), 0o700))
-				if err := os.Symlink("directory", path); err != nil {
-					t.Skipf("symlink unavailable: %v", err)
-				}
+				symlinkRequiredDefinition(t, "directory", path)
 			}
 			parse := parseSkillName
 			if filename != "SKILL.md" {
@@ -55,7 +53,8 @@ func TestRequiredSkillDiscoverySelectsRuntimeAndOfflineReaders(t *testing.T) {
 			require.NoError(t, runtimeErr, "runtime discovery still warns and skips unreadable definitions")
 			warningBytes, err := os.ReadFile(warnings.Name())
 			require.NoError(t, err)
-			require.Contains(t, string(warningBytes), pathErr.Error(), "the production caller must retain the runtime reader's warning")
+			require.Contains(t, string(warningBytes), fmt.Sprintf("%q", path))
+			require.Contains(t, string(warningBytes), "not a regular file")
 			err = ValidateRequiredSkillConfiguration(spec, dir)
 			var readErr *definitionReadError
 			require.ErrorAs(t, err, &readErr)
@@ -110,7 +109,7 @@ Another test skill.
 	// skill3 has no SKILL.md
 
 	t.Run("discovers all skills", func(t *testing.T) {
-		discovered, err := discoverSkills([]string{skill1Dir, skill2Dir, skill3Dir})
+		discovered, err := discoverSkills([]string{skill1Dir, skill2Dir, skill3Dir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 2)
 		assert.Contains(t, discovered, "test-skill-1")
@@ -121,14 +120,14 @@ Another test skill.
 
 	t.Run("handles non-existent directory", func(t *testing.T) {
 		nonExistentDir := filepath.Join(tmpDir, "does-not-exist")
-		discovered, err := discoverSkills([]string{skill1Dir, nonExistentDir})
+		discovered, err := discoverSkills([]string{skill1Dir, nonExistentDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "test-skill-1")
 	})
 
 	t.Run("handles empty directory list", func(t *testing.T) {
-		discovered, err := discoverSkills([]string{})
+		discovered, err := discoverSkills([]string{}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 0)
 	})
@@ -318,7 +317,7 @@ You are a security reviewer.
 	require.NoError(t, os.WriteFile(filepath.Join(agentDir, "security-reviewer.agent.md"), []byte(agentContent), 0644))
 
 	t.Run("discovers agent files", func(t *testing.T) {
-		discovered, err := discoverSkills([]string{agentDir})
+		discovered, err := discoverSkills([]string{agentDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "security-reviewer")
@@ -338,7 +337,7 @@ Skill body.
 		require.NoError(t, os.WriteFile(filepath.Join(bothDir, "SKILL.md"), []byte(skillContent), 0644))
 		require.NoError(t, os.WriteFile(filepath.Join(bothDir, "my.agent.md"), []byte(agentContent), 0644))
 
-		discovered, err := discoverSkills([]string{bothDir})
+		discovered, err := discoverSkills([]string{bothDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "skill-wins")
@@ -356,7 +355,7 @@ Body only.
 `
 		require.NoError(t, os.WriteFile(filepath.Join(noNameDir, "fallback.agent.md"), []byte(noNameContent), 0644))
 
-		discovered, err := discoverSkills([]string{noNameDir})
+		discovered, err := discoverSkills([]string{noNameDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "fallback")

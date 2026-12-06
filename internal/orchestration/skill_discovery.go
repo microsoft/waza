@@ -11,66 +11,138 @@ import (
 	"github.com/microsoft/waza/internal/workspace"
 )
 
-// discoverSkills scans the provided directories for SKILL.md and .agent.md
-// files and returns a map of skill/agent names to their file paths.
-// SKILL.md takes priority over .agent.md when both exist in the same directory.
-func discoverSkills(directories []string) (map[string]string, error) {
-	return discoverSkillsWithReporter(directories, os.ReadFile, func(path string, err error) {
-		fmt.Fprintf(os.Stderr, "warning: failed to parse %s: %v\n", path, err)
+func discoverSkills(directories []string, skipChild func(string) bool) (map[string]string, error) {
+	return discoverSkillsWithReporter(directories, skipChild, readSkillDefinition, func(path string, err error) {
+		var readErr *definitionReadError
+		if errors.As(err, &readErr) {
+			fmt.Fprintf(os.Stderr, "warning: %v\n", readErr)
+			return
+		}
+		fmt.Fprintf(os.Stderr, "warning: skipping malformed skill definition %s\n", path)
 	})
 }
 
-func discoverSkillsWithReporter(directories []string, readFile func(string) ([]byte, error), warn func(string, error)) (map[string]string, error) {
-	discovered := make(map[string]string)
+type skillDiscovery struct {
+	discovered map[string]string
+	skipChild  func(string) bool
+	readFile   func(string) ([]byte, error)
+	warn       func(string, error)
+}
 
-	for _, dir := range directories {
-		// Check if directory exists
-		if _, err := os.Stat(dir); os.IsNotExist(err) {
+func discoverSkillsWithReporter(directories []string, skipChild func(string) bool, readFile func(string) ([]byte, error), warn func(string, error)) (map[string]string, error) {
+	scan := skillDiscovery{
+		discovered: make(map[string]string),
+		skipChild:  skipChild,
+		readFile:   readFile,
+		warn:       warn,
+	}
+	if err := skill.WalkDirectories(directories, scan.visit); err != nil {
+		return nil, err
+	}
+	return scan.discovered, nil
+}
+
+func (d *skillDiscovery) visit(dir string, child bool) (skill.WalkAction, error) {
+	if child && d.skipChild != nil && d.skipChild(dir) {
+		return skill.WalkSkipChildren, nil
+	}
+	path := filepath.Join(dir, "SKILL.md")
+	present, err := regularDefinition(path)
+	if err != nil {
+		return d.report(path, err)
+	}
+	if !present {
+		return d.agents(dir)
+	}
+	name, err := parseSkillNameWithReader(path, d.readFile)
+	if err != nil {
+		return d.report(path, err)
+	}
+	if name == "" {
+		name = filepath.Base(dir)
+	}
+	if name != "" {
+		d.discovered[name] = path
+	}
+	return skill.AfterDefinition(path), nil
+}
+
+func (d *skillDiscovery) agents(dir string) (skill.WalkAction, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return skill.WalkSkipChildren, nil
+	}
+	if err != nil {
+		return d.report(dir, &definitionReadError{path: dir, err: err})
+	}
+	var lastAgent string
+	hadAgentError := false
+	for _, entry := range entries {
+		if entry.IsDir() || !skill.IsAgentFile(entry.Name()) {
 			continue
 		}
-
-		// Look for SKILL.md first (takes priority)
-		skillPath := filepath.Join(dir, "SKILL.md")
-		if _, err := os.Stat(skillPath); err == nil {
-			skillName, err := parseSkillNameWithReader(skillPath, readFile)
-			if err != nil {
-				if warn == nil {
-					return nil, fmt.Errorf("parsing skill definition: %w", err)
-				}
-				warn(skillPath, err)
-				continue
-			}
-			if skillName != "" {
-				discovered[skillName] = skillPath
-			}
-			continue
-		}
-
-		// Look for .agent.md files
-		entries, err := os.ReadDir(dir)
+		path := filepath.Join(dir, entry.Name())
+		present, err := regularDefinition(path)
 		if err != nil {
+			if _, reportErr := d.report(path, err); reportErr != nil {
+				return skill.WalkStop, reportErr
+			}
+			hadAgentError = true
 			continue
 		}
-		for _, entry := range entries {
-			if !entry.IsDir() && skill.IsAgentFile(entry.Name()) {
-				agentPath := filepath.Join(dir, entry.Name())
-				agentName, err := parseAgentNameWithReader(agentPath, readFile)
-				if err != nil {
-					if warn == nil {
-						return nil, fmt.Errorf("parsing agent definition: %w", err)
-					}
-					warn(agentPath, err)
-					continue
-				}
-				if agentName != "" {
-					discovered[agentName] = agentPath
-				}
-				break // only one agent per directory
+		if !present {
+			if _, reportErr := d.report(path, &definitionReadError{path: path, err: os.ErrNotExist}); reportErr != nil {
+				return skill.WalkStop, reportErr
 			}
+			hadAgentError = true
+			continue
+		}
+		name, err := parseAgentNameWithReader(path, d.readFile)
+		if err != nil {
+			if _, reportErr := d.report(path, err); reportErr != nil {
+				return skill.WalkStop, reportErr
+			}
+			hadAgentError = true
+			continue
+		}
+		if name != "" {
+			d.discovered[name] = path
+		}
+		lastAgent = path
+	}
+	if hadAgentError {
+		return skill.WalkSkipChildren, nil
+	}
+	return skill.AfterDefinition(lastAgent), nil
+}
+
+func (d *skillDiscovery) report(path string, err error) (skill.WalkAction, error) {
+	if d.warn == nil {
+		return skill.WalkStop, fmt.Errorf("parsing skill definition: %w", err)
+	}
+	d.warn(path, err)
+	return skill.WalkSkipChildren, nil
+}
+
+func regularDefinition(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		_, linkErr := os.Lstat(path)
+		if errors.Is(linkErr, os.ErrNotExist) {
+			return false, nil
+		}
+		if linkErr != nil {
+			err = linkErr
 		}
 	}
-
-	return discovered, nil
+	if err != nil {
+		return false, &definitionReadError{path: path, err: err}
+	}
+	if !info.Mode().IsRegular() {
+		err = fmt.Errorf("skill definition %q is not a regular file", path)
+		return false, &definitionReadError{path: path, err: err}
+	}
+	return true, nil
 }
 
 // parseSkillName reads a SKILL.md file and extracts the skill name from frontmatter.
@@ -145,7 +217,7 @@ func validateRequiredSkills(requiredSkills []string, discoveredSkills map[string
 
 	var missing []string
 	for _, required := range requiredSkills {
-		if _, found := discoveredSkills[required]; !found {
+		if !containsSkillName(discoveredSkills, required) {
 			missing = append(missing, required)
 		}
 	}
@@ -173,4 +245,13 @@ func validateRequiredSkills(requiredSkills []string, discoveredSkills map[string
 	}
 
 	return nil
+}
+
+func containsSkillName(discovered map[string]string, required string) bool {
+	for name := range discovered {
+		if strings.EqualFold(name, required) {
+			return true
+		}
+	}
+	return false
 }
