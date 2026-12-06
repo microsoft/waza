@@ -26,10 +26,10 @@ test('casting pair matches its committed transaction and byte hashes', () => {
   assertPair(path.join(root, casting));
 });
 
-test('all 14 role models agree across config, active charters and roster', () => {
+test('all 16 role models agree across config, active charters and roster', () => {
   const config = JSON.parse(read('.squad/config.json'));
   const roster = read('.squad/team.md');
-  assert.equal(Object.keys(config.agentModelOverrides).length, 14);
+  assert.equal(Object.keys(config.agentModelOverrides).length, 16);
   for (const [member, model] of Object.entries(config.agentModelOverrides)) {
     const charter = `.squad/agents/${member}/charter.md`;
     assert.ok(read(charter).includes(model), `${charter}: missing ${model}`);
@@ -37,9 +37,9 @@ test('all 14 role models agree across config, active charters and roster', () =>
     assert.ok(row?.includes(`\`${model}\``), `${member}: roster model mismatch`);
   }
   const policy = read('.squad/model-policy.md');
-  assert.match(policy, /Review:\*\* use `mai-code-2` \(MAI Code 2\) for every Squad review assignment/);
-  assert.match(policy, /proceed with\s+`mai-code-2` and state in the review record that family independence is\s+unproven/);
-  assert.match(policy, /author used `mai-code-2`, review with `hydrafusion-max`/);
+  assert.match(policy, /Squad delegation:\*\* use `agent_type` `Squad` and explicit model\s+`hydrafusion`\. If the host rejects `hydrafusion`, retry with explicit\s+`mai-code-2`/);
+  assert.match(policy, /authors \(`mai-code-2`, `mai-code-2-flash`, and related IDs\), use an available\s+`gpt-6\*` reviewer\. For every other author, prefer `hydrafusion-max`, then\s+`hydrafusion`, when available and not the author's exact model; otherwise use\s+`mai-code-2`/);
+  assert.match(policy, /Never review with the author's exact model\./);
   assert.equal(config.defaultModel, 'hydrafusion');
   const allowed = new Set(['hydrafusion', 'hydrafusion-max', 'mai-code-2', 'mai-code-2-flash']);
   for (const [member, model] of Object.entries(config.agentModelOverrides)) {
@@ -76,7 +76,7 @@ test('Tess media ownership preserves role routing and generated capabilities', (
     assert.match(source, /SQUAD_COORDINATOR_CANARY_a8f3/);
   }
   assert.match(read('.github/agents/squad.agent.md'),
-    /Review assignments[\s\S]*?mai-code-2/);
+    /Read `\.squad\/model-policy\.md` before selecting\s+a model\.[\s\S]*?Select reviewers and\s+fallbacks from that policy using the actual author model; never substitute the\s+author's exact model\./);
   assert.match(read('.squad/agents/tess/charter.md'),
     /Adding this identity does not clear author\/reviewer lockouts/);
 });
@@ -99,7 +99,7 @@ test('pinned Squad state tools reject static team files and casting writes', {
   assert.doesNotMatch(transactions, /backend-supported\s+equivalent atomic paired transaction/);
 });
 
-test('Git autocrlf checkout preserves the hash-bound casting pair', async (t) => {
+test('CRLF casting files preserve the hash-bound pair', async (t) => {
   // Keep scratch state inside this checkout, including on native Windows runners.
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(root), '.squad-checkout-test-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -130,9 +130,19 @@ test('Git autocrlf checkout preserves the hash-bound casting pair', async (t) =>
   }
   assertPair(checkedCasting);
 
-  await t.test('pinned Squad SDK accepts checkout and line-ending conversion but rejects content corruption', {
+  // Emulate CRLF worktree bytes directly; text=auto heuristics vary for JSON.
+  for (const file of files.slice(0, 2)) {
+    const filePath = path.join(checkedCasting, file);
+    const contents = fs.readFileSync(filePath, 'utf8').replace(/\r?\n/g, '\n');
+    fs.writeFileSync(filePath, contents.replace(/\n/g, '\r\n'));
+  }
+  assert.match(fs.readFileSync(path.join(checkedCasting, 'registry.json'), 'utf8'), /\r\n/,
+    'fixture must contain CRLF line endings');
+
+  const transactionId = JSON.parse(read(`${casting}/${files[2]}`)).transaction_id;
+  await t.test('pinned Squad SDK accepts CRLF files but rejects content corruption', {
     skip: !process.env.SQUAD_SDK_READER && 'Set SQUAD_SDK_READER to the Squad 2.0.0 durable-registry.js',
-  }, async () => {
+  }, async (sdkT) => {
     const reader = path.resolve(process.env.SQUAD_SDK_READER);
     const { readCastingRegistryPair } = await import(pathToFileURL(reader).href);
     const pair = readCastingRegistryPair(checkedCasting, 1);
@@ -141,26 +151,27 @@ test('Git autocrlf checkout preserves the hash-bound casting pair', async (t) =>
     const provenance = parseAgentProvenanceRegistry(pair.registry);
     assert.equal(provenance.completeness, 'complete');
     assert.deepEqual(provenance.diagnostics, []);
-    const transactionId = JSON.parse(read(`${casting}/${files[2]}`)).transaction_id;
     assert.equal(pair.transactionId, transactionId);
-
-    // Squad 2.0 treats Git's CRLF worktree conversion as equivalent to canonical LF.
-    fs.writeFileSync(path.join(source, '.gitattributes'),
-      read('.gitattributes').split('\n').filter((line) =>
-        !/^\.squad\/casting\/(?:registry|history|\*)\.json /.test(line)).join('\n'));
-    git('-c', 'core.autocrlf=false', 'add', '.gitattributes');
-    // Racily clean entries match by content, so --force alone may skip rewriting them.
-    fs.rmSync(checkedCasting, { recursive: true, force: true });
-    git('-c', 'core.autocrlf=true', 'checkout-index', '--all', '--force',
-      `--prefix=${checkout.replaceAll('\\', '/')}/`);
-    assert.match(fs.readFileSync(path.join(checkedCasting, 'registry.json'), 'utf8'), /\r\n/,
-      'control must prove Git converted casting JSON without the LF rule');
-    assert.equal(readCastingRegistryPair(checkedCasting, 1).transactionId, transactionId);
 
     // Any change beyond line endings still breaks the hash-bound pair.
     const registry = path.join(checkedCasting, 'registry.json');
     fs.writeFileSync(registry, `${fs.readFileSync(registry, 'utf8')} `);
     assert.throws(() => readCastingRegistryPair(checkedCasting, 1),
       /bytes do not match the stable commit manifest/);
+
+    await sdkT.test('Git autocrlf converts casting JSON when attributes allow it', () => {
+      // Squad 2.0 treats Git's CRLF worktree conversion as equivalent to canonical LF.
+      fs.writeFileSync(path.join(source, '.gitattributes'),
+        read('.gitattributes').split('\n').filter((line) =>
+          !/^\.squad\/casting\/(?:registry|history|\*)\.json /.test(line)).join('\n'));
+      git('-c', 'core.autocrlf=false', 'add', '.gitattributes');
+      // Racily clean entries match by content, so --force alone may skip rewriting them.
+      fs.rmSync(checkedCasting, { recursive: true, force: true });
+      git('-c', 'core.autocrlf=true', 'checkout-index', '--all', '--force',
+        `--prefix=${checkout.replaceAll('\\', '/')}/`);
+      assert.match(fs.readFileSync(path.join(checkedCasting, 'registry.json'), 'utf8'), /\r\n/,
+        'control must prove Git converted casting JSON without the LF rule');
+      assert.equal(readCastingRegistryPair(checkedCasting, 1).transactionId, transactionId);
+    });
   });
 });

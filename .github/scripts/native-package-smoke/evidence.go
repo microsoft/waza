@@ -202,6 +202,8 @@ func collectEvidence(dir, sourceSHA, revision, version, runID string, runAttempt
 	return b.String(), nil
 }
 
+const githubCancelledConclusion = "cancelled" //nolint:misspell // Canonical GitHub conclusion: https://docs.github.com/en/rest/checks/runs#create-a-check-run.
+
 func readReceiptArtifact(dir string, artifact receiptArtifact, sourceSHA, revision, version string) (collectedReceipt, error) {
 	var result collectedReceipt
 	statusPath := filepath.Join(dir, "status.json")
@@ -212,11 +214,11 @@ func readReceiptArtifact(dir string, artifact receiptArtifact, sourceSHA, revisi
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&result.status); err != nil {
-		return result, fmt.Errorf("%s: malformed native job status: %v", filepath.Base(dir), err)
+		return result, fmt.Errorf("%s: malformed native job status: %w", filepath.Base(dir), err)
 	}
 	if result.status.Schema != statusSchema || result.status.Kind != artifact.kind ||
 		result.status.RunID != artifact.runID || result.status.RunAttempt != artifact.attempt ||
-		result.status.Status != "success" && result.status.Status != "failure" && result.status.Status != "cancelled" {
+		result.status.Status != "success" && result.status.Status != "failure" && result.status.Status != githubCancelledConclusion {
 		return result, fmt.Errorf("%s: native job status does not match artifact identity", filepath.Base(dir))
 	}
 	p, err := findPlatform(result.status.Target)
@@ -261,7 +263,7 @@ func readReceipt(path, kind string, p platform, sourceSHA, revision, version, ru
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&r); err != nil {
-		return r, fmt.Errorf("%s %s: malformed receipt: %v", kind, p.target(), err)
+		return r, fmt.Errorf("%s %s: malformed receipt: %w", kind, p.target(), err)
 	}
 	artifact := cliBinaryName(p)
 	if kind == "extension" {

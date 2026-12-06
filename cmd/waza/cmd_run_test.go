@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/session"
 	"github.com/microsoft/waza/internal/statistics"
 	"github.com/microsoft/waza/internal/webapi"
 	"github.com/spf13/cobra"
@@ -87,8 +89,143 @@ func resetRunGlobals() {
 	newBenchmarkRunner = func(cfg *config.EvalConfig, engine execution.AgentEngine, opts ...orchestration.RunnerOption) benchmarkRunner {
 		return orchestration.NewEvalRunner(cfg, engine, opts...)
 	}
+	newSessionLogger = func(path string) (session.Logger, error) {
+		return session.NewJSONLogger(path)
+	}
 	shutdownSharedClientForRun = execution.ShutdownSharedClient
 	runSharedClientShutdownTimeout = 30 * time.Second
+}
+
+type failingSessionLogger struct {
+	logErr   error
+	closeErr error
+}
+
+func (l failingSessionLogger) Log(session.Event) error { return l.logErr }
+func (l failingSessionLogger) Close() error            { return l.closeErr }
+
+type sequentialFailingSessionLogger struct {
+	calls atomic.Int32
+}
+
+func (l *sequentialFailingSessionLogger) Log(session.Event) error {
+	return fmt.Errorf("write failure %d", l.calls.Add(1))
+}
+func (l *sequentialFailingSessionLogger) Close() error { return nil }
+
+func runSessionLogWarningTest(t *testing.T, logger session.Logger) (string, string, error) {
+	t.Helper()
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+
+	newBenchmarkRunner = func(*config.EvalConfig, execution.AgentEngine, ...orchestration.RunnerOption) benchmarkRunner {
+		return &policyLogRunner{}
+	}
+	var logPath string
+	newSessionLogger = func(path string) (session.Logger, error) {
+		logPath = path
+		return logger, nil
+	}
+
+	dir := t.TempDir()
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{createTestSpec(t, "mock"), "--session-log", "--session-dir", dir})
+	cmd.SetOut(io.Discard)
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	return logPath, stderr.String(), err
+}
+
+func TestRunCommandSessionLogWriteFailureWarnsWithoutFailingRun(t *testing.T) {
+	logPath, stderr, err := runSessionLogWarningTest(t, failingSessionLogger{
+		logErr: errors.New("encode failed"),
+	})
+
+	require.NoError(t, err)
+	require.Contains(t, stderr, logPath)
+	require.Contains(t, stderr, "is incomplete")
+	require.Contains(t, stderr, "write: encode failed")
+	require.NotContains(t, stderr, "close:")
+	require.Equal(t, 1, strings.Count(stderr, "Warning: session log"))
+}
+
+func TestRunCommandSessionLogWarningKeepsFirstWriteFailure(t *testing.T) {
+	logger := &sequentialFailingSessionLogger{}
+	_, stderr, err := runSessionLogWarningTest(t, logger)
+
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, logger.calls.Load(), int32(2), "need multiple failing writes")
+	require.Contains(t, stderr, "write: write failure 1")
+	require.NotContains(t, stderr, "write failure 2")
+}
+
+func TestSessionLogFailuresKeepsFirstWriteErrorConcurrently(t *testing.T) {
+	var failures sessionLogFailures
+	first := errors.New("first write failure")
+	failures.recordLogError(nil)
+	failures.recordLogError(first)
+
+	const writers = 64
+	var wg sync.WaitGroup
+	for i := range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			failures.recordLogError(fmt.Errorf("later write failure %d", i))
+		}()
+	}
+	wg.Wait()
+	failures.recordCloseError(errors.New("close failure"))
+
+	require.Equal(t, "write: first write failure; close: close failure", failures.summary())
+}
+
+func TestSessionLogFailuresConcurrentFirstWriteIsStable(t *testing.T) {
+	var failures sessionLogFailures
+	const writers = 64
+	var start, wg sync.WaitGroup
+	start.Add(1)
+	for i := range writers {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			start.Wait()
+			failures.recordLogError(fmt.Errorf("write failure %d", i))
+		}()
+		go func() {
+			defer wg.Done()
+			start.Wait()
+			_ = failures.summary()
+		}()
+	}
+	start.Done()
+	wg.Wait()
+
+	winner := failures.summary()
+	require.Regexp(t, `^write: write failure \d+$`, winner)
+	failures.recordLogError(errors.New("after the race"))
+	require.Equal(t, winner, failures.summary())
+}
+
+func TestRunCommandSessionLogCloseFailureWarnsWithoutFailingRun(t *testing.T) {
+	logPath, stderr, err := runSessionLogWarningTest(t, failingSessionLogger{
+		closeErr: errors.New("close failed"),
+	})
+
+	require.NoError(t, err)
+	require.Contains(t, stderr, logPath)
+	require.Contains(t, stderr, "is incomplete")
+	require.Contains(t, stderr, "close: close failed")
+	require.NotContains(t, stderr, "write:")
+	require.Equal(t, 1, strings.Count(stderr, "Warning: session log"))
+}
+
+func TestRunCommandSessionLogSuccessDoesNotWarn(t *testing.T) {
+	_, stderr, err := runSessionLogWarningTest(t, failingSessionLogger{})
+
+	require.NoError(t, err)
+	require.Empty(t, stderr)
 }
 
 // helper creates a valid minimal eval spec YAML in a temp dir,

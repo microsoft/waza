@@ -199,7 +199,7 @@ func (serving *ownedMCPServing) read() {
 		}
 		req, raw, err := serving.transport.ReadRequest()
 		if err != nil {
-			if err != io.EOF {
+			if !errors.Is(err, io.EOF) {
 				serving.fail(fmt.Errorf("owned MCP read request: %w", err))
 			}
 			return

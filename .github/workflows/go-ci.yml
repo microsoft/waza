@@ -74,7 +74,7 @@ jobs:
 
       - name: Setup Go Environment
         id: go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
           cache: ${{ env.CI_EVIDENCE_COLD_REQUESTED != 'true' }}
@@ -299,7 +299,7 @@ jobs:
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Setup Go Environment
         id: setup_go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
           cache: false
@@ -460,7 +460,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
-          fetch-depth: 2
+          fetch-depth: 0
+
+      - name: Prepare complexity guard history
+        env:
+          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}
+        run: |
+          test -n "$WAZA_COMPLEXITY_BASE"
+          if [ "$WAZA_COMPLEXITY_BASE" = refs/remotes/origin/main ]; then
+            git fetch --no-tags origin "main:refs/remotes/origin/main"
+          else
+            git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"
+          fi
 
       - name: Record receipt checkout
         if: github.event_name == 'pull_request'
@@ -474,7 +485,7 @@ jobs:
           node-version: '22'
 
       - name: Setup Go Environment
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
 
@@ -500,10 +511,12 @@ jobs:
 
       - name: Test Go workflow trigger selection
         id: workflow_controls
-        run: go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper
+        run: go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper ./.github/scripts/complexity
 
       - name: Verify configuration and run golangci-lint
         id: lint
+        env:
+          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}
         run: bash .github/scripts/lint.sh
 
       - name: Capture PR completeness receipt

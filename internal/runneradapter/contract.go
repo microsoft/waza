@@ -99,7 +99,7 @@ func (h HTTPContract) Call(ctx context.Context, call Call) (Reply, error) {
 	if err != nil {
 		return Reply{}, fmt.Errorf("calling public route: %w", err)
 	}
-	defer response.Body.Close() //nolint:errcheck
+	defer response.Body.Close() //nolint:errcheck // the reply is fully read below; a close failure cannot change it
 	data, err := io.ReadAll(io.LimitReader(response.Body, MaxReplyBytes+1))
 	if err != nil {
 		return Reply{}, fmt.Errorf("reading public reply: %w", err)

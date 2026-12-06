@@ -72,10 +72,15 @@ func gitRevision(ref string) (string, error) {
 
 func isAncestor(revision, main string) (bool, error) {
 	err := exec.Command("git", "merge-base", "--is-ancestor", revision, main).Run()
+	return ancestorResult(err)
+}
+
+func ancestorResult(err error) (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return false, nil
 	}
 	return false, fmt.Errorf("check whether image source is on current main: %w", err)

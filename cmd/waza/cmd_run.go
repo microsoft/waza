@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -115,6 +116,9 @@ var (
 	newBenchmarkRunner = func(cfg *config.EvalConfig, engine execution.AgentEngine, opts ...orchestration.RunnerOption) benchmarkRunner {
 		return orchestration.NewEvalRunner(cfg, engine, opts...)
 	}
+	newSessionLogger = func(path string) (session.Logger, error) {
+		return session.NewJSONLogger(path)
+	}
 	shutdownSharedClientForRun     = execution.ShutdownSharedClient
 	runSharedClientShutdownTimeout = 30 * time.Second
 
@@ -132,6 +136,42 @@ var (
 type benchmarkRunner interface {
 	OnProgress(orchestration.ProgressListener)
 	RunBenchmark(context.Context) (*models.EvaluationOutcome, error)
+}
+
+type sessionLogFailures struct {
+	mu       sync.Mutex
+	logError error
+	closeErr error
+}
+
+func (f *sessionLogFailures) recordLogError(err error) {
+	if err == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.logError == nil {
+		f.logError = err
+	}
+}
+
+func (f *sessionLogFailures) recordCloseError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closeErr = err
+}
+
+func (f *sessionLogFailures) summary() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	failures := make([]string, 0, 2)
+	if f.logError != nil {
+		failures = append(failures, fmt.Sprintf("write: %v", f.logError))
+	}
+	if f.closeErr != nil {
+		failures = append(failures, fmt.Sprintf("close: %v", f.closeErr))
+	}
+	return strings.Join(failures, "; ")
 }
 
 // modelResult pairs a model identifier with its evaluation outcome.
@@ -345,7 +385,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 
 	// Apply config defaults for output-dir when not explicitly set
 	if outputDir == "" && !cmd.Flags().Changed("output-dir") && outputPath == "" {
-		wd, _ := os.Getwd() //nolint:errcheck
+		wd, _ := os.Getwd()
 		if cfg, err := projectconfig.Load(wd); err == nil && cfg != nil && cfg.Paths.Results != projectconfig.DefaultResultsDir {
 			resultsPath := cfg.Paths.Results
 			cleaned := filepath.Clean(resultsPath)
@@ -1037,20 +1077,31 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 
 	// Setup session logger if enabled
 	var sessLogger session.Logger = session.NopLogger{}
+	var logFailures sessionLogFailures
 	if sessionLog {
 		logDir := sessionDir
 		if logDir == "" {
 			logDir = "."
 		}
 		logPath := session.DefaultLogPath(logDir)
-		jl, err := session.NewJSONLogger(logPath)
+		jl, err := newSessionLogger(logPath)
 		if err != nil {
 			return nil, fmt.Errorf("creating session logger: %w", err)
 		}
-		defer jl.Close() //nolint:errcheck
+		var stderr io.Writer = os.Stderr
+		if cmd != nil {
+			stderr = cmd.ErrOrStderr()
+		}
+		// Session logging is a diagnostic sidecar, so failures warn without changing the benchmark result or exit status.
+		defer func() {
+			logFailures.recordCloseError(jl.Close())
+			if summary := logFailures.summary(); summary != "" {
+				_, _ = fmt.Fprintf(stderr, "Warning: session log %s is incomplete: %s\n", logPath, summary)
+			}
+		}()
 		sessLogger = jl
 		if verbose {
-			fmt.Printf("Session log: %s\n", jl.Path())
+			fmt.Printf("Session log: %s\n", logPath)
 		}
 	}
 
@@ -1071,22 +1122,22 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 				"session_digest": event.Details["session_digest"],
 			})
 		case orchestration.EventTestComplete:
-			score, _ := event.Details["score"].(float64)          //nolint:errcheck
-			durationMs, _ := event.Details["duration_ms"].(int64) //nolint:errcheck
+			score, _ := event.Details["score"].(float64)
+			durationMs, _ := event.Details["duration_ms"].(int64)
 			ev = session.NewEvent(session.EventTaskComplete,
 				session.TaskCompleteData(event.TestName, string(event.Status), score, durationMs))
 		case orchestration.EventGraderResult:
-			grader, _ := event.Details["grader"].(string)          //nolint:errcheck
-			graderType, _ := event.Details["grader_type"].(string) //nolint:errcheck
-			passed, _ := event.Details["passed"].(bool)            //nolint:errcheck
-			score, _ := event.Details["score"].(float64)           //nolint:errcheck
-			feedback, _ := event.Details["feedback"].(string)      //nolint:errcheck
+			grader, _ := event.Details["grader"].(string)
+			graderType, _ := event.Details["grader_type"].(string)
+			passed, _ := event.Details["passed"].(bool)
+			score, _ := event.Details["score"].(float64)
+			feedback, _ := event.Details["feedback"].(string)
 			ev = session.NewEvent(session.EventGraderResult,
 				session.GraderResultData(grader, graderType, passed, score, feedback))
 		default:
 			return
 		}
-		sessLogger.Log(ev) //nolint:errcheck
+		logFailures.recordLogError(sessLogger.Log(ev))
 	})
 
 	// Add progress listener
@@ -1169,7 +1220,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		d := outcome.Digest
 		ev := session.NewEvent(session.EventSessionEnd,
 			session.SessionCompleteData(d.TotalTests, d.Succeeded, d.Failed, d.Errors, d.DurationMs))
-		sessLogger.Log(ev) //nolint:errcheck
+		logFailures.recordLogError(sessLogger.Log(ev))
 	}
 
 	var triggerResults []models.TriggerResult
@@ -1229,7 +1280,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	if suggestFlag {
 		report, err := generateEvalAnalysis(ctx, engine, spec, specPath, outcome, triggerResults)
 		if err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "error generating suggestions: %v\n", err) //nolint:errcheck
+			fmt.Fprintf(cmd.ErrOrStderr(), "error generating suggestions: %v\n", err) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 		} else if report != "" {
 			if outcome.Metadata == nil {
 				outcome.Metadata = make(map[string]any)

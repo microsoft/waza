@@ -81,7 +81,7 @@ func TestLocalStore_DownloadNotFound(t *testing.T) {
 	store := NewLocalStore(dir)
 
 	_, err := store.Download(context.Background(), "nonexistent")
-	if err != ErrNotFound {
+	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Download() error = %v, want ErrNotFound", err)
 	}
 }

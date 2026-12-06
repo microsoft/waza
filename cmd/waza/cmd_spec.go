@@ -283,8 +283,8 @@ func specverifyLoadEvalConfig(evalPath string) (*specVerifyEvalConfig, error) {
 }
 
 func renderSpecVerifyHuman(w io.Writer, report *specverify.Report) {
-	fmt.Fprintln(w, "Spec Verification")                                                                                                                                                  //nolint:errcheck
-	fmt.Fprintf(w, "Coverage: %d/%d requirements covered (%d uncovered)\n\n", report.Summary.CoveredRequirements, report.Summary.TotalRequirements, report.Summary.UncoveredRequirements) //nolint:errcheck
+	fmt.Fprintln(w, "Spec Verification")                                                                                                                                                  //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintf(w, "Coverage: %d/%d requirements covered (%d uncovered)\n\n", report.Summary.CoveredRequirements, report.Summary.TotalRequirements, report.Summary.UncoveredRequirements) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	for _, row := range report.Coverage {
 		status := "MISS"
 		target := "no task exercises this"
@@ -292,7 +292,7 @@ func renderSpecVerifyHuman(w io.Writer, report *specverify.Report) {
 			status = "OK"
 			target = "covered by tasks: [" + coveredTaskList(row.CoveredBy) + "]"
 		}
-		fmt.Fprintf(w, "%s %s  %q  -> %s (%s:%d)\n", status, row.Requirement.ID, row.Requirement.Text, target, row.Requirement.Source.File, row.Requirement.Source.StartLine) //nolint:errcheck
+		fmt.Fprintf(w, "%s %s  %q  -> %s (%s:%d)\n", status, row.Requirement.ID, row.Requirement.Text, target, row.Requirement.Source.File, row.Requirement.Source.StartLine) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
 }
 

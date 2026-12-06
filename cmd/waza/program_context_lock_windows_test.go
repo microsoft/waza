@@ -152,7 +152,7 @@ func lockUndeletableEntry(dir string) error {
 		err := probe.remove()
 		diagnostics = append(diagnostics, fmt.Sprintf("%s_denied=%t", probe.name, deletionDenied(err)))
 		if !deletionDenied(err) {
-			verificationErrors = append(verificationErrors, fmt.Errorf("expected deletion denial from %s for %s, got %v", probe.name, dir, err))
+			verificationErrors = append(verificationErrors, fmt.Errorf("expected deletion denial from %s for %s, got %s", probe.name, dir, fmt.Sprint(err)))
 		}
 	}
 	if err := errors.Join(verificationErrors...); err != nil {
@@ -336,7 +336,7 @@ func startProgramContextFileHolder(dir, file string) error {
 		}
 		select {
 		case err := <-exited:
-			return fmt.Errorf("open-handle holder exited before holding %s: %v", file, err)
+			return fmt.Errorf("open-handle holder exited before holding %s: %s", file, fmt.Sprint(err))
 		case <-deadline:
 			return errors.Join(fmt.Errorf("open-handle holder did not hold %s in time", file), cmd.Process.Kill())
 		case <-time.After(20 * time.Millisecond):

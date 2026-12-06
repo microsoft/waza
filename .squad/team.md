@@ -32,6 +32,8 @@
 | Danny | Developer Relations & Socialization | `.squad/agents/danny/charter.md` | `hydrafusion` | ✅ Active |
 | Tess | Release Media Producer | `.squad/agents/tess/charter.md` | `hydrafusion` | ✅ Active |
 | Virgil | Release & Developer Infrastructure | `.squad/agents/virgil/charter.md` | `hydrafusion` | ✅ Active |
+| Reuben | Eval Science & Grader Methodology | `.squad/agents/reuben/charter.md` | `hydrafusion` | ✅ Active |
+| Frank | Waza Plugin & Canvas | `.squad/agents/frank/charter.md` | `hydrafusion` | ✅ Active |
 
 ## Built-in Support
 
@@ -72,6 +74,6 @@ they are not routing destinations.
 
 See `.squad/decisions.md` for team decisions. Notable:
 
-- **Models (2026-12-03):** Copilot Fusion (`hydrafusion`, `hydrafusion-max` for Rusty and Turk) for authoring, `mai-code-2` for reviews, `mai-code-2-flash` for Scribe and Ralph. Fusion may route to any family, so review independence is disclosed as unproven rather than claimed. Supersedes the 2026-10-15 GPT-first model assignments.
+- **Models (2026-12-05):** `.squad/model-policy.md` is authoritative: explicit Fusion delegation with MAI fallback, author-aware independent review selection, configured non-code defaults, and model/exception evidence.
 - **Team and models (2026-10-15):** GPT-first assignments, independent different-family reviews (`mai-code-2` by default), dedicated frontend, DevRel, and release owners. Supersedes earlier model assignments, not historical project decisions.
 - **Web UI styling (2026-02-18):** Dashboard colors close to DevEx Token Efficiency Benchmarks, no fancy gradients

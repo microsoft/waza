@@ -75,9 +75,9 @@ func pipeInput(t *testing.T, lines ...string) io.Reader {
 	t.Helper()
 	r, w := io.Pipe()
 	go func() {
-		defer w.Close() //nolint:errcheck
+		defer w.Close() //nolint:errcheck // io.PipeWriter.Close always returns nil
 		for _, line := range lines {
-			w.Write([]byte(line + "\n")) //nolint:errcheck
+			w.Write([]byte(line + "\n")) //nolint:errcheck // the wizard may stop reading early, and this goroutine can outlive the test
 			time.Sleep(50 * time.Millisecond)
 		}
 	}()

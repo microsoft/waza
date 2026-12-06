@@ -14,9 +14,10 @@
 
 - Cobra commands in `cmd/waza/`, project discovery/configuration, scaffolding, and registry resolution
 - `internal/execution/`, `internal/orchestration/`, `internal/session/`, and SDK skill/tool policy integration
-- Native graders, scoring, quality, requirements, evidence, assurance, and release-policy implementation
+- Quality, requirements, evidence, assurance, and release-policy implementation; Reuben owns grader, scoring, and judge methodology and code
 - `internal/mcp/`, `internal/jsonrpc/`, `internal/webapi/`, `internal/webserver/`, and storage contracts
 - MCP/CLI mock adapters and private fault/native-snapshot work, without prematurely exposing private APIs
+- Go lint conformance
 
 ## How I Work
 
@@ -37,11 +38,16 @@
 
 **If I review others' work:** I care about correctness, efficiency, and maintainability. I'll suggest better approaches if I see them.
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** hydrafusion
 - **Rationale:** Multi-package Go implementation and runtime reasoning.
-- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
+- **Fallback:** Follow `.squad/model-policy.md`; review model follows that policy.
 
 ## Completion Evidence
 

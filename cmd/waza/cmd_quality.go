@@ -84,7 +84,7 @@ func runQualityCommand(cmd *cobra.Command, skillPath string, flags *qualityFlags
 	if err != nil {
 		// If we got a partial response with validation issues, still display it
 		if resp != nil && strings.Contains(err.Error(), "judge response validation") {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n\n", err) //nolint:errcheck
+			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n\n", err) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 			return outputQualityReport(cmd, resp, flags.format)
 		}
 		return err
@@ -102,9 +102,9 @@ func outputQualityReport(cmd *cobra.Command, resp *quality.JudgeResponse, format
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(w, output) //nolint:errcheck
+		fmt.Fprintln(w, output) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	default:
-		fmt.Fprint(w, quality.FormatTable(resp)) //nolint:errcheck
+		fmt.Fprint(w, quality.FormatTable(resp)) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
 
 	return nil

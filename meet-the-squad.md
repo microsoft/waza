@@ -6,11 +6,12 @@ distribution. The canonical roster and exact GPT model IDs are in
 [team.md](.squad/team.md); use [routing.md](.squad/routing.md) to assign work.
 
 Rusty owns architecture and independent code review. Linus owns Go/runtime
-implementation, Basher test/evaluation quality, Turk measured performance, Yen web
-design/frontend/accessibility, Livingston technical documentation/examples, Saul
+implementation, Basher test/evaluation quality, Turk measured performance and
+observability, Yen web design/frontend/accessibility and website presentation, Livingston technical documentation/examples, Saul
 documentation architecture, Danny developer relations/socialization drafts,
-Tess reproducible release-media capture/edit/export, and Virgil
-release/developer infrastructure. Scribe, Ralph, Rai, and Fact Checker are
+Tess reproducible release-media capture/edit/export, Virgil
+release/developer infrastructure, Reuben eval science and grader methodology, and
+Frank the Copilot plugin and task canvas. Scribe, Ralph, Rai, and Fact Checker are
 bounded support identities, not specialist issue owners.
 
 Squad membership and implementation routing are AI-only. Linus covers Copilot SDK
@@ -27,18 +28,19 @@ Historical decisions and member records remain intact.
 [Governance](.squad/governance.md) gives each task one accountable owner and a
 bounded independent gate. [Model policy](.squad/model-policy.md) assigns Copilot Fusion
 (`hydrafusion`, or `hydrafusion-max` for Rusty and Turk) to authoring roles,
-`mai-code-2-flash` to Scribe and Ralph, and pins review passes to MAI Code 2
-(`mai-code-2`). Fusion may route to any family, so reviews disclose that family
-independence is unproven rather than claiming it. The config does not
+`mai-code-2-flash` to Scribe and Ralph, and selects reviews through its
+author-aware matrix. Fusion may route to any family, so reviews disclose that
+family independence is unproven rather than claiming it. The config does not
 override a host that cannot select per-agent models or grant access to a model.
 Danny drafts announcements; publishing still requires explicit approval.
 
 Every release has a [gated media task](docs/RELEASE-MEDIA.md), created or reused
 at a manual release-checklist checkpoint. Tess uses `hydrafusion` for capture and
 exports; Danny uses `hydrafusion` for narrative and copy; independent technical
-review uses `mai-code-2`. Actual footage waits for verified readiness. These
-are role-fit preferences, not proof of runtime enforcement or benchmark rankings;
-the process neither auto-creates issues nor authorizes publication.
+review follows the [author-aware matrix](.squad/model-policy.md). Actual footage
+waits for verified readiness. These are role-fit preferences, not proof of
+runtime enforcement or benchmark rankings; the process neither auto-creates
+issues nor authorizes publication.
 
 ## Verify the installation
 

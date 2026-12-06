@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -61,7 +62,7 @@ func TestOptimizeRunExample(t *testing.T) {
 
 	_, err = executeOptimize(t, append(base[:len(base)-1], filepath.Join(t.TempDir(), "consent"),
 		"--adapter", "command", "--adapter-command", os.Args[0])...)
-	exitErr, ok := err.(*ExitCodeError)
+	exitErr, ok := errors.AsType[*ExitCodeError](err)
 	require.True(t, ok, "consent failures exit nonzero: %v", err)
 	require.Equal(t, 1, exitErr.Code)
 	require.ErrorContains(t, err, optimizer.CategoryConsentRequired)

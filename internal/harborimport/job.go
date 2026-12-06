@@ -304,7 +304,7 @@ func readRegularFile(root *os.Root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close() //nolint:errcheck
+	defer f.Close() //nolint:errcheck // read-only handle; Stat and reads report their own errors
 	opened, err := f.Stat()
 	if err != nil {
 		return nil, err

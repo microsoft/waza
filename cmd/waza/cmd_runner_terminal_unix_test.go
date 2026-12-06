@@ -34,7 +34,7 @@ func TestRunnerTerminalRealProcessSignalsWithOpenStdin(t *testing.T) {
 			child.Dir = t.TempDir()
 			input, err := child.StdinPipe()
 			require.NoError(t, err)
-			defer input.Close() //nolint:errcheck
+			defer input.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 			inputFile, ok := input.(*os.File)
 			require.True(t, ok, "real process stdin must support a native write deadline")
 			var stdout, stderr bytes.Buffer
@@ -74,10 +74,10 @@ func TestRunnerTerminalRealProcessInputPreservesInheritedPeerFlags(t *testing.T)
 	binary := buildRecoveryCLI(t)
 	reader, producer, err := os.Pipe()
 	require.NoError(t, err)
-	defer reader.Close()   //nolint:errcheck
-	defer producer.Close() //nolint:errcheck
+	defer reader.Close()   //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
+	defer producer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 	peer := duplicateRunnerFD(t, reader)
-	defer peer.Close() //nolint:errcheck
+	defer peer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -335,8 +335,8 @@ func TestRunnerTerminalRealProcessOutputFailure(t *testing.T) {
 		t.Run(control, func(t *testing.T) {
 			reader, writer, err := os.Pipe()
 			require.NoError(t, err)
-			defer reader.Close() //nolint:errcheck
-			defer writer.Close() //nolint:errcheck
+			defer reader.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
+			defer writer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 			var filled []byte
 			if control == "broken" {
 				require.NoError(t, reader.Close())
@@ -401,10 +401,10 @@ func TestRunnerTerminalRealProcessOutputPreservesInheritedPeerFlags(t *testing.T
 	require.NoError(t, err)
 	reader, writer, err := os.Pipe()
 	require.NoError(t, err)
-	defer reader.Close() //nolint:errcheck
-	defer writer.Close() //nolint:errcheck
+	defer reader.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
+	defer writer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 	peer := duplicateRunnerFD(t, writer)
-	defer peer.Close() //nolint:errcheck
+	defer peer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 	filled := fillRunnerPipe(t, peer)
 	require.Greater(t, len(expected), 2*len(filled), "the actual record must exceed the native pipe capacity")
 
@@ -451,7 +451,7 @@ func TestRunnerTerminalRealProcessOutputPreservesInheritedPeerFlags(t *testing.T
 	// A peer may legitimately change its own status flags while this invocation
 	// is blocked. Cleanup must not restore a cached stale value over that change.
 	require.NoError(t, unix.SetNonblock(int(peer.Fd()), true))
-	defer unix.SetNonblock(int(peer.Fd()), false) //nolint:errcheck
+	defer unix.SetNonblock(int(peer.Fd()), false) //nolint:errcheck // test cleanup restoring a flag on the peer fd; failure is not actionable
 	<-done
 	exit, ok := errors.AsType[*exec.ExitError](waitErr)
 	require.True(t, ok, "%s", stderr.String())

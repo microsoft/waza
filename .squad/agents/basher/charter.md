@@ -16,6 +16,7 @@
 - Fault/cancellation/exhaustion paths in mock adapters, private native integrations, and release policy
 - Playwright regression coverage in `web/e2e/` and `site/e2e/`, with owners for fixture and screenshot updates
 - Deterministic test design and test infrastructure requirements; Virgil owns CI workflow implementation
+- Turning recurring review findings into tests; rejecting narration comments
 
 ## How I Work
 
@@ -36,11 +37,16 @@
 
 **If I review others' work:** I care about test coverage, edge cases, and error handling. I'll point out untested paths.
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** hydrafusion
 - **Rationale:** Test implementation, adversarial edge cases, and cross-surface regression design.
-- **Fallback:** Follow `.squad/model-policy.md`; review assignments use `mai-code-2`; for Fusion (mixed-family) or MAI-family authors, disclose that family independence is unproven.
+- **Fallback:** Follow `.squad/model-policy.md`; review model follows that policy.
 
 ## Completion Evidence
 

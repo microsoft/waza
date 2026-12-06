@@ -241,7 +241,7 @@ func ServeStdio(ctx context.Context, cfg *Config, r io.Reader, w io.Writer, logg
 	for {
 		req, rawJSON, err := transport.ReadRequest()
 		if err != nil {
-			if err != io.EOF {
+			if !errors.Is(err, io.EOF) {
 				logger.Debug("mcp mock read error", "error", err)
 			}
 			return

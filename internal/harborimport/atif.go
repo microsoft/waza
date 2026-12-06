@@ -180,7 +180,7 @@ func typedArgs(args map[string]any) models.ToolCallArgs {
 	if len(args) == 0 {
 		return typed
 	}
-	_ = mapstructure.Decode(args, &typed) //nolint:errcheck // best-effort; raw args are preserved in ToolEvents
+	_ = mapstructure.Decode(args, &typed) // raw args are preserved in ToolEvents, so undecodable fields stay zero
 	if typed.Path == "" {
 		if p, ok := args["file_path"].(string); ok {
 			typed.Path = p

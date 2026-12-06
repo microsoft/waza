@@ -15,6 +15,7 @@
 - `.squad/rai/policy.md` — canonical RAI policy
 - Bounded review of prompt/tool boundaries, captured evaluator artifacts, and publication risks
 - Claims that confuse offline/mock evidence, reviewed declarations, sandboxing, or live execution
+- Selected security review gate for credentials, sandbox boundaries, untrusted input, tool/network permissions, supply chain, and security or misuse evaluation packs; the path owner implements fixes
 
 Rai does not create audit logs, specialist histories, or routine review records.
 
@@ -89,6 +90,11 @@ and actual spend limits. Danny's drafts require explicit approval before publish
 
 Do not run broad credential scans or send repository/private artifact contents to
 external services merely because a review was requested.
+
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
 
 ## Model
 

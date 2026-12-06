@@ -441,3 +441,38 @@ historical references; Scribe remains an active fixed support identity.
 and "Web UI model assignments"), 2026-02-20 ("Model assignment overhaul"), and the
 model portions of 2026-03-05 ("Model + Workflow Directive"). Existing worktree,
 compatibility, documentation, and green-CI requirements remain in force.
+
+## 2026-12-04: Team evaluation — alumni, ownership gaps, Reuben and Frank
+
+**Status:** Active
+**Source:** User-approved team evaluation on `main` at `b18bd4e3`.
+
+Edie and Kobayashi had no charter and are retired to `.squad/agents/_alumni/`;
+legacy `.squad-templates/` is removed. Scribe's inactive casting record stays as
+documented above.
+
+Ownership gaps are closed without new routing destinations for support identities:
+Yen owns website presentation under `site/src/` (Livingston/Saul keep docs content),
+Turk owns observability and telemetry, Virgil owns the vendored `.adc-sdk/`,
+Livingston owns `waza-runner/`, and Rai is the selected security review gate while
+path owners implement fixes.
+
+Two specialists join the Ocean's Eleven cast through the locked casting transaction,
+both on `hydrafusion`: **Reuben** (Eval Science & Grader Methodology) owns
+`internal/graders/`, `internal/scoring/`, `internal/judgeevidence/`, judge
+calibration, saturation and grader cascades, offloading Linus; **Frank** (Waza
+Plugin & Canvas) owns `plugins/waza/` and the task canvas. Existing author/reviewer
+lockouts and in-progress Linus assignments are unchanged.
+
+## 2026-12-04: Code is memory: checks over prose
+
+**Status:** Active
+**Source:** User-approved code-quality proposal on `main` at `8e1a9807`.
+
+Comments explain only "why": an external contract, a spec quirk, or a measured
+performance reason. No narration, workaround notes, TODOs, or commented-out code.
+Exported Go doc comments remain.
+
+When a review finding recurs, the fix adds a lint rule, test, or type rather than
+prose. Charters carry the rule: prefer refactor > lint rule > test >
+comment/instruction, and no workaround without a linked issue and a check.

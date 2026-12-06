@@ -131,7 +131,7 @@ func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string) 
 	}
 	defer func() {
 		if keepWorkspace && engine.Workspace() != "" {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Harbor workspace preserved: %s\n", engine.Workspace()) //nolint:errcheck
+			fmt.Fprintf(cmd.ErrOrStderr(), "Harbor workspace preserved: %s\n", engine.Workspace()) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 		}
 		resultErr = errors.Join(resultErr, engine.Shutdown(cmd.Context()))
 	}()
@@ -141,7 +141,7 @@ func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string) 
 		return nil, runErr
 	}
 	for _, warning := range result.Warnings {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Harbor: %s\n", warning) //nolint:errcheck
+		fmt.Fprintf(cmd.ErrOrStderr(), "Harbor: %s\n", warning) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 	}
 	result.Outcome.Setup.TimeoutSec = spec.Config.TimeoutSec
 	outcome, finishErr := finishRunOutcome(cmd, spec, result.Outcome)

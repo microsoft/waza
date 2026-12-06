@@ -54,7 +54,7 @@ func NewKeylessSigner(trustedRootJSON []byte) (Signer, error) {
 	}
 	key, err := sign.NewEphemeralKeypair(nil)
 	if err != nil {
-		return nil, fmt.Errorf("%w: creating ephemeral signing key: %v", ErrSignerUnavailable, err)
+		return nil, fmt.Errorf("%w: creating ephemeral signing key: %w", ErrSignerUnavailable, err)
 	}
 	der, err := x509.MarshalPKIXPublicKey(key.GetPublicKey())
 	if err != nil {
@@ -140,7 +140,7 @@ func (s *keylessSigner) signEvidence(ctx context.Context, message []byte) ([]byt
 		return nil, nil, fmt.Errorf("%w: Sigstore returned incomplete or inconsistent signature or transparency evidence", ErrSignerUnavailable)
 	}
 	if err := validateKeylessEvidence(b); err != nil {
-		return nil, nil, fmt.Errorf("%w: Sigstore returned invalid evidence: %v", ErrSignerUnavailable, err)
+		return nil, nil, fmt.Errorf("%w: Sigstore returned invalid evidence: %w", ErrSignerUnavailable, err)
 	}
 	evidence, err := protojson.Marshal(b)
 	if err != nil {

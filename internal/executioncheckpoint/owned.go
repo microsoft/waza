@@ -78,11 +78,11 @@ func creatorDeclaration(ctx context.Context, ledger *executionledger.Ledger, cre
 	if err := ledger.ValidateCreator(ctx, creator); err != nil {
 		finished := time.Now()
 		request := declaration.diagnostics
-		return Checkpoint{}, nil, fmt.Errorf("checkpoint creator: %w (request_declaration: compatibility_elapsed=%s request_deadline_remaining_at_entry=%s request_entry_ctx_err=%s request_compatibility_ctx_err=%s; creator_publication: creator_declaration_elapsed=%s retained_elapsed=%s selection_elapsed=%s identity_elapsed=%s creator_validation_elapsed=%s deadline_remaining_at_entry=%s entry_ctx_err=%v selection_ctx_err=%v identity_ctx_err=%v final_ctx_err=%v)",
+		return Checkpoint{}, nil, fmt.Errorf("checkpoint creator: %w (request_declaration: compatibility_elapsed=%s request_deadline_remaining_at_entry=%s request_entry_ctx_err=%s request_compatibility_ctx_err=%s; creator_publication: creator_declaration_elapsed=%s retained_elapsed=%s selection_elapsed=%s identity_elapsed=%s creator_validation_elapsed=%s deadline_remaining_at_entry=%s entry_ctx_err=%s selection_ctx_err=%s identity_ctx_err=%s final_ctx_err=%s)",
 			err, request.elapsed, request.deadlineRemaining, request.entryContextError, request.completionContextError,
 			finished.Sub(started), retainedDone.Sub(started), selectionDone.Sub(retainedDone),
 			identityDone.Sub(selectionDone), finished.Sub(identityDone), deadlineRemaining,
-			entryContextErr, selectionContextErr, identityContextErr, ctx.Err())
+			fmt.Sprint(entryContextErr), fmt.Sprint(selectionContextErr), fmt.Sprint(identityContextErr), fmt.Sprint(ctx.Err()))
 	}
 	return Checkpoint{
 		Kind: "waza.execution-checkpoint", SchemaVersion: Version, Boundary: boundary,

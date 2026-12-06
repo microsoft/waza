@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -62,7 +63,7 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string, stdout io.Writer) error {
+func run(ctx context.Context, args []string, stdout io.Writer) (resultErr error) {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: native-package-smoke cli|extension|go-tests|evidence [flags]")
 	}
@@ -83,7 +84,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer closeResource(f, &resultErr)
 		return requireGoTests(f, strings.Split(*required, ","), stdout)
 	case "evidence":
 		flags := flag.NewFlagSet("evidence", flag.ContinueOnError)
@@ -109,18 +110,16 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 		table, err := collectEvidence(*dir, *sourceSHA, *revision, *version, *runID, *runAttempt, jobs)
-		fmt.Fprint(stdout, table)
+		_, writeErr := fmt.Fprint(stdout, table)
 		if *summary != "" {
-			if appendErr := appendFile(*summary, table); appendErr != nil && err == nil {
-				err = appendErr
-			}
+			err = errors.Join(err, appendFile(*summary, table))
 		}
-		return err
+		return errors.Join(err, writeErr)
 	}
 	return fmt.Errorf("unknown subcommand %q", args[0])
 }
 
-func runSmoke(ctx context.Context, kind string, args []string, stdout io.Writer) error {
+func runSmoke(ctx context.Context, kind string, args []string, stdout io.Writer) (resultErr error) {
 	flags := flag.NewFlagSet(kind, flag.ContinueOnError)
 	dir := flags.String("dir", "", "downloaded artifact directory")
 	target := flags.String("target", "", "distribution target os/arch")
@@ -146,8 +145,8 @@ func runSmoke(ctx context.Context, kind string, args []string, stdout io.Writer)
 		return fmt.Errorf("%s %s is not a native smoke target", kind, p.target())
 	}
 	runID := os.Getenv("GITHUB_RUN_ID")
-	runAttempt, err := strconv.Atoi(os.Getenv("GITHUB_RUN_ATTEMPT"))
-	if runID == "" || runAttempt < 1 {
+	runAttempt, parseErr := strconv.Atoi(os.Getenv("GITHUB_RUN_ATTEMPT"))
+	if runID == "" || parseErr != nil || runAttempt < 1 {
 		return fmt.Errorf("native smoke requires GITHUB_RUN_ID and a positive GITHUB_RUN_ATTEMPT")
 	}
 	repoDir, err := filepath.Abs(*repo)
@@ -156,9 +155,12 @@ func runSmoke(ctx context.Context, kind string, args []string, stdout io.Writer)
 	}
 	started := time.Now()
 	result := receipt{Schema: receiptSchema, Kind: kind, Target: p.target(), RunID: runID, RunAttempt: runAttempt, SourceSHA: *sourceSHA, Revision: *revision, Version: *version, Runner: os.Getenv("RUNNER_NAME")}
+	var outputErr error
+	defer func() { resultErr = errors.Join(resultErr, outputErr) }()
 	pass := func(check string) {
 		result.Checks = append(result.Checks, check)
-		fmt.Fprintf(stdout, "PASS %s %s %s\n", kind, p.target(), check)
+		_, err := fmt.Fprintf(stdout, "PASS %s %s %s\n", kind, p.target(), check)
+		outputErr = errors.Join(outputErr, err)
 	}
 	if err := requireNativeHost(p, currentHost()); err != nil {
 		return err
@@ -168,7 +170,11 @@ func runSmoke(ctx context.Context, kind string, args []string, stdout io.Writer)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	defer func() {
+		if work != "" {
+			removeWorkspace(work, &resultErr, os.RemoveAll)
+		}
+	}()
 	var binary string
 	if kind == "cli" {
 		binary, result.SHA256, err = verifyCLIArtifact(*dir, p, *revision)
@@ -213,14 +219,30 @@ func runSmoke(ctx context.Context, kind string, args []string, stdout io.Writer)
 	}
 	pass("embedded-dashboard")
 	result.Seconds = time.Since(started).Round(time.Second).Seconds()
+	err = publishSmokeReceipt(work, *receiptDir, result, outputErr, os.RemoveAll)
+	outputErr = nil
+	work = ""
+	return err
+}
+
+func publishSmokeReceipt(work, receiptDir string, result receipt, outputErr error, remove func(string) error) error {
+	var cleanupErr error
+	removeWorkspace(work, &cleanupErr, remove)
+	if err := errors.Join(outputErr, cleanupErr); err != nil {
+		return fmt.Errorf("finalize smoke checks: %w", err)
+	}
 	data, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(*receiptDir, 0o755); err != nil {
+	if err := os.MkdirAll(receiptDir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(*receiptDir, receiptName(kind, p)), append(data, '\n'), 0o644)
+	p, err := findPlatform(result.Target)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(receiptDir, receiptName(result.Kind, p)), append(data, '\n'), 0o644)
 }
 
 func copyExecutable(from, to string) (string, error) {
@@ -231,14 +253,12 @@ func copyExecutable(from, to string) (string, error) {
 	return to, os.WriteFile(to, data, 0o755)
 }
 
-func appendFile(path, text string) error {
+func appendFile(path, text string) (resultErr error) {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(text); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
+	defer closeResource(f, &resultErr)
+	_, err = f.WriteString(text)
+	return err
 }

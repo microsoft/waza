@@ -24,6 +24,8 @@
 - Contention, cancellation, delivery, and cleanup behavior in private fault adapters and task workspaces
 - Cache/storage/API scaling and token-processing benchmarks; dependency tuning only when actually used
 - Reproducible Go benchmarks, profiles, and narrowly scoped concurrency investigations
+- Observability and telemetry in `internal/telemetry/`, `internal/usagetelemetry/`, and `internal/executiontelemetry/`: OpenTelemetry tracing, usage events, and diagnostics, preserving opt-out and privacy guarantees
+- `//nolint` suppression burn-down
 
 ## How I Work
 
@@ -40,10 +42,15 @@
 - Does NOT review frontend/web code — Go only
 - Recommends, does not mandate — team decides what to implement
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
 - **Preferred:** hydrafusion-max
-- **Rationale:** Deep analysis of Go concurrency, measured trade-offs, and reliability evidence. Review assignments use `mai-code-2` under `.squad/model-policy.md`.
+- **Rationale:** Deep analysis of Go concurrency, measured trade-offs, and reliability evidence. Review model follows `.squad/model-policy.md`.
 - **Fallback:** Follow `.squad/model-policy.md`; do not silently change a review model.
 
 ## Collaboration

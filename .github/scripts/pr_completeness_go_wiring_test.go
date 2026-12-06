@@ -24,6 +24,9 @@ var goReceiptSteps = map[string][]string{
 func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...string) error {
 	ids := map[string]releaseStep{}
 	var receipt, upload *releaseStep
+	sourceCheckout := false
+	baselineHistory := false
+	lintContext := false
 	for i, step := range job.Steps {
 		if step.ID != "" {
 			if _, duplicate := ids[step.ID]; duplicate {
@@ -37,6 +40,27 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		if step.Name == "Upload PR completeness receipt" {
 			upload = &job.Steps[i]
 		}
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			sourceCheckout = step.With["fetch-depth"] == receiptCheckoutDepth(label)
+		}
+		if step.Name == "Prepare complexity guard history" &&
+			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" &&
+			strings.Contains(step.Run, `test -n "$WAZA_COMPLEXITY_BASE"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "main:refs/remotes/origin/main"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`) {
+			baselineHistory = true
+		}
+		if step.Name == "Verify configuration and run golangci-lint" &&
+			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" {
+			lintContext = true
+		}
+	}
+	if label == "lint" {
+		if !sourceCheckout || !baselineHistory || !lintContext {
+			return fmt.Errorf("%s must fetch full history and pass the authoritative complexity guard base", label)
+		}
+	} else if !sourceCheckout {
+		return fmt.Errorf("%s must fetch both merge parents", label)
 	}
 	for _, contract := range contracts {
 		for _, id := range goReceiptSteps[contract] {
@@ -152,6 +176,13 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		old, replacement  string
 	}{
 		{old: "        id: lint_controls\n"},
+		{old: "          fetch-depth: 0\n\n      - name: Prepare complexity guard history", replacement: "          fetch-depth: 2\n\n      - name: Prepare complexity guard history"},
+		{old: "      - name: Prepare complexity guard history\n"},
+		{old: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}"},
+		{old: `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`},
+		{old: `git fetch --no-tags origin "main:refs/remotes/origin/main"`},
+		{old: `test -n "$WAZA_COMPLEXITY_BASE"`},
+		{old: "          fetch-depth: 2", replacement: "          fetch-depth: 0"},
 		{old: "        id: integration\n"},
 		{old: "        id: requirements\n"},
 		{native: true, old: "        id: discovery_controls\n"},

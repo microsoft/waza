@@ -1,18 +1,327 @@
 package scripts
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
+
+func workflowNode(node *yaml.Node) *yaml.Node {
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	return node
+}
+
+func checkWorkflowSafetyDeclarations(source []byte) error {
+	var workflow struct {
+		Permissions yaml.Node `yaml:"permissions"`
+		Jobs        map[string]struct {
+			Uses    yaml.Node `yaml:"uses"`
+			RunsOn  yaml.Node `yaml:"runs-on"`
+			Timeout yaml.Node `yaml:"timeout-minutes"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(source, &workflow); err != nil {
+		return fmt.Errorf("parse workflow: %w", err)
+	}
+
+	var errs []error
+	permissions := workflowNode(&workflow.Permissions)
+	if permissions.Kind != yaml.MappingNode &&
+		(permissions.Kind != yaml.ScalarNode || permissions.Tag != "!!str" ||
+			(permissions.Value != "read-all" && permissions.Value != "write-all")) {
+		errs = append(errs, errors.New("workflow must declare top-level permissions"))
+	}
+	if len(workflow.Jobs) == 0 {
+		errs = append(errs, errors.New("workflow must declare jobs"))
+	}
+	names := make([]string, 0, len(workflow.Jobs))
+	for name := range workflow.Jobs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		job := workflow.Jobs[name]
+		uses := workflowNode(&job.Uses)
+		if uses.Kind != 0 {
+			if uses.Kind != yaml.ScalarNode || uses.Tag != "!!str" || strings.TrimSpace(uses.Value) == "" || job.RunsOn.Kind != 0 {
+				errs = append(errs, fmt.Errorf("job %q has an invalid reusable-workflow declaration", name))
+			}
+			continue
+		}
+		if job.RunsOn.Kind == 0 {
+			errs = append(errs, fmt.Errorf("job %q must declare runs-on or call a reusable workflow", name))
+		}
+		timeout := workflowNode(&job.Timeout)
+		valid := false
+		if timeout.Kind == yaml.ScalarNode {
+			switch timeout.Tag {
+			case "!!int":
+				var minutes int
+				valid = timeout.Decode(&minutes) == nil && minutes > 0
+			case "!!str":
+				value := strings.TrimSpace(timeout.Value)
+				valid = strings.HasPrefix(value, "${{") && strings.HasSuffix(value, "}}") &&
+					strings.TrimSpace(value[3:len(value)-2]) != ""
+			}
+		}
+		if !valid {
+			errs = append(errs, fmt.Errorf("job %q must declare a positive timeout-minutes or expression", name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func TestWorkflowSafetyDeclarations(t *testing.T) {
+	var files []string
+	for _, pattern := range []string{"*.yml", "*.yaml"} {
+		matches, err := filepath.Glob(filepath.Join("..", "workflows", pattern))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, matches...)
+	}
+	if len(files) == 0 {
+		t.Fatal("no workflow files found")
+	}
+	for _, file := range files {
+		t.Run(filepath.Base(file), func(t *testing.T) {
+			source, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := checkWorkflowSafetyDeclarations(source); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+func TestWorkflowSafetyDeclarationsControls(t *testing.T) {
+	const base = "permissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n  call:\n    uses: ./.github/workflows/reusable.yml\n"
+	for _, tc := range []struct {
+		name, source, want string
+	}{
+		{"valid", base, ""},
+		{"empty permissions", strings.Replace(base, "permissions:\n  contents: read", "permissions: {}", 1), ""},
+		{"read-all permissions", strings.Replace(base, "permissions:\n  contents: read", "permissions: read-all", 1), ""},
+		{"expression timeout", strings.Replace(base, "timeout-minutes: 10", "timeout-minutes: ${{ inputs.timeout }}", 1), ""},
+		{"missing permissions", strings.Replace(base, "permissions:\n  contents: read\n", "", 1), "permissions"},
+		{"null permissions", strings.Replace(base, "permissions:\n  contents: read", "permissions: null", 1), "permissions"},
+		{"missing timeout", strings.Replace(base, "    timeout-minutes: 10\n", "", 1), "build"},
+		{"zero timeout", strings.Replace(base, "timeout-minutes: 10", "timeout-minutes: 0", 1), "build"},
+		{"negative timeout", strings.Replace(base, "timeout-minutes: 10", "timeout-minutes: -1", 1), "build"},
+		{"null timeout", strings.Replace(base, "timeout-minutes: 10", "timeout-minutes: null", 1), "build"},
+		{"empty expression", strings.Replace(base, "timeout-minutes: 10", "timeout-minutes: ${{ }}", 1), "build"},
+		{"bad caller", strings.Replace(base, "uses: ./.github/workflows/reusable.yml", "uses: ''", 1), "call"},
+		{"multiple failures", strings.Replace(strings.Replace(base, "permissions:\n  contents: read\n", "", 1), "    timeout-minutes: 10\n", "", 1), "permissions\njob \"build\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkWorkflowSafetyDeclarations([]byte(tc.source))
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+
+	source, err := os.ReadFile(filepath.Join("..", "workflows", "waza.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source = normalizeWorkflowLineEndings(source)
+	for _, mutation := range []struct{ old, replacement, want string }{
+		{"permissions:\n  contents: read\n", "", "permissions"},
+		{"    timeout-minutes: 60\n", "", "eval"},
+	} {
+		mutated := strings.Replace(string(source), mutation.old, mutation.replacement, 1)
+		if mutated == string(source) {
+			t.Fatalf("mutation did not change the real workflow: %q", mutation.old)
+		}
+		err := checkWorkflowSafetyDeclarations([]byte(mutated))
+		if err == nil || !strings.Contains(err.Error(), mutation.want) {
+			t.Fatalf("real-workflow mutation %q: got %v, want %q", mutation.old, err, mutation.want)
+		}
+	}
+}
+
+func trackedFiles(ctx context.Context, root string, pathspecs ...string) ([]string, error) {
+	args := append([]string{"-C", root, "ls-files", "-z", "--"}, pathspecs...)
+	cmd := exec.CommandContext(ctx, "git", args...)
+	output, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("list tracked files in %q: %w", root, err)
+	}
+	if len(output) == 0 {
+		return nil, nil
+	}
+	return strings.Split(strings.TrimSuffix(string(output), "\x00"), "\x00"), nil
+}
+
+func trackedGeneratedArtifacts(ctx context.Context, root string) ([]string, error) {
+	return trackedFiles(ctx, root,
+		":(glob)**/results.json",
+		":(glob)**/coverage.txt",
+		":(top,literal)waza",
+		":(top,literal)waza-bin",
+		":(top,literal)waza.exe",
+		":(top,literal)waza_debug",
+		":(top,literal)cmd/waza/waza",
+	)
+}
+
+func trackedEnvironmentFiles(ctx context.Context, root string) ([]string, error) {
+	files, err := trackedFiles(ctx, root, ":(glob)**/.env", ":(glob)**/.env.*")
+	if err != nil {
+		return nil, err
+	}
+	var forbidden []string
+	for _, file := range files {
+		switch path.Base(file) {
+		case ".env.example", ".env.sample", ".env.template":
+			continue
+		default:
+			forbidden = append(forbidden, file)
+		}
+	}
+	return forbidden, nil
+}
+
+func testGitIndex(t *testing.T) (string, func(...string)) {
+	t.Helper()
+	root := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", root}, args...)...)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %q: %v\n%s", args, err, output)
+		}
+	}
+	runGit("init", "--quiet")
+	runGit("config", "core.excludesfile", filepath.Join(root, ".git", "info", "exclude"))
+	return root, runGit
+}
+
+func writeGitIndexFixture(t *testing.T, root, name, content string) {
+	t.Helper()
+	file := filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNoTrackedGeneratedArtifacts(t *testing.T) {
+	files, err := trackedGeneratedArtifacts(t.Context(), filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("generated artifacts must not be tracked: %q", files)
+	}
+}
+
+func TestNoTrackedGeneratedArtifactsControls(t *testing.T) {
+	root, runGit := testGitIndex(t)
+	if _, err := trackedGeneratedArtifacts(t.Context(), filepath.Join(root, "missing")); err == nil {
+		t.Fatal("expected an error for an inaccessible repository")
+	}
+	for path, content := range map[string]string{
+		".gitignore":             "results.json\ncoverage.txt\n/waza\n/waza-bin\n/waza_debug\n/cmd/waza/waza\n*.exe\n",
+		"cmd/waza/main.go":       "package main\n",
+		"fixtures/results.json":  "{}\n",
+		"fixtures/coverage.txt":  "coverage\n",
+		"fixtures/expected.json": "{}\n",
+		"coverage.txt":           "coverage\n",
+		"results.json":           "{}\n",
+		"waza":                   "binary\n",
+		"waza-bin":               "binary\n",
+		"waza.exe":               "binary\n",
+		"waza_debug":             "binary\n",
+		"cmd/waza/waza":          "binary\n",
+	} {
+		writeGitIndexFixture(t, root, path, content)
+	}
+	for _, name := range []string{"waza", "waza-bin", "waza.exe", "waza_debug", "cmd/waza/waza"} {
+		runGit("check-ignore", "--quiet", "--", name)
+	}
+	runGit("add", "--", ".gitignore", "cmd/waza/main.go", "fixtures/expected.json")
+	files, err := trackedGeneratedArtifacts(t.Context(), root)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("untracked generated files and ordinary fixtures: %q, %v", files, err)
+	}
+	runGit("add", "--force", "--", "fixtures/results.json", "fixtures/coverage.txt", "coverage.txt", "results.json", "waza", "waza-bin", "waza.exe", "waza_debug", "cmd/waza/waza")
+	files, err = trackedGeneratedArtifacts(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"cmd/waza/waza", "coverage.txt", "fixtures/coverage.txt", "fixtures/results.json", "results.json", "waza", "waza-bin", "waza.exe", "waza_debug"}
+	if !reflect.DeepEqual(files, want) {
+		t.Fatalf("tracked generated files = %q, want %q", files, want)
+	}
+}
+
+func TestNoTrackedEnvironmentFiles(t *testing.T) {
+	files, err := trackedEnvironmentFiles(t.Context(), filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("environment files must not be tracked: %q", files)
+	}
+}
+
+func TestNoTrackedEnvironmentFilesControls(t *testing.T) {
+	root, runGit := testGitIndex(t)
+	if _, err := trackedEnvironmentFiles(t.Context(), filepath.Join(root, "missing")); err == nil {
+		t.Fatal("expected an error for an inaccessible repository")
+	}
+	ignore, err := os.ReadFile(filepath.Join("..", "..", ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeGitIndexFixture(t, root, ".gitignore", string(ignore))
+	for _, name := range []string{
+		".env", ".env.local", ".env.production", "fixtures/.env.test",
+		".env.example", ".env.sample", "fixtures/.env.template",
+	} {
+		writeGitIndexFixture(t, root, name, "placeholder\n")
+	}
+	runGit("check-ignore", "--quiet", "--", ".env.production")
+	runGit("check-ignore", "--quiet", "--", "fixtures/.env.test")
+	runGit("add", "--", ".gitignore", ".env.example", ".env.sample", "fixtures/.env.template")
+	files, err := trackedEnvironmentFiles(t.Context(), root)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("untracked environment files and tracked templates: %q, %v", files, err)
+	}
+	runGit("add", "--force", "--", ".env", ".env.local", ".env.production", "fixtures/.env.test")
+	files, err = trackedEnvironmentFiles(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".env", ".env.local", ".env.production", "fixtures/.env.test"}
+	if !reflect.DeepEqual(files, want) {
+		t.Fatalf("tracked environment files = %q, want %q", files, want)
+	}
+}
 
 func TestGoLintExecutesReleaseAssetHelper(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-ci.yml"))
@@ -609,8 +918,8 @@ func checkOrdinaryRuntimeMarker(t *testing.T, command string, shellArguments []s
 		output, err := cmd.CombinedOutput()
 		status := 0
 		if err != nil {
-			exit, ok := err.(*exec.ExitError)
-			if !ok {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
 				return fmt.Errorf("execute runtime marker check: %w", err)
 			}
 			status = exit.ExitCode()
@@ -676,9 +985,10 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 			}
 			expectedCondition := ""
 			if workflowName == "go-ci.yml" {
-				if name == required[1] {
+				switch name {
+				case required[1]:
 					expectedCondition = "matrix.os == 'ubuntu-latest'"
-				} else if name == "Execute Tests" {
+				case "Execute Tests":
 					expectedCondition = "matrix.os == 'windows-latest'"
 				}
 			}
@@ -709,7 +1019,7 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 		if !strings.Contains(testCommand, "bash .github/scripts/ci_go_test_capture.sh ") {
 			return fmt.Errorf("%s: broad Go tests must use the verified uncached capture caller", jobName)
 		}
-		if !(workflowName == "go-ci.yml" && jobName == "build-and-test") {
+		if workflowName != "go-ci.yml" || jobName != "build-and-test" {
 			if err := checkOrdinaryTestSelection(t, testCommand, platform, packages, false, shells[required[2]]); err != nil {
 				return fmt.Errorf("%s: %w", jobName, err)
 			}
@@ -793,7 +1103,7 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 						break
 					}
 					offset += position + len(anchor)
-					for _, value := range []string{"false", "FALSE", "true", "null", "''", "\"false\"", "[]", "{}", "${{ always() }}"} { //nolint:misspell // GitHub expression.
+					for _, value := range []string{"false", "FALSE", "true", "null", "''", "\"false\"", "[]", "{}", "${{ always() }}"} {
 						mutated := string(source[:offset]) + "        continue-on-error: " + value + "\n" + string(source[offset:])
 						err := checkOrdinaryOfflineValidation(t, []byte(mutated), name, packages)
 						if (err == nil) != strings.EqualFold(value, "false") {
