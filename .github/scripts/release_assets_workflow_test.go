@@ -167,10 +167,18 @@ func validateReleaseDashboardProducer(source []byte) error {
 			return fmt.Errorf("require exactly %d dashboard compilation in %s, got %d", expectedCompilations[name], name, count)
 		}
 	}
+	uploads := 0
 	for _, step := range workflow.Jobs["windows-test"].Steps {
-		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && step.With["path"] != "coverage.txt.evidence.json" {
-			return fmt.Errorf("windows-test may upload only its Go execution evidence, got %q", step.With["path"])
+		if !strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
+			continue
 		}
+		uploads++
+		if step.With["path"] != "coverage.txt.evidence.json" || !strings.HasPrefix(step.With["name"], "ci-evidence-go-run-") {
+			return fmt.Errorf("windows-test may upload only its Go execution evidence, got %q as %q", step.With["path"], step.With["name"])
+		}
+	}
+	if uploads != 1 {
+		return fmt.Errorf("windows-test may upload only its Go execution evidence, got %d uploads", uploads)
 	}
 	return orderedReleaseSteps(build, []string{"Build Web UI", "Require built dashboard output",
 		"Require clean packaged source", "Pack exact-source dashboard", "Upload exact-source dashboard", "Build Release Binary"})
@@ -187,6 +195,7 @@ func TestReleaseDashboardCompilationScope(t *testing.T) {
 	upload := func(path, anchor string) string {
 		return "      - name: Publish extra artifact\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          path: " + path + "\n\n" + anchor
 	}
+	evidenceAsDashboard := "      - name: Publish extra artifact\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: " + dashboardArtifactName + "\n          path: coverage.txt.evidence.json\n\n"
 	linuxAnchor := "      - name: Require clean packaged source\n"
 	windowsAnchor := "      - name: Install and prove Windows rejecting runtime guard\n"
 	lintAnchor := "      - name: Install golangci-lint\n"
@@ -196,6 +205,8 @@ func TestReleaseDashboardCompilationScope(t *testing.T) {
 		{lintAnchor, extraBuild(lintAnchor), "exactly 0 dashboard compilation in lint, got 1"},
 		{windowsAnchor, upload("web/dist", windowsAnchor), `windows-test may upload only its Go execution evidence, got "web/dist"`},
 		{windowsAnchor, upload("${{ runner.temp }}/release-dashboard", windowsAnchor), "windows-test may upload only its Go execution evidence"},
+		{windowsAnchor, evidenceAsDashboard + windowsAnchor, `as "` + dashboardArtifactName + `"`},
+		{windowsAnchor, strings.Replace(evidenceAsDashboard, dashboardArtifactName, "ci-evidence-go-run-extra", 1) + windowsAnchor, "got 2 uploads"},
 	} {
 		changed := strings.Replace(string(producer), mutation.old, mutation.new, 1)
 		if changed == string(producer) {
