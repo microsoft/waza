@@ -2454,6 +2454,10 @@ See [Runner contract and API](../../guides/runner-contract/) for routes and sche
 
 Start the interactive dashboard.
 
+The HTTP dashboard exposes `GET /api/health`; see the
+[health endpoint guide](../../guides/dashboard/#health-endpoint) for response
+and version semantics.
+
 For JSON-RPC, `eval.list` recursively lists canonical `eval.yaml`/`eval.yml`
 files plus native-loadable scenario `.yaml`/`.yml` files with configured/custom
 names. Classification and native loading determine eligibility, not full

@@ -26,6 +26,7 @@ type Config struct {
 	Lab           bool
 	Logger        *slog.Logger
 	StorageConfig *projectconfig.StorageConfig // Optional storage config
+	Version       string
 }
 
 // Server wraps the HTTP server with configuration.
