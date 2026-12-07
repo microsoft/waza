@@ -545,6 +545,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 		Transcript:         run.Transcript,
 		Session:            &run.SessionDigest,
 		ToolEvents:         run.ToolEvents,
+		SavedResultRegrade: true,
 		HostLifecycle:      run.HostLifecycle,
 		CommandInvocations: run.CommandInvocations,
 		UserInputRequests:  models.UserInputRecordsOf(run.UserInputRequests),

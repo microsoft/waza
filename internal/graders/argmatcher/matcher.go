@@ -23,14 +23,10 @@
 package argmatcher
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
-	"math/big"
 	"reflect"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -85,134 +81,6 @@ type RangeSpec struct {
 	LTE *float64 `json:"lte,omitempty" yaml:"lte,omitempty"`
 	GT  *float64 `json:"gt,omitempty" yaml:"gt,omitempty"`
 	LT  *float64 `json:"lt,omitempty" yaml:"lt,omitempty"`
-
-	gteExact string
-	lteExact string
-	gtExact  string
-	ltExact  string
-}
-
-type rangeBound struct {
-	value float64
-	exact string
-}
-
-func (b *rangeBound) UnmarshalYAML(node *yaml.Node) error {
-	for node.Kind == yaml.AliasNode {
-		node = node.Alias
-	}
-	var native any
-	if err := node.Decode(&native); err != nil {
-		return err
-	}
-	var value float64
-	if err := node.Decode(&value); err != nil {
-		return err
-	}
-	b.value = value
-	if node.Tag == "!!int" {
-		switch number := native.(type) {
-		case int:
-			b.exact = strconv.FormatInt(int64(number), 10)
-		case int64:
-			b.exact = strconv.FormatInt(number, 10)
-		case uint64:
-			b.exact = strconv.FormatUint(number, 10)
-		}
-	}
-	return nil
-}
-
-func (r *RangeSpec) UnmarshalYAML(node *yaml.Node) error {
-	var decoded struct {
-		GTE *rangeBound `yaml:"gte"`
-		LTE *rangeBound `yaml:"lte"`
-		GT  *rangeBound `yaml:"gt"`
-		LT  *rangeBound `yaml:"lt"`
-	}
-	if err := node.Decode(&decoded); err != nil {
-		return err
-	}
-	*r = RangeSpec{}
-	setRangeBound(&r.GTE, &r.gteExact, decoded.GTE)
-	setRangeBound(&r.LTE, &r.lteExact, decoded.LTE)
-	setRangeBound(&r.GT, &r.gtExact, decoded.GT)
-	setRangeBound(&r.LT, &r.ltExact, decoded.LT)
-	return nil
-}
-
-func (r *RangeSpec) UnmarshalJSON(data []byte) error {
-	var decoded struct {
-		GTE json.RawMessage `json:"gte"`
-		LTE json.RawMessage `json:"lte"`
-		GT  json.RawMessage `json:"gt"`
-		LT  json.RawMessage `json:"lt"`
-	}
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	*r = RangeSpec{}
-	for _, field := range []struct {
-		raw   json.RawMessage
-		value **float64
-		exact *string
-	}{
-		{decoded.GTE, &r.GTE, &r.gteExact},
-		{decoded.LTE, &r.LTE, &r.lteExact},
-		{decoded.GT, &r.GT, &r.gtExact},
-		{decoded.LT, &r.LT, &r.ltExact},
-	} {
-		if field.raw == nil || bytes.Equal(field.raw, []byte("null")) {
-			continue
-		}
-		var value float64
-		if err := json.Unmarshal(field.raw, &value); err != nil {
-			return err
-		}
-		*field.value = &value
-		token := string(field.raw)
-		if !strings.ContainsAny(token, ".eE") {
-			*field.exact = token
-		}
-	}
-	return nil
-}
-
-func (r RangeSpec) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
-		GTE any `json:"gte,omitempty"`
-		LTE any `json:"lte,omitempty"`
-		GT  any `json:"gt,omitempty"`
-		LT  any `json:"lt,omitempty"`
-	}{
-		GTE: rangeBoundValue(r.GTE, r.gteExact),
-		LTE: rangeBoundValue(r.LTE, r.lteExact),
-		GT:  rangeBoundValue(r.GT, r.gtExact),
-		LT:  rangeBoundValue(r.LT, r.ltExact),
-	})
-}
-
-func setRangeBound(value **float64, exact *string, bound *rangeBound) {
-	if bound == nil {
-		return
-	}
-	number := bound.value
-	*value = &number
-	*exact = bound.exact
-}
-
-func rangeBoundValue(value *float64, exact string) any {
-	if value == nil {
-		return nil
-	}
-	if exact != "" {
-		return json.RawMessage(exact)
-	}
-	token := strconv.FormatFloat(*value, 'g', -1, 64)
-	if !strings.ContainsAny(token, ".eE") {
-		token += ".0"
-	}
-	return json.RawMessage(token)
 }
 
 // UnmarshalYAML decodes a single-key mapping into a tagged Matcher.
@@ -307,9 +175,7 @@ func (m *Matcher) UnmarshalJSON(data []byte) error {
 		switch Kind(key) {
 		case KindEquals:
 			var v any
-			decoder := json.NewDecoder(bytes.NewReader(value))
-			decoder.UseNumber()
-			if err := decoder.Decode(&v); err != nil {
+			if err := json.Unmarshal(value, &v); err != nil {
 				return fmt.Errorf("argmatcher equals: %w", err)
 			}
 			m.Kind = KindEquals
@@ -489,7 +355,7 @@ func matchEquals(expected, actual any) (bool, string) {
 	if err != nil {
 		return false, fmt.Sprintf("argmatcher equals: cannot normalise actual: %v", err)
 	}
-	if exactJSONEqual(expectedNorm, actualNorm) {
+	if reflect.DeepEqual(expectedNorm, actualNorm) {
 		return true, fmt.Sprintf("equals %s", renderValue(expectedNorm))
 	}
 	return false, fmt.Sprintf("expected %s, got %s", renderValue(expectedNorm), renderValue(actualNorm))
@@ -516,17 +382,17 @@ func matchRange(spec *RangeSpec, actual any) (bool, string) {
 	if !ok {
 		return false, fmt.Sprintf("range: value %v is not numeric", actual)
 	}
-	if spec.GTE != nil && rangeGTERejects(actual, n, *spec.GTE, spec.gteExact) {
-		return false, fmt.Sprintf("range: %v < gte %v", n, formatRangeBound(*spec.GTE, spec.gteExact))
+	if spec.GTE != nil && n < *spec.GTE {
+		return false, fmt.Sprintf("range: %v < gte %v", n, *spec.GTE)
 	}
-	if spec.GT != nil && rangeGTRejects(actual, n, *spec.GT, spec.gtExact) {
-		return false, fmt.Sprintf("range: %v <= gt %v", n, formatRangeBound(*spec.GT, spec.gtExact))
+	if spec.GT != nil && n <= *spec.GT {
+		return false, fmt.Sprintf("range: %v <= gt %v", n, *spec.GT)
 	}
-	if spec.LTE != nil && rangeLTERejects(actual, n, *spec.LTE, spec.lteExact) {
-		return false, fmt.Sprintf("range: %v > lte %v", n, formatRangeBound(*spec.LTE, spec.lteExact))
+	if spec.LTE != nil && n > *spec.LTE {
+		return false, fmt.Sprintf("range: %v > lte %v", n, *spec.LTE)
 	}
-	if spec.LT != nil && rangeLTRejects(actual, n, *spec.LT, spec.ltExact) {
-		return false, fmt.Sprintf("range: %v >= lt %v", n, formatRangeBound(*spec.LT, spec.ltExact))
+	if spec.LT != nil && n >= *spec.LT {
+		return false, fmt.Sprintf("range: %v >= lt %v", n, *spec.LT)
 	}
 	return true, fmt.Sprintf("range: %v within bounds", n)
 }
@@ -551,9 +417,7 @@ func jsonNormalize(v any) (any, error) {
 		return nil, err
 	}
 	var out any
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&out); err != nil {
+	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -571,41 +435,6 @@ func toString(v any) string {
 		return fmt.Sprintf("%v", v)
 	}
 	return string(b)
-}
-
-func numericRat(v any) (*big.Rat, bool) {
-	text := ""
-	switch n := v.(type) {
-	case float64:
-		if math.IsInf(n, 0) || math.IsNaN(n) {
-			return nil, false
-		}
-		return new(big.Rat).SetFloat64(n), true
-	case float32:
-		value := float64(n)
-		if math.IsInf(value, 0) || math.IsNaN(value) {
-			return nil, false
-		}
-		return new(big.Rat).SetFloat64(value), true
-	case int:
-		text = strconv.Itoa(n)
-	case int32:
-		text = strconv.FormatInt(int64(n), 10)
-	case int64:
-		text = strconv.FormatInt(n, 10)
-	case uint:
-		text = strconv.FormatUint(uint64(n), 10)
-	case uint32:
-		text = strconv.FormatUint(uint64(n), 10)
-	case uint64:
-		text = strconv.FormatUint(n, 10)
-	case json.Number:
-		text = n.String()
-	default:
-		return nil, false
-	}
-	rat, ok := new(big.Rat).SetString(text)
-	return rat, ok
 }
 
 func toFloat(v any) (float64, bool) {
@@ -636,56 +465,6 @@ func toFloat(v any) (float64, bool) {
 	return 0, false
 }
 
-func rangeGTERejects(actual any, actualFloat, value float64, exact string) bool {
-	comparison, exactOK := compareRangeBound(actual, exact)
-	if exactOK {
-		return comparison < 0
-	}
-	return actualFloat < value
-}
-
-func rangeGTRejects(actual any, actualFloat, value float64, exact string) bool {
-	comparison, exactOK := compareRangeBound(actual, exact)
-	if exactOK {
-		return comparison <= 0
-	}
-	return actualFloat <= value
-}
-
-func rangeLTERejects(actual any, actualFloat, value float64, exact string) bool {
-	comparison, exactOK := compareRangeBound(actual, exact)
-	if exactOK {
-		return comparison > 0
-	}
-	return actualFloat > value
-}
-
-func rangeLTRejects(actual any, actualFloat, value float64, exact string) bool {
-	comparison, exactOK := compareRangeBound(actual, exact)
-	if exactOK {
-		return comparison >= 0
-	}
-	return actualFloat >= value
-}
-
-func compareRangeBound(actual any, exact string) (int, bool) {
-	if exact != "" {
-		actualRat, actualOK := numericRat(actual)
-		boundRat, boundOK := new(big.Rat).SetString(exact)
-		if actualOK && boundOK {
-			return actualRat.Cmp(boundRat), true
-		}
-	}
-	return 0, false
-}
-
-func formatRangeBound(value float64, exact string) string {
-	if exact != "" {
-		return exact
-	}
-	return fmt.Sprint(value)
-}
-
 func renderValue(v any) string {
 	if v == nil {
 		return "null"
@@ -714,42 +493,5 @@ func yamlKindName(k yaml.Kind) string {
 		return "alias"
 	default:
 		return fmt.Sprintf("kind(%d)", k)
-	}
-}
-
-func exactJSONEqual(expected, actual any) bool {
-	switch left := expected.(type) {
-	case json.Number:
-		leftRat, leftOK := numericRat(left)
-		rightRat, rightOK := numericRat(actual)
-		if !leftOK || !rightOK {
-			return false
-		}
-		return leftRat.Cmp(rightRat) == 0
-	case []any:
-		right, ok := actual.([]any)
-		if !ok || len(left) != len(right) {
-			return false
-		}
-		for i := range left {
-			if !exactJSONEqual(left[i], right[i]) {
-				return false
-			}
-		}
-		return true
-	case map[string]any:
-		right, ok := actual.(map[string]any)
-		if !ok || len(left) != len(right) {
-			return false
-		}
-		for key, value := range left {
-			other, found := right[key]
-			if !found || !exactJSONEqual(value, other) {
-				return false
-			}
-		}
-		return true
-	default:
-		return reflect.DeepEqual(expected, actual)
 	}
 }

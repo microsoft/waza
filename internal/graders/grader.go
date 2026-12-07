@@ -60,6 +60,9 @@ type Context struct {
 	// result files preserve arbitrary MCP/custom tool arguments here even when
 	// legacy SessionDigest.ToolCalls only has typed built-in fields.
 	ToolEvents []models.ToolEvent
+	// SavedResultRegrade permits saved canonical evidence to recover keys
+	// omitted from the typed digest projection.
+	SavedResultRegrade bool
 
 	// HostLifecycle holds model-turn and host shell evidence; nil means unavailable.
 	HostLifecycle *models.HostLifecycle

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -218,8 +217,8 @@ func (tc *toolConstraintGrader) Grade(ctx context.Context, gradingContext *Conte
 			}, nil
 		}
 
-		relevant := tc.argumentRelevantCalls(session.ToolCalls)
-		if usesArguments := slices.Contains(relevant, true); usesArguments {
+		if gradingContext.SavedResultRegrade {
+			relevant := tc.argumentRelevantCalls(session.ToolCalls)
 			calls, err := resolveConstraintToolCalls(session.ToolCalls, gradingContext.ToolEvents, relevant)
 			if err != nil {
 				return nil, fmt.Errorf("tool_constraint grader %q: %w", tc.name, &toolEventProjectionError{err: err})
@@ -280,19 +279,23 @@ func (tc *toolConstraintGrader) Grade(ctx context.Context, gradingContext *Conte
 // matchesToolCall returns true if spec matches the given tool call constraints.
 // NOTE: this function assumes that the regexes have already been validated.
 func matchesToolCall(spec compiledToolSpec, call models.ToolCall) bool {
-	if spec.tool != nil && !spec.tool.MatchString(call.Name) {
+	checkPattern := func(pattern *regexp.Regexp, text string) bool {
+		return pattern == nil || pattern.MatchString(text)
+	}
+
+	if !checkPattern(spec.tool, call.Name) {
 		return false
 	}
 
-	if !matchesCanonicalStringPattern(spec.commandPattern, call.Arguments, "command", call.Arguments.Command) {
+	if !checkPattern(spec.commandPattern, call.Arguments.Command) {
 		return false
 	}
 
-	if !matchesCanonicalStringPattern(spec.pathPattern, call.Arguments, "path", call.Arguments.Path) {
+	if !checkPattern(spec.pathPattern, call.Arguments.Path) {
 		return false
 	}
 
-	if !matchesCanonicalStringPattern(spec.skillPattern, call.Arguments, "skill", call.Arguments.Skill) {
+	if !checkPattern(spec.skillPattern, call.Arguments.Skill) {
 		return false
 	}
 
@@ -320,13 +323,17 @@ func matchesAllowSpec(spec compiledToolSpec, call models.ToolCall) bool {
 		return false
 	}
 
-	if !matchesCanonicalStringPattern(spec.commandPattern, call.Arguments, "command", call.Arguments.Command) {
+	checkPattern := func(pattern *regexp.Regexp, text string) bool {
+		return pattern == nil || pattern.MatchString(text)
+	}
+
+	if !checkPattern(spec.commandPattern, call.Arguments.Command) {
 		return false
 	}
-	if !matchesCanonicalStringPattern(spec.pathPattern, call.Arguments, "path", call.Arguments.Path) {
+	if !checkPattern(spec.pathPattern, call.Arguments.Path) {
 		return false
 	}
-	if !matchesCanonicalStringPattern(spec.skillPattern, call.Arguments, "skill", call.Arguments.Skill) {
+	if !checkPattern(spec.skillPattern, call.Arguments.Skill) {
 		return false
 	}
 

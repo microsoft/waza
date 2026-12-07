@@ -46,16 +46,6 @@ type ToolCallArgs struct {
 	// happens through RunResult.ToolEvents instead, which preserves the
 	// engine's original argument value verbatim.
 	Extra map[string]any `json:"-" mapstructure:",remain"`
-
-	canonicalEvidence bool
-}
-
-func (args *ToolCallArgs) MarkCanonicalEvidence() {
-	args.canonicalEvidence = true
-}
-
-func (args ToolCallArgs) HasCanonicalEvidence() bool {
-	return args.canonicalEvidence
 }
 
 type TranscriptEvent struct {

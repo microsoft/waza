@@ -1217,9 +1217,7 @@ limit: { range: { gte: 1, lte: 5 } }
 score: { range: { gt: 0.0 } }
 ```
 
-`tool_constraint` accepts the same `args:` block on `expect_tools`,
-`reject_tools`, and `allow_only` entries, so you can require or exclude both
-*which* tool ran and *how* it was called:
+`tool_constraint` accepts the same `args:` block on each `expect_tools` entry, so you can require both *which* tool ran and *how* it was called in a single grader:
 
 ```yaml
 - type: tool_constraint
@@ -1237,24 +1235,15 @@ score: { range: { gt: 0.0 } }
 
 Argument matchers apply on top of the existing required/forbidden checks — a tool must still be present (or absent) and *also* satisfy its matchers to count as a pass.
 
-When a spec uses `args` or `command_pattern`, `skill_pattern`, or
-`path_pattern`, `tool_constraint` prefers canonical `tool_events[].args`.
-Correlation uses call ID plus compatible tool identity, with sequence or
-position only when it cannot contradict a nonempty ID or source. Events are
-never reused. Name-only specs do not inspect arguments. Missing legacy events
-or omitted `args` retain typed-digest fallback behavior; explicit `{}` is an
-object with no keys. Live SDK arguments that decode as nil are omitted. Literal
-`null` in saved results, non-object values, duplicate IDs, conflicting names,
-or ambiguous correlation are operational grading errors. Unrelated canonical
-evidence is not consumed.
-
-Saved-result loading preserves canonical JSON number tokens. Equality, range,
-anchored regex, and string matching therefore remain distinct for adjacent
-integers beyond JavaScript's exact-integer range, including in
-`waza grade --results`. A corrected verdict may differ from an older rounded one; precision
-already lost by the upstream engine cannot be recovered. `tool_calls` retains
-its established permissive event lookup, but shares these exact argument
-matcher semantics.
+Saved-result regrading starts with the existing typed
+`session_digest.tool_calls[].arguments` projection. For argument-aware
+constraints, matching canonical `tool_events[].args` additionally recovers
+unknown engine- or tool-specific keys. Known typed fields retain their existing
+values and behavior. Correlation uses unique call ID plus compatible tool
+identity, with sequence or position only when unambiguous. Omitted events or
+`args` retain typed-digest behavior. Explicit saved `null`, non-object values,
+or conflicting identities are operational grading errors. Recovered values use
+the normal JSON argument normalization, so a saved `1.0` can match `equals: 1`.
 
 ---
 

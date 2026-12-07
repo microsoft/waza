@@ -8,34 +8,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestToolEventArgumentPresenceAndNumberPrecision(t *testing.T) {
+func TestToolEventArgumentPresence(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		wire       string
 		present    bool
-		wantNumber bool
+		wantOutput string
 	}{
-		{"omitted", `{"tool_name":"read"}`, false, false},
-		{"empty", `{"tool_name":"read","args":{}}`, true, false},
-		{"null", `{"tool_name":"read","args":null}`, true, false},
-		{"number", `{"tool_name":"read","args":{"value":9007199254740993}}`, true, true},
+		{"omitted", `{"tool_name":"read"}`, false, `{"turn":0,"sequence":0,"tool_name":"read","success":false}`},
+		{"empty", `{"tool_name":"read","args":{}}`, true, `{"turn":0,"sequence":0,"tool_name":"read","args":{},"success":false}`},
+		{"null", `{"tool_name":"read","args":null}`, true, `{"turn":0,"sequence":0,"tool_name":"read","success":false}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var event models.ToolEvent
 			require.NoError(t, json.Unmarshal([]byte(tc.wire), &event))
 			require.Equal(t, tc.present, event.HasArgs())
-			if tc.wantNumber {
-				args := event.Args.(map[string]any)
-				require.Equal(t, json.Number("9007199254740993"), args["value"])
-			}
 
 			data, err := json.Marshal(event)
 			require.NoError(t, err)
-			if tc.name == "omitted" {
-				require.NotContains(t, string(data), `"args"`)
-			} else {
-				require.Contains(t, string(data), `"args"`)
-			}
+			require.JSONEq(t, tc.wantOutput, string(data))
 		})
 	}
 }

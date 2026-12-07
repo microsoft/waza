@@ -56,30 +56,19 @@ At least one option must be configured.
 | `range` | Numeric bounds with `gte`, `lte`, `gt`, or `lt` |
 | `json_schema` | JSON Schema validation for the argument value |
 
-For an entry qualified by `args`, `command_pattern`, `skill_pattern`, or
-`path_pattern`, the grader prefers the matching `tool_events[].args` object over
-the typed `session_digest.tool_calls[].arguments` projection. Calls correlate
-by unique call ID plus a compatible, source-aware tool name; sequence or
-position is used only when it is unambiguous and does not contradict a
-nonempty ID. A canonical event is never reused for another call. Name-only
-entries do not inspect argument evidence.
+Saved-result regrading starts from the established typed
+`session_digest.tool_calls[].arguments` projection. For argument-aware
+constraints, matching canonical `tool_events[].args` additionally recovers
+unknown engine- or tool-specific keys that the typed projection cannot
+represent. Known typed fields (`path`, `file_text`, `command`, `description`,
+and `skill`) retain their existing values and behavior.
 
-An omitted canonical event or omitted `args` uses the established typed-digest
-fallback for legacy results. An explicit `{}` overrides that projection and can
-therefore make a named argument absent. Live SDK arguments that decode as nil
-are omitted. Literal `null` in saved results, scalars, arrays, duplicate or
-conflicting identities, and otherwise ambiguous canonical evidence are
-operational grading errors rather than a scored failure (or a passing
-rejection). Unrelated events that a constraint does not consume do not change
-the verdict.
-
-Canonical JSON numbers retain their original decimal tokens through saved-result
-loading. Equality, range, regex, and string matching therefore distinguish
-adjacent values above JavaScript's exact-integer range. This can correct an
-earlier rounded verdict on regrade. Precision already lost by an upstream
-engine or saved as a binary floating-point value cannot be recovered. The
-shared `tool_calls` grader keeps its historical permissive event correlation;
-its argument matchers use the same exact-number behavior.
+Canonical calls correlate by unique call ID plus a compatible tool name;
+sequence or position is used only when unambiguous. Omitted events or omitted
+`args` retain typed-digest behavior. Explicit saved `null`, non-object values,
+or conflicting canonical identities are operational grading errors. Recovered
+values use the same JSON normalization as other argument matching, so a saved
+`1.0` can match `equals: 1`.
 
 **Scoring:** `passed_checks / total_checks`
 

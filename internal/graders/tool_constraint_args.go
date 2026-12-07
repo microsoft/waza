@@ -3,7 +3,6 @@ package graders
 import (
 	"errors"
 	"fmt"
-	"regexp"
 
 	"github.com/microsoft/waza/internal/models"
 )
@@ -125,11 +124,14 @@ func resolveConstraintCallArguments(call models.ToolCall, event models.ToolEvent
 	if !event.HasArgs() {
 		return call, nil
 	}
+	if event.Args == nil {
+		return models.ToolCall{}, fmt.Errorf("canonical tool arguments for call %q: tool event args must be an object", call.ID)
+	}
 	args, err := normalizeToolEventArgs(event)
 	if err != nil {
 		return models.ToolCall{}, fmt.Errorf("canonical tool arguments for call %q: %w", call.ID, err)
 	}
-	call.Arguments = canonicalToolCallArgs(args)
+	call.Arguments = overlayConstraintToolArgs(call.Arguments, args)
 	return call, nil
 }
 
@@ -212,37 +214,26 @@ func toolCallIdentityMatches(first, second string) bool {
 		models.MatchesToolCallName(second, first)
 }
 
-func canonicalToolCallArgs(args map[string]any) models.ToolCallArgs {
-	arguments := models.ToolCallArgs{Extra: make(map[string]any, len(args))}
+func overlayConstraintToolArgs(arguments models.ToolCallArgs, args map[string]any) models.ToolCallArgs {
+	known := map[string]bool{
+		"path": true, "file_text": true, "command": true,
+		"description": true, "skill": true,
+	}
+	var extra map[string]any
 	for key, value := range args {
-		switch key {
-		case "path":
-			arguments.Path, _ = value.(string)
-		case "file_text":
-			arguments.FileText, _ = value.(string)
-		case "command":
-			arguments.Command, _ = value.(string)
-		case "description":
-			arguments.Description, _ = value.(string)
-		case "skill":
-			arguments.Skill, _ = value.(string)
+		if known[key] {
+			continue
 		}
-		arguments.Extra[key] = value
+		if extra == nil {
+			extra = make(map[string]any, len(arguments.Extra)+1)
+			for existingKey, existingValue := range arguments.Extra {
+				extra[existingKey] = existingValue
+			}
+		}
+		extra[key] = value
 	}
-	arguments.MarkCanonicalEvidence()
+	if extra != nil {
+		arguments.Extra = extra
+	}
 	return arguments
-}
-
-func matchesCanonicalStringPattern(pattern *regexp.Regexp, args models.ToolCallArgs, key, legacy string) bool {
-	if pattern == nil {
-		return true
-	}
-	if value, present := args.Extra[key]; present {
-		text, ok := value.(string)
-		return ok && pattern.MatchString(text)
-	}
-	if args.HasCanonicalEvidence() {
-		return false
-	}
-	return pattern.MatchString(legacy)
 }

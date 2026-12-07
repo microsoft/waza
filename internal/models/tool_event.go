@@ -64,21 +64,6 @@ type ToolEvent struct {
 	argsPresent bool
 }
 
-func (event ToolEvent) MarshalJSON() ([]byte, error) {
-	type wire ToolEvent
-	if !event.argsPresent || event.Args != nil {
-		return json.Marshal(wire(event))
-	}
-
-	return json.Marshal(struct {
-		wire
-		Args json.RawMessage `json:"args"`
-	}{
-		wire: wire(event),
-		Args: json.RawMessage("null"),
-	})
-}
-
 func (event *ToolEvent) UnmarshalJSON(data []byte) error {
 	type wire ToolEvent
 	var decoded struct {
@@ -104,12 +89,6 @@ func (event *ToolEvent) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
-}
-
-// SetArgs records explicit argument evidence, including a nil value.
-func (event *ToolEvent) SetArgs(args any) {
-	event.Args = args
-	event.argsPresent = true
 }
 
 // HasArgs distinguishes omitted legacy argument evidence from an explicit JSON

@@ -520,273 +520,59 @@ graders:
 	}
 }
 
-func TestGradeCommand_ToolConstraintCanonicalStringPatternsAcrossPolarity(t *testing.T) {
-	const task = `id: canonical-string-pattern
-name: Canonical string pattern
+func TestGradeCommand_ToolConstraintPreservesSavedCanonicalArguments(t *testing.T) {
+	const task = `id: saved-canonical-args
+name: Saved canonical args
 inputs:
   prompt: Search.
 graders:
-  - name: expected_empty
-    type: tool_constraint
-    config:
-      expect_tools:
-        - tool: ^search$
-          command_pattern: ^$
-  - name: rejected_empty
-    type: tool_constraint
-    config:
-      reject_tools:
-        - tool: ^search$
-          command_pattern: ^$
-  - name: allowed_empty
-    type: tool_constraint
-    config:
-      allow_only:
-        - tool: search
-          command_pattern: ^$
-`
-	for _, tc := range []struct {
-		name    string
-		args    map[string]any
-		matches bool
-	}{
-		{"empty string", map[string]any{"command": ""}, true},
-		{"nonempty string", map[string]any{"command": "echo hi"}, false},
-		{"number", map[string]any{"command": json.Number("42")}, false},
-		{"boolean", map[string]any{"command": true}, false},
-		{"absent", map[string]any{}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			specPath := gradeSpec(t, dir, minimalSpec)
-			writeTaskFile(t, dir, "task.yaml", task)
-			results := gradeResultsFile(t, dir, outcomeWithTasks(models.TestOutcome{
-				TestID: "canonical-string-pattern",
-				Runs: []models.RunResult{{
-					SessionDigest: models.SessionDigest{ToolCalls: []models.ToolCall{{
-						ID: "call", Name: "search", Success: true,
-					}}},
-					ToolEvents: []models.ToolEvent{{
-						Sequence: 1, ToolCallID: "call", ToolName: "search", Args: tc.args,
-					}},
-				}},
-			}))
-			outputPath := filepath.Join(dir, "regraded.json")
-			_, err := executeGrade(t, specPath, "--results", results, "--output", outputPath)
-			require.NoError(t, err)
-			regraded, err := models.LoadEvaluationOutcome(outputPath)
-			require.NoError(t, err)
-			validations := regraded.TestOutcomes[0].Runs[0].Validations
-			require.Equal(t, tc.matches, validations["expected_empty"].Passed)
-			require.Equal(t, !tc.matches, validations["rejected_empty"].Passed)
-			require.Equal(t, tc.matches, validations["allowed_empty"].Passed)
-		})
-	}
-}
-
-func TestGradeCommand_ToolConstraintYAMLConfigurationErrorsHaveNoVerdict(t *testing.T) {
-	const excessiveAliases = `query: {equals: [&a ["lol"], &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a], &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b], &d [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c], &e [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d], &f [*e, *e, *e, *e, *e, *e, *e, *e, *e, *e], &g [*f, *f, *f, *f, *f, *f, *f, *f, *f, *f]]}`
-	for _, tc := range []struct {
-		name   string
-		config string
-		err    string
-	}{
-		{"malformed range", `query: {range: {gte: "one"}}`, "argmatcher range"},
-		{"tagged integer type mismatch", `query: {equals: !!int 1.5}`, "argmatcher equals"},
-		{"nested cyclic alias", `query: {equals: {nested: &loop {self: *loop}}}`, "anchor"},
-		{"merged cyclic alias", `query: {equals: {<<: &loop {self: *loop}}}`, "anchor"},
-		{"excessive aliases", excessiveAliases, "alias"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			specPath := gradeSpec(t, dir, minimalSpec)
-			writeTaskFile(t, dir, "task.yaml", `id: invalid-yaml-matcher
-name: Invalid YAML matcher
-inputs:
-  prompt: Search.
-graders:
-  - name: invalid
+  - name: unknown_key
     type: tool_constraint
     config:
       expect_tools:
         - tool: ^search$
           args:
-            `+tc.config+`
-`)
-			results := gradeResultsFile(t, dir, outcomeWithTasks(models.TestOutcome{
-				TestID: "invalid-yaml-matcher",
-				Runs: []models.RunResult{{
-					SessionDigest: models.SessionDigest{ToolCalls: []models.ToolCall{{
-						ID: "call", Name: "search",
-					}}},
-					ToolEvents: []models.ToolEvent{{
-						Sequence: 1, ToolCallID: "call", ToolName: "search",
-						Args: map[string]any{"query": "one"},
-					}},
-				}},
-			}))
-			outputPath := filepath.Join(dir, "regraded.json")
-			output, err := executeGrade(t, specPath, "--results", results, "--output", outputPath)
-			require.Error(t, err)
-			require.ErrorContains(t, err, tc.err)
-			require.Empty(t, output)
-			require.NoFileExists(t, outputPath)
-		})
-	}
-}
-
-func TestGradeCommand_ToolConstraintExactNumbersThroughResults(t *testing.T) {
-	const task = `id: exact-number
-name: Exact number
-inputs:
-  prompt: Search.
-graders:
-  - name: exact_equals
+            vendor_query: {equals: auth}
+  - name: decimal_equals_integer
     type: tool_constraint
     config:
       expect_tools:
         - tool: ^search$
           args:
-            count: {equals: 9007199254740993}
-  - name: exact_regex
-    type: tool_constraint
-    config:
-      expect_tools:
-        - tool: ^search$
-          args:
-            count: {regex: "^9007199254740993$"}
-  - name: exact_range
-    type: tool_constraint
-    config:
-      expect_tools:
-        - tool: ^search$
-          args:
-            count: {range: {gte: 9007199254740993}}
-  - name: exact_reject
-    type: tool_constraint
-    config:
-      reject_tools:
-        - tool: ^search$
-          args:
-            count: {equals: 9007199254740992}
-  - name: exact_allow
-    type: tool_constraint
-    config:
-      allow_only:
-        - tool: search
-          args:
-            count: {equals: 9007199254740993}
-  - name: exact_tool_calls
-    type: tool_calls
-    config:
-      expect:
-        - tool: ^search$
-          args:
-            count: {equals: 9007199254740993}
-  - name: decimal_equals
-    type: tool_constraint
-    config:
-      expect_tools:
-        - tool: ^search$
-          args:
-            decimal: {equals: 9007199254740993.0}
-  - name: nested_decimal_equals
-    type: tool_constraint
-    config:
-      expect_tools:
-        - tool: ^search$
-          args:
-            nested:
+            vendor_options:
               equals:
-                count: 9007199254740993.0
-  - name: tagged_float_octal
-    type: tool_constraint
-    config:
-      expect_tools:
-        - tool: ^search$
-          args:
-            tagged_float: {equals: !!float 012}
-  - name: yaml_numeric_syntax
-    type: tool_constraint
-    config:
-      expect_tools:
-        - tool: ^search$
-          args:
-            plus: {equals: +1}
-            fraction: {equals: .5}
-            grouped: {equals: 1_000}
-  - name: yaml_range_syntax
-    type: tool_constraint
-    config:
-      expect_tools:
-        - tool: ^search$
-          args:
-            alias_range: {range: {gte: &n +1, lte: *n}}
-            leading_zero: {range: {gte: 00.5, lte: 0.50}}
-            merged_range: {range: {<<: {gte: 1}, lte: 2}}
-  - name: ordinary_number
-    type: tool_constraint
-    config:
-      expect_tools:
-        - tool: ^search$
-          args:
-            ordinary: {equals: 7}
+                count: 1
 `
-	for _, tc := range []struct {
-		name  string
-		value json.Number
-		exact bool
-	}{
-		{"upper integer", json.Number("9007199254740993"), true},
-		{"adjacent lower integer", json.Number("9007199254740992"), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			specPath := gradeSpec(t, dir, minimalSpec)
-			writeTaskFile(t, dir, "task.yaml", task)
-			results := gradeResultsFile(t, dir, outcomeWithTasks(models.TestOutcome{
-				TestID: "exact-number",
-				Runs: []models.RunResult{{
-					SessionDigest: models.SessionDigest{ToolCalls: []models.ToolCall{{
-						ID: "call", Name: "search", Success: true,
-					}}},
-					ToolEvents: []models.ToolEvent{{
-						Sequence: 1, ToolCallID: "call", ToolName: "search",
-						Args: map[string]any{
-							"count": tc.value, "decimal": tc.value,
-							"nested": map[string]any{"count": tc.value},
-							"plus":   json.Number("1"), "fraction": json.Number("0.5"),
-							"grouped":      json.Number("1000"),
-							"tagged_float": json.Number("10"),
-							"alias_range":  json.Number("1"),
-							"leading_zero": json.Number("0.5"),
-							"merged_range": json.Number("1"),
-							"ordinary":     json.Number("7"),
-						},
-						Success: true,
-					}},
-				}},
-			}))
-			outputPath := filepath.Join(dir, "regraded.json")
-			_, err := executeGrade(t, specPath, "--results", results, "--output", outputPath)
-			require.NoError(t, err)
-			regraded, err := models.LoadEvaluationOutcome(outputPath)
-			require.NoError(t, err)
-			run := regraded.TestOutcomes[0].Runs[0]
-			require.Equal(t, tc.exact, run.Validations["exact_equals"].Passed)
-			require.Equal(t, tc.exact, run.Validations["exact_regex"].Passed)
-			require.Equal(t, tc.exact, run.Validations["exact_range"].Passed)
-			require.Equal(t, tc.exact, run.Validations["exact_allow"].Passed)
-			require.Equal(t, tc.exact, run.Validations["exact_tool_calls"].Passed)
-			require.Equal(t, tc.exact, run.Validations["exact_reject"].Passed)
-			require.Equal(t, !tc.exact, run.Validations["decimal_equals"].Passed)
-			require.Equal(t, !tc.exact, run.Validations["nested_decimal_equals"].Passed)
-			require.True(t, run.Validations["tagged_float_octal"].Passed)
-			require.True(t, run.Validations["yaml_numeric_syntax"].Passed)
-			require.True(t, run.Validations["yaml_range_syntax"].Passed)
-			require.True(t, run.Validations["ordinary_number"].Passed)
-		})
-	}
+	dir := t.TempDir()
+	specPath := gradeSpec(t, dir, minimalSpec)
+	writeTaskFile(t, dir, "task.yaml", task)
+	results := gradeResultsFile(t, dir, outcomeWithTasks(models.TestOutcome{
+		TestID: "saved-canonical-args",
+		Runs: []models.RunResult{{
+			SessionDigest: models.SessionDigest{ToolCalls: []models.ToolCall{{
+				ID: "call", Name: "search", Success: true,
+				Arguments: models.ToolCallArgs{
+					Extra: map[string]any{"vendor_query": "digest-value"},
+				},
+			}}},
+			ToolEvents: []models.ToolEvent{{
+				Sequence: 1, ToolCallID: "call", ToolName: "search", Success: true,
+				Args: map[string]any{
+					"vendor_query":   "auth",
+					"vendor_options": map[string]any{"count": json.Number("1.0")},
+				},
+			}},
+		}},
+	}))
+
+	outputPath := filepath.Join(dir, "regraded.json")
+	_, err := executeGrade(t, specPath, "--results", results, "--output", outputPath)
+	require.NoError(t, err)
+	regraded, err := models.LoadEvaluationOutcome(outputPath)
+	require.NoError(t, err)
+	run := regraded.TestOutcomes[0].Runs[0]
+	require.True(t, run.Validations["unknown_key"].Passed)
+	require.True(t, run.Validations["decimal_equals_integer"].Passed)
 }
 
 func TestGradeCommand_LiveNilArgsAreOmittedAndSavedNullStillErrors(t *testing.T) {
@@ -852,10 +638,14 @@ graders:
 	require.Equal(t, models.StatusFailed, regraded.TestOutcomes[0].Runs[0].Status)
 	require.False(t, regraded.TestOutcomes[0].Runs[0].ToolEvents[0].HasArgs())
 
-	restored.TestOutcomes[0].Runs[0].ToolEvents[0].SetArgs(nil)
-	data, err = json.Marshal(restored)
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(data, &raw))
+	tasks := raw["tasks"].([]any)
+	runs := tasks[0].(map[string]any)["runs"].([]any)
+	toolEvents := runs[0].(map[string]any)["tool_events"].([]any)
+	toolEvents[0].(map[string]any)["args"] = nil
+	data, err = json.Marshal(raw)
 	require.NoError(t, err)
-	require.Contains(t, string(data), `"args":null`)
 	require.NoError(t, os.WriteFile(results, data, 0o644))
 	outputPath = filepath.Join(dir, "regraded-null.json")
 	output, err = executeGrade(t, specPath, "--results", results, "--output", outputPath)
@@ -866,7 +656,7 @@ graders:
 	regraded, err = models.LoadEvaluationOutcome(outputPath)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusError, regraded.TestOutcomes[0].Runs[0].Status)
-	require.True(t, regraded.TestOutcomes[0].Runs[0].ToolEvents[0].HasArgs())
+	require.False(t, regraded.TestOutcomes[0].Runs[0].ToolEvents[0].HasArgs())
 }
 
 func TestGradeCommand_AmbiguousCanonicalArgumentsPersistOperationalError(t *testing.T) {

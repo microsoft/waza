@@ -404,7 +404,7 @@ func TestPreservedMechanicalArgumentBoundariesAndNativeSemantics(t *testing.T) {
 		}, nil)
 		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
 	})
-	t.Run("canonical empty string reaches tool constraints", func(t *testing.T) {
+	t.Run("canonical empty string differs from legacy digest", func(t *testing.T) {
 		matchers := map[string]argmatcher.Matcher{"path": {Kind: argmatcher.KindEquals, Equals: ""}}
 		f := newPreservedFixture(t, models.GraderKindToolCalls,
 			models.ToolCallsGraderParameters{Expect: []models.ToolExpectation{{Tool: "^write$", Args: matchers}}},
@@ -413,7 +413,7 @@ func TestPreservedMechanicalArgumentBoundariesAndNativeSemantics(t *testing.T) {
 		f.input.Spec.Graders[0].Parameters = models.ToolConstraintGraderParameters{
 			ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}},
 		}
-		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
+		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), false, 0, "Expected tool not used")
 	})
 	t.Run("MCP nested Extra plus known fields", func(t *testing.T) {
 		matchers := map[string]argmatcher.Matcher{
@@ -823,7 +823,7 @@ func TestPreservedMechanicalNativeEmptyStringNormalizationCompatibility(t *testi
 				pass   bool
 			}{
 				{"canonical tool_calls", models.ToolCallsGraderParameters{Expect: []models.ToolExpectation{{Tool: "^write$", Args: matchers}}}, true},
-				{"canonical tool_constraint", models.ToolConstraintGraderParameters{ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}}}, true},
+				{"legacy digest tool_constraint", models.ToolConstraintGraderParameters{ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}}}, key == "mcp_extra"},
 			} {
 				t.Run(candidate.name, func(t *testing.T) {
 					f := newPreservedFixture(t, models.GraderKindToolCalls, candidate.params,
@@ -850,69 +850,14 @@ func TestPreservedMechanicalNativeEmptyStringNormalizationCompatibility(t *testi
 			params := models.ToolConstraintGraderParameters{ExpectTools: []models.ToolSpecParameters{spec}}
 			f := newPreservedFixture(t, models.GraderKindToolConstraint, params,
 				[]any{preservedEvent("write", 1, map[string]any{})}, nil)
-			requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), false, 0, "Expected tool not used")
+			// Explicit {} is legitimate evidence. Preserve native digest-pattern
+			// zero-value semantics without claiming an empty raw field existed.
+			requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
 			delete(f.event(0), "args")
 			f.seal(t)
 			require.Equal(t, InsufficientEvidence, ObservePreservedMechanical(t.Context(), f.input).State)
 		})
 	}
-}
-
-func TestPreservedMechanicalToolConstraintKeepsExactNumericArguments(t *testing.T) {
-	exact := json.Number("9007199254740993")
-	adjacent := json.Number("9007199254740992")
-	for _, tc := range []struct {
-		name   string
-		kind   models.GraderKind
-		params models.GraderParameters
-	}{
-		{"constraint equality", models.GraderKindToolConstraint, models.ToolConstraintGraderParameters{
-			ExpectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: map[string]argmatcher.Matcher{
-				"count": {Kind: argmatcher.KindEquals, Equals: exact},
-			}}},
-		}},
-		{"constraint regex", models.GraderKindToolConstraint, models.ToolConstraintGraderParameters{
-			ExpectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: map[string]argmatcher.Matcher{
-				"count": {Kind: argmatcher.KindRegex, Regex: "^9007199254740993$"},
-			}}},
-		}},
-		{"tool calls equality", models.GraderKindToolCalls, models.ToolCallsGraderParameters{
-			Expect: []models.ToolExpectation{{Tool: "^search$", Args: map[string]argmatcher.Matcher{
-				"count": {Kind: argmatcher.KindEquals, Equals: exact},
-			}}},
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, number := range []struct {
-				value json.Number
-				pass  bool
-			}{{exact, true}, {adjacent, false}} {
-				t.Run(number.value.String(), func(t *testing.T) {
-					f := newPreservedFixture(t, tc.kind, tc.params, []any{
-						preservedEvent("search", 1, map[string]any{"count": number.value}),
-					}, nil)
-					result := ObservePreservedMechanical(t.Context(), f.input)
-					require.Equal(t, Observed, result.State, "%v", result.Err)
-					require.Equal(t, number.pass, result.Result.Passed)
-				})
-			}
-		})
-	}
-}
-
-func TestPreservedMechanicalExplicitNullConsumedArgumentsAreOperationalError(t *testing.T) {
-	params := models.ToolConstraintGraderParameters{
-		ExpectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: map[string]argmatcher.Matcher{
-			"query": {Kind: argmatcher.KindEquals, Equals: "auth"},
-		}}},
-	}
-	event := preservedEvent("search", 1, map[string]any{"query": "auth"})
-	event["args"] = nil
-	f := newPreservedFixture(t, models.GraderKindToolConstraint, params, []any{event}, nil)
-	result := ObservePreservedMechanical(t.Context(), f.input)
-	require.Equal(t, OperationalError, result.State)
-	require.Nil(t, result.Result)
-	require.ErrorContains(t, result.Err, "consumed arguments must be an object")
 }
 
 func TestPreservedMechanicalAdditionalNativeEvidenceBoundaries(t *testing.T) {
@@ -1123,7 +1068,7 @@ func TestPreservedMechanicalPaddedConstraintArgumentAdmission(t *testing.T) {
 				state ObservationState
 			}{
 				{"absent", nil, InsufficientEvidence},
-				{"null", json.RawMessage("null"), OperationalError},
+				{"null", json.RawMessage("null"), InsufficientEvidence},
 				{"explicit empty object", map[string]any{}, Observed},
 				{"nonobject", []any{}, OperationalError},
 				{"known-field no coercion", map[string]any{"path": 7}, OperationalError},
@@ -1142,9 +1087,7 @@ func TestPreservedMechanicalPaddedConstraintArgumentAdmission(t *testing.T) {
 					require.NoError(t, err)
 					expected, err := native.Grade(t.Context(), &graders.Context{Session: &models.SessionDigest{
 						ToolCallCount: 1, ToolsUsed: []string{"write"}, ToolCalls: []models.ToolCall{{Name: "write", Success: true}},
-					}, ToolEvents: []models.ToolEvent{{
-						Sequence: 1, ToolName: "write", Args: args.value,
-					}}})
+					}})
 					require.NoError(t, err)
 					require.Equal(t, expected.Passed, result.Result.Passed)
 					require.Equal(t, expected.Score, result.Result.Score)

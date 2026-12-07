@@ -1,7 +1,6 @@
 package graders
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -24,9 +23,7 @@ func normalizeToolCallArgs(call models.ToolCall) (map[string]any, error) {
 		return nil, fmt.Errorf("marshaling tool args: %w", err)
 	}
 	var raw map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&raw); err != nil {
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("unmarshaling tool args: %w", err)
 	}
 	out := make(map[string]any, len(raw)+len(call.Arguments.Extra))
@@ -51,18 +48,16 @@ func normalizeToolCallArgs(call models.ToolCall) (map[string]any, error) {
 }
 
 func normalizeToolEventArgs(event models.ToolEvent) (map[string]any, error) {
+	if event.Args == nil {
+		return map[string]any{}, nil
+	}
 	data, err := json.Marshal(event.Args)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling tool event args: %w", err)
 	}
 	var out map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&out); err != nil {
+	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, fmt.Errorf("tool event args must be an object: %w", err)
-	}
-	if out == nil {
-		return nil, fmt.Errorf("tool event args must be an object")
 	}
 	return out, nil
 }

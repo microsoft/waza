@@ -29,7 +29,7 @@ func TestCalibrationParametersCopyKeepsMatchersDeclarative(t *testing.T) {
 		t.Run(location, func(t *testing.T) {
 			nested := []any{json.Number("9007199254740993")}
 			literal := map[string]any{"nested": nested}
-			bound := float64(1)
+			bound := 1.0
 			args := map[string]argmatcher.Matcher{
 				"literal": {Kind: argmatcher.KindEquals, Equals: literal},
 				"schema":  {Kind: argmatcher.KindJSONSchema, JSONSchema: map[string]any{"$ref": server.URL}},

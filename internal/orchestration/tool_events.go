@@ -1,7 +1,6 @@
 package orchestration
 
 import (
-	"bytes"
 	"encoding/json"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -104,9 +103,7 @@ func normalizeArgsValue(v any) any {
 		return nil
 	}
 	var out any
-	decoder := json.NewDecoder(bytes.NewReader(b))
-	decoder.UseNumber()
-	if err := decoder.Decode(&out); err != nil {
+	if err := json.Unmarshal(b, &out); err != nil {
 		return nil
 	}
 	return out
@@ -117,15 +114,7 @@ func normalizeResultValue(r *copilot.ToolExecutionCompleteResult) any {
 	if r == nil {
 		return nil
 	}
-	b, err := json.Marshal(r)
-	if err != nil {
-		return nil
-	}
-	var out any
-	if err := json.Unmarshal(b, &out); err != nil {
-		return nil
-	}
-	return out
+	return normalizeArgsValue(r)
 }
 
 // stringifyResult returns a JSON encoding of the tool result, or "" when r is
