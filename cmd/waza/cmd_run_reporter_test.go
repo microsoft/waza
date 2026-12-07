@@ -29,3 +29,29 @@ func TestRunCommandE_RejectsBadReporterBeforeRunning(t *testing.T) {
 		})
 	}
 }
+
+func TestRunCommandE_AcceptsValidReporterBeforeRunning(t *testing.T) {
+	tests := []struct {
+		name     string
+		reporter string
+	}{
+		{"json reporter", "json"},
+		{"junit with path", "junit:results.xml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, validateReporters([]string{tt.reporter}))
+
+			old := reporters
+			t.Cleanup(func() { reporters = old })
+
+			cmd := newRunCommand()
+			reporters = []string{tt.reporter} // after newRunCommand: flag registration resets the var
+			cmd.SetContext(t.Context())
+			err := runCommandE(cmd, []string{"nonexistent-spec.yaml"})
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "reporter")
+			require.Contains(t, err.Error(), "nonexistent-spec.yaml")
+		})
+	}
+}
