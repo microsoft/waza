@@ -38,26 +38,14 @@ func ExecuteRecorded(ctx context.Context, executor usageExecutor, req *Execution
 		return executor.Execute(ctx, req)
 	}
 
-	scope.mu.Lock()
-	if req.SessionID != "" {
-		if _, exists := scope.named[req.SessionID]; !exists {
-			var initial *models.UsageStats
-			if source, ok := executor.(interface {
-				SessionUsage(string) *models.UsageStats
-			}); ok {
-				initial = cloneUsage(source.SessionUsage(req.SessionID))
-			}
-			scope.named[req.SessionID] = len(scope.sessions)
-			scope.sessions = append(scope.sessions, models.EvaluationSessionUsage{
-				SessionID: req.SessionID, InitialUsage: initial, UnknownBaseline: initial == nil,
-			})
-		}
-	}
-	scope.mu.Unlock()
+	scope.recordResumedSessionBaseline(req.SessionID, executor)
 
 	resp, err := executor.Execute(ctx, req)
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
+	if resp != nil && resp.WorkspaceCapturePrecheckFailed && resp.SessionID == "" {
+		return resp, err
+	}
 	id := req.SessionID
 	if resp != nil {
 		id = resp.SessionID
@@ -93,6 +81,25 @@ func ExecuteRecorded(ctx context.Context, executor usageExecutor, req *Execution
 	}
 	scope.recorded[id] = true
 	return resp, err
+}
+
+func (scope *UsageScope) recordResumedSessionBaseline(sessionID string, executor usageExecutor) {
+	scope.mu.Lock()
+	if sessionID != "" {
+		if _, exists := scope.named[sessionID]; !exists {
+			var initial *models.UsageStats
+			if source, ok := executor.(interface {
+				SessionUsage(string) *models.UsageStats
+			}); ok {
+				initial = cloneUsage(source.SessionUsage(sessionID))
+			}
+			scope.named[sessionID] = len(scope.sessions)
+			scope.sessions = append(scope.sessions, models.EvaluationSessionUsage{
+				SessionID: sessionID, InitialUsage: initial, UnknownBaseline: initial == nil,
+			})
+		}
+	}
+	scope.mu.Unlock()
 }
 
 func (s *UsageScope) Snapshot() *models.EvaluationUsage {

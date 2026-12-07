@@ -678,7 +678,10 @@ jobs:
 
 ### Multi-Model Comparison
 
-Compare performance across models in CI:
+Compare performance across models in CI. The IDs below are illustrative pins,
+not an account catalog. For hosted Copilot, authenticate and check `waza models`,
+then choose IDs permitted for your account. Custom providers use their own model
+IDs. Live evaluations may incur usage costs.
 
 ```yaml
 name: Multi-Model Evaluation
@@ -877,6 +880,14 @@ copilot auth login
 ## Best Practices
 
 ### 1. Cache Results for Faster CI
+
+`--cache` requests reuse; it does not guarantee a cache hit. In current source,
+scenario `2.0` tasks and legacy `1.x` Copilot SDK tasks with a dynamic actor or
+responder selection such as `auto` bypass cache reads and writes. Fresh Copilot
+project defaults use `auto`, a dynamic selector rather than a fixed model.
+Concrete pins are eligible only under the other cache rules; eligible mock tasks
+can still cache with `auto`. A cache hit reuses prior evidence, not a fresh
+attempt.
 
 ```yaml
 - uses: actions/cache@v4
@@ -1115,7 +1126,7 @@ waza run evals/my-skill/eval.yaml \
 
 ### Issue: Out of tokens
 
-**Solution:** Filter tasks or use caching:
+**Solution:** Filter tasks; a cache hit can reduce work only for eligible tasks:
 ```yaml
 - name: Run evaluation (filtered)
   run: waza run evals/my-skill/eval.yaml \

@@ -29,6 +29,7 @@ func TestScenarioScaffold(t *testing.T) {
 			require.Equal(t, "inventory", spec.Scenario)
 			require.Empty(t, spec.SkillName)
 			require.Equal(t, "copilot-sdk", spec.Config.EngineType)
+			require.Equal(t, "auto", spec.Config.ModelID)
 			evalErrs, taskErrs, err := validation.ValidateEvalFile(path)
 			require.NoError(t, err)
 			require.Empty(t, evalErrs)
@@ -42,6 +43,28 @@ func TestScenarioScaffold(t *testing.T) {
 			root = newRootCommand()
 			root.SetArgs([]string{"new", "eval", "inventory", "--scenario", "--template", template})
 			require.ErrorContains(t, root.Execute(), "refusing to overwrite")
+		})
+	}
+}
+
+func TestScenarioScaffoldFreshDefaultMatchesExamples(t *testing.T) {
+	examples, err := filepath.Abs(filepath.Join("..", "..", "examples", "scenarios"))
+	require.NoError(t, err)
+	for _, template := range []string{"repository", "cli", "mcp"} {
+		t.Run(template, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			root := newRootCommand()
+			root.SetOut(&bytes.Buffer{})
+			root.SetErr(&bytes.Buffer{})
+			root.SetArgs([]string{"new", "eval", "inventory", "--scenario", "--template", template})
+			require.NoError(t, root.Execute())
+
+			generated, err := models.LoadEvalSpec(filepath.Join("evals", "inventory", "eval.yaml"))
+			require.NoError(t, err)
+			example, err := models.LoadEvalSpec(filepath.Join(examples, template, "eval.yaml"))
+			require.NoError(t, err)
+			require.Equal(t, "auto", generated.Config.ModelID)
+			require.Equal(t, generated.Config.ModelID, example.Config.ModelID)
 		})
 	}
 }

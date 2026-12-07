@@ -45,6 +45,26 @@ func TestInitCommand_CreatesProjectStructure(t *testing.T) {
 	assert.Contains(t, output, "Evaluation suites")
 }
 
+func TestInitModelPromptDefaultsAndAcceptsExplicitModel(t *testing.T) {
+	t.Setenv("TERM", "dumb")
+	for _, tt := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "accept default", input: "\n", want: "auto"},
+		{name: "explicit model", input: "my-custom-model\n", want: "my-custom-model"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			model, err := promptDefaultModel(strings.NewReader(tt.input), &output)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, model)
+			require.Equal(t, 1, strings.Count(output.String(), "Default model"))
+		})
+	}
+}
+
 func TestInitCommand_Idempotent(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "my-project")
@@ -261,7 +281,7 @@ func TestInitCommand_WazaYAMLContent(t *testing.T) {
 	require.NoError(t, err)
 	content := string(data)
 	assert.Contains(t, content, "engine: copilot-sdk")
-	assert.Contains(t, content, "model: claude-sonnet-4.6")
+	assert.Contains(t, content, "model: auto")
 	assert.Contains(t, content, "defaults:")
 	assert.Contains(t, content, "paths:")
 	assert.Contains(t, content, "skills: skills/")

@@ -94,6 +94,23 @@ func captureWorkspaceFiles(dir string, preservePaths []string) (map[string][]byt
 }
 
 func captureWorkspaceFilesWithLimits(dir string, preservePaths []string, limits workspaceCaptureLimits) (map[string][]byte, error) {
+	return captureWorkspace(dir, preservePaths, limits, true)
+}
+
+func precheckWorkspaceFiles(dir string, preservePaths []string) error {
+	_, err := captureWorkspace(dir, preservePaths, defaultWorkspaceCaptureLimits, false)
+	return err
+}
+
+type workspaceCaptureState struct {
+	root       *os.Root
+	limits     workspaceCaptureLimits
+	retain     bool
+	files      map[string][]byte
+	totalBytes int64
+}
+
+func captureWorkspace(dir string, preservePaths []string, limits workspaceCaptureLimits, retain bool) (map[string][]byte, error) {
 	if dir == "" {
 		return nil, nil
 	}
@@ -107,93 +124,112 @@ func captureWorkspaceFilesWithLimits(dir string, preservePaths []string, limits 
 	}
 	defer func() { _ = root.Close() }()
 
-	files := make(map[string][]byte)
-	var totalBytes int64
-	captureFile := func(path, rel string, required bool) (captureErr error) {
-		if _, ok := files[rel]; ok {
-			return nil
-		}
-		info, err := root.Stat(path)
-		if required && os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
-			return captureIOError("inspect", rel, err)
-		}
-		if !info.Mode().IsRegular() {
-			if required {
-				return fmt.Errorf("preserved path %q is not a regular file", captureDiagnosticPath(rel))
-			}
-			return nil
-		}
-
-		file, err := openWorkspaceCaptureFile(root, path)
-		if err != nil {
-			if current, statErr := root.Stat(path); !required && statErr == nil && !current.Mode().IsRegular() {
-				return nil
-			}
-			return captureIOError("open", rel, err)
-		}
-		defer func() {
-			if closeErr := file.Close(); captureErr == nil && closeErr != nil {
-				captureErr = captureIOError("close", rel, closeErr)
-			}
-		}()
-
-		info, err = file.Stat()
-		if err != nil {
-			return captureIOError("inspect", rel, err)
-		}
-		if !info.Mode().IsRegular() {
-			if required {
-				return fmt.Errorf("preserved path %q is not a regular file", captureDiagnosticPath(rel))
-			}
-			return nil
-		}
-		if len(files) >= limits.maxFiles {
-			return captureLimitError(models.CaptureFileCount, int64(limits.maxFiles), fmt.Sprintf("file count exceeds limit of %d before %q", limits.maxFiles, captureDiagnosticPath(rel)))
-		}
-		if info.Size() > limits.maxFileBytes {
-			return captureLimitError(models.CaptureFileBytes, limits.maxFileBytes, fmt.Sprintf("file %q is %d bytes and exceeds per-file limit of %d bytes", captureDiagnosticPath(rel), info.Size(), limits.maxFileBytes))
-		}
-		if info.Size() > limits.maxTotalBytes-totalBytes {
-			return captureLimitError(models.CaptureTotalBytes, limits.maxTotalBytes, fmt.Sprintf("capturing %q would exceed total limit of %d bytes", captureDiagnosticPath(rel), limits.maxTotalBytes))
-		}
-
-		readLimit := min(limits.maxFileBytes, limits.maxTotalBytes-totalBytes)
-		content, exceeded, err := readWorkspaceCaptureFile(file, readLimit)
-		if err != nil {
-			return captureIOError("read", rel, err)
-		}
-		if exceeded {
-			if readLimit == limits.maxTotalBytes-totalBytes {
-				return captureLimitError(models.CaptureTotalBytes, limits.maxTotalBytes, fmt.Sprintf("capturing %q would exceed total limit of %d bytes", captureDiagnosticPath(rel), limits.maxTotalBytes))
-			}
-			return captureLimitError(models.CaptureFileBytes, limits.maxFileBytes, fmt.Sprintf("file %q exceeds per-file limit of %d bytes", captureDiagnosticPath(rel), limits.maxFileBytes))
-		}
-
-		files[rel] = content
-		totalBytes += int64(len(content))
-		return nil
+	capture := workspaceCaptureState{
+		root: root, limits: limits, retain: retain, files: make(map[string][]byte),
 	}
-
 	for _, preserved := range preservePaths {
 		path, rel, err := resolveWorkspaceCapturePath(dir, preserved)
 		if err != nil {
 			return nil, fmt.Errorf("workspace capture incomplete: %w", err)
 		}
-		if err := captureFile(path, rel, true); err != nil {
+		if err := capture.captureFile(path, rel, true); err != nil {
 			return nil, fmt.Errorf("workspace capture incomplete: %w", err)
 		}
 	}
 
 	err = walkWorkspaceCapture(root, limits.maxEntries, func(path, rel string) error {
-		return captureFile(path, rel, false)
+		return capture.captureFile(path, rel, false)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("workspace capture incomplete: %w", err)
 	}
-	return files, nil
+	if !retain {
+		return nil, nil
+	}
+	return capture.files, nil
+}
+
+func (c *workspaceCaptureState) openFile(path, rel string, required bool) (*os.File, error) {
+	info, err := c.root.Stat(path)
+	if required && os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, captureIOError("inspect", rel, err)
+	}
+	if !info.Mode().IsRegular() {
+		if required {
+			return nil, fmt.Errorf("preserved path %q is not a regular file", captureDiagnosticPath(rel))
+		}
+		return nil, nil
+	}
+	file, err := openWorkspaceCaptureFile(c.root, path)
+	if err != nil {
+		if current, statErr := c.root.Stat(path); !required && statErr == nil && !current.Mode().IsRegular() {
+			return nil, nil
+		}
+		return nil, captureIOError("open", rel, err)
+	}
+	return file, nil
+}
+
+func (c *workspaceCaptureState) captureFile(path, rel string, required bool) (captureErr error) {
+	if _, ok := c.files[rel]; ok {
+		return nil
+	}
+	file, err := c.openFile(path, rel, required)
+	if err != nil || file == nil {
+		return err
+	}
+	defer func() {
+		if closeErr := file.Close(); captureErr == nil && closeErr != nil {
+			captureErr = captureIOError("close", rel, closeErr)
+		}
+	}()
+	info, err := file.Stat()
+	if err != nil {
+		return captureIOError("inspect", rel, err)
+	}
+	if !info.Mode().IsRegular() {
+		if required {
+			return fmt.Errorf("preserved path %q is not a regular file", captureDiagnosticPath(rel))
+		}
+		return nil
+	}
+	if err := c.checkFileLimits(info, rel); err != nil {
+		return err
+	}
+	return c.readFile(file, rel)
+}
+
+func (c *workspaceCaptureState) checkFileLimits(info os.FileInfo, rel string) error {
+	if len(c.files) >= c.limits.maxFiles {
+		return captureLimitError(models.CaptureFileCount, int64(c.limits.maxFiles), fmt.Sprintf("file count exceeds limit of %d before %q", c.limits.maxFiles, captureDiagnosticPath(rel)))
+	}
+	if info.Size() > c.limits.maxFileBytes {
+		return captureLimitError(models.CaptureFileBytes, c.limits.maxFileBytes, fmt.Sprintf("file %q is %d bytes and exceeds per-file limit of %d bytes", captureDiagnosticPath(rel), info.Size(), c.limits.maxFileBytes))
+	}
+	if info.Size() > c.limits.maxTotalBytes-c.totalBytes {
+		return captureLimitError(models.CaptureTotalBytes, c.limits.maxTotalBytes, fmt.Sprintf("capturing %q would exceed total limit of %d bytes", captureDiagnosticPath(rel), c.limits.maxTotalBytes))
+	}
+	return nil
+}
+
+func (c *workspaceCaptureState) readFile(file *os.File, rel string) error {
+	readLimit := min(c.limits.maxFileBytes, c.limits.maxTotalBytes-c.totalBytes)
+	content, size, exceeded, err := readWorkspaceCaptureFile(file, readLimit, c.retain)
+	if err != nil {
+		return captureIOError("read", rel, err)
+	}
+	if exceeded {
+		if readLimit == c.limits.maxTotalBytes-c.totalBytes {
+			return captureLimitError(models.CaptureTotalBytes, c.limits.maxTotalBytes, fmt.Sprintf("capturing %q would exceed total limit of %d bytes", captureDiagnosticPath(rel), c.limits.maxTotalBytes))
+		}
+		return captureLimitError(models.CaptureFileBytes, c.limits.maxFileBytes, fmt.Sprintf("file %q exceeds per-file limit of %d bytes", captureDiagnosticPath(rel), c.limits.maxFileBytes))
+	}
+	c.files[rel] = content
+	c.totalBytes += size
+	return nil
 }
 
 func resolveWorkspaceCapturePath(root, requested string) (string, string, error) {
@@ -292,13 +328,19 @@ func walkWorkspaceCapture(root *os.Root, maxEntries int, captureFile func(path, 
 	return nil
 }
 
-func readWorkspaceCaptureFile(file *os.File, limit int64) (content []byte, exceeded bool, err error) {
-	content, err = io.ReadAll(io.LimitReader(file, limit+1))
+func readWorkspaceCaptureFile(file *os.File, limit int64, retain bool) (content []byte, size int64, exceeded bool, err error) {
+	reader := io.LimitReader(file, limit+1)
+	if !retain {
+		size, err = io.Copy(io.Discard, reader)
+		return nil, size, size > limit, err
+	}
+	content, err = io.ReadAll(reader)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
-	if int64(len(content)) > limit {
-		return nil, true, nil
+	size = int64(len(content))
+	if size > limit {
+		return nil, size, true, nil
 	}
-	return content, false, nil
+	return content, size, false, nil
 }

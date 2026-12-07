@@ -2023,11 +2023,6 @@
     },
     {
       "file": "internal/execution/copilot.go",
-      "function": "findSkillDefinitionWithReader",
-      "complexity": 16
-    },
-    {
-      "file": "internal/execution/copilot.go",
       "function": "loadSkillDefinitionWithReader",
       "complexity": 18
     },
@@ -2165,11 +2160,6 @@
       "file": "internal/execution/usage_scope.go",
       "function": "EvaluationSessionStats",
       "complexity": 19
-    },
-    {
-      "file": "internal/execution/workspace_capture.go",
-      "function": "captureWorkspaceFilesWithLimits",
-      "complexity": 32
     },
     {
       "file": "internal/execution/workspace_capture.go",
@@ -2484,7 +2474,7 @@
     {
       "file": "internal/harbor/export.go",
       "function": "copySkills",
-      "complexity": 22
+      "complexity": 20
     },
     {
       "file": "internal/harbor/export.go",
@@ -2804,17 +2794,12 @@
     {
       "file": "internal/models/spec.go",
       "function": "(*EvalSpec).Validate",
-      "complexity": 33
+      "complexity": 31
     },
     {
       "file": "internal/models/spec.go",
       "function": "(*GraderConfig).Validate",
       "complexity": 38
-    },
-    {
-      "file": "internal/models/spec.go",
-      "function": "parseEvalSpec",
-      "complexity": 18
     },
     {
       "file": "internal/models/testcase.go",
@@ -2839,7 +2824,7 @@
     {
       "file": "internal/models/workspace_capture.go",
       "function": "ValidateWorkspaceCapture",
-      "complexity": 19
+      "complexity": 17
     },
     {
       "file": "internal/nativesnapshot/association_validation.go",
@@ -3174,22 +3159,17 @@
     {
       "file": "internal/orchestration/request_files.go",
       "function": "ValidateNativeSnapshotConfiguration",
-      "complexity": 56
+      "complexity": 54
     },
     {
       "file": "internal/orchestration/runner.go",
       "function": "(*EvalRunner).executeAttemptWithRequest",
-      "complexity": 101
+      "complexity": 94
     },
     {
       "file": "internal/orchestration/runner.go",
       "function": "(*EvalRunner).preparePairwiseTasksFor",
       "complexity": 18
-    },
-    {
-      "file": "internal/orchestration/runner.go",
-      "function": "(*EvalRunner).runTest",
-      "complexity": 19
     },
     {
       "file": "internal/orchestration/runner.go",
