@@ -707,9 +707,10 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 			t.Fatal(err)
 		}
 		job := "validate"
-		if name == "go-ci.yml" {
+		switch name {
+		case "go-ci.yml":
 			job = "build-and-test"
-		} else if name == "release-validation.yml" {
+		case "release-validation.yml":
 			job = "build-test"
 		}
 		for _, variant := range evidenceWorkflowLineEndings(source) {
@@ -1101,8 +1102,11 @@ type typescriptCall struct {
 
 func checkChildLaunchEnvironments(file string, active []byte, helper string, allowPassedThrough bool) error {
 	calls, err := typescriptChildLaunchCalls(active)
-	if err != nil || len(calls) == 0 {
-		return fmt.Errorf("%s: child launch inventory is unavailable: %v", file, err)
+	if err != nil {
+		return fmt.Errorf("%s: child launch inventory is unavailable: %w", file, err)
+	}
+	if len(calls) == 0 {
+		return fmt.Errorf("%s: child launch inventory is unavailable: no child launches", file)
 	}
 	passedThrough := 0
 	for _, call := range calls {
@@ -1299,10 +1303,10 @@ func typescriptIdentifierBoundary(source []byte, index int) bool {
 		return true
 	}
 	character := source[index]
-	return !(character == '_' || character == '$' ||
-		character >= 'a' && character <= 'z' ||
-		character >= 'A' && character <= 'Z' ||
-		character >= '0' && character <= '9')
+	return character != '_' && character != '$' &&
+		(character < 'a' || character > 'z') &&
+		(character < 'A' || character > 'Z') &&
+		(character < '0' || character > '9')
 }
 
 func typescriptComputedPropertyAt(source []byte, index int) bool {
@@ -1456,9 +1460,10 @@ func typescriptLiteralEnd(source []byte, start int) int {
 	}
 	quote := source[start]
 	for index := start + 1; index < len(source); index++ {
-		if source[index] == '\\' {
+		switch source[index] {
+		case '\\':
 			index++
-		} else if source[index] == quote {
+		case quote:
 			return index + 1
 		}
 	}
