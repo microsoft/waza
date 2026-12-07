@@ -181,13 +181,13 @@ func Generate(ctx context.Context, engine execution.AgentEngine, opts Options) (
 }
 
 func engineResponseError(resp *execution.ExecutionResponse) error {
-	if resp.Success {
-		return nil
+	if err := resp.Failure(); err != nil {
+		if strings.TrimSpace(resp.ErrorMsg) == "" {
+			return err
+		}
+		return fmt.Errorf("engine execution failed: %w", err)
 	}
-	if msg := strings.TrimSpace(resp.ErrorMsg); msg != "" {
-		return fmt.Errorf("engine execution failed: %s", msg)
-	}
-	return errors.New("engine execution failed")
+	return nil
 }
 
 // buildPromptData assembles the prompt data from a parsed skill.

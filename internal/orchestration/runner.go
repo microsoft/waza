@@ -131,6 +131,7 @@ type EvalRunner struct {
 	partialPrimary       *models.EvaluationOutcome
 	partialBaseline      *models.EvaluationOutcome
 	partialBaselinePhase bool
+	operationalCause     error
 
 	pairwiseTaskIDs         map[string]struct{}
 	pairwiseBaselineMu      sync.RWMutex
@@ -428,6 +429,10 @@ func (r *EvalRunner) RunBenchmark(ctx context.Context) (*models.EvaluationOutcom
 }
 
 func (r *EvalRunner) runBenchmark(ctx context.Context) (*models.EvaluationOutcome, error) {
+	r.partialMu.Lock()
+	r.operationalCause = nil
+	r.partialMu.Unlock()
+
 	// before_run may generate task inputs, so it runs before tasks are loaded
 	// for MCP admission and before the engine starts. The first benchmark pass
 	// consumes this setup; an earlier failure still runs after_run once.
@@ -1420,8 +1425,7 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 	if r.cache != nil && spec.Scenario != "" {
 		fmt.Fprintf(os.Stderr, "[WARN] Scenario caching disabled for test %q: external workflow dependencies are not fully fingerprinted\n", tc.DisplayName)
 	}
-	if r.cache != nil && spec.Scenario == "" && !cache.HasNonDeterministicGraders(spec) &&
-		!cache.HasNonDeterministicTaskGraders(tc) && !models.UsesJudgeEvidence(spec.Graders, tc) {
+	if r.taskCacheEligible(spec, tc) {
 		cacheKey, err := r.taskCacheKey(spec, tc)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[WARN] Caching disabled for test %q: %v\n", tc.DisplayName, err)
@@ -1458,6 +1462,12 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 
 	// No cache or cache key generation failed
 	return r.runTestUncached(taskCtx, tc, testNum, totalTests), false
+}
+
+func (r *EvalRunner) taskCacheEligible(spec *models.EvalSpec, tc *models.TestCase) bool {
+	return r.cache != nil && !spec.Config.WorkspaceCapturePrecheck && spec.Scenario == "" &&
+		!cache.HasNonDeterministicGraders(spec) && !cache.HasNonDeterministicTaskGraders(tc) &&
+		!taskRequiresFreshEvidenceOrModel(spec, tc)
 }
 
 func (r *EvalRunner) writeTaskTranscript(tc *models.TestCase, outcome models.TestOutcome, startTime time.Time) {
@@ -1498,8 +1508,11 @@ func (r *EvalRunner) runTestUncached(ctx context.Context, tc *models.TestCase, t
 		})
 
 		var run models.RunResult
+		var runCause error
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			run = r.executeAttempt(ctx, tc, runNum, attempt)
+			result := r.executeAttemptWithRequest(ctx, tc, runNum, attempt, nil, false)
+			run = result.run
+			runCause = result.cause
 			run.Attempts = attempt
 
 			// If all graders passed or this is an infrastructure error, stop retrying
@@ -1512,6 +1525,9 @@ func (r *EvalRunner) runTestUncached(ctx context.Context, tc *models.TestCase, t
 				fmt.Printf("[RETRY] %s run %d: attempt %d/%d failed, retrying\n",
 					tc.DisplayName, runNum, attempt, maxAttempts)
 			}
+		}
+		if run.Status == models.StatusError && runCause != nil {
+			r.recordOperationalCause(runCause)
 		}
 
 		// Surface errors even in non-verbose mode because they're critical for understanding test failures
@@ -1539,6 +1555,23 @@ func (r *EvalRunner) runTestUncached(ctx context.Context, tc *models.TestCase, t
 	}
 
 	return r.buildTestOutcome(tc, runs)
+}
+
+func (r *EvalRunner) recordOperationalCause(cause error) {
+	if cause == nil {
+		return
+	}
+	r.partialMu.Lock()
+	r.operationalCause = errors.Join(r.operationalCause, cause)
+	r.partialMu.Unlock()
+}
+
+// OperationalCause returns the in-process causes associated with completed
+// operationally errored runs. Causes are never serialized into results JSON.
+func (r *EvalRunner) OperationalCause() error {
+	r.partialMu.Lock()
+	defer r.partialMu.Unlock()
+	return r.operationalCause
 }
 
 func (r *EvalRunner) buildTestOutcome(tc *models.TestCase, runs []models.RunResult) models.TestOutcome {
@@ -1597,6 +1630,27 @@ func (r *EvalRunner) executeRunWithAttempt(ctx context.Context, tc *models.TestC
 type attemptResult struct {
 	run   models.RunResult
 	cause error
+}
+
+func preparedWorkspaceCaptureMismatch(req *execution.ExecutionRequest, config models.Config) bool {
+	return req.SkipWorkspaceCapture != (config.WorkspaceCapture == "none") ||
+		req.WorkspaceCapturePrecheck != config.WorkspaceCapturePrecheck ||
+		(req.SkipWorkspaceCapture && (len(req.WorkspaceCapturePaths) != 0 || req.CaptureJudgeFiles != nil))
+}
+
+func finalizeAttemptUserInput(userInput *execution.UserInputScript, resp *execution.ExecutionResponse) error {
+	var finishErr error
+	if resp.WorkspaceCapturePrecheckFailed {
+		userInput.Drain()
+	} else {
+		finishErr = userInput.Finish()
+	}
+	resp.UserInputRequests = userInput.Records()
+	if finishErr != nil && resp.ErrorMsg == "" {
+		resp.Success = false
+		resp.ErrorMsg = finishErr.Error()
+	}
+	return finishErr
 }
 
 func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.TestCase, runNum, attempt int, prepared *execution.ExecutionRequest, controlled bool) attemptResult {
@@ -1687,8 +1741,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			ErrorMsg: err.Error()}, err)
 	}
 	req = prepared
-	if req != nil && (req.SkipWorkspaceCapture != (r.cfg.Spec().Config.WorkspaceCapture == "none") ||
-		(req.SkipWorkspaceCapture && (len(req.WorkspaceCapturePaths) != 0 || req.CaptureJudgeFiles != nil))) {
+	if req != nil && preparedWorkspaceCaptureMismatch(req, r.cfg.Spec().Config) {
 		err := fmt.Errorf("prepared request workspace capture does not match validated configuration")
 		return returnWithArtifacts(models.RunResult{RunNumber: runNum, Status: models.StatusError, ErrorMsg: err.Error()}, err)
 	}
@@ -1775,6 +1828,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	cancelExec()
 	if err != nil {
 		additionalInfrastructureFailure = true
+		r.notifyExecutionFailure(tc.DisplayName, err.Error())
 		cause := err
 		if controlled && execErr != nil && !errors.Is(err, execErr) {
 			// Preserve the observed engine error text and both typed causes;
@@ -1826,19 +1880,16 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		} else if len(tc.Stimulus.FollowUps) > 0 {
 			r.executeFollowUps(ctx, tc, req, resp, cps)
 		}
+		if resp.ErrorMsg != "" {
+			r.notifyExecutionFailure(tc.DisplayName, resp.ErrorMsg)
+		}
 	}
 	if resp.WorkspaceCaptureError != "" && resp.ErrorMsg == "" {
 		resp.ErrorMsg = resp.WorkspaceCaptureError
 	}
 	if userInput != nil {
-		finishErr := userInput.Finish()
-		resp.UserInputRequests = userInput.Records()
-		if finishErr != nil {
+		if finalizeErr := finalizeAttemptUserInput(userInput, resp); finalizeErr != nil {
 			additionalInfrastructureFailure = true
-		}
-		if finishErr != nil && resp.ErrorMsg == "" {
-			resp.Success = false
-			resp.ErrorMsg = finishErr.Error()
 		}
 	}
 	commandInvocations := resp.CommandInvocations
@@ -1847,7 +1898,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		if err != nil {
 			additionalInfrastructureFailure = true
 			resp.Success = false
-			if resp.WorkspaceCaptureError != "" && resp.ErrorMsg != "" {
+			if resp.ErrorMsg != "" {
 				resp.ErrorMsg = fmt.Sprintf("%s; command mock finalization: %v", resp.ErrorMsg, err)
 			} else {
 				resp.ErrorMsg = err.Error()
@@ -1878,16 +1929,17 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	// buildToolEvents.
 	sdkEvents := copilotevents.ToSDK(resp.Events)
 
+	checkpointDiagnostics := applyCheckpointDiagnostics(resp, cps, err)
+
 	// Build validation context
 	vCtx := r.buildGraderContext(tc, resp, sdkEvents)
-	if r.capturePairwiseBaseline {
+	vCtx.OutputPresent = checkpointDiagnostics.actorOutputPresent
+	if !r.capturePairwiseBaseline {
 		if _, ok := r.pairwiseTaskIDs[tc.TestID]; ok {
-			r.recordPairwiseBaselineOutput(tc.TestID, runNum, attempt, vCtx.Output, vCtx.OutputPresent)
-		}
-	} else if _, ok := r.pairwiseTaskIDs[tc.TestID]; ok {
-		if baseline, found := r.pairwiseBaselineOutput(tc.TestID, runNum); found {
-			vCtx.BaselineOutput = baseline.output
-			vCtx.BaselineOutputPresent = baseline.present
+			if baseline, found := r.pairwiseBaselineOutput(tc.TestID, runNum); found {
+				vCtx.BaselineOutput = baseline.output
+				vCtx.BaselineOutputPresent = baseline.present
+			}
 		}
 	}
 	if resp.WorkspaceCaptureError == "" && !r.skipGraders && models.UsesJudgeEvidence(r.cfg.Spec().Graders, tc) {
@@ -1907,10 +1959,10 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		}
 		frozenJudgeEvidence = judgeevidence.Capture(judgeevidence.CaptureInput{
 			Origin: origin, Task: req.Message, Output: resp.FinalOutput,
-			OutputPresent: candidateOutputPresent(resp, originErr),
+			OutputPresent: checkpointDiagnostics.actorOutputPresent && originErr == nil,
 			Events:        sdkEvents, Files: resp.JudgeFiles, Selection: selection, ExecutionMode: mode,
 		})
-		vCtx.OutputPresent = candidateOutputPresent(resp, originErr)
+		vCtx.OutputPresent = checkpointDiagnostics.actorOutputPresent && originErr == nil
 		vCtx.JudgeEvidence, vCtx.JudgeOrigin = frozenJudgeEvidence, origin
 		vCtx.EvidenceExecutor = r.evidenceExecutor
 		if vCtx.EvidenceExecutor == nil {
@@ -1918,6 +1970,12 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		}
 		vCtx.RecordPromptJudging = func(observation models.PromptJudgeObservation) {
 			promptJudging = append(promptJudging, observation)
+		}
+	}
+
+	if r.capturePairwiseBaseline {
+		if _, ok := r.pairwiseTaskIDs[tc.TestID]; ok {
+			r.recordPairwiseBaselineOutput(tc.TestID, runNum, attempt, vCtx.Output, vCtx.OutputPresent)
 		}
 	}
 
@@ -1932,19 +1990,20 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		endGrading(err)
 
 		if err != nil {
+			message, cause := gradingFailureWithExecution(resp, err)
 			return returnWithArtifacts(models.RunResult{
 				RunNumber:  runNum,
 				Prompt:     req.Message,
 				Status:     models.StatusError,
 				DurationMs: time.Since(startTime).Milliseconds(),
-				ErrorMsg:   "running graders: " + err.Error(),
+				ErrorMsg:   message,
 				// Completed results are retained as unscored partial evidence;
 				// Validations stays empty so incomplete grading never scores.
 				PartialValidations: gradersResults,
 				Checkpoints:        cps.results(),
 				SessionDigest:      r.buildSessionDigest(resp),
 				GraderSessions:     resp.GraderSessions,
-			}, fmt.Errorf("running graders: %w", err))
+			}, cause)
 		}
 	}
 
@@ -1993,19 +2052,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	// promote the run to StatusError so consumers can distinguish
 	// infrastructure problems from assertion failures.
 	checkpointOutcomes := cps.results()
-	if status != models.StatusError {
-		for _, co := range checkpointOutcomes {
-			switch co.Status {
-			case models.StatusError:
-				status = models.StatusError
-				diagnosticCategory = "grader"
-			case models.StatusFailed:
-				if status != models.StatusError {
-					status = models.StatusFailed
-				}
-			}
-		}
-	}
+	status, diagnosticCategory = applyCheckpointStatus(status, diagnosticCategory, checkpointDiagnostics, checkpointOutcomes)
 
 	// Build transcript (reuses the SDK conversion computed above)
 	transcript := transcript.BuildFromSessionEvents(sdkEvents)
@@ -2029,7 +2076,78 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		HostLifecycle:      buildHostLifecycle(sdkEvents),
 		CommandInvocations: commandInvocations,
 	}
+	err = retainExecutionCause(resp, status, err)
 	return returnWithArtifacts(run, err)
+}
+
+type checkpointRunDiagnostics struct {
+	operationalErrors  []string
+	stopMessage        string
+	hasExecutionError  bool
+	actorOutputPresent bool
+}
+
+func applyCheckpointDiagnostics(resp *execution.ExecutionResponse, cps *checkpointRunner, executionErr error) checkpointRunDiagnostics {
+	diagnostics := checkpointRunDiagnostics{
+		operationalErrors:  cps.operationalErrorDetails(),
+		stopMessage:        cps.stopErrorMessage(),
+		hasExecutionError:  executionErr != nil || resp.ErrorMsg != "",
+		actorOutputPresent: candidateOutputPresent(resp, executionErr) && cps.stopErrorMessage() == "",
+	}
+	for _, detail := range diagnostics.operationalErrors {
+		appendResponseError(resp, detail)
+	}
+	if diagnostics.stopMessage != "" {
+		appendResponseError(resp, diagnostics.stopMessage)
+	}
+	return diagnostics
+}
+
+func applyCheckpointStatus(status models.Status, category string, diagnostics checkpointRunDiagnostics, outcomes []models.CheckpointOutcome) (models.Status, string) {
+	if !diagnostics.hasExecutionError &&
+		(len(diagnostics.operationalErrors) > 0 || diagnostics.stopMessage != "") {
+		category = "grader"
+	}
+	if status == models.StatusError {
+		return status, category
+	}
+	for _, outcome := range outcomes {
+		switch outcome.Status {
+		case models.StatusError:
+			status = models.StatusError
+			category = "grader"
+		case models.StatusFailed:
+			if status != models.StatusError {
+				status = models.StatusFailed
+			}
+		}
+	}
+	return status, category
+}
+
+func (r *EvalRunner) notifyExecutionFailure(testName, message string) {
+	if r.verbose {
+		r.notifyProgress(ProgressEvent{
+			EventType: EventAgentResponse,
+			TestName:  testName,
+			Details:   map[string]any{"error": message},
+		})
+	}
+}
+
+func gradingFailureWithExecution(resp *execution.ExecutionResponse, err error) (string, error) {
+	gradingErr := fmt.Errorf("running graders: %w", err)
+	if resp.ErrorMsg != "" {
+		return resp.ErrorMsg + "; " + gradingErr.Error(), errors.Join(resp.Failure(), gradingErr)
+	}
+	return gradingErr.Error(), gradingErr
+}
+
+func retainExecutionCause(resp *execution.ExecutionResponse, status models.Status, err error) error {
+	if resp.ExecutionCause != nil && status == models.StatusError {
+		return errors.Join(err, resp.Failure())
+	}
+	return err
 }
 
 func (r *EvalRunner) publishPartialOutcome(testNum int, tc *models.TestCase, runs []models.RunResult) {
@@ -2394,16 +2512,17 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
 		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
 			execution.IsSkillAvailable(resolvedSkillPaths, spec.SkillName),
-		MCPServers:            mcpServers,
-		CommandMocks:          effectiveCommandMocks(tc, spec),
-		CommandMocksBaseDir:   r.cfg.SpecDir(),
-		FirstEventTimeout:     r.firstEventTimeout(tc),
-		ToolPolicy:            resolveToolPolicy(fm),
-		ModelID:               spec.Config.ModelID,
-		ReasoningEffort:       spec.Config.ReasoningEffort,
-		CaptureJudgeFiles:     captureJudgeFiles,
-		WorkspaceCapturePaths: capturePaths,
-		SkipWorkspaceCapture:  spec.Config.WorkspaceCapture == "none",
+		MCPServers:               mcpServers,
+		CommandMocks:             effectiveCommandMocks(tc, spec),
+		CommandMocksBaseDir:      r.cfg.SpecDir(),
+		FirstEventTimeout:        r.firstEventTimeout(tc),
+		ToolPolicy:               resolveToolPolicy(fm),
+		ModelID:                  spec.Config.ModelID,
+		ReasoningEffort:          spec.Config.ReasoningEffort,
+		CaptureJudgeFiles:        captureJudgeFiles,
+		WorkspaceCapturePaths:    capturePaths,
+		SkipWorkspaceCapture:     spec.Config.WorkspaceCapture == "none",
+		WorkspaceCapturePrecheck: spec.Config.WorkspaceCapturePrecheck,
 	}, nil
 }
 
@@ -2666,6 +2785,7 @@ func (r *EvalRunner) executeFollowUps(ctx context.Context, tc *models.TestCase, 
 		followReq, err := r.buildTurnExecutionRequest(tc, initial)
 		if err != nil {
 			resp.ErrorMsg = fmt.Sprintf("follow-up %d/%d setup failed: %v", i+1, len(tc.Stimulus.FollowUps), err)
+			resp.ExecutionCause = errors.Join(resp.ExecutionCause, err)
 			break
 		}
 		followReq.Message = prompt
@@ -2684,6 +2804,7 @@ func (r *EvalRunner) executeFollowUps(ctx context.Context, tc *models.TestCase, 
 		timeout, err := r.executionTimeout(tc)
 		if err != nil {
 			resp.ErrorMsg = fmt.Sprintf("follow-up %d/%d setup failed: %v", i+1, len(tc.Stimulus.FollowUps), err)
+			resp.ExecutionCause = errors.Join(resp.ExecutionCause, err)
 			break
 		}
 		// Follow-ups are sibling turns under the task, starting at turn 2.
@@ -2749,6 +2870,7 @@ func (r *EvalRunner) executeResponderLoop(ctx context.Context, tc *models.TestCa
 		decision, err := classifier.Classify(ctx, resp.FinalOutput)
 		if err != nil {
 			resp.ErrorMsg = fmt.Sprintf("responder error: %v", err)
+			resp.ExecutionCause = errors.Join(resp.ExecutionCause, err)
 			info.Outcome = models.ResponderOutcomeError
 			info.Reason = err.Error()
 			return info
@@ -2806,6 +2928,7 @@ func (r *EvalRunner) sendResponderReply(ctx context.Context, tc *models.TestCase
 	followReq, err := r.buildTurnExecutionRequest(tc, initial)
 	if err != nil {
 		resp.ErrorMsg = fmt.Sprintf("responder reply %d setup failed: %v", turn, err)
+		resp.ExecutionCause = errors.Join(resp.ExecutionCause, err)
 		return false, false
 	}
 	followReq.Message = answer
@@ -2824,6 +2947,7 @@ func (r *EvalRunner) sendResponderReply(ctx context.Context, tc *models.TestCase
 	timeout, err := r.executionTimeout(tc)
 	if err != nil {
 		resp.ErrorMsg = fmt.Sprintf("responder reply %d setup failed: %v", turn, err)
+		resp.ExecutionCause = errors.Join(resp.ExecutionCause, err)
 		return false, false
 	}
 	// Responder replies are sibling actor turns, excluding classification.
@@ -2856,6 +2980,12 @@ func (r *EvalRunner) sendResponderReply(ctx context.Context, tc *models.TestCase
 // Capture-failed partial responses still carry observations and must invalidate
 // prior workspace evidence even when execution also returned a Go error.
 func mergeLaterTurnResponse(resp, turn *execution.ExecutionResponse, executionErr error) bool {
+	if executionErr != nil {
+		resp.ExecutionCause = errors.Join(resp.ExecutionCause, executionErr)
+	}
+	if turn != nil && turn.ExecutionCause != nil {
+		resp.ExecutionCause = errors.Join(resp.ExecutionCause, turn.ExecutionCause)
+	}
 	if executionErr != nil && (turn == nil || turn.WorkspaceCaptureError == "") {
 		return false
 	}
@@ -2878,6 +3008,9 @@ func captureHasExecutionFailure(resp *execution.ExecutionResponse, executionErr 
 	}
 	if executionErr != nil || resp.AdditionalInfrastructureFailure {
 		return true
+	}
+	if resp.WorkspaceCapturePrecheckFailed {
+		return false
 	}
 	// Typed native capture responses record execution success independently.
 	if resp.WorkspaceCaptureCause != nil {

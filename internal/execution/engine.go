@@ -81,6 +81,8 @@ type ExecutionRequest struct {
 	// SkipWorkspaceCapture avoids post-run workspace snapshots for callers that
 	// only need model/tool output, such as prompt graders.
 	SkipWorkspaceCapture bool
+	// WorkspaceCapturePrecheck checks the staged initial workspace before actor creation.
+	WorkspaceCapturePrecheck bool `json:"WorkspaceCapturePrecheck,omitempty"`
 	// CaptureJudgeFiles freezes explicitly reviewed files before disconnect can
 	// restore the actor workspace. The callback never runs in a judge session.
 	CaptureJudgeFiles func(string) *models.JudgeFileCapture `json:"-"`
@@ -196,7 +198,9 @@ type ExecutionResponse struct {
 	DurationMs       int64
 	ToolCalls        []models.ToolCall
 	ErrorMsg         string
-	Success          bool
+	// ExecutionCause retains the in-process failure without changing artifacts.
+	ExecutionCause error `json:"-"`
+	Success        bool
 	// ExecutionSucceeded records agent execution success independently of
 	// workspace capture. It is runtime-only, not part of saved response bytes.
 	ExecutionSucceeded bool              `json:"-"`
@@ -208,6 +212,8 @@ type ExecutionResponse struct {
 	// WorkspaceCaptureCause retains the safe diagnostic's typed cause at
 	// runtime. It is never serialized into response or artifact bytes.
 	WorkspaceCaptureCause error `json:"-"`
+	// WorkspaceCapturePrecheckFailed records a rejection before any actor session.
+	WorkspaceCapturePrecheckFailed bool `json:"-"`
 	// AdditionalInfrastructureFailure records a separate later-turn failure.
 	AdditionalInfrastructureFailure bool `json:"-"`
 	JudgeFiles                      *models.JudgeFileCapture
@@ -235,6 +241,29 @@ type ExecutionResponse struct {
 	// UserInputRequests is the cumulative record of native user-input
 	// requests handled by [ExecutionRequest.UserInput].
 	UserInputRequests []models.UserInputRecord
+}
+
+type executionResponseFailure struct {
+	message string
+	cause   error
+}
+
+func (e *executionResponseFailure) Error() string { return e.message }
+func (e *executionResponseFailure) Unwrap() error { return e.cause }
+
+// Failure returns the response failure and retains its in-process cause.
+func (r *ExecutionResponse) Failure() error {
+	if r == nil {
+		return errors.New("empty engine response")
+	}
+	if r.Success && r.ErrorMsg == "" {
+		return nil
+	}
+	message := r.ErrorMsg
+	if strings.TrimSpace(message) == "" {
+		message = "engine execution failed"
+	}
+	return &executionResponseFailure{message: message, cause: errors.Join(r.ExecutionCause, r.WorkspaceCaptureCause)}
 }
 
 // CaptureFailure returns the runtime diagnostic, or the recorded string for

@@ -10,6 +10,7 @@ on:
       - 'internal/runnerunit/**'
       - 'internal/runneridentity/**'
       - 'internal/runnerterminal/**'
+      - 'internal/manifestaggregate/**'
       - 'examples/runner/**'
       - 'internal/webapi/runner*.go'
       - 'internal/webserver/**'
@@ -90,6 +91,7 @@ jobs:
               - 'internal/runnerunit/**'
               - 'internal/runneridentity/**'
               - 'internal/runnerterminal/**'
+              - 'internal/manifestaggregate/**'
               - 'examples/runner/**'
               - 'internal/webapi/runner*.go'
               - 'internal/webserver/**'
@@ -122,6 +124,19 @@ jobs:
       - name: Observe initially empty isolated stores
         if: env.CI_EVIDENCE_COLD_REQUESTED == 'true' && (steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != '')
         run: node .github/scripts/ci-evidence-cache.cjs prepare go-npm web
+
+      - name: Install and prove rejecting runtime guard
+        id: guard
+        if: steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''
+        run: |
+          offline_env="$(bash .github/scripts/go_offline_env.sh)"
+          printf '%s\n' "$offline_env" >> "$GITHUB_ENV"
+          copilot_cli_path="$(printf '%s\n' "$offline_env" | sed -n 's/^COPILOT_CLI_PATH=//p')"
+          if [ -z "$copilot_cli_path" ]; then
+            echo "Rejecting Copilot runtime guard path was unavailable." >&2
+            exit 1
+          fi
+          printf 'WAZA_E2E_REJECTING_COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         id: install
@@ -175,6 +190,44 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: .ci-evidence-report.json
         run: npx --no-install playwright test --project=chromium --retries=0 --reporter=github,line,json
 
+      - name: Smoke release-media screenshot journey
+        id: release-media
+        if: steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''
+        working-directory: web
+        env:
+          WAZA_RELEASE_MEDIA_DIR: ${{ runner.temp }}/dashboard-release-media
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/dashboard-release-media-report.json
+        run: |
+          npx --no-install playwright test e2e/release-media.spec.ts --project=chromium --retries=0 --workers=1 --grep '(^| )release-media\.spec\.ts screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence$' --reporter=github,line,json --output="${{ runner.temp }}/dashboard-release-media-test-results"
+          node ../.github/scripts/pr-completeness.cjs verify-browser dashboard release_media "$RUNNER_TEMP/dashboard-release-media-report.json"
+
+      - name: Reject dashboard Copilot runtime launches
+        id: no_launch
+        if: always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''
+        env:
+          RUNTIME_GUARD_OUTCOME: ${{ steps.guard.outcome }}
+        run: |
+          if [ "$RUNTIME_GUARD_OUTCOME" != success ]; then
+            echo "Dashboard rejecting runtime guard did not complete successfully: $RUNTIME_GUARD_OUTCOME." >&2
+            exit 1
+          fi
+          if [ -z "${COPILOT_CLI_PATH:-}" ]; then
+            echo "Dashboard rejecting runtime guard was unavailable." >&2
+            exit 1
+          fi
+          if [ ! -f "$COPILOT_CLI_PATH" ]; then
+            echo "Dashboard rejecting runtime guard path is missing: $COPILOT_CLI_PATH." >&2
+            exit 1
+          fi
+          if [ ! -x "$COPILOT_CLI_PATH" ]; then
+            echo "Dashboard rejecting runtime guard path is not executable: $COPILOT_CLI_PATH." >&2
+            exit 1
+          fi
+          if [ -e "${COPILOT_CLI_PATH}.invoked" ]; then
+            echo "Dashboard Playwright fixtures attempted to launch the Copilot runtime." >&2
+            exit 1
+          fi
+
       - name: Check dashboard wall-time budget
         if: steps.tests.outcome == 'success'
         run: node .github/scripts/ci-evidence-dashboard-budget.cjs web/.ci-evidence-report.json
@@ -217,10 +270,14 @@ jobs:
           receipt_dir="$RUNNER_TEMP/pr-completeness-receipt"
           mkdir -p "$receipt_dir"
           printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$RUNNER_TEMP/pr-completeness-plan/plan.json" dashboard dashboard \
+            "$receipt_dir/steps.json"
           node - "$receipt_dir/browser.json" <<'NODE'
           const fs = require('node:fs');
           const browser = JSON.parse(fs.readFileSync('web/.ci-evidence-report.json', 'utf8'));
-          fs.writeFileSync(process.argv[2], JSON.stringify({ browser }));
+          const release_media = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/dashboard-release-media-report.json`, 'utf8'));
+          fs.writeFileSync(process.argv[2], JSON.stringify({ browser, release_media }));
           NODE
           node .github/scripts/pr-completeness.cjs receipt \
             "$RUNNER_TEMP/pr-completeness-plan/plan.json" dashboard dashboard \

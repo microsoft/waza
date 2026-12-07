@@ -2,7 +2,7 @@
 
 This process prepares accurate, reusable product media for **every Waza
 release**. It covers feature screenshots and short promotional videos, including
-a dashboard `waza dashboard --lab` journey and other features actually included
+a dashboard `waza serve --lab` journey and other features actually included
 in the release. It does not create an announcement, publish assets, or change
 the release workflow.
 

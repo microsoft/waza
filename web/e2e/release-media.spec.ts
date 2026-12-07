@@ -2,6 +2,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { tripwireChildEnv } from "./rejecting-copilot-cli";
 import lineage from "./fixtures/execution-lineage.json" with { type: "json" };
 import checkpoints from "./fixtures/checkpoint-operations.json" with { type: "json" };
 
@@ -157,7 +158,9 @@ test.beforeAll(async () => {
   const fixture = join(raw, "aggregate-evidence.json");
   execFileSync("go", ["test", "-count=1", "-run", "^TestEvidenceStatesLabFixture$",
     "./internal/manifestaggregate", "-args", "-aggregate-evidence-fixture-output", fixture], {
-    cwd: resolve(".."), timeout: 150_000,
+    cwd: resolve(".."),
+    env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),
+    timeout: 150_000,
   });
   aggregate = JSON.parse(await readFile(fixture, "utf8"));
 });
@@ -196,7 +199,7 @@ test("video: retries, lineage and lifecycle", async ({ browser }) => {
   test.setTimeout(90_000);
   await clip(browser, "v0.41.0-lineage-lifecycle", async (page, captions) => {
     await openRunner(page);
-    await captions.say("waza dashboard --lab: experimental views over your saved results", 3500);
+    await captions.say("waza serve --lab: experimental views over your saved results", 3500);
     await routeLineage(page);
     const { panel, result } = await loadLineage(page);
     await scrollTo(page, panel);
@@ -210,7 +213,7 @@ test("video: retries, lineage and lifecycle", async ({ browser }) => {
     await captions.say("Lifecycle: state, cancellation and deadline per attempt", 3500);
     await lifecycle.evaluate((element) => element.scrollTo({ left: element.scrollWidth, behavior: "smooth" }));
     await captions.say("Plus partial work and advisory retry eligibility", 3500);
-    await captions.say("Sample data from a test fixture. Try it: waza dashboard --lab", 3500);
+    await captions.say("Sample data from a test fixture. Try it: waza serve --lab", 3500);
   });
 });
 
@@ -227,7 +230,7 @@ test("video: checkpoint resume", async ({ browser }) => {
     await captions.say("A finished original is reused, even a failed one, so results stay honest", 5000);
     await page.mouse.wheel(0, 500);
     await captions.say("Zero new engine calls: the original outcome is preserved, not regraded", 4000);
-    await captions.say("Sample data from a test fixture. Try it: waza dashboard --lab", 3500);
+    await captions.say("Sample data from a test fixture. Try it: waza serve --lab", 3500);
   });
 });
 
@@ -245,6 +248,6 @@ test("video: evidence states in aggregates", async ({ browser }) => {
     await captions.say("Each category is present, unavailable, incomplete, redacted or conflicting", 5000);
     await scrollTo(page, result.getByRole("list", { name: "Evidence lineage" }).first());
     await captions.say("Resumed members link to their retained evidence lineage", 4500);
-    await captions.say("Report from a generated test fixture. Try it: waza dashboard --lab", 3500);
+    await captions.say("Report from a generated test fixture. Try it: waza serve --lab", 3500);
   });
 });

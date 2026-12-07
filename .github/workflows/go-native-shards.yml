@@ -104,6 +104,9 @@ jobs:
           mkdir -p "$receipt_dir"
           printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs plan > "$receipt_dir/plan.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$receipt_dir/plan.json" go "native-${{ matrix.shard }}" \
+            "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs receipt \
             "$receipt_dir/plan.json" go "native-${{ matrix.shard }}" \
             "$receipt_dir/steps.json" > "$receipt_dir/receipt.json"

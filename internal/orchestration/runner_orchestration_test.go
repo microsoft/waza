@@ -1108,6 +1108,61 @@ func TestExecuteRun_Checkpoints_GraderErrorKeepsPartialEvidence(t *testing.T) {
 	assert.Equal(t, 1.0, checkpoint.PartialValidations["completed"].Score)
 }
 
+func TestExecuteRun_CheckpointContinueOperationalErrorPreservesActorOutput(t *testing.T) {
+	var actorCalls, graderCalls int
+	eng := &sessionAccountingEngine{}
+	eng.execute = func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+		if len(req.Tools) > 0 {
+			graderCalls++
+			require.Contains(t, req.Message, "## Candidate output\nresponse to: beta")
+			_, err := req.Tools[0].Handler(copilot.ToolInvocation{
+				Arguments: map[string]any{"description": "actor output observed", "reason": "met"},
+			})
+			return &execution.ExecutionResponse{SessionID: "judge", Success: true}, err
+		}
+		actorCalls++
+		return &execution.ExecutionResponse{
+			FinalOutput:  fmt.Sprintf("response to: %s", req.Message),
+			SessionID:    "actor",
+			WorkspaceDir: "/workspace/actor",
+			Success:      true,
+		}, nil
+	}
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "cp-continue-output"},
+		Config:       models.Config{TrialsPerTask: 1, TimeoutSec: 30, ModelID: "actor-model"},
+	}
+	runner := NewEvalRunner(config.NewEvalConfig(spec), eng)
+	tc := &models.TestCase{
+		TestID:   "cp-continue-output",
+		Stimulus: models.TaskStimulus{Message: "alpha", FollowUps: []string{"beta"}},
+		Checkpoints: []models.Checkpoint{{
+			AfterTurn: 1,
+			OnFailure: models.CheckpointContinue,
+			Graders: []models.ValidatorInline{{
+				Identifier: "broken",
+				Kind:       models.GraderKindFile,
+				Parameters: models.FileGraderParameters{MustExist: []string{"../outside-workspace"}},
+			}},
+		}},
+		Validators: []models.ValidatorInline{{
+			Identifier: "final",
+			Kind:       models.GraderKindPrompt,
+			Parameters: models.PromptGraderParameters{Prompt: "Grade the completed actor output."},
+		}},
+	}
+
+	result := runner.executeRun(t.Context(), tc, 1)
+
+	require.Equal(t, 2, actorCalls)
+	require.Equal(t, 1, graderCalls)
+	require.Equal(t, models.StatusError, result.Status)
+	require.Contains(t, result.ErrorMsg, "checkpoint after_turn=1 grader error")
+	require.True(t, result.Validations["final"].Passed)
+	require.Len(t, result.Checkpoints, 1)
+	require.Equal(t, models.StatusError, result.Checkpoints[0].Status)
+}
+
 // TestExecuteRun_FinalGraderErrorKeepsCheckpointEvidence covers #1114: a final
 // grader error after a checkpoint grader error must not drop checkpoint
 // outcomes, and still leaves the run unscored with error status.

@@ -30,6 +30,24 @@ type skillEntry struct {
 	EvalPath string
 }
 
+func promptDefaultModel(in io.Reader, out io.Writer) (string, error) {
+	var model string
+	form := huh.NewForm(huh.NewGroup(
+		huh.NewInput().
+			Title(fmt.Sprintf("Default model (%s)", projectconfig.DefaultModel)).
+			Description("auto selects dynamically; use a concrete model ID for more reproducible comparisons (see waza models)").
+			Placeholder(projectconfig.DefaultModel).
+			Value(&model),
+	)).WithInput(in).WithOutput(out)
+	if err := form.Run(); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(model) == "" {
+		return projectconfig.DefaultModel, nil
+	}
+	return model, nil
+}
+
 func newInitCommand() *cobra.Command {
 	var noSkill bool
 	var flagSkillsDir, flagEvalsDir, flagResultsDir string
@@ -392,39 +410,12 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 				engine = projectconfig.DefaultEngine
 			}
 
-			// Model selector (hidden when engine ≠ copilot-sdk)
 			if engine == "copilot-sdk" {
-				modelForm := huh.NewForm(
-					huh.NewGroup(
-						huh.NewSelect[string]().
-							Title("Default model").
-							Description("Model used for evaluations").
-							Options(
-								huh.NewOption("claude-sonnet-4.6", "claude-sonnet-4.6"),
-								huh.NewOption("claude-sonnet-4.5", "claude-sonnet-4.5"),
-								huh.NewOption("claude-haiku-4.5", "claude-haiku-4.5"),
-								huh.NewOption("claude-opus-4.6", "claude-opus-4.6"),
-								huh.NewOption("claude-opus-4.6-fast", "claude-opus-4.6-fast"),
-								huh.NewOption("claude-opus-4.5", "claude-opus-4.5"),
-								huh.NewOption("claude-sonnet-4", "claude-sonnet-4"),
-								huh.NewOption("gemini-3-pro-preview", "gemini-3-pro-preview"),
-								huh.NewOption("gpt-5.3-codex", "gpt-5.3-codex"),
-								huh.NewOption("gpt-5.2-codex", "gpt-5.2-codex"),
-								huh.NewOption("gpt-5.2", "gpt-5.2"),
-								huh.NewOption("gpt-5.1-codex-max", "gpt-5.1-codex-max"),
-								huh.NewOption("gpt-5.1-codex", "gpt-5.1-codex"),
-								huh.NewOption("gpt-5.1", "gpt-5.1"),
-								huh.NewOption("gpt-5", "gpt-5"),
-								huh.NewOption("gpt-5.1-codex-mini", "gpt-5.1-codex-mini"),
-								huh.NewOption("gpt-5-mini", "gpt-5-mini"),
-								huh.NewOption("gpt-4.1", "gpt-4.1"),
-							).
-							Value(&model),
-					),
-				).WithInput(cmd.InOrStdin()).WithOutput(out)
-
-				if err := modelForm.Run(); err != nil {
+				selected, err := promptDefaultModel(cmd.InOrStdin(), out)
+				if err != nil {
 					model = projectconfig.DefaultModel
+				} else {
+					model = selected
 				}
 			}
 
@@ -805,7 +796,7 @@ permissions:
 
 env:
   # Standalone release; azd extension availability is a separate contract.
-  WAZA_VERSION: '0.42.2'
+  WAZA_VERSION: '0.42.3'
 
 jobs:
   validate:
@@ -969,7 +960,7 @@ func initReadme(projectName string) string {
    `+"`"+``+"`"+``+"`"+`
 
 5. Open a pull request for automatic **offline configuration inventory**.
-   CI installs checksum-verified standalone Waza 0.42.2 (not the azd extension)
+   CI installs checksum-verified standalone Waza 0.42.3 (not the azd extension)
    and prints the installed version. It runs preflight without starting an agent,
    model, or grader subprocess. Invalid configuration fails; unresolved runtime
    prerequisites warn and are not verified readiness. No eval files means an

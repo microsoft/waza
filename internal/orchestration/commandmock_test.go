@@ -54,6 +54,28 @@ func TestCommandMockFinalizationErrorFailsRun(t *testing.T) {
 	require.Equal(t, engine.finalizeErr.Error(), run.ErrorMsg)
 }
 
+func TestCommandMockFinalizationRetainsExecutionFailure(t *testing.T) {
+	executionErr := errors.New("model unavailable")
+	finalizeErr := errors.New("command mock finalization failed")
+	engine := &commandMockFinalizerTestEngine{
+		finalizeErr: finalizeErr,
+		response: &execution.ExecutionResponse{
+			Success: false, ErrorMsg: "model unavailable; run waza models",
+			ExecutionCause: executionErr, WorkspaceDir: t.TempDir(),
+		},
+	}
+	runner := NewEvalRunner(config.NewEvalConfig(&models.EvalSpec{Config: models.Config{TimeoutSec: 30}}),
+		engine, WithSkipGraders())
+	result := runner.executeAttemptWithRequest(t.Context(), &models.TestCase{
+		Stimulus: models.TaskStimulus{Message: "run"},
+	}, 1, 1, nil, false)
+	require.Equal(t, models.StatusError, result.run.Status)
+	require.Contains(t, result.run.ErrorMsg, "model unavailable; run waza models")
+	require.Contains(t, result.run.ErrorMsg, finalizeErr.Error())
+	require.ErrorIs(t, result.cause, executionErr)
+	require.ErrorIs(t, result.cause, finalizeErr)
+}
+
 func TestWorkspaceCaptureFailureFinalizesCommandMocks(t *testing.T) {
 	captureErr := "workspace capture incomplete: file exceeds per-file limit"
 	engine := &commandMockFinalizerTestEngine{
@@ -89,18 +111,27 @@ func TestWorkspaceCaptureAndExecutionFailuresAreDistinct(t *testing.T) {
 		executed   bool
 		executeErr error
 		additional bool
+		precheck   bool
+		cleanup    bool
 	}{
 		{name: "capture only", executed: true},
 		{name: "execution and capture", additional: true},
 		{name: "go error and capture", executed: true, executeErr: errors.New("private execution error"), additional: true},
+		{name: "precheck without actor", precheck: true},
+		{name: "precheck and cleanup failure", precheck: true, cleanup: true, additional: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			captureErr := errors.New("capture /private/secret")
+			message := captureErr.Error()
+			if tc.cleanup {
+				message += "; staged workspace cleanup failed; see workspace_dir"
+			}
 			engine := &commandMockFinalizerTestEngine{
 				executeErr: tc.executeErr,
 				response: &execution.ExecutionResponse{
 					ExecutionSucceeded: tc.executed, WorkspaceCaptureError: captureErr.Error(),
-					WorkspaceCaptureCause: captureErr, ErrorMsg: captureErr.Error(), WorkspaceDir: t.TempDir(),
+					WorkspaceCaptureCause: captureErr, ErrorMsg: message, WorkspaceDir: t.TempDir(),
+					WorkspaceCapturePrecheckFailed: tc.precheck, AdditionalInfrastructureFailure: tc.cleanup,
 				},
 			}
 			runner := NewEvalRunner(config.NewEvalConfig(&models.EvalSpec{Config: models.Config{TimeoutSec: 30}}),
@@ -109,6 +140,9 @@ func TestWorkspaceCaptureAndExecutionFailuresAreDistinct(t *testing.T) {
 			require.NotNil(t, run.InfrastructureDiagnostic)
 			require.Equal(t, tc.additional, run.InfrastructureDiagnostic.AdditionalFailure)
 			require.Equal(t, models.CaptureFailed, run.InfrastructureDiagnostic.Code)
+			if tc.cleanup {
+				require.Contains(t, run.ErrorMsg, "staged workspace cleanup failed")
+			}
 		})
 	}
 }

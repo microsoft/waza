@@ -101,6 +101,36 @@ func TestInspectRequiredSkillsUseEvalDeclarationDiscovery(t *testing.T) {
 	}
 }
 
+func TestInspectHarborRequiredSkillsUseSkillFileProfile(t *testing.T) {
+	const agentOnly = "---\nname: example\ndescription: agent\n---\nBody\n"
+	const skill = "---\nname: example\ndescription: local\n---\nBody\n"
+	for _, tc := range []struct {
+		name, executor string
+		files          map[string]string
+		wantInvalid    bool
+	}{
+		{"agent-only child mock", "mock", map[string]string{"child/example.agent.md": agentOnly}, false},
+		{"agent-only child harbor", "harbor", map[string]string{"child/example.agent.md": agentOnly}, true},
+		{"malformed direct agent mock", "mock", map[string]string{"bad.agent.md": "---\nname: [\n---\n", "child/SKILL.md": skill}, true},
+		{"malformed direct agent harbor", "harbor", map[string]string{"bad.agent.md": "---\nname: [\n---\n", "child/SKILL.md": skill}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eval := strings.ReplaceAll(validEval, "  executor: mock", "  executor: "+tc.executor)
+			eval = strings.ReplaceAll(eval, "  model: harness", "  model: harness\n  required_skills: [example]\n  skill_directories: [skills]")
+			path, dir := writeSuite(t, eval, validTask)
+			for name, content := range tc.files {
+				file := filepath.Join(dir, "skills", filepath.FromSlash(name))
+				require.NoError(t, os.MkdirAll(filepath.Dir(file), 0700))
+				require.NoError(t, os.WriteFile(file, []byte(content), 0600))
+			}
+
+			r := Inspect(path, Options{})
+			require.Equal(t, tc.executor, r.Executor)
+			require.Equal(t, tc.wantInvalid, hasDiagnostic(r, "skill.required", Invalid), "%+v", r.Diagnostics)
+		})
+	}
+}
+
 func TestInspectSnapshotUsesRuntimeContainment(t *testing.T) {
 	path, dir := writeSuite(t, validEval, "id: task\nname: Task\ninputs: {prompt: Inspect}\ngraders:\n  - name: snapshot\n    type: diff\n    config:\n      context_dir: snapshots\n      expected_files: [{path: record.json, snapshot: '../outside.json'}]\n")
 	t.Chdir(dir)

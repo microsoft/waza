@@ -344,7 +344,7 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 	sp := skillSpecPath{evalSpecPath: specPath, skillName: synthesized.SkillName}
 	defaults := []string{synthesized.SkillName}
 
-	results, runErr := runCommandForSpec(cmd, sp, defaults)
+	results, runErr := runCommandForSpec(cmd, sp, defaults, nil)
 	// `runCommandForSpec` returns TestFailureError when graders trip and
 	// there's a single model. Adversarial runs *expect* failures when the
 	// skill behaved unsafely, so we translate the error into our own

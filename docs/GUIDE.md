@@ -181,10 +181,34 @@ waza run evals/inventory/eval.yaml
 ```
 
 This selects the real Copilot SDK executor and requires the normal Copilot
-runtime/authentication. `--template cli` uses installed Git; `--template mcp`
-uses a harness-only mocked MCP dependency, not production-service evidence.
-`config.executor: mock` is an offline harness check, never an agent-quality score. See
+runtime/authentication and may incur charges. `--template cli` uses installed
+Git; `--template mcp` uses a harness-only mocked MCP dependency, not
+production-service evidence. For these templates, `config.executor: mock`
+checks harness wiring, not agent quality. Other evals may use model-backed
+graders or external dependencies even with a mock actor. See
 [sanitized scenario examples](../examples/scenarios/README.md).
+
+Scaffolding is offline. Fresh current-source project defaults use the Copilot
+SDK `auto` routing alias; eval scaffolds use the configured project default.
+Published v0.42.2 scaffolded `claude-sonnet-4.6`. `auto` requests dynamic
+selection, not a fixed catalog ID, access entitlement or a successful run.
+Existing explicit settings remain unchanged. With hosted Copilot, use
+authenticated `waza models` to find an account-available concrete ID, then set
+`.waza.yaml` `defaults.model`, the eval's `config.model`, or
+`waza run ... --model MODEL_ID`. A concrete ID helps make comparisons more
+reproducible but does not make output deterministic. For a
+`waza run`/`grade` prompt judge, use `--judge-model MODEL_ID` as the judge
+default; an explicit grader `config.model` still takes precedence. Custom
+providers use their own model IDs, not the hosted catalog.
+
+Schema-valid authored evals must include a nonempty `config.model`. Native
+`waza run` tolerates an omitted field by applying the project default; an
+explicit eval model wins, and a run flag overrides it. The saved result's
+`config.model_id` records the requested selection, not proof of the model that
+ran. Optional `model_used` telemetry is observed separately and can be absent,
+`unknown` or `other`. Explicit hosted `reasoning_effort` requires a concrete
+model with supported-effort metadata, so omit it with `auto`.
+
 Legacy JSON-schema authoring requires `skill` when `scenario` is absent.
 Native loading/model validation used by `waza run` historically accepts legacy
 default/`1.0`-`1.4` data with no target and preserves existing discovery.
@@ -215,9 +239,30 @@ only generated tasks, not evals, fixtures or metadata: use `fixtures/*.yaml`
 instead of `fixtures/*`, which also selects `.gitkeep`. Disabling
 the last eval skill directory does not re-enable ambient discovery.
 Whitespace-only optional `skill` values are absent for scenario discovery and
-do not import workspace-default skills. Scenario `required_skills` validation
-searches only enabled directories; disabled paths, `["*"]` or `none` cannot
-satisfy a required skill. Legacy discovery and validation behavior is unchanged.
+do not import workspace-default skills. Scenario `required_skills` admission
+searches enabled eval-level directories and excludes disabled paths and
+immediate children identified by path or directory name.
+`disabled_skills: ["*"]`, `skill_directories: [none]`, or `--no-skills`
+leaves no eligible paths. Excluding a named child from admission does not prove
+SDK exclusion: Waza can pass its enabled parent without a named
+`DisabledSkills` filter. Legacy admission does not filter named disabled
+entries and skips the check when all skills are disabled. Task overrides can
+change availability after admission; a passing check does not guarantee invocation.
+
+For required-skill admission, a configured directory can hold a direct
+definition or a collection of immediate child skill directories. A direct
+`SKILL.md` takes precedence even when its name does not match; otherwise matching
+direct `.agent.md` files take precedence, and a valid nonmatching direct agent
+does not by itself suppress child discovery. The search skips dot-prefixed
+children, `node_modules`, and `vendor` and does not recurse into grandchildren.
+Names match case-insensitively.
+For a successfully parsed, nonempty `SKILL.md` without a name, the directory
+basename is used; admission trims `.agent.md` names and uses the filename
+without `.agent.md` when the result is empty. Runtime target lookup preserves
+the raw name, so padded names can pass admission without matching the target. See the
+[schema reference](../site/src/content/docs/reference/schema.mdx#required_skills)
+for selection and fallback details.
+
 Scenario generation rejects symlinked parents in the selected output path;
 replace them with physical directories or choose a physical `--output` path.
 Relative output starts at the retained working directory, and absolute output
@@ -301,21 +346,23 @@ Edit `evals/code-explainer/eval.yaml`:
 ```yaml
 name: code-explainer
 description: "Tests the agent's ability to explain code"
-model: claude-sonnet-4.6
-maxTokens: 4096
-tasks:
-  - id: basic-usage
-    description: "Explain a simple Python function"
-    fixture: sample.py
-    expectedOutput:
-      - contains: "function"
-      - contains: "parameter"
-      - regex: "returns.*value"
-validators:
-  - type: contains
-    caseSensitive: false
+skill: code-explainer
+config:
+  executor: mock
+  model: auto
+  trials_per_task: 1
+  timeout_seconds: 300
+metrics:
+  - name: task_completion
+    weight: 1
+    threshold: 1
+graders:
   - type: text
-    caseSensitive: false
+    name: mentions-function
+    config:
+      regex_match: ["(?i)function"]
+tasks:
+  - "tasks/basic-usage.yaml"
 ```
 
 Add test case YAML files in `tasks/`:
@@ -329,11 +376,6 @@ inputs:
   prompt: "Read sample.py and explain what this function does."
   files:
     - path: sample.py
-expectedOutput:
-  - type: contains
-    value: "function"
-  - type: text
-    value: "returns.*value"
 tags: ["basic", "core"]
 ```
 
@@ -369,6 +411,10 @@ Execute the benchmark:
 waza run evals/code-explainer/eval.yaml --context-dir evals/code-explainer/fixtures -v
 ```
 
+This mock run tests harness wiring only. To evaluate an agent, select
+`copilot-sdk` and review authentication, model access, permissions and possible
+charges before running.
+
 Inspect setup without starting any agent, interpreter, hook, mock server, or live
 service first:
 
@@ -381,6 +427,12 @@ waza preflight --workspace --skills-dir skills --evals-dir evals --eval-file eva
 
 Preflight verifies only local schemas/configuration, task discovery/IDs, paths,
 locked cached graders, mock matching, references, and static capability support.
+For `inputs.repos`, it neither resolves nor inspects the selected Git revision
+and neither materializes nor inspects its worktree; `repository.revision` remains
+unresolved even when `workspace_capture_precheck` is enabled. The opt-in is a
+separate runtime check.
+When enabled, preflight also reports `workspace.capture_precheck` as unresolved,
+using the normal warning/`--strict` exit policy.
 Workspace mode uses the configured skill/evaluation paths and the same native
 evaluation discovery and filename precedence as other workspace commands, and
 also inspects target-free evaluations, such as scenarios, stored directly in the
@@ -930,6 +982,10 @@ waza check
 
 Launch the web dashboard to view evaluation results.
 
+The HTTP server exposes `GET /api/health`; see the
+[dashboard health endpoint guide](../site/src/content/docs/guides/dashboard.mdx#health-endpoint)
+for the response and version semantics.
+
 JSON-RPC `eval.list` and MCP `waza_eval_list` retain canonical
 `eval.yaml`/`eval.yml` discovery and also list native-loadable scenario
 `.yaml`/`.yml` files with configured/custom filenames. Classification and native
@@ -1158,8 +1214,10 @@ artifact policies and known-bug boundaries are in
 ### Caching and Reproducibility
 
 Scenario eval `2.0` bypasses result caching with an explicit notice, even with
-`--cache`, because external dependencies are not fully fingerprinted. The cache
-behavior below applies to legacy `1.x` suites.
+`--cache`, because external dependencies are not fully fingerprinted. For
+legacy `1.x` Copilot SDK tasks, a dynamic actor or responder selection such as
+`auto` bypasses cache reads and writes as well. Concrete selections may be
+cached subject to the other cache rules; mock tasks can cache with `auto`.
 
 Cache evaluation results to avoid redundant runs:
 
@@ -1168,12 +1226,15 @@ Cache evaluation results to avoid redundant runs:
 waza run evals/code-explainer/eval.yaml --cache -o results.json
 ```
 
-The cache stores results by task ID and model, keyed on the prompt and expected output. Same inputs = same cached results. MCP-backed task keys also include the resolved mock configuration, so changed inline or eval-relative fixture responses run again. Tasks without MCP mocks retain their existing cache keys.
+Eligible task results are keyed by configuration and consumed inputs, including
+task definitions, model and fixture content. MCP-backed task keys also include
+the resolved mock configuration, so changed inline or eval-relative fixture
+responses run again. A cache hit reuses prior evidence rather than executing a
+fresh trial; a concrete model pin does not guarantee deterministic outputs.
 
 **Use cases:**
 - Development — Iterate on validators without re-running tasks
 - CI/CD — Avoid redundant API calls for unchanged evals
-- Offline — Use cached results when connection is unavailable
 
 Disable caching:
 ```bash
@@ -1224,6 +1285,29 @@ expected:
 ```
 
 The `worktree` strategy uses `git worktree add --detach` against the local source clone — it shares the source repo's `.git` object store (so it's cheap, no network) and uses `--detach` so branch/tag names won't conflict with the source repo's current checkout. Worktrees are removed via `git worktree remove --force` when the engine shuts down. See `## Git Repository Resources` in the README for the full field reference.
+
+To check the staged workspace before starting the initial actor session, use a
+Waza build that supports this explicit boolean opt-in:
+
+```yaml
+config:
+  workspace_capture_precheck: true
+```
+
+The setting is `false` by default, including when omitted. It requires
+`executor: copilot-sdk` and cannot be combined with `workspace_capture: none`;
+unsupported executors, including `mock` and `harbor`, are rejected. After
+resources and the selected Git worktree are staged, the check applies the same
+rooted capture traversal, exclusions, preserved paths, symlink rules, and
+per-file, file-count, traversal-entry, and aggregate limits. It runs only for an
+initial request with capture enabled, not resumed/follow-up requests or skipped
+capture, retains no snapshot, and bypasses result-cache reads and writes. A
+failure is reported as a workspace-capture failure; `waza run` exits 2 without
+creating the failing task's actor session. The check conservatively rejects an
+oversized file even if the actor could remove or shrink it, and passing does not
+guarantee later capture: the unchanged post-turn limits still apply to files the
+actor adds or enlarges. Standalone `waza preflight` does not perform this check or
+inspect the selected revision/worktree.
 
 Post-turn workspace capture is bounded and fail-closed by default. To run an
 output/tool-only eval against a repository containing unrelated oversized files,

@@ -42,6 +42,10 @@ Run `waza preflight eval.yaml --format json` before starting an evaluation.
 It inspects local task discovery/IDs, paths, configuration, locks/cache, mocks,
 capabilities and requirement references without starting any agent or service.
 Unresolved credentials and external state are not reported verified.
+For Git repository resources, the selected revision and materialized worktree
+remain unresolved and not checked, even with `workspace_capture_precheck: true`.
+That opt-in applies during execution; see the
+[schema reference](../../reference/schema/#workspace_capture_precheck).
 
 Task `requirements` optionally describe `outcome`, `boundary`, `recovery` and
 `quality` intent with stable task-local IDs. Each check names an explicit existing
@@ -127,9 +131,13 @@ skills are disabled. An explicit empty task `skill_directories: []` disables
 discovery for that task; `--no-skills` wins over every opt-in.
 Disabling the last eval-level directory preserves target-free isolation.
 Whitespace-only optional `skill` values do not opt into workspace-default or
-ambient discovery. Scenario `required_skills` checks search enabled directories
-only; a disabled path, `["*"]` or `none` cannot satisfy a required skill.
-Legacy discovery and validation retain their existing behavior.
+ambient discovery. Scenario `required_skills` admission searches enabled
+eval-level directories and excludes disabled paths and immediate children
+identified by path or directory name. `disabled_skills: ["*"]`,
+`skill_directories: [none]`, or `--no-skills` leaves no eligible paths. Task
+overrides can change availability after admission. Legacy suites retain their
+existing disabled-skill admission semantics; see
+[required-skill discovery](#required-skill-discovery).
 Scenario task files retain `tasks/` when selected by `files.taskGlob`, including
 wildcard-directory globs; otherwise they use a matching literal directory.
 Unsupported or nonmatching glob/suffix combinations fail before writing.
@@ -150,7 +158,9 @@ Empty directories can remain, and an admitted directory can subsequently move.
 
 Scenario `2.0` bypasses result caching with an explicit notice, even with
 `--cache`, until external workflow dependencies can be fully fingerprinted.
-Legacy `1.x` caching and billing attribution are unchanged.
+Legacy `1.x` Copilot SDK tasks also bypass cache reads and writes when the
+actor or responder uses a dynamic selection such as `auto`; mock tasks may
+still cache with `auto`. Cached historical usage is not new billing.
 Repository scaffolds include `fixtures/.gitattributes` preserving inventory LF
 bytes through Git checkout. If a task glob selects that file, a safe root
 `.gitattributes` is used instead. When neither placement avoids an eval/task
@@ -323,7 +333,7 @@ config:
   timeout_seconds: 300
   parallel: false
   executor: mock
-  model: claude-sonnet-4.6
+  model: auto
 
 metrics:
   - name: accuracy
@@ -413,7 +423,7 @@ config:
   timeout_seconds: 300 # Task timeout in seconds
   parallel: false # Run tasks sequentially (true = concurrent)
   workers: 0 # Auto-size parallel workers if parallel: true
-  model: claude-sonnet-4.6 # Default model (override with --model)
+  model: claude-sonnet-4.6 # Illustrative concrete pin; check availability
   reasoning_effort: high # Optional: pin task and responder reasoning effort
   judge_model: gpt-4o # Model for LLM-as-judge graders (optional)
   judge_reasoning_effort: low # Optional: default effort for prompt graders
@@ -438,20 +448,66 @@ config:
 | `max_attempts`      | int       | 0                 | Maximum retry attempts per task on failure (0 = no retries) |
 | `group_by`          | string    | —                 | Group results by `model` or each task's complete ordered `tags` set; commas/backslashes are escaped and an empty tag is shown as `\0` |
 | `fail_fast`         | bool      | false             | Stop the entire run on first task failure                   |
-| `skill_directories` | list[str] | `[]`              | Additional directories to search for skills                 |
+| `skill_directories` | list[str] | `[]`              | Direct skill directories or collections to search           |
 | `instruction_files` | list[str] | `[]`              | Instruction files to apply to every task                    |
 | `inject_skill_body` | bool      | true              | Inject the target `SKILL.md` or `.agent.md` body, prefixed with its absolute base directory, into the system prompt |
 | `trigger_skill_routing` | bool  | false             | With `inject_skill_body: false`, add an eval-only routing instruction for trigger-precision runs |
-| `disabled_skills`   | list[str] | `[]`              | Skills to disable. Use `["*"]` to disable all skills        |
-| `required_skills`   | list[str] | `[]`              | Skills that must be available before running                |
+| `disabled_skills`   | list[str] | `[]`              | Filter eval-level directories; `["*"]` disables all loading  |
+| `required_skills`   | list[str] | `[]`              | Skill names required by eval-level admission                |
 | `mcp_servers`       | object    | —                 | MCP server configurations for the evaluation. When `tools` is omitted or null for a server, Waza exposes all server tools by sending `["*"]` to the Copilot SDK. Set `tools` to an explicit list, including `[]`, to restrict or disable exposed tools. |
 
-With an explicit reasoning effort, use a concrete model from `waza models`.
+This example deliberately pins concrete models to demonstrate reasoning effort;
+the IDs may not be available to your account. Fresh current-source project
+defaults use `auto`, the SDK dynamic-routing alias; eval scaffolds use the
+configured project default. Published v0.42.2 scaffolded `claude-sonnet-4.6`.
+Scaffolding is offline and does not check model access. Existing explicit model
+settings are preserved. For schema-valid authored evals,
+include a nonempty `config.model`. Native `waza run` uses the project
+`defaults.model` only if `config.model` is omitted; explicit selections win,
+and `--model MODEL_ID` overrides them for the run.
+
+`auto` requests dynamic selection, not a concrete catalog model, entitlement or
+successful live execution. A concrete ID can improve comparison reproducibility
+without guaranteeing identical results. Saved result `config.model_id` records
+the request; optional observed `model_used` telemetry can be absent, `unknown`
+or `other`.
+
+With an explicit hosted reasoning effort, use a concrete model from `waza models`,
+not `auto`.
 Waza checks the hosted runtime's supported-effort metadata before session creation
 and resumption, rejecting unsupported values rather than silently downgrading them.
-Custom providers receive the effort directly because they are not covered by the
-hosted model catalog. Prompt graders in eval, task, and checkpoint definitions may
-override `judge_reasoning_effort`; agent effort stays eval-level.
+Custom providers use their own model IDs and receive the effort directly because
+they are not covered by the hosted model catalog. Prompt graders in eval, task,
+and checkpoint definitions may override `judge_reasoning_effort`; agent effort
+stays eval-level. `--judge-model MODEL_ID` sets the default prompt judge model
+for `waza run` or `waza grade`; an explicit grader `config.model` takes
+precedence.
+
+### Required-skill discovery
+
+For `config.required_skills`, each configured `skill_directories` path can name
+a skill directory or a collection of immediate child skill directories.
+Relative paths resolve from the eval YAML's directory. A direct `SKILL.md`
+takes precedence even when its name does not match. Otherwise, a matching direct
+`.agent.md` takes precedence, while a valid nonmatching direct agent does not by
+itself suppress child discovery. The search skips dot-prefixed children,
+`node_modules`, and `vendor`; it does not recurse into grandchildren.
+
+Names match case-insensitively. A successfully parsed, nonempty `SKILL.md`
+without a name uses its directory basename; admission trims `.agent.md` names
+and uses the filename without `.agent.md` when the result is empty. Runtime
+target lookup preserves the raw agent name, so padded names can pass admission
+without matching the target. An empty or malformed `SKILL.md` does not gain a
+fallback name.
+
+Admission checks eval-level paths, not each task's effective paths. A task may
+replace those paths, and an explicit empty task list disables discovery for a
+scenario. A named disabled child is excluded from scenario admission through its
+parent, but Waza can still pass that parent to the SDK without a named
+`DisabledSkills` filter. Do not treat admission as proof of runtime exclusion,
+availability, or invocation. Legacy admission does not filter named disabled
+entries and skips the check when `["*"]` or `none` disables all skills. See the
+[schema reference](../../reference/schema/#required_skills) for details.
 
 ### Trigger-precision evals
 
@@ -858,7 +914,7 @@ expected:
 | `tags`        | array  | Tags for filtering (e.g., `["basic", "edge-case"]`) |
 | `inputs`      | object | Test inputs (prompt, files)                         |
 | `expected`    | object | Validation rules and expected behavior              |
-| `skill_directories` | string[] | Skill directories for this task (overrides eval-level) |
+| `skill_directories` | string[] | Nonempty task paths replace eval-level paths; scenario `[]` disables discovery |
 | `instruction_files` | string[] | Instruction files for this task (adds to eval-level files) |
 | `golden`      | bool   | Mark as a critical "golden" task — enforced by [`waza gate`](../../reference/cli/#waza-gate) (must always pass) |
 | `requirements` | array | Descriptive intent linked to explicitly scoped existing graders; does not add assertions or change pass/fail |
@@ -1408,13 +1464,19 @@ waza run eval.yaml -o results.json
 
 ## Caching
 
+Real SDK runs may incur charges, including when tasks bypass the cache.
 For iterative testing, cache results:
 
 ```bash
 waza run eval.yaml --cache --cache-dir .waza-cache
 ```
 
-Only tasks with changed inputs/config re-run.
+Eligible tasks with unchanged inputs/config may reuse prior evidence. Copilot
+SDK tasks using a dynamic actor or responder selection such as `auto` bypass
+both cache reads and writes; concrete pins remain eligible under the other cache
+rules. Mock tasks can cache with `auto`, and scenario `2.0` bypasses caching
+independently. A cache hit is not a fresh execution, and pinning a model does
+not make its output deterministic.
 
 ## Common Patterns
 

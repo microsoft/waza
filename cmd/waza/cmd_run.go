@@ -397,7 +397,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 
 	// Handle --discover mode
 	if discoverFlag {
-		return runDiscoverMode(cmd, args)
+		return runDiscoverMode(cmd, args, cfg)
 	}
 
 	// Resolve spec path: explicit arg or workspace detection
@@ -447,7 +447,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	}
 
 	if len(specPaths) == 1 {
-		results, err := runCommandForSpec(cmd, specPaths[0], skillFolders)
+		results, err := runCommandForSpec(cmd, specPaths[0], skillFolders, cfg)
 
 		// Only write outputs when the run produced meaningful results:
 		// either success or completed benchmarks (including operational errors).
@@ -488,7 +488,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	for _, sp := range specPaths {
 		fmt.Printf("\n=== %s ===\n\n", sp.skillName)
 		result := skillRunResult{skillName: sp.skillName}
-		outcomes, err := runCommandForSpec(cmd, sp, skillFolders)
+		outcomes, err := runCommandForSpec(cmd, sp, skillFolders, cfg)
 		result.outcomes = outcomes
 		if err != nil {
 			if completedBenchmarkError(err) {
@@ -704,20 +704,48 @@ func printSkillRunSummary(results []skillRunResult) {
 	fmt.Println()
 }
 
+func loadRunSpec(specPath string) (*models.EvalSpec, error) {
+	spec, err := models.LoadEvalSpec(specPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load spec: %w", err)
+	}
+	if err := checkSpecIsolation(spec); err != nil {
+		return nil, err
+	}
+	return spec, nil
+}
+
+func applyRunModelDefault(spec *models.EvalSpec, projectCfg *projectconfig.ProjectConfig, overrides []string) error {
+	if spec.Config.EngineType != "copilot-sdk" || len(overrides) != 0 {
+		return nil
+	}
+	return spec.ApplyModelDefault(resolveDefaultActorModel(projectCfg))
+}
+
+func resolveDefaultActorModel(projectCfg *projectconfig.ProjectConfig) string {
+	if projectCfg == nil {
+		projectCfg = projectconfig.New()
+	}
+	if projectCfg.Defaults.ModelPresent() {
+		return projectCfg.Defaults.Model
+	}
+	if os.Getenv("COPILOT_BASE_URL") != "" || os.Getenv("COPILOT_PROVIDER_BASE_URL") != "" {
+		return ""
+	}
+	return projectCfg.Defaults.Model
+}
+
 // runCommandForSpec runs the evaluation for a single spec path.
 // defaultSkills - skills found under the workspace folder, specified by .waza.yaml
-func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []string) ([]modelResult, error) {
+func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []string, projectCfg *projectconfig.ProjectConfig) ([]modelResult, error) {
 	specPath := sp.evalSpecPath
 	if sp.skillDir != "" && !slices.Contains(defaultSkills, sp.skillDir) {
 		defaultSkills = append(defaultSkills, sp.skillDir)
 	}
 
 	// Load spec
-	spec, err := models.LoadEvalSpec(specPath)
+	spec, err := loadRunSpec(specPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load spec: %w", err)
-	}
-	if err := checkSpecIsolation(spec); err != nil {
 		return nil, err
 	}
 	if cmd != nil {
@@ -734,6 +762,9 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 		if err := validateHarborRunFlags(cmd, spec.Config.EngineType); err != nil {
 			return nil, err
 		}
+	}
+	if err := applyRunModelDefault(spec, projectCfg, modelOverrides); err != nil {
+		return nil, err
 	}
 	resolver, err := registry.NewResolver()
 	if err != nil {
@@ -1204,10 +1235,11 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 
 			_, completedBaseline := errors.AsType[*orchestration.BaselineExecutionError](err)
 			if completedBaseline && ctx.Err() == nil && shutdownErr == nil {
+				cause := errors.Join(err, runnerOperationalCause(runner))
 				return outcome, &BenchmarkError{
 					Message: fmt.Sprintf("baseline benchmark completed: %d failed and %d error(s)",
 						outcome.Digest.Failed, outcome.Digest.Errors),
-					Cause: err,
+					Cause: cause,
 				}
 			}
 			return outcome, benchmarkErr
@@ -1301,10 +1333,18 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	}
 	execution.UpdateOutcomeUsage(outcome, engine)
 
-	return finishRunOutcome(cmd, spec, outcome)
+	return finishRunOutcome(cmd, spec, outcome, runnerOperationalCause(runner))
 }
 
-func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models.EvaluationOutcome) (*models.EvaluationOutcome, error) {
+func runnerOperationalCause(runner any) error {
+	recorder, ok := runner.(interface{ OperationalCause() error })
+	if !ok {
+		return nil
+	}
+	return recorder.OperationalCause()
+}
+
+func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models.EvaluationOutcome, causes ...error) (*models.EvaluationOutcome, error) {
 	// Print results based on format
 	switch format {
 	case "github-comment":
@@ -1340,14 +1380,10 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 
 	// Operational errors take precedence over validation and baseline impact.
 	if outcome.Digest.Errors > 0 {
-		return outcome, &BenchmarkError{
-			Message: fmt.Sprintf("benchmark completed: %d failed and %d error(s)", outcome.Digest.Failed, outcome.Digest.Errors),
-		}
+		return outcome, benchmarkErrorWithDetails("benchmark completed", outcome, errors.Join(causes...))
 	}
 	if outcome.IsBaseline && outcome.BaselineOutcome.Digest.Errors > 0 {
-		return outcome, &BenchmarkError{
-			Message: fmt.Sprintf("baseline benchmark completed: %d failed and %d error(s)", outcome.BaselineOutcome.Digest.Failed, outcome.BaselineOutcome.Digest.Errors),
-		}
+		return outcome, benchmarkErrorWithDetails("baseline benchmark completed", outcome.BaselineOutcome, errors.Join(causes...))
 	}
 
 	// Return test failure as error so caller can decide how to handle it
@@ -1393,6 +1429,35 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 	}
 
 	return outcome, nil
+}
+
+func benchmarkErrorWithDetails(label string, outcome *models.EvaluationOutcome, causes ...error) *BenchmarkError {
+	var message strings.Builder
+	fmt.Fprintf(&message, "%s: %d failed and %d error(s)", label, outcome.Digest.Failed, outcome.Digest.Errors)
+	for _, task := range outcome.TestOutcomes {
+		for _, run := range task.Runs {
+			if run.Status == models.StatusError && run.ErrorMsg != "" {
+				fmt.Fprintf(&message, "\n  %s (run %d): %s", task.DisplayName, run.RunNumber, run.ErrorMsg)
+			}
+			appendCheckpointErrors(&message, task.DisplayName, run)
+		}
+	}
+	return &BenchmarkError{Message: message.String(), Cause: errors.Join(causes...)}
+}
+
+func appendCheckpointErrors(message *strings.Builder, taskName string, run models.RunResult) {
+	for _, checkpoint := range run.Checkpoints {
+		if checkpoint.Status != models.StatusError {
+			continue
+		}
+		for _, result := range checkpoint.Validations {
+			if result.Feedback == "" || strings.Contains(run.ErrorMsg, result.Feedback) {
+				continue
+			}
+			fmt.Fprintf(message, "\n  %s (run %d, checkpoint %d): %s",
+				taskName, run.RunNumber, checkpoint.AfterTurn, result.Feedback)
+		}
+	}
 }
 
 // printModelComparison renders a comparison table for multi-model runs.
@@ -2644,7 +2709,7 @@ func writeOutputDirAt(dir string, results []skillRunResult, now time.Time) error
 }
 
 // runDiscoverMode walks a directory tree, discovers skills with eval configs, and runs them.
-func runDiscoverMode(cmd *cobra.Command, args []string) error {
+func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfig.ProjectConfig) error {
 	root := "."
 	if len(args) > 0 {
 		root = args[0]
@@ -2711,7 +2776,7 @@ func runDiscoverMode(cmd *cobra.Command, args []string) error {
 		sp := skillSpecPath{evalSpecPath: s.EvalPath, skillName: s.Name}
 		result := skillRunResult{skillName: s.Name}
 
-		outcomes, runErr := runCommandForSpec(cmd, sp, skillDirs)
+		outcomes, runErr := runCommandForSpec(cmd, sp, skillDirs, projectCfg)
 		result.outcomes = outcomes
 		if runErr != nil {
 			if completedBenchmarkError(runErr) {

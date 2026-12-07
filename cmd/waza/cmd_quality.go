@@ -9,7 +9,6 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/quality"
-	"github.com/microsoft/waza/internal/scaffold"
 	"github.com/spf13/cobra"
 )
 
@@ -25,7 +24,7 @@ type qualityFlags struct {
 
 func newQualityCommand() *cobra.Command {
 	flags := &qualityFlags{
-		model:  projectconfig.New().Defaults.Model,
+		model:  resolveDefaultActorModel(nil),
 		format: "table",
 	}
 
@@ -39,7 +38,11 @@ Each dimension is scored 1-5 with specific feedback. Requires Copilot authentica
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !cmd.Flags().Changed("model") {
-				_, flags.model = scaffold.ReadProjectDefaults()
+				projectCfg, err := projectconfig.Load(".")
+				if err != nil {
+					projectCfg = projectconfig.New()
+				}
+				flags.model = resolveDefaultActorModel(projectCfg)
 			}
 			return runQualityCommand(cmd, args[0], flags)
 		},
