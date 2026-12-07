@@ -2494,7 +2494,7 @@
     {
       "file": "internal/harbor/export.go",
       "function": "copySkills",
-      "complexity": 22
+      "complexity": 20
     },
     {
       "file": "internal/harbor/export.go",
