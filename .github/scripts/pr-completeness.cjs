@@ -13,7 +13,7 @@ const contracts = {
     units: {
       lint: ['checkout', 'lint_controls', 'workflow_controls', 'lint'],
       linux: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'inventory', 'web_build', 'format', 'vet', 'no_launch', 'binary', 'integration'],
-      windows: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'vet', 'ci_tests', 'shell_controls', 'no_launch', 'binary', 'integration'],
+      windows: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'web_build', 'vet', 'ci_tests', 'shell_controls', 'no_launch', 'binary', 'integration'],
       'native-0': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
       'native-1': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
       'native-2': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],

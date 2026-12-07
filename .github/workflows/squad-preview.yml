@@ -47,17 +47,24 @@ jobs:
         run: make test-compat-inventory
 
       - name: Build Web UI
-        if: hashFiles('web/package.json') != ''
         working-directory: web
         run: npm ci && npm run build
 
-      - name: Ensure web/dist exists
+      - name: Verify embedded dashboard asset tests
         run: |
-          if [ ! -f web/dist/index.html ]; then
-            mkdir -p web/dist
-            echo '<!doctype html><html><head><title>waza</title></head><body>placeholder</body></html>' > web/dist/index.html
-            echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y="80" font-size="80">w</text></svg>' > web/dist/favicon.svg
+          output=$(go test -count=1 -v -timeout=5m -run '^(TestEmbeddedAssetsDirectoryContainsBundles|TestIndexHTMLReferencesExistingAssets)$' ./internal/webserver 2>&1) || {
+            printf '%s\n' "$output"
+            exit 1
+          }
+          printf '%s\n' "$output"
+          if grep -q '^--- SKIP:' <<<"$output"; then
+            echo "Embedded dashboard asset tests must not skip." >&2
+            exit 1
           fi
+          for test in TestEmbeddedAssetsDirectoryContainsBundles TestIndexHTMLReferencesExistingAssets; do
+            grep -Fxq "=== RUN   $test" <<<"$output"
+            grep -Eq "^--- PASS: $test \([0-9.]+s\)$" <<<"$output"
+          done
 
       - name: Run Go Vet
         run: go vet ./...
