@@ -23,18 +23,27 @@ func discoverSkills(directories []string, skipChild func(string) bool) (map[stri
 }
 
 type skillDiscovery struct {
-	discovered map[string]string
-	skipChild  func(string) bool
-	readFile   func(string) ([]byte, error)
-	warn       func(string, error)
+	discovered     map[string]string
+	skipChild      func(string) bool
+	readFile       func(string) ([]byte, error)
+	warn           func(string, error)
+	skillFilesOnly bool
 }
 
 func discoverSkillsWithReporter(directories []string, skipChild func(string) bool, readFile func(string) ([]byte, error), warn func(string, error)) (map[string]string, error) {
+	return discoverSkillsWithReporterOptions(directories, skipChild, readFile, warn, false)
+}
+
+func discoverSkillsWithReporterOptions(directories []string, skipChild func(string) bool, readFile func(string) ([]byte, error), warn func(string, error), skillFilesOnly bool) (map[string]string, error) {
 	scan := skillDiscovery{
-		discovered: make(map[string]string),
-		skipChild:  skipChild,
-		readFile:   readFile,
-		warn:       warn,
+		discovered:     make(map[string]string),
+		skipChild:      skipChild,
+		readFile:       readFile,
+		warn:           warn,
+		skillFilesOnly: skillFilesOnly,
+	}
+	if skillFilesOnly {
+		return scan.skillFileDirectories(directories)
 	}
 	if err := skill.WalkDirectories(directories, scan.visit); err != nil {
 		return nil, err
@@ -42,16 +51,41 @@ func discoverSkillsWithReporter(directories []string, skipChild func(string) boo
 	return scan.discovered, nil
 }
 
+func (d *skillDiscovery) skillFileDirectories(directories []string) (map[string]string, error) {
+	for _, directory := range directories {
+		candidates, err := skill.SkillFileDirectories(directory)
+		if err != nil {
+			return nil, err
+		}
+		for _, candidate := range candidates {
+			action, err := d.visit(candidate, filepath.Clean(candidate) != filepath.Clean(directory))
+			if err != nil || action == skill.WalkStop {
+				return nil, err
+			}
+		}
+	}
+	return d.discovered, nil
+}
+
 func (d *skillDiscovery) visit(dir string, child bool) (skill.WalkAction, error) {
 	if child && d.skipChild != nil && d.skipChild(dir) {
 		return skill.WalkSkipChildren, nil
 	}
 	path := filepath.Join(dir, "SKILL.md")
-	present, err := regularDefinition(path)
+	var present bool
+	var err error
+	if d.skillFilesOnly {
+		present, err = regularStagedDefinition(path)
+	} else {
+		present, err = regularDefinition(path)
+	}
 	if err != nil {
 		return d.report(path, err)
 	}
 	if !present {
+		if d.skillFilesOnly {
+			return skill.WalkContinue, nil
+		}
 		return d.agents(dir)
 	}
 	name, err := parseSkillNameWithReader(path, d.readFile)
@@ -76,7 +110,6 @@ func (d *skillDiscovery) agents(dir string) (skill.WalkAction, error) {
 		return d.report(dir, &definitionReadError{path: dir, err: err})
 	}
 	var lastAgent string
-	hadAgentError := false
 	for _, entry := range entries {
 		if entry.IsDir() || !skill.IsAgentFile(entry.Name()) {
 			continue
@@ -84,34 +117,31 @@ func (d *skillDiscovery) agents(dir string) (skill.WalkAction, error) {
 		path := filepath.Join(dir, entry.Name())
 		present, err := regularDefinition(path)
 		if err != nil {
-			if _, reportErr := d.report(path, err); reportErr != nil {
+			action, reportErr := d.report(path, err)
+			if reportErr != nil {
 				return skill.WalkStop, reportErr
 			}
-			hadAgentError = true
-			continue
+			return action, nil
 		}
 		if !present {
-			if _, reportErr := d.report(path, &definitionReadError{path: path, err: os.ErrNotExist}); reportErr != nil {
+			action, reportErr := d.report(path, &definitionReadError{path: path, err: os.ErrNotExist})
+			if reportErr != nil {
 				return skill.WalkStop, reportErr
 			}
-			hadAgentError = true
-			continue
+			return action, nil
 		}
 		name, err := parseAgentNameWithReader(path, d.readFile)
 		if err != nil {
-			if _, reportErr := d.report(path, err); reportErr != nil {
+			action, reportErr := d.report(path, err)
+			if reportErr != nil {
 				return skill.WalkStop, reportErr
 			}
-			hadAgentError = true
-			continue
+			return action, nil
 		}
 		if name != "" {
 			d.discovered[name] = path
 		}
 		lastAgent = path
-	}
-	if hadAgentError {
-		return skill.WalkSkipChildren, nil
 	}
 	return skill.AfterDefinition(lastAgent), nil
 }
@@ -134,6 +164,21 @@ func regularDefinition(path string) (bool, error) {
 		if linkErr != nil {
 			err = linkErr
 		}
+	}
+	if err != nil {
+		return false, &definitionReadError{path: path, err: err}
+	}
+	if !info.Mode().IsRegular() {
+		err = fmt.Errorf("skill definition %q is not a regular file", path)
+		return false, &definitionReadError{path: path, err: err}
+	}
+	return true, nil
+}
+
+func regularStagedDefinition(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
 	if err != nil {
 		return false, &definitionReadError{path: path, err: err}

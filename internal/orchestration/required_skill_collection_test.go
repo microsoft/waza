@@ -64,7 +64,7 @@ func TestRequiredSkillCollectionPrecedence(t *testing.T) {
 		{"case insensitive agent", "WaNtEd", []requiredDefinitionFixture{{"collection/review.agent.md", skill}}, "collection/review.agent.md", false, false},
 		{"empty skill has no fallback", "child", []requiredDefinitionFixture{{"collection/child/SKILL.md", ""}}, "", true, false},
 		{"malformed agent blocks child", "wanted", []requiredDefinitionFixture{{"collection/a.agent.md", "---\nname: [private-payload\n---\n"}, {"collection/child/SKILL.md", skill}}, "", true, true},
-		{"malformed agent permits later agent", "wanted", []requiredDefinitionFixture{{"collection/a.agent.md", "---\nname: [private-payload\n---\n"}, {"collection/b.agent.md", skill}}, "collection/b.agent.md", false, true},
+		{"malformed agent blocks later agent", "wanted", []requiredDefinitionFixture{{"collection/a.agent.md", "---\nname: [private-payload\n---\n"}, {"collection/b.agent.md", skill}}, "", true, true},
 		{"matched agent precedes later malformed agent", "wanted", []requiredDefinitionFixture{{"collection/a.agent.md", skill}, {"collection/b.agent.md", "---\nname: [private-payload\n---\n"}}, "collection/a.agent.md", false, false},
 		{"malformed skill has no fallback", "child", []requiredDefinitionFixture{{"collection/child/SKILL.md", "---\nname: [private-payload\n---\n"}}, "", true, false},
 		{"missing", "wanted", []requiredDefinitionFixture{{"collection/child/SKILL.md", other}}, "", true, false},
@@ -148,6 +148,23 @@ func TestRequiredSkillCollectionExcludesNestedAndReservedDirectories(t *testing.
 		require.NoError(t, err)
 		require.Empty(t, path)
 	}
+}
+
+func TestRequiredSkillMetacharacterDirectoryPreservesHarborScope(t *testing.T) {
+	root := t.TempDir()
+	const definitionPath = "collection[1]/wanted/SKILL.md"
+	const definition = "---\nname: wanted\n---\nBody\n"
+	writeRequiredDefinition(t, root, definitionPath, definition)
+	spec := &models.EvalSpec{Scenario: "inventory", Config: models.Config{
+		SkillPaths: []string{"collection[1]"}, RequiredSkills: []string{"wanted"},
+	}}
+
+	require.NoError(t, ValidateRequiredSkillConfiguration(spec, root))
+	require.NoError(t, NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(root)), nil).validateRequiredSkills())
+	selected, err := execution.ResolveSkillDefinitionPath([]string{filepath.Join(root, "collection[1]")}, "wanted")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(root, filepath.FromSlash(definitionPath)), selected)
+	require.ErrorContains(t, ValidateRequiredSkillConfigurationForSkillFiles(spec, root), "required skills not found")
 }
 
 func TestRequiredSkillWarningsDoNotExposeMalformedContent(t *testing.T) {
@@ -234,7 +251,7 @@ func TestRequiredSkillAgentDirectoryIsTraversed(t *testing.T) {
 	require.Equal(t, path, selected)
 }
 
-func TestRequiredSkillAgentDiagnosticsContinueScanning(t *testing.T) {
+func TestRequiredSkillAgentDiagnosticsStopAtFirstMalformed(t *testing.T) {
 	root := t.TempDir()
 	writeRequiredDefinition(t, root, "collection/a.agent.md", "---\nname: [private-payload\n---\n")
 	unreadable := writeRequiredDefinition(t, root, "collection/b.agent.md", "Body\n")
@@ -253,35 +270,36 @@ func TestRequiredSkillAgentDiagnosticsContinueScanning(t *testing.T) {
 		reports = append(reports, err)
 	})
 	require.NoError(t, err)
-	require.Equal(t, wanted, discovered["wanted"])
+	require.Empty(t, discovered)
 	require.NotContains(t, discovered, "child-only")
-	require.Len(t, reports, 3)
-	require.Equal(t, unreadable, paths[1])
-	require.ErrorIs(t, reports[1], os.ErrPermission)
+	require.Len(t, reports, 1)
+	require.Equal(t, filepath.Join(root, "collection", "a.agent.md"), paths[0])
+	require.NotContains(t, paths, unreadable)
+	require.NotContains(t, paths, wanted)
 }
 
 func TestRequiredSkillAgentReadErrorsDoNotMaskWarnings(t *testing.T) {
 	root := t.TempDir()
-	writeRequiredDefinition(t, root, "collection/a.agent.md", "---\nname: [private-payload\n---\n")
+	writeRequiredDefinition(t, root, "malformed/a.agent.md", "---\nname: [private-payload\n---\n")
 	target := filepath.Join(root, "directory")
 	require.NoError(t, os.Mkdir(target, 0o700))
-	link := filepath.Join(root, "collection", "b.agent.md")
+	link := filepath.Join(root, "unreadable", "b.agent.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o700))
 	symlinkRequiredDefinition(t, target, link)
-	writeRequiredDefinition(t, root, "collection/c.agent.md", "---\nname: [other-private-payload\n---\n")
-	writeRequiredDefinition(t, root, "collection/d.agent.md", "---\nname: wanted\n---\nBody\n")
+	writeRequiredDefinition(t, root, "good/wanted.agent.md", "---\nname: wanted\n---\nBody\n")
 	var output bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	spec := &models.EvalSpec{Scenario: "inventory", Config: models.Config{
-		SkillPaths: []string{"collection"}, RequiredSkills: []string{"wanted"},
+		SkillPaths: []string{"malformed", "unreadable", "good"}, RequiredSkills: []string{"wanted"},
 	}}
 	err := ValidateRequiredSkillConfiguration(spec, root)
 	var readErr *definitionReadError
 	require.ErrorAs(t, err, &readErr)
 	require.Equal(t, link, readErr.path)
 	require.ErrorContains(t, err, "not a regular file")
-	require.Equal(t, 2, strings.Count(output.String(), "skipping malformed definition"))
+	require.Equal(t, 1, strings.Count(output.String(), "skipping malformed definition"))
 	require.NotContains(t, output.String()+err.Error(), "private-payload")
 }
 

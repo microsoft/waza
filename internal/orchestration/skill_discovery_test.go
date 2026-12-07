@@ -362,6 +362,77 @@ Body only.
 	})
 }
 
+func TestDiscoverSkillsStopsAfterMalformedAgent(t *testing.T) {
+	const valid = "---\nname: wanted\n---\nBody\n"
+	const malformed = "---\nname: [private-payload\n---\n"
+	for _, tc := range []struct {
+		name       string
+		files      []requiredDefinitionFixture
+		admitted   bool
+		lastRead   string
+		discovered string
+	}{
+		{
+			name:     "malformed first",
+			files:    []requiredDefinitionFixture{{"a.agent.md", malformed}, {"b.agent.md", valid}},
+			lastRead: "a.agent.md",
+		},
+		{
+			name: "valid first",
+			files: []requiredDefinitionFixture{
+				{"a.agent.md", valid},
+				{"b.agent.md", malformed},
+				{"c.agent.md", "---\nname: later\n---\nBody\n"},
+			},
+			admitted:   true,
+			lastRead:   "b.agent.md",
+			discovered: "wanted",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			collection := filepath.Join(root, "collection")
+			require.NoError(t, os.Mkdir(collection, 0o700))
+			for _, file := range tc.files {
+				require.NoError(t, os.WriteFile(filepath.Join(collection, file.path), []byte(file.content), 0o600))
+			}
+			var reads []string
+			var warnings []string
+			discovered, err := discoverSkillsWithReporter(
+				[]string{collection},
+				nil,
+				func(path string) ([]byte, error) {
+					reads = append(reads, filepath.Base(path))
+					return readSkillDefinition(path)
+				},
+				func(path string, _ error) {
+					warnings = append(warnings, filepath.Base(path))
+				},
+			)
+			require.NoError(t, err)
+			require.Equal(t, tc.lastRead, reads[len(reads)-1])
+			require.Len(t, warnings, 1)
+			require.Equal(t, tc.lastRead, warnings[0])
+			require.NotContains(t, reads, "c.agent.md")
+			if tc.discovered == "" {
+				require.Empty(t, discovered)
+			} else {
+				require.Contains(t, discovered, tc.discovered)
+			}
+
+			spec := &models.EvalSpec{Scenario: "inventory", Config: models.Config{
+				SkillPaths: []string{"collection"}, RequiredSkills: []string{"wanted"},
+			}}
+			err = ValidateRequiredSkillConfiguration(spec, root)
+			if tc.admitted {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "required skills not found")
+			}
+		})
+	}
+}
+
 func TestParseAgentName(t *testing.T) {
 	tmpDir := t.TempDir()
 

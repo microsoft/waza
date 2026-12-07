@@ -1,6 +1,7 @@
 package skill
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +40,7 @@ func WalkDirectories(directories []string, visit func(string, bool) (WalkAction,
 		}
 		for _, entry := range entries {
 			name := entry.Name()
-			if !entry.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
+			if !entry.IsDir() || isExcludedSkillChild(name) {
 				continue
 			}
 			action, err := visit(filepath.Join(dir, name), true)
@@ -49,4 +50,27 @@ func WalkDirectories(directories []string, visit func(string, bool) (WalkAction,
 		}
 	}
 	return nil
+}
+
+// SkillFileDirectories returns the direct skill directory or its globbed
+// immediate children, matching exporters that stage only SKILL.md definitions.
+// A present but non-regular direct SKILL.md, including a dangling symlink, is
+// returned as the candidate so callers report it instead of falling back.
+func SkillFileDirectories(directory string) ([]string, error) {
+	if _, err := os.Lstat(filepath.Join(directory, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
+		return []string{directory}, nil
+	}
+	matches, err := filepath.Glob(filepath.Join(directory, "*", "SKILL.md"))
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]string, 0, len(matches))
+	for _, match := range matches {
+		candidates = append(candidates, filepath.Dir(match))
+	}
+	return candidates, nil
+}
+
+func isExcludedSkillChild(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
 }

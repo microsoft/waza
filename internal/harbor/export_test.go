@@ -121,6 +121,88 @@ func TestExportRejectsUnsupportedAndDuplicateTaskIDs(t *testing.T) {
 	}
 }
 
+func TestExportRequiredSkillsMatchStagedSkillDirectories(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		topLevel   bool
+		agentOnly  bool
+		metachar   bool
+		shouldFail bool
+	}{
+		{name: "child agent only", agentOnly: true, shouldFail: true},
+		{name: "top-level agent only", topLevel: true, agentOnly: true, shouldFail: true},
+		{name: "child SKILL.md"},
+		{name: "top-level SKILL.md", topLevel: true},
+		{name: "child under metacharacter directory", metachar: true, shouldFail: true},
+		{name: "top-level under metacharacter directory", topLevel: true, metachar: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			skillRoot := filepath.Join(dir, "skills")
+			configuredRoot := skillRoot
+			if tc.metachar {
+				configuredRoot = filepath.Join(dir, "collection[1]")
+			}
+			configuredPath := "skills"
+			if tc.metachar {
+				configuredPath = "collection[1]"
+			}
+			definition := "---\nname: wanted\n---\nBody\n"
+			if tc.topLevel {
+				configuredPath += "/wanted"
+			}
+			definitionDir := filepath.Join(configuredRoot, "wanted")
+			require.NoError(t, os.MkdirAll(definitionDir, 0o700))
+			filename := "SKILL.md"
+			if tc.agentOnly {
+				filename = "review.agent.md"
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(definitionDir, filename), []byte(definition), 0o600))
+			eval := "schemaVersion: '2.0'\nname: required\nscenario: inventory\nconfig:\n" +
+				"  executor: mock\n  timeout_seconds: 10\n  trials_per_task: 1\n" +
+				"  skill_directories: ['" + configuredPath + "']\n  required_skills: [wanted]\n" +
+				"tasks: [task.yaml]\n"
+			task := "id: report\nname: task\ninputs:\n  prompt: do work\n"
+			evalPath := filepath.Join(dir, "eval.yaml")
+			require.NoError(t, os.WriteFile(evalPath, []byte(eval), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte(task), 0o600))
+			out := filepath.Join(t.TempDir(), "tasks")
+
+			_, err := Export(evalPath, Options{OutDir: out, VerifierBinary: testBinary(t)})
+			if tc.shouldFail {
+				require.ErrorContains(t, err, "required skills not found")
+				require.NoDirExists(t, out)
+				return
+			}
+			require.NoError(t, err)
+			require.FileExists(t, filepath.Join(out, "report", "environment", "skills", "wanted", "SKILL.md"))
+		})
+	}
+}
+
+func TestExportRequiredSkillsReportsDanglingDirectSkillSymlink(t *testing.T) {
+	dir := t.TempDir()
+	skillRoot := filepath.Join(dir, "skills")
+	require.NoError(t, os.MkdirAll(filepath.Join(skillRoot, "wanted"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(skillRoot, "wanted", "SKILL.md"), []byte("---\nname: wanted\n---\nBody\n"), 0o600))
+	if err := os.Symlink(filepath.Join(dir, "missing.md"), filepath.Join(skillRoot, "SKILL.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	eval := "schemaVersion: '2.0'\nname: required\nscenario: inventory\nconfig:\n" +
+		"  executor: mock\n  timeout_seconds: 10\n  trials_per_task: 1\n" +
+		"  skill_directories: ['skills']\n  required_skills: [wanted]\n" +
+		"tasks: [task.yaml]\n"
+	evalPath := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(evalPath, []byte(eval), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("id: report\nname: task\ninputs:\n  prompt: do work\n"), 0o600))
+	out := filepath.Join(t.TempDir(), "tasks")
+
+	_, err := Export(evalPath, Options{OutDir: out, VerifierBinary: testBinary(t)})
+	require.ErrorContains(t, err, "not a regular file")
+	require.NotContains(t, err.Error(), "required skills not found")
+	require.NoDirExists(t, out)
+}
+
 func TestCopyTreeRejectsSymlinksAndRecursiveExport(t *testing.T) {
 	dir := t.TempDir()
 	err := copyTree(dir, filepath.Join(t.TempDir(), "copy"), filepath.Join(dir, "export"))

@@ -15,16 +15,26 @@ import (
 // runtime discovery, without exposing their parsing payloads. Read failures
 // are returned so offline validation cannot hide an unreadable definition.
 func ValidateRequiredSkillConfiguration(spec *models.EvalSpec, baseDir string) error {
+	return validateRequiredSkillConfigurationForSkillFiles(spec, baseDir, false)
+}
+
+// ValidateRequiredSkillConfigurationForSkillFiles admits only SKILL.md-backed
+// directories, matching exporters that do not stage .agent.md definitions.
+func ValidateRequiredSkillConfigurationForSkillFiles(spec *models.EvalSpec, baseDir string) error {
+	return validateRequiredSkillConfigurationForSkillFiles(spec, baseDir, true)
+}
+
+func validateRequiredSkillConfigurationForSkillFiles(spec *models.EvalSpec, baseDir string, skillFilesOnly bool) error {
 	return validateRequiredSkillConfiguration(spec, baseDir, func(paths []string, skipChild func(string) bool) (map[string]string, error) {
 		var readErrors []error
-		discovered, err := discoverSkillsWithReporter(paths, skipChild, readSkillDefinition, func(path string, err error) {
+		discovered, err := discoverSkillsWithReporterOptions(paths, skipChild, readSkillDefinition, func(path string, err error) {
 			var readErr *definitionReadError
 			if errors.As(err, &readErr) {
 				readErrors = append(readErrors, err)
 				return
 			}
 			slog.Warn("skipping malformed definition during required-skill discovery; correct its frontmatter", "path", path)
-		})
+		}, skillFilesOnly)
 		return discovered, errors.Join(err, errors.Join(readErrors...))
 	})
 }
