@@ -85,6 +85,14 @@ func SkillFileDirectories(directory string) ([]string, error) {
 		childEntries, readErr := os.ReadDir(child)
 		if readErr == nil && hasSkillFileEntry(childEntries) {
 			candidates = append(candidates, child)
+			continue
+		}
+		// An unlistable child that still exposes SKILL.md is staged so its
+		// copy error is reported instead of silently omitting the skill.
+		if readErr != nil {
+			if _, err := os.Lstat(filepath.Join(child, "SKILL.md")); err == nil {
+				candidates = append(candidates, child)
+			}
 		}
 	}
 	return candidates, nil

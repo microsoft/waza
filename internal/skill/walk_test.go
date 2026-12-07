@@ -61,3 +61,23 @@ func TestSkillFileDirectoriesIgnoresFilePath(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, candidates)
 }
+
+func TestSkillFileDirectoriesKeepsUnlistableSkillChild(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires POSIX directory permissions as a non-root user")
+	}
+	root := t.TempDir()
+	child := filepath.Join(root, "wanted")
+	writeSkillTestFile(t, filepath.Join(child, "SKILL.md"))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "unrelated"), 0o700))
+	require.NoError(t, os.Chmod(filepath.Join(root, "unrelated"), 0o111))
+	require.NoError(t, os.Chmod(child, 0o111))
+	t.Cleanup(func() {
+		_ = os.Chmod(child, 0o700)
+		_ = os.Chmod(filepath.Join(root, "unrelated"), 0o700)
+	})
+
+	candidates, err := SkillFileDirectories(root)
+	require.NoError(t, err)
+	require.Equal(t, []string{child}, candidates)
+}
