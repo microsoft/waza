@@ -92,7 +92,7 @@ func Inspect(evalPath string, opts Options) *Report {
 	for _, path := range utils.ResolvePaths(spec.Config.FilteredSkillPaths(), base) {
 		r.inputPath(path)
 	}
-	if err := orchestration.ValidateRequiredSkillConfiguration(spec, base); err != nil {
+	if err := requiredSkillValidator(spec.Config.EngineType)(spec, base); err != nil {
 		r.untrackedPaths = true
 		r.add("skill.required", Invalid, evalPath, "", "", fmt.Sprintf("Required skills are missing or cannot be parsed in configured eval-level directories: %v", err), "Configure readable skill_directories containing every required_skills declaration; runtime discovery precedence is preserved.")
 	}
@@ -313,6 +313,15 @@ func inspectBlockedTaskUserInput(r *Report, spec *models.EvalSpec, data []byte, 
 		return
 	}
 	inspectTaskUserInput(r, spec, &models.TestCase{TestID: declared.ID, UserInputResponses: declared.UserInputResponses}, path)
+}
+
+// requiredSkillValidator selects the admission profile used by the executor:
+// Harbor exports only SKILL.md directories, so it uses the skill-file profile.
+func requiredSkillValidator(engine string) func(*models.EvalSpec, string) error {
+	if engine == "harbor" {
+		return orchestration.ValidateRequiredSkillConfigurationForSkillFiles
+	}
+	return orchestration.ValidateRequiredSkillConfiguration
 }
 
 func inspectCapabilities(r *Report, spec *models.EvalSpec) {

@@ -2215,6 +2215,29 @@ tasks:
 # range: [1, 10]  # Include 1-based data rows 1-10 (header excluded)
 ```
 
+**Required-skill admission:** When enabled, `config.required_skills` is checked
+against effective eval-level `skill_directories` by `waza run`, offline
+preflight, and Harbor export. Relative paths resolve from the eval YAML's
+directory. Each path can name a direct skill or a collection of immediate child
+skill directories. A direct `SKILL.md` takes precedence even when its name does
+not match; otherwise matching direct `.agent.md` files take precedence, and a
+valid nonmatching direct agent does not by itself block child discovery.
+Dot-prefixed children, `node_modules`, and `vendor` are skipped; grandchildren
+are not searched.
+Names match case-insensitively. A successfully parsed, nonempty `SKILL.md`
+without a name uses its directory basename; a parsed `.agent.md` with an absent
+or whitespace-only name uses its filename without `.agent.md` after trimming.
+Runtime target lookup preserves the raw agent name, so padded names can pass
+admission without matching the runtime target.
+Harbor export and `waza run --engine harbor` admit only `SKILL.md`-backed
+directories (the direct path or its immediate children) that the exporter
+stages; `.agent.md`-only definitions do not satisfy Harbor requirements.
+
+This check is eval-level: task overrides can change skill availability, so
+admission does not guarantee that a task can access or invoke a required skill.
+See the [schema reference](site/src/content/docs/reference/schema.mdx#required_skills)
+for selection and fallback details.
+
 Pin `reasoning_effort` and `judge_reasoning_effort` to `low`, `medium`, `high`, `xhigh`, or `max` when benchmarking model-and-effort combinations. Both settings require `executor: copilot-sdk`. Omit either setting to preserve the Copilot SDK/model default. A `prompt` grader can override the judge default with `graders[].config.reasoning_effort`, including task/checkpoint graders and graders with `continue_session: true`, which resume the task session with the overridden or default judge effort. Agent effort remains eval-level, not per-task.
 
 With explicit effort, choose a concrete model from `waza models`. Waza checks the runtime's supported-effort metadata before creating or resuming hosted Copilot sessions; unknown models, unavailable metadata, and unsupported efforts produce actionable errors instead of silently using a different effort. Custom-provider efforts are forwarded directly because the hosted catalog does not describe those models. Result setup metadata and cache keys include both eval-level effort settings; regrading replaces the judge effort, including clearing a previously pinned value when omitted.
@@ -2233,9 +2256,15 @@ a target or explicit skill directories, scenarios disable ambient skill loading.
 Disabling the last eval-level directory also leaves target-free discovery disabled.
 Whitespace-only optional `skill` values do not opt into workspace-default or
 ambient discovery. Scenario `required_skills` checks search enabled directories
-only; disabled paths, `["*"]` or `none` cannot satisfy a required skill.
+and exclude disabled paths and immediate children identified by path or
+directory name. `disabled_skills: ["*"]` or `skill_directories: [none]` leaves
+no eligible paths. Excluding a named child from admission does not prove SDK
+exclusion: Waza can pass its enabled parent without a named
+`DisabledSkills` filter.
 An explicit empty task `skill_directories: []` disables discovery for that task;
-`--no-skills` overrides every task. Legacy suites keep their existing defaults.
+`--no-skills` overrides every task and leaves scenario requirements unsatisfied.
+Legacy admission does not filter named disabled entries and skips the check
+when all skills are disabled.
 Native YAML/JSON parsing checks whether `scenario` is present: null, non-string
 values and blank strings are rejected. This intentionally corrects earlier
 versionless/`1.x` null acceptance and numeric/boolean coercion. Remove the field

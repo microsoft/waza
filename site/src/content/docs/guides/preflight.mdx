@@ -61,10 +61,25 @@ diagnostic; that unsupported-capability diagnostic warns by default and fails
 with `--strict`. Malformed MCP configuration also produces an `invalid`
 diagnostic and fails by default, regardless of strict mode.
 
-Required-skill discovery follows runtime discovery: malformed skill or agent
-definitions are warned about and skipped without printing their parsing
-payloads. An unrelated malformed definition does not invalidate a valid required
-skill. A required name that cannot be discovered still fails validation.
+Required-skill discovery uses the same bounded traversal and precedence as target
+lookup, but parses definitions for admission. A configured directory can hold a
+direct definition or a collection of eligible immediate child skill directories;
+it does not recursively search grandchildren. Malformed skill or agent
+definitions are warned about and skipped without printing their parsing payloads.
+A malformed direct `SKILL.md` blocks subsequent discovery for that directory.
+A malformed or unreadable direct `.agent.md` stops admission at the first such
+definition within that directory and blocks later agents and child fallback.
+A separate valid configured directory can still satisfy the name. For an
+`executor: harbor` eval, preflight instead applies the Harbor profile and counts
+only exported `SKILL.md` directories. When the check
+runs, a required name that cannot be discovered fails validation. See
+[required skills](../../reference/schema/#required_skills) for precedence,
+exclusions, and name fallback.
+
+The check uses eval-level paths, not each task's eventual selection. Task
+overrides can change availability, and a named child excluded from scenario
+admission is not necessarily excluded by the SDK when its parent is passed.
+Passing preflight is not proof that a task can access or invoke a required skill.
 
 Inspection is synchronous. `Inspect` has no context/cancellation parameter, and
 the command does not use a canceled Cobra context to skip local inspection.
@@ -229,13 +244,16 @@ from the project root.
 
 During workspace discovery, linked-directory probes inspect definition
 metadata without reading it. Required-skill preflight reports unreadable or
-non-regular skill and agent definitions as invalid. On supported Unix hosts,
-Waza requests a nonblocking open and checks the opened definition is regular.
-Windows and other hosts cannot guarantee a nonblocking open if a path is
-replaced concurrently. These checks do not authenticate paths, guarantee stable
-content, or protect later skill loads.
-The regular-file reader is specific to offline validation; runtime required-skill
-discovery retains its existing file-reader and warn/skip behavior.
+non-regular skill and agent definitions as invalid. Links to readable regular
+definition files are supported, distinct from workspace discovery's restrictions
+on symlinked directories. On supported Unix hosts, Waza requests a nonblocking
+open and checks the opened definition is regular. Windows and other hosts cannot
+guarantee a nonblocking open if a path is replaced concurrently. These checks do
+not authenticate paths, guarantee stable content, or protect later skill loads.
+Both preflight and runtime required-skill discovery use this regular-file
+reader. Runtime discovery warns and skips read failures; preflight reports them
+as invalid. This does not establish a guarantee for subsequent SDK or target
+skill loads.
 
 Scenario-bearing evals require exact explicit `schemaVersion: "2.0"` with a
 nonempty `scenario`. Existing v1 suites retain their version/default/discovery

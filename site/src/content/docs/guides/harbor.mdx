@@ -124,7 +124,15 @@ report-writing skill below requires.
 Each active task gets an instruction, `task.toml`, Dockerfile, fixtures, and
 `tests/test.sh`. Local eval/task skills are copied under `/skills` and exposed
 through Harbor's `environment.skills_dir`. Task overrides take precedence;
-`skill_directories: [none]` disables discovery/copying.
+setting eval-level `config.skill_directories` to `[none]` disables
+discovery/copying.
+
+Required-skill admission checks eval-level declarations, not each task's
+overridden skill paths, and admits only `SKILL.md`-backed directories that the
+exporter can stage. An `.agent.md`-only definition is not admitted. Admission
+does not prove runtime availability or invocation. Harbor export rejects
+nonempty `disabled_skills`; scenario admission filtering does not provide a
+Harbor per-child exclusion guarantee.
 
 Keep the dataset's **`waza-export.json` schema version 1** metadata with its task
 directories. It records captured eval/task YAML and executed/deferred graders
