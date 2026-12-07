@@ -88,6 +88,15 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		upload.With["if-no-files-found"] != "error" {
 		return fmt.Errorf("%s must upload its exact receipt", label)
 	}
+	return checkGoReceiptStepInspection(receipt.Run, label, unit)
+}
+
+func checkGoReceiptStepInspection(run, label, unit string) error {
+	check := `pr-completeness.cjs check-steps \` + "\n" + `  "$receipt_dir/plan.json" go "` + unit + `"`
+	if !strings.Contains(run, check) ||
+		strings.Index(run, "pr-completeness.cjs check-steps") >= strings.Index(run, "pr-completeness.cjs receipt") {
+		return fmt.Errorf("%s must inspect required step outcomes before capturing its receipt", label)
+	}
 	return nil
 }
 
@@ -199,6 +208,7 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{remaining: true, old: "        id: remaining_tests\n"},
 		{old: "    uses: ./.github/workflows/docker-ci.yml\n    with:\n      pr_completeness_plan: ${{ needs.pr-scope.outputs.plan_artifact }}", replacement: "    uses: ./.github/workflows/docker-ci.yml"},
 		{old: `"$receipt_dir/plan.json" go "lint"`, replacement: `"$receipt_dir/plan.json" go "linux"`},
+		{old: "pr-completeness.cjs check-steps", replacement: "true # receipt step outcomes not inspected"},
 	} {
 		source := &goCI
 		if mutation.native {

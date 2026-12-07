@@ -1,10 +1,12 @@
 package scripts
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -332,11 +334,29 @@ func checkBrowserEvidence(source []byte) error {
 	job := workflow.Jobs["build"]
 	steps := releaseSteps(job)
 	condition := "steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''"
-	discover, execute := steps["Discover dashboard tests without execution"], steps["Test dashboard"]
-	sanitize, upload := steps["Sanitize dashboard execution evidence"], steps["Retain sanitized dashboard execution evidence"]
 	if workflow.Permissions["contents"] != "read" || workflow.Permissions["pull-requests"] != "read" || len(workflow.Permissions) != 2 || job.TimeoutMinutes != 15 {
 		return fmt.Errorf("browser capture must not change permissions or deadline")
 	}
+	if err := checkBrowserDiscoveryExecution(steps, condition); err != nil {
+		return err
+	}
+	if err := checkBrowserGuardedMediaEvidence(job, steps, condition, source); err != nil {
+		return err
+	}
+	if err := checkBrowserSanitizedArtifacts(steps); err != nil {
+		return err
+	}
+	if err := checkBrowserOutputContracts(steps, condition); err != nil {
+		return err
+	}
+	if err := checkBrowserExecutionCount(job); err != nil {
+		return err
+	}
+	return checkBrowserSourceSelection(source)
+}
+
+func checkBrowserDiscoveryExecution(steps map[string]releaseStep, condition string) error {
+	discover, execute := steps["Discover dashboard tests without execution"], steps["Test dashboard"]
 	if discover.If != condition || discover.ID != "discovery" || discover.Run != "npx --no-install playwright test --project=chromium --retries=0 --list --reporter=json" ||
 		discover.Env["PLAYWRIGHT_JSON_OUTPUT_NAME"] != ".ci-evidence-discovery.json" ||
 		execute.If != condition || execute.ID != "tests" ||
@@ -344,6 +364,11 @@ func checkBrowserEvidence(source []byte) error {
 		execute.Run != "npx --no-install playwright test --project=chromium --retries=0 --reporter=github,line,json" {
 		return fmt.Errorf("browser requires nonexecuting discovery and one unchanged retry-disabled execution")
 	}
+	return nil
+}
+
+func checkBrowserSanitizedArtifacts(steps map[string]releaseStep) error {
+	sanitize, upload := steps["Sanitize dashboard execution evidence"], steps["Retain sanitized dashboard execution evidence"]
 	always := "always() && steps.discovery.outcome != 'skipped' && steps.discovery.outcome != ''"
 	if sanitize.If != always || sanitize.Run != "node .github/scripts/ci-evidence.cjs browser web/.ci-evidence-report.json ci-evidence-browser.json web/.ci-evidence-discovery.json" ||
 		sanitize.Env["BROWSER_DISCOVERY_OUTCOME"] != "${{ steps.discovery.outcome }}" ||
@@ -353,6 +378,10 @@ func checkBrowserEvidence(source []byte) error {
 		upload.With["path"] != "ci-evidence-browser.json" || upload.With["retention-days"] != "14" {
 		return fmt.Errorf("browser evidence must sanitize actual report, retain failure identity and bounded storage")
 	}
+	return nil
+}
+
+func checkBrowserOutputContracts(steps map[string]releaseStep, condition string) error {
 	ordinaryUpload := steps["Upload dashboard test evidence"]
 	if ordinaryUpload.If != "always() && steps.tests.outcome != 'skipped' && steps.tests.outcome != ''" ||
 		ordinaryUpload.With["path"] != "web/test-results/\n" ||
@@ -367,6 +396,10 @@ func checkBrowserEvidence(source []byte) error {
 	if budget.If != "steps.tests.outcome == 'success'" || budget.Run != "node .github/scripts/ci-evidence-dashboard-budget.cjs web/.ci-evidence-report.json" {
 		return fmt.Errorf("successful dashboard runs must enforce the wall-time budget from the actual report")
 	}
+	return nil
+}
+
+func checkBrowserExecutionCount(job releaseJob) error {
 	var commands string
 	for _, step := range job.Steps {
 		if step.ContinueOnError {
@@ -374,11 +407,168 @@ func checkBrowserEvidence(source []byte) error {
 		}
 		commands += step.Run + "\n"
 	}
-	if strings.Count(commands, "playwright test ") != 2 {
-		return fmt.Errorf("browser must have one discovery and one suite execution")
+	if strings.Count(commands, "playwright test ") != 3 {
+		return fmt.Errorf("browser must have one discovery, one ordinary suite execution, and one targeted smoke execution")
 	}
+	return nil
+}
+
+func checkBrowserGuardedMediaEvidence(job releaseJob, steps map[string]releaseStep, condition string, source []byte) error {
+	guard := steps["Install and prove rejecting runtime guard"]
+	if err := checkBrowserGuardSetup(guard, condition); err != nil {
+		return err
+	}
+	noLaunch := steps["Reject dashboard Copilot runtime launches"]
+	if err := checkBrowserNoLaunch(noLaunch); err != nil {
+		return err
+	}
+	smoke := steps["Smoke release-media screenshot journey"]
+	if err := checkBrowserReleaseMedia(smoke, condition); err != nil {
+		return err
+	}
+	if err := checkBrowserRuntimeStepOrder(job, guard, steps["Test dashboard"], smoke, noLaunch); err != nil {
+		return err
+	}
+	if err := checkBrowserReceipt(steps["Capture PR completeness receipt"]); err != nil {
+		return err
+	}
+	return checkBrowserSourceSelectionPaths(source)
+}
+
+func checkBrowserGuardSetup(guard releaseStep, condition string) error {
+	const command = `offline_env="$(bash .github/scripts/go_offline_env.sh)"
+printf '%s\n' "$offline_env" >> "$GITHUB_ENV"
+copilot_cli_path="$(printf '%s\n' "$offline_env" | sed -n 's/^COPILOT_CLI_PATH=//p')"
+if [ -z "$copilot_cli_path" ]; then
+  echo "Rejecting Copilot runtime guard path was unavailable." >&2
+  exit 1
+fi
+printf 'WAZA_E2E_REJECTING_COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"`
+	if guard.ID != "guard" || guard.If != condition || guard.ContinueOnError ||
+		strings.TrimSpace(guard.Run) != command {
+		return fmt.Errorf("dashboard fixture Go work must install and propagate the rejecting runtime guard")
+	}
+	return nil
+}
+
+func checkBrowserNoLaunch(noLaunch releaseStep) error {
+	const noLaunchCondition = "always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''"
+	const noLaunchCommand = `if [ "$RUNTIME_GUARD_OUTCOME" != success ]; then
+  echo "Dashboard rejecting runtime guard did not complete successfully: $RUNTIME_GUARD_OUTCOME." >&2
+  exit 1
+fi
+if [ -z "${COPILOT_CLI_PATH:-}" ]; then
+  echo "Dashboard rejecting runtime guard was unavailable." >&2
+  exit 1
+fi
+if [ ! -f "$COPILOT_CLI_PATH" ]; then
+  echo "Dashboard rejecting runtime guard path is missing: $COPILOT_CLI_PATH." >&2
+  exit 1
+fi
+if [ ! -x "$COPILOT_CLI_PATH" ]; then
+  echo "Dashboard rejecting runtime guard path is not executable: $COPILOT_CLI_PATH." >&2
+  exit 1
+fi
+if [ -e "${COPILOT_CLI_PATH}.invoked" ]; then
+  echo "Dashboard Playwright fixtures attempted to launch the Copilot runtime." >&2
+  exit 1
+fi`
+	if noLaunch.ID != "no_launch" || noLaunch.If != noLaunchCondition || noLaunch.ContinueOnError ||
+		noLaunch.Env["RUNTIME_GUARD_OUTCOME"] != "${{ steps.guard.outcome }}" ||
+		strings.TrimSpace(noLaunch.Run) != noLaunchCommand {
+		return fmt.Errorf("dashboard Playwright must reject unexpected runtime launches even after failure")
+	}
+	return nil
+}
+
+func checkBrowserReleaseMedia(smoke releaseStep, condition string) error {
+	if smoke.ID != "release-media" || smoke.If != condition || smoke.ContinueOnError || smoke.WorkingDirectory != "web" ||
+		smoke.Env["WAZA_RELEASE_MEDIA_DIR"] != "${{ runner.temp }}/dashboard-release-media" ||
+		smoke.Env["PLAYWRIGHT_JSON_OUTPUT_NAME"] != "${{ runner.temp }}/dashboard-release-media-report.json" ||
+		!strings.Contains(smoke.Run, "playwright test e2e/release-media.spec.ts --project=chromium --retries=0 --workers=1") ||
+		!strings.Contains(smoke.Run, `--output="${{ runner.temp }}/dashboard-release-media-test-results"`) ||
+		!strings.Contains(smoke.Run, `node ../.github/scripts/pr-completeness.cjs verify-browser dashboard release_media "$RUNNER_TEMP/dashboard-release-media-report.json"`) {
+		return fmt.Errorf("release-media smoke must uniquely select the screenshot journey and verify execution in runner temp")
+	}
+	return checkReleaseMediaGrep(smoke.Run)
+}
+
+func checkReleaseMediaGrep(command string) error {
+	grep := regexp.MustCompile(`--grep '([^']+)'`).FindStringSubmatch(command)
+	if len(grep) != 2 {
+		return fmt.Errorf("release-media smoke must declare one production grep selector")
+	}
+	selector, err := regexp.Compile(grep[1])
+	if err != nil {
+		return fmt.Errorf("compile release-media production grep selector: %w", err)
+	}
+	combined := func(title string) string {
+		return strings.Join([]string{"", "chromium", "release-media.spec.ts", title}, " ")
+	}
+	screenshot := "screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence"
+	if !selector.MatchString(combined(screenshot)) {
+		return fmt.Errorf("release-media production grep excludes the combined screenshot title")
+	}
+	for _, title := range []string{
+		"video: retries, lineage and lifecycle",
+		"video: checkpoint resume",
+		"video: evidence states in aggregates",
+		screenshot + " extra",
+		"near-miss " + screenshot,
+		"prefix " + screenshot,
+	} {
+		if selector.MatchString(combined(title)) {
+			return fmt.Errorf("release-media production grep includes non-screenshot title %q", title)
+		}
+	}
+	return nil
+}
+
+func checkBrowserRuntimeStepOrder(job releaseJob, guard, execute, smoke, noLaunch releaseStep) error {
+	guardAt, executeAt, smokeAt, noLaunchAt := -1, -1, -1, -1
+	for index, step := range job.Steps {
+		switch step.Name {
+		case guard.Name:
+			guardAt = index
+		case execute.Name:
+			executeAt = index
+		case smoke.Name:
+			smokeAt = index
+		case noLaunch.Name:
+			noLaunchAt = index
+		}
+	}
+	if guardAt < 0 || guardAt >= executeAt || guardAt >= smokeAt || noLaunchAt <= executeAt || noLaunchAt <= smokeAt {
+		return fmt.Errorf("dashboard guard initialization and no-launch assertion must surround all Playwright execution")
+	}
+	return nil
+}
+
+func checkBrowserReceipt(receipt releaseStep) error {
+	const checkSteps = `node .github/scripts/pr-completeness.cjs check-steps \
+  "$RUNNER_TEMP/pr-completeness-plan/plan.json" dashboard dashboard \
+  "$receipt_dir/steps.json"`
+	checkStepsAt := strings.Index(receipt.Run, checkSteps)
+	reportAt := strings.Index(receipt.Run, `node - "$receipt_dir/browser.json"`)
+	receiptAt := strings.Index(receipt.Run, `node .github/scripts/pr-completeness.cjs receipt`)
+	if checkStepsAt < 0 || reportAt <= checkStepsAt || receiptAt <= reportAt ||
+		!strings.Contains(receipt.Run, "release_media = JSON.parse") ||
+		!strings.Contains(receipt.Run, `JSON.stringify({ browser, release_media })`) {
+		return fmt.Errorf("dashboard receipt must check required outcomes before reports and retain release-media evidence")
+	}
+	return nil
+}
+
+func checkBrowserSourceSelection(source []byte) error {
 	if strings.Count(string(source), "'"+".github/scripts/ci-evidence*"+"'") != 2 {
 		return fmt.Errorf("collector changes must select push and PR browser coverage")
+	}
+	return checkBrowserSourceSelectionPaths(source)
+}
+
+func checkBrowserSourceSelectionPaths(source []byte) error {
+	if strings.Count(string(source), "'internal/manifestaggregate/**'") != 2 {
+		return fmt.Errorf("aggregate fixture producer changes must select push and PR dashboard coverage")
 	}
 	return nil
 }
@@ -505,14 +695,7 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	browser, err := os.ReadFile(filepath.Join("..", "workflows", "web-ci.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := checkNativeEvidence(native, script); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkBrowserEvidence(browser); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"go-ci.yml", "squad-preview.yml", "release-validation.yml"} {
@@ -523,36 +706,44 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 		if err := checkOrdinaryEvidence(source, name); err != nil {
 			t.Fatal(err)
 		}
-		for _, mutation := range [][2]string{
-			{"        id: ci_tests\n", ""},
-			{"        id: node\n", ""},
-			{"GO_CACHE_HIT: ${{ steps.go.outputs.cache-hit }}", "GO_CACHE_HIT: false"},
-			{"steps.ci_tests.outcome != 'skipped'", "steps.ci_tests.outcome == 'skipped'"},
-			{"${{ github.run_attempt }}-${{ github.job }}", "1-${{ github.job }}"},
-			{"${{ github.job }}", "fixed-job"},
-			{"path: coverage.txt.evidence.json", "path: coverage.txt*"},
-			{"retention-days: 14", "retention-days: 90"},
-		} {
-			changed := strings.Replace(string(source), mutation[0], mutation[1], 1)
-			if changed == string(source) || checkOrdinaryEvidence([]byte(changed), name) == nil {
-				t.Fatalf("%s: ordinary evidence mutation admitted: %s", name, mutation[0])
-			}
+		job := "validate"
+		switch name {
+		case "go-ci.yml":
+			job = "build-and-test"
+		case "release-validation.yml":
+			job = "build-test"
 		}
-		if name == "release-validation.yml" {
-			start := strings.Index(string(source), "\n  windows-test:")
-			if start < 0 {
-				t.Fatal("canonical release Windows branch is missing")
-			}
+		for _, variant := range evidenceWorkflowLineEndings(source) {
 			for _, mutation := range [][2]string{
 				{"        id: ci_tests\n", ""},
 				{"        id: node\n", ""},
 				{"GO_CACHE_HIT: ${{ steps.go.outputs.cache-hit }}", "GO_CACHE_HIT: false"},
-				{"if: always() && steps.ci_tests.outcome", "if: success() && steps.ci_tests.outcome"},
+				{"steps.ci_tests.outcome != 'skipped'", "steps.ci_tests.outcome == 'skipped'"},
+				{"${{ github.run_attempt }}-${{ github.job }}", "1-${{ github.job }}"},
+				{"${{ github.job }}", "fixed-job"},
 				{"path: coverage.txt.evidence.json", "path: coverage.txt*"},
+				{"retention-days: 14", "retention-days: 90"},
 			} {
-				changed := string(source[:start]) + strings.Replace(string(source[start:]), mutation[0], mutation[1], 1)
-				if changed == string(source) || checkOrdinaryEvidence([]byte(changed), name) == nil {
-					t.Fatalf("Windows release evidence mutation admitted: %s", mutation[0])
+				changed := replaceEvidenceWorkflowJobText(t, variant.source, job, mutation[0], mutation[1])
+				if checkOrdinaryEvidence(changed, name) == nil {
+					t.Fatalf("%s %s: ordinary evidence mutation admitted: %s", name, variant.name, mutation[0])
+				}
+			}
+		}
+		if name == "release-validation.yml" {
+			for _, variant := range evidenceWorkflowLineEndings(source) {
+				for _, mutation := range [][2]string{
+					{"        id: ci_tests\n", ""},
+					{"        id: node\n", ""},
+					{"GO_CACHE_HIT: ${{ steps.go.outputs.cache-hit }}", "GO_CACHE_HIT: false"},
+					{"if: always() && steps.ci_tests.outcome", "if: success() && steps.ci_tests.outcome"},
+					{"path: coverage.txt.evidence.json", "path: coverage.txt*"},
+				} {
+					changed := replaceEvidenceWorkflowJobText(
+						t, variant.source, "windows-test", mutation[0], mutation[1])
+					if checkOrdinaryEvidence(changed, name) == nil {
+						t.Fatalf("Windows release evidence mutation admitted for %s: %s", variant.name, mutation[0])
+					}
 				}
 			}
 		}
@@ -572,8 +763,8 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 		{"go-remaining-coverage-source-${{ github.run_id }}", "go-remaining-coverage-${{ github.run_id }}"},
 		{"ci-evidence-go-remaining-${{ github.run_id }}", "ci-evidence-go-shard-${{ github.run_id }}"},
 	} {
-		changed := strings.Replace(string(remaining), mutation[0], mutation[1], 1)
-		if changed == string(remaining) || checkRemainingShardEvidence([]byte(changed)) == nil {
+		changed := replaceEvidenceWorkflowText(t, remaining, mutation[0], mutation[1])
+		if checkRemainingShardEvidence(changed) == nil {
 			t.Fatalf("remaining-shard evidence mutation admitted: %s", mutation[0])
 		}
 	}
@@ -585,8 +776,8 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 		{"contents: read", "contents: write"},
 		{"            coverage-native-${{ matrix.shard }}.txt.selected\n", ""},
 	} {
-		changed := strings.Replace(string(native), mutation[0], mutation[1], 1)
-		if changed == string(native) || checkNativeEvidence([]byte(changed), script) == nil {
+		changed := replaceEvidenceWorkflowText(t, native, mutation[0], mutation[1])
+		if checkNativeEvidence(changed, script) == nil {
 			t.Fatalf("native workflow mutation admitted: %s", mutation[0])
 		}
 	}
@@ -602,7 +793,14 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 			t.Fatalf("native script mutation admitted: %s", mutation[0])
 		}
 	}
-	for _, mutation := range [][2]string{
+}
+
+func TestCIBrowserEvidenceWorkflowContract(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "workflows", "web-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutations := [][2]string{
 		{"--list --reporter=json", "--reporter=json"},
 		{"--retries=0 --reporter=github,line,json", "--retries=1 --reporter=github,line,json"},
 		{"if: always() && steps.discovery.outcome", "if: success() && steps.discovery.outcome"},
@@ -621,12 +819,173 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 		{"retention-days: 14", "retention-days: 90"},
 		{"if: steps.tests.outcome == 'success'", "if: false"},
 		{"ci-evidence-dashboard-budget.cjs web/.ci-evidence-report.json", "ci-evidence-dashboard-budget.cjs /dev/null"},
-	} {
-		changed := strings.Replace(string(browser), mutation[0], mutation[1], 1)
-		if changed == string(browser) || checkBrowserEvidence([]byte(changed)) == nil {
-			t.Fatalf("browser workflow mutation admitted: %s", mutation[0])
+		{"id: release-media", "id: release_media"},
+		{"id: guard", "id: runtime_guard"},
+		{`      - name: Install and prove rejecting runtime guard
+        id: guard
+        if: steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''
+        run: |
+          offline_env="$(bash .github/scripts/go_offline_env.sh)"
+          printf '%s\n' "$offline_env" >> "$GITHUB_ENV"
+          copilot_cli_path="$(printf '%s\n' "$offline_env" | sed -n 's/^COPILOT_CLI_PATH=//p')"
+          if [ -z "$copilot_cli_path" ]; then
+            echo "Rejecting Copilot runtime guard path was unavailable." >&2
+            exit 1
+          fi
+          printf 'WAZA_E2E_REJECTING_COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"
+
+`, ""},
+		{`offline_env="$(bash .github/scripts/go_offline_env.sh)"`, `true`},
+		{`printf 'WAZA_E2E_REJECTING_COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"`, `printf 'COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"`},
+		{"      - name: Install and prove rejecting runtime guard\n", "      - name: Install and prove rejecting runtime guard\n        continue-on-error: true\n"},
+		{"id: no_launch", "id: no_launch_after_smoke"},
+		{"      - name: Reject dashboard Copilot runtime launches\n        id: no_launch\n        if: always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''\n", ""},
+		{"      - name: Reject dashboard Copilot runtime launches\n", "      - name: Reject dashboard Copilot runtime launches\n        continue-on-error: true\n"},
+		{"      - name: Smoke release-media screenshot journey\n", "      - name: Smoke release-media screenshot journey\n        continue-on-error: true\n"},
+		{"if: always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''", "if: steps.release-media.outcome == 'success'"},
+		{"if: always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''", "if: always() && steps.release-media.outcome != 'skipped' && steps.release-media.outcome != ''"},
+		{`"${COPILOT_CLI_PATH}.invoked"`, `"$RUNNER_TEMP/dashboard-no-launch"`},
+		{"RUNTIME_GUARD_OUTCOME: ${{ steps.guard.outcome }}", "RUNTIME_GUARD_OUTCOME: success"},
+		{`if [ "$RUNTIME_GUARD_OUTCOME" != success ]; then`, `if [ "$RUNTIME_GUARD_OUTCOME" = failure ]; then`},
+		{`if [ ! -f "$COPILOT_CLI_PATH" ]; then`, `if [ -f "$COPILOT_CLI_PATH" ]; then`},
+		{`if [ ! -x "$COPILOT_CLI_PATH" ]; then`, `if [ -x "$COPILOT_CLI_PATH" ]; then`},
+		{"node .github/scripts/pr-completeness.cjs check-steps", "true # check-steps disabled"},
+		{"--grep '(^| )release-media\\.spec\\.ts screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence$'", "--grep '^screenshots:'"},
+		{"--grep '(^| )release-media\\.spec\\.ts screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence$'", "--grep 'release-media.* screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence$'"},
+		{`verify-browser dashboard release_media "$RUNNER_TEMP/dashboard-release-media-report.json"`, `verify-browser dashboard browser "$RUNNER_TEMP/dashboard-release-media-report.json"`},
+		{"WAZA_RELEASE_MEDIA_DIR: ${{ runner.temp }}/dashboard-release-media", "WAZA_RELEASE_MEDIA_DIR: web/release-media"},
+		{"internal/manifestaggregate/**", "internal/manifestaggregate-near-miss/**"},
+	}
+	for _, variant := range evidenceWorkflowLineEndings(source) {
+		t.Run("line-endings="+variant.name, func(t *testing.T) {
+			if err := checkBrowserEvidence(variant.source); err != nil {
+				t.Fatal(err)
+			}
+			for _, mutation := range mutations {
+				changed := replaceEvidenceWorkflowText(t, variant.source, mutation[0], mutation[1])
+				if checkBrowserEvidence(changed) == nil {
+					t.Fatalf("browser workflow mutation admitted: %s", mutation[0])
+				}
+			}
+		})
+	}
+}
+
+func TestDashboardNoLaunchGuardShell(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "workflows", "web-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(source, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	command := releaseSteps(workflow.Jobs["build"])["Reject dashboard Copilot runtime launches"].Run
+	dir, err := os.MkdirTemp(".", ".dashboard-no-launch-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove guard control: %v", err)
+		}
+	})
+	guard, err := filepath.Abs(filepath.Join(dir, "offline-copilot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard = filepath.ToSlash(guard)
+	writeGuard := func(path string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("#!/usr/bin/env bash\nexit 97\n"), mode); err != nil {
+			t.Fatal(err)
 		}
 	}
+	writeGuard(guard, 0o700)
+	run := func(path, outcome string) (string, error) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", command)
+		cmd.Env = append(os.Environ(), "COPILOT_CLI_PATH="+path, "RUNTIME_GUARD_OUTCOME="+outcome)
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+	if output, err := run(guard, "success"); err != nil {
+		t.Fatalf("valid rejecting guard failed: %v\n%s", err, output)
+	}
+	cases := []struct {
+		name, path, outcome, diagnostic string
+	}{
+		{"guard-failed", guard, "failure", "did not complete successfully"},
+		{"empty-path", "", "success", "was unavailable"},
+		{"missing-path", guard + "-missing", "success", "path is missing"},
+		{"invoked-marker", guard, "success", "attempted to launch"},
+	}
+	nonExecutable := guard + "-read-only"
+	writeGuard(nonExecutable, 0o600)
+	modeControl := exec.CommandContext(t.Context(), "bash", "-c", `test -x "$1"`, "bash", nonExecutable)
+	if err := modeControl.Run(); err != nil {
+		cases = append(cases, struct {
+			name, path, outcome, diagnostic string
+		}{"non-executable-path", nonExecutable, "success", "path is not executable"})
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if test.name == "invoked-marker" {
+				if err := os.WriteFile(test.path+".invoked", []byte("invoked"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Remove(test.path + ".invoked") })
+			}
+			output, err := run(test.path, test.outcome)
+			if err == nil || !strings.Contains(output, test.diagnostic) {
+				t.Fatalf("%s guard control error=%v, output=%q", test.name, err, output)
+			}
+		})
+	}
+}
+
+func evidenceWorkflowLineEndings(source []byte) []struct {
+	name   string
+	source []byte
+} {
+	lf := strings.ReplaceAll(string(source), "\r\n", "\n")
+	return []struct {
+		name   string
+		source []byte
+	}{
+		{name: "LF", source: []byte(lf)},
+		{name: "CRLF", source: []byte(strings.ReplaceAll(lf, "\n", "\r\n"))},
+	}
+}
+
+func replaceEvidenceWorkflowText(t *testing.T, source []byte, old, replacement string) []byte {
+	t.Helper()
+	newline := "\n"
+	if bytes.Contains(source, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	old = strings.ReplaceAll(old, "\n", newline)
+	replacement = strings.ReplaceAll(replacement, "\n", newline)
+	changed := bytes.Replace(source, []byte(old), []byte(replacement), 1)
+	if bytes.Equal(changed, source) {
+		t.Fatal("mutation did not alter production evidence workflow")
+	}
+	return changed
+}
+
+func replaceEvidenceWorkflowJobText(t *testing.T, source []byte, job, old, replacement string) []byte {
+	t.Helper()
+	header := regexp.MustCompile(`(?m)^  ` + regexp.QuoteMeta(job) + `:\r?\n`).FindIndex(source)
+	if header == nil {
+		t.Fatalf("production workflow job %q is missing", job)
+	}
+	end := len(source)
+	if next := regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:\r?\n`).FindIndex(source[header[1]:]); next != nil {
+		end = header[1] + next[0]
+	}
+	block := replaceEvidenceWorkflowText(t, source[header[0]:end], old, replacement)
+	mutated := append(append(append([]byte(nil), source[:header[0]]...), block...), source[end:]...)
+	return mutated
 }
 
 func TestCIEvidenceCollectorProductionContracts(t *testing.T) {

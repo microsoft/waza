@@ -14,12 +14,7 @@
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
       "function": "TestCIEvidenceWorkflowContracts",
-      "complexity": 31
-    },
-    {
-      "file": ".github/scripts/ci_evidence_workflow_test.go",
-      "function": "checkBrowserEvidence",
-      "complexity": 35
+      "complexity": 25
     },
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
@@ -210,11 +205,6 @@
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
       "function": "checkGoReceiptJob",
       "complexity": 36
-    },
-    {
-      "file": ".github/scripts/pr_completeness_test.go",
-      "function": "TestCompletenessControlsSelectedByGoLint",
-      "complexity": 24
     },
     {
       "file": ".github/scripts/pr_completeness_test.go",

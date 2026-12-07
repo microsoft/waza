@@ -362,6 +362,10 @@ version check, upstream release commit, and schema checksum together.
 [docs/RELEASE.md](docs/RELEASE.md) is the authoritative release procedure.
 The `azd-publish` skill prepares metadata only; it does not replace the
 qualification, tagging, publication, and verification gates in that procedure.
+Perform the every-release beginner-deck check in [`.docs/README.md`](.docs/README.md).
+The learning-material handoff is nonblocking and may be split into
+authorized linked PRs, but the handoff must record the exact generator merge
+SHA and state that a source-only PR did not regenerate the `.pptx`.
 
 Before qualification, settle the milestone and backlog, then make the dated
 release-metadata change the exact commit intended for the tag. Keep
