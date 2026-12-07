@@ -27,6 +27,21 @@ Non-home views load on demand. If a view cannot be downloaded or rendered, use
 home dashboard. The classic dashboard's navigation remains available while a
 view is loading or has failed.
 
+### Health endpoint
+
+The HTTP server exposes `GET /api/health`. It returns HTTP 200 with `status`
+set to `ok` and a `version` field. In builds containing the
+[health-version fix](https://github.com/microsoft/waza/issues/1210), `version`
+is the raw CLI version value reported by `waza --version`; no `v` prefix is
+added. If no version is supplied, `version` is `dev`:
+
+```json
+{"status":"ok","version":"dev"}
+```
+
+Older binaries may report a stale version. This endpoint does not validate the
+results store or external services.
+
 ## Views
 
 Expanded task rows show per-trial infrastructure errors independently of graders.

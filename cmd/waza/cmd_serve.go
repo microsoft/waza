@@ -96,6 +96,7 @@ JSON-RPC methods (when using --tcp or stdin/stdout):
 					Lab:           lab,
 					Logger:        logger,
 					StorageConfig: storageCfg,
+					Version:       version,
 				})
 				if err != nil {
 					return fmt.Errorf("failed to initialize web server: %w", err)

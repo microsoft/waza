@@ -12,6 +12,7 @@ import (
 
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/pricing"
+	"github.com/stretchr/testify/require"
 )
 
 // mockStore implements RunStore for testing.
@@ -155,9 +156,59 @@ func TestHandleHealth(t *testing.T) {
 	if resp.Status != "ok" {
 		t.Errorf("expected status ok, got %q", resp.Status)
 	}
-	if resp.Version == "" {
-		t.Error("expected non-empty version")
+	if resp.Version != "dev" {
+		t.Errorf("expected dev version, got %q", resp.Version)
 	}
+}
+
+func TestHealthVersionWithStorage(t *testing.T) {
+	storageConfig := &StorageConfig{Configured: true, Provider: "local", Account: "account"}
+	versions := []struct {
+		name    string
+		version string
+		want    string
+	}{
+		{name: "missing", want: "dev"},
+		{name: "release", version: "2.3.4", want: "2.3.4"},
+		{name: "raw prefix and metadata", version: "v2.3.4-rc.1+build", want: "v2.3.4-rc.1+build"},
+		{name: "raw whitespace", version: " 2.3.4 ", want: " 2.3.4 "},
+	}
+
+	for _, tt := range versions {
+		t.Run(tt.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			RegisterRoutesWithStorageAndVersion(mux, newMockStore(), storageConfig, tt.version)
+
+			health := httptest.NewRecorder()
+			mux.ServeHTTP(health, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+			require.Equal(t, http.StatusOK, health.Code)
+			var body map[string]string
+			require.NoError(t, json.NewDecoder(health.Body).Decode(&body))
+			require.Equal(t, map[string]string{"status": "ok", "version": tt.want}, body)
+
+			storage := httptest.NewRecorder()
+			mux.ServeHTTP(storage, httptest.NewRequest(http.MethodGet, "/api/storage/status", nil))
+			require.Equal(t, http.StatusOK, storage.Code)
+			var status StorageStatusResponse
+			require.NoError(t, json.NewDecoder(storage.Body).Decode(&status))
+			require.Equal(t, StorageStatusResponse{Configured: true, Provider: "local", Account: "account"}, status)
+		})
+	}
+
+	legacy := NewHandlersWithStorage(newMockStore(), storageConfig)
+	rec := httptest.NewRecorder()
+	legacy.HandleHealth(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	var body HealthResponse
+	require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
+	require.Equal(t, HealthResponse{Status: "ok", Version: "dev"}, body)
+
+	mux := http.NewServeMux()
+	RegisterRoutesWithStorage(mux, newMockStore(), storageConfig)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
+	require.Equal(t, HealthResponse{Status: "ok", Version: "dev"}, body)
 }
 
 func TestHandleSummaryEmpty(t *testing.T) {
@@ -504,6 +555,13 @@ func TestRegisterRoutes(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 from /api/health, got %d", rec.Code)
+	}
+	var health HealthResponse
+	if err := json.NewDecoder(rec.Body).Decode(&health); err != nil {
+		t.Fatal(err)
+	}
+	if health.Status != "ok" || health.Version != "dev" {
+		t.Errorf("legacy route health response = %+v", health)
 	}
 
 	// Verify summary endpoint is wired up.
