@@ -127,9 +127,13 @@ skills are disabled. An explicit empty task `skill_directories: []` disables
 discovery for that task; `--no-skills` wins over every opt-in.
 Disabling the last eval-level directory preserves target-free isolation.
 Whitespace-only optional `skill` values do not opt into workspace-default or
-ambient discovery. Scenario `required_skills` checks search enabled directories
-only; a disabled path, `["*"]` or `none` cannot satisfy a required skill.
-Legacy discovery and validation retain their existing behavior.
+ambient discovery. Scenario `required_skills` admission searches enabled
+eval-level directories and excludes disabled paths and immediate children
+identified by path or directory name. `disabled_skills: ["*"]`,
+`skill_directories: [none]`, or `--no-skills` leaves no eligible paths. Task
+overrides can change availability after admission. Legacy suites retain their
+existing disabled-skill admission semantics; see
+[required-skill discovery](#required-skill-discovery).
 Scenario task files retain `tasks/` when selected by `files.taskGlob`, including
 wildcard-directory globs; otherwise they use a matching literal directory.
 Unsupported or nonmatching glob/suffix combinations fail before writing.
@@ -440,12 +444,12 @@ config:
 | `max_attempts`      | int       | 0                 | Maximum retry attempts per task on failure (0 = no retries) |
 | `group_by`          | string    | —                 | Group results by `model` or each task's complete ordered `tags` set; commas/backslashes are escaped and an empty tag is shown as `\0` |
 | `fail_fast`         | bool      | false             | Stop the entire run on first task failure                   |
-| `skill_directories` | list[str] | `[]`              | Additional directories to search for skills                 |
+| `skill_directories` | list[str] | `[]`              | Direct skill directories or collections to search           |
 | `instruction_files` | list[str] | `[]`              | Instruction files to apply to every task                    |
 | `inject_skill_body` | bool      | true              | Inject the target `SKILL.md` or `.agent.md` body, prefixed with its absolute base directory, into the system prompt |
 | `trigger_skill_routing` | bool  | false             | With `inject_skill_body: false`, add an eval-only routing instruction for trigger-precision runs |
-| `disabled_skills`   | list[str] | `[]`              | Skills to disable. Use `["*"]` to disable all skills        |
-| `required_skills`   | list[str] | `[]`              | Skills that must be available before running                |
+| `disabled_skills`   | list[str] | `[]`              | Filter eval-level directories; `["*"]` disables all loading  |
+| `required_skills`   | list[str] | `[]`              | Skill names required by eval-level admission                |
 | `mcp_servers`       | object    | —                 | MCP server configurations for the evaluation. When `tools` is omitted or null for a server, Waza exposes all server tools by sending `["*"]` to the Copilot SDK. Set `tools` to an explicit list, including `[]`, to restrict or disable exposed tools. |
 
 This example deliberately pins concrete models to demonstrate reasoning effort;
@@ -474,6 +478,32 @@ and checkpoint definitions may override `judge_reasoning_effort`; agent effort
 stays eval-level. `--judge-model MODEL_ID` sets the default prompt judge model
 for `waza run` or `waza grade`; an explicit grader `config.model` takes
 precedence.
+
+### Required-skill discovery
+
+For `config.required_skills`, each configured `skill_directories` path can name
+a skill directory or a collection of immediate child skill directories.
+Relative paths resolve from the eval YAML's directory. A direct `SKILL.md`
+takes precedence even when its name does not match. Otherwise, a matching direct
+`.agent.md` takes precedence, while a valid nonmatching direct agent does not by
+itself suppress child discovery. The search skips dot-prefixed children,
+`node_modules`, and `vendor`; it does not recurse into grandchildren.
+
+Names match case-insensitively. A successfully parsed, nonempty `SKILL.md`
+without a name uses its directory basename; admission trims `.agent.md` names
+and uses the filename without `.agent.md` when the result is empty. Runtime
+target lookup preserves the raw agent name, so padded names can pass admission
+without matching the target. An empty or malformed `SKILL.md` does not gain a
+fallback name.
+
+Admission checks eval-level paths, not each task's effective paths. A task may
+replace those paths, and an explicit empty task list disables discovery for a
+scenario. A named disabled child is excluded from scenario admission through its
+parent, but Waza can still pass that parent to the SDK without a named
+`DisabledSkills` filter. Do not treat admission as proof of runtime exclusion,
+availability, or invocation. Legacy admission does not filter named disabled
+entries and skips the check when `["*"]` or `none` disables all skills. See the
+[schema reference](../../reference/schema/#required_skills) for details.
 
 ### Trigger-precision evals
 
@@ -880,7 +910,7 @@ expected:
 | `tags`        | array  | Tags for filtering (e.g., `["basic", "edge-case"]`) |
 | `inputs`      | object | Test inputs (prompt, files)                         |
 | `expected`    | object | Validation rules and expected behavior              |
-| `skill_directories` | string[] | Skill directories for this task (overrides eval-level) |
+| `skill_directories` | string[] | Nonempty task paths replace eval-level paths; scenario `[]` disables discovery |
 | `instruction_files` | string[] | Instruction files for this task (adds to eval-level files) |
 | `golden`      | bool   | Mark as a critical "golden" task — enforced by [`waza gate`](../../reference/cli/#waza-gate) (must always pass) |
 | `requirements` | array | Descriptive intent linked to explicitly scoped existing graders; does not add assertions or change pass/fail |

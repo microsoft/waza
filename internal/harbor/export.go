@@ -19,6 +19,7 @@ import (
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/rootedfile"
+	"github.com/microsoft/waza/internal/skill"
 )
 
 type Options struct {
@@ -50,7 +51,7 @@ func Export(specPath string, opts Options) (_ Metadata, resultErr error) {
 		return Metadata{}, err
 	}
 	specDir := filepath.Dir(specPath)
-	if err := orchestration.ValidateRequiredSkillConfiguration(spec, specDir); err != nil {
+	if err := orchestration.ValidateRequiredSkillConfigurationForSkillFiles(spec, specDir); err != nil {
 		return Metadata{}, err
 	}
 	tasks, err := orchestration.LoadSelectedTestCasesOffline(spec, specDir, time.Unix(0, 0))
@@ -410,16 +411,9 @@ func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out st
 	copied := map[string]bool{}
 	for _, path := range paths {
 		path = resolve(base, path)
-		candidates := []string{path}
-		if _, err := os.Stat(filepath.Join(path, "SKILL.md")); os.IsNotExist(err) {
-			matches, err := filepath.Glob(filepath.Join(path, "*", "SKILL.md"))
-			if err != nil {
-				return err
-			}
-			candidates = nil
-			for _, match := range matches {
-				candidates = append(candidates, filepath.Dir(match))
-			}
+		candidates, err := skill.SkillFileDirectories(path)
+		if err != nil {
+			return err
 		}
 		for _, candidate := range candidates {
 			name := filepath.Base(filepath.Clean(candidate))

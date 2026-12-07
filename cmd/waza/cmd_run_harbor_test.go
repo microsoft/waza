@@ -80,6 +80,54 @@ func TestHarborRunValidatesRequiredSkillsBeforeInitialization(t *testing.T) {
 	require.NotContains(t, err.Error(), "Harbor CLI")
 }
 
+func TestHarborRunRequiredSkillCollections(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, required, disabled string
+		missing                        bool
+	}{
+		{name: "child", path: "skills", required: "wanted"},
+		{name: "direct", path: "skills/wanted", required: "wanted"},
+		{name: "missing", path: "skills", required: "missing", missing: true},
+		{name: "disabled child", path: "skills", required: "wanted", disabled: "  disabled_skills: [wanted]\n", missing: true},
+		{name: "enabled sibling", path: "skills", required: "other", disabled: "  disabled_skills: [wanted]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range []string{"wanted", "other"} {
+				skillDir := filepath.Join(dir, "skills", name)
+				require.NoError(t, os.MkdirAll(skillDir, 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"),
+					[]byte("---\nname: "+name+"\n---\nBody\n"), 0o600))
+			}
+			eval := "schemaVersion: '2.0'\nname: required\nscenario: inventory\nconfig:\n" +
+				"  executor: harbor\n  timeout_seconds: 10\n  trials_per_task: 1\n" +
+				"  skill_directories: [" + tc.path + "]\n  required_skills: [" + tc.required + "]\n" + tc.disabled
+			path := filepath.Join(dir, "eval.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(eval), 0o600))
+			originalFactory := newHarborEngine
+			t.Cleanup(func() { newHarborEngine = originalFactory; newRunCommand() })
+			reached := errors.New("batch reached")
+			called := false
+			newHarborEngine = func(opts harborengine.Options) harborBatchEngine {
+				called = true
+				require.Equal(t, []string{tc.path}, opts.Export.EvalSpec.Config.SkillPaths)
+				return &capturedHarborEngine{err: reached}
+			}
+			cmd := newRunCommand()
+			cmd.SetContext(t.Context())
+			_, err := runCommandForSpec(cmd, skillSpecPath{evalSpecPath: path}, nil, nil)
+			if tc.missing {
+				require.ErrorContains(t, err, "required skills not found")
+				require.Contains(t, err.Error(), tc.required)
+				require.False(t, called)
+			} else {
+				require.ErrorIs(t, err, reached)
+				require.True(t, called)
+			}
+		})
+	}
+}
+
 func TestHarborRunPreservesWorkspaceDefaultsAndLockedGraders(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("WAZA_MODULE_CACHE", cache)

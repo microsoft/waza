@@ -2033,11 +2033,6 @@
     },
     {
       "file": "internal/execution/copilot.go",
-      "function": "findSkillDefinitionWithReader",
-      "complexity": 16
-    },
-    {
-      "file": "internal/execution/copilot.go",
       "function": "loadSkillDefinitionWithReader",
       "complexity": 18
     },
@@ -2494,7 +2489,7 @@
     {
       "file": "internal/harbor/export.go",
       "function": "copySkills",
-      "complexity": 22
+      "complexity": 20
     },
     {
       "file": "internal/harbor/export.go",

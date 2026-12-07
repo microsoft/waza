@@ -240,7 +240,8 @@ Workflow identity without a required skill. A scenario may retain optional
 `skill` context using existing discovery precedence. No target or explicit
 skill directories means no ambient skill loading. An empty task
 `skill_directories: []` disables discovery; `--no-skills` overrides contexts.
-Legacy suites retain existing behavior. Tasks and results remain `1.x`.
+Legacy suites retain their ambient-discovery defaults. Tasks and results remain
+`1.x`.
 Native YAML/JSON admission checks field presence, not its truthiness. A present
 `scenario` must be a nonblank string and explicitly use `2.0`; null, numbers,
 booleans, objects and arrays are rejected. This intentionally corrects earlier
@@ -649,7 +650,9 @@ config:
 **Type:** list[string]  
 **Default:** `[]`
 
-Additional directories to search for skills beyond the default `skills/` directory.
+Directories used to discover skills. Relative paths resolve from the eval YAML's
+directory. A configured directory can contain a definition directly or hold a
+collection of skill directories. Workspace defaults depend on the eval type.
 
 ```yaml
 config:
@@ -722,7 +725,48 @@ config:
 **Type:** list[string]  
 **Default:** `[]`
 
-Skills that must be available before the evaluation runs. The run will fail if any required skill is not found.
+Names of definitions required by eval-level admission. When the check runs, a
+missing required name fails the run and offline preflight; Harbor export checks
+these declarations too. An omitted or empty list skips the check.
+
+Waza searches the effective eval-level `skill_directories`, resolving relative
+paths from the eval YAML's directory. Each directory can contain a `SKILL.md` or
+`.agent.md` directly, or be a collection of eligible immediate child skill
+directories. A direct `SKILL.md` takes precedence over direct agents and
+children, even when its name does not match. Otherwise, matching direct
+`.agent.md` files take precedence; a valid nonmatching direct agent does not by
+itself suppress child discovery. The search does not recurse to grandchildren
+and skips dot-prefixed child directories, `node_modules`, and `vendor`. These
+rules apply to `waza run` and preflight for other executors. Harbor admission,
+including preflight of an `executor: harbor` eval, counts only
+`SKILL.md`-backed directories the exporter stages: a direct `SKILL.md`, or
+`SKILL.md` in an immediate child when no direct one exists. `.agent.md`-only
+definitions do not satisfy Harbor requirements, and a non-regular direct
+`SKILL.md` (including a symlink) is an error.
+
+Names match case-insensitively. A successfully parsed, nonempty `SKILL.md`
+without a name uses its directory basename. Admission trims `.agent.md` names
+and uses the filename without `.agent.md` when the trimmed name is empty.
+Runtime target lookup instead matches the raw agent name and falls back only
+when it is empty; a padded or whitespace-only name can therefore pass admission
+without matching the runtime target. Malformed definitions do not acquire a
+fallback name.
+
+For scenarios, `disabled_skills` filters an eval-level path by its configured
+path or basename; an immediate child is excluded from admission by its basename
+or resolved path. These path and basename comparisons are case-sensitive.
+`disabled_skills: ["*"]` and `skill_directories: [none]` disable all loading and
+cannot satisfy nonempty scenario requirements. Excluding a named child from
+admission does not prove runtime exclusion: Waza can pass its enabled parent to
+the Copilot SDK without a named `DisabledSkills` filter.
+
+Legacy suites retain their admission semantics: named disabled entries do not
+filter required-skill lookup, and `["*"]` or `none` skips the check. A nonempty
+task `skill_directories` replaces eval-level paths for execution; an explicit
+empty task list disables discovery for scenarios. `--no-skills` requests that all
+skills be disabled and prevents scenario requirements from being satisfied.
+Passing eval-level admission does not guarantee that any task can access or
+invoke a required skill.
 
 ```yaml
 config:
@@ -736,14 +780,22 @@ config:
 **Type:** list[string]  
 **Default:** `[]`
 
-Skills to disable for the evaluation. Use `["*"]` to disable all skill loading entirely, or list specific skill directory names to exclude.
+Use `["*"]` to disable all skill loading. Named entries filter eval-level
+directory paths by their configured path or basename. Scenario required-skill
+admission also excludes matching immediate children, but this does not establish
+SDK exclusion beneath a passed parent directory. Task-level paths can override
+named eval-level filtering. See [required skills](#required_skills).
+
+Disable all skills:
 
 ```yaml
-# Disable all skills
 config:
   disabled_skills: ["*"]
+```
 
-# Disable specific skills
+Filter named eval-level directories:
+
+```yaml
 config:
   disabled_skills:
     - noisy-skill
@@ -925,7 +977,11 @@ skill_directories:
   - ./skills/custom-task-skills
 ```
 
-When specified on a task, this **replaces** (not merges with) the eval-level `skill_directories`.
+A nonempty task list **replaces** (not merges with) the eval-level
+`skill_directories`. In scenarios, an explicit `[]` disables task discovery;
+legacy empty lists retain the eval-level paths. Disable-all settings and
+`--no-skills` still take precedence. Required-skill admission checks eval-level
+paths, so a task override can change availability after that check passes.
 
 ### instruction_files (optional)
 

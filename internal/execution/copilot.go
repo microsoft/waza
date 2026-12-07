@@ -1928,48 +1928,22 @@ func findSkillDefinitionWithReader(skillDirs []string, skillName string, logRaw 
 	if skillName == "" {
 		return nil, nil
 	}
-	for _, dir := range skillDirs {
-		// Check direct SKILL.md in this directory
+	var found *skillDefinition
+	err := skill.WalkDirectories(skillDirs, func(dir string, _ bool) (skill.WalkAction, error) {
 		sd, err := loadSkillDefinitionWithReader(dir, logRaw, reader, skillName)
 		if err != nil {
-			return nil, err
+			return skill.WalkStop, err
 		}
 		if sd != nil {
 			if strings.EqualFold(sd.Name, skillName) {
-				return sd, nil
+				found = sd
+				return skill.WalkStop, nil
 			}
-			if !skill.IsAgentFile(sd.Path) {
-				continue
-			}
+			return skill.AfterDefinition(sd.Path), nil
 		}
-
-		// Walk one level of subdirectories to find nested skills
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			// Skip hidden dirs, node_modules, vendor
-			name := entry.Name()
-			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
-				continue
-			}
-			sd, err := loadSkillDefinitionWithReader(filepath.Join(dir, name), logRaw, reader, skillName)
-			if err != nil {
-				return nil, err
-			}
-			if sd != nil {
-				if strings.EqualFold(sd.Name, skillName) {
-					return sd, nil
-				}
-			}
-		}
-	}
-
-	return nil, nil
+		return skill.WalkContinue, nil
+	})
+	return found, err
 }
 
 // skillContextBlock prefixes the skill body with its absolute directory so
