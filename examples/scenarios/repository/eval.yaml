@@ -1,5 +1,4 @@
-# Real actor calls may incur charges; run only with consent, authentication and model access.
-# For mock harness checks, disable the precheck.
+# Real agent executor. config.executor: mock checks the harness only.
 name: "repository-inventory-eval"
 scenario: "repository-inventory"
 description: "Real agent execution against sanitized repository fixtures."
@@ -10,9 +9,7 @@ config:
   timeout_seconds: 300
   parallel: false
   executor: copilot-sdk
-  model: "claude-sonnet-4.6"
-  workspace_capture: full
-  workspace_capture_precheck: true
+  model: "auto"
 metrics:
   - name: task_completion
     weight: 1.0

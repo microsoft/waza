@@ -2050,8 +2050,9 @@ session. The check rejects an initially oversized file even if the actor might
 remove or shrink it. Passing does not guarantee post-turn capture: unchanged
 limits still apply to files the actor adds or enlarges. See the
 [schema reference](site/src/content/docs/reference/schema.mdx#workspace_capture_precheck).
-A complete opt-in is shown in the [fixture-only repository scenario](examples/scenarios/repository/eval.yaml);
-review its [run prerequisites](examples/scenarios/README.md) before invoking the real actor.
+A complete opt-in is shown in the
+[workspace-capture precheck example](examples/workspace-capture-precheck/eval.yaml);
+review its [run prerequisites](examples/workspace-capture-precheck/README.md) before invoking the real actor.
 
 Task YAML's `inputs.environment` is accepted for compatibility but is **not
 applied** during execution. Non-empty maps emit a task-load warning and an

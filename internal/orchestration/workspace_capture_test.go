@@ -20,6 +20,7 @@ import (
 	"github.com/microsoft/waza/internal/responder"
 	"github.com/microsoft/waza/internal/testutil"
 	"github.com/microsoft/waza/internal/testutil/copilotfake"
+	"github.com/microsoft/waza/internal/validation"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,11 +45,16 @@ func TestWorkspaceCapturePrecheckExamplesLoad(t *testing.T) {
 		path    string
 		enabled bool
 	}{
-		{"examples/scenarios/repository/eval.yaml", true},
+		{"examples/workspace-capture-precheck/eval.yaml", true},
+		{"examples/scenarios/repository/eval.yaml", false},
 		{"examples/repo-resources/eval.yaml", false},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			evalPath := testutil.RepoFile(t, tc.path)
+			evalErrors, taskErrors, err := validation.ValidateEvalFile(evalPath)
+			require.NoError(t, err)
+			require.Empty(t, evalErrors)
+			require.Empty(t, taskErrors)
 			spec, err := models.LoadEvalSpec(evalPath)
 			require.NoError(t, err)
 			require.Equal(t, tc.enabled, spec.Config.WorkspaceCapturePrecheck)

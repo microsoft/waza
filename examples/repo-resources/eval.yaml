@@ -10,7 +10,7 @@ config:
   timeout_seconds: 60
   # Mock cannot perform the check. For a copilot-sdk eval, opt in with:
   # workspace_capture_precheck: true
-  # See examples/scenarios/repository/eval.yaml for a fixture-only enabled example.
+  # See examples/workspace-capture-precheck/eval.yaml for an enabled example.
 
 metrics:
   - name: task_completion
