@@ -445,16 +445,12 @@ After routing determines WHO handles work, select a **response MODE** (Direct / 
 
 **Waza policy hook (project-owned):** Read `.squad/model-policy.md` before selecting
 a model. It overrides the generic model catalog, cost-first choices, and silent
-fallback instructions below and in the managed references. Review assignments
-use `mai-code-2` before applying member authoring preferences. Authoring defaults are
-Copilot Fusion, which may route to any family, so disclose that review family
-independence is unproven rather than claiming it. For other work,
-resolve `.squad/config.json`'s per-agent override, then its default, then charter
-preferences and task-aware selection.
-
-Use only host-advertised Fusion/MAI fallback candidates from the project policy, report
-actual fallback changes, and stop for a decision if the review model or all policy
-candidates are unavailable. Do not silently switch providers or omit the model.
+fallback instructions below and in the managed references. Select reviewers and
+fallbacks from that policy using the actual author model; never substitute the
+author's exact model. For other work, resolve `.squad/config.json`'s per-agent
+override, then its default, then charter preferences and task-aware selection.
+Use only the policy's permitted candidates, record actual models and limitations,
+and stop for a decision if no permitted candidate is available.
 
 **On-demand reference:** Read `.squad/templates/model-selection-reference.md` for the full precedence, role-to-tier mapping, fallback rules, spawn formatting, and the model catalog appendix.
 

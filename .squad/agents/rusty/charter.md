@@ -50,7 +50,7 @@ and native snapshot groundwork as private until actual public wiring proves othe
 ## Model
 
 - **Preferred:** hydrafusion-max
-- **Rationale:** Deliberate architecture and lead work. Review assignments use `mai-code-2` under `.squad/model-policy.md`.
+- **Rationale:** Deliberate architecture and lead work. Review model follows `.squad/model-policy.md`.
 - **Fallback:** Follow `.squad/model-policy.md`; no silent review-model substitution.
 
 ## Completion Evidence

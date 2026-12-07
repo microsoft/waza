@@ -342,11 +342,6 @@
       "complexity": 16
     },
     {
-      "file": ".github/scripts/release_assets_workflow_test.go",
-      "function": "validateReleaseDashboardProducer",
-      "complexity": 17
-    },
-    {
       "file": ".github/scripts/release_builder_test.go",
       "function": "TestReleaseDashboardCheckerDistribution",
       "complexity": 16

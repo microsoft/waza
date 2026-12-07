@@ -936,6 +936,10 @@ waza check
 
 Launch the web dashboard to view evaluation results.
 
+The HTTP server exposes `GET /api/health`; see the
+[dashboard health endpoint guide](../site/src/content/docs/guides/dashboard.mdx#health-endpoint)
+for the response and version semantics.
+
 JSON-RPC `eval.list` and MCP `waza_eval_list` retain canonical
 `eval.yaml`/`eval.yml` discovery and also list native-loadable scenario
 `.yaml`/`.yml` files with configured/custom filenames. Classification and native

@@ -188,6 +188,14 @@ func TestReleaseWorkflowGates(t *testing.T) {
 	}
 }
 
+func TestReleaseWindowsRequiresDashboardBuild(t *testing.T) {
+	source := readReleaseWorkflow(t, "release-validation.yml")
+	if err := validateReleaseValidation(source); err != nil {
+		t.Fatal(err)
+	}
+	testReleaseDashboardMutations(t, source, "windows-test", validateReleaseValidation)
+}
+
 func testReleaseDashboardOutput(t *testing.T, admission, build string) {
 	t.Helper()
 	checker := filepath.Join(t.TempDir(), "dashboard-check")
@@ -767,9 +775,31 @@ func testReleaseDashboardOutput(t *testing.T, admission, build string) {
 	}
 }
 
+type releaseDashboardMutation struct {
+	step  string
+	field string
+	value string
+}
+
+func releaseDashboardProducer(jobName string) bool {
+	return jobName == "build-test" || jobName == "windows-test"
+}
+
+func applicableReleaseDashboardMutations(jobName string, mutations []releaseDashboardMutation) []releaseDashboardMutation {
+	if jobName != "windows-test" {
+		return mutations
+	}
+	mutations = slices.DeleteFunc(mutations, func(mutation releaseDashboardMutation) bool {
+		return mutation.step == "Download dashboard checker dependency" ||
+			mutation.step == "Setup Node.js (for web UI build)" ||
+			mutation.step == "Require clean packaged source"
+	})
+	return append(mutations, releaseDashboardMutation{"Require built dashboard output", "working-directory", "web"})
+}
+
 func testReleaseDashboardMutations(t *testing.T, source []byte, jobName string, validate func([]byte) error) {
 	t.Helper()
-	mutations := []struct{ step, field, value string }{
+	mutations := []releaseDashboardMutation{
 		{"Download dashboard checker dependency", "if", "false"},
 		{"Download dashboard checker dependency", "continue-on-error", "true"},
 		{"Download dashboard checker dependency", "run", ":"},
@@ -790,14 +820,16 @@ func testReleaseDashboardMutations(t *testing.T, source []byte, jobName string, 
 		{"Require clean packaged source", "continue-on-error", "true"},
 		{"Require clean packaged source", "run", ":"},
 	}
-	if jobName != "build-test" {
-		mutations = slices.DeleteFunc(mutations, func(mutation struct{ step, field, value string }) bool {
+	producer := releaseDashboardProducer(jobName)
+	mutations = applicableReleaseDashboardMutations(jobName, mutations)
+	if !producer {
+		mutations = slices.DeleteFunc(mutations, func(mutation releaseDashboardMutation) bool {
 			return mutation.step == "Build Web UI" || mutation.step == "Setup Node.js (for web UI build)"
 		})
-		mutations = append(mutations, struct{ step, field, value string }{"Install exact-source dashboard", "run", ":"},
-			struct{ step, field, value string }{"Install exact-source dashboard", "if", "false"},
-			struct{ step, field, value string }{"Install exact-source dashboard", "continue-on-error", "true"},
-			struct{ step, field, value string }{"Download exact-source dashboard", "if", "false"})
+		mutations = append(mutations, releaseDashboardMutation{"Install exact-source dashboard", "run", ":"},
+			releaseDashboardMutation{"Install exact-source dashboard", "if", "false"},
+			releaseDashboardMutation{"Install exact-source dashboard", "continue-on-error", "true"},
+			releaseDashboardMutation{"Download exact-source dashboard", "if", "false"})
 	}
 	for _, mutation := range mutations {
 		t.Run("dashboard-mutation-"+jobName+"-"+mutation.step+"-"+mutation.field+"-"+mutation.value, func(t *testing.T) {
@@ -861,6 +893,52 @@ func testReleaseDashboardMutations(t *testing.T, source []byte, jobName string, 
 			}
 		})
 	}
+	testReleaseDashboardBuildOrderMutation(t, source, jobName, validate)
+}
+
+func testReleaseDashboardBuildOrderMutation(t *testing.T, source []byte, jobName string, validate func([]byte) error) {
+	t.Helper()
+	t.Run("dashboard-mutation-"+jobName+"-build-order", func(t *testing.T) {
+		if !releaseDashboardProducer(jobName) {
+			return
+		}
+		var wire yaml.Node
+		if err := yaml.Unmarshal(source, &wire); err != nil {
+			t.Fatal(err)
+		}
+		job := releaseMappingValue(t, releaseMappingValue(t, wire.Content[0], "jobs"), jobName)
+		sequence := releaseMappingValue(t, job, "steps")
+		build, execution := -1, -1
+		executionName := "Execute Tests"
+		if jobName == "windows-test" {
+			executionName = "Execute complete Windows tests"
+		}
+		for i, step := range sequence.Content {
+			switch releaseMappingValue(t, step, "name").Value {
+			case "Build Web UI":
+				build = i
+			case executionName:
+				execution = i
+			}
+		}
+		if build < 0 || execution < 0 {
+			t.Fatal("production dashboard build/order anchors missing")
+		}
+		step := sequence.Content[build]
+		sequence.Content = append(sequence.Content[:build], sequence.Content[build+1:]...)
+		if build < execution {
+			execution--
+		}
+		sequence.Content = append(sequence.Content[:execution+1],
+			append([]*yaml.Node{step}, sequence.Content[execution+1:]...)...)
+		changed, err := yaml.Marshal(&wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validate(changed); err == nil {
+			t.Fatal("dashboard build ordered after Go test execution was admitted")
+		}
+	})
 }
 
 func TestReleasePublishersRequireValidation(t *testing.T) {
@@ -2158,7 +2236,8 @@ func validateReleaseValidation(source []byte) error {
 	}
 	if err := orderedReleaseSteps(windows, []string{"Checkout Repository", "Require exact source",
 		"Setup Go Environment", "Setup Node.js (offline assertion oracle)", "Verify Module Dependencies",
-		"Ensure web/dist exists", "Run Go Vet", "Install and prove Windows rejecting runtime guard",
+		"Download Dependencies", "Build Web UI", "Require built dashboard output", "Run Go Vet",
+		"Install and prove Windows rejecting runtime guard",
 		"Execute complete Windows tests", "Reject forbidden Windows runtime launches"}); err != nil {
 		return err
 	}
@@ -2230,11 +2309,12 @@ func validateReleaseValidation(source []byte) error {
 		return fmt.Errorf("publication must verify all six atomic profiles and exhaustive native inventories")
 	}
 	windowsSteps := releaseSteps(windows)
-	if windowsSteps["Run Go Vet"].Run != "go vet ./..." ||
+	windowsDashboardErr := validateReleaseWindowsDashboardSteps(windowsSteps)
+	if windowsDashboardErr != nil ||
+		windowsSteps["Run Go Vet"].Run != "go vet ./..." ||
 		windowsSteps["Install and prove Windows rejecting runtime guard"].Run != `bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"` ||
-		windowsSteps["Reject forbidden Windows runtime launches"].Run != `test ! -e "$COPILOT_CLI_PATH.invoked"` ||
-		windowsSteps["Execute complete Windows tests"].Run != "bash .github/scripts/ci_go_test_capture.sh all coverage.txt\ngo test -v -race -count=1 -timeout=5m ./.github/scripts/release-dashboard-check\n" {
-		return fmt.Errorf("release validation must retain native Windows vet, guarded race execution and launch detection")
+		windowsSteps["Reject forbidden Windows runtime launches"].Run != `test ! -e "$COPILOT_CLI_PATH.invoked"` {
+		return fmt.Errorf("release validation must build and admit genuine Windows dashboard assets before guarded race execution")
 	}
 	lintSteps := releaseSteps(lint)
 	if lintSteps["Test lint script failure handling"].Run != "bash .github/scripts/lint_test.sh" ||
@@ -2257,6 +2337,20 @@ func validateReleaseValidation(source []byte) error {
 		if strings.Contains(step.Run, "go build") {
 			return fmt.Errorf("validation completion must not rebuild its tested binary")
 		}
+	}
+	return nil
+}
+
+func validateReleaseWindowsDashboardSteps(steps map[string]releaseStep) error {
+	dashboardBuild := steps["Build Web UI"]
+	dashboardAdmission := steps["Require built dashboard output"]
+	if dashboardBuild.If != "" || dashboardBuild.ContinueOnError ||
+		dashboardBuild.WorkingDirectory != "web" || dashboardBuild.Run != "npm ci && npm run build" ||
+		dashboardAdmission.If != "" || dashboardAdmission.ContinueOnError || dashboardAdmission.WorkingDirectory != "" ||
+		dashboardAdmission.Run != releaseDashboardCheck ||
+		steps["Download Dependencies"].Run != "go mod download" ||
+		steps["Execute complete Windows tests"].Run != "bash .github/scripts/ci_go_test_capture.sh all coverage.txt\ngo test -v -race -count=1 -timeout=5m ./.github/scripts/release-dashboard-check\n" {
+		return fmt.Errorf("release Windows branch must build and admit genuine dashboard assets before complete guarded tests")
 	}
 	return nil
 }

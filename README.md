@@ -1603,6 +1603,10 @@ directories (scanned recursively for `.md`/`.mdx`).
 
 Start the waza dashboard server to visualize evaluation results. The HTTP server opens in your browser automatically and scans the specified directory for `.json` result files.
 
+The HTTP server exposes `GET /api/health`; see the
+[dashboard health endpoint guide](site/src/content/docs/guides/dashboard.mdx#health-endpoint)
+for the response and version semantics.
+
 Optionally, run a JSON-RPC 2.0 server (for IDE integration) instead of the HTTP dashboard using the `--tcp` flag.
 
 JSON-RPC `eval.list` and MCP `waza_eval_list` recursively list canonical
