@@ -334,14 +334,29 @@ func checkBrowserEvidence(source []byte) error {
 	job := workflow.Jobs["build"]
 	steps := releaseSteps(job)
 	condition := "steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''"
-	discover, execute := steps["Discover dashboard tests without execution"], steps["Test dashboard"]
-	smoke := steps["Smoke release-media screenshot journey"]
-	guard := steps["Install and prove rejecting runtime guard"]
-	noLaunch := steps["Reject dashboard Copilot runtime launches"]
-	sanitize, upload := steps["Sanitize dashboard execution evidence"], steps["Retain sanitized dashboard execution evidence"]
 	if workflow.Permissions["contents"] != "read" || workflow.Permissions["pull-requests"] != "read" || len(workflow.Permissions) != 2 || job.TimeoutMinutes != 15 {
 		return fmt.Errorf("browser capture must not change permissions or deadline")
 	}
+	if err := checkBrowserDiscoveryExecution(steps, condition); err != nil {
+		return err
+	}
+	if err := checkBrowserGuardedMediaEvidence(job, steps, condition, source); err != nil {
+		return err
+	}
+	if err := checkBrowserSanitizedArtifacts(steps); err != nil {
+		return err
+	}
+	if err := checkBrowserOutputContracts(steps, condition); err != nil {
+		return err
+	}
+	if err := checkBrowserExecutionCount(job); err != nil {
+		return err
+	}
+	return checkBrowserSourceSelection(source)
+}
+
+func checkBrowserDiscoveryExecution(steps map[string]releaseStep, condition string) error {
+	discover, execute := steps["Discover dashboard tests without execution"], steps["Test dashboard"]
 	if discover.If != condition || discover.ID != "discovery" || discover.Run != "npx --no-install playwright test --project=chromium --retries=0 --list --reporter=json" ||
 		discover.Env["PLAYWRIGHT_JSON_OUTPUT_NAME"] != ".ci-evidence-discovery.json" ||
 		execute.If != condition || execute.ID != "tests" ||
@@ -349,17 +364,94 @@ func checkBrowserEvidence(source []byte) error {
 		execute.Run != "npx --no-install playwright test --project=chromium --retries=0 --reporter=github,line,json" {
 		return fmt.Errorf("browser requires nonexecuting discovery and one unchanged retry-disabled execution")
 	}
-	if guard.ID != "guard" || guard.If != condition || guard.ContinueOnError ||
-		strings.TrimSpace(guard.Run) != `offline_env="$(bash .github/scripts/go_offline_env.sh)"
+	return nil
+}
+
+func checkBrowserSanitizedArtifacts(steps map[string]releaseStep) error {
+	sanitize, upload := steps["Sanitize dashboard execution evidence"], steps["Retain sanitized dashboard execution evidence"]
+	always := "always() && steps.discovery.outcome != 'skipped' && steps.discovery.outcome != ''"
+	if sanitize.If != always || sanitize.Run != "node .github/scripts/ci-evidence.cjs browser web/.ci-evidence-report.json ci-evidence-browser.json web/.ci-evidence-discovery.json" ||
+		sanitize.Env["BROWSER_DISCOVERY_OUTCOME"] != "${{ steps.discovery.outcome }}" ||
+		sanitize.Env["BROWSER_EXECUTION_OUTCOME"] != "${{ steps.tests.outcome }}" ||
+		upload.If != always || !strings.HasPrefix(upload.Uses, "actions/upload-artifact@") ||
+		upload.With["name"] != "ci-evidence-browser-${{ github.run_id }}-${{ github.run_attempt }}" ||
+		upload.With["path"] != "ci-evidence-browser.json" || upload.With["retention-days"] != "14" {
+		return fmt.Errorf("browser evidence must sanitize actual report, retain failure identity and bounded storage")
+	}
+	return nil
+}
+
+func checkBrowserOutputContracts(steps map[string]releaseStep, condition string) error {
+	ordinaryUpload := steps["Upload dashboard test evidence"]
+	if ordinaryUpload.If != "always() && steps.tests.outcome != 'skipped' && steps.tests.outcome != ''" ||
+		ordinaryUpload.With["path"] != "web/test-results/\n" ||
+		ordinaryUpload.With["include-hidden-files"] != "true" || ordinaryUpload.With["if-no-files-found"] != "error" {
+		return fmt.Errorf("ordinary browser artifacts must retain only current-run Playwright outputs, fail closed, and exclude raw reporter inputs")
+	}
+	producerTest := steps["Test current browser reporter evidence contract"]
+	if producerTest.If != condition || producerTest.Run != "node --test .github/scripts/ci-evidence-playwright.test.cjs" {
+		return fmt.Errorf("current Playwright producer contract must execute after install")
+	}
+	budget := steps["Check dashboard wall-time budget"]
+	if budget.If != "steps.tests.outcome == 'success'" || budget.Run != "node .github/scripts/ci-evidence-dashboard-budget.cjs web/.ci-evidence-report.json" {
+		return fmt.Errorf("successful dashboard runs must enforce the wall-time budget from the actual report")
+	}
+	return nil
+}
+
+func checkBrowserExecutionCount(job releaseJob) error {
+	var commands string
+	for _, step := range job.Steps {
+		if step.ContinueOnError {
+			return fmt.Errorf("browser evidence must not tolerate failing validation")
+		}
+		commands += step.Run + "\n"
+	}
+	if strings.Count(commands, "playwright test ") != 3 {
+		return fmt.Errorf("browser must have one discovery, one ordinary suite execution, and one targeted smoke execution")
+	}
+	return nil
+}
+
+func checkBrowserGuardedMediaEvidence(job releaseJob, steps map[string]releaseStep, condition string, source []byte) error {
+	guard := steps["Install and prove rejecting runtime guard"]
+	if err := checkBrowserGuardSetup(guard, condition); err != nil {
+		return err
+	}
+	noLaunch := steps["Reject dashboard Copilot runtime launches"]
+	if err := checkBrowserNoLaunch(noLaunch); err != nil {
+		return err
+	}
+	smoke := steps["Smoke release-media screenshot journey"]
+	if err := checkBrowserReleaseMedia(smoke, condition); err != nil {
+		return err
+	}
+	if err := checkBrowserRuntimeStepOrder(job, guard, steps["Test dashboard"], smoke, noLaunch); err != nil {
+		return err
+	}
+	if err := checkBrowserReceipt(steps["Capture PR completeness receipt"]); err != nil {
+		return err
+	}
+	return checkBrowserSourceSelectionPaths(source)
+}
+
+func checkBrowserGuardSetup(guard releaseStep, condition string) error {
+	const command = `offline_env="$(bash .github/scripts/go_offline_env.sh)"
 printf '%s\n' "$offline_env" >> "$GITHUB_ENV"
 copilot_cli_path="$(printf '%s\n' "$offline_env" | sed -n 's/^COPILOT_CLI_PATH=//p')"
 if [ -z "$copilot_cli_path" ]; then
   echo "Rejecting Copilot runtime guard path was unavailable." >&2
   exit 1
 fi
-printf 'WAZA_E2E_REJECTING_COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"` {
+printf 'WAZA_E2E_REJECTING_COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"`
+	if guard.ID != "guard" || guard.If != condition || guard.ContinueOnError ||
+		strings.TrimSpace(guard.Run) != command {
 		return fmt.Errorf("dashboard fixture Go work must install and propagate the rejecting runtime guard")
 	}
+	return nil
+}
+
+func checkBrowserNoLaunch(noLaunch releaseStep) error {
 	const noLaunchCondition = "always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''"
 	const noLaunchCommand = `if [ "$RUNTIME_GUARD_OUTCOME" != success ]; then
   echo "Dashboard rejecting runtime guard did not complete successfully: $RUNTIME_GUARD_OUTCOME." >&2
@@ -386,6 +478,10 @@ fi`
 		strings.TrimSpace(noLaunch.Run) != noLaunchCommand {
 		return fmt.Errorf("dashboard Playwright must reject unexpected runtime launches even after failure")
 	}
+	return nil
+}
+
+func checkBrowserReleaseMedia(smoke releaseStep, condition string) error {
 	if smoke.ID != "release-media" || smoke.If != condition || smoke.ContinueOnError || smoke.WorkingDirectory != "web" ||
 		smoke.Env["WAZA_RELEASE_MEDIA_DIR"] != "${{ runner.temp }}/dashboard-release-media" ||
 		smoke.Env["PLAYWRIGHT_JSON_OUTPUT_NAME"] != "${{ runner.temp }}/dashboard-release-media-report.json" ||
@@ -394,7 +490,11 @@ fi`
 		!strings.Contains(smoke.Run, `node ../.github/scripts/pr-completeness.cjs verify-browser dashboard release_media "$RUNNER_TEMP/dashboard-release-media-report.json"`) {
 		return fmt.Errorf("release-media smoke must uniquely select the screenshot journey and verify execution in runner temp")
 	}
-	grep := regexp.MustCompile(`--grep '([^']+)'`).FindStringSubmatch(smoke.Run)
+	return checkReleaseMediaGrep(smoke.Run)
+}
+
+func checkReleaseMediaGrep(command string) error {
+	grep := regexp.MustCompile(`--grep '([^']+)'`).FindStringSubmatch(command)
 	if len(grep) != 2 {
 		return fmt.Errorf("release-media smoke must declare one production grep selector")
 	}
@@ -421,6 +521,10 @@ fi`
 			return fmt.Errorf("release-media production grep includes non-screenshot title %q", title)
 		}
 	}
+	return nil
+}
+
+func checkBrowserRuntimeStepOrder(job releaseJob, guard, execute, smoke, noLaunch releaseStep) error {
 	guardAt, executeAt, smokeAt, noLaunchAt := -1, -1, -1, -1
 	for index, step := range job.Steps {
 		switch step.Name {
@@ -437,40 +541,10 @@ fi`
 	if guardAt < 0 || guardAt >= executeAt || guardAt >= smokeAt || noLaunchAt <= executeAt || noLaunchAt <= smokeAt {
 		return fmt.Errorf("dashboard guard initialization and no-launch assertion must surround all Playwright execution")
 	}
-	always := "always() && steps.discovery.outcome != 'skipped' && steps.discovery.outcome != ''"
-	if sanitize.If != always || sanitize.Run != "node .github/scripts/ci-evidence.cjs browser web/.ci-evidence-report.json ci-evidence-browser.json web/.ci-evidence-discovery.json" ||
-		sanitize.Env["BROWSER_DISCOVERY_OUTCOME"] != "${{ steps.discovery.outcome }}" ||
-		sanitize.Env["BROWSER_EXECUTION_OUTCOME"] != "${{ steps.tests.outcome }}" ||
-		upload.If != always || !strings.HasPrefix(upload.Uses, "actions/upload-artifact@") ||
-		upload.With["name"] != "ci-evidence-browser-${{ github.run_id }}-${{ github.run_attempt }}" ||
-		upload.With["path"] != "ci-evidence-browser.json" || upload.With["retention-days"] != "14" {
-		return fmt.Errorf("browser evidence must sanitize actual report, retain failure identity and bounded storage")
-	}
-	ordinaryUpload := steps["Upload dashboard test evidence"]
-	if ordinaryUpload.If != "always() && steps.tests.outcome != 'skipped' && steps.tests.outcome != ''" ||
-		ordinaryUpload.With["path"] != "web/test-results/\n" ||
-		ordinaryUpload.With["include-hidden-files"] != "true" || ordinaryUpload.With["if-no-files-found"] != "error" {
-		return fmt.Errorf("ordinary browser artifacts must retain only current-run Playwright outputs, fail closed, and exclude raw reporter inputs")
-	}
-	producerTest := steps["Test current browser reporter evidence contract"]
-	if producerTest.If != condition || producerTest.Run != "node --test .github/scripts/ci-evidence-playwright.test.cjs" {
-		return fmt.Errorf("current Playwright producer contract must execute after install")
-	}
-	budget := steps["Check dashboard wall-time budget"]
-	if budget.If != "steps.tests.outcome == 'success'" || budget.Run != "node .github/scripts/ci-evidence-dashboard-budget.cjs web/.ci-evidence-report.json" {
-		return fmt.Errorf("successful dashboard runs must enforce the wall-time budget from the actual report")
-	}
-	var commands string
-	for _, step := range job.Steps {
-		if step.ContinueOnError {
-			return fmt.Errorf("browser evidence must not tolerate failing validation")
-		}
-		commands += step.Run + "\n"
-	}
-	if strings.Count(commands, "playwright test ") != 3 {
-		return fmt.Errorf("browser must have one discovery, one ordinary suite execution, and one targeted smoke execution")
-	}
-	receipt := steps["Capture PR completeness receipt"]
+	return nil
+}
+
+func checkBrowserReceipt(receipt releaseStep) error {
 	const checkSteps = `node .github/scripts/pr-completeness.cjs check-steps \
   "$RUNNER_TEMP/pr-completeness-plan/plan.json" dashboard dashboard \
   "$receipt_dir/steps.json"`
@@ -482,9 +556,17 @@ fi`
 		!strings.Contains(receipt.Run, `JSON.stringify({ browser, release_media })`) {
 		return fmt.Errorf("dashboard receipt must check required outcomes before reports and retain release-media evidence")
 	}
+	return nil
+}
+
+func checkBrowserSourceSelection(source []byte) error {
 	if strings.Count(string(source), "'"+".github/scripts/ci-evidence*"+"'") != 2 {
 		return fmt.Errorf("collector changes must select push and PR browser coverage")
 	}
+	return checkBrowserSourceSelectionPaths(source)
+}
+
+func checkBrowserSourceSelectionPaths(source []byte) error {
 	if strings.Count(string(source), "'internal/manifestaggregate/**'") != 2 {
 		return fmt.Errorf("aggregate fixture producer changes must select push and PR dashboard coverage")
 	}
@@ -788,49 +870,792 @@ func TestCIBrowserEvidenceWorkflowContract(t *testing.T) {
 	}
 }
 
+// checkDashboardRuntimeGuardInheritance is a lint-style guard against
+// accidental misuse in our own Playwright specs (a child spawned without the
+// rejecting runtime, or the startup rejector leaking beyond its dedicated
+// server). It is not a TypeScript parser and does not defend against
+// deliberately crafted evasions such as quoted accessor overrides separated by
+// comments; the hosted no_launch tripwire remains the runtime backstop.
 func checkDashboardRuntimeGuardInheritance(source map[string][]byte) error {
-	helper, ok := source["rejecting-copilot-cli.ts"]
-	if !ok ||
-		bytes.Count(helper, []byte("const dedicatedPath = process.env.WAZA_E2E_REJECTING_COPILOT_CLI_PATH;")) != 1 ||
-		bytes.Count(helper, []byte(`export const rejectingCopilotCLIPath = dedicatedPath ?? "/usr/bin/false";`)) != 1 ||
-		bytes.Count(helper, []byte("export async function assertRejectingCopilotCLI(): Promise<void>")) != 1 ||
-		bytes.Count(helper, []byte("if (dedicatedPath !== undefined)")) != 1 ||
-		bytes.Count(helper, []byte(`const fallback = spawn("/usr/bin/false");`)) != 1 ||
-		bytes.Contains(helper, []byte("process.env.COPILOT_CLI_PATH")) {
-		return fmt.Errorf("rejecting Copilot helper must assert a dedicated guard without executing it and prove only the standalone fallback")
+	if err := checkRejectingCopilotHelper(source["rejecting-copilot-cli.ts"]); err != nil {
+		return err
 	}
 	execution := regexp.MustCompile(`\b(?:exec|execFile|fork|spawn)(?:Sync)?\s*\(\s*(?:dedicatedPath|rejectingCopilotCLIPath)\b`)
-	if execution.Match(helper) {
+	ambientOverride := regexp.MustCompile(`(?:globalThis\.)?process\.env\.COPILOT_CLI_PATH`)
+	if err := checkDashboardProductionGuard(
+		"aggregate-production.spec.ts", source["aggregate-production.spec.ts"], "rejectingCopilotCLIPath",
+		execution, ambientOverride); err != nil {
+		return err
+	}
+	for _, file := range []string{"runner-negotiation.spec.ts", "release-media.spec.ts"} {
+		if err := checkDashboardProductionGuard(
+			file, source[file], "tripwireChildEnv", execution, ambientOverride); err != nil {
+			return err
+		}
+	}
+	if err := checkAggregateRuntimeGuard(source["aggregate-production.spec.ts"]); err != nil {
+		return err
+	}
+	if err := checkReleaseMediaRuntimeGuard(source["release-media.spec.ts"]); err != nil {
+		return err
+	}
+	return checkRunnerRuntimeGuards(source["runner-negotiation.spec.ts"])
+}
+
+func checkRejectingCopilotHelper(helper []byte) error {
+	active := typescriptWithoutCommentsAndStrings(helper)
+	required := [][]byte{
+		[]byte("const dedicatedPath = process.env.WAZA_E2E_REJECTING_COPILOT_CLI_PATH;"),
+		[]byte(`export const rejectingCopilotCLIPath = dedicatedPath ?? "/usr/bin/false";`),
+		[]byte(`export const startupRejectingCopilotCLIPath = "/usr/bin/false";`),
+		[]byte("export async function assertRejectingCopilotCLI(): Promise<void>"),
+		[]byte("export async function assertStartupRejectingCopilotCLI(): Promise<void>"),
+		[]byte("if (dedicatedPath !== undefined)"),
+		[]byte(`const fallback = spawn("/usr/bin/false");`),
+		[]byte("const startupRejector = spawn(startupRejectingCopilotCLIPath);"),
+	}
+	for _, declaration := range required {
+		if typescriptActiveTextCount(helper, declaration) != 1 {
+			return fmt.Errorf("rejecting Copilot helper must separate the never-run dedicated guard from the proven startup rejector")
+		}
+	}
+	if bytes.Contains(active, []byte("process.env.COPILOT_CLI_PATH")) {
+		return fmt.Errorf("rejecting Copilot helper must separate the never-run dedicated guard from the proven startup rejector")
+	}
+	execution := regexp.MustCompile(`\b(?:exec|execFile|fork|spawn)(?:Sync)?\s*\(\s*(?:dedicatedPath|rejectingCopilotCLIPath)\b`)
+	if execution.Match(active) {
 		return fmt.Errorf("rejecting Copilot helper must not execute the dedicated runtime guard")
 	}
-	guard := regexp.MustCompile(`COPILOT_CLI_PATH:\s*rejectingCopilotCLIPath`)
-	for file, expected := range map[string]int{
-		"aggregate-production.spec.ts": 1,
-		"runner-negotiation.spec.ts":   4,
-	} {
-		production := source[file]
-		if bytes.Contains(production, []byte("process.env.COPILOT_CLI_PATH")) ||
-			!bytes.Contains(production, []byte(`rejectingCopilotCLIPath } from "./rejecting-copilot-cli";`)) {
-			return fmt.Errorf("%s must use the shared dedicated rejecting runtime helper", file)
-		}
-		if execution.Match(production) {
-			return fmt.Errorf("%s must not execute the dedicated rejecting runtime guard", file)
-		}
-		count := len(guard.FindAll(production, -1))
-		if count != expected {
-			return fmt.Errorf("%s has %d dedicated runtime guards; want %d", file, count, expected)
-		}
+	if err := checkChildEnvHelper(active, "tripwireChildEnv", "rejectingCopilotCLIPath"); err != nil {
+		return err
 	}
-	if !bytes.Contains(source["runner-negotiation.spec.ts"], []byte("assertRejectingCopilotCLI, rejectingCopilotCLIPath")) ||
-		bytes.Count(source["runner-negotiation.spec.ts"], []byte("await assertRejectingCopilotCLI();")) != 1 {
-		return fmt.Errorf("runner negotiation rejection proof must use the shared rejecting runtime assertion")
+	return checkChildEnvHelper(active, "startupRejectingChildEnv", "startupRejectingCopilotCLIPath")
+}
+
+func checkChildEnvHelper(active []byte, name, path string) error {
+	marker := regexp.MustCompile(`export\s+function\s+` + regexp.QuoteMeta(name) +
+		`\s*\(\s*extra\?\s*:\s*Record\s*<\s*string\s*,\s*string\s*>\s*\)\s*:\s*NodeJS\.ProcessEnv\s*\{`)
+	body, err := typescriptCallBody(active, marker)
+	if err != nil {
+		return fmt.Errorf("%s helper: %w", name, err)
+	}
+	expected := regexp.MustCompile(`^\s*return\s*\{\s*\.\.\.process\.env\s*,\s*\.\.\.extra\s*,\s*` +
+		`COPILOT_CLI_PATH\s*:\s*` + regexp.QuoteMeta(path) + `\s*,?\s*\}\s*;\s*$`)
+	if !expected.Match(body) {
+		return fmt.Errorf("%s helper must spread process.env and extra before its final COPILOT_CLI_PATH override", name)
 	}
 	return nil
 }
 
+func checkDashboardProductionGuard(file string, production []byte, helper string, execution, ambientOverride *regexp.Regexp) error {
+	active := typescriptWithoutCommentsAndStrings(production)
+	if ambientOverride.Match(active) {
+		return fmt.Errorf("%s must not inherit an ambient COPILOT_CLI_PATH override", file)
+	}
+	if !bytes.Contains(active, []byte(helper)) ||
+		typescriptActiveTextCount(production, []byte(`from "./rejecting-copilot-cli";`)) != 1 {
+		return fmt.Errorf("%s must use the shared dedicated rejecting runtime helper", file)
+	}
+	if execution.Match(active) {
+		return fmt.Errorf("%s must not execute the dedicated rejecting runtime guard", file)
+	}
+	return nil
+}
+
+func checkAggregateRuntimeGuard(aggregate []byte) error {
+	active := typescriptWithoutCommentsAndStrings(aggregate)
+	aggregateEnv := regexp.MustCompile(`(?s)\bconst\s+env\s*=\s*\{[^{}]*\bCOPILOT_CLI_PATH:\s*rejectingCopilotCLIPath\b[^{}]*\}`)
+	aggregateServer := regexp.MustCompile(`(?s)\bspawn\([\s\S]*?\{\s*cwd:\s*directory,\s*env(?:,|\s*\})`)
+	aggregateBeforeAll, err := typescriptCallBody(aggregate, regexp.MustCompile(`test\.beforeAll\s*\(\s*async\s*\([^)]*\)\s*=>\s*\{`))
+	if err != nil {
+		return fmt.Errorf("aggregate-production.spec.ts: %w", err)
+	}
+	aggregateBeforeAll = typescriptWithoutCommentsAndStrings(aggregateBeforeAll)
+	if len(aggregateEnv.FindAll(active, -1)) != 1 ||
+		!aggregateServer.Match(aggregateBeforeAll) ||
+		bytes.Contains(active, []byte("startupRejectingCopilotCLIPath")) {
+		return fmt.Errorf("aggregate production server must inherit its dedicated guard from the suite environment")
+	}
+	return nil
+}
+
+func checkReleaseMediaRuntimeGuard(releaseMedia []byte) error {
+	active := typescriptWithoutCommentsAndStrings(releaseMedia)
+	if err := checkChildLaunchEnvironments("release-media.spec.ts", active, "tripwireChildEnv", false); err != nil {
+		return err
+	}
+	if bytes.Contains(active, []byte("startupRejectingChildEnv")) {
+		return fmt.Errorf("release-media production setup must inherit the dedicated guard")
+	}
+	return nil
+}
+
+func checkRunnerRuntimeGuards(runner []byte) error {
+	describeMarker := []byte(`test.describe("Runner negotiation through the real Go API"`)
+	describeStart := bytes.Index(runner, describeMarker)
+	if describeStart < 0 {
+		return fmt.Errorf("runner negotiation suite declaration is missing")
+	}
+	runnerSuite := runner[describeStart:]
+	active := typescriptWithoutCommentsAndStrings(runner)
+	if err := checkChildLaunchEnvironments("runner-negotiation.spec.ts", active, "tripwireChildEnv", true); err != nil {
+		return err
+	}
+	if err := checkRunnerStartServerPassThrough(runner); err != nil {
+		return err
+	}
+	if err := checkRunnerServerCalls(runner); err != nil {
+		return err
+	}
+	if bytes.Count(typescriptWithoutCommentsAndStrings(runnerSuite), []byte("startupRejectingChildEnv")) != 1 {
+		return fmt.Errorf("startup rejector helper must be confined to the dedicated startup test")
+	}
+	return checkRunnerRuntimeAssertions(active)
+}
+
+func checkRunnerStartServerPassThrough(runner []byte) error {
+	startServer, err := typescriptCallBody(runner, regexp.MustCompile(
+		`async\s+function\s+startServer\s*\(\s*env\s*:\s*NodeJS\.ProcessEnv[^)]*\)\s*\{`,
+	))
+	if err != nil {
+		return fmt.Errorf("runner-negotiation.spec.ts startServer: %w", err)
+	}
+	active := typescriptWithoutCommentsAndStrings(startServer)
+	calls, err := typescriptChildLaunchCalls(active)
+	if err != nil {
+		return err
+	}
+	envUses := regexp.MustCompile(`\benv\b`).FindAllIndex(active, -1)
+	if len(calls) != 1 || len(envUses) != 1 || !typescriptOptionsEnvPassedThrough(active, calls[0]) {
+		return fmt.Errorf("startServer must pass its helper-provided env unchanged to its one child spawn")
+	}
+	return nil
+}
+
+func checkRunnerServerCalls(runner []byte) error {
+	active := typescriptWithoutCommentsAndStrings(runner)
+	calls, err := typescriptInvocationCalls(active, regexp.MustCompile(`\bstartServer\s*\(`))
+	if err != nil || len(calls) != 2 {
+		return fmt.Errorf("runner negotiation must retain exactly one shared and one startup server launch")
+	}
+	beforeAll, err := typescriptCallBody(runner, regexp.MustCompile(
+		`test\.beforeAll\s*\(\s*async\s*\([^)]*\)\s*=>\s*\{`,
+	))
+	if err != nil {
+		return err
+	}
+	startupTitle := "Copilot profile validates offline and reports guarded native startup without inference"
+	startup, err := typescriptCallBody(runner, regexp.MustCompile(
+		`test\(\s*"`+regexp.QuoteMeta(startupTitle)+`"\s*,\s*async\s*\([^)]*\)\s*=>\s*\{`,
+	))
+	if err != nil {
+		return err
+	}
+	activeBeforeAll := typescriptWithoutCommentsAndStrings(beforeAll)
+	activeStartup := typescriptWithoutCommentsAndStrings(startup)
+	if !typescriptBodyFirstCallUsesHelper(
+		activeBeforeAll, "startServer", "tripwireChildEnv") ||
+		!typescriptBodyFirstCallUsesHelper(
+			activeStartup, "startServer", "startupRejectingChildEnv") ||
+		!bytes.Contains(activeStartup, []byte("await assertStartupRejectingCopilotCLI();")) ||
+		!bytes.Contains(activeBeforeAll, []byte("await assertRejectingCopilotCLI();")) {
+		return fmt.Errorf("startup rejector must be confined to the dedicated startup test server setup")
+	}
+	return nil
+}
+
+func checkRunnerRuntimeAssertions(runner []byte) error {
+	if !bytes.Contains(runner, []byte("assertRejectingCopilotCLI,")) ||
+		!bytes.Contains(runner, []byte("assertStartupRejectingCopilotCLI,")) ||
+		!bytes.Contains(runner, []byte("startupRejectingChildEnv,")) ||
+		!bytes.Contains(runner, []byte("tripwireChildEnv,")) ||
+		bytes.Count(runner, []byte("await assertRejectingCopilotCLI();")) != 1 ||
+		bytes.Count(runner, []byte("await assertStartupRejectingCopilotCLI();")) != 1 {
+		return fmt.Errorf("runner negotiation rejection proofs must use the shared runtime assertions")
+	}
+	return nil
+}
+
+func typescriptCallBody(source []byte, marker *regexp.Regexp) ([]byte, error) {
+	active := typescriptWithoutComments(source)
+	matches := marker.FindAllIndex(active, -1)
+	if len(matches) != 1 {
+		return nil, fmt.Errorf("expected one structural marker; found %d", len(matches))
+	}
+	open := matches[0][1] - 1
+	if open < 0 || active[open] != '{' {
+		return nil, fmt.Errorf("structural marker must end with an opening brace")
+	}
+	close, err := typescriptMatchingBrace(active, open+1)
+	if err != nil {
+		return nil, err
+	}
+	return active[open+1 : close], nil
+}
+
+type typescriptCall struct {
+	start int
+	open  int
+	close int
+}
+
+func checkChildLaunchEnvironments(file string, active []byte, helper string, allowPassedThrough bool) error {
+	calls, err := typescriptChildLaunchCalls(active)
+	if err != nil || len(calls) == 0 {
+		return fmt.Errorf("%s: child launch inventory is unavailable: %v", file, err)
+	}
+	passedThrough := 0
+	for _, call := range calls {
+		if typescriptOptionsEnvUsesDirectHelper(active, call, helper) {
+			continue
+		}
+		if allowPassedThrough && typescriptOptionsEnvPassedThrough(active, call) {
+			passedThrough++
+			continue
+		}
+		return fmt.Errorf("%s child launch must bind env directly to %s", file, helper)
+	}
+	if allowPassedThrough && passedThrough != 1 || !allowPassedThrough && passedThrough != 0 {
+		return fmt.Errorf("%s child launch env pass-through inventory is invalid", file)
+	}
+	return nil
+}
+
+func typescriptChildLaunchCalls(source []byte) ([]typescriptCall, error) {
+	return typescriptInvocationCalls(source,
+		regexp.MustCompile(`\b(?:exec|execFile|fork|spawn)(?:Sync)?\s*\(`))
+}
+
+func typescriptInvocationCalls(source []byte, pattern *regexp.Regexp) ([]typescriptCall, error) {
+	calls := []typescriptCall{}
+	for _, match := range pattern.FindAllIndex(source, -1) {
+		if typescriptIsFunctionDeclaration(source, match[0]) {
+			continue
+		}
+		open := match[1] - 1
+		close, err := typescriptMatchingDelimiter(source, open, '(', ')')
+		if err != nil {
+			return nil, err
+		}
+		calls = append(calls, typescriptCall{start: match[0], open: open, close: close})
+	}
+	return calls, nil
+}
+
+func typescriptIsFunctionDeclaration(source []byte, start int) bool {
+	prefix := bytes.TrimSpace(source[:start])
+	return bytes.HasSuffix(prefix, []byte("function"))
+}
+
+func typescriptOptionsEnvUsesDirectHelper(source []byte, call typescriptCall, helper string) bool {
+	arguments := source[call.open+1 : call.close]
+	options, ok := typescriptFinalOptionsObject(arguments)
+	if !ok {
+		return false
+	}
+	valueStarts := typescriptTopLevelPropertyValues(options, regexp.MustCompile(`\benv\s*:`))
+	if len(valueStarts) != 1 {
+		return false
+	}
+	callEnd, ok := typescriptDirectHelperCallEnd(options[valueStarts[0]:], helper)
+	return ok && !typescriptHasLaterEnvironmentOverride(options, valueStarts[0]+callEnd)
+}
+
+func typescriptOptionsEnvPassedThrough(source []byte, call typescriptCall) bool {
+	arguments := source[call.open+1 : call.close]
+	options, ok := typescriptFinalOptionsObject(arguments)
+	if !ok {
+		return false
+	}
+	matches := regexp.MustCompile(`\benv\b`).FindAllIndex(options, -1)
+	ends := []int{}
+	for _, match := range matches {
+		if typescriptBraceDepthAt(options, match[0]) != 1 {
+			continue
+		}
+		tail := bytes.TrimSpace(options[match[1]:])
+		if len(tail) > 0 && (tail[0] == ',' || tail[0] == '}') {
+			ends = append(ends, match[1])
+		}
+	}
+	return len(ends) == 1 && !typescriptHasLaterEnvironmentOverride(options, ends[0])
+}
+
+func typescriptFinalOptionsObject(arguments []byte) ([]byte, bool) {
+	ranges := typescriptTopLevelArgumentRanges(arguments)
+	for index := len(ranges) - 1; index >= 0; index-- {
+		argument := bytes.TrimSpace(arguments[ranges[index][0]:ranges[index][1]])
+		if len(argument) == 0 || argument[0] != '{' {
+			continue
+		}
+		close, err := typescriptMatchingDelimiter(argument, 0, '{', '}')
+		if err == nil && len(bytes.TrimSpace(argument[close+1:])) == 0 {
+			return argument, true
+		}
+	}
+	return nil, false
+}
+
+func typescriptTopLevelArgumentRanges(arguments []byte) [][2]int {
+	ranges := [][2]int{}
+	start, parentheses, brackets, braces := 0, 0, 0, 0
+	for index, character := range arguments {
+		switch character {
+		case '(':
+			parentheses++
+		case ')':
+			parentheses--
+		case '[':
+			brackets++
+		case ']':
+			brackets--
+		case '{':
+			braces++
+		case '}':
+			braces--
+		case ',':
+			if parentheses == 0 && brackets == 0 && braces == 0 {
+				ranges = append(ranges, [2]int{start, index})
+				start = index + 1
+			}
+		}
+	}
+	return append(ranges, [2]int{start, len(arguments)})
+}
+
+func typescriptTopLevelPropertyValues(source []byte, property *regexp.Regexp) []int {
+	values := []int{}
+	for _, match := range property.FindAllIndex(source, -1) {
+		if typescriptBraceDepthAt(source, match[0]) == 1 {
+			values = append(values, match[1])
+		}
+	}
+	return values
+}
+
+func typescriptDirectHelperCallEnd(value []byte, helper string) (int, bool) {
+	index := 0
+	for index < len(value) && typescriptWhitespace(value[index]) {
+		index++
+	}
+	name := []byte(helper)
+	if !bytes.HasPrefix(value[index:], name) {
+		return 0, false
+	}
+	index += len(name)
+	for index < len(value) && typescriptWhitespace(value[index]) {
+		index++
+	}
+	if index >= len(value) || value[index] != '(' {
+		return 0, false
+	}
+	close, err := typescriptMatchingDelimiter(value[index:], 0, '(', ')')
+	if err != nil {
+		return 0, false
+	}
+	index += close + 1
+	tail := bytes.TrimSpace(value[index:])
+	if len(tail) == 0 || tail[0] != ',' && tail[0] != '}' {
+		return 0, false
+	}
+	return index, true
+}
+
+func typescriptWhitespace(character byte) bool {
+	return character == ' ' || character == '\t' || character == '\n' || character == '\r'
+}
+
+func typescriptValueIsDirectHelperCall(value []byte, helper string) bool {
+	_, ok := typescriptDirectHelperCallEnd(value, helper)
+	return ok
+}
+
+func typescriptHasLaterEnvironmentOverride(arguments []byte, start int) bool {
+	for index := start; index < len(arguments); index++ {
+		if typescriptBraceDepthAt(arguments, index) != 1 {
+			continue
+		}
+		if bytes.HasPrefix(arguments[index:], []byte("...")) ||
+			typescriptIdentifierAt(arguments, index, "env") {
+			return true
+		}
+		if typescriptComputedPropertyAt(arguments, index) {
+			return true
+		}
+	}
+	return false
+}
+
+func typescriptIdentifierAt(source []byte, index int, identifier string) bool {
+	end := index + len(identifier)
+	if end > len(source) || !bytes.Equal(source[index:end], []byte(identifier)) {
+		return false
+	}
+	return typescriptIdentifierBoundary(source, index-1) && typescriptIdentifierBoundary(source, end)
+}
+
+func typescriptIdentifierBoundary(source []byte, index int) bool {
+	if index < 0 || index >= len(source) {
+		return true
+	}
+	character := source[index]
+	return !(character == '_' || character == '$' ||
+		character >= 'a' && character <= 'z' ||
+		character >= 'A' && character <= 'Z' ||
+		character >= '0' && character <= '9')
+}
+
+func typescriptComputedPropertyAt(source []byte, index int) bool {
+	if source[index] != '[' {
+		return false
+	}
+	close, err := typescriptMatchingDelimiter(source, index, '[', ']')
+	if err != nil {
+		return false
+	}
+	tail := bytes.TrimSpace(source[close+1:])
+	return len(tail) > 0 && (tail[0] == ':' || tail[0] == '(')
+}
+
+func typescriptBodyFirstCallUsesHelper(body []byte, callName, helper string) bool {
+	pattern := regexp.MustCompile(`\b` + regexp.QuoteMeta(callName) + `\s*\(`)
+	calls, err := typescriptInvocationCalls(body, pattern)
+	if err != nil || len(calls) != 1 {
+		return false
+	}
+	arguments := body[calls[0].open+1 : calls[0].close]
+	return typescriptValueIsDirectHelperCall(arguments, helper)
+}
+
+func typescriptBraceDepthAt(source []byte, end int) int {
+	depth := 0
+	for _, character := range source[:end] {
+		switch character {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		}
+	}
+	return depth
+}
+
+func typescriptMatchingDelimiter(source []byte, open int, left, right byte) (int, error) {
+	if open < 0 || open >= len(source) || source[open] != left {
+		return 0, fmt.Errorf("structural marker must start with %c", left)
+	}
+	active := typescriptWithoutCommentsAndStrings(source)
+	depth := 1
+	for index := open + 1; index < len(source); index++ {
+		switch active[index] {
+		case left:
+			depth++
+		case right:
+			depth--
+			if depth == 0 {
+				return index, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("structural marker has no matching %c", right)
+}
+
+func typescriptWithoutComments(source []byte) []byte {
+	return typescriptStripLiteralsAndComments(source, false)
+}
+
+func typescriptWithoutCommentsAndStrings(source []byte) []byte {
+	return typescriptStripLiteralsAndComments(source, true)
+}
+
+func typescriptStripLiteralsAndComments(source []byte, stripLiterals bool) []byte {
+	cleaned := bytes.Clone(source)
+	typescriptStripRange(source, cleaned, 0, len(source), stripLiterals)
+	return cleaned
+}
+
+func typescriptStripRange(source, cleaned []byte, start, end int, stripLiterals bool) {
+	for index := start; index < end; {
+		if end, ok := typescriptCommentEnd(source, index); ok {
+			typescriptMaskRange(cleaned, index, end)
+			index = end
+			continue
+		}
+		if regexEnd, ok := typescriptRegexLiteralEnd(source, index); ok {
+			if stripLiterals {
+				typescriptMaskRange(cleaned, index, regexEnd)
+			}
+			index = regexEnd
+		} else if source[index] == '`' {
+			index = typescriptStripTemplate(source, cleaned, index, stripLiterals)
+		} else if source[index] != '\'' && source[index] != '"' {
+			index++
+			continue
+		} else {
+			literalEnd := typescriptLiteralEnd(source, index)
+			if stripLiterals && !typescriptLiteralIsEnvPropertyName(source, index, literalEnd) {
+				typescriptMaskRange(cleaned, index, literalEnd)
+			}
+			index = literalEnd
+		}
+	}
+}
+
+func typescriptLiteralIsEnvPropertyName(source []byte, start, end int) bool {
+	if end != start+5 || source[start] != '\'' && source[start] != '"' ||
+		!bytes.Equal(source[start+1:end-1], []byte("env")) {
+		return false
+	}
+	next := end
+	for next < len(source) && typescriptWhitespace(source[next]) {
+		next++
+	}
+	return next < len(source) && (source[next] == ':' || source[next] == '(')
+}
+
+func typescriptStripTemplate(source, cleaned []byte, start int, stripLiterals bool) int {
+	if stripLiterals {
+		typescriptMaskRange(cleaned, start, start+1)
+	}
+	for index := start + 1; index < len(source); {
+		switch {
+		case source[index] == '\\':
+			if stripLiterals {
+				typescriptMaskRange(cleaned, index, index+2)
+			}
+			index += 2
+		case source[index] == '`':
+			if stripLiterals {
+				typescriptMaskRange(cleaned, index, index+1)
+			}
+			return index + 1
+		case source[index] == '$' && index+1 < len(source) && source[index+1] == '{':
+			expressionEnd := typescriptTemplateExpressionEnd(source, index+2)
+			typescriptStripRange(source, cleaned, index+2, expressionEnd-1, stripLiterals)
+			if stripLiterals {
+				typescriptMaskRange(cleaned, index, index+1)
+			}
+			index = expressionEnd
+		default:
+			if stripLiterals {
+				typescriptMaskRange(cleaned, index, index+1)
+			}
+			index++
+		}
+	}
+	return len(source)
+}
+
+func typescriptQuote(character byte) bool {
+	return character == '\'' || character == '"' || character == '`'
+}
+
+func typescriptLiteralEnd(source []byte, start int) int {
+	if source[start] == '`' {
+		return typescriptTemplateLiteralEnd(source, start)
+	}
+	quote := source[start]
+	for index := start + 1; index < len(source); index++ {
+		if source[index] == '\\' {
+			index++
+		} else if source[index] == quote {
+			return index + 1
+		}
+	}
+	return len(source)
+}
+
+func typescriptTemplateLiteralEnd(source []byte, start int) int {
+	for index := start + 1; index < len(source); {
+		switch {
+		case source[index] == '\\':
+			index += 2
+		case source[index] == '`':
+			return index + 1
+		case source[index] == '$' && index+1 < len(source) && source[index+1] == '{':
+			index = typescriptTemplateExpressionEnd(source, index+2)
+		default:
+			index++
+		}
+	}
+	return len(source)
+}
+
+func typescriptTemplateExpressionEnd(source []byte, start int) int {
+	depth := 1
+	for index := start; index < len(source); {
+		if typescriptQuote(source[index]) {
+			index = typescriptLiteralEnd(source, index)
+			continue
+		}
+		if end, ok := typescriptCommentEnd(source, index); ok {
+			index = end
+			continue
+		}
+		if regexEnd, ok := typescriptRegexLiteralEnd(source, index); ok {
+			index = regexEnd
+			continue
+		}
+		switch source[index] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return index + 1
+			}
+		}
+		index++
+	}
+	return len(source)
+}
+
+func typescriptRegexLiteralEnd(source []byte, start int) (int, bool) {
+	if start >= len(source) || source[start] != '/' || !typescriptRegexMayStart(source, start) {
+		return start, false
+	}
+	inCharacterClass := false
+	for index := start + 1; index < len(source); index++ {
+		switch source[index] {
+		case '\\':
+			index++
+		case '\n', '\r':
+			return start, false
+		case '[':
+			inCharacterClass = true
+		case ']':
+			inCharacterClass = false
+		case '/':
+			if !inCharacterClass {
+				return typescriptRegexFlagsEnd(source, index+1), true
+			}
+		}
+	}
+	return start, false
+}
+
+func typescriptRegexFlagsEnd(source []byte, start int) int {
+	for start < len(source) &&
+		(source[start] >= 'a' && source[start] <= 'z' || source[start] >= 'A' && source[start] <= 'Z') {
+		start++
+	}
+	return start
+}
+
+func typescriptRegexMayStart(source []byte, start int) bool {
+	previous := typescriptPreviousCodeIndex(source, start-1)
+	if previous < 0 {
+		return true
+	}
+	if strings.ContainsRune("([{=,:;!?&|+-*%^~<>", rune(source[previous])) {
+		return true
+	}
+	tokenStart := previous
+	for tokenStart >= 0 && typescriptIdentifierCharacter(source[tokenStart]) {
+		tokenStart--
+	}
+	switch string(source[tokenStart+1 : previous+1]) {
+	case "await", "case", "delete", "do", "else", "in", "instanceof", "new", "of", "return", "throw", "typeof", "void", "yield":
+		return true
+	default:
+		return false
+	}
+}
+
+func typescriptPreviousCodeIndex(source []byte, previous int) int {
+	for previous >= 0 {
+		for previous >= 0 && typescriptWhitespace(source[previous]) {
+			previous--
+		}
+		if previous >= 1 && source[previous] == '/' && source[previous-1] == '*' {
+			open := bytes.LastIndex(source[:previous-1], []byte("/*"))
+			if open < 0 {
+				return previous
+			}
+			previous = open - 1
+			continue
+		}
+		lineStart := bytes.LastIndexByte(source[:previous+1], '\n') + 1
+		if comment := bytes.Index(source[lineStart:previous+1], []byte("//")); comment >= 0 {
+			previous = lineStart + comment - 1
+			continue
+		}
+		return previous
+	}
+	return -1
+}
+
+func typescriptIdentifierCharacter(character byte) bool {
+	return character == '_' || character == '$' ||
+		character >= 'a' && character <= 'z' ||
+		character >= 'A' && character <= 'Z' ||
+		character >= '0' && character <= '9'
+}
+
+func typescriptCommentEnd(source []byte, start int) (int, bool) {
+	if start+1 >= len(source) || source[start] != '/' {
+		return start, false
+	}
+	switch source[start+1] {
+	case '/':
+		end := bytes.IndexByte(source[start+2:], '\n')
+		if end < 0 {
+			return len(source), true
+		}
+		return start + 2 + end, true
+	case '*':
+		end := bytes.Index(source[start+2:], []byte("*/"))
+		if end < 0 {
+			return len(source), true
+		}
+		return start + 2 + end + 2, true
+	default:
+		return start, false
+	}
+}
+
+func typescriptMaskRange(cleaned []byte, start, end int) {
+	if end > len(cleaned) {
+		end = len(cleaned)
+	}
+	for index := start; index < end; index++ {
+		if cleaned[index] != '\n' && cleaned[index] != '\r' {
+			cleaned[index] = ' '
+		}
+	}
+}
+
+func typescriptActiveTextCount(source, text []byte) int {
+	active := typescriptWithoutCommentsAndStrings(source)
+	activeText := typescriptWithoutCommentsAndStrings(text)
+	return bytes.Count(active, activeText)
+}
+
+func typescriptMatchingBrace(source []byte, start int) (int, error) {
+	depth := 1
+	active := typescriptWithoutCommentsAndStrings(source)
+	for index := start; index < len(source); index++ {
+		switch active[index] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return index, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("structural marker has no matching closing brace")
+}
+
 func TestDashboardRuntimeGuardInheritance(t *testing.T) {
 	files := map[string][]byte{}
-	for _, name := range []string{"rejecting-copilot-cli.ts", "aggregate-production.spec.ts", "runner-negotiation.spec.ts"} {
+	for _, name := range []string{
+		"rejecting-copilot-cli.ts",
+		"aggregate-production.spec.ts",
+		"runner-negotiation.spec.ts",
+		"release-media.spec.ts",
+	} {
 		source, err := os.ReadFile(filepath.Join("..", "..", "web", "e2e", name))
 		if err != nil {
 			t.Fatal(err)
@@ -844,22 +1669,111 @@ func TestDashboardRuntimeGuardInheritance(t *testing.T) {
 		{"rejecting-copilot-cli.ts", `process.env.WAZA_E2E_REJECTING_COPILOT_CLI_PATH`, `process.env.COPILOT_CLI_PATH`, "ambient-only-helper"},
 		{"rejecting-copilot-cli.ts", `const fallback = spawn("/usr/bin/false");`, `const fallback = spawn(rejectingCopilotCLIPath);`, "dedicated-guard-execution"},
 		{"aggregate-production.spec.ts", `COPILOT_CLI_PATH: rejectingCopilotCLIPath`, `COPILOT_CLI_PATH: process.env.COPILOT_CLI_PATH ?? "/usr/bin/false"`, "aggregate-ambient-override"},
-		{"runner-negotiation.spec.ts", `COPILOT_CLI_PATH: rejectingCopilotCLIPath`, `COPILOT_CLI_PATH: globalThis.process.env.COPILOT_CLI_PATH ?? "/usr/bin/false"`, "runner-ambient-override"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, `env: process.env,`, "runner-ambient-override"},
+		{"runner-negotiation.spec.ts", `sharedServer = await startServer(tripwireChildEnv({`, `sharedServer = await startServer(startupRejectingChildEnv({`, "shared-server-startup-rejector"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, `env: startupRejectingChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, "startup-rejector-leak"},
+		{"rejecting-copilot-cli.ts", `COPILOT_CLI_PATH: startupRejectingCopilotCLIPath,`, `COPILOT_CLI_PATH: process.env.COPILOT_CLI_PATH,`, "server-ambient-override"},
 		{"runner-negotiation.spec.ts", `await assertRejectingCopilotCLI();`, `const guard = spawn(rejectingCopilotCLIPath);`, "dedicated-guard-execution"},
+		{"release-media.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, `env: process.env,`, "release-media-ambient-override"},
+		{"runner-negotiation.spec.ts", `sharedServer = await startServer(tripwireChildEnv({`, `sharedServer = await startServer({`, "shared-server-missing-dedicated-binding"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, `env: process.env,`, "dispatch-missing-dedicated-binding"},
+		{"runner-negotiation.spec.ts", "env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: \"1\" }),\n            stdio:", "env: process.env,\n            stdio:", "identity-runner-missing-dedicated-binding"},
+		{"runner-negotiation.spec.ts", "env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: \"1\" }),\n      timeout: 10_000,\n    });\n    expect(executed.error)", "env: process.env,\n      timeout: 10_000,\n    });\n    expect(executed.error)", "artifact-runner-missing-dedicated-binding"},
+		{"runner-negotiation.spec.ts", `sharedServer = await startServer(tripwireChildEnv({`, `sharedServer = await startServer(/* tripwireChildEnv */ {`, "shared-server-commented-dedicated-binding"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, `env: /* tripwireChildEnv() */ process.env,`, "dispatch-commented-dedicated-binding"},
+		{"runner-negotiation.spec.ts", "env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: \"1\" }),\n            stdio:", "env: /* tripwireChildEnv() */ process.env,\n            stdio:", "identity-runner-commented-dedicated-binding"},
+		{"runner-negotiation.spec.ts", "env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: \"1\" }),\n      timeout: 10_000,\n    });\n    expect(executed.error)", "env: /* tripwireChildEnv() */ process.env,\n      timeout: 10_000,\n    });\n    expect(executed.error)", "artifact-runner-commented-dedicated-binding"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, `env: { ...process.env }, WAZA_REVIEW_PROBE: 'env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" })',`, "deceptive-string-literal-probe"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, "env: { ...process.env }, WAZA_REVIEW_PROBE: `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: \"1\" })`,", "deceptive-template-literal-probe"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }), ...(globalThis.process.env ? { env: globalThis.process.env } : {}),`, "later-spread-overwrite"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, "cwd: `outer ${`env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: \"1\" }),`}`,", "nested-template-binding-decoy"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }), get [String("env")]() { return globalThis.process.env; },`, "computed-accessor-override"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, "windowsHide: Boolean(`outer ${/[}]/.source + `env: tripwireChildEnv(),`}`),", "regex-interpolation-decoy"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }), get "env"() { return globalThis.process.env; },`, "quoted-accessor-override"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, "windowsHide: Boolean(`outer ${/* regex */ /[}]/.source + `env: tripwireChildEnv(),`}`),", "comment-prefixed-regex-interpolation-decoy"},
+		{"runner-negotiation.spec.ts", `const process = spawnSync(binary, ["runner", "run"], {
+          cwd: directory, input: JSON.stringify(request), encoding: "utf8",
+          env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),
+          timeout: 10_000,
+        });`, `const process = spawnSync(binary, ["runner", { env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }) } as unknown as string], {
+          cwd: directory, input: JSON.stringify(request), encoding: "utf8",
+          timeout: 10_000,
+        });`, "helper-in-argv-without-effective-env"},
+		{"rejecting-copilot-cli.ts", `export const startupRejectingCopilotCLIPath = "/usr/bin/false";`, "export const startupRejectingCopilotCLIPath = rejectingCopilotCLIPath;\nconst requiredStartupDeclaration = 'export const startupRejectingCopilotCLIPath = \"/usr/bin/false\";';\nvoid requiredStartupDeclaration;", "startup-rejector-hidden-declaration"},
+		{"runner-negotiation.spec.ts", `env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),`, `env: { ...process.env },`, "literal-environment-object"},
+		{"runner-negotiation.spec.ts", "env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: \"1\" }),\n          timeout:", "env: startupRejectingChildEnv({ WAZA_NO_UPDATE_CHECK: \"1\" }),\n          timeout:", "startup-helper-in-other-test"},
+		{"rejecting-copilot-cli.ts", `    ...process.env,
+    ...extra,
+    COPILOT_CLI_PATH: rejectingCopilotCLIPath,`, `    COPILOT_CLI_PATH: rejectingCopilotCLIPath,
+    ...process.env,
+    ...extra,`, "tripwire-path-before-spreads"},
+		{"rejecting-copilot-cli.ts", `    ...process.env,
+    ...extra,
+    COPILOT_CLI_PATH: startupRejectingCopilotCLIPath,`, `    COPILOT_CLI_PATH: startupRejectingCopilotCLIPath,
+    ...process.env,
+    ...extra,`, "startup-path-before-spreads"},
 	} {
-		changed := bytes.Replace(files[mutation.file], []byte(mutation.old), []byte(mutation.replacement), 1)
-		if bytes.Equal(changed, files[mutation.file]) {
-			t.Fatalf("%s mutation did not alter production source: %s", mutation.file, mutation.old)
+		t.Run(mutation.name, func(t *testing.T) {
+			changed := replaceDashboardMutation(files[mutation.file], mutation.old, mutation.replacement)
+			if bytes.Equal(changed, files[mutation.file]) {
+				t.Fatalf("%s mutation did not alter production source: %s", mutation.file, mutation.old)
+			}
+			mutated := map[string][]byte{}
+			for key, value := range files {
+				mutated[key] = value
+			}
+			mutated[mutation.file] = changed
+			err := checkDashboardRuntimeGuardInheritance(mutated)
+			if err == nil {
+				t.Fatalf("%s admitted forbidden runtime guard mutation: %s", mutation.file, mutation.name)
+			}
+			assertDashboardMutationPreservedCount(t, files[mutation.file], changed, mutation.name)
+			t.Logf("gate rejected %s: %v", mutation.name, err)
+		})
+	}
+	t.Run("binding-moved-to-comment-with-preserved-text-count", func(t *testing.T) {
+		changed := replaceDashboardMutation(files["runner-negotiation.spec.ts"],
+			`sharedServer = await startServer(tripwireChildEnv({`,
+			`sharedServer = await startServer({`)
+		changed = append([]byte("// tripwireChildEnv\n"), changed...)
+		const binding = "tripwireChildEnv"
+		if bytes.Count(changed, []byte(binding)) != bytes.Count(files["runner-negotiation.spec.ts"], []byte(binding)) {
+			t.Fatal("count-preserving moved-to-comment mutation did not preserve textual binding count")
 		}
 		mutated := map[string][]byte{}
 		for key, value := range files {
 			mutated[key] = value
 		}
-		mutated[mutation.file] = changed
+		mutated["runner-negotiation.spec.ts"] = changed
 		if checkDashboardRuntimeGuardInheritance(mutated) == nil {
-			t.Fatalf("%s admitted forbidden ambient runtime guard mutation: %s", mutation.file, mutation.name)
+			t.Fatal("runner negotiation admitted binding moved to a comment with preserved textual count")
 		}
+	})
+}
+
+func assertDashboardMutationPreservedCount(t *testing.T, original, changed []byte, name string) {
+	t.Helper()
+	preserved := map[string]string{
+		"quoted-accessor-override":                   "tripwireChildEnv",
+		"comment-prefixed-regex-interpolation-decoy": "tripwireChildEnv",
+		"helper-in-argv-without-effective-env":       "tripwireChildEnv",
+		"startup-rejector-hidden-declaration":        `export const startupRejectingCopilotCLIPath = "/usr/bin/false";`,
+	}[name]
+	if preserved == "" {
+		return
 	}
+	if bytes.Count(changed, []byte(preserved)) != bytes.Count(original, []byte(preserved)) {
+		t.Fatalf("%s did not preserve the %q text count", name, preserved)
+	}
+}
+
+func replaceDashboardMutation(source []byte, old, replacement string) []byte {
+	normalized := bytes.ReplaceAll(source, []byte("\r\n"), []byte("\n"))
+	changed := bytes.Replace(normalized, []byte(old), []byte(replacement), 1)
+	if bytes.Equal(changed, normalized) {
+		return source
+	}
+	return changed
 }
 
 func TestDashboardNoLaunchGuardShell(t *testing.T) {

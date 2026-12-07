@@ -2,6 +2,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { tripwireChildEnv } from "./rejecting-copilot-cli";
 import lineage from "./fixtures/execution-lineage.json" with { type: "json" };
 import checkpoints from "./fixtures/checkpoint-operations.json" with { type: "json" };
 
@@ -157,7 +158,9 @@ test.beforeAll(async () => {
   const fixture = join(raw, "aggregate-evidence.json");
   execFileSync("go", ["test", "-count=1", "-run", "^TestEvidenceStatesLabFixture$",
     "./internal/manifestaggregate", "-args", "-aggregate-evidence-fixture-output", fixture], {
-    cwd: resolve(".."), timeout: 150_000,
+    cwd: resolve(".."),
+    env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),
+    timeout: 150_000,
   });
   aggregate = JSON.parse(await readFile(fixture, "utf8"));
 });

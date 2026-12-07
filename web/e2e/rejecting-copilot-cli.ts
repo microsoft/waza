@@ -7,6 +7,26 @@ const dedicatedPath = process.env.WAZA_E2E_REJECTING_COPILOT_CLI_PATH;
 
 export const rejectingCopilotCLIPath = dedicatedPath ?? "/usr/bin/false";
 
+// Only the dedicated startup-test server may run this rejector. The shared
+// server keeps the CI tripwire above, which must never be launched.
+export const startupRejectingCopilotCLIPath = "/usr/bin/false";
+
+export function tripwireChildEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    ...extra,
+    COPILOT_CLI_PATH: rejectingCopilotCLIPath,
+  };
+}
+
+export function startupRejectingChildEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    ...extra,
+    COPILOT_CLI_PATH: startupRejectingCopilotCLIPath,
+  };
+}
+
 export async function assertRejectingCopilotCLI(): Promise<void> {
   if (dedicatedPath !== undefined) {
     if (!isAbsolute(dedicatedPath)) {
@@ -33,5 +53,16 @@ export async function assertRejectingCopilotCLI(): Promise<void> {
   });
   if (exitCode !== 1) {
     throw new Error(`Standalone rejecting Copilot CLI fallback exited with ${exitCode}; expected 1.`);
+  }
+}
+
+export async function assertStartupRejectingCopilotCLI(): Promise<void> {
+  const exitCode = await new Promise<number | null>((resolve, reject) => {
+    const startupRejector = spawn(startupRejectingCopilotCLIPath);
+    startupRejector.once("error", reject);
+    startupRejector.once("exit", resolve);
+  });
+  if (exitCode !== 1) {
+    throw new Error(`Startup-rejecting Copilot CLI exited with ${exitCode}; expected 1.`);
   }
 }

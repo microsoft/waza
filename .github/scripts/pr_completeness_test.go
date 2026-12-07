@@ -251,6 +251,14 @@ func testCompletenessControlsSelectedByGoLint(t *testing.T, source []byte) {
 	if err := check([]byte(strings.Replace(string(source), "go test -count=1 -v", "go test -count=1", 1))); err != nil {
 		t.Fatalf("unfiltered nonverbose controls must remain valid: %v", err)
 	}
+	mutateLint := completenessLintBlockMutator(t, source)
+	testCompletenessLintContinueOnError(t, check, mutateLint)
+	testCompletenessGOFlags(t, check, source)
+	testCompletenessLintSourceMutations(t, check, mutateLint)
+}
+
+func completenessLintBlockMutator(t *testing.T, source []byte) func(string, string) []byte {
+	t.Helper()
 	lintHeader := regexp.MustCompile(`(?m)^  lint:\r?\n`).FindIndex(source)
 	if lintHeader == nil {
 		t.Fatal("actual production Lint block is missing")
@@ -259,7 +267,7 @@ func testCompletenessControlsSelectedByGoLint(t *testing.T, source []byte) {
 	if nextJob := regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:\r?\n`).FindIndex(source[lintHeader[1]:]); nextJob != nil {
 		lintEnd = lintHeader[1] + nextJob[0]
 	}
-	mutateLint := func(old, replacement string) []byte {
+	return func(old, replacement string) []byte {
 		t.Helper()
 		block := replaceCompletenessWorkflowText(t, source[lintHeader[0]:lintEnd], old, replacement)
 		mutated := append(append(append([]byte(nil), source[:lintHeader[0]]...), block...), source[lintEnd:]...)
@@ -270,6 +278,14 @@ func testCompletenessControlsSelectedByGoLint(t *testing.T, source []byte) {
 		}
 		return mutated
 	}
+}
+
+func testCompletenessLintContinueOnError(
+	t *testing.T,
+	check func([]byte) error,
+	mutateLint func(string, string) []byte,
+) {
+	t.Helper()
 	t.Run("explicit-false-valid", func(t *testing.T) {
 		mutated := mutateLint("run: go test -count=1", "continue-on-error: false\n        run: go test -count=1")
 		if err := check(mutated); err != nil {
@@ -282,30 +298,35 @@ func testCompletenessControlsSelectedByGoLint(t *testing.T, source []byte) {
 			t.Fatal("actual step must reject true or dynamic continue-on-error")
 		}
 	}
-	setFlags := func(source []byte, scope, value string) []byte {
-		t.Helper()
-		anchors := map[string]string{
-			"workflow": "permissions:\n",
-			"job":      "  lint:\n",
-			"step":     "      - name: Test Go workflow trigger selection\n",
-		}
-		replacements := map[string]string{
-			"workflow": "env:\n  GOFLAGS: " + value + "\n\npermissions:\n",
-			"job":      "  lint:\n    env:\n      GOFLAGS: " + value + "\n",
-			"step":     "      - name: Test Go workflow trigger selection\n        env:\n          GOFLAGS: " + value + "\n",
-		}
-		return replaceCompletenessWorkflowText(t, source, anchors[scope], replacements[scope])
+}
+
+func setCompletenessGOFlags(t *testing.T, source []byte, scope, value string) []byte {
+	t.Helper()
+	anchors := map[string]string{
+		"workflow": "permissions:\n",
+		"job":      "  lint:\n",
+		"step":     "      - name: Test Go workflow trigger selection\n",
 	}
+	replacements := map[string]string{
+		"workflow": "env:\n  GOFLAGS: " + value + "\n\npermissions:\n",
+		"job":      "  lint:\n    env:\n      GOFLAGS: " + value + "\n",
+		"step":     "      - name: Test Go workflow trigger selection\n        env:\n          GOFLAGS: " + value + "\n",
+	}
+	return replaceCompletenessWorkflowText(t, source, anchors[scope], replacements[scope])
+}
+
+func testCompletenessGOFlags(t *testing.T, check func([]byte) error, source []byte) {
+	t.Helper()
 	for _, scope := range []string{"workflow", "job", "step"} {
 		t.Run(scope+"-literal-empty-valid", func(t *testing.T) {
-			if err := check(setFlags(source, scope, `""`)); err != nil {
+			if err := check(setCompletenessGOFlags(t, source, scope, `""`)); err != nil {
 				t.Fatalf("literal empty GOFLAGS must remain valid: %v", err)
 			}
 		})
 		for i, value := range []string{`"-run=TestWorkflowTriggerTypedInputs"`, `"-v"`,
 			`"${{ inputs.go_flags }}"`, `" "`, "null", "false", "1"} {
 			t.Run(fmt.Sprintf("%s-unsafe-flags-%d", scope, i), func(t *testing.T) {
-				if err := check(setFlags(source, scope, value)); err == nil {
+				if err := check(setCompletenessGOFlags(t, source, scope, value)); err == nil {
 					t.Fatal("nonempty or unprovable effective GOFLAGS must reject control selection")
 				}
 			})
@@ -316,19 +337,28 @@ func testCompletenessControlsSelectedByGoLint(t *testing.T, source []byte) {
 	} {
 		t.Run(override.lower+"-overridden-by-"+override.higher, func(t *testing.T) {
 			for _, value := range []string{`"-run=TestWorkflowTriggerTypedInputs"`, `"${{ inputs.go_flags }}"`} {
-				lower := setFlags(source, override.lower, value)
-				if err := check(setFlags(lower, override.higher, `""`)); err != nil {
+				lower := setCompletenessGOFlags(t, source, override.lower, value)
+				if err := check(setCompletenessGOFlags(t, lower, override.higher, `""`)); err != nil {
 					t.Fatalf("higher literal empty GOFLAGS must override lower unsafe value: %v", err)
 				}
 			}
 		})
 	}
 	t.Run("step-unsafe-overrides-empty-job", func(t *testing.T) {
-		lower := setFlags(setFlags(source, "workflow", `"-run=TestWorkflowTriggerTypedInputs"`), "job", `""`)
-		if err := check(setFlags(lower, "step", `"-run=TestWorkflowTriggerTypedInputs"`)); err == nil {
+		lower := setCompletenessGOFlags(t, setCompletenessGOFlags(
+			t, source, "workflow", `"-run=TestWorkflowTriggerTypedInputs"`), "job", `""`)
+		if err := check(setCompletenessGOFlags(t, lower, "step", `"-run=TestWorkflowTriggerTypedInputs"`)); err == nil {
 			t.Fatal("higher unsafe GOFLAGS must not inherit lower empty admission")
 		}
 	})
+}
+
+func testCompletenessLintSourceMutations(
+	t *testing.T,
+	check func([]byte) error,
+	mutateLint func(string, string) []byte,
+) {
+	t.Helper()
 	withHelper := mutateLint(" ./.github/scripts/release-assets-helper", " ./.github/scripts/release-assets-helper ./.github/scripts/future-helper")
 	if err := check(withHelper); err != nil {
 		t.Fatalf("literal future helper package must remain valid: %v", err)
@@ -1047,17 +1077,6 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 		!strings.Contains(receipt.Run, " "+family+" "+unit) {
 		return fmt.Errorf("%s receipt capture is not fail-closed or family-bound", label)
 	}
-	if family == "dashboard" || family == "site" || family == "examples" {
-		preflight := `pr-completeness.cjs check-steps \` + "\n" +
-			`  "$RUNNER_TEMP/pr-completeness-plan/plan.json" ` + family + " " + unit + ` \` + "\n" +
-			`  "$receipt_dir/steps.json"`
-		checkAt := strings.Index(receipt.Run, preflight)
-		captureAt := strings.Index(receipt.Run, "pr-completeness.cjs receipt")
-		reportAt := strings.Index(receipt.Run, `node - "$receipt_dir/browser.json"`)
-		if checkAt < 0 || captureAt <= checkAt || (reportAt >= 0 && reportAt <= checkAt) {
-			return fmt.Errorf("%s receipt must check required outcomes before reading reports or capturing receipt", label)
-		}
-	}
 	upload := false
 	expectedReceiptPath := "${{ runner.temp }}/pr-completeness-receipt/receipt.json"
 	if len(units) > 1 {
@@ -1097,6 +1116,22 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 			return fmt.Errorf("%s browser receipt step %s lacks JSON evidence", label, id)
 		}
 	}
+	return checkAuxiliaryReceiptPreflight(receipt.Run, label, family, unit)
+}
+
+func checkAuxiliaryReceiptPreflight(run, label, family, unit string) error {
+	if family != "dashboard" && family != "site" && family != "examples" {
+		return nil
+	}
+	preflight := `pr-completeness.cjs check-steps \` + "\n" +
+		`  "$RUNNER_TEMP/pr-completeness-plan/plan.json" ` + family + " " + unit + ` \` + "\n" +
+		`  "$receipt_dir/steps.json"`
+	checkAt := strings.Index(run, preflight)
+	captureAt := strings.Index(run, "pr-completeness.cjs receipt")
+	reportAt := strings.Index(run, `node - "$receipt_dir/browser.json"`)
+	if checkAt < 0 || captureAt <= checkAt || (reportAt >= 0 && reportAt <= checkAt) {
+		return fmt.Errorf("%s receipt must check required outcomes before reading reports or capturing receipt", label)
+	}
 	return nil
 }
 
@@ -1128,16 +1163,7 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 			}
 			source = normalizeWorkflowLineEndings(source)
 			check := func(source []byte) error {
-				for _, job := range workflow.jobs {
-					family := workflow.family
-					if job.family != "" {
-						family = job.family
-					}
-					if err := checkAuxiliaryReceiptJob(source, family, job); err != nil {
-						return err
-					}
-				}
-				return nil
+				return checkAuxiliaryReceiptJobs(source, workflow.family, workflow.jobs)
 			}
 			if err := check(source); err != nil {
 				t.Fatal(err)
@@ -1224,6 +1250,19 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 			}
 		})
 	}
+}
+
+func checkAuxiliaryReceiptJobs(source []byte, workflowFamily string, jobs []receiptJob) error {
+	for _, job := range jobs {
+		family := workflowFamily
+		if job.family != "" {
+			family = job.family
+		}
+		if err := checkAuxiliaryReceiptJob(source, family, job); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func TestWorkflowTriggerTypedInputs(t *testing.T) {

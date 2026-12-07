@@ -140,14 +140,6 @@ func validateSiteWorkflow(source []byte) error {
 		return fmt.Errorf("site browser evidence must survive failing browser tests")
 	}
 	receipt := steps["Capture PR completeness receipt"]
-	siteCheck := strings.Index(receipt.Run, `pr-completeness.cjs check-steps \
-  "$RUNNER_TEMP/pr-completeness-plan/plan.json" site site \
-  "$receipt_dir/steps.json"`)
-	siteReports := strings.Index(receipt.Run, `node - "$receipt_dir/browser.json"`)
-	siteReceipt := strings.Index(receipt.Run, "pr-completeness.cjs receipt")
-	if siteCheck < 0 || siteReports <= siteCheck || siteReceipt <= siteReports {
-		return fmt.Errorf("site receipt must check required outcomes before reading browser reports")
-	}
 	exampleSteps := releaseSteps(examples)
 	if len(examples.Steps) != 9 || exampleSteps["Checkout source and embedded runtime assets"].With["lfs"] != "true" ||
 		exampleSteps["Setup Go"].With["go-version"] != "1.26" || exampleSteps["Setup Node"].With["node-version"] != "24" ||
@@ -161,15 +153,11 @@ func validateSiteWorkflow(source []byte) error {
 		return fmt.Errorf("offline examples must retain the actual CLI build, extraction and isolation environment")
 	}
 	exampleReceipt := exampleSteps["Capture PR completeness receipt"]
-	exampleCheck := strings.Index(exampleReceipt.Run, `pr-completeness.cjs check-steps \
-  "$RUNNER_TEMP/pr-completeness-plan/plan.json" examples examples \
-  "$receipt_dir/steps.json"`)
-	exampleCapture := strings.Index(exampleReceipt.Run, "pr-completeness.cjs receipt")
-	if exampleCheck < 0 || exampleCapture <= exampleCheck {
-		return fmt.Errorf("example receipt must check required outcomes before capture")
+	if err := validateSiteReceipts(receipt, exampleReceipt); err != nil {
+		return err
 	}
 	for _, step := range examples.Steps {
-		if strings.Contains(step.If, "pr_completeness_plan") || strings.Contains(step.If, "steps.receipt") {
+		if isSiteCompletenessStep(step) {
 			continue
 		}
 		if step.If != "" || step.ContinueOnError {
@@ -177,6 +165,40 @@ func validateSiteWorkflow(source []byte) error {
 		}
 	}
 	return nil
+}
+
+func validateSiteReceipts(site, examples releaseStep) error {
+	if err := validateSiteBrowserReceipt(site); err != nil {
+		return err
+	}
+	return validateSiteExampleReceipt(examples)
+}
+
+func validateSiteBrowserReceipt(receipt releaseStep) error {
+	siteCheck := strings.Index(receipt.Run, `pr-completeness.cjs check-steps \
+  "$RUNNER_TEMP/pr-completeness-plan/plan.json" site site \
+  "$receipt_dir/steps.json"`)
+	siteReports := strings.Index(receipt.Run, `node - "$receipt_dir/browser.json"`)
+	siteReceipt := strings.Index(receipt.Run, "pr-completeness.cjs receipt")
+	if siteCheck < 0 || siteReports <= siteCheck || siteReceipt <= siteReports {
+		return fmt.Errorf("site receipt must check required outcomes before reading browser reports")
+	}
+	return nil
+}
+
+func validateSiteExampleReceipt(receipt releaseStep) error {
+	exampleCheck := strings.Index(receipt.Run, `pr-completeness.cjs check-steps \
+  "$RUNNER_TEMP/pr-completeness-plan/plan.json" examples examples \
+  "$receipt_dir/steps.json"`)
+	exampleCapture := strings.Index(receipt.Run, "pr-completeness.cjs receipt")
+	if exampleCheck < 0 || exampleCapture <= exampleCheck {
+		return fmt.Errorf("example receipt must check required outcomes before capture")
+	}
+	return nil
+}
+
+func isSiteCompletenessStep(step releaseStep) bool {
+	return strings.Contains(step.If, "pr_completeness_plan") || strings.Contains(step.If, "steps.receipt")
 }
 
 func TestSiteWorkflowParallelChecks(t *testing.T) {
@@ -343,20 +365,26 @@ func testSiteFilterSelection(t *testing.T, source []byte) {
 	if err := yaml.Unmarshal([]byte(releaseSteps(workflow.Jobs["changes"])["Detect site changes"].With["filters"]), &filters); err != nil {
 		t.Fatal(err)
 	}
-	matchesPattern := func(path, pattern string) bool {
-		return path == pattern || (strings.HasSuffix(pattern, "/**") &&
-			strings.HasPrefix(path, strings.TrimSuffix(pattern, "**")))
-	}
 	if !slices.ContainsFunc(workflow.On["push"].Paths, func(pattern string) bool {
-		return matchesPattern("web/src/App.tsx", pattern)
+		return siteWorkflowMatchesPattern("web/src/App.tsx", pattern)
 	}) {
 		t.Fatal("site push trigger must select genuine dashboard source changes")
 	}
 	if slices.ContainsFunc(filters["site"], func(pattern string) bool {
-		return matchesPattern("web/src/App.tsx", pattern)
+		return siteWorkflowMatchesPattern("web/src/App.tsx", pattern)
 	}) {
 		t.Fatal("PR site filter must remain narrow and exclude unrelated dashboard source")
 	}
+	testSiteFilterCases(t, workflow, filters)
+}
+
+func siteWorkflowMatchesPattern(path, pattern string) bool {
+	return path == pattern || (strings.HasSuffix(pattern, "/**") &&
+		strings.HasPrefix(path, strings.TrimSuffix(pattern, "**")))
+}
+
+func testSiteFilterCases(t *testing.T, workflow siteWorkflow, filters map[string][]string) {
+	t.Helper()
 	for _, tc := range []struct {
 		path           string
 		site, examples bool
@@ -383,29 +411,40 @@ func testSiteFilterSelection(t *testing.T, source []byte) {
 	} {
 		for _, event := range []string{"pull_request", "push"} {
 			for _, kind := range []string{"site", "examples"} {
-				selected := false
-				for _, pattern := range filters[kind] {
-					selected = selected || matchesPattern(tc.path, pattern)
-				}
-				expected := tc.site
-				if kind == "examples" {
-					expected = tc.examples
-				}
-				if selected != expected {
-					t.Fatalf("%s filter for %q: selected=%t, want=%t", kind, tc.path, selected, expected)
-				}
-				expression := releaseSteps(workflow.Jobs["build"])["Build site"].If
-				if kind == "examples" {
-					expression = workflow.Jobs["examples"].If
-				}
-				expression = strings.ReplaceAll(expression, "needs.changes.outputs."+kind, `"$SELECTED"`)
-				expression = strings.ReplaceAll(expression, "github.event_name", `"$EVENT"`)
-				cmd := exec.CommandContext(t.Context(), "bash", "-c", "[[ "+expression+" ]]")
-				cmd.Env = append(os.Environ(), fmt.Sprintf("SELECTED=%t", selected), "EVENT="+event)
-				if err := cmd.Run(); (err == nil) != (expected || event == "push") {
-					t.Fatalf("%s %s path=%q: selection error=%v", event, kind, tc.path, err)
-				}
+				testSiteFilterCase(t, workflow, filters, tc.path, tc.site, tc.examples, event, kind)
 			}
 		}
+	}
+}
+
+func testSiteFilterCase(
+	t *testing.T,
+	workflow siteWorkflow,
+	filters map[string][]string,
+	path string,
+	site, examples bool,
+	event, kind string,
+) {
+	t.Helper()
+	selected := slices.ContainsFunc(filters[kind], func(pattern string) bool {
+		return siteWorkflowMatchesPattern(path, pattern)
+	})
+	expected := site
+	if kind == "examples" {
+		expected = examples
+	}
+	if selected != expected {
+		t.Fatalf("%s filter for %q: selected=%t, want=%t", kind, path, selected, expected)
+	}
+	expression := releaseSteps(workflow.Jobs["build"])["Build site"].If
+	if kind == "examples" {
+		expression = workflow.Jobs["examples"].If
+	}
+	expression = strings.ReplaceAll(expression, "needs.changes.outputs."+kind, `"$SELECTED"`)
+	expression = strings.ReplaceAll(expression, "github.event_name", `"$EVENT"`)
+	cmd := exec.CommandContext(t.Context(), "bash", "-c", "[[ "+expression+" ]]")
+	cmd.Env = append(os.Environ(), fmt.Sprintf("SELECTED=%t", selected), "EVENT="+event)
+	if err := cmd.Run(); (err == nil) != (expected || event == "push") {
+		t.Fatalf("%s %s path=%q: selection error=%v", event, kind, path, err)
 	}
 }
