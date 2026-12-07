@@ -164,7 +164,13 @@ func TestRequiredSkillMetacharacterDirectoryPreservesHarborScope(t *testing.T) {
 	selected, err := execution.ResolveSkillDefinitionPath([]string{filepath.Join(root, "collection[1]")}, "wanted")
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(root, filepath.FromSlash(definitionPath)), selected)
-	require.ErrorContains(t, ValidateRequiredSkillConfigurationForSkillFiles(spec, root), "required skills not found")
+	require.NoError(t, ValidateRequiredSkillConfigurationForSkillFiles(spec, root))
+
+	siblingOnly := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(siblingOnly, "collection[1]"), 0o700))
+	writeRequiredDefinition(t, siblingOnly, "collection1/wanted/SKILL.md", definition)
+	require.ErrorContains(t, ValidateRequiredSkillConfiguration(spec, siblingOnly), "required skills not found")
+	require.ErrorContains(t, ValidateRequiredSkillConfigurationForSkillFiles(spec, siblingOnly), "required skills not found")
 }
 
 func TestRequiredSkillWarningsDoNotExposeMalformedContent(t *testing.T) {

@@ -2145,6 +2145,9 @@ without a name uses its directory basename; a parsed `.agent.md` with an absent
 or whitespace-only name uses its filename without `.agent.md` after trimming.
 Runtime target lookup preserves the raw agent name, so padded names can pass
 admission without matching the runtime target.
+Harbor export and `waza run --engine harbor` admit only `SKILL.md`-backed
+directories (the direct path or its immediate children) that the exporter
+stages; `.agent.md`-only definitions do not satisfy Harbor requirements.
 
 This check is eval-level: task overrides can change skill availability, so
 admission does not guarantee that a task can access or invoke a required skill.

@@ -127,14 +127,16 @@ func TestExportRequiredSkillsMatchStagedSkillDirectories(t *testing.T) {
 		topLevel   bool
 		agentOnly  bool
 		metachar   bool
+		sibling    bool
 		shouldFail bool
 	}{
 		{name: "child agent only", agentOnly: true, shouldFail: true},
 		{name: "top-level agent only", topLevel: true, agentOnly: true, shouldFail: true},
 		{name: "child SKILL.md"},
 		{name: "top-level SKILL.md", topLevel: true},
-		{name: "child under metacharacter directory", metachar: true, shouldFail: true},
+		{name: "child under metacharacter directory", metachar: true},
 		{name: "top-level under metacharacter directory", topLevel: true, metachar: true},
+		{name: "glob-matching sibling is not searched", metachar: true, sibling: true, shouldFail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -152,6 +154,10 @@ func TestExportRequiredSkillsMatchStagedSkillDirectories(t *testing.T) {
 				configuredPath += "/wanted"
 			}
 			definitionDir := filepath.Join(configuredRoot, "wanted")
+			if tc.sibling {
+				require.NoError(t, os.MkdirAll(configuredRoot, 0o700))
+				definitionDir = filepath.Join(dir, "collection1", "wanted")
+			}
 			require.NoError(t, os.MkdirAll(definitionDir, 0o700))
 			filename := "SKILL.md"
 			if tc.agentOnly {

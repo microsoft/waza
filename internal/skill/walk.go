@@ -60,13 +60,25 @@ func SkillFileDirectories(directory string) ([]string, error) {
 	if _, err := os.Lstat(filepath.Join(directory, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
 		return []string{directory}, nil
 	}
-	matches, err := filepath.Glob(filepath.Join(directory, "*", "SKILL.md"))
+	entries, err := os.ReadDir(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	candidates := make([]string, 0, len(matches))
-	for _, match := range matches {
-		candidates = append(candidates, filepath.Dir(match))
+	var candidates []string
+	for _, entry := range entries {
+		child := filepath.Join(directory, entry.Name())
+		if !entry.IsDir() {
+			info, statErr := os.Stat(child)
+			if statErr != nil || !info.IsDir() {
+				continue
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(child, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
+			candidates = append(candidates, child)
+		}
 	}
 	return candidates, nil
 }
