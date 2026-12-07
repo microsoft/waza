@@ -155,10 +155,18 @@ func validateReleaseDashboardProducer(source []byte) error {
 		!reflect.DeepEqual(upload.With, map[string]string{"name": dashboardArtifactName, "path": dashboardArtifactPath, "if-no-files-found": "error"}) {
 		return fmt.Errorf("producer must carry exact manifest digest independently through reusable outputs")
 	}
-	// build-test produces the published handoff; windows-test compiles a
-	// test-only copy for native Windows tests that is never uploaded.
+	if err := validateReleaseDashboardCompilationScope(workflow.Jobs); err != nil {
+		return err
+	}
+	return orderedReleaseSteps(build, []string{"Build Web UI", "Require built dashboard output",
+		"Require clean packaged source", "Pack exact-source dashboard", "Upload exact-source dashboard", "Build Release Binary"})
+}
+
+// validateReleaseDashboardCompilationScope allows the published build-test
+// compilation plus one test-only windows-test compilation that is never uploaded.
+func validateReleaseDashboardCompilationScope(jobs map[string]releaseJob) error {
 	expectedCompilations := map[string]int{"build-test": 1, "windows-test": 1}
-	for name, job := range workflow.Jobs {
+	for name, job := range jobs {
 		count := 0
 		for _, step := range job.Steps {
 			count += strings.Count(step.Run, "npm run build")
@@ -168,7 +176,7 @@ func validateReleaseDashboardProducer(source []byte) error {
 		}
 	}
 	uploads := 0
-	for _, step := range workflow.Jobs["windows-test"].Steps {
+	for _, step := range jobs["windows-test"].Steps {
 		if !strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
 			continue
 		}
@@ -180,8 +188,7 @@ func validateReleaseDashboardProducer(source []byte) error {
 	if uploads != 1 {
 		return fmt.Errorf("windows-test may upload only its Go execution evidence, got %d uploads", uploads)
 	}
-	return orderedReleaseSteps(build, []string{"Build Web UI", "Require built dashboard output",
-		"Require clean packaged source", "Pack exact-source dashboard", "Upload exact-source dashboard", "Build Release Binary"})
+	return nil
 }
 
 func TestReleaseDashboardCompilationScope(t *testing.T) {
