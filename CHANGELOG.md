@@ -12,8 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Prepared release metadata only; v0.42.3 is not yet qualified, tagged or
 published. This entry describes changes merged to `main` since published
 v0.42.2 (`0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`) through
-`a78465be`, plus the release-materials checks in #1240, which had not merged
-when this entry was prepared. The final source frontier, release date and
+`47331b5bab869f049fc063dee18dfa5ab907f197` (#1240). The final source frontier, release date and
 qualification/publication evidence will be recorded after release. Release
 tracking remains in [#1198](https://github.com/microsoft/waza/issues/1198).
 
@@ -112,7 +111,8 @@ CLI:
   required steps, the Go-backed Playwright fixtures and release-media
   screenshot smoke run behind the rejecting Copilot runtime guard, and the
   release-media and beginner-deck procedures are documented. A beginner Waza
-  deck and its generator live under `.docs/` (#1230).
+  deck and its generator live under `.docs/` (#1230). A static TypeScript
+  runtime-guard checker was deferred to v0.43.0 (#1246).
 
 ## [0.42.2] - 2026-12-02
 
