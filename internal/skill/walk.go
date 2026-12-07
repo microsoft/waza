@@ -52,20 +52,26 @@ func WalkDirectories(directories []string, visit func(string, bool) (WalkAction,
 	return nil
 }
 
-// SkillFileDirectories returns the direct skill directory or its globbed
+// SkillFileDirectories returns the direct skill directory or its literal
 // immediate children, matching exporters that stage only SKILL.md definitions.
-// A present but non-regular direct SKILL.md, including a dangling symlink, is
-// returned as the candidate so callers report it instead of falling back.
+// Definition names match the exact directory entry "SKILL.md", even on
+// case-insensitive filesystems. A present but non-regular direct SKILL.md,
+// including a dangling symlink, is returned as the candidate so callers report
+// it instead of falling back.
 func SkillFileDirectories(directory string) ([]string, error) {
-	if _, err := os.Lstat(filepath.Join(directory, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
-		return []string{directory}, nil
-	}
+	directory = filepath.Clean(directory)
 	entries, err := os.ReadDir(directory)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
+		if info, statErr := os.Stat(directory); statErr == nil && !info.IsDir() {
+			return nil, nil
+		}
 		return nil, err
+	}
+	if hasSkillFileEntry(entries) {
+		return []string{directory}, nil
 	}
 	var candidates []string
 	for _, entry := range entries {
@@ -76,11 +82,21 @@ func SkillFileDirectories(directory string) ([]string, error) {
 				continue
 			}
 		}
-		if _, err := os.Lstat(filepath.Join(child, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
+		childEntries, readErr := os.ReadDir(child)
+		if readErr == nil && hasSkillFileEntry(childEntries) {
 			candidates = append(candidates, child)
 		}
 	}
 	return candidates, nil
+}
+
+func hasSkillFileEntry(entries []os.DirEntry) bool {
+	for _, entry := range entries {
+		if entry.Name() == "SKILL.md" {
+			return true
+		}
+	}
+	return false
 }
 
 func isExcludedSkillChild(name string) bool {
