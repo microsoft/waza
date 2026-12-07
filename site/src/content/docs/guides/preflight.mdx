@@ -42,6 +42,17 @@ reads. Live services, model access, interpreter syntax, credential/permission
 availability, Git revision materialization, and conditional checkpoint execution
 remain unresolved.
 
+For `inputs.repos`, preflight neither resolves nor inspects the selected Git
+revision and neither materializes nor inspects its worktree.
+`repository.revision` remains unresolved even with
+`config.workspace_capture_precheck: true`. When enabled, preflight also reports
+`workspace.capture_precheck` as unresolved: it warns by default and selects exit
+1 with `--strict`, unless another error determines the exit. The opt-in is a
+separate `waza run` check after resources and the selected worktree are staged,
+before the initial actor session; it does not change this offline inventory. See
+the [schema reference](../../reference/schema/#workspace_capture_precheck) for
+its scope and limits.
+
 Exit policy is driven by `diagnostics`, not every entry in the capability
 inventory. For example, the `mock` executor lists MCP support as `unsupported`,
 but that alone does not fail `--strict` when the eval does not request MCP.

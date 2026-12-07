@@ -455,6 +455,43 @@ This setting only skips Waza's post-turn workspace snapshot for grading; it does
 not deny workspace access to the actor. Older Waza versions may ignore unknown
 fields, so use a version that supports this setting.
 
+### workspace_capture_precheck
+
+**Type:** boolean
+
+**Default:** `false` (including when omitted)
+
+Set this to the boolean `true` to check the staged workspace before the initial
+actor session:
+
+```yaml
+config:
+  workspace_capture_precheck: true
+```
+
+Quoted strings and `null` are not booleans. The option requires
+`config.executor: copilot-sdk` and is incompatible with `workspace_capture: none`;
+unsupported executors, including `mock` and `harbor`, are rejected. Use a Waza
+build that supports the setting, since older versions may ignore unknown fields.
+
+For an initial request whose capture is not skipped, the check runs after
+resources and any selected Git worktree are staged and before actor session
+creation. It does not run for resumed or follow-up sessions, retains no file
+contents as a captured snapshot, and bypasses result-cache reads and writes.
+It uses the same rooted capture traversal, exclusions, preserved-path handling,
+symlink rules, and limits as post-turn capture: 16 MiB per file, 64 MiB total,
+10,000 files, and 20,000 traversal entries.
+
+A precheck failure is a workspace-capture failure, not a successful partial
+capture; `waza run` exits 2 without creating the failing task's actor session.
+The check is conservative: it rejects an initially oversized file even if the
+actor might remove or shrink it. Passing does not guarantee post-turn capture,
+which still applies the unchanged limits to files the actor adds or enlarges.
+Standalone `waza preflight` does not perform this staged check, resolve or
+inspect the selected Git revision, or materialize or inspect its worktree;
+`repository.revision` remains unresolved. See
+[Offline Eval Preflight](../../guides/preflight/).
+
 ### trials_per_task
 
 **Type:** integer  

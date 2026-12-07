@@ -682,6 +682,12 @@ and static executor capabilities. It does not initialize an engine, execute
 graders/hooks, launch subprocesses or mock/live servers, fetch dependencies, or
 contact services (including update checks). Credentials and external resulting
 state remain unresolved.
+For `inputs.repos`, `repository.revision` remains unresolved: preflight neither
+resolves nor inspects the selected Git revision and neither materializes nor
+inspects its worktree, even when `workspace_capture_precheck` is enabled. That
+opt-in is a separate execution-time check.
+When enabled, `workspace.capture_precheck` is also reported as unresolved by
+preflight and follows its normal warning/`--strict` exit policy.
 `--workspace` discovers each skill and resolves its evaluation using the
 project's configured paths, native layout conventions, and filename precedence.
 It also inspects target-free evaluations, such as scenarios, stored directly
@@ -2069,6 +2075,32 @@ Waza rejects unsupported graders, checkpoint graders, outcome expectations, and
 selected snapshot files before actor execution. This does **not** prevent the actor
 from accessing its workspace. Use a Waza version that recognizes this setting;
 older versions may ignore unknown configuration fields.
+
+To check the staged workspace before the initial actor session, explicitly opt in
+with a Waza build that supports this setting:
+
+```yaml
+config:
+  workspace_capture_precheck: true
+```
+
+The boolean defaults to `false` when absent. It requires `executor: copilot-sdk`
+and is incompatible with `workspace_capture: none`; unsupported executors,
+including `mock` and `harbor`, are rejected. For an initial request whose capture
+is not skipped, Waza checks after resources and any selected Git worktree are
+staged and before the actor session is created. It uses the existing rooted
+capture traversal, exclusions, preserved paths, symlink rules, and per-file,
+file-count, traversal-entry, and aggregate limits. It retains no snapshot and
+bypasses result-cache reads and writes for opt-in runs; resumed and follow-up
+sessions are not checked. A precheck failure is reported as a workspace-capture
+failure, and `waza run` exits 2 without creating the failing task's actor
+session. The check rejects an initially oversized file even if the actor might
+remove or shrink it. Passing does not guarantee post-turn capture: unchanged
+limits still apply to files the actor adds or enlarges. See the
+[schema reference](site/src/content/docs/reference/schema.mdx#workspace_capture_precheck).
+A complete opt-in is shown in the
+[workspace-capture precheck example](examples/workspace-capture-precheck/eval.yaml);
+review its [run prerequisites](examples/workspace-capture-precheck/README.md) before invoking the real actor.
 
 Task YAML's `inputs.environment` is accepted for compatibility but is **not
 applied** during execution. Non-empty maps emit a task-load warning and an

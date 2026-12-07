@@ -76,6 +76,12 @@ Invalid configuration exits 1; unresolved/unsupported warn and exit 0 unless
 `--strict` opts into 1. Usage/output errors use exit 2. Existing command exits
 are unchanged. `verified` means static inspection, not a satisfied requirement
 or runtime enforcement. The separately typed report is not `results.json`.
+For `inputs.repos`, even with `config.workspace_capture_precheck: true`, preflight
+neither resolves nor inspects the selected Git revision and neither materializes
+nor inspects its worktree; `repository.revision` remains unresolved. The opt-in
+runs during execution.
+When enabled, `workspace.capture_precheck` is also unresolved and follows the
+same default-warning/`--strict` policy.
 Workspace mode uses native skill/evaluation discovery, including configured
 filename precedence and supported separated, nested, and co-located layouts.
 Relative configured paths resolve from the project configuration directory;
@@ -226,6 +232,12 @@ waza run [eval.yaml | skill-name | agent-name]
 **Custom agents:** Waza discovers both `SKILL.md` and `.agent.md` files. You can target a custom agent by name just like a skill. See [Evaluating Custom Agents](../../guides/custom-agents/) for details.
 
 **APM-managed skills:** Waza detects compiled APM skills at `skills/<name>/.apm/skills/<name>/SKILL.md`, so `waza run <name>` and no-argument workspace detection work without symlinking `SKILL.md` into the source skill directory. If both `skills/<name>/SKILL.md` and the APM compiled output exist for the same skill, the top-level `SKILL.md` takes precedence.
+
+The optional eval setting `config.workspace_capture_precheck: true` checks the
+staged workspace before the initial actor session, bypasses result-cache reads
+and writes, and reports a capture failure with exit 2 if the check fails. It
+does not guarantee later capture. See the [schema reference](../schema/#workspace_capture_precheck)
+for applicability and limits.
 
 ### Model selection
 

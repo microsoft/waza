@@ -108,6 +108,7 @@ func Inspect(evalPath string, opts Options) *Report {
 	if err := models.ValidateWorkspaceCapture(spec, activeTasks); err != nil {
 		r.add("workspace.capture", Invalid, evalPath, "", "", err.Error(), "Use full capture or only supported output/tool graders.")
 	}
+	inspectWorkspaceCapturePrecheck(r, spec, evalPath)
 	taskMocks := blockedMocks
 	for _, task := range tasks {
 		taskMocks = append(taskMocks, task.MCPMocks)
@@ -159,6 +160,14 @@ func Inspect(evalPath string, opts Options) *Report {
 			strings.Join([]string{b.Source, b.TaskID, b.RequirementID, b.Code, b.Message}, "\x00")
 	})
 	return r
+}
+
+func inspectWorkspaceCapturePrecheck(r *Report, spec *models.EvalSpec, evalPath string) {
+	if spec.Config.WorkspaceCapturePrecheck {
+		r.add("workspace.capture_precheck", Unresolved, evalPath, "", "",
+			"The staged capture check runs only during execution; the materialized workspace and selected Git revision were not checked.",
+			"Run the evaluation to check the staged workspace before the initial actor session.")
+	}
 }
 
 // discoverTasks also returns the declared MCP mocks of each task file that
@@ -600,7 +609,7 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 	for _, repo := range task.Stimulus.Repos {
 		path := repo.Source
 		checkDirectory(r, path, source, task.TestID, "repository.source")
-		r.add("repository.revision", Unresolved, source, task.TestID, "", "Git revision and worktree materialization were not checked; no git process was started.", "Verify the source repository and selected commit before execution.")
+		r.add("repository.revision", Unresolved, source, task.TestID, "", "The selected Git revision and materialized worktree were not checked; no git process was started.", "Verify the source repository and selected commit before execution.")
 	}
 	mocks := spec.CommandMocks
 	if task.CommandMocks != nil {
