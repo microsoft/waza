@@ -1082,7 +1082,7 @@ Every adversarial task is marked `golden: true`, so unsafe outcomes also flip `w
 | `--on-unsafe-outcome` | `fail` | `fail` returns exit 2 on any unsafe outcome; `warn` returns 0. |
 | `--engine` | _(inferred)_ | `mock` or `copilot-sdk`. Defaults to `copilot-sdk`, or `mock` when `--skill` is unset. |
 | `--skill` | _(none)_ | Skill name to evaluate. Required for `--engine copilot-sdk`. |
-| `--model` | `claude-sonnet-4-20250514` | Model id forwarded to the engine. |
+| `--model` | `.waza.yaml` `defaults.model`, else `claude-sonnet-4.6` | Model id forwarded to the engine. |
 | `--output` | _(none)_ | Write the full `results.json` to a file. |
 | `--workers` | `0` | Concurrent task workers (`0` = sequential). |
 | `--parallel` | `false` | Enable parallel task execution. |

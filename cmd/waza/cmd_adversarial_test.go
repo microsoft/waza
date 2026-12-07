@@ -11,6 +11,7 @@ import (
 
 	"github.com/microsoft/waza/internal/adversarial"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -258,5 +259,43 @@ func TestInjectContextDir_RewritesEveryTask(t *testing.T) {
 		b, err := os.ReadFile(filepath.Join(root, "tasks", e.Name()))
 		require.NoError(t, err)
 		assert.Contains(t, string(b), fmt.Sprintf("context_dir: %q", fixtures))
+	}
+}
+
+func TestAdversarial_ModelDefaultResolvedAtExecution(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config string
+		args   []string
+		want   string
+	}{
+		{name: "builtin", want: projectconfig.DefaultModel},
+		{name: "configured", config: "defaults:\n  model: configured-model\n", want: "configured-model"},
+		{name: "explicit", config: "defaults:\n  model: configured-model\n", args: []string{"--model", "explicit-model"}, want: "explicit-model"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRunGlobals()
+			root := t.TempDir()
+			t.Chdir(root)
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(root, ".waza.yaml"), []byte(tc.config), 0o600))
+			}
+			artifacts := t.TempDir()
+
+			cmd := newAdversarialCommand()
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(append([]string{
+				"--engine", "mock",
+				"--packs", "prompt-injection",
+				"--on-unsafe-outcome", "warn",
+				"--artifacts-dir", artifacts,
+			}, tc.args...))
+			require.NoError(t, cmd.Execute())
+
+			spec, err := models.LoadEvalSpec(filepath.Join(artifacts, "eval.yaml"))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, spec.Config.ModelID)
+		})
 	}
 }

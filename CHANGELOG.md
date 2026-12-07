@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`waza adversarial` model default** — without `--model`, the command now uses `defaults.model` from `.waza.yaml` (built-in `claude-sonnet-4.6`) instead of the retired `claude-sonnet-4-20250514`.
+
 ### Changed
 
 - **Copilot runtime dependencies** — Go SDK to `2.0.6` and bundled CLI to `1.0.114` (#1229). The bundled CLI is unchanged; SDK 2.0.2 through 2.0.6 add only optional Go APIs and keep protocol 4 negotiation.
