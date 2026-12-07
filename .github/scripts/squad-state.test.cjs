@@ -37,9 +37,9 @@ test('all 16 role models agree across config, active charters and roster', () =>
     assert.ok(row?.includes(`\`${model}\``), `${member}: roster model mismatch`);
   }
   const policy = read('.squad/model-policy.md');
-  assert.match(policy, /Review:\*\* use `mai-code-2` \(MAI Code 2\) for every Squad review assignment/);
-  assert.match(policy, /proceed with\s+`mai-code-2` and state in the review record that family independence is\s+unproven/);
-  assert.match(policy, /author used `mai-code-2`, review with `hydrafusion-max`/);
+  assert.match(policy, /Squad delegation:\*\* use `agent_type` `Squad` and explicit model\s+`hydrafusion`\. If the host rejects `hydrafusion`, retry with explicit\s+`mai-code-2`/);
+  assert.match(policy, /authors \(`mai-code-2`, `mai-code-2-flash`, and related IDs\), use an available\s+`gpt-6\*` reviewer\. For every other author, prefer `hydrafusion-max`, then\s+`hydrafusion`, when available and not the author's exact model; otherwise use\s+`mai-code-2`/);
+  assert.match(policy, /Never review with the author's exact model\./);
   assert.equal(config.defaultModel, 'hydrafusion');
   const allowed = new Set(['hydrafusion', 'hydrafusion-max', 'mai-code-2', 'mai-code-2-flash']);
   for (const [member, model] of Object.entries(config.agentModelOverrides)) {
@@ -76,7 +76,7 @@ test('Tess media ownership preserves role routing and generated capabilities', (
     assert.match(source, /SQUAD_COORDINATOR_CANARY_a8f3/);
   }
   assert.match(read('.github/agents/squad.agent.md'),
-    /Review assignments[\s\S]*?mai-code-2/);
+    /Read `\.squad\/model-policy\.md` before selecting\s+a model\.[\s\S]*?Select reviewers and\s+fallbacks from that policy using the actual author model; never substitute the\s+author's exact model\./);
   assert.match(read('.squad/agents/tess/charter.md'),
     /Adding this identity does not clear author\/reviewer lockouts/);
 });

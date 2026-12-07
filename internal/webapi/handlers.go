@@ -11,15 +11,13 @@ import (
 	"github.com/microsoft/waza/internal/storage"
 )
 
-// Version is set at build time or defaults to dev.
-var Version = "0.4.0-alpha.1"
-
 var runEventsPollInterval = 250 * time.Millisecond
 
 // Handlers holds the HTTP handler methods for the web API.
 type Handlers struct {
 	store         RunStore
 	storageConfig *StorageConfig
+	version       string
 }
 
 // StorageConfig holds storage configuration for the status endpoint.
@@ -44,9 +42,13 @@ func NewHandlersWithStorage(store RunStore, cfg *StorageConfig) *Handlers {
 
 // HandleHealth returns a simple health check response.
 func (h *Handlers) HandleHealth(w http.ResponseWriter, _ *http.Request) {
+	version := h.version
+	if version == "" {
+		version = "dev"
+	}
 	writeJSON(w, http.StatusOK, HealthResponse{
 		Status:  "ok",
-		Version: Version,
+		Version: version,
 	})
 }
 
@@ -217,20 +219,22 @@ func (h *Handlers) HandleStorageStatus(w http.ResponseWriter, _ *http.Request) {
 
 // RegisterRoutes registers all web API routes on the given mux.
 func RegisterRoutes(mux *http.ServeMux, store RunStore) {
-	h := NewHandlers(store)
-	mux.HandleFunc("GET /api/health", h.HandleHealth)
-	mux.HandleFunc("GET /api/summary", h.HandleSummary)
-	mux.HandleFunc("GET /api/events", h.HandleLatestRunEvents)
-	mux.HandleFunc("GET /api/runs", h.HandleRuns)
-	mux.HandleFunc("GET /api/v1/lab/runs", h.HandleLabRuns)
-	mux.HandleFunc("GET /api/runs/{id}", h.HandleRunDetail)
-	mux.HandleFunc("GET /api/v1/runs/{id}/events", h.HandleRunEvents)
-	mux.HandleFunc("GET /api/storage/status", h.HandleStorageStatus)
+	registerRoutes(mux, NewHandlers(store))
 }
 
 // RegisterRoutesWithStorage registers all web API routes with storage config.
 func RegisterRoutesWithStorage(mux *http.ServeMux, store RunStore, cfg *StorageConfig) {
+	registerRoutes(mux, NewHandlersWithStorage(store, cfg))
+}
+
+// RegisterRoutesWithStorageAndVersion registers API routes with storage and version.
+func RegisterRoutesWithStorageAndVersion(mux *http.ServeMux, store RunStore, cfg *StorageConfig, version string) {
 	h := NewHandlersWithStorage(store, cfg)
+	h.version = version
+	registerRoutes(mux, h)
+}
+
+func registerRoutes(mux *http.ServeMux, h *Handlers) {
 	mux.HandleFunc("GET /api/health", h.HandleHealth)
 	mux.HandleFunc("GET /api/summary", h.HandleSummary)
 	mux.HandleFunc("GET /api/events", h.HandleLatestRunEvents)
