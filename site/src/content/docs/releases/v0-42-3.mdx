@@ -1,0 +1,123 @@
+---
+title: "Waza v0.42.3 candidate: patch release in preparation"
+description: An unpublished, unqualified draft of the v0.42.3 patch release notes.
+---
+
+**Candidate draft: not published, qualified or tagged.** Waza v0.42.3 has not
+been released. This page describes changes already merged to `main` since
+v0.42.2, through the release-materials checks in
+[PR #1240](https://github.com/microsoft/waza/pull/1240); it does not claim that
+the candidate has shipped. The final source frontier, release date and
+qualification and publication evidence will be recorded after release, tracked
+in [#1198](https://github.com/microsoft/waza/issues/1198). Until then, the
+current published release is [v0.42.2](../v0-42-2/); see the
+[release and download reference](../../reference/releases/).
+
+Waza v0.42.3 is a patch release that follows [v0.42.2](../v0-42-2/). It adds
+Harbor interoperability and an opt-in workspace capture precheck, changes the
+default model for unconfigured Copilot evaluations to `auto`, and fixes
+required-skill discovery and the dashboard health version. It does not bump
+the results writer version.
+
+## New in this candidate
+
+- **Harbor export, import and engine**
+  ([PR #1178](https://github.com/microsoft/waza/pull/1178),
+  [PR #1180](https://github.com/microsoft/waza/pull/1180),
+  [PR #1181](https://github.com/microsoft/waza/pull/1181)) -
+  `waza export harbor` compiles single-turn tasks, fixtures and skills into a
+  Harbor dataset that a static Linux waza verifies in the container.
+  `waza results import harbor` converts a Harbor job's verifier rewards and
+  supported ATIF trajectories into waza results for the dashboard,
+  `waza compare` and baselines. `waza run --engine harbor` runs an exported
+  dataset as one Harbor job and imports its evidence with the eval's original
+  graders. It requires the optional `harbor` CLI and a sandbox such as Docker;
+  Windows and macOS also need `--verifier-binary`. Export is a task-format
+  conversion, not identical Copilot SDK prompt injection. See the
+  [Harbor integration guide](../../guides/harbor/) and the
+  [CLI reference](../../reference/cli/).
+- **Opt-in workspace capture precheck**
+  ([#1168](https://github.com/microsoft/waza/issues/1168),
+  [PR #1243](https://github.com/microsoft/waza/pull/1243)) - With
+  `config.workspace_capture_precheck: true`, a `copilot-sdk` eval checks the
+  staged initial workspace against the existing capture limits before the
+  actor session is created. An oversized workspace fails as a workspace-capture
+  error and `waza run` exits `2` without starting that session. Opt-in runs
+  bypass the result cache, resumed and follow-up sessions are not checked, and
+  passing does not guarantee post-turn capture. See the
+  [eval schema reference](../../reference/schema/).
+- **Observed model usage in product telemetry**
+  ([PR #1171](https://github.com/microsoft/waza/pull/1171)) - When product
+  usage telemetry is enabled, events include allowlisted, live SDK-observed
+  model names and their role. Custom model identifiers become `other`, and
+  telemetry is never collected in CI. See the
+  [usage telemetry guide](../../guides/usage-telemetry/).
+
+## Changes and fixes merged to `main`
+
+- **Default model is `auto`, with model-unavailable recovery**
+  ([#1211](https://github.com/microsoft/waza/issues/1211),
+  [PR #1238](https://github.com/microsoft/waza/pull/1238)) - Fresh
+  `waza init` projects and Copilot SDK evaluations without a configured model
+  use the SDK's `auto` routing alias instead of `claude-sonnet-4.6`. Explicit
+  model settings are preserved. `auto` requests dynamic selection, not a fixed
+  model or entitlement; tasks with a dynamic actor or responder model bypass the
+  result cache. Recognized model-unavailable errors keep the SDK cause and add
+  a recovery hint that points to `waza models`, `--model`, `defaults.model`,
+  `config.model` and explicit grader or responder models. They remain errors,
+  and `waza run` exits `2`.
+- **Required skills in parent directories**
+  ([#1179](https://github.com/microsoft/waza/issues/1179),
+  [PR #1234](https://github.com/microsoft/waza/pull/1234)) -
+  `config.required_skills` admission in `waza run`, offline preflight and
+  Harbor export now finds skills in immediate child directories of a
+  `skill_directories` entry. Grandchildren are not searched, and admission
+  remains eval-level.
+- **Health endpoint version**
+  ([#1210](https://github.com/microsoft/waza/issues/1210),
+  [PR #1233](https://github.com/microsoft/waza/pull/1233)) -
+  `GET /api/health` on `waza serve` reports the running CLI version, or `dev`
+  when none is supplied, instead of a stale hard-coded value. See the
+  [dashboard guide](../../guides/dashboard/).
+- **Session-log and cleanup warnings**
+  ([PR #1209](https://github.com/microsoft/waza/pull/1209),
+  [PR #1208](https://github.com/microsoft/waza/pull/1208)) - `--session-log`
+  write or close failures print a stderr warning without changing the exit
+  status, inline script graders warn when their temporary script cannot be
+  removed, and wrapped errors preserve their causes.
+- **Dependencies**
+  ([PR #1176](https://github.com/microsoft/waza/pull/1176),
+  [PR #1229](https://github.com/microsoft/waza/pull/1229)) - The Copilot Go
+  SDK is `2.0.6` with bundled CLI `1.0.114`; SDK 2.0.2 through 2.0.6 add only
+  optional Go APIs and keep protocol 4 negotiation. azd, dashboard, site and
+  workflow dependencies are also updated.
+
+## Development and release tooling
+
+These changes affect contributors and the release process, not the installed
+CLI:
+
+- Go lint covers the full tree with a shrink-only cyclomatic-complexity
+  baseline ([PR #1222](https://github.com/microsoft/waza/pull/1222)), and
+  workflow and generated-file safeguards are enforced
+  ([PR #1191](https://github.com/microsoft/waza/pull/1191)).
+- Go CI jobs that run `cmd/waza` tests build genuine dashboard assets
+  ([PR #1233](https://github.com/microsoft/waza/pull/1233)).
+- Release-materials checks
+  ([PR #1240](https://github.com/microsoft/waza/pull/1240)) keep Site
+  validation selected for caption-only changes, run the Go-backed Playwright
+  fixtures behind the rejecting Copilot runtime guard, and document the
+  release-media and beginner-deck procedures. A beginner deck lives under
+  `.docs/` ([PR #1230](https://github.com/microsoft/waza/pull/1230)). A static
+  TypeScript runtime-guard checker is deferred to v0.43.0
+  ([#1246](https://github.com/microsoft/waza/issues/1246)).
+
+## Source scope
+
+This draft covers candidate changes since v0.42.2. The final merged source
+frontier and comparison will be recorded after release; neither merged source
+nor this draft is evidence of qualification or publication. See the
+[changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md) for the
+change history.
+
+Read [Waza v0.42.2](../v0-42-2/) for the preceding release.
