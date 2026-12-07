@@ -21,24 +21,24 @@ When user says "waza help" or asks how to use waza:
 ║  COMMANDS:                                                       ║
 ║    waza run <eval.yaml>        # Run an evaluation benchmark     ║
 ║    waza init [directory]       # Initialize a new eval suite     ║
-║    waza generate <SKILL.md>    # Generate eval from SKILL.md     ║
+║    waza new eval <skill>       # Generate eval from SKILL.md     ║
 ║    waza compare <r1> <r2> ...  # Compare result files            ║
 ║    waza dev [skill-path]       # Improve SKILL.md compliance     ║
 ║                                                                  ║
 ║  RUN FLAGS:                                                      ║
-║    --context-dir, -c   Fixtures directory (default: ./fixtures)  ║
+║    --context-dir       Fixtures directory (default: ./fixtures)  ║
 ║    --output, -o        Save results JSON to file                 ║
 ║    --verbose, -v       Verbose output                            ║
-║    --task, -t          Filter tasks by name (repeatable)         ║
-║    --parallel, -p      Run tasks in parallel                     ║
-║    --workers, -w       Number of parallel workers                ║
+║    --task              Filter tasks by name (repeatable)         ║
+║    --parallel          Run tasks in parallel                     ║
+║    --workers           Number of parallel workers                ║
 ║    --transcript-dir    Save per-task transcripts                 ║
 ║                                                                  ║
 ║  COMPARE FLAGS:                                                  ║
 ║    --format, -f        Output format: table or json              ║
 ║                                                                  ║
-║  GENERATE FLAGS:                                                 ║
-║    --output-dir, -d    Output directory for generated files      ║
+║  NEW EVAL FLAGS:                                                 ║
+║    --output            Path for the generated eval file          ║
 ║                                                                  ║
 ║  DEV FLAGS:                                                      ║
 ║    --target            Adherence level: low|medium|high          ║
@@ -46,7 +46,7 @@ When user says "waza help" or asks how to use waza:
 ║    --auto              Auto-apply without prompting              ║
 ║                                                                  ║
 ║  WORKFLOW:                                                       ║
-║    1. waza init my-eval        # Scaffold eval suite             ║
+║    1. waza init my-eval        # Scaffold a project               ║
 ║    2. Edit eval.yaml + tasks   # Define test cases               ║
 ║    3. waza run eval.yaml -v    # Execute benchmark               ║
 ║    4. waza compare a.json b.json  # Cross-model comparison       ║
@@ -64,15 +64,30 @@ When user says "waza help" or asks how to use waza:
 
 Run an evaluation benchmark from a YAML spec file.
 
-```bash
-# Run with default mock engine
-waza run path/to/eval.yaml --context-dir path/to/fixtures
+Real `copilot-sdk` runs and model-backed graders may incur charges. For offline
+harness checks, use a mock actor and inspect graders, hooks and dependencies; a
+mock result is not agent quality. Fresh current-source project defaults use the
+SDK `auto` dynamic-routing alias, not a fixed model ID; eval scaffolds use the
+configured project default. Published v0.42.2 scaffolded `claude-sonnet-4.6`.
+Existing model pins are preserved. Authenticate and use `waza models` to find
+available hosted IDs, or use the custom provider's IDs. Prefer a concrete
+selection with `--model MODEL_ID` for more reproducible comparisons, without
+assuming deterministic output. `auto` does not prove access or successful
+execution.
 
-# Verbose output with results saved
-waza run eval.yaml -c ./fixtures -v -o results.json
+Copilot SDK tasks with dynamic actor or responder selections bypass result-cache
+reads and writes. Saved `config.model_id` is the requested selection; optional
+observed `model_used` telemetry can be absent, `unknown`, or `other`.
+
+```bash
+# Mock actor; ensure graders, hooks and dependencies are offline
+waza run path/to/eval.yaml --context-dir path/to/fixtures --engine mock
+
+# Configured executor; a real run may incur charges
+waza run eval.yaml --context-dir ./fixtures -v -o results.json
 
 # Filter to specific tasks
-waza run eval.yaml -t "task-name-1" -t "task-name-2"
+waza run eval.yaml --task "task-name-1" --task "task-name-2"
 
 # Parallel execution
 waza run eval.yaml --parallel --workers 4
@@ -93,21 +108,22 @@ waza init
 waza init my-eval-suite
 ```
 
-Creates: `eval.yaml`, `tasks/` with example task, `fixtures/` with example fixture.
+Creates project configuration and directories offline; in a TTY, it can also
+prompt to scaffold a first skill. Use `--no-skill` to skip that prompt.
 
-### `waza generate`
+### `waza new eval`
 
 Generate an eval suite from an existing SKILL.md file.
 
 ```bash
-# Generate eval from SKILL.md
-waza generate path/to/SKILL.md
+# Generate eval for a discoverable SKILL.md
+waza new eval my-skill
 
-# Specify output directory
-waza generate SKILL.md --output-dir ./my-eval
+# Specify output file
+waza new eval my-skill --output ./my-eval/eval.yaml
 ```
 
-Parses YAML frontmatter (name, description) and creates eval.yaml, starter tasks, and fixtures.
+Parses YAML frontmatter and creates an eval file and starter task files.
 
 ### `waza compare`
 
@@ -162,19 +178,29 @@ waza dev skills/my-skill --target medium --auto --max-iterations 3
 name: my-eval
 skill: my-skill
 version: "1.0"
-executor: mock          # or copilot-sdk
+config:
+  executor: mock
+  model: auto
+  trials_per_task: 1
+  timeout_seconds: 300
+metrics:
+  - name: task_completion
+    weight: 1
+    threshold: 1
+graders:
+  - type: text
+    name: response-check
+    config:
+      regex_match: ["(?i)expected"]
 tasks:
-  - id: task-1
-    name: "Describe the task"
-    prompt: "Your prompt to the agent"
-    expected: "Expected behavior"
-    validators:
-      - type: code
-        config:
-          language: go
-      - type: text
-        config:
-          pattern: "expected pattern"
+  - "tasks/task-1.yaml"
+```
+
+```yaml
+id: task-1
+name: Describe the task
+inputs:
+  prompt: "Reply with expected."
 ```
 
 ## Engines
@@ -188,8 +214,8 @@ tasks:
 
 | Validator | What it checks |
 |-----------|---------------|
-| `code` | Code compiles / passes syntax check |
-| `regex` | Output matches regex pattern |
+| `code` | Output satisfies configured Python assertions |
+| `text` | Output matches a configured regex or text check |
 
 ## Configuration
 

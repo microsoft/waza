@@ -52,6 +52,13 @@ Warnings about unresolved runtime readiness are expected; exit zero means
 configuration inventory readiness, **not execution quality**. `--strict`
 deliberately makes unresolved prerequisites fail.
 
+Scaffolding also runs offline. Current source builds use the Copilot SDK's
+`auto` dynamic-routing alias for fresh model defaults; published v0.42.2
+scaffolded `claude-sonnet-4.6`. Neither scaffolding nor `auto` proves model
+access or a successful live run. Existing explicit selections are preserved.
+See [model selection](../getting-started/#authenticate-before-real-execution)
+before running a real agent.
+
 The scenario has `evals/inventory/eval.yaml`, task YAML under
 `evals/inventory/tasks/`, and sanitized fixtures under
 `evals/inventory/fixtures/`. For existing skills, the supported alternative is:
@@ -68,8 +75,8 @@ That creates `skills/my-skill/SKILL.md` and
 ## 3. Run and inspect offline evidence
 
 Edit `evals/inventory/eval.yaml`: change `config.executor: copilot-sdk` to
-`config.executor: mock`. Executor selection is configuration, not a `run --engine`
-flag. Leave all graders intact.
+`config.executor: mock`. Alternatively, `--engine mock` overrides the
+executor for one run. Leave all graders intact.
 
 ```bash
 waza run evals/inventory/eval.yaml \

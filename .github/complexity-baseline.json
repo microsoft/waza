@@ -3194,7 +3194,7 @@
     {
       "file": "internal/orchestration/runner.go",
       "function": "(*EvalRunner).executeAttemptWithRequest",
-      "complexity": 101
+      "complexity": 99
     },
     {
       "file": "internal/orchestration/runner.go",

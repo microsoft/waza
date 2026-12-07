@@ -65,7 +65,7 @@ metrics: []
 `), 0o644))
 
 	contextDir = dir
-	results, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: specPath}, nil)
+	results, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: specPath}, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.NotNil(t, results[0].outcome)

@@ -150,7 +150,9 @@ Empty directories can remain, and an admitted directory can subsequently move.
 
 Scenario `2.0` bypasses result caching with an explicit notice, even with
 `--cache`, until external workflow dependencies can be fully fingerprinted.
-Legacy `1.x` caching and billing attribution are unchanged.
+Legacy `1.x` Copilot SDK tasks also bypass cache reads and writes when the
+actor or responder uses a dynamic selection such as `auto`; mock tasks may
+still cache with `auto`. Cached historical usage is not new billing.
 Repository scaffolds include `fixtures/.gitattributes` preserving inventory LF
 bytes through Git checkout. If a task glob selects that file, a safe root
 `.gitattributes` is used instead. When neither placement avoids an eval/task
@@ -323,7 +325,7 @@ config:
   timeout_seconds: 300
   parallel: false
   executor: mock
-  model: claude-sonnet-4.6
+  model: auto
 
 metrics:
   - name: accuracy
@@ -413,7 +415,7 @@ config:
   timeout_seconds: 300 # Task timeout in seconds
   parallel: false # Run tasks sequentially (true = concurrent)
   workers: 0 # Auto-size parallel workers if parallel: true
-  model: claude-sonnet-4.6 # Default model (override with --model)
+  model: claude-sonnet-4.6 # Illustrative concrete pin; check availability
   reasoning_effort: high # Optional: pin task and responder reasoning effort
   judge_model: gpt-4o # Model for LLM-as-judge graders (optional)
   judge_reasoning_effort: low # Optional: default effort for prompt graders
@@ -446,12 +448,32 @@ config:
 | `required_skills`   | list[str] | `[]`              | Skills that must be available before running                |
 | `mcp_servers`       | object    | —                 | MCP server configurations for the evaluation. When `tools` is omitted or null for a server, Waza exposes all server tools by sending `["*"]` to the Copilot SDK. Set `tools` to an explicit list, including `[]`, to restrict or disable exposed tools. |
 
-With an explicit reasoning effort, use a concrete model from `waza models`.
+This example deliberately pins concrete models to demonstrate reasoning effort;
+the IDs may not be available to your account. Fresh current-source project
+defaults use `auto`, the SDK dynamic-routing alias; eval scaffolds use the
+configured project default. Published v0.42.2 scaffolded `claude-sonnet-4.6`.
+Scaffolding is offline and does not check model access. Existing explicit model
+settings are preserved. For schema-valid authored evals,
+include a nonempty `config.model`. Native `waza run` uses the project
+`defaults.model` only if `config.model` is omitted; explicit selections win,
+and `--model MODEL_ID` overrides them for the run.
+
+`auto` requests dynamic selection, not a concrete catalog model, entitlement or
+successful live execution. A concrete ID can improve comparison reproducibility
+without guaranteeing identical results. Saved result `config.model_id` records
+the request; optional observed `model_used` telemetry can be absent, `unknown`
+or `other`.
+
+With an explicit hosted reasoning effort, use a concrete model from `waza models`,
+not `auto`.
 Waza checks the hosted runtime's supported-effort metadata before session creation
 and resumption, rejecting unsupported values rather than silently downgrading them.
-Custom providers receive the effort directly because they are not covered by the
-hosted model catalog. Prompt graders in eval, task, and checkpoint definitions may
-override `judge_reasoning_effort`; agent effort stays eval-level.
+Custom providers use their own model IDs and receive the effort directly because
+they are not covered by the hosted model catalog. Prompt graders in eval, task,
+and checkpoint definitions may override `judge_reasoning_effort`; agent effort
+stays eval-level. `--judge-model MODEL_ID` sets the default prompt judge model
+for `waza run` or `waza grade`; an explicit grader `config.model` takes
+precedence.
 
 ### Trigger-precision evals
 
@@ -1408,13 +1430,19 @@ waza run eval.yaml -o results.json
 
 ## Caching
 
+Real SDK runs may incur charges, including when tasks bypass the cache.
 For iterative testing, cache results:
 
 ```bash
 waza run eval.yaml --cache --cache-dir .waza-cache
 ```
 
-Only tasks with changed inputs/config re-run.
+Eligible tasks with unchanged inputs/config may reuse prior evidence. Copilot
+SDK tasks using a dynamic actor or responder selection such as `auto` bypass
+both cache reads and writes; concrete pins remain eligible under the other cache
+rules. Mock tasks can cache with `auto`, and scenario `2.0` bypasses caching
+independently. A cache hit is not a fresh execution, and pinning a model does
+not make its output deterministic.
 
 ## Common Patterns
 

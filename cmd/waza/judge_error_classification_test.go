@@ -303,6 +303,7 @@ func TestBenchmarkBaselineOnlyOperationalErrorClassification(t *testing.T) {
 	var operational *BenchmarkError
 	require.ErrorAs(t, err, &operational)
 	require.ErrorContains(t, err, "baseline benchmark completed: 0 failed and 1 error(s)")
+	require.ErrorContains(t, err, "baseline operational failure")
 	require.Equal(t, 1, withSkills)
 	require.Equal(t, 1, withoutSkills)
 	require.Equal(t, [][]string{{dir, filepath.Join(dir, "synthetic")}, nil}, sessionSkills)

@@ -2273,7 +2273,7 @@ tasks:
 	// Run skill 1 with multi-model
 	modelOverrides = []string{"gpt-4o", "claude-sonnet"}
 
-	outcomes1, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: eval1, skillName: "code-explainer"}, []string{})
+	outcomes1, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: eval1, skillName: "code-explainer"}, []string{}, nil)
 	if err != nil {
 		var testErr *TestFailureError
 		if !errors.As(err, &testErr) {
@@ -2286,7 +2286,7 @@ tasks:
 	})
 
 	// Run skill 2 with multi-model
-	outcomes2, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: eval2, skillName: "sql-generator"}, []string{})
+	outcomes2, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: eval2, skillName: "sql-generator"}, []string{}, nil)
 	if err != nil {
 		var testErr *TestFailureError
 		if !errors.As(err, &testErr) {
@@ -2864,7 +2864,7 @@ metrics: []
 	format = "default"
 
 	// Call
-	results, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: specPath}, nil)
+	results, err := runCommandForSpec(nil, skillSpecPath{evalSpecPath: specPath}, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.NotNil(t, results[0].outcome)

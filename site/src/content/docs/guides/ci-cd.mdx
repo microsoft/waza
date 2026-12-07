@@ -534,6 +534,11 @@ remain explicit nonpass, not successful durability fallbacks.
 
 ### Complete Example: Multi-Model Testing on PR
 
+The model IDs below are illustrative pins, not an account catalog. For hosted
+Copilot, authenticate and check `waza models`, then choose IDs permitted for
+your account. Custom providers use their own model IDs. Live evaluations may
+incur usage costs.
+
 ```yaml
 name: Evaluate Skills
 
@@ -789,10 +794,11 @@ jobs:
 
 ### Caching Fixtures and Results
 
-Cache fixture data to speed up repeated evaluations:
+Cache eligible evaluation results to speed up repeated evaluations. The
+`.waza-cache` directory stores results, not fixture files:
 
 ```yaml
-- name: Restore fixture cache
+- name: Restore result cache
   uses: actions/cache@v4
   with:
     path: .waza-cache
@@ -806,6 +812,13 @@ Cache fixture data to speed up repeated evaluations:
       --cache-dir .waza-cache \
       --verbose
 ```
+
+In current source, scenario `2.0` tasks and legacy `1.x` Copilot SDK tasks with
+a dynamic actor or responder selection such as `auto` bypass both cache reads
+and writes. Fresh Copilot project defaults use `auto`, which requests dynamic
+routing; concrete pins are eligible only under the other cache rules. Eligible
+mock tasks can still cache with `auto`. Restoring the cache is not proof of a
+hit, and a hit reuses prior evidence rather than creating a fresh attempt.
 
 ## Azure DevOps Pipelines
 
@@ -998,7 +1011,7 @@ Prevent models from exceeding token budgets in PRs:
 
 ### 7. **Cache Results Intelligently**
 
-Cache fixture data across runs, but invalidate on eval config changes:
+Cache eligible result entries across runs, subject to the rules above:
 
 ```yaml
 - uses: actions/cache@v4

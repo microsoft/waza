@@ -181,10 +181,34 @@ waza run evals/inventory/eval.yaml
 ```
 
 This selects the real Copilot SDK executor and requires the normal Copilot
-runtime/authentication. `--template cli` uses installed Git; `--template mcp`
-uses a harness-only mocked MCP dependency, not production-service evidence.
-`config.executor: mock` is an offline harness check, never an agent-quality score. See
+runtime/authentication and may incur charges. `--template cli` uses installed
+Git; `--template mcp` uses a harness-only mocked MCP dependency, not
+production-service evidence. For these templates, `config.executor: mock`
+checks harness wiring, not agent quality. Other evals may use model-backed
+graders or external dependencies even with a mock actor. See
 [sanitized scenario examples](../examples/scenarios/README.md).
+
+Scaffolding is offline. Fresh current-source project defaults use the Copilot
+SDK `auto` routing alias; eval scaffolds use the configured project default.
+Published v0.42.2 scaffolded `claude-sonnet-4.6`. `auto` requests dynamic
+selection, not a fixed catalog ID, access entitlement or a successful run.
+Existing explicit settings remain unchanged. With hosted Copilot, use
+authenticated `waza models` to find an account-available concrete ID, then set
+`.waza.yaml` `defaults.model`, the eval's `config.model`, or
+`waza run ... --model MODEL_ID`. A concrete ID helps make comparisons more
+reproducible but does not make output deterministic. For a
+`waza run`/`grade` prompt judge, use `--judge-model MODEL_ID` as the judge
+default; an explicit grader `config.model` still takes precedence. Custom
+providers use their own model IDs, not the hosted catalog.
+
+Schema-valid authored evals must include a nonempty `config.model`. Native
+`waza run` tolerates an omitted field by applying the project default; an
+explicit eval model wins, and a run flag overrides it. The saved result's
+`config.model_id` records the requested selection, not proof of the model that
+ran. Optional `model_used` telemetry is observed separately and can be absent,
+`unknown` or `other`. Explicit hosted `reasoning_effort` requires a concrete
+model with supported-effort metadata, so omit it with `auto`.
+
 Legacy JSON-schema authoring requires `skill` when `scenario` is absent.
 Native loading/model validation used by `waza run` historically accepts legacy
 default/`1.0`-`1.4` data with no target and preserves existing discovery.
@@ -301,21 +325,23 @@ Edit `evals/code-explainer/eval.yaml`:
 ```yaml
 name: code-explainer
 description: "Tests the agent's ability to explain code"
-model: claude-sonnet-4.6
-maxTokens: 4096
-tasks:
-  - id: basic-usage
-    description: "Explain a simple Python function"
-    fixture: sample.py
-    expectedOutput:
-      - contains: "function"
-      - contains: "parameter"
-      - regex: "returns.*value"
-validators:
-  - type: contains
-    caseSensitive: false
+skill: code-explainer
+config:
+  executor: mock
+  model: auto
+  trials_per_task: 1
+  timeout_seconds: 300
+metrics:
+  - name: task_completion
+    weight: 1
+    threshold: 1
+graders:
   - type: text
-    caseSensitive: false
+    name: mentions-function
+    config:
+      regex_match: ["(?i)function"]
+tasks:
+  - "tasks/basic-usage.yaml"
 ```
 
 Add test case YAML files in `tasks/`:
@@ -329,11 +355,6 @@ inputs:
   prompt: "Read sample.py and explain what this function does."
   files:
     - path: sample.py
-expectedOutput:
-  - type: contains
-    value: "function"
-  - type: text
-    value: "returns.*value"
 tags: ["basic", "core"]
 ```
 
@@ -368,6 +389,10 @@ Execute the benchmark:
 ```bash
 waza run evals/code-explainer/eval.yaml --context-dir evals/code-explainer/fixtures -v
 ```
+
+This mock run tests harness wiring only. To evaluate an agent, select
+`copilot-sdk` and review authentication, model access, permissions and possible
+charges before running.
 
 Inspect setup without starting any agent, interpreter, hook, mock server, or live
 service first:
@@ -1158,8 +1183,10 @@ artifact policies and known-bug boundaries are in
 ### Caching and Reproducibility
 
 Scenario eval `2.0` bypasses result caching with an explicit notice, even with
-`--cache`, because external dependencies are not fully fingerprinted. The cache
-behavior below applies to legacy `1.x` suites.
+`--cache`, because external dependencies are not fully fingerprinted. For
+legacy `1.x` Copilot SDK tasks, a dynamic actor or responder selection such as
+`auto` bypasses cache reads and writes as well. Concrete selections may be
+cached subject to the other cache rules; mock tasks can cache with `auto`.
 
 Cache evaluation results to avoid redundant runs:
 
@@ -1168,12 +1195,15 @@ Cache evaluation results to avoid redundant runs:
 waza run evals/code-explainer/eval.yaml --cache -o results.json
 ```
 
-The cache stores results by task ID and model, keyed on the prompt and expected output. Same inputs = same cached results. MCP-backed task keys also include the resolved mock configuration, so changed inline or eval-relative fixture responses run again. Tasks without MCP mocks retain their existing cache keys.
+Eligible task results are keyed by configuration and consumed inputs, including
+task definitions, model and fixture content. MCP-backed task keys also include
+the resolved mock configuration, so changed inline or eval-relative fixture
+responses run again. A cache hit reuses prior evidence rather than executing a
+fresh trial; a concrete model pin does not guarantee deterministic outputs.
 
 **Use cases:**
 - Development — Iterate on validators without re-running tasks
 - CI/CD — Avoid redundant API calls for unchanged evals
-- Offline — Use cached results when connection is unavailable
 
 Disable caching:
 ```bash

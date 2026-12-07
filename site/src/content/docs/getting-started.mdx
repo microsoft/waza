@@ -124,6 +124,27 @@ review tool access first. `--workers`, cooperative timeouts and token-content li
 are **not a provider spending cap**. Inspect finalized credit/currency attribution
 in results; missing or provisional usage is not zero cost.
 
+**Model selection:** Scaffolding is offline and does not check model access.
+Current source builds write the Copilot SDK routing alias `auto` in fresh
+defaults; published v0.42.2 instead scaffolded `claude-sonnet-4.6`. `auto`
+requests dynamic selection, not a specific model, entitlement or guaranteed
+successful execution. Existing explicit settings remain unchanged.
+
+If a hosted model is unavailable, authenticate and run `waza models` to find
+a concrete catalog ID permitted for your account. A listing does not guarantee
+entitlement; `waza models --json` includes policy metadata when provided. Use
+`waza run ... --model MODEL_ID` for a single run, or configure `.waza.yaml`
+`defaults.model` and the eval's
+`config.model` as appropriate. The eval's explicit selection takes precedence
+over the project default, so changing only `defaults.model` does not override a
+model already written in the scaffold. For a `waza run`/`grade` prompt judge, use
+`--judge-model MODEL_ID` as the default; an explicit grader `config.model` takes
+precedence. Custom providers require their own model or deployment IDs; do not
+assume the hosted `auto` alias identifies one. Concrete pins can improve
+comparisons but do not guarantee identical outputs; saved result
+`config.model_id` is the requested selection, not proof of an observed model.
+See [project defaults](../reference/waza-yaml/#defaults).
+
 ## Run a real workflow
 
 Continue in the project created by Quick Start and **reuse** its inventory
@@ -296,7 +317,7 @@ config:
   timeout_seconds: 300
   parallel: false
   executor: mock
-  model: claude-sonnet-4.6
+  model: auto
 metrics:
   - name: task_completion
     weight: 1
