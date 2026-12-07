@@ -158,7 +158,7 @@ Main evaluation configuration file.
 
 ```yaml
 name: code-explainer-eval # Required: eval suite name
-description: "..." # Required: what this eval tests
+description: "..." # Optional: what this eval tests
 skill: code-explainer # Required for legacy suites; optional scenario context
 schemaVersion: "1.4" # Optional: schema version; defaults to the current version
 version: "1.0" # Optional: version number
@@ -168,8 +168,13 @@ config:
   timeout_seconds: 300 # Task timeout
   parallel: false # Concurrent execution
   workers: 0 # Auto-size parallel workers
-  model: claude-sonnet-4.6 # Default model
+  model: auto # SDK routing alias
   executor: mock # mock or copilot-sdk
+
+metrics:
+  - name: task_completion
+    weight: 1
+    threshold: 1
 
 graders: # Validation rules
   - type: text
@@ -189,12 +194,6 @@ mcp_mocks: # Optional: deterministic local MCP server mocks
           - match: { owner: microsoft, repo: waza }
             return:
               issues: []
-
-adversarial: # Optional: fault-injection packs for waza adversarial
-  packs:
-    - prompt-injection
-    - scope-bypass
-  on_unsafe_outcome: fail
 ```
 
 ## Top-Level Fields
@@ -533,14 +532,26 @@ config:
 ### model
 
 **Type:** string  
-**Default:** (empty)
+**Required:** yes (nonempty, in the eval JSON Schema)
 
-Default LLM model. Override with `--model` flag.
+The requested model for the eval. Fresh current-source project defaults use
+`auto`, the Copilot SDK dynamic-routing alias, rather than a fixed model ID;
+eval scaffolds use the configured project default. Published v0.42.2 scaffolded
+`claude-sonnet-4.6`. `auto` does not prove access, a concrete model or a
+successful run. Authenticated `waza models` lists hosted Copilot
+models; choose a concrete ID for more reproducible comparisons or when using
+explicit hosted `reasoning_effort`. Custom providers use their own model IDs.
 
 ```yaml
 config:
-  model: claude-sonnet-4.6
+  model: auto
 ```
+
+The native `waza run` path accepts an omitted model and applies the project
+`defaults.model`; an explicit model takes precedence and `--model` overrides
+it for the run. Omission is not schema-valid, and an explicit empty or null
+value is not treated as an omission. Saved result `config.model_id` is the
+requested selection, not an observed concrete model.
 
 ### reasoning_effort and judge_reasoning_effort
 
@@ -566,7 +577,7 @@ config:
 ```
 
 Omit these fields to leave the SDK/model defaults unchanged. With an explicit effort,
-select a concrete model from `waza models`: Waza checks the runtime's supported-effort
+select a concrete model rather than `auto` from `waza models`: Waza checks the runtime's supported-effort
 metadata before creating or resuming hosted Copilot sessions. Unknown models,
 unavailable metadata, and unsupported values fail with actionable errors instead of
 silently falling back. Custom providers are not described by the hosted catalog, so
@@ -578,13 +589,15 @@ clearing an old value when the setting is omitted.
 ### executor
 
 **Type:** string  
-**Default:** mock  
-**Options:** `mock`, `copilot-sdk`
+**Required:** yes (in the eval JSON Schema)
+
+**Options:** `mock`, `copilot-sdk`, `harbor`
 
 Execution engine:
 
-- `mock` — Local testing (no API calls)
+- `mock` — Mock agent execution; model-backed graders may still call APIs
 - `copilot-sdk` — Real LLM execution
+- `harbor` — Optional batch backend; see the [Harbor guide](../../guides/harbor/)
 
 ```yaml
 config:
@@ -1363,7 +1376,7 @@ files:
 
 # Model defaults
 defaults:
-  model: claude-sonnet-4.6
+  model: auto
   timeout: 300
   workers: 0
 
@@ -1497,8 +1510,13 @@ config:
   timeout_seconds: 300
   parallel: false
   workers: 0
-  model: claude-sonnet-4.6
+  model: auto
   executor: copilot-sdk
+
+metrics:
+  - name: task_completion
+    weight: 1
+    threshold: 1
 
 graders:
   - type: text

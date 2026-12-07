@@ -226,6 +226,40 @@ waza run [eval.yaml | skill-name | agent-name]
 
 **APM-managed skills:** Waza detects compiled APM skills at `skills/<name>/.apm/skills/<name>/SKILL.md`, so `waza run <name>` and no-argument workspace detection work without symlinking `SKILL.md` into the source skill directory. If both `skills/<name>/SKILL.md` and the APM compiled output exist for the same skill, the top-level `SKILL.md` takes precedence.
 
+### Model selection
+
+Fresh current-source project defaults use `auto`, the Copilot SDK dynamic-routing
+alias; eval scaffolds use the configured project default. Published v0.42.2
+scaffolded `claude-sonnet-4.6`. Scaffolding is offline and does not check model
+access. `auto` is not a fixed catalog ID, entitlement, or guarantee of
+successful execution. Existing explicit selections are preserved.
+
+For hosted Copilot, authenticate and run `waza models` to discover concrete IDs
+from the catalog. A listing does not guarantee entitlement; check `--json`
+policy metadata when provided and choose an ID permitted for the account.
+Use `--model MODEL_ID` to override the actor for a run, or set `.waza.yaml`
+`defaults.model` or the eval's `config.model`.
+An explicit eval model wins over the project default; the run flag overrides
+the eval. Changing only `defaults.model` does not override a scaffold's
+`config.model`. Schema-valid evals require a nonempty `config.model`; native `run`
+accepts omission and then uses the project default, but does not replace an
+explicit empty or null value. For a `waza run`/`grade` prompt judge, use
+`--judge-model MODEL_ID` to set the judge default. An explicit grader
+`config.model` takes precedence; update it in that grader if needed. A task's
+explicit `inputs.responder.model` is separate from the actor override. Hosted
+explicit reasoning effort needs a concrete model and supported-effort metadata;
+omit it for `auto`. Custom providers use their own IDs, not the hosted catalog;
+do not assume the hosted `auto` alias identifies a valid custom-provider
+deployment.
+
+For reproducible comparisons, prefer concrete pins while recognizing that
+outputs and availability can still change. Saved result `config.model_id`
+records the requested selection, not proof of the concrete model used.
+Optional `model_used` telemetry can be absent, `unknown`, or `other`. If a
+recognized unavailable-model error occurs, Waza retains it and exits 2;
+affected tasks remain `error` in successfully written results.
+Real SDK runs and prompt judges may incur model/provider charges.
+
 ### Flags
 
 Finite MCP/CLI fault sequences are configured in scenario eval YAML, not through
@@ -234,26 +268,26 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
-| `--context-dir` | `-c` | string | `./fixtures` | Fixtures directory path |
+| `--context-dir` | | string | `./fixtures` | Fixtures directory path |
+| `--engine` | | string | eval executor | Override with `copilot-sdk`, `mock`, or `harbor` |
 | `--output` | `-o` | string | | Save results JSON to file |
 | `--runner-compat` | | bool | false | Added in v0.40.0: route one compatible inline mock/text suite through runner 1.0, retaining local results and exits; unsupported mappings/flags fail. |
-| `--output-dir` | `-d` | string | | Directory for structured output; each run creates a UTC-timestamped subdirectory of the specified directory. Mutually exclusive with `--output`. |
+| `--output-dir` | | string | | Directory for structured output; each run creates a UTC-timestamped subdirectory of the specified directory. Mutually exclusive with `--output`. |
 | `--verbose` | `-v` | bool | false | Detailed progress output |
 | `--parallel` | | bool | false | Run tasks concurrently |
-| `--workers` | `-w` | int | auto | Number of concurrent workers |
+| `--workers` | | int | auto | Number of concurrent workers |
 | `--trials` | | int | `config.trials_per_task` | Run each task N times for flakiness detection (omit to use `config.trials_per_task`; when provided, value must be >= 1) |
-| `--task` | `-t` | string | | Filter tasks by name (repeatable) |
+| `--task` | | string | | Filter tasks by name (repeatable) |
 | `--tags` | | string | | Filter tasks by tags (repeatable) |
-| `--model` | `-m` | string | | Override model (repeatable) |
-| `--judge-model` | | string | | Model for LLM-as-judge graders (overrides execution model) |
+| `--model` | | string | | Override model (repeatable) |
+| `--judge-model` | | string | | Default model for prompt graders; explicit grader models take precedence |
 | `--cache` | | bool | false | Enable result caching |
 | `--cache-dir` | | string | `.waza-cache` | Cache directory path |
-| `--format` | `-f` | string | `default` | Output format: `default`, `github-comment` |
+| `--format` | | string | `default` | Output format: `default`, `github-comment` |
 | `--reporter` | | string[] | | Output reporters: `json`, `junit:<path>` (repeatable) |
-| `--timeout` | | int | 300 | Task timeout in seconds |
 | `--baseline` | | bool | false | A/B testing mode — runs each task twice (baseline with all skills explicitly disabled, including task-level `skill_directories` and ambient discovery; then with skills = normal) and computes improvement scores. Isolates skill loading only; model outputs can still vary between passes |
 | `--update-snapshots` | | bool | false | Update or create `diff` grader snapshot files to match current workspace output |
-| `--discover` | | string | | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
+| `--discover` | | bool | false | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
 | `--strict` | | bool | false | Fail if any SKILL.md lacks eval coverage (use with `--discover`) |
 | `--suggest` | | bool | false | Generate a Copilot suggestion report based on test outcomes |
 | `--recommend` | | bool | false | Generate heuristic recommendation after multi-model run |
@@ -293,7 +327,7 @@ waza run eval.yaml -v
 waza run code-explainer
 
 # Specify fixtures directory
-waza run eval.yaml -c ./fixtures -v
+waza run eval.yaml --context-dir ./fixtures -v
 
 # Save results
 waza run eval.yaml -o results.json
@@ -313,7 +347,7 @@ waza run eval.yaml --session-log
 # Parallel execution with 8 workers
 waza run eval.yaml --parallel --workers 8
 
-# With caching
+# Request caching for eligible tasks
 waza run eval.yaml --cache --cache-dir .waza-cache
 
 # Completed grading failures also write JUnit XML and retain a nonzero exit status.
@@ -385,6 +419,11 @@ directory paths must be relative and stay inside the project; commit the links
 and their targets. A symlinked skills root, including an in-project relative
 link, causes generated CI preflight to exit 2; use a regular directory. Existing
 workflows are preserved.
+
+`init` creates configuration offline without contacting a model provider.
+Fresh current-source defaults use `auto`; existing project model settings are
+preserved. See [model selection](#model-selection) for the published v0.42.2
+boundary and overrides.
 
 ### Creates
 
@@ -525,6 +564,8 @@ Scaffold an eval suite for an existing skill.
 For target-free workflows, use `waza new eval <name> --scenario`.
 Scenario scaffolds do not read or create `SKILL.md` and explicitly select
 `copilot-sdk`, even if project defaults use a mock engine.
+Scaffolding does not start an agent or check model availability. Generated
+evals use the project default; see [model selection](#model-selection).
 
 ### waza new eval
 
@@ -1280,6 +1321,8 @@ waza coverage --path custom-evals --path agents
 ## waza suggest
 
 Generate suggested eval artifacts from a skill's `SKILL.md` using an LLM.
+This makes model calls and may incur charges, including with `--dry-run`;
+dry-run only avoids writing the suggested files.
 
 ```bash
 waza suggest <skill-path>
@@ -1582,6 +1625,11 @@ waza cache clear [--cache-dir=.waza-cache]
 Clear all cached evaluation results.
 
 The cache stores test outcomes to speed up repeated evaluations with the same inputs. Cached results are keyed by spec configuration, task definition, model, fixture file contents, and the bytes of consumed inputs: every file under the configured skill directories, by relative path and content (following symlinks; skipping `.git`, the run's cache, transcript and snapshot locations, the `--output` file and its per-model, per-skill and summary variants, JUnit reporter files, the timestamped run directories and `.partial` files of `--output-dir`, and session log files), the selected skill or agent definition and its directory, instruction files, and `inputs.context.fixture` contents. Editing any of them in place causes a cache miss; if one cannot be read, the task runs uncached.
+
+Copilot SDK tasks with a dynamic actor or responder selection such as `auto`
+bypass cache reads and writes. Concrete pins remain eligible under the other
+cache rules; mock tasks can cache with `auto`. Scenario `2.0` separately
+bypasses result caching. A cache hit reuses prior evidence, not a fresh run.
 
 ```bash
 waza cache clear
@@ -1981,7 +2029,7 @@ waza grade <eval.yaml>
 | `--task` | | string | | Grade a specific task ID only |
 | `--workspace` | | string | `.` | Agent workspace directory for file-based graders |
 | `--evidence-snapshot` | | string | | Explicit reviewed snapshot for verified file-only regrading on Linux/macOS; requires `--task` and is incompatible with explicit `--workspace` |
-| `--judge-model` | | string | | Model for prompt graders (overrides execution model) |
+| `--judge-model` | | string | | Default model for prompt graders; explicit grader models take precedence |
 | `--output` | `-o` | string | | Write full EvaluationOutcome JSON |
 | `--verbose` | `-v` | bool | false | Verbose output |
 
@@ -2604,6 +2652,7 @@ waza run eval.yaml --baseline -o results.json
 ## waza quality
 
 Evaluate skill content quality using an LLM-as-Judge. Scores the skill across five dimensions: clarity, completeness, trigger precision, scope coverage, and anti-patterns.
+This makes model calls and may incur charges.
 
 ```bash
 waza quality <skill-path>
@@ -2685,7 +2734,13 @@ gpt-4o            GPT-4o            yes       128k
 
 ### Authentication
 
-Requires Copilot authentication. Custom provider configuration only applies when creating or resuming Copilot SDK sessions. If not authenticated, you will see:
+Requires Copilot authentication and hosted catalog access; it does not verify a
+future live run. `auto` is a routing alias, not a concrete model identity.
+For an unavailable hosted model, choose an account-available ID and
+use a supported `--model` override or update the project/eval configuration.
+Custom provider configuration only applies when creating or resuming Copilot
+SDK sessions; obtain custom-provider model IDs from that provider. If not
+authenticated, you will see:
 
 ```
 Error: not authenticated — run "copilot login" first

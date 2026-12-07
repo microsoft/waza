@@ -43,6 +43,24 @@ func (s *EvalSpec) SourceBytes() []byte {
 	return bytes.Clone(s.sourceDocument)
 }
 
+// ApplyModelDefault fills an omitted model without replacing an explicit empty
+// or null value. Programmatically constructed specs have no source presence.
+func (s *EvalSpec) ApplyModelDefault(model string) error {
+	if s.Config.ModelID != "" || len(s.sourceDocument) == 0 {
+		return nil
+	}
+	var source struct {
+		Config map[string]yaml.Node `yaml:"config"`
+	}
+	if err := yaml.Unmarshal(s.sourceDocument, &source); err != nil {
+		return fmt.Errorf("reading eval model presence: %w", err)
+	}
+	if _, present := source.Config["model"]; !present {
+		s.Config.ModelID = model
+	}
+	return nil
+}
+
 // CapturedMetricsExplicitNull reports whether a captured eval spelled metrics
 // as null. Ordinary eval loading and omitted metrics both report false.
 func (s *EvalSpec) CapturedMetricsExplicitNull() bool {

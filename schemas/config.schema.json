@@ -64,9 +64,9 @@
         },
         "model": {
           "type": "string",
-          "description": "Default model identifier for evaluations.",
-          "examples": ["claude-sonnet-4.6", "gpt-4o", "claude-sonnet-4"],
-          "default": "claude-sonnet-4.6"
+          "description": "Default model identifier for evaluations. Copilot's auto alias dynamically selects a model; choose a concrete model for more reproducible comparisons.",
+          "examples": ["auto", "gpt-4o", "claude-sonnet-4.6"],
+          "default": "auto"
         },
         "judgeModel": {
           "type": "string",

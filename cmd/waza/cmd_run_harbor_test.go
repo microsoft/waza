@@ -62,7 +62,7 @@ func TestHarborRunRejectsEffectiveSDKReasoning(t *testing.T) {
 	cmd := newRunCommand()
 	t.Cleanup(func() { newRunCommand() })
 	require.NoError(t, cmd.ParseFlags([]string{"--engine", "harbor"}))
-	_, err := runCommandForSpec(cmd, skillSpecPath{evalSpecPath: path}, nil)
+	_, err := runCommandForSpec(cmd, skillSpecPath{evalSpecPath: path}, nil, nil)
 	require.ErrorContains(t, err, "reasoning_effort")
 }
 
@@ -75,7 +75,7 @@ func TestHarborRunValidatesRequiredSkillsBeforeInitialization(t *testing.T) {
 	cmd.SetContext(t.Context())
 	t.Cleanup(func() { newRunCommand() })
 	t.Setenv("PATH", t.TempDir())
-	_, err := runCommandForSpec(cmd, skillSpecPath{evalSpecPath: path}, nil)
+	_, err := runCommandForSpec(cmd, skillSpecPath{evalSpecPath: path}, nil, nil)
 	require.ErrorContains(t, err, "missing")
 	require.NotContains(t, err.Error(), "Harbor CLI")
 }
@@ -112,7 +112,7 @@ func TestHarborRunPreservesWorkspaceDefaultsAndLockedGraders(t *testing.T) {
 	}
 	cmd := newRunCommand()
 	cmd.SetContext(t.Context())
-	_, err = runCommandForSpec(cmd, skillSpecPath{evalSpecPath: path}, []string{skill})
+	_, err = runCommandForSpec(cmd, skillSpecPath{evalSpecPath: path}, []string{skill}, nil)
 	require.ErrorIs(t, err, reached)
 	require.True(t, called)
 }

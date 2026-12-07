@@ -196,7 +196,9 @@ type ExecutionResponse struct {
 	DurationMs       int64
 	ToolCalls        []models.ToolCall
 	ErrorMsg         string
-	Success          bool
+	// ExecutionCause retains the in-process failure without changing artifacts.
+	ExecutionCause error `json:"-"`
+	Success        bool
 	// ExecutionSucceeded records agent execution success independently of
 	// workspace capture. It is runtime-only, not part of saved response bytes.
 	ExecutionSucceeded bool              `json:"-"`
@@ -235,6 +237,29 @@ type ExecutionResponse struct {
 	// UserInputRequests is the cumulative record of native user-input
 	// requests handled by [ExecutionRequest.UserInput].
 	UserInputRequests []models.UserInputRecord
+}
+
+type executionResponseFailure struct {
+	message string
+	cause   error
+}
+
+func (e *executionResponseFailure) Error() string { return e.message }
+func (e *executionResponseFailure) Unwrap() error { return e.cause }
+
+// Failure returns the response failure and retains its in-process cause.
+func (r *ExecutionResponse) Failure() error {
+	if r == nil {
+		return errors.New("empty engine response")
+	}
+	if r.Success && r.ErrorMsg == "" {
+		return nil
+	}
+	message := r.ErrorMsg
+	if strings.TrimSpace(message) == "" {
+		message = "engine execution failed"
+	}
+	return &executionResponseFailure{message: message, cause: errors.Join(r.ExecutionCause, r.WorkspaceCaptureCause)}
 }
 
 // CaptureFailure returns the runtime diagnostic, or the recorded string for

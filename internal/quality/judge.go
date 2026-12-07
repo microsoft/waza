@@ -63,6 +63,9 @@ func Judge(ctx context.Context, engine execution.AgentEngine, opts JudgeOptions)
 	if resp == nil {
 		return nil, errors.New("empty engine response from judge")
 	}
+	if err := resp.Failure(); err != nil {
+		return nil, fmt.Errorf("judge execution: %w", err)
+	}
 
 	judgeResp, err := ParseJudgeResponse(resp.FinalOutput)
 	if err != nil {

@@ -8,9 +8,9 @@ import { Aside } from '@astrojs/starlight/components';
 <Aside type="caution">Available in v0.42.0 (#769). Installed v0.41.0 artifacts do not include these commands.</Aside>
 
 `waza runner provenance` generates a signed, offline-verifiable provenance
-bundle for one completed runner execution. It answers: which exact inputs ran,
-in which runner image, under which Waza version, runner API, policy, runtime and
-model, which artifacts were produced, and what was the terminal outcome.
+bundle for one completed runner execution. It binds the request, policy,
+artifacts and terminal outcome, and records the declared runner image and Waza
+version, runner API, and requested runtime and model selection.
 
 ## Bundle layout
 
@@ -35,12 +35,16 @@ predicate (`https://microsoft.github.io/waza/provenance/execution/v1`, profile
 | --- | --- | --- |
 | `inputs.request`, `inputs.identity` | Request bytes | Digest checked; canonical identity recomputed |
 | `runner.api_version`, `request_schema_version` | Request | Recomputed by negotiation |
-| `runtime.executor`, `model`, `execution_mode` | Captured eval config | Recomputed; must match the manifest mode |
+| `runtime.executor`, `model`, `execution_mode` | Captured eval config | Recomputed; mode must match the manifest; model is the requested selection |
 | `policy` | Policy document | Digest checked; optionally pinned |
 | `artifacts.manifest`, `artifacts.objects` | Canonical manifest | Digests checked; manifest identity must equal the input identity |
 | `outcome` | Terminal artifact | Recomputed from the terminal bound to the manifest |
 | `runner.image`, `waza.version` | Declared by the generator | Covered by the signature; pin with `--expect-image-digest` / `--expect-waza-version` |
 | `bindings` | Extension members | Digest checked, then the registered verifier for each kind |
+
+`runtime.model` preserves `config.model` from the captured request, not an
+observed model ID. If it is `auto`, the routed model cannot be inferred from
+this claim; verification does not establish which model actually ran.
 
 ```mermaid
 flowchart LR

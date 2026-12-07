@@ -216,7 +216,7 @@ func (p *promptGrader) gradeIndependent(ctx context.Context, gradingContext *Con
 				if err != nil {
 					return nil, fmt.Errorf("failed to send prompt: %w", err)
 				}
-				return nil, fmt.Errorf("failed to send prompt: %s", resp.ErrorMsg)
+				return nil, fmt.Errorf("failed to send prompt: %w", resp.Failure())
 			}
 			slog.WarnContext(ctx, "prompt grader: ignoring post-grade session error (grades already collected)",
 				"err", promptGraderErrorMessage(resp, err), "passes", len(wazaTools.Passes), "failures", len(wazaTools.Failures))
@@ -598,7 +598,7 @@ func (p *promptGrader) runPairwiseOnce(
 		if err != nil {
 			return nil, fmt.Errorf("failed to send pairwise prompt: %w", err)
 		}
-		return nil, fmt.Errorf("failed to send pairwise prompt: %s", resp.ErrorMsg)
+		return nil, fmt.Errorf("failed to send pairwise prompt: %w", resp.Failure())
 	}
 
 	if !judgment.set {
