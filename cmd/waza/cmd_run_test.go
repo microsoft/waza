@@ -65,6 +65,7 @@ func resetRunGlobals() {
 	reporters = nil
 	suggestFlag = false
 	updateSnapshots = false
+	skipGradersFlag = false
 	keepWorkspace = false
 	autoFileIssue = false
 	isolationRequestPath = ""
