@@ -11,6 +11,23 @@ import (
 	"github.com/microsoft/waza/internal/models"
 )
 
+func taskUsesDynamicCopilotModel(spec *models.EvalSpec, tc *models.TestCase) bool {
+	if spec.Config.EngineType != "copilot-sdk" {
+		return false
+	}
+	if execution.IsDynamicCopilotModel(spec.Config.ModelID) {
+		return true
+	}
+	if responder := tc.Stimulus.Responder; responder != nil && responder.Model != "" {
+		return execution.IsDynamicCopilotModel(responder.Model)
+	}
+	return false
+}
+
+func taskRequiresFreshEvidenceOrModel(spec *models.EvalSpec, tc *models.TestCase) bool {
+	return models.UsesJudgeEvidence(spec.Graders, tc) || taskUsesDynamicCopilotModel(spec, tc)
+}
+
 // taskCacheKey fingerprints the declarations and the consumed input bytes of
 // one ordinary task. An error means the task must not use the cache.
 func (r *EvalRunner) taskCacheKey(spec *models.EvalSpec, tc *models.TestCase) (string, error) {

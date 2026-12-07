@@ -54,6 +54,28 @@ func TestCommandMockFinalizationErrorFailsRun(t *testing.T) {
 	require.Equal(t, engine.finalizeErr.Error(), run.ErrorMsg)
 }
 
+func TestCommandMockFinalizationRetainsExecutionFailure(t *testing.T) {
+	executionErr := errors.New("model unavailable")
+	finalizeErr := errors.New("command mock finalization failed")
+	engine := &commandMockFinalizerTestEngine{
+		finalizeErr: finalizeErr,
+		response: &execution.ExecutionResponse{
+			Success: false, ErrorMsg: "model unavailable; run waza models",
+			ExecutionCause: executionErr, WorkspaceDir: t.TempDir(),
+		},
+	}
+	runner := NewEvalRunner(config.NewEvalConfig(&models.EvalSpec{Config: models.Config{TimeoutSec: 30}}),
+		engine, WithSkipGraders())
+	result := runner.executeAttemptWithRequest(t.Context(), &models.TestCase{
+		Stimulus: models.TaskStimulus{Message: "run"},
+	}, 1, 1, nil, false)
+	require.Equal(t, models.StatusError, result.run.Status)
+	require.Contains(t, result.run.ErrorMsg, "model unavailable; run waza models")
+	require.Contains(t, result.run.ErrorMsg, finalizeErr.Error())
+	require.ErrorIs(t, result.cause, executionErr)
+	require.ErrorIs(t, result.cause, finalizeErr)
+}
+
 func TestWorkspaceCaptureFailureFinalizesCommandMocks(t *testing.T) {
 	captureErr := "workspace capture incomplete: file exceeds per-file limit"
 	engine := &commandMockFinalizerTestEngine{

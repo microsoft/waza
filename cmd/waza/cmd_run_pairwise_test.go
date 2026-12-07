@@ -27,6 +27,7 @@ type pairwiseVerdictEngine struct {
 	positionBiased  bool
 	omitVerdict     bool
 	failBaseline    bool
+	baselineCause   error
 	judges          int
 	actors          int
 	noSkill         int
@@ -46,7 +47,7 @@ func (e *pairwiseVerdictEngine) Execute(ctx context.Context, req *execution.Exec
 		if failBaseline {
 			return &execution.ExecutionResponse{
 				Success: false, ErrorMsg: "baseline unavailable", SessionID: "baseline-failure",
-				UsageIsCumulative: true, UsageRevision: 1,
+				ExecutionCause: e.baselineCause, UsageIsCumulative: true, UsageRevision: 1,
 			}, nil
 		}
 		return e.MockEngine.Execute(ctx, req)
@@ -257,9 +258,11 @@ func TestRunCommand_PairwiseBaselineFailureSavesOutcome(t *testing.T) {
 		resetRunGlobals()
 	})
 	credits := 2.5
+	rpcCause := &copilot.RPCError{Code: -32603, Message: "baseline RPC unavailable"}
 	engine := &pairwiseVerdictEngine{
 		MockEngine:      execution.NewMockEngine("mock"),
 		failBaseline:    true,
+		baselineCause:   rpcCause,
 		usageOnShutdown: &models.UsageStats{InputTokens: 23, OutputTokens: 5, AICredits: &credits},
 	}
 	newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
@@ -277,6 +280,8 @@ func TestRunCommand_PairwiseBaselineFailureSavesOutcome(t *testing.T) {
 	require.ErrorContains(t, err, "final baseline attempt")
 	var baselineErr *orchestration.BaselineExecutionError
 	require.ErrorAs(t, err, &baselineErr)
+	var recoveredRPC *copilot.RPCError
+	require.ErrorAs(t, err, &recoveredRPC)
 	require.Equal(t, 1, engine.shutdowns)
 	saved, err := models.LoadEvaluationOutcome(output)
 	require.NoError(t, err)
