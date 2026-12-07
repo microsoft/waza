@@ -1,11 +1,17 @@
-import { expect, test, type Route } from "@playwright/test";
-import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { expect, test, type APIRequestContext, type Route } from "@playwright/test";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, copyFile, writeFile, chmod } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { closeSync, openSync, readFileSync } from "node:fs";
+import {
+  assertRejectingCopilotCLI,
+  assertStartupRejectingCopilotCLI,
+  startupRejectingChildEnv,
+  tripwireChildEnv,
+} from "./rejecting-copilot-cli";
 
 const unitExample = JSON.parse(readFileSync(new URL("../../examples/runner/unit.json", import.meta.url), "utf8")) as {
   selection: { shard: string; task: string; trial: number; attempt: number };
@@ -45,56 +51,78 @@ test.describe("Runner negotiation through the real Go API", () => {
   test.describe.configure({ mode: "serial" });
   let directory: string;
   let binary: string;
-  let server: ChildProcess;
+  let sharedServer: { base: string; stop: () => Promise<void> } | undefined;
   let base: string;
-  let serverOutput = "";
 
-  test.beforeAll(async ({ request }) => {
-    test.setTimeout(180_000);
-    directory = await mkdtemp(join(tmpdir(), "waza-runner-browser-"));
-    binary = join(directory, "waza");
-    const env = {
-      ...process.env,
-      COPILOT_CLI_PATH: "/usr/bin/false",
-      ENABLE_COPILOT_TESTS: "false",
-      ENABLE_COPILOT_SDK_TESTS: "false",
-      ENABLE_LIVE_COPILOT_TESTS: "false",
-      WAZA_NO_UPDATE_CHECK: "1",
-    };
-    const guard = spawn("/usr/bin/false");
-    expect(await new Promise((resolve) => guard.on("exit", resolve))).toBe(1);
-    execFileSync("go", ["build", "-o", binary, "./cmd/waza"], {
-      cwd: resolve(".."), env, timeout: 150_000,
-    });
+  async function startServer(env: NodeJS.ProcessEnv, resultsDir: string, request: APIRequestContext) {
     const listener = createServer();
     await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
     const address = listener.address();
     if (!address || typeof address === "string") throw new Error("Missing test listener port");
     const port = address.port;
     await new Promise<void>((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
-    await mkdir(join(directory, "results"));
-    server = spawn(binary, ["serve", "--no-browser", "--lab", "--port", String(port), "--results-dir", join(directory, "results")], {
-      cwd: directory, env, stdio: ["ignore", "pipe", "pipe"],
+    await mkdir(resultsDir, { recursive: true });
+
+    let output = "";
+    const child = spawn(binary, [
+      "serve", "--no-browser", "--lab", "--port", String(port), "--results-dir", resultsDir,
+    ], {
+      cwd: directory,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    server.stdout?.on("data", (chunk: Buffer) => { serverOutput += chunk.toString(); });
-    server.stderr?.on("data", (chunk: Buffer) => { serverOutput += chunk.toString(); });
-    base = `http://127.0.0.1:${port}`;
-    await expect.poll(async () => {
-      try {
-        return (await request.get(`${base}/api/v1/runner/capabilities`)).status();
-      } catch (error) {
-        if (server.exitCode !== null) throw new Error(`Go server exited ${server.exitCode}: ${serverOutput}`, { cause: error });
-        return error instanceof Error ? error.message : "Server request failed";
-      }
-    }, { timeout: 15_000, message: `Go runner API must become available at ${base}` }).toBe(200);
+    child.stdout?.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+    child.stderr?.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+    const serverBase = `http://127.0.0.1:${port}`;
+    const stop = async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill("SIGTERM");
+      await exited;
+    };
+
+    try {
+      await expect.poll(async () => {
+        try {
+          return (await request.get(`${serverBase}/api/v1/runner/capabilities`)).status();
+        } catch (error) {
+          if (child.exitCode !== null) throw new Error(`Go server exited ${child.exitCode}: ${output}`, { cause: error });
+          return error instanceof Error ? error.message : "Server request failed";
+        }
+      }, { timeout: 15_000, message: `Go runner API must become available at ${serverBase}` }).toBe(200);
+    } catch (error) {
+      await stop();
+      throw error;
+    }
+    return { base: serverBase, stop };
+  }
+
+  test.beforeAll(async ({ request }) => {
+    test.setTimeout(180_000);
+    directory = await mkdtemp(join(tmpdir(), "waza-runner-browser-"));
+    binary = join(directory, "waza");
+    await assertRejectingCopilotCLI();
+    execFileSync("go", ["build", "-o", binary, "./cmd/waza"], {
+      cwd: resolve(".."),
+      env: tripwireChildEnv({
+        ENABLE_COPILOT_TESTS: "false",
+        ENABLE_COPILOT_SDK_TESTS: "false",
+        ENABLE_LIVE_COPILOT_TESTS: "false",
+        WAZA_NO_UPDATE_CHECK: "1",
+      }),
+      timeout: 150_000,
+    });
+    sharedServer = await startServer(tripwireChildEnv({
+      ENABLE_COPILOT_TESTS: "false",
+      ENABLE_COPILOT_SDK_TESTS: "false",
+      ENABLE_LIVE_COPILOT_TESTS: "false",
+      WAZA_NO_UPDATE_CHECK: "1",
+    }), join(directory, "results"), request);
+    base = sharedServer.base;
   });
 
   test.afterAll(async () => {
-    if (server && server.exitCode === null) {
-      const exited = new Promise((resolve) => server.once("exit", resolve));
-      server.kill("SIGTERM");
-      await exited;
-    }
+    await sharedServer?.stop();
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
@@ -113,7 +141,7 @@ test.describe("Runner negotiation through the real Go API", () => {
         const request = { ...unitExample, selection: { ...unitExample.selection, task } };
         const process = spawnSync(binary, ["runner", "run"], {
           cwd: directory, input: JSON.stringify(request), encoding: "utf8",
-          env: { ...globalThis.process.env, COPILOT_CLI_PATH: "/usr/bin/false", WAZA_NO_UPDATE_CHECK: "1" },
+          env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),
           timeout: 10_000,
         });
         expect(process.error).toBeUndefined();
@@ -443,16 +471,18 @@ test.describe("Runner negotiation through the real Go API", () => {
     test.setTimeout(180_000);
     const helper = join(directory, "checkpoint-report");
     execFileSync("go", ["build", "-o", helper, "./web/e2e/testdata/checkpoint-report"], {
-      cwd: resolve(".."), timeout: 150_000,
+      cwd: resolve(".."), env: tripwireChildEnv(), timeout: 150_000,
     });
     const store = join(directory, "checkpoint-report-store");
     await mkdir(store);
-    const results = execFileSync(helper, [store], { cwd: resolve(".."), encoding: "utf8" })
+    const results = execFileSync(helper, [store], {
+      cwd: resolve(".."), env: tripwireChildEnv(), encoding: "utf8",
+    })
       .trim().split("\n").map((line) => JSON.parse(line));
     expect(results.map((result) => result.status)).toEqual(["completed", "reused"]);
     const reader = page.getByRole("region", { name: "Checkpoint result reader" });
     const native = (value: unknown) => spawnSync(helper, ["validate"], {
-      input: JSON.stringify(value), encoding: "utf8",
+      input: JSON.stringify(value), env: tripwireChildEnv(), encoding: "utf8",
     });
     const posted: string[] = [];
     page.on("request", (request) => {
@@ -526,7 +556,9 @@ test.describe("Runner negotiation through the real Go API", () => {
       for (const [name, mutatedReport, expected] of differential) {
         if (name !== "canonical") expect(mutatedReport, name).not.toBe(reportWire);
         const mutatedWire = resultWire.replace(reportWire, mutatedReport);
-        const checked = spawnSync(helper, ["validate"], { input: mutatedWire, encoding: "utf8" });
+        const checked = spawnSync(helper, ["validate"], {
+          input: mutatedWire, env: tripwireChildEnv(), encoding: "utf8",
+        });
         expect(checked.status, `${name}: ${checked.stderr}`).toBe(expected === "rejected" ? 1 : 0);
         await reader.getByLabel("Checkpoint result JSON").fill(mutatedWire);
         await reader.getByRole("button", { name: "Parse checkpoint result" }).click();
@@ -623,11 +655,13 @@ test.describe("Runner negotiation through the real Go API", () => {
     test.setTimeout(180_000);
     const helper = join(directory, "checkpoint-timestamps");
     execFileSync("go", ["build", "-o", helper, "./web/e2e/testdata/checkpoint-report"], {
-      cwd: resolve(".."), timeout: 150_000,
+      cwd: resolve(".."), env: tripwireChildEnv(), timeout: 150_000,
     });
     const store = join(directory, "checkpoint-timestamp-store");
     await mkdir(store);
-    const [, reused] = execFileSync(helper, [store], { cwd: resolve(".."), encoding: "utf8" })
+    const [, reused] = execFileSync(helper, [store], {
+      cwd: resolve(".."), env: tripwireChildEnv(), encoding: "utf8",
+    })
       .trim().split("\n").map((line) => JSON.parse(line));
     delete reused.submission.report;
     const rejected = structuredClone(reused);
@@ -648,7 +682,7 @@ test.describe("Runner negotiation through the real Go API", () => {
     );
     const reader = page.getByRole("region", { name: "Checkpoint result reader" });
     const native = (result: unknown) => spawnSync(helper, ["validate"], {
-      input: JSON.stringify(result), encoding: "utf8",
+      input: JSON.stringify(result), env: tripwireChildEnv(), encoding: "utf8",
     });
     const valid = [
       "0001-01-01T00:00:00Z", "2000-02-29T23:59:59Z", "2400-02-29T12:34:56.1Z",
@@ -762,7 +796,7 @@ test.describe("Runner negotiation through the real Go API", () => {
         try {
           result = spawnSync(binary, ["runner", action], {
             cwd: directory, input: JSON.stringify(vector.request), encoding: "utf8",
-            env: { ...process.env, COPILOT_CLI_PATH: "/usr/bin/false", WAZA_NO_UPDATE_CHECK: "1" },
+            env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),
             stdio: ["pipe", file, "pipe"], timeout: 10_000,
           });
         } finally {
@@ -781,9 +815,11 @@ test.describe("Runner negotiation through the real Go API", () => {
   test("embedded Lab inspects actual CLI publication, unknown markers, conflicts and corruption", async ({ page }) => {
     const store = join(directory, "results", ".waza-artifacts");
     await mkdir(store, { mode: 0o700 });
-    const env = { ...process.env, COPILOT_CLI_PATH: "/usr/bin/false", WAZA_NO_UPDATE_CHECK: "1" };
     const executed = spawnSync(binary, ["runner", "run"], {
-      cwd: directory, input: JSON.stringify(unitExample), env, timeout: 10_000,
+      cwd: directory,
+      input: JSON.stringify(unitExample),
+      env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),
+      timeout: 10_000,
     });
     expect(executed.error).toBeUndefined();
     expect(executed.status).toBe(0);
@@ -794,7 +830,9 @@ test.describe("Runner negotiation through the real Go API", () => {
     await writeFile(terminalPath, executed.stdout, { flag: "wx", mode: 0o600 });
     await copyFile(new URL("../../internal/artifactmanifest/testdata/publication-manifest.json", import.meta.url), manifestPath);
     const artifact = (...args: string[]) => execFileSync(binary, ["artifact", ...args, "--store", store], {
-      cwd: directory, env, timeout: 10_000,
+      cwd: directory,
+      env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),
+      timeout: 10_000,
     });
     const declaration = artifact("create", manifestPath);
     const created: { manifest_sha256: string; publication: string } = JSON.parse(declaration.toString("utf8"));
@@ -836,7 +874,10 @@ test.describe("Runner negotiation through the real Go API", () => {
     await inspect("unfinalized", "failed", 404, "missing");
     await expect(receipt).toContainText("missing_object: terminal.json:");
     const incomplete = spawnSync(binary, ["artifact", "finalize", digest, "--store", store], {
-      cwd: directory, env, encoding: "utf8", timeout: 10_000,
+      cwd: directory,
+      env: tripwireChildEnv({ WAZA_NO_UPDATE_CHECK: "1" }),
+      encoding: "utf8",
+      timeout: 10_000,
     });
     expect(incomplete.error).toBeUndefined();
     expect(incomplete.status).toBe(2);
@@ -1023,33 +1064,44 @@ test.describe("Runner negotiation through the real Go API", () => {
   }
 
   test("Copilot profile validates offline and reports guarded native startup without inference", async ({ page, request }) => {
-    // Native execution must reach the actual same-origin server, not the
-    // preview proxy used by mock-only controls.
-    await page.unroute("**/api/v1/runner/**");
-    await page.goto(`${base}/#/lab/runner`);
-    const captured = JSON.parse(readFileSync(new URL("../../examples/runner/copilot-unit.json", import.meta.url), "utf8"));
-    const admitted = await request.post(`${base}/api/v1/runner/validate`, { data: captured });
-    const report = await admitted.json();
-    expect(report.status).toBe("ready");
-    expect(report.engine_calls).toBe(0);
-    expect(report.adjacent_work_selected).toBe(false);
-    expect(report.resolved).toEqual(captured.selection);
-    const input = page.getByRole("textbox", { name: "Exact work request (JSON)" });
-    await input.fill(JSON.stringify({ ...captured, allow_paid_execution: false }));
-    await page.getByRole("button", { name: "Run selected unit", exact: true }).click();
-    const terminal = page.getByRole("status", { name: "Terminal result" });
-    await expect(terminal).toContainText("invalid_input");
-    await expect(terminal).toContainText("allow_paid_execution: true");
-    await input.fill(JSON.stringify(captured));
-    await page.getByRole("button", { name: "Validate selection" }).click();
-    const selection = page.getByRole("status", { name: "Selection validation result" });
-    await expect(selection).toContainText("Valid selection (not executed)");
-    await expect(selection).toContainText("shard-a / selected / trial 2 / attempt 2");
-    await page.getByRole("button", { name: "Run selected unit", exact: true }).click();
-    await expect(terminal).toContainText("infrastructure_failure");
-    await expect(terminal).toContainText("initialize/start_failed");
-    await expect(terminal).toContainText(report.identity.attempt);
-    await expect(terminal.getByRole("list", { name: "Observed grader verdicts" })).toHaveCount(0);
+    await assertStartupRejectingCopilotCLI();
+    const startupServer = await startServer(startupRejectingChildEnv({
+      ENABLE_COPILOT_TESTS: "false",
+      ENABLE_COPILOT_SDK_TESTS: "false",
+      ENABLE_LIVE_COPILOT_TESTS: "false",
+      WAZA_NO_UPDATE_CHECK: "1",
+    }), join(directory, "startup-results"), request);
+    try {
+      // Native execution must reach the actual same-origin server, not the
+      // preview proxy used by mock-only controls.
+      await page.unroute("**/api/v1/runner/**");
+      await page.goto(`${startupServer.base}/#/lab/runner`);
+      const captured = JSON.parse(readFileSync(new URL("../../examples/runner/copilot-unit.json", import.meta.url), "utf8"));
+      const admitted = await request.post(`${startupServer.base}/api/v1/runner/validate`, { data: captured });
+      const report = await admitted.json();
+      expect(report.status).toBe("ready");
+      expect(report.engine_calls).toBe(0);
+      expect(report.adjacent_work_selected).toBe(false);
+      expect(report.resolved).toEqual(captured.selection);
+      const input = page.getByRole("textbox", { name: "Exact work request (JSON)" });
+      await input.fill(JSON.stringify({ ...captured, allow_paid_execution: false }));
+      await page.getByRole("button", { name: "Run selected unit", exact: true }).click();
+      const terminal = page.getByRole("status", { name: "Terminal result" });
+      await expect(terminal).toContainText("invalid_input");
+      await expect(terminal).toContainText("allow_paid_execution: true");
+      await input.fill(JSON.stringify(captured));
+      await page.getByRole("button", { name: "Validate selection" }).click();
+      const selection = page.getByRole("status", { name: "Selection validation result" });
+      await expect(selection).toContainText("Valid selection (not executed)");
+      await expect(selection).toContainText("shard-a / selected / trial 2 / attempt 2");
+      await page.getByRole("button", { name: "Run selected unit", exact: true }).click();
+      await expect(terminal).toContainText("infrastructure_failure");
+      await expect(terminal).toContainText("initialize/start_failed");
+      await expect(terminal).toContainText(report.identity.attempt);
+      await expect(terminal.getByRole("list", { name: "Observed grader verdicts" })).toHaveCount(0);
+    } finally {
+      await startupServer.stop();
+    }
   });
 
   test("native HTTP trust rejection is produced by the real server and preserved by Lab export", async ({ page, request }) => {

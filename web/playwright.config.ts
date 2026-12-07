@@ -25,7 +25,7 @@ export default defineConfig({
   webServer: {
     command: `npm run preview -- --port ${port}`,
     port,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: !process.env.CI && !process.env.WAZA_RELEASE_MEDIA_DIR,
   },
 
   projects: [
