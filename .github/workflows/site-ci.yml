@@ -29,13 +29,7 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
-      - 'web/package.json'
-      - 'web/package-lock.json'
-      - 'web/playwright.config.ts'
-      - 'web/e2e/screenshots.spec.ts'
-      - 'web/e2e/release-screenshots.spec.ts'
-      - 'web/e2e/release-media.spec.ts'
-      - 'web/e2e/runner-negotiation.spec.ts'
+      - 'web/**'
       - '.github/workflows/site-ci.yml'
       - '.github/workflows/web-ci.yml'
       - '.github/workflows/docker-ci.yml'
@@ -236,6 +230,9 @@ jobs:
           receipt_dir="$RUNNER_TEMP/pr-completeness-receipt"
           mkdir -p "$receipt_dir"
           printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$RUNNER_TEMP/pr-completeness-plan/plan.json" site site \
+            "$receipt_dir/steps.json"
           node - "$receipt_dir/browser.json" <<'NODE'
           const fs = require('node:fs');
           const read = (name) => JSON.parse(fs.readFileSync(`site/test-results/${name}`, 'utf8'));
@@ -330,6 +327,9 @@ jobs:
           receipt_dir="$RUNNER_TEMP/pr-completeness-receipt"
           mkdir -p "$receipt_dir"
           printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$RUNNER_TEMP/pr-completeness-plan/plan.json" examples examples \
+            "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs receipt \
             "$RUNNER_TEMP/pr-completeness-plan/plan.json" examples examples \
             "$receipt_dir/steps.json" > "$receipt_dir/receipt.json"

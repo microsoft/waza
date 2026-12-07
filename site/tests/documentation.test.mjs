@@ -373,10 +373,10 @@ test('hosted dashboard CI explicitly selects the screenshot journey and verifies
   assert.match(smoke, /playwright test e2e\/release-media\.spec\.ts --project=chromium --retries=0 --workers=1/);
   const grep = smoke.match(/--grep '([^']+)'/)?.[1];
   assert.ok(grep, 'release-media smoke must expose its production selector');
-  const selected = new RegExp(grep);
   const screenshotTitle = 'screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence';
-  const combined = (title) => `[chromium] › e2e/release-media.spec.ts:190:1 › ${title}`;
-  assert.equal(selected.test(combined(screenshotTitle)), true);
+  const combined = (file, title) => ['', 'chromium', file, title].join(' ');
+  const selects = (file, title) => new RegExp(grep, 'gi').test(combined(file, title));
+  assert.equal(selects('release-media.spec.ts', screenshotTitle), true);
   for (const title of [
     'video: retries, lineage and lifecycle',
     'video: checkpoint resume',
@@ -385,8 +385,13 @@ test('hosted dashboard CI explicitly selects the screenshot journey and verifies
     `near-miss ${screenshotTitle}`,
     `prefix ${screenshotTitle}`,
   ]) {
-    assert.equal(selected.test(combined(title)), false, title);
+    assert.equal(selects('release-media.spec.ts', title), false, title);
   }
+  assert.equal(selects('release-media-near-miss.spec.ts', screenshotTitle), false,
+    'same title in a near-miss file is rejected');
+  const oldGrep = '(^| › )screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence$';
+  assert.equal(new RegExp(oldGrep, 'gi').test(combined('release-media.spec.ts', screenshotTitle)), false,
+    'old separator-based grep must select zero real Playwright inputs');
   assert.match(smoke, /--output="\$\{\{ runner\.temp \}\}\/dashboard-release-media-test-results"/);
   assert.match(smoke, /pr-completeness\.cjs verify-browser dashboard release_media "\$RUNNER_TEMP\/dashboard-release-media-report\.json"/);
   assert.doesNotMatch(smoke, /npm run release:media|docs\/images|site\/public\/images/);
@@ -527,17 +532,34 @@ test('dashboard media guard discovery rejects removal from either production sel
   for (const [lineEnding, workflow] of lineEndingVariants(read('.github/workflows/site-ci.yml'))) {
     assertSiteDiscovery(workflow, dashboardMediaInputs);
     const normalized = workflow.replace(/\r\n?/g, '\n');
+    const push = normalized.match(/^  push:\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
     const site = normalized.match(/^            site:\n([\s\S]*?)(?=^            examples:)/m)?.[1];
-    assert.ok(site, `${lineEnding}: PR site filter must exist`);
+    assert.ok(push && site, `${lineEnding}: production site selectors must exist`);
     assert.doesNotMatch(site, /'web\/\*\*'/, 'unrelated dashboard changes must not select Site guards');
     for (const input of dashboardMediaInputs) {
+      const pushSelector = input.startsWith('web/') ? 'web/**' : input;
       for (const [selector, line, diagnostic] of [
         ['PR site filter', `              - '${input}'\n`, /PR site filter excludes documentation input/],
-        ['main push', `      - '${input}'\n`,
+        ['main push', `      - '${pushSelector}'\n`,
           /main push gate excludes documentation input/],
       ]) {
         const message = `${lineEnding}: ${input}: ${selector}`;
         const mutated = replaceWorkflowText(workflow, line, '', `${message} mutation must remove the actual selector`);
+        const mutatedNormalized = mutated.replace(/\r\n?/g, '\n');
+        const mutatedPush = mutatedNormalized.match(/^  push:\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
+        const mutatedSite = mutatedNormalized.match(/^            site:\n([\s\S]*?)(?=^            examples:)/m)?.[1];
+        assert.ok(mutatedPush && mutatedSite, `${message}: selector blocks must remain intact`);
+        if (selector === 'PR site filter') {
+          assert.match(mutatedPush, new RegExp(`^      - '${pushSelector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'$`, 'm'),
+            `${message}: push selector must remain intact`);
+          assert.doesNotMatch(mutatedSite, new RegExp(`^\\s+- '${input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'$`, 'm'),
+            `${message}: exact PR leaf must be removed`);
+        } else {
+          assert.match(mutatedSite, new RegExp(`^\\s+- '${input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'$`, 'm'),
+            `${message}: exact PR leaf must remain intact`);
+          assert.doesNotMatch(mutatedPush, new RegExp(`^      - '${pushSelector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'$`, 'm'),
+            `${message}: push selector must be removed`);
+        }
         assert.throws(() => assertSiteDiscovery(mutated, [input]), diagnostic, message);
       }
     }

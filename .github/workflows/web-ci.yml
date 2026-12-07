@@ -121,14 +121,22 @@ jobs:
           cache: ${{ env.CI_EVIDENCE_COLD_REQUESTED != 'true' }}
           cache-dependency-path: go.sum
 
-      - name: Install and prove rejecting runtime guard
-        id: guard
-        if: steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''
-        run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"
-
       - name: Observe initially empty isolated stores
         if: env.CI_EVIDENCE_COLD_REQUESTED == 'true' && (steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != '')
         run: node .github/scripts/ci-evidence-cache.cjs prepare go-npm web
+
+      - name: Install and prove rejecting runtime guard
+        id: guard
+        if: steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''
+        run: |
+          offline_env="$(bash .github/scripts/go_offline_env.sh)"
+          printf '%s\n' "$offline_env" >> "$GITHUB_ENV"
+          copilot_cli_path="$(printf '%s\n' "$offline_env" | sed -n 's/^COPILOT_CLI_PATH=//p')"
+          if [ -z "$copilot_cli_path" ]; then
+            echo "Rejecting Copilot runtime guard path was unavailable." >&2
+            exit 1
+          fi
+          printf 'WAZA_E2E_REJECTING_COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         id: install
@@ -196,12 +204,26 @@ jobs:
       - name: Reject dashboard Copilot runtime launches
         id: no_launch
         if: always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''
+        env:
+          RUNTIME_GUARD_OUTCOME: ${{ steps.guard.outcome }}
         run: |
+          if [ "$RUNTIME_GUARD_OUTCOME" != success ]; then
+            echo "Dashboard rejecting runtime guard did not complete successfully: $RUNTIME_GUARD_OUTCOME." >&2
+            exit 1
+          fi
           if [ -z "${COPILOT_CLI_PATH:-}" ]; then
             echo "Dashboard rejecting runtime guard was unavailable." >&2
             exit 1
           fi
-          if [ -e "$COPILOT_CLI_PATH.invoked" ]; then
+          if [ ! -f "$COPILOT_CLI_PATH" ]; then
+            echo "Dashboard rejecting runtime guard path is missing: $COPILOT_CLI_PATH." >&2
+            exit 1
+          fi
+          if [ ! -x "$COPILOT_CLI_PATH" ]; then
+            echo "Dashboard rejecting runtime guard path is not executable: $COPILOT_CLI_PATH." >&2
+            exit 1
+          fi
+          if [ -e "${COPILOT_CLI_PATH}.invoked" ]; then
             echo "Dashboard Playwright fixtures attempted to launch the Copilot runtime." >&2
             exit 1
           fi
@@ -248,6 +270,9 @@ jobs:
           receipt_dir="$RUNNER_TEMP/pr-completeness-receipt"
           mkdir -p "$receipt_dir"
           printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$RUNNER_TEMP/pr-completeness-plan/plan.json" dashboard dashboard \
+            "$receipt_dir/steps.json"
           node - "$receipt_dir/browser.json" <<'NODE'
           const fs = require('node:fs');
           const browser = JSON.parse(fs.readFileSync('web/.ci-evidence-report.json', 'utf8'));

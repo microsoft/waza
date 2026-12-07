@@ -311,7 +311,7 @@ test('dashboard capture inputs retain dashboard-only applicability and producer 
   assert.equal(oldSelected.length, 0, 'old separator-based grep must be a non-vacuous zero-selection control');
 });
 
-test('release-media spec retains exact Site filter and main-push parity across line endings', () => {
+test('release-media spec retains an exact Site filter and broad main-push coverage across line endings', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../..', '.github/workflows/site-ci.yml'), 'utf8')
     .replace(/\r\n/g, '\n');
   const patterns = (block) => [...block.matchAll(/^[ \t]+- '([^'\r\n]+)'\r?$/gm)].map((match) => match[1]);
@@ -324,23 +324,27 @@ test('release-media spec retains exact Site filter and main-push parity across l
     const push = workflow.match(/^  push:\r?\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
     const site = workflow.match(/^            site:\r?\n((?:              - '[^'\r\n]+'\r?\n)+)/m)?.[1];
     assert.ok(push && site, `${name} Site push and filter must exist`);
-    for (const [kind, values] of [['push', patterns(push)], ['filter', patterns(site)]]) {
-      assert.equal(values.some(matches('web/e2e/release-media.spec.ts')), true, `${name} ${kind} exact input`);
-      assert.equal(values.some(matches('web/e2e/release-media-near-miss.spec.ts')), false, `${name} ${kind} near miss`);
-    }
-    const withoutExact = workflow.replace(
+    const pushPatterns = patterns(push);
+    const filterPatterns = patterns(site);
+    assert.equal(pushPatterns.some(matches('web/e2e/release-media.spec.ts')), true, `${name} push exact input`);
+    assert.equal(pushPatterns.some(matches('web/e2e/release-media-near-miss.spec.ts')), true,
+      `${name} push broad dashboard source input`);
+    assert.equal(pushPatterns.some(matches('web/src/App.tsx')), true, `${name} push dashboard source input`);
+    assert.equal(filterPatterns.some(matches('web/e2e/release-media.spec.ts')), true, `${name} filter exact input`);
+    assert.equal(filterPatterns.some(matches('web/e2e/release-media-near-miss.spec.ts')), false,
+      `${name} filter near miss`);
+    assert.equal(filterPatterns.some(matches('web/src/App.tsx')), false, `${name} filter dashboard source near miss`);
+    const withoutBroadPush = workflow.replace(/^      - 'web\/\*\*'\r?\n/m, '');
+    const pushWithoutBroad = withoutBroadPush.match(/^  push:\r?\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
+    assert.equal(patterns(pushWithoutBroad).some(matches('web/src/App.tsx')), false,
+      `${name} push broad-pattern mutation must remove dashboard source selection`);
+    const withoutExactFilter = workflow.replace(
       /^[ \t]+- 'web\/e2e\/release-media\.spec\.ts'\r?\n/gm, '');
-    const pushWithoutExact = withoutExact.match(/^  push:\r?\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
-    const filterWithoutExact = withoutExact.match(/^            site:\r?\n((?:              - '[^'\r\n]+'\r?\n)+)/m)?.[1];
-    assert.equal(patterns(pushWithoutExact).some(matches('web/e2e/release-media.spec.ts')), false,
-      `${name} push mutation must remove exact selection`);
+    const filterWithoutExact = withoutExactFilter.match(/^            site:\r?\n((?:              - '[^'\r\n]+'\r?\n)+)/m)?.[1];
     assert.equal(patterns(filterWithoutExact).some(matches('web/e2e/release-media.spec.ts')), false,
       `${name} filter mutation must remove exact selection`);
     const broad = workflow.replace(/^([ \t]+)- 'web\/package\.json'(\r?\n)/gm, "$1- 'web/**'$2");
-    const broadPush = broad.match(/^  push:\r?\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
     const broadFilter = broad.match(/^            site:\r?\n((?:              - '[^'\r\n]+'\r?\n)+)/m)?.[1];
-    assert.equal(patterns(broadPush).some(matches('web/e2e/release-media-near-miss.spec.ts')), true,
-      `${name} broad push mutation control must be non-vacuous`);
     assert.equal(patterns(broadFilter).some(matches('web/e2e/release-media-near-miss.spec.ts')), true,
       `${name} broad mutation control must be non-vacuous`);
   }
@@ -651,6 +655,19 @@ test('receipt capture strips unrelated outputs and browser logs rather than reta
   assert.equal(retryReceipt.artifact_name, receiptArtifactName({ ...source, run_attempt: '2' }, 'dashboard', 'dashboard'));
   delete steps.tests;
   assert.throws(() => captureReceipt(control.plan, 'dashboard', 'dashboard', steps, source.tested_sha, reports, source));
+  steps.tests = { outcome: 'skipped', conclusion: 'skipped' };
+  let reportAccessed = false;
+  const unavailableReports = new Proxy({}, {
+    get() {
+      reportAccessed = true;
+      throw new Error('browser reports must not be read after a required step failed');
+    },
+  });
+  assert.throws(
+    () => captureReceipt(control.plan, 'dashboard', 'dashboard', steps, source.tested_sha, unavailableReports, source),
+    /Required step tests did not succeed/,
+  );
+  assert.equal(reportAccessed, false, 'receipt step outcomes must fail before report access');
 
   const windows = control.receipts.find((receipt) => receipt.family === 'go' && receipt.unit === 'windows');
   const windowsSteps = structuredClone(windows.steps);
@@ -879,6 +896,11 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
   steps.checkout.outputs = { commit: tested };
   fs.writeFileSync(stepsPath, JSON.stringify(steps));
   const capture = (extra = {}) => spawnSync(process.execPath, [cli, 'receipt', planPath, 'go', 'lint', stepsPath], { cwd: directory, env: { ...env, ...extra }, encoding: 'utf8' });
+  const checkSteps = () => spawnSync(process.execPath, [cli, 'check-steps', planPath, 'go', 'lint', stepsPath],
+    { cwd: directory, env, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(checkSteps().stdout), {
+    family: 'go', unit: 'lint', required_steps_succeeded: true,
+  });
   const captured = capture();
   assert.equal(captured.status, 0, captured.stderr);
   assert.equal(JSON.parse(captured.stdout).tested_sha, tested);
@@ -948,6 +970,10 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
   assert.equal(capture().status, 0, 'source-negative controls must retain successful steps');
   steps.lint.outcome = 'skipped';
   fs.writeFileSync(stepsPath, JSON.stringify(steps));
+  const rejectedCheck = checkSteps();
+  assert.equal(rejectedCheck.status, 1);
+  assert.equal(rejectedCheck.stdout, '');
+  assert.match(rejectedCheck.stderr, /Required step lint did not succeed.*outcome=skipped/);
   const rejected = capture();
   assert.equal(rejected.status, 1);
   assert.equal(rejected.stdout, '');

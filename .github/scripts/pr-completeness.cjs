@@ -281,9 +281,8 @@ function receiptArtifactName(source, family, unit) {
   return `pr-completeness-receipt-${family}-${unit}-${source.run_id}-${source.run_attempt}`;
 }
 
-function captureReceipt(plan, family, unit, steps, testedSHA, reports, observedSource) {
+function validateReceiptSteps(plan, family, unit, steps) {
   const selected = validatePlan(plan);
-  sameSourceFromEarlierAttempt(observedSource, plan.source);
   requireValue(typeof family === 'string' && Object.hasOwn(contracts, family) &&
     typeof unit === 'string' && Object.hasOwn(contracts[family].units, unit) &&
     selected[family] === true, 'Unknown or inapplicable receipt unit');
@@ -291,9 +290,17 @@ function captureReceipt(plan, family, unit, steps, testedSHA, reports, observedS
   const outcomes = {};
   for (const key of contracts[family].units[unit]) {
     requireValue(record(steps[key]), `Missing command ${key}`);
+    requireValue(steps[key].outcome === 'success' && steps[key].conclusion === 'success',
+      `Required step ${key} did not succeed (outcome=${steps[key].outcome || 'missing'}, conclusion=${steps[key].conclusion || 'missing'})`);
     outcomes[key] = { outcome: steps[key].outcome, conclusion: steps[key].conclusion };
     if (key === 'checkout') outcomes[key].outputs = { commit: steps[key].outputs?.commit };
   }
+  return outcomes;
+}
+
+function captureReceipt(plan, family, unit, steps, testedSHA, reports, observedSource) {
+  sameSourceFromEarlierAttempt(observedSource, plan.source);
+  const outcomes = validateReceiptSteps(plan, family, unit, steps);
   const receipt = {
     kind: 'waza.pr-completeness-receipt', schema: 1, family, unit,
     artifact_name: receiptArtifactName(observedSource, family, unit),
@@ -452,12 +459,18 @@ function main(args) {
     const observed = invocationPlan(plan, readJSON(process.env.GITHUB_EVENT_PATH), process.env, process.cwd(), true);
     return captureReceipt(plan, args[2], args[3], readJSON(args[4]), observed.source.tested_sha, args[5] === undefined ? undefined : readJSON(args[5]), observed.source);
   }
+  if (args[0] === 'check-steps' && args.length === 5) {
+    const plan = readJSON(args[1]);
+    invocationPlan(plan, readJSON(process.env.GITHUB_EVENT_PATH), process.env, process.cwd(), true);
+    validateReceiptSteps(plan, args[2], args[3], readJSON(args[4]));
+    return { family: args[2], unit: args[3], required_steps_succeeded: true };
+  }
   if (args[0] === 'verify-browser' && args.length === 4) {
     requireValue(Array.isArray(browserCommands[args[1]]) && browserCommands[args[1]].includes(args[2]),
       'Unknown browser evidence command');
     return verifyBrowser(readJSON(args[3]), args[1], args[2]);
   }
-  requireValue(args[0] === 'evaluate' && args.length === 2, 'Usage: pr-completeness.cjs route | plan | outputs PLAN.json | select PLAN.json FAMILY | receipt PLAN.json FAMILY UNIT STEPS.json [BROWSER.json] | verify-browser FAMILY COMMAND REPORT.json | evaluate INPUT.json');
+  requireValue(args[0] === 'evaluate' && args.length === 2, 'Usage: pr-completeness.cjs route | plan | outputs PLAN.json | select PLAN.json FAMILY | check-steps PLAN.json FAMILY UNIT STEPS.json | receipt PLAN.json FAMILY UNIT STEPS.json [BROWSER.json] | verify-browser FAMILY COMMAND REPORT.json | evaluate INPUT.json');
   const input = readJSON(args[1]);
   const observed = invocationPlan(input.plan, readJSON(process.env.GITHUB_EVENT_PATH), process.env, process.cwd(), true);
   return evaluate(observed, input.needs, input.receipts, input.current_pr);
@@ -474,4 +487,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, eventSource, planOutputs, prEventMode, prRouting, producerTitle, receiptArtifactName, releaseMediaFile, releaseMediaTitle, runtimeInputs, validatePlan, verifyBrowser };
+module.exports = { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, eventSource, planOutputs, prEventMode, prRouting, producerTitle, receiptArtifactName, releaseMediaFile, releaseMediaTitle, runtimeInputs, validatePlan, validateReceiptSteps, verifyBrowser };

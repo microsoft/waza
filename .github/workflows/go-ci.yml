@@ -246,6 +246,9 @@ jobs:
           mkdir -p "$receipt_dir"
           printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs plan > "$receipt_dir/plan.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$receipt_dir/plan.json" go "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}" \
+            "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs receipt \
             "$receipt_dir/plan.json" go "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}" \
             "$receipt_dir/steps.json" > "$receipt_dir/receipt.json"
@@ -354,6 +357,9 @@ jobs:
           mkdir -p "$receipt_dir"
           printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs plan > "$receipt_dir/plan.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$receipt_dir/plan.json" go "linux-coverage-merge" \
+            "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs receipt \
             "$receipt_dir/plan.json" go "linux-coverage-merge" \
             "$receipt_dir/steps.json" > "$receipt_dir/receipt.json"
@@ -429,6 +435,9 @@ jobs:
           mkdir -p "$receipt_dir"
           printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs plan > "$receipt_dir/plan.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$receipt_dir/plan.json" go "linux-gate" \
+            "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs receipt \
             "$receipt_dir/plan.json" go "linux-gate" \
             "$receipt_dir/steps.json" > "$receipt_dir/receipt.json"
@@ -529,6 +538,9 @@ jobs:
           mkdir -p "$receipt_dir"
           printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs plan > "$receipt_dir/plan.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$receipt_dir/plan.json" go "lint" \
+            "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs receipt \
             "$receipt_dir/plan.json" go "lint" \
             "$receipt_dir/steps.json" > "$receipt_dir/receipt.json"

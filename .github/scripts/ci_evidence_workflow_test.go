@@ -350,19 +350,39 @@ func checkBrowserEvidence(source []byte) error {
 		return fmt.Errorf("browser requires nonexecuting discovery and one unchanged retry-disabled execution")
 	}
 	if guard.ID != "guard" || guard.If != condition || guard.ContinueOnError ||
-		guard.Run != `bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"` {
+		strings.TrimSpace(guard.Run) != `offline_env="$(bash .github/scripts/go_offline_env.sh)"
+printf '%s\n' "$offline_env" >> "$GITHUB_ENV"
+copilot_cli_path="$(printf '%s\n' "$offline_env" | sed -n 's/^COPILOT_CLI_PATH=//p')"
+if [ -z "$copilot_cli_path" ]; then
+  echo "Rejecting Copilot runtime guard path was unavailable." >&2
+  exit 1
+fi
+printf 'WAZA_E2E_REJECTING_COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"` {
 		return fmt.Errorf("dashboard fixture Go work must install and propagate the rejecting runtime guard")
 	}
 	const noLaunchCondition = "always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''"
-	const noLaunchCommand = `if [ -z "${COPILOT_CLI_PATH:-}" ]; then
+	const noLaunchCommand = `if [ "$RUNTIME_GUARD_OUTCOME" != success ]; then
+  echo "Dashboard rejecting runtime guard did not complete successfully: $RUNTIME_GUARD_OUTCOME." >&2
+  exit 1
+fi
+if [ -z "${COPILOT_CLI_PATH:-}" ]; then
   echo "Dashboard rejecting runtime guard was unavailable." >&2
   exit 1
 fi
-if [ -e "$COPILOT_CLI_PATH.invoked" ]; then
+if [ ! -f "$COPILOT_CLI_PATH" ]; then
+  echo "Dashboard rejecting runtime guard path is missing: $COPILOT_CLI_PATH." >&2
+  exit 1
+fi
+if [ ! -x "$COPILOT_CLI_PATH" ]; then
+  echo "Dashboard rejecting runtime guard path is not executable: $COPILOT_CLI_PATH." >&2
+  exit 1
+fi
+if [ -e "${COPILOT_CLI_PATH}.invoked" ]; then
   echo "Dashboard Playwright fixtures attempted to launch the Copilot runtime." >&2
   exit 1
 fi`
 	if noLaunch.ID != "no_launch" || noLaunch.If != noLaunchCondition || noLaunch.ContinueOnError ||
+		noLaunch.Env["RUNTIME_GUARD_OUTCOME"] != "${{ steps.guard.outcome }}" ||
 		strings.TrimSpace(noLaunch.Run) != noLaunchCommand {
 		return fmt.Errorf("dashboard Playwright must reject unexpected runtime launches even after failure")
 	}
@@ -451,9 +471,16 @@ fi`
 		return fmt.Errorf("browser must have one discovery, one ordinary suite execution, and one targeted smoke execution")
 	}
 	receipt := steps["Capture PR completeness receipt"]
-	if !strings.Contains(receipt.Run, "release_media = JSON.parse") ||
+	const checkSteps = `node .github/scripts/pr-completeness.cjs check-steps \
+  "$RUNNER_TEMP/pr-completeness-plan/plan.json" dashboard dashboard \
+  "$receipt_dir/steps.json"`
+	checkStepsAt := strings.Index(receipt.Run, checkSteps)
+	reportAt := strings.Index(receipt.Run, `node - "$receipt_dir/browser.json"`)
+	receiptAt := strings.Index(receipt.Run, `node .github/scripts/pr-completeness.cjs receipt`)
+	if checkStepsAt < 0 || reportAt <= checkStepsAt || receiptAt <= reportAt ||
+		!strings.Contains(receipt.Run, "release_media = JSON.parse") ||
 		!strings.Contains(receipt.Run, `JSON.stringify({ browser, release_media })`) {
-		return fmt.Errorf("dashboard receipt must retain the release-media execution report")
+		return fmt.Errorf("dashboard receipt must check required outcomes before reports and retain release-media evidence")
 	}
 	if strings.Count(string(source), "'"+".github/scripts/ci-evidence*"+"'") != 2 {
 		return fmt.Errorf("collector changes must select push and PR browser coverage")
@@ -711,8 +738,22 @@ func TestCIBrowserEvidenceWorkflowContract(t *testing.T) {
 		{"ci-evidence-dashboard-budget.cjs web/.ci-evidence-report.json", "ci-evidence-dashboard-budget.cjs /dev/null"},
 		{"id: release-media", "id: release_media"},
 		{"id: guard", "id: runtime_guard"},
-		{"      - name: Install and prove rejecting runtime guard\n        id: guard\n        if: steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''\n        run: bash .github/scripts/go_offline_env.sh >> \"$GITHUB_ENV\"\n", ""},
-		{`bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"`, `true`},
+		{`      - name: Install and prove rejecting runtime guard
+        id: guard
+        if: steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''
+        run: |
+          offline_env="$(bash .github/scripts/go_offline_env.sh)"
+          printf '%s\n' "$offline_env" >> "$GITHUB_ENV"
+          copilot_cli_path="$(printf '%s\n' "$offline_env" | sed -n 's/^COPILOT_CLI_PATH=//p')"
+          if [ -z "$copilot_cli_path" ]; then
+            echo "Rejecting Copilot runtime guard path was unavailable." >&2
+            exit 1
+          fi
+          printf 'WAZA_E2E_REJECTING_COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"
+
+`, ""},
+		{`offline_env="$(bash .github/scripts/go_offline_env.sh)"`, `true`},
+		{`printf 'WAZA_E2E_REJECTING_COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"`, `printf 'COPILOT_CLI_PATH=%s\n' "$copilot_cli_path" >> "$GITHUB_ENV"`},
 		{"      - name: Install and prove rejecting runtime guard\n", "      - name: Install and prove rejecting runtime guard\n        continue-on-error: true\n"},
 		{"id: no_launch", "id: no_launch_after_smoke"},
 		{"      - name: Reject dashboard Copilot runtime launches\n        id: no_launch\n        if: always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''\n", ""},
@@ -720,7 +761,12 @@ func TestCIBrowserEvidenceWorkflowContract(t *testing.T) {
 		{"      - name: Smoke release-media screenshot journey\n", "      - name: Smoke release-media screenshot journey\n        continue-on-error: true\n"},
 		{"if: always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''", "if: steps.release-media.outcome == 'success'"},
 		{"if: always() && steps.guard.outcome != 'skipped' && steps.guard.outcome != ''", "if: always() && steps.release-media.outcome != 'skipped' && steps.release-media.outcome != ''"},
-		{`"$COPILOT_CLI_PATH.invoked"`, `"$RUNNER_TEMP/dashboard-no-launch" `},
+		{`"${COPILOT_CLI_PATH}.invoked"`, `"$RUNNER_TEMP/dashboard-no-launch"`},
+		{"RUNTIME_GUARD_OUTCOME: ${{ steps.guard.outcome }}", "RUNTIME_GUARD_OUTCOME: success"},
+		{`if [ "$RUNTIME_GUARD_OUTCOME" != success ]; then`, `if [ "$RUNTIME_GUARD_OUTCOME" = failure ]; then`},
+		{`if [ ! -f "$COPILOT_CLI_PATH" ]; then`, `if [ -f "$COPILOT_CLI_PATH" ]; then`},
+		{`if [ ! -x "$COPILOT_CLI_PATH" ]; then`, `if [ -x "$COPILOT_CLI_PATH" ]; then`},
+		{"node .github/scripts/pr-completeness.cjs check-steps", "true # check-steps disabled"},
 		{"--grep '(^| )release-media\\.spec\\.ts screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence$'", "--grep '^screenshots:'"},
 		{"--grep '(^| )release-media\\.spec\\.ts screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence$'", "--grep 'release-media.* screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence$'"},
 		{`verify-browser dashboard release_media "$RUNNER_TEMP/dashboard-release-media-report.json"`, `verify-browser dashboard browser "$RUNNER_TEMP/dashboard-release-media-report.json"`},
@@ -737,6 +783,153 @@ func TestCIBrowserEvidenceWorkflowContract(t *testing.T) {
 				if checkBrowserEvidence(changed) == nil {
 					t.Fatalf("browser workflow mutation admitted: %s", mutation[0])
 				}
+			}
+		})
+	}
+}
+
+func checkDashboardRuntimeGuardInheritance(source map[string][]byte) error {
+	helper, ok := source["rejecting-copilot-cli.ts"]
+	if !ok ||
+		bytes.Count(helper, []byte("const dedicatedPath = process.env.WAZA_E2E_REJECTING_COPILOT_CLI_PATH;")) != 1 ||
+		bytes.Count(helper, []byte(`export const rejectingCopilotCLIPath = dedicatedPath ?? "/usr/bin/false";`)) != 1 ||
+		bytes.Count(helper, []byte("export async function assertRejectingCopilotCLI(): Promise<void>")) != 1 ||
+		bytes.Count(helper, []byte("if (dedicatedPath !== undefined)")) != 1 ||
+		bytes.Count(helper, []byte(`const fallback = spawn("/usr/bin/false");`)) != 1 ||
+		bytes.Contains(helper, []byte("process.env.COPILOT_CLI_PATH")) {
+		return fmt.Errorf("rejecting Copilot helper must assert a dedicated guard without executing it and prove only the standalone fallback")
+	}
+	execution := regexp.MustCompile(`\b(?:exec|execFile|fork|spawn)(?:Sync)?\s*\(\s*(?:dedicatedPath|rejectingCopilotCLIPath)\b`)
+	if execution.Match(helper) {
+		return fmt.Errorf("rejecting Copilot helper must not execute the dedicated runtime guard")
+	}
+	guard := regexp.MustCompile(`COPILOT_CLI_PATH:\s*rejectingCopilotCLIPath`)
+	for file, expected := range map[string]int{
+		"aggregate-production.spec.ts": 1,
+		"runner-negotiation.spec.ts":   4,
+	} {
+		production := source[file]
+		if bytes.Contains(production, []byte("process.env.COPILOT_CLI_PATH")) ||
+			!bytes.Contains(production, []byte(`rejectingCopilotCLIPath } from "./rejecting-copilot-cli";`)) {
+			return fmt.Errorf("%s must use the shared dedicated rejecting runtime helper", file)
+		}
+		if execution.Match(production) {
+			return fmt.Errorf("%s must not execute the dedicated rejecting runtime guard", file)
+		}
+		count := len(guard.FindAll(production, -1))
+		if count != expected {
+			return fmt.Errorf("%s has %d dedicated runtime guards; want %d", file, count, expected)
+		}
+	}
+	if !bytes.Contains(source["runner-negotiation.spec.ts"], []byte("assertRejectingCopilotCLI, rejectingCopilotCLIPath")) ||
+		bytes.Count(source["runner-negotiation.spec.ts"], []byte("await assertRejectingCopilotCLI();")) != 1 {
+		return fmt.Errorf("runner negotiation rejection proof must use the shared rejecting runtime assertion")
+	}
+	return nil
+}
+
+func TestDashboardRuntimeGuardInheritance(t *testing.T) {
+	files := map[string][]byte{}
+	for _, name := range []string{"rejecting-copilot-cli.ts", "aggregate-production.spec.ts", "runner-negotiation.spec.ts"} {
+		source, err := os.ReadFile(filepath.Join("..", "..", "web", "e2e", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = source
+	}
+	if err := checkDashboardRuntimeGuardInheritance(files); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutation := range []struct{ file, old, replacement, name string }{
+		{"rejecting-copilot-cli.ts", `process.env.WAZA_E2E_REJECTING_COPILOT_CLI_PATH`, `process.env.COPILOT_CLI_PATH`, "ambient-only-helper"},
+		{"rejecting-copilot-cli.ts", `const fallback = spawn("/usr/bin/false");`, `const fallback = spawn(rejectingCopilotCLIPath);`, "dedicated-guard-execution"},
+		{"aggregate-production.spec.ts", `COPILOT_CLI_PATH: rejectingCopilotCLIPath`, `COPILOT_CLI_PATH: process.env.COPILOT_CLI_PATH ?? "/usr/bin/false"`, "aggregate-ambient-override"},
+		{"runner-negotiation.spec.ts", `COPILOT_CLI_PATH: rejectingCopilotCLIPath`, `COPILOT_CLI_PATH: globalThis.process.env.COPILOT_CLI_PATH ?? "/usr/bin/false"`, "runner-ambient-override"},
+		{"runner-negotiation.spec.ts", `await assertRejectingCopilotCLI();`, `const guard = spawn(rejectingCopilotCLIPath);`, "dedicated-guard-execution"},
+	} {
+		changed := bytes.Replace(files[mutation.file], []byte(mutation.old), []byte(mutation.replacement), 1)
+		if bytes.Equal(changed, files[mutation.file]) {
+			t.Fatalf("%s mutation did not alter production source: %s", mutation.file, mutation.old)
+		}
+		mutated := map[string][]byte{}
+		for key, value := range files {
+			mutated[key] = value
+		}
+		mutated[mutation.file] = changed
+		if checkDashboardRuntimeGuardInheritance(mutated) == nil {
+			t.Fatalf("%s admitted forbidden ambient runtime guard mutation: %s", mutation.file, mutation.name)
+		}
+	}
+}
+
+func TestDashboardNoLaunchGuardShell(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "workflows", "web-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(source, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	command := releaseSteps(workflow.Jobs["build"])["Reject dashboard Copilot runtime launches"].Run
+	dir, err := os.MkdirTemp(".", ".dashboard-no-launch-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove guard control: %v", err)
+		}
+	})
+	guard, err := filepath.Abs(filepath.Join(dir, "offline-copilot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard = filepath.ToSlash(guard)
+	writeGuard := func(path string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("#!/usr/bin/env bash\nexit 97\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeGuard(guard, 0o700)
+	run := func(path, outcome string) (string, error) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", command)
+		cmd.Env = append(os.Environ(), "COPILOT_CLI_PATH="+path, "RUNTIME_GUARD_OUTCOME="+outcome)
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+	if output, err := run(guard, "success"); err != nil {
+		t.Fatalf("valid rejecting guard failed: %v\n%s", err, output)
+	}
+	cases := []struct {
+		name, path, outcome, diagnostic string
+	}{
+		{"guard-failed", guard, "failure", "did not complete successfully"},
+		{"empty-path", "", "success", "was unavailable"},
+		{"missing-path", guard + "-missing", "success", "path is missing"},
+		{"invoked-marker", guard, "success", "attempted to launch"},
+	}
+	nonExecutable := guard + "-read-only"
+	writeGuard(nonExecutable, 0o600)
+	modeControl := exec.CommandContext(t.Context(), "bash", "-c", `test -x "$1"`, "bash", nonExecutable)
+	if err := modeControl.Run(); err != nil {
+		cases = append(cases, struct {
+			name, path, outcome, diagnostic string
+		}{"non-executable-path", nonExecutable, "success", "path is not executable"})
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if test.name == "invoked-marker" {
+				if err := os.WriteFile(test.path+".invoked", []byte("invoked"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Remove(test.path + ".invoked") })
+			}
+			output, err := run(test.path, test.outcome)
+			if err == nil || !strings.Contains(output, test.diagnostic) {
+				t.Fatalf("%s guard control error=%v, output=%q", test.name, err, output)
 			}
 		})
 	}

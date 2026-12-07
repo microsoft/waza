@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,9 +38,7 @@ var sitePushPaths = []string{
 	"site/**", "docs/**", "examples/interop/**", "examples/harbor-run/**", "examples/harbor-export/**",
 	"README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json",
 	"cmd/waza/**", "internal/**", "schemas/**", "go.mod", "go.sum", "Makefile",
-	"web/package.json", "web/package-lock.json", "web/playwright.config.ts",
-	"web/e2e/screenshots.spec.ts", "web/e2e/release-screenshots.spec.ts", "web/e2e/release-media.spec.ts",
-	"web/e2e/runner-negotiation.spec.ts",
+	"web/**",
 	".github/workflows/site-ci.yml", ".github/workflows/web-ci.yml", ".github/workflows/docker-ci.yml",
 	".github/workflows/release-qualification.yml", ".github/workflows/publish-runner-reference.yml",
 	".github/workflows/verify-runner-reference.yml", ".github/workflows/pages.yml",
@@ -140,6 +139,15 @@ func validateSiteWorkflow(source []byte) error {
 		evidence.With["path"] != "site/test-results/" || evidence.With["if-no-files-found"] != "error" {
 		return fmt.Errorf("site browser evidence must survive failing browser tests")
 	}
+	receipt := steps["Capture PR completeness receipt"]
+	siteCheck := strings.Index(receipt.Run, `pr-completeness.cjs check-steps \
+  "$RUNNER_TEMP/pr-completeness-plan/plan.json" site site \
+  "$receipt_dir/steps.json"`)
+	siteReports := strings.Index(receipt.Run, `node - "$receipt_dir/browser.json"`)
+	siteReceipt := strings.Index(receipt.Run, "pr-completeness.cjs receipt")
+	if siteCheck < 0 || siteReports <= siteCheck || siteReceipt <= siteReports {
+		return fmt.Errorf("site receipt must check required outcomes before reading browser reports")
+	}
 	exampleSteps := releaseSteps(examples)
 	if len(examples.Steps) != 9 || exampleSteps["Checkout source and embedded runtime assets"].With["lfs"] != "true" ||
 		exampleSteps["Setup Go"].With["go-version"] != "1.26" || exampleSteps["Setup Node"].With["node-version"] != "24" ||
@@ -151,6 +159,14 @@ func validateSiteWorkflow(source []byte) error {
 			"COPILOT_CLI_PATH": "${{ github.workspace }}",
 		}) {
 		return fmt.Errorf("offline examples must retain the actual CLI build, extraction and isolation environment")
+	}
+	exampleReceipt := exampleSteps["Capture PR completeness receipt"]
+	exampleCheck := strings.Index(exampleReceipt.Run, `pr-completeness.cjs check-steps \
+  "$RUNNER_TEMP/pr-completeness-plan/plan.json" examples examples \
+  "$receipt_dir/steps.json"`)
+	exampleCapture := strings.Index(exampleReceipt.Run, "pr-completeness.cjs receipt")
+	if exampleCheck < 0 || exampleCapture <= exampleCheck {
+		return fmt.Errorf("example receipt must check required outcomes before capture")
 	}
 	for _, step := range examples.Steps {
 		if strings.Contains(step.If, "pr_completeness_plan") || strings.Contains(step.If, "steps.receipt") {
@@ -187,6 +203,7 @@ func testSiteWorkflowParallelChecks(t *testing.T, source []byte) {
 		{"filtered-completeness-scope", "        if: inputs.pr_completeness_plan == ''\n        uses: dorny", "        uses: dorny"},
 		{"stale-filter-step", "if: needs.changes.outputs.site", "if: steps.filter.outputs.site"},
 		{"push-path-regression", "      - 'examples/interop/**'\n", ""},
+		{"dashboard-source-push-regression", "      - 'web/**'\n", "      - 'web/package.json'\n"},
 		{"missing-release-manifest-push", "      - 'extension.yaml'\n", ""},
 		{"example-filter-regression", "              - 'examples/interop/**'\n", ""},
 		{"site-filter-regression", "              - 'internal/models/outcome.go'\n", ""},
@@ -326,6 +343,20 @@ func testSiteFilterSelection(t *testing.T, source []byte) {
 	if err := yaml.Unmarshal([]byte(releaseSteps(workflow.Jobs["changes"])["Detect site changes"].With["filters"]), &filters); err != nil {
 		t.Fatal(err)
 	}
+	matchesPattern := func(path, pattern string) bool {
+		return path == pattern || (strings.HasSuffix(pattern, "/**") &&
+			strings.HasPrefix(path, strings.TrimSuffix(pattern, "**")))
+	}
+	if !slices.ContainsFunc(workflow.On["push"].Paths, func(pattern string) bool {
+		return matchesPattern("web/src/App.tsx", pattern)
+	}) {
+		t.Fatal("site push trigger must select genuine dashboard source changes")
+	}
+	if slices.ContainsFunc(filters["site"], func(pattern string) bool {
+		return matchesPattern("web/src/App.tsx", pattern)
+	}) {
+		t.Fatal("PR site filter must remain narrow and exclude unrelated dashboard source")
+	}
 	for _, tc := range []struct {
 		path           string
 		site, examples bool
@@ -354,8 +385,7 @@ func testSiteFilterSelection(t *testing.T, source []byte) {
 			for _, kind := range []string{"site", "examples"} {
 				selected := false
 				for _, pattern := range filters[kind] {
-					selected = selected || tc.path == pattern ||
-						(strings.HasSuffix(pattern, "/**") && strings.HasPrefix(tc.path, strings.TrimSuffix(pattern, "**")))
+					selected = selected || matchesPattern(tc.path, pattern)
 				}
 				expected := tc.site
 				if kind == "examples" {

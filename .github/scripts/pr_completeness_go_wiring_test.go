@@ -80,8 +80,13 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 	if receipt == nil || upload == nil || job.Steps[len(job.Steps)-1].Name != upload.Name ||
 		receipt.ID != "receipt" || receipt.If != "always() && "+guard || receipt.ContinueOnError ||
 		receipt.Env["WAZA_COMPLETENESS_STEPS"] != "${{ toJSON(steps) }}" ||
+		!strings.Contains(receipt.Run, `pr-completeness.cjs check-steps \`+"\n"+`  "$receipt_dir/plan.json" go "`+unit+`"`) ||
 		!strings.Contains(receipt.Run, `pr-completeness.cjs receipt \`+"\n"+`  "$receipt_dir/plan.json" go "`+unit+`"`) {
 		return fmt.Errorf("%s must capture its go/%s receipt after every step", label, unit)
+	}
+	if strings.Index(receipt.Run, "pr-completeness.cjs check-steps") >=
+		strings.Index(receipt.Run, "pr-completeness.cjs receipt") {
+		return fmt.Errorf("%s must inspect required step outcomes before capturing its receipt", label)
 	}
 	if upload.If != "always() && steps.receipt.outcome == 'success'" ||
 		upload.With["name"] != "${{ steps.receipt.outputs.artifact_name }}" ||
@@ -199,6 +204,7 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{remaining: true, old: "        id: remaining_tests\n"},
 		{old: "    uses: ./.github/workflows/docker-ci.yml\n    with:\n      pr_completeness_plan: ${{ needs.pr-scope.outputs.plan_artifact }}", replacement: "    uses: ./.github/workflows/docker-ci.yml"},
 		{old: `"$receipt_dir/plan.json" go "lint"`, replacement: `"$receipt_dir/plan.json" go "linux"`},
+		{old: "pr-completeness.cjs check-steps", replacement: "true # receipt step outcomes not inspected"},
 	} {
 		source := &goCI
 		if mutation.native {

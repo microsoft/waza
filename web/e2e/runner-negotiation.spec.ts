@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { closeSync, openSync, readFileSync } from "node:fs";
+import { assertRejectingCopilotCLI, rejectingCopilotCLIPath } from "./rejecting-copilot-cli";
 
 const unitExample = JSON.parse(readFileSync(new URL("../../examples/runner/unit.json", import.meta.url), "utf8")) as {
   selection: { shard: string; task: string; trial: number; attempt: number };
@@ -55,14 +56,13 @@ test.describe("Runner negotiation through the real Go API", () => {
     binary = join(directory, "waza");
     const env = {
       ...process.env,
-      COPILOT_CLI_PATH: "/usr/bin/false",
+      COPILOT_CLI_PATH: rejectingCopilotCLIPath,
       ENABLE_COPILOT_TESTS: "false",
       ENABLE_COPILOT_SDK_TESTS: "false",
       ENABLE_LIVE_COPILOT_TESTS: "false",
       WAZA_NO_UPDATE_CHECK: "1",
     };
-    const guard = spawn("/usr/bin/false");
-    expect(await new Promise((resolve) => guard.on("exit", resolve))).toBe(1);
+    await assertRejectingCopilotCLI();
     execFileSync("go", ["build", "-o", binary, "./cmd/waza"], {
       cwd: resolve(".."), env, timeout: 150_000,
     });
@@ -113,7 +113,7 @@ test.describe("Runner negotiation through the real Go API", () => {
         const request = { ...unitExample, selection: { ...unitExample.selection, task } };
         const process = spawnSync(binary, ["runner", "run"], {
           cwd: directory, input: JSON.stringify(request), encoding: "utf8",
-          env: { ...globalThis.process.env, COPILOT_CLI_PATH: "/usr/bin/false", WAZA_NO_UPDATE_CHECK: "1" },
+          env: { ...globalThis.process.env, COPILOT_CLI_PATH: rejectingCopilotCLIPath, WAZA_NO_UPDATE_CHECK: "1" },
           timeout: 10_000,
         });
         expect(process.error).toBeUndefined();
@@ -762,7 +762,7 @@ test.describe("Runner negotiation through the real Go API", () => {
         try {
           result = spawnSync(binary, ["runner", action], {
             cwd: directory, input: JSON.stringify(vector.request), encoding: "utf8",
-            env: { ...process.env, COPILOT_CLI_PATH: "/usr/bin/false", WAZA_NO_UPDATE_CHECK: "1" },
+            env: { ...process.env, COPILOT_CLI_PATH: rejectingCopilotCLIPath, WAZA_NO_UPDATE_CHECK: "1" },
             stdio: ["pipe", file, "pipe"], timeout: 10_000,
           });
         } finally {
@@ -781,7 +781,7 @@ test.describe("Runner negotiation through the real Go API", () => {
   test("embedded Lab inspects actual CLI publication, unknown markers, conflicts and corruption", async ({ page }) => {
     const store = join(directory, "results", ".waza-artifacts");
     await mkdir(store, { mode: 0o700 });
-    const env = { ...process.env, COPILOT_CLI_PATH: "/usr/bin/false", WAZA_NO_UPDATE_CHECK: "1" };
+    const env = { ...process.env, COPILOT_CLI_PATH: rejectingCopilotCLIPath, WAZA_NO_UPDATE_CHECK: "1" };
     const executed = spawnSync(binary, ["runner", "run"], {
       cwd: directory, input: JSON.stringify(unitExample), env, timeout: 10_000,
     });

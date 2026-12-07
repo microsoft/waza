@@ -323,8 +323,8 @@ test('producer capture failures reject older valid receipts without forbidding p
       const failed = runCapture('2', true);
       assert.equal(failed.execution.status, 1, failed.execution.stderr);
       assert.match(failed.execution.stderr, /PR completeness:/, 'failure must come from the real capture interpreter');
-      assert.throws(() => JSON.parse(fs.readFileSync(failed.receiptFile)), SyntaxError,
-        'failed capture must not produce a usable new receipt');
+      assert.equal(fs.existsSync(failed.receiptFile), false,
+        'failed capture must withhold the receipt file');
       // Derive the job result from the real capture exit status using Actions'
       // step semantics: a failed step fails its job unless continue-on-error
       // is set. The upload guard above skips the failed receipt, so admission

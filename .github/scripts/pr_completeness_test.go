@@ -1047,6 +1047,17 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 		!strings.Contains(receipt.Run, " "+family+" "+unit) {
 		return fmt.Errorf("%s receipt capture is not fail-closed or family-bound", label)
 	}
+	if family == "dashboard" || family == "site" || family == "examples" {
+		preflight := `pr-completeness.cjs check-steps \` + "\n" +
+			`  "$RUNNER_TEMP/pr-completeness-plan/plan.json" ` + family + " " + unit + ` \` + "\n" +
+			`  "$receipt_dir/steps.json"`
+		checkAt := strings.Index(receipt.Run, preflight)
+		captureAt := strings.Index(receipt.Run, "pr-completeness.cjs receipt")
+		reportAt := strings.Index(receipt.Run, `node - "$receipt_dir/browser.json"`)
+		if checkAt < 0 || captureAt <= checkAt || (reportAt >= 0 && reportAt <= checkAt) {
+			return fmt.Errorf("%s receipt must check required outcomes before reading reports or capturing receipt", label)
+		}
+	}
 	upload := false
 	expectedReceiptPath := "${{ runner.temp }}/pr-completeness-receipt/receipt.json"
 	if len(units) > 1 {
@@ -1167,7 +1178,20 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 						old         string
 						replacement string
 					}{"if: always() && inputs.pr_completeness_plan != '' && needs.changes.outputs.site == 'true'", "if: always() && inputs.pr_completeness_plan != ''"},
+					struct {
+						old         string
+						replacement string
+					}{"pr-completeness.cjs check-steps", "true # receipt step outcomes not inspected"},
 				)
+			}
+			if workflow.family == "dashboard" {
+				mutations = append(mutations, struct {
+					old         string
+					replacement string
+				}{
+					"node .github/scripts/pr-completeness.cjs check-steps",
+					"true # receipt step outcomes not inspected",
+				})
 			}
 			if workflow.family == "container" {
 				mutations = append(mutations, struct {
