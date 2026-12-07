@@ -1,5 +1,10 @@
 package models
 
+import (
+	"bytes"
+	"encoding/json"
+)
+
 // ToolEvent is the normalized, engine-agnostic record of a single tool call
 // emitted during an agent session. It is the canonical per-task tool record
 // surfaced in `results.json` under `runs[].tool_events` (schema version 1.1+).
@@ -55,4 +60,60 @@ type ToolEvent struct {
 	// DurationMs is the wall-clock time between the tool-start and
 	// tool-complete events when available. 0 when timing is unavailable.
 	DurationMs int64 `json:"duration_ms,omitempty"`
+
+	argsPresent bool
+}
+
+func (event ToolEvent) MarshalJSON() ([]byte, error) {
+	type wire ToolEvent
+	if !event.argsPresent || event.Args != nil {
+		return json.Marshal(wire(event))
+	}
+
+	return json.Marshal(struct {
+		wire
+		Args json.RawMessage `json:"args"`
+	}{
+		wire: wire(event),
+		Args: json.RawMessage("null"),
+	})
+}
+
+func (event *ToolEvent) UnmarshalJSON(data []byte) error {
+	type wire ToolEvent
+	var decoded struct {
+		*wire
+		Args json.RawMessage `json:"args"`
+	}
+	base := wire{}
+	decoded.wire = &base
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+
+	*event = ToolEvent(base)
+	event.argsPresent = decoded.Args != nil
+	if decoded.Args == nil {
+		return nil
+	}
+	argsDecoder := json.NewDecoder(bytes.NewReader(decoded.Args))
+	argsDecoder.UseNumber()
+	if err := argsDecoder.Decode(&event.Args); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SetArgs records explicit argument evidence, including a nil value.
+func (event *ToolEvent) SetArgs(args any) {
+	event.Args = args
+	event.argsPresent = true
+}
+
+// HasArgs distinguishes omitted legacy argument evidence from an explicit JSON
+// null. Non-nil live values are always considered present.
+func (event ToolEvent) HasArgs() bool {
+	return event.argsPresent || event.Args != nil
 }

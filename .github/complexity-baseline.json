@@ -1344,7 +1344,7 @@
     {
       "file": "internal/assurance/preserved_mechanical.go",
       "function": "projectPreservedTape",
-      "complexity": 33
+      "complexity": 30
     },
     {
       "file": "internal/assurance/preserved_mechanical.go",

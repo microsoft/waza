@@ -75,6 +75,56 @@ func TestRunBenchmarkPreservesFreeformToolEvidence(t *testing.T) {
 	require.NotContains(t, logs.String(), "WARN")
 }
 
+func TestRunBenchmarkRecordsCanonicalCorrelationErrorAsUnscored(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte(`id: ambiguous
+name: ambiguous
+inputs:
+  prompt: Search.
+graders:
+  - name: completed
+    type: code
+    config:
+      assertions: ["true"]
+  - name: constrained
+    type: tool_constraint
+    config:
+      expect_tools:
+        - tool: ^search$
+          args:
+            query: {equals: auth}
+`), 0o600))
+	events := []copilot.SessionEvent{
+		{Data: &copilot.ToolExecutionStartData{
+			ToolCallID: "duplicate", ToolName: "search", Arguments: map[string]any{"query": "auth"},
+		}},
+		{Data: &copilot.ToolExecutionStartData{
+			ToolCallID: "duplicate", ToolName: "search", Arguments: map[string]any{"query": "other"},
+		}},
+		{Data: &copilot.ToolExecutionCompleteData{ToolCallID: "duplicate", Success: true}},
+		{Data: &copilot.AssistantMessageData{Content: "done"}},
+		{Data: &copilot.SessionIdleData{}},
+	}
+	client := &copilotfake.Client{Send: func(*copilot.CreateSessionOptions, copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+		return events, nil
+	}}
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "canonical-error"},
+		Config: models.Config{
+			EngineType: "copilot-sdk", ModelID: "actor-model", TrialsPerTask: 1, TimeoutSec: 30,
+		},
+		Tasks: []string{"task.yaml"},
+	}
+
+	outcome, err := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), client.Engine()).RunBenchmark(t.Context())
+	require.NoError(t, err)
+	run := outcome.TestOutcomes[0].Runs[0]
+	require.Equal(t, models.StatusError, run.Status)
+	require.Contains(t, run.ErrorMsg, "duplicate digest tool call ID")
+	require.Empty(t, run.Validations)
+	require.Contains(t, run.PartialValidations, "completed")
+}
+
 func mkEvent(ts time.Time, data copilot.SessionEventData) copilot.SessionEvent {
 	return copilot.SessionEvent{Timestamp: ts, Data: data}
 }
@@ -197,7 +247,7 @@ func TestBuildToolEvents_SkipsStartEventsMissingRequiredFields(t *testing.T) {
 	require.Equal(t, "good", out[0].ToolCallID)
 }
 
-func TestBuildToolEvents_NilArgsAreNotEmitted(t *testing.T) {
+func TestBuildToolEvents_LiveNilArgsAreOmitted(t *testing.T) {
 	t0 := time.Unix(1700000000, 0)
 	events := []copilot.SessionEvent{
 		mkEvent(t0, &copilot.ToolExecutionStartData{ToolCallID: "x", ToolName: "bash"}),
@@ -206,4 +256,29 @@ func TestBuildToolEvents_NilArgsAreNotEmitted(t *testing.T) {
 	out := buildToolEvents(events)
 	require.Len(t, out, 1)
 	require.Nil(t, out[0].Args)
+	require.False(t, out[0].HasArgs())
+	data, err := json.Marshal(out[0])
+	require.NoError(t, err)
+	require.NotContains(t, string(data), `"args"`)
+}
+
+func TestBuildToolEvents_ResultKeepsLiveJSONNormalization(t *testing.T) {
+	t0 := time.Unix(1700000000, 0)
+	events := []copilot.SessionEvent{
+		mkEvent(t0, &copilot.ToolExecutionStartData{ToolCallID: "x", ToolName: "read", Arguments: map[string]any{}}),
+		mkEvent(t0.Add(time.Millisecond), &copilot.ToolExecutionCompleteData{
+			ToolCallID: "x",
+			Success:    true,
+			Result: &copilot.ToolExecutionCompleteResult{
+				StructuredContent: map[string]any{"value": json.Number("9007199254740993")},
+			},
+		}),
+	}
+
+	out := buildToolEvents(events)
+	require.Len(t, out, 1)
+	result := out[0].Result.(map[string]any)
+	structured := result["structuredContent"].(map[string]any)
+	require.IsType(t, float64(0), structured["value"])
+	require.Equal(t, float64(9007199254740992), structured["value"])
 }

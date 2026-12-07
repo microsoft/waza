@@ -553,7 +553,7 @@ func TestToolConstraintGrader_ExpectTools_MatchesExtraArgs(t *testing.T) {
 				"query": {Kind: argmatcher.KindContains, Contains: "auth"},
 				"limit": {
 					Kind:  argmatcher.KindRange,
-					Range: &argmatcher.RangeSpec{GTE: float64Ptr(1), LTE: float64Ptr(10)},
+					Range: &argmatcher.RangeSpec{GTE: floatNumberPtr(1), LTE: floatNumberPtr(10)},
 				},
 			},
 		}},
@@ -607,7 +607,10 @@ func TestToolConstraintGrader_ExpectTools_MissingExtraArg(t *testing.T) {
 	require.False(t, res.Passed)
 }
 
-func float64Ptr(v float64) *float64 { return &v }
+func floatNumberPtr(v float64) *float64 {
+	number := v
+	return &number
+}
 
 // --- AllowOnly (issue #586) ------------------------------------------------
 

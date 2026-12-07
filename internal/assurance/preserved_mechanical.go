@@ -499,13 +499,9 @@ func projectPreservedTape(raw any, parameters models.GraderParameters, target *g
 				return Invalid, errors.New("native duration_ms must be a nonnegative integer")
 			}
 		}
-		consumes := preservedConsumesArguments(parameters, name)
-		args, object := event["args"].(map[string]any)
-		if consumes && event["args"] == nil {
-			return InsufficientEvidence, fmt.Errorf("native tool %q requires explicit nonnull arguments", name)
-		}
-		if consumes && !object {
-			return OperationalError, fmt.Errorf("native tool %q consumed arguments must be an object", name)
+		args, object, state, err := preservedEventArgs(event, parameters, name)
+		if err != nil {
+			return state, err
 		}
 		// Decode from the detached raw value, retaining exact JSON numbers and
 		// canonical event values independently of the compatibility projection.
@@ -547,6 +543,40 @@ func projectPreservedTape(raw any, parameters models.GraderParameters, target *g
 	}
 	target.Session, target.ToolEvents = session, events
 	return Observed, nil
+}
+
+func preservedEventArgs(
+	event map[string]any,
+	parameters models.GraderParameters,
+	name string,
+) (map[string]any, bool, ObservationState, error) {
+	rawArgs, argsPresent := event["args"]
+	args, object := rawArgs.(map[string]any)
+	if !preservedConsumesArguments(parameters, name) {
+		return args, object, Observed, nil
+	}
+	if !argsPresent {
+		return nil, false, InsufficientEvidence, fmt.Errorf("native tool %q requires explicit arguments", name)
+	}
+	if rawArgs == nil {
+		if preservedStrictConstraint(parameters) {
+			return nil, false, OperationalError, fmt.Errorf("native tool %q consumed arguments must be an object", name)
+		}
+		return nil, false, InsufficientEvidence, fmt.Errorf("native tool %q requires explicit nonnull arguments", name)
+	}
+	if !object {
+		return nil, false, OperationalError, fmt.Errorf("native tool %q consumed arguments must be an object", name)
+	}
+	return args, true, Observed, nil
+}
+
+func preservedStrictConstraint(parameters models.GraderParameters) bool {
+	switch parameters.(type) {
+	case models.ToolConstraintGraderParameters, *models.ToolConstraintGraderParameters:
+		return true
+	default:
+		return false
+	}
 }
 
 func preservedInteger(value any) (int64, bool) {

@@ -233,10 +233,10 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		evidenceAttempted = evidenceAttempted || usesEvidence
 		result, gradedRuns, gradeErr := gradeTaskRunsWithJudge(ctx, spec, tc, runs, workspace, effectiveJudgeModel, errW, verbose,
 			evidenceGradeSource{EvalID: outcome.RunID, Cached: cachedByTask[tc.TestID], Executor: judgeExecutor})
+		if gradeErrorMustFailFast(gradeErr, evidenceAttempted) {
+			return fmt.Errorf("grading task %q: %w", tc.TestID, gradeErr)
+		}
 		if gradeErr != nil {
-			if !evidenceAttempted {
-				return fmt.Errorf("grading task %q: %w", tc.TestID, gradeErr)
-			}
 			gradeErrors = append(gradeErrors, fmt.Errorf("grading task %q: %w", tc.TestID, gradeErr))
 		}
 		status := orchestration.OverallStatus(gradedRuns)
@@ -359,6 +359,10 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		gradeErrors = append(gradeErrors, writeSummary())
 	}
 	return errors.Join(gradeErrors...)
+}
+
+func gradeErrorMustFailFast(err error, evidenceAttempted bool) bool {
+	return err != nil && !evidenceAttempted && !graders.IsToolEventProjectionError(err)
 }
 
 func onlyEvidenceGraders(configs []models.GraderConfig, task *models.TestCase) bool {

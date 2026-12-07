@@ -213,6 +213,33 @@ func TestCaptureKnownEmptyAndUnobservedAreDistinct(t *testing.T) {
 	require.Error(t, Verify(Capture(input), input.Origin))
 }
 
+func TestVerifyIntegrityPreservesExactToolResultNumber(t *testing.T) {
+	input := observedInput()
+	input.Events = append(input.Events[:1],
+		copilot.SessionEvent{Data: &copilot.ToolExecutionStartData{
+			ToolCallID: "call", ToolName: "query", Arguments: map[string]any{},
+		}},
+		copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{
+			ToolCallID: "call", Success: true, Result: &copilot.ToolExecutionCompleteResult{Content: "done"},
+		}},
+		copilot.SessionEvent{Data: &copilot.AssistantMessageData{Content: "Tool completed"}},
+	)
+	bundle := Capture(input)
+	require.NoError(t, Verify(bundle, input.Origin))
+	(*bundle.ToolEvents.Items)[0].Result = map[string]any{
+		"value": json.Number("9007199254740993"),
+	}
+	require.NoError(t, seal(bundle))
+
+	encoded, err := json.Marshal(bundle)
+	require.NoError(t, err)
+	var restored models.JudgeEvidence
+	require.NoError(t, json.Unmarshal(encoded, &restored))
+	require.NoError(t, VerifyIntegrity(&restored, input.Origin))
+	result := (*restored.ToolEvents.Items)[0].Result.(map[string]any)
+	require.Equal(t, json.Number("9007199254740993"), result["value"])
+}
+
 func TestCaptureOnlyVisibleConversationAndCanonicalTools(t *testing.T) {
 	input := observedInput()
 	args := map[string]any{"count": json.Number("9007199254740993")}

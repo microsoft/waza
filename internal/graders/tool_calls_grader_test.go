@@ -2,6 +2,7 @@ package graders
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/microsoft/waza/internal/graders/argmatcher"
@@ -151,6 +152,37 @@ func TestToolCallsGrader_MinCalls_Pass(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, res.Passed)
+}
+
+func TestToolCallsGrader_ExactNumericDigestFallback(t *testing.T) {
+	exact := json.Number("9007199254740993")
+	g, err := NewToolCallsGrader("numeric", models.ToolCallsGraderParameters{
+		Expect: []models.ToolExpectation{{
+			Tool: "^search$",
+			Args: map[string]argmatcher.Matcher{
+				"count": {Kind: argmatcher.KindEquals, Equals: exact},
+			},
+		}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		value json.Number
+		pass  bool
+	}{
+		{exact, true},
+		{json.Number("9007199254740992"), false},
+	} {
+		res, err := g.Grade(t.Context(), &Context{Session: &models.SessionDigest{
+			ToolCalls: []models.ToolCall{{
+				Name: "search",
+				Arguments: models.ToolCallArgs{
+					Extra: map[string]any{"count": tc.value},
+				},
+			}},
+		}})
+		require.NoError(t, err)
+		require.Equal(t, tc.pass, res.Passed)
+	}
 }
 
 func TestToolCallsGrader_MinCalls_Fail(t *testing.T) {
