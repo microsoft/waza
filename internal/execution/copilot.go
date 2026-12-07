@@ -783,10 +783,12 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 
 		if err != nil {
 			if op := operationFrom(ctx); op != nil {
+				op.recordModelFailure(err, "", modelID, sessionModel, e.provider.enabled())
 				op.report(StageExecute, CodeCreate, "")
 				return nil, op.err()
 			}
-			return nil, fmt.Errorf("failed to create session: %w", err)
+			return nil, fmt.Errorf("failed to create session: %w",
+				addModelUnavailableHint(err, "", modelID, sessionModel, e.provider.enabled()))
 		}
 	} else {
 		session, err = client.ResumeSessionWithOptions(ctx, req.SessionID, &copilot.ResumeSessionOptions{
@@ -824,10 +826,12 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 
 		if err != nil {
 			if op := operationFrom(ctx); op != nil {
+				op.recordModelFailure(err, "", modelID, sessionModel, e.provider.enabled())
 				op.report(StageExecute, CodeResume, req.SessionID)
 				return nil, op.err()
 			}
-			return nil, fmt.Errorf("failed to resume session (%s): %w", req.SessionID, err)
+			return nil, fmt.Errorf("failed to resume session (%s): %w", req.SessionID,
+				addModelUnavailableHint(err, "", modelID, sessionModel, e.provider.enabled()))
 		}
 	}
 
@@ -994,6 +998,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	// session.shutdown events later during client.Stop(). The usage handler is
 	// stored in e.collectors so we can read final usage after shutdown.
 	var eventsMu sync.Mutex
+	var diagnosticEventMessage string
 	var responseEventID string
 	var responseEventSeen bool
 	turnEventsDrained := make(chan struct{})
@@ -1062,6 +1067,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				}
 			}
 			if event.Type() == copilot.SessionEventTypeSessionError {
+				eventsMu.Lock()
+				diagnosticEventMessage, _ = copilotevents.Message(event)
+				eventsMu.Unlock()
 				operationFrom(ctx).report(StageExecute, CodeSend, sessionID)
 				sendDiagnostic.Store(true)
 				event.Data = &copilot.SessionErrorData{Message: (&DiagnosticError{Diagnostic: ExecutionDiagnostic{Stage: StageExecute, Code: CodeSend}}).Error()}
@@ -1224,6 +1232,11 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			// errors that are returned inline, as part of the conversation, also come back
 			// in the returned error. Rather than having one of those fun functions that returns
 			// both an error and a result, I'll just put the error message in the ExecutionResponse.
+			eventsMu.Lock()
+			eventMessage := eventsCollector.ErrorMessage()
+			diagnosticMessage := diagnosticEventMessage
+			eventsMu.Unlock()
+			err = e.annotateModelSendFailure(ctx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
 			errMsg = err.Error()
 		}
 		if err != nil && e.diagnostics != nil {
@@ -1292,6 +1305,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		DurationMs:            duration.Milliseconds(),
 		ToolCalls:             toolCalls,
 		ErrorMsg:              errMsg,
+		ExecutionCause:        e.exposedExecutionCause(err),
 		Success:               err == nil && workspaceCaptureErr == nil,
 		ExecutionSucceeded:    err == nil,
 		WorkspaceDir:          workspaceDir,

@@ -139,6 +139,10 @@ failure does not erase already observed usage. SDK calls that do not emit an
 assistant usage event are unobserved, not proof of no model use. Models reported
 only in nested token details, shutdown, or metrics RPC data are not included.
 
+Saved evaluation result `config.model_id` records the requested selection,
+including the dynamic `auto` alias. It does not identify a model observed in
+execution; a `model_used` event may be absent, `unknown`, or `other`.
+
 Each canonical model-role pair is queued at most once per process, sharing the
 existing bounded queue and best-effort delivery. SDK usage callbacks hand
 observations to a bounded background worker without waiting for installation

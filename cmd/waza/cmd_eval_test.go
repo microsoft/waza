@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/validation"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,6 +46,9 @@ description: |
 	assert.Contains(t, string(evalData), "type: behavior")
 	assert.Contains(t, string(evalData), "max_tokens: 1200")
 	require.Empty(t, validation.ValidateEvalBytes(evalData))
+	spec, err := models.LoadEvalSpec(evalPath)
+	require.NoError(t, err)
+	require.Equal(t, "auto", spec.Config.ModelID)
 
 	positiveData, err := os.ReadFile(filepath.Join(dir, "evals", "deploy-assistant", "tasks", "positive-trigger-1.yaml"))
 	require.NoError(t, err)
@@ -115,7 +119,7 @@ func TestNewCommand_HasEvalSubcommand(t *testing.T) {
 
 func TestEvalNewCommand_RespectsCustomSkillsDirFromConfig(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".waza.yaml"), []byte("paths:\n  skills: custom-skills/\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".waza.yaml"), []byte("paths:\n  skills: custom-skills/\ndefaults:\n  model: custom-model\n"), 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "custom-skills", "deploy-assistant"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "custom-skills", "deploy-assistant", "SKILL.md"), []byte(`---
 name: deploy-assistant
@@ -133,7 +137,11 @@ description: |
 	root.SetArgs([]string{"new", "eval", "deploy-assistant"})
 	require.NoError(t, root.Execute())
 
-	assert.FileExists(t, filepath.Join(dir, "evals", "deploy-assistant", "eval.yaml"))
+	evalPath := filepath.Join(dir, "evals", "deploy-assistant", "eval.yaml")
+	assert.FileExists(t, evalPath)
+	spec, err := models.LoadEvalSpec(evalPath)
+	require.NoError(t, err)
+	require.Equal(t, "custom-model", spec.Config.ModelID)
 }
 
 func TestEvalNewCommand_RespectsCustomFileNamingFromConfig(t *testing.T) {

@@ -21,7 +21,7 @@ config:
   parallel: false
   # Use mock executor for fast testing (switch to copilot-sdk for real tests)
   executor: mock
-  # Default model to use
+  # Illustrative explicit model; the mock executor does not call it
   model: claude-sonnet-4-20250514
 
 # Metrics define how we measure overall skill quality

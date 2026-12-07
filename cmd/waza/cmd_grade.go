@@ -92,6 +92,17 @@ func runGradeWithEvidence(ctx context.Context, w, errW io.Writer, specPath, task
 	return runGradeWithJudge(ctx, w, errW, specPath, taskID, resultsFile, workspace, judgeModel, outputFile, verbose, evidenceSnapshot, nil)
 }
 
+func parseGradeOutcome(data []byte, resultsFile string, spec *models.EvalSpec) (*models.EvaluationOutcome, error) {
+	outcome, err := models.ParseEvaluationOutcome(data, resultsFile)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse results JSON: %w", err)
+	}
+	if err := spec.ApplyModelDefault(outcome.Setup.ModelID); err != nil {
+		return nil, err
+	}
+	return outcome, nil
+}
+
 func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID, resultsFile, workspace, judgeModel, outputFile string, verbose bool, evidenceSnapshot string, judgeExecutor graders.Executor) (resultErr error) {
 	if evidenceSnapshot != "" && taskID == "" {
 		return fmt.Errorf("--evidence-snapshot requires --task")
@@ -147,9 +158,9 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 			return fmt.Errorf("preserved-state results JSON: %w", err)
 		}
 	}
-	outcome, jsonErr := models.ParseEvaluationOutcome(data, resultsFile)
+	outcome, jsonErr := parseGradeOutcome(data, resultsFile, spec)
 	if jsonErr != nil {
-		return fmt.Errorf("failed to parse results JSON: %w", jsonErr)
+		return jsonErr
 	}
 
 	runsByTask := make(map[string][]models.RunResult)
