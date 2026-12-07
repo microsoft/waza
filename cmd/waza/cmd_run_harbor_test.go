@@ -115,7 +115,7 @@ func TestHarborRunRequiredSkillCollections(t *testing.T) {
 			}
 			cmd := newRunCommand()
 			cmd.SetContext(t.Context())
-			_, err := runCommandForSpec(cmd, skillSpecPath{evalSpecPath: path}, nil)
+			_, err := runCommandForSpec(cmd, skillSpecPath{evalSpecPath: path}, nil, nil)
 			if tc.missing {
 				require.ErrorContains(t, err, "required skills not found")
 				require.Contains(t, err.Error(), tc.required)
