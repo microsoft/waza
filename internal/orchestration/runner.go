@@ -1420,8 +1420,7 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 	if r.cache != nil && spec.Scenario != "" {
 		fmt.Fprintf(os.Stderr, "[WARN] Scenario caching disabled for test %q: external workflow dependencies are not fully fingerprinted\n", tc.DisplayName)
 	}
-	if r.cache != nil && spec.Scenario == "" && !cache.HasNonDeterministicGraders(spec) &&
-		!cache.HasNonDeterministicTaskGraders(tc) && !models.UsesJudgeEvidence(spec.Graders, tc) {
+	if r.taskCacheEligible(spec, tc) {
 		cacheKey, err := r.taskCacheKey(spec, tc)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[WARN] Caching disabled for test %q: %v\n", tc.DisplayName, err)
@@ -1458,6 +1457,12 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 
 	// No cache or cache key generation failed
 	return r.runTestUncached(taskCtx, tc, testNum, totalTests), false
+}
+
+func (r *EvalRunner) taskCacheEligible(spec *models.EvalSpec, tc *models.TestCase) bool {
+	return r.cache != nil && !spec.Config.WorkspaceCapturePrecheck && spec.Scenario == "" &&
+		!cache.HasNonDeterministicGraders(spec) && !cache.HasNonDeterministicTaskGraders(tc) &&
+		!models.UsesJudgeEvidence(spec.Graders, tc)
 }
 
 func (r *EvalRunner) writeTaskTranscript(tc *models.TestCase, outcome models.TestOutcome, startTime time.Time) {
@@ -1599,6 +1604,27 @@ type attemptResult struct {
 	cause error
 }
 
+func preparedWorkspaceCaptureMismatch(req *execution.ExecutionRequest, config models.Config) bool {
+	return req.SkipWorkspaceCapture != (config.WorkspaceCapture == "none") ||
+		req.WorkspaceCapturePrecheck != config.WorkspaceCapturePrecheck ||
+		(req.SkipWorkspaceCapture && (len(req.WorkspaceCapturePaths) != 0 || req.CaptureJudgeFiles != nil))
+}
+
+func finalizeAttemptUserInput(userInput *execution.UserInputScript, resp *execution.ExecutionResponse) error {
+	var finishErr error
+	if resp.WorkspaceCapturePrecheckFailed {
+		userInput.Drain()
+	} else {
+		finishErr = userInput.Finish()
+	}
+	resp.UserInputRequests = userInput.Records()
+	if finishErr != nil && resp.ErrorMsg == "" {
+		resp.Success = false
+		resp.ErrorMsg = finishErr.Error()
+	}
+	return finishErr
+}
+
 func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.TestCase, runNum, attempt int, prepared *execution.ExecutionRequest, controlled bool) attemptResult {
 	if r.capturePairwiseBaseline {
 		if _, ok := r.pairwiseTaskIDs[tc.TestID]; ok {
@@ -1687,8 +1713,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			ErrorMsg: err.Error()}, err)
 	}
 	req = prepared
-	if req != nil && (req.SkipWorkspaceCapture != (r.cfg.Spec().Config.WorkspaceCapture == "none") ||
-		(req.SkipWorkspaceCapture && (len(req.WorkspaceCapturePaths) != 0 || req.CaptureJudgeFiles != nil))) {
+	if req != nil && preparedWorkspaceCaptureMismatch(req, r.cfg.Spec().Config) {
 		err := fmt.Errorf("prepared request workspace capture does not match validated configuration")
 		return returnWithArtifacts(models.RunResult{RunNumber: runNum, Status: models.StatusError, ErrorMsg: err.Error()}, err)
 	}
@@ -1831,14 +1856,8 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		resp.ErrorMsg = resp.WorkspaceCaptureError
 	}
 	if userInput != nil {
-		finishErr := userInput.Finish()
-		resp.UserInputRequests = userInput.Records()
-		if finishErr != nil {
+		if finalizeErr := finalizeAttemptUserInput(userInput, resp); finalizeErr != nil {
 			additionalInfrastructureFailure = true
-		}
-		if finishErr != nil && resp.ErrorMsg == "" {
-			resp.Success = false
-			resp.ErrorMsg = finishErr.Error()
 		}
 	}
 	commandInvocations := resp.CommandInvocations
@@ -2394,16 +2413,17 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
 		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
 			execution.IsSkillAvailable(resolvedSkillPaths, spec.SkillName),
-		MCPServers:            mcpServers,
-		CommandMocks:          effectiveCommandMocks(tc, spec),
-		CommandMocksBaseDir:   r.cfg.SpecDir(),
-		FirstEventTimeout:     r.firstEventTimeout(tc),
-		ToolPolicy:            resolveToolPolicy(fm),
-		ModelID:               spec.Config.ModelID,
-		ReasoningEffort:       spec.Config.ReasoningEffort,
-		CaptureJudgeFiles:     captureJudgeFiles,
-		WorkspaceCapturePaths: capturePaths,
-		SkipWorkspaceCapture:  spec.Config.WorkspaceCapture == "none",
+		MCPServers:               mcpServers,
+		CommandMocks:             effectiveCommandMocks(tc, spec),
+		CommandMocksBaseDir:      r.cfg.SpecDir(),
+		FirstEventTimeout:        r.firstEventTimeout(tc),
+		ToolPolicy:               resolveToolPolicy(fm),
+		ModelID:                  spec.Config.ModelID,
+		ReasoningEffort:          spec.Config.ReasoningEffort,
+		CaptureJudgeFiles:        captureJudgeFiles,
+		WorkspaceCapturePaths:    capturePaths,
+		SkipWorkspaceCapture:     spec.Config.WorkspaceCapture == "none",
+		WorkspaceCapturePrecheck: spec.Config.WorkspaceCapturePrecheck,
 	}, nil
 }
 
@@ -2878,6 +2898,9 @@ func captureHasExecutionFailure(resp *execution.ExecutionResponse, executionErr 
 	}
 	if executionErr != nil || resp.AdditionalInfrastructureFailure {
 		return true
+	}
+	if resp.WorkspaceCapturePrecheckFailed {
+		return false
 	}
 	// Typed native capture responses record execution success independently.
 	if resp.WorkspaceCaptureCause != nil {

@@ -29,8 +29,8 @@ func captureGraderUnknownFields(data []byte, raw any, node *yaml.Node, params Gr
 // ValidateWorkspaceCapture rejects no-capture configurations unless every
 // grader's evidence needs are known to be independent of workspace files.
 func ValidateWorkspaceCapture(spec *EvalSpec, tasks []*TestCase) error {
-	if spec.Config.WorkspaceCapture != "" && spec.Config.WorkspaceCapture != "full" && spec.Config.WorkspaceCapture != "none" {
-		return fmt.Errorf("workspace_capture must be full or none, got %q", spec.Config.WorkspaceCapture)
+	if err := validateWorkspaceCaptureConfiguration(spec.Config); err != nil {
+		return err
 	}
 	if spec.Config.WorkspaceCapture != "none" {
 		return nil
@@ -56,6 +56,22 @@ func ValidateWorkspaceCapture(spec *EvalSpec, tasks []*TestCase) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+func validateWorkspaceCaptureConfiguration(config Config) error {
+	if config.WorkspaceCapture != "" && config.WorkspaceCapture != "full" && config.WorkspaceCapture != "none" {
+		return fmt.Errorf("workspace_capture must be full or none, got %q", config.WorkspaceCapture)
+	}
+	if !config.WorkspaceCapturePrecheck {
+		return nil
+	}
+	if config.WorkspaceCapture == "none" {
+		return fmt.Errorf("workspace_capture_precheck cannot be used with workspace_capture none")
+	}
+	if config.EngineType != "copilot-sdk" {
+		return fmt.Errorf("workspace_capture_precheck requires executor copilot-sdk")
 	}
 	return nil
 }

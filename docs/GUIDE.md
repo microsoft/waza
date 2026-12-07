@@ -381,6 +381,12 @@ waza preflight --workspace --skills-dir skills --evals-dir evals --eval-file eva
 
 Preflight verifies only local schemas/configuration, task discovery/IDs, paths,
 locked cached graders, mock matching, references, and static capability support.
+For `inputs.repos`, it neither resolves nor inspects the selected Git revision
+and neither materializes nor inspects its worktree; `repository.revision` remains
+unresolved even when `workspace_capture_precheck` is enabled. The opt-in is a
+separate runtime check.
+When enabled, preflight also reports `workspace.capture_precheck` as unresolved,
+using the normal warning/`--strict` exit policy.
 Workspace mode uses the configured skill/evaluation paths and the same native
 evaluation discovery and filename precedence as other workspace commands, and
 also inspects target-free evaluations, such as scenarios, stored directly in the
@@ -1224,6 +1230,29 @@ expected:
 ```
 
 The `worktree` strategy uses `git worktree add --detach` against the local source clone — it shares the source repo's `.git` object store (so it's cheap, no network) and uses `--detach` so branch/tag names won't conflict with the source repo's current checkout. Worktrees are removed via `git worktree remove --force` when the engine shuts down. See `## Git Repository Resources` in the README for the full field reference.
+
+To check the staged workspace before starting the initial actor session, use a
+Waza build that supports this explicit boolean opt-in:
+
+```yaml
+config:
+  workspace_capture_precheck: true
+```
+
+The setting is `false` by default, including when omitted. It requires
+`executor: copilot-sdk` and cannot be combined with `workspace_capture: none`;
+unsupported executors, including `mock` and `harbor`, are rejected. After
+resources and the selected Git worktree are staged, the check applies the same
+rooted capture traversal, exclusions, preserved paths, symlink rules, and
+per-file, file-count, traversal-entry, and aggregate limits. It runs only for an
+initial request with capture enabled, not resumed/follow-up requests or skipped
+capture, retains no snapshot, and bypasses result-cache reads and writes. A
+failure is reported as a workspace-capture failure; `waza run` exits 2 without
+creating the failing task's actor session. The check conservatively rejects an
+oversized file even if the actor could remove or shrink it, and passing does not
+guarantee later capture: the unchanged post-turn limits still apply to files the
+actor adds or enlarges. Standalone `waza preflight` does not perform this check or
+inspect the selected revision/worktree.
 
 Post-turn workspace capture is bounded and fail-closed by default. To run an
 output/tool-only eval against a repository containing unrelated oversized files,

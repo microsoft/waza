@@ -6,9 +6,15 @@ executables reject the new eval major before execution.
 
 | Example | Agent runtime | Dependency behavior |
 |---------|---------------|---------------------|
-| `repository/eval.yaml` | Real Copilot SDK | Sanitized local inventory fixture, no external repository |
+| `repository/eval.yaml` | Real Copilot SDK | Sanitized local inventory fixture, staged capture precheck, no external repository |
 | `cli/eval.yaml` | Real Copilot SDK | Real installed `git --version`, no command mocks or network |
 | `mcp/eval.yaml` | Real Copilot SDK | Harness-only mocked inventory MCP server; not production MCP evidence |
+
+Real runs require a supporting Waza build and the
+[runtime, authentication, and model-access prerequisites](../../site/src/content/docs/getting-started.mdx#authenticate-before-real-execution).
+Use a model available to your account and run only with explicit consent to real
+actor calls and possible Copilot credits or model/provider charges. These runs
+are opt-in, not part of deterministic validation.
 
 From the repository root:
 
@@ -18,9 +24,18 @@ waza run examples/scenarios/cli/eval.yaml
 waza run examples/scenarios/mcp/eval.yaml
 ```
 
-Real runs require the normal Copilot runtime/authentication and can incur model
-costs. They are opt-in, not part of deterministic validation. For an offline
-**harness-only** smoke check, copy a suite and change `config.executor` to `mock`.
+The [repository suite](repository/eval.yaml) enables
+`workspace_capture_precheck` with full capture. It checks the staged inventory
+fixture before the initial actor session; on failure, that session is not
+created. If the check passes, a real actor session can start and incur charges.
+The check rejects initially oversized files even if the actor might remove or
+shrink them. Passing does not guarantee later capture: unchanged post-turn limits
+still apply to files the actor adds or enlarges. Standalone `waza preflight`
+does not perform the staged check.
+
+For an offline **harness-only** smoke check, copy a suite and change
+`config.executor` to `mock`. For the repository suite, also remove
+`workspace_capture_precheck` or set it to `false`: mock rejects the enabled check.
 The mock engine does not execute prompts or create requested files: the outcome
 grader should fail for missing `report.txt`, while the absent-private-file check
 passes. The repository preservation grader passes only if its original workspace

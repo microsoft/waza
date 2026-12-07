@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -15,6 +18,8 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/responder"
+	"github.com/microsoft/waza/internal/testutil"
+	"github.com/microsoft/waza/internal/testutil/copilotfake"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,6 +37,186 @@ func (e *workspaceCaptureRecordingEngine) Execute(ctx context.Context, req *exec
 		e.responses = append(e.responses, resp)
 	}
 	return resp, err
+}
+
+func TestWorkspaceCapturePrecheckExamplesLoad(t *testing.T) {
+	for _, tc := range []struct {
+		path    string
+		enabled bool
+	}{
+		{"examples/scenarios/repository/eval.yaml", true},
+		{"examples/repo-resources/eval.yaml", false},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			evalPath := testutil.RepoFile(t, tc.path)
+			spec, err := models.LoadEvalSpec(evalPath)
+			require.NoError(t, err)
+			require.Equal(t, tc.enabled, spec.Config.WorkspaceCapturePrecheck)
+			runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(filepath.Dir(evalPath))), nil)
+			tasks, err := runner.loadTestCases()
+			require.NoError(t, err)
+			require.NotEmpty(t, tasks)
+		})
+	}
+}
+
+func TestWorkspaceCapturePrecheckBenchmarkSavedResult(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("git unavailable: %v", err)
+	}
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		output, err := cmd.CombinedOutput()
+		require.NoErrorf(t, err, "git %v: %s", args, output)
+		return strings.TrimSpace(string(output))
+	}
+	git("init", "--initial-branch=main")
+	git("config", "core.longpaths", "true")
+	git("config", "user.email", "waza-test@example.com")
+	git("config", "user.name", "Waza Test")
+	largePath := filepath.Join(repo, "large.bin")
+	file, err := os.Create(largePath)
+	require.NoError(t, err)
+	require.NoError(t, file.Truncate(16*1024*1024+1))
+	require.NoError(t, file.Close())
+	git("add", "large.bin")
+	git("commit", "-m", "large fixture")
+	revision := git("rev-parse", "HEAD")
+	require.NoError(t, os.Truncate(largePath, 1))
+
+	dir := t.TempDir()
+	evalPath := filepath.Join(dir, "eval.yaml")
+	eval := `schemaVersion: "1.4"
+name: capture-precheck
+skill: example
+config:
+  executor: copilot-sdk
+  model: actor-model
+  trials_per_task: 1
+  timeout_seconds: 30
+  disabled_skills: ["*"]
+  workspace_capture_precheck: true
+tasks: [task.yaml]
+`
+	task := fmt.Sprintf("id: repo\nname: staged repository\ninputs:\n  prompt: inspect\n  repos:\n    - type: worktree\n      source: %q\n      commit: %q\n      dest: checkout\n", repo, revision)
+	require.NoError(t, os.WriteFile(evalPath, []byte(eval), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte(task), 0o600))
+	spec, err := models.LoadEvalSpec(evalPath)
+	require.NoError(t, err)
+
+	client := &copilotfake.Client{Send: func(*copilot.CreateSessionOptions, copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+		return nil, errors.New("actor must not be invoked")
+	}}
+	engine := client.Engine()
+	t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), engine)
+	outcome, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Zero(t, client.Creates.Load())
+	data, err := json.MarshalIndent(outcome, "", "  ")
+	require.NoError(t, err)
+	resultPath := filepath.Join(dir, "result.json")
+	require.NoError(t, os.WriteFile(resultPath, data, 0o600))
+	saved, err := models.LoadEvaluationOutcome(resultPath)
+	require.NoError(t, err)
+	require.NotNil(t, saved.EvaluationUsage)
+	require.Empty(t, saved.EvaluationUsage.Sessions)
+	require.Len(t, saved.TestOutcomes, 1)
+	require.Len(t, saved.TestOutcomes[0].Runs, 1)
+	run := saved.TestOutcomes[0].Runs[0]
+	require.Equal(t, models.StatusError, run.Status)
+	require.Contains(t, run.ErrorMsg, `"checkout/large.bin"`)
+	require.Equal(t, &models.InfrastructureDiagnostic{Code: models.CaptureFileBytes, Limit: 16 * 1024 * 1024}, run.InfrastructureDiagnostic)
+	require.Empty(t, run.Validations)
+	require.Empty(t, run.SessionDigest.SessionID)
+	require.Nil(t, run.Usage)
+	require.NotEmpty(t, run.WorkspaceDir)
+	require.NoDirExists(t, run.WorkspaceDir)
+	require.NotContains(t, git("worktree", "list", "--porcelain"), run.WorkspaceDir)
+	info, err := os.Stat(largePath)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, info.Size(), "dirty source must remain unchanged")
+}
+
+func TestWorkspaceCapturePrecheckUsesEffectiveGraderPaths(t *testing.T) {
+	for _, skipGraders := range []bool{false, true} {
+		t.Run(map[bool]string{false: "graded", true: "execution only"}[skipGraders], func(t *testing.T) {
+			path := "node_modules/result.txt"
+			spec := &models.EvalSpec{Config: models.Config{
+				EngineType: "copilot-sdk", ModelID: "actor-model", TimeoutSec: 30, WorkspaceCapturePrecheck: true,
+			}, Graders: []models.GraderConfig{{
+				Kind: models.GraderKindDiff, Identifier: "diff",
+				Parameters: models.DiffGraderParameters{ExpectedFiles: []models.DiffExpectedFileParameters{{Path: path}}},
+			}}}
+			task := &models.TestCase{TestID: "task", DisplayName: "task", Stimulus: models.TaskStimulus{
+				Message: "inspect", Resources: []models.ResourceRef{{Location: path, Body: strings.Repeat("x", 16*1024*1024+1)}},
+			}}
+			client := &copilotfake.Client{Send: func(*copilot.CreateSessionOptions, copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+				return []copilot.SessionEvent{{Data: &copilot.AssistantMessageData{Content: "done"}}}, nil
+			}}
+			engine := client.Engine()
+			require.NoError(t, engine.Initialize(t.Context()))
+			t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+			runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir())), engine)
+			if skipGraders {
+				WithSkipGraders()(runner)
+			}
+			run := runner.executeRun(t.Context(), task, 1)
+			if skipGraders {
+				require.Equal(t, models.StatusSkipped, run.Status, run.ErrorMsg)
+				require.EqualValues(t, 1, client.Creates.Load())
+				require.Nil(t, run.InfrastructureDiagnostic)
+			} else {
+				require.Equal(t, models.StatusError, run.Status)
+				require.Zero(t, client.Creates.Load())
+				require.Contains(t, run.ErrorMsg, `"node_modules/result.txt"`)
+				require.NotNil(t, run.InfrastructureDiagnostic, "%+v", run)
+				require.Equal(t, models.CaptureFileBytes, run.InfrastructureDiagnostic.Code)
+				require.EqualValues(t, 16*1024*1024, run.InfrastructureDiagnostic.Limit)
+				require.False(t, run.InfrastructureDiagnostic.AdditionalFailure)
+			}
+		})
+	}
+}
+
+func TestWorkspaceCapturePrecheckDoesNotRerunOnFollowUp(t *testing.T) {
+	var sends, disconnects atomic.Int32
+	client := &copilotfake.Client{
+		Send: func(cfg *copilot.CreateSessionOptions, _ copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+			if sends.Add(1) == 2 {
+				if err := os.Remove(filepath.Join(cfg.WorkingDirectory, "artifact")); err != nil {
+					return nil, err
+				}
+			}
+			return []copilot.SessionEvent{{Data: &copilot.AssistantMessageData{Content: "done"}}}, nil
+		},
+		Disconnect: func(cfg *copilot.CreateSessionOptions) error {
+			if disconnects.Add(1) == 1 {
+				return os.Truncate(filepath.Join(cfg.WorkingDirectory, "artifact"), 16*1024*1024+1)
+			}
+			return nil
+		},
+	}
+	engine := client.Engine()
+	require.NoError(t, engine.Initialize(t.Context()))
+	t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "copilot-sdk", ModelID: "actor-model", TimeoutSec: 30, WorkspaceCapturePrecheck: true,
+	}}
+	task := &models.TestCase{TestID: "task", DisplayName: "task", Stimulus: models.TaskStimulus{
+		Message: "inspect", FollowUps: []string{"remove artifact"},
+		Resources: []models.ResourceRef{{Location: "artifact", Body: "small"}},
+	}}
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir())), engine)
+	run := runner.executeRun(t.Context(), task, 1)
+	require.Equal(t, models.StatusPassed, run.Status, run.ErrorMsg)
+	require.EqualValues(t, 1, client.Creates.Load())
+	require.EqualValues(t, 1, client.Resumes.Load())
+	require.EqualValues(t, 2, sends.Load())
+	require.EqualValues(t, 2, disconnects.Load())
 }
 
 func TestSkipGradersOmitsOnlyGraderWorkspaceCapturePaths(t *testing.T) {
@@ -334,6 +519,8 @@ type workspaceCaptureFailureEngine struct {
 	calls          int
 	finalizations  int
 	finalizeErr    error
+	precheck       bool
+	cleanupFailure bool
 }
 
 func (e *workspaceCaptureFailureEngine) Initialize(context.Context) error { return nil }
@@ -351,12 +538,53 @@ func (e *workspaceCaptureFailureEngine) Execute(context.Context, *execution.Exec
 	return &execution.ExecutionResponse{
 		Success: false, ErrorMsg: errorMsg, WorkspaceCaptureError: message,
 		WorkspaceDir: e.workspace, FinalOutput: "done",
+		WorkspaceCapturePrecheckFailed:  e.precheck,
+		AdditionalInfrastructureFailure: e.cleanupFailure,
 	}, nil
 }
 
 func (e *workspaceCaptureFailureEngine) FinalizeCommandMocks(string) ([]models.CommandInvocation, error) {
 	e.finalizations++
 	return nil, e.finalizeErr
+}
+
+func TestWorkspaceCapturePrecheckUnusedUserInputDiagnostics(t *testing.T) {
+	answer := "unused"
+	for _, tc := range []struct {
+		name          string
+		cleanupFailed bool
+	}{
+		{name: "clean cleanup"},
+		{name: "cleanup failure", cleanupFailed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := &workspaceCaptureFailureEngine{
+				workspace: t.TempDir(), precheck: true, cleanupFailure: tc.cleanupFailed,
+			}
+			spec := &models.EvalSpec{Config: models.Config{
+				EngineType: "copilot-sdk", TimeoutSec: 30, NativeUserInput: true,
+				WorkspaceCapturePrecheck: true,
+			}}
+			task := &models.TestCase{
+				Stimulus: models.TaskStimulus{Message: "capture precheck"},
+				UserInputResponses: &[]models.UserInputResponseConfig{{
+					Question: "Which environment?", Answer: &answer,
+				}},
+			}
+			runner := NewEvalRunner(config.NewEvalConfig(spec), engine, WithSkipGraders())
+			run := runner.executeRun(t.Context(), task, 1)
+			require.NotNil(t, run.InfrastructureDiagnostic)
+			require.Equal(t, tc.cleanupFailed, run.InfrastructureDiagnostic.AdditionalFailure)
+			require.NotContains(t, run.ErrorMsg, "scripted answer(s) were not used")
+
+			data, err := json.Marshal(run)
+			require.NoError(t, err)
+			var saved models.RunResult
+			require.NoError(t, json.Unmarshal(data, &saved))
+			require.NotNil(t, saved.InfrastructureDiagnostic)
+			require.Equal(t, tc.cleanupFailed, saved.InfrastructureDiagnostic.AdditionalFailure)
+		})
+	}
 }
 
 func TestWorkspaceCaptureFailureSkipsCheckpointsAndSnapshotUpdates(t *testing.T) {

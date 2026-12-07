@@ -94,18 +94,19 @@ type Config struct {
 	// never started the agent's first turn). It is much shorter than
 	// TimeoutSec, which must cover the slowest legitimate full turn. 0 (the
 	// default) disables the check. Per-task overrides live on TestCase.
-	FirstEventTimeoutSec int      `yaml:"first_event_timeout_seconds,omitempty" json:"first_event_timeout_sec,omitempty"`
-	Concurrent           bool     `yaml:"parallel" json:"concurrent"`
-	Workers              int      `yaml:"workers,omitempty" json:"workers,omitempty"`
-	StopOnError          bool     `yaml:"fail_fast,omitempty" json:"stop_on_error,omitempty"`
-	EngineType           string   `yaml:"executor" json:"engine_type"`
-	WorkspaceCapture     string   `yaml:"workspace_capture,omitempty" json:"workspace_capture,omitempty"`
-	ModelID              string   `yaml:"model" json:"model_id"`
-	ReasoningEffort      string   `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
-	SkillPaths           []string `yaml:"skill_directories,omitempty" json:"skill_paths,omitempty"`
-	InstructionFiles     []string `yaml:"instruction_files,omitempty" json:"instruction_files,omitempty"`
-	InjectSkillBody      *bool    `yaml:"inject_skill_body,omitempty" json:"inject_skill_body,omitempty"`
-	TriggerSkillRouting  bool     `yaml:"trigger_skill_routing,omitempty" json:"trigger_skill_routing,omitempty"`
+	FirstEventTimeoutSec     int      `yaml:"first_event_timeout_seconds,omitempty" json:"first_event_timeout_sec,omitempty"`
+	Concurrent               bool     `yaml:"parallel" json:"concurrent"`
+	Workers                  int      `yaml:"workers,omitempty" json:"workers,omitempty"`
+	StopOnError              bool     `yaml:"fail_fast,omitempty" json:"stop_on_error,omitempty"`
+	EngineType               string   `yaml:"executor" json:"engine_type"`
+	WorkspaceCapture         string   `yaml:"workspace_capture,omitempty" json:"workspace_capture,omitempty"`
+	WorkspaceCapturePrecheck bool     `yaml:"workspace_capture_precheck,omitempty" json:"workspace_capture_precheck,omitempty"`
+	ModelID                  string   `yaml:"model" json:"model_id"`
+	ReasoningEffort          string   `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
+	SkillPaths               []string `yaml:"skill_directories,omitempty" json:"skill_paths,omitempty"`
+	InstructionFiles         []string `yaml:"instruction_files,omitempty" json:"instruction_files,omitempty"`
+	InjectSkillBody          *bool    `yaml:"inject_skill_body,omitempty" json:"inject_skill_body,omitempty"`
+	TriggerSkillRouting      bool     `yaml:"trigger_skill_routing,omitempty" json:"trigger_skill_routing,omitempty"`
 	// NativeUserInput gives the agent the SDK ask_user tool. Questions are
 	// answered by task user_input_responses first, then the task's adaptive
 	// responder. Scenario evals only, so older readers reject the field.
@@ -576,19 +577,8 @@ func parseEvalSpec(data []byte, path string, offline bool, validate func(string,
 	if err != nil {
 		return nil, err
 	}
-	var captureHeader struct {
-		Config map[string]yaml.Node `yaml:"config"`
-	}
-	if err := yaml.Unmarshal(data, &captureHeader); err != nil {
-		return nil, fmt.Errorf("parsing eval spec YAML (%s): %w", path, err)
-	}
-	if capture, ok := captureHeader.Config["workspace_capture"]; ok {
-		for capture.Kind == yaml.AliasNode && capture.Alias != nil {
-			capture = *capture.Alias
-		}
-		if capture.Kind != yaml.ScalarNode || capture.Tag != "!!str" || (capture.Value != "full" && capture.Value != "none") {
-			return nil, fmt.Errorf("workspace_capture must be full or none")
-		}
+	if err := validateWorkspaceCaptureFields(data, path); err != nil {
+		return nil, err
 	}
 
 	var sourceErr error
@@ -629,10 +619,36 @@ func parseEvalSpec(data []byte, path string, offline bool, validate func(string,
 	return &spec, nil
 }
 
+func validateWorkspaceCaptureFields(data []byte, path string) error {
+	var captureHeader struct {
+		Config map[string]yaml.Node `yaml:"config"`
+	}
+	if err := yaml.Unmarshal(data, &captureHeader); err != nil {
+		return fmt.Errorf("parsing eval spec YAML (%s): %w", path, err)
+	}
+	if capture, ok := captureHeader.Config["workspace_capture"]; ok {
+		for capture.Kind == yaml.AliasNode && capture.Alias != nil {
+			capture = *capture.Alias
+		}
+		if capture.Kind != yaml.ScalarNode || capture.Tag != "!!str" || (capture.Value != "full" && capture.Value != "none") {
+			return fmt.Errorf("workspace_capture must be full or none")
+		}
+	}
+	if precheck, ok := captureHeader.Config["workspace_capture_precheck"]; ok {
+		for precheck.Kind == yaml.AliasNode && precheck.Alias != nil {
+			precheck = *precheck.Alias
+		}
+		if precheck.Kind != yaml.ScalarNode || precheck.Tag != "!!bool" {
+			return fmt.Errorf("workspace_capture_precheck must be a boolean")
+		}
+	}
+	return nil
+}
+
 // Validate checks that the spec is valid
 func (s *EvalSpec) Validate() error {
-	if s.Config.WorkspaceCapture != "" && s.Config.WorkspaceCapture != "full" && s.Config.WorkspaceCapture != "none" {
-		return fmt.Errorf("workspace_capture must be full or none, got %q", s.Config.WorkspaceCapture)
+	if err := validateWorkspaceCaptureConfiguration(s.Config); err != nil {
+		return err
 	}
 	if s.Scenario != "" {
 		if strings.TrimSpace(s.Scenario) == "" {

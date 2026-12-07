@@ -42,6 +42,10 @@ Run `waza preflight eval.yaml --format json` before starting an evaluation.
 It inspects local task discovery/IDs, paths, configuration, locks/cache, mocks,
 capabilities and requirement references without starting any agent or service.
 Unresolved credentials and external state are not reported verified.
+For Git repository resources, the selected revision and materialized worktree
+remain unresolved and not checked, even with `workspace_capture_precheck: true`.
+That opt-in applies during execution; see the
+[schema reference](../../reference/schema/#workspace_capture_precheck).
 
 Task `requirements` optionally describe `outcome`, `boundary`, `recovery` and
 `quality` intent with stable task-local IDs. Each check names an explicit existing

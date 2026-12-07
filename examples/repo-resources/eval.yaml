@@ -6,7 +6,16 @@ version: "1.0"
 config:
   executor: mock
   model: mock
+  trials_per_task: 1
   timeout_seconds: 60
+  # Mock cannot perform the check. For a copilot-sdk eval, opt in with:
+  # workspace_capture_precheck: true
+  # See examples/scenarios/repository/eval.yaml for a fixture-only enabled example.
+
+metrics:
+  - name: task_completion
+    weight: 1.0
+    threshold: 1.0
 
 tasks:
   - tasks/explain-repo.yaml
