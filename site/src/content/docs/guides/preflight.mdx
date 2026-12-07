@@ -58,7 +58,9 @@ definitions are warned about and skipped without printing their parsing payloads
 A malformed direct `SKILL.md` blocks subsequent discovery for that directory.
 A malformed or unreadable direct `.agent.md` stops admission at the first such
 definition within that directory and blocks later agents and child fallback.
-A separate valid configured directory can still satisfy the name. When the check
+A separate valid configured directory can still satisfy the name. For an
+`executor: harbor` eval, preflight instead applies the Harbor profile and counts
+only exported `SKILL.md` directories. When the check
 runs, a required name that cannot be discovered fails validation. See
 [required skills](../../reference/schema/#required_skills) for precedence,
 exclusions, and name fallback.

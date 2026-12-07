@@ -92,7 +92,11 @@ func Inspect(evalPath string, opts Options) *Report {
 	for _, path := range utils.ResolvePaths(spec.Config.FilteredSkillPaths(), base) {
 		r.inputPath(path)
 	}
-	if err := orchestration.ValidateRequiredSkillConfiguration(spec, base); err != nil {
+	validateRequiredSkills := orchestration.ValidateRequiredSkillConfiguration
+	if spec.Config.EngineType == "harbor" {
+		validateRequiredSkills = orchestration.ValidateRequiredSkillConfigurationForSkillFiles
+	}
+	if err := validateRequiredSkills(spec, base); err != nil {
 		r.untrackedPaths = true
 		r.add("skill.required", Invalid, evalPath, "", "", fmt.Sprintf("Required skills are missing or cannot be parsed in configured eval-level directories: %v", err), "Configure readable skill_directories containing every required_skills declaration; runtime discovery precedence is preserved.")
 	}

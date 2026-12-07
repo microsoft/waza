@@ -724,7 +724,8 @@ children, even when its name does not match. Otherwise, matching direct
 `.agent.md` files take precedence; a valid nonmatching direct agent does not by
 itself suppress child discovery. The search does not recurse to grandchildren
 and skips dot-prefixed child directories, `node_modules`, and `vendor`. These
-rules apply to `waza run` and preflight. Harbor admission counts only
+rules apply to `waza run` and preflight for other executors. Harbor admission,
+including preflight of an `executor: harbor` eval, counts only
 `SKILL.md`-backed directories the exporter stages: a direct `SKILL.md`, or
 `SKILL.md` in an immediate child when no direct one exists. `.agent.md`-only
 definitions do not satisfy Harbor requirements, and a non-regular direct
