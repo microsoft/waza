@@ -2144,7 +2144,7 @@ config:
   parallel: false
   executor: copilot-sdk   # required when using reasoning_effort/judge_reasoning_effort
   model: auto
-  reasoning_effort: high  # Optional; copilot-sdk task/responder sessions only
+  # reasoning_effort: high  # Optional; requires an explicit model (not auto); copilot-sdk task/responder sessions only
   judge_model: gpt-5-mini
   judge_reasoning_effort: low # Optional default for prompt graders
   group_by: model          # Group results by model (or other dimension)
