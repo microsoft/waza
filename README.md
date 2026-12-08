@@ -168,11 +168,13 @@ azd waza --help
 The extension has its own version and artifact history; a command prefix does
 not establish parity with standalone main. Check `azd waza --version` and
 `azd waza --help` before following examples. The registry currently lists
-through `0.42.2`, matching the
-[separately published v0.42.2 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.2).
-The source URL above follows `main`. The v0.42.2 registry update is tracked in
-[release-sync PR #1172](https://github.com/microsoft/waza/pull/1172).
-The previous v0.42.1 registry update is tracked in
+through `0.42.3`, matching the
+[separately published v0.42.3 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.3).
+The source URL above follows `main`. The v0.42.3 registry update is tracked in
+[release-sync PR #1249](https://github.com/microsoft/waza/pull/1249).
+The previous v0.42.2 registry update is tracked in
+[release-sync PR #1172](https://github.com/microsoft/waza/pull/1172), the
+v0.42.1 registry update in
 [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137), and the
 v0.42.0 registry update in
 [release-sync PR #1104](https://github.com/microsoft/waza/pull/1104).
