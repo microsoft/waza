@@ -65,7 +65,8 @@ test('v0.42.4 candidate explains the hotfix without claiming publication', async
   await expect(main).toContainText('Hotfix candidate, December 8, 2026');
   await expect(main).toContainText('not qualified, tagged or published');
   await expect(main).toContainText('No v0.42.4 source frontier');
-  await expect(main).toContainText('The cache already fingerprints the eval\'s effective model');
+  // Rendered Markdown converts the apostrophe to a typographic quote.
+  await expect(main).toContainText(/The cache already fingerprints the eval['’]s effective model/);
   await main.getByRole('link', { name: 'current published standalone release', exact: true }).click();
   await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
   await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.3');
