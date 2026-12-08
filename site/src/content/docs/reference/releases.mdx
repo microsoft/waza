@@ -8,14 +8,14 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 ## Release articles
 
 [**Waza v0.42.4: restore provider-aware model defaults**](../../releases/v0-42-4/)
-describes the pending hotfix candidate, including the adversarial model
-precedence, custom-provider behavior, shipped-reference sweep and regression
-guard. It is not qualified or published; v0.42.3 remains current below.
+describes the hotfix, including the adversarial model precedence,
+custom-provider behavior, shipped-reference sweep and regression guard.
+Qualification and publication evidence will be added after release.
 
 [**Waza v0.42.3: Harbor interoperability and auto model defaults**](../../releases/v0-42-3/)
-describes the published patch release, its Harbor, workspace-capture precheck
-and model-default limits, and the release's qualification, package, registry
-and native-validation evidence.
+describes the historical published patch release, its Harbor, workspace-capture
+precheck and model-default limits, and the release's qualification, package,
+registry and native-validation evidence.
 
 [**Waza v0.42.2: responder, trace and partial-grade fixes**](../../releases/v0-42-2/)
 describes the published patch release, the bounded #1123 responder result, and
@@ -55,7 +55,40 @@ is listed separately below.
 takes a closer look at `waza serve --lab`: finding failures, inspecting task
 evidence, comparing saved runs, and sharing reports.
 
-## Current published standalone release: v0.42.3
+## Current published standalone release: v0.42.4
+
+**Released:** December 8, 2026.
+
+The [standalone release](https://github.com/microsoft/waza/releases/tag/v0.42.4) is
+published from tag `v0.42.4`. The release includes six platform binaries,
+per-file `.sha256` and `.source-sha.txt` sidecars,
+[checksums.txt](https://github.com/microsoft/waza/releases/download/v0.42.4/checksums.txt),
+assurance JSON/MDX and the evidence archive. The installers select published
+standalone releases, not unreleased `main`. Run `waza update` to upgrade an
+existing standalone installation.
+See the [full comparison](https://github.com/microsoft/waza/compare/v0.42.3...v0.42.4)
+and the [v0.42.4 changelog entry](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0424---2026-12-08).
+Qualification and publication evidence for the release will be recorded after
+release. This page intentionally does not assign run IDs, attestations or native
+smoke results before they exist.
+
+The azd extension and registry have independent publication and synchronization
+steps. The repository registry continues to list through `0.42.3`; a v0.42.4
+registry entry is expected through a separate release-sync PR after extension
+publication.
+
+### v0.42.4 Download Binaries
+
+| Platform | Architecture | Download |
+|----------|-------------|----------|
+| macOS | Apple Silicon (ARM64) | [waza-darwin-arm64](https://github.com/microsoft/waza/releases/download/v0.42.4/waza-darwin-arm64) |
+| macOS | Intel (AMD64) | [waza-darwin-amd64](https://github.com/microsoft/waza/releases/download/v0.42.4/waza-darwin-amd64) |
+| Linux | x64 (AMD64) | [waza-linux-amd64](https://github.com/microsoft/waza/releases/download/v0.42.4/waza-linux-amd64) |
+| Linux | ARM64 | [waza-linux-arm64](https://github.com/microsoft/waza/releases/download/v0.42.4/waza-linux-arm64) |
+| Windows | x64 (AMD64) | [waza-windows-amd64.exe](https://github.com/microsoft/waza/releases/download/v0.42.4/waza-windows-amd64.exe) |
+| Windows | ARM64 | [waza-windows-arm64.exe](https://github.com/microsoft/waza/releases/download/v0.42.4/waza-windows-arm64.exe) |
+
+## v0.42.3 publication record (historical)
 
 **Released:** December 8, 2026.
 
@@ -86,7 +119,10 @@ steps; their v0.42.3 evidence is recorded [below](#azd-extension).
 The runner image `ghcr.io/microsoft/waza-runner-reference:v0.42.3` has digest
 `sha256:13d3059884e5cb32ccca7c2d41dff03cbd8fadd1b3d579839a1f8e81d95822eb`; publication alone is not public-digest acceptance.
 
-### v0.42.3 Download Binaries
+### v0.42.3 Download Binaries (Historical)
+
+These v0.42.3 binaries remain available for historical reference. Current
+v0.42.4 assets are linked from the published release above.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -132,7 +168,7 @@ The runner image `ghcr.io/microsoft/waza-runner-reference:v0.42.2` has digest
 ### v0.42.2 Download Binaries (Historical)
 
 These v0.42.2 binaries remain available for historical reference. Current
-v0.42.3 assets are linked from the published release above.
+v0.42.4 assets are linked from the published release above.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -203,7 +239,7 @@ publication alone is not public-digest acceptance.
 ### v0.42.1 Download Binaries (Historical)
 
 These v0.42.1 binaries remain available for historical reference. Current
-v0.42.3 assets are linked from the published release above.
+v0.42.4 assets are linked from the published release above.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -353,21 +389,21 @@ Their opt-in, platform, and evidence boundaries still apply.
 Build the tagged release source with **Go 1.26+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**:
 
 ```bash
-git clone --branch v0.42.3 https://github.com/microsoft/waza.git
+git clone --branch v0.42.4 https://github.com/microsoft/waza.git
 cd waza
 git lfs install
 git lfs pull
-make build VERSION=0.42.3
+make build VERSION=0.42.4
 ./waza --version
 ```
 
 `make build` generates dashboard assets before embedding. Bare `go install`
 does not fetch LFS artifacts or build the dashboard.
 See [Quick Start](../../quick-start/) for offline validation before credentials.
-The `v0.42.3` tag carries `0.42.3` in `version.txt` and `extension.yaml`,
+The `v0.42.4` tag carries `0.42.4` in `version.txt` and `extension.yaml`,
 unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-The Makefile defaults to `VERSION=0.0.0-dev`; pass `VERSION=0.42.3`
+The Makefile defaults to `VERSION=0.0.0-dev`; pass `VERSION=0.42.4`
 for this source build. Official release binaries use the tag version injected
 with linker flags. This local version label does not verify asset publication
 or extension/registry availability.
@@ -459,7 +495,7 @@ out of scope.
 ## v0.42.0 Download Binaries (Historical)
 
 These verified v0.42.0 binaries remain available for historical reference.
-Current v0.42.3 assets are linked from the published release above.
+Current v0.42.4 assets are linked from the published release above.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -501,7 +537,7 @@ On Windows, use this command only from Git Bash, MSYS2, or Cygwin. If PowerShell
 irm https://raw.githubusercontent.com/microsoft/waza/main/install.ps1 | iex
 ```
 
-The installers choose the latest standalone `waza` CLI release, download the matching binary, verify the checksum, and install it. You can also download the Windows binary from the [standalone waza release](https://github.com/microsoft/waza/releases/tag/v0.42.3), rename it to `waza.exe`, and place it in a directory on your `PATH`.
+The installers choose the latest standalone `waza` CLI release, download the matching binary, verify the checksum, and install it. You can also download the Windows binary from the [standalone waza release](https://github.com/microsoft/waza/releases/tag/v0.42.4), rename it to `waza.exe`, and place it in a directory on your `PATH`.
 
 </TabItem>
 </Tabs>
@@ -522,8 +558,8 @@ The [published extension release](https://github.com/microsoft/waza/releases/tag
 is `0.42.3`, with seven assets including six platform archives and
 `release-provenance.txt`, separate from the standalone release.
 The repository registry lists through `0.42.3`. Artifact publication and
-registry synchronization remain separate gates; publishing archives alone
-does not update the registry.
+registry synchronization remain separate gates; the v0.42.4 registry entry
+will arrive in a separate release-sync PR after extension publication.
 The installation source below follows `main`. The v0.42.3 registry update is
 tracked in [release-sync PR #1249](https://github.com/microsoft/waza/pull/1249),
 opened manually from the workflow's verified handoff after

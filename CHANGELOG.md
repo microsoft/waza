@@ -9,8 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.42.4] - 2026-12-08
 
-**Hotfix candidate; qualification and publication are pending.** The latest
-published standalone release remains v0.42.3.
+**Waza v0.42.4 hotfix.** This entry covers changes merged to `main` since
+published v0.42.3 (`06377349c31c24f57139887308a288158eb309c9`) through
+`b93c19bda50a830d083c91284d41ff56272b1ff0` (#1260), plus this release-metadata
+commit. Qualification and publication evidence will be recorded after release.
+Release tracking is [#1255](https://github.com/microsoft/waza/issues/1255).
 
 ### Fixed
 
@@ -24,7 +27,7 @@ published standalone release remains v0.42.3.
   preserving provider-aware defaults. Shipped examples, schemas and active
   documentation no longer recommend the retired model, and an executable guard
   retains only intentional changelog-history and pricing-test references
-  (#1255).
+  (release tracking: [#1255](https://github.com/microsoft/waza/issues/1255)).
 
 ### Compatibility
 
@@ -1644,7 +1647,8 @@ pip install waza
 - YAML escaping for regex patterns with backslashes
 - Progress bar now shows 100% on completion
 
-[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.3...HEAD
+[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.4...HEAD
+[0.42.4]: https://github.com/microsoft/waza/compare/v0.42.3...v0.42.4
 [0.42.3]: https://github.com/microsoft/waza/compare/v0.42.2...v0.42.3
 [0.42.2]: https://github.com/microsoft/waza/compare/v0.42.1...v0.42.2
 [0.42.1]: https://github.com/microsoft/waza/compare/v0.42.0...v0.42.1

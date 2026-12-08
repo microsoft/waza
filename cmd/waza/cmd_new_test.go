@@ -665,7 +665,7 @@ func TestNewCommand_StandaloneCIWorkflowContent(t *testing.T) {
 
 	assert.Contains(t, content, "name: Validate and Evaluate Skills")
 	assert.Contains(t, content, "Offline configuration inventory (not an evaluation)")
-	assert.Contains(t, content, "WAZA_VERSION: '0.42.3'")
+	assert.Contains(t, content, "WAZA_VERSION: '0.42.4'")
 	assert.NotContains(t, content, "/main/")
 	assert.Contains(t, content, "waza run")
 }

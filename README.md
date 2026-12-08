@@ -18,15 +18,23 @@ Function key in the browser. See [scope, privacy, and integration handoff](site/
 Mock success checks the harness, not agent quality or live service safety.
 
 **Version boundary (December 8, 2026):** the latest published standalone CLI is
-`v0.42.3` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.3),
-tag `06377349c31c24f57139887308a288158eb309c9`). Scenario authoring, preflight, selected-file evidence,
+`v0.42.4` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.4),
+tag `v0.42.4`). Scenario authoring, preflight, selected-file evidence,
 assurance profiles, controlled release policies, recorded reliability, and the
 opt-in dashboard Lab were introduced in `v0.39.0` and remain included.
 Install the published binary or run `waza update`; a source build is optional.
 Platform, explicit opt-in, evidence, and paid-call restrictions still apply. See the
 [feature/platform matrix](site/src/content/docs/reference/releases.mdx#feature-availability).
 
-**v0.42.3 adds** Harbor export, import and `--engine harbor` interoperability,
+**v0.42.4 restores provider-aware model defaults** for `waza adversarial`:
+explicit `--model`, then project `defaults.model`, then hosted `auto`, while a
+custom provider without a configured model remains unset. It also removes the
+retired Sonnet 4 model ID from active examples and defaults, and changes
+`waza dev --copilot` to `auto`. Read the
+[v0.42.4 release notes](https://microsoft.github.io/waza/releases/v0-42-4/)
+and [changelog](CHANGELOG.md#0424---2026-12-08).
+
+**v0.42.3 added** Harbor export, import and `--engine harbor` interoperability,
 an opt-in workspace capture precheck, and allowlisted observed model usage in
 product telemetry. Fresh Copilot SDK defaults now use the `auto` routing alias,
 with recovery hints for model-unavailable errors; it also fixes required-skill
@@ -34,12 +42,6 @@ discovery in parent skill directories, the `waza serve` health version, and
 session-log and inline-script cleanup warnings. Read the
 [v0.42.3 release notes](https://microsoft.github.io/waza/releases/v0-42-3/)
 and [changelog](CHANGELOG.md#0423---2026-12-08).
-
-**v0.42.4 hotfix candidate (not yet published):** restores provider-aware model
-default inheritance for `waza adversarial` and removes the retired Sonnet 4
-model recommendation from active examples and reference docs. The v0.42.3
-binaries remain the latest published standalone release. See the
-[v0.42.4 release article](site/src/content/docs/releases/v0-42-4.mdx).
 
 **v0.42.2 added** unscored `partial_validations` for completed graders before an
 operational grading error, observed-evidence OpenTelemetry trace timing and
@@ -144,21 +146,21 @@ Requires Go 1.26+, Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 2
 Note: due to the use of LFS artifacts you cannot install waza using `go install`. To install waza outside of a normal release, clone the repository:
 
 ```bash
-git clone --branch v0.42.3 https://github.com/microsoft/waza.git
+git clone --branch v0.42.4 https://github.com/microsoft/waza.git
 cd waza
 
 # ensure git LFS-based artifacts are available (for embedded copilot binaries)
 git lfs install
 git lfs pull
 
-make build VERSION=0.42.3
+make build VERSION=0.42.4
 ./waza <waza command line>
 ```
 
-The `v0.42.3` tag carries `0.42.3` in `version.txt` and `extension.yaml`,
+The `v0.42.4` tag carries `0.42.4` in `version.txt` and `extension.yaml`,
 unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.3` explicitly
+`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.4` explicitly
 when building this tag. Official release builds inject the version from the
 tag with linker flags. A locally stamped binary is not a verified release asset,
 and does not prove extension registry synchronization.
@@ -185,7 +187,8 @@ not establish parity with standalone main. Check `azd waza --version` and
 `azd waza --help` before following examples. The registry currently lists
 through `0.42.3`, matching the
 [separately published v0.42.3 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.3).
-The source URL above follows `main`. The v0.42.3 registry update is tracked in
+The source URL above follows `main`. The v0.42.4 registry entry will arrive in a
+separate release-sync PR after extension publication. The v0.42.3 registry update is tracked in
 [release-sync PR #1249](https://github.com/microsoft/waza/pull/1249).
 The previous v0.42.2 registry update is tracked in
 [release-sync PR #1172](https://github.com/microsoft/waza/pull/1172), the
@@ -197,7 +200,11 @@ The registry's six URLs and SHA-256 values match the published archives; this
 does not prove execution on all platforms. Publication and registry
 synchronization are separate gates; check the installed version.
 
-The [v0.42.3 patch release](site/src/content/docs/releases/v0-42-3.mdx),
+The [v0.42.4 hotfix release](site/src/content/docs/releases/v0-42-4.mdx),
+published December 8, 2026, records the retired-model removal, provider-aware
+adversarial defaults and their compatibility boundaries. The
+[repository blog post](docs/blog/v0.42.4-hotfix.md) explains the upgrade
+behavior. The [v0.42.3 patch release](site/src/content/docs/releases/v0-42-3.mdx),
 published December 8, 2026, records its publication evidence and the scope and
 limits of its Harbor, workspace-capture precheck and `auto` model changes. The
 [v0.42.2 patch release](site/src/content/docs/releases/v0-42-2.mdx),
@@ -206,7 +213,7 @@ published December 2, 2026, records its publication evidence and the bounded
 [v0.42.1 hotfix](site/src/content/docs/releases/v0-42-1.mdx), published
 November 30, 2026, addresses dogfood reports around task generation, explicit
 scaffold destinations, token formats, trigger reports and generated CI. The
-[repository blog post](docs/blog/v0.42.1-hotfix.md) explains the upgrade
+[v0.42.1 repository blog post](docs/blog/v0.42.1-hotfix.md) explains the upgrade
 considerations, and the release article records the publication evidence.
 For supported commands, for example:
 

@@ -5,7 +5,7 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 import os
 
-WAZA_VERSION = "v0.42.3"
+WAZA_VERSION = "v0.42.4"
 
 BLUE = RGBColor(0x00, 0x70, 0xC0)
 NAVY = RGBColor(0x0E, 0x28, 0x41)
@@ -386,7 +386,9 @@ callout(s, L, Inches(4.4), Inches(11.7), Inches(1.0),
 s = slide("Stop 7: Safety checks", (
     "'waza preflight' looks over your test before anything runs, like checking your backpack before school. "
     "It never starts an AI. 'waza adversarial' runs built-in 'trick question' packs, like prompt injection "
-    "(sneaky instructions hidden in input), to see how a skill copes. Fixture isolation means each task gets a "
+    "(sneaky instructions hidden in input), to see how a skill copes. Its model resolution is provider-aware: "
+    "--model, then the project defaults.model, then hosted Copilot's auto; an unconfigured custom provider stays "
+    "model-unset. Fixture isolation means each task gets a "
     "fresh copy of the practice files. 'waza isolation preflight' checks what kind of sandbox your computer can "
     "really promise. 'waza run --snapshot' plus 'waza replay' save and re-check a run offline."), "Feature tour")
 rows = [("waza preflight eval.yaml", "Check the test before running"),

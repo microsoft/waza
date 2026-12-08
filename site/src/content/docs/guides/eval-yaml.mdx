@@ -464,7 +464,9 @@ Scaffolding is offline and does not check model access. Existing explicit model
 settings are preserved. For schema-valid authored evals,
 include a nonempty `config.model`. Native `waza run` uses the project
 `defaults.model` only if `config.model` is omitted; explicit selections win,
-and `--model MODEL_ID` overrides them for the run.
+and `--model MODEL_ID` overrides them for the run. From v0.42.4, synthesized
+adversarial specs use this explicit CLI/project precedence and leave an
+unconfigured custom-provider model unset instead of synthesizing hosted `auto`.
 
 `auto` requests dynamic selection, not a concrete catalog model, entitlement or
 successful live execution. A concrete ID can improve comparison reproducibility

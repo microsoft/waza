@@ -7,7 +7,7 @@ A workflow-first path from offline harness validation to real agent evaluation.
 Read [Concepts](../concepts/) and complete the credential-free
 [Quick Start](../quick-start/) first.
 
-**Availability:** standalone stable is `v0.42.3` (December 8, 2026).
+**Availability:** standalone stable is `v0.42.4` (December 8, 2026).
 Scenario authoring, preflight and selected evidence introduced in v0.39.0 remain
 included, along with the earlier `waza dev SKILL.md` file-target fix.
 Install the published binary or run `waza update`; source builds are optional.
@@ -48,11 +48,11 @@ waza --version
 Requires **Go 1.26 or later**, **Git LFS**, **Make**, **Node.js 22.23.4+ (22.x) or 24+ (recommended)**, and **npm 9.6.5+**. This shared development baseline also supports the docs site; engine compatibility alone does not establish tested execution. The source build generates the dashboard assets before embedding them in the binary:
 
 ```bash
-git clone --branch v0.42.3 https://github.com/microsoft/waza.git
+git clone --branch v0.42.4 https://github.com/microsoft/waza.git
 cd waza
 git lfs install
 git lfs pull
-make build VERSION=0.42.3
+make build VERSION=0.42.4
 ./waza --version
 ```
 
@@ -74,7 +74,8 @@ azd waza --help
 Extension artifacts are versioned separately from standalone releases.
 The registry lists through `0.42.3`, matching the
 [published extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.3).
-The source URL above follows `main`. The v0.42.3 registry update is tracked in
+The source URL above follows `main`. The v0.42.4 registry entry will arrive in a
+separate release-sync PR after extension publication. The v0.42.3 registry update is tracked in
 [release-sync PR #1249](https://github.com/microsoft/waza/pull/1249).
 The previous v0.42.2 registry update is tracked in
 [release-sync PR #1172](https://github.com/microsoft/waza/pull/1172), the

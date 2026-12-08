@@ -540,7 +540,7 @@ waza run evals/eval.yaml --context-dir evals/fixtures -v
 ## CI
 
 Pull requests run offline configuration inventory, not agent evaluation.
-CI installs checksum-verified standalone Waza 0.42.3 and prints its version.
+CI installs checksum-verified standalone Waza 0.42.4 and prints its version.
 Invalid configuration fails; unresolved runtime prerequisites warn. An empty
 inventory is not a successful evaluation.
 
