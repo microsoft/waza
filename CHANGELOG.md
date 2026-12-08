@@ -23,7 +23,7 @@ standalone release, runner image and azd extension.
 [Release-sync PR #1249](https://github.com/microsoft/waza/pull/1249) carried the
 verified generated `registry.json` update; after a follow-up commit aligned the
 registry guidance and release tests, it was squash-merged to `main` as
-[`PR1249_SHORT`](https://github.com/microsoft/waza/commit/PR1249_MERGE_SHA_PENDING).
+[`df8f5a0a`](https://github.com/microsoft/waza/commit/df8f5a0a63275a5794c4500926045d59e6e3080f).
 Pages [run 47955800122](https://github.com/microsoft/waza/actions/runs/47955800122)
 deployed the site from the tagged source. Report-only native smoke of the
 published bytes passed for all six standalone CLI platforms and for the azd
