@@ -1440,7 +1440,7 @@ When `--copilot` is set, iterative mode flags (`--target`, `--max-iterations`, `
 | `--max-iterations <n>` | Maximum improvement iterations for iterative mode (default: 5) |
 | `--auto` | Apply improvements without prompting in iterative mode |
 | `--copilot` | Generate a non-interactive markdown report with Copilot suggestions |
-| `--model <id>` | Model to use with `--copilot` |
+| `--model <id>` | Model to use with `--copilot` (default: `dev.model`, else `auto`) |
 
 ### `waza check [skill-path]`
 
@@ -1659,7 +1659,7 @@ directories (scanned recursively for `.md`/`.mdx`).
 | `--format <fmt>` | Output format: `text` or `json` (default: `text`) |
 | `--min-savings <n>` | Minimum estimated token savings for heuristic suggestions |
 | `--copilot` | Enable Copilot-powered suggestions |
-| `--model <id>` | Model to use with `--copilot` |
+| `--model <id>` | Model to use with `--copilot` (default: `dev.model`, else `auto`) |
 
 ### `waza serve`
 
