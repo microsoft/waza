@@ -32,7 +32,7 @@ jobs:
     strategy:
       matrix:
         model:
-          - claude-sonnet-4-20250514
+          - auto
           - gpt-4o
           - claude-opus-4-20250514
       fail-fast: false

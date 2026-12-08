@@ -7,10 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.4] - 2026-12-08
+
+**Hotfix candidate; qualification and publication are pending.** The latest
+published standalone release remains v0.42.3.
+
 ### Fixed
 
 - `waza dev --copilot` now defaults to `auto` instead of the retired
-  `claude-sonnet-4-20250514`, and leaves the model unset for a custom provider.
+  `claude-sonnet-4-20250514`, and leaves the model unset for a custom provider
+  (#1251).
+- `waza adversarial` now resolves models in this order: explicit `--model`,
+  explicit project `defaults.model`, hosted Copilot `auto`; with a custom
+  provider and no configured model, the synthesized spec leaves the model
+  unset. This carries forward the external contribution in #1242 while
+  preserving provider-aware defaults. Shipped examples, schemas and active
+  documentation no longer recommend the retired model, and an executable guard
+  retains only intentional changelog-history and pricing-test references
+  (#1255).
+
+### Compatibility
+
+- No schema version, telemetry counter or usage-accounting contract changed.
+  Saved adversarial evidence now records the resolved requested model instead
+  of the retired hard-coded value; custom-provider runs may record no requested
+  model. Live SDK-observed model evidence remains unchanged.
 
 ## [0.42.3] - 2026-12-08
 

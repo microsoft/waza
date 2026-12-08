@@ -832,9 +832,11 @@ test('concepts distinguish repeated trials from discarded retry outputs', () => 
 });
 
 test('release articles are linked from Releases and retain their existing screenshot assets', () => {
-  for (const slug of ['v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
+  for (const slug of ['v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
     const article = read(`site/src/content/docs/releases/${slug}.mdx`);
-    assert.ok(read('site/astro.config.mjs').includes(`slug: 'releases/${slug}'`));
+    if (slug !== 'v0-42-4') {
+      assert.ok(read('site/astro.config.mjs').includes(`slug: 'releases/${slug}'`));
+    }
     assert.ok(read('site/src/content/docs/reference/releases.mdx').includes(`](../../releases/${slug}/)`));
     const screenshots = [...article.matchAll(/<ZoomImage src="([^"]+)" alt="([^"]+)" \/>/g)];
     assert.equal(screenshots.length, /^v0-(?:40|41|42)-/.test(slug) ? 0 : 3, slug);
@@ -848,6 +850,28 @@ test('release articles are linked from Releases and retain their existing screen
   assert.match(article, /^title: "Waza v0\.39\.0:/m);
   assert.match(article, /Synthetic demo screenshot, not production telemetry/);
   assert.match(article, /Fixture-backed native-profile view/);
+});
+
+test('v0.42.4 candidate is documented without replacing the published release', () => {
+  const article = read('site/src/content/docs/releases/v0-42-4.mdx').replace(/\s+/g, ' ');
+  const reference = read('site/src/content/docs/reference/releases.mdx');
+  const changelog = read('CHANGELOG.md');
+  const sidebar = read('site/astro.config.mjs');
+  const candidate = changelog.split(/^## \[0\.42\.4\] - \d{4}-\d{2}-\d{2}$/m)[1]?.split('\n## [')[0] ?? '';
+
+  assert.ok(candidate, 'CHANGELOG must contain a dated 0.42.4 candidate entry');
+  assert.match(candidate, /qualification and publication are pending/i);
+  assert.match(candidate, /No schema version, telemetry counter or usage-accounting contract changed/);
+  assert.match(candidate, /explicit `--model`/);
+  assert.match(candidate, /custom\s+provider/i);
+  assert.match(article, /Hotfix candidate, December 8, 2026/);
+  assert.match(article, /not qualified, tagged or published/);
+  assert.match(article, /No v0\.42\.4 source frontier, qualification run, tag, binary, runner image, extension package or registry entry exists/);
+  assert.match(article, /PR #1242/);
+  assert.match(reference, /v0\.42\.4: restore provider-aware model defaults/);
+  assert.match(reference, /Current published standalone release: v0\.42\.3/);
+  assert.doesNotMatch(sidebar, /Waza v0\.42\.4 candidate.*releases\/v0-42-4/);
+  assert.equal(publishedReleaseVersion(changelog, reference), '0.42.3');
 });
 
 test('published patch is the current release and is linked from shared navigation', () => {

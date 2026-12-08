@@ -58,6 +58,20 @@ test('published v0.42.2 is reachable from telemetry and the release sidebar', as
   await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
 });
 
+test('v0.42.4 candidate explains the hotfix without claiming publication', async ({ page }) => {
+  await page.goto('/waza/releases/v0-42-4/');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.4: restore provider-aware model defaults');
+  const main = page.locator('main');
+  await expect(main).toContainText('Hotfix candidate, December 8, 2026');
+  await expect(main).toContainText('not qualified, tagged or published');
+  await expect(main).toContainText('No v0.42.4 source frontier');
+  // Rendered Markdown converts the apostrophe to a typographic quote.
+  await expect(main).toContainText(/The cache already fingerprints the eval['’]s effective model/);
+  await main.getByRole('link', { name: 'current published standalone release', exact: true }).click();
+  await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
+  await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.3');
+});
+
 function htmlFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
