@@ -76,11 +76,11 @@ test('release separates standalone assets, extension sync and image acceptance',
   await expect(main.getByRole('link', { name: '#865', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/issues/865');
   await expect(main.getByRole('link', { name: 'published extension release', exact: true }))
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/    azd-ext-microsoft-azd-waza_0.42.3');
-      await expect(main).toContainText('The repository registry lists through 0.42.3.');
-      await expect(main.getByRole('link', { name: 'release-sync PR #1249', exact: true }))
-        .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1249');
-      await expect(main.getByRole('link', { name: 'release-sync PR #1172', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.3');
+  await expect(main).toContainText('The repository registry lists through 0.42.3.');
+  await expect(main.getByRole('link', { name: 'release-sync PR #1249', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1249');
+  await expect(main.getByRole('link', { name: 'release-sync PR #1172', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1172');
   await expect(main.getByRole('link', { name: 'release-sync PR #1137', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1137');
