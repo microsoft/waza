@@ -1,17 +1,12 @@
 ---
-title: "Waza v0.42.3 candidate: patch release in preparation"
-description: An unpublished, unqualified draft of the v0.42.3 patch release notes.
+title: "Waza v0.42.3: Harbor interoperability and auto model defaults"
+description: Patch release notes for Waza v0.42.3, with publication evidence and verification limits.
 ---
 
-**Candidate draft: not published, qualified or tagged.** Waza v0.42.3 has not
-been released. This page describes changes already merged to `main` since
-v0.42.2, through the release-materials checks in
-[PR #1240](https://github.com/microsoft/waza/pull/1240); it does not claim that
-the candidate has shipped. The final source frontier, release date and
-qualification and publication evidence will be recorded after release, tracked
-in [#1198](https://github.com/microsoft/waza/issues/1198). Until then, the
-current published release is [v0.42.2](../v0-42-2/); see the
-[release and download reference](../../reference/releases/).
+**Published December 8, 2026.** Waza v0.42.3 is the current published
+standalone release; see the
+[release and download reference](../../reference/releases/). Release tracking
+is in [#1198](https://github.com/microsoft/waza/issues/1198).
 
 Waza v0.42.3 is a patch release that follows [v0.42.2](../v0-42-2/). It adds
 Harbor interoperability and an opt-in workspace capture precheck, changes the
@@ -19,7 +14,7 @@ default model for unconfigured Copilot evaluations to `auto`, and fixes
 required-skill discovery and the dashboard health version. It does not bump
 the results writer version.
 
-## New in this candidate
+## New in this release
 
 - **Harbor export, import and engine**
   ([PR #1178](https://github.com/microsoft/waza/pull/1178),
@@ -53,7 +48,7 @@ the results writer version.
   telemetry is never collected in CI. See the
   [usage telemetry guide](../../guides/usage-telemetry/).
 
-## Changes and fixes merged to `main`
+## Changes and fixes
 
 - **Default model is `auto`, with model-unavailable recovery**
   ([#1211](https://github.com/microsoft/waza/issues/1211),
@@ -112,12 +107,44 @@ CLI:
   TypeScript runtime-guard checker is deferred to v0.43.0
   ([#1246](https://github.com/microsoft/waza/issues/1246)).
 
+## Publication record
+
+- The qualified and published source frontier is tag commit
+  `06377349c31c24f57139887308a288158eb309c9`. Candidate qualification run
+  [47938054774](https://github.com/microsoft/waza/actions/runs/47938054774)
+  succeeded. An earlier attempt,
+  [run 47929825924](https://github.com/microsoft/waza/actions/runs/47929825924),
+  stopped only at the offline attestation trusted-root pin check: GitHub's
+  Sigstore trusted root had added a Fulcio CA and a timestamp authority on
+  2026-11-20, chaining to the same root and removing nothing. The pinned value
+  was refreshed after the difference was reviewed; the check was not weakened.
+- Publication run
+  [47946632775](https://github.com/microsoft/waza/actions/runs/47946632775)
+  published the [standalone release](https://github.com/microsoft/waza/releases/tag/v0.42.3),
+  the runner image (`sha256:13d3059884e5cb32ccca7c2d41dff03cbd8fadd1b3d579839a1f8e81d95822eb`) and the
+  [azd extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.3).
+  It qualified the tag again and succeeded on its first attempt, without
+  reruns. The standalone release has 22 assets. The extension release has
+  seven assets: six platform archives and `release-provenance.txt`.
+- [release-sync PR #1249](https://github.com/microsoft/waza/pull/1249) carries
+  the verified generated registry update; a follow-up commit aligned the
+  registry guidance and release tests, and it was squash-merged to `main` as
+  [`PR1249_SHORT`](https://github.com/microsoft/waza/commit/PR1249_MERGE_SHA_PENDING). Pages
+  [run 47955800122](https://github.com/microsoft/waza/actions/runs/47955800122)
+  deployed the site from the tagged source.
+- Report-only native smoke of the published bytes passed for all six
+  standalone CLI platforms and for the azd extension on linux/amd64,
+  darwin/arm64 and windows/amd64. It does not establish execution for
+  extension platforms that were not smoked.
+
+Checksums and provenance establish the identity of the published bytes, not
+their execution. The published v0.42.3 binaries have no recorded authenticated
+evaluation.
+
 ## Source scope
 
-This draft covers candidate changes since v0.42.2. The final merged source
-frontier and comparison will be recorded after release; neither merged source
-nor this draft is evidence of qualification or publication. See the
-[changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md) for the
-change history.
+This release covers changes since v0.42.2 through tag commit `06377349c31c24f57139887308a288158eb309c9`;
+see the [source comparison](https://github.com/microsoft/waza/compare/v0.42.2..06377349c31c24f57139887308a288158eb309c9)
+and the [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md).
 
 Read [Waza v0.42.2](../v0-42-2/) for the preceding release.

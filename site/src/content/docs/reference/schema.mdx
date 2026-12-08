@@ -572,9 +572,9 @@ config:
 **Type:** string  
 **Required:** yes (nonempty, in the eval JSON Schema)
 
-The requested model for the eval. Fresh current-source project defaults use
+The requested model for the eval. From v0.42.3, fresh project defaults use
 `auto`, the Copilot SDK dynamic-routing alias, rather than a fixed model ID;
-eval scaffolds use the configured project default. Published v0.42.2 scaffolded
+eval scaffolds use the configured project default. v0.42.2 and earlier scaffolded
 `claude-sonnet-4.6`. `auto` does not prove access, a concrete model or a
 successful run. Authenticated `waza models` lists hosted Copilot
 models; choose a concrete ID for more reproducible comparisons or when using

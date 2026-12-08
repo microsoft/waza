@@ -9,7 +9,7 @@ then the [offline Quick Start](../site/src/content/docs/quick-start.mdx).
 Mock trials prove harness wiring, not agent quality. Read the
 [authentication and usage prerequisites](../site/src/content/docs/getting-started.mdx#authenticate-before-real-execution)
 before model-backed runs. Scenario/preflight/evidence features were introduced in
-`v0.39.0` and remain in published `v0.42.2` (December 2, 2026); install the
+`v0.39.0` and remain in published `v0.42.3` (December 8, 2026); install the
 current release or run `waza update`.
 Explicit opt-in and platform limits still apply; see
 [availability](../site/src/content/docs/reference/releases.mdx).
@@ -123,14 +123,14 @@ Requires **Go 1.26+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended)
 locked dashboard dependencies and generates embedded assets before Go compilation:
 
 ```bash
-git clone --branch v0.42.2 https://github.com/microsoft/waza.git
+git clone --branch v0.42.3 https://github.com/microsoft/waza.git
 cd waza
 git lfs install
 git lfs pull
-make build VERSION=0.42.2
+make build VERSION=0.42.3
 ```
 
-In the pinned v0.42.2 checkout above, later builds reuse locked dependencies while
+In the pinned v0.42.3 checkout above, later builds reuse locked dependencies while
 `web/package.json` and `web/package-lock.json` are unchanged. If
 `web/node_modules` becomes stale or corrupt, restore it with:
 
@@ -188,9 +188,9 @@ checks harness wiring, not agent quality. Other evals may use model-backed
 graders or external dependencies even with a mock actor. See
 [sanitized scenario examples](../examples/scenarios/README.md).
 
-Scaffolding is offline. Fresh current-source project defaults use the Copilot
+Scaffolding is offline. From v0.42.3, fresh project defaults use the Copilot
 SDK `auto` routing alias; eval scaffolds use the configured project default.
-Published v0.42.2 scaffolded `claude-sonnet-4.6`. `auto` requests dynamic
+v0.42.2 and earlier scaffolded `claude-sonnet-4.6`. `auto` requests dynamic
 selection, not a fixed catalog ID, access entitlement or a successful run.
 Existing explicit settings remain unchanged. With hosted Copilot, use
 authenticated `waza models` to find an account-available concrete ID, then set

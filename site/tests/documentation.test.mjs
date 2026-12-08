@@ -851,26 +851,33 @@ test('release articles are linked from Releases and retain their existing screen
 });
 
 test('published patch is the current release and is linked from shared navigation', () => {
-  const article = read('site/src/content/docs/releases/v0-42-2.mdx');
+  const article = read('site/src/content/docs/releases/v0-42-3.mdx');
   const reference = read('site/src/content/docs/reference/releases.mdx');
   const changelog = read('CHANGELOG.md');
   const sidebar = read('site/astro.config.mjs');
-  assert.equal(publishedReleaseVersion(changelog, reference), '0.42.2');
+  assert.equal(publishedReleaseVersion(changelog, reference), '0.42.3');
   assert.match(article, /^\*\*Published [A-Z][a-z]+ \d{1,2}, \d{4}\.\*\*/m);
   assert.match(article, /qualified\s+and published source frontier is tag commit\s+`[0-9a-f]{40}`/);
+  assert.doesNotMatch(article, /Candidate draft|New in this candidate/);
+  assert.match(article, /compare\/v0\.42\.2\.\.[0-9a-f]{40}/);
+  assert.match(read('site/src/content/docs/releases/v0-42-2.mdx'), /^\*\*Published [A-Z][a-z]+ \d{1,2}, \d{4}\.\*\*/m);
   assert.match(read('site/src/content/docs/releases/v0-42-1.mdx'), /^\*\*Published [A-Z][a-z]+ \d{1,2}, \d{4}\.\*\*/m);
+  assert.match(sidebar, /Waza v0\.42\.3.*releases\/v0-42-3/);
   assert.match(sidebar, /Waza v0\.42\.2.*releases\/v0-42-2/);
   assert.match(sidebar, /Waza v0\.42\.1.*releases\/v0-42-1/);
+  assert.match(reference, /v0\.42\.3: Harbor interoperability and auto model defaults/);
   assert.match(reference, /v0\.42\.2: responder, trace and partial-grade fixes/);
   assert.match(reference, /v0\.42\.1: close the dogfood loop/);
-  assert.match(read('site/src/content/docs/quick-start.mdx'), /Published standalone `v0\.42\.2`/);
+  assert.match(read('site/src/content/docs/quick-start.mdx'), /Published standalone `v0\.42\.3`/);
   const readme = read('README.md').replace(/\s+/g, ' ');
+  assert.match(readme, /\[v0\.42\.3 patch release\]\(site\/src\/content\/docs\/releases\/v0-42-3\.mdx\), published December 8, 2026/);
   assert.match(readme, /\[v0\.42\.1 hotfix\]\(site\/src\/content\/docs\/releases\/v0-42-1\.mdx\), published November 30, 2026/);
-  assert.doesNotMatch(readme, /v0\.42\.[12] (?:hotfix |patch )?candidate|not yet a publication record/, 'README must not describe published releases as candidates');
+  assert.doesNotMatch(readme, /v0\.42\.[123] (?:hotfix |patch )?candidate|not yet a publication record/, 'README must not describe published releases as candidates');
   for (const path of [
     'README.md', 'CHANGELOG.md', 'docs/blog/v0.42.1-hotfix.md', 'docs/GUIDE.md',
     'site/src/content/docs/releases/v0-42-1.mdx',
     'site/src/content/docs/releases/v0-42-2.mdx',
+    'site/src/content/docs/releases/v0-42-3.mdx',
     'site/src/content/docs/reference/releases.mdx',
     'site/src/content/docs/quick-start.mdx', 'site/src/content/docs/getting-started.mdx',
     'site/src/content/docs/reference/cli.mdx',
@@ -1429,6 +1436,26 @@ test('published v0.42.2 records publication and bounded responder evidence', () 
   assert.match(sidebar, /slug: 'releases\/v0-42-1'/);
 });
 
+test('v0.42.3 publication record is dated and scoped to the tag', () => {
+  const changelog = read('CHANGELOG.md');
+  const entry = changelog.split(/^## \[0\.42\.3\] - \d{4}-\d{2}-\d{2}$/m)[1]?.split('\n## [')[0] ?? '';
+  const article = read('site/src/content/docs/releases/v0-42-3.mdx').replace(/\s+/g, ' ');
+  const sourceScope = article.split('## Source scope')[1] ?? '';
+
+  assert.ok(entry, 'CHANGELOG must contain a dated 0.42.3 entry');
+  assert.doesNotMatch(changelog, /## \[0\.42\.3\] - Unreleased/);
+  for (const pr of ['#1178', '#1238', '#1243', '#1249']) {
+    assert.ok(entry.includes(pr), `changelog must include ${pr}`);
+  }
+  for (const text of [entry.replace(/\s+/g, ' '), article]) {
+    assert.match(text, /06377349c31c24f57139887308a288158eb309c9/);
+    assert.match(text, /actions\/runs\/47946632775/);
+    assert.match(text, /no recorded authenticated evaluation/);
+  }
+  assert.doesNotMatch(article, /Candidate draft|not published, qualified or tagged/);
+  assert.match(sourceScope, /compare\/v0\.42\.2\.\.[0-9a-f]{40}/);
+});
+
 test('v0.42.0 availability labels and Pages publication gate are consistent', () => {
   for (const path of [
     'README.md',
@@ -1692,19 +1719,18 @@ test('v0.41 features are labeled as released in v0.41.0', () => {
   }
 });
 
-test('v0.42.2 article owns patch detail while the homepage leads with the current release', () => {
+test('v0.42.3 article owns patch detail while the homepage leads with the current release', () => {
   const homepage = read('site/src/pages/index.astro');
   const intro = homepage.split('<p class="hero-promise">')[0];
   assert.doesNotMatch(intro, /<Aside\b/);
-  assert.equal((intro.match(/href=\{docs\('releases\/v0-42-2'\)\}/g) ?? []).length, 1);
-  assert.match(intro, /New in v0\.42\.2:/);
-  assert.doesNotMatch(intro, /New in v0\.4[01]\.\d|New in v0\.42\.[01]:/);
+  assert.equal((intro.match(/href=\{docs\('releases\/v0-42-3'\)\}/g) ?? []).length, 1);
+  assert.match(intro, /New in v0\.42\.3:/);
+  assert.doesNotMatch(intro, /New in v0\.4[01]\.\d|New in v0\.42\.[012]:/);
   const announcement = intro.replace(/\s+/g, ' ');
   for (const boundary of [
-    'unscored partial grader evidence',
-    'observed-evidence trace timing and usage',
-    'trigger-probe fixes',
-    'adaptive responders limited to their decision tools',
+    'Harbor export, import and engine interoperability',
+    'an opt-in workspace capture precheck',
+    'model-unavailable recovery hints',
   ]) assert.ok(announcement.includes(boundary), boundary);
   assert.doesNotMatch(announcement, /(?:all|every) (?:supported )?(?:platforms?|architectures?)|root cause|#1123/, 'responder evidence limits belong in the release article');
   assert.doesNotMatch(announcement, /no extra setup/, 'only runtime setup is unnecessary; live evaluations still need authentication');
@@ -1772,9 +1798,10 @@ test('Dashboard Lab article distinguishes saved results, synthetic examples, and
   assert.match(read('site/src/content/docs/releases/v0-39-0.mdx'), /\]\(\.\.\/dashboard-lab\/\)/);
 });
 
-test('release overview identifies v0.42.2 and retains verified v0.42.1 and v0.42.0 downloads', () => {
+test('release overview identifies v0.42.3 and retains verified v0.42.2, v0.42.1 and v0.42.0 downloads', () => {
   const overview = read('site/src/content/docs/reference/releases.mdx');
-  assert.match(overview, /## Current published standalone release: v0\.42\.2/);
+  assert.match(overview, /## Current published standalone release: v0\.42\.3/);
+  assert.match(overview, /### v0\.42\.2 Download Binaries \(Historical\)/);
   assert.match(overview, /### v0\.42\.1 Download Binaries \(Historical\)/);
   assert.match(overview, /## v0\.42\.0 Download Binaries \(Historical\)/);
   assert.match(overview, /id="upcoming-main-only-capabilities"/);
@@ -1783,16 +1810,20 @@ test('release overview identifies v0.42.2 and retains verified v0.42.1 and v0.42
     'waza-darwin-amd64', 'waza-darwin-arm64', 'waza-linux-amd64',
     'waza-linux-arm64', 'waza-windows-amd64.exe', 'waza-windows-arm64.exe',
   ]);
-  for (const version of ['0.42.1', '0.42.2']) {
+  for (const version of ['0.42.1', '0.42.2', '0.42.3']) {
     const assets = [...overview.matchAll(new RegExp(`releases/download/v${version.replaceAll('.', '\\.')}/(waza-[^)\\s]+)`, 'g'))].map((match) => match[1]);
     assert.deepEqual([...new Set(assets)].toSorted(), downloads.toSorted(), `v${version} downloads`);
   }
   const historicalDownloads = overview.split('## v0.42.0 Download Binaries (Historical)')[1].split('## Quick Install')[0];
   assert.match(historicalDownloads, /same-source rebuild, not the published bytes/);
-  const currentRelease = overview.split('## Current published standalone release: v0.42.2')[1].split('## v0.42.1 publication record (historical)')[0];
-  assert.match(currentRelease, /releases\/download\/v0\.42\.2\/checksums\.txt/);
-  assert.match(currentRelease, /releases\/v0-42-2\/#responder-restrictions/);
+  const currentRelease = overview.split('## Current published standalone release: v0.42.3')[1].split('## v0.42.2 publication record (historical)')[0];
+  assert.match(currentRelease, /releases\/download\/v0\.42\.3\/checksums\.txt/);
+  assert.match(currentRelease, /releases\/v0-42-3\/#publication-record/);
   assert.equal(claimsUnsupportedEvaluationPass(currentRelease), false);
+  const v0422Release = overview.split('## v0.42.2 publication record (historical)')[1].split('## v0.42.1 publication record (historical)')[0];
+  assert.match(v0422Release, /releases\/download\/v0\.42\.2\/checksums\.txt/);
+  assert.match(v0422Release, /releases\/v0-42-2\/#responder-restrictions/);
+  assert.equal(claimsUnsupportedEvaluationPass(v0422Release), false);
   const previousRelease = overview.split('## v0.42.1 publication record (historical)')[1].split('## v0.42.0 qualification and publication boundaries')[0];
   assert.match(previousRelease, /native-platform run 46344724308\]\([^)]+\)\s+succeeded as a same-source rebuild of the tagged source only; it did not test\s+the published bytes/);
   assert.doesNotMatch(previousRelease, /no completed result\s+is claimed/);
@@ -2052,8 +2083,8 @@ test('tagged source builds explicitly stamp the release rather than trusting sta
   assert.match(release, /-ldflags "-X main\.version=\$\{VERSION\}"/);
   for (const path of ['README.md', 'site/src/content/docs/reference/releases.mdx']) {
     const text = read(path);
-    assert.match(text, /git clone --branch v0\.42\.2 https:\/\/github\.com\/microsoft\/waza\.git/, path);
-    assert.match(text, /make build VERSION=0\.42\.2/, path);
+    assert.match(text, /git clone --branch v0\.42\.3 https:\/\/github\.com\/microsoft\/waza\.git/, path);
+    assert.match(text, /make build VERSION=0\.42\.3/, path);
     assert.match(text, /`version\.txt` and `extension\.yaml`/, path);
     assert.match(text, /defaults to `VERSION=0\.0\.0-dev`/, path);
     assert.match(text, /`d537bf00d4d442a1935ceba2fbc664b9ccb497b2`/, path);
