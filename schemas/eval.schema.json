@@ -311,7 +311,7 @@
           "description": "Default model identifier for evaluations.",
           "examples": [
             "gpt-4o",
-            "claude-sonnet-4-20250514",
+            "auto",
             "gpt-4o-mini"
           ]
         },

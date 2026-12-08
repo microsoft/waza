@@ -35,6 +35,12 @@ session-log and inline-script cleanup warnings. Read the
 [v0.42.3 release notes](https://microsoft.github.io/waza/releases/v0-42-3/)
 and [changelog](CHANGELOG.md#0423---2026-12-08).
 
+**v0.42.4 hotfix candidate (not yet published):** restores provider-aware model
+default inheritance for `waza adversarial` and removes the retired Sonnet 4
+model recommendation from active examples and reference docs. The v0.42.3
+binaries remain the latest published standalone release. See the
+[v0.42.4 release article](site/src/content/docs/releases/v0-42-4.mdx).
+
 **v0.42.2 added** unscored `partial_validations` for completed graders before an
 operational grading error, observed-evidence OpenTelemetry trace timing and
 usage events, trigger-probe failure and target-skill fixes, quieter tool-argument
@@ -2137,7 +2143,7 @@ config:
   timeout_seconds: 300
   parallel: false
   executor: copilot-sdk   # required when using reasoning_effort/judge_reasoning_effort
-  model: claude-sonnet-4-20250514
+  model: auto
   reasoning_effort: high  # Optional; copilot-sdk task/responder sessions only
   judge_model: gpt-5-mini
   judge_reasoning_effort: low # Optional default for prompt graders
@@ -2687,7 +2693,7 @@ Grouped results in JSON output include `GroupStats`:
 {
   "group_stats": [
     {
-      "name": "claude-sonnet-4-20250514",
+      "name": "auto",
       "passed": 8,
       "total": 10,
       "avg_score": 0.85

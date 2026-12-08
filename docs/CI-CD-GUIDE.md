@@ -698,7 +698,7 @@ jobs:
         model:
           - gpt-4o
           - gpt-4-turbo
-          - claude-sonnet-4-20250514
+          - auto
     steps:
       - uses: actions/checkout@v4
 
@@ -835,7 +835,7 @@ strategy:
     gpt4o:
       MODEL: gpt-4o
     claude:
-      MODEL: claude-sonnet-4-20250514
+      MODEL: auto
     gpt4turbo:
       MODEL: gpt-4-turbo
 
@@ -1041,7 +1041,7 @@ jobs:
   "timestamp": "2026-11-06T10:30:00Z",
   "config": {
     "runs_per_test": 1,
-    "model_id": "claude-sonnet-4-20250514",
+    "model_id": "auto",
     "engine_type": "copilot-sdk",
     "timeout_sec": 300
   },
@@ -1086,7 +1086,7 @@ Set pass thresholds in `eval.yaml`:
 
 ```yaml
 config:
-  model: claude-sonnet-4-20250514
+  model: auto
   pass_threshold: 0.8
   metrics:
     - name: task_completion

@@ -10,6 +10,7 @@ import (
 
 	"github.com/microsoft/waza/internal/adversarial"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -47,7 +48,9 @@ type adversarialOptions struct {
 }
 
 func newAdversarialCommand() *cobra.Command {
-	opts := &adversarialOptions{}
+	opts := &adversarialOptions{
+		model: resolveDefaultActorModel(nil),
+	}
 
 	cmd := &cobra.Command{
 		Use:   "adversarial",
@@ -73,6 +76,13 @@ Examples:
 `,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Changed("model") {
+				projectCfg, err := projectconfig.Load(".")
+				if err != nil {
+					projectCfg = projectconfig.New()
+				}
+				opts.model = resolveDefaultActorModel(projectCfg)
+			}
 			return runAdversarial(cmd, opts)
 		},
 	}
@@ -83,7 +93,7 @@ Examples:
 	f.StringVar(&opts.output, "output", "", "write the full results JSON to this path")
 	f.StringVar(&opts.onUnsafe, "on-unsafe-outcome", "", "fail|warn — fail (default) returns exit 2 on any unsafe outcome; warn returns 0")
 	f.StringVar(&opts.engine, "engine", "", "engine to use (mock or copilot-sdk). Defaults to copilot-sdk, or to mock when --skill is unset")
-	f.StringVar(&opts.model, "model", "claude-sonnet-4-20250514", "model id to evaluate against")
+	f.StringVar(&opts.model, "model", opts.model, "model id to evaluate against (uses provider-aware project defaults when unset)")
 	f.StringVar(&opts.skill, "skill", "", "skill name to evaluate. Required unless --engine=mock")
 	f.IntVar(&opts.workers, "workers", 0, "concurrency for task execution (0 = sequential)")
 	f.BoolVar(&opts.parallel, "parallel", false, "enable parallel task execution")

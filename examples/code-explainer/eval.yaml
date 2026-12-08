@@ -21,8 +21,8 @@ config:
   parallel: false
   # Use mock executor for fast testing (switch to copilot-sdk for real tests)
   executor: mock
-  # Illustrative explicit model; the mock executor does not call it
-  model: claude-sonnet-4-20250514
+  # Hosted Copilot routing default; the mock executor does not call it
+  model: auto
 
 # Metrics define how we measure overall skill quality
 metrics:
