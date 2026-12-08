@@ -25,9 +25,9 @@ defaults:
   workers: 0
 ```
 
-This reference describes current source behavior: fresh project defaults use
-`auto`, and eval scaffolds use the configured project model. Published v0.42.2
-instead scaffolded `claude-sonnet-4.6`. Scaffolding does not contact the model
+From v0.42.3, fresh project defaults use `auto`, and eval scaffolds use the
+configured project model. v0.42.2 and earlier instead scaffolded
+`claude-sonnet-4.6`. Scaffolding does not contact the model
 catalog or start an agent, and existing explicit settings are not rewritten.
 
 ## Configuration Sections
@@ -74,7 +74,7 @@ defaults; consult their [CLI reference](../cli/).
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `engine` | string | `copilot-sdk` | Execution engine |
-| `model` | string | `auto` (current source) | Copilot SDK routing selection for execution |
+| `model` | string | `auto` (v0.42.3 and later) | Copilot SDK routing selection for execution |
 | `judgeModel` | string | | Model for LLM-as-judge graders |
 | `timeout` | int | `300` | Task timeout in seconds |
 | `parallel` | bool | `false` | Enable parallel execution |
@@ -141,7 +141,7 @@ Settings for the `waza dev` iterative improvement command.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `model` | string | `claude-sonnet-4-20250514` | Model for dev mode |
+| `model` | string | `auto` | Model for dev mode |
 | `target` | string | `medium-high` | Target adherence level |
 | `maxIterations` | int | `5` | Maximum improvement iterations |
 
@@ -250,7 +250,7 @@ server:
   resultsDir: results/
 
 dev:
-  model: claude-sonnet-4-20250514
+  model: auto
   target: medium-high
   maxIterations: 5
 

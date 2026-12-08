@@ -40,7 +40,7 @@ const (
 	DefaultServerPort       = 3000
 	DefaultServerResultsDir = "results/"
 
-	DefaultDevModel         = "claude-sonnet-4-20250514"
+	DefaultDevModel         = DefaultModel
 	DefaultDevTarget        = "medium-high"
 	DefaultDevMaxIterations = 5
 

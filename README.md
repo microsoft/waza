@@ -17,21 +17,30 @@ Function key in the browser. See [scope, privacy, and integration handoff](site/
 → [CI regression gates](site/src/content/docs/guides/ci-cd.mdx).
 Mock success checks the harness, not agent quality or live service safety.
 
-**Version boundary (December 2, 2026):** the latest published standalone CLI is
-`v0.42.2` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.2),
-tag `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`). Scenario authoring, preflight, selected-file evidence,
+**Version boundary (December 8, 2026):** the latest published standalone CLI is
+`v0.42.3` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.3),
+tag `06377349c31c24f57139887308a288158eb309c9`). Scenario authoring, preflight, selected-file evidence,
 assurance profiles, controlled release policies, recorded reliability, and the
 opt-in dashboard Lab were introduced in `v0.39.0` and remain included.
 Install the published binary or run `waza update`; a source build is optional.
 Platform, explicit opt-in, evidence, and paid-call restrictions still apply. See the
 [feature/platform matrix](site/src/content/docs/reference/releases.mdx#feature-availability).
 
-**v0.42.2 adds** unscored `partial_validations` for completed graders before an
+**v0.42.3 adds** Harbor export, import and `--engine harbor` interoperability,
+an opt-in workspace capture precheck, and allowlisted observed model usage in
+product telemetry. Fresh Copilot SDK defaults now use the `auto` routing alias,
+with recovery hints for model-unavailable errors; it also fixes required-skill
+discovery in parent skill directories, the `waza serve` health version, and
+session-log and inline-script cleanup warnings. Read the
+[v0.42.3 release notes](https://microsoft.github.io/waza/releases/v0-42-3/)
+and [changelog](CHANGELOG.md#0423---2026-12-08).
+
+**v0.42.2 added** unscored `partial_validations` for completed graders before an
 operational grading error, observed-evidence OpenTelemetry trace timing and
 usage events, trigger-probe failure and target-skill fixes, quieter tool-argument
 warnings, Linux runtime-cleanup reporting, and adaptive responders restricted
 to their three decision tools with `waza.responder.decision_calls` telemetry.
-The #1123 responder mitigation is bounded and partial; #1123 remains open. Read the
+The #1123 responder mitigation was bounded and partial. Read the
 [v0.42.2 release notes](https://microsoft.github.io/waza/releases/v0-42-2/)
 and [changelog](CHANGELOG.md#0422---2026-12-02).
 
@@ -129,21 +138,21 @@ Requires Go 1.26+, Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 2
 Note: due to the use of LFS artifacts you cannot install waza using `go install`. To install waza outside of a normal release, clone the repository:
 
 ```bash
-git clone --branch v0.42.2 https://github.com/microsoft/waza.git
+git clone --branch v0.42.3 https://github.com/microsoft/waza.git
 cd waza
 
 # ensure git LFS-based artifacts are available (for embedded copilot binaries)
 git lfs install
 git lfs pull
 
-make build VERSION=0.42.2
+make build VERSION=0.42.3
 ./waza <waza command line>
 ```
 
-The `v0.42.2` tag carries `0.42.2` in `version.txt` and `extension.yaml`,
+The `v0.42.3` tag carries `0.42.3` in `version.txt` and `extension.yaml`,
 unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.2` explicitly
+`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.3` explicitly
 when building this tag. Official release builds inject the version from the
 tag with linker flags. A locally stamped binary is not a verified release asset,
 and does not prove extension registry synchronization.
@@ -168,11 +177,13 @@ azd waza --help
 The extension has its own version and artifact history; a command prefix does
 not establish parity with standalone main. Check `azd waza --version` and
 `azd waza --help` before following examples. The registry currently lists
-through `0.42.2`, matching the
-[separately published v0.42.2 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.2).
-The source URL above follows `main`. The v0.42.2 registry update is tracked in
-[release-sync PR #1172](https://github.com/microsoft/waza/pull/1172).
-The previous v0.42.1 registry update is tracked in
+through `0.42.3`, matching the
+[separately published v0.42.3 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.3).
+The source URL above follows `main`. The v0.42.3 registry update is tracked in
+[release-sync PR #1249](https://github.com/microsoft/waza/pull/1249).
+The previous v0.42.2 registry update is tracked in
+[release-sync PR #1172](https://github.com/microsoft/waza/pull/1172), the
+v0.42.1 registry update in
 [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137), and the
 v0.42.0 registry update in
 [release-sync PR #1104](https://github.com/microsoft/waza/pull/1104).
@@ -180,7 +191,10 @@ The registry's six URLs and SHA-256 values match the published archives; this
 does not prove execution on all platforms. Publication and registry
 synchronization are separate gates; check the installed version.
 
-The [v0.42.2 patch release](site/src/content/docs/releases/v0-42-2.mdx),
+The [v0.42.3 patch release](site/src/content/docs/releases/v0-42-3.mdx),
+published December 8, 2026, records its publication evidence and the scope and
+limits of its Harbor, workspace-capture precheck and `auto` model changes. The
+[v0.42.2 patch release](site/src/content/docs/releases/v0-42-2.mdx),
 published December 2, 2026, records its publication evidence and the bounded
 #1123 responder result. The
 [v0.42.1 hotfix](site/src/content/docs/releases/v0-42-1.mdx), published
@@ -269,9 +283,9 @@ waza run my-skill
 waza check my-skill
 ```
 
-Scaffolding is offline: it does not check model access or start an agent. Fresh
-current-source project defaults use the Copilot SDK's `auto` routing alias;
-eval scaffolds use the configured project default. Published v0.42.2 instead
+Scaffolding is offline: it does not check model access or start an agent. From
+v0.42.3, fresh project defaults use the Copilot SDK's `auto` routing alias;
+eval scaffolds use the configured project default. v0.42.2 and earlier
 scaffolded `claude-sonnet-4.6`. `auto` requests dynamic selection, not a fixed
 model, entitlement, or a successful run. Existing explicit model settings are
 preserved. For model discovery, recovery and reproducible comparisons, see
@@ -1426,7 +1440,7 @@ When `--copilot` is set, iterative mode flags (`--target`, `--max-iterations`, `
 | `--max-iterations <n>` | Maximum improvement iterations for iterative mode (default: 5) |
 | `--auto` | Apply improvements without prompting in iterative mode |
 | `--copilot` | Generate a non-interactive markdown report with Copilot suggestions |
-| `--model <id>` | Model to use with `--copilot` |
+| `--model <id>` | Model to use with `--copilot` (default: `dev.model`, else `auto`) |
 
 ### `waza check [skill-path]`
 
@@ -1645,7 +1659,7 @@ directories (scanned recursively for `.md`/`.mdx`).
 | `--format <fmt>` | Output format: `text` or `json` (default: `text`) |
 | `--min-savings <n>` | Minimum estimated token savings for heuristic suggestions |
 | `--copilot` | Enable Copilot-powered suggestions |
-| `--model <id>` | Model to use with `--copilot` |
+| `--model <id>` | Model to use with `--copilot` (default: `dev.model`, else `auto`) |
 
 ### `waza serve`
 

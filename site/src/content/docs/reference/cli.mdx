@@ -5,7 +5,7 @@ description: Complete reference for all waza commands and flags.
 
 Complete reference for all `waza` CLI commands and their options.
 
-**Version boundary (December 2, 2026):** published standalone `v0.42.2`
+**Version boundary (December 8, 2026):** published standalone `v0.42.3`
 includes the Copilot SDK v2 migration and the protocol-4 and optional billing-field
 limits described below, along with prior CLI capabilities. Install the release
 or run `waza update`; a source build is optional. Explicit opt-in and platform
@@ -241,8 +241,8 @@ for applicability and limits.
 
 ### Model selection
 
-Fresh current-source project defaults use `auto`, the Copilot SDK dynamic-routing
-alias; eval scaffolds use the configured project default. Published v0.42.2
+From v0.42.3, fresh project defaults use `auto`, the Copilot SDK dynamic-routing
+alias; eval scaffolds use the configured project default. v0.42.2 and earlier
 scaffolded `claude-sonnet-4.6`. Scaffolding is offline and does not check model
 access. `auto` is not a fixed catalog ID, entitlement, or guarantee of
 successful execution. Existing explicit selections are preserved.
@@ -434,8 +434,8 @@ link, causes generated CI preflight to exit 2; use a regular directory. Existing
 workflows are preserved.
 
 `init` creates configuration offline without contacting a model provider.
-Fresh current-source defaults use `auto`; existing project model settings are
-preserved. See [model selection](#model-selection) for the published v0.42.2
+From v0.42.3, fresh defaults use `auto`; existing project model settings are
+preserved. See [model selection](#model-selection) for the v0.42.2
 boundary and overrides.
 
 ### Creates
@@ -1761,7 +1761,7 @@ The same single-target forms work with `--copilot` and `--scaffold-triggers`.
 | `--max-iterations` | Max improvement loops (default: 5) |
 | `--auto` | Auto-apply without prompting |
 | `--copilot` | Generate a non-interactive recommendations report without modifying the skill |
-| `--model` | Model to use with `--copilot` |
+| `--model` | Model to use with `--copilot` (default: `dev.model`, else `auto`) |
 | `--scaffold-triggers` | Generate `tests/trigger_tests.yaml` from frontmatter trigger phrases |
 | `--all` | Process all skills in the workspace |
 | `--filter` | Filter `--all` skills by adherence level |
@@ -2571,7 +2571,7 @@ Copilot-backed runs query the SDK's typed `session.usage.getMetrics` after compl
 | `summary.usage.model_metrics.<model>.ai_credits` | Final AI Credits attributed to a model |
 | `summary.usage.model_metrics.<model>.{input,output,cache_read,cache_write}_tokens` | Token-category diagnostics |
 
-The CLI usage summary prints `AI Credits` (and a per-model column) at nano-unit precision, and the classic dashboard shows **AI Credits** plus a **Usage by model** table. Totals include task, trigger, and prompt-grader sessions initiated by waza, not account-wide Copilot usage. A run or model aggregate with missing contributing metrics is unavailable, never a partial subtotal. Published standalone v0.42.2 and v0.42.1 use `github.com/microsoft/copilot-sdk/go/v2` v2.0.1 with bundled CLI 1.0.114. Standalone v0.42.0 used `github.com/github/copilot-sdk/go` v1.0.34 with bundled CLI 1.0.112; standalone v0.40.0 used SDK v1.0.28 with bundled CLI 1.0.105; published standalone `v0.39.1` used SDK v1.0.21 and CLI 1.0.85. Current source uses `github.com/microsoft/copilot-sdk/go/v2` v2.0.6 with bundled CLI 1.0.114. Older result artifacts show `—` in the dashboard (`n/a` in the CLI) rather than an estimate.
+The CLI usage summary prints `AI Credits` (and a per-model column) at nano-unit precision, and the classic dashboard shows **AI Credits** plus a **Usage by model** table. Totals include task, trigger, and prompt-grader sessions initiated by waza, not account-wide Copilot usage. A run or model aggregate with missing contributing metrics is unavailable, never a partial subtotal. Published standalone v0.42.3 uses `github.com/microsoft/copilot-sdk/go/v2` v2.0.6 with bundled CLI 1.0.114; published standalone v0.42.2 and v0.42.1 use `github.com/microsoft/copilot-sdk/go/v2` v2.0.1 with bundled CLI 1.0.114. Standalone v0.42.0 used `github.com/github/copilot-sdk/go` v1.0.34 with bundled CLI 1.0.112; standalone v0.40.0 used SDK v1.0.28 with bundled CLI 1.0.105; published standalone `v0.39.1` used SDK v1.0.21 and CLI 1.0.85. Older result artifacts show `—` in the dashboard (`n/a` in the CLI) rather than an estimate.
 
 ## waza telemetry
 
