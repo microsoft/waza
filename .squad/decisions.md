@@ -476,3 +476,16 @@ Exported Go doc comments remain.
 When a review finding recurs, the fix adds a lint rule, test, or type rather than
 prose. Charters carry the rule: prefer refactor > lint rule > test >
 comment/instruction, and no workaround without a linked issue and a check.
+
+## 2026-12-08: Role-specific completion evidence gates
+
+**Status:** Active
+**Source:** User-approved adoption after the gated weekly independent review pilot.
+
+Charters for Fact Checker, Reuben, Basher, Turk, Rusty, Virgil, Livingston, Saul,
+Danny and Tess carry role-specific evidence gates in `Completion Evidence`, adapted
+from pstack skills (cursor/plugins@ecaecf2, MIT). Gates are plain rules: no skill
+dependencies, new agents, or roster changes. The weekly independent review
+automation keeps its own evidence gate. The 2026-12-08 gated run filed three
+reproduced issues (#1252, #1253, #1254); the ungated 2026-12-05 run filed
+#1225-#1228 without reproduction.

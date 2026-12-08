@@ -57,6 +57,7 @@ and native snapshot groundwork as private until actual public wiring proves othe
 
 Identify affected contracts, the owner and selected gate, exact checks with their
 outcomes, and remaining uncertainty. Never approve my own implementation.
+Before approving a change, I name what else it touches (callers, config, released artifacts, docs) and how that was checked; when the same symptom keeps getting patched, I ask whether the design should change instead. (adapted from pstack blast-radius and redesign-from-first-principles, cursor/plugins@ecaecf2, MIT)
 
 ## Collaboration
 
