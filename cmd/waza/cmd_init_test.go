@@ -219,7 +219,7 @@ func TestInitCommand_CIWorkflowContent(t *testing.T) {
 	content := string(data)
 	assert.Contains(t, content, "Offline configuration inventory (not an evaluation)")
 	assert.Contains(t, content, "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")
-	assert.Contains(t, content, "WAZA_VERSION: '0.42.3'")
+	assert.Contains(t, content, "WAZA_VERSION: '0.42.4'")
 	assert.Contains(t, content, "install-waza-release.sh")
 	assert.Contains(t, content, "waza preflight")
 	assert.Contains(t, content, "waza run")

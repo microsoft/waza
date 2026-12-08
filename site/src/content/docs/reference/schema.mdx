@@ -579,6 +579,8 @@ eval scaffolds use the configured project default. v0.42.2 and earlier scaffolde
 successful run. Authenticated `waza models` lists hosted Copilot
 models; choose a concrete ID for more reproducible comparisons or when using
 explicit hosted `reasoning_effort`. Custom providers use their own model IDs.
+From v0.42.4, synthesized adversarial specs leave a custom provider's model
+unset when neither `--model` nor `defaults.model` supplies one.
 
 ```yaml
 config:

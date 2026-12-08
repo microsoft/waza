@@ -114,6 +114,7 @@ export default defineConfig({
 							label: 'Releases',
 							items: [
 								{ label: 'Overview & downloads', slug: 'reference/releases' },
+								{ label: 'Waza v0.42.4', slug: 'releases/v0-42-4' },
 								{ label: 'Waza v0.42.3', slug: 'releases/v0-42-3' },
 								{ label: 'Waza v0.42.2', slug: 'releases/v0-42-2' },
 								{ label: 'Waza v0.42.1', slug: 'releases/v0-42-1' },

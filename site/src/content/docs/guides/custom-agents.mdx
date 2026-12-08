@@ -67,7 +67,9 @@ For hosted Copilot, authenticate and check `waza models`, then choose an ID
 permitted for your account with `--model MODEL_ID` or the eval's `config.model`.
 An explicit eval pin is not replaced by `.waza.yaml` `defaults.model`. Custom
 providers use their own IDs, not the hosted catalog. A pin helps comparisons
-but does not guarantee identical output or continued access.
+but does not guarantee identical output or continued access. From v0.42.4,
+adversarial model selection preserves a custom provider's unset state unless an
+explicit `--model` or project `defaults.model` is present.
 
 ### 3. Run it
 
