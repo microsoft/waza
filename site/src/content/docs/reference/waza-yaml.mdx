@@ -141,7 +141,7 @@ Settings for the `waza dev` iterative improvement command.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `model` | string | `claude-sonnet-4-20250514` | Model for dev mode |
+| `model` | string | `auto` | Model for dev mode |
 | `target` | string | `medium-high` | Target adherence level |
 | `maxIterations` | int | `5` | Maximum improvement iterations |
 
@@ -250,7 +250,7 @@ server:
   resultsDir: results/
 
 dev:
-  model: claude-sonnet-4-20250514
+  model: auto
   target: medium-high
   maxIterations: 5
 

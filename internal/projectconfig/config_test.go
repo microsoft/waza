@@ -39,7 +39,7 @@ func TestNew_ReturnsAllDefaults(t *testing.T) {
 	assertEqual(t, "Server.ResultsDir", "results/", cfg.Server.ResultsDir)
 
 	// Dev
-	assertEqual(t, "Dev.Model", "claude-sonnet-4-20250514", cfg.Dev.Model)
+	assertEqual(t, "Dev.Model", "auto", cfg.Dev.Model)
 	assertEqual(t, "Dev.Target", "medium-high", cfg.Dev.Target)
 	assertEqualInt(t, "Dev.MaxIterations", 5, cfg.Dev.MaxIterations)
 

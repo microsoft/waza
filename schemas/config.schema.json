@@ -145,8 +145,8 @@
         "model": {
           "type": "string",
           "description": "Model used for skill refinement suggestions in dev mode.",
-          "examples": ["claude-sonnet-4-20250514", "gpt-4o"],
-          "default": "claude-sonnet-4-20250514"
+          "examples": ["auto", "gpt-4o"],
+          "default": "auto"
         },
         "target": {
           "type": "string",

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `waza dev --copilot` now defaults to `auto` instead of the retired
+  `claude-sonnet-4-20250514`, and leaves the model unset for a custom provider.
+
 ## [0.42.3] - 2026-12-08
 
 Published December 8, 2026 from qualified tag commit `06377349c31c24f57139887308a288158eb309c9`.
