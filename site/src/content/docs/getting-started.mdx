@@ -7,7 +7,7 @@ A workflow-first path from offline harness validation to real agent evaluation.
 Read [Concepts](../concepts/) and complete the credential-free
 [Quick Start](../quick-start/) first.
 
-**Availability:** standalone stable is `v0.42.2` (December 2, 2026).
+**Availability:** standalone stable is `v0.42.3` (December 8, 2026).
 Scenario authoring, preflight and selected evidence introduced in v0.39.0 remain
 included, along with the earlier `waza dev SKILL.md` file-target fix.
 Install the published binary or run `waza update`; source builds are optional.
@@ -48,11 +48,11 @@ waza --version
 Requires **Go 1.26 or later**, **Git LFS**, **Make**, **Node.js 22.23.4+ (22.x) or 24+ (recommended)**, and **npm 9.6.5+**. This shared development baseline also supports the docs site; engine compatibility alone does not establish tested execution. The source build generates the dashboard assets before embedding them in the binary:
 
 ```bash
-git clone --branch v0.42.2 https://github.com/microsoft/waza.git
+git clone --branch v0.42.3 https://github.com/microsoft/waza.git
 cd waza
 git lfs install
 git lfs pull
-make build VERSION=0.42.2
+make build VERSION=0.42.3
 ./waza --version
 ```
 
@@ -127,8 +127,8 @@ are **not a provider spending cap**. Inspect finalized credit/currency attributi
 in results; missing or provisional usage is not zero cost.
 
 **Model selection:** Scaffolding is offline and does not check model access.
-Current source builds write the Copilot SDK routing alias `auto` in fresh
-defaults; published v0.42.2 instead scaffolded `claude-sonnet-4.6`. `auto`
+From v0.42.3, Waza writes the Copilot SDK routing alias `auto` in fresh
+defaults; v0.42.2 and earlier scaffolded `claude-sonnet-4.6`. `auto`
 requests dynamic selection, not a specific model, entitlement or guaranteed
 successful execution. Existing explicit settings remain unchanged.
 

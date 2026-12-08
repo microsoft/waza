@@ -457,9 +457,9 @@ config:
 | `mcp_servers`       | object    | —                 | MCP server configurations for the evaluation. When `tools` is omitted or null for a server, Waza exposes all server tools by sending `["*"]` to the Copilot SDK. Set `tools` to an explicit list, including `[]`, to restrict or disable exposed tools. |
 
 This example deliberately pins concrete models to demonstrate reasoning effort;
-the IDs may not be available to your account. Fresh current-source project
+the IDs may not be available to your account. From v0.42.3, fresh project
 defaults use `auto`, the SDK dynamic-routing alias; eval scaffolds use the
-configured project default. Published v0.42.2 scaffolded `claude-sonnet-4.6`.
+configured project default. v0.42.2 and earlier scaffolded `claude-sonnet-4.6`.
 Scaffolding is offline and does not check model access. Existing explicit model
 settings are preserved. For schema-valid authored evals,
 include a nonempty `config.model`. Native `waza run` uses the project
