@@ -11,7 +11,6 @@ import (
 	"github.com/microsoft/waza/internal/adversarial"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/projectconfig"
-	"github.com/microsoft/waza/internal/scaffold"
 	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -76,7 +75,11 @@ Examples:
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !cmd.Flags().Changed("model") {
-				_, opts.model = scaffold.ReadProjectDefaults()
+				projectCfg, err := projectconfig.Load(".")
+				if err != nil {
+					projectCfg = projectconfig.New()
+				}
+				opts.model = resolveDefaultActorModel(projectCfg)
 			}
 			return runAdversarial(cmd, opts)
 		},

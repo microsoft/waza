@@ -264,17 +264,22 @@ func TestInjectContextDir_RewritesEveryTask(t *testing.T) {
 
 func TestAdversarial_ModelDefaultResolvedAtExecution(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		config string
-		args   []string
-		want   string
+		name    string
+		config  string
+		args    []string
+		baseURL string
+		want    string
 	}{
+		{name: "custom provider", baseURL: "https://provider.example/v1", want: ""},
+		{name: "custom provider configured", baseURL: "https://provider.example/v1", config: "defaults:\n  model: configured-model\n", want: "configured-model"},
 		{name: "builtin", want: projectconfig.DefaultModel},
 		{name: "configured", config: "defaults:\n  model: configured-model\n", want: "configured-model"},
 		{name: "explicit", config: "defaults:\n  model: configured-model\n", args: []string{"--model", "explicit-model"}, want: "explicit-model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetRunGlobals()
+			t.Setenv("COPILOT_BASE_URL", tc.baseURL)
+			t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
 			root := t.TempDir()
 			t.Chdir(root)
 			if tc.config != "" {

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`waza adversarial` model default** — without `--model`, the command now uses `defaults.model` from `.waza.yaml` (built-in `auto`) instead of the retired `claude-sonnet-4-20250514`.
+- **`waza adversarial` model default** — without `--model`, the command now uses `defaults.model` from `.waza.yaml` (built-in `auto`, or unset for a custom provider) instead of the retired `claude-sonnet-4-20250514`.
 - `waza dev --copilot` now defaults to `auto` instead of the retired
   `claude-sonnet-4-20250514`, and leaves the model unset for a custom provider.
 
