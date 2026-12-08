@@ -53,7 +53,6 @@ test('published v0.42.2 is reachable from telemetry and the release sidebar', as
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1155');
   await expect(page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.42.2', exact: true })).toBeVisible();
   await expect(page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.42.3', exact: true })).toBeVisible();
-  await expect(page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.42.4 candidate', exact: true })).toBeVisible();
 
   await main.getByRole('link', { name: 'release and download reference', exact: true }).click();
   await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);

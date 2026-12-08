@@ -52,6 +52,24 @@ func TestRetiredModelReferenceAllowlistIsNarrow(t *testing.T) {
 	}
 }
 
+func TestRetiredModelGuardRejectsUnreleasedChangelogRecommendation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	contents := strings.Join([]string{
+		"# Changelog",
+		"",
+		"## [Unreleased]",
+		"",
+		"- Recommend `" + retiredModelID() + "` for new evaluations.",
+		"",
+	}, "\n")
+	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+
+	var references []retiredModelReference
+	require.NoError(t, scanRetiredModelReferenceFile(path, "CHANGELOG.md", &references))
+	require.Len(t, references, 1)
+	require.Equal(t, 5, references[0].line)
+}
+
 func retiredModelID() string {
 	return retiredModelPrefix + retiredModelSuffix
 }
@@ -125,7 +143,13 @@ func scanRetiredModelReferenceFile(path, relative string, references *[]retiredM
 func retiredModelReferenceAllowed(path, line string) bool {
 	switch filepath.ToSlash(path) {
 	case "CHANGELOG.md":
-		return true
+		switch strings.TrimSpace(line) {
+		case "- Fixed the retired " + retiredModelID() + " default.",
+			"`" + retiredModelID() + "`, and leaves the model unset for a custom provider":
+			return true
+		default:
+			return false
+		}
 	case "internal/pricing/pricing_test.go":
 		return strings.TrimSpace(line) == `{"`+retiredModelID()+`", "claude-sonnet-4"},`
 	default:
