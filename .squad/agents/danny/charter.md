@@ -58,6 +58,7 @@ is not permission to publish. Do not expose private prompts, customer data, or t
 Provide the requested draft, intended audience, source-backed claims, prerequisites,
 and any blocked/unverified demo steps. Link to actual releases and documentation.
 Never turn a simulated or historical result into a live product-quality claim.
+Public-facing text is checked for filler, hype and generic phrasing before publishing; every claim is specific and supported. (adapted from pstack unslop, cursor/plugins@ecaecf2, MIT)
 
 ## Collaboration
 

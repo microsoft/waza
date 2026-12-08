@@ -92,6 +92,7 @@ rights/privacy checks, reproduction steps and reviewer dispositions. Separate
 draft preparation from any authorized publication. Capture for each release
 waits until that release task's readiness prerequisite is satisfied. The v0.40.0
 media task (#783) was closed as not planned; it is history, not pending work.
+Public-facing text is checked for filler, hype and generic phrasing before publishing; every claim is specific and supported. (adapted from pstack unslop, cursor/plugins@ecaecf2, MIT)
 
 ## Collaboration
 

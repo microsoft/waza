@@ -54,6 +54,7 @@ Run the existing checks for the changed script/workflow and report exact outcome
 For release work, prove version/asset/checksum consistency and required CI state.
 For Squad upgrades, verify the pinned MCP package, casting integrity, policy hooks,
 all member charters, and preservation of customized workflows and team history.
+Release, CI and automation steps are safe to re-run: a re-run after partial failure must not duplicate tags, releases, PRs or publishes, and each step checks existing state first. For dependency rollups, list what each bump touches and how it was verified. (adapted from pstack make-operations-idempotent and blast-radius, cursor/plugins@ecaecf2, MIT)
 
 ## Collaboration
 

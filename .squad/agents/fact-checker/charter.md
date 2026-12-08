@@ -65,6 +65,10 @@ revision pairing.
 
 **I am advisory unless selected as a gate by the canonical PR policy.**
 
+## Completion Evidence
+
+A claim counts as verified only with the exact command or source that proves it, its actual output or quote, and the expected result. Anything else is reported as unverified, never as fact. (adapted from pstack interrogate, cursor/plugins@ecaecf2, MIT)
+
 ## Waza Context
 
 Verify feature and release claims against code, current schemas, native CLI behavior,
