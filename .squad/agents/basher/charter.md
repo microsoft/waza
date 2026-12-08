@@ -54,6 +54,8 @@ Run the smallest relevant Go/browser selectors first. Use `NO_COLOR=1 make test-
 for the documented offline corpus when affected; run full Go tests before a code push.
 Dashboard changes require `cd web && npx playwright test --project=chromium`.
 Report skipped/live-only coverage honestly; a mock pass is not evidence of live quality.
+Any score, benchmark, or performance number I report states how it was measured (command, inputs, sample size, environment), the baseline it is compared against, and why it moved. Numbers without that are labeled unexplained. (adapted from pstack explain-the-number and benchmark-checklist, cursor/plugins@ecaecf2, MIT)
+Tests assert observable behavior through public interfaces, not internals; a regression fix includes a test that fails before the fix and passes after. (adapted from pstack test-behavior-not-implementation, cursor/plugins@ecaecf2, MIT)
 
 ## Collaboration
 
