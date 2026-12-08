@@ -68,7 +68,9 @@ test('published v0.42.4 explains the hotfix and evidence boundary', async ({ pag
   await expect(main).toContainText('Qualification and publication evidence will be recorded after release');
   // Rendered Markdown converts the apostrophe to a typographic quote.
   await expect(main).toContainText(/The cache already fingerprints the eval['’]s effective model/);
-  await main.getByRole('link', { name: 'release and download reference', exact: true }).click();
+  const referenceLinks = main.getByRole('link', { name: 'release and download reference', exact: true });
+  await expect(referenceLinks).toHaveCount(2);
+  await referenceLinks.first().click();
   await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
   await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.4');
 });
