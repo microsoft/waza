@@ -98,6 +98,10 @@ func TestWorkflowSafetyDeclarations(t *testing.T) {
 		t.Fatal("no workflow files found")
 	}
 	for _, file := range files {
+		// gh-aw compiles *.lock.yml from *.md; its generated jobs are not hand-editable.
+		if strings.HasSuffix(file, ".lock.yml") {
+			continue
+		}
 		t.Run(filepath.Base(file), func(t *testing.T) {
 			source, err := os.ReadFile(file)
 			if err != nil {
