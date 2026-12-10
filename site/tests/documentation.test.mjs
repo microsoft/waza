@@ -832,7 +832,7 @@ test('concepts distinguish repeated trials from discarded retry outputs', () => 
 });
 
 test('release articles are linked from Releases and retain their existing screenshot assets', () => {
-  for (const slug of ['v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
+  for (const slug of ['v0-42-5', 'v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
     const article = read(`site/src/content/docs/releases/${slug}.mdx`);
     if (slug !== 'v0-42-4') {
       assert.ok(read('site/astro.config.mjs').includes(`slug: 'releases/${slug}'`));
@@ -850,6 +850,33 @@ test('release articles are linked from Releases and retain their existing screen
   assert.match(article, /^title: "Waza v0\.39\.0:/m);
   assert.match(article, /Synthetic demo screenshot, not production telemetry/);
   assert.match(article, /Fixture-backed native-profile view/);
+});
+
+test('v0.42.5 release metadata preserves the published v0.42.4 download boundary', () => {
+  const article = read('site/src/content/docs/releases/v0-42-5.mdx').replace(/\s+/g, ' ');
+  const reference = read('site/src/content/docs/reference/releases.mdx');
+  const changelog = read('CHANGELOG.md');
+  const sidebar = read('site/astro.config.mjs');
+  const entry = changelog.replace(/\r\n/g, '\n')
+    .split(/^## \[0\.42\.5\] - \d{4}-\d{2}-\d{2}$/m)[1]?.split('\n## [')[0] ?? '';
+  const blog = read('docs/blog/v0.42.5-compatibility-validation.md').replace(/\s+/g, ' ');
+
+  assert.ok(entry, 'CHANGELOG must contain a dated 0.42.5 entry');
+  assert.match(entry, /7088089858b072cf6971e87c72bc6ca1ab641d17/);
+  assert.match(entry, /e02b37219e4395de2b97dd562132eb083f1a9428/);
+  assert.match(entry, /#1252/);
+  assert.match(entry, /1-500 decoded, untrimmed Unicode code points/);
+  assert.match(article, /Patch release, December 10, 2026/);
+  assert.match(article, /7088089858b072cf6971e87c72bc6ca1ab641d17/);
+  assert.match(article, /e02b37219e4395de2b97dd562132eb083f1a9428/);
+  assert.match(article, /advisory warning/);
+  assert.match(article, /readiness/i);
+  assert.match(blog, /decoded, untrimmed Unicode code points/);
+  assert.doesNotMatch(article, /\b(?:candidate|pending)\b/i);
+  assert.match(reference, /v0\.42\.5: validate spec compatibility strings/);
+  assert.match(reference, /Current published standalone release: v0\.42\.4/);
+  assert.match(sidebar, /Waza v0\.42\.5.*releases\/v0-42-5/);
+  assert.equal(publishedReleaseVersion(changelog, reference), '0.42.4');
 });
 
 test('v0.42.4 hotfix is documented as the published release', () => {
