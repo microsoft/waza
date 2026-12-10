@@ -1382,42 +1382,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		if outcome != nil && spec.Baseline {
 			shutdownErr := shutdownEngine()
 			execution.UpdateOutcomeUsage(outcome, engine)
-			_, completedBaseline := errors.AsType[*orchestration.BaselineExecutionError](err)
-			var benchmarkErr error
-			if completedBaseline && ctx.Err() == nil && shutdownErr == nil {
-				cause := errors.Join(err, runnerOperationalCause(runner))
-				benchmarkErr = &BenchmarkError{
-					Message: fmt.Sprintf("baseline benchmark completed: %d failed and %d error(s)",
-						outcome.Digest.Failed, outcome.Digest.Errors),
-					Cause: cause,
-				}
-			} else {
-				benchmarkErr = fmt.Errorf("benchmark failed: %w", err)
-			}
-			if shutdownErr != nil {
-				benchmarkErr = errors.Join(benchmarkErr, fmt.Errorf("shutting down engine: %w", shutdownErr))
-			}
-
-			if outputPath != "" {
-				resultPath := outputPath
-				if len(modelOverrides) > 1 {
-					ext := filepath.Ext(outputPath)
-					resultPath = buildOutputPath(strings.TrimSuffix(outputPath, ext), ext, "", spec.Config.ModelID, false, true)
-				}
-				if saveErr := saveOutcome(outcome, resultPath); saveErr != nil {
-					saveFailure := fmt.Errorf("failed to save output: %w", saveErr)
-					if completedBaseline && ctx.Err() == nil && shutdownErr == nil {
-						return outcome, &finalizedOutcomeError{err: errors.Join(benchmarkErr, saveFailure)}
-					}
-					return outcome, errors.Join(benchmarkErr, saveFailure)
-				}
-				fmt.Printf("\nResults saved to: %s\n", resultPath)
-			}
-
-			if completedBaseline && ctx.Err() == nil && shutdownErr == nil {
-				return outcome, benchmarkErr
-			}
-			return outcome, benchmarkErr
+			return outcome, composeBaselineRunError(ctx, outcome, err, shutdownErr, runnerOperationalCause(runner), spec.Config.ModelID)
 		}
 		return outcome, fmt.Errorf("benchmark failed: %w", err)
 	}
@@ -1509,6 +1474,42 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	execution.UpdateOutcomeUsage(outcome, engine)
 
 	return finishRunOutcome(cmd, spec, outcome, runnerOperationalCause(runner))
+}
+
+func composeBaselineRunError(ctx context.Context, outcome *models.EvaluationOutcome, runErr, shutdownErr, operationalCause error, modelID string) error {
+	_, completedBaseline := errors.AsType[*orchestration.BaselineExecutionError](runErr)
+	baselineCompleted := completedBaseline && ctx.Err() == nil && shutdownErr == nil
+	var benchmarkErr error
+	if baselineCompleted {
+		benchmarkErr = &BenchmarkError{
+			Message: fmt.Sprintf("baseline benchmark completed: %d failed and %d error(s)",
+				outcome.Digest.Failed, outcome.Digest.Errors),
+			Cause: errors.Join(runErr, operationalCause),
+		}
+	} else {
+		benchmarkErr = fmt.Errorf("benchmark failed: %w", runErr)
+	}
+	if shutdownErr != nil {
+		benchmarkErr = errors.Join(benchmarkErr, fmt.Errorf("shutting down engine: %w", shutdownErr))
+	}
+
+	if outputPath == "" {
+		return benchmarkErr
+	}
+	resultPath := outputPath
+	if len(modelOverrides) > 1 {
+		ext := filepath.Ext(outputPath)
+		resultPath = buildOutputPath(strings.TrimSuffix(outputPath, ext), ext, "", modelID, false, true)
+	}
+	if saveErr := saveOutcome(outcome, resultPath); saveErr != nil {
+		saveFailure := fmt.Errorf("failed to save output: %w", saveErr)
+		if baselineCompleted {
+			return &finalizedOutcomeError{err: errors.Join(benchmarkErr, saveFailure)}
+		}
+		return errors.Join(benchmarkErr, saveFailure)
+	}
+	fmt.Printf("\nResults saved to: %s\n", resultPath)
+	return benchmarkErr
 }
 
 func runnerOperationalCause(runner any) error {
