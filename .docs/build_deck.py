@@ -5,7 +5,7 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 import os
 
-WAZA_VERSION = "v0.42.4"
+WAZA_VERSION = "v0.42.5"
 
 BLUE = RGBColor(0x00, 0x70, 0xC0)
 NAVY = RGBColor(0x0E, 0x28, 0x41)
