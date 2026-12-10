@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/reporting"
 	"github.com/stretchr/testify/require"
 )
 
@@ -392,9 +394,10 @@ func TestRunCommand_PairwiseBaselineOutputPublicationFailurePreservesBenchmarkEr
 	t.Chdir(dir)
 	spec := writePairwiseCLISpec(t, dir)
 	output := filepath.Join(dir, "results.json")
+	junitPath := filepath.Join(dir, "results.xml")
 	require.NoError(t, os.Mkdir(output, 0o700))
 	command := newRunCommand()
-	command.SetArgs([]string{spec, "--baseline", "--output", output})
+	command.SetArgs([]string{spec, "--baseline", "--output", output, "--reporter", "junit:" + junitPath})
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
 
@@ -403,6 +406,12 @@ func TestRunCommand_PairwiseBaselineOutputPublicationFailurePreservesBenchmarkEr
 	var benchmarkErr *BenchmarkError
 	require.ErrorAs(t, err, &benchmarkErr)
 	require.ErrorContains(t, err, "final baseline attempt")
+	data, readErr := os.ReadFile(junitPath)
+	require.NoError(t, readErr)
+	var report reporting.JUnitTestSuites
+	require.NoError(t, xml.Unmarshal(data, &report))
+	require.Len(t, report.TestSuites, 1)
+	require.Equal(t, "pairwise-cli", report.TestSuites[0].Name)
 }
 
 func TestRunCommand_PairwiseAdmissionPrecedesEngineConstruction(t *testing.T) {
