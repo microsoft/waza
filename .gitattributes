@@ -53,3 +53,6 @@ web/e2e/fixtures/inventory/** -text
 internal/inventory/testdata/** -text
 
 .github/workflows/*.lock.yml linguist-generated=true
+# gh-aw hashes LF source bytes; Windows checkouts must not compile from CRLF.
+.github/workflows/*.md text eol=lf
+.github/workflows/shared/*.md text eol=lf
