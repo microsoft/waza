@@ -76,8 +76,44 @@ func TestControlledCLIRequiredBoundaries(t *testing.T) {
 		if err := cmd.Execute(); !errors.As(err, &exit) || exit.Code != 1 {
 			t.Fatalf("missing explicit inputs did not reject: %v", err)
 		}
-
 	}
+	t.Run("native runtime requirement rejected in process", func(t *testing.T) {
+		example := testutil.RepoFile(t, "examples", "controlled-comparison")
+		required, err := os.ReadFile(filepath.Join(example, "requirements.json"))
+		require.NoError(t, err)
+		requirements, err := releasepolicy.DecodeRequirementsInput(required)
+		require.NoError(t, err)
+		require.False(t, requirements.Assurance)
+		require.Empty(t, requirements.Billing)
+		// Runtime observation is the sole unsupported native requirement in this
+		// otherwise valid plan input. Native admission rejects it before capture.
+		requirements.Runtime = true
+		required, err = json.Marshal(requirements)
+		require.NoError(t, err)
+
+		dir := t.TempDir()
+		requirementsPath := filepath.Join(dir, "requirements.json")
+		require.NoError(t, os.WriteFile(requirementsPath, required, 0o600))
+		output := filepath.Join(dir, "must-not-exist.json")
+		command := newComparePlanCommand()
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+		command.SetArgs([]string{"--collector", "native-copilot",
+			"--baseline-eval", filepath.Join(example, "eval.yaml"),
+			"--candidate-eval", filepath.Join(example, "eval.yaml"),
+			"--design", filepath.Join(example, "design.json"),
+			"--requirements", requirementsPath, "--output", output})
+
+		// This parent-process Execute reaches RunE's native-copilot branch and
+		// PlanNative directly. Mock planning accepts runtime requirements, so
+		// the exact native-only diagnostic also guards against a mock-only path.
+		err = command.Execute()
+		var exit *ExitCodeError
+		require.ErrorAs(t, err, &exit)
+		require.Equal(t, 1, exit.Code)
+		require.EqualError(t, err, "native profile cannot provide authenticated assurance or observed runtime versions; remove unsupported required dimensions before collection")
+		require.NoFileExists(t, output, "native admission must reject before policy or executable capture is persisted")
+	})
 	t.Run("native explicit selection", func(t *testing.T) {
 		if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 			t.Skip("native durable planning requires Linux or macOS")
