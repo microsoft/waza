@@ -96,8 +96,8 @@ func TestRunEventsFromDetailGeneratesSequencedLifecycle(t *testing.T) {
 		}
 	}
 
-	if events[0].Data.TotalTasks != 1 {
-		t.Fatalf("run_started totalTasks = %d, want 1", events[0].Data.TotalTasks)
+	if got := events[0].Data.TotalTasks; got == nil || *got != 1 {
+		t.Fatalf("run_started totalTasks = %v, want 1", got)
 	}
 	if events[2].Data.GraderName != "code_validator" {
 		t.Fatalf("step_executed graderName = %q", events[2].Data.GraderName)
@@ -128,6 +128,30 @@ func TestRunEventsFromDetailOmitsTerminalEventForRunningRun(t *testing.T) {
 	last := events[len(events)-1]
 	if last.Type == RunEventCompleted || last.Type == RunEventFailed {
 		t.Fatalf("last event type = %q, want non-terminal", last.Type)
+	}
+}
+
+func TestRunEventsZeroTaskRunKeepsTotalTasks(t *testing.T) {
+	events := runEventsFromDetail(&RunDetail{RunSummary: RunSummary{ID: "run-empty", Outcome: "passed"}})
+	if len(events) != 2 {
+		t.Fatalf("expected 2 events, got %d", len(events))
+	}
+	for _, event := range events {
+		data, err := json.Marshal(event.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"totalTasks":0`) {
+			t.Fatalf("%s data = %s, want explicit totalTasks 0", event.Type, data)
+		}
+	}
+
+	data, err := json.Marshal(RunEventData{TaskName: "task", GraderName: "grader"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "totalTasks") {
+		t.Fatalf("step data = %s, want no totalTasks", data)
 	}
 }
 

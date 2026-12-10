@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Run replay events now send `totalTasks: 0` for a run with no stored tasks, so
+  Dashboard Lab shows `0 / 0` instead of `Unavailable` (#1266).
+
 ## [0.42.4] - 2026-12-08
 
 **Waza v0.42.4 hotfix.** This entry covers changes merged to `main` since
