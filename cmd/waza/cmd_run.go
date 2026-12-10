@@ -927,19 +927,6 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 
 		outcome, err := runSingleModelWithPartialPath(cmd, spec, specPath, defaultSkills, partialPath)
 		if err != nil {
-			if completedBenchmarkError(err) {
-				// Completed failures retain artifacts and don't stop other models.
-				result := modelResult{
-					modelID:             modelID,
-					outcome:             outcome,
-					partialPath:         partialPath,
-					requestedModelCount: len(modelsToRun),
-				}
-				allResults = append(allResults, result)
-				collectReportOutcome(result)
-				lastErr = errors.Join(lastErr, err)
-				continue
-			}
 			var finalizedErr *finalizedOutcomeError
 			if errors.As(err, &finalizedErr) && outcome != nil {
 				result := modelResult{
@@ -955,6 +942,19 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 				abort.currentFinalized = true
 				recordRunAbort(abort)
 				return allResults, errors.Join(lastErr, abort)
+			}
+			if completedBenchmarkError(err) {
+				// Completed failures retain artifacts and don't stop other models.
+				result := modelResult{
+					modelID:             modelID,
+					outcome:             outcome,
+					partialPath:         partialPath,
+					requestedModelCount: len(modelsToRun),
+				}
+				allResults = append(allResults, result)
+				collectReportOutcome(result)
+				lastErr = errors.Join(lastErr, err)
+				continue
 			}
 			abort := newRunAbortError(err, selectionEvalName, modelID, modelsToRun[modelIndex+1:])
 			recordRunAbort(abort)
