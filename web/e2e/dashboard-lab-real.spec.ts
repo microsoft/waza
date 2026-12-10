@@ -1801,6 +1801,33 @@ test.describe("Real dashboard lab", () => {
     await expect(page.getByRole("alert")).toContainText("invalid run event");
   });
 
+  test("shows zero stored tasks for a replayed zero-task run", async ({
+    page,
+  }) => {
+    await mockEventSource(page);
+    await mockResults(page);
+    await page.goto("/#/lab/current");
+    await expect(
+      page.getByRole("heading", { name: "Run activity", exact: true }),
+    ).toBeVisible();
+    await emit(page, null, "open");
+    const event = {
+      runId: "run-001",
+      sequence: 1,
+      type: "run_started",
+      timestamp: "2024-01-03T12:00:00Z",
+      data: { totalTasks: 0 },
+    };
+    await emit(page, event);
+    await emit(page, {
+      ...event,
+      sequence: 2,
+      type: "run_completed",
+      data: { totalTasks: 0, completedTasks: 0 },
+    });
+    await expect(page.getByText("0 / 0 stored tasks replayed")).toBeVisible();
+  });
+
   test("returns to the classic dashboard without lab style leakage", async ({
     page,
   }) => {
