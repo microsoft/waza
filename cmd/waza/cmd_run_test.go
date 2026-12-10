@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +31,7 @@ import (
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/reporting"
 	"github.com/microsoft/waza/internal/session"
 	"github.com/microsoft/waza/internal/statistics"
 	"github.com/microsoft/waza/internal/webapi"
@@ -95,6 +98,7 @@ func resetRunGlobals() {
 	}
 	shutdownSharedClientForRun = execution.ShutdownSharedClient
 	runSharedClientShutdownTimeout = 30 * time.Second
+	resetInvocationReporter()
 }
 
 type failingSessionLogger struct {
@@ -611,7 +615,8 @@ graders:
 			cmd := newRunCommand()
 			cmd.SetArgs([]string{specPath, "--output", outputFile, "--reporter", "junit:" + junitFile})
 			cmd.SetOut(io.Discard)
-			cmd.SetErr(io.Discard)
+			var stderr bytes.Buffer
+			cmd.SetErr(&stderr)
 			err = cmd.Execute()
 			require.Error(t, err)
 			var failure *TestFailureError
@@ -626,14 +631,435 @@ graders:
 			assert.Zero(t, outcome.Digest.Errors)
 			if writeFailure {
 				assert.Contains(t, err.Error(), "failed to write JUnit XML")
+				assert.Contains(t, stderr.String(), "unusable and may be stale or truncated")
+				_, statErr := os.Stat(junitFile)
+				assert.NoError(t, statErr)
 				var pathErr *os.PathError
 				assert.ErrorAs(t, err, &pathErr)
 			} else {
 				data, readErr := os.ReadFile(junitFile)
 				require.NoError(t, readErr)
 				assert.Contains(t, string(data), "<failure")
-				assert.Contains(t, string(data), `name="Test Task"`)
+				assert.Contains(t, string(data), `name="eval=test-eval;skill=test-skill;task=test-task-001"`)
 			}
+		})
+	}
+}
+
+type junitScriptedRunner struct {
+	model        string
+	eval         string
+	skill        string
+	fail         bool
+	errorOutcome bool
+	abort        error
+}
+
+func (r *junitScriptedRunner) OnProgress(orchestration.ProgressListener) {}
+
+func (r *junitScriptedRunner) RunBenchmark(context.Context) (*models.EvaluationOutcome, error) {
+	if r.abort != nil {
+		return nil, r.abort
+	}
+	status := models.StatusPassed
+	failed, succeeded := 0, 2
+	if r.fail {
+		status = models.StatusFailed
+		failed, succeeded = 1, 1
+	}
+	operationalErrors := 0
+	if r.errorOutcome {
+		status = models.StatusError
+		failed, succeeded, operationalErrors = 0, 1, 1
+	}
+	return &models.EvaluationOutcome{
+		BenchName:   cmp.Or(r.eval, "test-eval"),
+		SkillTested: cmp.Or(r.skill, "test-skill"),
+		Timestamp:   time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+		Setup: models.OutcomeSetup{
+			ModelID:    r.model,
+			EngineType: "mock",
+		},
+		Digest: models.OutcomeDigest{
+			TotalTests:     2,
+			Succeeded:      succeeded,
+			Failed:         failed,
+			Errors:         operationalErrors,
+			AggregateScore: 0.5 + float64(succeeded)*0.25,
+			DurationMs:     2500,
+		},
+		TestOutcomes: []models.TestOutcome{
+			{
+				TestID:      "task-a",
+				DisplayName: "Duplicate label",
+				Status:      status,
+				Stats:       &models.TestStats{AvgDurationMs: 1000},
+				Runs: []models.RunResult{{
+					RunNumber:  1,
+					Status:     status,
+					DurationMs: 1000,
+				}},
+			},
+			{
+				TestID:      "task-b",
+				DisplayName: "Duplicate label",
+				Status:      models.StatusPassed,
+				Stats:       &models.TestStats{AvgDurationMs: 1500},
+				Runs: []models.RunResult{{
+					RunNumber:  1,
+					Status:     models.StatusPassed,
+					DurationMs: 1500,
+				}},
+			},
+		},
+	}, nil
+}
+
+func TestRunCommand_ReporterJUnitAggregatesModelsAndPreservesJSON(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	newBenchmarkRunner = func(cfg *config.EvalConfig, _ execution.AgentEngine, _ ...orchestration.RunnerOption) benchmarkRunner {
+		return &junitScriptedRunner{
+			model: cfg.Spec().Config.ModelID,
+			eval:  cfg.Spec().Name,
+			skill: cfg.Spec().SkillName,
+			fail:  cfg.Spec().Config.ModelID == "model-a",
+		}
+	}
+
+	dir := t.TempDir()
+	specPath := createTestSpec(t, "mock")
+	jsonPath := filepath.Join(dir, "results.json")
+	junitPath := filepath.Join(dir, "results.xml")
+	var stdout, stderr bytes.Buffer
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{
+		specPath,
+		"--model", "model-a",
+		"--model", "model-b",
+		"--output", jsonPath,
+		"--reporter", "junit:" + junitPath,
+		"--reporter", "json",
+	})
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+
+	err := cmd.Execute()
+	require.Error(t, err)
+	var failure *TestFailureError
+	require.ErrorAs(t, err, &failure)
+	require.Empty(t, stderr.String())
+	assert.Contains(t, stdout.String(), "JUnit XML saved to: "+junitPath)
+
+	data, err := os.ReadFile(junitPath)
+	require.NoError(t, err)
+	var report reporting.JUnitTestSuites
+	require.NoError(t, xml.Unmarshal(data, &report))
+	assert.Equal(t, 4, report.Tests)
+	assert.Equal(t, 1, report.Failures)
+	require.Len(t, report.TestSuites, 2)
+	assert.Equal(t, "test-eval [model=model-a]", report.TestSuites[0].Name)
+	assert.Equal(t, "test-eval [model=model-b]", report.TestSuites[1].Name)
+	require.Len(t, report.TestSuites[0].TestCases, 2)
+	require.Len(t, report.TestSuites[1].TestCases, 2)
+	assert.Equal(t, "eval=test-eval;skill=test-skill;model=model-a;task=task-a", report.TestSuites[0].TestCases[0].Name)
+	assert.Equal(t, "eval=test-eval;skill=test-skill;model=model-a;task=task-b", report.TestSuites[0].TestCases[1].Name)
+	assert.NotNil(t, report.TestSuites[0].TestCases[0].Failure)
+	assert.Nil(t, report.TestSuites[1].TestCases[0].Failure)
+
+	for _, model := range []string{"model-a", "model-b"} {
+		modelJSON := filepath.Join(dir, "results_"+model+".json")
+		jsonData, readErr := os.ReadFile(modelJSON)
+		require.NoError(t, readErr)
+		var outcome models.EvaluationOutcome
+		require.NoError(t, json.Unmarshal(jsonData, &outcome))
+		assert.Equal(t, model, outcome.Setup.ModelID)
+		assert.Equal(t, "Duplicate label", outcome.TestOutcomes[0].DisplayName)
+		assert.Len(t, outcome.TestOutcomes, 2)
+	}
+}
+
+func TestRunCommand_ReporterJUnitPartialAbortRetainsCompletedError(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		fail         bool
+		errorOutcome bool
+		assertType   func(*testing.T, error)
+	}{
+		{
+			name: "test failure",
+			fail: true,
+			assertType: func(t *testing.T, err error) {
+				var failure *TestFailureError
+				require.ErrorAs(t, err, &failure)
+			},
+		},
+		{
+			name:         "operational error",
+			errorOutcome: true,
+			assertType: func(t *testing.T, err error) {
+				var operational *BenchmarkError
+				require.ErrorAs(t, err, &operational)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRunGlobals()
+			t.Cleanup(resetRunGlobals)
+			abortCause := errors.New("agent setup interrupted")
+			newBenchmarkRunner = func(cfg *config.EvalConfig, _ execution.AgentEngine, _ ...orchestration.RunnerOption) benchmarkRunner {
+				runner := &junitScriptedRunner{
+					model:        cfg.Spec().Config.ModelID,
+					eval:         cfg.Spec().Name,
+					skill:        cfg.Spec().SkillName,
+					fail:         cfg.Spec().Config.ModelID == "model-a" && tc.fail,
+					errorOutcome: cfg.Spec().Config.ModelID == "model-a" && tc.errorOutcome,
+				}
+				if runner.model == "model-b" {
+					runner.abort = abortCause
+				}
+				return runner
+			}
+
+			junitPath := filepath.Join(t.TempDir(), "results.xml")
+			var stderr bytes.Buffer
+			cmd := newRunCommand()
+			cmd.SetArgs([]string{
+				createTestSpec(t, "mock"),
+				"--model", "model-a",
+				"--model", "model-b",
+				"--model", "model-c",
+				"--reporter", "junit:" + junitPath,
+			})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(&stderr)
+			err := cmd.Execute()
+			require.Error(t, err)
+			assert.ErrorIs(t, err, abortCause)
+			tc.assertType(t, err)
+			assert.Contains(t, stderr.String(), "JUnit XML is incomplete")
+			assert.Contains(t, stderr.String(), "test-eval / model=model-b aborted")
+			assert.Contains(t, stderr.String(), "unstarted selections: test-eval / model=model-c")
+
+			data, readErr := os.ReadFile(junitPath)
+			require.NoError(t, readErr)
+			var report reporting.JUnitTestSuites
+			require.NoError(t, xml.Unmarshal(data, &report))
+			require.Len(t, report.TestSuites, 1)
+			assert.Equal(t, "test-eval [model=model-a]", report.TestSuites[0].Name)
+			require.Len(t, report.TestSuites[0].TestCases, 2)
+			if tc.fail {
+				assert.NotNil(t, report.TestSuites[0].TestCases[0].Failure)
+			} else {
+				assert.NotNil(t, report.TestSuites[0].TestCases[0].Error)
+			}
+		})
+	}
+}
+
+func TestRunCommand_ReporterJUnitWriteErrorPreservesCompletedOperationalError(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	newBenchmarkRunner = func(cfg *config.EvalConfig, _ execution.AgentEngine, _ ...orchestration.RunnerOption) benchmarkRunner {
+		return &junitScriptedRunner{
+			model:        cfg.Spec().Config.ModelID,
+			eval:         cfg.Spec().Name,
+			skill:        cfg.Spec().SkillName,
+			errorOutcome: true,
+		}
+	}
+
+	dir := t.TempDir()
+	junitPath := filepath.Join(dir, "report.xml")
+	require.NoError(t, os.Mkdir(junitPath, 0o755))
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{createTestSpec(t, "mock"), "--reporter", "junit:" + junitPath})
+	cmd.SetOut(io.Discard)
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	require.Error(t, err)
+	var operational *BenchmarkError
+	require.ErrorAs(t, err, &operational)
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
+	assert.Contains(t, stderr.String(), "unusable and may be stale or truncated")
+}
+
+func TestRunCommand_ReporterJUnitNoOutcomeWarnsWithoutDeletingStaleFile(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	newBenchmarkRunner = func(cfg *config.EvalConfig, _ execution.AgentEngine, _ ...orchestration.RunnerOption) benchmarkRunner {
+		return &junitScriptedRunner{model: cfg.Spec().Config.ModelID, abort: errors.New("never finalized")}
+	}
+
+	junitPath := filepath.Join(t.TempDir(), "results.xml")
+	stale := []byte("stale-user-owned-report")
+	require.NoError(t, os.WriteFile(junitPath, stale, 0o644))
+	var stdout, stderr bytes.Buffer
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{createTestSpec(t, "mock"), "--reporter", "junit:" + junitPath})
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.NotContains(t, stdout.String(), "JUnit XML saved")
+	assert.Contains(t, stderr.String(), "no finalized outcomes")
+	assert.Contains(t, stderr.String(), "stale or not from this invocation")
+	data, readErr := os.ReadFile(junitPath)
+	require.NoError(t, readErr)
+	assert.Equal(t, stale, data)
+}
+
+func TestRunCommand_ReporterJUnitAggregatesMultiSkillSelectionOnce(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	root := t.TempDir()
+	writeSkillRootEval(t, filepath.Join(root, "skills", "skill-one"), "skill-one")
+	writeSkillRootEval(t, filepath.Join(root, "skills", "skill-two"), "skill-two")
+	reportOne := filepath.Join(root, "report-one.xml")
+	reportTwo := filepath.Join(root, "report-two.xml")
+
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{
+		"--discover", root,
+		"--model", "model-a",
+		"--model", "model-b",
+		"--reporter", "junit:" + reportOne,
+		"--reporter", "junit:" + reportTwo,
+	})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	require.NoError(t, cmd.Execute())
+
+	for _, path := range []string{reportOne, reportTwo} {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		var report reporting.JUnitTestSuites
+		require.NoError(t, xml.Unmarshal(data, &report))
+		assert.Equal(t, 4, report.Tests)
+		require.Len(t, report.TestSuites, 4)
+		assert.Equal(t, "test-eval [model=model-a]", report.TestSuites[0].Name)
+		assert.Equal(t, "test-eval [model=model-b]", report.TestSuites[1].Name)
+		assert.Contains(t, report.TestSuites[0].TestCases[0].Name, "skill=skill-one")
+		assert.Contains(t, report.TestSuites[2].TestCases[0].Name, "skill=skill-two")
+	}
+}
+
+func TestRunCommand_ReporterJUnitAbortListsLaterSkills(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	root := t.TempDir()
+	writeSkillRootEval(t, filepath.Join(root, "skills", "skill-one"), "skill-one")
+	writeSkillRootEval(t, filepath.Join(root, "skills", "skill-two"), "skill-two")
+	writeSkillRootEval(t, filepath.Join(root, "skills", "skill-three"), "skill-three")
+	abortCause := errors.New("second skill stopped")
+	newBenchmarkRunner = func(cfg *config.EvalConfig, _ execution.AgentEngine, _ ...orchestration.RunnerOption) benchmarkRunner {
+		runner := &junitScriptedRunner{
+			model: cfg.Spec().Config.ModelID,
+			eval:  cfg.Spec().Name,
+			skill: cfg.Spec().SkillName,
+		}
+		if runner.skill == "skill-three" && runner.model == "model-a" {
+			runner.abort = abortCause
+		}
+		return runner
+	}
+
+	junitPath := filepath.Join(root, "report.xml")
+	var stderr bytes.Buffer
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{
+		"--discover", root,
+		"--model", "model-a",
+		"--model", "model-b",
+		"--reporter", "junit:" + junitPath,
+	})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.ErrorIs(t, err, abortCause)
+	assert.Contains(t, stderr.String(), "skill-three (test-eval) / model=model-a aborted")
+	assert.Contains(t, stderr.String(), "skill-three (test-eval) / model=model-b")
+	assert.Contains(t, stderr.String(), "skill-two (test-eval) / model=model-a")
+	assert.Contains(t, stderr.String(), "skill-two (test-eval) / model=model-b")
+
+	data, readErr := os.ReadFile(junitPath)
+	require.NoError(t, readErr)
+	var report reporting.JUnitTestSuites
+	require.NoError(t, xml.Unmarshal(data, &report))
+	assert.Len(t, report.TestSuites, 2)
+}
+
+func TestRunCommand_ReporterJUnitSpecAbortRetainsPriorSkillAndRemainingSelections(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(string) string
+	}{
+		{
+			name: "malformed",
+			mutate: func(string) string {
+				return "name: [\n"
+			},
+		},
+		{
+			name: "invalid",
+			mutate: func(spec string) string {
+				return strings.Replace(spec, "trials_per_task: 1", "trials_per_task: 0", 1)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRunGlobals()
+			t.Cleanup(resetRunGlobals)
+			root := t.TempDir()
+			writeSkillRootEval(t, filepath.Join(root, "01-prior"), "01-prior")
+			brokenPath := writeSkillRootEval(t, filepath.Join(root, "02-broken"), "02-broken")
+			writeSkillRootEval(t, filepath.Join(root, "03-later"), "03-later")
+			broken, err := os.ReadFile(brokenPath)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(brokenPath, []byte(tc.mutate(string(broken))), 0o644))
+
+			var executed []string
+			newBenchmarkRunner = func(cfg *config.EvalConfig, _ execution.AgentEngine, _ ...orchestration.RunnerOption) benchmarkRunner {
+				executed = append(executed, cfg.Spec().SkillName+"/"+cfg.Spec().Config.ModelID)
+				return &junitScriptedRunner{
+					model: cfg.Spec().Config.ModelID,
+					eval:  cfg.Spec().Name,
+					skill: cfg.Spec().SkillName,
+				}
+			}
+
+			junitPath := filepath.Join(root, "results.xml")
+			var stderr bytes.Buffer
+			cmd := newRunCommand()
+			cmd.SetArgs([]string{
+				"--discover", root,
+				"--model", "model-a",
+				"--model", "model-b",
+				"--reporter", "junit:" + junitPath,
+			})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(&stderr)
+			err = cmd.Execute()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "failed to load spec")
+			assert.Equal(t, []string{"01-prior/model-a", "01-prior/model-b"}, executed)
+			assert.Contains(t, stderr.String(), "JUnit XML is incomplete because 02-broken aborted")
+			assert.Contains(t, stderr.String(), "02-broken / model=model-a")
+			assert.Contains(t, stderr.String(), "02-broken / model=model-b")
+			assert.Contains(t, stderr.String(), "03-later (test-eval) / model=model-a")
+			assert.Contains(t, stderr.String(), "03-later (test-eval) / model=model-b")
+
+			data, readErr := os.ReadFile(junitPath)
+			require.NoError(t, readErr)
+			var report reporting.JUnitTestSuites
+			require.NoError(t, xml.Unmarshal(data, &report))
+			require.Len(t, report.TestSuites, 2)
+			assert.Equal(t, "01-prior", report.TestSuites[0].Properties[0].Value)
+			assert.Equal(t, "01-prior", report.TestSuites[1].Properties[0].Value)
 		})
 	}
 }

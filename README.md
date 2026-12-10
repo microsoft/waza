@@ -1125,7 +1125,32 @@ waza run eval.yaml --reporter junit:results.xml
 
 # Both JSON output and JUnit XML
 waza run eval.yaml -o results.json --reporter junit:results.xml
+
+# One fixed JUnit path aggregates every selected skill/model outcome.
+rm -f results.xml
+waza run --discover ./skills \
+  --model model-a --model model-b \
+  --reporter junit:results.xml
 ```
+
+For CI, `junit:<path>` is a write-once invocation aggregate: one suite per
+finalized eval/model outcome and root counters summed from those suites. A
+completed grading failure or partial execution abort keeps finalized suites and
+the command's nonzero exit status; unstarted selections are not fabricated.
+Use a clean workspace (or remove the old report) before running, upload the
+fresh report with the CI vendor's failure-safe policy, and fail the job from
+the Waza exit code.
+
+Testcase names are stable authored identities rather than display labels:
+`eval=<escaped-eval>;skill=<escaped-skill>;[model=<escaped-model>;]task=<escaped-task-id>`.
+Escaping uses `net/url.QueryEscape`. Multi-model runs include the model segment
+based on the requested model list, including partial runs. Scenario classnames
+use the eval name; legacy outcomes without either use `waza`. Duplicate/empty
+task IDs and duplicate eval/skill/model suites receive deterministic
+`;occurrence=N` / `;suite=N` suffixes and an actionable warning. Keep authored
+IDs unique because filtering or reordering cannot promise identical fallback
+history. This v0.42.5 identity migration intentionally resets CI baselines
+once, including scenario classname history.
 
 Use `waza new` to scaffold skills and evaluations; there is no `waza generate`
 alias. `waza new skill --output-dir` selects an explicit scaffold destination.
