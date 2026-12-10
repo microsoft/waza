@@ -252,24 +252,23 @@ func (*SpecCompatibilityChecker) Check(sk skill.Skill) (*CheckResult, error) {
 			Data:    &ScoreCheckData{Status: StatusOK},
 		}, nil
 	}
-	m, isMap := val.(map[string]any)
-	if !isMap {
+	compatibility, isString := val.(string)
+	if !isString {
 		return &CheckResult{
 			Name:    "spec-compatibility",
 			Passed:  false,
-			Summary: "Compatibility field must be a map",
-			Data:    &ScoreCheckData{Status: StatusWarning, Evidence: "agentskills.io spec: compatibility must be a mapping (e.g., editors, platforms)"},
+			Summary: "Compatibility field must be a string (1-500 characters)",
+			Data:    &ScoreCheckData{Status: StatusWarning, Evidence: "agentskills.io spec: compatibility is optional; when provided it must be a string of 1-500 characters describing environment requirements"},
 		}, nil
 	}
-	for k, v := range m {
-		if _, ok := v.(string); !ok {
-			return &CheckResult{
-				Name:    "spec-compatibility",
-				Passed:  false,
-				Summary: fmt.Sprintf("Compatibility key %q has non-string value", k),
-				Data:    &ScoreCheckData{Status: StatusWarning, Evidence: "agentskills.io spec: compatibility map values must be strings"},
-			}, nil
-		}
+	length := utf8.RuneCountInString(compatibility)
+	if length < 1 || length > 500 {
+		return &CheckResult{
+			Name:    "spec-compatibility",
+			Passed:  false,
+			Summary: fmt.Sprintf("Compatibility field is %d characters (must be 1-500)", length),
+			Data:    &ScoreCheckData{Status: StatusWarning, Evidence: "agentskills.io spec: compatibility is optional; when provided it must be a string of 1-500 characters describing environment requirements"},
+		}, nil
 	}
 	return &CheckResult{
 		Name:    "spec-compatibility",

@@ -758,6 +758,12 @@ Without a config file, it searches up to 10 directory levels for
 `evals/<skill-name>/eval.yaml`. Separated evals take priority over
 `<skill-dir>/evals/eval.yaml`, then `<skill-dir>/eval.yaml`.
 
+The optional [`compatibility` field](https://agentskills.io/specification#compatibility-field)
+must decode to a YAML string of 1-500 untrimmed Unicode code points. Omitting it
+is valid. An empty string, `null`, or a mapping, sequence, number, or boolean is
+reported as an advisory spec warning; the check command keeps its successful
+exit policy, but the skill is not readiness-compliant.
+
 ### Flags
 
 | Flag | Description |
