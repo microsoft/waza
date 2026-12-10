@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/microsoft/waza/internal/scoring"
+	"github.com/microsoft/waza/internal/skill"
 	"github.com/stretchr/testify/require"
 )
 
@@ -14,6 +15,55 @@ import (
 // just the content but also the formatting of the output. The literals may appear misaligned because they
 // contain emojis whose apparent width depends on the font. A terminal monospaced font will probably render
 // bounding boxes correctly.
+
+func TestDisplayScore_CompatibilityUsesSharedSpecChecks(t *testing.T) {
+	tests := []struct {
+		name          string
+		compatibility string
+		wantLine      string
+		wantEvidence  string
+	}{
+		{
+			name:          "valid string",
+			compatibility: "Requires git, docker, jq, and access to the internet",
+			wantLine:      "✅ spec-compatibility: Compatibility field is valid",
+		},
+		{
+			name:          "invalid map",
+			compatibility: "{editors: [vscode]}",
+			wantLine:      "⚠️ spec-compatibility: Compatibility field must be a string (1-500 characters)",
+			wantEvidence:  "agentskills.io spec: compatibility is optional; when provided it must be a string of 1-500 characters describing environment requirements",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			content := `---
+name: display-compatibility
+description: >-
+  **WORKFLOW SKILL** - Process documents. USE FOR: "process documents".
+  DO NOT USE FOR: creating documents.
+compatibility: ` + tt.compatibility + `
+---
+
+# Display Compatibility
+`
+			var sk skill.Skill
+			require.NoError(t, sk.UnmarshalTextWithoutTokenCount([]byte(content)))
+			score := (&scoring.HeuristicScorer{}).Score(&sk)
+
+			var buf bytes.Buffer
+			DisplayScore(&buf, &sk, score)
+
+			output := buf.String()
+			require.Contains(t, output, tt.wantLine)
+			require.NotContains(t, output, "must be a map")
+			if tt.wantEvidence != "" {
+				require.Contains(t, output, tt.wantEvidence)
+			}
+		})
+	}
+}
 
 func TestDisplayScore_LowScore(t *testing.T) {
 	skill := makeSkill("my-skill", "Short description")

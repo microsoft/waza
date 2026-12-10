@@ -1467,6 +1467,12 @@ Performs five types of checks:
 4. **Spec compliance** — Validates the skill against the agentskills.io spec (frontmatter structure, required fields, naming rules, directory match, description length, compatibility, license, and version)
 5. **Advisory checks** — Detects quality and maintainability issues (reference module count, complexity classification, negative delta risk patterns, procedural content, and over-specificity)
 
+The optional [`compatibility` field](https://agentskills.io/specification#compatibility-field)
+must be a YAML string containing 1-500 decoded, untrimmed Unicode code points.
+Omitting the field passes; an empty string, `null`, or a mapping, sequence, number,
+or boolean produces an advisory spec warning. The check command still exits
+successfully for that warning, but the affected skill is not readiness-compliant.
+
 Provides a plain-language summary and actionable next steps to improve the skill.
 
 Pass a skill directory or its `SKILL.md` file using a relative or absolute path.
