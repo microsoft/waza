@@ -82,7 +82,7 @@ function fixture(paths = ['internal/models/outcome.go', '.squad/routing.md'], ob
       if (family === 'dashboard') {
         receipt.browser_reports = { browser: browser(), release_media: releaseMediaBrowser() };
       }
-      if (family === 'site') receipt.browser_reports = { browser: browser(), chat: browser(), chat_unavailable: browser() };
+      if (family === 'site') receipt.browser_reports = { browser: browser() };
       if (family === 'assurance') receipt.browser_reports = { browser: browser(producerTitle, 'passed', 'assurance.spec.ts') };
       receipts.push(receipt);
     }
@@ -369,19 +369,17 @@ test('runtime package and reader/schema helpers select the proof, while adjacent
   assert.equal(applicability(['internal/workspace-near-miss/workspace.go']).runtime, false);
 });
 
-test('site compound chat outcome covers all three commands without inventing separate step outcomes', () => {
+test('site completeness requires the standard browser report and test outcome', () => {
   const workflow = fs.readFileSync(path.resolve(__dirname, '../..', '.github/workflows/site-ci.yml'), 'utf8');
-  assert.ok(workflow.includes('run: cd site && npm run test:private-chat && PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/chat-report.json npm run test:chat -- --project=chromium --retries=0 --reporter=github,line,json --output=test-results/chat && PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/chat-unavailable-report.json npm run test:chat-unavailable -- --project=chromium --retries=0 --reporter=github,line,json --output=test-results/chat-unavailable'));
-  assert.equal(contracts.site.units.site.includes('chat-tests'), true);
-  assert.equal(contracts.site.units.site.includes('private_chat'), false);
-  assert.equal(contracts.site.units.site.includes('chat_unavailable'), false);
+  assert.ok(workflow.includes('npm run test:e2e -- --project=chromium --retries=0 --reporter=github,line,json --output=test-results/site'));
+  assert.equal(contracts.site.units.site.includes('tests'), true);
   const control = fixture(['site/package.json']);
   const site = control.receipts.find((receipt) => receipt.family === 'site');
   assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, true);
-  site.steps['chat-tests'].outcome = 'failure';
+  site.steps.tests.outcome = 'failure';
   assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, false);
-  site.steps['chat-tests'].outcome = 'success';
-  site.browser_reports.chat_unavailable = browser('unavailable-service assertion', 'failed');
+  site.steps.tests.outcome = 'success';
+  site.browser_reports.browser = browser('site assertion', 'failed');
   assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, false);
 });
 

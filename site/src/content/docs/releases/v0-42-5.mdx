@@ -1,0 +1,58 @@
+---
+title: "Waza v0.42.5: validate spec compatibility strings"
+description: Release notes for the v0.42.5 skill compatibility validation fix.
+---
+
+**Patch release, December 10, 2026.** Waza v0.42.5 corrects how `waza check`
+validates the optional `compatibility` field in a skill specification. The
+verified standalone downloads and onboarding instructions still identify
+[v0.42.4](../../reference/releases/).
+
+Release scope and handoff are tracked in
+[#1259](https://github.com/microsoft/waza/issues/1259).
+
+## Fixed in this release
+
+The checker now follows the Agent Skills contract for `compatibility`:
+
+- the field remains optional;
+- when present, its value must be a string;
+- the decoded, untrimmed string must contain 1-500 Unicode code points; and
+- a map, list, number, boolean, null, empty string, or value over 500 code points
+  is invalid.
+
+Length is measured after YAML decoding and before any whitespace trimming.
+Folded whitespace and multi-byte Unicode characters therefore count as decoded
+characters, not as their source bytes or raw YAML line breaks.
+
+The change also reaches `waza dev` score display because that display uses the
+same shared specification checks. Invalid compatibility values produce the
+existing advisory warning and set the readiness state to not ready, while
+preserving the check command's advisory exit semantics.
+
+## Regression coverage
+
+The product fix adds coverage for:
+
+- omitted, valid, empty and boundary-length strings;
+- 500 and 501 multi-byte Unicode code points;
+- quoted and folded decoded whitespace;
+- map, list, number, boolean and null inputs;
+- LF and CRLF skill files; and
+- consistent CLI check and `waza dev` display output.
+
+## Source and compatibility boundary
+
+This release covers published v0.42.4 tag commit
+`7088089858b072cf6971e87c72bc6ca1ab641d17` through pre-metadata `main`
+`e02b37219e4395de2b97dd562132eb083f1a9428`, plus this release-metadata commit.
+The only product fix in that interval is
+[#1252](https://github.com/microsoft/waza/issues/1252), delivered by
+[PR #1265](https://github.com/microsoft/waza/pull/1265).
+
+No schema version, telemetry counter, usage-accounting contract or web behavior
+changed. Existing CI and registry maintenance in the interval is not product
+release scope.
+
+Read [Waza v0.42.4](../v0-42-4/) for the preceding published release and its
+verified downloads.

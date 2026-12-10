@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- Publish build-time `llms.txt` and `llms-full.txt` documentation feeds for AI
+  agents at the configured site base, with output and browser regression tests.
+
+### Changed
+
+- Remove the retired documentation chat assistant, its public/private transport,
+  knowledge fingerprinting, tests, workflow wiring, and release configuration.
+  The existing documentation-assistant URL now explains how agents consume the
+  generated LLM-readable corpus.
+
+## [0.42.5] - 2026-12-10
+
+**Waza v0.42.5 patch release.** This entry covers changes merged to `main`
+since published v0.42.4 (`7088089858b072cf6971e87c72bc6ca1ab641d17`) through
+`e02b37219e4395de2b97dd562132eb083f1a9428`, plus this release-metadata commit.
+Release tracking is [#1259](https://github.com/microsoft/waza/issues/1259).
+
+### Fixed
+
+- `waza check` now validates the optional skill `compatibility` field against
+  the Agent Skills specification: when present, it must be a string containing
+  1-500 decoded, untrimmed Unicode code points. Invalid values produce the
+  existing advisory warning and readiness behavior rather than a command exit
+  failure (#1252).
+
+### Compatibility
+
+- No schema version, telemetry counter, usage-accounting contract or web
+  behavior changed.
 
 ## [0.42.4] - 2026-12-08
 
@@ -1647,7 +1678,8 @@ pip install waza
 - YAML escaping for regex patterns with backslashes
 - Progress bar now shows 100% on completion
 
-[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.4...HEAD
+[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.5...HEAD
+[0.42.5]: https://github.com/microsoft/waza/compare/v0.42.4...v0.42.5
 [0.42.4]: https://github.com/microsoft/waza/compare/v0.42.3...v0.42.4
 [0.42.3]: https://github.com/microsoft/waza/compare/v0.42.2...v0.42.3
 [0.42.2]: https://github.com/microsoft/waza/compare/v0.42.1...v0.42.2
