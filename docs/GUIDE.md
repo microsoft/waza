@@ -950,6 +950,36 @@ Without configuration, discovery searches up to 10 directory levels for
 1. **Compliance scoring** — Validates SKILL.md frontmatter (Low/Medium/Medium-High/High)
 2. **Token budget** — Ensures SKILL.md is within limits
 3. **Evaluation presence** — Confirms eval.yaml exists
+4. **Spec compliance** — Validates agentskills.io frontmatter rules
+
+The optional [`compatibility` field](https://agentskills.io/specification#compatibility-field)
+is an environment-requirements string. When present, its decoded YAML value must
+contain 1-500 Unicode code points; Waza counts the value without trimming it.
+Omitting the field passes. An empty string, `null`, or a mapping, sequence,
+number, or boolean is an advisory spec failure: `waza check` retains its successful
+command exit policy, while the skill's readiness result is not compliant.
+
+A complete minimal `SKILL.md` can declare the specification's compatibility
+example as follows:
+
+```markdown
+---
+name: repository-helper
+description: >-
+  **WORKFLOW SKILL** - Assist with common Git repository maintenance tasks.
+  USE FOR: "inspect Git changes", "prepare a focused commit".
+  DO NOT USE FOR: merging, publishing, or releasing code.
+  FOR SINGLE OPERATIONS: Use Git directly.
+compatibility: Requires git, docker, jq, and access to the internet
+---
+
+# Repository Helper
+
+## Workflow
+
+1. Inspect the working tree.
+2. Report a focused, reviewable change.
+```
 
 **Output:**
 - ✓ Compliance level (e.g., "Medium-High")
