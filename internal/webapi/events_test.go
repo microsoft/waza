@@ -192,6 +192,26 @@ func TestHandleRunEventsStreamsSSE(t *testing.T) {
 	}
 }
 
+func TestHandleRunEventsZeroTaskRunStreamsTotalTasks(t *testing.T) {
+	store := newMockStore()
+	store.addRun(&RunDetail{RunSummary: RunSummary{ID: "run-empty", Outcome: "passed"}})
+
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, store)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/runs/run-empty/events", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	events := decodeSSEEvents(t, rec.Body.String())
+	require.Len(t, events, 2)
+	for _, event := range events {
+		require.NotNil(t, event.Data.TotalTasks, event.Type)
+		require.Zero(t, *event.Data.TotalTasks, event.Type)
+	}
+}
+
 func TestHandleRunEventsReconnectUsesLastEventID(t *testing.T) {
 	store := newMockStore()
 	store.addRun(sampleRun("run-001", "code-explainer", "gpt-4o", 1, 1, 1000, time.Now()))
