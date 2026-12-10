@@ -2,9 +2,11 @@ import remarkParse from 'remark-parse';
 import remarkStringify from 'remark-stringify';
 import { unified } from 'unified';
 import { visit } from 'unist-util-visit';
+import remarkGfm from 'remark-gfm';
 
 const DEFAULT_SITE = 'https://microsoft.github.io/waza';
 const DEFAULT_BASE = '/waza';
+const AUTHORING_BASE = normalizeBase(new URL(DEFAULT_SITE).pathname);
 
 export function resolveSiteSettings(env = process.env) {
 	return {
@@ -32,7 +34,7 @@ export function resolveDocumentationHref(href, pageUrl, settings) {
 
 	const configuredSitePath = normalizeBase(new URL(settings.site).pathname);
 	const effectiveBasePath = settings.base;
-	const knownBase = [effectiveBasePath, configuredSitePath].find(
+	const knownBase = [effectiveBasePath, configuredSitePath, AUTHORING_BASE].find(
 		(prefix) => prefix !== '/' && (url === prefix || url.startsWith(`${prefix}/`)),
 	);
 	const relativeUrl = knownBase ? url.slice(knownBase.length).replace(/^\//, '') : url.replace(/^\//, '');
@@ -42,6 +44,7 @@ export function resolveDocumentationHref(href, pageUrl, settings) {
 export async function normalizeCorpusMarkdown(markdown, pageUrl, settings) {
 	const file = await unified()
 		.use(remarkParse)
+		.use(remarkGfm)
 		.use(() => (tree) => {
 			visit(tree, (node) => {
 				if (

@@ -89,11 +89,13 @@ function normalizeRenderedHtml() {
 			if (hasClass(node, 'expressive-code')) {
 				const pre = findNode(node, (candidate) => candidate.tagName === 'pre');
 				const code = findNode(pre, (candidate) => candidate.tagName === 'code');
+				const caption = findNode(node, (candidate) => candidate.tagName === 'figcaption');
 				const language = propertyText(pre?.properties?.dataLanguage);
+				const captionText = caption ? textContent(caption).trim() : '';
 				const lines = code
 					? findNodes(code, (candidate) => hasClass(candidate, 'ec-line')).map(textContent)
 					: [];
-				return {
+				const preNode: HtmlNode = {
 					type: 'element',
 					tagName: 'pre',
 					properties: language ? { dataLanguage: language } : {},
@@ -103,6 +105,26 @@ function normalizeRenderedHtml() {
 						properties: language ? { className: [`language-${language}`] } : {},
 						children: [{ type: 'text', value: lines.join('\n') }],
 					}],
+				};
+				if (!captionText) return preNode;
+				return {
+					type: 'element',
+					tagName: 'div',
+					properties: {},
+					children: [
+						{
+							type: 'element',
+							tagName: 'p',
+							properties: {},
+							children: [{
+								type: 'element',
+								tagName: 'strong',
+								properties: {},
+								children: [{ type: 'text', value: captionText }],
+							}],
+						},
+						preNode,
+					],
 				};
 			}
 			if (node.tagName === 'script' || node.tagName === 'style' || hasClass(node, 'sr-only')) {

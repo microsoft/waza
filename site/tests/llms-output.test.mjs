@@ -93,6 +93,15 @@ test('corpus markdown normalization retains the originating page for every entry
   assert.ok(normalized.includes('[Mail](mailto:docs@example.com)'));
 });
 
+test('corpus markdown normalization preserves checklist syntax', async () => {
+  const sourcePage = new URL('guides/execution-provenance/', docsBase);
+  const markdown = ['- [ ] Keyless prerequisites', '- [x] Existing Azure credentials'].join('\n');
+
+  const normalized = await normalizeCorpusMarkdown(markdown, sourcePage, settings);
+  assert.match(normalized, /^[*-] \[ \] Keyless prerequisites$/m);
+  assert.match(normalized, /^[*-] \[x\] Existing Azure credentials$/m);
+});
+
 test('llms generation leaves published HTML destinations unchanged', () => {
   const overview = readOutput('overview/index.html');
   assert.match(overview, /href="\/waza\/quick-start\/"/);

@@ -591,7 +591,7 @@ y = T
 for k, v in rows:
     box(s, L, y, Inches(3), Inches(0.7), k, size=20, bold=True)
     text(s, Inches(4.1), y + Inches(0.08), Inches(8.5), Inches(0.6), v, size=22)
-    y += Inches(0.85)
+    y += Inches(0.72)
 
 # 27 Recap
 s = slide("Recap: Waza in one slide", (
