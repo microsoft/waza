@@ -715,6 +715,16 @@ func (r *junitScriptedRunner) RunBenchmark(context.Context) (*models.EvaluationO
 	}, nil
 }
 
+type runBenchmarkFuncRunner struct {
+	run func(context.Context) (*models.EvaluationOutcome, error)
+}
+
+func (r runBenchmarkFuncRunner) OnProgress(orchestration.ProgressListener) {}
+
+func (r runBenchmarkFuncRunner) RunBenchmark(ctx context.Context) (*models.EvaluationOutcome, error) {
+	return r.run(ctx)
+}
+
 func TestRunCommand_ReporterJUnitAggregatesModelsAndPreservesJSON(t *testing.T) {
 	resetRunGlobals()
 	t.Cleanup(resetRunGlobals)
@@ -1023,7 +1033,7 @@ func TestRunCommand_ReporterJUnitDiscoveryPerModelOutputAbortRetainsCurrentOutco
 	assert.Equal(t, ExitError, reportExit(io.Discard, err))
 	assert.Equal(t, []string{"skill-one/model-a", "skill-one/model-b"}, executed)
 	assert.Contains(t, stderr.String(), "JUnit XML is incomplete because skill-one (test-eval) / model=model-a aborted")
-	assert.Contains(t, stderr.String(), "unstarted selections: skill-two (test-eval) / model=model-a, skill-two (test-eval) / model=model-b")
+	assert.Contains(t, stderr.String(), "unstarted selections: skill-two / model=model-a, skill-two / model=model-b")
 
 	data, readErr := os.ReadFile(junitPath)
 	require.NoError(t, readErr)
@@ -1070,8 +1080,8 @@ func TestRunCommand_ReporterJUnitAbortListsLaterSkills(t *testing.T) {
 	assert.ErrorIs(t, err, abortCause)
 	assert.Contains(t, stderr.String(), "skill-three (test-eval) / model=model-a aborted")
 	assert.Contains(t, stderr.String(), "skill-three (test-eval) / model=model-b")
-	assert.Contains(t, stderr.String(), "skill-two (test-eval) / model=model-a")
-	assert.Contains(t, stderr.String(), "skill-two (test-eval) / model=model-b")
+	assert.Contains(t, stderr.String(), "skill-two / model=model-a")
+	assert.Contains(t, stderr.String(), "skill-two / model=model-b")
 
 	data, readErr := os.ReadFile(junitPath)
 	require.NoError(t, readErr)
@@ -1137,8 +1147,8 @@ func TestRunCommand_ReporterJUnitSpecAbortRetainsPriorSkillAndRemainingSelection
 			assert.Contains(t, stderr.String(), "JUnit XML is incomplete because 02-broken aborted")
 			assert.Contains(t, stderr.String(), "02-broken / model=model-a")
 			assert.Contains(t, stderr.String(), "02-broken / model=model-b")
-			assert.Contains(t, stderr.String(), "03-later (test-eval) / model=model-a")
-			assert.Contains(t, stderr.String(), "03-later (test-eval) / model=model-b")
+			assert.Contains(t, stderr.String(), "03-later / model=model-a")
+			assert.Contains(t, stderr.String(), "03-later / model=model-b")
 
 			data, readErr := os.ReadFile(junitPath)
 			require.NoError(t, readErr)
@@ -1149,6 +1159,55 @@ func TestRunCommand_ReporterJUnitSpecAbortRetainsPriorSkillAndRemainingSelection
 			assert.Equal(t, "01-prior", report.TestSuites[1].Properties[0].Value)
 		})
 	}
+}
+
+func TestRunCommand_ReporterJUnitWriteBeforeIsolationVerification(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+
+	dir := t.TempDir()
+	symlinkTarget := filepath.Join(dir, "symlink-target.txt")
+	symlinkPath := filepath.Join(dir, "symlink-probe")
+	require.NoError(t, os.WriteFile(symlinkTarget, []byte("target"), 0o644))
+	if err := os.Symlink(symlinkTarget, symlinkPath); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	require.NoError(t, os.Remove(symlinkPath))
+
+	specPath := createTestSpec(t, "mock")
+	isolationPath := filepath.Join(dir, "isolation.json")
+	junitPath := filepath.Join(dir, "junit.xml")
+	requestPath := filepath.Join(dir, "request.json")
+	require.NoError(t, os.WriteFile(requestPath, []byte(`{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`), 0o644))
+
+	baseOutcome, baseErr := (&junitScriptedRunner{}).RunBenchmark(context.Background())
+	require.NoError(t, baseErr)
+
+	newBenchmarkRunner = func(_ *config.EvalConfig, _ execution.AgentEngine, _ ...orchestration.RunnerOption) benchmarkRunner {
+		return runBenchmarkFuncRunner{
+			run: func(context.Context) (*models.EvaluationOutcome, error) {
+				require.NoError(t, os.RemoveAll(junitPath))
+				require.NoError(t, os.Symlink(isolationPath, junitPath))
+				return baseOutcome, nil
+			},
+		}
+	}
+
+	cmd := newRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{
+		"run",
+		specPath,
+		"--reporter", "junit:" + junitPath,
+		"--isolation-request", requestPath,
+		"--isolation-report", isolationPath,
+	})
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "was replaced or removed during the run")
+	data, readErr := os.ReadFile(junitPath)
+	require.NoError(t, readErr)
+	require.Contains(t, string(data), "<testsuites")
 }
 
 func TestRunCommand_ReporterFlagParsed(t *testing.T) {

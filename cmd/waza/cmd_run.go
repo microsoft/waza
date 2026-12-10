@@ -348,14 +348,14 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	if err := validateReporters(); err != nil {
 		return err
 	}
-	defer func() {
-		retErr = errors.Join(retErr, finalizeInvocationReporters(cmd))
-	}()
 	if err := runIsolationGate(cmd.Context(), isolationRequestPath, isolationHostPath, isolationReportPath, cmd.ErrOrStderr(), append(slices.Clone(args), outputPath, telemetryFilePath())...); err != nil {
 		return err
 	}
 	defer func() {
 		retErr = withIsolationEvidence(retErr)
+	}()
+	defer func() {
+		retErr = errors.Join(retErr, finalizeInvocationReporters(cmd))
 	}()
 	if len(snapshotFiles) > 0 && snapshotDir == "" {
 		return fmt.Errorf("--snapshot-file requires --snapshot")
@@ -1048,14 +1048,10 @@ func addRemainingSpecSelections(specs []skillSpecPath) {
 	}
 	for _, sp := range specs {
 		evalName := cmp.Or(sp.skillName, sp.evalSpecPath)
-		modelsForSpec := slices.Clone(modelOverrides)
-		spec, err := models.LoadEvalSpec(sp.evalSpecPath)
-		if err == nil {
-			evalName = runSelectionEvalName(spec.Name, sp.skillName)
-			if len(modelsForSpec) == 0 {
-				modelsForSpec = []string{spec.Config.ModelID}
-			}
+		if evalName == "" {
+			evalName = sp.evalSpecPath
 		}
+		modelsForSpec := slices.Clone(modelOverrides)
 		if len(modelsForSpec) == 0 {
 			invocationReportAbort.remainingSelections = append(invocationReportAbort.remainingSelections, evalName)
 			continue
@@ -1386,7 +1382,18 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		if outcome != nil && spec.Baseline {
 			shutdownErr := shutdownEngine()
 			execution.UpdateOutcomeUsage(outcome, engine)
-			benchmarkErr := fmt.Errorf("benchmark failed: %w", err)
+			_, completedBaseline := errors.AsType[*orchestration.BaselineExecutionError](err)
+			var benchmarkErr error
+			if completedBaseline && ctx.Err() == nil && shutdownErr == nil {
+				cause := errors.Join(err, runnerOperationalCause(runner))
+				benchmarkErr = &BenchmarkError{
+					Message: fmt.Sprintf("baseline benchmark completed: %d failed and %d error(s)",
+						outcome.Digest.Failed, outcome.Digest.Errors),
+					Cause: cause,
+				}
+			} else {
+				benchmarkErr = fmt.Errorf("benchmark failed: %w", err)
+			}
 			if shutdownErr != nil {
 				benchmarkErr = errors.Join(benchmarkErr, fmt.Errorf("shutting down engine: %w", shutdownErr))
 			}
@@ -1398,19 +1405,17 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 					resultPath = buildOutputPath(strings.TrimSuffix(outputPath, ext), ext, "", spec.Config.ModelID, false, true)
 				}
 				if saveErr := saveOutcome(outcome, resultPath); saveErr != nil {
-					return outcome, errors.Join(benchmarkErr, fmt.Errorf("failed to save output: %w", saveErr))
+					saveFailure := fmt.Errorf("failed to save output: %w", saveErr)
+					if completedBaseline && ctx.Err() == nil && shutdownErr == nil {
+						return outcome, &finalizedOutcomeError{err: errors.Join(benchmarkErr, saveFailure)}
+					}
+					return outcome, errors.Join(benchmarkErr, saveFailure)
 				}
 				fmt.Printf("\nResults saved to: %s\n", resultPath)
 			}
 
-			_, completedBaseline := errors.AsType[*orchestration.BaselineExecutionError](err)
 			if completedBaseline && ctx.Err() == nil && shutdownErr == nil {
-				cause := errors.Join(err, runnerOperationalCause(runner))
-				return outcome, &BenchmarkError{
-					Message: fmt.Sprintf("baseline benchmark completed: %d failed and %d error(s)",
-						outcome.Digest.Failed, outcome.Digest.Errors),
-					Cause: cause,
-				}
+				return outcome, benchmarkErr
 			}
 			return outcome, benchmarkErr
 		}

@@ -378,7 +378,7 @@ func TestRunCommand_PairwiseBaselineFailureOutputDirContinuesModels(t *testing.T
 	require.Zero(t, nextOutcome.Digest.Errors)
 }
 
-func TestRunCommand_PairwiseBaselineOutputPublicationFailureIsNotBenchmarkError(t *testing.T) {
+func TestRunCommand_PairwiseBaselineOutputPublicationFailurePreservesBenchmarkError(t *testing.T) {
 	resetRunGlobals()
 	oldFactory := newRunEngine
 	t.Cleanup(func() {
@@ -401,7 +401,8 @@ func TestRunCommand_PairwiseBaselineOutputPublicationFailureIsNotBenchmarkError(
 	err := command.Execute()
 	require.ErrorContains(t, err, "failed to save output")
 	var benchmarkErr *BenchmarkError
-	require.NotErrorAs(t, err, &benchmarkErr)
+	require.ErrorAs(t, err, &benchmarkErr)
+	require.ErrorContains(t, err, "final baseline attempt")
 }
 
 func TestRunCommand_PairwiseAdmissionPrecedesEngineConstruction(t *testing.T) {
