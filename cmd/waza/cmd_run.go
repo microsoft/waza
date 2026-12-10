@@ -176,9 +176,82 @@ func (f *sessionLogFailures) summary() string {
 
 // modelResult pairs a model identifier with its evaluation outcome.
 type modelResult struct {
-	modelID     string
-	outcome     *models.EvaluationOutcome
-	partialPath string
+	modelID             string
+	outcome             *models.EvaluationOutcome
+	partialPath         string
+	requestedModelCount int
+}
+
+type finalizedOutcomeError struct {
+	err error
+}
+
+func (e *finalizedOutcomeError) Error() string { return e.err.Error() }
+func (e *finalizedOutcomeError) Unwrap() error { return e.err }
+
+type runAbortError struct {
+	err                 error
+	evalName            string
+	modelID             string
+	remainingSelections []string
+	currentFinalized    bool
+}
+
+func (e *runAbortError) Error() string { return e.err.Error() }
+func (e *runAbortError) Unwrap() error { return e.err }
+
+var (
+	invocationReportOutcomes []reporting.JUnitOutcome
+	invocationReportAbort    *runAbortError
+)
+
+func resetInvocationReporter() {
+	invocationReportOutcomes = nil
+	invocationReportAbort = nil
+}
+
+func collectReportOutcome(result modelResult) {
+	if result.outcome == nil {
+		return
+	}
+	invocationReportOutcomes = append(invocationReportOutcomes, reporting.JUnitOutcome{
+		Outcome:             result.outcome,
+		RequestedModelCount: result.requestedModelCount,
+	})
+}
+
+func recordRunAbort(abort *runAbortError) {
+	if abort == nil || invocationReportAbort != nil {
+		return
+	}
+	invocationReportAbort = abort
+}
+
+func recordPreModelRunAbort(err error, sp skillSpecPath, spec *models.EvalSpec) *runAbortError {
+	evalName := cmp.Or(sp.skillName, sp.evalSpecPath)
+	modelsForSpec := slices.Clone(modelOverrides)
+	if spec != nil {
+		evalName = runSelectionEvalName(spec.Name, sp.skillName)
+		if len(modelsForSpec) == 0 && spec.Config.ModelID != "" {
+			modelsForSpec = []string{spec.Config.ModelID}
+		}
+	}
+	remaining := make([]string, 0, len(modelsForSpec))
+	for _, modelID := range modelsForSpec {
+		remaining = append(remaining, fmt.Sprintf("%s / model=%s", evalName, modelID))
+	}
+	abort := &runAbortError{
+		err:                 err,
+		evalName:            evalName,
+		remainingSelections: remaining,
+	}
+	recordRunAbort(abort)
+	return abort
+}
+
+func completedBenchmarkContinues(err error) bool {
+	var abort *runAbortError
+	return !errors.As(err, &abort) && completedBenchmarkError(err)
 }
 
 func newRunCommand() *cobra.Command {
@@ -271,11 +344,18 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	} else if enabled {
 		return runLocalCompatibility(cmd, args, runnerunit.NewService(nil))
 	}
+	resetInvocationReporter()
+	if err := validateReporters(); err != nil {
+		return err
+	}
 	if err := runIsolationGate(cmd.Context(), isolationRequestPath, isolationHostPath, isolationReportPath, cmd.ErrOrStderr(), append(slices.Clone(args), outputPath, telemetryFilePath())...); err != nil {
 		return err
 	}
 	defer func() {
 		retErr = withIsolationEvidence(retErr)
+	}()
+	defer func() {
+		retErr = errors.Join(retErr, finalizeInvocationReporters(cmd))
 	}()
 	if len(snapshotFiles) > 0 && snapshotDir == "" {
 		return fmt.Errorf("--snapshot-file requires --snapshot")
@@ -453,19 +533,14 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 		// either success or completed benchmarks (including operational errors).
 		// For other errors (spec load/parse failures), skip writing and return early.
 		if err != nil {
-			if !completedBenchmarkError(err) {
+			if !completedBenchmarkContinues(err) {
 				return err
 			}
 		}
 
 		// Write structured directory output when --output-dir is specified
 		if outputDir != "" {
-			if wErr := writeOutputDir(outputDir, []skillRunResult{
-				{skillName: specPaths[0].skillName, outcomes: results},
-			}); wErr != nil {
-				return fmt.Errorf("failed to write output directory: %w", wErr)
-			}
-			if err := removePartialOutcomes(results); err != nil {
+			if err := finishSingleSpecOutput(specPaths[0].skillName, results); err != nil {
 				return err
 			}
 		}
@@ -485,17 +560,18 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 
 	var allSkillResults []skillRunResult
 	var lastErr error
-	for _, sp := range specPaths {
+	for specIndex, sp := range specPaths {
 		fmt.Printf("\n=== %s ===\n\n", sp.skillName)
 		result := skillRunResult{skillName: sp.skillName}
 		outcomes, err := runCommandForSpec(cmd, sp, skillFolders, cfg)
 		result.outcomes = outcomes
 		if err != nil {
-			if completedBenchmarkError(err) {
+			if completedBenchmarkContinues(err) {
 				result.err = err
 				lastErr = errors.Join(lastErr, err)
 			} else {
-				return err
+				addRemainingSpecSelections(specPaths[specIndex+1:])
+				return errors.Join(lastErr, err)
 			}
 		}
 		allSkillResults = append(allSkillResults, result)
@@ -562,6 +638,15 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	maybeAutoFileIssue(cmd, allSkillResults)
 
 	return lastErr
+}
+
+func finishSingleSpecOutput(skillName string, results []modelResult) error {
+	if err := writeOutputDir(outputDir, []skillRunResult{
+		{skillName: skillName, outcomes: results},
+	}); err != nil {
+		return fmt.Errorf("failed to write output directory: %w", err)
+	}
+	return removePartialOutcomes(results)
 }
 
 type skillSpecPath struct {
@@ -746,36 +831,37 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 	// Load spec
 	spec, err := loadRunSpec(specPath)
 	if err != nil {
-		return nil, err
+		return nil, recordPreModelRunAbort(err, sp, nil)
 	}
 	if cmd != nil {
 		engine, err := cmd.Flags().GetString("engine")
 		if err != nil {
-			return nil, err
+			return nil, recordPreModelRunAbort(err, sp, spec)
 		}
 		if engine != "" {
 			spec.Config.EngineType = engine
 			if err := spec.Validate(); err != nil {
-				return nil, fmt.Errorf("invalid configuration for --engine %s: %w", engine, err)
+				return nil, recordPreModelRunAbort(
+					fmt.Errorf("invalid configuration for --engine %s: %w", engine, err), sp, spec)
 			}
 		}
 		if err := validateHarborRunFlags(cmd, spec.Config.EngineType); err != nil {
-			return nil, err
+			return nil, recordPreModelRunAbort(err, sp, spec)
 		}
 	}
 	if err := applyRunModelDefault(spec, projectCfg, modelOverrides); err != nil {
-		return nil, err
+		return nil, recordPreModelRunAbort(err, sp, spec)
 	}
 	resolver, err := registry.NewResolver()
 	if err != nil {
-		return nil, err
+		return nil, recordPreModelRunAbort(err, sp, spec)
 	}
 	resolveCtx := context.Background()
 	if cmd != nil {
 		resolveCtx = cmd.Context()
 	}
 	if err := resolver.ExpandLockedGraders(resolveCtx, spec, specPath); err != nil {
-		return nil, err
+		return nil, recordPreModelRunAbort(err, sp, spec)
 	}
 
 	// CLI flags override spec config
@@ -815,37 +901,79 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 		seen := make(map[string]bool, len(modelsToRun))
 		for _, m := range modelsToRun {
 			if seen[m] {
-				return nil, fmt.Errorf("duplicate --model value: %q (each model must be unique)", m)
+				return nil, recordPreModelRunAbort(
+					fmt.Errorf("duplicate --model value: %q (each model must be unique)", m), sp, spec)
 			}
 			seen[m] = true
 		}
 	}
 
 	multiModel := len(modelsToRun) > 1
+	selectionEvalName := runSelectionEvalName(spec.Name, sp.skillName)
 
 	// Run evaluation for each model, collecting results
 	var allResults []modelResult
 	var lastErr error
 
-	for _, modelID := range modelsToRun {
+	for modelIndex, modelID := range modelsToRun {
 		// Override spec model for this iteration
 		spec.Config.ModelID = modelID
 		partialPath, err := allocatePartialOutcomePath(spec)
 		if err != nil {
-			return nil, err
+			abort := newRunAbortError(err, selectionEvalName, modelID, modelsToRun[modelIndex+1:])
+			recordRunAbort(abort)
+			return allResults, errors.Join(lastErr, abort)
 		}
 
 		outcome, err := runSingleModelWithPartialPath(cmd, spec, specPath, defaultSkills, partialPath)
 		if err != nil {
+			var finalizedErr *finalizedOutcomeError
+			if errors.As(err, &finalizedErr) && outcome != nil {
+				result := modelResult{
+					modelID:             modelID,
+					outcome:             outcome,
+					partialPath:         partialPath,
+					requestedModelCount: len(modelsToRun),
+				}
+				allResults = append(allResults, result)
+				collectReportOutcome(result)
+				remaining := modelsToRun[modelIndex+1:]
+				abort := newRunAbortError(err, selectionEvalName, modelID, remaining)
+				abort.currentFinalized = true
+				recordRunAbort(abort)
+				return allResults, errors.Join(lastErr, abort)
+			}
 			if completedBenchmarkError(err) {
 				// Completed failures retain artifacts and don't stop other models.
-				allResults = append(allResults, modelResult{modelID: modelID, outcome: outcome, partialPath: partialPath})
+				result := modelResult{
+					modelID:             modelID,
+					outcome:             outcome,
+					partialPath:         partialPath,
+					requestedModelCount: len(modelsToRun),
+				}
+				allResults = append(allResults, result)
+				collectReportOutcome(result)
 				lastErr = errors.Join(lastErr, err)
 				continue
 			}
-			return nil, err
+			abort := newRunAbortError(err, selectionEvalName, modelID, modelsToRun[modelIndex+1:])
+			recordRunAbort(abort)
+			return allResults, errors.Join(lastErr, abort)
 		}
-		allResults = append(allResults, modelResult{modelID: modelID, outcome: outcome, partialPath: partialPath})
+		if outcome == nil {
+			abort := newRunAbortError(errors.New("benchmark returned no finalized outcome"),
+				selectionEvalName, modelID, modelsToRun[modelIndex+1:])
+			recordRunAbort(abort)
+			return allResults, errors.Join(lastErr, abort)
+		}
+		result := modelResult{
+			modelID:             modelID,
+			outcome:             outcome,
+			partialPath:         partialPath,
+			requestedModelCount: len(modelsToRun),
+		}
+		allResults = append(allResults, result)
+		collectReportOutcome(result)
 	}
 
 	// Print comparison table when multiple models were evaluated
@@ -878,23 +1006,61 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 			// Use buildOutputPath for consistency (multiSkill=false for single-skill context)
 			perModelPath := buildOutputPath(base, ext, "", mr.modelID, false, true)
 			if err := saveOutcome(mr.outcome, perModelPath); err != nil {
-				return nil, fmt.Errorf("failed to save output for model %s: %w", mr.modelID, err)
+				abort := newRunAbortError(fmt.Errorf("failed to save output for model %s: %w", mr.modelID, err),
+					selectionEvalName, mr.modelID, nil)
+				abort.currentFinalized = true
+				recordRunAbort(abort)
+				return allResults, errors.Join(lastErr, abort)
 			}
 			fmt.Printf("Results saved to: %s\n", perModelPath)
 		}
 	}
 
-	// Write reporter outputs for the last model result
-	if len(allResults) > 0 {
-		last := allResults[len(allResults)-1]
-		if last.outcome != nil {
-			if err := writeReporters(last.outcome); err != nil {
-				return allResults, errors.Join(lastErr, err)
-			}
+	return allResults, lastErr
+}
+
+func newRunAbortError(err error, evalName, modelID string, remainingModels []string) *runAbortError {
+	remaining := make([]string, 0, len(remainingModels))
+	for _, model := range remainingModels {
+		remaining = append(remaining, fmt.Sprintf("%s / model=%s", evalName, model))
+	}
+	return &runAbortError{
+		err:                 err,
+		evalName:            evalName,
+		modelID:             modelID,
+		remainingSelections: remaining,
+	}
+}
+
+func runSelectionEvalName(evalName, skillName string) string {
+	if skillName == "" || skillName == evalName {
+		return cmp.Or(evalName, skillName)
+	}
+	if evalName == "" {
+		return skillName
+	}
+	return fmt.Sprintf("%s (%s)", skillName, evalName)
+}
+
+func addRemainingSpecSelections(specs []skillSpecPath) {
+	if invocationReportAbort == nil {
+		return
+	}
+	for _, sp := range specs {
+		evalName := cmp.Or(sp.skillName, sp.evalSpecPath)
+		if evalName == "" {
+			evalName = sp.evalSpecPath
+		}
+		modelsForSpec := slices.Clone(modelOverrides)
+		if len(modelsForSpec) == 0 {
+			invocationReportAbort.remainingSelections = append(invocationReportAbort.remainingSelections, evalName)
+			continue
+		}
+		for _, model := range modelsForSpec {
+			invocationReportAbort.remainingSelections = append(invocationReportAbort.remainingSelections,
+				fmt.Sprintf("%s / model=%s", evalName, model))
 		}
 	}
-
-	return allResults, lastErr
 }
 
 func shutdownSharedClientAfterRun(parent context.Context) error {
@@ -1216,33 +1382,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		if outcome != nil && spec.Baseline {
 			shutdownErr := shutdownEngine()
 			execution.UpdateOutcomeUsage(outcome, engine)
-			benchmarkErr := fmt.Errorf("benchmark failed: %w", err)
-			if shutdownErr != nil {
-				benchmarkErr = errors.Join(benchmarkErr, fmt.Errorf("shutting down engine: %w", shutdownErr))
-			}
-
-			if outputPath != "" {
-				resultPath := outputPath
-				if len(modelOverrides) > 1 {
-					ext := filepath.Ext(outputPath)
-					resultPath = buildOutputPath(strings.TrimSuffix(outputPath, ext), ext, "", spec.Config.ModelID, false, true)
-				}
-				if saveErr := saveOutcome(outcome, resultPath); saveErr != nil {
-					return outcome, errors.Join(benchmarkErr, fmt.Errorf("failed to save output: %w", saveErr))
-				}
-				fmt.Printf("\nResults saved to: %s\n", resultPath)
-			}
-
-			_, completedBaseline := errors.AsType[*orchestration.BaselineExecutionError](err)
-			if completedBaseline && ctx.Err() == nil && shutdownErr == nil {
-				cause := errors.Join(err, runnerOperationalCause(runner))
-				return outcome, &BenchmarkError{
-					Message: fmt.Sprintf("baseline benchmark completed: %d failed and %d error(s)",
-						outcome.Digest.Failed, outcome.Digest.Errors),
-					Cause: cause,
-				}
-			}
-			return outcome, benchmarkErr
+			return outcome, composeBaselineRunError(ctx, outcome, err, shutdownErr, runnerOperationalCause(runner), spec.Config.ModelID)
 		}
 		return outcome, fmt.Errorf("benchmark failed: %w", err)
 	}
@@ -1323,10 +1463,10 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 
 	// shut down the engine and update outcome with final usage data
 	if err := shutdownEngine(); err != nil {
-		return nil, fmt.Errorf("shutting down engine: %w", err)
+		return outcome, &finalizedOutcomeError{err: fmt.Errorf("shutting down engine: %w", err)}
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return outcome, &finalizedOutcomeError{err: err}
 	}
 	if outcome.EvaluationUsage != nil {
 		outcome.EvaluationUsage.Sessions = append(outcome.EvaluationUsage.Sessions, supplementalUsage.Snapshot().Sessions...)
@@ -1334,6 +1474,42 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	execution.UpdateOutcomeUsage(outcome, engine)
 
 	return finishRunOutcome(cmd, spec, outcome, runnerOperationalCause(runner))
+}
+
+func composeBaselineRunError(ctx context.Context, outcome *models.EvaluationOutcome, runErr, shutdownErr, operationalCause error, modelID string) error {
+	_, completedBaseline := errors.AsType[*orchestration.BaselineExecutionError](runErr)
+	baselineCompleted := completedBaseline && ctx.Err() == nil && shutdownErr == nil
+	var benchmarkErr error
+	if baselineCompleted {
+		benchmarkErr = &BenchmarkError{
+			Message: fmt.Sprintf("baseline benchmark completed: %d failed and %d error(s)",
+				outcome.Digest.Failed, outcome.Digest.Errors),
+			Cause: errors.Join(runErr, operationalCause),
+		}
+	} else {
+		benchmarkErr = fmt.Errorf("benchmark failed: %w", runErr)
+	}
+	if shutdownErr != nil {
+		benchmarkErr = errors.Join(benchmarkErr, fmt.Errorf("shutting down engine: %w", shutdownErr))
+	}
+
+	if outputPath == "" {
+		return benchmarkErr
+	}
+	resultPath := outputPath
+	if len(modelOverrides) > 1 {
+		ext := filepath.Ext(outputPath)
+		resultPath = buildOutputPath(strings.TrimSuffix(outputPath, ext), ext, "", modelID, false, true)
+	}
+	if saveErr := saveOutcome(outcome, resultPath); saveErr != nil {
+		saveFailure := fmt.Errorf("failed to save output: %w", saveErr)
+		if baselineCompleted {
+			return &finalizedOutcomeError{err: errors.Join(benchmarkErr, saveFailure)}
+		}
+		return errors.Join(benchmarkErr, saveFailure)
+	}
+	fmt.Printf("\nResults saved to: %s\n", resultPath)
+	return benchmarkErr
 }
 
 func runnerOperationalCause(runner any) error {
@@ -1355,7 +1531,7 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 			output = cmd.OutOrStdout()
 		}
 		if err := printSummary(output, outcome); err != nil {
-			return nil, fmt.Errorf("printing benchmark summary: %w", err)
+			return outcome, &finalizedOutcomeError{err: fmt.Errorf("printing benchmark summary: %w", err)}
 		}
 		printSnapshotUpdateSummary(outcome)
 		if interpret {
@@ -1373,7 +1549,7 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 	// Save output for single-model runs (multi-model saves are handled by the caller)
 	if outputPath != "" && len(modelOverrides) <= 1 {
 		if err := saveOutcome(outcome, outputPath); err != nil {
-			return nil, fmt.Errorf("failed to save output: %w", err)
+			return outcome, &finalizedOutcomeError{err: fmt.Errorf("failed to save output: %w", err)}
 		}
 		fmt.Printf("\nResults saved to: %s\n", outputPath)
 	}
@@ -1462,6 +1638,7 @@ func appendCheckpointErrors(message *strings.Builder, taskName string, run model
 
 // printModelComparison renders a comparison table for multi-model runs.
 func printModelComparison(results []modelResult) {
+	results = slices.Clone(results)
 	slices.SortFunc(results, func(a, b modelResult) int {
 		return cmp.Compare(a.modelID, b.modelID)
 	})
@@ -2398,27 +2575,108 @@ func autoUploadOutcomes(cmd *cobra.Command, cfg *projectconfig.ProjectConfig, re
 	}
 }
 
-// writeReporters processes --reporter flags and writes the requested outputs.
-func writeReporters(outcome *models.EvaluationOutcome) error {
-	for _, r := range reporters {
-		switch {
-		case r == "json":
-			// JSON is already handled by --output; this is a no-op explicit selection
+func finalizeInvocationReporters(cmd *cobra.Command) error {
+	junitPaths := junitReporterPaths()
+	if len(junitPaths) == 0 {
+		return nil
+	}
+
+	stdout, stderr := reporterWriters(cmd)
+	if len(invocationReportOutcomes) == 0 {
+		warnIncompleteInvocationReport(stderr)
+		return warnEmptyInvocationReport(stderr, junitPaths)
+	}
+
+	warnIncompleteInvocationReport(stderr)
+
+	report, usedFallback := reporting.ConvertToJUnitOutcomes(invocationReportOutcomes)
+	if usedFallback {
+		_, _ = fmt.Fprintln(stderr, "Warning: JUnit identity fallbacks added deterministic occurrence/suite suffixes for repeated or missing IDs; keep authored eval namespaces and task IDs unique because filtered or reordered selections can change fallback history.")
+	}
+
+	return writeInvocationReports(stdout, stderr, junitPaths, report)
+}
+
+func junitReporterPaths() []string {
+	var paths []string
+	for _, reporter := range reporters {
+		if strings.HasPrefix(reporter, "junit:") {
+			paths = append(paths, strings.TrimPrefix(reporter, "junit:"))
+		}
+	}
+	return paths
+}
+
+func reporterWriters(cmd *cobra.Command) (io.Writer, io.Writer) {
+	if cmd != nil {
+		return cmd.OutOrStdout(), cmd.ErrOrStderr()
+	}
+	return os.Stdout, os.Stderr
+}
+
+func warnEmptyInvocationReport(stderr io.Writer, paths []string) error {
+	for _, path := range uniqueStrings(paths) {
+		_, _ = fmt.Fprintf(stderr, "Warning: no finalized outcomes were produced; JUnit XML was not written to %s. Any existing file is stale or not from this invocation.\n", path)
+	}
+	return nil
+}
+
+func warnIncompleteInvocationReport(stderr io.Writer) {
+	if invocationReportAbort == nil ||
+		(invocationReportAbort.currentFinalized && len(invocationReportAbort.remainingSelections) == 0) {
+		return
+	}
+	remaining := strings.Join(invocationReportAbort.remainingSelections, ", ")
+	abortedSelection := invocationReportAbort.evalName
+	if invocationReportAbort.modelID != "" {
+		abortedSelection += " / model=" + invocationReportAbort.modelID
+	}
+	_, _ = fmt.Fprintf(stderr, "Warning: JUnit XML is incomplete because %s aborted", abortedSelection)
+	if remaining != "" {
+		_, _ = fmt.Fprintf(stderr, "; unstarted selections: %s", remaining)
+	}
+	_, _ = fmt.Fprintln(stderr, ".")
+}
+
+func writeInvocationReports(stdout, stderr io.Writer, paths []string, report *reporting.JUnitTestSuites) error {
+	var writeErr error
+	for _, path := range uniqueStrings(paths) {
+		if err := reporting.WriteJUnitXMLReport(report, path); err != nil {
+			_, _ = fmt.Fprintf(stderr, "Warning: JUnit XML destination %s is unusable and may be stale or truncated after the failed write: %v\n", path, err)
+			writeErr = errors.Join(writeErr, fmt.Errorf("failed to write JUnit XML %s: %w", path, err))
 			continue
-		case strings.HasPrefix(r, "junit:"):
-			path := strings.TrimPrefix(r, "junit:")
-			if path == "" {
+		}
+		_, _ = fmt.Fprintf(stdout, "JUnit XML saved to: %s\n", path)
+	}
+	return writeErr
+}
+
+func validateReporters() error {
+	for _, reporter := range reporters {
+		switch {
+		case reporter == "json":
+		case strings.HasPrefix(reporter, "junit:"):
+			if strings.TrimPrefix(reporter, "junit:") == "" {
 				return fmt.Errorf("--reporter junit requires a file path (e.g. junit:results.xml)")
 			}
-			if err := reporting.WriteJUnitXML(outcome, path); err != nil {
-				return fmt.Errorf("failed to write JUnit XML: %w", err)
-			}
-			fmt.Printf("JUnit XML saved to: %s\n", path)
 		default:
-			return fmt.Errorf("unknown reporter: %s (supported: json, junit:<path>)", r)
+			return fmt.Errorf("unknown reporter: %s (supported: json, junit:<path>)", reporter)
 		}
 	}
 	return nil
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	unique := make([]string, 0, len(values))
+	for _, value := range values {
+		if seen[value] {
+			continue
+		}
+		seen[value] = true
+		unique = append(unique, value)
+	}
+	return unique
 }
 
 // computeAndPrintRecommendation runs the heuristic engine and prints results.
@@ -2779,11 +3037,12 @@ func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfi
 		outcomes, runErr := runCommandForSpec(cmd, sp, skillDirs, projectCfg)
 		result.outcomes = outcomes
 		if runErr != nil {
-			if completedBenchmarkError(runErr) {
+			if completedBenchmarkContinues(runErr) {
 				result.err = runErr
 				lastErr = errors.Join(lastErr, runErr)
 			} else {
-				return runErr
+				addRemainingDiscoverSelections(withEval, i+1)
+				return errors.Join(lastErr, runErr)
 			}
 		}
 		allSkillResults = append(allSkillResults, result)
@@ -2818,4 +3077,15 @@ func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfi
 	}
 
 	return lastErr
+}
+
+func addRemainingDiscoverSelections(entries []discovery.DiscoveredSkill, next int) {
+	remaining := make([]skillSpecPath, 0, len(entries)-next)
+	for _, entry := range entries[next:] {
+		remaining = append(remaining, skillSpecPath{
+			evalSpecPath: entry.EvalPath,
+			skillName:    entry.Name,
+		})
+	}
+	addRemainingSpecSelections(remaining)
 }
