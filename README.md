@@ -4,12 +4,11 @@ A Go CLI for evaluating skills, prompts, agent workflows, and custom agents — 
 
 📖 **[Getting Started / Docs](https://microsoft.github.io/waza/)**
 
-The docs header includes **Ask Waza** for cited documentation Q&A and pasted
-YAML/error troubleshooting. The panel currently explains that public chat is
-unavailable until the public service is configured. Development
-fixtures are explicitly simulated. A separately launched, authenticated
-loopback-only private preview can test the operator backend without putting its
-Function key in the browser. See [scope, privacy, and integration handoff](site/src/content/docs/guides/docs-assistant.mdx).
+AI agents and coding tools can consume the documentation directly from the
+generated [`llms.txt`](https://microsoft.github.io/waza/llms.txt) index or
+[`llms-full.txt`](https://microsoft.github.io/waza/llms-full.txt) corpus. Both
+are built from the same content as the website; see the
+[AI agents guide](site/src/content/docs/guides/docs-assistant.mdx).
 
 **Choose your path:** [Concepts and learning order](site/src/content/docs/concepts.mdx)
 → [offline harness Quick Start](site/src/content/docs/quick-start.mdx)

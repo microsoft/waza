@@ -1040,7 +1040,7 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 		"tools":               {"checkout", "integrity", "tests"},
 		"runtime":             {"checkout", "tests"},
 		"dashboard":           {"checkout", "node", "install", "go", "guard", "lint", "build", "chromium", "tests", "release-media", "no_launch"},
-		"site":                {"checkout", "node", "install", "build", "metadata", "chromium", "tests", "chat-tests"},
+		"site":                {"checkout", "node", "install", "build", "chromium", "tests"},
 		"examples":            {"checkout", "build", "examples"},
 		"container/image":     {"checkout", "build", "version"},
 		"container/reference": {"checkout", "controls", "subprocess", "native"},
@@ -1100,7 +1100,7 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 	if !upload {
 		return fmt.Errorf("%s receipt artifact upload is missing", label)
 	}
-	browserSteps := map[string][]string{"assurance": {"browser"}, "dashboard": {"tests", "release-media"}, "site": {"tests", "chat-tests"}}[family]
+	browserSteps := map[string][]string{"assurance": {"browser"}, "dashboard": {"tests", "release-media"}, "site": {"tests"}}[family]
 	for _, id := range browserSteps {
 		reported := 0
 		for _, command := range strings.Split(steps[id].Run, "&&") {
@@ -1199,7 +1199,7 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 					struct {
 						old         string
 						replacement string
-					}{"--project=chromium --retries=0 --reporter=github,line,json --output=test-results/chat-unavailable", "--project=chromium --reporter=github,line,json --output=test-results/chat-unavailable"},
+					}{"--project=chromium --retries=0 --reporter=github,line,json --output=test-results/site", "--project=chromium --reporter=github,line,json --output=test-results/site"},
 					struct {
 						old         string
 						replacement string
