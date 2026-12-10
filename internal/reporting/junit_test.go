@@ -342,6 +342,30 @@ func TestConvertToJUnitOutcomes_StableCollisionFallbacks(t *testing.T) {
 	assert.Equal(t, report.TestSuites[0].TestCases[0].Name, renamedReport.TestSuites[0].TestCases[0].Name)
 }
 
+func TestConvertToJUnitOutcomes_DifferentSingleModelsUseEmittedNamespaceForCollisions(t *testing.T) {
+	first := newTestOutcome()
+	first.Setup.ModelID = "configured-model-a"
+	second := newTestOutcome()
+	second.RunID = "run-2"
+	second.Setup.ModelID = "configured-model-b"
+
+	report, usedFallback := ConvertToJUnitOutcomes([]JUnitOutcome{
+		{Outcome: first, RequestedModelCount: 1},
+		{Outcome: second, RequestedModelCount: 1},
+	})
+
+	assert.True(t, usedFallback)
+	require.Len(t, report.TestSuites, 2)
+	assert.Equal(t, "configured-model-a", report.TestSuites[0].Properties[1].Value)
+	assert.Equal(t, "configured-model-b", report.TestSuites[1].Properties[1].Value)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=task-1;suite=1",
+		report.TestSuites[0].TestCases[0].Name)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=task-1;suite=2",
+		report.TestSuites[1].TestCases[0].Name)
+	assert.NotContains(t, report.TestSuites[0].TestCases[0].Name, "model=")
+	assert.NotContains(t, report.TestSuites[1].TestCases[0].Name, "model=")
+}
+
 func TestConvertToJUnitOutcomes_ClassnameAndIdentityScope(t *testing.T) {
 	skill := newTestOutcome()
 	scenario := newTestOutcome()

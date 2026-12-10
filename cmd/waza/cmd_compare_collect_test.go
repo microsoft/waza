@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -107,12 +110,21 @@ func TestControlledCLIRequiredBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		required := write("requirements.json", string(raw))
 		policy := filepath.Join(directory, "policy.json")
-		plan := newComparePlanCommand()
-		plan.SetOut(io.Discard)
-		plan.SetErr(io.Discard)
-		plan.SetArgs([]string{"--collector", "native-copilot", "--baseline-eval", eval, "--candidate-eval", eval,
-			"--design", design, "--requirements", required, "--output", policy})
-		require.NoError(t, plan.Execute())
+		binary := buildNativePlanCLI(t)
+		command := exec.CommandContext(t.Context(), binary, "--no-telemetry", "--no-update-check", "compare-plan",
+			"--collector", "native-copilot", "--baseline-eval", eval, "--candidate-eval", eval,
+			"--design", design, "--requirements", required, "--output", policy)
+		command.Env = append(os.Environ(), "WAZA_TELEMETRY_OPTOUT=1", "DO_NOT_TRACK=1", "WAZA_NO_UPDATE_CHECK=1", "NO_COLOR=1")
+		if testing.CoverMode() != "" {
+			cover := flag.Lookup("test.gocoverdir")
+			require.NotNil(t, cover)
+			require.NotEmpty(t, cover.Value.String())
+			// Go merges production-child counters from the parent's coverage directory.
+			command.Env = append(command.Env, "GOCOVERDIR="+cover.Value.String())
+		}
+		output, err := command.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		require.Contains(t, string(output), "Precollection policy: ")
 		raw, err = os.ReadFile(policy)
 		require.NoError(t, err)
 		_, _, _, err = controlledcomparison.DecodeNativePolicy(raw)
@@ -146,4 +158,30 @@ func TestControlledCLIRequiredBoundaries(t *testing.T) {
 			t.Fatalf("explicit offline policy path enabled network update check: %v", args)
 		}
 	}
+}
+
+func buildNativePlanCLI(t *testing.T) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "waza")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	args := []string{"build", "-ldflags", "-s -w", "-o", binary}
+	info, ok := debug.ReadBuildInfo()
+	require.True(t, ok, "fixture must preserve the parent test binary's race setting")
+	for _, setting := range info.Settings {
+		if setting.Key == "-race" && setting.Value == "true" {
+			args = append(args, "-race")
+			break
+		}
+	}
+	if mode := testing.CoverMode(); mode != "" {
+		args = append(args, "-cover", "-covermode="+mode, "-coverpkg=.")
+	}
+	args = append(args, ".")
+	command := exec.CommandContext(t.Context(), "go", args...)
+	command.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	output, err := command.CombinedOutput()
+	require.NoError(t, err, "building production native-plan CLI: %s", output)
+	return binary
 }

@@ -1006,7 +1006,11 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 			// Use buildOutputPath for consistency (multiSkill=false for single-skill context)
 			perModelPath := buildOutputPath(base, ext, "", mr.modelID, false, true)
 			if err := saveOutcome(mr.outcome, perModelPath); err != nil {
-				return allResults, fmt.Errorf("failed to save output for model %s: %w", mr.modelID, err)
+				abort := newRunAbortError(fmt.Errorf("failed to save output for model %s: %w", mr.modelID, err),
+					selectionEvalName, mr.modelID, nil)
+				abort.currentFinalized = true
+				recordRunAbort(abort)
+				return allResults, errors.Join(lastErr, abort)
 			}
 			fmt.Printf("Results saved to: %s\n", perModelPath)
 		}
@@ -2573,6 +2577,7 @@ func finalizeInvocationReporters(cmd *cobra.Command) error {
 
 	stdout, stderr := reporterWriters(cmd)
 	if len(invocationReportOutcomes) == 0 {
+		warnIncompleteInvocationReport(stderr)
 		return warnEmptyInvocationReport(stderr, junitPaths)
 	}
 

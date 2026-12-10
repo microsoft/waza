@@ -92,7 +92,7 @@ func ConvertToJUnitOutcomes(outcomes []JUnitOutcome) (*JUnitTestSuites, bool) {
 		if item.Outcome == nil {
 			continue
 		}
-		typeCounts[junitSuiteIdentityKey(item.Outcome)]++
+		typeCounts[junitSuiteIdentityKey(item.Outcome, item.RequestedModelCount > 1)]++
 	}
 	typeOccurrences := make(map[string]int, len(typeCounts))
 	usedFallback := false
@@ -102,7 +102,7 @@ func ConvertToJUnitOutcomes(outcomes []JUnitOutcome) (*JUnitTestSuites, bool) {
 		if outcome == nil {
 			continue
 		}
-		key := junitSuiteIdentityKey(outcome)
+		key := junitSuiteIdentityKey(outcome, item.RequestedModelCount > 1)
 		typeOccurrences[key]++
 		suiteOccurrence := 0
 		if typeCounts[key] > 1 {
@@ -224,10 +224,13 @@ func convertTestOutcome(classname string, to *models.TestOutcome, outcome *model
 	return tc
 }
 
-func junitSuiteIdentityKey(outcome *models.EvaluationOutcome) string {
-	return url.QueryEscape(outcome.BenchName) + "\x00" +
-		url.QueryEscape(outcome.SkillTested) + "\x00" +
-		url.QueryEscape(outcome.Setup.ModelID)
+func junitSuiteIdentityKey(outcome *models.EvaluationOutcome, multiModel bool) string {
+	key := url.QueryEscape(outcome.BenchName) + "\x00" +
+		url.QueryEscape(outcome.SkillTested)
+	if multiModel {
+		key += "\x00" + url.QueryEscape(outcome.Setup.ModelID)
+	}
+	return key
 }
 
 func buildFailure(to *models.TestOutcome) *JUnitFailure {
