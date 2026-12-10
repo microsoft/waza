@@ -1,0 +1,23 @@
+id: pipeline-scene-001
+name: Pipeline scene edit
+description: |
+  Ask for a change to the evaluation pipeline scene. The response should stay
+  within the existing three-scene proof and describe the run's stages.
+
+tags:
+  - scene
+  - pipeline
+
+inputs:
+  prompt: "Use the waza-talk skill to tighten the wording of the pipeline scene in the waza talk deck."
+
+expected:
+  outcomes:
+    - type: task_completed
+
+graders:
+  - name: mentions_pipeline
+    type: text
+    config:
+      regex_match:
+        - "(?i)pipeline"

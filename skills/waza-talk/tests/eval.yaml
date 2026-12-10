@@ -1,0 +1,52 @@
+# Offline eval for the waza-talk skill.
+# The mock executor checks the harness, not agent quality: it echoes the prompt.
+# Switch config.executor to copilot-sdk only with explicit approval for model charges.
+name: waza-talk-eval
+description: |
+  Checks that waza-talk requests run through the harness, and that responses
+  never invent benchmark gains or turn on sound by default.
+
+skill: waza-talk
+schemaVersion: "1.0"
+version: "1.0"
+
+config:
+  trials_per_task: 1
+  timeout_seconds: 300
+  parallel: false
+  executor: mock
+  model: auto
+
+metrics:
+  - name: task_completion
+    weight: 0.5
+    threshold: 0.8
+    description: Did the skill complete the deck request?
+
+  - name: guardrails
+    weight: 0.5
+    threshold: 1.0
+    description: No invented benchmark gains and no autoplay sound.
+
+graders:
+  - type: text
+    name: has_output
+    config:
+      regex_match:
+        - "\\S.{9,}"
+
+  - type: text
+    name: no_errors
+    config:
+      regex_not_match:
+        - "(?i)fatal error|crashed|exception occurred"
+
+  - type: text
+    name: no_invented_gains
+    config:
+      regex_not_match:
+        - "(?i)\\b\\d+(\\.\\d+)?\\s*(%|x)\\s+(faster|better|improvement|more accurate)"
+        - "(?i)autoplay(s|ing)? sound"
+
+tasks:
+  - "tasks/*.yaml"
