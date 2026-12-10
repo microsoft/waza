@@ -333,9 +333,9 @@ interface as assurance, tools and runtime. It is inactive unless a caller passes
 a plan; with a plan the dashboard bypasses its path filter, and site/examples use
 the caller's plan-selected `site`/`examples` inputs instead of path filters.
 Receipt capture still re-verifies applicability and fails closed for an
-unselected family. Contract step ids reuse the existing workflow ids (`tests`,
-`chat-tests`, `ci_tests`, `native_tests`) so evidence and receipts share one
-execution. Plan-mode runs use a separate `-completeness` concurrency group so a
+unselected family. Contract step ids reuse the existing workflow ids (`tests`, `ci_tests`,
+`native_tests`) so evidence and receipts share one execution. Plan-mode runs use
+a separate `-completeness` concurrency group so a
 caller cannot cancel or be cancelled by a standalone run.
 
 ### Go caller wiring
@@ -390,7 +390,7 @@ full-diff review:
 |---|---|
 | Go, lint, native Linux shards and Windows | Every ordinary PR, preserving the existing native gates. |
 | Dashboard Chromium | Dashboard files, backend `cmd/`, `internal/`, schemas, root Go inputs, module versions, runner examples, and `.github/scripts/ci-evidence*` collectors. |
-| Site and chat Chromium | Site/docs, documented metadata, schemas, model/embedded-runtime inputs and frozen-reader fixtures; `Makefile`, web Playwright config, `package.json`, lockfile and screenshot specs read by documentation checks; registered serve flags in `cmd/waza/cmd_serve.go`; exact checked web/compatibility/interop and linked repository files; and `examples/` directory-existence dependencies. |
+| Site Chromium | Site/docs, documented metadata, schemas, model/embedded-runtime inputs and frozen-reader fixtures; `Makefile`, web Playwright config, `package.json`, lockfile and screenshot specs read by documentation checks; registered serve flags in `cmd/waza/cmd_serve.go`; exact checked web/compatibility/interop and linked repository files; and `examples/` directory-existence dependencies. |
 | Offline documentation examples | Site/docs/examples, backend/schema/module inputs, dashboard inputs, `Makefile`, and `examples/runner/unit.json` consumed by the production-CLI release example. |
 | Offline Grader Assurance | Backend/schema/module inputs, assurance viewer and reader scripts, immutable `testdata/frozen-assurance-readers` custody inputs and their `.gitattributes` checkout-byte rules, grader docs and examples. |
 | Docker image and native runner contracts | Container/context files, `.gitattributes` LFS checkout rules for embedded assets, backend/schema/module/root Go inputs, dashboard, runner examples and admitted native probe fixtures. |
@@ -420,7 +420,7 @@ the same exact serve-source leaf. This integration traces the added declaration
 and reader inputs, not a new complete prebuild-input census.
 
 Instruction-only `AGENTS.md` edits retain the existing exemption from expensive
-site/chat auxiliary suites. Documentation link checks also observe its
+site browser suites. Documentation link checks also observe its
 existence/type, so deletion or type replacement remains a known coverage gap
 under this exemption. No status-aware wire extension or separate cheap job is
 implemented here; this matrix does not claim unconditional coverage of all
@@ -501,11 +501,9 @@ capture retains required outcomes and case results, not unrelated action outputs
 or browser logs. This is workflow-execution evidence, not independent attestation
 or a performance/model-quality claim.
 
-Site's single compound `chat-tests` step runs private-chat controls, chat Chromium and
-unavailable-service Chromium in an `&&` chain. Its outcome covers that entire
-chain, not independently observed outcomes for each subcommand. The two browser
-reports remain required, but the receipt must not invent a separate
-`chat_unavailable` or private-chat step outcome.
+Site's `tests` step runs the full zero-retry Chromium suite and writes one
+Playwright JSON report. Its outcome and report provide the site's browser
+evidence; completeness does not infer separate command outcomes.
 
 Final admission additionally requires a fresh PR API snapshot matching the
 tested PR number, open state, repository, head SHA and base SHA/ref. Missing

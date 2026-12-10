@@ -1,19 +1,17 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import {
+	llmsCorpusIntegration,
+	resolveSiteSettings,
+} from './scripts/llms-links.mjs';
 
-// Normalize base path: ensure leading slash, strip trailing slashes.
-const base = (() => {
-	const raw = process.env.ASTRO_BASE ?? '/waza';
-	if (!raw || raw === '/') return '/';
-	const normalized = raw.startsWith('/') ? raw : `/${raw}`;
-	return normalized.replace(/\/+$/, '') || '/';
-})();
+const settings = resolveSiteSettings();
 
 // https://astro.build/config
 export default defineConfig({
-	site: process.env.ASTRO_SITE || 'https://microsoft.github.io/waza',
-	base,
+	site: settings.site,
+	base: settings.base,
 	// Preserve the site's existing CSS specificity while upgrading Starlight.
 	scopedStyleStrategy: 'where',
 	integrations: [
@@ -63,6 +61,7 @@ export default defineConfig({
 					label: 'Guides',
 					items: [
 						{ label: 'Writing Eval Specs', slug: 'guides/eval-yaml' },
+						{ label: 'AI Agents and Documentation', slug: 'guides/docs-assistant' },
 						{ label: 'Offline Eval Preflight', slug: 'guides/preflight' },
 						{ label: 'Dependency Recovery', slug: 'guides/dependency-recovery' },
 
@@ -134,5 +133,6 @@ export default defineConfig({
 				},
 			],
 		}),
+		llmsCorpusIntegration(),
 	],
 });

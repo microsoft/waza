@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Publish build-time `llms.txt` and `llms-full.txt` documentation feeds for AI
+  agents at the configured site base, with output and browser regression tests.
+
+### Changed
+
+- Remove the retired documentation chat assistant, its public/private transport,
+  knowledge fingerprinting, tests, workflow wiring, and release configuration.
+  The existing documentation-assistant URL now explains how agents consume the
+  generated LLM-readable corpus.
+
 ## [0.42.4] - 2026-12-08
 
 **Waza v0.42.4 hotfix.** This entry covers changes merged to `main` since

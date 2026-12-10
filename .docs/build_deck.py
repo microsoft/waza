@@ -576,11 +576,12 @@ for i, r_ in enumerate(rules):
 # 26 Help
 s = slide("Where to get help", (
     "The documentation site is microsoft.github.io/waza. It has a concepts page, a quick start, guides and a full "
-    "CLI reference, plus an 'Ask Waza' panel (its public chat is not turned on yet). In the repository, "
+    "CLI reference, plus llms.txt and llms-full.txt for AI agents. In the repository, "
     "docs/GETTING-STARTED.md is a complete walkthrough and docs/GRADERS.md explains every judge. The examples/ "
     "folder has ready-to-read samples such as code-explainer, scenarios, custom-agent and ci. Every command "
     "explains itself with --help. Questions and bugs go to GitHub issues on microsoft/waza."), "Getting started")
 rows = [("Docs site", "microsoft.github.io/waza"),
+        ("AI agents", "microsoft.github.io/waza/llms.txt"),
         ("Walkthrough", "docs/GETTING-STARTED.md"),
         ("All judges", "docs/GRADERS.md"),
         ("Real samples", "examples/ (code-explainer, scenarios, ci ...)"),

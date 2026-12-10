@@ -115,9 +115,8 @@ site-search [data-open-modal]:hover { border-color: var(--mint); color: var(--ch
 site-search kbd { display: none !important; }
 site-search .dialog-frame { display: flex; }
 site-search [data-close-modal] { display: flex; }
-.site-header site-search dialog a, .site-header [data-chat-root] dialog a { padding: 0; color: var(--sl-color-text-accent); text-decoration: underline; }
-.site-header site-search dialog a:focus-visible, .site-header [data-chat-root] dialog a:focus-visible { outline-color: var(--sl-color-text-accent); }
-.site-header [data-chat-root] .chat-launcher { min-height: 2rem; margin: 0; padding: .35rem .6rem; font-size: .75rem; }
+.site-header site-search dialog a { padding: 0; color: var(--sl-color-text-accent); text-decoration: underline; }
+.site-header site-search dialog a:focus-visible { outline-color: var(--sl-color-text-accent); }
 
 /* Shared type */
 .eyebrow { font: 600 .66rem/1.6 var(--mono); letter-spacing: .13em; margin: 0 0 1.5rem; color: var(--mint); }

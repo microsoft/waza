@@ -104,38 +104,6 @@ test('homepage retains indexed documentation search', async ({ page }) => {
   await expect(page).toHaveURL(/\/waza\/guides\/preflight\/$/);
 });
 
-test('homepage retains the unavailable public chat entry point without making requests', async ({ page }) => {
-  const requests: string[] = [];
-  page.on('request', (request) => {
-    if (/\/api\/(?:health|session|chat|ask)(?:[?#]|$)|turnstile|chat-meta\.json/.test(request.url())) {
-      requests.push(request.url());
-    }
-  });
-  await page.goto('/waza/');
-  await page.getByRole('button', { name: 'Ask Waza', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Ask Waza' });
-  await expect(dialog).toContainText('Public chat is unavailable');
-  await expect(dialog.getByLabel('Question or error message')).toBeDisabled();
-  await expect(dialog.getByRole('link', { name: 'Privacy & limits' })).toHaveAttribute('href', '/waza/guides/docs-assistant/');
-  expect(requests).toEqual([]);
-});
-
-test('homepage chat links have a visible focus indicator in both themes', async ({ page }) => {
-  await page.goto('/waza/');
-  for (const theme of ['light', 'dark']) {
-    await page.evaluate((value) => localStorage.setItem('starlight-theme', value), theme);
-    await page.reload();
-    await page.getByRole('button', { name: 'Ask Waza', exact: true }).click();
-    const link = page.getByRole('dialog', { name: 'Ask Waza' }).getByRole('link', { name: 'CLI reference' });
-    await page.keyboard.press('Tab');
-    await link.focus();
-    await expect(link).toHaveCSS('outline-style', 'solid');
-    expect(await contrastAgainstBackground(link, 'outlineColor', 'dialog'), `${theme} chat focus contrast`)
-      .toBeGreaterThanOrEqual(3);
-    await page.keyboard.press('Escape');
-  }
-});
-
 test('homepage search results retain hover and focus contrast in both themes', async ({ page }) => {
   await page.goto('/waza/');
   for (const theme of ['light', 'dark']) {
