@@ -291,11 +291,14 @@ threat-gated jobs validate proposals before writing.
 
 Before the planner agent starts, a deterministic step pages every open issue,
 its comments, open pull requests, recent closures, milestones, releases, tags
-and commits into compact files under `/tmp/gh-aw/planning`. Text by authors
-without write access is withheld. The apply job never writes a batch with
-`complete: false`, and rejects a complete batch that omits an open issue or
-lists an issue in an unpublished release as a closure candidate. These
-checks also run when writes are disabled.
+and commits into compact files under `/tmp/gh-aw/planning`, with GitHub's
+closing pull request links and parsed decision-marker metadata. Titles, branch
+names and text by authors without write access are withheld. The apply job
+never writes a batch with `complete: false`, and rejects a complete batch whose
+digest snapshot predates the run, that omits an open issue, or that lists an
+issue in, or proposed for, an unpublished release as a closure candidate.
+Closure candidates are reported in the run summary, and in the plan tracker on
+full passes. These checks also run when writes are disabled.
 
 The repository variable `WAZA_PLANNING_WRITES` must be exactly `true` for the
 workflows to mutate Waza or dispatch another workflow. Leave it unset until

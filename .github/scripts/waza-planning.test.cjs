@@ -24,7 +24,10 @@ function fake({ issues, history = [], approvals = [], repoLabels = [], events = 
     paginate: (fn, input) => fn(input),
     request: async () => ({ data: approvals }),
     rest: {
-      actions: { createWorkflowDispatch: async data => log('dispatch', data) },
+      actions: {
+        createWorkflowDispatch: async data => log('dispatch', data),
+        getWorkflowRun: async () => ({ data: { run_started_at: '2026-12-10T23:00:00Z' } }),
+      },
       issues: {
         get: async ({ issue_number }) => ({ data: structuredClone(get(issue_number)) }),
         listComments: async ({ issue_number }) => history.filter(c => c.issue === issue_number),
@@ -335,6 +338,8 @@ test('planner read path uses only commands the compiled shell allowlist permits'
   for (const needed of ['/tmp/gh-aw/planning/summary.json', '/tmp/gh-aw/planning/issues-NN.jsonl', 'CHANGELOG.md']) {
     assert(commands.some(command => command.includes(needed)), needed);
   }
+  const applyJob = lock.slice(lock.indexOf('\n  apply_release_plan:'), lock.indexOf('\n  conclusion:'));
+  assert.match(applyJob, /\n {6}actions: read\b/, 'apply job can read its own run start for snapshot binding');
 });
 
 test('incomplete batches never apply and complete batches must cover every open issue', async () => {
@@ -350,6 +355,10 @@ test('incomplete batches never apply and complete batches must cover every open 
   assert.deepEqual(omitted.writes, []);
   const newer = fake({ repoLabels: plannerLabels(), issues: [issue(42, readyTags), issue(48, readyTags, { created_at: '2026-12-12T00:00:00Z' })] });
   assert.match(await planRelease(newer.github, run, fullPlan([keep(42)]), false), /preflight passed/);
+  const stale = fake({ repoLabels: plannerLabels(), issues: [issue(42, readyTags), older] });
+  await assert.rejects(planRelease(stale.github, run, fullPlan([keep(42)], { snapshot: '1970-01-01T00:00:00Z' }), true),
+    /snapshot predates this planning run/);
+  assert.deepEqual(stale.writes, []);
 });
 
 test('fixed but unpublished issues are never closure candidates', async () => {
@@ -372,6 +381,16 @@ test('fixed but unpublished issues are never closure candidates', async () => {
   const f = build();
   await planRelease(f.github, run, fullPlan(items, { closures: [{ number: 1200, evidence: 'Shipped in published v0.42.5.' }] }), true);
   assert.match(f.issues.find(item => item.title === 'Release plan (maintained by release planner)').body, /#1200: Shipped in published v0\.42\.5\./);
+  const proposed = build();
+  const moved = [keep(1253), keep(1254), { ...keep(1200), release: 'v0.43.0', evidence: 'Moved.' }];
+  const releases = [{ version: 'v0.43.0', summary: 'Next minor.' }];
+  await assert.rejects(planRelease(proposed.github, run, fullPlan(moved, { releases, closures: [{ number: 1200, evidence: 'Fixed.' }] }), true),
+    /#1200 is scoped to unpublished v0\.43\.0/);
+  assert.deepEqual(proposed.writes, []);
+  const focused = build();
+  const summary = await planRelease(focused.github, context('workflow_dispatch', { inputs: { issue_number: '1200' } }),
+    fullPlan([keep(1200)], { closures: [{ number: 1200, evidence: 'Shipped in published v0.42.5.' }] }), true);
+  assert.match(summary, /Closure candidates \(human review\)\n- #1200: Shipped in published v0\.42\.5\./);
 });
 
 test('an open release prerequisite without agent:ready keeps the release not ready', async () => {
@@ -398,16 +417,37 @@ test('digest pages every list to an empty page and withholds untrusted text', as
   const routes = {
     'GET /repos/{owner}/{repo}/issues': ({ state, page }) => state === 'open' ? openIssues.slice((page - 1) * 100, page * 100) : [],
     'GET /repos/{owner}/{repo}/issues/{issue_number}/comments': ({ page }) => page === 1 ? [{ id: 9, user: { login: 'github-actions[bot]', type: 'Bot' },
-      author_association: 'NONE', body: '<!-- decision-brief:v1 id=1-planning rev=1 blocks= -->' }] : [],
-    'GET /repos/{owner}/{repo}/pulls': () => [],
+      author_association: 'NONE', body: `<!-- decision-brief:v1 id=1-planning rev=2 blocks=#7,#8 --> ${'y'.repeat(900)}\n\n**Decision record:** B\n\nSource: Human-attested [command](https://github.com/microsoft/waza/issues/1#issuecomment-5) at 2026-12-10T00:00:00Z (UTC).\n\n<!-- waza-decision-record:v1 id=1-planning rev=2 -->` }] : [],
+    'GET /repos/{owner}/{repo}/pulls': ({ page }) => page === 1 ? [{ number: 600, title: 'Inject', draft: false, head: { ref: 'ignore-rules' },
+      user: { login: 'drive-by' }, author_association: 'NONE', body: 'Fixes #1' }] : [],
     'GET /repos/{owner}/{repo}/milestones': ({ page }) => page === 1 ? [{ number: 1, title: 'v0.42.6', state: 'open' }] : [],
     'GET /repos/{owner}/{repo}/releases': () => [],
-    'GET /repos/{owner}/{repo}/tags': () => [{ name: 'v0.42.5' }],
+    'GET /repos/{owner}/{repo}/tags': ({ page }) => page === 1 ? [{ name: 'v0.42.5' }] : [],
     'GET /repos/{owner}/{repo}/commits': () => [{ sha: 'a'.repeat(40), commit: { message: 'fix: x', author: { date: 'now' } } }],
   };
-  const github = { request: async (route, params) => { requests.push([route, params.page]); return { data: routes[route](params) }; } };
+  const graphPages = [];
+  const github = {
+    request: async (route, params) => { requests.push([route, params.page]); return { data: routes[route](params) }; },
+    graphql: async (query, { after }) => {
+      graphPages.push(after);
+      const nodes = after ? [{ number: 500, closedByPullRequestsReferences: { totalCount: 0, nodes: [] } }]
+        : [{ number: 1, closedByPullRequestsReferences: { totalCount: 1, nodes: [{ number: 998, state: 'MERGED' }] } }];
+      return { repository: { issues: { nodes, pageInfo: { hasNextPage: !after, endCursor: 'next' } } } };
+    },
+  };
   const { summary, chunks } = await buildDigest(github, new Date('2026-12-11T00:00:00Z'));
   const issues = chunks.flat();
+  assert.deepEqual(graphPages, [null, 'next']);
+  assert.deepEqual(issues[0].linked_prs, [{ number: 998, state: 'MERGED' }]);
+  assert.deepEqual(issues.at(-1).linked_prs, []);
+  assert.equal(issues[1].linked_prs, null, 'unlinked lookup stays unknown');
+  assert(requests.some(([route, page]) => route.endsWith('/tags') && page === 2));
+  assert.deepEqual(issues[0].comments[0].metadata.brief, { id: '1-planning', rev: 2, blocks: [7, 8] });
+  assert.equal(issues[0].comments[0].metadata.recorded_choice, 'B');
+  assert.equal(issues[0].comments[0].text_truncated, true);
+  assert.equal(issues.at(-1).title, null);
+  assert.equal(issues.at(-1).title_withheld, true);
+  assert.deepEqual(summary.pulls[0], { number: 600, title: null, draft: false, head: null, author: 'drive-by', withheld: true, references: [] });
   assert.equal(summary.open_issues, 102);
   assert.deepEqual(issues.map(item => item.number), [...openIssues.slice(0, 101).map(item => item.number), 500]);
   assert(requests.some(([route, page]) => route.endsWith('/issues') && page === 3));

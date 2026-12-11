@@ -73,6 +73,7 @@ safe-outputs:
       description: Reconcile release milestones, issue readiness, decision briefs and Waza release trackers
       runs-on: ubuntu-latest
       permissions:
+        actions: read
         contents: read
         issues: write
       inputs:
@@ -119,9 +120,14 @@ state, and its `issue_files` lists the issue files in order. Each issue file
 has one JSON object per line: labels, milestone, assignees, the body
 (whitespace collapsed, first 1500 characters, `body_length` and
 `body_truncated` show what was cut), marker comments, the two most recent
-trusted comments and the author's latest reply. Text from authors without
-write access is withheld (`body_withheld`) to match the approved-integrity
-GitHub reads; plan those issues from their labels and metadata only.
+trusted comments and the author's latest reply. Marker comments carry parsed
+`metadata` (brief id, revision and blocks, and the canonical recorded choice),
+so a truncated `text` never hides the decision state. `linked_prs` lists pull
+requests GitHub links as closing the issue; `null` means unknown, not absent.
+Text from authors without write access, including issue and pull request
+titles and branch names, is withheld (`body_withheld`, `title_withheld`,
+`withheld`) to match the approved-integrity GitHub reads; plan those issues
+from their labels and metadata only.
 
 Run each command below as its own shell request, and run the `cat` command
 for every file in `issue_files`, replacing `NN`. Do not use `cd`, `&&`, `;`,
@@ -202,7 +208,8 @@ Call `apply_release_plan` once with a JSON string:
 - `issues`: objects with `number`, `release` (`null` to keep, `backlog`, or
   `vX.Y.Z`), `priority` (`null` to keep or `p0`/`p1`/`p2`), `readiness`
   (`keep`, `ready`, `not-ready`), `verified` (boolean), `linked_pr` (false
-  only if verified absent), `evidence` (text), and for `ready` an
+  only if `linked_prs` is an empty list and no pull request references the
+  issue), `evidence` (text), and for `ready` an
   `acceptance` text and `dependencies` array of issue numbers (empty only
   when none). An optional `author_response` is the comment ID of a verified
   answer from the issue author to the intake question. Never claim a closed
