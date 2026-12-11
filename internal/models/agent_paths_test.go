@@ -3,6 +3,9 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -52,7 +55,7 @@ func TestAgentPathListStrictYAMLAndPresence(t *testing.T) {
 }
 
 func TestAgentPathListRejectsInvalidItems(t *testing.T) {
-	invalid := []string{`[123]`, `[true]`, `[null]`, `[{}]`, `[[]]`, `[""]`, `["   "]`, `["\u00a0"]`, `42`, `{path: agents}`}
+	invalid := []string{`[123]`, `[true]`, `[null]`, `[{}]`, `[[]]`, `[""]`, `["   "]`, `["\u00a0"]`, `[" agents"]`, `["agents "]`, `["\tagents"]`, `42`, `{path: agents}`}
 	for _, value := range invalid {
 		t.Run(value, func(t *testing.T) {
 			eval := "agent_directories: " + value + "\n"
@@ -64,6 +67,42 @@ func TestAgentPathListRejectsInvalidItems(t *testing.T) {
 			var task TestCase
 			require.Error(t, yaml.Unmarshal([]byte(eval+"inputs:\n  prompt: hello\n"), &task))
 		})
+	}
+}
+
+func TestAgentPathListRejectsSurroundingWhitespace(t *testing.T) {
+	for _, path := range []string{" agents", "agents ", "\tagents"} {
+		t.Run(fmt.Sprintf("%q", path), func(t *testing.T) {
+			quoted, err := json.Marshal(path)
+			require.NoError(t, err)
+
+			var fromYAML AgentPathList
+			require.ErrorContains(t, fromYAML.UnmarshalYAML(&yaml.Node{
+				Kind: yaml.SequenceNode,
+				Content: []*yaml.Node{{
+					Kind:  yaml.ScalarNode,
+					Tag:   "!!str",
+					Value: path,
+				}},
+			}), "must not have leading or trailing whitespace")
+
+			var fromJSON AgentPathList
+			require.ErrorContains(t, fromJSON.UnmarshalJSON([]byte("["+string(quoted)+"]")),
+				"must not have leading or trailing whitespace")
+		})
+	}
+
+	for _, decode := range []func([]byte) error{
+		func(data []byte) error {
+			var value AgentPathList
+			return yaml.Unmarshal(data, &value)
+		},
+		func(data []byte) error {
+			var value AgentPathList
+			return json.Unmarshal(data, &value)
+		},
+	} {
+		require.NoError(t, decode([]byte(`["my agents"]`)))
 	}
 }
 
@@ -320,8 +359,12 @@ func TestEffectiveAgentPathsPreservesOverrideSemantics(t *testing.T) {
 
 func TestAgentPathsProgrammaticValidation(t *testing.T) {
 	require.NoError(t, ValidateAgentPaths([]string{"agents"}))
+	require.NoError(t, ValidateAgentPaths([]string{"my agents"}))
 	require.ErrorContains(t, ValidateAgentPaths([]string{" "}), "must not be blank")
 	require.ErrorContains(t, ValidateAgentPaths([]string{"\u00a0"}), "must not be blank")
+	for _, path := range []string{" agents", "agents ", "\tagents"} {
+		require.ErrorContains(t, ValidateAgentPaths([]string{path}), "must not have leading or trailing whitespace")
+	}
 	require.ErrorContains(t, (&EvalSpec{Config: Config{AgentPaths: AgentPathList{"\t"}}}).Validate(), "must not be blank")
 	paths := AgentPathList{"\n"}
 	require.ErrorContains(t, (&TestCase{AgentPaths: &paths}).Validate(), "must not be blank")
@@ -329,6 +372,26 @@ func TestAgentPathsProgrammaticValidation(t *testing.T) {
 	paths = AgentPathList{"agents"}
 	task := &TestCase{TestID: "agent-paths", AgentPaths: &paths}
 	require.NoError(t, task.Validate())
+}
+
+func TestResolveAgentPathsPreservesPresenceAndRejectsCleanedWhitespace(t *testing.T) {
+	resolved, err := ResolveAgentPaths(nil, "base")
+	require.NoError(t, err)
+	require.Nil(t, resolved)
+
+	resolved, err = ResolveAgentPaths([]string{}, "base")
+	require.NoError(t, err)
+	require.NotNil(t, resolved)
+	require.Empty(t, resolved)
+
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows path handling does not preserve trailing directory spaces")
+	}
+	root := t.TempDir()
+	space := filepath.Join(root, "agents") + " "
+	require.NoError(t, os.Mkdir(space, 0o755))
+	_, err = ResolveAgentPaths([]string{space + string(filepath.Separator) + "."}, root)
+	require.ErrorContains(t, err, "leading or trailing whitespace")
 }
 
 func TestParseEvalSpecAcceptsAgentDirectoriesForLegacyAndScenarioSchemas(t *testing.T) {

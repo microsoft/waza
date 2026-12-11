@@ -559,19 +559,22 @@ func inspectLockedGraders(r *Report, spec *models.EvalSpec, path string) {
 // inspectEvalAgentDirectories registers eval-level inputs, verifies trigger
 // dependencies, and reports executor capability gaps without starting runtime processes.
 func inspectEvalAgentDirectories(r *Report, spec *models.EvalSpec, triggerSpec *trigger.TestSpec, triggerErr error, base, evalPath string) {
-	paths := utils.ResolvePaths(spec.Config.AgentPaths, base)
-	for _, path := range paths {
-		r.inputPath(path)
-	}
-	if triggerErr != nil || trigger.UsesEvalMCP(triggerSpec, spec.Config.EngineType) {
-		for _, path := range paths {
-			checkDirectory(r, path, evalPath, "", "agent.directory")
-		}
+	if err := models.ValidateAgentPaths(spec.Config.AgentPaths); err != nil {
+		addAgentDirectoryValidationDiagnostic(r, err, evalPath, "")
+		return
 	}
 	if spec.Config.EngineType == "harbor" && len(spec.Config.AgentPaths) > 0 {
 		r.add("runtime.agent_directories", Unsupported, evalPath, "", "",
 			"Harbor execution does not support custom agent directories.",
 			"Use copilot-sdk or remove config.agent_directories.")
+	}
+	if triggerErr == nil && !trigger.UsesEvalMCP(triggerSpec, spec.Config.EngineType) {
+		return
+	}
+	paths := resolveAndValidateAgentDirectories(r, spec.Config.AgentPaths, base, evalPath, "")
+	for _, path := range paths {
+		r.inputPath(path)
+		checkDirectory(r, path, evalPath, "", "agent.directory")
 	}
 }
 
@@ -715,9 +718,25 @@ func inspectTaskAgentDirectories(r *Report, task *models.TestCase, spec *models.
 			"Harbor execution does not support custom agent directories.",
 			"Use copilot-sdk or remove the task agent_directories override.")
 	}
-	for _, path := range utils.ResolvePaths(spec.EffectiveAgentPaths(task.AgentPaths), base) {
+	for _, path := range resolveAndValidateAgentDirectories(r, spec.EffectiveAgentPaths(task.AgentPaths), base, source, task.TestID) {
 		checkDirectory(r, path, source, task.TestID, "agent.directory")
 	}
+}
+
+// resolveAndValidateAgentDirectories prevents resolved paths from changing at
+// SDK handoff, where the SDK trims surrounding whitespace.
+func resolveAndValidateAgentDirectories(r *Report, raw []string, base, source, task string) []string {
+	paths, err := models.ResolveAgentPaths(raw, base)
+	if err != nil {
+		addAgentDirectoryValidationDiagnostic(r, err, source, task)
+		return nil
+	}
+	return paths
+}
+
+func addAgentDirectoryValidationDiagnostic(r *Report, err error, source, task string) {
+	r.add("agent.directory", Invalid, source, task, "", err.Error(),
+		"Remove leading or trailing whitespace from every raw and resolved agent_directories entry.")
 }
 
 func safeWorkspacePath(path string) bool {

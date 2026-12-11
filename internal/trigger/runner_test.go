@@ -234,6 +234,24 @@ func TestEvalRunnerRunConfigMakesAgentDirectoriesAbsoluteBeforeSDKHandoff(t *tes
 	require.Equal(t, []string{filepath.Join(root, "suite", "agents")}, client.agentDirectories)
 }
 
+func TestEvalRunnerRejectsProgrammaticAgentDirectoryWhitespaceBeforeExecution(t *testing.T) {
+	engine := &capturingEngine{}
+	runner := NewRunner(
+		&TestSpec{Skill: "my-skill", ShouldTriggerPrompts: []TestPrompt{{Prompt: "hello"}}},
+		engine,
+		config.NewEvalConfig(&models.EvalSpec{Config: models.Config{
+			TimeoutSec:       30,
+			AgentPaths:       models.AgentPathList{" agents"},
+			WorkspaceCapture: "none",
+		}}, config.WithSpecDir(t.TempDir())),
+		nil,
+	)
+
+	_, _, err := runner.RunDetailed(t.Context())
+	require.ErrorContains(t, err, "leading or trailing whitespace")
+	require.Nil(t, engine.LastReq())
+}
+
 // agentDirectoryCapturingClient records the public SDK session options after
 // the trigger runner and Copilot engine have completed path resolution.
 type agentDirectoryCapturingClient struct {

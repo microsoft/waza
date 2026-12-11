@@ -1777,18 +1777,14 @@ func (e *CopilotEngine) getAgentDirs(sourceDir string, req *ExecutionRequest) ([
 		}
 		return nil, nil
 	}
+	resolved, err := models.ResolveAgentPaths(req.AgentPaths, sourceDir)
+	if err != nil {
+		return nil, err
+	}
 
-	agentDirs := make([]string, 0, len(req.AgentPaths))
-	seen := make(map[string]bool, len(req.AgentPaths))
-	for _, path := range req.AgentPaths {
-		if !filepath.IsAbs(path) && sourceDir != "" {
-			path = filepath.Join(sourceDir, path)
-		}
-		absolute, err := filepath.Abs(path)
-		if err != nil {
-			return nil, fmt.Errorf("resolving agent directory %q: %w", path, err)
-		}
-		absolute = filepath.Clean(absolute)
+	agentDirs := make([]string, 0, len(resolved))
+	seen := make(map[string]bool, len(resolved))
+	for _, absolute := range resolved {
 		if seen[absolute] {
 			if e.diagnostics == nil {
 				slog.Warn("Agent directory included more than once in request", "path", absolute)

@@ -14,9 +14,10 @@ func TestAgentDirectoriesSchemaValidation(t *testing.T) {
 	require.Empty(t, ValidateTaskBytes([]byte(validTaskYAML+"agent_directories: null\n")))
 	require.Empty(t, ValidateTaskBytes([]byte(validTaskYAML+"agent_directories: []\n")))
 	require.Empty(t, ValidateTaskBytes([]byte(validTaskYAML+"agent_directories: [./agents]\n")))
+	require.Empty(t, ValidateTaskBytes([]byte(validTaskYAML+"agent_directories: [my agents]\n")))
 	require.NotEmpty(t, ValidateEvalBytes([]byte(replaceEvalModel(validEvalYAML, "  agent_directories: null\n"))))
 
-	for _, value := range []string{"42", "{}", `""`, "[123]", "[true]", "[null]", `[""]`, `["   "]`, `["\t\n"]`, `["\u00a0"]`} {
+	for _, value := range []string{"42", "{}", `""`, "[123]", "[true]", "[null]", `[""]`, `["   "]`, `["\t\n"]`, `["\u00a0"]`, `["agents "]`, `[" agents"]`} {
 		t.Run("eval/"+value, func(t *testing.T) {
 			require.NotEmpty(t, ValidateEvalBytes([]byte(replaceEvalModel(validEvalYAML, "  agent_directories: "+value+"\n"))))
 		})
@@ -61,8 +62,10 @@ func TestAgentDirectoriesJSONSchemaValidation(t *testing.T) {
 	require.Empty(t, ValidateTaskBytes([]byte(task)))
 	require.NotEmpty(t, ValidateEvalBytes([]byte(strings.Replace(eval, `["./agents"]`, `[123]`, 1))))
 	require.NotEmpty(t, ValidateTaskBytes([]byte(strings.Replace(task, `[]`, `[true]`, 1))))
+	require.Empty(t, ValidateEvalBytes([]byte(strings.Replace(eval, `["./agents"]`, `["my agents"]`, 1))))
+	require.Empty(t, ValidateTaskBytes([]byte(strings.Replace(task, `[]`, `["my agents"]`, 1))))
 
-	for _, value := range []string{`null`, `[]`, `""`, `["   "]`, `["\t\n"]`, `["\u00a0"]`, `[123]`, `[true]`, `[null]`} {
+	for _, value := range []string{`null`, `[]`, `""`, `["   "]`, `["\t\n"]`, `["\u00a0"]`, `["agents "]`, `[" agents"]`, `[123]`, `[true]`, `[null]`} {
 		evalInput := strings.Replace(eval, `["./agents"]`, value, 1)
 		taskInput := strings.Replace(task, `[]`, value, 1)
 		t.Run("eval/"+value, func(t *testing.T) {

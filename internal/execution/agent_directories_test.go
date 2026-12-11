@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -101,4 +102,28 @@ func TestCopilotAgentDirectoriesResolveRelativeSourceAbsolutely(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []string{filepath.Join(root, "relative", "spec", "custom")}, dirs)
+}
+
+func TestCopilotAgentDirectoriesRejectSDKTrimmedPaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows path handling does not preserve trailing directory spaces")
+	}
+
+	root := t.TempDir()
+	plain := filepath.Join(root, "agents")
+	space := plain + " "
+	require.NoError(t, os.Mkdir(plain, 0o755))
+	require.NoError(t, os.Mkdir(space, 0o755))
+
+	engine := &CopilotEngine{}
+	_, err := engine.getAgentDirs(root, &ExecutionRequest{AgentPaths: []string{"agents "}})
+	require.ErrorContains(t, err, "leading or trailing whitespace")
+
+	_, err = engine.getAgentDirs(space, &ExecutionRequest{AgentPaths: []string{"."}})
+	require.ErrorContains(t, err, "leading or trailing whitespace")
+
+	_, err = engine.getAgentDirs(root, &ExecutionRequest{
+		AgentPaths: []string{space + string(filepath.Separator) + "."},
+	})
+	require.ErrorContains(t, err, "leading or trailing whitespace")
 }

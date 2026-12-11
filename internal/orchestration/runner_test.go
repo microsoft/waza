@@ -760,7 +760,7 @@ func TestBuildExecutionRequestAgentPaths(t *testing.T) {
 		want  []string
 	}{
 		{name: "inherit", want: []string{filepath.Join(specDir, "eval-agents")}},
-		{name: "clear", paths: &empty, want: nil},
+		{name: "clear", paths: &empty, want: []string{}},
 		{name: "override", paths: &taskOverride, want: []string{filepath.Join(specDir, "task-agents")}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

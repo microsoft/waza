@@ -70,8 +70,8 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 	if err := models.ValidateWorkspaceCapture(r.cfg.Spec(), nil); err != nil {
 		return nil, nil, err
 	}
-	if r.mcpError != nil {
-		return nil, nil, fmt.Errorf("trigger MCP mock admission: %w", r.mcpError)
+	if err := r.validateDependencies(); err != nil {
+		return nil, nil, err
 	}
 	var tasks []task
 	for _, p := range r.spec.ShouldTriggerPrompts {
@@ -216,6 +216,16 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 	return results, m, nil
 }
 
+func (r *Runner) validateDependencies() error {
+	if _, err := models.ResolveAgentPaths(r.cfg.Spec().Config.AgentPaths, r.cfg.SpecDir()); err != nil {
+		return fmt.Errorf("trigger agent directories: %w", err)
+	}
+	if r.mcpError != nil {
+		return fmt.Errorf("trigger MCP mock admission: %w", r.mcpError)
+	}
+	return nil
+}
+
 func isIdentitylessSkillInvocation(event copilot.SessionEvent) bool {
 	if event.Type() != copilot.SessionEventTypeSkillInvoked {
 		return false
@@ -229,9 +239,9 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 	if err := models.ValidateWorkspaceCapture(spec, nil); err != nil {
 		return nil, err
 	}
-	specDir, err := filepath.Abs(r.cfg.SpecDir())
+	request, err := r.triggerExecutionRequest(spec, prompt)
 	if err != nil {
-		return nil, fmt.Errorf("resolving trigger spec directory: %w", err)
+		return nil, err
 	}
 	timeout := spec.Config.TimeoutSec
 	if timeout <= 0 {
@@ -239,7 +249,7 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 	}
 	execCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
-	resp, err := execution.ExecuteRecorded(execCtx, r.engine, r.triggerExecutionRequest(spec, specDir, prompt))
+	resp, err := execution.ExecuteRecorded(execCtx, r.engine, request)
 	// Engines may report failure in the response with a nil Go error; such a
 	// probe observed nothing and must not be classified as (non-)invocation.
 	// Expected early cancellation on skill invocation reports Success.
@@ -271,9 +281,16 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 
 // triggerExecutionRequest keeps trigger-specific discovery and execution
 // policy in one place so testTrigger can focus on timeout and result handling.
-func (r *Runner) triggerExecutionRequest(spec *models.EvalSpec, specDir, prompt string) *execution.ExecutionRequest {
+func (r *Runner) triggerExecutionRequest(spec *models.EvalSpec, prompt string) (*execution.ExecutionRequest, error) {
+	specDir, err := filepath.Abs(r.cfg.SpecDir())
+	if err != nil {
+		return nil, fmt.Errorf("resolving trigger spec directory: %w", err)
+	}
+	agentPaths, err := models.ResolveAgentPaths(spec.Config.AgentPaths, specDir)
+	if err != nil {
+		return nil, fmt.Errorf("trigger agent directories: %w", err)
+	}
 	skillPaths := utils.ResolvePaths(spec.Config.FilteredSkillPaths(), specDir)
-	agentPaths := utils.ResolvePaths(spec.Config.AgentPaths, specDir)
 	effectiveSkillDirs := append([]string{specDir}, skillPaths...)
 
 	return &execution.ExecutionRequest{
@@ -293,7 +310,7 @@ func (r *Runner) triggerExecutionRequest(spec *models.EvalSpec, specDir, prompt 
 		CancelOnSkillName:        r.spec.Skill,
 		SkipWorkspaceCapture:     spec.Config.WorkspaceCapture == "none",
 		WorkspaceCapturePrecheck: spec.Config.WorkspaceCapturePrecheck,
-	}
+	}, nil
 }
 
 // loadFixtureDir recursively walks a fixture directory and returns all files

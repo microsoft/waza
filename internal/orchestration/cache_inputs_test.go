@@ -3,6 +3,7 @@ package orchestration
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/microsoft/waza/internal/cache"
@@ -134,6 +135,47 @@ func TestTaskCacheKeyAgentTreeChangesWithoutSkills(t *testing.T) {
 	second, err := runner.taskCacheKey(spec, task)
 	require.NoError(t, err)
 	require.NotEqual(t, first, second)
+}
+
+func TestTaskCacheInputsRejectSDKTrimmedAgentDirectories(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows path handling does not preserve trailing directory spaces")
+	}
+
+	root := t.TempDir()
+	plain := filepath.Join(root, "agents")
+	space := plain + " "
+	require.NoError(t, os.Mkdir(plain, 0o755))
+	require.NoError(t, os.Mkdir(space, 0o755))
+
+	for _, tt := range []struct {
+		name    string
+		specDir string
+		path    string
+	}{
+		{name: "raw trailing whitespace", specDir: root, path: "agents "},
+		{name: "resolved trailing whitespace", specDir: space, path: "."},
+		{name: "absolute cleaned trailing whitespace", specDir: root, path: space + string(filepath.Separator) + "."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := &models.EvalSpec{Config: models.Config{
+				EngineType: "copilot-sdk", ModelID: "gpt-5", TimeoutSec: 30,
+				AgentPaths: models.AgentPathList{tt.path},
+			}}
+			task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+			runner := NewEvalRunner(
+				config.NewEvalConfig(spec, config.WithSpecDir(tt.specDir)),
+				execution.NewMockEngine("gpt-5"),
+				WithCache(cache.New(t.TempDir())),
+			)
+
+			require.False(t, runner.taskCacheEligible(spec, task))
+			_, err := runner.taskCacheKey(spec, task)
+			require.ErrorContains(t, err, "leading or trailing whitespace")
+			_, err = runner.buildExecutionRequest(task)
+			require.ErrorContains(t, err, "leading or trailing whitespace")
+		})
+	}
 }
 
 func TestTaskCacheKeyExcludesRunOutputsInsideAgentTree(t *testing.T) {

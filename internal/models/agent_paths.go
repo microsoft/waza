@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -33,6 +34,9 @@ func (l *AgentPathList) UnmarshalYAML(node *yaml.Node) error {
 		}
 		if strings.TrimSpace(item.Value) == "" {
 			return fmt.Errorf("agent_directories[%d] must not be blank", i)
+		}
+		if strings.TrimSpace(item.Value) != item.Value {
+			return fmt.Errorf("agent_directories[%d] must not have leading or trailing whitespace", i)
 		}
 		paths = append(paths, item.Value)
 	}
@@ -66,18 +70,53 @@ func (l *AgentPathList) UnmarshalJSON(data []byte) error {
 		if strings.TrimSpace(path) == "" {
 			return fmt.Errorf("agent_directories[%d] must not be blank", i)
 		}
+		if strings.TrimSpace(path) != path {
+			return fmt.Errorf("agent_directories[%d] must not have leading or trailing whitespace", i)
+		}
 		paths = append(paths, path)
 	}
 	*l = paths
 	return nil
 }
 
-// ValidateAgentPaths rejects blank programmatically constructed entries.
+// ValidateAgentPaths rejects blank or SDK-trimmed programmatically constructed entries.
 func ValidateAgentPaths(paths []string) error {
 	for i, path := range paths {
 		if strings.TrimSpace(path) == "" {
 			return fmt.Errorf("agent_directories[%d] must not be blank", i)
 		}
+		if strings.TrimSpace(path) != path {
+			return fmt.Errorf("agent_directories[%d] must not have leading or trailing whitespace", i)
+		}
 	}
 	return nil
+}
+
+// ResolveAgentPaths validates raw configuration before resolving it relative to
+// baseDir. It preserves nil and explicitly empty slices so callers can retain
+// their request-level presence semantics.
+func ResolveAgentPaths(paths []string, baseDir string) ([]string, error) {
+	if err := ValidateAgentPaths(paths); err != nil {
+		return nil, err
+	}
+	if paths == nil {
+		return nil, nil
+	}
+
+	resolved := make([]string, len(paths))
+	for i, path := range paths {
+		if !filepath.IsAbs(path) && baseDir != "" {
+			path = filepath.Join(baseDir, path)
+		}
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return nil, fmt.Errorf("resolving agent directory %q: %w", paths[i], err)
+		}
+		absolute = filepath.Clean(absolute)
+		if err := ValidateAgentPaths([]string{absolute}); err != nil {
+			return nil, fmt.Errorf("resolved agent directory: %w", err)
+		}
+		resolved[i] = absolute
+	}
+	return resolved, nil
 }
