@@ -63,6 +63,10 @@ function unchangedBrief(prior, brief) {
     BRIEF.exec(prior.comment.body)?.[3] === (briefBlocks(brief).map(n => `#${n}`).join(',') || undefined));
 }
 
+function releasePrerequisite(issue) {
+  return trustedAuthor(issue) && /\brelease\s+prerequisite\b/i.test(issue.body ?? '');
+}
+
 async function pendingDecision(github, number, issueLabels) {
   const history = await commentsFor(github, number);
   const local = currentBrief(history, number);
@@ -473,15 +477,19 @@ async function planRelease(github, context, plan, enabled) {
     if (focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version) continue;
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
     const eligible = members.filter(issue => !readinessFailed.has(issue.number) && labels(issue).includes('agent:ready') && !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)));
+    // Release lesson L20: an open release prerequisite blocks release:ready until it lands, even when agent:ready.
+    const prerequisites = members.filter(releasePrerequisite);
     const allReviewed = plan.complete === true && members.every(issue => plan.issues.some(item => item.number === issue.number && item.verified === true));
     const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->`;
     const sameScope = Boolean(old?.body?.includes(scopeMarker));
     const ready = allReviewed && !focus && members.length > 0 && eligible.length === members.length &&
-      !changedScope.has(version) && sameScope;
-    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+      !changedScope.has(version) && sameScope && prerequisites.length === 0;
+    const prerequisiteLines = prerequisites.length ?
+      `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
+    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))))}\n\n${scopeMarker}`;
     const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
-      members.length > 0 && eligible.length === members.length;
+      members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
     const tracker = await updateTracker(old, `Release ${version}`, body,
       ['type:roadmap', 'agent:tracking', `release:${version}`, ...(ready || keepReady ? ['release:ready'] : [])], milestone.number);
     summaries.push(`- ${version}: #${tracker.number} (${eligible.length}/${members.length} ready)`);
