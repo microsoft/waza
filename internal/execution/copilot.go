@@ -149,11 +149,13 @@ type CopilotEngine struct {
 	authComplete atomic.Bool
 
 	workspacesMu      sync.Mutex
-	workspaces        []string      // workspaces to clean up at Shutdown
+	workspaces        []*ownedWorkspace
 	gitResources      []GitResource // git resources to clean up before workspace removal
-	stagingWorkspaces map[string]struct{}
+	stagingWorkspaces map[string]*ownedWorkspace
 	shuttingDown      bool
 	keepWorkspace     bool // when true, skip workspace cleanup on shutdown
+	workspaceRoot     string
+	workspaceParents  workspaceParentPool
 	cloneGitResources func(context.Context, []models.GitResource, string) ([]GitResource, error)
 
 	// Persistent sessions stay bound to the client generation that created
@@ -318,6 +320,8 @@ type CopilotEngineBuilder struct {
 }
 
 type CopilotEngineBuilderOptions struct {
+	// WorkspaceRoot is the parent directory for private task workspaces.
+	WorkspaceRoot string
 	// Custom clients must unblock Start on lifetime-context cancellation or
 	// implement ForceStop(). A healthy client's context outlives Initialize.
 	NewCopilotClient func(clientOptions *copilot.ClientOptions) CopilotClient
@@ -355,7 +359,7 @@ func NewCopilotEngineBuilder(defaultModelID string, options *CopilotEngineBuilde
 	provider := providerFromEnv()
 	cliArgs := modelCLIArgs()
 
-	disableCommandMocks := options != nil && options.DisableCommandMocks
+	disableCommandMocks, workspaceRoot := copilotBuilderWorkspaceOptions(options)
 	if disableCommandMocks && !options.OwnClient && options.NewCopilotClient == nil {
 		client = &startupErrorClient{err: fmt.Errorf("disabling command mocks requires an owned Copilot client")}
 	} else if options != nil && options.OwnClient && options.NewCopilotClient == nil {
@@ -398,6 +402,7 @@ func NewCopilotEngineBuilder(defaultModelID string, options *CopilotEngineBuilde
 			commandMockSessions:     make(map[string]*commandmock.Session),
 			disableCommandMocks:     disableCommandMocks,
 			disableAmbientDiscovery: options != nil && options.DisableAmbientDiscovery,
+			workspaceRoot:           workspaceRoot,
 		},
 	}
 
@@ -411,6 +416,15 @@ func NewCopilotEngineBuilder(defaultModelID string, options *CopilotEngineBuilde
 		}
 	}
 	return builder
+}
+
+// copilotBuilderWorkspaceOptions extracts optional settings without coupling
+// the client-selection branches to the builder's nil-option convention.
+func copilotBuilderWorkspaceOptions(options *CopilotEngineBuilderOptions) (bool, string) {
+	if options == nil {
+		return false, ""
+	}
+	return options.DisableCommandMocks, options.WorkspaceRoot
 }
 
 // modelCLIArgs returns the extra CLI startup arguments prepended to the
@@ -451,6 +465,11 @@ func (e *CopilotEngine) CopilotClient() CopilotClient {
 // SetKeepWorkspace enables or disables workspace preservation on shutdown.
 func (e *CopilotEngine) SetKeepWorkspace(keep bool) {
 	e.keepWorkspace = keep
+}
+
+// SetWorkspaceRoot configures the parent for newly allocated task workspaces.
+func (e *CopilotEngine) SetWorkspaceRoot(root string) {
+	e.workspaceRoot = root
 }
 
 // Initialize sets up the Copilot client
@@ -1401,7 +1420,10 @@ func (e *CopilotEngine) retireClient(client CopilotClient) {
 	}
 }
 
-func (e *CopilotEngine) doShutdown(ctx context.Context) error {
+func (e *CopilotEngine) doShutdown(ctx context.Context) (result error) {
+	defer func() {
+		result = errors.Join(result, e.workspaceParents.Close())
+	}()
 	sessions, sessionClients := func() (map[string]CopilotSession, map[string]CopilotClient) {
 		e.sessionsMu.Lock()
 		defer e.sessionsMu.Unlock()
@@ -1451,7 +1473,7 @@ func (e *CopilotEngine) doShutdown(ctx context.Context) error {
 
 	// remove the workspace folders - should be safe now that all the copilot sessions are shut down
 	// and the tests are complete.
-	workspaces, gitResources := func() ([]string, []GitResource) {
+	workspaces, gitResources := func() ([]*ownedWorkspace, []GitResource) {
 		e.workspacesMu.Lock()
 		defer e.workspacesMu.Unlock()
 		workspaces := e.workspaces
@@ -1461,28 +1483,36 @@ func (e *CopilotEngine) doShutdown(ctx context.Context) error {
 		return workspaces, gitRes
 	}()
 
-	// Clean up git resources first — `git worktree remove` needs the
-	// workspace directory to still exist so it can record the removal in
-	// the source repo's .git/worktrees/ bookkeeping.
-	for _, gr := range gitResources {
-		if err := gr.Cleanup(ctx); err != nil {
-			slog.Warn("failed to cleanup git resource", "error", err)
-		}
-	}
+	e.shutdownWorkspaces(ctx, workspaces, gitResources)
 
-	for _, ws := range workspaces {
-		if ws != "" {
-			if e.keepWorkspace {
-				fmt.Fprintf(os.Stderr, "Workspace preserved: %s\n", ws)
-			} else if err := os.RemoveAll(ws); err != nil {
-				// errors here probably indicate some issue with our code continuing to lock files
-				// even after tests have completed...
-				slog.Warn("failed to cleanup stale workspace", "path", ws, "error", err)
+	return nil
+}
+
+func (e *CopilotEngine) shutdownWorkspaces(ctx context.Context, workspaces []*ownedWorkspace, gitResources []GitResource) {
+	if e.keepWorkspace {
+		for _, resource := range gitResources {
+			if err := cleanupGitResourceForWorkspace(ctx, resource, workspaceForGitResource(workspaces, resource)); err != nil {
+				slog.Warn("failed to cleanup git resource", "error", err)
 			}
 		}
 	}
-
-	return nil
+	for _, workspace := range workspaces {
+		if e.keepWorkspace {
+			fmt.Fprintf(os.Stderr, "Workspace preserved: %s\n", workspace.Path())
+			if err := workspace.Preserve(); err != nil {
+				slog.Warn("failed to release preserved workspace handles", "path", workspace.Path(), "error", err)
+			}
+		} else if err := workspace.CleanupAndRelease(); err != nil {
+			slog.Warn("failed to cleanup stale workspace", "path", workspace.Path(), "error", err)
+		}
+	}
+	if !e.keepWorkspace {
+		for _, resource := range gitResources {
+			if err := cleanupGitResourceAfterWorkspaceRemoval(ctx, resource); err != nil {
+				slog.Warn("failed to cleanup git resource", "error", err)
+			}
+		}
+	}
 }
 
 func (e *CopilotEngine) captureUsage(parent context.Context, sessionID string, session CopilotSession, collector *SessionUsageCollector, final bool) {
@@ -1773,36 +1803,39 @@ func (e *CopilotEngine) precheckInitialWorkspace(ctx context.Context, req *Execu
 }
 
 func (e *CopilotEngine) setupWorkspace(ctx context.Context, resources []ResourceFile, gitResources []models.GitResource) (string, []GitResource, error) {
-	workspaceDir, err := os.MkdirTemp("", "waza-*")
-
-	if err != nil {
-		return "", nil, fmt.Errorf("failed to create temp workspace: %w", err)
+	e.workspacesMu.Lock()
+	shuttingDown := e.shuttingDown
+	e.workspacesMu.Unlock()
+	if shuttingDown {
+		return "", nil, errEngineShutdownDuringWorkspaceStaging
 	}
+	workspace, err := allocateOwnedWorkspace(&e.workspaceParents, e.workspaceRoot, "waza-")
+	if err != nil {
+		return "", nil, err
+	}
+	workspaceDir := workspace.Path()
 
-	if err := e.beginWorkspaceStaging(workspaceDir); err != nil {
-		return "", nil, errors.Join(err, e.cleanupStagedWorkspace(ctx, workspaceDir, nil))
+	if err := e.beginWorkspaceStaging(workspace); err != nil {
+		return "", nil, errors.Join(err, e.cleanupStagedWorkspace(ctx, workspace, nil))
 	}
 
 	// Write resource files to workspace
 	if err := setupWorkspaceResources(workspaceDir, resources); err != nil {
 		setupErr := fmt.Errorf("failed to setup resources at workspace %s: %w", workspaceDir, err)
-		return "", nil, errors.Join(setupErr, e.abortWorkspaceStaging(ctx, workspaceDir, nil))
+		return "", nil, errors.Join(setupErr, e.abortWorkspaceStaging(ctx, workspace, nil))
 	}
 
-	// Materialize git resources (e.g. worktrees) into the workspace.
-	// These must be cleaned up BEFORE the workspace directory is removed
-	// at shutdown so `git worktree remove` can update bookkeeping in the
-	// source repository's .git/worktrees/.
-	cloneResources := e.cloneGitResources
-	if cloneResources == nil {
-		cloneResources = CloneGitResources
+	var gitRes []GitResource
+	if e.cloneGitResources == nil {
+		gitRes, err = CloneGitResources(ctx, gitResources, workspaceDir, workspace)
+	} else {
+		gitRes, err = e.cloneGitResources(ctx, gitResources, workspaceDir)
 	}
-	gitRes, err := cloneResources(ctx, gitResources, workspaceDir)
 	if err != nil {
 		setupErr := fmt.Errorf("failed to materialize git resources at workspace %s: %w", workspaceDir, err)
-		return "", nil, errors.Join(setupErr, e.abortWorkspaceStaging(ctx, workspaceDir, nil))
+		return "", nil, errors.Join(setupErr, e.abortWorkspaceStaging(ctx, workspace, nil))
 	}
-	if err := e.finishWorkspaceStaging(ctx, workspaceDir, gitRes); err != nil {
+	if err := e.finishWorkspaceStaging(ctx, workspace, gitRes); err != nil {
 		return "", nil, err
 	}
 
@@ -1811,74 +1844,94 @@ func (e *CopilotEngine) setupWorkspace(ctx context.Context, resources []Resource
 
 var errEngineShutdownDuringWorkspaceStaging = errors.New("engine shut down during workspace staging")
 
-func (e *CopilotEngine) finishWorkspaceStaging(ctx context.Context, workspaceDir string, resources []GitResource) error {
+func (e *CopilotEngine) finishWorkspaceStaging(ctx context.Context, workspace *ownedWorkspace, resources []GitResource) error {
 	e.workspacesMu.Lock()
-	_, stagingOwned := e.stagingWorkspaces[workspaceDir]
-	delete(e.stagingWorkspaces, workspaceDir)
+	staged, stagingOwned := e.stagingWorkspaces[workspace.Path()]
+	delete(e.stagingWorkspaces, workspace.Path())
 	shuttingDown := e.shuttingDown
-	if stagingOwned && !shuttingDown {
-		e.workspaces = append(e.workspaces, workspaceDir)
+	if stagingOwned && staged == workspace && !shuttingDown {
+		e.workspaces = append(e.workspaces, workspace)
 		e.gitResources = append(e.gitResources, resources...)
 	}
 	e.workspacesMu.Unlock()
 
-	if !stagingOwned {
-		return fmt.Errorf("workspace %q is not staging-owned", workspaceDir)
+	if !stagingOwned || staged != workspace {
+		return fmt.Errorf("workspace %q is not staging-owned", workspace.Path())
 	}
 	if !shuttingDown {
 		return nil
 	}
 
-	shutdownErr := fmt.Errorf("%w at workspace %q", errEngineShutdownDuringWorkspaceStaging, workspaceDir)
-	cleanupErr := e.cleanupStagedWorkspace(ctx, workspaceDir, resources)
+	shutdownErr := fmt.Errorf("%w at workspace %q", errEngineShutdownDuringWorkspaceStaging, workspace.Path())
+	cleanupErr := e.cleanupStagedWorkspace(ctx, workspace, resources)
 	if cleanupErr != nil {
 		return errors.Join(shutdownErr, fmt.Errorf("clean staged workspace: %w", cleanupErr))
 	}
 	return shutdownErr
 }
 
-func (e *CopilotEngine) beginWorkspaceStaging(workspaceDir string) error {
+func (e *CopilotEngine) beginWorkspaceStaging(workspace *ownedWorkspace) error {
 	e.workspacesMu.Lock()
 	defer e.workspacesMu.Unlock()
 	if e.shuttingDown {
-		return fmt.Errorf("%w at workspace %q", errEngineShutdownDuringWorkspaceStaging, workspaceDir)
+		return fmt.Errorf("%w at workspace %q", errEngineShutdownDuringWorkspaceStaging, workspace.Path())
 	}
 	if e.stagingWorkspaces == nil {
-		e.stagingWorkspaces = make(map[string]struct{})
+		e.stagingWorkspaces = make(map[string]*ownedWorkspace)
 	}
-	e.stagingWorkspaces[workspaceDir] = struct{}{}
+	e.stagingWorkspaces[workspace.Path()] = workspace
 	return nil
 }
 
-func (e *CopilotEngine) abortWorkspaceStaging(ctx context.Context, workspaceDir string, resources []GitResource) error {
+func (e *CopilotEngine) abortWorkspaceStaging(ctx context.Context, workspace *ownedWorkspace, resources []GitResource) error {
 	e.workspacesMu.Lock()
-	_, stagingOwned := e.stagingWorkspaces[workspaceDir]
-	delete(e.stagingWorkspaces, workspaceDir)
+	staged, stagingOwned := e.stagingWorkspaces[workspace.Path()]
+	delete(e.stagingWorkspaces, workspace.Path())
 	e.workspacesMu.Unlock()
-	if !stagingOwned {
-		return fmt.Errorf("workspace %q is not staging-owned", workspaceDir)
+	if !stagingOwned || staged != workspace {
+		return fmt.Errorf("workspace %q is not staging-owned", workspace.Path())
 	}
-	return e.cleanupStagedWorkspace(ctx, workspaceDir, resources)
+	return e.cleanupStagedWorkspace(ctx, workspace, resources)
 }
 
-func (e *CopilotEngine) cleanupStagedWorkspace(ctx context.Context, workspaceDir string, resources []GitResource) error {
+func (e *CopilotEngine) cleanupStagedWorkspace(ctx context.Context, workspace *ownedWorkspace, resources []GitResource) error {
 	cleanupCtx, cancel := cleanupContext(ctx, 30*time.Second)
 	defer cancel()
+	return e.cleanupWorkspaceAndGitResources(cleanupCtx, workspace, resources)
+}
 
+func (e *CopilotEngine) cleanupWorkspaceAndGitResources(ctx context.Context, workspace *ownedWorkspace, resources []GitResource) error {
+	if e.keepWorkspace {
+		var cleanupErr error
+		for _, resource := range resources {
+			if err := cleanupGitResourceForWorkspace(ctx, resource, workspace); err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+			}
+		}
+		if cleanupErr != nil {
+			return errors.Join(cleanupErr, workspace.Preserve())
+		}
+		fmt.Fprintf(os.Stderr, "Workspace preserved: %s\n", workspace.Path())
+		return workspace.Preserve()
+	}
 	var cleanupErr error
 	for _, resource := range resources {
-		if err := resource.Cleanup(cleanupCtx); err != nil {
-			cleanupErr = errors.Join(cleanupErr, err)
+		if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); !deferred {
+			if err := cleanupGitResourceForWorkspace(ctx, resource, workspace); err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+			}
 		}
 	}
 	if cleanupErr != nil {
-		return cleanupErr
+		return errors.Join(cleanupErr, workspace.Preserve())
 	}
-	if e.keepWorkspace {
-		fmt.Fprintf(os.Stderr, "Workspace preserved: %s\n", workspaceDir)
-		return nil
+	cleanupErr = workspace.CleanupAndRelease()
+	for _, resource := range resources {
+		if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); deferred {
+			cleanupErr = errors.Join(cleanupErr, cleanupGitResourceAfterWorkspaceRemoval(ctx, resource))
+		}
 	}
-	return os.RemoveAll(workspaceDir)
+	return cleanupErr
 }
 
 func (e *CopilotEngine) precheckFailureResponse(ctx context.Context, workspaceDir string, resources []GitResource, modelID string, start time.Time, captureErr error) *ExecutionResponse {
@@ -1907,10 +1960,12 @@ var errPrecheckWorkspaceAlreadyClaimed = errors.New("staged workspace cleanup wa
 func (e *CopilotEngine) cleanupPrecheckWorkspace(ctx context.Context, workspaceDir string, resources []GitResource) error {
 	e.workspacesMu.Lock()
 	workspaceClaimed := false
+	var workspace *ownedWorkspace
 	for i, registered := range e.workspaces {
-		if registered == workspaceDir {
+		if registered.Path() == workspaceDir {
 			e.workspaces = append(e.workspaces[:i], e.workspaces[i+1:]...)
 			workspaceClaimed = true
+			workspace = registered
 			break
 		}
 	}
@@ -1928,27 +1983,58 @@ func (e *CopilotEngine) cleanupPrecheckWorkspace(ctx context.Context, workspaceD
 
 	cleanupCtx, cancel := cleanupContext(ctx, 30*time.Second)
 	defer cancel()
-	var cleanupErr error
-	for _, resource := range claimedResources {
-		if err := resource.Cleanup(cleanupCtx); err != nil {
-			cleanupErr = errors.Join(cleanupErr, err)
-		}
-	}
-	if cleanupErr != nil {
-		if !workspaceClaimed {
-			return errors.Join(cleanupErr, errPrecheckWorkspaceAlreadyClaimed)
-		}
-		return cleanupErr
-	}
 	if !workspaceClaimed {
 		return errPrecheckWorkspaceAlreadyClaimed
 	}
-	if e.keepWorkspace {
-		fmt.Fprintf(os.Stderr, "Workspace preserved: %s\n", workspaceDir)
-	} else if err := os.RemoveAll(workspaceDir); err != nil {
-		return err
+	return e.cleanupWorkspaceAndGitResources(cleanupCtx, workspace, claimedResources)
+}
+
+type gitResourceAfterWorkspaceRemoval interface {
+	CleanupAfterWorkspaceRemoval(context.Context) error
+}
+
+// workspaceForGitResource finds the ownership record containing a worktree target.
+func workspaceForGitResource(workspaces []*ownedWorkspace, resource GitResource) *ownedWorkspace {
+	worktree, ok := resource.(*gitWorktree)
+	if !ok {
+		return nil
+	}
+	for _, workspace := range workspaces {
+		rel, err := filepath.Rel(workspace.Path(), worktree.target)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return workspace
+		}
 	}
 	return nil
+}
+
+// cleanupGitResourceForWorkspace avoids pathname-based git cleanup after replacement.
+func cleanupGitResourceForWorkspace(ctx context.Context, resource GitResource, workspace *ownedWorkspace) error {
+	worktree, isWorktree := resource.(*gitWorktree)
+	if !isWorktree {
+		return resource.Cleanup(ctx)
+	}
+	if (workspace == nil && worktree.MatchesTarget()) ||
+		(workspace != nil && workspace.MatchesPath() && worktree.MatchesTarget()) {
+		return resource.Cleanup(ctx)
+	}
+	path := worktree.target
+	if workspace != nil {
+		path = workspace.Path()
+	}
+	slog.Warn("workspace or checkout path ownership changed; retaining replacement and unregistering git metadata only",
+		"path", path)
+	if _, ok := resource.(gitResourceAfterWorkspaceRemoval); ok {
+		return cleanupGitResourceAfterWorkspaceRemoval(ctx, resource)
+	}
+	return fmt.Errorf("cannot safely clean git resource after workspace path ownership changed at %s", path)
+}
+
+func cleanupGitResourceAfterWorkspaceRemoval(ctx context.Context, resource GitResource) error {
+	if deferred, ok := resource.(gitResourceAfterWorkspaceRemoval); ok {
+		return deferred.CleanupAfterWorkspaceRemoval(ctx)
+	}
+	return resource.Cleanup(ctx)
 }
 
 func joinStrings(parts []string) string {

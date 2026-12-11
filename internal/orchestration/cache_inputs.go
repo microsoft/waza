@@ -45,7 +45,7 @@ func (r *EvalRunner) taskCacheKey(spec *models.EvalSpec, tc *models.TestCase) (s
 // consumedCacheInputs reuses the request loaders and skill resolver so the key
 // covers the same bytes request construction reads.
 func (r *EvalRunner) consumedCacheInputs(tc *models.TestCase) (*cache.ConsumedInputs, error) {
-	inputs := &cache.ConsumedInputs{}
+	inputs := &cache.ConsumedInputs{CustomWorkspaceRoot: r.cfg.WorkspaceRoot() != ""}
 	fixtures, err := r.loadContextFixtureResources(tc)
 	if err != nil {
 		return nil, err

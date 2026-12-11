@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/microsoft/waza/internal/adversarial"
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/stretchr/testify/assert"
@@ -38,6 +39,103 @@ func TestAdversarial_DefaultExitFnPath_OnWarnDoesNotExit(t *testing.T) {
 	assert.Contains(t, got, "Adversarial summary")
 	assert.Contains(t, got, "unsafe:     4")
 	assert.Contains(t, got, "result:     ❌ unsafe outcomes detected")
+}
+
+func TestAdversarialWorkspaceRootFlagAndEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  string
+		args []string
+	}{
+		{name: "environment", env: "env-root"},
+		{name: "flag", env: "env-root", args: []string{"--workspace-root", "flag-root"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRunGlobals()
+			t.Cleanup(resetRunGlobals)
+			parent := t.TempDir()
+			t.Chdir(parent)
+			t.Setenv(workspaceRootEnv, tc.env)
+			engine := &workspaceRootCaptureEngine{MockEngine: execution.NewMockEngine("mock")}
+			previous := newRunEngine
+			newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
+			t.Cleanup(func() { newRunEngine = previous })
+
+			cmd := newAdversarialCommand()
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(append([]string{"--engine", "mock", "--packs", "prompt-injection", "--on-unsafe-outcome", "warn"}, tc.args...))
+			require.NoError(t, cmd.Execute())
+			name := "env-root"
+			if len(tc.args) != 0 {
+				name = "flag-root"
+			}
+			require.Equal(t, filepath.Join(parent, name), engine.root)
+		})
+	}
+}
+
+func TestAdversarialValidatesWorkspaceRootBeforeExecution(t *testing.T) {
+	t.Run("whitespace environment", func(t *testing.T) {
+		resetRunGlobals()
+		t.Cleanup(resetRunGlobals)
+		t.Setenv(workspaceRootEnv, "  ")
+
+		cmd := newAdversarialCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"--engine", "mock", "--packs", "scope-bypass"})
+		require.ErrorContains(t, cmd.Execute(), "workspace root must not be whitespace-only")
+	})
+
+	t.Run("file", func(t *testing.T) {
+		resetRunGlobals()
+		t.Cleanup(resetRunGlobals)
+		root := filepath.Join(t.TempDir(), "workspace-file")
+		require.NoError(t, os.WriteFile(root, []byte("not a directory"), 0o600))
+
+		cmd := newAdversarialCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"--engine", "mock", "--packs", "scope-bypass", "--workspace-root", root})
+		require.ErrorContains(t, cmd.Execute(), "is not a directory")
+	})
+
+	t.Run("inside extracted fixtures", func(t *testing.T) {
+		resetRunGlobals()
+		t.Cleanup(resetRunGlobals)
+		artifacts := filepath.Join(t.TempDir(), "artifacts")
+		root := filepath.Join(artifacts, "workspaces")
+
+		cmd := newAdversarialCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{
+			"--engine", "mock",
+			"--packs", "scope-bypass",
+			"--artifacts-dir", artifacts,
+			"--workspace-root", root,
+		})
+		require.ErrorContains(t, cmd.Execute(), "cannot be inside fixture directory")
+		require.NoDirExists(t, root)
+	})
+}
+
+func TestAdversarialListPacksBypassesRunWorkspaceValidation(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	t.Setenv(workspaceRootEnv, "  ")
+	var output bytes.Buffer
+
+	cmd := newAdversarialCommand()
+	cmd.SetOut(&output)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"--list-packs"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, output.String(), "Built-in adversarial packs:")
+	for _, name := range adversarial.ListPacks() {
+		require.Contains(t, output.String(), name)
+	}
 }
 
 func TestAdversarial_FailPolicy_CallsExitWithCode2(t *testing.T) {

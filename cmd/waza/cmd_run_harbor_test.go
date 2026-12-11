@@ -44,6 +44,48 @@ func TestHarborRunFlagAdmission(t *testing.T) {
 	newRunCommand()
 }
 
+func TestHarborRunRejectsWorkspaceRootSources(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		env     bool
+		invalid bool
+		want    string
+	}{
+		{
+			name: "flag",
+			want: "--workspace-root and WAZA_WORKSPACE_ROOT are not supported by the Harbor engine",
+		},
+		{
+			name: "environment",
+			env:  true,
+			want: "--workspace-root and WAZA_WORKSPACE_ROOT are not supported by the Harbor engine",
+		},
+		{
+			name:    "invalid root",
+			invalid: true,
+			want:    "invalid workspace root",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "workspaces")
+			if tc.invalid {
+				require.NoError(t, os.WriteFile(root, []byte("not a directory"), 0o600))
+			}
+			t.Setenv(workspaceRootEnv, "")
+			args := []string(nil)
+			if tc.env {
+				t.Setenv(workspaceRootEnv, root)
+			} else {
+				args = []string{"--workspace-root", root}
+			}
+			cmd := newRunCommand()
+			t.Cleanup(func() { newRunCommand() })
+			require.NoError(t, cmd.ParseFlags(args))
+			require.ErrorContains(t, validateHarborRunFlags(cmd, "harbor"), tc.want)
+		})
+	}
+}
+
 type capturedHarborEngine struct {
 	err error
 }

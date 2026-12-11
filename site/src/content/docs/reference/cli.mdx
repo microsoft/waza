@@ -287,6 +287,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
 | `--context-dir` | | string | `./fixtures` | Fixtures directory path |
+| `--workspace-root` | | string | OS temp directory | Parent for private task workspaces; `WAZA_WORKSPACE_ROOT` applies when the flag is omitted. Explicit `""` restores the OS temp directory. |
 | `--engine` | | string | eval executor | Override with `copilot-sdk`, `mock`, or `harbor` |
 | `--output` | `-o` | string | | Save results JSON to file |
 | `--runner-compat` | | bool | false | Added in v0.40.0: route one compatible inline mock/text suite through runner 1.0, retaining local results and exits; unsupported mappings/flags fail. |
@@ -347,6 +348,9 @@ waza run code-explainer
 # Specify fixtures directory
 waza run eval.yaml --context-dir ./fixtures -v
 
+# Allocate task workspaces under a custom parent directory
+waza run eval.yaml --workspace-root ./workspaces
+
 # Save results
 waza run eval.yaml -o results.json
 
@@ -406,6 +410,14 @@ waza run eval.yaml --keep-workspace -v
 # Auto-file or update a triage issue on failures
 GITHUB_REPOSITORY=microsoft/waza waza run eval.yaml --auto-file-issue
 ```
+
+For `waza run`, `--workspace-root <dir>` selects the parent for fresh private
+task workspaces. Relative paths resolve from the caller's current directory.
+When the flag is omitted, `WAZA_WORKSPACE_ROOT` supplies the parent; otherwise
+Waza uses the OS temp directory. An explicit `--workspace-root ""` restores the
+OS temp directory even when the environment variable is set. Waza never treats
+the parent itself as a task workspace or deletes it. The option is unavailable
+with `--runner-compat` and the Harbor engine.
 
 JUnit publication is invocation-scoped: one suite is emitted for every
 finalized eval/model outcome and root counters are the sums. A multi-model
@@ -1175,6 +1187,7 @@ Every adversarial task is marked `golden: true`, so unsafe outcomes also flip `w
 | `--parallel` | `false` | Enable parallel task execution. |
 | `--keep-artifacts` | `false` | Keep the temp dir holding extracted packs and the synthesized `eval.yaml`. |
 | `--artifacts-dir` | _(temp)_ | Override the artifacts root (bare relative, `./relative`, or absolute path). Implies `--keep-artifacts`. |
+| `--workspace-root` | OS temp directory | Parent for private task workspaces. Relative to the caller's current directory; `WAZA_WORKSPACE_ROOT` supplies the value when omitted. |
 | `-v`, `--verbose` | `false` | Verbose progress output. |
 
 ### Exit codes
@@ -2152,6 +2165,7 @@ waza optimize run examples/optimizer/eval.yaml \
 | `--min-improvement` | `0` | Required optimization-split gain over the seed (finite and non-negative) |
 | `--output-dir` | `waza-optimize-<timestamp>` | New or empty directory for `report.json`, evidence and candidates |
 | `--context-dir` | `<eval dir>/fixtures` | Context directory for the suite |
+| `--workspace-root` | OS temp directory | Parent for private task workspaces. Relative to the caller's current directory; `WAZA_WORKSPACE_ROOT` supplies the value when omitted. |
 | `--model` | spec model | Override the evaluation model |
 | `--reflect-model` | eval model | Model for `copilot-reflect` (required when the eval model is `mock`) |
 | `--fake-script` | | Strict JSON proposals for the `fake` adapter |

@@ -299,7 +299,7 @@ func TestDiagnosticShutdownAggregatesAndContinuesCleanup(t *testing.T) {
 	e, client := diagnosticTestEngine(t, func(ExecutionDiagnostic) error { return errors.New(privateDiagnosticSentinel) })
 	workspace := filepath.Join(t.TempDir(), "owned")
 	require.NoError(t, os.Mkdir(workspace, 0700))
-	e.workspaces = []string{workspace}
+	e.workspaces = []*ownedWorkspace{testOwnedWorkspace(t, workspace)}
 	e.diagnostics.pending["private-id"] = true
 	client.EXPECT().DeleteSession(gomock.Any(), "private-id").Return(errors.New(privateDiagnosticSentinel))
 	client.EXPECT().Stop().Return(errors.New(privateDiagnosticSentinel))
@@ -339,11 +339,12 @@ func (diagnosticFailingGitResource) Cleanup(context.Context) error {
 
 func TestDiagnosticShutdownNativeCleanupFailures(t *testing.T) {
 	e, client := diagnosticTestEngine(t, func(ExecutionDiagnostic) error { return errors.New(privateDiagnosticSentinel) })
-	parentFile := filepath.Join(t.TempDir(), "private-file")
-	require.NoError(t, os.WriteFile(parentFile, nil, 0600))
-	invalidWorkspace := parentFile + "\x00impossible-child"
-	require.Error(t, os.RemoveAll(invalidWorkspace))
-	e.workspaces = []string{invalidWorkspace}
+	invalidWorkspace := filepath.Join(t.TempDir(), "replaced")
+	require.NoError(t, os.Mkdir(invalidWorkspace, 0o700))
+	owned := testOwnedWorkspace(t, invalidWorkspace)
+	require.NoError(t, os.Remove(invalidWorkspace))
+	require.NoError(t, os.WriteFile(invalidWorkspace, nil, 0o600))
+	e.workspaces = []*ownedWorkspace{owned}
 	e.gitResources = []GitResource{diagnosticFailingGitResource{}}
 	session, err := commandmock.NewSession(t.TempDir(), []models.CommandMockConfig{{
 		Name: "diagnostic-mock", ExpectCalls: utils.Ptr(1),
@@ -358,7 +359,7 @@ func TestDiagnosticShutdownNativeCleanupFailures(t *testing.T) {
 	require.ErrorContains(t, err, "workspace_cleanup/cleanup_failed")
 	require.ErrorContains(t, err, "observer_failed")
 	require.NotContains(t, err.Error(), privateDiagnosticSentinel)
-	require.NotContains(t, err.Error(), parentFile)
+	require.NotContains(t, err.Error(), invalidWorkspace)
 }
 
 func TestDiagnosticMissingSessionIDDoesNotCreateLedgerEntry(t *testing.T) {

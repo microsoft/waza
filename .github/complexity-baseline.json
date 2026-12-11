@@ -509,7 +509,7 @@
     {
       "file": "cmd/waza/cmd_adversarial.go",
       "function": "runAdversarial",
-      "complexity": 38
+      "complexity": 36
     },
     {
       "file": "cmd/waza/cmd_assure.go",
@@ -744,12 +744,12 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runCommandE",
-      "complexity": 81
+      "complexity": 76
     },
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runCommandForSpec",
-      "complexity": 44
+      "complexity": 39
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -759,7 +759,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runSingleModelWithPartialPath",
-      "complexity": 88
+      "complexity": 86
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -1634,7 +1634,7 @@
     {
       "file": "internal/cache/cache.go",
       "function": "hashSkillDir",
-      "complexity": 23
+      "complexity": 21
     },
     {
       "file": "internal/checks/spec_checks.go",
@@ -2018,11 +2018,6 @@
     },
     {
       "file": "internal/execution/copilot.go",
-      "function": "NewCopilotEngineBuilder",
-      "complexity": 16
-    },
-    {
-      "file": "internal/execution/copilot.go",
       "function": "loadSkillDefinitionWithReader",
       "complexity": 18
     },
@@ -2040,11 +2035,6 @@
       "file": "internal/execution/diagnostics.go",
       "function": "(*CopilotEngine).initializeDiagnostic",
       "complexity": 18
-    },
-    {
-      "file": "internal/execution/diagnostics.go",
-      "function": "(*CopilotEngine).shutdownDiagnostic",
-      "complexity": 17
     },
     {
       "file": "internal/execution/diagnostics_policy_transport_test.go",
@@ -2105,11 +2095,6 @@
       "file": "internal/execution/evidence_judge_transport_test.go",
       "function": "TestEvidenceJudgeSDKWireAndBoundedDisconnect",
       "complexity": 57
-    },
-    {
-      "file": "internal/execution/mock.go",
-      "function": "(*MockEngine).Execute",
-      "complexity": 26
     },
     {
       "file": "internal/execution/runner_text_test.go",
@@ -3174,7 +3159,7 @@
     {
       "file": "internal/orchestration/runner.go",
       "function": "loadContextFixtureResources",
-      "complexity": 28
+      "complexity": 19
     },
     {
       "file": "internal/orchestration/task_selection.go",

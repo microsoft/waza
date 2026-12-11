@@ -45,6 +45,7 @@ type optimizeRunOptions struct {
 	adapterEnv        []string
 	adapterTimeout    time.Duration
 	allowPaidCalls    bool
+	workspaceRoot     string
 }
 
 func newOptimizeCommand() *cobra.Command {
@@ -102,11 +103,12 @@ func newOptimizeRunCommand() *cobra.Command {
 	f.StringSliceVar(&opts.adapterEnv, "adapter-env", nil, "Environment variable name to pass to the command adapter (repeatable)")
 	f.DurationVar(&opts.adapterTimeout, "adapter-timeout", 10*time.Minute, "Timeout for each command adapter call")
 	f.BoolVar(&opts.allowPaidCalls, "allow-paid-calls", false, "Consent to paid model calls by the adapter or evaluation executor")
+	f.StringVar(&opts.workspaceRoot, "workspace-root", "", "Parent directory for per-task workspaces (WAZA_WORKSPACE_ROOT; default: OS temp directory)")
 	return cmd
 }
 
 func runOptimize(cmd *cobra.Command, specPath string, opts *optimizeRunOptions) (retErr error) {
-	target, err := optimizer.ParseTarget(opts.target)
+	workspaceRoot, target, err := resolveOptimizeWorkspaceAndTarget(cmd, opts.target)
 	if err != nil {
 		return err
 	}
@@ -123,7 +125,7 @@ func runOptimize(cmd *cobra.Command, specPath string, opts *optimizeRunOptions) 
 	if outputDir, err = filepath.Abs(outputDir); err != nil {
 		return fmt.Errorf("resolving --output-dir: %w", err)
 	}
-	pin, err := optimizer.PinSuite(optimizer.SuiteOptions{
+	pin, err := pinOptimizeSuite(optimizer.SuiteOptions{
 		SpecPath:          specPath,
 		ContextDir:        opts.contextDir,
 		Target:            target,
@@ -132,7 +134,7 @@ func runOptimize(cmd *cobra.Command, specPath string, opts *optimizeRunOptions) 
 		ExcludeDirs:       []string{outputDir},
 		WazaVersion:       version,
 		ModelID:           opts.model,
-	})
+	}, workspaceRoot)
 	if err != nil {
 		return err
 	}
@@ -159,6 +161,7 @@ func runOptimize(cmd *cobra.Command, specPath string, opts *optimizeRunOptions) 
 			OutputDir:     outputDir,
 			ExcludeDirs:   []string{outputDir},
 			WazaVersion:   version,
+			WorkspaceRoot: workspaceRoot,
 		},
 	}
 	// Registered before any engine cleanup so it runs last: engines built on
@@ -192,7 +195,9 @@ func runOptimize(cmd *cobra.Command, specPath string, opts *optimizeRunOptions) 
 		if model == "" || model == "mock" {
 			return errors.New("--reflect-model is required when the eval model is unset or mock")
 		}
-		adapter := optimizer.NewReflectAdapter(newReflectEngine(model), model)
+		reflectEngine := newReflectEngine(model)
+		configureEngineWorkspaceRoot(reflectEngine, workspaceRoot)
+		adapter := optimizer.NewReflectAdapter(reflectEngine, model)
 		defer func() {
 			if err := adapter.Close(cmd.Context()); err != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("shutting down copilot-reflect adapter: %w", err))
@@ -219,6 +224,36 @@ func runOptimize(cmd *cobra.Command, specPath string, opts *optimizeRunOptions) 
 		return &ExitCodeError{Code: code, Err: errors.New(msg)}
 	}
 	return nil
+}
+
+// resolveOptimizeWorkspaceAndTarget validates the allocation parent and target
+// together before suite pinning can fingerprint the source directories.
+func resolveOptimizeWorkspaceAndTarget(cmd *cobra.Command, rawTarget string) (string, optimizer.Target, error) {
+	workspaceRoot, err := resolveWorkspaceRoot(cmd)
+	if err != nil {
+		return "", "", err
+	}
+	target, err := optimizer.ParseTarget(rawTarget)
+	if err != nil {
+		return "", "", err
+	}
+	return workspaceRoot, target, nil
+}
+
+func pinOptimizeSuite(opts optimizer.SuiteOptions, workspaceRoot string) (*optimizer.SuitePin, error) {
+	pin, err := optimizer.PinSuite(opts)
+	if err != nil {
+		return nil, err
+	}
+	if pin.ContextDir != "" {
+		if err := workspaceRootOverlapsFixture(workspaceRoot, pin.ContextDir); err != nil {
+			return nil, err
+		}
+	}
+	if err := workspaceRootOverlapsFixture(workspaceRoot, filepath.Dir(pin.SpecPath)); err != nil {
+		return nil, fmt.Errorf("workspace root overlaps pinned spec directory: %w", err)
+	}
+	return pin, nil
 }
 
 func printOptimizeSummary(cmd *cobra.Command, r *optimizer.Report, outputDir string) {

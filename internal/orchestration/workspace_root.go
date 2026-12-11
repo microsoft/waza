@@ -1,0 +1,97 @@
+package orchestration
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/microsoft/waza/internal/models"
+)
+
+// ValidateWorkspaceRootOverlap rejects workspace parents inside fixture trees.
+func ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir string) error {
+	if workspaceRoot == "" {
+		return nil
+	}
+	canonicalRoot, err := canonicalPlacementPath(workspaceRoot)
+	if err != nil {
+		return fmt.Errorf("resolving workspace root: %w", err)
+	}
+	canonicalFixture, err := canonicalPlacementPath(fixtureDir)
+	if err != nil {
+		return fmt.Errorf("resolving fixture directory: %w", err)
+	}
+	rel, err := filepath.Rel(canonicalFixture, canonicalRoot)
+	if err != nil {
+		if !strings.EqualFold(filepath.VolumeName(canonicalFixture), filepath.VolumeName(canonicalRoot)) {
+			return nil
+		}
+		return fmt.Errorf("comparing workspace root %q with fixture directory %q: %w", workspaceRoot, fixtureDir, err)
+	}
+	if rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("workspace root %q cannot be inside fixture directory %q", workspaceRoot, fixtureDir)
+	}
+	return nil
+}
+
+// ValidateTaskWorkspacePlacements checks directories selected by tasks.
+func ValidateTaskWorkspacePlacements(workspaceRoot, fixtureDir, specDir string, tasks []*models.TestCase) error {
+	if err := ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir); err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		if err := validateTaskWorkspacePlacement(workspaceRoot, specDir, task); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateTaskWorkspacePlacement(workspaceRoot, specDir string, task *models.TestCase) error {
+	if task.ContextRoot != "" {
+		fixtureDir := task.ContextRoot
+		if !filepath.IsAbs(fixtureDir) {
+			abs, err := filepath.Abs(fixtureDir)
+			if err != nil {
+				return fmt.Errorf("resolving task context directory %q: %w", fixtureDir, err)
+			}
+			fixtureDir = abs
+		}
+		if err := ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir); err != nil {
+			return err
+		}
+	}
+	fixture, ok := task.Stimulus.Metadata["fixture"].(string)
+	if !ok {
+		return nil
+	}
+	_, path, err := resolveContextFixturePath(specDir, fixture)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err == nil && !info.IsDir() {
+		return nil
+	}
+	return ValidateWorkspaceRootOverlap(workspaceRoot, path)
+}
+
+func canonicalPlacementPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	existing, rest := abs, ""
+	for {
+		if resolved, err := filepath.EvalSymlinks(existing); err == nil {
+			return filepath.Join(resolved, rest), nil
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return abs, nil
+		}
+		rest = filepath.Join(filepath.Base(existing), rest)
+		existing = parent
+	}
+}

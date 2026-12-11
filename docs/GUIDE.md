@@ -840,6 +840,7 @@ See the [migration guide](RUNNER_COMPATIBILITY_MIGRATION.md) and
 
 **Flags:**
 - `--context-dir` — Fixtures directory (default: `./fixtures`)
+- `--workspace-root <dir>` — Parent directory for private task workspaces (relative to the caller's current directory); defaults from `WAZA_WORKSPACE_ROOT`, then the OS temp directory. An explicit `--workspace-root ""` overrides the environment.
 - `--output, -o` — Save results JSON
 - `--verbose, -v` — Detailed progress output
 - `--parallel` — Run tasks concurrently

@@ -56,6 +56,11 @@ func validateHarborRunFlags(cmd *cobra.Command, engine string) error {
 		}
 		return nil
 	}
+	if root, err := resolveWorkspaceRoot(cmd); err != nil {
+		return err
+	} else if root != "" {
+		return errors.New("--workspace-root and WAZA_WORKSPACE_ROOT are not supported by the Harbor engine")
+	}
 	allowed := map[string]bool{
 		"engine": true, "model": true, "trials": true, "context-dir": true,
 		"output": true, "output-dir": true, "reporter": true, "format": true,

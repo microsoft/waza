@@ -83,6 +83,9 @@ func CacheKeyWithSpecDir(spec *models.EvalSpec, task *models.TestCase, fixtureDi
 // declarations hashed by CacheKeyWithSpecDir: context fixtures, instruction
 // files, the selected skill or agent definition, and skill directory trees.
 type ConsumedInputs struct {
+	// CustomWorkspaceRoot separates custom-root runs from default temp runs
+	// without exposing or fingerprinting the selected absolute path.
+	CustomWorkspaceRoot bool
 	// Files are fingerprinted in order, since order can change the request.
 	Files []ConsumedFile
 	// SkillDirs are hashed recursively, in precedence order.
@@ -95,45 +98,77 @@ type ConsumedInputs struct {
 	ExcludeEntries []ExcludeEntry
 }
 
-// ExcludeEntry skips entries directly inside Dir whose base name matches the
-// filepath.Match pattern NamePattern, leaving other content in Dir hashed.
+// ExcludeEntry skips selected entries directly inside Dir, leaving other
+// content in Dir hashed. Selection uses a name pattern or the generated Waza
+// task workspace predicate.
 type ExcludeEntry struct {
-	Dir         string
+	Dir string
+	// NamePattern selects entries by filepath.Match within Dir.
 	NamePattern string
+	// DirOnly limits NamePattern and GeneratedWorkspaceOnly to directories.
+	DirOnly bool
+	// GeneratedWorkspaceOnly selects only task workspace names with the
+	// generated waza-<decimal> and waza-mock-<decimal> patterns.
+	GeneratedWorkspaceOnly bool
 }
 
 // treeExclusions are the resolved run outputs skipped while hashing skill trees.
 type treeExclusions struct {
 	paths   map[string]bool
-	entries map[string][]string
+	entries map[string][]ExcludeEntry
 }
 
 func newTreeExclusions(inputs *ConsumedInputs) *treeExclusions {
-	ex := &treeExclusions{paths: map[string]bool{}, entries: map[string][]string{}}
+	ex := &treeExclusions{paths: map[string]bool{}, entries: map[string][]ExcludeEntry{}}
 	for _, path := range inputs.ExcludePaths {
 		if path != "" {
 			ex.paths[canonicalPath(path)] = true
 		}
 	}
 	for _, entry := range inputs.ExcludeEntries {
-		if entry.Dir != "" && entry.NamePattern != "" {
+		if entry.Dir != "" && (entry.NamePattern != "" || entry.GeneratedWorkspaceOnly) {
 			dir := canonicalPath(entry.Dir)
-			ex.entries[dir] = append(ex.entries[dir], entry.NamePattern)
+			ex.entries[dir] = append(ex.entries[dir], entry)
 		}
 	}
 	return ex
 }
 
-func (ex *treeExclusions) skip(dir, name string) bool {
+func (ex *treeExclusions) skip(dir, name string, isDir bool) bool {
 	if ex.paths[filepath.Join(dir, name)] {
 		return true
 	}
-	for _, pattern := range ex.entries[dir] {
-		if ok, err := filepath.Match(pattern, name); err == nil && ok {
+	for _, entry := range ex.entries[dir] {
+		if entry.DirOnly && !isDir {
+			continue
+		}
+		if entry.GeneratedWorkspaceOnly && isGeneratedWorkspaceDirName(name) {
+			return true
+		}
+		if ok, err := filepath.Match(entry.NamePattern, name); err == nil && ok {
 			return true
 		}
 	}
 	return false
+}
+
+// isGeneratedWorkspaceDirName recognizes generated task workspace names while
+// preserving authored directories with a waza- prefix.
+func isGeneratedWorkspaceDirName(name string) bool {
+	suffix, ok := strings.CutPrefix(name, "waza-")
+	if !ok {
+		return false
+	}
+	suffix = strings.TrimPrefix(suffix, "mock-")
+	if suffix == "" {
+		return false
+	}
+	for i := range len(suffix) {
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ConsumedFile is one file's content as consumed by request construction.
@@ -316,6 +351,13 @@ func hashConsumedInputs(h io.Writer, inputs *ConsumedInputs) error {
 	if inputs == nil {
 		return nil
 	}
+	if inputs.CustomWorkspaceRoot {
+		for _, s := range []string{"workspace-root-mode-v1", "custom"} {
+			if err := writeString(h, s); err != nil {
+				return err
+			}
+		}
+	}
 	for _, file := range inputs.Files {
 		sum := sha256.Sum256(file.Content)
 		for _, s := range []string{"file", file.Role, file.Path, hex.EncodeToString(sum[:])} {
@@ -388,7 +430,7 @@ func hashSkillDir(h io.Writer, dir, rel string, active map[string]bool, excluded
 		if rel != "" {
 			entryRel = rel + "/" + entry.Name()
 		}
-		if excluded.skip(dir, entry.Name()) {
+		if excluded.skip(dir, entry.Name(), entry.IsDir()) {
 			continue
 		}
 		target := path
@@ -406,15 +448,12 @@ func hashSkillDir(h io.Writer, dir, rel string, active map[string]bool, excluded
 			if err != nil {
 				return err
 			}
-			if excluded.skip(filepath.Dir(target), filepath.Base(target)) {
-				continue
-			}
 		}
 		info, err := os.Stat(target)
 		if err != nil {
 			return err
 		}
-		if info.IsDir() && skipSkillTreeDir(entry.Name()) {
+		if skipResolvedHashEntry(excluded, dir, entry, target, info.IsDir()) {
 			continue
 		}
 		// Directories are not recorded on their own: run outputs may create
@@ -453,6 +492,18 @@ func hashSkillDir(h io.Writer, dir, rel string, active map[string]bool, excluded
 		}
 	}
 	return nil
+}
+
+// skipResolvedHashEntry applies exclusions that require the resolved file kind
+// and preserves the VCS-directory omission for direct and symlinked entries.
+func skipResolvedHashEntry(excluded *treeExclusions, dir string, entry fs.DirEntry, target string, isDir bool) bool {
+	if excluded.skip(dir, entry.Name(), isDir) {
+		return true
+	}
+	if entry.Type()&fs.ModeSymlink != 0 && excluded.skip(filepath.Dir(target), filepath.Base(target), isDir) {
+		return true
+	}
+	return isDir && skipSkillTreeDir(entry.Name())
 }
 
 func hashFileDigest(h io.Writer, path string) error {

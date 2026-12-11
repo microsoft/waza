@@ -61,6 +61,22 @@ func TestCacheKeyWithInputs_ConsumedBytes(t *testing.T) {
 	require.NotEqual(t, added, key(), "editing consumed file bytes must miss")
 }
 
+func TestCacheKeyWithInputs_CustomWorkspaceRootUsesCoarseMode(t *testing.T) {
+	spec := &models.EvalSpec{SchemaVersion: "1.1", SpecIdentity: models.SpecIdentity{Name: "frozen"},
+		Config: models.Config{ModelID: "m", EngineType: "copilot-sdk", TimeoutSec: 30, TrialsPerTask: 1}}
+	task := &models.TestCase{TestID: "t", DisplayName: "t", Stimulus: models.TaskStimulus{Message: "go"}}
+	key, err := CacheKeyWithInputs(spec, task, "unused-fixtures", "unused-spec", &ConsumedInputs{})
+	require.NoError(t, err)
+	require.Equal(t, frozenNoMCPKey, key)
+
+	custom, err := CacheKeyWithInputs(spec, task, "unused-fixtures", "unused-spec", &ConsumedInputs{CustomWorkspaceRoot: true})
+	require.NoError(t, err)
+	require.NotEqual(t, key, custom)
+	other, err := CacheKeyWithInputs(spec, task, "unused-fixtures", "unused-spec", &ConsumedInputs{CustomWorkspaceRoot: true})
+	require.NoError(t, err)
+	require.Equal(t, custom, other, "absolute workspace root paths are deliberately not fingerprinted")
+}
+
 func TestCacheKeyWithInputs_MissingSkillDirChangesKey(t *testing.T) {
 	spec := &models.EvalSpec{Config: models.Config{ModelID: "m"}}
 	task := &models.TestCase{TestID: "t"}
@@ -116,4 +132,93 @@ func TestCacheKeyWithInputs_ExcludesRunOutputs(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(outputs, "t.json"), []byte("{}"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(skill, "results.json"), []byte("{}"), 0o644))
 	require.Equal(t, base, key(), "run outputs beneath a skill directory must not change the key")
+}
+
+func TestCacheKeyWithInputs_GeneratedWorkspaceExclusionPreservesAuthoredDirectories(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{ModelID: "m"}}
+	task := &models.TestCase{TestID: "t"}
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte("skill"), 0o644))
+	inputs := &ConsumedInputs{
+		SkillDirs: []string{root},
+		ExcludeEntries: []ExcludeEntry{{
+			Dir:                    root,
+			DirOnly:                true,
+			GeneratedWorkspaceOnly: true,
+		}},
+	}
+	key := func() string {
+		value, err := CacheKeyWithInputs(spec, task, "", "", inputs)
+		require.NoError(t, err)
+		return value
+	}
+
+	base := key()
+	authoredPath := filepath.Join(root, "waza-rules", "policy.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(authoredPath), 0o755))
+	require.NoError(t, os.WriteFile(authoredPath, []byte("first"), 0o644))
+	withAuthored := key()
+	require.NotEqual(t, base, withAuthored, "matching authored directories must enter the key")
+	require.NoError(t, os.WriteFile(authoredPath, []byte("second"), 0o644))
+	require.NotEqual(t, withAuthored, key(), "editing an authored directory must change the key")
+
+	authored := key()
+	generated := filepath.Join(root, "waza-123")
+	require.NoError(t, os.Mkdir(generated, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(generated, "result.json"), []byte("first"), 0o644))
+	require.Equal(t, authored, key(), "generated directory content must be excluded")
+	afterDirectory := key()
+	require.NoError(t, os.WriteFile(filepath.Join(generated, "result.json"), []byte("second"), 0o644))
+	require.Equal(t, afterDirectory, key(), "editing generated directory content must not change the key")
+
+	generatedMock := filepath.Join(root, "waza-mock-456")
+	require.NoError(t, os.Mkdir(generatedMock, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(generatedMock, "result.json"), []byte("{}"), 0o644))
+	require.Equal(t, afterDirectory, key(), "mock task workspace content must be excluded")
+
+	regular := key()
+	generatedNamedFile := filepath.Join(root, "waza-789")
+	require.NoError(t, os.WriteFile(generatedNamedFile, []byte("authored"), 0o644))
+	require.NotEqual(t, regular, key(), "DirOnly exclusions must not hide regular files")
+
+	regular = key()
+	for _, name := range []string{"waza-", "waza-mock-", "waza-123-extra"} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.Mkdir(path, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(path, "SKILL.md"), []byte(name), 0o644))
+		next := key()
+		require.NotEqual(t, regular, next, "authored directory %s must enter the key", name)
+		regular = next
+	}
+}
+
+func TestCacheKeyWithInputs_ExcludesSymlinkTargetedRunOutput(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{ModelID: "m"}}
+	task := &models.TestCase{TestID: "t"}
+	skill := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("skill"), 0o644))
+	outputs := t.TempDir()
+	generated := filepath.Join(outputs, "waza-123")
+	require.NoError(t, os.Mkdir(generated, 0o755))
+	link := filepath.Join(skill, "latest-output")
+	if err := os.Symlink(generated, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	inputs := &ConsumedInputs{
+		SkillDirs: []string{skill},
+		ExcludeEntries: []ExcludeEntry{{
+			Dir:                    outputs,
+			DirOnly:                true,
+			GeneratedWorkspaceOnly: true,
+		}},
+	}
+	key := func() string {
+		value, err := CacheKeyWithInputs(spec, task, "", "", inputs)
+		require.NoError(t, err)
+		return value
+	}
+
+	base := key()
+	require.NoError(t, os.WriteFile(filepath.Join(generated, "result.json"), []byte("{}"), 0o644))
+	require.Equal(t, base, key(), "changes behind a linked run-output directory must not change the key")
 }

@@ -15,6 +15,7 @@ type EvalConfig struct {
 	outputPath    string
 	logPath       string
 	transcriptDir string // Directory for per-task transcript JSON files
+	workspaceRoot string
 }
 
 // Option is a functional option for EvalConfig
@@ -81,6 +82,13 @@ func WithTranscriptDir(path string) Option {
 	}
 }
 
+// WithWorkspaceRoot configures the parent for private execution workspaces.
+func WithWorkspaceRoot(path string) Option {
+	return func(c *EvalConfig) {
+		c.workspaceRoot = path
+	}
+}
+
 // Getters
 func (c *EvalConfig) Spec() *models.EvalSpec { return c.spec }
 func (c *EvalConfig) SpecDir() string        { return c.specDir }
@@ -90,6 +98,7 @@ func (c *EvalConfig) Verbose() bool          { return c.verbose }
 func (c *EvalConfig) OutputPath() string     { return c.outputPath }
 func (c *EvalConfig) LogPath() string        { return c.logPath }
 func (c *EvalConfig) TranscriptDir() string  { return c.transcriptDir }
+func (c *EvalConfig) WorkspaceRoot() string  { return c.workspaceRoot }
 
 // Deprecated: Use EvalConfig instead.
 type BenchmarkConfig = EvalConfig
