@@ -463,3 +463,25 @@ test('digest pages every list to an empty page and withholds untrusted text', as
   assert.deepEqual(summary.issue_files.flatMap(file => file.issues), issues.map(item => item.number));
   assert(chunks.every(chunk => chunk.length === 1 || Buffer.byteLength(chunk.map(item => JSON.stringify(item)).join('\n')) <= 20000));
 });
+
+test('an open release prerequisite blocks release readiness even when agent:ready (L20)', async () => {
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const member = (n, extra = {}) => issue(n, [...readyTags, 'release:v0.42.6', 'agent:ready'],
+    { milestone: structuredClone(milestone), author_association: 'MEMBER', user: { login: 'spboyer', type: 'User' }, ...extra });
+  const prerequisite = { body: "This is a release prerequisite: v0.42.6 isn't marked `release:ready` until this lands." };
+  const run = async (issues, numbers) => {
+    const f = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues });
+    const plan = fullPlan(numbers.map(keep), { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] });
+    await planRelease(f.github, context('schedule', {}), plan, true);
+    await planRelease(f.github, context('schedule', {}), plan, true);
+    return f.issues.find(item => item.title === 'Release v0.42.6');
+  };
+  const blocked = await run([member(1253), member(1254), member(1281, prerequisite)], [1253, 1254, 1281]);
+  assert.match(blocked.body, /### Open release prerequisites\n- #1281/);
+  assert(!blocked.labels.some(label => label.name === 'release:ready'));
+  const outsider = await run([member(1253), member(1281, { ...prerequisite, author_association: 'NONE', user: { login: 'drive-by', type: 'User' } })],
+    [1253, 1281]);
+  assert(outsider.labels.some(label => label.name === 'release:ready'));
+  const landed = await run([member(1253), member(1254), member(1281, { ...prerequisite, state: 'closed' })], [1253, 1254]);
+  assert(landed.labels.some(label => label.name === 'release:ready'));
+});

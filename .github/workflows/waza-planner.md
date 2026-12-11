@@ -171,7 +171,10 @@ inventory is incomplete: emit `report_incomplete` instead of a plan.
 4. Propose `release:ready` on a release tracker only when its milestone has
    implementation issues, all are ready, and scope was unchanged. Any open
    member without `agent:ready`, including a release prerequisite such as
-   registry or publication guidance, keeps the release not ready. Propose
+   registry or publication guidance, keeps the release not ready. An open
+   issue whose trusted body says it is a release prerequisite keeps the
+   release not ready until it closes, even with `agent:ready` (release
+   lesson L20). Propose
    removal for scope changes or readiness regressions. Trackers are not
    implementation issues.
 
