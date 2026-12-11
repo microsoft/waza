@@ -247,7 +247,24 @@ function validatePlan(plan, focus) {
     brief.options.forEach(option => bodyText(option, 500));
     briefIssues.add(brief.number);
   }
+  const closures = new Set();
+  if (!Array.isArray(plan.closures) || plan.closures.length > 30) throw new Error('Invalid closure candidates.');
+  for (const closure of plan.closures) {
+    if (!positive(closure.number) || closures.has(closure.number) || (focus && closure.number !== focus)) {
+      throw new Error('Invalid closure candidates.');
+    }
+    bodyText(closure.evidence, 1000);
+    closures.add(closure.number);
+  }
+  if (typeof plan.snapshot !== 'string' || Number.isNaN(Date.parse(plan.snapshot))) throw new Error('Missing digest snapshot time.');
   bodyText(plan.summary, 5000);
+}
+
+// A fix is not shipped until its release milestone is closed after publication.
+function unreleasedScope(issue, releases) {
+  if (issue.milestone && issue.milestone.state !== 'closed') return issue.milestone.title;
+  return labels(issue).map(label => /^release:(v\d+\.\d+\.\d+)$/.exec(label)?.[1])
+    .find(version => version && releases.get(version)?.state !== 'closed');
 }
 
 async function planRelease(github, context, plan, enabled) {
@@ -256,7 +273,7 @@ async function planRelease(github, context, plan, enabled) {
   const focus = input === undefined || input === '' ? null : Number(input);
   if (focus !== null && !positive(focus)) throw new Error('Invalid planner issue number.');
   validatePlan(plan, focus);
-  if (!enabled) return `Cutover disabled: validated ${plan.issues.length} issue proposals, ${plan.releases.length} release proposals and ${plan.briefs.length} briefs.\n\n${plan.summary}`;
+  if (plan.complete !== true) throw new Error('Incomplete planning batch: nothing was applied.');
   const api = github.rest.issues;
   const inventory = () => github.paginate(api.listForRepo, { ...REPO, state: 'open', per_page: 100 });
   const open = await inventory();
@@ -264,6 +281,16 @@ async function planRelease(github, context, plan, enabled) {
   if (plan.issues.some(item => !byIssue.has(item.number)) || plan.briefs.some(item => !byIssue.has(item.number))) {
     throw new Error('Planning target is no longer an open implementation issue.');
   }
+  const covered = new Set(plan.issues.map(item => item.number));
+  // The digest is written inside this run, so an earlier snapshot cannot come from it.
+  const { data: run } = await github.rest.actions.getWorkflowRun({ ...REPO, run_id: context.runId });
+  if (!(Date.parse(plan.snapshot) >= Date.parse(run.run_started_at))) {
+    throw new Error('Digest snapshot predates this planning run.');
+  }
+  const omitted = focus ? (covered.has(focus) ? [] : [focus]) :
+    [...byIssue.values()].filter(issue => !covered.has(issue.number) && Date.parse(issue.created_at) <= Date.parse(plan.snapshot))
+      .map(issue => issue.number);
+  if (omitted.length) throw new Error(`Complete planning batch omits open issues: ${omitted.map(n => `#${n}`).join(', ')}.`);
   const repoLabels = await github.paginate(api.listLabelsForRepo, { ...REPO, per_page: 100 });
   const known = new Set(repoLabels.map(label => label.name));
   const milestones = await github.paginate(api.listMilestones, { ...REPO, state: 'all', per_page: 100 });
@@ -313,6 +340,18 @@ async function planRelease(github, context, plan, enabled) {
          await pendingDecision(github, item.number, labels(byIssue.get(item.number))))) {
       throw new Error(`No verified decision authorizes the scope change for #${item.number}.`);
     }
+  }
+  for (const closure of plan.closures) {
+    const target = byIssue.get(closure.number);
+    if (!target) throw new Error(`Closure candidate #${closure.number} is not an open implementation issue.`);
+    const unreleased = unreleasedScope(target, releases) ?? [proposedRelease.get(closure.number)]
+      .find(version => VERSION.test(version) && releases.get(version)?.state !== 'closed');
+    if (unreleased) throw new Error(`#${closure.number} is scoped to unpublished ${unreleased}; it stays open until that release publishes.`);
+  }
+  if (!enabled) {
+    return `Cutover disabled: preflight passed for ${plan.issues.length} issue proposals, ${plan.releases.length} release proposals, ` +
+      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}\n\n### Closure candidates (human review)\n` +
+      `${plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.'}`;
   }
   for (const { version } of plan.releases) {
     const tag = `release:${version}`;
@@ -447,11 +486,156 @@ async function planRelease(github, context, plan, enabled) {
       ['type:roadmap', 'agent:tracking', `release:${version}`, ...(ready || keepReady ? ['release:ready'] : [])], milestone.number);
     summaries.push(`- ${version}: #${tracker.number} (${eligible.length}/${members.length} ready)`);
   }
+  const closureLines = plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.';
   if (!focus) {
-    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}`,
+    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
       ['agent:tracking'], undefined);
   }
-  return `Applied Waza planning batch for ${plan.issues.length} issues.`;
+  return `Applied Waza planning batch for ${plan.issues.length} issues.\n\n### Closure candidates (human review)\n${closureLines}`;
+}
+
+const DIGEST_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+// Only this workflow's own writer and the platform bot the integrity policy names are trusted.
+const DIGEST_TRUSTED_BOTS = ['github-actions[bot]', 'dependabot[bot]'];
+const DIGEST_MARKERS = /decision-brief:v1|decision-pointer:v1|waza-decision-record:v1|waza-decision-label:v1|waza-author-feedback:v1/;
+const DIGEST_CHUNK_BYTES = 20000;
+
+function compact(text, max) {
+  const value = (text ?? '').replace(/\s+/g, ' ').trim();
+  return { text: value.slice(0, max), length: value.length, truncated: value.length > max };
+}
+
+async function pages(github, route, params) {
+  const items = [];
+  for (let page = 1; ; page++) {
+    const { data } = await github.request(route, { ...REPO, ...params, per_page: 100, page });
+    if (!Array.isArray(data)) throw new Error(`Unexpected page shape for ${route}.`);
+    if (data.length === 0) return items;
+    items.push(...data);
+    if (page > 50) throw new Error(`Refusing to read more than 50 pages of ${route}.`);
+  }
+}
+
+// Untrusted authors' text is withheld, matching the agent's approved-integrity GitHub reads.
+function trustedAuthor(item) {
+  return DIGEST_TRUSTED.includes(item.author_association) ||
+    (item.user?.type === 'Bot' && DIGEST_TRUSTED_BOTS.includes(item.user.login));
+}
+
+function markerMetadata(comment) {
+  const body = comment.body ?? '';
+  const brief = BRIEF.exec(body);
+  const pointer = /<!-- decision-pointer:v1 brief=(\S+) -->/.exec(body);
+  const label = /<!-- waza-decision-label:v1 id=(\S+) rev=(\d+) label=(\S+) event=(\d+) -->/.exec(body);
+  const parsedBrief = brief ? { comment, id: brief[1], rev: Number(brief[2]) } : null;
+  return {
+    brief: brief ? { id: brief[1], rev: Number(brief[2]), blocks: (brief[3]?.match(/\d+/g) ?? []).map(Number) } : null,
+    recorded_choice: parsedBrief ? recordedChoice(parsedBrief) : null,
+    pointer: pointer ? pointer[1] : null,
+    label: label ? { id: label[1], rev: Number(label[2]), label: label[3], event: Number(label[4]) } : null,
+    author_feedback: body.includes(FEEDBACK),
+  };
+}
+
+async function linkedPullRequests(github) {
+  const links = new Map();
+  let after = null;
+  for (let page = 1; ; page++) {
+    const result = await github.graphql(`query($owner: String!, $repo: String!, $after: String) {
+      repository(owner: $owner, name: $repo) { issues(states: OPEN, first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { number closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { totalCount nodes { number state } } } } } }`,
+    { ...REPO, after });
+    const { nodes, pageInfo } = result.repository.issues;
+    for (const node of nodes) {
+      const refs = node.closedByPullRequestsReferences;
+      if (refs.totalCount > refs.nodes.length) throw new Error(`Too many linked pull requests on #${node.number}.`);
+      links.set(node.number, refs.nodes.map(pr => ({ number: pr.number, state: pr.state })));
+    }
+    if (!pageInfo.hasNextPage) return links;
+    if (page > 50) throw new Error('Refusing to read more than 50 pages of linked pull requests.');
+    after = pageInfo.endCursor;
+  }
+}
+
+async function buildDigest(github, now = new Date()) {
+  const snapshot = now.toISOString();
+  const since = new Date(now.getTime() - 14 * 24 * 3600 * 1000).toISOString();
+  const open = await pages(github, 'GET /repos/{owner}/{repo}/issues', { state: 'open' });
+  const linked = await linkedPullRequests(github);
+  const issues = [];
+  for (const issue of open.filter(item => !item.pull_request)) {
+    const trusted = trustedAuthor(issue);
+    const comments = issue.comments ? await pages(github, 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments',
+      { issue_number: issue.number }) : [];
+    const markers = comments.filter(c => trustedAuthor(c) && DIGEST_MARKERS.test(c.body ?? ''));
+    const recent = comments.filter(c => trustedAuthor(c) && !markers.includes(c)).slice(-2);
+    const authorReplies = comments.filter(c => c.user?.login === issue.user?.login && !markers.includes(c) && !recent.includes(c));
+    const body = compact(issue.body, 1500);
+    issues.push({
+      number: issue.number, title: trusted ? issue.title : null, title_withheld: !trusted,
+      author: issue.user?.login, association: issue.author_association,
+      created_at: issue.created_at, updated_at: issue.updated_at,
+      labels: labels(issue), milestone: issue.milestone ? { title: issue.milestone.title, state: issue.milestone.state } : null,
+      assignees: (issue.assignees ?? []).map(a => a.login), linked_prs: linked.get(issue.number) ?? null,
+      body: trusted ? body.text : null, body_length: body.length, body_truncated: trusted && body.truncated,
+      body_withheld: !trusted, comment_count: comments.length,
+      comments: [...markers, ...recent, ...authorReplies.slice(-1)].map(c => {
+        const marker = markers.includes(c);
+        const text = compact(c.body, marker ? 600 : 300);
+        return { id: c.id, author: c.user?.login, association: c.author_association, created_at: c.created_at,
+          updated_at: c.updated_at, marker, ...(marker ? { metadata: markerMetadata(c) } : {}),
+          text: trustedAuthor(c) ? text.text : null, text_truncated: trustedAuthor(c) && text.truncated, withheld: !trustedAuthor(c) };
+      }),
+    });
+  }
+  const pulls = await pages(github, 'GET /repos/{owner}/{repo}/pulls', { state: 'open' });
+  const closed = (await pages(github, 'GET /repos/{owner}/{repo}/issues', { state: 'closed', since }))
+    .filter(item => !item.pull_request && item.closed_at >= since);
+  const milestones = await pages(github, 'GET /repos/{owner}/{repo}/milestones', { state: 'all' });
+  const releases = (await github.request('GET /repos/{owner}/{repo}/releases', { ...REPO, per_page: 30 })).data;
+  const tags = await pages(github, 'GET /repos/{owner}/{repo}/tags', {});
+  const commits = (await github.request('GET /repos/{owner}/{repo}/commits', { ...REPO, sha: 'main', per_page: 60 })).data;
+  const tagNames = new Set(tags.map(tag => tag.name));
+  const summary = {
+    snapshot, since, open_issues: issues.length,
+    milestones: milestones.map(m => ({ number: m.number, title: m.title, state: m.state, open_issues: m.open_issues,
+      closed_issues: m.closed_issues, tag_published: tagNames.has(m.title) })),
+    pulls: pulls.map(p => ({ number: p.number, title: trustedAuthor(p) ? p.title : null, draft: p.draft,
+      head: trustedAuthor(p) ? p.head?.ref : null, author: p.user?.login, withheld: !trustedAuthor(p),
+      references: trustedAuthor(p) ? [...new Set((p.body ?? '').match(/#\d+/g) ?? [])] : [] })),
+    closed: closed.map(i => ({ number: i.number, title: trustedAuthor(i) ? i.title : null, state_reason: i.state_reason, closed_at: i.closed_at,
+      milestone: i.milestone?.title ?? null, labels: labels(i) })),
+    releases: releases.map(r => ({ tag: r.tag_name, published_at: r.published_at, prerelease: r.prerelease, draft: r.draft })),
+    tags: tags.map(t => t.name),
+    commits: commits.map(c => ({ sha: c.sha.slice(0, 12), date: c.commit.author?.date, subject: c.commit.message.split('\n')[0].slice(0, 120) })),
+  };
+  const chunks = [];
+  let current = [];
+  for (const issue of issues) {
+    const next = [...current, issue];
+    if (current.length && Buffer.byteLength(next.map(item => JSON.stringify(item)).join('\n')) > DIGEST_CHUNK_BYTES) {
+      chunks.push(current);
+      current = [issue];
+    } else {
+      current = next;
+    }
+  }
+  if (current.length) chunks.push(current);
+  summary.issue_files = chunks.map((chunk, index) => ({ file: `issues-${String(index + 1).padStart(2, '0')}.jsonl`,
+    issues: chunk.map(item => item.number) }));
+  return { summary, chunks };
+}
+
+async function writeDigest(github, directory) {
+  const path = require('node:path');
+  const { summary, chunks } = await buildDigest(github);
+  fs.mkdirSync(directory, { recursive: true });
+  for (const [index, chunk] of chunks.entries()) {
+    fs.writeFileSync(path.join(directory, summary.issue_files[index].file), chunk.map(item => JSON.stringify(item)).join('\n') + '\n');
+  }
+  fs.writeFileSync(path.join(directory, 'summary.json'), JSON.stringify(summary));
+  return `Planning digest: ${summary.open_issues} open issues in ${chunks.length} files at ${summary.snapshot}.`;
 }
 
 async function apply(type, github, context) {
@@ -462,4 +646,4 @@ async function apply(type, github, context) {
   return (type === 'apply_triage' ? triage : planRelease)(github, context, JSON.parse(selected[0].proposal), enabled);
 }
 
-module.exports = { apply, decide, planRelease, triage };
+module.exports = { apply, buildDigest, decide, planRelease, triage, writeDigest };
