@@ -155,7 +155,7 @@ function applicability(paths) {
       matches('Dockerfile', '.dockerignore', '.gitattributes', 'version.txt', 'web', 'examples/runner', 'docs/graders',
         '.github/scripts/testdata/runner-runtime', '.github/scripts/testdata/native-bundle-probe'),
     tools: all || matches('.squad', '.github/skills', '.github/agents', '.github/PR_REQUIREMENTS.md', '.gitattributes') ||
-      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad)[^/]*\.(?:cjs|mjs)$/.test(file)),
+      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-planning)[^/]*\.(?:cjs|mjs)$/.test(file)),
     runtime: all || modules || matches('.gitattributes', ...runtimeInputs),
   };
 }
