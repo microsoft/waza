@@ -327,6 +327,10 @@ test('planner read path uses only commands the compiled shell allowlist permits'
   const commands = block[1].split(/\r?\n/).filter(Boolean);
   assert(commands.length >= 10);
   for (const command of commands) assert(permitted(command), command);
+  for (const command of commands.filter(command => command.startsWith('gh api '))) {
+    assert(!command.includes('--paginate'), `numeric pagination links are denied by the GitHub proxy: ${command}`);
+    if (command.includes('page=N')) assert(command.includes(`--jq '"page_items\\t\\(length)", (`), command);
+  }
   for (const needed of ['issues?state=open', 'gh pr list', 'issues?state=closed', 'milestones?state=all', 'gh release list',
     '/tags?', '/commits?', 'decision-brief:v1', 'CHANGELOG.md']) {
     assert(commands.some(command => command.includes(needed)), needed);
