@@ -38,6 +38,11 @@ Release tracking is [#1259](https://github.com/microsoft/waza/issues/1259).
 - No schema version, telemetry counter, usage-accounting contract or web
   behavior changed.
 
+### Fixed
+
+- Run replay events now send `totalTasks: 0` for a run with no stored tasks, so
+  Dashboard Lab shows `0 / 0` instead of `Unavailable` (#1266).
+
 ## [0.42.4] - 2026-12-08
 
 **Waza v0.42.4 hotfix.** This entry covers changes merged to `main` since
