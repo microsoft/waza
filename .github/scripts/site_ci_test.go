@@ -112,8 +112,8 @@ func validateSiteWorkflow(source []byte) error {
 		return fmt.Errorf("required Build site check must fail, not skip or succeed, when change detection fails")
 	}
 	condition := "needs.changes.outputs.site == 'true' || github.event_name == 'push'"
-	for _, name := range []string{"Setup Node", "Install dependencies", "Build site", "Typecheck chat and test public metadata",
-		"Install Chromium for site regression tests", "Test site", "Test optional chat with mocked service and bot protection"} {
+	for _, name := range []string{"Setup Node", "Install dependencies", "Build site",
+		"Install Chromium for site regression tests", "Test site"} {
 		step, ok := steps[name]
 		if !ok || step.If != condition || step.ContinueOnError {
 			return fmt.Errorf("site validation %q must retain PR/push selection and fail on error", name)
@@ -122,19 +122,15 @@ func validateSiteWorkflow(source []byte) error {
 	if steps["Checkout"].Uses == "" || steps["Setup Node"].With["node-version"] != "24" ||
 		steps["Install dependencies"].Run != "cd site && npm ci" ||
 		steps["Build site"].Run != "cd site && npm run build" ||
-		steps["Typecheck chat and test public metadata"].Run != "cd site && npm run test:chat-types && npm run test:chat-metadata && npm run test:chat-contract" ||
 		steps["Install Chromium for site regression tests"].Run != "cd site && npx --no-install playwright install --with-deps chromium" ||
 		steps["Test site"].Run != "cd site && npm run test:e2e -- --project=chromium --retries=0 --reporter=github,line,json --output=test-results/site" ||
 		steps["Test site"].ID != "tests" || steps["Test site"].Env["CI"] != "true" ||
 		steps["Test site"].Env["PLAYWRIGHT_JSON_OUTPUT_NAME"] != "test-results/site-report.json" ||
-		steps["Test optional chat with mocked service and bot protection"].Run != "cd site && npm run test:private-chat && PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/chat-report.json npm run test:chat -- --project=chromium --retries=0 --reporter=github,line,json --output=test-results/chat && PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/chat-unavailable-report.json npm run test:chat-unavailable -- --project=chromium --retries=0 --reporter=github,line,json --output=test-results/chat-unavailable" ||
-		steps["Test optional chat with mocked service and bot protection"].ID != "chat-tests" ||
-		steps["Test optional chat with mocked service and bot protection"].Env["CI"] != "true" ||
 		steps["Skip (no site changes)"].If != "needs.changes.outputs.site != 'true' && github.event_name == 'pull_request'" {
-		return fmt.Errorf("site job must retain every build, chat, Chromium and non-site PR path")
+		return fmt.Errorf("site job must retain every build, Chromium and non-site PR path")
 	}
 	evidence := steps["Upload site test evidence"]
-	if evidence.If != "always() && (steps.tests.outcome != 'skipped' && steps.tests.outcome != '' || steps.chat-tests.outcome != 'skipped' && steps.chat-tests.outcome != '')" ||
+	if evidence.If != "always() && steps.tests.outcome != 'skipped' && steps.tests.outcome != ''" ||
 		!strings.HasPrefix(evidence.Uses, "actions/upload-artifact@") ||
 		evidence.With["path"] != "site/test-results/" || evidence.With["if-no-files-found"] != "error" {
 		return fmt.Errorf("site browser evidence must survive failing browser tests")
@@ -241,9 +237,6 @@ func testSiteWorkflowParallelChecks(t *testing.T, source []byte) {
 		{"missing-browser-test", "npm run test:e2e -- --project=chromium --retries=0", "true"},
 		{"ignored-browser-failure", "      - name: Test site\n", "      - name: Test site\n        continue-on-error: true\n"},
 		{"missing-browser-report", "          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/site-report.json\n", ""},
-		{"colliding-chat-reports", "PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/chat-unavailable-report.json", "PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/chat-report.json"},
-		{"colliding-chat-output", "--output=test-results/chat-unavailable", "--output=test-results/chat"},
-		{"ignored-private-chat-failure", "npm run test:private-chat &&", "npm run test:private-chat;"},
 		{"tracked-media-as-evidence", "path: site/test-results/", "path: docs/images/"},
 		{"missing-example-isolation", "      ENABLE_LIVE_COPILOT_TESTS: 'false'\n", ""},
 		{"failed-filter-bypass", `test "$CHANGES_RESULT" = success`, ":"},
@@ -299,60 +292,6 @@ func replaceSiteWorkflowText(t *testing.T, source []byte, old, replacement strin
 		t.Fatal("mutation did not alter production site workflow")
 	}
 	return changed
-}
-
-func TestSiteChatEvidenceFailurePropagation(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("..", "workflows", "site-ci.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var workflow siteWorkflow
-	if err := yaml.Unmarshal(source, &workflow); err != nil {
-		t.Fatal(err)
-	}
-	step := releaseSteps(workflow.Jobs["build"])["Test optional chat with mocked service and bot protection"]
-	for _, failure := range []string{"", "test:private-chat", "test:chat", "test:chat-unavailable"} {
-		t.Run("failure="+failure, func(t *testing.T) {
-			dir := t.TempDir()
-			for _, name := range []string{"bin", "site"} {
-				if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			fixture := `#!/usr/bin/env bash
-set -euo pipefail
-printf '%s|%s\n' "$2" "${PLAYWRIGHT_JSON_OUTPUT_NAME:-none}" >> "$CALLS"
-if [ "$2" = "$FAILURE" ]; then exit 29; fi
-`
-			if err := os.WriteFile(filepath.Join(dir, "bin", "npm"), []byte(fixture), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			calls := filepath.Join(dir, "calls")
-			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", step.Run)
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"CALLS="+calls, "FAILURE="+failure, "PLAYWRIGHT_JSON_OUTPUT_NAME=")
-			output, err := cmd.CombinedOutput()
-			if (err != nil) != (failure != "") {
-				t.Fatalf("chat failure=%q: %v\n%s", failure, err, output)
-			}
-			data, err := os.ReadFile(calls)
-			if err != nil {
-				t.Fatal(err)
-			}
-			expected := []string{"test:private-chat|none", "test:chat|test-results/chat-report.json",
-				"test:chat-unavailable|test-results/chat-unavailable-report.json"}
-			for i, line := range expected {
-				if strings.HasPrefix(line, failure+"|") && failure != "" {
-					expected = expected[:i+1]
-					break
-				}
-			}
-			if string(data) != strings.Join(expected, "\n")+"\n" {
-				t.Fatalf("wrong chat commands/report identities after failure=%q:\n%s", failure, data)
-			}
-		})
-	}
 }
 
 func testSiteFilterSelection(t *testing.T, source []byte) {

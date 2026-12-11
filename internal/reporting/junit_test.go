@@ -106,7 +106,7 @@ func TestConvertToJUnit_PassedTestCase(t *testing.T) {
 	suites := ConvertToJUnit(outcome)
 	tc := suites.TestSuites[0].TestCases[0]
 
-	assert.Equal(t, "explain-function", tc.Name)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=task-1", tc.Name)
 	assert.Equal(t, "code-explainer", tc.Classname)
 	assert.InDelta(t, 1.0, tc.Time, 0.01)
 	assert.Nil(t, tc.Failure)
@@ -118,7 +118,7 @@ func TestConvertToJUnit_FailedTestCase(t *testing.T) {
 	suites := ConvertToJUnit(outcome)
 	tc := suites.TestSuites[0].TestCases[1]
 
-	assert.Equal(t, "explain-class", tc.Name)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=task-2", tc.Name)
 	require.NotNil(t, tc.Failure)
 	assert.Equal(t, "GraderFailure", tc.Failure.Type)
 	assert.Contains(t, tc.Failure.Message, "score=0.40")
@@ -267,4 +267,179 @@ func TestConvertToJUnit_DurationFromRuns(t *testing.T) {
 	tc := suites.TestSuites[0].TestCases[0]
 	// Average of 1000ms and 3000ms = 2000ms = 2.0s
 	assert.InDelta(t, 2.0, tc.Time, 0.01)
+}
+
+func TestConvertToJUnitOutcomes_AggregatesAndQualifiesRequestedModels(t *testing.T) {
+	first := newTestOutcome()
+	second := newTestOutcome()
+	second.RunID = "run-2"
+	second.Setup.ModelID = "model/b + unicode-雪"
+	second.Timestamp = first.Timestamp.Add(time.Minute)
+	second.Digest.DurationMs = 1500
+	second.Digest.TotalTests = 3
+	second.Digest.Failed = 0
+	second.Digest.Succeeded = 3
+	second.TestOutcomes[1].Status = models.StatusPassed
+	second.TestOutcomes[1].Runs[0].Status = models.StatusPassed
+	second.TestOutcomes[1].Runs[0].Validations["text"] = models.GraderResults{
+		Name: "text", Type: "text", Score: 1, Passed: true, Feedback: "ok",
+	}
+
+	report, usedFallback := ConvertToJUnitOutcomes([]JUnitOutcome{
+		{Outcome: first, RequestedModelCount: 2},
+		{Outcome: second, RequestedModelCount: 2},
+	})
+
+	assert.False(t, usedFallback)
+	assert.Equal(t, 6, report.Tests)
+	assert.Equal(t, 1, report.Failures)
+	assert.Zero(t, report.Errors)
+	assert.InDelta(t, 5, report.Time, 0.001)
+	require.Len(t, report.TestSuites, 2)
+	assert.Equal(t, "Code Explainer Eval [model=gpt-4o]", report.TestSuites[0].Name)
+	assert.Equal(t, "Code Explainer Eval [model=model%2Fb+%2B+unicode-%E9%9B%AA]", report.TestSuites[1].Name)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;model=gpt-4o;task=task-1", report.TestSuites[0].TestCases[0].Name)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;model=model%2Fb+%2B+unicode-%E9%9B%AA;task=task-1", report.TestSuites[1].TestCases[0].Name)
+	assert.NotNil(t, report.TestSuites[0].TestCases[1].Failure)
+	assert.Nil(t, report.TestSuites[1].TestCases[1].Failure)
+}
+
+func TestConvertToJUnitOutcomes_StableCollisionFallbacks(t *testing.T) {
+	first := newTestOutcome()
+	first.TestOutcomes = []models.TestOutcome{
+		{TestID: "same", DisplayName: "Duplicate label", Status: models.StatusPassed},
+		{TestID: "same", DisplayName: "Duplicate label", Status: models.StatusPassed},
+		{TestID: "", DisplayName: "Legacy duplicate", Status: models.StatusSkipped},
+		{TestID: "", DisplayName: "Legacy other", Status: models.StatusSkipped},
+	}
+	first.Digest.TotalTests = 4
+	first.Digest.Failed = 0
+	first.Digest.Succeeded = 2
+	first.Digest.Skipped = 2
+
+	second := newTestOutcome()
+	second.TestOutcomes = []models.TestOutcome{
+		{TestID: "same", DisplayName: "Duplicate label renamed", Status: models.StatusPassed},
+	}
+	second.Digest.TotalTests = 1
+	second.Digest.Failed = 0
+	second.Digest.Succeeded = 1
+
+	report, usedFallback := ConvertToJUnitOutcomes([]JUnitOutcome{{Outcome: first}, {Outcome: second}})
+
+	assert.True(t, usedFallback)
+	require.Len(t, report.TestSuites, 2)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=same;occurrence=1;suite=1", report.TestSuites[0].TestCases[0].Name)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=same;occurrence=2;suite=1", report.TestSuites[0].TestCases[1].Name)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=;occurrence=1;suite=1", report.TestSuites[0].TestCases[2].Name)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=;occurrence=2;suite=1", report.TestSuites[0].TestCases[3].Name)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=same;suite=2", report.TestSuites[1].TestCases[0].Name)
+
+	renamed := *first
+	renamed.TestOutcomes = append([]models.TestOutcome(nil), first.TestOutcomes...)
+	renamed.TestOutcomes[0].DisplayName = "cosmetic change"
+	renamedReport, _ := ConvertToJUnitOutcomes([]JUnitOutcome{{Outcome: &renamed}, {Outcome: second}})
+	assert.Equal(t, report.TestSuites[0].TestCases[0].Name, renamedReport.TestSuites[0].TestCases[0].Name)
+}
+
+func TestConvertToJUnitOutcomes_DifferentSingleModelsUseEmittedNamespaceForCollisions(t *testing.T) {
+	first := newTestOutcome()
+	first.Setup.ModelID = "configured-model-a"
+	second := newTestOutcome()
+	second.RunID = "run-2"
+	second.Setup.ModelID = "configured-model-b"
+
+	report, usedFallback := ConvertToJUnitOutcomes([]JUnitOutcome{
+		{Outcome: first, RequestedModelCount: 1},
+		{Outcome: second, RequestedModelCount: 1},
+	})
+
+	assert.True(t, usedFallback)
+	require.Len(t, report.TestSuites, 2)
+	assert.Equal(t, "configured-model-a", report.TestSuites[0].Properties[1].Value)
+	assert.Equal(t, "configured-model-b", report.TestSuites[1].Properties[1].Value)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=task-1;suite=1",
+		report.TestSuites[0].TestCases[0].Name)
+	assert.Equal(t, "eval=Code+Explainer+Eval;skill=code-explainer;task=task-1;suite=2",
+		report.TestSuites[1].TestCases[0].Name)
+	assert.NotContains(t, report.TestSuites[0].TestCases[0].Name, "model=")
+	assert.NotContains(t, report.TestSuites[1].TestCases[0].Name, "model=")
+}
+
+func TestConvertToJUnitOutcomes_ClassnameAndIdentityScope(t *testing.T) {
+	skill := newTestOutcome()
+	scenario := newTestOutcome()
+	scenario.SkillTested = ""
+	scenario.BenchName = "Scenario Eval"
+	legacy := newTestOutcome()
+	legacy.SkillTested = ""
+	legacy.BenchName = ""
+
+	report, _ := ConvertToJUnitOutcomes([]JUnitOutcome{{Outcome: skill}, {Outcome: scenario}, {Outcome: legacy}})
+
+	assert.Equal(t, "code-explainer", report.TestSuites[0].TestCases[0].Classname)
+	assert.Equal(t, "Scenario Eval", report.TestSuites[1].TestCases[0].Classname)
+	assert.Equal(t, "waza", report.TestSuites[2].TestCases[0].Classname)
+	assert.NotEqual(t, report.TestSuites[0].TestCases[0].Name, report.TestSuites[1].TestCases[0].Name)
+}
+
+func TestConvertToJUnitOutcomes_QueryEscapesIdentityDelimiters(t *testing.T) {
+	outcome := newTestOutcome()
+	outcome.BenchName = "eval;task=fake"
+	outcome.SkillTested = "skill;model=fake"
+	outcome.Setup.ModelID = "model;task=fake"
+	outcome.TestOutcomes = outcome.TestOutcomes[:1]
+	outcome.TestOutcomes[0].TestID = "task;occurrence=9 & 雪"
+	outcome.Digest.TotalTests = 1
+	outcome.Digest.Failed = 0
+	outcome.Digest.Succeeded = 1
+
+	report, usedFallback := ConvertToJUnitOutcomes([]JUnitOutcome{{
+		Outcome:             outcome,
+		RequestedModelCount: 2,
+	}})
+	require.Len(t, report.TestSuites, 1)
+	name := report.TestSuites[0].TestCases[0].Name
+	assert.False(t, usedFallback)
+	assert.Equal(t, "eval=eval%3Btask%3Dfake;skill=skill%3Bmodel%3Dfake;model=model%3Btask%3Dfake;task=task%3Boccurrence%3D9+%26+%E9%9B%AA", name)
+	assert.NotContains(t, name, ";occurrence=")
+	assert.NotContains(t, name, ";suite=")
+}
+
+func TestConvertToJUnit_SingleOutcomePreservesNonIdentityContract(t *testing.T) {
+	outcome := newTestOutcome()
+	report := ConvertToJUnit(outcome)
+	require.Len(t, report.TestSuites, 1)
+	suite := report.TestSuites[0]
+
+	assert.Equal(t, 3, report.Tests)
+	assert.Equal(t, 1, report.Failures)
+	assert.Zero(t, report.Errors)
+	assert.InDelta(t, 3.5, report.Time, 0.001)
+	assert.Equal(t, "Code Explainer Eval", suite.Name)
+	assert.Equal(t, 3, suite.Tests)
+	assert.Equal(t, 1, suite.Failures)
+	assert.Zero(t, suite.Errors)
+	assert.Zero(t, suite.Skipped)
+	assert.InDelta(t, 3.5, suite.Time, 0.001)
+	assert.Equal(t, "2025-06-15T12:00:00Z", suite.Timestamp)
+	assert.Equal(t, []JUnitProperty{
+		{Name: "skill", Value: "code-explainer"},
+		{Name: "model", Value: "gpt-4o"},
+		{Name: "engine", Value: "mock"},
+		{Name: "score", Value: "0.7500"},
+	}, suite.Properties)
+	require.Len(t, suite.TestCases, 3)
+	assert.Equal(t, []float64{1, 1.5, 1}, []float64{
+		suite.TestCases[0].Time,
+		suite.TestCases[1].Time,
+		suite.TestCases[2].Time,
+	})
+	assert.Equal(t, "explain-class: score=0.40", suite.TestCases[1].Failure.Message)
+	assert.Equal(t, "[FAIL] text (text): score=0.00 — pattern not found\n", suite.TestCases[1].Failure.Body)
+	assert.Equal(t, []models.TestOutcome{
+		outcome.TestOutcomes[0],
+		outcome.TestOutcomes[1],
+		outcome.TestOutcomes[2],
+	}, outcome.TestOutcomes)
 }

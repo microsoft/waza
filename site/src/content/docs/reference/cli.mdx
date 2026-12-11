@@ -370,6 +370,11 @@ waza run eval.yaml --cache --cache-dir .waza-cache
 # Generate JUnit XML for CI test reporting
 waza run eval.yaml --reporter junit:results.xml
 
+# Aggregate all selected eval/model suites into one fixed-path report
+rm -f results.xml
+waza run --discover ./skills --model model-a --model model-b \
+  --reporter junit:results.xml
+
 # A/B testing: baseline vs skill performance
 waza run eval.yaml --baseline -o results.json
 # Output includes improvement breakdown (quality, tokens, turns, time, completion)
@@ -399,6 +404,22 @@ waza run eval.yaml --keep-workspace -v
 # Auto-file or update a triage issue on failures
 GITHUB_REPOSITORY=microsoft/waza waza run eval.yaml --auto-file-issue
 ```
+
+JUnit publication is invocation-scoped: one suite is emitted for every
+finalized eval/model outcome and root counters are the sums. A multi-model
+suite name includes `[model=<QueryEscape(model)>]`, while testcase names use
+`eval=<escaped>;skill=<escaped>;model=<escaped>;task=<escaped>` (the model
+segment is omitted for a single requested model). Display names remain in
+failure detail, not stable identity. Skill evals retain the skill classname;
+scenario evals use the eval classname.
+
+Completed failures and finalized operational errors remain in the report and
+retain their exit policy. An abort preserves only completed earlier outcomes,
+reports unstarted selections, and does not create placeholder cases. No
+finalized outcome means no new report and an explicit stale-file warning.
+Repeated/empty authored IDs get deterministic occurrence/suite suffixes and a
+warning; keep eval namespaces and task IDs unique for stable CI history. This
+identity migration is a one-time testcase-history reset in v0.42.5.
 
 If session-log writing or closing fails, the command emits a stderr warning
 for each affected session log (one per model in multi-model runs), naming the

@@ -323,7 +323,7 @@ test('runner identity fixtures trigger consumer validation and publication witho
 
 function assertMediaSelection(web, site) {
   assert.match(web, /testIgnore: \[\s*\.\.\.\(process\.env\.WAZA_REFRESH_DOCS_MEDIA === "1"\s*\? \[\]\s*: \["\*\*\/screenshots\.spec\.ts", "\*\*\/release-screenshots\.spec\.ts"\]\),\s*\.\.\.\(process\.env\.WAZA_RELEASE_MEDIA_DIR \? \[\] : \["\*\*\/release-media\.spec\.ts"\]\),\s*\]/);
-  assert.match(site, /testIgnore: \[\s*'chat\.spec\.ts', 'chat-unavailable\.spec\.ts',\s*\.\.\.\(process\.env\.WAZA_REFRESH_DOCS_MEDIA === '1' \? \[\] : \['\*\*\/screenshots\.spec\.ts'\]\),\s*\]/);
+  assert.match(site, /testIgnore: process\.env\.WAZA_REFRESH_DOCS_MEDIA === '1' \? \[\] : \['\*\*\/screenshots\.spec\.ts'\]/);
 }
 
 function evaluateWebPlaywright(source, env) {
@@ -734,7 +734,6 @@ test('source development prerequisites agree with the locked frontend engines', 
     'README.md', 'docs/GUIDE.md', 'site/src/content/docs/getting-started.mdx',
     'site/src/content/docs/quick-start.mdx', 'site/src/content/docs/about.mdx',
     'site/src/content/docs/reference/releases.mdx', 'site/src/content/docs/guides/ci-cd.mdx',
-    'site/src/content/docs/guides/docs-assistant.mdx',
   ]) {
     const text = read(path);
     assert.match(text, /Node(?:\.js)? 22\.23\.4\+/, `${path}: document the shared Node 22 minimum`);

@@ -637,6 +637,47 @@ the artifact step. Treat a missing or incomplete result as a workflow failure,
 including when the CLI itself fails; upload the fresh artifact with `if: always()`
 before re-emitting the evaluation failure.
 
+The same clean-workspace rule applies to fixed-path JUnit reporters:
+
+```yaml
+- name: Run multi-model evaluations
+  id: eval
+  continue-on-error: true
+  run: |
+    rm -f test-results.xml
+    waza run --discover ./skills \
+      --model model-a \
+      --model model-b \
+      --reporter junit:test-results.xml
+
+- name: Upload JUnit
+  if: always()
+  uses: actions/upload-artifact@v4
+  with:
+    name: waza-junit
+    path: test-results.xml
+    if-no-files-found: error
+
+- name: Preserve Waza exit status
+  if: always()
+  run: test "${{ steps.eval.outcome }}" = "success"
+```
+
+Each selected finalized eval/model contributes a suite to the one uploaded
+document. A completed grading failure still appears in its suite; an execution
+abort retains only earlier finalized suites and names unstarted selections on
+stderr. No placeholder passed/skipped cases are generated. If no suite was
+finalized, no new XML is written, so a clean job plus `if-no-files-found: error`
+cannot accidentally publish an old report. Upload failure-safe artifacts first,
+then preserve the Waza step's nonzero outcome.
+
+JUnit testcase names use escaped eval, skill, optional model and task IDs rather
+than display labels. v0.42.5 therefore causes a one-time CI testcase/history
+reset (also for scenario classnames). Stable history depends on unique authored
+eval namespaces and task IDs; legacy collisions get deterministic selection-local
+occurrence/suite suffixes. Report file writes are not transactional, so a write
+failure warns that the destination may be stale or truncated.
+
 Workflow success requires all configured trials and every recorded final and
 checkpoint grader to pass, without grader evaluation errors or failed/stopped
 checkpoints. Contradictory task/run success statuses remain diagnostic evidence,
