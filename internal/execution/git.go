@@ -17,8 +17,11 @@ package execution
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +34,8 @@ import (
 // gitRollbackTimeout bounds cleanup after worktree creation without allowing
 // cancellation of materialization to strand the newly registered checkout.
 const gitRollbackTimeout = 10 * time.Second
+
+const gitWorktreeOwnerMarker = "waza-worktree-owner"
 
 // GitResource represents a materialized git resource that must be cleaned
 // up when the engine shuts down. Implementations are returned from
@@ -153,6 +158,8 @@ type gitWorktree struct {
 	targetIdentity os.FileInfo
 	// adminDir identifies the one metadata directory owned by this worktree.
 	adminDir string
+	// ownerToken binds cleanup to the registration whose metadata this handle created.
+	ownerToken string
 	// metadataRoot bounds adminDir validation to this repository's worktree metadata.
 	metadataRoot string
 	cleaned      bool
@@ -253,15 +260,50 @@ func (g *gitWorktree) recordAdminDir(ctx context.Context) error {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.Contains(rel, string(filepath.Separator)) {
 		return fmt.Errorf("worktree administrative directory %q is not a direct child of %q", adminDir, metadataRoot)
 	}
-	g.adminDir = adminDir
-	g.metadataRoot = metadataRoot
-	info, err := os.Stat(adminDir)
+	return g.recordAdminRegistration(adminDir, metadataRoot)
+}
+
+// recordAdminRegistration records a random ownership marker because filesystem
+// identities can be reused after Git prunes a registration.
+func (g *gitWorktree) recordAdminRegistration(adminDir, metadataRoot string) error {
+	info, err := os.Lstat(adminDir)
 	if err != nil {
 		return fmt.Errorf("checking worktree administrative directory %q: %w", adminDir, err)
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("worktree administrative directory %q is not a directory", adminDir)
 	}
+
+	gitdirPath := filepath.Join(adminDir, "gitdir")
+	gitdirInfo, err := os.Lstat(gitdirPath)
+	if err != nil {
+		return fmt.Errorf("checking worktree administrative backlink %q: %w", gitdirPath, err)
+	}
+	if gitdirInfo.IsDir() {
+		return fmt.Errorf("worktree administrative backlink %q is a directory", gitdirPath)
+	}
+
+	// A 256-bit token makes accidental marker collision negligible while
+	// remaining independent of reusable directory and file identities.
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return fmt.Errorf("generating worktree ownership token: %w", err)
+	}
+	ownerToken := hex.EncodeToString(tokenBytes)
+	markerPath := filepath.Join(adminDir, gitWorktreeOwnerMarker)
+	marker, err := os.OpenFile(markerPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("creating worktree ownership marker %q: %w", markerPath, err)
+	}
+	_, writeErr := marker.WriteString(ownerToken)
+	closeErr := marker.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		return fmt.Errorf("writing worktree ownership marker %q: %w", markerPath, err)
+	}
+
+	g.adminDir = adminDir
+	g.ownerToken = ownerToken
+	g.metadataRoot = metadataRoot
 	return nil
 }
 
@@ -269,6 +311,37 @@ func (g *gitWorktree) Cleanup(ctx context.Context) error {
 	if g == nil || g.cleaned {
 		return nil
 	}
+	if g.adminDir != "" {
+		owns, err := g.ownsAdminRegistration()
+		if err != nil {
+			return err
+		}
+		if !owns {
+			g.cleaned = true
+			return nil
+		}
+		matches, err := g.matchesTargetBacklink()
+		if err != nil {
+			return err
+		}
+		if !matches {
+			g.cleaned = true
+			return nil
+		}
+		targetInfo, err := os.Lstat(g.target)
+		if errors.Is(err, fs.ErrNotExist) {
+			return g.CleanupMetadata(ctx)
+		}
+		if err != nil {
+			return fmt.Errorf("checking git worktree target %q: %w", g.target, err)
+		}
+		if !targetInfo.IsDir() || !os.SameFile(targetInfo, g.targetIdentity) {
+			return g.CleanupMetadata(ctx)
+		}
+	} else if !g.MatchesTarget() {
+		return g.CleanupMetadata(ctx)
+	}
+
 	// --force handles the case where the worktree has uncommitted changes
 	// or git considers the target locked for any reason.
 	if _, err := runGit(ctx, g.sourceDir, "worktree", "remove", "--force", g.target); err != nil {
@@ -289,6 +362,9 @@ func (g *gitWorktree) CleanupAfterWorkspaceRemoval(ctx context.Context) error {
 }
 
 // CleanupMetadata removes only metadata whose backlink still identifies this checkout.
+// The marker check protects pruned-and-recreated registrations without locking
+// adminDir on Windows. A same-UID replacement between verification and removal
+// remains outside portable pathname removal guarantees.
 func (g *gitWorktree) CleanupMetadata(context.Context) error {
 	if g == nil || g.cleaned {
 		return nil
@@ -299,6 +375,14 @@ func (g *gitWorktree) CleanupMetadata(context.Context) error {
 	rel, err := filepath.Rel(g.metadataRoot, g.adminDir)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.Contains(rel, string(filepath.Separator)) {
 		return fmt.Errorf("refusing to unregister git worktree administrative directory %q", g.adminDir)
+	}
+	owns, err := g.ownsAdminRegistration()
+	if err != nil {
+		return err
+	}
+	if !owns {
+		g.cleaned = true
+		return nil
 	}
 	matches, err := g.matchesTargetBacklink()
 	if err != nil {
@@ -315,10 +399,30 @@ func (g *gitWorktree) CleanupMetadata(context.Context) error {
 	return nil
 }
 
+// ownsAdminRegistration verifies the random marker in the Git administrative
+// directory, which remains distinct when Git recreates a pruned registration.
+func (g *gitWorktree) ownsAdminRegistration() (bool, error) {
+	if g.ownerToken == "" {
+		return false, fmt.Errorf("git worktree ownership token was not recorded")
+	}
+	markerPath := filepath.Join(g.adminDir, gitWorktreeOwnerMarker)
+	marker, err := os.ReadFile(markerPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading worktree ownership marker %q: %w", markerPath, err)
+	}
+	return string(marker) == g.ownerToken, nil
+}
+
 // matchesTargetBacklink verifies that reused administrative metadata still
 // refers to the checkout path captured for this resource.
 func (g *gitWorktree) matchesTargetBacklink() (bool, error) {
 	gitdir, err := os.ReadFile(filepath.Join(g.adminDir, "gitdir"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("reading git worktree backlink %q: %w", filepath.Join(g.adminDir, "gitdir"), err)
 	}

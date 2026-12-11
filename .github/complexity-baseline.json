@@ -3159,7 +3159,7 @@
     {
       "file": "internal/orchestration/runner.go",
       "function": "loadContextFixtureResources",
-      "complexity": 28
+      "complexity": 19
     },
     {
       "file": "internal/orchestration/task_selection.go",

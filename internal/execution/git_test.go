@@ -216,6 +216,93 @@ func TestGitWorktreeCleanupMetadataRetainsMismatchedBacklink(t *testing.T) {
 	require.NoError(t, worktree.Cleanup(t.Context()))
 }
 
+func TestGitWorktreeCleanupRetainsReplacedRegistrationWithSameBacklink(t *testing.T) {
+	source := initSourceRepo(t)
+	root := t.TempDir()
+	workspace := filepath.Join(root, "workspace")
+	require.NoError(t, os.Mkdir(workspace, 0o700))
+	resources, err := CloneGitResources(t.Context(), []models.GitResource{{
+		Type: models.GitResourceTypeWorktree, Source: source, Dest: "checkout",
+	}}, workspace)
+	require.NoError(t, err)
+	require.Len(t, resources, 1)
+	worktree, ok := resources[0].(*gitWorktree)
+	require.True(t, ok)
+	originalAdminDir := worktree.adminDir
+	originalBacklink, err := os.ReadFile(filepath.Join(originalAdminDir, "gitdir"))
+	require.NoError(t, err)
+
+	require.NoError(t, os.Rename(workspace, workspace+"-moved"))
+	_, err = runGit(t.Context(), source, "worktree", "prune")
+	require.NoError(t, err)
+	require.NoDirExists(t, originalAdminDir)
+
+	require.NoError(t, os.Mkdir(workspace, 0o700))
+	_, err = runGit(t.Context(), source, "worktree", "add", "--detach", worktree.target)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = runGit(context.Background(), source, "worktree", "remove", "--force", worktree.target)
+	})
+	replacementBacklink, err := os.ReadFile(filepath.Join(originalAdminDir, "gitdir"))
+	require.NoError(t, err)
+	require.Equal(t, string(originalBacklink), string(replacementBacklink))
+
+	require.NoError(t, worktree.CleanupMetadata(t.Context()))
+	require.DirExists(t, originalAdminDir)
+	list, err := runGit(t.Context(), source, "worktree", "list", "--porcelain")
+	require.NoError(t, err)
+	require.Contains(t, list, "worktree "+filepath.ToSlash(worktree.target))
+	status, err := runGit(t.Context(), worktree.target, "status", "--porcelain")
+	require.NoError(t, err)
+	require.Empty(t, status)
+}
+
+func TestGitWorktreeCleanupRetainsRegistrationWithoutOwnedMarker(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		changeMarker func(string) error
+	}{
+		{
+			name: "removed marker",
+			changeMarker: func(path string) error {
+				return os.Remove(path)
+			},
+		},
+		{
+			name: "replacement marker",
+			changeMarker: func(path string) error {
+				return os.WriteFile(path, []byte("replacement"), 0o600)
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := initSourceRepo(t)
+			workspace := t.TempDir()
+			resources, err := CloneGitResources(t.Context(), []models.GitResource{{
+				Type: models.GitResourceTypeWorktree, Source: source, Dest: "checkout",
+			}}, workspace)
+			require.NoError(t, err)
+			require.Len(t, resources, 1)
+			worktree, ok := resources[0].(*gitWorktree)
+			require.True(t, ok)
+			t.Cleanup(func() {
+				_, _ = runGit(context.Background(), source, "worktree", "remove", "--force", worktree.target)
+			})
+
+			require.NoError(t, test.changeMarker(filepath.Join(worktree.adminDir, gitWorktreeOwnerMarker)))
+			require.NoError(t, worktree.Cleanup(t.Context()))
+
+			require.DirExists(t, worktree.adminDir)
+			list, err := runGit(t.Context(), source, "worktree", "list", "--porcelain")
+			require.NoError(t, err)
+			require.Contains(t, list, "worktree "+filepath.ToSlash(worktree.target))
+			status, err := runGit(t.Context(), worktree.target, "status", "--porcelain")
+			require.NoError(t, err)
+			require.Empty(t, status)
+		})
+	}
+}
+
 func TestCloneGitResources_RejectsMissingSource(t *testing.T) {
 	workspace := t.TempDir()
 	_, err := CloneGitResources(context.Background(), []models.GitResource{{

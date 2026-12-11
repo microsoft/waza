@@ -3148,32 +3148,13 @@ func loadContextFixtureResources(tc *models.TestCase, baseDir string, files Requ
 	if fixturePath == "" {
 		return nil, fmt.Errorf("inputs.context.fixture must not be empty")
 	}
-	if filepath.IsAbs(fixturePath) || strings.HasPrefix(fixturePath, "/") || strings.HasPrefix(fixturePath, "\\") || filepath.VolumeName(fixturePath) != "" {
-		return nil, fmt.Errorf("inputs.context.fixture path %q must be relative", fixturePath)
+	cleanFixturePath, fullPath, err := resolveContextFixturePath(baseDir, fixturePath)
+	if err != nil {
+		return nil, err
 	}
-	if containsPathTraversal(fixturePath) {
-		return nil, fmt.Errorf("inputs.context.fixture path %q must not contain path traversal", fixturePath)
-	}
-
-	if baseDir == "" {
-		baseDir = "."
-	}
-
-	cleanFixturePath := filepath.Clean(fixturePath)
-	if cleanFixturePath == "." {
-		return nil, fmt.Errorf("inputs.context.fixture path %q must not refer to the spec directory itself", fixturePath)
-	}
-	fullPath := filepath.Join(baseDir, cleanFixturePath)
 	absBaseDir, err := filepath.Abs(baseDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolving spec directory: %w", err)
-	}
-	absFullPath, err := filepath.Abs(fullPath)
-	if err != nil {
-		return nil, fmt.Errorf("resolving inputs.context.fixture path %q: %w", fixturePath, err)
-	}
-	if absFullPath != absBaseDir && !strings.HasPrefix(absFullPath, absBaseDir+string(filepath.Separator)) {
-		return nil, fmt.Errorf("inputs.context.fixture path %q escapes spec directory", fixturePath)
 	}
 
 	kind, err := files.Kind(fullPath)
@@ -3190,7 +3171,8 @@ func loadContextFixtureResources(tc *models.TestCase, baseDir string, files Requ
 	if err != nil {
 		return nil, fmt.Errorf("resolving symlinks for spec directory: %w", err)
 	}
-	if realFullPath != realBaseDir && !strings.HasPrefix(realFullPath, realBaseDir+string(filepath.Separator)) {
+	withinSpecDir, err := pathIsWithinDirectory(realBaseDir, realFullPath)
+	if err != nil || !withinSpecDir {
 		return nil, fmt.Errorf("inputs.context.fixture path %q escapes spec directory", fixturePath)
 	}
 
@@ -3239,6 +3221,42 @@ func loadContextFixtureResources(tc *models.TestCase, baseDir string, files Requ
 		return resources[i].Path < resources[j].Path
 	})
 	return resources, nil
+}
+
+// resolveContextFixturePath applies the runtime fixture path contract before
+// callers join spec-relative input with the spec directory.
+func resolveContextFixturePath(baseDir, fixturePath string) (string, string, error) {
+	if fixturePath == "" {
+		return "", "", fmt.Errorf("inputs.context.fixture must not be empty")
+	}
+	if filepath.IsAbs(fixturePath) || strings.HasPrefix(fixturePath, "/") || strings.HasPrefix(fixturePath, "\\") || filepath.VolumeName(fixturePath) != "" {
+		return "", "", fmt.Errorf("inputs.context.fixture path %q must be relative", fixturePath)
+	}
+	if containsPathTraversal(fixturePath) {
+		return "", "", fmt.Errorf("inputs.context.fixture path %q must not contain path traversal", fixturePath)
+	}
+
+	if baseDir == "" {
+		baseDir = "."
+	}
+	cleanFixturePath := filepath.Clean(fixturePath)
+	if cleanFixturePath == "." {
+		return "", "", fmt.Errorf("inputs.context.fixture path %q must not refer to the spec directory itself", fixturePath)
+	}
+	fullPath := filepath.Join(baseDir, cleanFixturePath)
+	absBaseDir, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", "", fmt.Errorf("resolving spec directory: %w", err)
+	}
+	absFullPath, err := filepath.Abs(fullPath)
+	if err != nil {
+		return "", "", fmt.Errorf("resolving inputs.context.fixture path %q: %w", fixturePath, err)
+	}
+	rel, err := filepath.Rel(absBaseDir, absFullPath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", "", fmt.Errorf("inputs.context.fixture path %q escapes spec directory", fixturePath)
+	}
+	return cleanFixturePath, fullPath, nil
 }
 
 func (r *EvalRunner) loadInstructionFiles(tc *models.TestCase) ([]execution.InstructionFile, []execution.ResourceFile, error) {
@@ -3325,6 +3343,16 @@ func containsPathTraversal(path string) bool {
 		}
 	}
 	return false
+}
+
+// pathIsWithinDirectory applies native-relative path semantics so filesystem
+// roots do not require special separator handling.
+func pathIsWithinDirectory(directory, candidate string) (bool, error) {
+	rel, err := filepath.Rel(directory, candidate)
+	if err != nil {
+		return false, err
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)), nil
 }
 
 // convertMCPServers converts the eval YAML mcp_servers config (map[string]any)

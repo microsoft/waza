@@ -63,12 +63,15 @@ func validateTaskWorkspacePlacement(workspaceRoot, specDir string, task *models.
 		}
 	}
 	fixture, ok := task.Stimulus.Metadata["fixture"].(string)
-	if !ok || fixture == "" {
+	if !ok {
 		return nil
 	}
-	path := filepath.Join(specDir, fixture)
+	_, path, err := resolveContextFixturePath(specDir, fixture)
+	if err != nil {
+		return err
+	}
 	info, err := os.Stat(path)
-	if err != nil || !info.IsDir() {
+	if err == nil && !info.IsDir() {
 		return nil
 	}
 	return ValidateWorkspaceRootOverlap(workspaceRoot, path)
