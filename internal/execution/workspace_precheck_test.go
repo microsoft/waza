@@ -497,7 +497,12 @@ func TestPrecheckCleanupFailureIsReportedAndPreservesOwnedResidue(t *testing.T) 
 	failing := &precheckCleanupResource{workspace: dir, err: errors.New("injected cleanup failure")}
 	other := &precheckCleanupResource{workspace: sibling}
 	engine := NewCopilotEngineBuilder("actor-model", nil).Build()
-	engine.workspaces = []string{dir, sibling}
+	ownedDir := testOwnedWorkspace(t, dir)
+	ownedSibling := testOwnedWorkspace(t, sibling)
+	t.Cleanup(func() {
+		_ = ownedSibling.Preserve()
+	})
+	engine.workspaces = []*ownedWorkspace{ownedDir, ownedSibling}
 	engine.gitResources = []GitResource{failing, other}
 	cause := captureLimitError(models.CaptureFileBytes, 3, `file "large" exceeds limit`)
 	resp := engine.precheckFailureResponse(t.Context(), dir, []GitResource{failing}, "actor-model", time.Now(), cause)
@@ -510,7 +515,7 @@ func TestPrecheckCleanupFailureIsReportedAndPreservesOwnedResidue(t *testing.T) 
 	require.Zero(t, other.calls)
 	require.DirExists(t, dir)
 	require.DirExists(t, sibling)
-	require.Equal(t, []string{sibling}, engine.workspaces)
+	require.Equal(t, []*ownedWorkspace{ownedSibling}, engine.workspaces)
 	require.Equal(t, []GitResource{other}, engine.gitResources)
 }
 

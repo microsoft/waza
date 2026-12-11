@@ -481,12 +481,24 @@ func admitIsolationSpecs(specPaths []string) error {
 		return nil
 	}
 	for _, path := range specPaths {
+		inspectedSpec, inspectErr := models.InspectEvalSpecForAdmission(path)
+		if inspectErr != nil {
+			return recordPreModelRunAbort(
+				fmt.Errorf("failed to inspect spec: %w", inspectErr),
+				skillSpecPath{evalSpecPath: path},
+				inspectedSpec,
+			)
+		}
 		spec, err := models.LoadEvalSpec(path)
 		if err != nil {
-			return fmt.Errorf("failed to load spec: %w", err)
+			return recordPreModelRunAbort(
+				fmt.Errorf("failed to load spec: %w", err),
+				skillSpecPath{evalSpecPath: path},
+				inspectedSpec,
+			)
 		}
 		if err := checkSpecIsolation(spec); err != nil {
-			return err
+			return recordPreModelRunAbort(err, skillSpecPath{evalSpecPath: path}, inspectedSpec)
 		}
 	}
 	if pending := pendingIsolationReport; pending != nil {

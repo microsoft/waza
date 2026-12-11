@@ -16,6 +16,7 @@ import (
 	"github.com/microsoft/waza/internal/executionisolation"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -133,7 +134,7 @@ func TestRunRejectsUnavailableIsolationBeforeExecution(t *testing.T) {
 	require.ErrorContains(t, cmd.Execute(), "--isolation-report requires")
 }
 
-func TestRunWorkspaceAdmissionUsesOfflineSpecLoading(t *testing.T) {
+func TestRunWorkspaceAdmissionDefersSpecGraderLoading(t *testing.T) {
 	resetRunGlobals()
 	t.Cleanup(resetRunGlobals)
 	specPath := createTestSpec(t, "mock")
@@ -165,12 +166,163 @@ graders:
 	cmd.SetErr(io.Discard)
 	cmd.SetArgs([]string{"run", specPath, "--workspace-root", root})
 	err = cmd.Execute()
-	require.ErrorContains(t, err, "external schema references are unavailable offline")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "external schema references are unavailable offline")
 	require.False(t, probed)
 	require.NoDirExists(t, root)
 }
 
-func TestRunWorkspaceAdmissionUsesOfflineTaskLoading(t *testing.T) {
+func TestRunIsolationRejectsEngineOverrideWithCommandMocksBeforeProbe(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createTestSpec(t, "copilot-sdk")
+	spec, err := os.ReadFile(specPath)
+	require.NoError(t, err)
+	spec = append([]byte("schemaVersion: \"1.3\"\n"), spec...)
+	spec = append(spec, []byte(`
+command_mocks:
+  - name: az
+    responses:
+      - args: []
+        stdout: "{}"
+`)...)
+	require.NoError(t, os.WriteFile(specPath, spec, 0o644))
+	request := writeIsolationFile(t, filepath.Dir(specPath), "request.json",
+		`{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`)
+	probed := false
+	previousProviders := isolationProviders
+	isolationProviders = func(*executionisolation.HostDeclaration, string) []executionisolation.Provider {
+		probed = true
+		return nil
+	}
+	t.Cleanup(func() { isolationProviders = previousProviders })
+
+	cmd := newRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{
+		"run", specPath, "--engine", "mock", "--isolation-request", request,
+		"--output", filepath.Join(filepath.Dir(specPath), "results.json"),
+		"--isolation-report", filepath.Join(filepath.Dir(specPath), "isolation.json"),
+	})
+	err = cmd.Execute()
+	require.ErrorContains(t, err, "command_mocks requires executor copilot-sdk")
+	require.False(t, probed)
+	require.NoFileExists(t, filepath.Join(filepath.Dir(specPath), "results.json"))
+	require.NoFileExists(t, filepath.Join(filepath.Dir(specPath), "isolation.json"))
+}
+
+func TestRunIsolationRejectsPromptGraderReasoningEffortBeforeProbeOrReport(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createTestSpec(t, "copilot-sdk")
+	spec, err := os.ReadFile(specPath)
+	require.NoError(t, err)
+	spec = append(spec, []byte(`
+graders:
+  - name: judge
+    type: prompt
+    config:
+      prompt: grade
+      reasoning_effort: medium
+`)...)
+	require.NoError(t, os.WriteFile(specPath, spec, 0o644))
+	dir := filepath.Dir(specPath)
+	request := writeIsolationFile(t, dir, "request.json",
+		`{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`)
+	probed := false
+	previousProviders := isolationProviders
+	isolationProviders = func(*executionisolation.HostDeclaration, string) []executionisolation.Provider {
+		probed = true
+		return nil
+	}
+	t.Cleanup(func() { isolationProviders = previousProviders })
+
+	cmd := newRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{
+		"run", specPath, "--engine", "mock", "--isolation-request", request,
+		"--output", filepath.Join(dir, "results.json"),
+		"--isolation-report", filepath.Join(dir, "isolation.json"),
+	})
+	err = cmd.Execute()
+	require.ErrorContains(t, err, "prompt grader \"judge\": reasoning_effort requires executor copilot-sdk")
+	require.False(t, probed)
+	require.NoFileExists(t, filepath.Join(dir, "results.json"))
+	require.NoFileExists(t, filepath.Join(dir, "isolation.json"))
+}
+
+func TestRunIsolationDeferredGraderErrorReportsJUnitAbortAndModels(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createTestSpec(t, "mock")
+	spec, err := os.ReadFile(specPath)
+	require.NoError(t, err)
+	spec = append(spec, []byte(`
+graders:
+  - name: invalid
+    type: tool_constraint
+    config:
+      allow_only: not-a-list
+`)...)
+	require.NoError(t, os.WriteFile(specPath, spec, 0o644))
+	dir := filepath.Dir(specPath)
+	request := writeIsolationFile(t, dir, "request.json",
+		`{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`)
+	junitPath := filepath.Join(dir, "results.xml")
+	var stderr bytes.Buffer
+
+	cmd := newRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{
+		"run", specPath, "--isolation-request", request,
+		"--model", "model-a", "--model", "model-b",
+		"--reporter", "junit:" + junitPath,
+	})
+	err = cmd.Execute()
+	require.Error(t, err)
+	require.Contains(t, stderr.String(), "JUnit XML is incomplete because test-eval aborted")
+	require.Contains(t, stderr.String(), "unstarted selections: test-eval / model=model-a, test-eval / model=model-b")
+	require.NoFileExists(t, junitPath)
+}
+
+func TestRunIsolationRequestDefersLocalGraderSchemaValidationUntilAdmission(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createTestSpec(t, "mock")
+	dir := filepath.Dir(specPath)
+	schemaPath := filepath.Join(dir, "arguments.schema.json")
+	require.NoError(t, os.WriteFile(schemaPath, []byte(`{"type":"object"}`), 0o600))
+	spec, err := os.ReadFile(specPath)
+	require.NoError(t, err)
+	spec = append(spec, []byte(`
+graders:
+  - name: arguments
+    type: tool_constraint
+    config:
+      allow_only:
+        - tool: read
+          args:
+            value:
+              json_schema: {$ref: '`+testutil.FileURL(schemaPath)+`'}
+`)...)
+	require.NoError(t, os.WriteFile(specPath, spec, 0o600))
+	request := writeIsolationFile(t, dir, "request.json",
+		`{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`)
+	output := filepath.Join(dir, "results.json")
+
+	cmd := newRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"run", specPath, "--isolation-request", request, "--output", output})
+	err = cmd.Execute()
+	require.NoError(t, err)
+	require.FileExists(t, output)
+}
+
+func TestRunWorkspaceAdmissionDefersTaskLoading(t *testing.T) {
 	resetRunGlobals()
 	t.Cleanup(resetRunGlobals)
 	specPath := createTestSpec(t, "mock")
@@ -203,7 +355,8 @@ graders:
 	cmd.SetErr(io.Discard)
 	cmd.SetArgs([]string{"run", specPath, "--workspace-root", root})
 	err := cmd.Execute()
-	require.ErrorContains(t, err, "external schema references are unavailable offline")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "external schema references are unavailable offline")
 	require.False(t, probed)
 	require.NoDirExists(t, root)
 }

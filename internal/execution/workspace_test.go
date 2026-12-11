@@ -135,6 +135,25 @@ type executionWorkspaceOwner interface {
 	Shutdown(context.Context) error
 }
 
+func testOwnedWorkspace(t *testing.T, path string) *ownedWorkspace {
+	t.Helper()
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	require.NoError(t, err)
+	parentIdentity, err := parent.Stat(".")
+	require.NoError(t, err)
+	root, err := parent.OpenRoot(filepath.Base(path))
+	require.NoError(t, err)
+	identity, err := root.Stat(".")
+	require.NoError(t, err)
+	require.NoError(t, root.Close())
+	t.Cleanup(func() {
+		_ = parent.Close()
+	})
+	return &ownedWorkspace{
+		path: path, name: filepath.Base(path), parent: &ownedWorkspaceParent{path: filepath.Dir(path), root: parent, identity: parentIdentity, refs: 1}, identity: identity,
+	}
+}
+
 func TestEnginesPreservePrivateWorkspaceWhenRequested(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -168,6 +187,343 @@ func TestEnginesPreservePrivateWorkspaceWhenRequested(t *testing.T) {
 			require.NoError(t, engine.Shutdown(t.Context()))
 			require.DirExists(t, child)
 			require.DirExists(t, root)
+		})
+	}
+}
+
+func TestOwnedWorkspaceCleanupSurvivesRenamedRootReplacement(t *testing.T) {
+	for _, mode := range []string{"copilot shutdown", "mock shutdown", "mock previous workspace"} {
+		t.Run(mode, func(t *testing.T) {
+			parent := t.TempDir()
+			root := filepath.Join(parent, "root-a")
+			require.NoError(t, os.Mkdir(root, 0o755))
+
+			var cleanup func(context.Context) error
+			var allocated string
+			switch mode {
+			case "copilot shutdown":
+				engine := &CopilotEngine{workspaceRoot: root}
+				var err error
+				allocated, _, err = engine.setupWorkspace(t.Context(), nil, nil)
+				require.NoError(t, err)
+				cleanup = engine.Shutdown
+			default:
+				engine := NewMockEngine("mock")
+				engine.SetWorkspaceRoot(root)
+				require.NoError(t, engine.Initialize(t.Context()))
+				response, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "initial"})
+				require.NoError(t, err)
+				allocated = response.WorkspaceDir
+				if mode == "mock shutdown" {
+					cleanup = engine.Shutdown
+				} else {
+					cleanup = func(ctx context.Context) error {
+						_, err := engine.Execute(ctx, &ExecutionRequest{Message: "independent"})
+						if err != nil {
+							return err
+						}
+						return engine.Shutdown(ctx)
+					}
+				}
+			}
+
+			name := filepath.Base(allocated)
+			movedRoot := root + "-moved"
+			if runtime.GOOS == "windows" {
+				require.Error(t, os.Rename(root, movedRoot))
+				require.NoError(t, cleanup(t.Context()))
+				require.NoError(t, os.Rename(root, movedRoot))
+				require.DirExists(t, movedRoot)
+				return
+			}
+			require.NoError(t, os.Rename(root, movedRoot))
+			require.NoError(t, os.Mkdir(root, 0o755))
+			replacement := filepath.Join(root, name)
+			require.NoError(t, os.Mkdir(replacement, 0o700))
+			sentinel := filepath.Join(replacement, "sentinel.txt")
+			require.NoError(t, os.WriteFile(sentinel, []byte("replacement"), 0o600))
+
+			require.NoError(t, cleanup(t.Context()))
+			require.NoDirExists(t, filepath.Join(movedRoot, name))
+			require.DirExists(t, replacement)
+			require.FileExists(t, sentinel)
+		})
+	}
+}
+
+func TestOwnedWorkspaceParentPoolUsesOneHandleForManyAllocations(t *testing.T) {
+	root := t.TempDir()
+	var pool workspaceParentPool
+	workspaces := make([]*ownedWorkspace, 64)
+	for i := range workspaces {
+		workspace, err := allocateOwnedWorkspace(&pool, root, "trial-")
+		require.NoError(t, err)
+		workspaces[i] = workspace
+	}
+	require.Len(t, pool.parents, 1)
+	parent := workspaces[0].parent
+	for _, workspace := range workspaces[1:] {
+		require.Same(t, parent, workspace.parent)
+	}
+	for _, workspace := range workspaces {
+		require.NoError(t, workspace.Cleanup())
+	}
+	require.NoError(t, pool.Close())
+}
+
+func TestOwnedWorkspaceParentPoolRefreshesAfterRootReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows holds the open parent directory during rename")
+	}
+	base := t.TempDir()
+	root := filepath.Join(base, "custom")
+	require.NoError(t, os.Mkdir(root, 0o700))
+	var pool workspaceParentPool
+
+	first, err := allocateOwnedWorkspace(&pool, root, "trial-")
+	require.NoError(t, err)
+	require.NoError(t, setupWorkspaceResources(first.Path(), []ResourceFile{{Path: "first.txt", Content: []byte("first")}}))
+	originalParent := first.parent
+	moved := root + "-original"
+	require.NoError(t, os.Rename(root, moved))
+	require.NoError(t, os.Mkdir(root, 0o700))
+
+	second, err := allocateOwnedWorkspace(&pool, root, "trial-")
+	require.NoError(t, err)
+	require.NotSame(t, originalParent, second.parent)
+	require.NoError(t, setupWorkspaceResources(second.Path(), []ResourceFile{{Path: "second.txt", Content: []byte("second")}}))
+	require.FileExists(t, filepath.Join(root, second.name, "second.txt"))
+	require.NoFileExists(t, filepath.Join(moved, second.name, "second.txt"))
+
+	require.NoError(t, first.Cleanup())
+	require.NoError(t, second.Cleanup())
+	require.DirExists(t, moved)
+	require.DirExists(t, root)
+	movedEntries, err := os.ReadDir(moved)
+	require.NoError(t, err)
+	require.Empty(t, movedEntries)
+	rootEntries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	require.Empty(t, rootEntries)
+	require.NoError(t, pool.Close())
+	_, err = pool.get(root)
+	require.ErrorIs(t, err, errWorkspaceParentPoolAlreadyClosed)
+}
+
+func TestMockEngineRetainsOnlyRetryableWorkspaceCleanupFailures(t *testing.T) {
+	engine := NewMockEngine("mock")
+	root := filepath.Join(t.TempDir(), "root")
+	engine.SetWorkspaceRoot(root)
+	require.NoError(t, engine.Initialize(t.Context()))
+	response, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "retry"})
+	require.NoError(t, err)
+	workspace := engine.ownedWorkspaces[response.WorkspaceDir]
+	require.NotNil(t, workspace)
+
+	closedRoot := workspace.parent.root
+	workspace.parent.mu.Lock()
+	require.NoError(t, closedRoot.Close())
+	workspace.parent.mu.Unlock()
+	err = engine.Shutdown(t.Context())
+	require.Error(t, err)
+	require.Contains(t, engine.ownedWorkspaces, response.WorkspaceDir)
+	require.NotNil(t, workspace.parent)
+
+	workspace.parent.mu.Lock()
+	workspace.parent.root, err = os.OpenRoot(workspace.parent.path)
+	workspace.parent.mu.Unlock()
+	require.NoError(t, err)
+	require.NoError(t, engine.Shutdown(t.Context()))
+	require.Empty(t, engine.ownedWorkspaces)
+	require.NoDirExists(t, response.WorkspaceDir)
+
+	require.NoError(t, engine.Initialize(t.Context()))
+	response, err = engine.Execute(t.Context(), &ExecutionRequest{Message: "mismatch"})
+	require.NoError(t, err)
+	require.Contains(t, engine.ownedWorkspaces, response.WorkspaceDir)
+	require.NoError(t, os.Rename(response.WorkspaceDir, response.WorkspaceDir+"-moved"))
+	require.NoError(t, os.Mkdir(response.WorkspaceDir, 0o700))
+	err = engine.Shutdown(t.Context())
+	require.ErrorIs(t, err, errWorkspaceOwnershipMismatch)
+	require.Empty(t, engine.ownedWorkspaces)
+	require.DirExists(t, response.WorkspaceDir)
+}
+
+func TestMockEngineRejectsReplacementFileDuringCleanup(t *testing.T) {
+	engine := NewMockEngine("mock")
+	require.NoError(t, engine.Initialize(t.Context()))
+	response, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "replace"})
+	require.NoError(t, err)
+	workspace := engine.ownedWorkspaces[response.WorkspaceDir]
+	require.NotNil(t, workspace)
+	parent := workspace.parent
+
+	require.NoError(t, os.RemoveAll(response.WorkspaceDir))
+	require.NoError(t, os.WriteFile(response.WorkspaceDir, []byte("replacement"), 0o600))
+
+	err = engine.Shutdown(t.Context())
+	require.ErrorIs(t, err, errWorkspaceOwnershipMismatch)
+	require.FileExists(t, response.WorkspaceDir)
+	content, readErr := os.ReadFile(response.WorkspaceDir)
+	require.NoError(t, readErr)
+	require.Equal(t, []byte("replacement"), content)
+	parent.mu.RLock()
+	require.Nil(t, parent.root)
+	parent.mu.RUnlock()
+}
+
+func TestWorkspaceGitCleanupDoesNotRemoveReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows holds the open parent directory during rename")
+	}
+	for _, engineName := range []string{"copilot", "mock"} {
+		t.Run(engineName, func(t *testing.T) {
+			repo := precheckSourceRepo(t)
+			unrelated := filepath.Join(t.TempDir(), "unrelated")
+			runOrFail(t, repo, "git", "worktree", "add", "--detach", unrelated)
+			root := filepath.Join(t.TempDir(), "workspaces")
+			require.NoError(t, os.Mkdir(root, 0o700))
+			resource := []models.GitResource{{
+				Type: models.GitResourceTypeWorktree, Source: repo, Dest: "checkout",
+			}}
+
+			var workspace string
+			var shutdown func(context.Context) error
+			if engineName == "copilot" {
+				engine := &CopilotEngine{workspaceRoot: root}
+				allocated, _, err := engine.setupWorkspace(t.Context(), nil, resource)
+				require.NoError(t, err)
+				workspace = allocated
+				shutdown = engine.Shutdown
+			} else {
+				engine := NewMockEngine("mock")
+				engine.SetWorkspaceRoot(root)
+				require.NoError(t, engine.Initialize(t.Context()))
+				response, err := engine.Execute(t.Context(), &ExecutionRequest{
+					Message: "run", GitResources: resource,
+				})
+				require.NoError(t, err)
+				workspace = response.WorkspaceDir
+				shutdown = engine.Shutdown
+			}
+
+			movedRoot := root + "-original"
+			require.NoError(t, os.Rename(root, movedRoot))
+			originalWorkspace := filepath.Join(movedRoot, filepath.Base(workspace))
+			replacementWorkspace := filepath.Join(root, filepath.Base(workspace))
+			require.NoError(t, os.MkdirAll(replacementWorkspace, 0o700))
+			require.NoError(t, os.CopyFS(replacementWorkspace, os.DirFS(originalWorkspace)))
+			sentinel := filepath.Join(replacementWorkspace, "checkout", "replacement-only.txt")
+			require.NoError(t, os.WriteFile(sentinel, []byte("replacement"), 0o600))
+
+			require.NoError(t, shutdown(t.Context()))
+			require.NoDirExists(t, originalWorkspace)
+			require.DirExists(t, filepath.Join(replacementWorkspace, "checkout"))
+			require.FileExists(t, sentinel)
+			require.DirExists(t, unrelated)
+			output, err := runGit(t.Context(), repo, "worktree", "list", "--porcelain")
+			require.NoError(t, err)
+			require.Contains(t, output, unrelated)
+		})
+	}
+}
+
+func TestWorkspaceGitKeepAndRollbackDoNotRemoveReplacementOrUnrelatedWorktree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows holds the open parent directory during rename")
+	}
+	for _, mode := range []string{"keep", "rollback"} {
+		t.Run(mode, func(t *testing.T) {
+			repo := precheckSourceRepo(t)
+			unrelated := filepath.Join(t.TempDir(), "unrelated")
+			runOrFail(t, repo, "git", "worktree", "add", "--detach", unrelated)
+			root := filepath.Join(t.TempDir(), "workspaces")
+			require.NoError(t, os.Mkdir(root, 0o700))
+			resource := []models.GitResource{{
+				Type: models.GitResourceTypeWorktree, Source: repo, Dest: "checkout",
+			}}
+			engine := &CopilotEngine{workspaceRoot: root, keepWorkspace: mode == "keep"}
+
+			workspacePath, resources, err := engine.setupWorkspace(t.Context(), nil, resource)
+			require.NoError(t, err)
+			workspace := engine.workspaces[0]
+			movedRoot := root + "-original"
+			require.NoError(t, os.Rename(root, movedRoot))
+			originalWorkspace := filepath.Join(movedRoot, filepath.Base(workspacePath))
+			replacementWorkspace := filepath.Join(root, filepath.Base(workspacePath))
+			require.NoError(t, os.MkdirAll(replacementWorkspace, 0o700))
+			require.NoError(t, os.CopyFS(replacementWorkspace, os.DirFS(originalWorkspace)))
+			sentinel := filepath.Join(replacementWorkspace, "checkout", "replacement-only.txt")
+			require.NoError(t, os.WriteFile(sentinel, []byte("replacement"), 0o600))
+
+			if mode == "keep" {
+				require.NoError(t, engine.Shutdown(t.Context()))
+			} else {
+				require.NoError(t, engine.cleanupWorkspaceAndGitResources(t.Context(), workspace, resources))
+				require.NoError(t, engine.Shutdown(t.Context()))
+			}
+			require.FileExists(t, sentinel)
+			require.DirExists(t, unrelated)
+			output, err := runGit(t.Context(), repo, "worktree", "list", "--porcelain")
+			require.NoError(t, err)
+			require.Contains(t, output, unrelated)
+		})
+	}
+}
+
+func TestWorkspaceGitKeepDoesNotRemoveReplacedCheckout(t *testing.T) {
+	repo := precheckSourceRepo(t)
+	root := filepath.Join(t.TempDir(), "workspaces")
+	engine := &CopilotEngine{workspaceRoot: root, keepWorkspace: true}
+	workspace, _, err := engine.setupWorkspace(t.Context(), nil, []models.GitResource{{
+		Type: models.GitResourceTypeWorktree, Source: repo, Dest: "checkout",
+	}})
+	require.NoError(t, err)
+	checkout := filepath.Join(workspace, "checkout")
+	require.NoError(t, os.RemoveAll(checkout))
+	require.NoError(t, os.WriteFile(checkout, []byte("replacement"), 0o600))
+
+	require.NoError(t, engine.Shutdown(t.Context()))
+	require.FileExists(t, checkout)
+	content, err := os.ReadFile(checkout)
+	require.NoError(t, err)
+	require.Equal(t, []byte("replacement"), content)
+	output, err := runGit(t.Context(), repo, "worktree", "list", "--porcelain")
+	require.NoError(t, err)
+	require.NotContains(t, output, checkout)
+	t.Cleanup(func() { _ = os.RemoveAll(workspace) })
+}
+
+func TestOwnedWorkspaceKeepWorkspaceClosesHandles(t *testing.T) {
+	for _, mode := range []string{"copilot", "mock"} {
+		t.Run(mode, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "root")
+			var owned *ownedWorkspace
+			var allocated string
+			var shutdown func(context.Context) error
+			if mode == "copilot" {
+				engine := &CopilotEngine{workspaceRoot: root, keepWorkspace: true}
+				var err error
+				allocated, _, err = engine.setupWorkspace(t.Context(), nil, nil)
+				require.NoError(t, err)
+				owned = engine.workspaces[0]
+				shutdown = engine.Shutdown
+			} else {
+				engine := NewMockEngine("mock")
+				engine.SetWorkspaceRoot(root)
+				engine.SetKeepWorkspace(true)
+				require.NoError(t, engine.Initialize(t.Context()))
+				response, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "initial"})
+				require.NoError(t, err)
+				allocated = response.WorkspaceDir
+				owned = engine.ownedWorkspaces[allocated]
+				shutdown = engine.Shutdown
+			}
+
+			require.NoError(t, shutdown(t.Context()))
+			require.DirExists(t, allocated)
+			require.Nil(t, owned.parent)
+			require.NoError(t, os.RemoveAll(allocated))
 		})
 	}
 }

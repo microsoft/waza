@@ -2037,11 +2037,6 @@
       "complexity": 18
     },
     {
-      "file": "internal/execution/diagnostics.go",
-      "function": "(*CopilotEngine).shutdownDiagnostic",
-      "complexity": 17
-    },
-    {
       "file": "internal/execution/diagnostics_policy_transport_test.go",
       "function": "TestDiagnosticNativeTransportCallbackPolicy",
       "complexity": 31

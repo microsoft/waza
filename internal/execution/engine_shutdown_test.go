@@ -178,7 +178,7 @@ func TestCopilotEngine_Shutdown_CleansWorkspace(t *testing.T) {
 	// Simulate a workspace existing (without running the full SDK)
 	tmpDir := t.TempDir()
 	engine.workspacesMu.Lock()
-	engine.workspaces = append(engine.workspaces, tmpDir)
+	engine.workspaces = append(engine.workspaces, testOwnedWorkspace(t, tmpDir))
 	engine.workspacesMu.Unlock()
 
 	err := engine.Shutdown(context.Background())
@@ -251,7 +251,7 @@ func TestCopilotEngine_KeepWorkspace_PreservesDir(t *testing.T) {
 	// Simulate a workspace existing (without running the full SDK)
 	tmpDir := t.TempDir()
 	engine.workspacesMu.Lock()
-	engine.workspaces = append(engine.workspaces, tmpDir)
+	engine.workspaces = append(engine.workspaces, testOwnedWorkspace(t, tmpDir))
 	engine.workspacesMu.Unlock()
 
 	err := engine.Shutdown(context.Background())
@@ -267,7 +267,7 @@ func TestCopilotEngine_KeepWorkspace_PrintsPath(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	engine.workspacesMu.Lock()
-	engine.workspaces = append(engine.workspaces, tmpDir)
+	engine.workspaces = append(engine.workspaces, testOwnedWorkspace(t, tmpDir))
 	engine.workspacesMu.Unlock()
 
 	// Capture stderr to verify "Workspace preserved:" message

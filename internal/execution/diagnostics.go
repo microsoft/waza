@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 
@@ -298,7 +297,10 @@ func reportUsageObservation(op *diagnosticOperation, stage DiagnosticStage, id s
 	}
 }
 
-func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) error {
+func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) (result error) {
+	defer func() {
+		result = errors.Join(result, e.workspaceParents.Close())
+	}()
 	s := e.diagnostics
 	s.mu.Lock()
 	s.closed = true
@@ -351,19 +353,34 @@ func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) error {
 	workspaces, gitResources := e.workspaces, e.gitResources
 	e.workspaces, e.gitResources = nil, nil
 	e.workspacesMu.Unlock()
-	for _, resource := range gitResources {
-		if err := resource.Cleanup(ctx); err != nil {
-			op.report(StageGitCleanup, CodeCleanup, "")
-		}
-	}
-	for _, workspace := range workspaces {
-		if workspace != "" && !e.keepWorkspace {
-			if err := os.RemoveAll(workspace); err != nil {
-				op.report(StageWorkspaceCleanup, CodeCleanup, "")
+	e.shutdownDiagnosticWorkspaces(ctx, op, workspaces, gitResources)
+	return op.err()
+}
+
+func (e *CopilotEngine) shutdownDiagnosticWorkspaces(ctx context.Context, op *diagnosticOperation, workspaces []*ownedWorkspace, gitResources []GitResource) {
+	if e.keepWorkspace {
+		for _, resource := range gitResources {
+			if err := cleanupGitResourceForWorkspace(ctx, resource, workspaceForGitResource(workspaces, resource)); err != nil {
+				op.report(StageGitCleanup, CodeCleanup, "")
 			}
 		}
 	}
-	return op.err()
+	for _, workspace := range workspaces {
+		if e.keepWorkspace {
+			if err := workspace.Preserve(); err != nil {
+				op.report(StageWorkspaceCleanup, CodeCleanup, "")
+			}
+		} else if err := workspace.Cleanup(); err != nil {
+			op.report(StageWorkspaceCleanup, CodeCleanup, "")
+		}
+	}
+	if !e.keepWorkspace {
+		for _, resource := range gitResources {
+			if err := cleanupGitResourceAfterWorkspaceRemoval(ctx, resource); err != nil {
+				op.report(StageGitCleanup, CodeCleanup, "")
+			}
+		}
+	}
 }
 
 func (e *CopilotEngine) deleteSessionDiagnostic(ctx context.Context, id string) error {

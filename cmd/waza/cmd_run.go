@@ -780,12 +780,6 @@ func loadRunSpec(specPath string) (*models.EvalSpec, error) {
 	return loadRunSpecWith(specPath, models.LoadEvalSpec)
 }
 
-// loadRunSpecOffline loads a spec through the rejecting schema path used by
-// preflight and returns only fully local, statically admitted configuration.
-func loadRunSpecOffline(specPath string) (*models.EvalSpec, error) {
-	return loadRunSpecWith(specPath, models.LoadEvalSpecOffline)
-}
-
 func loadRunSpecWith(specPath string, load func(string) (*models.EvalSpec, error)) (*models.EvalSpec, error) {
 	spec, err := load(specPath)
 	if err != nil {

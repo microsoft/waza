@@ -537,19 +537,10 @@ func (r *EvalRunner) runNormalBenchmark(ctx context.Context) (*models.Evaluation
 		return nil, fmt.Errorf("failed to load test cases: %w", err)
 	}
 
-	// Apply task/tag filters
-	if len(r.taskFilters) > 0 || len(r.tagFilters) > 0 {
-		testCases, err = FilterTestCases(testCases, r.taskFilters, r.tagFilters)
-		if err != nil {
-			return nil, fmt.Errorf("task/tag filter error: %w", err)
-		}
-		fmt.Printf("Task and tag filters matched %d test(s):\n", len(testCases))
-		for _, tc := range testCases {
-			fmt.Printf("  • %s (%s)\n", tc.DisplayName, tc.TestID)
-		}
-		fmt.Println()
+	testCases, err = r.selectTestCases(testCases)
+	if err != nil {
+		return nil, err
 	}
-	testCases = r.filterExactTestIDs(testCases)
 
 	if len(testCases) == 0 {
 		return nil, fmt.Errorf("no test cases found")
@@ -633,6 +624,28 @@ func (r *EvalRunner) buildOutcome(testOutcomes []models.TestOutcome, startTime t
 		EvaluationUsage: usage,
 	}
 	return outcome
+}
+
+// selectTestCases applies the command's filters and admits task-level source
+// placement before any execution workspace can be allocated.
+func (r *EvalRunner) selectTestCases(testCases []*models.TestCase) ([]*models.TestCase, error) {
+	if len(r.taskFilters) > 0 || len(r.tagFilters) > 0 {
+		var err error
+		testCases, err = FilterTestCases(testCases, r.taskFilters, r.tagFilters)
+		if err != nil {
+			return nil, fmt.Errorf("task/tag filter error: %w", err)
+		}
+		fmt.Printf("Task and tag filters matched %d test(s):\n", len(testCases))
+		for _, tc := range testCases {
+			fmt.Printf("  • %s (%s)\n", tc.DisplayName, tc.TestID)
+		}
+		fmt.Println()
+	}
+	testCases = r.filterExactTestIDs(testCases)
+	if err := ValidateTaskWorkspacePlacements(r.cfg.WorkspaceRoot(), r.cfg.FixtureDir(), r.cfg.SpecDir(), testCases); err != nil {
+		return nil, err
+	}
+	return testCases, nil
 }
 
 // runBaselineComparison orchestrates A/B testing: skills-enabled vs skills-disabled

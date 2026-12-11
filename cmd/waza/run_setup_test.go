@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +45,21 @@ func TestRunHookHelperProcess(t *testing.T) {
 		data, err := os.ReadFile(args[1])
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(args[2], data, 0o600))
+	case "copy-pass":
+		log, err := os.ReadFile(args[4])
+		if !os.IsNotExist(err) {
+			require.NoError(t, err)
+		}
+		source := args[1]
+		if strings.Contains(string(log), "before_run\n") {
+			source = args[2]
+		}
+		data, err := os.ReadFile(source)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(args[3], data, 0o600))
+	case "symlink":
+		require.NoError(t, os.RemoveAll(args[1]))
+		require.NoError(t, os.Symlink(args[2], args[1]))
 	default:
 		t.Fatalf("unknown hook helper action %q", args[0])
 	}
@@ -62,13 +79,15 @@ func cliHookCommand(t *testing.T, action string, args ...string) string {
 // The CLI admits MCP mocks and starts the engine before RunBenchmark, so it
 // must run before_run first, once, and hand that setup to the runner.
 func TestRunCommandRunsBeforeRunBeforeLoadingTasks(t *testing.T) {
-	resetRunGlobals()
-	dir := t.TempDir()
-	t.Setenv("COPILOT_CLI_PATH", filepath.Join(dir, "must-not-launch"))
-	staged := filepath.Join(dir, "staged-prompt.md")
-	require.NoError(t, os.WriteFile(staged, []byte("Inspect the workspace.\n"), 0o600))
-	log := filepath.Join(dir, "log.txt")
-	eval := `schemaVersion: "1.1"
+	for _, customRoot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("custom-root=%t", customRoot), func(t *testing.T) {
+			resetRunGlobals()
+			dir := t.TempDir()
+			t.Setenv("COPILOT_CLI_PATH", filepath.Join(dir, "must-not-launch"))
+			staged := filepath.Join(dir, "staged-prompt.md")
+			require.NoError(t, os.WriteFile(staged, []byte("Inspect the workspace.\n"), 0o600))
+			log := filepath.Join(dir, "log.txt")
+			eval := `schemaVersion: "1.1"
 name: hook-generated
 skill: example
 config: {executor: mock, model: mock, trials_per_task: 1, timeout_seconds: 10}
@@ -89,21 +108,165 @@ mcp_mocks:
       ask_user:
         responses: [{match_schema: {}, return: {answer: Not now}}]
 `
-	path, output := filepath.Join(dir, "eval.yaml"), filepath.Join(dir, "results.json")
-	require.NoError(t, os.WriteFile(path, []byte(eval), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("id: probe\nname: Probe\ninputs: {prompt_file: prompt.md}\n"), 0o600))
-	require.NoFileExists(t, filepath.Join(dir, "prompt.md"), "before_run generates the prompt file")
+			path, output := filepath.Join(dir, "eval.yaml"), filepath.Join(dir, "results.json")
+			require.NoError(t, os.WriteFile(path, []byte(eval), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("id: probe\nname: Probe\ninputs: {prompt_file: prompt.md}\n"), 0o600))
+			require.NoFileExists(t, filepath.Join(dir, "prompt.md"), "before_run generates the prompt file")
+
+			args := []string{path, "--context-dir", dir, "--output", output}
+			workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+			if customRoot {
+				args = append(args, "--workspace-root", workspaceRoot)
+			}
+			cmd := newRunCommand()
+			cmd.SetArgs(args)
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			require.NoError(t, cmd.Execute())
+			require.FileExists(t, output)
+			if customRoot {
+				entries, err := os.ReadDir(workspaceRoot)
+				require.NoError(t, err)
+				require.Empty(t, entries, "shutdown cleans the allocated task workspace")
+			}
+
+			data, err := os.ReadFile(log)
+			require.NoError(t, err)
+			require.Equal(t, "before_run\nafter_run\n", strings.ReplaceAll(string(data), "\r\n", "\n"), "setup and teardown each run exactly once")
+		})
+	}
+}
+
+func TestRunCommandValidatesGeneratedTaskPlacementAfterSetup(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	dir := t.TempDir()
+	workspaceRoot := filepath.Join(dir, "workspaces")
+	staged := filepath.Join(dir, "staged-task.yaml")
+	require.NoError(t, os.WriteFile(staged, []byte(fmt.Sprintf(
+		"id: generated\nname: Generated\ncontext_dir: %q\ninputs: {prompt: inspect}\n",
+		workspaceRoot,
+	)), 0o600))
+	log := filepath.Join(dir, "log.txt")
+	eval := `schemaVersion: "1.1"
+name: generated-placement
+skill: example
+config: {executor: mock, model: mock, trials_per_task: 1, timeout_seconds: 10}
+metrics: []
+tasks: [generated.yaml]
+hooks:
+  before_run:
+    - command: '` + cliHookCommand(t, "copy", staged, filepath.Join(dir, "generated.yaml")) + `'
+      error_on_fail: true
+    - command: '` + cliHookCommand(t, "append", log, "before_run") + `'
+      error_on_fail: true
+  after_run:
+    - command: '` + cliHookCommand(t, "append", log, "after_run") + `'
+      error_on_fail: true
+`
+	specPath := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(eval), 0o600))
+	require.NoFileExists(t, filepath.Join(dir, "generated.yaml"))
 
 	cmd := newRunCommand()
-	cmd.SetArgs([]string{path, "--context-dir", dir, "--output", output})
+	cmd.SetArgs([]string{specPath, "--workspace-root", workspaceRoot})
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
-	require.NoError(t, cmd.Execute())
-	require.FileExists(t, output)
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "cannot be inside fixture directory")
+	require.NoDirExists(t, workspaceRoot)
+	data, readErr := os.ReadFile(log)
+	require.NoError(t, readErr)
+	require.Equal(t, "before_run\nafter_run\n", strings.ReplaceAll(string(data), "\r\n", "\n"))
+}
 
-	data, err := os.ReadFile(log)
-	require.NoError(t, err)
-	require.Equal(t, "before_run\nafter_run\n", strings.ReplaceAll(string(data), "\r\n", "\n"), "setup and teardown each run exactly once")
+func TestRunCommandValidatesEachBaselinePassBeforeWorkspaceAllocation(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	dir := t.TempDir()
+	workspaceRoot := filepath.Join(dir, "workspaces")
+	validTask := filepath.Join(dir, "valid-task.yaml")
+	invalidTask := filepath.Join(dir, "invalid-task.yaml")
+	require.NoError(t, os.WriteFile(validTask,
+		[]byte("id: generated\nname: Generated\ninputs: {prompt: inspect}\n"), 0o600))
+	require.NoError(t, os.WriteFile(invalidTask, []byte(fmt.Sprintf(
+		"id: generated\nname: Generated\ncontext_dir: %q\ninputs: {prompt: inspect}\n",
+		workspaceRoot,
+	)), 0o600))
+	log := filepath.Join(dir, "log.txt")
+	eval := `schemaVersion: "1.1"
+name: baseline-placement
+skill: example
+config:
+  executor: mock
+  model: mock
+  trials_per_task: 1
+  timeout_seconds: 10
+  skill_directories: [.]
+metrics: []
+tasks: [generated.yaml]
+hooks:
+  before_run:
+    - command: '` + cliHookCommand(t, "copy-pass", validTask, invalidTask, filepath.Join(dir, "generated.yaml"), log) + `'
+      error_on_fail: true
+    - command: '` + cliHookCommand(t, "append", log, "before_run") + `'
+      error_on_fail: true
+  after_run:
+    - command: '` + cliHookCommand(t, "append", log, "after_run") + `'
+      error_on_fail: true
+`
+	specPath := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(eval), 0o600))
+
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{specPath, "--baseline", "--workspace-root", workspaceRoot})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "baseline run (skills disabled) failed")
+	require.ErrorContains(t, err, "cannot be inside fixture directory")
+	entries, readErr := os.ReadDir(workspaceRoot)
+	require.NoError(t, readErr)
+	require.Empty(t, entries, "the invalid baseline pass must not allocate a workspace")
+	data, readErr := os.ReadFile(log)
+	require.NoError(t, readErr)
+	require.Equal(t, "before_run\nafter_run\nbefore_run\nafter_run\n", strings.ReplaceAll(string(data), "\r\n", "\n"))
+}
+
+func TestRunCommandRechecksInheritedFixturePlacementAfterSetup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a directory symlink requires Windows privileges")
+	}
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	dir := t.TempDir()
+	fixtureLink := filepath.Join(dir, "fixtures")
+	safeFixtures := filepath.Join(dir, "safe-fixtures")
+	require.NoError(t, os.Mkdir(safeFixtures, 0o700))
+	require.NoError(t, os.Symlink(safeFixtures, fixtureLink))
+	workspaceRoot := filepath.Join(dir, "workspaces")
+	eval := `schemaVersion: "1.1"
+name: inherited-placement
+skill: example
+config: {executor: mock, model: mock, trials_per_task: 1, timeout_seconds: 10}
+metrics: []
+tasks: [task.yaml]
+hooks:
+  before_run:
+    - command: '` + cliHookCommand(t, "symlink", fixtureLink, dir) + `'
+      error_on_fail: true
+`
+	specPath := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(eval), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"),
+		[]byte("id: probe\nname: Probe\ninputs: {prompt: inspect}\n"), 0o600))
+
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{specPath, "--workspace-root", workspaceRoot})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	require.ErrorContains(t, cmd.Execute(), "cannot be inside fixture directory")
+	require.NoDirExists(t, workspaceRoot)
 }
 
 // blockingInitEngine blocks in Initialize until its context is canceled.

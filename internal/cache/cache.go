@@ -107,8 +107,8 @@ type ExcludeEntry struct {
 	NamePattern string
 	// DirOnly limits NamePattern and GeneratedWorkspaceOnly to directories.
 	DirOnly bool
-	// GeneratedWorkspaceOnly selects only task workspace names produced by
-	// os.MkdirTemp with the waza-* and waza-mock-* patterns.
+	// GeneratedWorkspaceOnly selects only task workspace names with the
+	// generated waza-<decimal> and waza-mock-<decimal> patterns.
 	GeneratedWorkspaceOnly bool
 }
 
@@ -152,8 +152,8 @@ func (ex *treeExclusions) skip(dir, name string, isDir bool) bool {
 	return false
 }
 
-// isGeneratedWorkspaceDirName recognizes only the names os.MkdirTemp creates
-// for task workspaces, preserving authored directories with a waza- prefix.
+// isGeneratedWorkspaceDirName recognizes generated task workspace names while
+// preserving authored directories with a waza- prefix.
 func isGeneratedWorkspaceDirName(name string) bool {
 	suffix, ok := strings.CutPrefix(name, "waza-")
 	if !ok {

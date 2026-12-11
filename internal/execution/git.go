@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -41,11 +42,11 @@ type GitResource interface {
 // Cleanup(). If any resource fails to materialize, previously created
 // resources in this call are cleaned up before returning the error.
 //
-// The caller must clean up resources before removing workspaceDir,
-// because some strategies (worktree) keep bookkeeping inside the source
-// repository's .git/worktrees/ that needs `git worktree remove` to
-// invalidate cleanly.
-func CloneGitResources(ctx context.Context, resources []models.GitResource, workspaceDir string) ([]GitResource, error) {
+// The caller must use Cleanup before independently removing workspaceDir.
+// Engine-owned workspaces can instead remove the workspace through their
+// handle and then prune Git bookkeeping without touching a pathname that may
+// have been replaced.
+func CloneGitResources(ctx context.Context, resources []models.GitResource, workspaceDir string, owners ...*ownedWorkspace) ([]GitResource, error) {
 	if len(resources) == 0 {
 		return nil, nil
 	}
@@ -54,31 +55,35 @@ func CloneGitResources(ctx context.Context, resources []models.GitResource, work
 		return nil, fmt.Errorf("workspace is not set")
 	}
 	cleanWorkspace := filepath.Clean(workspaceDir)
+	var owner *ownedWorkspace
+	if len(owners) > 0 {
+		owner = owners[0]
+	}
 
 	created := make([]GitResource, 0, len(resources))
 	for i := range resources {
 		res := resources[i]
 		if err := res.Validate(); err != nil {
-			cleanupAll(ctx, created)
+			cleanupAll(ctx, created, owner)
 			return nil, fmt.Errorf("git resource %d: %w", i, err)
 		}
 
 		target, err := resolveDest(cleanWorkspace, res.Dest)
 		if err != nil {
-			cleanupAll(ctx, created)
+			cleanupAll(ctx, created, owner)
 			return nil, fmt.Errorf("git resource %d: %w", i, err)
 		}
 
 		switch res.Type {
 		case models.GitResourceTypeWorktree:
-			wt, err := gitWorktreeAdd(ctx, res.Source, res.Commit, target)
+			wt, err := gitWorktreeAdd(ctx, res.Source, res.Commit, target, owner)
 			if err != nil {
-				cleanupAll(ctx, created)
+				cleanupAll(ctx, created, owner)
 				return nil, fmt.Errorf("git resource %d (worktree from %s): %w", i, res.Source, err)
 			}
 			created = append(created, wt)
 		default:
-			cleanupAll(ctx, created)
+			cleanupAll(ctx, created, owner)
 			return nil, fmt.Errorf("git resource %d: unsupported type %q", i, res.Type)
 		}
 	}
@@ -133,14 +138,20 @@ func containsTraversalSegment(p string) bool {
 type gitWorktree struct {
 	sourceDir string
 	target    string
-	cleaned   bool
+	// targetIdentity binds pathname-based cleanup to the checkout created here.
+	targetIdentity os.FileInfo
+	// adminDir identifies the one metadata directory owned by this worktree.
+	adminDir string
+	// metadataRoot bounds adminDir validation to this repository's worktree metadata.
+	metadataRoot string
+	cleaned      bool
 }
 
 // gitWorktreeAdd runs `git worktree add --detach <target> [commit]` against
 // the source repository. Using `--detach` lets us check out branch names
 // (e.g. "main") without conflicting with the same branch already being
 // checked out in the source repo.
-func gitWorktreeAdd(ctx context.Context, sourceDir, commit, target string) (*gitWorktree, error) {
+func gitWorktreeAdd(ctx context.Context, sourceDir, commit, target string, owner *ownedWorkspace) (*gitWorktree, error) {
 	if sourceDir == "" {
 		return nil, fmt.Errorf("source is required")
 	}
@@ -158,7 +169,76 @@ func gitWorktreeAdd(ctx context.Context, sourceDir, commit, target string) (*git
 		return nil, fmt.Errorf("git worktree add failed: %w", err)
 	}
 
-	return &gitWorktree{sourceDir: absSource, target: target}, nil
+	worktree := &gitWorktree{sourceDir: absSource, target: target}
+	worktree.targetIdentity, err = os.Lstat(target)
+	if err != nil {
+		return nil, fmt.Errorf("identifying git worktree target %q: %w", target, err)
+	}
+	if err := worktree.recordAdminDir(ctx); err != nil {
+		if worktree.adminDir != "" {
+			_ = worktree.CleanupMetadata(ctx)
+		} else if worktree.MatchesTarget() && (owner == nil || owner.MatchesPath()) {
+			_, _ = runGit(ctx, absSource, "worktree", "remove", "--force", target)
+		}
+		return nil, err
+	}
+	return worktree, nil
+}
+
+// MatchesTarget reports whether the checkout path still identifies the
+// directory materialized by git worktree add.
+func (g *gitWorktree) MatchesTarget() bool {
+	if g == nil || g.targetIdentity == nil {
+		return false
+	}
+	info, err := os.Lstat(g.target)
+	return err == nil && info.IsDir() && os.SameFile(info, g.targetIdentity)
+}
+
+// recordAdminDir captures and validates the metadata created by git worktree add.
+func (g *gitWorktree) recordAdminDir(ctx context.Context) error {
+	commonOutput, err := runGit(ctx, g.sourceDir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return fmt.Errorf("resolving source git common directory: %w", err)
+	}
+	commonDir := strings.TrimSpace(commonOutput)
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(g.sourceDir, commonDir)
+	}
+	commonDir, err = filepath.EvalSymlinks(commonDir)
+	if err != nil {
+		return fmt.Errorf("resolving source git common directory %q: %w", commonDir, err)
+	}
+	metadataRoot := filepath.Join(commonDir, "worktrees")
+
+	gitFile, err := os.ReadFile(filepath.Join(g.target, ".git"))
+	if err != nil {
+		return fmt.Errorf("reading worktree administrative reference: %w", err)
+	}
+	const prefix = "gitdir:"
+	line := strings.TrimSpace(string(gitFile))
+	if !strings.HasPrefix(line, prefix) {
+		return fmt.Errorf("worktree administrative reference %q has unexpected format", filepath.Join(g.target, ".git"))
+	}
+	adminDir := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+	if !filepath.IsAbs(adminDir) {
+		adminDir = filepath.Join(g.target, adminDir)
+	}
+	adminDir = filepath.Clean(adminDir)
+	rel, err := filepath.Rel(metadataRoot, adminDir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.Contains(rel, string(filepath.Separator)) {
+		return fmt.Errorf("worktree administrative directory %q is not a direct child of %q", adminDir, metadataRoot)
+	}
+	g.adminDir = adminDir
+	g.metadataRoot = metadataRoot
+	info, err := os.Stat(adminDir)
+	if err != nil {
+		return fmt.Errorf("checking worktree administrative directory %q: %w", adminDir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("worktree administrative directory %q is not a directory", adminDir)
+	}
+	return nil
 }
 
 func (g *gitWorktree) Cleanup(ctx context.Context) error {
@@ -175,6 +255,75 @@ func (g *gitWorktree) Cleanup(ctx context.Context) error {
 	}
 	g.cleaned = true
 	return nil
+}
+
+// CleanupAfterWorkspaceRemoval unregisters only this worktree after handle-rooted
+// cleanup removed it. It deliberately never passes target to git or prunes the
+// repository, because either operation could affect unrelated worktrees.
+func (g *gitWorktree) CleanupAfterWorkspaceRemoval(ctx context.Context) error {
+	return g.CleanupMetadata(ctx)
+}
+
+// CleanupMetadata removes only metadata whose backlink still identifies this checkout.
+func (g *gitWorktree) CleanupMetadata(context.Context) error {
+	if g == nil || g.cleaned {
+		return nil
+	}
+	if g.adminDir == "" || g.metadataRoot == "" {
+		return fmt.Errorf("git worktree administrative directory was not recorded")
+	}
+	rel, err := filepath.Rel(g.metadataRoot, g.adminDir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.Contains(rel, string(filepath.Separator)) {
+		return fmt.Errorf("refusing to unregister git worktree administrative directory %q", g.adminDir)
+	}
+	matches, err := g.matchesTargetBacklink()
+	if err != nil {
+		return err
+	}
+	if !matches {
+		g.cleaned = true
+		return nil
+	}
+	if err := os.RemoveAll(g.adminDir); err != nil {
+		return fmt.Errorf("removing git worktree administrative directory %q: %w", g.adminDir, err)
+	}
+	g.cleaned = true
+	return nil
+}
+
+// matchesTargetBacklink verifies that reused administrative metadata still
+// refers to the checkout path captured for this resource.
+func (g *gitWorktree) matchesTargetBacklink() (bool, error) {
+	gitdir, err := os.ReadFile(filepath.Join(g.adminDir, "gitdir"))
+	if err != nil {
+		return false, fmt.Errorf("reading git worktree backlink %q: %w", filepath.Join(g.adminDir, "gitdir"), err)
+	}
+	backlink := strings.TrimSpace(string(gitdir))
+	if !filepath.IsAbs(backlink) {
+		backlink = filepath.Join(g.adminDir, backlink)
+	}
+	expected := filepath.Join(g.target, ".git")
+	backlink, err = canonicalWorktreeBacklink(backlink)
+	if err != nil {
+		return false, fmt.Errorf("resolving git worktree backlink %q: %w", strings.TrimSpace(string(gitdir)), err)
+	}
+	expected, err = canonicalWorktreeBacklink(expected)
+	if err != nil {
+		return false, fmt.Errorf("resolving git worktree target backlink %q: %w", expected, err)
+	}
+	return backlink == expected, nil
+}
+
+func canonicalWorktreeBacklink(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	abs = filepath.Clean(abs)
+	if canonical, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(canonical), nil
+	}
+	return abs, nil
 }
 
 // runGit executes a git command and returns its stdout on success, or an
@@ -197,9 +346,9 @@ func runGit(ctx context.Context, repoDir string, args ...string) (string, error)
 
 // cleanupAll runs Cleanup on each resource, logging (but not returning)
 // per-resource errors. Used to roll back partial setups.
-func cleanupAll(ctx context.Context, resources []GitResource) {
+func cleanupAll(ctx context.Context, resources []GitResource, owner *ownedWorkspace) {
 	for _, r := range resources {
-		if err := r.Cleanup(ctx); err != nil {
+		if err := cleanupGitResourceForWorkspace(ctx, r, owner); err != nil {
 			slog.Warn("failed to cleanup partial git resource", "error", err)
 		}
 	}

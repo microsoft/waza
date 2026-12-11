@@ -16,21 +16,22 @@ import (
 
 // MockEngine is a simple mock implementation for testing
 type MockEngine struct {
-	modelID         string
-	workspace       string
-	gitResources    []GitResource
-	keepWorkspace   bool
-	workspaceRoot   string
-	ownedWorkspaces map[string]struct{}
-	mtx             *sync.Mutex
-	initCalled      atomic.Bool
+	modelID          string
+	workspace        string
+	gitResources     []GitResource
+	keepWorkspace    bool
+	workspaceRoot    string
+	ownedWorkspaces  map[string]*ownedWorkspace
+	workspaceParents workspaceParentPool
+	mtx              *sync.Mutex
+	initCalled       atomic.Bool
 }
 
 // NewMockEngine creates a new mock engine
 func NewMockEngine(modelID string) *MockEngine {
 	return &MockEngine{
 		modelID:         modelID,
-		ownedWorkspaces: make(map[string]struct{}),
+		ownedWorkspaces: make(map[string]*ownedWorkspace),
 		mtx:             &sync.Mutex{},
 	}
 }
@@ -50,6 +51,14 @@ func (m *MockEngine) SetWorkspaceRoot(root string) {
 }
 
 func (m *MockEngine) Initialize(ctx context.Context) error {
+	m.mtx.Lock()
+	defer m.mtx.Unlock()
+	if m.initCalled.Load() && len(m.ownedWorkspaces) == 0 {
+		if err := m.workspaceParents.Close(); err != nil {
+			return err
+		}
+		m.workspaceParents = workspaceParentPool{}
+	}
 	m.initCalled.Store(true)
 	return nil
 }
@@ -64,6 +73,9 @@ func (m *MockEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Execu
 
 	m.mtx.Lock()
 	defer m.mtx.Unlock()
+	if m.workspaceParents.closed && len(m.ownedWorkspaces) == 0 {
+		m.workspaceParents = workspaceParentPool{}
+	}
 
 	start := time.Now()
 
@@ -155,41 +167,55 @@ func buildMockOutput(req *ExecutionRequest) string {
 	return output
 }
 
-func (m *MockEngine) Shutdown(ctx context.Context) error {
+func (m *MockEngine) Shutdown(ctx context.Context) (result error) {
 	m.mtx.Lock()
+	defer m.mtx.Unlock()
 	gitResources := m.gitResources
 	ownedWorkspaces := m.ownedWorkspaces
 	keepWorkspace := m.keepWorkspace
 	m.gitResources = nil
 	m.workspace = ""
-	m.ownedWorkspaces = make(map[string]struct{})
-	m.mtx.Unlock()
 
+	var cleanupErr error
+	if keepWorkspace {
+		workspaces := make([]*ownedWorkspace, 0, len(ownedWorkspaces))
+		for _, workspace := range ownedWorkspaces {
+			workspaces = append(workspaces, workspace)
+		}
+		for _, gr := range gitResources {
+			if err := cleanupGitResourceForWorkspace(ctx, gr, workspaceForGitResource(workspaces, gr)); err != nil {
+				slog.Warn("failed to cleanup mock git resource", "error", err)
+			}
+		}
+		for _, workspace := range ownedWorkspaces {
+			fmt.Fprintf(os.Stderr, "Workspace preserved: %s\n", workspace.Path())
+			if err := workspace.Preserve(); err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+			}
+			delete(m.ownedWorkspaces, workspace.Path())
+		}
+		cleanupErr = errors.Join(cleanupErr, m.workspaceParents.Close())
+		m.workspaceParents = workspaceParentPool{}
+		return cleanupErr
+	}
+	for _, workspace := range ownedWorkspaces {
+		if err := workspace.Cleanup(); err != nil {
+			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("failed to remove mock workspace %s: %w", workspace.Path(), err))
+			if errors.Is(err, errWorkspaceOwnershipMismatch) {
+				delete(m.ownedWorkspaces, workspace.Path())
+			}
+		} else {
+			delete(m.ownedWorkspaces, workspace.Path())
+		}
+	}
 	for _, gr := range gitResources {
-		if err := gr.Cleanup(ctx); err != nil {
+		if err := cleanupGitResourceAfterWorkspaceRemoval(ctx, gr); err != nil {
 			slog.Warn("failed to cleanup mock git resource", "error", err)
 		}
 	}
-	if keepWorkspace {
-		for workspace := range ownedWorkspaces {
-			fmt.Fprintf(os.Stderr, "Workspace preserved: %s\n", workspace)
-		}
-		return nil
-	}
-	var cleanupErr error
-	failed := make([]string, 0)
-	for workspace := range ownedWorkspaces {
-		if err := os.RemoveAll(workspace); err != nil {
-			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("failed to remove mock workspace %s: %w", workspace, err))
-			failed = append(failed, workspace)
-		}
-	}
-	if len(failed) != 0 {
-		m.mtx.Lock()
-		for _, workspace := range failed {
-			m.ownedWorkspaces[workspace] = struct{}{}
-		}
-		m.mtx.Unlock()
+	if len(m.ownedWorkspaces) == 0 {
+		cleanupErr = errors.Join(cleanupErr, m.workspaceParents.Close())
+		m.workspaceParents = workspaceParentPool{}
 	}
 	return cleanupErr
 }
@@ -204,23 +230,22 @@ func (m *MockEngine) prepareWorkspace(ctx context.Context, req *ExecutionRequest
 	}
 	m.cleanupPreviousWorkspace(ctx)
 
-	parentDir, err := EnsureWorkspaceRoot(m.workspaceRoot)
+	workspace, err := allocateOwnedWorkspace(&m.workspaceParents, m.workspaceRoot, "waza-mock-")
 	if err != nil {
-		return fmt.Errorf("preparing mock workspace root: %w", err)
+		return err
 	}
-	tmpDir, err := os.MkdirTemp(parentDir, "waza-mock-*")
-	if err != nil {
-		return fmt.Errorf("failed to create mock workspace: %w", err)
-	}
+	tmpDir := workspace.Path()
 	m.workspace = tmpDir
-	m.ownedWorkspaces[tmpDir] = struct{}{}
+	m.ownedWorkspaces[tmpDir] = workspace
 
 	if err := setupWorkspaceResources(tmpDir, req.Resources); err != nil {
-		return fmt.Errorf("failed to setup mock workspace resources: %w", err)
+		setupErr := fmt.Errorf("failed to setup mock workspace resources: %w", err)
+		return errors.Join(setupErr, m.cleanupOwnedWorkspace(ctx, workspace, nil))
 	}
-	gitRes, err := CloneGitResources(ctx, req.GitResources, tmpDir)
+	gitRes, err := CloneGitResources(ctx, req.GitResources, tmpDir, workspace)
 	if err != nil {
-		return fmt.Errorf("failed to materialize mock git resources: %w", err)
+		setupErr := fmt.Errorf("failed to materialize mock git resources: %w", err)
+		return errors.Join(setupErr, m.cleanupOwnedWorkspace(ctx, workspace, nil))
 	}
 	m.gitResources = append(m.gitResources, gitRes...)
 	return nil
@@ -230,20 +255,37 @@ func (m *MockEngine) prepareWorkspace(ctx context.Context, req *ExecutionRequest
 // independent turn. A caller-supplied directory is never in ownedWorkspaces
 // and therefore survives.
 func (m *MockEngine) cleanupPreviousWorkspace(ctx context.Context) {
+	if workspace, owned := m.ownedWorkspaces[m.workspace]; owned {
+		err := workspace.Cleanup()
+		if err == nil || errors.Is(err, errWorkspaceOwnershipMismatch) {
+			delete(m.ownedWorkspaces, m.workspace)
+		}
+		if err != nil && !errors.Is(err, errWorkspaceOwnershipMismatch) {
+			fmt.Fprintf(os.Stderr, "Warning: failed to remove old mock workspace %s: %v\n", m.workspace, err)
+		}
+	}
 	for _, gr := range m.gitResources {
-		if err := gr.Cleanup(ctx); err != nil {
+		if err := cleanupGitResourceAfterWorkspaceRemoval(ctx, gr); err != nil {
 			slog.Warn("failed to cleanup previous git resource", "error", err)
 		}
 	}
 	m.gitResources = nil
-	if _, owned := m.ownedWorkspaces[m.workspace]; owned {
-		if err := os.RemoveAll(m.workspace); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to remove old mock workspace %s: %v\n", m.workspace, err)
-		} else {
-			delete(m.ownedWorkspaces, m.workspace)
+	m.workspace = ""
+}
+
+// cleanupOwnedWorkspace rolls back one allocation and keeps its ownership entry
+// only when cleanup can be retried safely.
+func (m *MockEngine) cleanupOwnedWorkspace(ctx context.Context, workspace *ownedWorkspace, resources []GitResource) error {
+	for _, resource := range resources {
+		if err := cleanupGitResourceForWorkspace(ctx, resource, workspace); err != nil {
+			return err
 		}
 	}
-	m.workspace = ""
+	err := workspace.Cleanup()
+	if err == nil || errors.Is(err, errWorkspaceOwnershipMismatch) {
+		delete(m.ownedWorkspaces, workspace.Path())
+	}
+	return err
 }
 
 func (m *MockEngine) SessionUsage(sessionID string) *models.UsageStats {

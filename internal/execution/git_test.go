@@ -98,6 +98,33 @@ func TestCloneGitResources_WorktreeWithBranchName_UsesDetach(t *testing.T) {
 	assert.Equal(t, "hello\n", string(got))
 }
 
+func TestGitWorktreeCleanupMetadataRetainsMismatchedBacklink(t *testing.T) {
+	source := initSourceRepo(t)
+	workspace := t.TempDir()
+	resources, err := CloneGitResources(t.Context(), []models.GitResource{{
+		Type: models.GitResourceTypeWorktree, Source: source, Dest: "checkout",
+	}}, workspace)
+	require.NoError(t, err)
+	require.Len(t, resources, 1)
+	worktree, ok := resources[0].(*gitWorktree)
+	require.True(t, ok)
+	backlinkPath := filepath.Join(worktree.adminDir, "gitdir")
+	originalBacklink, err := os.ReadFile(backlinkPath)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(
+		backlinkPath,
+		[]byte(filepath.Join(workspace, "different-checkout", ".git")+"\n"),
+		0o600,
+	))
+
+	require.NoError(t, worktree.CleanupMetadata(t.Context()))
+	require.DirExists(t, worktree.adminDir)
+
+	require.NoError(t, os.WriteFile(backlinkPath, originalBacklink, 0o600))
+	worktree.cleaned = false
+	require.NoError(t, worktree.Cleanup(t.Context()))
+}
+
 func TestCloneGitResources_RejectsMissingSource(t *testing.T) {
 	workspace := t.TempDir()
 	_, err := CloneGitResources(context.Background(), []models.GitResource{{
