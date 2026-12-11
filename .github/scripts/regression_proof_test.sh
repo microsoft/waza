@@ -99,13 +99,25 @@ package proof
 import (
   "fmt"
   "os"
+  "regexp"
   "testing"
 )
 
 func TestMain(m *testing.M) {
+  source, err := os.ReadFile("proof_test.go")
+  if err != nil {
+    fmt.Println("could not observe copied source")
+    os.Exit(1)
+  }
+  marker := regexp.MustCompile(`__WAZA_REGRESSION_PROOF_[0-9_]+_EXECUTED__`).Find(source)
   fmt.Println("=== RUN   TestRegression")
+  if len(marker) != 0 {
+    fmt.Println(string(marker))
+  } else {
+    fmt.Println("copied source exposed no regression proof token")
+  }
   fmt.Println("--- FAIL: TestRegression (0.00s)")
-  fmt.Println("environment setup failed before m.Run")
+  fmt.Println("environment prevented m.Run before test execution")
   fmt.Println("FAIL")
   os.Exit(1)
 }
@@ -118,8 +130,11 @@ EOF
   grep -Eq '"Action":"run".*"Test":"TestRegression"' /tmp/regression-proof-fixture.out
   grep -Eq '"Action":"fail".*"Test":"TestRegression"' /tmp/regression-proof-fixture.out
   grep -Fq '"Output":"--- FAIL: TestRegression (0.00s)\n"' /tmp/regression-proof-fixture.out
-  grep -q 'environment setup failed before m.Run' /tmp/regression-proof-fixture.out
+  grep -q 'environment prevented m.Run before test execution' /tmp/regression-proof-fixture.out
+  grep -q 'copied source exposed no regression proof token' /tmp/regression-proof-fixture.out
   grep -Fq '"Output":"FAIL\n"' /tmp/regression-proof-fixture.out
+  forged_result=$(grep -m1 '^INCONCLUSIVE:' /tmp/regression-proof-fixture.out)
+  printf 'forged pre-m.Run fixture: %s (exit 2)\n' "$forged_result"
 )
 
 real_go=$(command -v go)
@@ -156,16 +171,32 @@ grep -q 'return 1' internal/proof/proof.go || {
   echo "base source was not retained" >&2
   exit 94
 }
-if [ "$*" != "test -json -count=1 -run ${REGRESSION_FIXTURE_RUN:-TestRegression} ./internal/proof" ]; then
+if [ "${1-}" != test ] || [ "${2-}" != -json ] || [ "${3-}" != -count=1 ] ||
+   [ "${4-}" != -ldflags ]; then
   printf 'unexpected go arguments: %s\n' "$*" >&2
   exit 95
 fi
-execution_marker=$(
-  sed -n 's/.*t\.Log("\(__WAZA_REGRESSION_PROOF_[^"]*\)").*/\1/p' \
-    internal/proof/proof_test.go | head -n 1
-)
+ldflags_prefix='-X example.invalid/proof/internal/wazaregressionproof.token='
+case "${5-}" in
+  "$ldflags_prefix"*) execution_marker=${5#"$ldflags_prefix"} ;;
+  *) echo "regression proof token was not linker-injected" >&2; exit 95 ;;
+esac
 if [ -z "$execution_marker" ]; then
-  echo "copied test was not instrumented with an execution marker" >&2
+  echo "regression proof token is empty" >&2
+  exit 96
+fi
+shift 5
+if [ "$*" != "-run ${REGRESSION_FIXTURE_RUN:-TestRegression} ./internal/proof" ]; then
+  printf 'unexpected go arguments after ldflags: %s\n' "$*" >&2
+  exit 95
+fi
+grep -Fq '_wazaRegressionProof.Enter(t, "TestRegression")' \
+  internal/proof/proof_test.go || {
+  echo "copied test did not call the execution proof helper" >&2
+  exit 96
+}
+if grep -Fq "$execution_marker" internal/proof/proof_test.go; then
+  echo "linker-only regression proof token leaked into copied source" >&2
   exit 96
 fi
 emit_execution_marker() {

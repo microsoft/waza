@@ -146,7 +146,50 @@ if [ -n "$run_regex" ]; then
   printf 'Go test selector: %s\n' "$run_regex"
 fi
 
-execution_marker="__WAZA_REGRESSION_PROOF_${RANDOM}_${RANDOM}_EXECUTED__"
+module_path=$(sed -n 's/^module[[:space:]]\+//p' "$proof_tree/go.mod" | head -n 1)
+module_path=${module_path#\"}
+module_path=${module_path%\"}
+[ -n "$module_path" ] || inconclusive "cannot derive the proof worktree module path"
+proof_import="$module_path/internal/wazaregressionproof"
+proof_dir="$proof_tree/internal/wazaregressionproof"
+mkdir -p "$proof_dir" || inconclusive "cannot create the regression proof helper package"
+cat >"$proof_dir/proof.go" <<'EOF'
+package wazaregressionproof
+
+import (
+	"runtime"
+	"strings"
+	"testing"
+)
+
+var token = "not-configured"
+
+func Enter(t *testing.T, testName string) {
+	t.Helper()
+	if token == "not-configured" || t.Name() != testName {
+		return
+	}
+
+	callers := make([]uintptr, 32)
+	frames := runtime.CallersFrames(callers[:runtime.Callers(2, callers)])
+	caller, more := frames.Next()
+	if !strings.HasSuffix(caller.Function, "."+testName) {
+		return
+	}
+	for {
+		frame, hasMore := frames.Next()
+		if frame.Function == "testing.tRunner" {
+			t.Log(token)
+			return
+		}
+		if !more || !hasMore {
+			return
+		}
+	}
+}
+EOF
+
+execution_marker="__WAZA_REGRESSION_PROOF_${RANDOM}${RANDOM}${RANDOM}${RANDOM}_EXECUTED__"
 instrumenter="$tmp_root/instrument-tests.go"
 cat >"$instrumenter" <<'EOF'
 package main
@@ -163,9 +206,9 @@ import (
 
 func main() {
 	if len(os.Args) < 3 {
-		panic("usage: instrument-tests MARKER FILE...")
+		panic("usage: instrument-tests PROOF_IMPORT FILE...")
 	}
-	marker := os.Args[1]
+	proofImport := os.Args[1]
 	for _, path := range os.Args[2:] {
 		fileset := token.NewFileSet()
 		file, err := parser.ParseFile(fileset, path, nil, parser.ParseComments)
@@ -204,25 +247,50 @@ func main() {
 					parameter.Names[0].Name = receiver
 				}
 			}
-			markerStatement := &ast.ExprStmt{
+			proofStatement := &ast.ExprStmt{
 				X: &ast.CallExpr{
 					Fun: &ast.SelectorExpr{
-						X:   ast.NewIdent(receiver),
-						Sel: ast.NewIdent("Log"),
+						X:   ast.NewIdent("_wazaRegressionProof"),
+						Sel: ast.NewIdent("Enter"),
 					},
 					Args: []ast.Expr{
+						ast.NewIdent(receiver),
 						&ast.BasicLit{
 							Kind:  token.STRING,
-							Value: strconv.Quote(marker),
+							Value: strconv.Quote(function.Name.Name),
 						},
 					},
 				},
 			}
-			function.Body.List = append([]ast.Stmt{markerStatement}, function.Body.List...)
+			function.Body.List = append([]ast.Stmt{proofStatement}, function.Body.List...)
 			changed = true
 		}
 		if !changed {
 			continue
+		}
+
+		importSpec := &ast.ImportSpec{
+			Name: ast.NewIdent("_wazaRegressionProof"),
+			Path: &ast.BasicLit{
+				Kind:  token.STRING,
+				Value: strconv.Quote(proofImport),
+			},
+		}
+		imported := false
+		for _, declaration := range file.Decls {
+			gen, ok := declaration.(*ast.GenDecl)
+			if !ok || gen.Tok != token.IMPORT {
+				continue
+			}
+			gen.Specs = append(gen.Specs, importSpec)
+			imported = true
+			break
+		}
+		if !imported {
+			file.Decls = append([]ast.Decl{&ast.GenDecl{
+				Tok:   token.IMPORT,
+				Specs: []ast.Spec{importSpec},
+			}}, file.Decls...)
 		}
 
 		output, err := os.Create(path)
@@ -247,11 +315,11 @@ EOF
 
 (
   cd "$proof_tree"
-  go run "$instrumenter" "$execution_marker" "${copied_test_files[@]}"
+  go run "$instrumenter" "$proof_import" "${copied_test_files[@]}"
 ) >"$tmp_root/instrument.log" 2>&1 ||
   inconclusive "cannot instrument copied Go tests to prove execution"
 
-go_args=(-json -count=1)
+go_args=(-json -count=1 -ldflags "-X $proof_import.token=$execution_marker")
 if [ -n "$run_regex" ]; then
   go_args+=(-run "$run_regex")
 fi
@@ -265,9 +333,10 @@ go_status=$?
 cat "$output_file"
 
 # go test's JSON converter interprets TestMain stdout such as "=== RUN" as test
-# events, even when m.Run was never called. Only trust completion events for a
-# copied test after an injected, per-invocation marker proves that its function
-# body entered. Synthetic pre-run plaintext cannot create that marker.
+# events, even when m.Run was never called. The copied test calls an external
+# helper whose linker-injected token is absent from the copied source. The
+# helper emits it only for a call from the instrumented test with an active
+# testing.tRunner frame, so pre-run plaintext cannot recreate it from source.
 declare -A executed_tests=()
 failed_test=false
 completed_test=false
@@ -278,11 +347,12 @@ while IFS= read -r event; do
     key="${BASH_REMATCH[2]},${BASH_REMATCH[4]}"
     if [ "$action" = output ] && [[ "$event" == *"$execution_marker"* ]]; then
       executed_tests["$key"]=1
-    elif [ "${executed_tests[$key]:-}" = 1 ]; then
+    elif [ "$action" != output ] && [ "${executed_tests[$key]:-}" = 1 ]; then
       completed_test=true
       if [ "$action" = fail ]; then
         failed_test=true
       fi
+      unset 'executed_tests[$key]'
     fi
   fi
 done < "$output_file"
