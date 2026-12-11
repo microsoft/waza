@@ -300,6 +300,8 @@ var (
 
 // WorkspaceKeeper interface compliance — static check
 var (
-	_ WorkspaceKeeper = (*MockEngine)(nil)
-	_ WorkspaceKeeper = (*CopilotEngine)(nil)
+	_ WorkspaceKeeper     = (*MockEngine)(nil)
+	_ WorkspaceKeeper     = (*CopilotEngine)(nil)
+	_ WorkspaceRootSetter = (*MockEngine)(nil)
+	_ WorkspaceRootSetter = (*CopilotEngine)(nil)
 )

@@ -51,8 +51,10 @@ import (
 )
 
 var (
-	contextDir string
-	outputPath string
+	contextDir            string
+	workspaceRoot         string
+	resolvedWorkspaceRoot string
+	outputPath            string
 	// plannedOutputFiles are the result files --output will produce for the
 	// selected skills and models, excluded from cache fingerprints.
 	plannedOutputFiles []string
@@ -282,6 +284,7 @@ config.executor: mock checks only the harness, not agent quality.`,
 	}
 
 	cmd.Flags().StringVar(&contextDir, "context-dir", "", "Context directory for fixtures (default: ./fixtures relative to spec)")
+	cmd.Flags().StringVar(&workspaceRoot, "workspace-root", "", "Parent directory for per-task workspaces (WAZA_WORKSPACE_ROOT; default: OS temp directory)")
 	addHarborRunFlags(cmd)
 	cmd.Flags().StringVarP(&outputPath, "output", "o", "", "Output JSON file for results")
 	cmd.Flags().StringVar(&outputDir, "output-dir", "", "Directory for structured output; each run creates a UTC-timestamped subdirectory. Mutually exclusive with --output.")
@@ -337,18 +340,15 @@ config.executor: mock checks only the harness, not agent quality.`,
 }
 
 func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
-	// Runner compatibility rejects isolation flags through its allowlist, so it
-	// runs before the gate and never publishes an isolation report.
-	if enabled, err := cmd.Flags().GetBool("runner-compat"); err != nil {
+	handled, err := runCompatibilityIfRequested(cmd, args)
+	if err != nil {
 		return err
-	} else if enabled {
-		return runLocalCompatibility(cmd, args, runnerunit.NewService(nil))
+	}
+	if handled {
+		return nil
 	}
 	resetInvocationReporter()
 	if err := validateReporters(); err != nil {
-		return err
-	}
-	if err := runIsolationGate(cmd.Context(), isolationRequestPath, isolationHostPath, isolationReportPath, cmd.ErrOrStderr(), append(slices.Clone(args), outputPath, telemetryFilePath())...); err != nil {
 		return err
 	}
 	defer func() {
@@ -427,42 +427,6 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 		return fmt.Errorf("--trials must be at least 1")
 	}
 
-	// Initialize OpenTelemetry trace export if requested. The provider
-	// outlives every per-model engine and runner so spans share one root
-	// flush at process exit.
-	otelHeadersMap, err := telemetry.ParseHeaders(otelHeaders)
-	if err != nil {
-		return fmt.Errorf("--otel-headers: %w", err)
-	}
-	telemetryCfg := telemetry.Config{
-		Exporter:        telemetry.ExporterKind(otelExporter),
-		Endpoint:        otelEndpoint,
-		Headers:         otelHeadersMap,
-		FilePath:        otelFile,
-		IncludePayloads: otelIncludePayloads,
-		ServiceName:     "waza",
-		ServiceVersion:  version,
-	}
-	tp, err := telemetry.New(cmd.Context(), telemetryCfg)
-	if err != nil {
-		return fmt.Errorf("init opentelemetry: %w", err)
-	}
-	runTelemetry = tp
-	if tp.Enabled() {
-		// Register globally so libraries that read from the global tracer
-		// provider (e.g. instrumented HTTP clients) can attach to the same
-		// trace. Best-effort — engines without OTel support are unaffected.
-		tp.SetGlobal()
-	}
-	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := tp.Shutdown(shutdownCtx); err != nil {
-			slog.Warn("opentelemetry shutdown failed", "error", err)
-		}
-		runTelemetry = nil
-	}()
-
 	// Apply config defaults for output-dir when not explicitly set
 	if outputDir == "" && !cmd.Flags().Changed("output-dir") && outputPath == "" {
 		wd, _ := os.Getwd()
@@ -490,9 +454,11 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	for _, sp := range specPaths {
 		isolatedSpecs = append(isolatedSpecs, sp.evalSpecPath)
 	}
-	if err := admitIsolationSpecs(isolatedSpecs); err != nil {
+	tp, err := admitRunAndInitializeTelemetry(cmd, args, isolatedSpecs)
+	if err != nil {
 		return err
 	}
+	defer shutdownRunTelemetry(tp)
 
 	var skillFolders []string
 
@@ -789,8 +755,39 @@ func printSkillRunSummary(results []skillRunResult) {
 	fmt.Println()
 }
 
+// runCompatibilityIfRequested resolves workspace configuration for the
+// ordinary run or delegates the invocation before isolation allocation begins.
+func runCompatibilityIfRequested(cmd *cobra.Command, args []string) (bool, error) {
+	resolved, err := resolveWorkspaceRoot(cmd)
+	if err != nil {
+		return false, err
+	}
+	resolvedWorkspaceRoot = resolved
+	enabled, err := cmd.Flags().GetBool("runner-compat")
+	if err != nil {
+		return false, err
+	}
+	if !enabled {
+		return false, validateIsolationReportDestinationBeforeSetup(args)
+	}
+	if resolvedWorkspaceRoot != "" && !cmd.Flags().Changed("workspace-root") {
+		return true, fmt.Errorf("runner compatibility cannot preserve %s; remove --runner-compat or unset %s", workspaceRootEnv, workspaceRootEnv)
+	}
+	return true, runLocalCompatibility(cmd, args, runnerunit.NewService(nil))
+}
+
 func loadRunSpec(specPath string) (*models.EvalSpec, error) {
-	spec, err := models.LoadEvalSpec(specPath)
+	return loadRunSpecWith(specPath, models.LoadEvalSpec)
+}
+
+// loadRunSpecOffline loads a spec through the rejecting schema path used by
+// preflight and returns only fully local, statically admitted configuration.
+func loadRunSpecOffline(specPath string) (*models.EvalSpec, error) {
+	return loadRunSpecWith(specPath, models.LoadEvalSpecOffline)
+}
+
+func loadRunSpecWith(specPath string, load func(string) (*models.EvalSpec, error)) (*models.EvalSpec, error) {
+	spec, err := load(specPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load spec: %w", err)
 	}
@@ -829,25 +826,9 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 	}
 
 	// Load spec
-	spec, err := loadRunSpec(specPath)
+	spec, err := loadRunSpecForCommand(cmd, specPath)
 	if err != nil {
-		return nil, recordPreModelRunAbort(err, sp, nil)
-	}
-	if cmd != nil {
-		engine, err := cmd.Flags().GetString("engine")
-		if err != nil {
-			return nil, recordPreModelRunAbort(err, sp, spec)
-		}
-		if engine != "" {
-			spec.Config.EngineType = engine
-			if err := spec.Validate(); err != nil {
-				return nil, recordPreModelRunAbort(
-					fmt.Errorf("invalid configuration for --engine %s: %w", engine, err), sp, spec)
-			}
-		}
-		if err := validateHarborRunFlags(cmd, spec.Config.EngineType); err != nil {
-			return nil, recordPreModelRunAbort(err, sp, spec)
-		}
+		return nil, recordPreModelRunAbort(err, sp, spec)
 	}
 	if err := applyRunModelDefault(spec, projectCfg, modelOverrides); err != nil {
 		return nil, recordPreModelRunAbort(err, sp, spec)
@@ -1104,14 +1085,9 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	}
 
 	// Resolve fixture/context dir relative to spec file if not absolute
-	fixtureDir := contextDir
-	if fixtureDir == "" {
-		fixtureDir = filepath.Join(specDir, "fixtures")
-	} else if !filepath.IsAbs(fixtureDir) {
-		absFixtureDir, err := filepath.Abs(fixtureDir)
-		if err == nil {
-			fixtureDir = absFixtureDir
-		}
+	fixtureDir := resolveRunFixtureDir(specDir)
+	if err := workspaceRootOverlapsFixture(resolvedWorkspaceRoot, fixtureDir); err != nil {
+		return nil, err
 	}
 
 	if len(spec.Config.SkillPaths) == 0 && (spec.Scenario == "" || strings.TrimSpace(spec.SkillName) != "") {
@@ -1129,6 +1105,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		config.WithVerbose(verbose),
 		config.WithOutputPath(outputPath),
 		config.WithTranscriptDir(transcriptDir),
+		config.WithWorkspaceRoot(resolvedWorkspaceRoot),
 	)
 
 	// Setup cache if enabled
@@ -1199,6 +1176,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	if err != nil {
 		return nil, err
 	}
+	configureEngineWorkspaceRoot(engine, cfg.WorkspaceRoot())
 	if keepWorkspace {
 		if wk, ok := engine.(execution.WorkspaceKeeper); ok {
 			wk.SetKeepWorkspace(true)
@@ -2856,6 +2834,11 @@ func runOutputCacheExclusions() []cache.ExcludeEntry {
 		}
 		entries = append(entries, cache.ExcludeEntry{Dir: logDir, NamePattern: session.LogFileGlob})
 	}
+	if resolvedWorkspaceRoot != "" {
+		entries = append(entries,
+			cache.ExcludeEntry{Dir: resolvedWorkspaceRoot, DirOnly: true, GeneratedWorkspaceOnly: true},
+		)
+	}
 	return entries
 }
 
@@ -2966,6 +2949,50 @@ func writeOutputDirAt(dir string, results []skillRunResult, now time.Time) error
 	return nil
 }
 
+// initializeRunTelemetry starts file or network exporters only after all
+// isolation inputs and placement declarations have passed admission.
+func initializeRunTelemetry(cmd *cobra.Command) (*telemetry.Provider, error) {
+	headers, err := telemetry.ParseHeaders(otelHeaders)
+	if err != nil {
+		return nil, fmt.Errorf("--otel-headers: %w", err)
+	}
+	provider, err := telemetry.New(cmd.Context(), telemetry.Config{
+		Exporter:        telemetry.ExporterKind(otelExporter),
+		Endpoint:        otelEndpoint,
+		Headers:         headers,
+		FilePath:        otelFile,
+		IncludePayloads: otelIncludePayloads,
+		ServiceName:     "waza",
+		ServiceVersion:  version,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init opentelemetry: %w", err)
+	}
+	runTelemetry = provider
+	if provider.Enabled() {
+		provider.SetGlobal()
+	}
+	return provider, nil
+}
+
+// admitRunAndInitializeTelemetry keeps telemetry exporters behind the
+// complete isolation admission barrier for explicit and discovered runs.
+func admitRunAndInitializeTelemetry(cmd *cobra.Command, args, specPaths []string) (*telemetry.Provider, error) {
+	if err := admitRunSelection(cmd, args, specPaths); err != nil {
+		return nil, err
+	}
+	return initializeRunTelemetry(cmd)
+}
+
+func shutdownRunTelemetry(provider *telemetry.Provider) {
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := provider.Shutdown(shutdownCtx); err != nil {
+		slog.Warn("opentelemetry shutdown failed", "error", err)
+	}
+	runTelemetry = nil
+}
+
 // runDiscoverMode walks a directory tree, discovers skills with eval configs, and runs them.
 func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfig.ProjectConfig) error {
 	root := "."
@@ -3018,9 +3045,11 @@ func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfi
 		skillDirs = append(skillDirs, ds.Dir)
 		evalPaths = append(evalPaths, ds.EvalPath)
 	}
-	if err := admitIsolationSpecs(evalPaths); err != nil {
+	tp, err := admitRunAndInitializeTelemetry(cmd, args, evalPaths)
+	if err != nil {
 		return err
 	}
+	defer shutdownRunTelemetry(tp)
 
 	// Run evaluations
 	fmt.Println("Running evaluations...")

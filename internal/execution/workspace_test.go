@@ -1,10 +1,13 @@
 package execution
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/microsoft/waza/internal/models"
@@ -36,6 +39,225 @@ func TestSetupWorkspaceResources_WritesFiles(t *testing.T) {
 	siblingContent, err := os.ReadFile(filepath.Join(workspace, "nested", "sibling.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "sibling", string(siblingContent))
+}
+
+func TestWorkspaceRootValidationAndLazyCreation(t *testing.T) {
+	t.Run("empty preserves system temp mode", func(t *testing.T) {
+		root, err := ValidateWorkspaceRoot("")
+		require.NoError(t, err)
+		require.Empty(t, root)
+		root, err = EnsureWorkspaceRoot("")
+		require.NoError(t, err)
+		require.Empty(t, root)
+	})
+	t.Run("missing root is validated but not created", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing")
+		resolved, err := ValidateWorkspaceRoot(path)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Clean(path), resolved)
+		require.NoDirExists(t, path)
+		resolved, err = EnsureWorkspaceRoot(path)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Clean(path), resolved)
+		require.DirExists(t, path)
+	})
+	t.Run("existing directory", func(t *testing.T) {
+		path := t.TempDir()
+		resolved, err := ValidateWorkspaceRoot(path)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Clean(path), resolved)
+	})
+	t.Run("file rejected", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		_, err := ValidateWorkspaceRoot(path)
+		require.ErrorContains(t, err, "not a directory")
+	})
+	t.Run("whitespace rejected", func(t *testing.T) {
+		_, err := ValidateWorkspaceRoot("   ")
+		require.ErrorContains(t, err, "whitespace-only")
+	})
+	t.Run("leading space is preserved", func(t *testing.T) {
+		parent := t.TempDir()
+		t.Chdir(parent)
+		resolved, err := ValidateWorkspaceRoot(" workspaces")
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(parent, " workspaces"), resolved)
+	})
+}
+
+func TestEnginesUsePrivateChildrenUnderCustomWorkspaceRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		allocate func(string) (executionWorkspaceOwner, string, error)
+	}{
+		{
+			name: "copilot",
+			allocate: func(root string) (executionWorkspaceOwner, string, error) {
+				engine := &CopilotEngine{workspaceRoot: root}
+				child, _, err := engine.setupWorkspace(t.Context(), nil, nil)
+				return engine, child, err
+			},
+		},
+		{
+			name: "mock",
+			allocate: func(root string) (executionWorkspaceOwner, string, error) {
+				engine := NewMockEngine("mock")
+				engine.SetWorkspaceRoot(root)
+				require.NoError(t, engine.Initialize(t.Context()))
+				response, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "go"})
+				return engine, response.WorkspaceDir, err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "workspaces")
+			owner, child, err := tc.allocate(root)
+			require.NoError(t, err)
+			require.DirExists(t, root)
+			require.DirExists(t, child)
+			rel, err := filepath.Rel(root, child)
+			require.NoError(t, err)
+			require.NotEqual(t, ".", rel)
+			require.False(t, strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+
+			sibling := filepath.Join(root, "sibling.txt")
+			require.NoError(t, os.WriteFile(sibling, []byte("keep"), 0o600))
+			require.NoError(t, owner.Shutdown(t.Context()))
+			require.DirExists(t, root)
+			require.NoDirExists(t, child)
+			require.FileExists(t, sibling)
+		})
+	}
+}
+
+type executionWorkspaceOwner interface {
+	Shutdown(context.Context) error
+}
+
+func TestEnginesPreservePrivateWorkspaceWhenRequested(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		allocate func(string) (AgentEngine, string, error)
+	}{
+		{
+			name: "copilot",
+			allocate: func(root string) (AgentEngine, string, error) {
+				engine := &CopilotEngine{workspaceRoot: root}
+				child, _, err := engine.setupWorkspace(t.Context(), nil, nil)
+				engine.SetKeepWorkspace(true)
+				return engine, child, err
+			},
+		},
+		{
+			name: "mock",
+			allocate: func(root string) (AgentEngine, string, error) {
+				engine := NewMockEngine("mock")
+				engine.SetWorkspaceRoot(root)
+				engine.SetKeepWorkspace(true)
+				require.NoError(t, engine.Initialize(t.Context()))
+				response, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "go"})
+				return engine, response.WorkspaceDir, err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			engine, child, err := tc.allocate(root)
+			require.NoError(t, err)
+			require.NoError(t, engine.Shutdown(t.Context()))
+			require.DirExists(t, child)
+			require.DirExists(t, root)
+		})
+	}
+}
+
+func TestMockEngineDoesNotOwnCallerWorkspace(t *testing.T) {
+	external := t.TempDir()
+	sibling := filepath.Join(external, "keep.txt")
+	require.NoError(t, os.WriteFile(sibling, []byte("keep"), 0o600))
+	engine := NewMockEngine("mock")
+	require.NoError(t, engine.Initialize(t.Context()))
+	_, err := engine.Execute(t.Context(), &ExecutionRequest{WorkspaceDir: external, Message: "go"})
+	require.NoError(t, err)
+	require.NoError(t, engine.Shutdown(t.Context()))
+	require.FileExists(t, sibling)
+}
+
+func TestMockEngineShutdownRemovesAllocatedWorkspaceAfterFollowUp(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "workspaces")
+	engine := NewMockEngine("mock")
+	engine.SetWorkspaceRoot(root)
+	require.NoError(t, engine.Initialize(t.Context()))
+
+	initial, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "initial"})
+	require.NoError(t, err)
+	sibling := filepath.Join(root, "sibling.txt")
+	require.NoError(t, os.WriteFile(sibling, []byte("keep"), 0o600))
+
+	followUp, err := engine.Execute(t.Context(), &ExecutionRequest{
+		Message:      "follow up",
+		SessionID:    initial.SessionID,
+		WorkspaceDir: initial.WorkspaceDir,
+	})
+	require.NoError(t, err)
+	require.Equal(t, initial.WorkspaceDir, followUp.WorkspaceDir)
+
+	require.NoError(t, engine.Shutdown(t.Context()))
+	require.NoDirExists(t, initial.WorkspaceDir)
+	require.DirExists(t, root)
+	require.FileExists(t, sibling)
+}
+
+func TestMockEngineExecuteAndShutdownAreConcurrentSafe(t *testing.T) {
+	engine := NewMockEngine("mock")
+	require.NoError(t, engine.Initialize(t.Context()))
+	for i := range 32 {
+		start := make(chan struct{})
+		errors := make(chan error, 2)
+		var workers sync.WaitGroup
+		workers.Add(2)
+		go func() {
+			defer workers.Done()
+			<-start
+			_, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "concurrent"})
+			errors <- err
+		}()
+		go func() {
+			defer workers.Done()
+			<-start
+			errors <- engine.Shutdown(t.Context())
+		}()
+		close(start)
+		workers.Wait()
+		close(errors)
+		for err := range errors {
+			require.NoError(t, err, "iteration %d", i)
+		}
+	}
+	require.NoError(t, engine.Shutdown(t.Context()))
+}
+
+func TestDefaultWorkspaceRootStillUsesSystemTempDirectory(t *testing.T) {
+	t.Run("copilot", func(t *testing.T) {
+		engine := &CopilotEngine{}
+		child, _, err := engine.setupWorkspace(t.Context(), nil, nil)
+		require.NoError(t, err)
+		rel, err := filepath.Rel(os.TempDir(), child)
+		require.NoError(t, err)
+		require.False(t, strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+		require.NoError(t, engine.Shutdown(t.Context()))
+	})
+	t.Run("mock", func(t *testing.T) {
+		engine := NewMockEngine("mock")
+		require.NoError(t, engine.Initialize(t.Context()))
+		response, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "go"})
+		require.NoError(t, err)
+		rel, err := filepath.Rel(os.TempDir(), response.WorkspaceDir)
+		require.NoError(t, err)
+		require.False(t, strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+		require.NoError(t, engine.Shutdown(t.Context()))
+	})
 }
 
 func TestSetupWorkspaceResources_RejectsAbsolutePath(t *testing.T) {

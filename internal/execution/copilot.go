@@ -154,6 +154,7 @@ type CopilotEngine struct {
 	stagingWorkspaces map[string]struct{}
 	shuttingDown      bool
 	keepWorkspace     bool // when true, skip workspace cleanup on shutdown
+	workspaceRoot     string
 	cloneGitResources func(context.Context, []models.GitResource, string) ([]GitResource, error)
 
 	// Persistent sessions stay bound to the client generation that created
@@ -318,6 +319,8 @@ type CopilotEngineBuilder struct {
 }
 
 type CopilotEngineBuilderOptions struct {
+	// WorkspaceRoot is the parent directory for private task workspaces.
+	WorkspaceRoot string
 	// Custom clients must unblock Start on lifetime-context cancellation or
 	// implement ForceStop(). A healthy client's context outlives Initialize.
 	NewCopilotClient func(clientOptions *copilot.ClientOptions) CopilotClient
@@ -355,7 +358,7 @@ func NewCopilotEngineBuilder(defaultModelID string, options *CopilotEngineBuilde
 	provider := providerFromEnv()
 	cliArgs := modelCLIArgs()
 
-	disableCommandMocks := options != nil && options.DisableCommandMocks
+	disableCommandMocks, workspaceRoot := copilotBuilderWorkspaceOptions(options)
 	if disableCommandMocks && !options.OwnClient && options.NewCopilotClient == nil {
 		client = &startupErrorClient{err: fmt.Errorf("disabling command mocks requires an owned Copilot client")}
 	} else if options != nil && options.OwnClient && options.NewCopilotClient == nil {
@@ -398,6 +401,7 @@ func NewCopilotEngineBuilder(defaultModelID string, options *CopilotEngineBuilde
 			commandMockSessions:     make(map[string]*commandmock.Session),
 			disableCommandMocks:     disableCommandMocks,
 			disableAmbientDiscovery: options != nil && options.DisableAmbientDiscovery,
+			workspaceRoot:           workspaceRoot,
 		},
 	}
 
@@ -411,6 +415,15 @@ func NewCopilotEngineBuilder(defaultModelID string, options *CopilotEngineBuilde
 		}
 	}
 	return builder
+}
+
+// copilotBuilderWorkspaceOptions extracts optional settings without coupling
+// the client-selection branches to the builder's nil-option convention.
+func copilotBuilderWorkspaceOptions(options *CopilotEngineBuilderOptions) (bool, string) {
+	if options == nil {
+		return false, ""
+	}
+	return options.DisableCommandMocks, options.WorkspaceRoot
 }
 
 // modelCLIArgs returns the extra CLI startup arguments prepended to the
@@ -451,6 +464,11 @@ func (e *CopilotEngine) CopilotClient() CopilotClient {
 // SetKeepWorkspace enables or disables workspace preservation on shutdown.
 func (e *CopilotEngine) SetKeepWorkspace(keep bool) {
 	e.keepWorkspace = keep
+}
+
+// SetWorkspaceRoot configures the parent for newly allocated task workspaces.
+func (e *CopilotEngine) SetWorkspaceRoot(root string) {
+	e.workspaceRoot = root
 }
 
 // Initialize sets up the Copilot client
@@ -1773,7 +1791,11 @@ func (e *CopilotEngine) precheckInitialWorkspace(ctx context.Context, req *Execu
 }
 
 func (e *CopilotEngine) setupWorkspace(ctx context.Context, resources []ResourceFile, gitResources []models.GitResource) (string, []GitResource, error) {
-	workspaceDir, err := os.MkdirTemp("", "waza-*")
+	parentDir, err := EnsureWorkspaceRoot(e.workspaceRoot)
+	if err != nil {
+		return "", nil, fmt.Errorf("preparing workspace root: %w", err)
+	}
+	workspaceDir, err := os.MkdirTemp(parentDir, "waza-*")
 
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to create temp workspace: %w", err)

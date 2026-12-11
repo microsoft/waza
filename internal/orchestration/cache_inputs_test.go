@@ -90,6 +90,7 @@ func TestTaskCacheKey_FingerprintsSkillDiscoveredFromWorkingDirectory(t *testing
 		require.NoError(t, os.WriteFile(filepath.Join(root, "demo", "SKILL.md"), []byte("---\nname: demo\ndescription: demo\n---\nbody"), 0o644))
 		require.NoError(t, os.WriteFile(filepath.Join(root, "demo", "references", "guide.md"), []byte("v1"), 0o644))
 	}
+
 	first, second := t.TempDir(), t.TempDir()
 	writeSkill(first)
 	writeSkill(second)
@@ -112,6 +113,16 @@ func TestTaskCacheKey_FingerprintsSkillDiscoveredFromWorkingDirectory(t *testing
 	require.NoError(t, os.WriteFile(filepath.Join(second, "demo", "references", "guide.md"), []byte("v2"), 0o644))
 	t.Chdir(second)
 	require.NotEqual(t, edited, key(), "an identical skill at a different injected directory must miss")
+}
+
+func TestConsumedCacheInputsMarksCustomWorkspaceRootMode(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{EngineType: "mock", DisabledSkills: []string{"*"}}}
+	task := &models.TestCase{TestID: "task"}
+	cfg := config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir()), config.WithWorkspaceRoot(t.TempDir()))
+	runner := NewEvalRunner(cfg, execution.NewMockEngine("mock"))
+	inputs, err := runner.consumedCacheInputs(task)
+	require.NoError(t, err)
+	require.True(t, inputs.CustomWorkspaceRoot)
 }
 
 func TestRunBenchmark_BaselineCacheIsolatedFromSkillBytes(t *testing.T) {

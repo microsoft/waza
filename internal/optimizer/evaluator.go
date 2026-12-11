@@ -98,6 +98,9 @@ type HarnessEvaluator struct {
 	OutputDir     string
 	ExcludeDirs   []string
 	WazaVersion   string
+	// WorkspaceRoot is validated by the CLI and used only as the parent of
+	// engine-owned private task workspaces.
+	WorkspaceRoot string
 	Verbose       bool
 	// ShutdownGrace and ShutdownTimeout bound engine shutdown; zero values
 	// use the execution package defaults.
@@ -224,6 +227,14 @@ func outcomeSpend(outcome *models.EvaluationOutcome) Spend {
 	return sp
 }
 
+// configureEvaluatorWorkspaceRoot forwards the pinned parent only to engines
+// that allocate private task workspaces.
+func configureEvaluatorWorkspaceRoot(engine execution.AgentEngine, root string) {
+	if setter, ok := engine.(execution.WorkspaceRootSetter); ok {
+		setter.SetWorkspaceRoot(root)
+	}
+}
+
 // statsSpend converts engine usage, keeping custom-provider request counts
 // apart from Copilot premium requests.
 func statsSpend(u *models.UsageStats) Spend {
@@ -307,11 +318,13 @@ func (h *HarnessEvaluator) run(ctx context.Context, req EvaluateRequest) (*model
 		config.WithSpecDir(filepath.Dir(h.Pin.SpecPath)),
 		config.WithFixtureDir(fixtureDir),
 		config.WithVerbose(h.Verbose),
+		config.WithWorkspaceRoot(h.WorkspaceRoot),
 	)
 	engine, err := h.EngineFactory(spec.Config)
 	if err != nil {
 		return nil, wrapError(CategoryInfrastructureFailure, err, "creating engine")
 	}
+	configureEvaluatorWorkspaceRoot(engine, h.WorkspaceRoot)
 	runner := orchestration.NewEvalRunner(cfg, engine,
 		orchestration.WithExactTestIDs(req.Split.TestIDs...),
 		orchestration.WithWazaVersion(h.WazaVersion),

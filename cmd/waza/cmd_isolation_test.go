@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/config"
@@ -22,6 +24,33 @@ func writeIsolationFile(t *testing.T, dir, name, body string) string {
 	path := filepath.Join(dir, name)
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o644))
 	return path
+}
+
+func TestIsolationPreflightProbesUnderExistingAncestorWithoutCreatingWorkspaceRoot(t *testing.T) {
+	ancestor := t.TempDir()
+	root := filepath.Join(ancestor, "missing", "custom")
+	previousProviders := isolationProviders
+	var probe string
+	isolationProviders = func(_ *executionisolation.HostDeclaration, workspace string) []executionisolation.Provider {
+		probe = workspace
+		require.DirExists(t, probe)
+		rel, err := filepath.Rel(ancestor, probe)
+		require.NoError(t, err)
+		require.NotEqual(t, ".", rel)
+		require.False(t, strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+		return nil
+	}
+	t.Cleanup(func() { isolationProviders = previousProviders })
+
+	_, err := isolationPreflight(t.Context(), "", "", "", root)
+	require.NoError(t, err)
+	require.NotEmpty(t, probe)
+	require.NoDirExists(t, root)
+	require.NoDirExists(t, filepath.Join(ancestor, "missing"))
+	entries, err := os.ReadDir(root)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.Nil(t, entries)
+	require.NoDirExists(t, probe)
 }
 
 func TestIsolationPreflightCommandReportsDiscoveryAndRejection(t *testing.T) {
@@ -75,6 +104,7 @@ func TestRunRejectsUnavailableIsolationBeforeExecution(t *testing.T) {
 	request := writeIsolationFile(t, dir, "request.json",
 		`{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{"network":"restricted"}}`)
 	reportPath := filepath.Join(dir, "isolation.json")
+	workspaceRoot := filepath.Join(dir, "workspaces")
 	executed := false
 	newBenchmarkRunner = func(cfg *config.EvalConfig, engine execution.AgentEngine, opts ...orchestration.RunnerOption) benchmarkRunner {
 		executed = true
@@ -84,12 +114,13 @@ func TestRunRejectsUnavailableIsolationBeforeExecution(t *testing.T) {
 	cmd := newRootCommand()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"run", createTestSpec(t, "mock"), "--isolation-request", request, "--isolation-report", reportPath, "--output", filepath.Join(dir, "results.json")})
+	cmd.SetArgs([]string{"run", createTestSpec(t, "mock"), "--isolation-request", request, "--isolation-report", reportPath, "--output", filepath.Join(dir, "results.json"), "--workspace-root", workspaceRoot})
 	err := cmd.Execute()
 	require.True(t, executionisolation.IsRejected(err), "expected rejection, got %v", err)
 	require.False(t, executed, "no benchmark may start when a requested boundary is unavailable")
 	_, statErr := os.Stat(filepath.Join(dir, "results.json"))
 	require.True(t, os.IsNotExist(statErr))
+	require.NoDirExists(t, workspaceRoot)
 	data, err := os.ReadFile(reportPath)
 	require.NoError(t, err)
 	report, err := executionisolation.ParseReport(data)
@@ -100,6 +131,126 @@ func TestRunRejectsUnavailableIsolationBeforeExecution(t *testing.T) {
 	cmd = newRootCommand()
 	cmd.SetArgs([]string{"run", createTestSpec(t, "mock"), "--isolation-report", reportPath})
 	require.ErrorContains(t, cmd.Execute(), "--isolation-report requires")
+}
+
+func TestRunWorkspaceAdmissionUsesOfflineSpecLoading(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createTestSpec(t, "mock")
+	spec, err := os.ReadFile(specPath)
+	require.NoError(t, err)
+	spec = append(spec, []byte(`
+graders:
+  - name: external
+    type: tool_constraint
+    config:
+      expect_tools:
+        - tool: read
+          args:
+            value:
+              json_schema: {$ref: 'https://never-contact.invalid/schema'}
+`)...)
+	require.NoError(t, os.WriteFile(specPath, spec, 0o644))
+	probed := false
+	previousProviders := isolationProviders
+	isolationProviders = func(*executionisolation.HostDeclaration, string) []executionisolation.Provider {
+		probed = true
+		return nil
+	}
+	t.Cleanup(func() { isolationProviders = previousProviders })
+	root := filepath.Join(t.TempDir(), "not-created")
+
+	cmd := newRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"run", specPath, "--workspace-root", root})
+	err = cmd.Execute()
+	require.ErrorContains(t, err, "external schema references are unavailable offline")
+	require.False(t, probed)
+	require.NoDirExists(t, root)
+}
+
+func TestRunWorkspaceAdmissionUsesOfflineTaskLoading(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createTestSpec(t, "mock")
+	taskPath := filepath.Join(filepath.Dir(specPath), "tasks", "task.yaml")
+	task := `id: test-task-001
+name: Test Task
+inputs: {prompt: inspect}
+graders:
+  - name: external
+    type: tool_constraint
+    config:
+      expect_tools:
+        - tool: read
+          args:
+            value:
+              json_schema: {$ref: 'https://never-contact.invalid/schema'}
+`
+	require.NoError(t, os.WriteFile(taskPath, []byte(task), 0o644))
+	probed := false
+	previousProviders := isolationProviders
+	isolationProviders = func(*executionisolation.HostDeclaration, string) []executionisolation.Provider {
+		probed = true
+		return nil
+	}
+	t.Cleanup(func() { isolationProviders = previousProviders })
+	root := filepath.Join(t.TempDir(), "not-created")
+
+	cmd := newRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"run", specPath, "--workspace-root", root})
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "external schema references are unavailable offline")
+	require.False(t, probed)
+	require.NoDirExists(t, root)
+}
+
+func TestRunWorkspaceAdmissionResetsPriorIsolationReport(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createTestSpec(t, "mock")
+	spec, err := os.ReadFile(specPath)
+	require.NoError(t, err)
+	spec = bytes.Replace(spec, []byte("  model: test-model\n"), []byte(`  model: test-model
+  mcp_servers:
+    tools:
+      command: srv
+      env: {TOKEN: stale}
+`), 1)
+	require.NoError(t, os.WriteFile(specPath, spec, 0o644))
+	admittedIsolation = &executionisolation.Report{
+		Dimensions: []executionisolation.Capability{{
+			Dimension: executionisolation.Environment,
+			Effective: executionisolation.EffectiveRestricted,
+		}},
+	}
+	resolvedWorkspaceRoot = t.TempDir()
+	cmd := newRunCommand()
+
+	require.NoError(t, admitRunSelection(cmd, nil, []string{specPath}))
+	require.Nil(t, admittedIsolation)
+}
+
+func TestRunTelemetryFileCannotTruncateIsolationRequestBeforeAdmission(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	dir := t.TempDir()
+	request := writeIsolationFile(t, dir, "request.json",
+		`{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`)
+
+	cmd := newRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{
+		"run", createTestSpec(t, "mock"),
+		"--isolation-request", request,
+		"--otel-exporter", "file",
+		"--otel-file", request,
+	})
+	require.NoError(t, cmd.Execute())
 }
 
 func TestIsolationReportMustNotReplaceRunFiles(t *testing.T) {

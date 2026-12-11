@@ -1002,6 +1002,7 @@ Run an evaluation benchmark from a spec file.
 | Flag | Short | Description |
 |------|-------|-------------|
 | `--context-dir <dir>` | | Fixture directory (default: `./fixtures` relative to spec) |
+| `--workspace-root <dir>` | | Parent directory for private task workspaces. Relative paths resolve from the caller's current directory. `WAZA_WORKSPACE_ROOT` supplies the default when the flag is omitted; an explicit empty flag uses the OS temp directory. |
 | `--engine <name>` | | Override executor: `copilot-sdk`, `mock`, or `harbor` |
 | `--output <file>` | `-o` | Save results to JSON |
 | `--output-dir <dir>` | | Directory for structured output; each run creates a UTC-timestamped subdirectory of `<dir>`. Mutually exclusive with `--output`. |
@@ -1044,6 +1045,8 @@ Run an evaluation benchmark from a spec file.
 | `--snapshot-max-total-bytes <n>` | | Positive aggregate capture limit (default: 10485760 bytes / 10 MiB). |
 | `--snapshot-env-allow <patterns>` | | Allow-list of env var name patterns embedded in snapshots (default-deny; supports `WAZA_*` wildcards). |
 | `--redact <path>` | | YAML redaction policy applied to snapshot output (replaces defaults unless `extend: true`). |
+
+`--workspace-root` selects only the parent directory. Waza still creates and owns a fresh private child such as `waza-*` for each task, and never removes the parent. This flag is not supported with `--runner-compat` or the Harbor engine.
 
 **Result Caching**
 

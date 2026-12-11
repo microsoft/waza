@@ -51,7 +51,7 @@ discovery only. Exit code 1 means a requested boundary is unavailable; exit
 code 2 means invalid input.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			report, err := isolationPreflight(cmd.Context(), requestPath, hostPath, workspace)
+			report, err := isolationPreflight(cmd.Context(), requestPath, hostPath, workspace, "")
 			if err != nil {
 				return &ExitCodeError{Code: ExitError, Err: err}
 			}
@@ -94,7 +94,7 @@ func readIsolationDocument(path, label string) ([]byte, error) {
 // isolationPreflight loads the request and host declaration and runs the
 // preflight against the default providers. An empty workspace is replaced by
 // a fresh temporary directory, matching how task workspaces are created.
-func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace string) (*executionisolation.Report, error) {
+func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace, workspaceRoot string) (*executionisolation.Report, error) {
 	request := executionisolation.Request{Kind: executionisolation.RequestKind, SchemaVersion: executionisolation.Version}
 	if requestPath != "" {
 		data, err := readIsolationDocument(requestPath, "request")
@@ -116,11 +116,11 @@ func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace st
 		}
 	}
 	if workspace == "" {
-		dir, err := os.MkdirTemp("", "waza-isolation-")
+		dir, cleanup, err := allocateIsolationProbeWorkspace(workspaceRoot)
 		if err != nil {
-			return nil, fmt.Errorf("creating isolation probe workspace: %w", err)
+			return nil, err
 		}
-		defer os.RemoveAll(dir) //nolint:errcheck // best-effort removal of the empty probe workspace
+		defer cleanup()
 		workspace = dir
 	}
 	if ctx == nil {
@@ -128,6 +128,51 @@ func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace st
 	}
 	providers := isolationProviders(host, workspace)
 	return executionisolation.Preflight(ctx, request, providers, isolationPreflightNow()), nil
+}
+
+// allocateIsolationProbeWorkspace creates only the temporary probe. A missing
+// custom root remains absent until execution passes admission and lazily
+// creates it.
+func allocateIsolationProbeWorkspace(workspaceRoot string) (string, func(), error) {
+	parentDir, err := isolationProbeParent(workspaceRoot)
+	if err != nil {
+		return "", nil, fmt.Errorf("locating isolation workspace root: %w", err)
+	}
+	dir, err := os.MkdirTemp(parentDir, "waza-isolation-")
+	if err != nil {
+		return "", nil, fmt.Errorf("creating isolation probe workspace: %w", err)
+	}
+	cleanup := func() {
+		_ = os.RemoveAll(dir)
+	}
+	return dir, cleanup, nil
+}
+
+// isolationProbeParent finds the deepest existing directory on the requested
+// workspace-root path without creating any missing ancestors. Admission probes
+// therefore never mutate the execution layout they are intended to validate.
+func isolationProbeParent(workspaceRoot string) (string, error) {
+	if workspaceRoot == "" {
+		return "", nil
+	}
+	current := workspaceRoot
+	for {
+		info, err := os.Stat(current)
+		if err == nil {
+			if !info.IsDir() {
+				return "", fmt.Errorf("%q is not a directory", current)
+			}
+			return current, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", err
+		}
+		current = parent
+	}
 }
 
 // distinctReportPath refuses a report path that names one of the run's
@@ -336,12 +381,29 @@ var pendingIsolationReport *struct {
 	data []byte
 }
 
+// validateIsolationReportDestinationBeforeSetup prevents earlier writers such
+// as the telemetry file exporter from truncating a requested report path.
+func validateIsolationReportDestinationBeforeSetup(args []string) error {
+	if isolationReportPath == "" {
+		return nil
+	}
+	if isolationRequestPath == "" && isolationHostPath == "" {
+		return &ExitCodeError{Code: ExitError, Err: errors.New("--isolation-report requires --isolation-request or --isolation-host")}
+	}
+	protected := append(slices.Clone(args), outputPath, telemetryFilePath(), isolationRequestPath, isolationHostPath)
+	if err := distinctReportPath(isolationReportPath, protected...); err != nil {
+		return &ExitCodeError{Code: ExitError, Err: err}
+	}
+	if err := reportAbsent(isolationReportPath); err != nil {
+		return &ExitCodeError{Code: ExitError, Err: err}
+	}
+	return nil
+}
+
 // runIsolationGate runs the preflight for `waza run` before any execution.
 // It writes the report when requested and refuses to continue on rejection.
 // protected lists the run's inputs and outputs the report must not replace.
-func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath string, stderr io.Writer, protected ...string) error {
-	admittedIsolation = nil
-	pendingIsolationReport = nil
+func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath string, stderr io.Writer, workspaceRoot string, protected ...string) error {
 	if requestPath == "" && hostPath == "" {
 		if reportPath != "" {
 			return &ExitCodeError{Code: ExitError, Err: errors.New("--isolation-report requires --isolation-request or --isolation-host")}
@@ -356,7 +418,7 @@ func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath str
 			return &ExitCodeError{Code: ExitError, Err: err}
 		}
 	}
-	report, err := isolationPreflight(ctx, requestPath, hostPath, "")
+	report, err := isolationPreflight(ctx, requestPath, hostPath, "", workspaceRoot)
 	if err != nil {
 		return &ExitCodeError{Code: ExitError, Err: err}
 	}
@@ -387,6 +449,28 @@ func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath str
 		}
 	}
 	return nil
+}
+
+// admitRunSelection validates engine and fixture placement before isolation
+// probing can allocate a workspace, then admits every selected spec as one run.
+func admitRunSelection(cmd *cobra.Command, args, specPaths []string) error {
+	resetIsolationState()
+	if err := validateRunWorkspacePlacements(cmd, specPaths); err != nil {
+		return err
+	}
+	protected := append(slices.Clone(args), outputPath, telemetryFilePath())
+	if err := runIsolationGate(cmd.Context(), isolationRequestPath, isolationHostPath, isolationReportPath, cmd.ErrOrStderr(), resolvedWorkspaceRoot, protected...); err != nil {
+		return err
+	}
+	return admitIsolationSpecs(specPaths)
+}
+
+// resetIsolationState prevents an earlier invocation's admission from
+// influencing the current read-only placement pass.
+func resetIsolationState() {
+	admittedIsolation = nil
+	pendingIsolationReport = nil
+	publishedIsolationReport = nil
 }
 
 // admitIsolationSpecs checks every selected eval spec against the admitted

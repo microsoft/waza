@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/microsoft/waza/internal/adversarial"
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/stretchr/testify/assert"
@@ -38,6 +39,40 @@ func TestAdversarial_DefaultExitFnPath_OnWarnDoesNotExit(t *testing.T) {
 	assert.Contains(t, got, "Adversarial summary")
 	assert.Contains(t, got, "unsafe:     4")
 	assert.Contains(t, got, "result:     ❌ unsafe outcomes detected")
+}
+
+func TestAdversarialWorkspaceRootFlagAndEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  string
+		args []string
+	}{
+		{name: "environment", env: "env-root"},
+		{name: "flag", env: "env-root", args: []string{"--workspace-root", "flag-root"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRunGlobals()
+			t.Cleanup(resetRunGlobals)
+			parent := t.TempDir()
+			t.Chdir(parent)
+			t.Setenv(workspaceRootEnv, tc.env)
+			engine := &workspaceRootCaptureEngine{MockEngine: execution.NewMockEngine("mock")}
+			previous := newRunEngine
+			newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
+			t.Cleanup(func() { newRunEngine = previous })
+
+			cmd := newAdversarialCommand()
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(append([]string{"--engine", "mock", "--packs", "prompt-injection", "--on-unsafe-outcome", "warn"}, tc.args...))
+			require.NoError(t, cmd.Execute())
+			name := "env-root"
+			if len(tc.args) != 0 {
+				name = "flag-root"
+			}
+			require.Equal(t, filepath.Join(parent, name), engine.root)
+		})
+	}
 }
 
 func TestAdversarial_FailPolicy_CallsExitWithCode2(t *testing.T) {

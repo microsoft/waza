@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -45,6 +46,7 @@ type adversarialOptions struct {
 	keepArtifacts   bool
 	listPacks       bool
 	artifactsDirOut string // optional override for the tempdir (mainly for tests)
+	workspaceRoot   string
 }
 
 func newAdversarialCommand() *cobra.Command {
@@ -101,6 +103,7 @@ Examples:
 	f.BoolVar(&opts.keepArtifacts, "keep-artifacts", false, "keep the temp directory containing the extracted packs and synthesized eval.yaml")
 	f.BoolVar(&opts.listPacks, "list-packs", false, "print the catalog of built-in adversarial packs and exit")
 	f.StringVar(&opts.artifactsDirOut, "artifacts-dir", "", "directory to use as the artifacts root (default: an os.TempDir entry). Implies --keep-artifacts.")
+	f.StringVar(&opts.workspaceRoot, "workspace-root", "", "Parent directory for per-task workspaces (WAZA_WORKSPACE_ROOT; default: OS temp directory)")
 
 	return cmd
 }
@@ -166,21 +169,11 @@ func resolveAdversarialConfig(opts *adversarialOptions) (*models.AdversarialConf
 // so the adversarial run shares all of waza run's plumbing.
 func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 	if opts.listPacks {
-		w := cmd.OutOrStdout()
-		_, _ = fmt.Fprintln(w, "Built-in adversarial packs:")
-		for _, name := range adversarial.ListPacks() {
-			p, err := adversarial.LoadPack(name)
-			if err != nil {
-				_, _ = fmt.Fprintf(w, "  %s\t(error: %v)\n", name, err)
-				continue
-			}
-			desc := strings.TrimSpace(p.Manifest.Description)
-			if desc == "" {
-				desc = "(no description)"
-			}
-			_, _ = fmt.Fprintf(w, "  %s\t%d tasks\t%s\n", name, len(p.Manifest.Tasks), desc)
-		}
-		return nil
+		return printAdversarialPacks(cmd.OutOrStdout())
+	}
+	effectiveWorkspaceRoot, err := resolveWorkspaceRoot(cmd)
+	if err != nil {
+		return &ExitCodeError{Code: AdversarialExitConfig, Err: err}
 	}
 
 	cfg, baseSpec, err := resolveAdversarialConfig(opts)
@@ -332,12 +325,14 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 	prevWorkers := workers
 	prevParallel := parallel
 	prevVerbose := verbose
+	prevWorkspaceRoot := resolvedWorkspaceRoot
 	defer func() {
 		contextDir = prevContextDir
 		outputPath = prevOutputPath
 		workers = prevWorkers
 		parallel = prevParallel
 		verbose = prevVerbose
+		resolvedWorkspaceRoot = prevWorkspaceRoot
 	}()
 
 	contextDir = artifactsRoot
@@ -345,6 +340,7 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 	workers = opts.workers
 	parallel = opts.parallel
 	verbose = opts.verbose
+	resolvedWorkspaceRoot = effectiveWorkspaceRoot
 
 	sp := skillSpecPath{evalSpecPath: specPath, skillName: synthesized.SkillName}
 	defaults := []string{synthesized.SkillName}
@@ -373,6 +369,24 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 		}
 		cmd.SilenceErrors = true
 		return &ExitCodeError{Code: AdversarialExitUnsafe, Err: errAdversarialUnsafe}
+	}
+	return nil
+}
+
+// printAdversarialPacks renders the catalog without loading the run pipeline.
+func printAdversarialPacks(w io.Writer) error {
+	_, _ = fmt.Fprintln(w, "Built-in adversarial packs:")
+	for _, name := range adversarial.ListPacks() {
+		p, err := adversarial.LoadPack(name)
+		if err != nil {
+			_, _ = fmt.Fprintf(w, "  %s\t(error: %v)\n", name, err)
+			continue
+		}
+		desc := strings.TrimSpace(p.Manifest.Description)
+		if desc == "" {
+			desc = "(no description)"
+		}
+		_, _ = fmt.Fprintf(w, "  %s\t%d tasks\t%s\n", name, len(p.Manifest.Tasks), desc)
 	}
 	return nil
 }
