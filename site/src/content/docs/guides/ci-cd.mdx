@@ -672,7 +672,8 @@ cannot accidentally publish an old report. Upload failure-safe artifacts first,
 then preserve the Waza step's nonzero outcome.
 
 JUnit testcase names use escaped eval, skill, optional model and task IDs rather
-than display labels. v0.42.5 therefore causes a one-time CI testcase/history
+than display labels. This unreleased change, planned for v0.42.6 and not
+included in v0.42.5, therefore causes a one-time CI testcase/history
 reset (also for scenario classnames). Stable history depends on unique authored
 eval namespaces and task IDs; legacy collisions get deterministic selection-local
 occurrence/suite suffixes. Report file writes are not transactional, so a write
