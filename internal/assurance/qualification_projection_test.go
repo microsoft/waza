@@ -365,6 +365,36 @@ func TestQualificationExecutionViewHasOnlyLabelFreeBoundaryFields(t *testing.T) 
 	require.Empty(t, (qualificationExecutionView{}).boundaryProfile())
 }
 
+func TestCalibrationRequestIdentityRejectsAgentDirectories(t *testing.T) {
+	request, document, root := authoredVerificationFixture(t)
+	_ = root
+	request.Spec.Graders[0].Kind = models.GraderKindPrompt
+	request.Spec.Graders[0].Parameters = models.PromptGraderParameters{
+		Prompt: "review", Rubric: "reviewed.md", Mode: models.PromptGraderModeIndependent,
+	}
+	request.Spec.Config.JudgeReasoningEffort = "low"
+	store, err := newCalibrationRubricStore()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, store.close()) }()
+	job := calibrationJob{
+		config: request.Spec.Graders[0], task: request.Tasks["task"], output: "output",
+		rubric: []byte(calibrationTestRubric), rubricSHA: byteSHA256([]byte(calibrationTestRubric)),
+		declarationSHA: qualificationTestGraderSHA(t, request.Spec.Graders[0]),
+		judgeModel:     calibrationTestModel, judgeEffort: "low",
+	}
+	executor := qualificationTestCaptureExecutor{inspect: func(actual *execution.ExecutionRequest) error {
+		_, validErr := calibrationRequestIdentity(actual)
+		require.NoError(t, validErr)
+		actual.AgentPaths = []string{"agents"}
+		_, err := calibrationRequestIdentity(actual)
+		require.ErrorContains(t, err, "violates the independent boundary")
+		return err
+	}}
+	_, err = runCalibrationGrade(t.Context(), job, store, executor)
+	require.ErrorContains(t, err, "violates the independent boundary")
+	_ = document
+}
+
 type qualificationTestCaptureExecutor struct {
 	inspect func(*execution.ExecutionRequest) error
 }

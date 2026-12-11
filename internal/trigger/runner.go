@@ -229,18 +229,24 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 	if err := models.ValidateWorkspaceCapture(spec, nil); err != nil {
 		return nil, err
 	}
+	specDir, err := filepath.Abs(r.cfg.SpecDir())
+	if err != nil {
+		return nil, fmt.Errorf("resolving trigger spec directory: %w", err)
+	}
 	timeout := spec.Config.TimeoutSec
 	if timeout <= 0 {
 		timeout = 60
 	}
 	execCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
-	skillPaths := utils.ResolvePaths(spec.Config.FilteredSkillPaths(), r.cfg.SpecDir())
-	effectiveSkillDirs := append([]string{r.cfg.SpecDir()}, skillPaths...)
+	skillPaths := utils.ResolvePaths(spec.Config.FilteredSkillPaths(), specDir)
+	agentPaths := utils.ResolvePaths(spec.Config.AgentPaths, specDir)
+	effectiveSkillDirs := append([]string{specDir}, skillPaths...)
 	resp, err := execution.ExecuteRecorded(execCtx, r.engine, &execution.ExecutionRequest{
 		Message:           prompt,
 		SkillName:         r.spec.Skill,
 		SkillPaths:        skillPaths,
+		AgentPaths:        agentPaths,
 		NoSkills:          spec.Config.AllSkillsDisabled(),
 		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
 		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&

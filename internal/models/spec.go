@@ -112,19 +112,20 @@ type Config struct {
 	// never started the agent's first turn). It is much shorter than
 	// TimeoutSec, which must cover the slowest legitimate full turn. 0 (the
 	// default) disables the check. Per-task overrides live on TestCase.
-	FirstEventTimeoutSec     int      `yaml:"first_event_timeout_seconds,omitempty" json:"first_event_timeout_sec,omitempty"`
-	Concurrent               bool     `yaml:"parallel" json:"concurrent"`
-	Workers                  int      `yaml:"workers,omitempty" json:"workers,omitempty"`
-	StopOnError              bool     `yaml:"fail_fast,omitempty" json:"stop_on_error,omitempty"`
-	EngineType               string   `yaml:"executor" json:"engine_type"`
-	WorkspaceCapture         string   `yaml:"workspace_capture,omitempty" json:"workspace_capture,omitempty"`
-	WorkspaceCapturePrecheck bool     `yaml:"workspace_capture_precheck,omitempty" json:"workspace_capture_precheck,omitempty"`
-	ModelID                  string   `yaml:"model" json:"model_id"`
-	ReasoningEffort          string   `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
-	SkillPaths               []string `yaml:"skill_directories,omitempty" json:"skill_paths,omitempty"`
-	InstructionFiles         []string `yaml:"instruction_files,omitempty" json:"instruction_files,omitempty"`
-	InjectSkillBody          *bool    `yaml:"inject_skill_body,omitempty" json:"inject_skill_body,omitempty"`
-	TriggerSkillRouting      bool     `yaml:"trigger_skill_routing,omitempty" json:"trigger_skill_routing,omitempty"`
+	FirstEventTimeoutSec     int           `yaml:"first_event_timeout_seconds,omitempty" json:"first_event_timeout_sec,omitempty"`
+	Concurrent               bool          `yaml:"parallel" json:"concurrent"`
+	Workers                  int           `yaml:"workers,omitempty" json:"workers,omitempty"`
+	StopOnError              bool          `yaml:"fail_fast,omitempty" json:"stop_on_error,omitempty"`
+	EngineType               string        `yaml:"executor" json:"engine_type"`
+	WorkspaceCapture         string        `yaml:"workspace_capture,omitempty" json:"workspace_capture,omitempty"`
+	WorkspaceCapturePrecheck bool          `yaml:"workspace_capture_precheck,omitempty" json:"workspace_capture_precheck,omitempty"`
+	ModelID                  string        `yaml:"model" json:"model_id"`
+	ReasoningEffort          string        `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
+	SkillPaths               []string      `yaml:"skill_directories,omitempty" json:"skill_paths,omitempty"`
+	AgentPaths               AgentPathList `yaml:"agent_directories,omitempty" json:"agent_paths,omitempty"`
+	InstructionFiles         []string      `yaml:"instruction_files,omitempty" json:"instruction_files,omitempty"`
+	InjectSkillBody          *bool         `yaml:"inject_skill_body,omitempty" json:"inject_skill_body,omitempty"`
+	TriggerSkillRouting      bool          `yaml:"trigger_skill_routing,omitempty" json:"trigger_skill_routing,omitempty"`
 	// NativeUserInput gives the agent the SDK ask_user tool. Questions are
 	// answered by task user_input_responses first, then the task's adaptive
 	// responder. Scenario evals only, so older readers reject the field.
@@ -598,6 +599,9 @@ func parseEvalSpec(data []byte, path string, offline bool, validate func(string,
 	if err := validateWorkspaceCaptureFields(data, path); err != nil {
 		return nil, err
 	}
+	if err := validateAgentDirectoryFields(data, path); err != nil {
+		return nil, err
+	}
 
 	var sourceErr error
 	if err := validateDeclaredFaults(data, version, false); err != nil {
@@ -663,9 +667,28 @@ func validateWorkspaceCaptureFields(data []byte, path string) error {
 	return nil
 }
 
+// validateAgentDirectoryFields rejects eval-level null before yaml.v3 can
+// collapse the non-pointer field to a nil slice without invoking its decoder.
+func validateAgentDirectoryFields(data []byte, path string) error {
+	var effective struct {
+		Config map[string]any `yaml:"config"`
+	}
+	if err := yaml.Unmarshal(data, &effective); err != nil {
+		return fmt.Errorf("parsing eval spec YAML (%s): %w", path, err)
+	}
+
+	paths, present := effective.Config["agent_directories"]
+	// Decode the mapping before checking presence because yaml.v3 applies YAML
+	// merge precedence, including aliases and mapping sequences, at that point.
+	if present && paths == nil {
+		return fmt.Errorf("config.agent_directories must be an array")
+	}
+	return nil
+}
+
 // Validate checks that the spec is valid
 func (s *EvalSpec) Validate() error {
-	if err := validateWorkspaceCaptureConfiguration(s.Config); err != nil {
+	if err := validateEvalRuntimeConfiguration(s.Config); err != nil {
 		return err
 	}
 	if s.Scenario != "" {
@@ -737,6 +760,24 @@ func (s *EvalSpec) Validate() error {
 		return fmt.Errorf("first_event_timeout_seconds must not be negative, got %d", s.Config.FirstEventTimeoutSec)
 	}
 	return nil
+}
+
+// validateEvalRuntimeConfiguration applies configuration validations that are
+// independent of schema version and scenario-specific admission.
+func validateEvalRuntimeConfiguration(config Config) error {
+	if err := ValidateAgentPaths(config.AgentPaths); err != nil {
+		return err
+	}
+	return validateWorkspaceCaptureConfiguration(config)
+}
+
+// EffectiveAgentPaths applies a task-level override without collapsing an
+// explicitly empty list into inheritance from the eval-level configuration.
+func (s *EvalSpec) EffectiveAgentPaths(taskPaths *AgentPathList) []string {
+	if taskPaths != nil {
+		return []string(*taskPaths)
+	}
+	return []string(s.Config.AgentPaths)
 }
 
 // SkillsDisabledForTask keeps scenario-only runs independent of ambient skills.

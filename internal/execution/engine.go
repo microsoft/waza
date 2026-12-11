@@ -99,6 +99,10 @@ type ExecutionRequest struct {
 
 	SourceDir  string   // used when looking for workspace items via relative path, like skills.
 	SkillPaths []string // Directories to search for skills
+	// AgentPaths lists directories containing custom agent profiles exposed
+	// through Copilot SDK Agents.Directories. It remains nil for omission and
+	// uses a non-nil empty slice on resume to clear retained agent roots.
+	AgentPaths []string `json:"AgentPaths,omitempty"`
 	NoSkills   bool     // When true, skip all skill loading
 	// SuppressSkillBody prevents full target skill content from being appended
 	// while still allowing skill discovery and compact summaries.

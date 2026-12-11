@@ -639,8 +639,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		return nil, fmt.Errorf("command mocks are disabled for this Copilot engine")
 	}
 
-	modelID, sourceDir, err := e.extractReqParams(req)
-
+	modelID, sourceDir, agentDirs, err := e.extractSessionParams(req)
 	if err != nil {
 		return nil, err
 	}
@@ -765,6 +764,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				EnableRepositoryHooks: enableAmbientDiscovery,
 			},
 			Skills:                copilot.SessionSkillOptions{Directories: skillDirs, Enabled: enableSkills},
+			Agents:                copilot.SessionAgentOptions{Directories: agentDirs},
 			WorkingDirectory:      workingDir,
 			SystemMessage:         systemMessage,
 			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming)},
@@ -808,6 +808,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			},
 			// these are the directory for the skill itself.
 			Skills:                copilot.SessionSkillOptions{Directories: skillDirs, Enabled: enableSkills},
+			Agents:                copilot.SessionAgentOptions{Directories: agentDirs},
 			WorkingDirectory:      workingDir,
 			SystemMessage:         systemMessage,
 			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming)},
@@ -1727,6 +1728,17 @@ func (e *CopilotEngine) extractReqParams(req *ExecutionRequest) (modelID string,
 	return modelID, sourceDir, nil
 }
 
+// extractSessionParams resolves request values that must agree before any
+// session creation or resume can reinterpret relative paths.
+func (e *CopilotEngine) extractSessionParams(req *ExecutionRequest) (string, string, []string, error) {
+	modelID, sourceDir, err := e.extractReqParams(req)
+	if err != nil {
+		return "", "", nil, err
+	}
+	agentDirs, err := e.getAgentDirs(sourceDir, req)
+	return modelID, sourceDir, agentDirs, err
+}
+
 func (e *CopilotEngine) getSkillDirs(cwd string, req *ExecutionRequest) []string {
 	skillDirs := []string{cwd}
 
@@ -1753,6 +1765,43 @@ func (e *CopilotEngine) getSkillDirs(cwd string, req *ExecutionRequest) []string
 	}
 
 	return skillDirs
+}
+
+// getAgentDirs resolves only explicitly configured agent roots. It avoids
+// ambient workspace discovery and distinguishes omitted roots from an
+// explicit empty resume override.
+func (e *CopilotEngine) getAgentDirs(sourceDir string, req *ExecutionRequest) ([]string, error) {
+	if len(req.AgentPaths) == 0 {
+		if req.SessionID != "" && req.AgentPaths != nil {
+			return []string{}, nil
+		}
+		return nil, nil
+	}
+
+	agentDirs := make([]string, 0, len(req.AgentPaths))
+	seen := make(map[string]bool, len(req.AgentPaths))
+	for _, path := range req.AgentPaths {
+		if !filepath.IsAbs(path) && sourceDir != "" {
+			path = filepath.Join(sourceDir, path)
+		}
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return nil, fmt.Errorf("resolving agent directory %q: %w", path, err)
+		}
+		absolute = filepath.Clean(absolute)
+		if seen[absolute] {
+			if e.diagnostics == nil {
+				slog.Warn("Agent directory included more than once in request", "path", absolute)
+			}
+			continue
+		}
+		seen[absolute] = true
+		agentDirs = append(agentDirs, absolute)
+		if e.diagnostics == nil {
+			slog.Debug("Adding agent directory", "path", absolute)
+		}
+	}
+	return agentDirs, nil
 }
 
 func (e *CopilotEngine) workspaceForRequest(ctx context.Context, req *ExecutionRequest) (string, []GitResource, error) {

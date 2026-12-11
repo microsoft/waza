@@ -164,6 +164,9 @@ func TestAdapterPresenceAndAlternativeValidControls(t *testing.T) {
 		{"explicit empty task skills", "", "", "skill_directories: []\n", 30000},
 		{"null task skills", "", "", "skill_directories: null\n", 30000},
 		{"empty eval skills", "  executor: mock", "  executor: mock\n  skill_directories: []", "", 30000},
+		{"null task agents", "", "", "agent_directories: null\n", 30000},
+
+		{"empty eval agents", "  executor: mock", "  executor: mock\n  agent_directories: []", "", 30000},
 		{"scenario empty disabled skills", "schemaVersion: \"1.4\"", "schemaVersion: \"2.0\"\nscenario: no-skills", "", 30000},
 		{"maximum deadline", "timeout_seconds: 30", "timeout_seconds: 86400", "", 86400000},
 	} {
@@ -204,6 +207,9 @@ func TestAdapterUnsupportedAndInvalidControls(t *testing.T) {
 		{"eval skill name", "eval", "name: adapter-frozen", "name: adapter-frozen\nskill: ambient", "skill names/directories"},
 		{"eval skill files", "eval", "executor: mock", "executor: mock\n  skill_directories: [skills]", "skill names/directories"},
 		{"task skill override", "task", "id: selected", "id: selected\nskill_directories: [override]", "skill names/directories"},
+		{"eval agent files", "eval", "executor: mock", "executor: mock\n  agent_directories: [agents]", "agent directories"},
+		{"task agent override", "task", "id: selected", "id: selected\nagent_directories: [override]", "agent directories"},
+		{"task explicit empty agents", "task", "id: selected", "id: selected\nagent_directories: []", "discovered skill/agent definitions"},
 		{"task disabled", "task", "id: selected", "id: selected\nenabled: false", "disabled"},
 		{"zero task timeout", "task", "id: selected", "id: selected\ntimeout_seconds: 0", "timeout_seconds"},
 		{"negative timeout", "task", "id: selected", "id: selected\ntimeout_seconds: -1", "timeout"},

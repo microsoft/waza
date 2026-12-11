@@ -128,7 +128,7 @@ func projectRequest(req *execution.ExecutionRequest) (requestIntent, int, error)
 		req.PermissionHandler != nil || len(req.Tools) != 0 || req.ToolPolicy == nil ||
 		req.ToolPolicy.Mode != execution.ToolPolicyDenyAll || req.SessionID != "" || req.WorkspaceDir != "" ||
 		req.Streaming || req.MessageMode != "" || req.CancelOnSkillInvocation || req.TriggerSkillRouting || req.SuppressSkillBody ||
-		req.SkillName != "" || len(req.SkillPaths) != 0 || len(req.GitResources) != 0 ||
+		req.SkillName != "" || nativeRequestUsesDiscoveryPaths(req) || len(req.GitResources) != 0 ||
 		len(req.MCPServers) != 0 || len(req.CommandMocks) != 0 || req.CommandMocksBaseDir != "" || req.UserInput != nil ||
 		len(req.WorkspaceCapturePaths) != 0 || req.FirstEventTimeout < 0 {
 		return requestIntent{}, 0, fmt.Errorf("native input contains unsupported or unguarded capabilities")
@@ -161,6 +161,12 @@ func projectRequest(req *execution.ExecutionRequest) (requestIntent, int, error)
 		Context: req.Context, Resources: req.Resources, Instructions: req.Instructions,
 		FirstEventTimeout: int64(req.FirstEventTimeout), PermissionMode: "deny_all", ToolPolicyMode: "deny_all"}
 	return intent, total, nil
+}
+
+// nativeRequestUsesDiscoveryPaths keeps both skill and custom-agent roots
+// outside the captured native input's projected capability boundary.
+func nativeRequestUsesDiscoveryPaths(req *execution.ExecutionRequest) bool {
+	return len(req.SkillPaths) != 0 || len(req.AgentPaths) != 0
 }
 
 func readSource(ctx context.Context, source Source) ([]byte, error) {

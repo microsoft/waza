@@ -270,6 +270,41 @@ func TestCacheKey_DifferentSkillPathsChangesKey(t *testing.T) {
 	assert.NotEqual(t, key1, key2, "with-skills and without-skills runs must have different cache keys")
 }
 
+func TestCacheKeyAgentDirectoriesDeclarationAndTaskPresence(t *testing.T) {
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "test"},
+		Config: models.Config{
+			ModelID: "model", EngineType: "copilot-sdk", TimeoutSec: 30,
+		},
+	}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+
+	unset, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	spec.Config.AgentPaths = models.AgentPathList{}
+	empty, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	require.Equal(t, unset, empty, "omitted and empty eval-level agent directories preserve the historical key")
+
+	spec.Config.AgentPaths = models.AgentPathList{"agents-a"}
+	first, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	spec.Config.AgentPaths = models.AgentPathList{"agents-b"}
+	second, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	require.NotEqual(t, first, second)
+
+	spec.Config.AgentPaths = models.AgentPathList{"agents-a"}
+	explicitEmpty := models.AgentPathList{}
+	task.AgentPaths = &explicitEmpty
+	cleared, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	task.AgentPaths = nil
+	inherited, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	require.NotEqual(t, cleared, inherited, "an explicit task clear differs from inheritance")
+}
+
 func TestCacheKey_TriggerSkillRoutingChangesKey(t *testing.T) {
 	spec := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},

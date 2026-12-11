@@ -92,6 +92,7 @@ func Inspect(evalPath string, opts Options) *Report {
 	for _, path := range utils.ResolvePaths(spec.Config.FilteredSkillPaths(), base) {
 		r.inputPath(path)
 	}
+	inspectEvalAgentDirectories(r, spec, triggerSpec, triggerErr, base, evalPath)
 	if err := requiredSkillValidator(spec.Config.EngineType)(spec, base); err != nil {
 		r.untrackedPaths = true
 		r.add("skill.required", Invalid, evalPath, "", "", fmt.Sprintf("Required skills are missing or cannot be parsed in configured eval-level directories: %v", err), "Configure readable skill_directories containing every required_skills declaration; runtime discovery precedence is preserved.")
@@ -555,7 +556,27 @@ func inspectLockedGraders(r *Report, spec *models.EvalSpec, path string) {
 	}
 }
 
+// inspectEvalAgentDirectories registers eval-level inputs, verifies trigger
+// dependencies, and reports executor capability gaps without starting runtime processes.
+func inspectEvalAgentDirectories(r *Report, spec *models.EvalSpec, triggerSpec *trigger.TestSpec, triggerErr error, base, evalPath string) {
+	paths := utils.ResolvePaths(spec.Config.AgentPaths, base)
+	for _, path := range paths {
+		r.inputPath(path)
+	}
+	if triggerErr != nil || trigger.UsesEvalMCP(triggerSpec, spec.Config.EngineType) {
+		for _, path := range paths {
+			checkDirectory(r, path, evalPath, "", "agent.directory")
+		}
+	}
+	if spec.Config.EngineType == "harbor" && len(spec.Config.AgentPaths) > 0 {
+		r.add("runtime.agent_directories", Unsupported, evalPath, "", "",
+			"Harbor execution does not support custom agent directories.",
+			"Use copilot-sdk or remove config.agent_directories.")
+	}
+}
+
 func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source, base, fixtures string) {
+	inspectTaskAgentDirectories(r, task, spec, source, base)
 	if len(task.Stimulus.Environment) > 0 {
 		r.add("task.environment", Unsupported, source, task.TestID, "",
 			"inputs.environment is unsupported and is not applied during task execution.",
@@ -683,6 +704,19 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 			checks = append(checks, models.GraderConfig{Identifier: g.Identifier, Kind: g.Kind, Parameters: g.Parameters})
 		}
 		inspectGraders(r, checks, source, task.TestID, fixtures)
+	}
+}
+
+// inspectTaskAgentDirectories validates effective task roots and reports the
+// Harbor executor's unsupported custom-agent discovery capability.
+func inspectTaskAgentDirectories(r *Report, task *models.TestCase, spec *models.EvalSpec, source, base string) {
+	if task.AgentPaths != nil && len(*task.AgentPaths) > 0 && spec.Config.EngineType == "harbor" {
+		r.add("runtime.agent_directories", Unsupported, source, task.TestID, "",
+			"Harbor execution does not support custom agent directories.",
+			"Use copilot-sdk or remove the task agent_directories override.")
+	}
+	for _, path := range utils.ResolvePaths(spec.EffectiveAgentPaths(task.AgentPaths), base) {
+		checkDirectory(r, path, source, task.TestID, "agent.directory")
 	}
 }
 

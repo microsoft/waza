@@ -90,6 +90,7 @@ func TestTaskCacheKey_FingerprintsSkillDiscoveredFromWorkingDirectory(t *testing
 		require.NoError(t, os.WriteFile(filepath.Join(root, "demo", "SKILL.md"), []byte("---\nname: demo\ndescription: demo\n---\nbody"), 0o644))
 		require.NoError(t, os.WriteFile(filepath.Join(root, "demo", "references", "guide.md"), []byte("v1"), 0o644))
 	}
+
 	first, second := t.TempDir(), t.TempDir()
 	writeSkill(first)
 	writeSkill(second)
@@ -112,6 +113,52 @@ func TestTaskCacheKey_FingerprintsSkillDiscoveredFromWorkingDirectory(t *testing
 	require.NoError(t, os.WriteFile(filepath.Join(second, "demo", "references", "guide.md"), []byte("v2"), 0o644))
 	t.Chdir(second)
 	require.NotEqual(t, edited, key(), "an identical skill at a different injected directory must miss")
+}
+
+func TestTaskCacheKeyAgentTreeChangesWithoutSkills(t *testing.T) {
+	dir := t.TempDir()
+	agentDir := filepath.Join(dir, "agents")
+	require.NoError(t, os.MkdirAll(agentDir, 0o755))
+	agentFile := filepath.Join(agentDir, "helper.agent.md")
+	require.NoError(t, os.WriteFile(agentFile, []byte("name: helper\nbody: v1\n"), 0o644))
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TimeoutSec: 30, AgentPaths: models.AgentPathList{"agents"},
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), execution.NewMockEngine("mock"))
+
+	first, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(agentFile, []byte("name: helper\nbody: v2\n"), 0o644))
+	second, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NotEqual(t, first, second)
+}
+
+func TestTaskCacheKeyExcludesRunOutputsInsideAgentTree(t *testing.T) {
+	dir := t.TempDir()
+	agentDir := filepath.Join(dir, "agents")
+	require.NoError(t, os.MkdirAll(agentDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(agentDir, "helper.agent.md"), []byte("profile"), 0o644))
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TimeoutSec: 30, AgentPaths: models.AgentPathList{"agents"},
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+	outputDir := filepath.Join(agentDir, "results")
+	cacheStore := cache.New(filepath.Join(agentDir, "cache"))
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir), config.WithOutputPath(filepath.Join(outputDir, "out.json"))),
+		execution.NewMockEngine("mock"), WithCache(cacheStore))
+	cacheStore.ExcludeRunOutputs(cache.ExcludeEntry{Dir: outputDir, NamePattern: "generated-*"})
+
+	first, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(outputDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outputDir, "generated-1.json"), []byte("run"), 0o644))
+	second, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.Equal(t, first, second)
 }
 
 func TestRunBenchmark_BaselineCacheIsolatedFromSkillBytes(t *testing.T) {

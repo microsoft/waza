@@ -346,6 +346,15 @@
           },
           "description": "Additional directories to search for skill definitions."
         },
+        "agent_directories": {
+          "type": "array",
+          "description": "List of directories containing custom agent profiles (.agent.md) to expose to Copilot SDK sessions.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "[^\\t-\\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+          }
+        },
         "instruction_files": {
           "type": "array",
           "items": {

@@ -136,6 +136,15 @@
         "type": "string"
       }
     },
+    "agent_directories": {
+      "type": ["array", "null"],
+      "description": "List of directories containing custom agent profiles (.agent.md) for this task. Overrides eval-level agent_directories; omit or set null to inherit, or set [] to clear.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "[^\\t-\\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+      }
+    },
     "instruction_files": {
       "type": "array",
       "description": "Instruction files to apply to this task in addition to eval-level instruction_files. Paths are resolved relative to the active context/fixtures directory.",

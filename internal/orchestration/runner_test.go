@@ -740,6 +740,65 @@ func TestBuildExecutionRequest_TaskLevelSkillPaths(t *testing.T) {
 	assert.Equal(t, filepath.Join(specDir, "eval-skills"), req2.SkillPaths[0])
 }
 
+func TestBuildExecutionRequestAgentPaths(t *testing.T) {
+	specDir := t.TempDir()
+	spec := &models.EvalSpec{
+		Baseline: true,
+		Config: models.Config{
+			EngineType: "mock",
+			ModelID:    "model",
+			TimeoutSec: 30,
+			AgentPaths: models.AgentPathList{"eval-agents"},
+		},
+	}
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(specDir)), nil)
+	empty := models.AgentPathList{}
+	taskOverride := models.AgentPathList{"task-agents"}
+	for _, tt := range []struct {
+		name  string
+		paths *models.AgentPathList
+		want  []string
+	}{
+		{name: "inherit", want: []string{filepath.Join(specDir, "eval-agents")}},
+		{name: "clear", paths: &empty, want: nil},
+		{name: "override", paths: &taskOverride, want: []string{filepath.Join(specDir, "task-agents")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			task := &models.TestCase{
+				TestID: tt.name, Stimulus: models.TaskStimulus{Message: "hello"},
+				AgentPaths: tt.paths,
+			}
+			initial, err := runner.buildExecutionRequest(task)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, initial.AgentPaths)
+
+			followUp, err := runner.buildTurnExecutionRequest(task, initial)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, followUp.AgentPaths)
+		})
+	}
+}
+
+func TestBuildExecutionRequestAgentPathsMakeRelativeSpecDirAbsolute(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	spec := &models.EvalSpec{
+		Config: models.Config{
+			EngineType: "mock",
+			ModelID:    "model",
+			TimeoutSec: 30,
+			AgentPaths: models.AgentPathList{"agents"},
+		},
+	}
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir("suite")), nil)
+
+	request, err := runner.buildExecutionRequest(&models.TestCase{
+		TestID: "relative-spec", Stimulus: models.TaskStimulus{Message: "hello"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(root, "suite", "agents")}, request.AgentPaths)
+}
+
 func TestBuildExecutionRequest_InstructionFilesAreAdditive(t *testing.T) {
 	fixtureDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(fixtureDir, ".github", "instructions"), 0o755))

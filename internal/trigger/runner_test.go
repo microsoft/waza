@@ -13,6 +13,7 @@ import (
 	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/copilot-sdk/go/v2/rpc"
 	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/mcpmock"
@@ -182,6 +183,7 @@ func TestEvalRunnerRunConfig(t *testing.T) {
 			Config: models.Config{
 				TimeoutSec:          120,
 				SkillPaths:          []string{"skills/a", "skills/b"},
+				AgentPaths:          models.AgentPathList{"agents"},
 				InjectSkillBody:     &injectSkillBody,
 				TriggerSkillRouting: true,
 			},
@@ -202,6 +204,79 @@ func TestEvalRunnerRunConfig(t *testing.T) {
 	}
 	require.True(t, engine.LastReq().SuppressSkillBody)
 	require.True(t, engine.LastReq().TriggerSkillRouting)
+	require.Equal(t, []string{filepath.Join(specDir, "agents")}, engine.LastReq().AgentPaths)
+}
+
+func TestEvalRunnerRunConfigMakesAgentDirectoriesAbsoluteBeforeSDKHandoff(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "suite", "agents"), 0o755))
+
+	client := &agentDirectoryCapturingClient{session: &agentDirectoryCapturingSession{}}
+	engine := execution.NewCopilotEngineBuilder("model", &execution.CopilotEngineBuilderOptions{
+		NewCopilotClient: func(*copilot.ClientOptions) execution.CopilotClient { return client },
+	}).Build()
+	require.NoError(t, engine.Initialize(t.Context()))
+	defer func() { require.NoError(t, engine.Shutdown(context.Background())) }()
+
+	runner := NewRunner(
+		&TestSpec{Skill: "my-skill", ShouldTriggerPrompts: []TestPrompt{{Prompt: "hello"}}},
+		engine,
+		config.NewEvalConfig(&models.EvalSpec{Config: models.Config{
+			TimeoutSec:       30,
+			AgentPaths:       models.AgentPathList{"agents"},
+			WorkspaceCapture: "none",
+		}}, config.WithSpecDir("suite")),
+		nil,
+	)
+	_, err := runner.testTrigger(t.Context(), "hello")
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(root, "suite", "agents")}, client.agentDirectories)
+}
+
+// agentDirectoryCapturingClient records the public SDK session options after
+// the trigger runner and Copilot engine have completed path resolution.
+type agentDirectoryCapturingClient struct {
+	session          *agentDirectoryCapturingSession
+	agentDirectories []string
+}
+
+func (c *agentDirectoryCapturingClient) CreateSession(_ context.Context, options *copilot.CreateSessionOptions) (execution.CopilotSession, error) {
+	c.agentDirectories = append([]string{}, options.Agents.Directories...)
+	return c.session, nil
+}
+
+func (c *agentDirectoryCapturingClient) GetAuthStatus(context.Context) (*copilot.GetAuthStatusResponse, error) {
+	return &copilot.GetAuthStatusResponse{IsAuthenticated: true}, nil
+}
+
+func (c *agentDirectoryCapturingClient) Start(context.Context) error { return nil }
+func (c *agentDirectoryCapturingClient) Stop() error                 { return nil }
+
+func (c *agentDirectoryCapturingClient) ResumeSessionWithOptions(context.Context, string, *copilot.ResumeSessionOptions) (execution.CopilotSession, error) {
+	return c.session, nil
+}
+
+func (c *agentDirectoryCapturingClient) DeleteSession(context.Context, string) error { return nil }
+func (c *agentDirectoryCapturingClient) ListModels(context.Context) ([]copilot.Model, error) {
+	return nil, nil
+}
+
+// agentDirectoryCapturingSession supplies a completed SDK turn without an
+// external runtime, allowing the test to inspect CreateSession options.
+type agentDirectoryCapturingSession struct{}
+
+func (*agentDirectoryCapturingSession) Disconnect() error                     { return nil }
+func (*agentDirectoryCapturingSession) On(copilot.SessionEventHandler) func() { return func() {} }
+func (*agentDirectoryCapturingSession) SendAndWait(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
+	return &copilot.SessionEvent{}, nil
+}
+func (*agentDirectoryCapturingSession) SessionID() string { return "trigger-path-session" }
+func (*agentDirectoryCapturingSession) UsageMetrics(context.Context) (*rpc.UsageGetMetricsResult, error) {
+	return nil, nil
+}
+func (*agentDirectoryCapturingSession) ShutdownUsage(context.Context) (*copilot.SessionShutdownData, error) {
+	return nil, nil
 }
 
 func TestEvalRunnerRunConfig_DisabledTargetDoesNotRoute(t *testing.T) {

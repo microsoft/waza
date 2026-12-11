@@ -62,13 +62,18 @@ func (r *EvalRunner) consumedCacheInputs(tc *models.TestCase) (*cache.ConsumedIn
 	}
 
 	spec := r.cfg.Spec()
+	agentPaths, err := r.taskAgentPaths(tc)
+	if err != nil {
+		return nil, err
+	}
+	inputs.AgentDirs = append([]string{}, agentPaths...)
+	inputs.ExcludePaths = r.runOutputPaths()
+	inputs.ExcludeEntries = r.cache.RunOutputs()
 	if spec.SkillsDisabledForTask(tc.SkillPaths) {
 		return inputs, nil
 	}
 	skillPaths := r.taskSkillPaths(tc)
 	inputs.SkillDirs = append([]string{}, skillPaths...)
-	inputs.ExcludePaths = r.runOutputPaths()
-	inputs.ExcludeEntries = r.cache.RunOutputs()
 	// The engine also discovers the target skill or agent in the working
 	// directory, which is too broad to hash as a whole tree.
 	cwd, err := os.Getwd()
