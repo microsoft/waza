@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- Add the `waza-talk` skill for interactive talk decks on the pinned
+  `githubnext/cracktro` v0.2.0 engine, with a pinned installer and a scope
+  intake that turns audience, length, goal and bands into a slide plan before
+  any slide is written. Dogfooded as a 15-20 minute technical talk at
+  `/waza/talk/` in seven bands, from why evals through the v0.42.5 release,
+  with every claim linked to pinned source lines. Example values are labelled
+  illustrative. Sound is muted until the viewer enables it, and reduced motion
+  and keyboard navigation are covered by browser tests.
 - Publish build-time `llms.txt` and `llms-full.txt` documentation feeds for AI
   agents at the configured site base, with output and browser regression tests.
 

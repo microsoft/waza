@@ -56,3 +56,12 @@ internal/inventory/testdata/** -text
 # gh-aw hashes LF source bytes; Windows checkouts must not compile from CRLF.
 .github/workflows/*.md text eol=lf
 .github/workflows/shared/*.md text eol=lf
+# The Cracktro talk engine is committed byte-for-byte from the pinned upstream release.
+site/public/talk/**/*.js text eol=lf
+site/public/talk/**/*.ts text eol=lf
+site/public/talk/**/*.html text eol=lf
+site/public/talk/**/*.md text eol=lf
+site/public/talk/**/*.json text eol=lf
+site/public/talk/**/*.jsonl text eol=lf
+site/public/talk/**/*.svg text eol=lf
+site/public/talk/**/*.txt text eol=lf
