@@ -67,6 +67,102 @@ func TestAgentPathListRejectsInvalidItems(t *testing.T) {
 	}
 }
 
+func TestAgentPathListYAMLAliases(t *testing.T) {
+	type config struct {
+		Paths AgentPathList `yaml:"agent_directories"`
+	}
+
+	t.Run("sequence alias node", func(t *testing.T) {
+		// yaml's struct decoder resolves a sequence alias before calling the
+		// custom unmarshaler, so parse its syntax node to verify the method's
+		// own alias-resolution contract as well as normal struct decoding.
+		var document yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(
+			"shared_agents: &shared_agents [./one, ./two]\nagent_directories: *shared_agents\n",
+		), &document))
+		mapping := document.Content[0]
+		var alias *yaml.Node
+		for i := 0; i < len(mapping.Content); i += 2 {
+			if mapping.Content[i].Value == "agent_directories" {
+				alias = mapping.Content[i+1]
+				break
+			}
+		}
+		require.NotNil(t, alias)
+		require.Equal(t, yaml.AliasNode, alias.Kind)
+
+		var paths AgentPathList
+		require.NoError(t, paths.UnmarshalYAML(alias))
+		require.Equal(t, []string{"./one", "./two"}, []string(paths))
+	})
+
+	for _, tt := range []struct {
+		name      string
+		source    string
+		want      []string
+		errorText string
+	}{
+		{
+			name:   "sequence alias",
+			source: "shared_agents: &shared_agents [./one, ./two]\nagent_directories: *shared_agents\n",
+			want:   []string{"./one", "./two"},
+		},
+		{
+			name:   "item alias",
+			source: "shared_dir: &shared_dir ./one\nagent_directories: [*shared_dir, ./two]\n",
+			want:   []string{"./one", "./two"},
+		},
+		{
+			name:      "aliased non-string",
+			source:    "shared_dir: &shared_dir 42\nagent_directories: [*shared_dir]\n",
+			errorText: "agent_directories[0] must be a string",
+		},
+		{
+			name:      "aliased blank string",
+			source:    "shared_dir: &shared_dir \"   \"\nagent_directories: [*shared_dir]\n",
+			errorText: "agent_directories[0] must not be blank",
+		},
+		{
+			name:      "aliased sequence with blank item",
+			source:    "shared_agents: &shared_agents [./one, \"\"]\nagent_directories: *shared_agents\n",
+			errorText: "agent_directories[1] must not be blank",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got config
+			err := yaml.Unmarshal([]byte(tt.source), &got)
+			if tt.errorText != "" {
+				require.ErrorContains(t, err, tt.errorText)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, []string(got.Paths))
+		})
+	}
+}
+
+func TestAgentPathListUnmarshalJSONErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		input     string
+		errorText string
+	}{
+		{name: "empty", errorText: "agent_directories must be an array"},
+		{name: "non-array", input: `"./agents"`, errorText: "agent_directories must be an array"},
+		{name: "malformed array", input: `["./agents"`},
+		{name: "invalid item type", input: `[{"path":"./agents"}]`, errorText: "agent_directories[0] must be a string"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var paths AgentPathList
+			err := paths.UnmarshalJSON([]byte(tt.input))
+			require.Error(t, err)
+			if tt.errorText != "" {
+				require.ErrorContains(t, err, tt.errorText)
+			}
+		})
+	}
+}
+
 func TestAgentPathListYAMLAndJSONDecodePresenceAndTypes(t *testing.T) {
 	type evalConfig struct {
 		Paths AgentPathList `yaml:"agent_directories" json:"agent_directories"`
@@ -229,6 +325,10 @@ func TestAgentPathsProgrammaticValidation(t *testing.T) {
 	require.ErrorContains(t, (&EvalSpec{Config: Config{AgentPaths: AgentPathList{"\t"}}}).Validate(), "must not be blank")
 	paths := AgentPathList{"\n"}
 	require.ErrorContains(t, (&TestCase{AgentPaths: &paths}).Validate(), "must not be blank")
+
+	paths = AgentPathList{"agents"}
+	task := &TestCase{TestID: "agent-paths", AgentPaths: &paths}
+	require.NoError(t, task.Validate())
 }
 
 func TestParseEvalSpecAcceptsAgentDirectoriesForLegacyAndScenarioSchemas(t *testing.T) {
