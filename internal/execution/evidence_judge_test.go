@@ -2,12 +2,14 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -582,6 +584,76 @@ func TestEvidenceJudgeSourceQualifiedPermissionsAndCallbacks(t *testing.T) {
 			if kind != "callback failure" {
 				require.NotEmpty(t, resp.ToolPolicyDenials)
 			}
+		})
+	}
+}
+
+func TestEvidenceJudgeServerToolsTagWithoutPayloadIsNotACapability(t *testing.T) {
+	evidenceJudgeTestProvider(t)
+	// An SDK update that adds a server-tool payload field must extend
+	// evidenceJudgeServerToolsUsed, or new capability payloads would pass.
+	var fields []string
+	for field := range reflect.TypeFor[copilot.AssistantMessageServerTools]().Fields() {
+		fields = append(fields, field.Name)
+	}
+	require.ElementsMatch(t, []string{"AdvisorModel", "FunctionCallNamespaces", "Items", "Provider", "RawContentBlocks"}, fields)
+	for _, test := range []struct {
+		name, serverTools string
+		denied            bool
+	}{
+		{name: "provider only", serverTools: `{"provider":"openai-responses"}`},
+		{name: "empty payloads", serverTools: `{"provider":"openai-responses","items":[],"rawContentBlocks":[],"functionCallNamespaces":{}}`},
+		{name: "items", serverTools: `{"provider":"openai-responses","items":[{"type":"web_search_call"}]}`, denied: true},
+		{name: "raw content blocks", serverTools: `{"provider":"anthropic","rawContentBlocks":[{"type":"server_tool_use"}]}`, denied: true},
+		{name: "advisor model", serverTools: `{"provider":"anthropic","advisorModel":"advisor"}`, denied: true},
+		{name: "function call namespaces", serverTools: `{"provider":"openai-responses","functionCallNamespaces":{"call-1":"web"}}`, denied: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var event copilot.SessionEvent
+			require.NoError(t, json.Unmarshal([]byte(`{"id":"e1","timestamp":"2026-12-11T00:00:00Z","parentId":null,"type":"assistant.message","data":{"messageId":"m1","content":"","serverTools":`+test.serverTools+`}}`), &event))
+			message, ok := event.Data.(*copilot.AssistantMessageData)
+			require.True(t, ok)
+			require.NotNil(t, message.ServerTools, "the wire tag must reach the judge as a non-nil value")
+			var callbacks atomic.Int32
+			executor, _ := evidenceJudgeTestExecutor(t, evidenceJudgeTestPlan{
+				metrics: &rpc.UsageGetMetricsResult{TotalNanoAiu: utils.Ptr(0.0)},
+				send: func(_ context.Context, cfg *copilot.CreateSessionOptions) error {
+					cfg.Events.OnEvent(event)
+					decision, err := cfg.Permissions.OnRequest(&copilot.PermissionRequestCustomTool{
+						ToolName: "set_waza_grade_pass", ToolCallID: utils.Ptr("grade-call"),
+					}, copilot.PermissionInvocation{SessionID: cfg.SessionID})
+					require.NoError(t, err)
+					require.IsType(t, &rpc.PermissionDecisionApproveOnce{}, decision)
+					result, err := cfg.Tools.Definitions[0].Handler(copilot.ToolInvocation{
+						SessionID: cfg.SessionID, ToolCallID: "grade-call", ToolName: "set_waza_grade_pass",
+					})
+					if test.denied {
+						require.Error(t, err)
+						require.Equal(t, "failure", result.ResultType)
+					} else {
+						require.NoError(t, err)
+						require.Equal(t, "success", result.ResultType)
+					}
+					return nil
+				},
+			})
+			req := evidenceJudgeTestRequest()
+			req.Tools[0].Handler = func(copilot.ToolInvocation) (copilot.ToolResult, error) {
+				callbacks.Add(1)
+				return copilot.ToolResult{ResultType: "success", TextResultForLLM: "grade accepted"}, nil
+			}
+			resp, err := executor.Execute(t.Context(), req)
+			if !test.denied {
+				require.NoError(t, err, "denials: %+v", resp.ToolPolicyDenials)
+				require.True(t, resp.Success)
+				require.Empty(t, resp.ToolPolicyDenials)
+				require.EqualValues(t, 1, callbacks.Load())
+				return
+			}
+			require.Error(t, err)
+			require.False(t, resp.Success)
+			require.Zero(t, callbacks.Load())
+			require.Contains(t, resp.ToolPolicyDenials, ToolPolicyDenial{Kind: "event", Reason: "unexpected assistant capability source"})
 		})
 	}
 }

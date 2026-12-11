@@ -486,7 +486,7 @@ func (s *evidenceJudgeState) validateEventLocked(event copilot.SessionEvent) {
 					s.denials = append(s.denials, ToolPolicyDenial{Kind: "event", Reason: "assistant requested a non-grade tool"})
 				}
 			}
-			if data.ServerTools != nil {
+			if evidenceJudgeServerToolsUsed(data.ServerTools) {
 				s.denials = append(s.denials, ToolPolicyDenial{Kind: "event", Reason: "unexpected assistant capability source"})
 			}
 		}
@@ -513,6 +513,14 @@ func (s *evidenceJudgeState) validateEventLocked(event copilot.SessionEvent) {
 			s.denials = append(s.denials, ToolPolicyDenial{Kind: "event", Reason: "unexpected runtime capability event"})
 		}
 	}
+}
+
+// evidenceJudgeServerToolsUsed reports whether an assistant message carries a
+// server-side tool payload. The runtime can tag an ordinary message with only
+// its model provider; that tag records no server-tool use.
+func evidenceJudgeServerToolsUsed(tools *copilot.AssistantMessageServerTools) bool {
+	return tools != nil && (tools.AdvisorModel != nil || len(tools.FunctionCallNamespaces) != 0 ||
+		len(tools.Items) != 0 || len(tools.RawContentBlocks) != 0)
 }
 
 // The pinned SDK's Disconnect and Stop use background RPCs. Its documented
