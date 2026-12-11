@@ -38,6 +38,12 @@ Release tracking is [#1259](https://github.com/microsoft/waza/issues/1259).
 - No schema version, telemetry counter, usage-accounting contract or web
   behavior changed.
 
+### Fixed
+
+- The dashboard rate table now prices Claude Opus 4.5 through 4.8 at $5/$25 per
+  million input/output tokens (cache read $0.50, cache write $6.25) instead of
+  the Opus 4.0/4.1 rates.
+
 ## [0.42.4] - 2026-12-08
 
 **Waza v0.42.4 hotfix.** This entry covers changes merged to `main` since

@@ -175,7 +175,7 @@ func TestLookupRates_PrefixMatching(t *testing.T) {
 		in   string
 		want string
 	}{
-		{"claude-opus-4.6", "claude-opus-4"},
+		{"claude-opus-4-1-20250805", "claude-opus-4"},
 		{"claude-opus-4-20250514", "claude-opus-4"},
 		{"claude-sonnet-4.6-fast", "claude-sonnet-4"},
 		{"claude-sonnet-4-20250514", "claude-sonnet-4"},
@@ -200,6 +200,25 @@ func TestLookupRates_PrefixMatching(t *testing.T) {
 			want, _ := LookupRates(tc.want)
 			if got != want {
 				t.Fatalf("for %q expected rates of %q (%+v), got %+v", tc.in, tc.want, want, got)
+			}
+		})
+	}
+}
+
+func TestLookupRates_Opus45AndLater(t *testing.T) {
+	for _, id := range []string{
+		"claude-opus-4.5", "claude-opus-4-5-20251101",
+		"claude-opus-4.6", "claude-opus-4-6",
+		"claude-opus-4.7", "claude-opus-4-7",
+		"claude-opus-4.8", "claude-opus-4-8",
+	} {
+		t.Run(id, func(t *testing.T) {
+			got, ok := LookupRates(id)
+			if !ok {
+				t.Fatalf("expected match for %q", id)
+			}
+			if got.InputPer1M != 5 || got.OutputPer1M != 25 || got.CacheReadPer1M != 0.50 || got.CacheWritePer1M != 6.25 {
+				t.Fatalf("unexpected rates for %q: %+v", id, got)
 			}
 		})
 	}
