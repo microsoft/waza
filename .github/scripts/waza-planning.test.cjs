@@ -294,3 +294,45 @@ test('kept readiness is revalidated and cross-release decision blockers stay vis
   await planRelease(f.github, context('schedule', {}), fullPlan([], { releases: [{ version: 'v0.42.7', summary: 'Patch.' }] }), true);
   assert.match(f.issues.find(item => item.title === 'Release v0.42.7').body, /#42 decision/);
 });
+
+test('planner read path uses only commands the compiled shell allowlist permits', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const workflows = path.join(__dirname, '..', 'workflows');
+  const lock = fs.readFileSync(path.join(workflows, 'waza-planner.lock.yml'), 'utf8');
+  const launch = lock.split(/\r?\n/).find(line => line.includes('copilot_harness.cjs'));
+  assert(launch, 'compiled Copilot launch line');
+  const allowed = [...launch.matchAll(/shell\(([^)]*)\)/g)].map(match => match[1]);
+  const permitted = command => {
+    const unquoted = command.replace(/'[^']*'/g, '');
+    if (/\$\(|`|\$\?/.test(unquoted)) return false;
+    const outside = unquoted.replace(/"[^"]*"/g, '');
+    if (/&&|;|\||>|<|(?:^|\s)cd\s/.test(outside)) return false;
+    const words = outside.trim().split(/\s+/);
+    return allowed.some(entry => entry.endsWith(':*') ? words[0] === entry.slice(0, -2) :
+      entry.split(' ').every((word, index) => words[index] === word));
+  };
+  for (const denied of [
+    'mkdir -p /tmp/gh-aw/agent && gh issue list --repo microsoft/waza',
+    "gh issue list --repo microsoft/waza --json number | python3 -c 'print(1)'",
+    'gh issue list --repo microsoft/waza; echo "exit=$?"',
+    'cd /home/runner/work/waza/waza',
+    'mkdir -p /tmp/elsewhere',
+    'gh api "$(python3 -c 1)"',
+    'gh api "`python3 -c 1`"',
+  ]) assert.equal(permitted(denied), false, denied);
+  const source = fs.readFileSync(path.join(workflows, 'waza-planner.md'), 'utf8');
+  const block = /<!-- waza-planner-read-path:begin -->\r?\n```bash\r?\n([\s\S]*?)\r?\n```\r?\n<!-- waza-planner-read-path:end -->/.exec(source);
+  assert(block, 'planner read path block');
+  const commands = block[1].split(/\r?\n/).filter(Boolean);
+  assert(commands.length >= 10);
+  for (const command of commands) assert(permitted(command), command);
+  for (const command of commands.filter(command => command.startsWith('gh api '))) {
+    assert(!command.includes('--paginate'), `numeric pagination links are denied by the GitHub proxy: ${command}`);
+    if (command.includes('page=N')) assert(command.includes(`--jq '"page_items\\t\\(length)", (`), command);
+  }
+  for (const needed of ['issues?state=open', 'gh pr list', 'issues?state=closed', 'milestones?state=all', 'gh release list',
+    '/tags?', '/commits?', 'decision-brief:v1', 'CHANGELOG.md']) {
+    assert(commands.some(command => command.includes(needed)), needed);
+  }
+});
