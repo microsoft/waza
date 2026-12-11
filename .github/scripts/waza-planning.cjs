@@ -365,13 +365,13 @@ async function planRelease(github, context, plan, enabled) {
       return first >= 0 && a[first] < b[first];
     }))).every(Boolean);
     const blocked = next.some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l));
-    const ready = item.readiness === 'ready' && item.verified === true && dependenciesCovered &&
-      VERSION.test(version) && releases.get(version)?.state === 'open' &&
+    const prerequisites = VERSION.test(version) && releases.get(version)?.state === 'open' &&
       next.includes(`release:${version}`) && next.some(l => /^priority:p[012]$/.test(l)) &&
       next.some(l => l.startsWith('type:')) && next.some(l => OWNERS.includes(l)) &&
       next.some(l => AREAS.includes(l) || l.startsWith('epic:')) && !blocked;
+    const ready = item.readiness === 'ready' && item.verified === true && dependenciesCovered && prerequisites;
     if (ready) next.push('agent:ready');
-    else if (item.readiness !== 'keep' || changedScope.has(version) || blocked) {
+    else if (item.readiness !== 'keep' || changedScope.has(version) || !prerequisites) {
       readinessFailed.add(item.number);
       if (!started) next = next.filter(l => l !== 'agent:ready');
     }
@@ -410,7 +410,7 @@ async function planRelease(github, context, plan, enabled) {
     if (brief && !letterRecorded(brief)) {
       const question = /^\*\*Decision needed:\*\*\s+(.+)$/m.exec(brief.comment.body)?.[1];
       const recommendation = /^\*\*Recommendation:\*\*\s+(.+)$/m.exec(brief.comment.body)?.[1];
-      decisions.push({ issue, url: brief.comment.html_url, question, recommendation });
+      decisions.push({ issue, url: brief.comment.html_url, question, recommendation, blocks: brief.blocks });
     }
   }
   const decisionLines = entries => entries.map(({ issue, url, question, recommendation }) =>
@@ -439,7 +439,8 @@ async function planRelease(github, context, plan, enabled) {
     const sameScope = Boolean(old?.body?.includes(scopeMarker));
     const ready = allReviewed && !focus && members.length > 0 && eligible.length === members.length &&
       !changedScope.has(version) && sameScope;
-    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number))}\n\n${scopeMarker}`;
+    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+      d.blocks.some(number => members.some(member => member.number === number))))}\n\n${scopeMarker}`;
     const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length;
     const tracker = await updateTracker(old, `Release ${version}`, body,

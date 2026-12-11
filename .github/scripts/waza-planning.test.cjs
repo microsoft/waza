@@ -281,3 +281,16 @@ test('started issues that fail readiness keep their label but do not make the re
   assert(f.issues[0].labels.some(label => label.name === 'agent:ready'));
   assert(!tracker.labels.some(label => label.name === 'release:ready'));
 });
+
+test('kept readiness is revalidated and cross-release decision blockers stay visible', async () => {
+  const missing = fake({ repoLabels: plannerLabels(), issues: [issue(46, ['squad:linus', 'type:bug', 'area:cli', 'agent:ready'])] });
+  await planRelease(missing.github, context('workflow_dispatch', { inputs: { issue_number: '46' } }), fullPlan([keep(46)]), true);
+  assert(!missing.issues[0].labels.some(label => label.name === 'agent:ready'));
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [issue(42, ['agent:needs-decision']),
+    issue(43, [...readyTags, 'release:v0.42.7', 'agent:blocked'], { milestone: structuredClone(milestone) })],
+  history: [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?', '#43'),
+    html_url: 'https://github.com/microsoft/waza/issues/42#issuecomment-10' }] });
+  await planRelease(f.github, context('schedule', {}), fullPlan([], { releases: [{ version: 'v0.42.7', summary: 'Patch.' }] }), true);
+  assert.match(f.issues.find(item => item.title === 'Release v0.42.7').body, /#42 decision/);
+});
