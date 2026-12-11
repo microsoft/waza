@@ -78,8 +78,9 @@ release. This page intentionally does not assign run IDs, attestations or native
 smoke results before they exist.
 
 The azd extension and registry have independent publication and synchronization
-steps. The repository registry lists through `0.42.4` via
-[release-sync PR #1262](https://github.com/microsoft/waza/pull/1262).
+steps. The repository registry lists through `0.42.5`; the v0.42.4 entry arrived
+via [release-sync PR #1262](https://github.com/microsoft/waza/pull/1262) and the
+v0.42.5 entry via [release-sync PR #1280](https://github.com/microsoft/waza/pull/1280).
 
 ### v0.42.4 Download Binaries
 
@@ -558,12 +559,23 @@ waza --version
 
 Install waza as an [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/) extension.
 
-The [published extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.4)
-is `0.42.4`, with seven assets including six platform archives and
+The [published extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.5)
+is `0.42.5`, with seven assets including six platform archives and
 `release-provenance.txt`, separate from the standalone release.
-The repository registry lists through `0.42.4`. Artifact publication and
+The repository registry lists through `0.42.5`. Artifact publication and
 registry synchronization remain separate gates.
-The installation source below follows `main`. The v0.42.4 registry update is
+The installation source below follows `main`. The v0.42.5 registry update is
+tracked in [release-sync PR #1280](https://github.com/microsoft/waza/pull/1280),
+opened manually from the verified workflow handoff after
+[the Release run](https://github.com/microsoft/waza/actions/runs/48617487472)
+published the archives and provenance but the Actions token could not create
+the PR. The workflow's registry-sync verifier accepted it, and a follow-up commit
+updated the matching registry guidance and release tests. Its six platform URLs
+and SHA-256 values match the published archives; this does not establish
+execution on all six platforms or prove that an existing installation has
+updated to v0.42.5.
+
+The previous v0.42.4 registry update is
 tracked in [release-sync PR #1262](https://github.com/microsoft/waza/pull/1262),
 opened manually from the verified workflow handoff after
 [the Release run](https://github.com/microsoft/waza/actions/runs/48157363163)
