@@ -304,8 +304,10 @@ test('planner read path uses only commands the compiled shell allowlist permits'
   assert(launch, 'compiled Copilot launch line');
   const allowed = [...launch.matchAll(/shell\(([^)]*)\)/g)].map(match => match[1]);
   const permitted = command => {
-    const outside = command.replace(/'[^']*'|"[^"]*"/g, '');
-    if (/&&|;|\||\$\(|`|\$\?|>|<|(?:^|\s)cd\s/.test(outside)) return false;
+    const unquoted = command.replace(/'[^']*'/g, '');
+    if (/\$\(|`|\$\?/.test(unquoted)) return false;
+    const outside = unquoted.replace(/"[^"]*"/g, '');
+    if (/&&|;|\||>|<|(?:^|\s)cd\s/.test(outside)) return false;
     const words = outside.trim().split(/\s+/);
     return allowed.some(entry => entry.endsWith(':*') ? words[0] === entry.slice(0, -2) :
       entry.split(' ').every((word, index) => words[index] === word));
@@ -316,6 +318,8 @@ test('planner read path uses only commands the compiled shell allowlist permits'
     'gh issue list --repo microsoft/waza; echo "exit=$?"',
     'cd /home/runner/work/waza/waza',
     'mkdir -p /tmp/elsewhere',
+    'gh api "$(python3 -c 1)"',
+    'gh api "`python3 -c 1`"',
   ]) assert.equal(permitted(denied), false, denied);
   const source = fs.readFileSync(path.join(workflows, 'waza-planner.md'), 'utf8');
   const block = /<!-- waza-planner-read-path:begin -->\r?\n```bash\r?\n([\s\S]*?)\r?\n```\r?\n<!-- waza-planner-read-path:end -->/.exec(source);
