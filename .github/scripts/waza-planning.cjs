@@ -495,6 +495,8 @@ async function planRelease(github, context, plan, enabled) {
 }
 
 const DIGEST_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+// Only this workflow's own writer and the platform bot the integrity policy names are trusted.
+const DIGEST_TRUSTED_BOTS = ['github-actions[bot]', 'dependabot[bot]'];
 const DIGEST_MARKERS = /decision-brief:v1|decision-pointer:v1|waza-decision-record:v1|waza-decision-label:v1|waza-author-feedback:v1/;
 const DIGEST_CHUNK_BYTES = 20000;
 
@@ -516,7 +518,8 @@ async function pages(github, route, params) {
 
 // Untrusted authors' text is withheld, matching the agent's approved-integrity GitHub reads.
 function trustedAuthor(item) {
-  return DIGEST_TRUSTED.includes(item.author_association) || item.user?.type === 'Bot';
+  return DIGEST_TRUSTED.includes(item.author_association) ||
+    (item.user?.type === 'Bot' && DIGEST_TRUSTED_BOTS.includes(item.user.login));
 }
 
 function markerMetadata(comment) {
