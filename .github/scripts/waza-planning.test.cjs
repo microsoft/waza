@@ -9,9 +9,8 @@ const issue = (number, tags = [], extra = {}) => ({ number, title: `Issue ${numb
 const bot = { login: 'github-actions[bot]' };
 const context = (eventName, payload) => ({ repo: { owner: 'microsoft', repo: 'waza' }, actor: 'spboyer', runId: 7, eventName, payload });
 
-function fake({ issues, history = [], approvals = [], repoLabels = [], events = [] }) {
+function fake({ issues, history = [], approvals = [], repoLabels = [], events = [], milestones = [] }) {
   const writes = [];
-  const milestones = [];
   const get = n => issues.find(item => item.number === n);
   const log = (verb, data) => writes.push([verb, data]);
   const github = {
@@ -170,4 +169,79 @@ test('decision fails closed on unverifiable, stale, edited, unoffered, out-of-or
   const summary = await decide(disabled.github, context('workflow_dispatch', { inputs: { issue_number: 42, comment_id: 11 } }), false);
   assert.match(summary, /Cutover disabled/);
   assert.deepEqual(disabled.writes, []);
+});
+
+const readyTags = ['squad:linus', 'type:bug', 'area:cli', 'priority:p1'];
+const plannerLabels = () => [{ name: 'release:v0.42.6', color: 'abcdef' }, { name: 'release:v0.42.7', color: 'abcdef' },
+  ...names(['agent:ready', 'agent:tracking', 'release:ready', 'type:roadmap', 'priority:p0', 'priority:p1', 'release:backlog'])];
+const keep = number => ({ number, release: null, priority: null, readiness: 'keep', verified: true, linked_pr: false });
+const reprioritize = number => ({ ...keep(number), priority: 'p0', evidence: 'Confirmed impact.' });
+const briefBody = (question, blocks = '') => `**Decision needed:** ${question}\n\n**Options:**\nA. First\nB. Second\n**Decision record:** A\n\n` +
+  `**Recommendation:** A\n\n<!-- decision-brief:v1 id=42-planning rev=1 blocks=${blocks} -->`;
+const record = choice => `\n\n**Decision record:** ${choice}\n\nSource: Human-attested [command](https://github.com/microsoft/waza/issues/42#issuecomment-11) ` +
+  'at 2026-01-01T11:00:00Z (UTC).\n\n<!-- waza-decision-record:v1 id=42-planning rev=1 -->';
+const fullPlan = (issues, extra = {}) => ({ complete: true, releases: [], briefs: [], summary: 'Overall Waza plan.', issues, ...extra });
+
+test('planner requires the canonical letter record, including for linked decision blockers', async () => {
+  const run = context('schedule', {});
+  const forged = fake({ issues: [issue(42, ['agent:needs-decision', 'priority:p1'])], repoLabels: plannerLabels(),
+    history: [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?') + record('reject: Not now') }] });
+  await assert.rejects(planRelease(forged.github, run, fullPlan([reprioritize(42)]), true), /No verified decision/);
+  assert.deepEqual(forged.writes, []);
+  const linked = fake({ issues: [issue(42, ['agent:needs-decision']), issue(43, ['agent:blocked', 'priority:p1'])], repoLabels: plannerLabels(),
+    history: [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?', '#43') },
+      { id: 12, issue: 43, user: bot, body: 'Blocked on decision.\n\n<!-- decision-pointer:v1 brief=42-planning -->' }] });
+  await assert.rejects(planRelease(linked.github, run, fullPlan([reprioritize(43)]), true), /No verified decision/);
+  assert.deepEqual(linked.writes, []);
+  const decided = fake({ issues: [issue(42, ['agent:needs-decision', 'priority:p1']), issue(44, ['agent:blocked', 'priority:p1'])],
+    repoLabels: plannerLabels(), history: [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?') + record('A') }] });
+  await planRelease(decided.github, run, fullPlan([reprioritize(42), reprioritize(44)]), true);
+  assert(decided.issues.every(item => item.number > 44 || item.labels.some(label => label.name === 'priority:p0')));
+});
+
+test('planner validates the whole batch before any mutation', async () => {
+  const f = fake({ issues: [issue(42, readyTags)], repoLabels: plannerLabels() });
+  const plan = fullPlan([{ ...keep(42), release: 'v0.42.9', verified: false, evidence: 'Unverified.' }],
+    { releases: [{ version: 'v0.42.9', summary: 'Patch.' }] });
+  await assert.rejects(planRelease(f.github, context('schedule', {}), plan, true), /verified evidence/);
+  assert.deepEqual(f.writes, []);
+});
+
+test('planner opens a new revision when a decided brief changes', async () => {
+  const history = [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?') + record('A') }];
+  const f = fake({ issues: [issue(42, ['agent:needs-decision'])], repoLabels: plannerLabels(), history });
+  const brief = question => ({ number: 42, question, options: ['First', 'Second\n**Decision record:** A'], recommendation: 'A', blocks: [] });
+  await planRelease(f.github, context('schedule', {}), fullPlan([], { briefs: [brief('Which path?')] }), true);
+  assert(!f.writes.some(([verb, data]) => verb === 'comment' && data.issue_number === 42));
+  await planRelease(f.github, context('schedule', {}), fullPlan([], { briefs: [brief('Which new path?')] }), true);
+  assert(f.writes.some(([verb, data]) => verb === 'comment' && /rev=2 /.test(data.body)));
+});
+
+test('planner checks dependencies against final releases and removes readiness for live blockers', async () => {
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const milestones = () => [structuredClone(milestone), { number: 2, title: 'v0.42.7', state: 'open' }];
+  const ready = { ...keep(42), release: 'v0.42.7', readiness: 'ready', dependencies: [43], evidence: 'Verified.', acceptance: 'Works.' };
+  const releases = [{ version: 'v0.42.7', summary: 'Patch.' }];
+  const build = () => fake({ milestones: milestones(), repoLabels: plannerLabels(),
+    issues: [issue(42, readyTags), issue(43, readyTags, { milestone: structuredClone(milestone) })] });
+  const control = build();
+  await planRelease(control.github, context('schedule', {}), fullPlan([ready, keep(43)], { releases }), true);
+  assert(control.issues[0].labels.some(label => label.name === 'agent:ready'));
+  const moved = build();
+  await planRelease(moved.github, context('schedule', {}),
+    fullPlan([ready, { ...keep(43), release: 'v0.42.7', evidence: 'Moved.' }], { releases }), true);
+  assert(!moved.issues[0].labels.some(label => label.name === 'agent:ready'));
+  const blocked = fake({ repoLabels: plannerLabels(), issues: [issue(46, [...readyTags, 'agent:ready', 'agent:blocked'])] });
+  await planRelease(blocked.github, context('workflow_dispatch', { inputs: { issue_number: '46' } }), fullPlan([keep(46)]), true);
+  assert(!blocked.issues[0].labels.some(label => label.name === 'agent:ready'));
+});
+
+test('focused planning drops release readiness when milestone scope changed externally', async () => {
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const member = n => issue(n, [...readyTags, 'release:v0.42.7', 'agent:ready'], { milestone: structuredClone(milestone) });
+  const tracker = issue(90, ['type:roadmap', 'agent:tracking', 'release:v0.42.7', 'release:ready'], { title: 'Release v0.42.7',
+    milestone: structuredClone(milestone), body: 'Patch.\n\n### Implementation (1/1 ready)\n- #42\n\n<!-- waza-release-scope:42 -->' });
+  const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [member(42), member(44), tracker] });
+  await planRelease(f.github, context('workflow_dispatch', { inputs: { issue_number: '42' } }), fullPlan([keep(42)]), true);
+  assert(!tracker.labels.some(label => label.name === 'release:ready'));
 });

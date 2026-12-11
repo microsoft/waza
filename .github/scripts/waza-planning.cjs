@@ -34,13 +34,35 @@ function decisionRecord(brief) {
   return `<!-- waza-decision-record:v1 id=${brief.id} rev=${brief.rev} -->`;
 }
 
+// The choice is read only from the canonical record the recorder appends at the end of the brief.
+function recordedChoice(brief) {
+  if (brief?.comment.user?.login !== 'github-actions[bot]') return null;
+  const record = /\r?\n\r?\n\*\*Decision record:\*\* ([ABC]|(?:needs-info|reject): [^\r\n]+)\r?\n\r?\nSource: Human-attested \[command\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/\d+#issuecomment-\d+\) at \S+ \(UTC\)\.\r?\n\r?\n(<!-- waza-decision-record:v1 id=\S+ rev=\d+ -->)$/
+    .exec(brief.comment.body ?? '');
+  return record && record[2] === decisionRecord(brief) ? record[1] : null;
+}
+
 function recordedDecision(brief) {
-  return brief?.comment.user?.login === 'github-actions[bot]' && brief.comment.body.includes(decisionRecord(brief)) &&
-    /\*\*Decision record:\*\* (?:[ABC]|(?:needs-info|reject): .+)\r?\n\r?\nSource: Human-attested \[command\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/\d+#issuecomment-\d+\)/.test(brief.comment.body);
+  return recordedChoice(brief) !== null;
 }
 
 function letterRecorded(brief) {
-  return recordedDecision(brief) && /^\*\*Decision record:\*\* [ABC]$/m.test(brief.comment.body);
+  return /^[ABC]$/.test(recordedChoice(brief) ?? '');
+}
+
+async function pendingDecision(github, number, issueLabels) {
+  const history = await commentsFor(github, number);
+  const local = currentBrief(history, number);
+  if (local) return !letterRecorded(local);
+  if (issueLabels.includes('agent:needs-decision')) return true;
+  if (!issueLabels.includes('agent:blocked')) return false;
+  const pointers = history.filter(c => c.user?.login === 'github-actions[bot]')
+    .map(c => /<!-- decision-pointer:v1 brief=([1-9]\d*)-[a-z0-9-]+ -->/.exec(c.body ?? '')?.[1]).filter(Boolean).map(Number);
+  for (const owner of new Set(pointers)) {
+    const linked = currentBrief(await commentsFor(github, owner), owner);
+    if (linked?.blocks.includes(number) && !letterRecorded(linked)) return true;
+  }
+  return false;
 }
 
 function bodyText(text, max) {
@@ -188,6 +210,9 @@ function validatePlan(plan, focus) {
     if (item.release !== null || item.priority !== null) bodyText(item.evidence, 1500);
     if (item.readiness === 'ready' && !Array.isArray(item.dependencies)) throw new Error('Missing dependency inventory.');
     if (item.readiness === 'ready') bodyText(item.acceptance, 1500);
+    if ((item.release !== null || item.priority !== null) && item.verified !== true) {
+      throw new Error(`Scope or priority change for #${item.number} lacks verified evidence.`);
+    }
     unique.add(item.number);
   }
   const versions = new Set();
@@ -231,6 +256,7 @@ async function planRelease(github, context, plan, enabled) {
   const milestones = await github.paginate(api.listMilestones, { ...REPO, state: 'all', per_page: 100 });
   const releases = new Map(milestones.map(m => [m.title, m]));
   const changedScope = new Set();
+  const proposedRelease = new Map(plan.issues.filter(item => item.release !== null).map(item => [item.number, item.release]));
   const trackerFor = (issues, title) => {
     const matches = issues.filter(issue => !issue.pull_request && issue.title === title && labels(issue).includes('agent:tracking'));
     if (matches.length > 1) throw new Error(`Duplicate tracker: ${title}`);
@@ -252,11 +278,22 @@ async function planRelease(github, context, plan, enabled) {
     }
     if (additions.length) await api.addLabels({ ...REPO, issue_number: issue.number, labels: additions });
   };
+  const sample = repoLabels.find(label => label.name.startsWith('release:') && VERSION.test(label.name.slice('release:'.length)));
+  const required = ['type:roadmap', 'agent:tracking', 'agent:ready', 'release:ready',
+    ...plan.issues.flatMap(item => [item.priority === null ? [] : `priority:${item.priority}`, item.release === 'backlog' ? 'release:backlog' : []].flat())];
+  const missing = [...new Set(required)].filter(label => !known.has(label));
+  if (missing.length) throw new Error(`Unregistered planning labels: ${missing.join(', ')}.`);
+  if (!sample && plan.releases.some(({ version }) => !known.has(`release:${version}`))) {
+    throw new Error('Cannot infer release label color without an existing version label.');
+  }
+  for (const item of plan.issues) {
+    if ((item.release !== null || item.priority !== null) && await pendingDecision(github, item.number, labels(byIssue.get(item.number)))) {
+      throw new Error(`No verified decision authorizes the scope change for #${item.number}.`);
+    }
+  }
   for (const { version } of plan.releases) {
     const tag = `release:${version}`;
     if (!known.has(tag)) {
-      const sample = repoLabels.find(label => VERSION.test(label.name.replace(/^release:/, '')) && label.name.startsWith('release:'));
-      if (!sample) throw new Error('Cannot infer release label color without an existing version label.');
       await api.createLabel({ ...REPO, name: tag, color: sample.color, description: `Planned for ${version}` });
       known.add(tag);
     }
@@ -280,11 +317,7 @@ async function planRelease(github, context, plan, enabled) {
     }
     const oldRelease = issue.milestone?.title;
     const version = item.release === null ? oldRelease : item.release;
-    if ((item.release !== null || item.priority !== null) && item.verified !== true) {
-      throw new Error(`Scope or priority change for #${item.number} lacks verified evidence.`);
-    }
-    if ((item.release !== null || item.priority !== null) && next.includes('agent:needs-decision') &&
-        !letterRecorded(currentBrief(await commentsFor(github, item.number), item.number))) {
+    if ((item.release !== null || item.priority !== null) && await pendingDecision(github, item.number, next)) {
       throw new Error(`No verified decision authorizes the scope change for #${item.number}.`);
     }
     if (item.release !== null) {
@@ -301,21 +334,21 @@ async function planRelease(github, context, plan, enabled) {
       const { data: dependency } = await api.get({ ...REPO, issue_number: n });
       if (dependency.pull_request) return false;
       if (dependency.state === 'closed') return dependency.state_reason === 'completed';
-      const title = dependency.milestone?.title;
+      const title = proposedRelease.has(n) ? proposedRelease.get(n) : dependency.milestone?.title;
       if (!VERSION.test(title) || !VERSION.test(version)) return false;
       const a = title.slice(1).split('.').map(Number);
       const b = version.slice(1).split('.').map(Number);
       const first = a.findIndex((value, i) => value !== b[i]);
       return first >= 0 && a[first] < b[first];
     }))).every(Boolean);
+    const blocked = next.some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l));
     const ready = item.readiness === 'ready' && item.verified === true && dependenciesCovered &&
       VERSION.test(version) && releases.get(version)?.state === 'open' &&
       next.includes(`release:${version}`) && next.some(l => /^priority:p[012]$/.test(l)) &&
       next.some(l => l.startsWith('type:')) && next.some(l => OWNERS.includes(l)) &&
-      next.some(l => AREAS.includes(l) || l.startsWith('epic:')) &&
-      !next.some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l));
+      next.some(l => AREAS.includes(l) || l.startsWith('epic:')) && !blocked;
     if (ready) next.push('agent:ready');
-    else if (!started && (item.readiness !== 'keep' || changedScope.has(version))) next = next.filter(l => l !== 'agent:ready');
+    else if (!started && (item.readiness !== 'keep' || changedScope.has(version) || blocked)) next = next.filter(l => l !== 'agent:ready');
     await setLabels(issue, next);
   }
   for (const brief of plan.briefs) {
@@ -327,7 +360,7 @@ async function planRelease(github, context, plan, enabled) {
     const id = prior?.id ?? `${brief.number}-planning`;
     const blocks = [...new Set(brief.blocks)].sort((a, b) => a - b);
     const same = prior?.comment.body.includes(content) && BRIEF.exec(prior.comment.body)?.[3] === (blocks.map(n => `#${n}`).join(',') || undefined);
-    if (letterRecorded(prior)) continue;
+    if (same && letterRecorded(prior)) continue;
     const revision = (prior?.rev ?? 0) + 1;
     const current = same ? prior.comment : (await api.createComment({ ...REPO, issue_number: brief.number,
       body: `${content}\n\n**To sign off:** Reply with \`/decide A\`, another listed letter, \`/decide needs-info: <question>\`, or \`/decide reject: <reason>\`.\n\n<!-- decision-brief:v1 id=${id} rev=${revision} blocks=${blocks.map(n => `#${n}`).join(',')} -->${notes(context)}` })).data;
@@ -376,10 +409,13 @@ async function planRelease(github, context, plan, enabled) {
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
     const eligible = members.filter(issue => labels(issue).includes('agent:ready') && !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)));
     const allReviewed = plan.complete === true && members.every(issue => plan.issues.some(item => item.number === issue.number && item.verified === true));
+    const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->`;
+    const sameScope = Boolean(old?.body?.includes(scopeMarker));
     const ready = allReviewed && !focus && members.length > 0 && eligible.length === members.length &&
-      !changedScope.has(version) && old && old.body?.includes(`<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->`);
-    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number))}\n\n<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->`;
-    const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && members.length > 0 && eligible.length === members.length;
+      !changedScope.has(version) && sameScope;
+    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number))}\n\n${scopeMarker}`;
+    const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
+      members.length > 0 && eligible.length === members.length;
     const tracker = await updateTracker(old, `Release ${version}`, body,
       ['type:roadmap', 'agent:tracking', `release:${version}`, ...(ready || keepReady ? ['release:ready'] : [])], milestone.number);
     summaries.push(`- ${version}: #${tracker.number} (${eligible.length}/${members.length} ready)`);
