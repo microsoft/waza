@@ -871,6 +871,8 @@ test('v0.42.5 patch is documented as the published release', () => {
   assert.match(article, /advisory warning/);
   assert.match(article, /readiness/i);
   assert.match(blog, /decoded, untrimmed Unicode code points/);
+  assert.match(blog, /v0\.42\.5 is the current published standalone release/);
+  assert.doesNotMatch(blog, /downloads remain the v0\.42\.4 assets/);
   assert.doesNotMatch(article, /\b(?:candidate|pending)\b/i);
   assert.match(article, /Waza v0\.42\.5 is the current standalone release/);
   assert.match(article, /Tag `v0\.42\.5` resolves to the release-metadata commit `c63dc2efcc545063297347a1e1e3052a6f878337`/);
