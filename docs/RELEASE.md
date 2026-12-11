@@ -5,6 +5,81 @@ validation contract is `.github/workflows/release-validation.yml`; the reusable
 qualification contract is `.github/workflows/release-qualification.yml`.
 Every publisher must use the exact source SHA that completed qualification.
 
+## Merged-PR feedback reflection
+
+`.github/scripts/pr-feedback-reflection.cjs` is a read-only, dependency-free
+reflection entrypoint for release-worker retrospectives. It uses `gh` and records
+the authenticated account; pass `--expected-login LOGIN` to fail collection when
+a different account is authenticated. It never switches accounts, posts,
+publishes, schedules, tags, or mutates repository state.
+
+Choose exactly one selection mode:
+
+```bash
+node .github/scripts/pr-feedback-reflection.cjs collect \
+  --repo microsoft/waza \
+  --from-tag v0.42.4 --to-tag v0.42.5 \
+  --expected-login spboyer \
+  --output evidence.json
+
+node .github/scripts/pr-feedback-reflection.cjs collect \
+  --repo microsoft/waza \
+  --milestone "v0.42.5" \
+  --output evidence.json
+
+node .github/scripts/pr-feedback-reflection.cjs collect \
+  --repo microsoft/waza \
+  --since 2026-09-12T20:48:52.912Z \
+  --until 2026-12-11T20:48:52.912Z \
+  --output evidence.json
+```
+
+The evidence file has an explicit `coverage` manifest and an `unclassified`
+source inventory. An agent or maintainer must then create the
+`waza.pr-feedback-ledger` JSON, semantically separating distinct findings,
+duplicates/replies, non-findings, ownership attribution and disposition of fix
+evidence. The reporter does not infer those semantics:
+
+```bash
+node .github/scripts/pr-feedback-reflection.cjs report \
+  --input evidence.json \
+  --ledger findings.json \
+  --output reflection.md
+```
+
+For an intentionally full-read stratified sample, the reporter also accepts
+`--frame sampling-frame.json`. A `waza.pr-feedback-sampling-frame` version 1 file
+binds the evidence hashes, repositories and selectors, then partitions every
+captured source into stable strata. Each stratum records
+`population_count`, `sampled_count`, `population_source_ids`, and
+`sampled_source_ids`; the CLI rejects duplicate, unknown, cross-stratum or
+unclassified sampled sources. With a frame, category counts are labeled
+estimates computed as `sum_s N_s * mean_s`, and sampled distinct-PR counts are
+reported without a population PR estimate. Without a frame, category and
+distinct-PR counts remain census ledger counts and no sample-estimate language
+is used.
+
+Use repeated `--input` options to combine evidence from distinct repositories.
+The report is deterministic for a given evidence/ledger pair and fails on
+incomplete collection, evidence-hash or source-binding mismatch, unknown
+categories, or duplicate IDs/links. API collection coverage and semantic ledger
+coverage are reported separately. Exact opaque serialization bodies are listed
+as `opaque-serialized`, never as findings or non-findings, and make semantic
+coverage prominently incomplete. Missing non-sample classifications are
+reported as incomplete; sampled classifications are required when a frame is
+used. A resolved review thread is metadata, not proof of a fix.
+
+The fixture-backed public-CLI controls use a fake `gh` executable and no live
+network or model inference:
+
+```bash
+node --test .github/scripts/pr-feedback-reflection.test.cjs
+```
+
+No release-worker implementation is present in this checkout. These commands
+document its callable boundary only; they add no schedule or publishing
+dependency to qualification or release.
+
 ## v0.42.1 dogfood hotfix
 
 The [hotfix article](../site/src/content/docs/releases/v0-42-1.mdx) tracks the
