@@ -64,7 +64,7 @@ function unchangedBrief(prior, brief) {
 }
 
 function releasePrerequisite(issue) {
-  return trustedAuthor(issue) && /\brelease prerequisite\b/i.test(issue.body ?? '');
+  return trustedAuthor(issue) && /\brelease\s+prerequisite\b/i.test(issue.body ?? '');
 }
 
 async function pendingDecision(github, number, issueLabels) {

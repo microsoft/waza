@@ -479,6 +479,8 @@ test('an open release prerequisite blocks release readiness even when agent:read
   const blocked = await run([member(1253), member(1254), member(1281, prerequisite)], [1253, 1254, 1281]);
   assert.match(blocked.body, /### Open release prerequisites\n- #1281/);
   assert(!blocked.labels.some(label => label.name === 'release:ready'));
+  const wrapped = await run([member(1253), member(1281, { body: 'This is a release\r\nprerequisite: v0.42.6 waits for it.' })], [1253, 1281]);
+  assert(!wrapped.labels.some(label => label.name === 'release:ready'));
   const outsider = await run([member(1253), member(1281, { ...prerequisite, author_association: 'NONE', user: { login: 'drive-by', type: 'User' } })],
     [1253, 1281]);
   assert(outsider.labels.some(label => label.name === 'release:ready'));
