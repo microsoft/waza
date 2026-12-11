@@ -289,6 +289,14 @@ issues to the planner with an Actions dispatch. The planner accepts focused
 dispatches and sweeps the repository daily. Agent jobs read; separate
 threat-gated jobs validate proposals before writing.
 
+Before the planner agent starts, a deterministic step pages every open issue,
+its comments, open pull requests, recent closures, milestones, releases, tags
+and commits into compact files under `/tmp/gh-aw/planning`. Text by authors
+without write access is withheld. The apply job never writes a batch with
+`complete: false`, and rejects a complete batch that omits an open issue or
+lists an issue in an unpublished release as a closure candidate. These
+checks also run when writes are disabled.
+
 The repository variable `WAZA_PLANNING_WRITES` must be exactly `true` for the
 workflows to mutate Waza or dispatch another workflow. Leave it unset until
 parity is verified and the owners coordinate cutover. Do not disable full
