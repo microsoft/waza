@@ -21,6 +21,7 @@ func prepareReleaseEvidenceStep(t *testing.T, dir, run string) string {
 	if !strings.Contains(run, "release_evidence_tar.sh") {
 		return run
 	}
+	requireReleaseEvidenceTarSupport(t)
 	scriptsDir := filepath.Join(dir, ".github", "scripts")
 	if err := os.MkdirAll(scriptsDir, 0o700); err != nil {
 		t.Fatal(err)
