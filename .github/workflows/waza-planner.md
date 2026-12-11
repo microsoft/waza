@@ -208,8 +208,9 @@ Call `apply_release_plan` once with a JSON string:
   focus issue on a focused pass. A batch with `complete: false` is never
   applied, so emit `report_incomplete` instead.
 - `snapshot`: the digest's `snapshot` value.
-- `issues`: objects with `number`, `release` (`null` to keep, `backlog`, or
-  `vX.Y.Z`), `priority` (`null` to keep or `p0`/`p1`/`p2`), `readiness`
+- `issues`: objects with `number`, `release` (`null` or omitted to keep,
+  `backlog`, or `vX.Y.Z`), `priority` (`null` or omitted to keep, or
+  `p0`/`p1`/`p2`), `readiness`
   (`keep`, `ready`, `not-ready`), `verified` (boolean), `linked_pr` (false
   only if `linked_prs` is an empty list and no pull request references the
   issue), `evidence` (text), and for `ready` an
@@ -223,7 +224,8 @@ Call `apply_release_plan` once with a JSON string:
   unrelated releases during a focused pass.
 - `briefs`: objects with `number`, `question`, `options` (two or three
   plain-text strings in A/B/C order), `recommendation` (letter), and
-  `blocks` (issue-number array). Only propose a brief for a human decision.
+  `blocks` (array of the other issues the decision blocks; never include the
+  deciding issue itself). Only propose a brief for a human decision.
 - `closures`: objects with `number` and `evidence` for issues a human could
   close (duplicates, obsolete or shipped work). Use an empty array when there
   are none. An issue in an open or unpublished release is never a closure
