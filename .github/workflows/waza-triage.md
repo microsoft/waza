@@ -14,6 +14,8 @@ on:
         type: number
         required: true
 concurrency:
+  group: waza-triage-${{ github.event.issue.number || inputs.issue_number }}
+  cancel-in-progress: false
   job-discriminator: ${{ github.run_id }}
 permissions:
   contents: read

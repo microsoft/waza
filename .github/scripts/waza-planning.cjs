@@ -50,11 +50,24 @@ function letterRecorded(brief) {
   return /^[ABC]$/.test(recordedChoice(brief) ?? '');
 }
 
+function briefContent(brief) {
+  return `**Decision needed:** ${brief.question}\n\n**Options:**\n${brief.options.map((o, i) => `${'ABC'[i]}. ${o}`).join('\n')}\n\n**Recommendation:** ${brief.recommendation}`;
+}
+
+function briefBlocks(brief) {
+  return [...new Set(brief.blocks)].sort((a, b) => a - b);
+}
+
+function unchangedBrief(prior, brief) {
+  return Boolean(prior?.comment.body.includes(briefContent(brief)) &&
+    BRIEF.exec(prior.comment.body)?.[3] === (briefBlocks(brief).map(n => `#${n}`).join(',') || undefined));
+}
+
 async function pendingDecision(github, number, issueLabels) {
   const history = await commentsFor(github, number);
   const local = currentBrief(history, number);
-  if (local) return !letterRecorded(local);
-  if (issueLabels.includes('agent:needs-decision')) return true;
+  if (local && !letterRecorded(local)) return true;
+  if (!local && issueLabels.includes('agent:needs-decision')) return true;
   if (!issueLabels.includes('agent:blocked')) return false;
   const pointers = history.filter(c => c.user?.login === 'github-actions[bot]')
     .map(c => /<!-- decision-pointer:v1 brief=([1-9]\d*)-[a-z0-9-]+ -->/.exec(c.body ?? '')?.[1]).filter(Boolean).map(Number);
@@ -257,6 +270,7 @@ async function planRelease(github, context, plan, enabled) {
   const releases = new Map(milestones.map(m => [m.title, m]));
   const changedScope = new Set();
   const proposedRelease = new Map(plan.issues.filter(item => item.release !== null).map(item => [item.number, item.release]));
+  const readinessFailed = new Set();
   const trackerFor = (issues, title) => {
     const matches = issues.filter(issue => !issue.pull_request && issue.title === title && labels(issue).includes('agent:tracking'));
     if (matches.length > 1) throw new Error(`Duplicate tracker: ${title}`);
@@ -286,8 +300,17 @@ async function planRelease(github, context, plan, enabled) {
   if (!sample && plan.releases.some(({ version }) => !known.has(`release:${version}`))) {
     throw new Error('Cannot infer release label color without an existing version label.');
   }
+  const proposedBriefs = [];
+  for (const brief of plan.briefs) {
+    const target = byIssue.get(brief.number);
+    if (!labels(target).some(label => ['agent:needs-decision', 'agent:blocked'].includes(label))) continue;
+    const prior = currentBrief(await commentsFor(github, brief.number), brief.number);
+    if (!(unchangedBrief(prior, brief) && letterRecorded(prior))) proposedBriefs.push(brief);
+  }
   for (const item of plan.issues) {
-    if ((item.release !== null || item.priority !== null) && await pendingDecision(github, item.number, labels(byIssue.get(item.number)))) {
+    if ((item.release !== null || item.priority !== null) &&
+        (proposedBriefs.some(brief => brief.number === item.number || brief.blocks.includes(item.number)) ||
+         await pendingDecision(github, item.number, labels(byIssue.get(item.number))))) {
       throw new Error(`No verified decision authorizes the scope change for #${item.number}.`);
     }
   }
@@ -348,7 +371,10 @@ async function planRelease(github, context, plan, enabled) {
       next.some(l => l.startsWith('type:')) && next.some(l => OWNERS.includes(l)) &&
       next.some(l => AREAS.includes(l) || l.startsWith('epic:')) && !blocked;
     if (ready) next.push('agent:ready');
-    else if (!started && (item.readiness !== 'keep' || changedScope.has(version) || blocked)) next = next.filter(l => l !== 'agent:ready');
+    else if (item.readiness !== 'keep' || changedScope.has(version) || blocked) {
+      readinessFailed.add(item.number);
+      if (!started) next = next.filter(l => l !== 'agent:ready');
+    }
     await setLabels(issue, next);
   }
   for (const brief of plan.briefs) {
@@ -356,10 +382,10 @@ async function planRelease(github, context, plan, enabled) {
     if (!editable(issue) || !labels(issue).some(label => ['agent:needs-decision', 'agent:blocked'].includes(label))) continue;
     const history = await commentsFor(github, brief.number);
     const prior = currentBrief(history, brief.number);
-    const content = `**Decision needed:** ${brief.question}\n\n**Options:**\n${brief.options.map((o, i) => `${'ABC'[i]}. ${o}`).join('\n')}\n\n**Recommendation:** ${brief.recommendation}`;
+    const content = briefContent(brief);
     const id = prior?.id ?? `${brief.number}-planning`;
-    const blocks = [...new Set(brief.blocks)].sort((a, b) => a - b);
-    const same = prior?.comment.body.includes(content) && BRIEF.exec(prior.comment.body)?.[3] === (blocks.map(n => `#${n}`).join(',') || undefined);
+    const blocks = briefBlocks(brief);
+    const same = unchangedBrief(prior, brief);
     if (same && letterRecorded(prior)) continue;
     const revision = (prior?.rev ?? 0) + 1;
     const current = same ? prior.comment : (await api.createComment({ ...REPO, issue_number: brief.number,
@@ -407,7 +433,7 @@ async function planRelease(github, context, plan, enabled) {
     if (!release && !old) continue;
     if (focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version) continue;
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
-    const eligible = members.filter(issue => labels(issue).includes('agent:ready') && !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)));
+    const eligible = members.filter(issue => !readinessFailed.has(issue.number) && labels(issue).includes('agent:ready') && !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)));
     const allReviewed = plan.complete === true && members.every(issue => plan.issues.some(item => item.number === issue.number && item.verified === true));
     const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->`;
     const sameScope = Boolean(old?.body?.includes(scopeMarker));
