@@ -10,14 +10,22 @@ should_trigger_prompts:
     confidence: high
 
   - prompt: "Show the grader verdict scene in the waza talk"
-    reason: "Names a waza talk proof scene"
+    reason: "Names a waza talk scene"
     confidence: high
 
   - prompt: "Add a grader scene to the waza slides"
     reason: "Editing a waza deck scene"
     confidence: medium
 
+  - prompt: "Make a 5-minute waza talk on graders only"
+    reason: "Scoped waza talk request"
+    confidence: high
+
 should_not_trigger_prompts:
+  - prompt: "Create a narrated demo video from this PR"
+    reason: "Narrated MP4 videos belong to the demo-video skill"
+    confidence: high
+
   - prompt: "Convert this deck to a .pptx file"
     reason: "PowerPoint files belong to the pptx skill"
     confidence: high

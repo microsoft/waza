@@ -68,7 +68,10 @@ refreshed from the installed skill in CI.
   after editing `slides.md`.
 - Voice: unavailable (no recorded track).
 - Tests: `site/e2e/talk.spec.ts` (Playwright, `npm --prefix site run test:e2e`).
-- Stories, evidence refresh: unavailable.
+- Stories: unavailable.
+- Evidence check: `node .agents/skills/cracktro/refresh/evidence.mjs` verifies
+  every excerpt against its pinned lines; `repin <ref>` moves them to a new
+  commit and updates `tests`.
 
 ## Before publishing
 

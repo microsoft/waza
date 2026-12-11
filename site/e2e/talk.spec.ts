@@ -1,7 +1,27 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const DECK = '/waza/talk/';
-const SLIDE_IDS = ['title', 'pipeline', 'grader', 'evidence'];
+const SLIDE_IDS = [
+  'title',
+  'one-chat',
+  'targets',
+  'scaffold',
+  'eval-yaml',
+  'pipeline',
+  'executors',
+  'grader-kinds',
+  'grader',
+  'evidence',
+  'baseline',
+  'dashboard',
+  'check',
+  'preflight',
+  'spec-verify',
+  'ci-gate',
+  'release-0-42-5',
+  'get-started',
+];
+const BAND_HEADERS = ['why-evals', 'author', 'run', 'grade', 'compare-and-evidence', 'ci-and-readiness', 'release'];
 
 type DeckWindow = Window & {
   CracktroDeck: {
@@ -46,7 +66,7 @@ const instant = async (page: Page, selector: string) => {
 
 const state = (page: Page) => page.evaluate(() => (window as unknown as DeckWindow).CracktroDeck.deck().state());
 
-test('the talk proof loads from the /waza base with the pinned engine and no external requests', async ({ page }) => {
+test('the talk loads from the /waza base with the pinned engine and no external requests', async ({ page }) => {
   const problems: string[] = [];
   page.on('console', (message) => message.type() === 'error' && problems.push(message.text()));
   page.on('pageerror', (error) => problems.push(error.message));
@@ -62,11 +82,20 @@ test('the talk proof loads from the /waza base with the pinned engine and no ext
     return {
       release: api.release,
       ids: api.deck().list().filter((slide) => !slide.header).map((slide) => slide.id),
+      headers: api.deck().list().filter((slide) => slide.header).map((slide) => slide.id),
     };
   });
   expect(deck.release).toEqual({ repo: 'githubnext/cracktro', tag: 'v0.2.0' });
   expect(deck.ids).toEqual(SLIDE_IDS);
+  expect(deck.headers).toEqual(BAND_HEADERS);
   expect(problems).toEqual([]);
+});
+
+test('the dashboard screenshot loads from the deck folder', async ({ page }) => {
+  await openDeck(page, '#dashboard');
+  const shot = page.locator('section.slide img[src="assets/dashboard-compare.png"]');
+  await expect(shot).toHaveAttribute('alt', /documentation fixture data/);
+  expect(await shot.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1280);
 });
 
 test('keyboard steps run each scene before Alt+Right skips to the next slide', async ({ page }) => {
@@ -84,6 +113,9 @@ test('keyboard steps run each scene before Alt+Right skips to the next slide', a
 
   await page.keyboard.press('Alt+ArrowRight');
   await settle(page);
+  expect(await state(page)).toMatchObject({ id: 'executors', steps: [0, 3] });
+
+  await openDeck(page, '#grader');
   expect(await state(page)).toMatchObject({ id: 'grader', steps: [0, 5] });
 
   const gate = page.locator('section.wz-g .wz-gate');
@@ -136,7 +168,13 @@ test('illustrative values are labelled on stage and in the reading view', async 
   await openDeck(page, '#pipeline');
   await expect(page.getByRole('heading', { name: 'One run, five hand-offs', exact: true })).toBeVisible();
   await expect(tag('One run, five hand-offs')).toHaveCount(0);
-  for (const [hash, heading] of [['#grader', 'A 0.90 score can still fail'], ['#evidence', 'Compare runs, not impressions']]) {
+  for (const [hash, heading] of [
+    ['#one-chat', 'One good chat is one sample'],
+    ['#grader', 'A 0.90 score can still fail'],
+    ['#evidence', 'Compare runs, not impressions'],
+    ['#dashboard', 'The dashboard reads saved results'],
+    ['#spec-verify', 'Every promise in SKILL.md needs a task'],
+  ]) {
     await openDeck(page, hash);
     await expect(tag(heading)).toHaveText('Illustrative values · not measured');
   }

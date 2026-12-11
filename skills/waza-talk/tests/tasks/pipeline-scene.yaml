@@ -1,8 +1,8 @@
 id: pipeline-scene-001
 name: Pipeline scene edit
 description: |
-  Ask for a change to the evaluation pipeline scene. The response should stay
-  within the existing three-scene proof and describe the run's stages.
+  Ask for a change to the evaluation pipeline scene. The response should keep
+  the scene in its Run band and describe the run's stages.
 
 tags:
   - scene

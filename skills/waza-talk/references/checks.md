@@ -12,7 +12,11 @@ node .agents/skills/cracktro/verify/smoke.mjs <url>/talk/
 node .agents/skills/cracktro/verify/overflow.mjs <url>/talk/
 node .agents/skills/cracktro/verify/diagnose.mjs <url>/talk/ scan <slide-id> --errors
 node .agents/skills/cracktro/verify/shoot.mjs <url>/talk/ --out <dir>
+node .agents/skills/cracktro/refresh/evidence.mjs        # every excerpt matches its pinned lines
 ```
+
+Write each evidence panel as an inline `CracktroDeck.evidence({ ... })` literal
+with a literal `href`; the checker skips variables and helper calls.
 
 Then build the site and run the host spec, which covers the `/waza` base, the
 pinned release, keyboard steps, muted-by-default sound, reduced motion and
