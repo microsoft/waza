@@ -311,11 +311,11 @@ graders, text grader, code grader, behavior grader, weight, composite score, ver
 
 deck
 
-### Compare and evidence {#compare-and-evidence}
+### Compare {#compare-and-evidence}
 
 #### Summary
 
-Band header (Compare and evidence): comparing saved results, measuring a skill against a no-skill baseline and reviewing runs in the dashboard.
+Band header (Compare): comparing saved results, measuring a skill against a no-skill baseline and reviewing runs in the dashboard.
 
 #### Keywords
 
@@ -416,11 +416,11 @@ waza serve, dashboard, compare view, results directory, --results-dir, result fi
 
 deck
 
-### CI and readiness {#ci-and-readiness}
+### CI gates {#ci-and-readiness}
 
 #### Summary
 
-Band header (CI and readiness): static readiness and setup checks, requirement coverage and exit codes that gate a change.
+Band header (CI gates): static readiness and setup checks, requirement coverage and exit codes that gate a change.
 
 #### Keywords
 

@@ -73,7 +73,7 @@ The talk at `/waza/talk/` was planned with the scope intake.
 | Audience | Skill authors new to waza |
 | Length | 15 to 20 minutes: 18 content slides, 7 band headers |
 | Goal | Technical walkthrough plus the latest release |
-| Bands | Why evals, Author, Run, Grade, Compare and evidence, CI and readiness, Release |
+| Bands | Why evals, Author, Run, Grade, Compare, CI gates, Release |
 | Release | v0.42.5 (published 2026-12-10; `CHANGELOG.md` entry) |
 | Facts | `README.md`, `CHANGELOG.md`, `examples/` and `site/` docs at `4a671c675db6a047a36e34450cc59e44e6756899` |
 
