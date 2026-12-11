@@ -18,7 +18,9 @@ func TestNativeSnapshotAgentDirectoriesAreUnsupported(t *testing.T) {
 			}},
 		}
 	}
-	newTask := func() *models.TestCase { return &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}} }
+	newTask := func() *models.TestCase {
+		return &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+	}
 
 	require.NoError(t, ValidateNativeSnapshotConfiguration(newSpec(), newTask()))
 	spec := newSpec()

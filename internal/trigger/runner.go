@@ -239,27 +239,7 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 	}
 	execCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
-	skillPaths := utils.ResolvePaths(spec.Config.FilteredSkillPaths(), specDir)
-	agentPaths := utils.ResolvePaths(spec.Config.AgentPaths, specDir)
-	effectiveSkillDirs := append([]string{specDir}, skillPaths...)
-	resp, err := execution.ExecuteRecorded(execCtx, r.engine, &execution.ExecutionRequest{
-		Message:           prompt,
-		SkillName:         r.spec.Skill,
-		SkillPaths:        skillPaths,
-		AgentPaths:        agentPaths,
-		NoSkills:          spec.Config.AllSkillsDisabled(),
-		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
-		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
-			!spec.Config.AllSkillsDisabled() &&
-			execution.IsSkillAvailable(effectiveSkillDirs, r.spec.Skill),
-		SourceDir:                r.cfg.SpecDir(),
-		Resources:                r.fixtures,
-		MCPServers:               r.mcpConfig,
-		CancelOnSkillInvocation:  true,
-		CancelOnSkillName:        r.spec.Skill,
-		SkipWorkspaceCapture:     spec.Config.WorkspaceCapture == "none",
-		WorkspaceCapturePrecheck: spec.Config.WorkspaceCapturePrecheck,
-	})
+	resp, err := execution.ExecuteRecorded(execCtx, r.engine, r.triggerExecutionRequest(spec, specDir, prompt))
 	// Engines may report failure in the response with a nil Go error; such a
 	// probe observed nothing and must not be classified as (non-)invocation.
 	// Expected early cancellation on skill invocation reports Success.
@@ -287,6 +267,33 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 		}
 	}
 	return resp, err
+}
+
+// triggerExecutionRequest keeps trigger-specific discovery and execution
+// policy in one place so testTrigger can focus on timeout and result handling.
+func (r *Runner) triggerExecutionRequest(spec *models.EvalSpec, specDir, prompt string) *execution.ExecutionRequest {
+	skillPaths := utils.ResolvePaths(spec.Config.FilteredSkillPaths(), specDir)
+	agentPaths := utils.ResolvePaths(spec.Config.AgentPaths, specDir)
+	effectiveSkillDirs := append([]string{specDir}, skillPaths...)
+
+	return &execution.ExecutionRequest{
+		Message:           prompt,
+		SkillName:         r.spec.Skill,
+		SkillPaths:        skillPaths,
+		AgentPaths:        agentPaths,
+		NoSkills:          spec.Config.AllSkillsDisabled(),
+		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
+		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
+			!spec.Config.AllSkillsDisabled() &&
+			execution.IsSkillAvailable(effectiveSkillDirs, r.spec.Skill),
+		SourceDir:                r.cfg.SpecDir(),
+		Resources:                r.fixtures,
+		MCPServers:               r.mcpConfig,
+		CancelOnSkillInvocation:  true,
+		CancelOnSkillName:        r.spec.Skill,
+		SkipWorkspaceCapture:     spec.Config.WorkspaceCapture == "none",
+		WorkspaceCapturePrecheck: spec.Config.WorkspaceCapturePrecheck,
+	}
 }
 
 // loadFixtureDir recursively walks a fixture directory and returns all files
