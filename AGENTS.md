@@ -32,9 +32,10 @@ in `.squad/config.json`, with code-review and fallback rules in
 
 ## Review-derived Engineering Standards
 
-These standards come from the last 150 merged PRs reviewed on 2026-10-15
-(merged 2026-07-27 through 2026-10-15): 106 dependency PRs and 44 other PRs,
-including 310 review threads and the review bodies and conversation comments.
+These standards combine the 2026-10-15 review with the expanded 2026-12-11
+analysis of 672 merged Waza PRs and 2,326 review threads (plus paginated review
+bodies and conversation comments). Dependabot PRs remain in coverage but are
+excluded from pattern recurrence counts.
 The links below identify representative feedback, not a claim that every
 suggestion was accepted or every merged PR was defect-free. Check the final
 disposition and current implementation before reusing a proposed fix.
@@ -195,6 +196,49 @@ Sources: [production-lifecycle regex benchmark](https://github.com/microsoft/waz
 [bounded trend-chart DOM](https://github.com/microsoft/waza/pull/856),
 [owned capture buffers](https://github.com/microsoft/waza/pull/833).
 
+### Turn recurring feedback into executable checks
+
+- **Bug-fix regression proof:** for behavior fixes, copy the changed Go tests to
+  the merged base and run
+  `bash .github/scripts/regression_proof.sh --base <ref> [--run <regex>] [pkg ...]`.
+  Accept `PROVEN` (exit 0) as evidence; `NOT PROVEN` (1) is required rework,
+  while `INCONCLUSIVE` (2) needs an alternative public-path proof rather than
+  a compiler-only explanation. Sources:
+  [#1182](https://github.com/microsoft/waza/pull/1182#discussion_r4789883511),
+  [#1084](https://github.com/microsoft/waza/pull/1084#discussion_r4646967229),
+  [#1078](https://github.com/microsoft/waza/pull/1078#discussion_r4625963452).
+- **Lint before push:** run `make lint` before every source push. CI lint is a
+  completion gate, not a discovery loop; record a local pass with the exact
+  tree. Recurrence after the earlier standards proved prose alone did not
+  change push behavior.
+- **Numeric bounds and overflow:** inspect conversions, additions, shifts,
+  allocations, sizes, limits, precision loss, `NaN`, and infinity at the
+  receiving contract boundary. Test the maximum, one above it, and negative or
+  empty controls where applicable. Sources:
+  [#1022](https://github.com/microsoft/waza/pull/1022#discussion_r4575786222),
+  [#1008](https://github.com/microsoft/waza/pull/1008#discussion_r4569619323),
+  [#1000](https://github.com/microsoft/waza/pull/1000#discussion_r4568335541).
+- **Workflow attempts are identity:** bind artifacts and receipts to run,
+  attempt, source commit, and selected unit. A rerun must reuse only an exact
+  compatible item, reject missing/cancelled newer evidence, and never mutate
+  publication state twice. Sources:
+  [#1284](https://github.com/microsoft/waza/pull/1284#discussion_r4890678046),
+  [#1199](https://github.com/microsoft/waza/pull/1199#discussion_r4805338949),
+  [#1177](https://github.com/microsoft/waza/pull/1177#discussion_r4777596829).
+- **Wire-contract parity:** schema, Go loader/writer, `web/src` TypeScript
+  readers, API DTOs, examples, and docs must agree on field presence, enums,
+  null/zero, and version boundaries. A producer fixture that cannot exist is
+  not compatibility evidence. Sources:
+  [#1002](https://github.com/microsoft/waza/pull/1002#discussion_r4569364459),
+  [#1000](https://github.com/microsoft/waza/pull/1000#discussion_r4567052512),
+  [#979](https://github.com/microsoft/waza/pull/979#discussion_r4557963766).
+- **No stale claims:** verify PR text, release notes, docs, metadata, and final
+  diff against one another after the last edit. Replace assertions whose source
+  is no longer true. Sources:
+  [#1234](https://github.com/microsoft/waza/pull/1234#discussion_r4825537680),
+  [#1229](https://github.com/microsoft/waza/pull/1229#discussion_r4812231252),
+  [#1203](https://github.com/microsoft/waza/pull/1203#discussion_r4808627583).
+
 ## Building and Testing
 
 > **Requires Go 1.26.4 or later**, matching `go.mod`. Go 1.26 language features and standard library APIs are safe to use. If you want to rely on features or stdlib additions introduced after Go 1.26, first bump the `go` version in `go.mod` to that minimum version.
@@ -293,6 +337,8 @@ tests while iterating, then the applicable completion gates:
 | Change | Required checks |
 |---|---|
 | Instruction-only prose (`AGENTS.md`, Copilot instructions) | `git diff --check`; verify referenced paths, commands, and consistency between both instruction files. No Go/frontend build is required. |
+| Go behavior fix with changed tests | `bash .github/scripts/regression_proof.sh --base <selected-base> [--run <regex>] [pkg ...]`; require exit 0/`PROVEN`, then run `make lint` before push. If exit 2, record a concrete alternative public-path proof. |
+| Regression-proof or release-feedback tooling | `bash .github/scripts/regression_proof_test.sh` and `node --test .github/scripts/pr-feedback-reflection.test.cjs`; run the applicable CI workflow contract tests and record `git diff --check`. |
 | Go code | `go vet ./...`, `NO_COLOR=1 go test ./...`, `make lint`; add `-race -count=1` coverage for affected concurrency/lifecycle packages. |
 | Existing workflow, loader, grader, result, or billing behavior | `NO_COLOR=1 make test-compat` in addition to the Go checks; see [the compatibility contract](docs/COMPATIBILITY.md). |
 | Dashboard | From `web/`: `npm run lint`, `npm run build`, `npx --no-install playwright test --project=chromium --retries=0`. |

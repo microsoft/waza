@@ -38,7 +38,7 @@ const contracts = {
     needs: ['container'],
     units: { image: ['checkout', 'build', 'version'], reference: ['checkout', 'controls', 'subprocess', 'native'] },
   },
-  tools: { needs: ['tools'], units: { linux: ['checkout', 'integrity', 'tests'], windows: ['checkout', 'integrity', 'tests'] } },
+  tools: { needs: ['tools'], units: { linux: ['checkout', 'integrity', 'tests', 'regression_proof'], windows: ['checkout', 'integrity', 'tests', 'regression_proof'] } },
   runtime: { needs: ['runtime'], units: { linux: ['checkout', 'tests'], macos: ['checkout', 'tests'] } },
 };
 const browserCommands = { dashboard: ['browser', 'release_media'], site: ['browser'], assurance: ['browser'] };
@@ -154,8 +154,9 @@ function applicability(paths) {
     container: all || backend || modules || paths.some((file) => /^[^/]+\.go$/.test(file)) ||
       matches('Dockerfile', '.dockerignore', '.gitattributes', 'version.txt', 'web', 'examples/runner', 'docs/graders',
         '.github/scripts/testdata/runner-runtime', '.github/scripts/testdata/native-bundle-probe'),
-    tools: all || matches('.squad', '.github/skills', '.github/agents', '.github/PR_REQUIREMENTS.md', '.gitattributes') ||
-      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-planning)[^/]*\.(?:cjs|mjs)$/.test(file)),
+    tools: all || matches('.squad', '.github/skills', '.github/agents', '.github/PR_REQUIREMENTS.md', '.gitattributes',
+      '.github/pr-feedback-taxonomy.json') ||
+      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-planning|pr-feedback-reflection|regression_proof)[^/]*\.(?:cjs|mjs|sh)$/.test(file)),
     runtime: all || modules || matches('.gitattributes', ...runtimeInputs),
   };
 }

@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+script="$root/.github/scripts/regression_proof.sh"
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT HUP INT TERM
+
+new_repo() {
+  local target=$1
+  mkdir -p "$target"
+  git -C "$target" init -q -b main
+  git -C "$target" config user.name "Regression Fixture"
+  git -C "$target" config user.email "regression-fixture@example.invalid"
+  git -C "$target" config core.autocrlf false
+  printf 'module example.invalid/proof\n\ngo 1.26\n' > "$target/go.mod"
+  mkdir -p "$target/internal/proof/testdata"
+  cat > "$target/internal/proof/proof.go" <<'EOF'
+package proof
+
+func Value() int { return 1 }
+EOF
+  cat > "$target/internal/proof/proof_test.go" <<'EOF'
+package proof
+
+import "testing"
+
+func TestExisting(t *testing.T) { _ = t }
+EOF
+  printf 'base\n' > "$target/internal/proof/testdata/case.txt"
+  git -C "$target" add .
+  git -C "$target" commit -qm "base fixture"
+  git -C "$target" branch -M main
+  git -C "$target" update-ref refs/remotes/origin/main "$(git -C "$target" rev-parse HEAD)"
+}
+
+assert_exit() {
+  local expected=$1
+  shift
+  local actual=0
+  (cd "$fixture" && "$@") >/tmp/regression-proof-fixture.out 2>&1 || actual=$?
+  if [ "$actual" -ne "$expected" ]; then
+    cat /tmp/regression-proof-fixture.out >&2
+    printf 'expected exit %s, got %s\n' "$expected" "$actual" >&2
+    return 1
+  fi
+}
+
+prepare_changed_fixture() {
+  local target=$1
+  git -C "$target" checkout -qb change
+  cat > "$target/internal/proof/proof.go" <<'EOF'
+package proof
+
+func Value() int { return 2 }
+EOF
+  cat > "$target/internal/proof/proof_test.go" <<'EOF'
+package proof
+
+import (
+  "os"
+  "testing"
+)
+
+func TestRegression(t *testing.T) {
+  if os.Getenv("REGRESSION_FIXTURE_MARKER") != "preserved" {
+    t.Fatal("caller environment was not preserved")
+  }
+  _, err := os.ReadFile("testdata/case.txt")
+  if err != nil {
+    t.Fatal(err)
+  }
+  if Value() != 2 {
+    t.Fatal("fix is absent")
+  }
+}
+EOF
+  printf 'changed\n' > "$target/internal/proof/testdata/case.txt"
+  git -C "$target" add .
+  git -C "$target" commit -qm "changed source and regression test"
+  printf '// uncommitted caller content\n' >> "$target/internal/proof/proof_test.go"
+}
+
+fixture="$scratch/repository"
+new_repo "$fixture"
+prepare_changed_fixture "$fixture"
+
+GOPROXY=off GOSUMDB=off REGRESSION_FIXTURE_MARKER=preserved \
+  assert_exit 0 bash "$script" --run TestRegression
+grep -q '^PROVEN:' /tmp/regression-proof-fixture.out
+
+(
+  fixture="$scratch/setup-repository"
+  new_repo "$fixture"
+  prepare_changed_fixture "$fixture"
+  cat > "$fixture/internal/proof/setup_test.go" <<'EOF'
+package proof
+
+import (
+  "fmt"
+  "os"
+  "testing"
+)
+
+func TestMain(m *testing.M) {
+  fmt.Println("--- FAIL: setup (0.00s)")
+  fmt.Println("environment setup failed before m.Run")
+  fmt.Println("FAIL")
+  os.Exit(1)
+}
+EOF
+  git -C "$fixture" add internal/proof/setup_test.go
+  git -C "$fixture" commit -qm "setup failure before tests run"
+  GOPROXY=off GOSUMDB=off REGRESSION_FIXTURE_MARKER=preserved \
+    assert_exit 2 bash "$script" --run TestRegression
+  grep -q '^INCONCLUSIVE:' /tmp/regression-proof-fixture.out
+  grep -Fq '"Output":"--- FAIL: setup (0.00s)\n"' /tmp/regression-proof-fixture.out
+  grep -q 'environment setup failed before m.Run' /tmp/regression-proof-fixture.out
+  grep -Fq '"Output":"FAIL\n"' /tmp/regression-proof-fixture.out
+)
+
+fakebin="$scratch/bin"
+mkdir -p "$fakebin"
+cat > "$fakebin/go" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+if [ "${GOPROXY-}" != off ] || [ "${GOSUMDB-}" != off ] ||
+   [ "${REGRESSION_FIXTURE_MARKER-}" != preserved ]; then
+  echo "offline/caller environment was not preserved" >&2
+  exit 90
+fi
+if [ "$(pwd -P)" = "$REGRESSION_FIXTURE_SOURCE" ]; then
+  echo "proof ran in the caller worktree" >&2
+  exit 91
+fi
+grep -q 'func TestRegression' internal/proof/proof_test.go || {
+  echo "changed test was not copied" >&2
+  exit 92
+}
+if grep -q 'uncommitted caller content' internal/proof/proof_test.go; then
+  echo "uncommitted caller content leaked instead of HEAD" >&2
+  exit 92
+fi
+grep -q '^changed$' internal/proof/testdata/case.txt || {
+  echo "changed testdata was not copied" >&2
+  exit 93
+}
+grep -q 'return 1' internal/proof/proof.go || {
+  echo "base source was not retained" >&2
+  exit 94
+}
+if [ "$*" != "test -json -count=1 -run ${REGRESSION_FIXTURE_RUN:-TestRegression} ./internal/proof" ]; then
+  printf 'unexpected go arguments: %s\n' "$*" >&2
+  exit 95
+fi
+case "${REGRESSION_FIXTURE_MODE:?}" in
+  failing-fix)
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"%s","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n' run fail
+    exit 1
+    ;;
+  assertion-unknown-field)
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"%s","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n' run fail
+    printf '%s\n' '{"Time":"2026-12-11T00:00:00Z","Action":"output","Package":"example.invalid/proof/internal/proof","Test":"TestRegression","Output":"    proof_test.go:19: unknown field remains in observable assertion output\n"}'
+    exit 1
+    ;;
+  vacuous)
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"%s","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n' run pass
+    exit 0
+    ;;
+  no-tests)
+    printf '%s\n' '{"Time":"2026-12-11T00:00:00Z","Action":"pass","Package":"example.invalid/proof/internal/proof"}'
+    exit 0
+    ;;
+  unmatched-failure)
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"%s","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n' run pass
+    printf '%s\n' '{"Time":"2026-12-11T00:00:00Z","Action":"fail","Package":"example.invalid/proof/internal/proof","Test":"setup"}'
+    exit 1
+    ;;
+  invalid-selector)
+    printf '%s\n' 'testing: invalid regexp: error parsing regexp: missing closing ]: `[`'
+    exit 1
+    ;;
+  missing-new-api)
+    printf '%s\n' 'internal/proof/proof_test.go:3:2: undefined: NewFixOnlyAPI' 'FAIL	example.invalid/proof/internal/proof [build failed]'
+    exit 1
+    ;;
+esac
+EOF
+chmod +x "$fakebin/go"
+
+PATH="$fakebin:$PATH" GOPROXY=off GOSUMDB=off \
+  REGRESSION_FIXTURE_MARKER=preserved REGRESSION_FIXTURE_SOURCE="$fixture" REGRESSION_FIXTURE_MODE=failing-fix \
+  assert_exit 0 bash "$script" --run TestRegression
+grep -q '^PROVEN:' /tmp/regression-proof-fixture.out
+
+PATH="$fakebin:$PATH" GOPROXY=off GOSUMDB=off \
+  REGRESSION_FIXTURE_MARKER=preserved REGRESSION_FIXTURE_SOURCE="$fixture" REGRESSION_FIXTURE_MODE=vacuous \
+  assert_exit 1 bash "$script" --base main --run TestRegression ./internal/proof
+grep -q '^NOT PROVEN:' /tmp/regression-proof-fixture.out
+
+PATH="$fakebin:$PATH" GOPROXY=off GOSUMDB=off \
+  REGRESSION_FIXTURE_MARKER=preserved REGRESSION_FIXTURE_SOURCE="$fixture" REGRESSION_FIXTURE_MODE=no-tests \
+  assert_exit 2 bash "$script" --base main --run TestRegression ./internal/proof
+grep -q '^INCONCLUSIVE:' /tmp/regression-proof-fixture.out
+grep -q 'executed no applicable tests' /tmp/regression-proof-fixture.out
+
+PATH="$fakebin:$PATH" GOPROXY=off GOSUMDB=off \
+  REGRESSION_FIXTURE_MARKER=preserved REGRESSION_FIXTURE_SOURCE="$fixture" REGRESSION_FIXTURE_MODE=unmatched-failure \
+  assert_exit 2 bash "$script" --base main --run TestRegression ./internal/proof
+grep -q '^INCONCLUSIVE:' /tmp/regression-proof-fixture.out
+
+PATH="$fakebin:$PATH" GOPROXY=off GOSUMDB=off \
+  REGRESSION_FIXTURE_MARKER=preserved REGRESSION_FIXTURE_SOURCE="$fixture" REGRESSION_FIXTURE_MODE=invalid-selector \
+  REGRESSION_FIXTURE_RUN='[' \
+  assert_exit 2 bash "$script" --base main --run '[' ./internal/proof
+grep -q '^INCONCLUSIVE:' /tmp/regression-proof-fixture.out
+grep -q 'selector' /tmp/regression-proof-fixture.out
+
+PATH="$fakebin:$PATH" GOPROXY=off GOSUMDB=off \
+  REGRESSION_FIXTURE_MARKER=preserved REGRESSION_FIXTURE_SOURCE="$fixture" REGRESSION_FIXTURE_MODE=assertion-unknown-field \
+  assert_exit 0 bash "$script" --base main --run TestRegression ./internal/proof
+grep -q '^PROVEN:' /tmp/regression-proof-fixture.out
+
+PATH="$fakebin:$PATH" GOPROXY=off GOSUMDB=off \
+  REGRESSION_FIXTURE_MARKER=preserved REGRESSION_FIXTURE_SOURCE="$fixture" REGRESSION_FIXTURE_MODE=missing-new-api \
+  assert_exit 2 bash "$script" --base main --run TestRegression ./internal/proof
+grep -q '^INCONCLUSIVE:' /tmp/regression-proof-fixture.out
+grep -q 'alternative proof' /tmp/regression-proof-fixture.out
+
+assert_exit 2 bash "$script" --unknown
+printf 'regression_proof fixture: PASS\n'

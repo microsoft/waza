@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "description": "Keyword heuristics for classifying merged-PR review feedback. Matches are leads for human/agent triage, not verified defects.",
+  "patterns": [
+    {
+      "id": "regression-not-proven",
+      "title": "Regression test would still pass without the fix",
+      "owner": "basher",
+      "check": ".github/scripts/regression_proof.sh",
+      "regex": "(would (still )?pass|leaves?[^.]{0,60}passing|still pass(es)?\\b|never reaches|does not exercise|doesn't exercise|token-presence|vacuous)"
+    },
+    {
+      "id": "contract-parity",
+      "title": "Schema, Go loader, TypeScript reader, or docs disagree on a wire contract",
+      "owner": "linus",
+      "check": null,
+      "regex": "(schema (now )?(rejects|accepts|allows)|runtime loader|loader (accepts|rejects)|native (codec|validat)|browser accepts|published schema|enum rejects|codec rejects)"
+    },
+    {
+      "id": "presence-null-zero",
+      "title": "Omitted, null, empty, and zero values conflated",
+      "owner": "linus",
+      "check": "make test-compat",
+      "regex": "(omitempty|omitted fields?|`null`|explicit (zero|false|empty)|decode[sd]? (them )?as zero|treat(s|ed)? as zero|JSON exclusion)"
+    },
+    {
+      "id": "error-status",
+      "title": "Error swallowed or final status/exit code disagrees with the failure",
+      "owner": "linus",
+      "check": null,
+      "regex": "(discard(s|ed)?[^.]{0,30}error|silently ignor|swallow|exit (code|status)|exits? 0\\b|returns? nil|success flag|operational[_ ]error)"
+    },
+    {
+      "id": "effective-config",
+      "title": "Effective configuration, configured filenames, disable flags, or cache keys diverge",
+      "owner": "linus",
+      "check": null,
+      "regex": "(cache ?key|CacheKey|cached (result|success|outcome)|configured (file ?name|path|glob)|taskGlob|eval\\.ya?ml|explicit disable|deny-all|skill_directories|ambient (discovery|config))"
+    },
+    {
+      "id": "lifecycle-concurrency",
+      "title": "Cancellation, timeout, race, or resource-release ordering",
+      "owner": "turk",
+      "check": "go test -race",
+      "regex": "(\\brace\\b|goroutine|deadlock|cancell?(ation|ed|s)?\\b|WaitDelay|\\bleak|deadline|concurrent|TOCTOU|descheduled)"
+    },
+    {
+      "id": "numeric-bounds",
+      "title": "Overflow, precision, or unbounded numeric/size limits",
+      "owner": "turk",
+      "check": null,
+      "regex": "(overflow|wraps? to|infinity|\\bNaN\\b|precision|MiB|exceeds? the limit|unbounded)"
+    },
+    {
+      "id": "filesystem-safety",
+      "title": "Path confinement, symlinks, permissions, or publication atomicity",
+      "owner": "linus",
+      "check": null,
+      "regex": "(symlink|0644|0600|umask|traversal|HasPrefix|lexical(ly)?|escapes? (the )?(spec|root|workspace)|O_EXCL|exclusive creat|in-place)"
+    },
+    {
+      "id": "workflow-rerun",
+      "title": "Workflow wiring, reruns, attempts, artifacts, or filters",
+      "owner": "virgil",
+      "check": null,
+      "regex": "(rerun|re-run|run_attempt|immutable artifact|path filter|paths-ignore|concurrency group|workflow_dispatch|needs:|fresh checkout)"
+    },
+    {
+      "id": "windows-native",
+      "title": "Windows or native-platform behavior differs",
+      "owner": "virgil",
+      "check": "native Windows CI",
+      "regex": "(windows|CRLF|line endings?|path separator)"
+    },
+    {
+      "id": "docs-stale-claim",
+      "title": "Documentation, release notes, or PR text claims something the code or another page contradicts",
+      "owner": "livingston",
+      "check": null,
+      "regex": "(still (says|identifies|describes|calls)|PR (description|body) (says|claims|states)|the PR says|exact duplicate|root-relative|base path|changelog|release notes?)"
+    },
+    {
+      "id": "accessibility",
+      "title": "Accessibility or keyboard interaction regression",
+      "owner": "yen",
+      "check": "web Playwright",
+      "regex": "(aria-|ARIA|keyboard|focus (indicator|ring|order)|contrast|screen[- ]reader|tabindex)"
+    },
+    {
+      "id": "squad-policy",
+      "title": "Squad model, routing, charter, or label policy inconsistency",
+      "owner": "rusty",
+      "check": null,
+      "regex": "(\\.squad/|charter|model-policy|hydrafusion|mai-code|type:[a-z]+` labels|mutually exclusive)"
+    }
+  ]
+}

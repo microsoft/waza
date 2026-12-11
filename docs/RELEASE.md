@@ -166,6 +166,50 @@ already resolves to the exact digest from qualification; it then skips the
 image copy and repeats provenance/inventory attestation and verification.
 Different or unprovable registry state fails closed.
 
+## Post-release feedback reflection
+
+After a successful `Release` workflow run for a stable `vX.Y.Z` tag,
+`pr-feedback-reflection.yml` creates a read-only, paginated reflection for the
+range from the greatest lower stable semantic-version tag to the release tag.
+Manual runs require a stable tag and are analysis-only unless explicit
+publication inputs are enabled. Tag admission resolves annotated tags to their
+target commit; release-run admission fails when that target differs from
+`workflow_run.head_sha`.
+
+The analyzer treats every PR body and review comment as untrusted data. It uses
+the checked-in [taxonomy](../.github/pr-feedback-taxonomy.json), excludes
+Dependabot from recurrence counts, retains coverage for all PRs, records
+failing non-final commit checks, and emits only schema-controlled fields with
+bounded neutral excerpts. If any non-final commit omits or incompletely reports
+its status rollup, the aggregate failing count is `null` in JSON and
+`unavailable` in markdown, with explicit missing and incomplete counts. It is
+never rendered or measured as zero. The release artifact is retained for 90 days:
+
+```bash
+node .github/scripts/pr-feedback-reflection.cjs analyze \
+  --repo microsoft/waza --tag vX.Y.Z \
+  --taxonomy .github/pr-feedback-taxonomy.json \
+  --out /tmp/pr-feedback-reflection.json
+```
+
+Publication is a separate, gated job. A successful release run may only upsert
+the exact-marker reflection comment on the explicit tracker or the newest
+`release:<tag>` issue when the existing comment proves ownership by the
+`github-actions` app as `github-actions[bot]` under this workflow. Human-owned
+matching markers remain unchanged and are never patched. The publisher does not
+close, reopen, or relabel issues. A manual run can additionally open at most
+three deduplicated follow-ups for recurring patterns with no existing check;
+required labels are verified before creation. The publisher rewrites the same
+JSON with its actions and uploads that published form as a 90-day artifact, so
+retries can distinguish `unchanged`, `updated`, `created`, and ownership-skipped
+outcomes.
+
+Use the summary as the release retro's evidence ledger: review recurring
+patterns, confirm the existing check actually covers the feedback, and assign
+only patterns that meet the recurrence threshold. Counts are triage leads, not
+verified defects, and absent/unavailable API evidence must not be reported as
+zero.
+
 ## What the Workflow Does
 
 1. **qualification** — Calls the reusable release qualification workflow for the tag's
