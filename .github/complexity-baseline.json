@@ -4002,11 +4002,6 @@
       "complexity": 25
     },
     {
-      "file": "internal/trigger/runner.go",
-      "function": "(*Runner).testTrigger",
-      "complexity": 16
-    },
-    {
       "file": "internal/usagetelemetry/policy.go",
       "function": "Resolve",
       "complexity": 21

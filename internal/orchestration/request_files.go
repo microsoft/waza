@@ -35,6 +35,7 @@ func FreezeCapturedNativeRequest(req *execution.ExecutionRequest) ([]byte, error
 	if req == nil || !req.NoSkills || !req.SkipWorkspaceCapture || req.WorkspaceCapturePrecheck || req.EphemeralSession ||
 		req.ToolPolicy == nil || req.ToolPolicy.Mode != execution.ToolPolicyDenyAll ||
 		req.SessionID != "" || req.WorkspaceDir != "" || len(req.SkillPaths) != 0 ||
+		len(req.AgentPaths) != 0 ||
 		len(req.MCPServers) != 0 || len(req.GitResources) != 0 || len(req.CommandMocks) != 0 {
 		return nil, fmt.Errorf("unsupported captured native request")
 	}
@@ -88,7 +89,7 @@ func ValidateNativeSnapshotConfiguration(spec *models.EvalSpec, tc *models.TestC
 	if spec.Config.EngineType != "copilot-sdk" || model == "" || model != spec.Config.ModelID ||
 		strings.EqualFold(model, "auto") || strings.EqualFold(model, "unknown") ||
 		!spec.SkillsDisabledForTask(tc.SkillPaths) || spec.SkillName != "" ||
-		len(spec.Config.SkillPaths) != 0 || len(tc.SkillPaths) != 0 ||
+		nativeEvalDiscoveryConfigured(spec) || nativeTaskDiscoveryConfigured(tc) ||
 		len(spec.Config.RequiredSkills) != 0 || spec.Config.InjectSkillBody != nil ||
 		spec.Config.TriggerSkillRouting {
 		return fmt.Errorf("unsupported native model/skill/agent configuration")
@@ -129,6 +130,18 @@ func ValidateNativeSnapshotConfiguration(spec *models.EvalSpec, tc *models.TestC
 		return fmt.Errorf("native snapshot requires an independent text grader")
 	}
 	return tc.ValidateForExecutor(spec.Config.EngineType)
+}
+
+// nativeEvalDiscoveryConfigured reports eval-level discovery roots that a
+// captured native profile cannot bind to frozen input bytes.
+func nativeEvalDiscoveryConfigured(spec *models.EvalSpec) bool {
+	return len(spec.Config.SkillPaths) != 0 || len(spec.Config.AgentPaths) != 0
+}
+
+// nativeTaskDiscoveryConfigured preserves task declaration presence, including
+// an explicit empty agent override, at the strict native admission boundary.
+func nativeTaskDiscoveryConfigured(tc *models.TestCase) bool {
+	return len(tc.SkillPaths) != 0 || tc.AgentPaths != nil
 }
 
 func unsupportedNativeExecutionMode(spec *models.EvalSpec) bool {

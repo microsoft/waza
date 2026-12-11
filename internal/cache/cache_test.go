@@ -270,6 +270,78 @@ func TestCacheKey_DifferentSkillPathsChangesKey(t *testing.T) {
 	assert.NotEqual(t, key1, key2, "with-skills and without-skills runs must have different cache keys")
 }
 
+func TestCacheKeyAgentDirectoriesDeclarationAndTaskPresence(t *testing.T) {
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "test"},
+		Config: models.Config{
+			ModelID: "model", EngineType: "copilot-sdk", TimeoutSec: 30,
+		},
+	}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+
+	unset, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	spec.Config.AgentPaths = models.AgentPathList{}
+	empty, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	require.Equal(t, unset, empty, "omitted and empty eval-level agent directories preserve the historical key")
+
+	spec.Config.AgentPaths = models.AgentPathList{"agents-a"}
+	first, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	spec.Config.AgentPaths = models.AgentPathList{"agents-b"}
+	second, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	require.NotEqual(t, first, second)
+
+	spec.Config.AgentPaths = models.AgentPathList{"agents-a"}
+	explicitEmpty := models.AgentPathList{}
+	task.AgentPaths = &explicitEmpty
+	cleared, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	task.AgentPaths = nil
+	inherited, err := CacheKey(spec, task, "")
+	require.NoError(t, err)
+	require.NotEqual(t, cleared, inherited, "an explicit task clear differs from inheritance")
+}
+
+func TestCacheKeyWithInputs_AgentDirectoryTree(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{ModelID: "m"}}
+	task := &models.TestCase{TestID: "t"}
+	agentDir := t.TempDir()
+	agentFile := filepath.Join(agentDir, "reviewer.agent.md")
+	outputFile := filepath.Join(agentDir, "results.json")
+	require.NoError(t, os.WriteFile(agentFile, []byte("# Reviewer v1\n"), 0o644))
+
+	key := func() string {
+		got, err := CacheKeyWithInputs(spec, task, "", "", &ConsumedInputs{
+			AgentDirs:    []string{agentDir},
+			ExcludePaths: []string{outputFile},
+		})
+		require.NoError(t, err)
+		return got
+	}
+
+	original := key()
+	require.NoError(t, os.WriteFile(agentFile, []byte("# Reviewer v2\n"), 0o644))
+	edited := key()
+	require.NotEqual(t, original, edited, "editing an agent definition must miss")
+
+	require.NoError(t, os.WriteFile(outputFile, []byte(`{"status":"passed"}`), 0o644))
+	require.Equal(t, edited, key(), "run outputs beneath an agent directory must not change the key")
+}
+
+func TestCacheKeyWithInputs_AgentDirectoryHashError(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{ModelID: "m"}}
+	task := &models.TestCase{TestID: "t"}
+	invalidPath := filepath.Join(t.TempDir(), "invalid\x00name")
+
+	key, err := CacheKeyWithInputs(spec, task, "", "", &ConsumedInputs{AgentDirs: []string{invalidPath}})
+	require.Error(t, err)
+	require.Empty(t, key)
+	require.ErrorContains(t, err, "agent directory")
+}
+
 func TestCacheKey_TriggerSkillRoutingChangesKey(t *testing.T) {
 	spec := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},

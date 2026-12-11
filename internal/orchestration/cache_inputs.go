@@ -1,7 +1,10 @@
 package orchestration
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +12,7 @@ import (
 	"github.com/microsoft/waza/internal/cache"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"gopkg.in/yaml.v3"
 )
 
 func taskUsesDynamicCopilotModel(spec *models.EvalSpec, tc *models.TestCase) bool {
@@ -26,6 +30,305 @@ func taskUsesDynamicCopilotModel(spec *models.EvalSpec, tc *models.TestCase) boo
 
 func taskRequiresFreshEvidenceOrModel(spec *models.EvalSpec, tc *models.TestCase) bool {
 	return models.UsesJudgeEvidence(spec.Graders, tc) || taskUsesDynamicCopilotModel(spec, tc)
+}
+
+// taskAgentModelsCacheSafe reports whether the effective helper-agent
+// declarations permit cache reuse without depending on ambient model routing.
+func (r *EvalRunner) taskAgentModelsCacheSafe(spec *models.EvalSpec, tc *models.TestCase) bool {
+	if spec.Config.EngineType != "copilot-sdk" {
+		return true
+	}
+	agentPaths, err := r.taskAgentPaths(tc)
+	if err != nil || len(agentPaths) == 0 {
+		return err == nil
+	}
+	excluded := newAgentInspectionExclusions(r.runOutputPaths(), r.cache.RunOutputs())
+	for _, root := range agentPaths {
+		safe, err := inspectAgentDirectoryExcluding(root, excluded)
+		if err != nil || !safe {
+			return false
+		}
+	}
+	return true
+}
+
+// agentInspectionExclusions mirrors cache tree exclusions so an omitted profile
+// is treated as changing runtime model discovery without fingerprinting it.
+type agentInspectionExclusions struct {
+	paths   []string
+	entries []cache.ExcludeEntry
+}
+
+func newAgentInspectionExclusions(paths []string, entries []cache.ExcludeEntry) *agentInspectionExclusions {
+	excluded := &agentInspectionExclusions{}
+	for _, path := range paths {
+		if path != "" {
+			excluded.paths = append(excluded.paths, canonicalAgentPath(path))
+		}
+	}
+	for _, entry := range entries {
+		if entry.Dir != "" && entry.NamePattern != "" {
+			entry.Dir = canonicalAgentPath(entry.Dir)
+			excluded.entries = append(excluded.entries, entry)
+		}
+	}
+	return excluded
+}
+
+func (e *agentInspectionExclusions) matches(path string) bool {
+	if e == nil {
+		return false
+	}
+	// Cache hashing applies name exclusions to the visible entry, so keep this
+	// lexical path intact; callers check resolved symlink targets separately.
+	abs, err := filepath.Abs(path)
+	if err == nil {
+		path = abs
+	}
+	path = filepath.Clean(path)
+	if withinAny(path, e.paths) {
+		return true
+	}
+	for _, entry := range e.entries {
+		rel, err := filepath.Rel(entry.Dir, path)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		name := strings.SplitN(rel, string(filepath.Separator), 2)[0]
+		if matched, err := filepath.Match(entry.NamePattern, name); err == nil && matched {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalAgentPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err == nil {
+		return resolved
+	}
+	return filepath.Clean(abs)
+}
+
+func inspectAgentDirectory(root string) (bool, error) {
+	return inspectAgentDirectoryExcluding(root, nil)
+}
+
+func inspectAgentDirectoryExcluding(root string, excluded *agentInspectionExclusions) (bool, error) {
+	rootInfo, err := os.Lstat(root)
+	if err != nil {
+		return false, err
+	}
+	rootExcluded := excluded.matches(root)
+	if isAgentProfileName(filepath.Base(root)) && rootExcluded {
+		return false, nil
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false, err
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return false, nil
+	}
+	resolved = canonicalAgentPath(resolved)
+	resolvedExcluded := excluded.matches(resolved)
+	if rootInfo.Mode()&fs.ModeSymlink != 0 && isAgentProfileName(filepath.Base(root)) {
+		if resolvedExcluded {
+			return false, nil
+		}
+		return inspectAgentFile(resolved, filepath.Base(root), info)
+	}
+	if !info.IsDir() {
+		if isAgentProfileName(filepath.Base(root)) && resolvedExcluded {
+			return false, nil
+		}
+		return inspectAgentFile(resolved, filepath.Base(root), info)
+	}
+	return inspectAgentEntries(
+		resolved,
+		map[string]bool{resolved: true},
+		excluded,
+		rootExcluded || resolvedExcluded,
+	)
+}
+
+func inspectAgentEntries(
+	dir string,
+	active map[string]bool,
+	excluded *agentInspectionExclusions,
+	ancestorExcluded bool,
+) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		safe, err := inspectAgentEntry(dir, entry, active, excluded, ancestorExcluded)
+		if err != nil || !safe {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func inspectAgentEntry(
+	dir string,
+	entry fs.DirEntry,
+	active map[string]bool,
+	excluded *agentInspectionExclusions,
+	ancestorExcluded bool,
+) (bool, error) {
+	entryPath := filepath.Join(dir, entry.Name())
+	entryExcluded := excluded.matches(entryPath)
+	if agentProfileExcluded(entry.Name(), ancestorExcluded, entryExcluded) {
+		return false, nil
+	}
+	target, info, isSymlink, skip, err := resolveAgentEntry(entryPath, entry)
+	if err != nil {
+		return false, err
+	}
+	if skip {
+		return true, nil
+	}
+	targetExcluded := excluded.matches(target)
+	// hashSkillDir omits this built-in directory by its visible entry name.
+	// Profiles below it still participate in runtime discovery, so they make
+	// an otherwise matching cache key unsafe to reuse.
+	cacheSkippedDirectory := info.IsDir() && entry.Name() == ".git"
+	descendantExcluded := ancestorExcluded || entryExcluded || targetExcluded || cacheSkippedDirectory
+	if agentProfileExcluded(entry.Name(), descendantExcluded) {
+		return false, nil
+	}
+	if info.IsDir() && isSymlink && isAgentProfileName(entry.Name()) {
+		return inspectAgentFile(target, entry.Name(), info)
+	}
+	if info.IsDir() {
+		return inspectAgentEntryDirectory(target, active, excluded, descendantExcluded)
+	}
+	return inspectAgentFile(target, entry.Name(), info)
+}
+
+// agentProfileExcluded applies exclusions only to Markdown agent profiles.
+// Other entries remain inspectable even when a containing directory is omitted
+// from the cache fingerprint.
+func agentProfileExcluded(name string, exclusions ...bool) bool {
+	for _, excluded := range exclusions {
+		if excluded && isAgentProfileName(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveAgentEntry resolves symlinks once for consistent classification and
+// inspection. A dangling non-profile symlink cannot affect agent discovery, so
+// callers skip it without failing the enclosing scan.
+func resolveAgentEntry(entryPath string, entry fs.DirEntry) (string, fs.FileInfo, bool, bool, error) {
+	isSymlink := entry.Type()&fs.ModeSymlink != 0
+	info, err := os.Stat(entryPath)
+	if err != nil {
+		if isSymlink && errors.Is(err, os.ErrNotExist) && !isAgentProfileName(entry.Name()) {
+			return entryPath, nil, true, true, nil
+		}
+		return entryPath, nil, isSymlink, false, err
+	}
+	if !isSymlink {
+		return entryPath, info, false, false, nil
+	}
+	target, err := filepath.EvalSymlinks(entryPath)
+	return target, info, true, false, err
+}
+
+func inspectAgentEntryDirectory(
+	path string,
+	active map[string]bool,
+	excluded *agentInspectionExclusions,
+	ancestorExcluded bool,
+) (bool, error) {
+	path = canonicalAgentPath(path)
+	if active[path] {
+		return true, nil
+	}
+	active[path] = true
+	safe, err := inspectAgentEntries(path, active, excluded, ancestorExcluded)
+	delete(active, path)
+	return safe, err
+}
+
+func inspectAgentFile(path, visibleName string, info fs.FileInfo) (bool, error) {
+	if !isAgentProfileName(visibleName) {
+		return true, nil
+	}
+	if !info.Mode().IsRegular() {
+		return false, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	frontmatter, found, err := agentFrontmatter(data)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return true, nil
+	}
+	return agentFrontmatterModelPinned(frontmatter)
+}
+
+func isAgentProfileName(name string) bool {
+	return strings.HasSuffix(strings.ToLower(name), ".md")
+}
+
+func agentFrontmatter(data []byte) ([]byte, bool, error) {
+	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	lines := bytes.Split(data, []byte{'\n'})
+	if len(lines) == 0 || !bytes.Equal(bytes.TrimSuffix(lines[0], []byte{'\r'}), []byte("---")) {
+		return nil, false, nil
+	}
+	for i := 1; i < len(lines); i++ {
+		if bytes.Equal(bytes.TrimSuffix(lines[i], []byte{'\r'}), []byte("---")) {
+			return bytes.Join(lines[1:i], []byte{'\n'}), true, nil
+		}
+	}
+	return nil, false, fmt.Errorf("agent frontmatter is missing its closing delimiter")
+}
+
+func agentFrontmatterModelPinned(frontmatter []byte) (bool, error) {
+	var document yaml.Node
+	if err := yaml.Unmarshal(frontmatter, &document); err != nil {
+		return false, err
+	}
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return false, fmt.Errorf("agent frontmatter must be a mapping")
+	}
+	var fields map[string]yaml.Node
+	if err := document.Content[0].Decode(&fields); err != nil {
+		return false, err
+	}
+	model, found := fields["model"]
+	if !found {
+		return true, nil
+	}
+	return agentModelNodePinned(&model), nil
+}
+
+func agentModelNodePinned(node *yaml.Node) bool {
+	for node != nil && node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	return node != nil &&
+		node.Kind == yaml.ScalarNode &&
+		node.Tag == "!!str" &&
+		!execution.IsDynamicCopilotModel(strings.ToLower(strings.TrimSpace(node.Value)))
 }
 
 // taskCacheKey fingerprints the declarations and the consumed input bytes of
@@ -62,13 +365,18 @@ func (r *EvalRunner) consumedCacheInputs(tc *models.TestCase) (*cache.ConsumedIn
 	}
 
 	spec := r.cfg.Spec()
+	agentPaths, err := r.taskAgentPaths(tc)
+	if err != nil {
+		return nil, err
+	}
+	inputs.AgentDirs = append([]string{}, agentPaths...)
+	inputs.ExcludePaths = r.runOutputPaths()
+	inputs.ExcludeEntries = r.cache.RunOutputs()
 	if spec.SkillsDisabledForTask(tc.SkillPaths) {
 		return inputs, nil
 	}
 	skillPaths := r.taskSkillPaths(tc)
 	inputs.SkillDirs = append([]string{}, skillPaths...)
-	inputs.ExcludePaths = r.runOutputPaths()
-	inputs.ExcludeEntries = r.cache.RunOutputs()
 	// The engine also discovers the target skill or agent in the working
 	// directory, which is too broad to hash as a whole tree.
 	cwd, err := os.Getwd()

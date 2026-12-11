@@ -81,14 +81,16 @@ func CacheKeyWithSpecDir(spec *models.EvalSpec, task *models.TestCase, fixtureDi
 
 // ConsumedInputs are the bytes request construction reads beyond the
 // declarations hashed by CacheKeyWithSpecDir: context fixtures, instruction
-// files, the selected skill or agent definition, and skill directory trees.
+// files, the selected skill or agent definition, and skill/agent directory trees.
 type ConsumedInputs struct {
 	// Files are fingerprinted in order, since order can change the request.
 	Files []ConsumedFile
 	// SkillDirs are hashed recursively, in precedence order.
 	SkillDirs []string
+	// AgentDirs are hashed recursively in SDK discovery order.
+	AgentDirs []string
 	// ExcludePaths are run outputs (cache, transcripts, snapshots) that may
-	// live beneath a skill directory and must not feed back into the key.
+	// live beneath a skill or agent directory and must not feed back into the key.
 	ExcludePaths []string
 	// ExcludeEntries are run outputs whose names are generated per run (such
 	// as timestamped results), matched by name only within one directory.
@@ -216,13 +218,13 @@ func CacheKeyWithInputs(spec *models.EvalSpec, task *models.TestCase, fixtureDir
 		}
 	}
 
-	// Include skill paths (critical for baseline A/B: with-skills vs without-skills
-	// must produce different cache keys)
-	skillsJSON, err := json.Marshal(spec.Config.SkillPaths)
+	// Include skill and optional agent paths. Agent declarations are salted only
+	// when present so existing skill-only cache keys stay byte-identical.
+	discoveryJSON, err := marshalDiscoveryPaths(spec.Config.SkillPaths, spec.Config.AgentPaths)
 	if err != nil {
-		return "", fmt.Errorf("marshaling skill paths: %w", err)
+		return "", err
 	}
-	if _, err := h.Write(skillsJSON); err != nil {
+	if _, err := h.Write(discoveryJSON); err != nil {
 		return "", err
 	}
 
@@ -336,7 +338,36 @@ func hashConsumedInputs(h io.Writer, inputs *ConsumedInputs) error {
 			return fmt.Errorf("skill directory %s: %w", dir, err)
 		}
 	}
+	for i, dir := range inputs.AgentDirs {
+		if err := writeString(h, "agent-dir"); err != nil {
+			return err
+		}
+		if err := writeInt(h, i); err != nil {
+			return err
+		}
+		if err := hashSkillTree(h, dir, excluded); err != nil {
+			return fmt.Errorf("agent directory %s: %w", dir, err)
+		}
+	}
 	return nil
+}
+
+// marshalDiscoveryPaths preserves the historical skill declaration bytes and
+// appends a versioned agent declaration only when agent discovery is enabled.
+func marshalDiscoveryPaths(skillPaths []string, agentPaths models.AgentPathList) ([]byte, error) {
+	encoded, err := json.Marshal(skillPaths)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling skill paths: %w", err)
+	}
+	if len(agentPaths) == 0 {
+		return encoded, nil
+	}
+	agents, err := json.Marshal(agentPaths)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling agent paths: %w", err)
+	}
+	encoded = append(encoded, "agent-paths-v1\x00"...)
+	return append(encoded, agents...), nil
 }
 
 // canonicalPath resolves symlinks when the path exists, so exclusions match

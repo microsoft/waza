@@ -190,6 +190,7 @@ func TestProjectRequestPreservesIntentJSON(t *testing.T) {
 			A string
 		}{Z: "last", A: "first"},
 	}
+
 	intent, total, err := projectRequest(req)
 	require.NoError(t, err)
 	require.Zero(t, total)
@@ -223,6 +224,13 @@ func TestProjectRequestPreservesIntentJSON(t *testing.T) {
 	emptyContent, _, err := projectRequest(req)
 	require.NoError(t, err)
 	require.NotEqual(t, nilDigest, digest(t, emptyContent))
+}
+
+func TestProjectRequestRejectsAgentDirectories(t *testing.T) {
+	req := matchRequest()
+	req.AgentPaths = []string{"agents"}
+	_, _, err := projectRequest(req)
+	require.ErrorContains(t, err, "unsupported or unguarded capabilities")
 }
 
 func TestMatchSnapshotDoesNotUpgradePrimitiveCaps(t *testing.T) {

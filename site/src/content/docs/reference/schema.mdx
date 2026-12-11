@@ -686,7 +686,7 @@ config:
 
 ### skill_directories
 
-**Type:** list[string]  
+**Type:** list[string]
 **Default:** `[]`
 
 Directories used to discover skills. Relative paths resolve from the eval YAML's
@@ -698,6 +698,23 @@ config:
   skill_directories:
     - ./custom-skills
     - /opt/shared-skills
+```
+
+### agent_directories
+
+**Type:** list[string]
+**Default:** `[]`
+
+Directories containing custom `.agent.md` profiles to expose through the
+Copilot SDK `Agents.Directories` session option. Relative paths resolve from the
+eval YAML directory. Waza passes only these explicit roots; it does not merge
+them into `skill_directories`, inject their bodies, or change the `skill:` target.
+The configured roots remain active with `--baseline` and `--no-skills`.
+
+```yaml
+config:
+  agent_directories:
+    - ./.github/agents
 ```
 
 ### instruction_files
@@ -1021,6 +1038,18 @@ A nonempty task list **replaces** (not merges with) the eval-level
 legacy empty lists retain the eval-level paths. Disable-all settings and
 `--no-skills` still take precedence. Required-skill admission checks eval-level
 paths, so a task override can change availability after that check passes.
+
+### agent_directories (optional)
+
+Override `config.agent_directories` for one task. Omit the field or use `null`
+to inherit the eval-level list, provide a populated list to replace it, or use
+`[]` to expose no custom-agent roots for that task. Relative paths use the eval
+YAML directory.
+
+```yaml
+agent_directories:
+  - ./task-agents
+```
 
 ### instruction_files (optional)
 

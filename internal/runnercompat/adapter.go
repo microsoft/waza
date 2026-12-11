@@ -90,8 +90,8 @@ func adapt(eval, task []byte, options Options) (*runnercontract.Request, error) 
 	if !spec.SkillsDisabledForTask(test.SkillPaths) {
 		return nil, fmt.Errorf("ambient skill loading is not representable; legacy suites require config.disabled_skills: [\"*\"]")
 	}
-	if spec.SkillName != "" || len(spec.Config.SkillPaths) != 0 || len(test.SkillPaths) != 0 {
-		return nil, fmt.Errorf("skill names/directories are not captured; leave skill empty and use only omitted/null/explicit empty directory lists")
+	if spec.SkillName != "" || runnerCompatEvalDiscoveryConfigured(spec) || runnerCompatTaskDiscoveryConfigured(test) {
+		return nil, fmt.Errorf("skill names/directories and agent directories are not captured; leave skill empty and use only omitted/null/explicit empty directory lists")
 	}
 	if spec.Config.InjectSkillBody != nil && *spec.Config.InjectSkillBody {
 		return nil, fmt.Errorf("config.inject_skill_body: true is not supported; do not silently drop skill injection")
@@ -140,6 +140,18 @@ func adapt(eval, task []byte, options Options) (*runnercontract.Request, error) 
 		return nil, fmt.Errorf("shared runner admission rejected the captured input: %v", admission.Diagnostics)
 	}
 	return parsed, nil
+}
+
+// runnerCompatEvalDiscoveryConfigured groups eval-level skill and custom-agent
+// roots that the exact local adapter cannot capture.
+func runnerCompatEvalDiscoveryConfigured(spec *models.EvalSpec) bool {
+	return len(spec.Config.SkillPaths) != 0 || len(spec.Config.AgentPaths) != 0
+}
+
+// runnerCompatTaskDiscoveryConfigured preserves populated task overrides while
+// retaining the adapter's omitted/null/explicit-empty skill compatibility.
+func runnerCompatTaskDiscoveryConfigured(task *models.TestCase) bool {
+	return len(task.SkillPaths) != 0 || (task.AgentPaths != nil && len(*task.AgentPaths) != 0)
 }
 
 // ValidateLiteralTaskPath rejects paths that native task loading would interpret
@@ -227,8 +239,8 @@ func checkFields(data []byte, task bool) error {
 	if task {
 		fields = map[string]string{
 			"id": "", "name": "", "description": "", "tags": "", "enabled": "",
-			"skill_directories": "",
-			"timeout_seconds":   "", "inputs": "inputs", "expected": "expected", "graders": "graders",
+			"skill_directories": "", "agent_directories": "",
+			"timeout_seconds": "", "inputs": "inputs", "expected": "expected", "graders": "graders",
 		}
 	}
 	return checkMapping(doc.Content[0], fields, "source")
@@ -252,7 +264,7 @@ func checkMapping(node *yaml.Node, fields map[string]string, prefix string) erro
 			nested = map[string]string{
 				"executor": "", "model": "", "trials_per_task": "", "max_attempts": "",
 				"timeout_seconds": "", "disabled_skills": "", "inject_skill_body": "",
-				"skill_directories": "",
+				"skill_directories": "", "agent_directories": "",
 			}
 		case "inputs":
 			nested = map[string]string{"prompt": ""}

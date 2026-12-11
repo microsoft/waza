@@ -178,6 +178,7 @@ func (p *promptGrader) gradeIndependent(ctx context.Context, gradingContext *Con
 			Streaming:            true,
 			SessionID:            resumeID,
 			WorkspaceDir:         gradingContext.WorkspaceDir,
+			AgentPaths:           promptGraderAgentPaths(p.args.ContinueSession),
 			NoSkills:             true,
 			EphemeralSession:     true,
 			SkipWorkspaceCapture: true,
@@ -187,6 +188,7 @@ func (p *promptGrader) gradeIndependent(ctx context.Context, gradingContext *Con
 			for _, tool := range req.Tools {
 				allowed = append(allowed, "custom:"+tool.Name)
 			}
+
 			req.ToolPolicy = execution.NewToolPolicy(&allowed)
 			// Source-bearing permissions must represent actual custom callbacks,
 			// not a workflow or hook borrowing an allowlisted callback name.
@@ -253,6 +255,15 @@ func (p *promptGrader) gradeIndependent(ctx context.Context, gradingContext *Con
 			Details:  p.detailsWith(message, respContent, wazaTools.Passes, wazaTools.Failures),
 		}, nil
 	})
+}
+
+// promptGraderAgentPaths explicitly clears SDK agent roots only when a judge
+// resumes the actor session; fresh judges retain ordinary omission semantics.
+func promptGraderAgentPaths(continueSession bool) []string {
+	if continueSession {
+		return []string{}
+	}
+	return nil
 }
 
 // detailsWith builds the per-grade Details map, including rubric metadata when

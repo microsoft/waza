@@ -249,6 +249,15 @@ SDK exclusion: Waza can pass its enabled parent without a named
 entries and skips the check when all skills are disabled. Task overrides can
 change availability after admission; a passing check does not guarantee invocation.
 
+Use `config.agent_directories` to expose helper `.agent.md` profiles to
+`copilot-sdk` sessions. Relative paths resolve from the eval YAML directory;
+Waza passes only explicitly configured roots, including during `--baseline`
+and `--no-skills`. A task-level `agent_directories` list overrides the eval
+list. Omit it or use `null` to inherit, and use `[]` to clear all eval-level
+agent roots for that task. These directories support profiles dispatched by the
+SDK `task` tool; they do not replace `skill:`, which selects the definition Waza
+evaluates.
+
 For required-skill admission, a configured directory can hold a direct
 definition or a collection of immediate child skill directories. A direct
 `SKILL.md` takes precedence even when its name does not match; otherwise matching

@@ -38,13 +38,14 @@ func calibrationRequestIdentity(request *execution.ExecutionRequest) (string, er
 		request.ToolPolicy == nil || request.ToolPolicy.Mode != execution.ToolPolicyAllowList ||
 		!request.NoSkills || !request.EphemeralSession || !request.SkipWorkspaceCapture ||
 		request.SessionID != "" || request.WorkspaceDir != "" || request.WorkDir != "" ||
-		request.SkillName != "" || len(request.SkillPaths) != 0 || len(request.Instructions) != 0 ||
+		request.SkillName != "" || calibrationRequestUsesAdditionalDiscovery(request) || len(request.Instructions) != 0 ||
 		len(request.Resources) != 0 || len(request.GitResources) != 0 || request.SourceDir != "" ||
 		len(request.WorkspaceCapturePaths) != 0 ||
 		request.SuppressSkillBody || request.TriggerSkillRouting || len(request.Context) != 0 ||
 		request.MessageMode != execution.MessageModeEnqueue || !request.Streaming {
 		return "", errors.New("assurance: native judge request violates the independent boundary")
 	}
+
 	names := []string{"set_waza_grade_pass", "set_waza_grade_fail"}
 	filter := []string{"custom:set_waza_grade_pass", "custom:set_waza_grade_fail"}
 	if !slices.Equal(calibrationModels(request.ToolPolicy.SessionToolFilter()), calibrationModels(filter)) {
@@ -90,6 +91,12 @@ func calibrationRequestIdentity(request *execution.ExecutionRequest) (string, er
 		Policy                    []string
 	}{request.Message, request.ModelID, request.ReasoningEffort, tools, filter})
 	return digest.SHA256, err
+}
+
+// calibrationRequestUsesAdditionalDiscovery keeps explicit skill and agent
+// roots outside the calibration judge's independent request boundary.
+func calibrationRequestUsesAdditionalDiscovery(request *execution.ExecutionRequest) bool {
+	return len(request.SkillPaths) != 0 || len(request.AgentPaths) != 0
 }
 
 type calibrationExecution struct {
