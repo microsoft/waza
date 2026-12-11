@@ -140,6 +140,10 @@ test('actual API/model/schema and container paths select production consumers; u
     assert.equal(Object.values(applicability([file])).every(Boolean), true, file);
   }
   assert.equal(applicability(['.squad/routing.md']).tools, true);
+  for (const file of ['.github/scripts/waza-planning.cjs', '.github/scripts/waza-planning.test.cjs']) {
+    assert.equal(applicability([file]).tools, true, file);
+  }
+  assert.equal(applicability(['.github/scripts/waza-planner.cjs']).tools, false);
   for (const file of ['.github/agents/squad.agent.md', '.github/PR_REQUIREMENTS.md', '.gitattributes']) {
     assert.equal(fs.existsSync(path.resolve(__dirname, '../..', file)), true, file);
     assert.equal(applicability([file]).tools, true, file);

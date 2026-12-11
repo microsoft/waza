@@ -1749,8 +1749,8 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 
 	cli := workflow.Jobs["release-cli"]
 	if !reflect.DeepEqual(cli.Needs, []string{"setup-version", "qualification", "runner-reference"}) ||
-		cli.TimeoutMinutes <= 0 {
-		t.Fatal("CLI publication must wait for qualification and runner image publication")
+		cli.TimeoutMinutes < 30 {
+		t.Fatal("CLI publication must wait for qualification and runner image publication with a 30-minute minimum deadline")
 	}
 	if err := orderedReleaseSteps(cli, []string{
 		"Checkout Repository", "Download CLI Artifacts", "Download workflow-linked assurance package",
@@ -1956,7 +1956,7 @@ func testTagCLIArtifactVerification(t *testing.T, run string) {
 				}
 				writeReleaseFile(t, filepath.Join(dir, qualificationDir, target+".sha256"), foreign)
 			}
-			script := run
+			script := prepareReleaseEvidenceStep(t, dir, run)
 			switch mutation {
 			case "matching-source-error":
 				script = failingReleaseCommand("cat", filepath.ToSlash(filepath.Join("artifacts", target+".source-sha.txt"))) + script
@@ -2552,8 +2552,8 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 
 	cli := workflow.Jobs["release-cli"]
 	if !reflect.DeepEqual(cli.Needs, []string{"setup-version", "qualification", "runner-reference"}) ||
-		cli.TimeoutMinutes <= 0 {
-		return fmt.Errorf("CLI release must wait for successful qualification and runner image publication")
+		cli.TimeoutMinutes < 30 {
+		return fmt.Errorf("CLI release must wait for successful qualification and runner image publication with a 30-minute minimum deadline")
 	}
 	if err := orderedReleaseSteps(cli, []string{
 		"Checkout Repository", "Download CLI Artifacts", "Download workflow-linked assurance package",
@@ -2586,7 +2586,8 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 		!strings.Contains(checks, `recorded_digest="$(cat "artifacts/$digest")"`) ||
 		!strings.Contains(checks, `actual_digest="$(cd qualification && sha256sum "$binary")"`) ||
 		!strings.Contains(checks, `(cd artifacts && sha256sum "${expected[@]}") > artifacts/checksums.txt`) ||
-		!strings.Contains(checks, `tar -czf artifacts/release-qualification-evidence.tar.gz -C qualification .`) {
+		!strings.Contains(checks, `source_epoch="$(git log -1 --format=%ct "$GITHUB_SHA")"
+bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qualification-evidence.tar.gz "$source_epoch"`) {
 		return fmt.Errorf("CLI release must verify every exact-source binary digest and include its qualification evidence")
 	}
 	publication := cliSteps["Create or Update GitHub Release"].Run

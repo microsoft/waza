@@ -280,6 +280,54 @@ not in exported layers, so the Docker build verifies that `/go/pkg/mod`,
 `TestDockerRuntimeCacheProbe` check these inputs. The one-off #836 cache measurement harness was removed once #836
 merged; its evidence stays on that PR (run 43475352771).
 
+## Waza agentic planning
+
+Waza Issue Intake Triage and Waza Release Planner use Copilot with
+`model: router`. Triage handles new and reopened issues and supports manual
+review by issue number. It adds only allowed intake labels and hands changed
+issues to the planner with an Actions dispatch. The planner accepts focused
+dispatches and sweeps the repository daily. Agent jobs read; separate
+threat-gated jobs validate proposals before writing.
+
+The repository variable `WAZA_PLANNING_WRITES` must be exactly `true` for the
+workflows to mutate Waza or dispatch another workflow. Leave it unset until
+parity is verified and the owners coordinate cutover. Do not disable full
+Release Delivery or Decision Review: they also own implementation,
+publishing, promotion, follow-up, and telemetry outside these workflows.
+
+To attest a `/decide` command against an Actions-owned brief, dispatch
+**Waza Decision Record** with the issue and original comment IDs. The job
+requires an independently approved deployment review by `spboyer` on the
+`waza-decision-attestation` GitHub environment, and validates the review
+history before appending the record. An absent approval is not authorization.
+The recorder rejects stale, edited, unoffered, out-of-order, and legacy
+commands without writing.
+
+### Cutover gates
+
+Keep `WAZA_PLANNING_WRITES` unset until every gate is closed:
+
+- **Environment protection:** an admin creates `waza-decision-attestation`
+  with `spboyer` as required reviewer. Without it there is no approval record
+  and the recorder fails closed.
+- **Legacy briefs:** the Actions token cannot edit briefs authored by
+  `@spboyer`, so the recorder rejects them. The current decision producer
+  must keep handling them.
+- **Producer receipts:** human or Squad choices acquired by the existing
+  Decision Review producer are not ingested. That producer stays
+  authoritative until a trusted receipt contract is integrated.
+- **Label attribution:** the recorder clears `agent:needs-decision` or
+  `agent:blocked` only when a trusted marker binds the current label event to
+  the brief. No producer emits that marker yet, so labels stay in place.
+- **Planner parity:** compare planner proposals with current release
+  planning, including version and milestone scope and readiness regression,
+  before enabling writes.
+- **Ownership:** Release Delivery and Decision Review remain enabled.
+
+Compile changes to the Markdown sources with
+`gh aw compile waza-triage waza-planner --strict` using gh-aw v1.4.8, and keep
+the generated locks with their sources.
+
 ## Proposed PR completeness gate
 
 Issue #900 adds an **additive gate, not a replacement for native Go checks**.
