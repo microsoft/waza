@@ -58,16 +58,29 @@ func TestReleaseEvidenceTarReproducible(t *testing.T) {
 		t.Fatal("content change did not change the evidence archive digest")
 	}
 
-	file, err := os.Open(outputs[0])
+	assertReleaseEvidenceHeaders(t, outputs[0], epoch)
+}
+
+func assertReleaseEvidenceHeaders(t *testing.T, path string, epoch int64) {
+	t.Helper()
+	file, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	t.Cleanup(func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	gzipReader, err := gzip.NewReader(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer gzipReader.Close()
+	t.Cleanup(func() {
+		if err := gzipReader.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if gzipReader.Name != "" {
 		t.Fatalf("gzip Name = %q, want empty", gzipReader.Name)
 	}
