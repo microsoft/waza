@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,6 +97,96 @@ func TestCloneGitResources_WorktreeWithBranchName_UsesDetach(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(workspace, "wt", "README.md"))
 	require.NoError(t, err)
 	assert.Equal(t, "hello\n", string(got))
+}
+
+func TestCloneGitResourcesCleansEarlierWorktreeWhenLaterResourceFails(t *testing.T) {
+	source := initSourceRepo(t)
+	workspace := t.TempDir()
+	checkout := filepath.Join(workspace, "checkout")
+
+	_, err := CloneGitResources(t.Context(), []models.GitResource{
+		{Type: models.GitResourceTypeWorktree, Source: source, Dest: "checkout"},
+		{Type: models.GitResourceTypeWorktree, Source: source, Commit: "missing-commit", Dest: "second"},
+	}, workspace)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "git resource 1")
+	require.NoDirExists(t, checkout)
+	output, gitErr := runGit(t.Context(), source, "worktree", "list", "--porcelain")
+	require.NoError(t, gitErr)
+	require.Equal(t, 1, strings.Count(output, "worktree "), output)
+}
+
+// failingGitResource injects a cleanup failure into batch-rollback tests.
+type failingGitResource struct {
+	err error
+}
+
+// Cleanup returns the configured rollback failure.
+func (r *failingGitResource) Cleanup(context.Context) error {
+	return r.err
+}
+
+func TestRollbackGitResourcesUsesUncanceledContextAndJoinsCleanupErrors(t *testing.T) {
+	source := initSourceRepo(t)
+	workspace := t.TempDir()
+	resources, err := CloneGitResources(t.Context(), []models.GitResource{{
+		Type: models.GitResourceTypeWorktree, Source: source, Dest: "checkout",
+	}}, workspace)
+	require.NoError(t, err)
+	require.Len(t, resources, 1)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	materializationErr := errors.New("git resource 1: checkout canceled")
+	cleanupErr := errors.New("cleanup probe failed")
+
+	err = rollbackGitResources(
+		ctx,
+		[]GitResource{resources[0], &failingGitResource{err: cleanupErr}},
+		nil,
+		materializationErr,
+	)
+	require.ErrorIs(t, err, materializationErr)
+	require.ErrorIs(t, err, cleanupErr)
+	require.NoDirExists(t, filepath.Join(workspace, "checkout"))
+	output, gitErr := runGit(t.Context(), source, "worktree", "list", "--porcelain")
+	require.NoError(t, gitErr)
+	require.Equal(t, 1, strings.Count(output, "worktree "), output)
+}
+
+func TestRollbackGitWorktreeAddIgnoresCanceledMaterializationContext(t *testing.T) {
+	source := initSourceRepo(t)
+	workspace := t.TempDir()
+	worktree, err := gitWorktreeAdd(t.Context(), source, "", filepath.Join(workspace, "checkout"), nil)
+	require.NoError(t, err)
+	adminDir := worktree.adminDir
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cause := errors.New("record administrative directory")
+
+	err = rollbackGitWorktreeAdd(ctx, worktree, nil, cause)
+	require.ErrorIs(t, err, cause)
+	require.NoDirExists(t, worktree.target)
+	require.NoDirExists(t, adminDir)
+}
+
+func TestRollbackGitWorktreeAddPropagatesCleanupFailure(t *testing.T) {
+	source := initSourceRepo(t)
+	workspace := t.TempDir()
+	worktree, err := gitWorktreeAdd(t.Context(), source, "", filepath.Join(workspace, "checkout"), nil)
+	require.NoError(t, err)
+	originalSource := worktree.sourceDir
+	worktree.sourceDir = filepath.Join(workspace, "missing-repository")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cause := errors.New("record administrative directory")
+
+	err = rollbackGitWorktreeAdd(ctx, worktree, nil, cause)
+	require.ErrorIs(t, err, cause)
+	require.ErrorContains(t, err, "git worktree remove failed")
+
+	worktree.sourceDir = originalSource
+	require.NoError(t, worktree.Cleanup(t.Context()))
 }
 
 func TestGitWorktreeCleanupMetadataRetainsMismatchedBacklink(t *testing.T) {

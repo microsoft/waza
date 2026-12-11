@@ -17,15 +17,20 @@ package execution
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/microsoft/waza/internal/models"
 )
+
+// gitRollbackTimeout bounds cleanup after worktree creation without allowing
+// cancellation of materialization to strand the newly registered checkout.
+const gitRollbackTimeout = 10 * time.Second
 
 // GitResource represents a materialized git resource that must be cleaned
 // up when the engine shuts down. Implementations are returned from
@@ -64,27 +69,33 @@ func CloneGitResources(ctx context.Context, resources []models.GitResource, work
 	for i := range resources {
 		res := resources[i]
 		if err := res.Validate(); err != nil {
-			cleanupAll(ctx, created, owner)
-			return nil, fmt.Errorf("git resource %d: %w", i, err)
+			return nil, rollbackGitResources(ctx, created, owner, fmt.Errorf("git resource %d: %w", i, err))
 		}
 
 		target, err := resolveDest(cleanWorkspace, res.Dest)
 		if err != nil {
-			cleanupAll(ctx, created, owner)
-			return nil, fmt.Errorf("git resource %d: %w", i, err)
+			return nil, rollbackGitResources(ctx, created, owner, fmt.Errorf("git resource %d: %w", i, err))
 		}
 
 		switch res.Type {
 		case models.GitResourceTypeWorktree:
 			wt, err := gitWorktreeAdd(ctx, res.Source, res.Commit, target, owner)
 			if err != nil {
-				cleanupAll(ctx, created, owner)
-				return nil, fmt.Errorf("git resource %d (worktree from %s): %w", i, res.Source, err)
+				return nil, rollbackGitResources(
+					ctx,
+					created,
+					owner,
+					fmt.Errorf("git resource %d (worktree from %s): %w", i, res.Source, err),
+				)
 			}
 			created = append(created, wt)
 		default:
-			cleanupAll(ctx, created, owner)
-			return nil, fmt.Errorf("git resource %d: unsupported type %q", i, res.Type)
+			return nil, rollbackGitResources(
+				ctx,
+				created,
+				owner,
+				fmt.Errorf("git resource %d: unsupported type %q", i, res.Type),
+			)
 		}
 	}
 
@@ -175,14 +186,27 @@ func gitWorktreeAdd(ctx context.Context, sourceDir, commit, target string, owner
 		return nil, fmt.Errorf("identifying git worktree target %q: %w", target, err)
 	}
 	if err := worktree.recordAdminDir(ctx); err != nil {
-		if worktree.adminDir != "" {
-			_ = worktree.CleanupMetadata(ctx)
-		} else if worktree.MatchesTarget() && (owner == nil || owner.MatchesPath()) {
-			_, _ = runGit(ctx, absSource, "worktree", "remove", "--force", target)
-		}
-		return nil, err
+		return nil, rollbackGitWorktreeAdd(ctx, worktree, owner, err)
 	}
 	return worktree, nil
+}
+
+// rollbackGitWorktreeAdd unregisters a newly created checkout with a cleanup
+// context that survives cancellation of the materialization request.
+func rollbackGitWorktreeAdd(ctx context.Context, worktree *gitWorktree, owner *ownedWorkspace, cause error) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitRollbackTimeout)
+	defer cancel()
+
+	var rollbackErr error
+	switch {
+	case worktree.MatchesTarget() && (owner == nil || owner.MatchesPath()):
+		rollbackErr = worktree.Cleanup(cleanupCtx)
+	case worktree.adminDir != "":
+		rollbackErr = worktree.CleanupMetadata(cleanupCtx)
+	default:
+		rollbackErr = fmt.Errorf("git worktree target ownership changed during rollback")
+	}
+	return errors.Join(cause, rollbackErr)
 }
 
 // MatchesTarget reports whether the checkout path still identifies the
@@ -344,12 +368,23 @@ func runGit(ctx context.Context, repoDir string, args ...string) (string, error)
 	return stdout.String(), nil
 }
 
-// cleanupAll runs Cleanup on each resource, logging (but not returning)
-// per-resource errors. Used to roll back partial setups.
-func cleanupAll(ctx context.Context, resources []GitResource, owner *ownedWorkspace) {
+// rollbackGitResources combines the materialization failure with any failures
+// encountered while unregistering resources from the partial batch.
+func rollbackGitResources(ctx context.Context, resources []GitResource, owner *ownedWorkspace, cause error) error {
+	return errors.Join(cause, cleanupAll(ctx, resources, owner))
+}
+
+// cleanupAll gives partial materializations a bounded cancellation-independent
+// cleanup attempt so a canceled request cannot strand earlier worktrees.
+func cleanupAll(ctx context.Context, resources []GitResource, owner *ownedWorkspace) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitRollbackTimeout)
+	defer cancel()
+
+	var cleanupErrors []error
 	for _, r := range resources {
-		if err := cleanupGitResourceForWorkspace(ctx, r, owner); err != nil {
-			slog.Warn("failed to cleanup partial git resource", "error", err)
+		if err := cleanupGitResourceForWorkspace(cleanupCtx, r, owner); err != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("cleaning partial git resource: %w", err))
 		}
 	}
+	return errors.Join(cleanupErrors...)
 }

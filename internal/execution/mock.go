@@ -51,14 +51,6 @@ func (m *MockEngine) SetWorkspaceRoot(root string) {
 }
 
 func (m *MockEngine) Initialize(ctx context.Context) error {
-	m.mtx.Lock()
-	defer m.mtx.Unlock()
-	if m.initCalled.Load() && len(m.ownedWorkspaces) == 0 {
-		if err := m.workspaceParents.Close(); err != nil {
-			return err
-		}
-		m.workspaceParents = workspaceParentPool{}
-	}
 	m.initCalled.Store(true)
 	return nil
 }
@@ -232,7 +224,7 @@ func (m *MockEngine) prepareWorkspace(ctx context.Context, req *ExecutionRequest
 
 	workspace, err := allocateOwnedWorkspace(&m.workspaceParents, m.workspaceRoot, "waza-mock-")
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to create mock workspace: %w", err)
 	}
 	tmpDir := workspace.Path()
 	m.workspace = tmpDir

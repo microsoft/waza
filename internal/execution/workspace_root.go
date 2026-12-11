@@ -45,6 +45,9 @@ type ownedWorkspace struct {
 	parent   *ownedWorkspaceParent
 	identity os.FileInfo
 	release  sync.Once
+	// beforeRemoveChild lets tests interleave a competing entry after cleanup
+	// closes the owned child and before the final identity check.
+	beforeRemoveChild func()
 }
 
 var (
@@ -104,6 +107,27 @@ func allocateOwnedWorkspace(pool *workspaceParentPool, workspaceRoot, prefix str
 	if err != nil {
 		return nil, fmt.Errorf("preparing workspace root: %w", err)
 	}
+	return allocateOwnedWorkspaceInParent(pool, parentDir, prefix)
+}
+
+// AllocateOwnedTempDir creates a temporary child under an existing parent and
+// returns handle-bound cleanup. An empty parent uses the operating system's
+// temporary directory; a non-empty parent is never created by this function.
+func AllocateOwnedTempDir(parentDir, pattern string) (path string, cleanup func() error, err error) {
+	var pool workspaceParentPool
+	workspace, err := allocateOwnedWorkspaceInParent(&pool, parentDir, pattern)
+	if err != nil {
+		return "", nil, errors.Join(err, pool.Close())
+	}
+	return workspace.Path(), func() error {
+		return errors.Join(workspace.Cleanup(), workspace.Preserve(), pool.Close())
+	}, nil
+}
+
+// allocateOwnedWorkspaceInParent allocates beneath an admitted parent without
+// creating it, so validation probes and execution share the same ownership path.
+func allocateOwnedWorkspaceInParent(pool *workspaceParentPool, parentDir, prefix string) (workspaceResult *ownedWorkspace, result error) {
+	var err error
 	if parentDir == "" {
 		parentDir = os.TempDir()
 	}
@@ -111,9 +135,13 @@ func allocateOwnedWorkspace(pool *workspaceParentPool, workspaceRoot, prefix str
 	if err != nil {
 		return nil, err
 	}
-	parent, err := pool.get(parentDir)
+	name, err := randomOwnedWorkspaceName(prefix)
 	if err != nil {
 		return nil, err
+	}
+	parent, err := pool.get(parentDir)
+	if err != nil {
+		return nil, fmt.Errorf("creating private workspace %s: %w", filepath.Join(parentDir, name), err)
 	}
 	allocated := false
 	defer func() {
@@ -124,14 +152,12 @@ func allocateOwnedWorkspace(pool *workspaceParentPool, workspaceRoot, prefix str
 	root := parent.root
 
 	for {
-		var random [8]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			return nil, fmt.Errorf("generating workspace name: %w", err)
-		}
-		n := binary.LittleEndian.Uint64(random[:])
-		name := prefix + strconv.FormatUint(n, 10)
 		if err := root.Mkdir(name, 0o700); err != nil {
 			if errors.Is(err, fs.ErrExist) {
+				name, err = randomOwnedWorkspaceName(prefix)
+				if err != nil {
+					return nil, err
+				}
 				continue
 			}
 			return nil, fmt.Errorf("creating private workspace: %w", err)
@@ -157,6 +183,16 @@ func allocateOwnedWorkspace(pool *workspaceParentPool, workspaceRoot, prefix str
 		allocated = true
 		return workspace, nil
 	}
+}
+
+// randomOwnedWorkspaceName creates the exclusive-child candidate used in both
+// allocation and compatibility diagnostics when the parent cannot be opened.
+func randomOwnedWorkspaceName(prefix string) (string, error) {
+	var random [8]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", fmt.Errorf("generating workspace name: %w", err)
+	}
+	return prefix + strconv.FormatUint(binary.LittleEndian.Uint64(random[:]), 10), nil
 }
 
 func (p *workspaceParentPool) get(path string) (*ownedWorkspaceParent, error) {
@@ -281,9 +317,13 @@ func (w *ownedWorkspace) Preserve() error {
 	return w.releaseParent()
 }
 
-// Cleanup uses the retained parent handle and verifies child identity, protecting
-// against parent rename/replacement and path or symlink substitution. It does not
-// protect against a concurrent hostile process with the same UID reusing inodes.
+// Cleanup uses the retained parent handle and verifies child identity before
+// emptying and removing the owned directory. A replacement with a different file
+// identity present during the final check is retained, but because Cleanup holds
+// FileInfo rather than an open child handle, it does not protect against file
+// identity (inode) reuse. A same-UID process can still replace the leaf between
+// that check and os.Root.Remove: Remove can unlink a regular file or symlink,
+// or remove an empty directory, but refuses a non-empty directory.
 func (w *ownedWorkspace) Cleanup() (result error) {
 	if w == nil || w.parent == nil {
 		return nil
@@ -318,8 +358,17 @@ func (w *ownedWorkspace) Cleanup() (result error) {
 	if err := w.emptyOwnedChild(childRoot); err != nil {
 		return err
 	}
+	if w.beforeRemoveChild != nil {
+		w.beforeRemoveChild()
+	}
 
 	return w.removeOwnedChild(parentRoot)
+}
+
+// CleanupAndRelease performs cleanup and relinquishes ownership even when
+// cleanup fails, for callers that will not retain the workspace for retry.
+func (w *ownedWorkspace) CleanupAndRelease() error {
+	return errors.Join(w.Cleanup(), w.Preserve())
 }
 
 // ownsCleanupChild performs the first identity check before any cleanup

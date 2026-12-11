@@ -229,4 +229,5 @@ func TestInlineAttemptWithoutOwnedMCPCleanup(t *testing.T) {
 	require.True(t, entries[0].IsDir())
 	require.True(t, strings.HasPrefix(entries[0].Name(), "waza-mock-"),
 		"prepared inline inputs must not manufacture owned MCP attempt state")
+	require.NoError(t, runner.engine.Shutdown(context.Background()))
 }

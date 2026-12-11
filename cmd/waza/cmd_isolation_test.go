@@ -54,6 +54,26 @@ func TestIsolationPreflightProbesUnderExistingAncestorWithoutCreatingWorkspaceRo
 	require.NoDirExists(t, probe)
 }
 
+func TestIsolationPreflightReportsProbeCleanupFailureAndRetainsReplacement(t *testing.T) {
+	parent := t.TempDir()
+	previousProviders := isolationProviders
+	var probe string
+	isolationProviders = func(_ *executionisolation.HostDeclaration, workspace string) []executionisolation.Provider {
+		probe = workspace
+		require.NoError(t, os.Remove(workspace))
+		require.NoError(t, os.WriteFile(workspace, []byte("replacement"), 0o600))
+		return nil
+	}
+	t.Cleanup(func() { isolationProviders = previousProviders })
+
+	_, err := isolationPreflight(t.Context(), "", "", "", parent)
+	require.ErrorContains(t, err, probe)
+	require.ErrorContains(t, err, "cleaning isolation probe workspace")
+	content, err := os.ReadFile(probe)
+	require.NoError(t, err)
+	require.Equal(t, []byte("replacement"), content)
+}
+
 func TestIsolationPreflightCommandReportsDiscoveryAndRejection(t *testing.T) {
 	dir := t.TempDir()
 	request := writeIsolationFile(t, dir, "request.json",

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/microsoft/waza/internal/copilotconfig"
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/executionisolation"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/telemetry"
@@ -94,7 +95,7 @@ func readIsolationDocument(path, label string) ([]byte, error) {
 // isolationPreflight loads the request and host declaration and runs the
 // preflight against the default providers. An empty workspace is replaced by
 // a fresh temporary directory, matching how task workspaces are created.
-func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace, workspaceRoot string) (*executionisolation.Report, error) {
+func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace, workspaceRoot string) (result *executionisolation.Report, resultErr error) {
 	request := executionisolation.Request{Kind: executionisolation.RequestKind, SchemaVersion: executionisolation.Version}
 	if requestPath != "" {
 		data, err := readIsolationDocument(requestPath, "request")
@@ -120,7 +121,14 @@ func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace, w
 		if err != nil {
 			return nil, err
 		}
-		defer cleanup()
+		defer func() {
+			if cleanupErr := cleanup(); cleanupErr != nil {
+				resultErr = errors.Join(
+					resultErr,
+					fmt.Errorf("cleaning isolation probe workspace %q: %w", dir, cleanupErr),
+				)
+			}
+		}()
 		workspace = dir
 	}
 	if ctx == nil {
@@ -133,17 +141,14 @@ func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace, w
 // allocateIsolationProbeWorkspace creates only the temporary probe. A missing
 // custom root remains absent until execution passes admission and lazily
 // creates it.
-func allocateIsolationProbeWorkspace(workspaceRoot string) (string, func(), error) {
+func allocateIsolationProbeWorkspace(workspaceRoot string) (string, func() error, error) {
 	parentDir, err := isolationProbeParent(workspaceRoot)
 	if err != nil {
 		return "", nil, fmt.Errorf("locating isolation workspace root: %w", err)
 	}
-	dir, err := os.MkdirTemp(parentDir, "waza-isolation-")
+	dir, cleanup, err := execution.AllocateOwnedTempDir(parentDir, "waza-isolation-")
 	if err != nil {
 		return "", nil, fmt.Errorf("creating isolation probe workspace: %w", err)
-	}
-	cleanup := func() {
-		_ = os.RemoveAll(dir)
 	}
 	return dir, cleanup, nil
 }

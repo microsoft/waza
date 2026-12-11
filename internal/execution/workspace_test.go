@@ -15,6 +15,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func canonicalTestPath(t *testing.T, path string) string {
+	t.Helper()
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return canonical
+}
+
 func TestSetupWorkspaceResources_WritesFiles(t *testing.T) {
 	workspace := t.TempDir()
 
@@ -114,9 +123,10 @@ func TestEnginesUsePrivateChildrenUnderCustomWorkspaceRoot(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "workspaces")
 			owner, child, err := tc.allocate(root)
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = owner.Shutdown(context.Background()) })
 			require.DirExists(t, root)
 			require.DirExists(t, child)
-			rel, err := filepath.Rel(root, child)
+			rel, err := filepath.Rel(canonicalTestPath(t, root), child)
 			require.NoError(t, err)
 			require.NotEqual(t, ".", rel)
 			require.False(t, strings.HasPrefix(rel, ".."+string(filepath.Separator)))
@@ -310,6 +320,25 @@ func TestOwnedWorkspaceParentPoolRefreshesAfterRootReplacement(t *testing.T) {
 	require.ErrorIs(t, err, errWorkspaceParentPoolAlreadyClosed)
 }
 
+func TestOwnedWorkspaceCleanupDetectsReplacementAfterChildClose(t *testing.T) {
+	root := t.TempDir()
+	var pool workspaceParentPool
+	workspace, err := allocateOwnedWorkspace(&pool, root, "trial-")
+	require.NoError(t, err)
+	moved := workspace.Path() + "-original"
+	t.Cleanup(func() { _ = os.RemoveAll(moved) })
+	workspace.beforeRemoveChild = func() {
+		require.NoError(t, os.Rename(workspace.Path(), moved))
+		require.NoError(t, os.Mkdir(workspace.Path(), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(workspace.Path(), "competing.txt"), []byte("keep"), 0o600))
+	}
+
+	err = workspace.Cleanup()
+	require.ErrorIs(t, err, errWorkspaceOwnershipMismatch)
+	require.FileExists(t, filepath.Join(workspace.Path(), "competing.txt"))
+	require.NoError(t, pool.Close())
+}
+
 func TestMockEngineRetainsOnlyRetryableWorkspaceCleanupFailures(t *testing.T) {
 	engine := NewMockEngine("mock")
 	root := filepath.Join(t.TempDir(), "root")
@@ -347,6 +376,23 @@ func TestMockEngineRetainsOnlyRetryableWorkspaceCleanupFailures(t *testing.T) {
 	require.ErrorIs(t, err, errWorkspaceOwnershipMismatch)
 	require.Empty(t, engine.ownedWorkspaces)
 	require.DirExists(t, response.WorkspaceDir)
+}
+
+func TestCopilotShutdownReleasesWorkspaceAfterAbandonedCleanupFailure(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "root")
+	engine := &CopilotEngine{workspaceRoot: root}
+	_, _, err := engine.setupWorkspace(t.Context(), nil, nil)
+	require.NoError(t, err)
+	workspace := engine.workspaces[0]
+	workspace.parent.mu.Lock()
+	require.NoError(t, workspace.parent.root.Close())
+	workspace.parent.mu.Unlock()
+
+	require.NoError(t, engine.Shutdown(t.Context()))
+	require.Nil(t, workspace.parent)
+	moved := root + "-released"
+	require.NoError(t, os.Rename(root, moved))
+	require.DirExists(t, moved)
 }
 
 func TestMockEngineRejectsReplacementFileDuringCleanup(t *testing.T) {
@@ -599,7 +645,8 @@ func TestDefaultWorkspaceRootStillUsesSystemTempDirectory(t *testing.T) {
 		engine := &CopilotEngine{}
 		child, _, err := engine.setupWorkspace(t.Context(), nil, nil)
 		require.NoError(t, err)
-		rel, err := filepath.Rel(os.TempDir(), child)
+		t.Cleanup(func() { _ = engine.Shutdown(context.Background()) })
+		rel, err := filepath.Rel(canonicalTestPath(t, os.TempDir()), child)
 		require.NoError(t, err)
 		require.False(t, strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 		require.NoError(t, engine.Shutdown(t.Context()))
@@ -609,7 +656,8 @@ func TestDefaultWorkspaceRootStillUsesSystemTempDirectory(t *testing.T) {
 		require.NoError(t, engine.Initialize(t.Context()))
 		response, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "go"})
 		require.NoError(t, err)
-		rel, err := filepath.Rel(os.TempDir(), response.WorkspaceDir)
+		t.Cleanup(func() { _ = engine.Shutdown(context.Background()) })
+		rel, err := filepath.Rel(canonicalTestPath(t, os.TempDir()), response.WorkspaceDir)
 		require.NoError(t, err)
 		require.False(t, strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 		require.NoError(t, engine.Shutdown(t.Context()))

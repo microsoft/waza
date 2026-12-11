@@ -1502,7 +1502,7 @@ func (e *CopilotEngine) shutdownWorkspaces(ctx context.Context, workspaces []*ow
 			if err := workspace.Preserve(); err != nil {
 				slog.Warn("failed to release preserved workspace handles", "path", workspace.Path(), "error", err)
 			}
-		} else if err := workspace.Cleanup(); err != nil {
+		} else if err := workspace.CleanupAndRelease(); err != nil {
 			slog.Warn("failed to cleanup stale workspace", "path", workspace.Path(), "error", err)
 		}
 	}
@@ -1925,7 +1925,7 @@ func (e *CopilotEngine) cleanupWorkspaceAndGitResources(ctx context.Context, wor
 	if cleanupErr != nil {
 		return errors.Join(cleanupErr, workspace.Preserve())
 	}
-	cleanupErr = workspace.Cleanup()
+	cleanupErr = workspace.CleanupAndRelease()
 	for _, resource := range resources {
 		if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); deferred {
 			cleanupErr = errors.Join(cleanupErr, cleanupGitResourceAfterWorkspaceRemoval(ctx, resource))
@@ -2014,7 +2014,8 @@ func cleanupGitResourceForWorkspace(ctx context.Context, resource GitResource, w
 	if !isWorktree {
 		return resource.Cleanup(ctx)
 	}
-	if workspace != nil && workspace.MatchesPath() && worktree.MatchesTarget() {
+	if (workspace == nil && worktree.MatchesTarget()) ||
+		(workspace != nil && workspace.MatchesPath() && worktree.MatchesTarget()) {
 		return resource.Cleanup(ctx)
 	}
 	path := worktree.target

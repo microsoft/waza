@@ -175,4 +175,50 @@ func TestCacheKeyWithInputs_GeneratedWorkspaceExclusionPreservesAuthoredDirector
 	require.NoError(t, os.Mkdir(generatedMock, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(generatedMock, "result.json"), []byte("{}"), 0o644))
 	require.Equal(t, afterDirectory, key(), "mock task workspace content must be excluded")
+
+	regular := key()
+	generatedNamedFile := filepath.Join(root, "waza-789")
+	require.NoError(t, os.WriteFile(generatedNamedFile, []byte("authored"), 0o644))
+	require.NotEqual(t, regular, key(), "DirOnly exclusions must not hide regular files")
+
+	regular = key()
+	for _, name := range []string{"waza-", "waza-mock-", "waza-123-extra"} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.Mkdir(path, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(path, "SKILL.md"), []byte(name), 0o644))
+		next := key()
+		require.NotEqual(t, regular, next, "authored directory %s must enter the key", name)
+		regular = next
+	}
+}
+
+func TestCacheKeyWithInputs_ExcludesSymlinkTargetedRunOutput(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{ModelID: "m"}}
+	task := &models.TestCase{TestID: "t"}
+	skill := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("skill"), 0o644))
+	outputs := t.TempDir()
+	generated := filepath.Join(outputs, "waza-123")
+	require.NoError(t, os.Mkdir(generated, 0o755))
+	link := filepath.Join(skill, "latest-output")
+	if err := os.Symlink(generated, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	inputs := &ConsumedInputs{
+		SkillDirs: []string{skill},
+		ExcludeEntries: []ExcludeEntry{{
+			Dir:                    outputs,
+			DirOnly:                true,
+			GeneratedWorkspaceOnly: true,
+		}},
+	}
+	key := func() string {
+		value, err := CacheKeyWithInputs(spec, task, "", "", inputs)
+		require.NoError(t, err)
+		return value
+	}
+
+	base := key()
+	require.NoError(t, os.WriteFile(filepath.Join(generated, "result.json"), []byte("{}"), 0o644))
+	require.Equal(t, base, key(), "changes behind a linked run-output directory must not change the key")
 }

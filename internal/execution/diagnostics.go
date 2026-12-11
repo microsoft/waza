@@ -370,7 +370,7 @@ func (e *CopilotEngine) shutdownDiagnosticWorkspaces(ctx context.Context, op *di
 			if err := workspace.Preserve(); err != nil {
 				op.report(StageWorkspaceCleanup, CodeCleanup, "")
 			}
-		} else if err := workspace.Cleanup(); err != nil {
+		} else if err := workspace.CleanupAndRelease(); err != nil {
 			op.report(StageWorkspaceCleanup, CodeCleanup, "")
 		}
 	}

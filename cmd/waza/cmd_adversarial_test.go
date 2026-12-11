@@ -75,6 +75,69 @@ func TestAdversarialWorkspaceRootFlagAndEnvironment(t *testing.T) {
 	}
 }
 
+func TestAdversarialValidatesWorkspaceRootBeforeExecution(t *testing.T) {
+	t.Run("whitespace environment", func(t *testing.T) {
+		resetRunGlobals()
+		t.Cleanup(resetRunGlobals)
+		t.Setenv(workspaceRootEnv, "  ")
+
+		cmd := newAdversarialCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"--engine", "mock", "--packs", "scope-bypass"})
+		require.ErrorContains(t, cmd.Execute(), "workspace root must not be whitespace-only")
+	})
+
+	t.Run("file", func(t *testing.T) {
+		resetRunGlobals()
+		t.Cleanup(resetRunGlobals)
+		root := filepath.Join(t.TempDir(), "workspace-file")
+		require.NoError(t, os.WriteFile(root, []byte("not a directory"), 0o600))
+
+		cmd := newAdversarialCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"--engine", "mock", "--packs", "scope-bypass", "--workspace-root", root})
+		require.ErrorContains(t, cmd.Execute(), "is not a directory")
+	})
+
+	t.Run("inside extracted fixtures", func(t *testing.T) {
+		resetRunGlobals()
+		t.Cleanup(resetRunGlobals)
+		artifacts := filepath.Join(t.TempDir(), "artifacts")
+		root := filepath.Join(artifacts, "workspaces")
+
+		cmd := newAdversarialCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{
+			"--engine", "mock",
+			"--packs", "scope-bypass",
+			"--artifacts-dir", artifacts,
+			"--workspace-root", root,
+		})
+		require.ErrorContains(t, cmd.Execute(), "cannot be inside fixture directory")
+		require.NoDirExists(t, root)
+	})
+}
+
+func TestAdversarialListPacksBypassesRunWorkspaceValidation(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	t.Setenv(workspaceRootEnv, "  ")
+	var output bytes.Buffer
+
+	cmd := newAdversarialCommand()
+	cmd.SetOut(&output)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"--list-packs"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, output.String(), "Built-in adversarial packs:")
+	for _, name := range adversarial.ListPacks() {
+		require.Contains(t, output.String(), name)
+	}
+}
+
 func TestAdversarial_FailPolicy_CallsExitWithCode2(t *testing.T) {
 	resetRunGlobals()
 
