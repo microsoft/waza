@@ -103,7 +103,8 @@ import (
 )
 
 func TestMain(m *testing.M) {
-  fmt.Println("--- FAIL: setup (0.00s)")
+  fmt.Println("=== RUN   TestRegression")
+  fmt.Println("--- FAIL: TestRegression (0.00s)")
   fmt.Println("environment setup failed before m.Run")
   fmt.Println("FAIL")
   os.Exit(1)
@@ -114,16 +115,22 @@ EOF
   GOPROXY=off GOSUMDB=off REGRESSION_FIXTURE_MARKER=preserved \
     assert_exit 2 bash "$script" --run TestRegression
   grep -q '^INCONCLUSIVE:' /tmp/regression-proof-fixture.out
-  grep -Fq '"Output":"--- FAIL: setup (0.00s)\n"' /tmp/regression-proof-fixture.out
+  grep -Eq '"Action":"run".*"Test":"TestRegression"' /tmp/regression-proof-fixture.out
+  grep -Eq '"Action":"fail".*"Test":"TestRegression"' /tmp/regression-proof-fixture.out
+  grep -Fq '"Output":"--- FAIL: TestRegression (0.00s)\n"' /tmp/regression-proof-fixture.out
   grep -q 'environment setup failed before m.Run' /tmp/regression-proof-fixture.out
   grep -Fq '"Output":"FAIL\n"' /tmp/regression-proof-fixture.out
 )
 
+real_go=$(command -v go)
 fakebin="$scratch/bin"
 mkdir -p "$fakebin"
 cat > "$fakebin/go" <<'EOF'
 #!/usr/bin/env bash
 set -eu
+if [ "${1-}" = run ]; then
+  exec "$REGRESSION_FIXTURE_REAL_GO" "$@"
+fi
 if [ "${GOPROXY-}" != off ] || [ "${GOSUMDB-}" != off ] ||
    [ "${REGRESSION_FIXTURE_MARKER-}" != preserved ]; then
   echo "offline/caller environment was not preserved" >&2
@@ -153,18 +160,35 @@ if [ "$*" != "test -json -count=1 -run ${REGRESSION_FIXTURE_RUN:-TestRegression}
   printf 'unexpected go arguments: %s\n' "$*" >&2
   exit 95
 fi
+execution_marker=$(
+  sed -n 's/.*t\.Log("\(__WAZA_REGRESSION_PROOF_[^"]*\)").*/\1/p' \
+    internal/proof/proof_test.go | head -n 1
+)
+if [ -z "$execution_marker" ]; then
+  echo "copied test was not instrumented with an execution marker" >&2
+  exit 96
+fi
+emit_execution_marker() {
+  printf '{"Time":"2026-12-11T00:00:00Z","Action":"output","Package":"example.invalid/proof/internal/proof","Test":"TestRegression","Output":"%s\\n"}\n' "$execution_marker"
+}
 case "${REGRESSION_FIXTURE_MODE:?}" in
   failing-fix)
-    printf '{"Time":"2026-12-11T00:00:00Z","Action":"%s","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n' run fail
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"run","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
+    emit_execution_marker
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"fail","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
     exit 1
     ;;
   assertion-unknown-field)
-    printf '{"Time":"2026-12-11T00:00:00Z","Action":"%s","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n' run fail
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"run","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
+    emit_execution_marker
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"fail","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
     printf '%s\n' '{"Time":"2026-12-11T00:00:00Z","Action":"output","Package":"example.invalid/proof/internal/proof","Test":"TestRegression","Output":"    proof_test.go:19: unknown field remains in observable assertion output\n"}'
     exit 1
     ;;
   vacuous)
-    printf '{"Time":"2026-12-11T00:00:00Z","Action":"%s","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n' run pass
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"run","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
+    emit_execution_marker
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"pass","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
     exit 0
     ;;
   no-tests)
@@ -172,7 +196,9 @@ case "${REGRESSION_FIXTURE_MODE:?}" in
     exit 0
     ;;
   unmatched-failure)
-    printf '{"Time":"2026-12-11T00:00:00Z","Action":"%s","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n' run pass
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"run","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
+    emit_execution_marker
+    printf '{"Time":"2026-12-11T00:00:00Z","Action":"pass","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
     printf '%s\n' '{"Time":"2026-12-11T00:00:00Z","Action":"fail","Package":"example.invalid/proof/internal/proof","Test":"setup"}'
     exit 1
     ;;
@@ -187,6 +213,7 @@ case "${REGRESSION_FIXTURE_MODE:?}" in
 esac
 EOF
 chmod +x "$fakebin/go"
+export REGRESSION_FIXTURE_REAL_GO="$real_go"
 
 PATH="$fakebin:$PATH" GOPROXY=off GOSUMDB=off \
   REGRESSION_FIXTURE_MARKER=preserved REGRESSION_FIXTURE_SOURCE="$fixture" REGRESSION_FIXTURE_MODE=failing-fix \

@@ -94,6 +94,7 @@ git diff --name-only -z --diff-filter=ACMR "$merge_base" HEAD -- > "$changed_fil
 
 declare -A selected=()
 copy_count=0
+copied_test_files=()
 while IFS= read -r -d '' relative; do
   case "$relative" in
     *_test.go|*/testdata/*)
@@ -103,6 +104,7 @@ while IFS= read -r -d '' relative; do
           inconclusive "cannot copy $relative into base worktree"
         copy_count=$((copy_count + 1))
         if [[ "$relative" == *_test.go ]]; then
+          copied_test_files+=("$proof_tree/$relative")
           package_dir=$(dirname "$relative")
           if [ "$package_dir" = "." ]; then
             selected["."]=1
@@ -144,6 +146,111 @@ if [ -n "$run_regex" ]; then
   printf 'Go test selector: %s\n' "$run_regex"
 fi
 
+execution_marker="__WAZA_REGRESSION_PROOF_${RANDOM}_${RANDOM}_EXECUTED__"
+instrumenter="$tmp_root/instrument-tests.go"
+cat >"$instrumenter" <<'EOF'
+package main
+
+import (
+	"fmt"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"os"
+	"strconv"
+)
+
+func main() {
+	if len(os.Args) < 3 {
+		panic("usage: instrument-tests MARKER FILE...")
+	}
+	marker := os.Args[1]
+	for _, path := range os.Args[2:] {
+		fileset := token.NewFileSet()
+		file, err := parser.ParseFile(fileset, path, nil, parser.ParseComments)
+		if err != nil {
+			fail(path, err)
+		}
+		changed := false
+		for _, declaration := range file.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Recv != nil || function.Body == nil ||
+				len(function.Name.Name) <= len("Test") ||
+				function.Name.Name[:len("Test")] != "Test" ||
+				function.Type.Params == nil ||
+				len(function.Type.Params.List) != 1 {
+				continue
+			}
+
+			parameter := function.Type.Params.List[0]
+			pointer, ok := parameter.Type.(*ast.StarExpr)
+			if !ok {
+				continue
+			}
+			selector, ok := pointer.X.(*ast.SelectorExpr)
+			if !ok || selector.Sel.Name != "T" {
+				continue
+			}
+
+			receiver := ""
+			if len(parameter.Names) == 0 {
+				receiver = "_wazaRegressionProofT"
+				parameter.Names = []*ast.Ident{ast.NewIdent(receiver)}
+			} else {
+				receiver = parameter.Names[0].Name
+				if receiver == "_" {
+					receiver = "_wazaRegressionProofT"
+					parameter.Names[0].Name = receiver
+				}
+			}
+			markerStatement := &ast.ExprStmt{
+				X: &ast.CallExpr{
+					Fun: &ast.SelectorExpr{
+						X:   ast.NewIdent(receiver),
+						Sel: ast.NewIdent("Log"),
+					},
+					Args: []ast.Expr{
+						&ast.BasicLit{
+							Kind:  token.STRING,
+							Value: strconv.Quote(marker),
+						},
+					},
+				},
+			}
+			function.Body.List = append([]ast.Stmt{markerStatement}, function.Body.List...)
+			changed = true
+		}
+		if !changed {
+			continue
+		}
+
+		output, err := os.Create(path)
+		if err != nil {
+			fail(path, err)
+		}
+		if err := format.Node(output, fileset, file); err != nil {
+			output.Close()
+			fail(path, err)
+		}
+		if err := output.Close(); err != nil {
+			fail(path, err)
+		}
+	}
+}
+
+func fail(path string, err error) {
+	fmt.Fprintf(os.Stderr, "cannot instrument %s: %v\n", path, err)
+	os.Exit(1)
+}
+EOF
+
+(
+  cd "$proof_tree"
+  go run "$instrumenter" "$execution_marker" "${copied_test_files[@]}"
+) >"$tmp_root/instrument.log" 2>&1 ||
+  inconclusive "cannot instrument copied Go tests to prove execution"
+
 go_args=(-json -count=1)
 if [ -n "$run_regex" ]; then
   go_args+=(-run "$run_regex")
@@ -157,19 +264,21 @@ output_file="$tmp_root/go-test.log"
 go_status=$?
 cat "$output_file"
 
-# TestMain output can become a JSON fail event without m.Run. Require a run
-# event for the same package and test, not failure-shaped output alone.
-declare -A started_tests=()
+# go test's JSON converter interprets TestMain stdout such as "=== RUN" as test
+# events, even when m.Run was never called. Only trust completion events for a
+# copied test after an injected, per-invocation marker proves that its function
+# body entered. Synthetic pre-run plaintext cannot create that marker.
+declare -A executed_tests=()
 failed_test=false
 completed_test=false
-test_event='^\{"Time":"[^"]+","Action":"(run|fail|pass|skip)","Package":("(\\.|[^"\\])*"),"Test":("(\\.|[^"\\])*")'
+test_event='^\{"Time":"[^"]+","Action":"(output|fail|pass|skip)","Package":("(\\.|[^"\\])*"),"Test":("(\\.|[^"\\])*")'
 while IFS= read -r event; do
   if [[ "$event" =~ $test_event ]]; then
     action=${BASH_REMATCH[1]}
     key="${BASH_REMATCH[2]},${BASH_REMATCH[4]}"
-    if [ "$action" = run ]; then
-      started_tests["$key"]=1
-    elif [ "${started_tests[$key]:-}" = 1 ]; then
+    if [ "$action" = output ] && [[ "$event" == *"$execution_marker"* ]]; then
+      executed_tests["$key"]=1
+    elif [ "${executed_tests[$key]:-}" = 1 ]; then
       completed_test=true
       if [ "$action" = fail ]; then
         failed_test=true
