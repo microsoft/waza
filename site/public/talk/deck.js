@@ -197,6 +197,10 @@
     .wz-cases .wz-row.cr-reveal-current { border-color: var(--ac); }
     .wz-cases .wz-row.warned.cr-reveal-current { border-color: var(--fail); }
 
+    /* Workaround for a cracktro v0.2.0 band-header defect: the kicker overlaps the title while it rises.
+       Remove once the upstream fix ships in a pinned release. */
+    .bh .bh-head h2 { margin-top: 44px; line-height: 1.08; }
+
     @media (prefers-reduced-motion: reduce) {
       .wz-pipe :is(.packet, .packet-t, .wire, .stage rect), .wz-row, .wz-row .v, .wz-meter :is(.fill, .num, .lbl),
         .wz-cmp :is(.bar, .val, .delta, .na rect, .na text), .wz-card, .wz-steps .wz-cmd, .wz-tree span, .wz-code span,
