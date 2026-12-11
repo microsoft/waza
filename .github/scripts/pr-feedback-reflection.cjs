@@ -14,7 +14,7 @@ const SCHEMA = 1;
 const PAGE_SIZE = 100;
 const MAX_GRAPHQL_PAGES = 10000;
 const SHA40 = /^[0-9a-f]{40}$/;
-const SOURCE_ID = /^[A-Za-z0-9._:/-]+$/;
+const SOURCE_ID = /^[A-Za-z0-9._:/+=-]+$/;
 const SAFE_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const OWNER_BASES = new Set(['explicit_squad_label', 'linked_issue', 'path_charter_inference', 'conflict', 'unknown']);
 const SOURCE_ROLES = new Set(['evidence', 'reply', 'duplicate', 'context']);
@@ -171,7 +171,7 @@ const SAMPLING_FRAME_SCHEMA = Object.freeze({
     '{ id, repository, population_count: N_s, sampled_count, population_source_ids, sampled_source_ids }',
   ],
   validation: 'Evidence selectors/hashes bind exactly; population IDs partition all sources; sampled IDs belong to one stratum; sampled sources need explicit semantic classifications.',
-  estimate: 'For category primary findings, sum_s N_s * (sampled assigned primary findings in stratum s / sampled_count_s).',
+  estimate: 'Source-level finding occurrences per category: sum_s N_s * (evidence/duplicate links from sampled sources in stratum s to distinct findings / sampled_count_s). Not a distinct-finding count.',
 });
 
 class ReflectionError extends Error {}
@@ -824,7 +824,9 @@ function resolveTag(state, repository, tag) {
     if (type === 'commit') return sha;
     requireValue(type === 'tag', `Tag ${tag} resolves to unsupported object type ${JSON.stringify(type)}`);
     ref = runRestObject(state, `repos/${repository}/git/tags/${sha}`, `dereference tag ${tag}`);
-    requireValue(ref.object?.sha && ref.tag === tag, `Annotated tag ${tag} metadata is inconsistent`);
+    // Nested annotated tags carry their own embedded names; only the outermost must match the ref.
+    requireValue(record(ref) && ref.object?.sha && (depth > 0 || ref.tag === tag),
+      `Annotated tag ${tag} metadata is inconsistent`);
   }
   throw new CollectionError(`Tag ${tag} exceeded annotated-tag dereference limit`, state.evidence);
 }
@@ -867,6 +869,9 @@ function selectTagRange(state, repository, selector) {
   }
   requireValue(commits.length === total,
     `Tag range compare page/count mismatch: collected ${commits.length}, expected ${total}`);
+  const uniqueCommits = new Set(commits.map((commit) => commit?.sha)).size;
+  requireValue(uniqueCommits === total,
+    `Tag range compare identity mismatch: ${uniqueCommits} unique commits, expected ${total}`);
   requireValue(status === 'ahead' || status === 'identical',
     `Tag range is not a reachable upper-minus-lower range (status ${JSON.stringify(status)})`);
   addConnection(state.coverage, {
@@ -1104,9 +1109,9 @@ function validateCompleteEvidence(evidence) {
     requireValue(source.sha256 === digest(unhashed), `Evidence source ${source.id} hash mismatch`);
     sourceByID.set(source.id, source);
   }
+  const sortedSourceIDs = evidence.sources.map((source) => source.id).sort((a, b) => a.localeCompare(b));
   requireValue(evidence.unclassified.length === evidence.sources.length &&
-    evidence.unclassified.every((id, index) =>
-      id === evidence.sources.map((source) => source.id).sort((a, b) => a.localeCompare(b))[index]),
+    evidence.unclassified.every((id, index) => id === sortedSourceIDs[index]),
   'Evidence unclassified inventory is incomplete or unordered');
   for (const pr of evidence.prs) {
     const actual = evidence.sources.filter((source) => source.pr_number === pr.number).map((source) => source.id).sort();
@@ -1419,13 +1424,6 @@ function categoryRows(captures, ledger, repository = null) {
   });
 }
 
-function findingPrimarySource(finding) {
-  return finding.source_refs
-    .filter((ref) => ref.role === 'evidence')
-    .slice()
-    .sort((a, b) => a.source_id.localeCompare(b.source_id) || a.anchor.localeCompare(b.anchor))[0];
-}
-
 function reportSemanticCoverage(captures, ledgerState) {
   const allSources = captures.flatMap((capture) => capture.sources);
   const sourceIDs = new Set(allSources.map((source) => source.id));
@@ -1541,22 +1539,33 @@ function formatEstimate(value) {
   return value.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
 }
 
+const OCCURRENCE_ROLES = new Set(['evidence', 'duplicate']);
+
+// Each sampled source is an independent draw, so estimate (source, finding) occurrence
+// pairs rather than distinct findings, which would be biased by sample-dependent links.
+function sampledOccurrences(ledger, category, sampled) {
+  const occurrences = [];
+  for (const finding of ledger.findings) {
+    if (finding.primary_category !== category) continue;
+    const seen = new Set();
+    for (const ref of finding.source_refs) {
+      if (!OCCURRENCE_ROLES.has(ref.role) || !sampled.has(ref.source_id) || seen.has(ref.source_id)) continue;
+      seen.add(ref.source_id);
+      occurrences.push(ref);
+    }
+  }
+  return occurrences;
+}
+
 function sampleEstimateRows(ledger, frame) {
   const categories = [...ledger.categories].sort((a, b) => a.id.localeCompare(b.id));
-  const samplesByID = new Map(frame.strata.map((stratum) =>
-    [stratum.id, new Set(stratum.sampled_source_ids)]));
   return categories.map((category) => {
-    const findings = ledger.findings.filter((finding) => {
-      const primary = findingPrimarySource(finding);
-      return finding.primary_category === category.id && frame.sampledIDs.has(primary.source_id);
-    });
-    const prs = new Set(findings.flatMap((finding) =>
-      finding.pr_refs.map((ref) => `${ref.repository}#${ref.pr_number}`)));
+    const occurrences = sampledOccurrences(ledger, category.id, frame.sampledIDs);
+    const prs = new Set(occurrences.map((ref) => `${ref.repository}#${ref.pr_number}`));
     let estimate = 0;
     const calculation = frame.strata.map((stratum) => {
-      const samples = samplesByID.get(stratum.id);
-      const observed = findings.filter((finding) =>
-        samples.has(findingPrimarySource(finding).source_id)).length;
+      const samples = new Set(stratum.sampled_source_ids);
+      const observed = occurrences.filter((ref) => samples.has(ref.source_id)).length;
       const contribution = stratum.population_count * (observed / stratum.sampled_count);
       estimate += contribution;
       return {
@@ -1570,7 +1579,7 @@ function sampleEstimateRows(ledger, frame) {
     return {
       id: category.id,
       title: category.title,
-      sampledFindings: findings.length,
+      sampledOccurrences: occurrences.length,
       sampledPRs: prs.size,
       estimate,
       calculation,
@@ -1631,12 +1640,12 @@ function renderReport(captures, ledger, validatedLedger, samplingFrame = null) {
     }
     const estimateRows = sampleEstimateRows(ledger, samplingFrame);
     lines.push('', '## Stratified category estimates', '',
-      '_Population method: sum over strata N_s × mean_s. A sampled primary finding is the finding whose lexically first evidence-role source link is sampled. Estimates are population category finding counts, not source counts; displayed rounding is presentation-only._',
+      '_Population method: sum over strata N_s × mean_s, where each sampled source contributes one occurrence per distinct finding it links as evidence or duplicate. Estimates are source-level finding occurrences: a finding raised in several sources counts once per source, so these are not distinct-finding counts. Displayed rounding is presentation-only._',
       '',
-      '| Category | Sampled primary findings | Sampled distinct PRs (not estimated) | Estimated population category findings |',
+      '| Category | Sampled finding occurrences | Sampled distinct PRs (not estimated) | Estimated population finding occurrences |',
       '|---|---:|---:|---:|');
     for (const row of estimateRows) {
-      lines.push(`| ${markdownText(row.title)} (\`${markdownText(row.id)}\`) | ${row.sampledFindings} | ` +
+      lines.push(`| ${markdownText(row.title)} (\`${markdownText(row.id)}\`) | ${row.sampledOccurrences} | ` +
         `${row.sampledPRs} | ${formatEstimate(row.estimate)} |`);
     }
     lines.push('', '### Estimate arithmetic', '');

@@ -54,8 +54,11 @@ captured source into stable strata. Each stratum records
 `population_count`, `sampled_count`, `population_source_ids`, and
 `sampled_source_ids`; the CLI rejects duplicate, unknown, cross-stratum or
 unclassified sampled sources. With a frame, category counts are labeled
-estimates computed as `sum_s N_s * mean_s`, and sampled distinct-PR counts are
-reported without a population PR estimate. Without a frame, category and
+estimates of source-level finding occurrences computed as `sum_s N_s * mean_s`:
+a finding linked as evidence or duplicate from several sources counts once per
+source, so the estimate is not a distinct-finding count. Sampled distinct-PR
+counts come only from sampled sources and are reported without a population PR
+estimate. Without a frame, category and
 distinct-PR counts remain census ledger counts and no sample-estimate language
 is used.
 

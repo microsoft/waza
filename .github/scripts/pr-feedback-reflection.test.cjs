@@ -253,6 +253,29 @@ test('collection without --expected-login records whichever account is authentic
   assert.equal(evidence.coverage.authenticated_account, 'someone-else');
 });
 
+test('tag collection follows nested annotated tags whose embedded names differ', (t) => {
+  const directory = scratch(t);
+  const output = path.join(directory, 'evidence.json');
+  const result = runCLI(directory, collectArgs(output), 'nested-tag');
+  assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+  const evidence = JSON.parse(fs.readFileSync(output, 'utf8'));
+  assert.equal(evidence.coverage.complete, true);
+  assert.equal(evidence.selector.to_sha, 'c'.repeat(40));
+  assert(calls(directory).some((args) => args.some((arg) => String(arg).includes('git/tags/'))),
+    'nested tag chain must actually be dereferenced');
+});
+
+test('collection accepts legacy Base64 GitHub node IDs in source keys', (t) => {
+  const directory = scratch(t);
+  const output = path.join(directory, 'evidence.json');
+  const result = runCLI(directory, collectArgs(output), 'legacy-node-id');
+  assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+  const evidence = JSON.parse(fs.readFileSync(output, 'utf8'));
+  assert.equal(evidence.coverage.complete, true);
+  assert(evidence.sources.some((source) => source.id.endsWith(':MDE3OlB1bGxSZXF1ZXN0UmV2aWV3101+Ab=')),
+    'legacy node ID must be preserved verbatim in the source key');
+});
+
 test('tag collection paginates every outer and nested connection', (t) => {
   const { directory, evidence } = completeEvidence(t);
   assert.deepEqual([evidence.selector.from_sha, evidence.selector.to_sha], [
@@ -397,6 +420,7 @@ for (const [fault, selector, reason] of [
   ['unresolved-merge', 'tags'],
   ['ambiguous', 'tags'],
   ['compare-count-mismatch', 'tags'],
+  ['compare-duplicate', 'tags', /Tag range compare identity mismatch: 3 unique commits, expected 4/],
   ['search-incomplete', 'window'],
   ['search-cap', 'window'],
   ['search-count-mismatch', 'window'],
@@ -445,7 +469,7 @@ test('report validates the public ledger and produces stable recurring/per-repos
   assert.match(report, /\| Empty category \(`empty`\) \| 0 \| 0 \| no \|/);
   assert.match(report, /API no-feedback PR inventory: complete \(1\)/);
   assert.match(report, /Semantic census complete: yes/);
-  assert.doesNotMatch(report, /Estimated population category findings/);
+  assert.doesNotMatch(report, /Estimated population finding occurrences/);
   assert.match(report, /Owner basis: `unknown`/);
   assert.match(report, /&lt;script&gt;&#124;unsafe&lt;\/script&gt;/);
   assert.equal(report.includes('<script>'), false);
@@ -463,7 +487,7 @@ test('report preserves census counts and emits labeled stratified population est
   assert.equal(census.status, 0, census.stderr);
   const censusReport = fs.readFileSync(censusPath, 'utf8');
   assert.match(censusReport, /Report mode: census classifications/);
-  assert.doesNotMatch(censusReport, /Estimated population category findings/);
+  assert.doesNotMatch(censusReport, /Estimated population finding occurrences/);
   assert.doesNotMatch(censusReport, /Population method: sum over strata/);
 
   const alpha = evidence.sources.find((source) =>
@@ -486,19 +510,27 @@ test('report preserves census counts and emits labeled stratified population est
   assert.equal(sampled.status, 0, sampled.stderr);
   const report = fs.readFileSync(sampledPath, 'utf8');
   const population101 = evidence.sources.filter((source) => source.pr_number === 101).length;
+  const population103 = evidence.sources.filter((source) => source.pr_number === 103).length;
+  assert(population103 > 0);
   assert.match(report, /STRATIFIED SAMPLE ESTIMATE — not a population semantic census/);
   assert.match(report, /Population method: sum over strata N_s × mean_s/);
   assert.match(report, /Sampled distinct PRs \(not estimated\)/);
   assert.match(report, /Sampled distinct PRs: 1|Sampled distinct PRs/);
   const lines = report.split(/\r?\n/);
   for (const row of [
-    `| Missing tests (\`missing-tests\`) | 1 | 2 | ${population101} |`,
+    // One finding linked as evidence from two sampled sources is two source-level occurrences.
+    `| Missing tests (\`missing-tests\`) | 2 | 2 | ${population101 + population103} |`,
     `| Error handling (\`error-handling\`) | 1 | 1 | ${population101} |`,
   ]) {
     assert(lines.includes(row), `missing exact estimate row ${row}\n${report}`);
   }
-  assert(!lines.includes(`| Missing tests (\`missing-tests\`) | 1 | 2 | ${population101 + 1} |`),
-    'estimate row matcher must reject a wrong population estimate');
+  for (const wrong of [
+    `| Missing tests (\`missing-tests\`) | 1 | 2 | ${population101} |`,
+    `| Missing tests (\`missing-tests\`) | 2 | 2 | ${population101 + population103 + 1} |`,
+  ]) {
+    assert(!lines.includes(wrong), `estimate rows must reject ${wrong}`);
+  }
+  assert.match(report, /Estimated population finding occurrences/);
   assert.match(report, /pr-101.*\(/);
 });
 

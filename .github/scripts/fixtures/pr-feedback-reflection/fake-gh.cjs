@@ -92,7 +92,7 @@ function commits(pr) {
 function reviews(pr) {
   const count = pr.pagination ? 101 : (pr.reviews ?? 1);
   return Array.from({ length: count }, (_, index) => ({
-    id: `review:${pr.number}:${index}`,
+    id: fault === 'legacy-node-id' && index === 0 ? `MDE3OlB1bGxSZXF1ZXN0UmV2aWV3${pr.number}+Ab=` : `review:${pr.number}:${index}`,
     databaseId: Number(pr.number) * 1000 + index + 1,
     state: index === 0 ? 'CHANGES_REQUESTED' : 'COMMENTED',
     body: index === 0 ? pr.reviewBody || 'Alpha issue. Beta issue. <script>|unsafe</script>' : `review ${index}`,
@@ -257,13 +257,23 @@ const tagRef = /^repos\/microsoft\/waza\/git\/ref\/tags\/([^?]+)/.exec(path);
 if (tagRef) {
   const tag = decodeURIComponent(tagRef[1]);
   if (!scenario.tags[tag]) fail(`unknown tag ${tag}`);
+  if (fault === 'nested-tag' && tag === 'v10') {
+    emit({ ref: `refs/tags/${tag}`, object: { type: 'tag', sha: sha(801) } });
+    process.exit(0);
+  }
   emit({ ref: `refs/tags/${tag}`, object: { type: 'commit', sha: scenario.tags[tag] } });
   process.exit(0);
 }
 
 const annotated = /^repos\/microsoft\/waza\/git\/tags\/([0-9a-f]+)/.exec(path);
 if (annotated) {
-  emit({ tag: 'unused', object: { type: 'commit', sha: scenario.tags.to } });
+  if (fault === 'nested-tag' && annotated[1] === sha(801)) {
+    emit({ tag: 'v10', object: { type: 'tag', sha: sha(802) } });
+  } else if (fault === 'nested-tag' && annotated[1] === sha(802)) {
+    emit({ tag: 'inner-embedded-name', object: { type: 'commit', sha: scenario.tags.v10 } });
+  } else {
+    emit({ tag: 'unused', object: { type: 'commit', sha: scenario.tags.to } });
+  }
   process.exit(0);
 }
 
@@ -273,6 +283,7 @@ if (path.startsWith(`repos/${scenario.repository}/compare/`)) {
     parents: Array.from({ length: item.parents || 1 }, (_, index) => ({ sha: sha(index + 900) })),
   }));
   const pages = [{ status: 'ahead', total_commits: commits.length, commits }];
+  if (fault === 'compare-duplicate') commits[1] = commits[0];
   if (fault === 'compare-cap' || fault === 'compare-count-mismatch') {
     pages[0].total_commits = commits.length + 1;
   }
