@@ -161,6 +161,362 @@ func TestTaskCacheKeyExcludesRunOutputsInsideAgentTree(t *testing.T) {
 	require.Equal(t, first, second)
 }
 
+func TestTaskCacheEligible_InspectsEffectiveAgentModels(t *testing.T) {
+	tests := []struct {
+		name      string
+		filename  string
+		content   string
+		taskPaths *models.AgentPathList
+		cacheable bool
+	}{
+		{
+			name:      "dynamic auto",
+			filename:  "helper.agent.md",
+			content:   "---\nname: helper\ndescription: helper\nmodel: auto\n---\nbody",
+			cacheable: false,
+		},
+		{
+			name:      "dynamic hydrafusion",
+			filename:  "helper.agent.md",
+			content:   "---\nname: helper\nmodel: hydrafusion\n---\nbody",
+			cacheable: false,
+		},
+		{
+			name:      "dynamic case and CRLF with BOM",
+			filename:  "helper.agent.md",
+			content:   "\ufeff---\r\nname: helper\r\nmodel: AUTO\r\n---\r\nbody",
+			cacheable: false,
+		},
+		{
+			name:      "sequence model fallback",
+			filename:  "helper.agent.md",
+			content:   "---\nname: helper\nmodel: [gpt-5, claude-sonnet]\n---\nbody",
+			cacheable: false,
+		},
+		{
+			name:      "merged dynamic model",
+			filename:  "helper.agent.md",
+			content:   "---\nselection: &selection\n  model: auto\n<<: *selection\n---\nbody",
+			cacheable: false,
+		},
+		{
+			name:      "malformed frontmatter",
+			filename:  "helper.agent.md",
+			content:   "---\nname: [\n---\nbody",
+			cacheable: false,
+		},
+		{
+			name:      "nonmapping frontmatter",
+			filename:  "helper.agent.md",
+			content:   "---\n- auto\n---\nbody",
+			cacheable: false,
+		},
+		{
+			name:      "unconfigured model inherits parent",
+			filename:  "helper.agent.md",
+			content:   "---\nname: helper\ndescription: helper\n---\nbody",
+			cacheable: true,
+		},
+		{
+			name:      "pinned model",
+			filename:  "helper.agent.md",
+			content:   "---\nname: helper\nmodel: claude-sonnet-4\n---\nbody",
+			cacheable: true,
+		},
+		{
+			name:      "plain markdown dynamic model",
+			filename:  "reviewer.md",
+			content:   "---\nmodel: auto\n---\nbody",
+			cacheable: false,
+		},
+		{
+			name:      "markdown suffix is case insensitive",
+			filename:  "REVIEWER.MD",
+			content:   "---\nmodel: auto\n---\nbody",
+			cacheable: false,
+		},
+		{
+			name:      "markdown without frontmatter ignored",
+			filename:  "README.md",
+			content:   "# Read me\nmodel: auto",
+			cacheable: true,
+		},
+		{
+			name:      "non markdown ignored",
+			filename:  "notes.txt",
+			content:   "---\nmodel: auto\n---\nbody",
+			cacheable: true,
+		},
+		{
+			name:      "task clears eval agent directories",
+			filename:  "helper.agent.md",
+			content:   "---\nname: helper\nmodel: auto\n---\nbody",
+			taskPaths: agentPathList(),
+			cacheable: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			agentDir := filepath.Join(dir, "agents")
+			require.NoError(t, os.MkdirAll(agentDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(agentDir, tt.filename), []byte(tt.content), 0o644))
+			spec := &models.EvalSpec{Config: models.Config{
+				EngineType: "copilot-sdk", ModelID: "gpt-5", TimeoutSec: 30, TrialsPerTask: 1,
+				AgentPaths: models.AgentPathList{"agents"}, DisabledSkills: []string{"*"},
+			}}
+			task := &models.TestCase{
+				TestID: "task", DisplayName: "Task", AgentPaths: tt.taskPaths,
+				Stimulus: models.TaskStimulus{Message: "hello"},
+			}
+			runner := NewEvalRunner(
+				config.NewEvalConfig(spec, config.WithSpecDir(dir)),
+				execution.NewMockEngine("gpt-5"),
+				WithCache(cache.New(t.TempDir())),
+			)
+
+			require.Equal(t, tt.cacheable, runner.taskCacheEligible(spec, task))
+		})
+	}
+}
+
+func TestRunTest_DynamicHelperModelAlwaysExecutes(t *testing.T) {
+	dir := t.TempDir()
+	agentDir := filepath.Join(dir, "agents")
+	require.NoError(t, os.MkdirAll(agentDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(agentDir, "reviewer.md"),
+		[]byte("---\nname: helper\ndescription: helper\nmodel: auto\n---\nbody"),
+		0o644,
+	))
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "copilot-sdk", ModelID: "gpt-5", TimeoutSec: 30, TrialsPerTask: 1,
+		AgentPaths: models.AgentPathList{"agents"}, DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{
+		TestID: "task", DisplayName: "Task", Stimulus: models.TaskStimulus{Message: "hello"},
+	}
+	engine := &captureCacheEngine{MockEngine: execution.NewMockEngine("gpt-5")}
+	require.NoError(t, engine.Initialize(t.Context()))
+	t.Cleanup(func() { require.NoError(t, engine.Shutdown(t.Context())) })
+	runner := NewEvalRunner(
+		config.NewEvalConfig(spec, config.WithSpecDir(dir)),
+		engine,
+		WithCache(cache.New(t.TempDir())),
+	)
+
+	for i := 0; i < 2; i++ {
+		outcome, cached := runner.runTest(t.Context(), task, 1, 1)
+		require.Equal(t, models.StatusPassed, outcome.Status)
+		require.False(t, cached)
+	}
+	require.Len(t, engine.requests, 2)
+}
+
+func TestInspectAgentFile_RejectsNonRegularProfile(t *testing.T) {
+	path := t.TempDir()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	safe, err := inspectAgentFile(path, "reviewer.md", info)
+	require.NoError(t, err)
+	require.False(t, safe)
+}
+
+func TestTaskCacheEligible_RejectsNonRegularNonProfileRoot(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "agent.pipe")
+	makeAgentFIFO(t, fifo)
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "copilot-sdk", ModelID: "gpt-5", TimeoutSec: 30, TrialsPerTask: 1,
+		AgentPaths: models.AgentPathList{"agent.pipe"}, DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+	runner := NewEvalRunner(
+		config.NewEvalConfig(spec, config.WithSpecDir(dir)),
+		execution.NewMockEngine("gpt-5"),
+		WithCache(cache.New(t.TempDir())),
+	)
+
+	require.False(t, runner.taskCacheEligible(spec, task))
+}
+
+func TestInspectAgentDirectory_RejectsProfileSymlinkToDirectory(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	require.NoError(t, os.Mkdir(target, 0o755))
+	profile := filepath.Join(root, "reviewer.md")
+	if err := os.Symlink(target, profile); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	safe, err := inspectAgentDirectory(profile)
+	require.NoError(t, err)
+	require.False(t, safe)
+}
+
+func TestInspectAgentDirectory_HandlesDanglingSymlinks(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "missing")
+	notes := filepath.Join(root, "notes.txt")
+	helper := filepath.Join(root, "helper.agent.md")
+	if err := os.Symlink(target, notes); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	safe, err := inspectAgentDirectory(root)
+	require.NoError(t, err)
+	require.True(t, safe, "dangling non-Markdown symlinks do not affect agent discovery")
+
+	require.NoError(t, os.Symlink(target, helper))
+	safe, err = inspectAgentDirectory(root)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.False(t, safe, "dangling profile symlinks fail closed")
+}
+
+func TestTaskCacheEligible_RejectsProfileInsideCacheSkippedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	gitDir := filepath.Join(dir, "agents", ".git")
+	require.NoError(t, os.MkdirAll(gitDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(gitDir, "helper.md"),
+		[]byte("---\nname: helper\nmodel: claude-sonnet-4\n---\nbody"),
+		0o644,
+	))
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "copilot-sdk", ModelID: "gpt-5", TimeoutSec: 30, TrialsPerTask: 1,
+		AgentPaths: models.AgentPathList{"agents"}, DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+	runner := NewEvalRunner(
+		config.NewEvalConfig(spec, config.WithSpecDir(dir)),
+		execution.NewMockEngine("gpt-5"),
+		WithCache(cache.New(t.TempDir())),
+	)
+
+	require.False(t, runner.taskCacheEligible(spec, task))
+}
+
+func TestTaskCacheEligible_InspectsRunOutputsInAgentDirectories(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		helperPath string
+		cacheable  bool
+	}{
+		{name: "ordinary artifact", cacheable: true},
+		{
+			name:       "excluded entry helper profile",
+			helperPath: "generated-output.agent.md",
+			cacheable:  false,
+		},
+		{
+			name:       "helper profile inside excluded path",
+			helperPath: filepath.Join("result-cache", "helper.agent.md"),
+			cacheable:  false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			agentDir := filepath.Join(dir, "agents")
+			cacheDir := filepath.Join(agentDir, "result-cache")
+			require.NoError(t, os.MkdirAll(cacheDir, 0o755))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(cacheDir, "results.json"),
+				[]byte(`{"status":"passed"}`),
+				0o644,
+			))
+			if tt.helperPath != "" {
+				require.NoError(t, os.WriteFile(
+					filepath.Join(agentDir, tt.helperPath),
+					[]byte("---\nname: generated-output\nmodel: claude-sonnet-4\n---\nbody"),
+					0o644,
+				))
+			}
+			spec := &models.EvalSpec{Config: models.Config{
+				EngineType: "copilot-sdk", ModelID: "gpt-5", TimeoutSec: 30, TrialsPerTask: 1,
+				AgentPaths: models.AgentPathList{"agents"}, DisabledSkills: []string{"*"},
+			}}
+			task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+			store := cache.New(cacheDir)
+			store.ExcludeRunOutputs(cache.ExcludeEntry{Dir: agentDir, NamePattern: "generated-*.agent.md"})
+			runner := NewEvalRunner(
+				config.NewEvalConfig(spec, config.WithSpecDir(dir)),
+				execution.NewMockEngine("gpt-5"),
+				WithCache(store),
+			)
+
+			require.Equal(t, tt.cacheable, runner.taskCacheEligible(spec, task))
+		})
+	}
+}
+
+func TestTaskCacheEligible_RejectsNameExcludedAgentSymlink(t *testing.T) {
+	dir := t.TempDir()
+	agentDir := filepath.Join(dir, "agents")
+	require.NoError(t, os.MkdirAll(agentDir, 0o755))
+	target := filepath.Join(dir, "pinned.agent.md")
+	require.NoError(t, os.WriteFile(
+		target,
+		[]byte("---\nname: pinned\nmodel: claude-sonnet-4\n---\nbody"),
+		0o644,
+	))
+	if err := os.Symlink(target, filepath.Join(agentDir, "generated-helper.agent.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "copilot-sdk", ModelID: "gpt-5", TimeoutSec: 30, TrialsPerTask: 1,
+		AgentPaths: models.AgentPathList{"agents"}, DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+	store := cache.New(filepath.Join(agentDir, "result-cache"))
+	store.ExcludeRunOutputs(cache.ExcludeEntry{Dir: agentDir, NamePattern: "generated-*.agent.md"})
+	runner := NewEvalRunner(
+		config.NewEvalConfig(spec, config.WithSpecDir(dir)),
+		execution.NewMockEngine("gpt-5"),
+		WithCache(store),
+	)
+
+	require.False(t, runner.taskCacheEligible(spec, task))
+}
+
+func TestTaskCacheEligible_RejectsProfileInsideNameExcludedDirectorySymlink(t *testing.T) {
+	dir := t.TempDir()
+	agentDir := filepath.Join(dir, "agents")
+	externalDir := filepath.Join(dir, "external")
+	require.NoError(t, os.MkdirAll(agentDir, 0o755))
+	require.NoError(t, os.MkdirAll(externalDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(externalDir, "helper.agent.md"),
+		[]byte("---\nname: pinned\nmodel: claude-sonnet-4\n---\nbody"),
+		0o644,
+	))
+	if err := os.Symlink(externalDir, filepath.Join(agentDir, "generated-output")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "copilot-sdk", ModelID: "gpt-5", TimeoutSec: 30, TrialsPerTask: 1,
+		AgentPaths: models.AgentPathList{"agents"}, DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
+	store := cache.New(filepath.Join(agentDir, "result-cache"))
+	store.ExcludeRunOutputs(cache.ExcludeEntry{Dir: agentDir, NamePattern: "generated-*"})
+	runner := NewEvalRunner(
+		config.NewEvalConfig(spec, config.WithSpecDir(dir)),
+		execution.NewMockEngine("gpt-5"),
+		WithCache(store),
+	)
+
+	require.False(t, runner.taskCacheEligible(spec, task))
+}
+
+func agentPathList(paths ...string) *models.AgentPathList {
+	result := models.AgentPathList(paths)
+	return &result
+}
+
 func TestRunBenchmark_BaselineCacheIsolatedFromSkillBytes(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

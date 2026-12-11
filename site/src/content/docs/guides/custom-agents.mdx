@@ -186,28 +186,6 @@ When your `.agent.md` declares a `tools:` field, waza automatically adds a `tool
 You won't see the auto-injected grader in your eval.yaml, but it appears in the results and can be overridden.
 </Aside>
 
-## Expose helper agents to Copilot SDK sessions
-
-The `skill:` field selects the `.agent.md` definition that Waza evaluates.
-When that agent or another workflow needs to dispatch separate custom-agent
-profiles through the Copilot SDK `task` tool, list their directories separately:
-
-```yaml
-config:
-  executor: copilot-sdk
-  agent_directories:
-    - ./.github/agents
-```
-
-Waza resolves these relative paths from the eval YAML directory and passes the
-explicit roots through the SDK `Agents.Directories` option. The roots remain
-available with `--baseline` and `--no-skills`; Waza does not merge them into
-`skill_directories` or inject their bodies into the system message.
-
-An individual task can override the eval list. Omit `agent_directories` or set
-it to `null` to inherit, set a populated list to replace the eval roots, or set
-`[]` to clear them for that task.
-
 **Before** (without agent's tools field):
 
 ```yaml
@@ -303,6 +281,28 @@ ENABLE_COPILOT_TESTS=true go test ./internal/execution -run '^TestToolPolicyRead
 <Aside type="caution" title="Not a full sandbox">
 Runtime tool policy enforcement restricts *which tools* the model may invoke. It does not restrict *what those tools can access* once permitted (host files, credentials, network) — that is a separate sandboxing concern.
 </Aside>
+
+## Expose helper agents to Copilot SDK sessions
+
+The `skill:` field selects the `.agent.md` definition that Waza evaluates.
+When that agent or another workflow needs to dispatch separate custom-agent
+profiles through the Copilot SDK `task` tool, list their directories separately:
+
+```yaml
+config:
+  executor: copilot-sdk
+  agent_directories:
+    - ./.github/agents
+```
+
+Waza resolves these relative paths from the eval YAML directory and passes the
+explicit roots through the SDK `Agents.Directories` option. The roots remain
+available with `--baseline` and `--no-skills`; Waza does not merge them into
+`skill_directories` or inject their bodies into the system message.
+
+An individual task can override the eval list. Omit `agent_directories` or set
+it to `null` to inherit, set a populated list to replace the eval roots, or set
+`[]` to clear them for that task.
 
 ## Writing your eval.yaml for an agent
 
