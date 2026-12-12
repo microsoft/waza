@@ -115,6 +115,30 @@ printf 'package calc\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) { t.
 commit_change "$repo"
 expect 2 same-file-pre-existing "$repo"
 grep -q 'pre-existing failures are excluded' "$scratch/out"
+expect 2 same-file-pre-existing-recursive "$repo" ./...
+grep -q 'pre-existing failures are excluded' "$scratch/out"
+
+# A new repository-root fixture is copied, so its absence cannot fake proof.
+repo="$scratch/roottestdata"
+new_repo "$repo"
+mkdir -p "$repo/testdata"
+printf 'shared\n' > "$repo/testdata/shared.txt"
+cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestSharedFixture(t *testing.T) {
+	if _, err := os.ReadFile("../testdata/shared.txt"); err != nil {
+		t.Fatal(err)
+	}
+}
+EOF
+commit_change "$repo"
+expect 1 root-testdata "$repo"
 
 # A renamed test file replaces its base copy instead of duplicating declarations.
 repo="$scratch/rename"

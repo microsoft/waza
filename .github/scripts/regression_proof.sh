@@ -65,7 +65,7 @@ declare -A package_set=()
 declare -A test_names=()
 while IFS= read -r -d '' status && IFS= read -r -d '' relative; do
   case "$relative" in
-    *_test.go|*/testdata/*) ;;
+    *_test.go|testdata/*|*/testdata/*) ;;
     *) continue ;;
   esac
   if [ "$status" = D ]; then
@@ -112,7 +112,8 @@ record_events() {
 # Tests already failing on the untouched base are not evidence for this change.
 base_packages=()
 for package in "${packages[@]}"; do
-  [ -d "$proof_tree/$package" ] && base_packages+=("$package")
+  # Recursive selectors such as ./... are expanded by go test itself.
+  [ -d "$proof_tree/${package%/...}" ] && base_packages+=("$package")
 done
 declare -A base_failed=()
 if [ "${#base_packages[@]}" -gt 0 ]; then
