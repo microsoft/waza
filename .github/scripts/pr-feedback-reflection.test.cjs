@@ -387,6 +387,14 @@ test('publisher uses explicit writes, exact-marker upsert, label verification an
   assert.equal(io.state.comments.length, 1);
   assert.equal(io.state.issues.length, 1);
   assert.equal(JSON.parse(fs.readFileSync(reflectionFile, 'utf8')).schema, SCHEMA);
+
+  io.state.issues.push({ ...io.state.issues[0], number: io.state.issues[0].number + 100 });
+  const duplicated = publish({
+    reflection: reflectionFile, repository, tracker: '9', postComment: false, openIssues: true,
+  }, io, runnerEnvironment);
+  assert.equal(duplicated.publication.issues[0].status, 'unchanged');
+  assert.equal(duplicated.publication.issues[0].number, io.state.issues[0].number);
+  assert.equal(io.state.issues.length, 2);
 });
 
 test('publisher patches an exact-marker comment only with runner app ownership proof', async (t) => {

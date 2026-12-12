@@ -105,6 +105,62 @@ commit_change "$repo"
 expect 2 same-name-other-package "$repo" ./calc ./other
 grep -q '^INCONCLUSIVE:' "$scratch/out"
 
+# A pre-existing failure in the same changed file is not proof.
+repo="$scratch/samefile"
+new_repo "$repo"
+printf 'package calc\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) { t.Fatal("pre-existing") }\n' > "$repo/calc/calc_test.go"
+git -C "$repo" add . && git -C "$repo" commit -qm "pre-existing failure" -q
+git -C "$repo" branch -f main HEAD
+printf 'package calc\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) { t.Fatal("pre-existing") }\n\nfunc TestValuePositive(t *testing.T) {\n\tif Value() < 1 {\n\t\tt.Fatal("negative")\n\t}\n}\n' > "$repo/calc/calc_test.go"
+commit_change "$repo"
+expect 2 same-file-pre-existing "$repo"
+grep -q 'pre-existing failures are excluded' "$scratch/out"
+
+# A renamed test file replaces its base copy instead of duplicating declarations.
+repo="$scratch/rename"
+new_repo "$repo"
+git -C "$repo" mv calc/calc_test.go calc/renamed_test.go
+printf 'package calc\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) {\n\tif Value() != 2 {\n\t\tt.Fatal("fix is absent")\n\t}\n}\n' > "$repo/calc/renamed_test.go"
+printf 'package calc\n\nfunc Value() int { return 2 }\n' > "$repo/calc/calc.go"
+commit_change "$repo"
+expect 0 rename "$repo"
+
+# Executable testdata keeps its mode (POSIX only; Windows has no exec bit).
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) printf 'skip executable-testdata (no POSIX exec bit)\n' ;;
+  *)
+    repo="$scratch/exec"
+    new_repo "$repo"
+    printf '#!/bin/sh\necho 2\n' > "$repo/calc/testdata/value.sh"
+    chmod +x "$repo/calc/testdata/value.sh"
+    printf 'package calc\n\nfunc Value() int { return 2 }\n' > "$repo/calc/calc.go"
+    cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestValueMatchesHelper(t *testing.T) {
+	out, err := exec.Command("./testdata/value.sh").Output()
+	if err != nil {
+		t.Skipf("helper not runnable: %v", err)
+	}
+	if strings.TrimSpace(string(out)) != "2" || Value() != 2 {
+		t.Fatalf("Value() = %d", Value())
+	}
+}
+EOF
+    git -C "$repo" add .
+    git -C "$repo" update-index --chmod=+x calc/testdata/value.sh
+    git -C "$repo" commit -qm change
+    expect 0 executable-testdata "$repo"
+    grep -q 'Value() = 1' "$scratch/out"
+    ;;
+esac
+
 # A test that needs an API added by the change cannot build on the base.
 repo="$scratch/newapi"
 new_repo "$repo"

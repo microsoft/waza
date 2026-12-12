@@ -175,6 +175,10 @@ jobs:
   publish:
     name: Publish gated reflection
     needs: [admission, analyze]
+    # Follow-up fingerprints span releases, so publications serialize across tags.
+    concurrency:
+      group: pr-feedback-reflection-publish
+      cancel-in-progress: false
     if: >-
       github.event_name == 'workflow_run' ||
       inputs.post_comment == true ||

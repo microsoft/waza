@@ -54,58 +54,99 @@ trap cleanup EXIT HUP INT TERM
 git -C "$root" worktree add --quiet --detach "$proof_tree" "$merge_base" ||
   inconclusive "cannot create base worktree"
 
+
+head_commit=$(git rev-parse HEAD) || inconclusive "cannot resolve HEAD"
+module=$(sed -n 's/^module[[:space:]]*//p' "$proof_tree/go.mod" | tr -d '"\r')
+
+# Renames become delete+add so the base copy of a renamed test cannot linger.
+changed=()
+deleted=()
 declare -A package_set=()
 declare -A test_names=()
-copied=0
-while IFS= read -r -d '' relative; do
+while IFS= read -r -d '' status && IFS= read -r -d '' relative; do
   case "$relative" in
     *_test.go|*/testdata/*) ;;
     *) continue ;;
   esac
-  mkdir -p "$proof_tree/$(dirname "$relative")"
-  git cat-file blob "HEAD:$relative" > "$proof_tree/$relative" ||
-    inconclusive "cannot copy $relative"
-  copied=$((copied + 1))
-  if [[ "$relative" == *_test.go ]]; then
-    package_set["./$(dirname "$relative")"]=1
-    while IFS= read -r name; do
-      test_names["$(dirname "$relative")/$name"]=1
-    done < <(sed -n 's/^func \(Test[A-Za-z0-9_]*\)(.*\*testing\.T).*/\1/p' "$proof_tree/$relative")
+  if [ "$status" = D ]; then
+    deleted+=("$relative")
+    continue
   fi
-done < <(git diff --name-only -z --diff-filter=ACMR "$merge_base" HEAD)
+  changed+=("$relative")
+  if [[ "$relative" == *_test.go ]]; then
+    dir=$(dirname "$relative")
+    package_set["./$dir"]=1
+    while IFS= read -r name; do
+      test_names["$dir/$name"]=1
+    done < <(git show "HEAD:$relative" | sed -n 's/^func \(Test[A-Za-z0-9_]*\)(.*\*testing\.T).*/\1/p')
+  fi
+done < <(git diff --name-status -z --no-renames "$merge_base" HEAD)
 
-[ "$copied" -gt 0 ] || inconclusive "HEAD changes no *_test.go or testdata files"
+[ "${#changed[@]}" -gt 0 ] || inconclusive "HEAD changes no *_test.go or testdata files"
 if [ "${#packages[@]}" -eq 0 ]; then
   packages=("${!package_set[@]}")
 fi
 [ "${#packages[@]}" -gt 0 ] || inconclusive "no Go packages derived from changed tests"
 [ "${#test_names[@]}" -gt 0 ] || inconclusive "changed test files declare no Test functions"
 
-printf 'Base: %s (%s)\nCopied test inputs: %d\nPackages: %s\n' \
-  "$base" "$merge_base" "$copied" "${packages[*]}"
+printf 'Base: %s (%s)\nChanged test inputs: %d (deleted %d)\nPackages: %s\n' \
+  "$base" "$merge_base" "${#changed[@]}" "${#deleted[@]}" "${packages[*]}"
 
 go_args=(test -json -count=1)
 [ -n "$run_regex" ] && go_args+=(-run "$run_regex")
+
+# record_events LOG ARRAY ACTION: stores "dir/Test" for top-level events with ACTION.
+record_events() {
+  local -n into=$2
+  local line package dir
+  local event='"Action":"(pass|fail)","Package":"([^"]*)","Test":"([^"/]+)"'
+  while IFS= read -r line; do
+    [[ "$line" =~ $event ]] || continue
+    [ "${BASH_REMATCH[1]}" = "$3" ] || continue
+    package=${BASH_REMATCH[2]}
+    if [ "$package" = "$module" ]; then dir=.; else dir=${package#"$module/"}; fi
+    into["$dir/${BASH_REMATCH[3]}"]=1
+  done < "$1"
+}
+
+# Tests already failing on the untouched base are not evidence for this change.
+base_packages=()
+for package in "${packages[@]}"; do
+  [ -d "$proof_tree/$package" ] && base_packages+=("$package")
+done
+declare -A base_failed=()
+if [ "${#base_packages[@]}" -gt 0 ]; then
+  (cd "$proof_tree" && go "${go_args[@]}" "${base_packages[@]}") >"$tmp_root/base.json" 2>&1
+  record_events "$tmp_root/base.json" base_failed fail
+fi
+
+for relative in "${deleted[@]}"; do
+  rm -rf -- "${proof_tree:?}/$relative"
+done
+# Checkout keeps executable bits and symlinks that a blob copy would lose.
+git -C "$proof_tree" checkout -q "$head_commit" -- "${changed[@]}" ||
+  inconclusive "cannot restore changed test inputs from HEAD"
+
 log="$tmp_root/go-test.json"
 (cd "$proof_tree" && go "${go_args[@]}" "${packages[@]}") >"$log" 2>&1
 go_status=$?
 
-# Only top-level tests declared in the changed files count, keyed by package,
-# so an unrelated failure elsewhere cannot masquerade as proof.
-module=$(sed -n 's/^module[[:space:]]*//p' "$proof_tree/go.mod" | tr -d '"\r')
-ran=false
-failed=false
-event='"Action":"(pass|fail)","Package":"([^"]*)","Test":"([^"/]+)"'
-while IFS= read -r line; do
-  [[ "$line" =~ $event ]] || continue
-  package=${BASH_REMATCH[2]}
-  if [ "$package" = "$module" ]; then dir=.; else dir=${package#"$module/"}; fi
-  [ "${test_names[$dir/${BASH_REMATCH[3]}]:-}" = 1 ] || continue
-  ran=true
-  [ "${BASH_REMATCH[1]}" = fail ] && failed=true
-done < "$log"
+declare -A passed=() failed_now=()
+record_events "$log" passed pass
+record_events "$log" failed_now fail
 
-if [ "$failed" = true ]; then
+ran=false
+proven=false
+for identity in "${!test_names[@]}"; do
+  if [ -n "${failed_now[$identity]:-}" ]; then
+    ran=true
+    [ -z "${base_failed[$identity]:-}" ] && proven=true
+  elif [ -n "${passed[$identity]:-}" ]; then
+    ran=true
+  fi
+done
+
+if [ "$proven" = true ]; then
   grep -E '"Action":"output"' "$log" | grep -E -- '--- FAIL|_test\.go:[0-9]+' | head -n 20
   printf 'PROVEN: a changed test failed against the base source.\n'
   exit 0
@@ -118,4 +159,4 @@ cat "$log" >&2
 if grep -Eq 'build failed|setup failed|undefined:' "$log"; then
   inconclusive "the changed tests do not compile against the base source; prove the regression through an API that exists on the base"
 fi
-inconclusive "no changed test ran against the base source (check --run and package arguments)"
+inconclusive "no changed test failed for this change on the base source (pre-existing failures are excluded; check --run and package arguments)"

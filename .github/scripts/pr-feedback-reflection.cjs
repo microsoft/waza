@@ -738,8 +738,8 @@ function publish(options, io = { execFileSync }, environment = process.env) {
       const marker = followupMarker(followup.fingerprint);
       const matching = allIssues.filter((issue) =>
         typeof issue.body === 'string' && issue.body.includes(marker));
-      requireValue(matching.length <= 1, `Duplicate fingerprint issues exist for ${followup.fingerprint}`);
-      const existing = matching[0];
+      // A rare cross-release race can leave duplicates; reuse the oldest rather than failing publication.
+      const existing = matching.sort((left, right) => left.number - right.number)[0];
       if (existing) {
         const detail = {
           fingerprint: followup.fingerprint,
