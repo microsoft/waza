@@ -34,6 +34,10 @@ node .github/scripts/pr-feedback-reflection.cjs collect \
   --output evidence.json
 ```
 
+Window mode searches the exact `[since, until)` timestamps and fails closed if
+GitHub search reports more than 1,000 merged PRs; use tag-range or milestone
+selection, or a narrower window, for larger histories.
+
 The evidence file has an explicit `coverage` manifest and an `unclassified`
 source inventory. An agent or maintainer must then create the
 `waza.pr-feedback-ledger` JSON, semantically separating distinct findings,
