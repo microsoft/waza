@@ -99,26 +99,43 @@ package proof
 import (
   "fmt"
   "os"
+  "os/exec"
   "regexp"
   "testing"
 )
 
 func TestMain(m *testing.M) {
-  source, err := os.ReadFile("proof_test.go")
+  if os.Getenv("REGRESSION_FIXTURE_INNER_RUN") == "1" {
+    os.Exit(m.Run())
+  }
+
+  binary, err := os.ReadFile(os.Args[0])
   if err != nil {
-    fmt.Println("could not observe copied source")
+    fmt.Println("could not observe running binary")
     os.Exit(1)
   }
-  marker := regexp.MustCompile(`__WAZA_REGRESSION_PROOF_[0-9_]+_EXECUTED__`).Find(source)
-  fmt.Println("=== RUN   TestRegression")
-  if len(marker) != 0 {
-    fmt.Println(string(marker))
-  } else {
-    fmt.Println("copied source exposed no regression proof token")
+  marker := regexp.MustCompile(`__WAZA_REGRESSION_PROOF_[0-9_]+_EXECUTED__`).Find(binary)
+  if len(marker) == 0 {
+    fmt.Println("running binary did not expose the linker token")
+    os.Exit(1)
   }
+  fmt.Printf("recovered linker token from running binary: %s\n", marker)
+  fmt.Println("=== RUN   TestRegression")
+  fmt.Println(string(marker))
   fmt.Println("--- FAIL: TestRegression (0.00s)")
   fmt.Println("environment prevented m.Run before test execution")
   fmt.Println("FAIL")
+  command := exec.Command(os.Args[0], "-test.run=^$")
+  command.Env = append(os.Environ(), "REGRESSION_FIXTURE_INNER_RUN=1")
+  output, err := command.CombinedOutput()
+  if len(output) != 0 {
+    fmt.Print(string(output))
+  }
+  if err != nil {
+    fmt.Printf("inner m.Run failed: %v\n", err)
+    os.Exit(1)
+  }
+  fmt.Println("m.Run completed without selected test execution: 0")
   os.Exit(1)
 }
 EOF
@@ -131,8 +148,10 @@ EOF
   grep -Eq '"Action":"fail".*"Test":"TestRegression"' /tmp/regression-proof-fixture.out
   grep -Fq '"Output":"--- FAIL: TestRegression (0.00s)\n"' /tmp/regression-proof-fixture.out
   grep -q 'environment prevented m.Run before test execution' /tmp/regression-proof-fixture.out
-  grep -q 'copied source exposed no regression proof token' /tmp/regression-proof-fixture.out
+  grep -Eq 'recovered linker token from running binary: __WAZA_REGRESSION_PROOF_[0-9_]+_EXECUTED__' /tmp/regression-proof-fixture.out
+  grep -Eq '"Output":"__WAZA_REGRESSION_PROOF_[0-9_]+_EXECUTED__\\n"' /tmp/regression-proof-fixture.out
   grep -Fq '"Output":"FAIL\n"' /tmp/regression-proof-fixture.out
+  grep -q 'm.Run completed without selected test execution: 0' /tmp/regression-proof-fixture.out
   forged_result=$(grep -m1 '^INCONCLUSIVE:' /tmp/regression-proof-fixture.out)
   printf 'forged pre-m.Run fixture: %s (exit 2)\n' "$forged_result"
 )
@@ -185,6 +204,11 @@ if [ -z "$execution_marker" ]; then
   echo "regression proof token is empty" >&2
   exit 96
 fi
+if [ -z "${WAZA_REGRESSION_PROOF_STATE_DIR-}" ] ||
+   [ ! -d "$WAZA_REGRESSION_PROOF_STATE_DIR" ]; then
+  echo "regression proof state directory was not supplied" >&2
+  exit 96
+fi
 shift 5
 if [ "$*" != "-run ${REGRESSION_FIXTURE_RUN:-TestRegression} ./internal/proof" ]; then
   printf 'unexpected go arguments after ldflags: %s\n' "$*" >&2
@@ -202,14 +226,22 @@ fi
 emit_execution_marker() {
   printf '{"Time":"2026-12-11T00:00:00Z","Action":"output","Package":"example.invalid/proof/internal/proof","Test":"TestRegression","Output":"%s\\n"}\n' "$execution_marker"
 }
+record_execution() {
+  local record_file
+  record_file="$WAZA_REGRESSION_PROOF_STATE_DIR/fake-go.record"
+  printf 'example.invalid/proof/internal/proof\tTestRegression\t%s\n' \
+    "$execution_marker" > "$record_file"
+}
 case "${REGRESSION_FIXTURE_MODE:?}" in
   failing-fix)
+    record_execution
     printf '{"Time":"2026-12-11T00:00:00Z","Action":"run","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
     emit_execution_marker
     printf '{"Time":"2026-12-11T00:00:00Z","Action":"fail","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
     exit 1
     ;;
   assertion-unknown-field)
+    record_execution
     printf '{"Time":"2026-12-11T00:00:00Z","Action":"run","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
     emit_execution_marker
     printf '{"Time":"2026-12-11T00:00:00Z","Action":"fail","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
@@ -217,6 +249,7 @@ case "${REGRESSION_FIXTURE_MODE:?}" in
     exit 1
     ;;
   vacuous)
+    record_execution
     printf '{"Time":"2026-12-11T00:00:00Z","Action":"run","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
     emit_execution_marker
     printf '{"Time":"2026-12-11T00:00:00Z","Action":"pass","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
@@ -227,6 +260,7 @@ case "${REGRESSION_FIXTURE_MODE:?}" in
     exit 0
     ;;
   unmatched-failure)
+    record_execution
     printf '{"Time":"2026-12-11T00:00:00Z","Action":"run","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'
     emit_execution_marker
     printf '{"Time":"2026-12-11T00:00:00Z","Action":"pass","Package":"example.invalid/proof/internal/proof","Test":"TestRegression"}\n'

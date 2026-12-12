@@ -152,11 +152,18 @@ module_path=${module_path%\"}
 [ -n "$module_path" ] || inconclusive "cannot derive the proof worktree module path"
 proof_import="$module_path/internal/wazaregressionproof"
 proof_dir="$proof_tree/internal/wazaregressionproof"
+proof_state_dir="$tmp_root/execution-state"
+mkdir -p "$proof_state_dir" || inconclusive "cannot create execution proof state"
 mkdir -p "$proof_dir" || inconclusive "cannot create the regression proof helper package"
 cat >"$proof_dir/proof.go" <<'EOF'
 package wazaregressionproof
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -179,12 +186,34 @@ func Enter(t *testing.T, testName string) {
 	for {
 		frame, hasMore := frames.Next()
 		if frame.Function == "testing.tRunner" {
-			t.Log(token)
+			packagePath := strings.TrimSuffix(caller.Function, "."+testName)
+			packagePath = strings.TrimSuffix(packagePath, "_test")
+			recordProof(packagePath, t.Name())
 			return
 		}
 		if !more || !hasMore {
 			return
 		}
+	}
+}
+
+func recordProof(packagePath, testName string) {
+	stateDir := os.Getenv("WAZA_REGRESSION_PROOF_STATE_DIR")
+	if stateDir == "" {
+		return
+	}
+
+	identity := packagePath + "\x00" + testName
+	sum := sha256.Sum256([]byte(identity))
+	recordPath := filepath.Join(stateDir, hex.EncodeToString(sum[:])+".record")
+	record, err := os.OpenFile(recordPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return
+	}
+	_, writeErr := fmt.Fprintf(record, "%s\t%s\t%s\n", packagePath, testName, token)
+	closeErr := record.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(recordPath)
 	}
 }
 EOF
@@ -327,27 +356,37 @@ go_args+=("${selected_packages[@]}")
 output_file="$tmp_root/go-test.log"
 (
   cd "$proof_tree"
-  go test "${go_args[@]}"
+  WAZA_REGRESSION_PROOF_STATE_DIR="$proof_state_dir" go test "${go_args[@]}"
 ) >"$output_file" 2>&1
 go_status=$?
 cat "$output_file"
 
 # go test's JSON converter interprets TestMain stdout such as "=== RUN" as test
-# events, even when m.Run was never called. The copied test calls an external
-# helper whose linker-injected token is absent from the copied source. The
-# helper emits it only for a call from the instrumented test with an active
-# testing.tRunner frame, so pre-run plaintext cannot recreate it from source.
+# events, even when m.Run was never called. The linker token is therefore
+# deliberately not an output event proof: TestMain can recover it from the
+# running binary. The helper instead records a filesystem state transition only
+# after an instrumented test function is reached through an active
+# testing.tRunner frame. Output alone never admits a test as executed.
 declare -A executed_tests=()
+shopt -s nullglob
+for record in "$proof_state_dir"/*.record; do
+  while IFS=$'\t' read -r package test_name record_token; do
+    if [ "$record_token" = "$execution_marker" ] &&
+       [ -n "$package" ] && [ -n "$test_name" ]; then
+      executed_tests["$package"$'\x1f'"$test_name"]=1
+    fi
+  done < "$record"
+done
+shopt -u nullglob
+
 failed_test=false
 completed_test=false
-test_event='^\{"Time":"[^"]+","Action":"(output|fail|pass|skip)","Package":("(\\.|[^"\\])*"),"Test":("(\\.|[^"\\])*")'
+test_event='^\{"Time":"[^"]+","Action":"(fail|pass|skip)","Package":"([^"\\]+)","Test":"([^"\\]+)"'
 while IFS= read -r event; do
   if [[ "$event" =~ $test_event ]]; then
     action=${BASH_REMATCH[1]}
-    key="${BASH_REMATCH[2]},${BASH_REMATCH[4]}"
-    if [ "$action" = output ] && [[ "$event" == *"$execution_marker"* ]]; then
-      executed_tests["$key"]=1
-    elif [ "$action" != output ] && [ "${executed_tests[$key]:-}" = 1 ]; then
+    key="${BASH_REMATCH[2]}"$'\x1f'"${BASH_REMATCH[3]}"
+    if [ "${executed_tests[$key]:-}" = 1 ]; then
       completed_test=true
       if [ "$action" = fail ]; then
         failed_test=true
