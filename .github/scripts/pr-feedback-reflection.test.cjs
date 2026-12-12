@@ -276,6 +276,22 @@ test('collection accepts legacy Base64 GitHub node IDs in source keys', (t) => {
     'legacy node ID must be preserved verbatim in the source key');
 });
 
+for (const [fault, check] of [
+  ['fork-deleted', (evidence) => assert(evidence.prs.some((pr) => pr.number === 101))],
+  ['open-association', (evidence) => assert.deepEqual(evidence.prs.map((pr) => pr.number), [101, 102, 103])],
+]) {
+  test(`tag collection tolerates valid ${fault} history`, (t) => {
+    const directory = scratch(t);
+    const output = path.join(directory, 'evidence.json');
+    const result = runCLI(directory, collectArgs(output), fault);
+    assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+    const evidence = JSON.parse(fs.readFileSync(output, 'utf8'));
+    assert.equal(evidence.coverage.complete, true);
+    assert.equal(evidence.coverage.unresolved_mappings.length, 0);
+    check(evidence);
+  });
+}
+
 test('tag collection paginates every outer and nested connection', (t) => {
   const { directory, evidence } = completeEvidence(t);
   assert.deepEqual([evidence.selector.from_sha, evidence.selector.to_sha], [
@@ -421,6 +437,7 @@ for (const [fault, selector, reason] of [
   ['ambiguous', 'tags'],
   ['compare-count-mismatch', 'tags'],
   ['compare-duplicate', 'tags', /Tag range compare identity mismatch: 3 unique commits, expected 4/],
+  ['label-duplicate', 'tags', /PR 101 label inventory contains duplicate names/],
   ['search-incomplete', 'window'],
   ['search-cap', 'window'],
   ['search-count-mismatch', 'window'],
@@ -473,6 +490,25 @@ test('report validates the public ledger and produces stable recurring/per-repos
   assert.match(report, /Owner basis: `unknown`/);
   assert.match(report, /&lt;script&gt;&#124;unsafe&lt;\/script&gt;/);
   assert.equal(report.includes('<script>'), false);
+});
+
+test('census counts ignore PRs linked only by context or reply roles', (t) => {
+  const { directory, output: evidencePath, evidence } = completeEvidence(t);
+  const ledger = ledgerFixture(evidence);
+  const recurring = evidence.sources.find((source) =>
+    source.pr_number === 103 && source.kind === 'conversation_comment');
+  assert(recurring && recurring.text.length > 5);
+  const beta = ledger.findings.find((finding) => finding.id === 'finding-beta');
+  beta.source_refs.push(sourceRef(recurring, recurring.text.slice(0, 5), 'context'));
+  beta.pr_refs.push({ repository: 'microsoft/waza', pr_number: 103, url: 'https://github.com/microsoft/waza/pull/103' });
+  const ledgerPath = path.join(directory, 'context-ledger.json');
+  const reportPath = path.join(directory, 'context.md');
+  fs.writeFileSync(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`);
+  const result = runCLI(directory, ['report', '--input', evidencePath, '--ledger', ledgerPath, '--output', reportPath]);
+  assert.equal(result.status, 0, result.stderr);
+  const lines = fs.readFileSync(reportPath, 'utf8').split(/\r?\n/);
+  assert(lines.includes('| Error handling (`error-handling`) | 1 | 1 | no |'), lines.join('\n'));
+  assert(!lines.includes('| Error handling (`error-handling`) | 1 | 2 | yes |'));
 });
 
 test('report preserves census counts and emits labeled stratified population estimates', (t) => {

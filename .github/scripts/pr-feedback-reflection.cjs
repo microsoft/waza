@@ -19,6 +19,7 @@ const SAFE_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const OWNER_BASES = new Set(['explicit_squad_label', 'linked_issue', 'path_charter_inference', 'conflict', 'unknown']);
 const SOURCE_ROLES = new Set(['evidence', 'reply', 'duplicate', 'context']);
 const FIX_DISPOSITIONS = new Set(['verified-fix', 'non-reproduced', 'deferred', 'disputed', 'unknown']);
+const OCCURRENCE_ROLES = new Set(['evidence', 'duplicate']);
 const OPAQUE_SERIALIZED_BODY = /^System\.[A-Za-z.]+(?:\d+)?(?:\[.*\])?$/;
 
 const PR_QUERY = `
@@ -594,8 +595,8 @@ function collectPR(state, repository, number) {
   const details = graphRepository(data, `PR ${number} details`);
   requireValue(details.number === number, `PR ${number} detail number mismatch`);
   requireValue(details.baseRepository?.nameWithOwner === repository, `PR ${number} base repository mismatch`);
-  requireValue(details.headRepository?.nameWithOwner && details.state === 'MERGED',
-    `PR ${number} is not a merged PR with a retained head repository`);
+  // A deleted fork leaves headRepository null; the base repository retains the immutable SHAs used here.
+  requireValue(details.state === 'MERGED', `PR ${number} is not a merged PR`);
   requireValue(details.mergedAt !== null && details.mergeCommit?.oid && SHA40.test(details.mergeCommit.oid),
     `PR ${number} merged identity is incomplete`);
   requireValue(SHA40.test(details.headRefOid || '') && SHA40.test(details.baseRefOid || ''),
@@ -634,6 +635,8 @@ function collectPR(state, repository, number) {
     requireValue(record(label) && typeof label.name === 'string' && label.name.length > 0,
       `PR ${number} label is incomplete`);
   }
+  requireValue(new Set(labels.map((label) => label.name)).size === labels.length,
+    `PR ${number} label inventory contains duplicate names`);
   for (const file of files) requireValue(record(file) && typeof file.path === 'string' && file.path.length > 0,
     `PR ${number} changed path is incomplete`);
   for (const entry of commits) {
@@ -894,8 +897,12 @@ function selectTagRange(state, repository, selector) {
     const exact = [];
     for (const pr of pagesForCommit) {
       requireValue(record(pr) && Number.isSafeInteger(pr.number) && pr.number > 0 &&
-        typeof pr.merged_at === 'string' && SHA40.test(pr.merge_commit_sha || ''),
+        (pr.merged_at === null || typeof pr.merged_at === 'string'),
       `Commit ${commit.sha} association is incomplete`);
+      // The association endpoint can also return open or unmerged PRs; only merged candidates can match.
+      if (pr.merged_at === null) continue;
+      requireValue(SHA40.test(pr.merge_commit_sha || ''),
+        `Commit ${commit.sha} merged PR #${pr.number} lacks a merge commit SHA`);
       if (pr.merge_commit_sha === commit.sha) exact.push(pr);
     }
     if (exact.length > 1) {
@@ -1406,13 +1413,14 @@ function markdownURL(value) {
 function categoryRows(captures, ledger, repository = null) {
   const categories = [...ledger.categories].sort((a, b) => a.id.localeCompare(b.id));
   return categories.map((category) => {
+    // Context and reply links do not raise a finding, so they neither add PRs nor repository membership.
+    const occurrenceRefs = (finding) => finding.source_refs.filter((ref) =>
+      OCCURRENCE_ROLES.has(ref.role) && (!repository || ref.repository === repository));
     const findings = ledger.findings.filter((finding) => finding.primary_category === category.id &&
-      (!repository || finding.pr_refs.some((ref) => ref.repository === repository)));
+      occurrenceRefs(finding).length > 0);
     const prs = new Set();
     for (const finding of findings) {
-      for (const ref of finding.pr_refs) {
-        if (!repository || ref.repository === repository) prs.add(`${ref.repository}#${ref.pr_number}`);
-      }
+      for (const ref of occurrenceRefs(finding)) prs.add(`${ref.repository}#${ref.pr_number}`);
     }
     return {
       id: category.id,
@@ -1538,8 +1546,6 @@ function formatEstimate(value) {
   if (Math.abs(value - Math.round(value)) < 1e-9) return String(Math.round(value));
   return value.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
 }
-
-const OCCURRENCE_ROLES = new Set(['evidence', 'duplicate']);
 
 // Each sampled source is an independent draw, so estimate (source, finding) occurrence
 // pairs rather than distinct findings, which would be biased by sample-dependent links.

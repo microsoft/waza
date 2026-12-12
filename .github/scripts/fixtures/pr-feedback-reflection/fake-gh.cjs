@@ -58,6 +58,9 @@ function labels(pr) {
     name: pr.labels?.[index] || `topic-${index}`,
     color: '123456',
   }));
+  if (fault === 'label-duplicate' && Number(pr.number) === 101) {
+    generated.push({ name: 'squad:duplicate', color: '123456' }, { name: 'squad:duplicate', color: '123456' });
+  }
   return generated;
 }
 
@@ -165,7 +168,8 @@ function prObject(pr) {
     baseRefOid: pr.base,
     author: { login: `author-${pr.number}`, __typename: 'User' },
     baseRepository: { nameWithOwner: scenario.repository },
-    headRepository: { nameWithOwner: pr.headRepository || scenario.repository },
+    headRepository: fault === 'fork-deleted' && Number(pr.number) === 101 ? null :
+      { nameWithOwner: pr.headRepository || scenario.repository },
     milestone: pr.milestone === null ? null : {
       number: 7,
       title: scenario.milestone,
@@ -306,6 +310,9 @@ if (associated) {
       merged_at: scenario.prs[String(number)].mergedAt,
       merge_commit_sha: associated[1],
     }));
+  }
+  if (fault === 'open-association' && associated[1] === scenario.compare.commits[0].sha) {
+    pulls.unshift({ number: 999, state: 'open', merged_at: null, merge_commit_sha: null });
   }
   emit([pulls]);
   process.exit(0);
