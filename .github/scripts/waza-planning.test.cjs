@@ -481,9 +481,37 @@ test('an open release prerequisite blocks release readiness even when agent:read
   assert(!blocked.labels.some(label => label.name === 'release:ready'));
   const wrapped = await run([member(1253), member(1281, { body: 'This is a release\r\nprerequisite: v0.42.6 waits for it.' })], [1253, 1281]);
   assert(!wrapped.labels.some(label => label.name === 'release:ready'));
+  const declared = await run([member(1253), member(1281, { body: 'Context first.\n> Release prerequisite: v0.42.6.' })], [1253, 1281]);
+  assert(!declared.labels.some(label => label.name === 'release:ready'));
+  for (const body of ['This is not a release prerequisite.', 'Unlike the release prerequisite in #1281, this can ship later.',
+    'See this is a release prerequisite elsewhere.']) {
+    const mention = await run([member(1253), member(1281, { body })], [1253, 1281]);
+    assert(mention.labels.some(label => label.name === 'release:ready'), body);
+    assert.doesNotMatch(mention.body, /Open release prerequisites/, body);
+  }
   const outsider = await run([member(1253), member(1281, { ...prerequisite, author_association: 'NONE', user: { login: 'drive-by', type: 'User' } })],
     [1253, 1281]);
   assert(outsider.labels.some(label => label.name === 'release:ready'));
   const landed = await run([member(1253), member(1254), member(1281, { ...prerequisite, state: 'closed' })], [1253, 1254]);
   assert(landed.labels.some(label => label.name === 'release:ready'));
+});
+
+test('omitted release or priority keeps the issue, and invalid proposals name the item', async () => {
+  const run = context('schedule', {});
+  const proposal = fullPlan([{ number: 42, readiness: 'keep', verified: true, linked_pr: false, evidence: 'Unchanged.' }]);
+  const before = structuredClone(proposal);
+  const f = fake({ repoLabels: plannerLabels(), issues: [issue(42, [...readyTags, 'agent:ready'])] });
+  await planRelease(f.github, run, proposal, true);
+  assert.deepEqual(proposal, before);
+  assert(f.issues[0].labels.some(label => label.name === 'priority:p1'));
+  assert(!f.writes.some(([verb, data]) => verb === 'update' && data.issue_number === 42 && 'milestone' in data));
+  const reject = async (plan, pattern) => {
+    const g = fake({ repoLabels: plannerLabels(), issues: [issue(42, readyTags), issue(43, readyTags)] });
+    await assert.rejects(planRelease(g.github, run, plan, true), pattern);
+    assert.deepEqual(g.writes, []);
+  };
+  await reject(fullPlan([{ ...keep(42), priority: 'high' }]), /Invalid issue proposal #42: priority must be null, p0, p1 or p2\./);
+  await reject(fullPlan([{ ...keep(42), release: undefined }]), /Invalid issue proposal #42: release must be null, backlog or vX\.Y\.Z\./);
+  await reject(fullPlan([keep(42)], { briefs: [{ number: 42, question: 'Which?', options: ['First', 'Second'], recommendation: 'A', blocks: [42, 43] }] }),
+    /Invalid decision brief #42: blocks must not include the deciding issue\./);
 });
