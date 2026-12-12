@@ -732,7 +732,7 @@ Declarations are case-sensitive, unique identifiers of **3–128 ASCII bytes**,
 using letters, digits, dot, underscore, percent, plus, at or hyphen, beginning
 and ending with a letter/digit. Quote all-numeric identifiers and SHAs in YAML.
 At most **64 literals** are permitted across the final eval/task grader union.
-Omission retains the original policy and bundle `1.0`; an explicit empty list
+Omission retains the original policy and writes bundle `1.2`; an explicit empty list
 preserves nothing but records the declaration's presence. Null, patterns,
 wildcards, whitespace, aliases/merges and malformed declarations are rejected
 offline without invoking a model, tool or external schema.
@@ -759,7 +759,8 @@ as `fixture@example.invalid`; there is no blanket email or Git SHA exemption.
 An evaluator who wrongly declares a credential can expose that exact value:
 configuration is a trust boundary, not a way to certify data safe.
 
-Explicit declarations use independently versioned bundle **`1.1`**, recording
+Explicit declarations use independently versioned bundle **`1.3`** (`1.1` before
+ordered bundles), recording
 only `fixture_literals.declared_count` and `preserved_matches` (skipped regex/key
 matches, not unique occurrences). Declaration lists and unused values are not
 copied into bundles, judge observations or diagnostics, including failed runs
@@ -781,7 +782,8 @@ Every requested section and file is required. Explicit empty output, empty files
 and an observed zero-tool execution are valid. An absent event source is not an
 observed empty tool list. Missing tool completions/results, unavailable sections,
 redacted required content, and unsupported capture fail before judge startup.
-There is no truncation, partial-grading fallback, or live-file recovery.
+There is no partial-grading fallback or live-file recovery, and no truncation
+unless a grader opts in as described below.
 Present null/scalar options, aliases/merges in evidence-enabled grader
 configuration, duplicate declarations, and malformed new wire fields are rejected.
 
@@ -796,10 +798,37 @@ text has a separate 256 KiB cap. These bounds do not guarantee sufficient model
 context. Selected-file capture requires Linux/macOS; it also retains the existing
 [filesystem admission limits](/waza/guides/snapshot-replay/#filesystem-admission-and-observation-limits).
 
+A run whose tool results are large, such as repeated reads of long reference
+files, can exceed the bundle limit. By default the whole `tool_events` section
+is then unavailable with `limit_exceeded` and the judge never starts. A grader
+can opt into judging shortened tool results instead:
+
+```yaml
+evidence_context:
+  truncate_tool_results: true
+```
+
+When any final grader opts in and the bundle does not fit, capture shortens the
+largest tool results to a common size until it does. Each shortened result keeps
+only the start of its model-facing `content`, followed by a
+`[waza: tool result truncated ...]` marker that states how many bytes were kept;
+its other result fields are dropped. Results that already fit, tool arguments,
+messages, output and selected files are never shortened. The section is
+recorded as `completeness: incomplete` with reason `truncated`. Graders that did
+not opt in still reject that bundle. If even marker-only results cannot fit, the
+section stays unavailable. Opt in only when a verdict does not depend on the
+omitted end of a long tool result.
+
+Bundles written by this version number messages and tool events with one shared
+`sequence`, so a judge can tell whether an assistant message came before or after
+a tool call, such as a warning before an `ask_user` confirmation.
+
 Evidence freezes after the last actor turn and command-mock finalization, before
 any final grader can resume or mutate the actor. Result schema `1.7` stores
-`runs[].judge_evidence` (independent bundle version `1.0`) and typed
-`runs[].prompt_judging` observations. An independently requested snapshot `1.2`
+`runs[].judge_evidence` (independent bundle version `1.2`, or `1.3` with fixture
+declarations; saved `1.0` and `1.1` bundles remain readable and regradable) and typed
+`runs[].prompt_judging` observations. `waza run --skip-graders` also records the
+bundle, so a later `waza grade` can judge it. An independently requested snapshot `1.2`
 references that same frozen digest as `judgeEvidenceSHA256`; it does not recapture
 judging files or duplicate the bundle. Ordinary snapshots remain `1.1`.
 Tasks with an effective evidence grader bypass cache reads and writes.
@@ -813,11 +842,19 @@ Actor sessions, resources, skills, instructions, hooks, MCP, command mocks,
 on-demand discovery and session retrieval are not inherited. Tool-source
 impersonation and permissions outside the grade tools fail closed. Exactly one
 valid grade callback is required; a later execution, policy, cancellation or
-cleanup error still makes the operation fail.
+cleanup error still makes the operation fail. The verdict's optional
+`description` and `reason` are saved as `pass: <description>: <reason>` (or
+`fail: ...`) in the result's `details.passes` or `details.failures`, matching the
+native prompt grader; the judge prompt and response are not saved. An assistant
+message tagged only with its model provider (`serverTools` with no tool payload)
+is not a server-side tool and does not deny the grade.
 
 Hosted authentication requires an explicit environment credential, in priority
 order: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`. Stored CLI/gh login and
 keychain credentials are not copied. Keep credentials out of evals and results.
+With a hosted credential, `COPILOT_GH_HOST` and `GH_HOST` are passed to the judge
+runtime when set, so a GitHub Enterprise Cloud token (for example for
+`example.ghe.com`) authenticates against its own host.
 Explicit BYOK uses `COPILOT_BASE_URL`, optional `COPILOT_PROVIDER`,
 `COPILOT_WIRE_API`, `COPILOT_API_KEY`, and `COPILOT_BEARER_TOKEN`; existing
 `COPILOT_PROVIDER_*` aliases remain accepted and canonical names win.
@@ -825,6 +862,9 @@ Arbitrary actor environment, PATH, proxy and certificate variables are not
 inherited; endpoints requiring those ambient settings are not supported by this
 profile. `COPILOT_CLI_PATH`, when set, must identify the same installed native
 executable as the pinned embedded runtime, not a standalone CLI or copied binary.
+To keep an actor on a pinned `COPILOT_CLI_PATH` while the judge uses the embedded
+runtime, set `WAZA_EVIDENCE_JUDGE_CLI=embedded`; the judge then ignores
+`COPILOT_CLI_PATH`. `embedded` is the only accepted value.
 
 The isolation contract is about exposed capabilities, discovery, and supplied
 evidence, **not an OS sandbox**, protection from hostile same-user processes,

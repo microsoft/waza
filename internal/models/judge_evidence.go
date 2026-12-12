@@ -20,15 +20,28 @@ import (
 const (
 	JudgeEvidenceVersion        = "1.0"
 	JudgeEvidenceFixtureVersion = "1.1"
-	JudgeEvidenceMaxFiles       = 64
-	JudgeEvidenceMaxFileBytes   = 64 << 10
-	JudgeEvidenceMaxBytes       = 256 << 10
+	// Ordered versions give messages and tool events one shared sequence.
+	// Writers emit them; readers still admit 1.0 and 1.1.
+	JudgeEvidenceOrderedVersion        = "1.2"
+	JudgeEvidenceOrderedFixtureVersion = "1.3"
+	JudgeEvidenceMaxFiles              = 64
+	JudgeEvidenceMaxFileBytes          = 64 << 10
+	JudgeEvidenceMaxBytes              = 256 << 10
 )
+
+// JudgeEvidenceOrdered reports whether a bundle version carries the shared
+// message and tool-event sequence.
+func JudgeEvidenceOrdered(version string) bool {
+	return version == JudgeEvidenceOrderedVersion || version == JudgeEvidenceOrderedFixtureVersion
+}
 
 type PromptEvidenceContext struct {
 	Files             []string  `yaml:"files,omitempty" json:"files,omitempty"`
 	EvaluatorOnly     []string  `yaml:"evaluator_only,omitempty" json:"evaluator_only,omitempty"`
 	NonSecretLiterals *[]string `yaml:"non_secret_literals,omitempty" json:"non_secret_literals,omitempty"`
+	// TruncateToolResults lets this grader judge a bundle whose largest tool
+	// results were shortened to fit the bundle limit.
+	TruncateToolResults bool `yaml:"truncate_tool_results,omitempty" json:"truncate_tool_results,omitempty"`
 }
 
 func ValidateJudgeEvidencePath(name string) error {
@@ -98,18 +111,30 @@ func validatePromptEvidenceNode(node *yaml.Node) error {
 			return errors.New("evidence_context must be an object, not null or a scalar")
 		}
 		for j := 0; j+1 < len(value.Content); j += 2 {
-			key, list := value.Content[j], value.Content[j+1]
-			if key.Tag != "!!str" || key.Value != "files" && key.Value != "evaluator_only" && key.Value != "non_secret_literals" {
-				return errors.New("evidence_context only supports files, evaluator_only and non_secret_literals")
+			if err := validatePromptEvidenceEntry(value.Content[j], value.Content[j+1]); err != nil {
+				return err
 			}
-			if list.Kind != yaml.SequenceNode || list.Tag != "!!seq" {
-				return fmt.Errorf("evidence_context.%s must be an array of strings", key.Value)
-			}
-			for _, item := range list.Content {
-				if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
-					return errors.New("evidence_context entries must be strings, not aliases or coerced scalars")
-				}
-			}
+		}
+	}
+	return nil
+}
+
+func validatePromptEvidenceEntry(key, entry *yaml.Node) error {
+	if key.Tag == "!!str" && key.Value == "truncate_tool_results" {
+		if entry.Kind != yaml.ScalarNode || entry.Tag != "!!bool" {
+			return errors.New("evidence_context.truncate_tool_results must be a boolean")
+		}
+		return nil
+	}
+	if key.Tag != "!!str" || key.Value != "files" && key.Value != "evaluator_only" && key.Value != "non_secret_literals" {
+		return errors.New("evidence_context only supports files, evaluator_only, non_secret_literals and truncate_tool_results")
+	}
+	if entry.Kind != yaml.SequenceNode || entry.Tag != "!!seq" {
+		return fmt.Errorf("evidence_context.%s must be an array of strings", key.Value)
+	}
+	for _, item := range entry.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+			return errors.New("evidence_context entries must be strings, not aliases or coerced scalars")
 		}
 	}
 	return nil
@@ -188,9 +213,12 @@ func (p *PromptGraderParameters) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(raw, &members); err != nil {
 			return err
 		}
-		for _, name := range []string{"files", "evaluator_only", "non_secret_literals"} {
-			if value, ok := members[name]; ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-				return fmt.Errorf("evidence_context.%s must be an array", name)
+		for _, member := range []struct{ name, kind string }{
+			{"files", "an array"}, {"evaluator_only", "an array"}, {"non_secret_literals", "an array"},
+			{"truncate_tool_results", "a boolean"},
+		} {
+			if value, ok := members[member.name]; ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return fmt.Errorf("evidence_context.%s must be %s", member.name, member.kind)
 			}
 		}
 	}
@@ -205,6 +233,9 @@ func (p *PromptGraderParameters) UnmarshalJSON(data []byte) error {
 type JudgeEvidenceMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	// Sequence is shared with tool events in ordered bundle versions and
+	// omitted from 1.0 and 1.1 bundles.
+	Sequence int `json:"sequence,omitempty"`
 }
 
 type JudgeEvidenceFile struct {
@@ -254,6 +285,29 @@ var judgeFixtureEvidenceSchema = sync.OnceValues(func() (*jsonschema.Schema, err
 	return compileEvidenceManifestSchema(schemas.JudgeFixtureEvidenceSchemaJSON)
 })
 
+var judgeOrderedEvidenceSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileEvidenceManifestSchema(schemas.JudgeOrderedEvidenceSchemaJSON)
+})
+
+var judgeOrderedFixtureEvidenceSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileEvidenceManifestSchema(schemas.JudgeOrderedFixtureEvidenceSchemaJSON)
+})
+
+// judgeEvidenceSchemaFor selects the versioned schema. Unknown versions use
+// the 1.0 schema, whose version constant rejects them.
+func judgeEvidenceSchemaFor(version any) (*jsonschema.Schema, error) {
+	switch version {
+	case JudgeEvidenceFixtureVersion:
+		return judgeFixtureEvidenceSchema()
+	case JudgeEvidenceOrderedVersion:
+		return judgeOrderedEvidenceSchema()
+	case JudgeEvidenceOrderedFixtureVersion:
+		return judgeOrderedFixtureEvidenceSchema()
+	default:
+		return judgeEvidenceSchema()
+	}
+}
+
 func (e *JudgeEvidence) UnmarshalJSON(data []byte) error {
 	// Ignore formatting without allocating or parsing beyond the compact limit.
 	// Keep quoted whitespace, escapes and numeric tokens unchanged for admission.
@@ -283,10 +337,8 @@ func (e *JudgeEvidence) UnmarshalJSON(data []byte) error {
 	if err := ValidateNativeJSONKeys(data, JudgeEvidence{}); err != nil {
 		return errors.New("judge evidence keys must use their exact spelling")
 	}
-	schema, err := judgeEvidenceSchema()
-	if object, ok := instance.(map[string]any); ok && object["version"] == JudgeEvidenceFixtureVersion {
-		schema, err = judgeFixtureEvidenceSchema()
-	}
+	object, _ := instance.(map[string]any)
+	schema, err := judgeEvidenceSchemaFor(object["version"])
 	if err != nil {
 		return err
 	}

@@ -502,7 +502,8 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 				observation := models.PromptJudgeObservation{Grader: config.Identifier, Context: "frozen_inline",
 					Purpose: "regrade", State: "failed", Inspection: "not_observable",
 					EvidenceContext: models.PromptEvidenceContext{Files: slices.Clone(parameters.EvidenceContext.Files),
-						EvaluatorOnly: slices.Clone(parameters.EvidenceContext.EvaluatorOnly)},
+						EvaluatorOnly:       slices.Clone(parameters.EvidenceContext.EvaluatorOnly),
+						TruncateToolResults: parameters.EvidenceContext.TruncateToolResults},
 					Diagnostics: []models.EvidenceDiagnostic{{Category: "prompt_judging", Code: "invalid_evidence",
 						Message: "Required frozen evidence is missing or unusable for the requested grading configuration."}}}
 				if run.JudgeEvidence != nil {

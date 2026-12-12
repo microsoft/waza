@@ -74,6 +74,9 @@ from actor/tool output. Omission, an explicit empty list and null are distinct:
 omission retains legacy capture, an empty list preserves nothing, and null is
 invalid. See the [fixture privacy contract](/waza/guides/graders/#evaluator-controlled-non-secret-fixtures)
 for allowed characters, boundaries and operational-error handling.
+Set `truncate_tool_results: true` in the same object to let that grader judge a
+run whose largest tool results had to be shortened to fit the evidence limit; see
+[required evidence and limits](/waza/guides/graders/#required-evidence-and-limits).
 
 The [evidence-backed judging reference](/waza/guides/graders/#evidence-backed-independent-judging)
 contains the canonical runnable YAML, limits, explicit authentication and saved

@@ -2,12 +2,14 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -586,6 +588,76 @@ func TestEvidenceJudgeSourceQualifiedPermissionsAndCallbacks(t *testing.T) {
 	}
 }
 
+func TestEvidenceJudgeServerToolsTagWithoutPayloadIsNotACapability(t *testing.T) {
+	evidenceJudgeTestProvider(t)
+	// An SDK update that adds a server-tool payload field must extend
+	// evidenceJudgeServerToolsUsed, or new capability payloads would pass.
+	var fields []string
+	for field := range reflect.TypeFor[copilot.AssistantMessageServerTools]().Fields() {
+		fields = append(fields, field.Name)
+	}
+	require.ElementsMatch(t, []string{"AdvisorModel", "FunctionCallNamespaces", "Items", "Provider", "RawContentBlocks"}, fields)
+	for _, test := range []struct {
+		name, serverTools string
+		denied            bool
+	}{
+		{name: "provider only", serverTools: `{"provider":"openai-responses"}`},
+		{name: "empty payloads", serverTools: `{"provider":"openai-responses","items":[],"rawContentBlocks":[],"functionCallNamespaces":{}}`},
+		{name: "items", serverTools: `{"provider":"openai-responses","items":[{"type":"web_search_call"}]}`, denied: true},
+		{name: "raw content blocks", serverTools: `{"provider":"anthropic","rawContentBlocks":[{"type":"server_tool_use"}]}`, denied: true},
+		{name: "advisor model", serverTools: `{"provider":"anthropic","advisorModel":"advisor"}`, denied: true},
+		{name: "function call namespaces", serverTools: `{"provider":"openai-responses","functionCallNamespaces":{"call-1":"web"}}`, denied: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var event copilot.SessionEvent
+			require.NoError(t, json.Unmarshal([]byte(`{"id":"e1","timestamp":"2026-12-11T00:00:00Z","parentId":null,"type":"assistant.message","data":{"messageId":"m1","content":"","serverTools":`+test.serverTools+`}}`), &event))
+			message, ok := event.Data.(*copilot.AssistantMessageData)
+			require.True(t, ok)
+			require.NotNil(t, message.ServerTools, "the wire tag must reach the judge as a non-nil value")
+			var callbacks atomic.Int32
+			executor, _ := evidenceJudgeTestExecutor(t, evidenceJudgeTestPlan{
+				metrics: &rpc.UsageGetMetricsResult{TotalNanoAiu: utils.Ptr(0.0)},
+				send: func(_ context.Context, cfg *copilot.CreateSessionOptions) error {
+					cfg.Events.OnEvent(event)
+					decision, err := cfg.Permissions.OnRequest(&copilot.PermissionRequestCustomTool{
+						ToolName: "set_waza_grade_pass", ToolCallID: utils.Ptr("grade-call"),
+					}, copilot.PermissionInvocation{SessionID: cfg.SessionID})
+					require.NoError(t, err)
+					require.IsType(t, &rpc.PermissionDecisionApproveOnce{}, decision)
+					result, err := cfg.Tools.Definitions[0].Handler(copilot.ToolInvocation{
+						SessionID: cfg.SessionID, ToolCallID: "grade-call", ToolName: "set_waza_grade_pass",
+					})
+					if test.denied {
+						require.Error(t, err)
+						require.Equal(t, "failure", result.ResultType)
+					} else {
+						require.NoError(t, err)
+						require.Equal(t, "success", result.ResultType)
+					}
+					return nil
+				},
+			})
+			req := evidenceJudgeTestRequest()
+			req.Tools[0].Handler = func(copilot.ToolInvocation) (copilot.ToolResult, error) {
+				callbacks.Add(1)
+				return copilot.ToolResult{ResultType: "success", TextResultForLLM: "grade accepted"}, nil
+			}
+			resp, err := executor.Execute(t.Context(), req)
+			if !test.denied {
+				require.NoError(t, err, "denials: %+v", resp.ToolPolicyDenials)
+				require.True(t, resp.Success)
+				require.Empty(t, resp.ToolPolicyDenials)
+				require.EqualValues(t, 1, callbacks.Load())
+				return
+			}
+			require.Error(t, err)
+			require.False(t, resp.Success)
+			require.Zero(t, callbacks.Load())
+			require.Contains(t, resp.ToolPolicyDenials, ToolPolicyDenial{Kind: "event", Reason: "unexpected assistant capability source"})
+		})
+	}
+}
+
 func TestEvidenceJudgeCancellationRetainsFinalUsage(t *testing.T) {
 	evidenceJudgeTestProvider(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -630,6 +702,48 @@ func TestEvidenceJudgeHostedAuthUsesOnlyExplicitCredential(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	require.Nil(t, resp.Usage.AICredits, "unobserved credits must not be synthesized")
+}
+
+func TestEvidenceJudgeForwardsGitHubHostOnlyWithHostedToken(t *testing.T) {
+	for _, test := range []struct {
+		name, copilotHost, ghHost string
+		provider                  bool
+		want                      []string
+	}{
+		{name: "copilot host", copilotHost: "example.ghe.com", want: []string{"COPILOT_GH_HOST=example.ghe.com"}},
+		{name: "gh host", ghHost: "example.ghe.com", want: []string{"GH_HOST=example.ghe.com"}},
+		{name: "both", copilotHost: "copilot.ghe.com", ghHost: "server.example", want: []string{"COPILOT_GH_HOST=copilot.ghe.com", "GH_HOST=server.example"}},
+		{name: "unset"},
+		{name: "custom provider", copilotHost: "example.ghe.com", ghHost: "example.ghe.com", provider: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			clearCustomProviderEnv(t)
+			t.Setenv("COPILOT_GITHUB_TOKEN", "synthetic-explicit-token")
+			if test.provider {
+				evidenceJudgeTestProvider(t)
+			}
+			t.Setenv("COPILOT_GH_HOST", test.copilotHost)
+			t.Setenv("GH_HOST", test.ghHost)
+			plan := evidenceJudgeTestPlan{
+				options: func(options *copilot.ClientOptions) {
+					var hosts []string
+					for _, entry := range spawnedRuntime(t, options).Env {
+						if strings.HasPrefix(entry, "COPILOT_GH_HOST=") || strings.HasPrefix(entry, "GH_HOST=") {
+							hosts = append(hosts, entry)
+						}
+					}
+					require.Equal(t, test.want, hosts)
+				},
+			}
+			if !test.provider {
+				plan.catalog = []copilot.Model{reasoningModel("test-model", "low")}
+			}
+			executor, _ := evidenceJudgeTestExecutor(t, plan)
+			resp, err := executor.Execute(t.Context(), evidenceJudgeTestRequest())
+			require.NoError(t, err)
+			require.True(t, resp.Success)
+		})
+	}
 }
 
 func TestEvidenceJudgeFinalSnapshotsPreserveUnknownAndRecordedZero(t *testing.T) {
