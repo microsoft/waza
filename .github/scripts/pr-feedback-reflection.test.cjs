@@ -279,6 +279,7 @@ test('collection accepts legacy Base64 GitHub node IDs in source keys', (t) => {
 for (const [fault, check] of [
   ['fork-deleted', (evidence) => assert(evidence.prs.some((pr) => pr.number === 101))],
   ['open-association', (evidence) => assert.deepEqual(evidence.prs.map((pr) => pr.number), [101, 102, 103])],
+  ['internal-merge', (evidence) => assert.deepEqual(evidence.prs.map((pr) => pr.number), [101, 102, 103])],
 ]) {
   test(`tag collection tolerates valid ${fault} history`, (t) => {
     const directory = scratch(t);
@@ -418,9 +419,14 @@ test('milestone collection uses exact milestone and merged PRs only', (t) => {
 });
 
 test('window collection is exact half-open and excludes the until boundary', (t) => {
-  const { evidence } = completeEvidence(t, 'window');
+  const { directory, evidence } = completeEvidence(t, 'window');
   assert.equal(evidence.coverage.complete, true);
   assert.deepEqual(evidence.prs.map((pr) => pr.number), [101, 103]);
+  const searches = calls(directory).flat().filter((arg) => String(arg).startsWith('search/issues?'));
+  assert.equal(searches.length, 1);
+  // Repeated merged: qualifiers broaden GitHub search; one whole-second range must cover the window.
+  assert.equal(new URL(`https://api.invalid/${searches[0]}`).searchParams.get('q'),
+    'repo:microsoft/waza is:pr is:merged merged:2026-09-12T20:48:52Z..2026-12-11T20:48:53Z');
   assert.equal(evidence.prs.some((pr) => pr.merged_at === UNTIL), false);
   assert.equal(evidence.prs.some((pr) => pr.merged_at === SINCE), true);
 });
@@ -438,6 +444,7 @@ for (const [fault, selector, reason] of [
   ['compare-count-mismatch', 'tags'],
   ['compare-duplicate', 'tags', /Tag range compare identity mismatch: 3 unique commits, expected 4/],
   ['label-duplicate', 'tags', /PR 101 label inventory contains duplicate names/],
+  ['internal-merge-unselected', 'tags'],
   ['search-incomplete', 'window'],
   ['search-cap', 'window'],
   ['search-count-mismatch', 'window'],

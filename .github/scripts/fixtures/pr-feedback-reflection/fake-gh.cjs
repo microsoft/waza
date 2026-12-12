@@ -286,6 +286,9 @@ if (path.startsWith(`repos/${scenario.repository}/compare/`)) {
     sha: item.sha,
     parents: Array.from({ length: item.parents || 1 }, (_, index) => ({ sha: sha(index + 900) })),
   }));
+  if (fault === 'internal-merge' || fault === 'internal-merge-unselected') {
+    commits.push({ sha: 'e'.repeat(40), parents: [{ sha: sha(910) }, { sha: sha(911) }] });
+  }
   const pages = [{ status: 'ahead', total_commits: commits.length, commits }];
   if (fault === 'compare-duplicate') commits[1] = commits[0];
   if (fault === 'compare-cap' || fault === 'compare-count-mismatch') {
@@ -310,6 +313,11 @@ if (associated) {
       merged_at: scenario.prs[String(number)].mergedAt,
       merge_commit_sha: associated[1],
     }));
+  }
+  if (associated[1] === 'e'.repeat(40)) {
+    pulls = fault === 'internal-merge' ?
+      [{ number: 101, merged_at: scenario.prs['101'].mergedAt, merge_commit_sha: scenario.prs['101'].merge }] :
+      [{ number: 999, merged_at: '2026-01-01T00:00:00.000Z', merge_commit_sha: 'f'.repeat(40) }];
   }
   if (fault === 'open-association' && associated[1] === scenario.compare.commits[0].sha) {
     pulls.unshift({ number: 999, state: 'open', merged_at: null, merge_commit_sha: null });

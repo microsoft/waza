@@ -887,6 +887,7 @@ function selectTagRange(state, repository, selector) {
     complete: true,
   });
   const selected = new Map();
+  const unmatchedMerges = [];
   for (const commit of commits) {
     requireValue(record(commit) && SHA40.test(commit.sha || '') && Array.isArray(commit.parents),
       'Tag range compare commit is incomplete');
@@ -895,6 +896,7 @@ function selectTagRange(state, repository, selector) {
       `repos/${repository}/commits/${commit.sha}/pulls`,
       `associate commit ${commit.sha} with PR`);
     const exact = [];
+    const mergedCandidates = [];
     for (const pr of pagesForCommit) {
       requireValue(record(pr) && Number.isSafeInteger(pr.number) && pr.number > 0 &&
         (pr.merged_at === null || typeof pr.merged_at === 'string'),
@@ -903,6 +905,7 @@ function selectTagRange(state, repository, selector) {
       if (pr.merged_at === null) continue;
       requireValue(SHA40.test(pr.merge_commit_sha || ''),
         `Commit ${commit.sha} merged PR #${pr.number} lacks a merge commit SHA`);
+      mergedCandidates.push(pr.number);
       if (pr.merge_commit_sha === commit.sha) exact.push(pr);
     }
     if (exact.length > 1) {
@@ -915,12 +918,18 @@ function selectTagRange(state, repository, selector) {
     } else if (exact.length === 1) {
       selected.set(exact[0].number, exact[0]);
     } else if (commit.parents.length > 1) {
-      state.evidence.coverage.unresolved_mappings.push({
-        commit_sha: commit.sha,
-        reason: 'merge commit has no exact associated merged PR',
-        pr_numbers: [],
-      });
+      unmatchedMerges.push({ sha: commit.sha, candidates: mergedCandidates });
     }
+  }
+  // A merge made inside a feature branch is associated with its PR, whose merge_commit_sha is the
+  // final PR merge. It is accounted for only when that final merge is itself in the range.
+  for (const merge of unmatchedMerges) {
+    if (merge.candidates.some((number) => selected.has(number))) continue;
+    state.evidence.coverage.unresolved_mappings.push({
+      commit_sha: merge.sha,
+      reason: 'merge commit has no exact associated merged PR',
+      pr_numbers: [...new Set(merge.candidates)].sort((a, b) => a - b),
+    });
   }
   return [...selected.keys()].sort((a, b) => a - b);
 }
@@ -958,8 +967,16 @@ function selectMilestone(state, repository, selector) {
   return [...new Set(numbers)].sort((a, b) => a - b);
 }
 
+function searchSecond(value, round) {
+  const milliseconds = parseTimestamp(value, 'window bound');
+  return new Date(round(milliseconds / 1000) * 1000).toISOString().replace('.000Z', 'Z');
+}
+
 function searchWindow(state, repository, selector) {
-  const query = `repo:${repository} is:pr is:merged merged:>=${selector.since} merged:<${selector.until}`;
+  // Repeated merged: qualifiers do not intersect in GitHub search, so use one inclusive range at
+  // whole-second precision that covers [since, until); exact half-open filtering happens below.
+  const query = `repo:${repository} is:pr is:merged merged:${searchSecond(selector.since, Math.floor)}..` +
+    `${searchSecond(selector.until, Math.ceil)}`;
   const output = parseGhJson(state,
     ['api', '--method', 'GET', '--paginate', '--slurp',
       `search/issues?per_page=${PAGE_SIZE}&q=${encodeURIComponent(query)}`],

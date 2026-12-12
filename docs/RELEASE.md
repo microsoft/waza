@@ -34,9 +34,10 @@ node .github/scripts/pr-feedback-reflection.cjs collect \
   --output evidence.json
 ```
 
-Window mode searches the exact `[since, until)` timestamps and fails closed if
-GitHub search reports more than 1,000 merged PRs; use tag-range or milestone
-selection, or a narrower window, for larger histories.
+Window mode searches one whole-second `merged:` range covering `[since, until)`,
+then keeps only PRs whose exact `merged_at` is inside the half-open window. It
+fails closed if GitHub search reports more than 1,000 merged PRs; use tag-range
+or milestone selection, or a narrower window, for larger histories.
 
 The evidence file has an explicit `coverage` manifest and an `unclassified`
 source inventory. An agent or maintainer must then create the
