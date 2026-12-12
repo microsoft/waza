@@ -63,8 +63,11 @@ function unchangedBrief(prior, brief) {
     BRIEF.exec(prior.comment.body)?.[3] === (briefBlocks(brief).map(n => `#${n}`).join(',') || undefined));
 }
 
+// Only a line that opens with an affirmative declaration counts; passing mentions and negations do not.
+const RELEASE_PREREQUISITE = /^[ \t]*(?:>[ \t]*)*(?:this\s+is\s+a\s+release\s+prerequisite\b|release\s+prerequisite\s*:)/im;
+
 function releasePrerequisite(issue) {
-  return trustedAuthor(issue) && /\brelease\s+prerequisite\b/i.test(issue.body ?? '');
+  return trustedAuthor(issue) && RELEASE_PREREQUISITE.test(issue.body ?? '');
 }
 
 async function pendingDecision(github, number, issueLabels) {

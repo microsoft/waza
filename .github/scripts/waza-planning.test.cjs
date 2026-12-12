@@ -481,6 +481,14 @@ test('an open release prerequisite blocks release readiness even when agent:read
   assert(!blocked.labels.some(label => label.name === 'release:ready'));
   const wrapped = await run([member(1253), member(1281, { body: 'This is a release\r\nprerequisite: v0.42.6 waits for it.' })], [1253, 1281]);
   assert(!wrapped.labels.some(label => label.name === 'release:ready'));
+  const declared = await run([member(1253), member(1281, { body: 'Context first.\n> Release prerequisite: v0.42.6.' })], [1253, 1281]);
+  assert(!declared.labels.some(label => label.name === 'release:ready'));
+  for (const body of ['This is not a release prerequisite.', 'Unlike the release prerequisite in #1281, this can ship later.',
+    'See this is a release prerequisite elsewhere.']) {
+    const mention = await run([member(1253), member(1281, { body })], [1253, 1281]);
+    assert(mention.labels.some(label => label.name === 'release:ready'), body);
+    assert.doesNotMatch(mention.body, /Open release prerequisites/, body);
+  }
   const outsider = await run([member(1253), member(1281, { ...prerequisite, author_association: 'NONE', user: { login: 'drive-by', type: 'User' } })],
     [1253, 1281]);
   assert(outsider.labels.some(label => label.name === 'release:ready'));

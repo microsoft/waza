@@ -172,9 +172,10 @@ inventory is incomplete: emit `report_incomplete` instead of a plan.
    implementation issues, all are ready, and scope was unchanged. Any open
    member without `agent:ready`, including a release prerequisite such as
    registry or publication guidance, keeps the release not ready. An open
-   issue whose trusted body says it is a release prerequisite keeps the
+   issue whose trusted body has a line starting `This is a release
+   prerequisite` or `Release prerequisite:` (optionally quoted) keeps the
    release not ready until it closes, even with `agent:ready` (release
-   lesson L20). Propose
+   lesson L20). Passing mentions or negations do not count. Propose
    removal for scope changes or readiness regressions. Trackers are not
    implementation issues.
 
