@@ -64,6 +64,7 @@ function unchangedBrief(prior, brief) {
 }
 
 // Only a line that opens with an affirmative declaration counts; passing mentions and negations do not.
+const HELD_HEADING = '### Blocked patch candidates (kept out of scope)';
 const RELEASE_PREREQUISITE = /^[ \t]*(?:>[ \t]*)*(?:this\s+is\s+a\s+release\s+prerequisite\b|release\s+prerequisite\s*:)/im;
 
 function releasePrerequisite(issue) {
@@ -362,7 +363,10 @@ async function planRelease(github, context, proposal, enabled) {
     item.release = null;
   }
   const heldLine = h => `- #${h.number} for ${h.version}: patch candidate, blocked on ${h.pending.map(n => `#${n}`).join(', ') || 'an unnamed blocker'}`;
-  const heldSection = list => list.length ? `\n\n### Blocked patch candidates (kept out of scope)\n${list.map(heldLine).join('\n')}` : '';
+  const heldSection = list => list.length ? `\n\n${HELD_HEADING}\n${list.join('\n')}` : '';
+  // A focused pass only re-evaluates its own issue, so it keeps the other held entries from the last full sweep.
+  const priorHeld = body => (body ?? '').split(`${HELD_HEADING}\n`)[1]?.split('\n\n')[0].split('\n')
+    .filter(line => /^- #\d+ for v\d+\.\d+\.\d+: patch candidate, blocked on /.test(line) && !line.startsWith(`- #${focus} `)) ?? [];
   const setLabels = async (issue, next) => {
     const existing = labels(issue);
     const additions = [...new Set(next)].filter(label => !existing.includes(label));
@@ -403,7 +407,7 @@ async function planRelease(github, context, proposal, enabled) {
   }
   if (!enabled) {
     return `Cutover disabled: preflight passed for ${plan.issues.length} issue proposals, ${plan.releases.length} release proposals, ` +
-      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held)}\n\n### Closure candidates (human review)\n` +
+      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}\n\n### Closure candidates (human review)\n` +
       `${plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.'}`;
   }
   for (const { version } of plan.releases) {
@@ -539,7 +543,7 @@ async function planRelease(github, context, proposal, enabled) {
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
     const prerequisiteLines = prerequisites.length ?
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
-    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${heldSection(held.filter(h => h.version === version))}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${heldSection([...(focus ? priorHeld(old?.body) : []), ...held.filter(h => h.version === version).map(heldLine)])}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))))}\n\n${scopeMarker}`;
     const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
@@ -549,7 +553,7 @@ async function planRelease(github, context, proposal, enabled) {
   }
   const closureLines = plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.';
   if (!focus) {
-    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${heldSection(held)}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
+    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${heldSection(held.map(heldLine))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
       ['agent:tracking'], undefined);
   }
   return `Applied Waza planning batch for ${plan.issues.length} issues.\n\n### Closure candidates (human review)\n${closureLines}`;

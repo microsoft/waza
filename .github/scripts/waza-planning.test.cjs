@@ -561,4 +561,12 @@ test('a blocked patch candidate stays in backlog until its named blockers close 
     fullPlan([candidate(), keep(1231)], { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true),
   /#1167 became agent:blocked during planning; rerun the planner/);
   assert(!raced.writes.some(([verb, data]) => verb === 'update' && data.issue_number === 1167 && 'milestone' in data));
+  const member = issue(1253, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone: structuredClone(milestone) });
+  const swept = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [
+    issue(1167, [...readyTags, 'release:backlog', 'agent:blocked']), issue(1231, ['type:feature', 'release:backlog']), member] });
+  await planRelease(swept.github, context('schedule', {}),
+    fullPlan([candidate(), keep(1231), keep(1253)], { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  await planRelease(swept.github, context('workflow_dispatch', { inputs: { issue_number: 1253 } }), fullPlan([keep(1253)]), true);
+  const focused = swept.issues.find(i => i.title === 'Release v0.42.6');
+  assert.match(focused.body, /### Blocked patch candidates \(kept out of scope\)\n- #1167 for v0.42\.6: patch candidate, blocked on #1231/);
 });
