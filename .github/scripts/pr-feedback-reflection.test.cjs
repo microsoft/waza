@@ -11,6 +11,7 @@ const {
   commitCheckEvidence,
   compareSemver,
   followupMarker,
+  fingerprint,
   parseAnalyzeArgs,
   parsePublishArgs,
   publish,
@@ -18,6 +19,7 @@ const {
   selectPreviousTag,
   squashPull,
   stableTag,
+  textRecords,
   validateReflection,
 } = require('./pr-feedback-reflection.cjs');
 
@@ -117,7 +119,7 @@ function fixtureIO() {
       if (endpoint === 'repos/microsoft/waza/issues/9/comments?per_page=100') {
         return json([state.comments.map((comment) => ({ ...comment }))]);
       }
-      if (endpoint.startsWith('repos/microsoft/waza/issues?state=all&sort=created')) {
+      if (endpoint.startsWith('repos/microsoft/waza/issues?state=open&sort=created')) {
         return json([state.issues.map((issue) => ({ ...issue }))]);
       }
       if (endpoint.includes('/issues?state=all&labels=')) {
@@ -437,6 +439,26 @@ test('publisher preserves a human-owned exact-marker tracker comment without pat
   assert.equal(mutations().length, before);
 });
 
+test('follow-up fingerprints are release-independent and PR bodies are not feedback', () => {
+  assert.equal(fingerprint(repository, 'numeric-bounds'), fingerprint(repository, 'numeric-bounds'));
+  assert.notEqual(fingerprint(repository, 'numeric-bounds'), fingerprint(repository, 'workflow-rerun'));
+  assert.equal(fingerprint.length, 2);
+
+  const records = textRecords({
+    url: 'https://github.com/microsoft/waza/pull/7',
+    body: 'Validated on Windows with an overflow control.',
+    author: { login: 'author' },
+    reviewThreads: [{ comments: { nodes: [{
+      body: 'This can overflow on large inputs.',
+      url: 'https://github.com/microsoft/waza/pull/7#discussion_r1',
+      author: { login: 'reviewer' },
+    }] } }],
+    reviews: [],
+    issueComments: [],
+  }, repository);
+  assert.deepEqual(records.map((record) => record.kind), ['review_thread']);
+});
+
 test('workflow contract is release-success, stable-tag, read-first, and write-gated', () => {
   const workflow = fs.readFileSync(path.resolve(__dirname, '../workflows/pr-feedback-reflection.yml'), 'utf8')
     .replace(/\r\n/g, '\n');
@@ -447,7 +469,8 @@ test('workflow contract is release-success, stable-tag, read-first, and write-ga
   assert.match(workflow, /issues: read/);
   assert.match(workflow, /issues: write/);
   assert.match(workflow, /retention-days: 90/);
-  assert.match(workflow, /pr-feedback-reflection-published-/);
+  assert.match(workflow, /pr-feedback-reflection-\$\{\{ needs\.admission\.outputs\.tag \}\}-published-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /vars\.PR_REFLECTION_OPEN_ISSUES/);
   assert.match(workflow, /github\.event_name == 'workflow_run'/);
   assert.match(workflow, /inputs\.open_issues == true/);
   assert.doesNotMatch(workflow, /pull-requests: write|contents: write/);

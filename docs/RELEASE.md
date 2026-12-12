@@ -176,7 +176,8 @@ publication inputs are enabled. Tag admission resolves annotated tags to their
 target commit; release-run admission fails when that target differs from
 `workflow_run.head_sha`.
 
-The analyzer treats every PR body and review comment as untrusted data. It uses
+The analyzer treats every review comment as untrusted data and does not
+classify PR bodies, which are author narrative rather than review feedback. It uses
 the checked-in [taxonomy](../.github/pr-feedback-taxonomy.json), excludes
 Dependabot from recurrence counts, retains coverage for all PRs, records
 failing non-final commit checks, and emits only schema-controlled fields with
@@ -197,12 +198,24 @@ the exact-marker reflection comment on the explicit tracker or the newest
 `release:<tag>` issue when the existing comment proves ownership by the
 `github-actions` app as `github-actions[bot]` under this workflow. Human-owned
 matching markers remain unchanged and are never patched. The publisher does not
-close, reopen, or relabel issues. A manual run can additionally open at most
-three deduplicated follow-ups for recurring patterns with no existing check;
+close, reopen, or relabel issues. A manual run with `open_issues`, or a release
+run when the repository variable `PR_REFLECTION_OPEN_ISSUES` is `true`, can
+additionally open at most three follow-ups for recurring patterns (three or more
+PRs) with no existing check. Follow-ups carry a release-independent fingerprint
+marker, so a pattern that recurs while its issue is open reuses that issue;
 required labels are verified before creation. The publisher rewrites the same
 JSON with its actions and uploads that published form as a 90-day artifact, so
 retries can distinguish `unchanged`, `updated`, `created`, and ownership-skipped
 outcomes.
+
+Retro contract (stable for the release worker):
+
+| Output | Location |
+|---|---|
+| Analysis JSON | artifact `pr-feedback-reflection-<tag>-analysis-<run_attempt>`, file `pr-feedback-reflection.json`, `schema: waza.pr-feedback-reflection/v1` |
+| Published JSON | artifact `pr-feedback-reflection-<tag>-published-<run_attempt>`, same file with `publication` and `actions` filled |
+| Tracker comment | first line `<!-- waza:pr-feedback-reflection:v1 tag=<tag> -->` on the `release:<tag>` issue |
+| Key JSON fields | `coverage`, `patterns[].{id,owner,check,pull_requests,recurring,needs_check}`, `unclassified`, `followups`, `publication` |
 
 Use the summary as the release retro's evidence ledger: review recurring
 patterns, confirm the existing check actually covers the feedback, and assign

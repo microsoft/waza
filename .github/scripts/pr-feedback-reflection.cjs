@@ -111,9 +111,10 @@ function loadTaxonomy(file) {
   });
 }
 
-function fingerprint(repository, tag, patternID) {
+function fingerprint(repository, patternID) {
+  // Release-independent so a pattern that recurs across releases reuses one open issue.
   return crypto.createHash('sha256')
-    .update(`${repository}\0${tag}\0${patternID}`)
+    .update(`${repository}\0${patternID}`)
     .digest('hex')
     .slice(0, 20);
 }
@@ -253,7 +254,7 @@ function textRecords(pr, repository) {
     if (!clean) return;
     records.push({ kind, body: clean, url: safeURL(url, repository), author: author || null });
   };
-  add('pr_body', pr.body, pr.url, pr.author?.login);
+  // PR bodies are author narrative, not review feedback; classifying them inflated counts.
   for (const thread of pr.reviewThreads) {
     const first = thread.comments?.nodes?.[0];
     if (first) add('review_thread', first.body, first.url, first.author?.login);
@@ -387,7 +388,7 @@ function buildReflection(input) {
       left.id.localeCompare(right.id))
     .slice(0, MAX_FOLLOWUPS)
     .map((pattern) => {
-      const id = fingerprint(repository, tag, pattern.id);
+      const id = fingerprint(repository, pattern.id);
       return {
         fingerprint: id,
         pattern_id: pattern.id,
@@ -606,7 +607,7 @@ function validateReflection(reflection) {
       JSON.stringify(followup.pull_requests) === JSON.stringify(pattern.pull_requests) &&
       JSON.stringify(followup.evidence_urls) === JSON.stringify(expectedURLs) &&
       followup.ask === FOLLOWUP_ASK &&
-      followup.fingerprint === fingerprint(reflection.repository, reflection.tag, followup.pattern_id) &&
+      followup.fingerprint === fingerprint(reflection.repository, followup.pattern_id) &&
       /^[a-z0-9-]+$/.test(followup.pattern_id) && Array.isArray(followup.pull_requests) &&
       Array.isArray(followup.evidence_urls) && followup.evidence_urls.length <= 3 &&
       followup.evidence_urls.every((url) => safeURL(url, reflection.repository) === url),
@@ -730,7 +731,7 @@ function publish(options, io = { execFileSync }, environment = process.env) {
 
   if (options.openIssues) {
     const allIssues = restList(io,
-      `repos/${options.repository}/issues?state=all&sort=created&direction=desc&per_page=100`)
+      `repos/${options.repository}/issues?state=open&sort=created&direction=desc&per_page=100`)
       .filter((issue) => !issue.pull_request);
     for (const followup of reflection.followups) {
       const marker = followupMarker(followup.fingerprint);
@@ -882,5 +883,6 @@ module.exports = {
   selectPreviousTag,
   squashPull,
   stableTag,
+  textRecords,
   validateReflection,
 };

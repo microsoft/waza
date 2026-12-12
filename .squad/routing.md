@@ -22,6 +22,7 @@ How to decide who handles what.
 | Developer relations / socialization | Danny | DevRel, demo narratives, adoption journeys, draft announcements/social copy, community feedback |
 | Release media / capture / video exports | Tess | Release media, feature screenshots, screen recordings, promo clips, short-form video, media artifact organization |
 | Release / developer infrastructure | Virgil | CI, scripts, installers, embedded assets, Docker, azd packaging, Pages, dependency/toolchain maintenance |
+| PR feedback mining / post-release reflection | Virgil | `.github/workflows/pr-feedback-reflection.yml`, `.github/pr-feedback-taxonomy.json`, turning recurring review findings into checks |
 | Architecture / Design decisions | Rusty | System design, component architecture, API contracts, large refactors |
 | Code review | Rusty | Selected independent code gate (rule 10), check quality, suggest improvements |
 | Scope & priorities | Rusty | What to build next, trade-offs, epic planning |

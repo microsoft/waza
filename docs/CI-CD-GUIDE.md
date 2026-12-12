@@ -104,7 +104,8 @@ The publisher is gated separately. A post-release run may only create the
 exact-marker tracker comment or update one owned by the `github-actions` app as
 `github-actions[bot]` in this repository's reflection workflow. A human-owned
 matching marker is preserved and reported as skipped, never patched. Opening
-deduplicated follow-up issues requires an explicit manual input, verifies the
+deduplicated follow-up issues requires the manual `open_issues` input or the
+`PR_REFLECTION_OPEN_ISSUES` repository variable set to `true`, verifies the
 required labels, and never closes, reopens, or relabels an issue. Analysis and
 published JSON are distinct 90-day artifacts. A retry reports `unchanged`,
 `updated`, `created`, or an ownership `skipped` rather than duplicating state.

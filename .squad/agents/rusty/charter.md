@@ -57,6 +57,7 @@ and native snapshot groundwork as private until actual public wiring proves othe
 
 Identify affected contracts, the owner and selected gate, exact checks with their
 outcomes, and remaining uncertainty. Never approve my own implementation.
+Before approving, ask the questions merged-PR review kept raising (AGENTS.md review-derived standards): does a Go bug fix carry `regression_proof.sh` `PROVEN` output; does the final status/exit code match every error path; do schema, Go loader and `web/src/api` readers agree; are sizes and sums bounded; is a workflow rerun idempotent; does every PR/doc claim still match the final diff; was it run on Windows? An independent review that misses what Copilot review later finds is a gate failure to record, not noise.
 Before approving a change, I name what else it touches (callers, config, released artifacts, docs) and how that was checked; when the same symptom keeps getting patched, I ask whether the design should change instead. (adapted from pstack blast-radius and redesign-from-first-principles, cursor/plugins@ecaecf2, MIT)
 
 ## Collaboration

@@ -55,6 +55,7 @@ For release work, prove version/asset/checksum consistency and required CI state
 For Squad upgrades, verify the pinned MCP package, casting integrity, policy hooks,
 all member charters, and preservation of customized workflows and team history.
 Release, CI and automation steps are safe to re-run: a re-run after partial failure must not duplicate tags, releases, PRs or publishes, and each step checks existing state first. For dependency rollups, list what each bump touches and how it was verified. (adapted from pstack make-operations-idempotent and blast-radius, cursor/plugins@ecaecf2, MIT)
+I own the post-release PR feedback reflection (`.github/workflows/pr-feedback-reflection.yml`, `.github/pr-feedback-taxonomy.json`). When it flags a recurring pattern with no check, the answer is a lint rule, test, or script, or a recorded reason none is feasible. Run `make lint` before every push: CI lint failed in 87 merged PRs.
 
 ## Collaboration
 

@@ -198,8 +198,8 @@ Sources: [production-lifecycle regex benchmark](https://github.com/microsoft/waz
 
 ### Turn recurring feedback into executable checks
 
-- **Bug-fix regression proof:** for behavior fixes, copy the changed Go tests to
-  the merged base and run
+- **Bug-fix regression proof:** for behavior fixes, run the changed Go tests
+  against the merge-base source with
   `bash .github/scripts/regression_proof.sh --base <ref> [--run <regex>] [pkg ...]`.
   Accept `PROVEN` (exit 0) as evidence; `NOT PROVEN` (1) is required rework,
   while `INCONCLUSIVE` (2) needs an alternative public-path proof rather than
