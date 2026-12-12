@@ -515,3 +515,58 @@ test('omitted release or priority keeps the issue, and invalid proposals name th
   await reject(fullPlan([keep(42)], { briefs: [{ number: 42, question: 'Which?', options: ['First', 'Second'], recommendation: 'A', blocks: [42, 43] }] }),
     /Invalid decision brief #42: blocks must not include the deciding issue\./);
 });
+
+test('a blocked patch candidate stays in backlog until its named blockers close (L21)', async () => {
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const candidate = (extra = {}) => ({ ...keep(1167), release: 'v0.42.6', evidence: 'P1 regression on v0.42.5.', blocked_on: [1231], ...extra });
+  const run = async (upstreamState, item, enabled = true) => {
+    const f = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [
+      issue(1167, [...readyTags, 'release:backlog', 'agent:blocked']),
+      issue(1231, ['type:feature', 'release:backlog'], upstreamState === 'closed' ? { state: 'closed', state_reason: 'completed' } : {}),
+    ] });
+    const items = upstreamState === 'closed' ? [item] : [item, keep(1231)];
+    const out = await planRelease(f.github, context('schedule', {}), fullPlan(items, { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), enabled);
+    const target = f.issues.find(i => i.number === 1167);
+    const tracker = f.issues.find(i => i.title === 'Release v0.42.6');
+    return { out, target, tracker, f };
+  };
+  const held = await run('open', candidate());
+  assert.equal(held.target.milestone ?? null, null);
+  assert(held.target.labels.some(l => l.name === 'release:backlog'));
+  assert(!held.target.labels.some(l => l.name === 'release:v0.42.6'));
+  assert(!held.f.writes.some(([verb, data]) => verb === 'update' && data.issue_number === 1167 && 'milestone' in data));
+  assert.match(held.tracker.body, /### Blocked patch candidates \(kept out of scope\)\n- #1167 for v0.42\.6: patch candidate, blocked on #1231/);
+  assert.doesNotMatch(held.tracker.body, /### Implementation \(\d+\/\d+ ready\)\n- #1167/);
+  const unnamed = await run('open', candidate({ blocked_on: undefined }));
+  assert.equal(unnamed.target.milestone ?? null, null);
+  assert.match(unnamed.tracker.body, /#1167 for v0.42\.6: patch candidate, blocked on an unnamed blocker/);
+  const preview = await run('open', candidate(), false);
+  assert.match(preview.out, /#1167 for v0.42\.6: patch candidate, blocked on #1231/);
+  assert.deepEqual(preview.f.writes, []);
+  const eligible = await run('closed', candidate());
+  assert.equal(eligible.target.milestone?.title, 'v0.42.6');
+  assert(eligible.target.labels.some(l => l.name === 'release:v0.42.6'));
+  assert(!eligible.target.labels.some(l => l.name === 'release:backlog'));
+  assert.doesNotMatch(eligible.tracker.body, /Blocked patch candidates/);
+  assert.match(eligible.tracker.body, /- #1167/);
+  const raced = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [
+    issue(1167, [...readyTags, 'release:backlog']), issue(1231, ['type:feature', 'release:backlog'])] });
+  const list = raced.github.rest.issues.listForRepo;
+  raced.github.rest.issues.listForRepo = async input => {
+    const snapshot = await list(input);
+    raced.issues.find(i => i.number === 1167).labels.push({ name: 'agent:blocked' });
+    return snapshot;
+  };
+  await assert.rejects(planRelease(raced.github, context('schedule', {}),
+    fullPlan([candidate(), keep(1231)], { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true),
+  /#1167 became agent:blocked during planning; rerun the planner/);
+  assert(!raced.writes.some(([verb, data]) => verb === 'update' && data.issue_number === 1167 && 'milestone' in data));
+  const member = issue(1253, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone: structuredClone(milestone) });
+  const swept = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [
+    issue(1167, [...readyTags, 'release:backlog', 'agent:blocked']), issue(1231, ['type:feature', 'release:backlog']), member] });
+  await planRelease(swept.github, context('schedule', {}),
+    fullPlan([candidate(), keep(1231), keep(1253)], { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  await planRelease(swept.github, context('workflow_dispatch', { inputs: { issue_number: 1253 } }), fullPlan([keep(1253)]), true);
+  const focused = swept.issues.find(i => i.title === 'Release v0.42.6');
+  assert.match(focused.body, /### Blocked patch candidates \(kept out of scope\)\n- #1167 for v0.42\.6: patch candidate, blocked on #1231/);
+});
