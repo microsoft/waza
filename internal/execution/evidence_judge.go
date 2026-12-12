@@ -95,7 +95,7 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	no := false
 	client := e.newClient(&copilot.ClientOptions{
 		Runtime: copilot.SpawnedStdioConnection{
-			Path: cli, Env: dirs.environment(), WorkingDirectory: dirs.work, BaseDirectory: dirs.base,
+			Path: cli, Env: evidenceJudgeRuntimeEnv(dirs, token), WorkingDirectory: dirs.work, BaseDirectory: dirs.base,
 		},
 		Mode:          copilot.ModeEmpty,
 		Observability: copilot.ClientObservabilityOptions{LogLevel: "error"},
@@ -515,6 +515,22 @@ func (s *evidenceJudgeState) validateEventLocked(event copilot.SessionEvent) {
 	}
 }
 
+// evidenceJudgeRuntimeEnv adds the GitHub host to a hosted-token runtime. The
+// runtime reads COPILOT_GH_HOST, then GH_HOST; without them a GitHub
+// Enterprise token is sent to github.com and rejected.
+func evidenceJudgeRuntimeEnv(dirs *evidenceJudgeDirs, token string) []string {
+	env := dirs.environment()
+	if token == "" {
+		return env
+	}
+	for _, name := range []string{"COPILOT_GH_HOST", "GH_HOST"} {
+		if value := os.Getenv(name); value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
 // evidenceJudgeServerToolsUsed reports whether an assistant message carries a
 // server-side tool payload. The runtime can tag an ordinary message with only
 // its model provider; that tag records no server-tool use.
@@ -544,12 +560,25 @@ func evidenceJudgeBoundedContext(ctx context.Context, forceStop func(), operatio
 	}
 }
 
+// evidenceJudgeCLIEnv lets an actor keep a pinned COPILOT_CLI_PATH while the
+// judge runs on the embedded runtime. "embedded" is its only supported value.
+const evidenceJudgeCLIEnv = "WAZA_EVIDENCE_JUDGE_CLI"
+
+var evidenceJudgeEmbedded = evidenceJudgeEmbeddedPath
+
 // evidenceJudgeCLIPath never delegates runtime resolution to PATH. Explicit
 // overrides are native executables of the pinned, isolation-probed release.
 func evidenceJudgeCLIPath(_ context.Context, _ *evidenceJudgeDirs) (string, error) {
+	switch selection := os.Getenv(evidenceJudgeCLIEnv); selection {
+	case "":
+	case "embedded":
+		return evidenceJudgeEmbedded()
+	default:
+		return "", fmt.Errorf("%s supports only \"embedded\"", evidenceJudgeCLIEnv)
+	}
 	path := os.Getenv("COPILOT_CLI_PATH")
 	if path == "" {
-		return evidenceJudgeEmbeddedPath()
+		return evidenceJudgeEmbedded()
 	}
 	if !filepath.IsAbs(path) || strings.EqualFold(filepath.Ext(path), ".js") {
 		return "", errors.New("evidence judge COPILOT_CLI_PATH must be an absolute native executable; PATH and JavaScript launchers are unsupported")
@@ -561,13 +590,13 @@ func evidenceJudgeCLIPath(_ context.Context, _ *evidenceJudgeDirs) (string, erro
 	// The embedded headless entrypoint does not implement --version, and an
 	// arbitrary CLI version string does not prove the loaded native runtime.
 	// Admit overrides only when they identify the exact tested installation.
-	pinned, err := evidenceJudgeEmbeddedPath()
+	pinned, err := evidenceJudgeEmbedded()
 	if err != nil {
 		return "", err
 	}
 	pinnedInfo, err := os.Stat(pinned)
 	if err != nil || !os.SameFile(info, pinnedInfo) {
-		return "", errors.New("evidence judge COPILOT_CLI_PATH override is unsupported; use the pinned embedded runtime executable")
+		return "", errors.New("evidence judge COPILOT_CLI_PATH override is unsupported; use the pinned embedded runtime executable, or set WAZA_EVIDENCE_JUDGE_CLI=embedded")
 	}
 	return path, nil
 }

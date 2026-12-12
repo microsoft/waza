@@ -107,8 +107,12 @@ narrow verified file-only regrading operation, and
 
 Result writer `1.7` adds optional `runs[].judge_evidence` and
 `runs[].prompt_judging`, plus separate current-invocation `regrade_usage.sessions`.
-The bundle has its own strict version `1.0` and embedded
-[`judge-evidence-1.0.schema.json`](https://github.com/microsoft/waza/blob/main/schemas/judge-evidence-1.0.schema.json).
+The bundle has its own strict version. Current writers emit `1.2`
+([`judge-evidence-1.2.schema.json`](https://github.com/microsoft/waza/blob/main/schemas/judge-evidence-1.2.schema.json)),
+or `1.3` with fixture declarations, in which messages and tool events share one
+`sequence`. Readers still admit `1.0`
+([`judge-evidence-1.0.schema.json`](https://github.com/microsoft/waza/blob/main/schemas/judge-evidence-1.0.schema.json))
+and `1.1`, whose tool events are numbered on their own.
 It is not an evidence-manifest document variant. Presence-bearing sections retain
 captured empty values versus unavailable/null items, full origin, source mode,
 fixed limits, redaction and integrity metadata. Readers retain legacy defaults.
@@ -121,8 +125,10 @@ with exact slash-relative `files` and `evaluator_only` arrays, plus optional
 fix #898, not in published v0.41.0). That array
 permits at most 64 unique 3–128 byte ASCII identifiers; exact whole-token matches
 only, never pattern, email-shape or field-name exemptions. Explicit declarations
-write judge bundle `1.1` with counts in `fixture_literals`, not the declarations.
-The historical `1.0` profile is unchanged when the option is absent.
+write judge bundle `1.3` with counts in `fixture_literals`, not the declarations.
+The optional boolean `truncate_tool_results` lets that grader judge a bundle whose
+largest tool results were shortened to fit the 256 KiB limit; the `tool_events`
+section is then `incomplete` with reason `truncated`.
 See [fixture privacy](/waza/guides/graders/#evaluator-controlled-non-secret-fixtures).
 `{}` opts into core
 recorded evidence; null/wrong types, duplicate paths, traversal and glob paths are

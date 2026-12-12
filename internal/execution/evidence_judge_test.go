@@ -704,6 +704,48 @@ func TestEvidenceJudgeHostedAuthUsesOnlyExplicitCredential(t *testing.T) {
 	require.Nil(t, resp.Usage.AICredits, "unobserved credits must not be synthesized")
 }
 
+func TestEvidenceJudgeForwardsGitHubHostOnlyWithHostedToken(t *testing.T) {
+	for _, test := range []struct {
+		name, copilotHost, ghHost string
+		provider                  bool
+		want                      []string
+	}{
+		{name: "copilot host", copilotHost: "example.ghe.com", want: []string{"COPILOT_GH_HOST=example.ghe.com"}},
+		{name: "gh host", ghHost: "example.ghe.com", want: []string{"GH_HOST=example.ghe.com"}},
+		{name: "both", copilotHost: "copilot.ghe.com", ghHost: "server.example", want: []string{"COPILOT_GH_HOST=copilot.ghe.com", "GH_HOST=server.example"}},
+		{name: "unset"},
+		{name: "custom provider", copilotHost: "example.ghe.com", ghHost: "example.ghe.com", provider: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			clearCustomProviderEnv(t)
+			t.Setenv("COPILOT_GITHUB_TOKEN", "synthetic-explicit-token")
+			if test.provider {
+				evidenceJudgeTestProvider(t)
+			}
+			t.Setenv("COPILOT_GH_HOST", test.copilotHost)
+			t.Setenv("GH_HOST", test.ghHost)
+			plan := evidenceJudgeTestPlan{
+				options: func(options *copilot.ClientOptions) {
+					var hosts []string
+					for _, entry := range spawnedRuntime(t, options).Env {
+						if strings.HasPrefix(entry, "COPILOT_GH_HOST=") || strings.HasPrefix(entry, "GH_HOST=") {
+							hosts = append(hosts, entry)
+						}
+					}
+					require.Equal(t, test.want, hosts)
+				},
+			}
+			if !test.provider {
+				plan.catalog = []copilot.Model{reasoningModel("test-model", "low")}
+			}
+			executor, _ := evidenceJudgeTestExecutor(t, plan)
+			resp, err := executor.Execute(t.Context(), evidenceJudgeTestRequest())
+			require.NoError(t, err)
+			require.True(t, resp.Success)
+		})
+	}
+}
+
 func TestEvidenceJudgeFinalSnapshotsPreserveUnknownAndRecordedZero(t *testing.T) {
 	evidenceJudgeTestProvider(t)
 	for _, test := range []struct {

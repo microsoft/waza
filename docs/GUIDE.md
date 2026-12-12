@@ -1634,7 +1634,13 @@ optional exact `files` and reviewed `evaluator_only` exclusions. The fresh judge
 has neither the actor session nor its live workspace. Omission preserves legacy
 behavior; checkpoint, pairwise, continuation and `--evidence-snapshot` combinations
 are rejected. This requires the current implementation, not an older CLI that
-does not implement evidence context.
+does not implement evidence context. Messages and tool events share one
+`sequence` in the frozen bundle. Set `truncate_tool_results: true` to judge runs
+whose largest tool results must be shortened to fit the 256 KiB bundle limit.
+`waza run --skip-graders` still records the bundle for a later `waza grade`.
+Set `WAZA_EVIDENCE_JUDGE_CLI=embedded` to keep an actor on a pinned
+`COPILOT_CLI_PATH` while the judge uses the embedded runtime; `COPILOT_GH_HOST`
+and `GH_HOST` reach the judge with a hosted token.
 Pairwise prompt grading runs the skills-disabled baseline first and compares the
 final attempt for each matching task/trial. All selected task IDs must
 be unique when pairwise grading is enabled. A final baseline attempt that fails

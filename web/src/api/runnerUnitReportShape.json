@@ -311,6 +311,11 @@
           "name": "non_secret_literals",
           "type": "ptr:slice:string",
           "omitempty": true
+        },
+        {
+          "name": "truncate_tool_results",
+          "type": "bool",
+          "omitempty": true
         }
       ]
     },

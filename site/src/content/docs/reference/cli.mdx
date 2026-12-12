@@ -2870,6 +2870,8 @@ A newer version of waza is available: v0.24.0 → v0.28.0. Run: curl -fsSL ... |
 | `WAZA_CACHE` | Cache directory (default: `.waza-cache`) |
 | `WAZA_NO_UPDATE_CHECK` | Set to `1` to disable automatic version check |
 | `WAZA_TELEMETRY_OPTOUT` | Set to `1` or `true` to disable product usage telemetry |
+| `WAZA_EVIDENCE_JUDGE_CLI` | Set to `embedded` so `evidence_context` judges use Waza's embedded runtime and ignore `COPILOT_CLI_PATH`, letting the actor keep a pinned CLI. `embedded` is the only accepted value. |
+| `COPILOT_GH_HOST` / `GH_HOST` | GitHub host for a hosted token. Also passed to `evidence_context` judges, so GitHub Enterprise Cloud tokens work. |
 
 OpenTelemetry export is configured with the `waza run --otel-*` flags. v0.38.0 does not read `WAZA_OTEL_*` environment variables.
 

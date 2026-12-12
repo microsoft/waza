@@ -328,6 +328,24 @@ promised stable across runs.
 - Scenario evals reject unknown eval/config fields and future minor versions. Old executables reject major `2` before execution.
 - Scenario result caching is bypassed with a notice until external dependencies can be completely fingerprinted.
 
+### Ordered and truncatable judge evidence
+
+Requires a build containing this change; not in a published release.
+
+- New judge bundles are version `1.2` (`1.3` with fixture declarations). Their
+  `messages[]` carry a required `sequence` shared with `tool_events[]`, so the
+  order of messages and tool calls is preserved. Readers still admit `1.0` and
+  `1.1`, whose tool events keep their own 1..N numbering and whose messages have
+  no `sequence`.
+- Final eval/task prompt graders may set the boolean
+  `evidence_context.truncate_tool_results`. When a grader opts in and the bundle
+  would exceed 256 KiB, the largest tool results are shortened with an explicit
+  marker and `tool_events` is recorded as `completeness: incomplete`,
+  `reason: truncated`. Graders without the option reject that bundle. Omission,
+  `false` and the historical capture behavior are unchanged; null is invalid.
+- `waza run --skip-graders` records the frozen bundle for evidence tasks. A run
+  whose grader errors keeps `skill_invocations` for regrading.
+
 ### Frozen judge fixture declarations (#898)
 
 Requires a build containing fix #898; not in published v0.41.0.

@@ -1442,6 +1442,10 @@
           "type": "array", "maxItems": 64, "uniqueItems": true,
           "description": "Evaluator-authored non-secret fixture identifiers only. Exact whole-token preservation; never derive from actor/tool output or list real credentials.",
           "items": {"type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._%+@-]{1,126}[A-Za-z0-9]$"}
+        },
+        "truncate_tool_results": {
+          "type": "boolean",
+          "description": "Allow judging a bundle whose largest tool results were shortened, with explicit markers, to fit the 256 KiB evidence limit. Omitted or false rejects shortened evidence."
         }
       }
     },

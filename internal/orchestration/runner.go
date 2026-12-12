@@ -1712,6 +1712,10 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			if run.FinalOutput == "" {
 				run.FinalOutput = resp.FinalOutput
 			}
+			// Keep execution facts on grader errors so the run can be regraded.
+			if run.SkillInvocations == nil {
+				run.SkillInvocations = buildSkillInvocations(resp.SkillInvocations)
+			}
 		}
 		run.DependencyModes = configuredDependencyModes(req, models.EffectiveMCPMocks(r.cfg.Spec(), tc))
 		if req != nil && req.UserInput != nil {
@@ -1942,7 +1946,9 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			}
 		}
 	}
-	if resp.WorkspaceCaptureError == "" && !r.skipGraders && models.UsesJudgeEvidence(r.cfg.Spec().Graders, tc) {
+	// Record the frozen bundle even when grading is skipped, so a later
+	// `waza grade` can judge this run.
+	if resp.WorkspaceCaptureError == "" && models.UsesJudgeEvidence(r.cfg.Spec().Graders, tc) {
 		selection, selectionErr := judgeevidence.Selection(r.cfg.Spec().Graders, tc)
 		if selectionErr != nil {
 			return returnWithArtifacts(models.RunResult{RunNumber: runNum, Prompt: req.Message,
@@ -2487,7 +2493,7 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 		capturePaths = workspaceCapturePaths(spec.Graders, tc)
 	}
 	var captureJudgeFiles func(string) *models.JudgeFileCapture
-	if !r.skipGraders && models.UsesJudgeEvidence(spec.Graders, tc) {
+	if models.UsesJudgeEvidence(spec.Graders, tc) {
 		selection, err := judgeevidence.Selection(spec.Graders, tc)
 		if err != nil {
 			return nil, err
