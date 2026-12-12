@@ -489,3 +489,22 @@ dependencies, new agents, or roster changes. The weekly independent review
 automation keeps its own evidence gate. The 2026-12-08 gated run filed three
 reproduced issues (#1252, #1253, #1254); the ungated 2026-12-05 run filed
 #1225-#1228 without reproduction.
+
+## 2026-12-11: Recurring review feedback becomes checks, reflected every release
+
+**Status:** Active
+**Source:** Merged-PR feedback analysis requested by Shayne (microsoft/waza 672
+PRs and 2,326 review threads; spboyer/waza-telemetry 16 PRs with no review threads).
+
+Go bug fixes carry `bash .github/scripts/regression_proof.sh` output; `PROVEN`
+is the evidence and `NOT PROVEN` means the regression test is vacuous. This was
+the fastest-growing finding (12 PRs before the 2026-10-15 standards, 35 after).
+`make lint` runs before every push (CI lint failed in 87 merged PRs).
+
+After each stable release, `.github/workflows/pr-feedback-reflection.yml` mines
+that release's PR feedback with `.github/pr-feedback-taxonomy.json`, upserts one
+`<!-- waza:pr-feedback-reflection:v1 tag=<tag> -->` comment on the
+`release:<tag>` tracker, uploads `waza.pr-feedback-reflection/v1` JSON as
+`pr-feedback-reflection-<tag>-analysis-<run_attempt>`, and opens deduplicated
+follow-ups only when enabled. It never closes issues. Virgil owns it; the
+release retro reads it.

@@ -85,6 +85,31 @@ actual workflow sources. Shard and lint failure-handling checks use
 `bash .github/scripts/go_remaining_shard_test.sh`, and
 `bash .github/scripts/lint_test.sh`.
 
+### Release-feedback learning loop
+
+Every successful stable release runs the read-only reflection job from
+[`pr-feedback-reflection.yml`](../.github/workflows/pr-feedback-reflection.yml).
+It resolves lightweight tags directly and annotated tags to their target commit
+before matching the release workflow's source SHA. It then compares the admitted
+release tag with the greatest lower stable semantic version, paginates the
+compare, PR threads, reviews, comments, and commit check evidence, and classifies
+only through the checked-in taxonomy. Dependabot is excluded from recurrence
+counts but remains in coverage. Missing or incomplete status rollups make the
+aggregate failing-commit measure explicitly unavailable instead of zero, with
+separate missing and incomplete counts. Untrusted bodies are never executed;
+output retains only approved URLs, PR numbers, pattern IDs, metadata, and
+excerpts bounded to 160 characters.
+
+The publisher is gated separately. A post-release run may only create the
+exact-marker tracker comment or update one owned by the `github-actions` app as
+`github-actions[bot]` in this repository's reflection workflow. A human-owned
+matching marker is preserved and reported as skipped, never patched. Opening
+deduplicated follow-up issues requires the manual `open_issues` input or the
+`PR_REFLECTION_OPEN_ISSUES` repository variable set to `true`, verifies the
+required labels, and never closes, reopens, or relabels an issue. Analysis and
+published JSON are distinct 90-day artifacts. A retry reports `unchanged`,
+`updated`, `created`, or an ownership `skipped` rather than duplicating state.
+
 ### Full-tree lint and shrinking complexity debt
 
 `bash .github/scripts/lint.sh` validates the checksum-pinned v2.10.1 schema,

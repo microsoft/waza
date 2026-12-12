@@ -1,0 +1,242 @@
+name: PR feedback reflection
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag to analyze (vX.Y.Z)
+        required: true
+        type: string
+      previous_tag:
+        description: Optional prior stable tag
+        required: false
+        type: string
+        default: ''
+      tracker:
+        description: Optional release tracker issue number
+        required: false
+        type: string
+        default: ''
+      post_comment:
+        description: Upsert the exact-marker comment on the tracker
+        required: false
+        type: boolean
+        default: false
+      open_issues:
+        description: Open deduplicated follow-up issues for recurring unchecked patterns
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-feedback-reflection-${{ github.event.workflow_run.head_branch || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  admission:
+    name: Admit stable release
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      previous_tag: ${{ inputs.previous_tag || '' }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Admit stable tag and release source
+        id: tag
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_TAG: ${{ inputs.tag || '' }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch || '' }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || '' }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            tag="$MANUAL_TAG"
+          else
+            tag="$RUN_TAG"
+          fi
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            printf '::error::Release reflection requires a stable vX.Y.Z tag: %s\n' "$tag" >&2
+            exit 1
+          fi
+          read -r object_type actual_sha < <(
+            gh api "repos/$REPOSITORY/git/ref/tags/$tag" \
+              --jq '.object | "\(.type) \(.sha)"'
+          )
+          tag_depth=0
+          while [ "$object_type" = tag ]; do
+            tag_depth=$((tag_depth + 1))
+            if [ "$tag_depth" -gt 10 ]; then
+              echo "::error::Release tag exceeds the annotated-tag resolution limit" >&2
+              exit 1
+            fi
+            read -r object_type actual_sha < <(
+              gh api "repos/$REPOSITORY/git/tags/$actual_sha" \
+                --jq '.object | "\(.type) \(.sha)"'
+            )
+          done
+          if [ "$object_type" != commit ] || [[ ! "$actual_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Release tag does not resolve to a commit SHA" >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" != workflow_dispatch ]; then
+            if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Release source SHA is unavailable" >&2
+              exit 1
+            fi
+            if [ "$actual_sha" != "$SOURCE_SHA" ]; then
+              echo "::error::Release tag commit differs from the release workflow head SHA" >&2
+              exit 1
+            fi
+          fi
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+  analyze:
+    name: Analyze merged PR feedback
+    needs: [admission]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      # A failed-job rerun of publish has a newer run_attempt than the analysis it reuses.
+      artifact: ${{ steps.artifact.outputs.name }}
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Checkout reflection tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Analyze paginated release feedback
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REFLECTION_REPOSITORY: ${{ github.repository }}
+          REFLECTION_TAG: ${{ needs.admission.outputs.tag }}
+          PREVIOUS_TAG: ${{ needs.admission.outputs.previous_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(
+            analyze
+            --repo "$REFLECTION_REPOSITORY"
+            --tag "$REFLECTION_TAG"
+            --taxonomy .github/pr-feedback-taxonomy.json
+            --out "$RUNNER_TEMP/pr-feedback-reflection.json"
+          )
+          if [ -n "$PREVIOUS_TAG" ]; then
+            args+=(--previous-tag "$PREVIOUS_TAG")
+          fi
+          node .github/scripts/pr-feedback-reflection.cjs "${args[@]}"
+      - name: Publish the bounded reflection summary
+        run: |
+          node - "$RUNNER_TEMP/pr-feedback-reflection.json" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
+          const fs = require('node:fs');
+          const value = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (value.schema !== 'waza.pr-feedback-reflection/v1') throw new Error('Unexpected reflection schema');
+          process.stdout.write(value.markdown);
+          NODE
+      - name: Name analysis artifact
+        id: artifact
+        env:
+          REFLECTION_TAG: ${{ needs.admission.outputs.tag }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: printf 'name=pr-feedback-reflection-%s-analysis-%s\n' "$REFLECTION_TAG" "$RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Upload analysis
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/pr-feedback-reflection.json
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    name: Publish gated reflection
+    needs: [admission, analyze]
+    # Follow-up fingerprints span releases, so publications serialize across tags.
+    concurrency:
+      group: pr-feedback-reflection-publish
+      cancel-in-progress: false
+    if: >-
+      github.event_name == 'workflow_run' ||
+      inputs.post_comment == true ||
+      inputs.open_issues == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Checkout reflection tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Download analysis
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.analyze.outputs.artifact }}
+          path: ${{ runner.temp }}/reflection
+      - name: Publish exact-marker comment and gated issues
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REFLECTION_REPOSITORY: ${{ github.repository }}
+          TRACKER: ${{ inputs.tracker || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          POST_COMMENT: ${{ inputs.post_comment || false }}
+          OPEN_ISSUES: ${{ inputs.open_issues || false }}
+          OPEN_ISSUES_ON_RELEASE: ${{ vars.PR_REFLECTION_OPEN_ISSUES || 'false' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(
+            publish
+            --reflection "$RUNNER_TEMP/reflection/pr-feedback-reflection.json"
+            --repo "$REFLECTION_REPOSITORY"
+          )
+          if [ -n "$TRACKER" ]; then
+            args+=(--tracker "$TRACKER")
+          fi
+          if [ "$EVENT_NAME" = workflow_run ] || [ "$POST_COMMENT" = true ]; then
+            args+=(--post-comment)
+          fi
+          if { [ "$EVENT_NAME" = workflow_dispatch ] && [ "$OPEN_ISSUES" = true ]; } ||
+             { [ "$EVENT_NAME" = workflow_run ] && [ "$OPEN_ISSUES_ON_RELEASE" = true ]; }; then
+            args+=(--open-issues)
+          fi
+          node .github/scripts/pr-feedback-reflection.cjs "${args[@]}"
+      - name: Upload published reflection
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-feedback-reflection-${{ needs.admission.outputs.tag }}-published-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reflection/pr-feedback-reflection.json
+          if-no-files-found: error
+          retention-days: 90

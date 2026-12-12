@@ -143,6 +143,15 @@ test('actual API/model/schema and container paths select production consumers; u
   for (const file of ['.github/scripts/waza-planning.cjs', '.github/scripts/waza-planning.test.cjs']) {
     assert.equal(applicability([file]).tools, true, file);
   }
+  for (const file of [
+    '.github/pr-feedback-taxonomy.json',
+    '.github/scripts/pr-feedback-reflection.cjs',
+    '.github/scripts/pr-feedback-reflection.test.cjs',
+    '.github/scripts/regression_proof.sh',
+    '.github/scripts/regression_proof_test.sh',
+  ]) {
+    assert.equal(applicability([file]).tools, true, file);
+  }
   assert.equal(applicability(['.github/scripts/waza-planner.cjs']).tools, false);
   for (const file of ['.github/agents/squad.agent.md', '.github/PR_REQUIREMENTS.md', '.gitattributes']) {
     assert.equal(fs.existsSync(path.resolve(__dirname, '../..', file)), true, file);
@@ -384,6 +393,19 @@ test('site completeness requires the standard browser report and test outcome', 
   assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, false);
   site.steps.tests.outcome = 'success';
   site.browser_reports.browser = browser('site assertion', 'failed');
+  assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, false);
+});
+
+test('tools completeness requires both reflection regression controls', () => {
+  for (const unit of ['linux', 'windows']) {
+    assert.equal(contracts.tools.units[unit].includes('tests'), true);
+    assert.equal(contracts.tools.units[unit].includes('regression_proof'), true);
+  }
+  const control = fixture(['.github/pr-feedback-taxonomy.json']);
+  const receipt = control.receipts.find((candidate) =>
+    candidate.family === 'tools' && candidate.unit === 'linux');
+  assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, true);
+  receipt.steps.regression_proof = { outcome: 'skipped', conclusion: 'skipped' };
   assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, false);
 });
 

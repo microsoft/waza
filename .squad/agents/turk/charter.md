@@ -56,6 +56,7 @@
 ## Completion Evidence
 
 Any score, benchmark, or performance number I report states how it was measured (command, inputs, sample size, environment), the baseline it is compared against, and why it moved. Numbers without that are labeled unexplained. (adapted from pstack explain-the-number and benchmark-checklist, cursor/plugins@ecaecf2, MIT)
+Numeric bounds are mine: sums, counts, sizes and conversions at a contract boundary get tests at the maximum, one above it, and empty/negative controls. Review findings on overflow and limits rose from 6 PRs to 21 after the October standards.
 
 ## Collaboration
 

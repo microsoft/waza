@@ -54,6 +54,7 @@
 Format changed Go files, run affected package tests and the applicable compatibility
 checks in `docs/COMPATIBILITY.md`, and report exact commands/outcomes. Ensure embedded
 dashboard assets exist before compiling; do not accidentally commit generated asset references.
+A wire-contract change updates the schema, Go loader/writer and the `web/src/api` TypeScript readers together, with a test per consumer. Every error path ends in a status and exit code that agree with it. Both recurred after the October standards (analysis 2026-12-11).
 
 ## Collaboration
 

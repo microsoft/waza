@@ -56,6 +56,7 @@ Dashboard changes require `cd web && npx playwright test --project=chromium`.
 Report skipped/live-only coverage honestly; a mock pass is not evidence of live quality.
 Any score, benchmark, or performance number I report states how it was measured (command, inputs, sample size, environment), the baseline it is compared against, and why it moved. Numbers without that are labeled unexplained. (adapted from pstack explain-the-number and benchmark-checklist, cursor/plugins@ecaecf2, MIT)
 Tests assert observable behavior through public interfaces, not internals; a regression fix includes a test that fails before the fix and passes after. (adapted from pstack test-behavior-not-implementation, cursor/plugins@ecaecf2, MIT)
+For Go bug fixes, attach `bash .github/scripts/regression_proof.sh` output: `PROVEN` (exit 0) is the evidence; `NOT PROVEN` means the test is vacuous and must be rewritten. Merged-PR feedback showed this finding in 35 PRs after it was written as prose (analysis 2026-12-11).
 
 ## Collaboration
 

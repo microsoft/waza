@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+script="$root/.github/scripts/regression_proof.sh"
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+export GOPROXY=off GOSUMDB=off
+
+# Each fixture is a fresh repo whose base has Value() == 1 and an existing test.
+new_repo() {
+  local repo=$1
+  mkdir -p "$repo/calc/testdata"
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.name fixture
+  git -C "$repo" config user.email fixture@example.invalid
+  git -C "$repo" config core.autocrlf false
+  printf 'module example.invalid/proof\n\ngo 1.26\n' > "$repo/go.mod"
+  printf 'package calc\n\nfunc Value() int { return 1 }\n' > "$repo/calc/calc.go"
+  printf 'package calc\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) {}\n' > "$repo/calc/calc_test.go"
+  printf 'base\n' > "$repo/calc/testdata/want.txt"
+  git -C "$repo" add .
+  git -C "$repo" commit -qm base
+  git -C "$repo" checkout -qb change
+}
+
+commit_change() {
+  git -C "$1" add .
+  git -C "$1" commit -qm change
+}
+
+expect() {
+  local want=$1 label=$2 repo=$3
+  shift 3
+  local got=0
+  (cd "$repo" && bash "$script" --base main "$@") >"$scratch/out" 2>&1 || got=$?
+  if [ "$got" -ne "$want" ]; then
+    cat "$scratch/out" >&2
+    printf 'FAIL %s: expected exit %s, got %s\n' "$label" "$want" "$got" >&2
+    exit 1
+  fi
+  printf 'ok %s (exit %s)\n' "$label" "$got"
+}
+
+# A fix whose test reads changed testdata fails on the base: proven.
+repo="$scratch/proven"
+new_repo "$repo"
+printf 'package calc\n\nfunc Value() int { return 2 }\n' > "$repo/calc/calc.go"
+printf 'fixed\n' > "$repo/calc/testdata/want.txt"
+cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestValueFixed(t *testing.T) {
+	data, err := os.ReadFile("testdata/want.txt")
+	if err != nil || strings.TrimSpace(string(data)) != "fixed" {
+		t.Fatalf("changed testdata was not copied: %q %v", data, err)
+	}
+	if Value() != 2 {
+		t.Fatalf("Value() = %d, want 2", Value())
+	}
+}
+EOF
+commit_change "$repo"
+expect 0 proven "$repo"
+grep -q '^PROVEN:' "$scratch/out"
+grep -q 'Value() = 1, want 2' "$scratch/out"
+git -C "$repo" worktree list | grep -q waza-regression-proof &&
+  { echo "FAIL proven: temporary worktree was not removed" >&2; exit 1; }
+
+# A test that does not depend on the fix passes on the base: not proven.
+repo="$scratch/vacuous"
+new_repo "$repo"
+printf 'package calc\n\nfunc Value() int { return 2 }\n' > "$repo/calc/calc.go"
+printf 'package calc\n\nimport "testing"\n\nfunc TestValuePositive(t *testing.T) {\n\tif Value() < 1 {\n\t\tt.Fatal("negative")\n\t}\n}\n' > "$repo/calc/fix_test.go"
+commit_change "$repo"
+expect 1 vacuous "$repo"
+grep -q '^NOT PROVEN:' "$scratch/out"
+
+# An unrelated pre-existing failure in the package is not proof.
+repo="$scratch/unrelated"
+new_repo "$repo"
+printf 'package calc\n\nimport "testing"\n\nfunc TestBroken(t *testing.T) { t.Fatal("pre-existing") }\n' > "$repo/calc/broken_test.go"
+git -C "$repo" add . && git -C "$repo" commit -qm "pre-existing failure" -q
+git -C "$repo" branch -f main HEAD
+printf 'package calc\n\nimport "testing"\n\nfunc TestValuePositive(t *testing.T) {\n\tif Value() < 1 {\n\t\tt.Fatal("negative")\n\t}\n}\n' > "$repo/calc/fix_test.go"
+commit_change "$repo"
+expect 2 unrelated-failure "$repo"
+grep -q '^INCONCLUSIVE:' "$scratch/out"
+
+# A same-named failing test in an unchanged package is not proof.
+repo="$scratch/samename"
+new_repo "$repo"
+mkdir -p "$repo/other"
+printf 'package other\n\nimport "testing"\n\nfunc TestValuePositive(t *testing.T) { t.Fatal("unrelated") }\n' > "$repo/other/other_test.go"
+git -C "$repo" add . && git -C "$repo" commit -qm "unrelated failing package" -q
+git -C "$repo" branch -f main HEAD
+printf 'package calc\n\nimport "testing"\n\nfunc TestValuePositive(t *testing.T) {\n\tif Value() < 1 {\n\t\tt.Fatal("negative")\n\t}\n}\n' > "$repo/calc/fix_test.go"
+commit_change "$repo"
+expect 2 same-name-other-package "$repo" ./calc ./other
+grep -q '^INCONCLUSIVE:' "$scratch/out"
+
+# A pre-existing failure in the same changed file is not proof.
+repo="$scratch/samefile"
+new_repo "$repo"
+printf 'package calc\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) { t.Fatal("pre-existing") }\n' > "$repo/calc/calc_test.go"
+git -C "$repo" add . && git -C "$repo" commit -qm "pre-existing failure" -q
+git -C "$repo" branch -f main HEAD
+printf 'package calc\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) { t.Fatal("pre-existing") }\n\nfunc TestValuePositive(t *testing.T) {\n\tif Value() < 1 {\n\t\tt.Fatal("negative")\n\t}\n}\n' > "$repo/calc/calc_test.go"
+commit_change "$repo"
+expect 2 same-file-pre-existing "$repo"
+grep -q 'pre-existing failures are excluded' "$scratch/out"
+expect 2 same-file-pre-existing-recursive "$repo" ./...
+grep -q 'pre-existing failures are excluded' "$scratch/out"
+
+# A new repository-root fixture is copied, so its absence cannot fake proof.
+repo="$scratch/roottestdata"
+new_repo "$repo"
+mkdir -p "$repo/testdata"
+printf 'shared\n' > "$repo/testdata/shared.txt"
+cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestSharedFixture(t *testing.T) {
+	if _, err := os.ReadFile("../testdata/shared.txt"); err != nil {
+		t.Fatal(err)
+	}
+}
+EOF
+commit_change "$repo"
+expect 1 root-testdata "$repo"
+
+# A renamed test file replaces its base copy instead of duplicating declarations.
+repo="$scratch/rename"
+new_repo "$repo"
+git -C "$repo" mv calc/calc_test.go calc/renamed_test.go
+printf 'package calc\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) {\n\tif Value() != 2 {\n\t\tt.Fatal("fix is absent")\n\t}\n}\n' > "$repo/calc/renamed_test.go"
+printf 'package calc\n\nfunc Value() int { return 2 }\n' > "$repo/calc/calc.go"
+commit_change "$repo"
+expect 0 rename "$repo"
+
+# Executable testdata keeps its mode (POSIX only; Windows has no exec bit).
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) printf 'skip executable-testdata (no POSIX exec bit)\n' ;;
+  *)
+    repo="$scratch/exec"
+    new_repo "$repo"
+    printf '#!/bin/sh\necho 2\n' > "$repo/calc/testdata/value.sh"
+    chmod +x "$repo/calc/testdata/value.sh"
+    printf 'package calc\n\nfunc Value() int { return 2 }\n' > "$repo/calc/calc.go"
+    cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestValueMatchesHelper(t *testing.T) {
+	out, err := exec.Command("./testdata/value.sh").Output()
+	if err != nil {
+		t.Skipf("helper not runnable: %v", err)
+	}
+	if strings.TrimSpace(string(out)) != "2" || Value() != 2 {
+		t.Fatalf("Value() = %d", Value())
+	}
+}
+EOF
+    git -C "$repo" add .
+    git -C "$repo" update-index --chmod=+x calc/testdata/value.sh
+    git -C "$repo" commit -qm change
+    expect 0 executable-testdata "$repo"
+    grep -q 'Value() = 1' "$scratch/out"
+    ;;
+esac
+
+# A test that needs an API added by the change cannot build on the base.
+repo="$scratch/newapi"
+new_repo "$repo"
+printf 'package calc\n\nfunc Value() int { return 1 }\n\nfunc Double() int { return 2 }\n' > "$repo/calc/calc.go"
+printf 'package calc\n\nimport "testing"\n\nfunc TestDouble(t *testing.T) {\n\tif Double() != 2 {\n\t\tt.Fatal("bad")\n\t}\n}\n' > "$repo/calc/fix_test.go"
+commit_change "$repo"
+expect 2 new-api "$repo"
+grep -q 'do not compile against the base' "$scratch/out"
+
+# Source-only changes have no test to prove.
+repo="$scratch/notests"
+new_repo "$repo"
+printf 'package calc\n\nfunc Value() int { return 3 }\n' > "$repo/calc/calc.go"
+commit_change "$repo"
+expect 2 no-tests "$repo"
+grep -q 'no \*_test.go' "$scratch/out"
+
+repo="$scratch/usage"
+new_repo "$repo"
+expect 2 usage "$repo" --unknown
+
+printf 'regression_proof_test: PASS\n'
