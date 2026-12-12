@@ -246,12 +246,13 @@ func (r *Runner) testTrigger(ctx context.Context, prompt string) (*execution.Exe
 		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
 			!spec.Config.AllSkillsDisabled() &&
 			execution.IsSkillAvailable(effectiveSkillDirs, r.spec.Skill),
-		SourceDir:               r.cfg.SpecDir(),
-		Resources:               r.fixtures,
-		MCPServers:              r.mcpConfig,
-		CancelOnSkillInvocation: true,
-		CancelOnSkillName:       r.spec.Skill,
-		SkipWorkspaceCapture:    spec.Config.WorkspaceCapture == "none",
+		SourceDir:                r.cfg.SpecDir(),
+		Resources:                r.fixtures,
+		MCPServers:               r.mcpConfig,
+		CancelOnSkillInvocation:  true,
+		CancelOnSkillName:        r.spec.Skill,
+		SkipWorkspaceCapture:     spec.Config.WorkspaceCapture == "none",
+		WorkspaceCapturePrecheck: spec.Config.WorkspaceCapturePrecheck,
 	})
 	// Engines may report failure in the response with a nil Go error; such a
 	// probe observed nothing and must not be classified as (non-)invocation.

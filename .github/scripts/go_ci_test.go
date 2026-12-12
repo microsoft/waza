@@ -98,6 +98,10 @@ func TestWorkflowSafetyDeclarations(t *testing.T) {
 		t.Fatal("no workflow files found")
 	}
 	for _, file := range files {
+		// gh-aw compiles *.lock.yml from *.md; its generated jobs are not hand-editable.
+		if strings.HasSuffix(file, ".lock.yml") {
+			continue
+		}
 		t.Run(filepath.Base(file), func(t *testing.T) {
 			source, err := os.ReadFile(file)
 			if err != nil {
@@ -1683,11 +1687,166 @@ func TestCanonicalGoWorkflow(t *testing.T) {
 	}
 }
 
+const embeddedDashboardAssetTestCommand = `output=$(go test -count=1 -v -timeout=5m -run '^(TestEmbeddedAssetsDirectoryContainsBundles|TestIndexHTMLReferencesExistingAssets)$' ./internal/webserver 2>&1) || {
+  printf '%s\n' "$output"
+  exit 1
+}
+printf '%s\n' "$output"
+if grep -q '^--- SKIP:' <<<"$output"; then
+  echo "Embedded dashboard asset tests must not skip." >&2
+  exit 1
+fi
+for test in TestEmbeddedAssetsDirectoryContainsBundles TestIndexHTMLReferencesExistingAssets; do
+  grep -Fxq "=== RUN   $test" <<<"$output"
+  grep -Eq "^--- PASS: $test \([0-9.]+s\)$" <<<"$output"
+done
+`
+
+type dashboardWorkflowStep struct {
+	ordinaryExecutionStep `yaml:",inline"`
+	ID                    string `yaml:"id"`
+	WorkingDirectory      string `yaml:"working-directory"`
+}
+
+type dashboardWorkflow struct {
+	Jobs map[string]struct {
+		Steps []dashboardWorkflowStep `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+
+func dashboardStepContinuesOnError(step dashboardWorkflowStep) bool {
+	node := step.ContinueOnError
+	return node.Kind != 0 && (node.Tag != "!!bool" || node.Value != "false")
+}
+
+func dashboardStepUsesStub(step dashboardWorkflowStep) bool {
+	return strings.Contains(step.Name, "stub for go:embed") || strings.Contains(step.Run, "placeholder")
+}
+
+func indexDashboardSteps(steps []dashboardWorkflowStep) (map[string]int, map[string]dashboardWorkflowStep, error) {
+	positions := make(map[string]int, len(steps))
+	byID := make(map[string]dashboardWorkflowStep, len(steps))
+	for i, step := range steps {
+		positions[step.Name] = i
+		if step.ID != "" {
+			byID[step.ID] = step
+		}
+		if dashboardStepUsesStub(step) {
+			return nil, nil, fmt.Errorf("dashboard stubs cannot precede Go tests")
+		}
+	}
+	return positions, byID, nil
+}
+
+func validateDashboardBuildStep(step dashboardWorkflowStep, found bool, requiredID, requiredName string) error {
+	if !found || step.Name != requiredName || step.If != "" ||
+		step.WorkingDirectory != "web" || step.Run != "npm ci && npm run build" ||
+		dashboardStepContinuesOnError(step) {
+		return fmt.Errorf("dashboard build must execute genuinely without skips or tolerated failure")
+	}
+	if requiredID != "" && step.ID != requiredID {
+		return fmt.Errorf("dashboard build must retain %s receipt identity", requiredID)
+	}
+	return nil
+}
+
+func validateDashboardAdmissionStep(step dashboardWorkflowStep, found bool) error {
+	if !found || step.If != "" || step.WorkingDirectory != "" || step.Run != embeddedDashboardAssetTestCommand ||
+		dashboardStepContinuesOnError(step) {
+		return fmt.Errorf("dashboard admission must execute both embedded asset tests without skips")
+	}
+	return nil
+}
+
+func checkRemainingShardDashboardBuild(source []byte) error {
+	var workflow dashboardWorkflow
+	if err := yaml.Unmarshal(source, &workflow); err != nil {
+		return err
+	}
+	job := workflow.Jobs["remaining"]
+	positions, byID, err := indexDashboardSteps(job.Steps)
+	if err != nil {
+		return err
+	}
+	build, buildFound := byID["web_dependencies"]
+	if err := validateDashboardBuildStep(build, buildFound, "web_dependencies",
+		"Install web dependencies and build dashboard for Go tests"); err != nil {
+		return err
+	}
+	verifyName := "Verify embedded dashboard asset tests"
+	verifyPosition, verifyFound := positions[verifyName]
+	if !verifyFound {
+		return fmt.Errorf("remaining shards must verify genuine embedded dashboard assets")
+	}
+	verify := job.Steps[verifyPosition]
+	if err := validateDashboardAdmissionStep(verify, verifyFound); err != nil {
+		return err
+	}
+	if positions[build.Name] >= verifyPosition ||
+		verifyPosition >= positions["Test remaining-shard planning and verification"] ||
+		verifyPosition >= positions["Execute exhaustive remaining-package test shard"] {
+		return fmt.Errorf("remaining shards must build and verify dashboard assets before discovery and test execution")
+	}
+	return nil
+}
+
+func testRemainingShardDashboardMutations(t *testing.T, source []byte) {
+	t.Helper()
+	for _, mutation := range [][2]string{
+		{"      - name: Install web dependencies and build dashboard for Go tests\n        id: web_dependencies\n", "      - name: Missing dashboard build\n        id: web_dependencies\n"},
+		{"        id: web_dependencies\n        working-directory: web\n", "        id: web_dependencies\n        if: false\n        working-directory: web\n"},
+		{"        id: web_dependencies\n        working-directory: web\n", "        id: web_dependencies\n        continue-on-error: true\n        working-directory: web\n"},
+		{"        run: npm ci && npm run build\n      - name: Verify embedded dashboard asset tests", "        run: ':'\n      - name: Verify embedded dashboard asset tests"},
+		{"      - name: Verify embedded dashboard asset tests\n", "      - name: Missing embedded dashboard asset tests\n"},
+		{"      - name: Verify embedded dashboard asset tests\n        run:", "      - name: Verify embedded dashboard asset tests\n        if: false\n        run:"},
+		{"      - name: Verify embedded dashboard asset tests\n        run:", "      - name: Verify embedded dashboard asset tests\n        continue-on-error: true\n        run:"},
+		{"      - name: Verify embedded dashboard asset tests\n        run:", "      - name: Verify embedded dashboard asset tests\n        working-directory: web\n        run:"},
+	} {
+		changed := strings.Replace(string(source), mutation[0], mutation[1], 1)
+		if changed == string(source) {
+			t.Fatalf("remaining-shard dashboard mutation did not change workflow: %q", mutation[0])
+		}
+		if err := checkRemainingShardDashboardBuild([]byte(changed)); err == nil {
+			t.Fatalf("remaining-shard dashboard bypass admitted: %q", mutation[1])
+		}
+	}
+}
+
+func testRemainingShardDashboardOrderMutation(t *testing.T, source []byte) {
+	t.Helper()
+	buildStart := strings.Index(string(source), "      - name: Install web dependencies and build dashboard for Go tests\n")
+	buildEndMarker := "      - name: Verify embedded dashboard asset tests\n"
+	buildEnd := strings.Index(string(source)[buildStart:], buildEndMarker)
+	insertMarker := "      - name: Retain Go coverage sources for merger\n"
+	if buildStart < 0 || buildEnd < 0 || !strings.Contains(string(source), insertMarker) {
+		t.Fatal("remaining-shard dashboard order mutation anchors are missing")
+	}
+	buildEnd += buildStart
+	step := string(source[buildStart:buildEnd])
+	withoutBuild := string(source[:buildStart]) + string(source[buildEnd:])
+	insert := strings.Index(withoutBuild, insertMarker)
+	moved := withoutBuild[:insert] + step + withoutBuild[insert:]
+	if err := checkRemainingShardDashboardBuild([]byte(moved)); err == nil {
+		t.Fatal("remaining-shard dashboard build moved after Go test execution was admitted")
+	}
+}
+
+func testRemainingShardDashboardControls(t *testing.T, source []byte) {
+	t.Helper()
+	if err := checkRemainingShardDashboardBuild(source); err != nil {
+		t.Fatal(err)
+	}
+	testRemainingShardDashboardMutations(t, source)
+	testRemainingShardDashboardOrderMutation(t, source)
+}
+
 func TestGoRemainingShardWorkflowContract(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-remaining-shards.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	source = normalizeWorkflowLineEndings(source)
+	testRemainingShardDashboardControls(t, source)
 	var workflow struct {
 		Permissions map[string]string `yaml:"permissions"`
 		Jobs        map[string]struct {
@@ -1979,6 +2138,113 @@ done
 	}
 }
 
+func checkDashboardWorkflow(source []byte, jobNames ...string) error {
+	var workflow dashboardWorkflow
+	if err := yaml.Unmarshal(source, &workflow); err != nil {
+		return err
+	}
+	for _, jobName := range jobNames {
+		job, found := workflow.Jobs[jobName]
+		if !found {
+			return fmt.Errorf("%s job is missing", jobName)
+		}
+		positions, byID, err := indexDashboardSteps(job.Steps)
+		if err != nil {
+			return fmt.Errorf("%s: %w", jobName, err)
+		}
+		build, buildIDFound := byID["web_build"]
+		buildPosition, buildNameFound := positions["Build Web UI"]
+		buildFound := buildIDFound
+		if jobName == "validate" {
+			buildFound = buildNameFound
+			if buildFound {
+				build = job.Steps[buildPosition]
+			}
+		}
+		requiredID := "web_build"
+		if jobName == "validate" {
+			requiredID = ""
+		}
+		if err := validateDashboardBuildStep(build, buildFound, requiredID, "Build Web UI"); err != nil {
+			return fmt.Errorf("%s: %w", jobName, err)
+		}
+		verifyPosition, verifyFound := positions["Verify embedded dashboard asset tests"]
+		if !verifyFound {
+			return fmt.Errorf("%s: dashboard admission is missing", jobName)
+		}
+		if err := validateDashboardAdmissionStep(job.Steps[verifyPosition], verifyFound); err != nil {
+			return fmt.Errorf("%s: %w", jobName, err)
+		}
+		execute, executeFound := positions["Execute Tests"]
+		if !executeFound || positions["Build Web UI"] >= verifyPosition || verifyPosition >= execute {
+			return fmt.Errorf("%s: genuine dashboard build and admission must precede Go test execution", jobName)
+		}
+	}
+	return nil
+}
+
+func testDashboardWorkflowMutations(t *testing.T, source []byte, jobNames ...string) {
+	t.Helper()
+	for _, mutation := range [][2]string{
+		{"      - name: Build Web UI\n", "      - name: Missing Web UI build\n"},
+		{"      - name: Build Web UI\n", "      - name: Build Web UI\n        if: false\n"},
+		{"      - name: Build Web UI\n", "      - name: Build Web UI\n        continue-on-error: true\n"},
+		{"        run: npm ci && npm run build\n", "        run: ':'\n"},
+		{"      - name: Verify embedded dashboard asset tests\n", "      - name: Missing embedded dashboard asset tests\n"},
+		{"      - name: Verify embedded dashboard asset tests\n", "      - name: Verify embedded dashboard asset tests\n        if: false\n"},
+		{"      - name: Verify embedded dashboard asset tests\n", "      - name: Verify embedded dashboard asset tests\n        continue-on-error: true\n"},
+		{"      - name: Verify embedded dashboard asset tests\n", "      - name: Verify embedded dashboard asset tests\n        working-directory: web\n"},
+	} {
+		changed := strings.Replace(string(source), mutation[0], mutation[1], 1)
+		if changed == string(source) {
+			t.Fatalf("dashboard mutation did not change production workflow: %q", mutation[0])
+		}
+		if err := checkDashboardWorkflow([]byte(changed), jobNames...); err == nil {
+			t.Fatalf("dashboard bypass admitted: %q", mutation[1])
+		}
+	}
+}
+
+func testDashboardBuildOrderMutation(t *testing.T, source []byte, jobNames ...string) {
+	t.Helper()
+	sourceText := string(source)
+	buildStart := strings.Index(sourceText, "      - name: Build Web UI\n")
+	buildEndMarker := "      - name: Verify embedded dashboard asset tests\n"
+	buildEnd := strings.Index(sourceText[buildStart:], buildEndMarker)
+	insertMarker := "      - name: Reject tolerated runtime launches\n"
+	if buildStart < 0 || buildEnd < 0 || !strings.Contains(sourceText, insertMarker) {
+		t.Fatal("dashboard order mutation anchors are missing")
+	}
+	buildEnd += buildStart
+	step := sourceText[buildStart:buildEnd]
+	withoutBuild := sourceText[:buildStart] + sourceText[buildEnd:]
+	insert := strings.Index(withoutBuild, insertMarker)
+	moved := withoutBuild[:insert] + step + withoutBuild[insert:]
+	if err := checkDashboardWorkflow([]byte(moved), jobNames...); err == nil {
+		t.Fatal("dashboard build moved after Go test execution was admitted")
+	}
+}
+
+func testGoCIDashboardControls(t *testing.T, goCI []byte) {
+	t.Helper()
+	preview, err := os.ReadFile(filepath.Join("..", "workflows", "squad-preview.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview = normalizeWorkflowLineEndings(preview)
+	goJobs := []string{"build-and-test", "build-and-test-windows"}
+	if err := checkDashboardWorkflow(goCI, goJobs...); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDashboardWorkflow(preview, "validate"); err != nil {
+		t.Fatal(err)
+	}
+	testDashboardWorkflowMutations(t, goCI, goJobs...)
+	testDashboardWorkflowMutations(t, preview, "validate")
+	testDashboardBuildOrderMutation(t, goCI, goJobs...)
+	testDashboardBuildOrderMutation(t, preview, "validate")
+}
+
 func TestGoCIRequiresEmbeddedDashboardAssetTests(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-ci.yml"))
 	if err != nil {
@@ -1987,20 +2253,7 @@ func TestGoCIRequiresEmbeddedDashboardAssetTests(t *testing.T) {
 	source = normalizeWorkflowLineEndings(source)
 
 	const stepName = "Verify embedded dashboard asset tests"
-	const command = `output=$(go test -count=1 -v -timeout=5m -run '^(TestEmbeddedAssetsDirectoryContainsBundles|TestIndexHTMLReferencesExistingAssets)$' ./internal/webserver 2>&1) || {
-  printf '%s\n' "$output"
-  exit 1
-}
-printf '%s\n' "$output"
-if grep -q '^--- SKIP:' <<<"$output"; then
-  echo "Embedded dashboard asset tests must not skip." >&2
-  exit 1
-fi
-for test in TestEmbeddedAssetsDirectoryContainsBundles TestIndexHTMLReferencesExistingAssets; do
-  grep -Fxq "=== RUN   $test" <<<"$output"
-  grep -Eq "^--- PASS: $test \([0-9.]+s\)$" <<<"$output"
-done
-`
+	const command = embeddedDashboardAssetTestCommand
 
 	var workflow struct {
 		Defaults ordinaryRunDefaults `yaml:"defaults"`
@@ -2026,7 +2279,7 @@ done
 			continue
 		}
 		selected++
-		if step.If != "matrix.os == 'ubuntu-latest'" || step.Run != command {
+		if step.If != "" || step.Run != command {
 			t.Fatal("embedded asset checker must run both tests and reject skips")
 		}
 		if step.ContinueOnError.Kind != 0 &&
@@ -2046,15 +2299,15 @@ done
 			t.Fatalf("embedded asset checker must follow %s", prerequisite)
 		}
 	}
-	stub, present := positions["Ensure web/dist exists (stub for go:embed)"]
-	if !present || positions[stepName] >= stub {
-		t.Fatal("embedded asset checker must run before the stub fallback")
+	buildPosition, present := positions["Build Web UI"]
+	if !present || buildPosition >= positions[stepName] {
+		t.Fatal("embedded asset checker must follow the real dashboard build")
 	}
 	build, present := positions["Build Web UI"]
-	if !present || job.Steps[build].If != "matrix.os == 'ubuntu-latest' && hashFiles('web/package.json') != ''" ||
-		job.Steps[build].Run != "npm ci && npm run build" {
-		t.Fatal("embedded asset checker must follow the real Linux dashboard build")
+	if !present || job.Steps[build].If != "" || job.Steps[build].Run != "npm ci && npm run build" {
+		t.Fatal("embedded asset checker must require an unconditional Linux dashboard build")
 	}
+	testGoCIDashboardControls(t, source)
 }
 
 func TestGoWorkflowTriggers(t *testing.T) {

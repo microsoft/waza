@@ -31,7 +31,7 @@ const (
 	DefaultTaskFileSuffix = ".yaml"
 
 	DefaultEngine  = "copilot-sdk"
-	DefaultModel   = "claude-sonnet-4.6"
+	DefaultModel   = "auto"
 	DefaultTimeout = 300
 	DefaultWorkers = 0
 
@@ -40,7 +40,7 @@ const (
 	DefaultServerPort       = 3000
 	DefaultServerResultsDir = "results/"
 
-	DefaultDevModel         = "claude-sonnet-4-20250514"
+	DefaultDevModel         = DefaultModel
 	DefaultDevTarget        = "medium-high"
 	DefaultDevMaxIterations = 5
 
@@ -77,6 +77,8 @@ type DefaultsConfig struct {
 	Workers    int    `yaml:"workers,omitempty"`
 	Verbose    *bool  `yaml:"verbose,omitempty"`
 	SessionLog *bool  `yaml:"sessionLog,omitempty"`
+
+	modelPresent bool
 }
 
 // CacheConfig holds cache settings.
@@ -237,6 +239,7 @@ func Load(startDir string) (*ProjectConfig, error) {
 	if err := decoder.Decode(&fileCfg); err != nil {
 		return nil, fmt.Errorf("parsing .waza.yaml: %w", err)
 	}
+	fileCfg.Defaults.modelPresent = projectModelPresent(data)
 
 	// Merge file values onto defaults.
 	mergeConfig(cfg, &fileCfg)
@@ -304,12 +307,14 @@ func mergeConfig(dst, src *ProjectConfig) {
 	if src.Defaults.Engine != "" {
 		dst.Defaults.Engine = src.Defaults.Engine
 	}
-	if src.Defaults.Model != "" {
+	if shouldMergeProjectModel(src.Defaults) {
 		dst.Defaults.Model = src.Defaults.Model
 	}
+	dst.Defaults.modelPresent = src.Defaults.modelPresent
 	if src.Defaults.JudgeModel != "" {
 		dst.Defaults.JudgeModel = src.Defaults.JudgeModel
 	}
+
 	if src.Defaults.Timeout != 0 {
 		dst.Defaults.Timeout = src.Defaults.Timeout
 	}
@@ -385,6 +390,77 @@ func mergeConfig(dst, src *ProjectConfig) {
 	if len(src.Registries) > 0 {
 		dst.Registries = src.Registries
 	}
+}
+
+func shouldMergeProjectModel(defaults DefaultsConfig) bool {
+	return defaults.modelPresent || defaults.Model != ""
+}
+
+// ModelPresent reports whether the loaded project file explicitly declared
+// defaults.model, including empty and null values.
+func (c *DefaultsConfig) ModelPresent() bool {
+	return c != nil && c.modelPresent
+}
+
+func projectModelPresent(data []byte) bool {
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil || len(document.Content) == 0 {
+		return false
+	}
+	defaults := yamlMappingValue(document.Content[0], "defaults", make(map[*yaml.Node]bool))
+	return yamlMappingValue(defaults, "model", make(map[*yaml.Node]bool)) != nil
+}
+
+func yamlMappingValue(node *yaml.Node, key string, visited map[*yaml.Node]bool) *yaml.Node {
+	if node == nil {
+		return nil
+	}
+	if node.Kind == yaml.DocumentNode {
+		if len(node.Content) == 0 {
+			return nil
+		}
+		return yamlMappingValue(node.Content[0], key, visited)
+	}
+	if node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	if node == nil || visited[node] {
+		return nil
+	}
+	visited[node] = true
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		mappingKey := node.Content[i]
+		keyValue := mappingKey.Value
+		if mappingKey.Kind == yaml.AliasNode && mappingKey.Alias != nil {
+			keyValue = mappingKey.Alias.Value
+		}
+		if keyValue == key {
+			return node.Content[i+1]
+		}
+	}
+	return yamlMergedMappingValue(node, key, visited)
+}
+
+func yamlMergedMappingValue(node *yaml.Node, key string, visited map[*yaml.Node]bool) *yaml.Node {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value != "<<" {
+			continue
+		}
+		merged := node.Content[i+1]
+		if merged.Kind == yaml.SequenceNode {
+			for _, item := range merged.Content {
+				if value := yamlMappingValue(item, key, visited); value != nil {
+					return value
+				}
+			}
+		} else if value := yamlMappingValue(merged, key, visited); value != nil {
+			return value
+		}
+	}
+	return nil
 }
 
 func validateConfig(cfg *ProjectConfig) error {

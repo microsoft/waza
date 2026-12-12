@@ -1,0 +1,58 @@
+---
+title: "Waza v0.42.4: restore provider-aware model defaults"
+description: Release notes for the v0.42.4 retired-model hotfix.
+---
+
+**Hotfix release, December 8, 2026.** Waza v0.42.4 was superseded as the current
+standalone release by [v0.42.5](../v0-42-5/); see the
+[release and download reference](../../reference/releases/).
+Release scope and handoff are tracked in
+[#1255](https://github.com/microsoft/waza/issues/1255).
+
+This release follows [v0.42.3](../v0-42-3/) and carries forward the model
+default fix contributed in [PR #1242](https://github.com/microsoft/waza/pull/1242)
+by [@pcbeingused33](https://github.com/pcbeingused33). It removes active recommendations and command defaults for
+Anthropic's retired May 14, 2025 Sonnet 4 model ID while keeping schema and
+telemetry contracts unchanged. Extension publication and registry
+synchronization remain separate release gates.
+
+## Fixed in this release
+
+- **Provider-aware adversarial defaults** - `waza adversarial` resolves its
+  model at execution time. An explicit `--model` wins, then an explicitly
+  configured project `defaults.model`, then hosted Copilot's `auto` default. A
+  custom provider with no explicit model remains model-unset so Waza does not
+  synthesize a hosted-only `auto` deployment requirement.
+- **Active shipped references** - Project configuration, schema examples,
+  README and demo examples, CI snippets and the site no longer recommend the
+  retired model. Historical cost lookups and changelog history are preserved.
+- **Regression coverage** - Tests execute the synthesized adversarial spec for
+  hosted, configured and custom-provider cases. A focused repository guard
+  rejects the retired literal from active production and shipped-documentation
+  paths while narrowly allowing changelog history and its pricing-lookup test.
+
+## Evidence and compatibility
+
+This hotfix does not change the eval schema version, results schema,
+telemetry schema or usage-accounting counters. Saved adversarial evidence now
+records the resolved requested model: an explicit CLI or project model, hosted
+`auto`, or no requested model for a custom provider. Product telemetry continues
+to report only SDK-observed usage; no new telemetry work is required.
+
+The cache already fingerprints the eval's effective model, so the corrected
+synthesized model participates in cache identity without a cache format change.
+
+## Qualification and publication
+
+This release covers changes from v0.42.3 tag commit
+`06377349c31c24f57139887308a288158eb309c9` through
+`b93c19bda50a830d083c91284d41ff56272b1ff0` (#1260), plus the release-metadata
+commit. Qualification and publication evidence will be recorded after release.
+This article does not claim qualification run IDs, attestations or native smoke
+evidence before they exist.
+
+Install standalone v0.42.4 from the
+[release and download reference](../../reference/releases/). The extension and
+registry follow their separate publication and synchronization gates.
+
+Read [Waza v0.42.3](../v0-42-3/) for the preceding published release.

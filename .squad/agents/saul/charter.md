@@ -52,6 +52,7 @@
 Return specific missing or inaccurate documentation, affected source paths, and the
 minimum correction needed. Require `cd site && npm run build` when public docs
 change. A documentation-impact assessment is not a second implementation approval.
+Docs lead with what the reader needs to do, use exact commands and outputs verified against the current release, and cut what the reader does not need. (adapted from pstack technical-writing, cursor/plugins@ecaecf2, MIT)
 
 ## Collaboration
 

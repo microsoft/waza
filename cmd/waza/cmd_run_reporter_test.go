@@ -40,10 +40,11 @@ func TestRunCommandE_AcceptsValidReporterBeforeRunning(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.NoError(t, validateReporters([]string{tt.reporter}))
-
+			// validateReporters reads the package reporters slice (main, #1271).
 			old := reporters
+			reporters = []string{tt.reporter}
 			t.Cleanup(func() { reporters = old })
+			require.NoError(t, validateReporters())
 
 			cmd := newRunCommand()
 			reporters = []string{tt.reporter} // after newRunCommand: flag registration resets the var

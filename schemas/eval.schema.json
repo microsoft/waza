@@ -300,13 +300,18 @@
           "default": "full",
           "description": "Post-turn workspace capture. 'none' is allowed only for explicitly supported output/tool graders and does not restrict actor workspace access."
         },
+        "workspace_capture_precheck": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt in to checking capture limits on the staged initial Copilot workspace before starting the actor session. The check is conservative and does not replace post-turn capture."
+        },
         "model": {
           "type": "string",
           "minLength": 1,
           "description": "Default model identifier for evaluations.",
           "examples": [
             "gpt-4o",
-            "claude-sonnet-4-20250514",
+            "auto",
             "gpt-4o-mini"
           ]
         },
@@ -394,6 +399,18 @@
           "then": {
             "properties": {
               "executor": { "const": "copilot-sdk" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["workspace_capture_precheck"],
+            "properties": { "workspace_capture_precheck": { "const": true } }
+          },
+          "then": {
+            "properties": {
+              "executor": { "const": "copilot-sdk" },
+              "workspace_capture": { "not": { "const": "none" } }
             }
           }
         }

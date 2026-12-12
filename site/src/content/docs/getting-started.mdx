@@ -7,7 +7,7 @@ A workflow-first path from offline harness validation to real agent evaluation.
 Read [Concepts](../concepts/) and complete the credential-free
 [Quick Start](../quick-start/) first.
 
-**Availability:** standalone stable is `v0.42.2` (December 2, 2026).
+**Availability:** standalone stable is `v0.42.5` (December 10, 2026).
 Scenario authoring, preflight and selected evidence introduced in v0.39.0 remain
 included, along with the earlier `waza dev SKILL.md` file-target fix.
 Install the published binary or run `waza update`; source builds are optional.
@@ -48,11 +48,11 @@ waza --version
 Requires **Go 1.26 or later**, **Git LFS**, **Make**, **Node.js 22.23.4+ (22.x) or 24+ (recommended)**, and **npm 9.6.5+**. This shared development baseline also supports the docs site; engine compatibility alone does not establish tested execution. The source build generates the dashboard assets before embedding them in the binary:
 
 ```bash
-git clone --branch v0.42.2 https://github.com/microsoft/waza.git
+git clone --branch v0.42.5 https://github.com/microsoft/waza.git
 cd waza
 git lfs install
 git lfs pull
-make build VERSION=0.42.2
+make build VERSION=0.42.5
 ./waza --version
 ```
 
@@ -72,17 +72,23 @@ azd waza --help
 ```
 
 Extension artifacts are versioned separately from standalone releases.
-The registry lists through `0.42.2`, matching the
-[published extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.2).
-The source URL above follows `main`. The v0.42.2 registry update is tracked in
-[release-sync PR #1172](https://github.com/microsoft/waza/pull/1172).
-The previous v0.42.1 registry update is tracked in
+The registry lists through `0.42.5`, matching the
+[published extension release](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.5).
+The source URL above follows `main`. The v0.42.5 registry update is tracked in
+[release-sync PR #1280](https://github.com/microsoft/waza/pull/1280).
+The previous v0.42.4 registry update is tracked in
+[release-sync PR #1262](https://github.com/microsoft/waza/pull/1262).
+The previous v0.42.3 registry update is tracked in
+[release-sync PR #1249](https://github.com/microsoft/waza/pull/1249).
+The previous v0.42.2 registry update is tracked in
+[release-sync PR #1172](https://github.com/microsoft/waza/pull/1172), the
+v0.42.1 registry update in
 [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137), and the
 v0.42.0 registry update in
 [release-sync PR #1104](https://github.com/microsoft/waza/pull/1104).
 The registry's six URLs and SHA-256 values match the published archives; this
 does not prove execution on all platforms. An existing source or installation
-may need updating before it selects v0.42.2.
+may need updating before it selects v0.42.5.
 Check `azd waza --version` and
 `azd waza <command> --help` before using:
 
@@ -123,6 +129,27 @@ charges or premium-request credits. Use an authorized test repository and
 review tool access first. `--workers`, cooperative timeouts and token-content limits
 are **not a provider spending cap**. Inspect finalized credit/currency attribution
 in results; missing or provisional usage is not zero cost.
+
+**Model selection:** Scaffolding is offline and does not check model access.
+From v0.42.3, Waza writes the Copilot SDK routing alias `auto` in fresh
+defaults; v0.42.2 and earlier scaffolded `claude-sonnet-4.6`. `auto`
+requests dynamic selection, not a specific model, entitlement or guaranteed
+successful execution. Existing explicit settings remain unchanged.
+
+If a hosted model is unavailable, authenticate and run `waza models` to find
+a concrete catalog ID permitted for your account. A listing does not guarantee
+entitlement; `waza models --json` includes policy metadata when provided. Use
+`waza run ... --model MODEL_ID` for a single run, or configure `.waza.yaml`
+`defaults.model` and the eval's
+`config.model` as appropriate. The eval's explicit selection takes precedence
+over the project default, so changing only `defaults.model` does not override a
+model already written in the scaffold. For a `waza run`/`grade` prompt judge, use
+`--judge-model MODEL_ID` as the default; an explicit grader `config.model` takes
+precedence. Custom providers require their own model or deployment IDs; do not
+assume the hosted `auto` alias identifies one. Concrete pins can improve
+comparisons but do not guarantee identical outputs; saved result
+`config.model_id` is the requested selection, not proof of an observed model.
+See [project defaults](../reference/waza-yaml/#defaults).
 
 ## Run a real workflow
 
@@ -296,7 +323,7 @@ config:
   timeout_seconds: 300
   parallel: false
   executor: mock
-  model: claude-sonnet-4.6
+  model: auto
 metrics:
   - name: task_completion
     weight: 1

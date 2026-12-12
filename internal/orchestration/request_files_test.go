@@ -195,6 +195,9 @@ func TestNativeSnapshotRejectsNativeUserInput(t *testing.T) {
 			tc.UserInputResponses = &[]models.UserInputResponseConfig{{Answer: &answer}}
 		},
 		"eval opt-in": func(spec *models.EvalSpec, _ *models.TestCase) { spec.Config.NativeUserInput = true },
+		"capture precheck": func(spec *models.EvalSpec, _ *models.TestCase) {
+			spec.Config.WorkspaceCapturePrecheck = true
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			spec, task := newSpec(), newTask()
@@ -223,4 +226,16 @@ func TestFreezeCapturedNativeRequestOmitsUserInput(t *testing.T) {
 	withScript, err := FreezeCapturedNativeRequest(req)
 	require.NoError(t, err)
 	require.Equal(t, string(disabled), string(withScript), "runtime callback state is never serialized")
+}
+
+func TestFreezeCapturedNativeRequestRejectsCapturePrecheck(t *testing.T) {
+	req := &execution.ExecutionRequest{
+		NoSkills: true, SkipWorkspaceCapture: true, WorkspaceCapturePrecheck: true,
+		ToolPolicy: &execution.ToolPolicy{Mode: execution.ToolPolicyDenyAll},
+	}
+	_, err := FreezeCapturedNativeRequest(req)
+	require.ErrorContains(t, err, "unsupported captured native request")
+	req.WorkspaceCapturePrecheck = false
+	_, err = FreezeCapturedNativeRequest(req)
+	require.NoError(t, err)
 }

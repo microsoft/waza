@@ -163,7 +163,8 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	})
 	cancelCreate()
 	if err != nil || session == nil {
-		return resp, errors.Join(ctx.Err(), evidenceJudgeDiagnostic(StageExecute, CodeCreate, err))
+		return resp, errors.Join(ctx.Err(), evidenceJudgeModelDiagnostic(
+			StageExecute, CodeCreate, err, "", req.ModelID, config.Model, provider.enabled()))
 	}
 	resp.SessionID = session.SessionID()
 	if resp.SessionID != state.id {
@@ -239,7 +240,11 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	}
 	_, err = session.SendAndWait(ctx, copilot.MessageOptions{Prompt: req.Message})
 	if err != nil {
-		return resp, errors.Join(ctx.Err(), evidenceJudgeDiagnostic(StageExecute, CodeSend, err))
+		state.mu.Lock()
+		eventMessage := state.events.ErrorMessage()
+		state.mu.Unlock()
+		return resp, errors.Join(ctx.Err(), evidenceJudgeModelDiagnostic(
+			StageExecute, CodeSend, err, eventMessage, req.ModelID, config.Model, provider.enabled()))
 	}
 	if err := ctx.Err(); err != nil {
 		return resp, err
@@ -271,6 +276,17 @@ func evidenceJudgeDiagnostic(stage DiagnosticStage, code DiagnosticCode, cause e
 	return &evidenceJudgeError{
 		message: diagnostic.Error() + "; " + action,
 		cause:   errors.Join(diagnostic, cause),
+	}
+}
+
+func evidenceJudgeModelDiagnostic(stage DiagnosticStage, code DiagnosticCode, cause error, eventMessage, requested, sessionModel string, customProvider bool) error {
+	diagnostic := evidenceJudgeDiagnostic(stage, code, cause)
+	if !isModelUnavailable(cause, eventMessage, requested, sessionModel, customProvider) {
+		return diagnostic
+	}
+	return &evidenceJudgeError{
+		message: diagnostic.Error() + "; " + modelUnavailableHint(customProvider),
+		cause:   diagnostic,
 	}
 }
 

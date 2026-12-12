@@ -58,26 +58,38 @@ test('release links open the bounded runner guides under /waza', async ({ page }
 test('release separates standalone assets, extension sync and image acceptance', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');
-  await expect(main).toContainText('Current published standalone release: v0.42.2');
+  await expect(main).toContainText('Current published standalone release: v0.42.5');
   await expect(main).toContainText('azd extension artifact and registry sync are independent gates');
   await expect(main).toContainText('legacy multi-trial timeout issue #865');
   await expect(main).toContainText('post-v0.40.0 source behavior, not included in the published v0.40.0 artifacts');
   await expect(main).toContainText('v0.40.0 result writers emit 1.8; v0.39.1 writes 1.7.');
   await expect(main).toContainText('schemas remain independently versioned 1.0');
-  const downloads = main.locator('a[href*="/releases/download/v0.42.2/waza-"]');
+  const downloads = main.locator('a[href*="/releases/download/v0.42.5/waza-"]');
   await expect(downloads).toHaveCount(6);
   for (const download of await downloads.all()) {
-    await expect(download).toHaveAttribute('href', /\/releases\/download\/v0\.42\.2\/waza-/);
+    await expect(download).toHaveAttribute('href', /\/releases\/download\/v0\.42\.5\/waza-/);
   }
   await expect(main.getByRole('link', { name: 'checksums.txt', exact: true }).first())
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/download/v0.42.2/checksums.txt');
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/download/v0.42.5/checksums.txt');
   await expect(main.locator('a[href*="/releases/download/v0.42.0/waza-"]')).toHaveCount(6);
   await expect(main).toContainText('Infrastructure-owner review was waived', { ignoreCase: true });
   await expect(main.getByRole('link', { name: '#865', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/issues/865');
   await expect(main.getByRole('link', { name: 'published extension release', exact: true }))
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.2');
-  await expect(main).toContainText('The repository registry lists through 0.42.2.');
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.5');
+  await expect(main).toContainText('The repository registry lists through 0.42.5.');
+  const v0425SyncLinks = main.getByRole('link', { name: 'release-sync PR #1280', exact: true });
+  await expect(v0425SyncLinks).toHaveCount(2);
+  for (const link of await v0425SyncLinks.all()) {
+    await expect(link).toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1280');
+  }
+  const v0424SyncLinks = main.getByRole('link', { name: 'release-sync PR #1262', exact: true });
+  await expect(v0424SyncLinks).toHaveCount(2);
+  for (const link of await v0424SyncLinks.all()) {
+    await expect(link).toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1262');
+  }
+  await expect(main.getByRole('link', { name: 'release-sync PR #1249', exact: true }))
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1249');
   await expect(main.getByRole('link', { name: 'release-sync PR #1172', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1172');
   await expect(main.getByRole('link', { name: 'release-sync PR #1137', exact: true }))

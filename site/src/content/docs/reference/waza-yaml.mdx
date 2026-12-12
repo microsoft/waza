@@ -20,10 +20,17 @@ files:
   taskFileSuffix: .yaml
 
 defaults:
-  model: claude-sonnet-4.6
+  model: auto
   timeout: 300
   workers: 0
 ```
+
+From v0.42.3, fresh project defaults use `auto`, and eval scaffolds use the
+configured project model. v0.42.2 and earlier instead scaffolded
+`claude-sonnet-4.6`. Scaffolding does not contact the model
+catalog or start an agent, and existing explicit settings are not rewritten.
+From v0.42.4, adversarial synthesis applies hosted Copilot's `auto` fallback
+only to hosted runs; a custom provider without an explicit model remains unset.
 
 ## Configuration Sections
 
@@ -63,18 +70,49 @@ files:
 
 ### defaults
 
-Default execution parameters applied to all commands unless overridden by CLI flags.
+Project defaults used by supporting commands. Some commands have separate
+defaults; consult their [CLI reference](../cli/).
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `engine` | string | `copilot-sdk` | Execution engine |
-| `model` | string | `claude-sonnet-4.6` | Default model for execution |
+| `model` | string | `auto` (hosted Copilot, v0.42.3 and later) | Copilot SDK routing selection for execution |
 | `judgeModel` | string | | Model for LLM-as-judge graders |
 | `timeout` | int | `300` | Task timeout in seconds |
 | `parallel` | bool | `false` | Enable parallel execution |
 | `workers` | int | `0` | Number of parallel workers; 0 auto-sizes |
 | `verbose` | bool | `false` | Enable verbose output |
 | `sessionLog` | bool | `false` | Enable session event logging |
+
+`auto` is the documented Copilot SDK dynamic-routing alias, not a concrete
+catalog model ID. It does not establish entitlement, a specific model or a
+successful live run. To choose a concrete hosted model, authenticate and run
+`waza models`; a listing does not guarantee entitlement. Inspect
+`waza models --json` for policy metadata when provided, then set
+`defaults.model`, set an eval's `config.model`, or pass
+`--model MODEL_ID` to a supporting command. An explicit eval model takes
+precedence over the project default; a run's `--model` overrides the eval.
+Changing `defaults.model` alone does not override `config.model` in an existing
+scaffold.
+For prompt judges in `waza run` or `waza grade`, use `--judge-model MODEL_ID`.
+This sets the judge default; an explicit grader `config.model` takes precedence.
+An explicit task `inputs.responder.model` is separate from the actor selection.
+Pinning can improve comparison reproducibility, not guarantee identical
+outputs or continued access.
+
+Eval JSON Schema requires a nonempty `config.model`; keep it in authored evals.
+The native `waza run` path applies the project default when the field is omitted,
+but does not replace an explicitly empty or null value. Hosted
+`reasoning_effort` requires a concrete model with supported-effort metadata;
+omit it for `auto`. For custom providers, choose a provider-supported model or
+deployment ID rather than relying on `waza models`, which lists the hosted
+Copilot catalog. Do not assume the hosted `auto` alias identifies a valid
+custom-provider deployment. Custom-provider reasoning effort is passed through.
+
+Result JSON records the requested selection in `config.model_id`, not proof of
+the concrete model used. Optional `model_used` telemetry comes from observed
+SDK assistant-usage events and can be absent, `unknown`, or `other`. See
+[Product Usage Telemetry](../../guides/usage-telemetry/#model-usage-and-ingestion).
 
 ### cache
 
@@ -84,6 +122,11 @@ Result caching configuration.
 |-------|------|---------|-------------|
 | `enabled` | bool | `false` | Enable result caching |
 | `dir` | string | `.waza-cache` | Cache directory |
+
+Copilot SDK tasks with a dynamic actor or responder selection such as `auto`
+bypass task-result cache reads and writes. Concrete pins are eligible subject
+to the other cache rules, while an eligible legacy mock task can cache with
+`auto`. Scenario evals `2.0` separately bypass result caching.
 
 ### server
 
@@ -100,7 +143,7 @@ Settings for the `waza dev` iterative improvement command.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `model` | string | `claude-sonnet-4-20250514` | Model for dev mode |
+| `model` | string | `auto` | Model for dev mode |
 | `target` | string | `medium-high` | Target adherence level |
 | `maxIterations` | int | `5` | Maximum improvement iterations |
 
@@ -195,7 +238,7 @@ files:
 
 defaults:
   engine: copilot-sdk
-  model: claude-sonnet-4.6
+  model: auto
   timeout: 300
   parallel: false
   workers: 0
@@ -209,7 +252,7 @@ server:
   resultsDir: results/
 
 dev:
-  model: claude-sonnet-4-20250514
+  model: auto
   target: medium-high
   maxIterations: 5
 

@@ -4,12 +4,11 @@ A Go CLI for evaluating skills, prompts, agent workflows, and custom agents — 
 
 📖 **[Getting Started / Docs](https://microsoft.github.io/waza/)**
 
-The docs header includes **Ask Waza** for cited documentation Q&A and pasted
-YAML/error troubleshooting. The panel currently explains that public chat is
-unavailable until the public service is configured. Development
-fixtures are explicitly simulated. A separately launched, authenticated
-loopback-only private preview can test the operator backend without putting its
-Function key in the browser. See [scope, privacy, and integration handoff](site/src/content/docs/guides/docs-assistant.mdx).
+AI agents and coding tools can consume the documentation directly from the
+generated [`llms.txt`](https://microsoft.github.io/waza/llms.txt) index or
+[`llms-full.txt`](https://microsoft.github.io/waza/llms-full.txt) corpus. Both
+are built from the same content as the website; see the
+[AI agents guide](site/src/content/docs/guides/docs-assistant.mdx).
 
 **Choose your path:** [Concepts and learning order](site/src/content/docs/concepts.mdx)
 → [offline harness Quick Start](site/src/content/docs/quick-start.mdx)
@@ -17,21 +16,45 @@ Function key in the browser. See [scope, privacy, and integration handoff](site/
 → [CI regression gates](site/src/content/docs/guides/ci-cd.mdx).
 Mock success checks the harness, not agent quality or live service safety.
 
-**Version boundary (December 2, 2026):** the latest published standalone CLI is
-`v0.42.2` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.2),
-tag `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`). Scenario authoring, preflight, selected-file evidence,
+**Version boundary (December 10, 2026):** the latest published standalone CLI is
+`v0.42.5` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.5),
+tag `v0.42.5`). Scenario authoring, preflight, selected-file evidence,
 assurance profiles, controlled release policies, recorded reliability, and the
 opt-in dashboard Lab were introduced in `v0.39.0` and remain included.
 Install the published binary or run `waza update`; a source build is optional.
 Platform, explicit opt-in, evidence, and paid-call restrictions still apply. See the
 [feature/platform matrix](site/src/content/docs/reference/releases.mdx#feature-availability).
 
-**v0.42.2 adds** unscored `partial_validations` for completed graders before an
+**v0.42.5 corrects skill `compatibility` validation** in `waza check`: when
+present, the field must be a string of 1-500 decoded, untrimmed Unicode code
+points. Invalid values keep the existing advisory warning, not-ready state and
+exit behavior. Read the
+[v0.42.5 release notes](https://microsoft.github.io/waza/releases/v0-42-5/)
+and [changelog](CHANGELOG.md#0425---2026-12-10).
+
+**v0.42.4 restored provider-aware model defaults** for `waza adversarial`:
+explicit `--model`, then project `defaults.model`, then hosted `auto`, while a
+custom provider without a configured model remains unset. It also removes the
+retired Sonnet 4 model ID from active examples and defaults, and changes
+`waza dev --copilot` to `auto`. Read the
+[v0.42.4 release notes](https://microsoft.github.io/waza/releases/v0-42-4/)
+and [changelog](CHANGELOG.md#0424---2026-12-08).
+
+**v0.42.3 added** Harbor export, import and `--engine harbor` interoperability,
+an opt-in workspace capture precheck, and allowlisted observed model usage in
+product telemetry. Fresh Copilot SDK defaults now use the `auto` routing alias,
+with recovery hints for model-unavailable errors; it also fixes required-skill
+discovery in parent skill directories, the `waza serve` health version, and
+session-log and inline-script cleanup warnings. Read the
+[v0.42.3 release notes](https://microsoft.github.io/waza/releases/v0-42-3/)
+and [changelog](CHANGELOG.md#0423---2026-12-08).
+
+**v0.42.2 added** unscored `partial_validations` for completed graders before an
 operational grading error, observed-evidence OpenTelemetry trace timing and
 usage events, trigger-probe failure and target-skill fixes, quieter tool-argument
 warnings, Linux runtime-cleanup reporting, and adaptive responders restricted
 to their three decision tools with `waza.responder.decision_calls` telemetry.
-The #1123 responder mitigation is bounded and partial; #1123 remains open. Read the
+The #1123 responder mitigation was bounded and partial. Read the
 [v0.42.2 release notes](https://microsoft.github.io/waza/releases/v0-42-2/)
 and [changelog](CHANGELOG.md#0422---2026-12-02).
 
@@ -129,21 +152,21 @@ Requires Go 1.26+, Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 2
 Note: due to the use of LFS artifacts you cannot install waza using `go install`. To install waza outside of a normal release, clone the repository:
 
 ```bash
-git clone --branch v0.42.2 https://github.com/microsoft/waza.git
+git clone --branch v0.42.5 https://github.com/microsoft/waza.git
 cd waza
 
 # ensure git LFS-based artifacts are available (for embedded copilot binaries)
 git lfs install
 git lfs pull
 
-make build VERSION=0.42.2
+make build VERSION=0.42.5
 ./waza <waza command line>
 ```
 
-The `v0.42.2` tag carries `0.42.2` in `version.txt` and `extension.yaml`,
+The `v0.42.5` tag carries `0.42.5` in `version.txt` and `extension.yaml`,
 unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.2` explicitly
+`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.5` explicitly
 when building this tag. Official release builds inject the version from the
 tag with linker flags. A locally stamped binary is not a verified release asset,
 and does not prove extension registry synchronization.
@@ -168,11 +191,17 @@ azd waza --help
 The extension has its own version and artifact history; a command prefix does
 not establish parity with standalone main. Check `azd waza --version` and
 `azd waza --help` before following examples. The registry currently lists
-through `0.42.2`, matching the
-[separately published v0.42.2 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.2).
-The source URL above follows `main`. The v0.42.2 registry update is tracked in
-[release-sync PR #1172](https://github.com/microsoft/waza/pull/1172).
-The previous v0.42.1 registry update is tracked in
+through `0.42.5`, matching the
+[separately published v0.42.5 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.5).
+The source URL above follows `main`.
+The v0.42.5 registry update is tracked in [release-sync PR #1280](https://github.com/microsoft/waza/pull/1280).
+The previous v0.42.4 registry update is tracked in
+[release-sync PR #1262](https://github.com/microsoft/waza/pull/1262).
+The previous v0.42.3 registry update is tracked in
+[release-sync PR #1249](https://github.com/microsoft/waza/pull/1249).
+The previous v0.42.2 registry update is tracked in
+[release-sync PR #1172](https://github.com/microsoft/waza/pull/1172), the
+v0.42.1 registry update in
 [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137), and the
 v0.42.0 registry update in
 [release-sync PR #1104](https://github.com/microsoft/waza/pull/1104).
@@ -180,13 +209,25 @@ The registry's six URLs and SHA-256 values match the published archives; this
 does not prove execution on all platforms. Publication and registry
 synchronization are separate gates; check the installed version.
 
-The [v0.42.2 patch release](site/src/content/docs/releases/v0-42-2.mdx),
+The [v0.42.5 patch release](site/src/content/docs/releases/v0-42-5.mdx),
+published December 10, 2026, records the `compatibility` validation fix, its
+publication evidence and its compatibility boundary. The
+[v0.42.5 repository blog post](docs/blog/v0.42.5-compatibility-validation.md)
+explains the change. The
+[v0.42.4 hotfix release](site/src/content/docs/releases/v0-42-4.mdx),
+published December 8, 2026, records the retired-model removal, provider-aware
+adversarial defaults and their compatibility boundaries. The
+[repository blog post](docs/blog/v0.42.4-hotfix.md) explains the upgrade
+behavior. The [v0.42.3 patch release](site/src/content/docs/releases/v0-42-3.mdx),
+published December 8, 2026, records its publication evidence and the scope and
+limits of its Harbor, workspace-capture precheck and `auto` model changes. The
+[v0.42.2 patch release](site/src/content/docs/releases/v0-42-2.mdx),
 published December 2, 2026, records its publication evidence and the bounded
 #1123 responder result. The
 [v0.42.1 hotfix](site/src/content/docs/releases/v0-42-1.mdx), published
 November 30, 2026, addresses dogfood reports around task generation, explicit
 scaffold destinations, token formats, trigger reports and generated CI. The
-[repository blog post](docs/blog/v0.42.1-hotfix.md) explains the upgrade
+[v0.42.1 repository blog post](docs/blog/v0.42.1-hotfix.md) explains the upgrade
 considerations, and the release article records the publication evidence.
 For supported commands, for example:
 
@@ -268,6 +309,14 @@ waza run my-skill
 # Check skill readiness
 waza check my-skill
 ```
+
+Scaffolding is offline: it does not check model access or start an agent. From
+v0.42.3, fresh project defaults use the Copilot SDK's `auto` routing alias;
+eval scaffolds use the configured project default. v0.42.2 and earlier
+scaffolded `claude-sonnet-4.6`. `auto` requests dynamic selection, not a fixed
+model, entitlement, or a successful run. Existing explicit model settings are
+preserved. For model discovery, recovery and reproducible comparisons, see
+[`waza models`](#waza-models).
 
 ### Fixture Isolation
 
@@ -674,6 +723,12 @@ and static executor capabilities. It does not initialize an engine, execute
 graders/hooks, launch subprocesses or mock/live servers, fetch dependencies, or
 contact services (including update checks). Credentials and external resulting
 state remain unresolved.
+For `inputs.repos`, `repository.revision` remains unresolved: preflight neither
+resolves nor inspects the selected Git revision and neither materializes nor
+inspects its worktree, even when `workspace_capture_precheck` is enabled. That
+opt-in is a separate execution-time check.
+When enabled, `workspace.capture_precheck` is also reported as unresolved by
+preflight and follows its normal warning/`--strict` exit policy.
 `--workspace` discovers each skill and resolves its evaluation using the
 project's configured paths, native layout conventions, and filename precedence.
 It also inspects target-free evaluations, such as scenarios, stored directly
@@ -866,7 +921,8 @@ For a workflow with no target skill, use `waza new eval <name> --scenario`.
 `--template repository|cli|mcp` selects sanitized repository, installed Git CLI,
 or harness-only mocked MCP examples. These templates explicitly use the real
 `copilot-sdk` executor; setting `config.executor: mock` checks the harness only,
-not agent quality. See [scenario examples](examples/scenarios/README.md).
+not agent quality. Running with the real executor may incur model charges.
+See [scenario examples](examples/scenarios/README.md).
 Scenario task files retain `tasks/` when it matches `files.taskGlob`, including
 wildcard-directory globs; otherwise they use a matching literal directory.
 Incompatible or unsafe configurations fail before writing. The task glob must
@@ -960,6 +1016,7 @@ Run an evaluation benchmark from a spec file.
 | Flag | Short | Description |
 |------|-------|-------------|
 | `--context-dir <dir>` | | Fixture directory (default: `./fixtures` relative to spec) |
+| `--engine <name>` | | Override executor: `copilot-sdk`, `mock`, or `harbor` |
 | `--output <file>` | `-o` | Save results to JSON |
 | `--output-dir <dir>` | | Directory for structured output; each run creates a UTC-timestamped subdirectory of `<dir>`. Mutually exclusive with `--output`. |
 | `--verbose` | `-v` | Detailed progress output |
@@ -978,11 +1035,10 @@ Run an evaluation benchmark from a spec file.
 | `--discover` | | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
 | `--strict` | | Fail if any SKILL.md lacks eval coverage (use with `--discover`) |
 | `--suggest` | | Generate a Copilot suggestion report based on test outcomes (`mock` engine emits a deterministic fake report) |
-| `--output-dir <dir>` | | Directory for structured output; each run creates a UTC timestamped subdirectory. Mutually exclusive with `--output`. |
 | `--tags <patterns>` | | Filter tasks by tags, using glob patterns (repeatable) |
 | `--model <name>` | | Override model (repeatable for multi-model comparison) |
 | `--recommend` | | Generate heuristic recommendation after multi-model run |
-| `--judge-model <model>` | | Model for LLM-as-judge graders (overrides execution model) |
+| `--judge-model <model>` | | Default model for prompt graders; explicit grader models take precedence |
 | `--session-log` | | Enable session event logging (NDJSON); write or close failures warn on stderr without changing the run's exit status |
 | `--session-dir <dir>` | | Directory for session log files (default: current directory) |
 | `--no-summary` | | Skip writing combined summary.json for multi-skill runs |
@@ -1005,13 +1061,14 @@ Run an evaluation benchmark from a spec file.
 
 **Result Caching**
 
-Enable caching with `--cache` to store test results and skip re-execution on repeated runs:
+SDK runs may incur charges, including when a task is not cacheable.
+Enable caching with `--cache` to store eligible task results and reuse them on repeated runs:
 
 ```bash
-# First run executes all tests and caches results
+# Eligible tasks can be cached on the first run
 waza run eval.yaml --cache
 
-# Second run uses cached results (much faster)
+# Unchanged eligible tasks can reuse the cached results
 waza run eval.yaml --cache
 
 # Clear the cache when needed
@@ -1023,7 +1080,12 @@ Cached results are automatically invalidated when:
 - Task definitions change
 - Fixture files change
 
-**Note:** Caching is automatically disabled for evaluations using non-deterministic graders (`behavior`, `prompt`).
+For `copilot-sdk`, tasks using a dynamic actor or responder model such as
+`auto` bypass both cache reads and writes. Concrete pins remain eligible
+subject to the other cache rules; pinning does not make model output
+deterministic. A mock task can still be cached with `model: auto`. Scenario
+evals `2.0` separately bypass result caching. Caching is also disabled for
+non-deterministic graders (`behavior`, `prompt`).
 
 ### `waza get [eval.yaml | ref]`
 
@@ -1076,7 +1138,33 @@ waza run eval.yaml --reporter junit:results.xml
 
 # Both JSON output and JUnit XML
 waza run eval.yaml -o results.json --reporter junit:results.xml
+
+# One fixed JUnit path aggregates every selected skill/model outcome.
+rm -f results.xml
+waza run --discover ./skills \
+  --model model-a --model model-b \
+  --reporter junit:results.xml
 ```
+
+For CI, `junit:<path>` is a write-once invocation aggregate: one suite per
+finalized eval/model outcome and root counters summed from those suites. A
+completed grading failure or partial execution abort keeps finalized suites and
+the command's nonzero exit status; unstarted selections are not fabricated.
+Use a clean workspace (or remove the old report) before running, upload the
+fresh report with the CI vendor's failure-safe policy, and fail the job from
+the Waza exit code.
+
+Testcase names are stable authored identities rather than display labels:
+`eval=<escaped-eval>;skill=<escaped-skill>;[model=<escaped-model>;]task=<escaped-task-id>`.
+Escaping uses `net/url.QueryEscape`. Multi-model runs include the model segment
+based on the requested model list, including partial runs. Scenario classnames
+use the eval name; legacy outcomes without either use `waza`. Duplicate/empty
+task IDs and duplicate eval/skill/model suites receive deterministic
+`;occurrence=N` / `;suite=N` suffixes and an actionable warning. Keep authored
+IDs unique because filtering or reordering cannot promise identical fallback
+history. This identity migration, unreleased after v0.42.5 and planned for
+v0.42.6, intentionally resets CI baselines
+once, including scenario classname history.
 
 Use `waza new` to scaffold skills and evaluations; there is no `waza generate`
 alias. `waza new skill --output-dir` selects an explicit scaffold destination.
@@ -1293,7 +1381,37 @@ waza spec verify --skill skills/pr-summarizer --eval evals/pr-summarizer/eval.ya
 
 List models available for evaluation via the Copilot SDK. Shows model IDs and metadata that can be used with `--model` flags in `waza run`, `waza quality`, and other commands.
 
-Requires authentication via `copilot login`. Custom provider configuration only applies when creating or resuming Copilot SDK sessions.
+Requires Copilot authentication, for example via `copilot login`, and access
+to the hosted catalog; it is not an offline scaffold check. A listing does not
+guarantee entitlement or a successful future run; `--json` includes policy
+metadata when provided. `auto` is an SDK routing alias, not a concrete catalog
+ID. A concrete ID can improve comparison reproducibility, but does not
+guarantee identical outputs or continued access.
+
+If a configured model is unavailable, inspect the original error and choose an
+account-available ID with `waza models`. Override the actor with
+`waza run eval.yaml --model MODEL_ID`, or persist the choice in
+`.waza.yaml` `defaults.model` or the eval's `config.model`. An explicit eval
+model wins over the project default; `--model` overrides it for the run.
+Changing `defaults.model` alone does not override an existing scaffold's
+`config.model`.
+Use `--judge-model MODEL_ID` for a `waza run` or `waza grade` prompt judge.
+It sets the judge default; an explicit grader `config.model` takes precedence
+and must be changed in that grader. A task's explicit `inputs.responder.model`
+is likewise separate from the actor override.
+Existing pins are not silently replaced. Recognized unavailable-model errors
+remain errors: `waza run` exits 2 and, if results are written, affected tasks
+retain `error` status.
+
+Saved result JSON's `config.model_id` records the requested selection, including
+`auto`; it does not prove which concrete model ran. Optional product telemetry
+`model_used` records only observed SDK assistant-usage events and can be absent,
+`unknown`, or `other`. See [model usage telemetry](docs/USAGE-TELEMETRY.md#model-usage-and-ingestion).
+Hosted Copilot's explicit `reasoning_effort` requires a concrete model and
+supported-effort metadata; omit the effort for `auto`.
+Custom provider configuration applies when creating or resuming SDK sessions;
+select custom-provider model IDs from that provider rather than the hosted
+Copilot catalog.
 
 | Flag | Description |
 |------|-------------|
@@ -1375,7 +1493,7 @@ When `--copilot` is set, iterative mode flags (`--target`, `--max-iterations`, `
 | `--max-iterations <n>` | Maximum improvement iterations for iterative mode (default: 5) |
 | `--auto` | Apply improvements without prompting in iterative mode |
 | `--copilot` | Generate a non-interactive markdown report with Copilot suggestions |
-| `--model <id>` | Model to use with `--copilot` |
+| `--model <id>` | Model to use with `--copilot` (default: `dev.model`, else `auto`) |
 
 ### `waza check [skill-path]`
 
@@ -1387,6 +1505,12 @@ Performs five types of checks:
 3. **Evaluation suite** — Checks for the presence of eval.yaml
 4. **Spec compliance** — Validates the skill against the agentskills.io spec (frontmatter structure, required fields, naming rules, directory match, description length, compatibility, license, and version)
 5. **Advisory checks** — Detects quality and maintainability issues (reference module count, complexity classification, negative delta risk patterns, procedural content, and over-specificity)
+
+The optional [`compatibility` field](https://agentskills.io/specification#compatibility-field)
+must be a YAML string containing 1-500 decoded, untrimmed Unicode code points.
+Omitting the field passes; an empty string, `null`, or a mapping, sequence, number,
+or boolean produces an advisory spec warning. The check command still exits
+successfully for that warning, but the affected skill is not readiness-compliant.
 
 Provides a plain-language summary and actionable next steps to improve the skill.
 
@@ -1462,6 +1586,7 @@ waza check skills/my-skill     # Verify improvements
 
 Use an LLM-as-Judge to evaluate skill content quality across five dimensions:
 clarity, completeness, trigger precision, scope coverage, and anti-patterns.
+This makes model calls and may incur charges.
 
 | Flag | Description |
 |------|-------------|
@@ -1484,6 +1609,8 @@ waza quality skills/code-explainer --model gpt-4o
 ### `waza suggest <skill-path>`
 
 Use an LLM to analyze `SKILL.md` and generate suggested evaluation artifacts.
+Even `--dry-run` makes model calls and may incur charges; it only avoids writing
+suggested files.
 
 | Flag | Description |
 |------|-------------|
@@ -1591,11 +1718,15 @@ directories (scanned recursively for `.md`/`.mdx`).
 | `--format <fmt>` | Output format: `text` or `json` (default: `text`) |
 | `--min-savings <n>` | Minimum estimated token savings for heuristic suggestions |
 | `--copilot` | Enable Copilot-powered suggestions |
-| `--model <id>` | Model to use with `--copilot` |
+| `--model <id>` | Model to use with `--copilot` (default: `dev.model`, else `auto`) |
 
 ### `waza serve`
 
 Start the waza dashboard server to visualize evaluation results. The HTTP server opens in your browser automatically and scans the specified directory for `.json` result files.
+
+The HTTP server exposes `GET /api/health`; see the
+[dashboard health endpoint guide](site/src/content/docs/guides/dashboard.mdx#health-endpoint)
+for the response and version semantics.
 
 Optionally, run a JSON-RPC 2.0 server (for IDE integration) instead of the HTTP dashboard using the `--tcp` flag.
 
@@ -2018,6 +2149,32 @@ selected snapshot files before actor execution. This does **not** prevent the ac
 from accessing its workspace. Use a Waza version that recognizes this setting;
 older versions may ignore unknown configuration fields.
 
+To check the staged workspace before the initial actor session, explicitly opt in
+with a Waza build that supports this setting:
+
+```yaml
+config:
+  workspace_capture_precheck: true
+```
+
+The boolean defaults to `false` when absent. It requires `executor: copilot-sdk`
+and is incompatible with `workspace_capture: none`; unsupported executors,
+including `mock` and `harbor`, are rejected. For an initial request whose capture
+is not skipped, Waza checks after resources and any selected Git worktree are
+staged and before the actor session is created. It uses the existing rooted
+capture traversal, exclusions, preserved paths, symlink rules, and per-file,
+file-count, traversal-entry, and aggregate limits. It retains no snapshot and
+bypasses result-cache reads and writes for opt-in runs; resumed and follow-up
+sessions are not checked. A precheck failure is reported as a workspace-capture
+failure, and `waza run` exits 2 without creating the failing task's actor
+session. The check rejects an initially oversized file even if the actor might
+remove or shrink it. Passing does not guarantee post-turn capture: unchanged
+limits still apply to files the actor adds or enlarges. See the
+[schema reference](site/src/content/docs/reference/schema.mdx#workspace_capture_precheck).
+A complete opt-in is shown in the
+[workspace-capture precheck example](examples/workspace-capture-precheck/eval.yaml);
+review its [run prerequisites](examples/workspace-capture-precheck/README.md) before invoking the real actor.
+
 Task YAML's `inputs.environment` is accepted for compatibility but is **not
 applied** during execution. Non-empty maps emit a task-load warning and an
 unsupported `task.environment` preflight diagnostic; omitted or empty maps do
@@ -2039,8 +2196,8 @@ config:
   timeout_seconds: 300
   parallel: false
   executor: copilot-sdk   # required when using reasoning_effort/judge_reasoning_effort
-  model: claude-sonnet-4-20250514
-  reasoning_effort: high  # Optional; copilot-sdk task/responder sessions only
+  model: auto
+  # reasoning_effort: high  # Optional; requires an explicit model (not auto); copilot-sdk task/responder sessions only
   judge_model: gpt-5-mini
   judge_reasoning_effort: low # Optional default for prompt graders
   group_by: model          # Group results by model (or other dimension)
@@ -2131,6 +2288,29 @@ tasks:
 # range: [1, 10]  # Include 1-based data rows 1-10 (header excluded)
 ```
 
+**Required-skill admission:** When enabled, `config.required_skills` is checked
+against effective eval-level `skill_directories` by `waza run`, offline
+preflight, and Harbor export. Relative paths resolve from the eval YAML's
+directory. Each path can name a direct skill or a collection of immediate child
+skill directories. A direct `SKILL.md` takes precedence even when its name does
+not match; otherwise matching direct `.agent.md` files take precedence, and a
+valid nonmatching direct agent does not by itself block child discovery.
+Dot-prefixed children, `node_modules`, and `vendor` are skipped; grandchildren
+are not searched.
+Names match case-insensitively. A successfully parsed, nonempty `SKILL.md`
+without a name uses its directory basename; a parsed `.agent.md` with an absent
+or whitespace-only name uses its filename without `.agent.md` after trimming.
+Runtime target lookup preserves the raw agent name, so padded names can pass
+admission without matching the runtime target.
+Harbor export and `waza run --engine harbor` admit only `SKILL.md`-backed
+directories (the direct path or its immediate children) that the exporter
+stages; `.agent.md`-only definitions do not satisfy Harbor requirements.
+
+This check is eval-level: task overrides can change skill availability, so
+admission does not guarantee that a task can access or invoke a required skill.
+See the [schema reference](site/src/content/docs/reference/schema.mdx#required_skills)
+for selection and fallback details.
+
 Pin `reasoning_effort` and `judge_reasoning_effort` to `low`, `medium`, `high`, `xhigh`, or `max` when benchmarking model-and-effort combinations. Both settings require `executor: copilot-sdk`. Omit either setting to preserve the Copilot SDK/model default. A `prompt` grader can override the judge default with `graders[].config.reasoning_effort`, including task/checkpoint graders and graders with `continue_session: true`, which resume the task session with the overridden or default judge effort. Agent effort remains eval-level, not per-task.
 
 With explicit effort, choose a concrete model from `waza models`. Waza checks the runtime's supported-effort metadata before creating or resuming hosted Copilot sessions; unknown models, unavailable metadata, and unsupported efforts produce actionable errors instead of silently using a different effort. Custom-provider efforts are forwarded directly because the hosted catalog does not describe those models. Result setup metadata and cache keys include both eval-level effort settings; regrading replaces the judge effort, including clearing a previously pinned value when omitted.
@@ -2149,9 +2329,15 @@ a target or explicit skill directories, scenarios disable ambient skill loading.
 Disabling the last eval-level directory also leaves target-free discovery disabled.
 Whitespace-only optional `skill` values do not opt into workspace-default or
 ambient discovery. Scenario `required_skills` checks search enabled directories
-only; disabled paths, `["*"]` or `none` cannot satisfy a required skill.
+and exclude disabled paths and immediate children identified by path or
+directory name. `disabled_skills: ["*"]` or `skill_directories: [none]` leaves
+no eligible paths. Excluding a named child from admission does not prove SDK
+exclusion: Waza can pass its enabled parent without a named
+`DisabledSkills` filter.
 An explicit empty task `skill_directories: []` disables discovery for that task;
-`--no-skills` overrides every task. Legacy suites keep their existing defaults.
+`--no-skills` overrides every task and leaves scenario requirements unsatisfied.
+Legacy admission does not filter named disabled entries and skips the check
+when all skills are disabled.
 Native YAML/JSON parsing checks whether `scenario` is present: null, non-string
 values and blank strings are rejected. This intentionally corrects earlier
 versionless/`1.x` null acceptance and numeric/boolean coercion. Remove the field
@@ -2167,7 +2353,8 @@ but is not a meaningful target. JSON-RPC `eval.validate` reports schema errors;
 separate preflight checks are not a universal runtime target-enforcement gate.
 Scenario `2.0` requires a nonblank `scenario` and may omit `skill`.
 Scenario `2.0` bypasses result caching with an explicit notice because external
-workflow dependencies are not fully fingerprinted; legacy caching is unchanged.
+workflow dependencies are not fully fingerprinted. Legacy Copilot SDK tasks
+with dynamic actor or responder selections also bypass cache reads and writes.
 Scenario readers reject unknown eval/config fields rather than accepting
 future-minor additions. `inputs.context.fixture` resolves relative to the eval
 directory; `inputs.files` and `instruction_files` resolve from the fixtures/context
@@ -2193,7 +2380,8 @@ but is not a meaningful target. JSON-RPC `eval.validate` reports schema errors;
 separate preflight checks are not a universal runtime target-enforcement gate.
 Scenario `2.0` requires a nonblank `scenario` and may omit `skill`.
 Scenario `2.0` bypasses result caching with an explicit notice because external
-workflow dependencies are not fully fingerprinted; legacy caching is unchanged.
+workflow dependencies are not fully fingerprinted. Legacy Copilot SDK tasks
+with dynamic actor or responder selections also bypass cache reads and writes.
 
 Scenario-bearing **evals only** explicitly select `schemaVersion: "2.0"` and
 `scenario: <workflow-name>`. Only this exact scenario version is supported;
@@ -2204,7 +2392,8 @@ a target or explicit skill directories, scenarios disable ambient skill loading.
 An explicit empty task `skill_directories: []` disables discovery for that task;
 `--no-skills` overrides every task. Legacy suites keep their existing defaults.
 Scenario `2.0` bypasses result caching with an explicit notice because external
-workflow dependencies are not fully fingerprinted; legacy caching is unchanged.
+workflow dependencies are not fully fingerprinted. Legacy Copilot SDK tasks
+with dynamic actor or responder selections also bypass cache reads and writes.
 
 Remote grader refs use Go-module-style paths: `<host>/<owner>/<repo>[/path][#export]@<version>`. The remote module must provide a `waza.registry.yaml` manifest and export a grader preset. Config-only grader presets expand to built-in grader types by default; remote program graders require explicit trust with `waza registry add --allow-exec` or interactive confirmation. Run `waza get eval.yaml` after manually adding or changing refs so `waza.lock` records the resolved commit and digest.
 
@@ -2557,7 +2746,7 @@ Grouped results in JSON output include `GroupStats`:
 {
   "group_stats": [
     {
-      "name": "claude-sonnet-4-20250514",
+      "name": "auto",
       "passed": 8,
       "total": 10,
       "avg_score": 0.85
@@ -2775,7 +2964,7 @@ jobs:
 | Requirement | Details |
 |-------------|---------|
 | **Go Version** | 1.26 or higher |
-| **Executor** | Use `mock` executor for CI (no API keys needed) |
+| **Executor** | Use `mock` with local graders for a harness check; inspect hooks and dependencies separately |
 | **Copilot Auth** | Required for the default `copilot-sdk` route; set `GITHUB_TOKEN` in CI. Custom providers can be configured with `COPILOT_BASE_URL` or `COPILOT_PROVIDER_BASE_URL` instead. |
 | **Exit Codes** | 0=success, 1=test failure, 2=config error |
 
@@ -2803,8 +2992,13 @@ By default, the `copilot-sdk` executor uses GitHub Copilot and requires Copilot 
 COPILOT_BASE_URL=https://waza-test-resource.openai.azure.com \
 COPILOT_PROVIDER=azure \
 COPILOT_WIRE_API=responses \
-waza run eval/eval.yaml --executor copilot-sdk --model my-model
+waza run eval/eval.yaml --engine copilot-sdk --model my-model
 ```
+
+Use a model or deployment ID supported by the configured provider; the hosted
+`waza models` catalog does not enumerate custom-provider deployments. Custom
+provider reasoning effort is passed through to the provider. Do not assume the
+hosted `auto` alias identifies a valid custom-provider deployment.
 
 Supported environment variables:
 

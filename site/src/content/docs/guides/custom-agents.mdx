@@ -60,6 +60,17 @@ tasks:
   - "tasks/*.yaml"
 ```
 
+The concrete `config.model` values in these examples are illustrative pins, not
+an account model catalog. From v0.42.3, fresh Copilot project defaults use
+`auto`, a dynamic selector, not a fixed model or proof of a successful run.
+For hosted Copilot, authenticate and check `waza models`, then choose an ID
+permitted for your account with `--model MODEL_ID` or the eval's `config.model`.
+An explicit eval pin is not replaced by `.waza.yaml` `defaults.model`. Custom
+providers use their own IDs, not the hosted catalog. A pin helps comparisons
+but does not guarantee identical output or continued access. From v0.42.4,
+adversarial model selection preserves a custom provider's unset state unless an
+explicit `--model` or project `defaults.model` is present.
+
 ### 3. Run it
 
 ```bash
@@ -138,7 +149,7 @@ Provide:
 |-------|------|----------|---------------|
 | `name` | string | Yes | Agent identifier; must match filename (security-reviewer for security-reviewer.agent.md) |
 | `description` | string | Yes | Summary of agent purpose; used in discovery and trigger tests |
-| `model` | string | No | Preferred model; waza uses `config.model` from eval.yaml (field is informational) |
+| `model` | string | No | Informational preference; waza uses the effective eval, project, or CLI selection |
 | `tools` | array | No | Allowed tool names; waza auto-injects `tool_constraint` grader to validate only these tools are used |
 | `mcp-servers` | array | No | Model Context Protocol servers; parsed but not yet evaluated (P2 roadmap) |
 | `handoffs` | array | No | Handoff definitions; parsed but not yet evaluated (P2 roadmap) |

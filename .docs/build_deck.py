@@ -5,6 +5,8 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 import os
 
+WAZA_VERSION = "v0.42.5"
+
 BLUE = RGBColor(0x00, 0x70, 0xC0)
 NAVY = RGBColor(0x0E, 0x28, 0x41)
 GRAY = RGBColor(0x40, 0x40, 0x40)
@@ -152,11 +154,13 @@ bg = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, W, prs.slide_height)
 bg.fill.solid(); bg.fill.fore_color.rgb = NAVY; bg.line.fill.background()
 text(s, Inches(0.9), Inches(2.2), Inches(11.5), Inches(1.4), "Waza, explained simply", size=54, color=WHITE, bold=True)
 text(s, Inches(0.9), Inches(3.5), Inches(11.5), Inches(1), "A friendly tour for people who are brand new", size=28, color=LIGHT)
-text(s, Inches(0.9), Inches(5.6), Inches(11.5), Inches(0.6), "Based on the microsoft/waza repository (CLI v0.42.2, December 2026)", size=16, color=LIGHT)
+text(s, Inches(0.9), Inches(5.6), Inches(11.5), Inches(0.6),
+     f"Matches Waza {WAZA_VERSION} — check yours with: waza --version", size=16, color=LIGHT)
 s.notes_slide.notes_text_frame.text = (
     "Welcome. This deck explains Waza as if you were in fifth grade: plain words, one idea per slide, "
-    "and everyday comparisons. Every command shown here comes from the current Waza source code "
-    "(the latest published CLI is v0.42.2). If a word is new, it is explained the first time it shows up, "
+    f"and everyday comparisons. Every command here matches Waza {WAZA_VERSION}. "
+    "If 'waza --version' shows a different version, compare the commands with that version's CHANGELOG entry. "
+    "If a word is new, it is explained the first time it shows up, "
     "and there is a glossary at the end.")
 
 # 2 What is Waza
@@ -174,7 +178,7 @@ text(s, L, Inches(4.5), Inches(11.7), Inches(1.5),
 
 # 3 Why
 s = slide("Why does Waza exist?", (
-    "AI helpers can be taught new tricks called skills. But AI answers can change from day to day, and a "
+    "AI helpers can be taught new tricks called skills. But AI can give a different answer on a repeated try, and a "
     "small edit to a skill can quietly make it worse. Without tests, you only find out when a real person "
     "has a bad experience. Waza lets you practice first, like a practice test before the real test. "
     "You can run the same tests again after every change and see if the score went up or down. "
@@ -226,8 +230,8 @@ s = slide("Key words, part 2: the test", (
     "An eval is the whole test, written in a file usually named eval.yaml. YAML is just a simple text format "
     "for settings. A task is one question on the test. A fixture is a practice file the AI gets to work on, "
     "like a worksheet. Waza copies fixtures into a fresh folder for every task, so the originals never change. "
-    "A trial is one try. If you set three trials, the AI answers the same question three times, because AI "
-    "answers can change from try to try."), "Key words")
+    "A trial is one try. If you set three trials, the AI answers the same question three times, because repeated "
+    "answers may differ."), "Key words")
 rows = [("Eval", "The whole test (eval.yaml)"),
         ("Task", "One question on the test"),
         ("Fixture", "A practice file the AI works on, like a worksheet"),
@@ -270,10 +274,10 @@ text(s, L, Inches(6.2), Inches(11), Inches(0.6), "Blue = everyday basics.  Yello
 # 9 Install
 s = slide("Stop 1: Install Waza", (
     "Pick one way. On Mac, Linux or Git Bash use the install.sh script. On Windows PowerShell use install.ps1. "
-    "Both download the latest release and check it is not damaged (a checksum check). "
+    "Both download a published Waza release and check it is not damaged (a checksum check). "
     "Waza also comes as an extension for the Azure Developer CLI (azd), so you can type 'azd waza'. "
     "The extension has its own version number, so check 'azd waza --version'. "
-    "Later, 'waza update' gets the newest version. Waza tells you when an update is available; "
+    "The 'waza update' command installs an offered update. Waza tells you when an update is available; "
     "turn that off with --no-update-check."), "Feature tour")
 code(s, L, T, Inches(11.7), [
     "# Mac / Linux / Git Bash",
@@ -282,7 +286,7 @@ code(s, L, T, Inches(11.7), [
     "irm https://raw.githubusercontent.com/microsoft/waza/main/install.ps1 | iex",
     "# As an azd extension",
     "azd ext install microsoft.azd.waza",
-    "# Later: get the newest version",
+    "# Install an offered update",
     "waza update",
 ], size=16)
 
@@ -327,14 +331,17 @@ for k, v in rows:
 s = slide("Stop 4: Run the test", (
     "'waza run' gives the test to the AI and grades it. You can point it at a skill name or an eval.yaml file. "
     "With executor: mock it is a quick, free rehearsal. With copilot-sdk it uses a real AI, which needs you to "
-    "sign in and may cost usage. --model can be repeated to compare models. --trials sets how many tries. "
+    "sign in and may cost usage. Run 'waza models' after signing in to list the model IDs that account can use, "
+    "then pick one from that list. No particular model ID is guaranteed. --model can be repeated to compare "
+    "the listed models. --trials sets how many tries. "
     "--parallel runs tasks at the same time. --cache reuses earlier answers when nothing changed. "
     "--output saves the report card. --interpret prints a plain-language summary. "
     "--baseline runs with and without the skill to see if the skill actually helps."), "Feature tour")
 code(s, L, T, Inches(11.7), [
     "waza run my-skill",
     "waza run evals/my-skill/eval.yaml --output results.json",
-    "waza run eval.yaml --model gpt-4o --model claude-sonnet-4.6",
+    "waza models",
+    "waza run eval.yaml --model <available-model-id>",
     "waza run eval.yaml --trials 3 --parallel --cache",
     "waza run eval.yaml --baseline     # with vs. without the skill",
 ], size=17)
@@ -344,7 +351,7 @@ callout(s, L, Inches(4.6), Inches(11.7), Inches(1.0),
 # 13 Graders
 s = slide("Stop 5: Graders are the judges", (
     "Each grader checks one kind of thing. text looks for words or patterns. file checks that a file exists "
-    "and has the right content. diff compares files to a saved snapshot. code runs a small Python or "
+    "and has the right content. diff compares files with a saved good copy. code runs a small Python or "
     "JavaScript check. program runs any program and uses its exit code. behavior checks limits like time and "
     "tokens. tool_calls, tool_constraint and action_sequence check which tools the AI used and in what order. "
     "skill_invocation checks which skills were called. trigger checks the skill wakes up for the right prompts. "
@@ -379,7 +386,9 @@ callout(s, L, Inches(4.4), Inches(11.7), Inches(1.0),
 s = slide("Stop 7: Safety checks", (
     "'waza preflight' looks over your test before anything runs, like checking your backpack before school. "
     "It never starts an AI. 'waza adversarial' runs built-in 'trick question' packs, like prompt injection "
-    "(sneaky instructions hidden in input), to see how a skill copes. Fixture isolation means each task gets a "
+    "(sneaky instructions hidden in input), to see how a skill copes. Its model resolution is provider-aware: "
+    "--model, then the project defaults.model, then hosted Copilot's auto; an unconfigured custom provider stays "
+    "model-unset. Fixture isolation means each task gets a "
     "fresh copy of the practice files. 'waza isolation preflight' checks what kind of sandbox your computer can "
     "really promise. 'waza run --snapshot' plus 'waza replay' save and re-check a run offline."), "Feature tour")
 rows = [("waza preflight eval.yaml", "Check the test before running"),
@@ -395,7 +404,7 @@ for k, v in rows:
 # 16 Results
 s = slide("Stop 8: See the results", (
     "'waza serve' opens a dashboard in your web browser at localhost:3000 with charts of your results. "
-    "--lab opens the newer experimental Lab view with real results, including a conversation viewer and a "
+    "--lab opens the experimental Lab view with real results, including a conversation viewer and a "
     "trajectory (step-by-step) view. 'waza results list' shows saved runs and 'waza results compare' compares two. "
     "'waza session list' and 'waza session view' show detailed session logs when you ran with --session-log. "
     "Results can also be stored in Azure cloud storage if configured in .waza.yaml."), "Feature tour")
@@ -412,7 +421,7 @@ box(s, Inches(7.4), T, Inches(5.2), Inches(3.4), ["Dashboard", "Your report card
 # 17 Comparing & CI
 s = slide("Stop 9: Compare and protect (CI)", (
     "CI stands for continuous integration: a robot that runs your tests every time someone changes code. "
-    "'waza gate' compares today's results with a saved baseline and fails if the score dropped too much, "
+    "'waza gate' compares a test run's results with a saved baseline and fails if the score dropped too much, "
     "like a goalie stopping bad changes. 'waza compare' puts several result files side by side. "
     "'waza run --reporter junit:results.xml' writes a format most CI systems understand, and "
     "--format github-comment writes a summary for a pull request comment. 'waza models' lists AI models you can pick."), "Feature tour")
@@ -429,20 +438,27 @@ callout(s, L, Inches(4.2), Inches(11.7), Inches(1.0),
 s = slide("Stop 10a: Share and reuse", (
     "A registry is a shared shelf of ready-made graders and test pieces. 'waza registry search' finds them and "
     "'waza registry add' puts one in your eval. 'waza get' downloads remote grader references and pins them in "
-    "waza.lock so everyone uses the same version. 'waza export harbor' packs an eval for Harbor, an outside "
-    "container-based test runner, and 'waza results import' brings outside results in. 'waza interop' "
-    "translates a selected assertion to and from another tool (AgentV). 'waza migrate' upgrades old files to "
-    "the current format."), "Feature tour")
+    "waza.lock so everyone uses the same version. Harbor is an optional, container-based test runner for "
+    "single-turn tasks. 'waza export harbor' packs an eval, 'waza run eval.yaml --engine harbor' automates a Harbor job "
+    "and imports its results, and 'waza results import harbor' brings a saved Harbor job back into Waza. Harbor "
+    "needs its own CLI, a sandbox such as Docker, agent credentials when required, and a separate static Linux "
+    "Waza verifier from the same revision as the host CLI. Build it as waza-linux with CGO_ENABLED=0, GOOS=linux, "
+    "a supported GOARCH, and -tags copilot_no_inprocess; see the Harbor integration guide for shell-specific steps. "
+    "Use this verifier on Linux too unless the host CLI is already static. Missing Harbor evidence is unsupported, "
+    "not an invented pass. 'waza migrate' checks an old file against the supported schema and reports whether "
+    "it needs a migration."), "Feature tour")
 rows = [("waza registry search <query>", "Find shared graders"),
         ("waza registry add <ref>", "Add one to your test"),
         ("waza get", "Download and pin (waza.lock)"),
-        ("waza export harbor eval.yaml", "Pack for Harbor"),
-        ("waza migrate <file>", "Upgrade an old file")]
+        ("waza export harbor eval.yaml --out <dataset> --verifier-binary waza-linux", "Pack; separate static Linux verifier"),
+        ("waza run eval.yaml --engine harbor --verifier-binary waza-linux", "Run; verifier matches host revision"),
+        ("waza results import harbor <job> --dataset <dataset>", "Import Harbor job evidence"),
+        ("waza migrate <file>", "Check the schema and migrate when supported")]
 y = T
 for k, v in rows:
-    code(s, L, y, Inches(6.3), [k], size=16)
-    text(s, Inches(7.4), y + Inches(0.12), Inches(5.5), Inches(0.6), v, size=22)
-    y += Inches(0.9)
+    code(s, L, y, Inches(6.8), [k], size=14)
+    text(s, Inches(7.8), y + Inches(0.12), Inches(4.8), Inches(0.6), v, size=20)
+    y += Inches(0.72)
 
 # 19 Trust judges
 s = slide("Stop 10b: Can we trust the judges?", (
@@ -489,17 +505,25 @@ arrow(s, Inches(4.2), Inches(3.2)); s.shapes[-1]; la = arrow(s, Inches(8.5), Inc
 
 # 22 Telemetry
 s = slide("Privacy and telemetry", (
-    "Telemetry means the tool sends a little usage information so the team knows which features are used. "
-    "Waza's product usage telemetry can be turned off. 'waza telemetry status' says whether it is on and why. "
-    "'waza telemetry disable' turns it off for good and deletes the install ID. --no-telemetry turns it off "
-    "for one command. Separately, 'waza run --otel-exporter' can send your own run traces (OpenTelemetry) to "
-    "your own tools; prompts and tool content are hidden unless you add --otel-include-payloads."), "Feature tour")
+    "Telemetry means the tool sends a small, allowlisted bundle of usage information from released builds so "
+    "the team can see which features are used. CI is never collected. For model use, Waza records presence "
+    "only from a live Copilot SDK assistant-usage event. The model category is an approved public ID, other for "
+    "an unrecognized or custom ID, or unknown when no ID is available; the role is actor, judge, responder, "
+    "or other. Raw custom IDs, prompts, model outputs, source code, command values, paths and raw tool "
+    "arguments or results are not sent. 'waza telemetry status' says whether collection is on and why. "
+    "'waza telemetry disable' persists the opt-out and deletes the install ID; 'waza telemetry enable' removes "
+    "only that persistent choice, so other opt-outs still win. --no-telemetry turns collection off for one "
+    "command. Separately, 'waza run --otel-exporter' can send your own OpenTelemetry traces; prompts and tool "
+    "content remain hidden unless you explicitly add --otel-include-payloads."), "Feature tour")
 code(s, L, T, Inches(11.7), [
     "waza telemetry status",
-    "waza telemetry disable",
+    "waza telemetry disable   # persistently opt out",
+    "waza telemetry enable    # remove only that persistent opt-out",
     "waza run eval.yaml --no-telemetry",
-    "waza run eval.yaml --otel-exporter file --otel-file spans.json",
 ], size=18)
+callout(s, L, Inches(4.0), Inches(11.7), Inches(1.2),
+        "Observed model category: approved public ID / other / unknown, with an actor, judge, responder or other role. "
+        "Product model telemetry never sends prompts, model output or raw tool content.", size=18)
 
 # 23 How it fits together
 s = slide("How all the pieces fit together", (
@@ -552,11 +576,12 @@ for i, r_ in enumerate(rules):
 # 26 Help
 s = slide("Where to get help", (
     "The documentation site is microsoft.github.io/waza. It has a concepts page, a quick start, guides and a full "
-    "CLI reference, plus an 'Ask Waza' panel (its public chat is not turned on yet). In the repository, "
+    "CLI reference, plus llms.txt and llms-full.txt for AI agents. In the repository, "
     "docs/GETTING-STARTED.md is a complete walkthrough and docs/GRADERS.md explains every judge. The examples/ "
     "folder has ready-to-read samples such as code-explainer, scenarios, custom-agent and ci. Every command "
     "explains itself with --help. Questions and bugs go to GitHub issues on microsoft/waza."), "Getting started")
 rows = [("Docs site", "microsoft.github.io/waza"),
+        ("AI agents", "microsoft.github.io/waza/llms.txt"),
         ("Walkthrough", "docs/GETTING-STARTED.md"),
         ("All judges", "docs/GRADERS.md"),
         ("Real samples", "examples/ (code-explainer, scenarios, ci ...)"),
@@ -566,7 +591,7 @@ y = T
 for k, v in rows:
     box(s, L, y, Inches(3), Inches(0.7), k, size=20, bold=True)
     text(s, Inches(4.1), y + Inches(0.08), Inches(8.5), Inches(0.6), v, size=22)
-    y += Inches(0.85)
+    y += Inches(0.72)
 
 # 27 Recap
 s = slide("Recap: Waza in one slide", (

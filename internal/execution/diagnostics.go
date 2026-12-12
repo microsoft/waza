@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -92,9 +93,10 @@ type diagnosticState struct {
 // Each lifecycle invocation owns its aggregate, including pre-session failures
 // with no ID. SessionID is correlation data, never the diagnostic ownership key.
 type diagnosticOperation struct {
-	state *diagnosticState
-	mu    sync.Mutex
-	errs  []error
+	state     *diagnosticState
+	mu        sync.Mutex
+	errs      []error
+	modelHint string
 }
 
 type diagnosticOperationKey struct{}
@@ -124,7 +126,20 @@ func (o *diagnosticOperation) report(stage DiagnosticStage, code DiagnosticCode,
 func (o *diagnosticOperation) err() error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return errors.Join(o.errs...)
+	err := errors.Join(o.errs...)
+	if err != nil && o.modelHint != "" {
+		return fmt.Errorf("%w; %s", err, o.modelHint)
+	}
+	return err
+}
+
+func (o *diagnosticOperation) recordModelFailure(err error, eventMessage, requested, sessionModel string, customProvider bool) {
+	if !isModelUnavailable(err, eventMessage, requested, sessionModel, customProvider) {
+		return
+	}
+	o.mu.Lock()
+	o.modelHint = modelUnavailableHint(customProvider)
+	o.mu.Unlock()
 }
 
 func (s *diagnosticState) admit(id string) (func(), DiagnosticCode) {

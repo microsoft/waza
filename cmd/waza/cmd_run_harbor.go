@@ -88,7 +88,7 @@ func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string) 
 		spec.Config.GroupBy != "" || spec.Config.JudgeModel != "" {
 		return nil, errors.New("harbor does not support fail_fast, max_attempts > 1, first_event_timeout_seconds, workspace_capture overrides, group_by or judge_model")
 	}
-	if err := orchestration.ValidateRequiredSkillConfiguration(spec, filepath.Dir(specPath)); err != nil {
+	if err := orchestration.ValidateRequiredSkillConfigurationForSkillFiles(spec, filepath.Dir(specPath)); err != nil {
 		return nil, err
 	}
 	// Native trigger suites would otherwise be silently omitted by the batch

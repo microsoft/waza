@@ -1,0 +1,20 @@
+# Real runs can incur charges and require explicit consent, authentication, and model access.
+# The mock executor rejects this enabled precheck; disable it for mock harness checks.
+name: workspace-capture-precheck-example
+scenario: workspace-capture-precheck
+description: Inspect a small local fixture before starting a real actor session.
+schemaVersion: "2.0"
+version: "1.0"
+config:
+  executor: copilot-sdk
+  model: claude-sonnet-4.6
+  trials_per_task: 1
+  timeout_seconds: 60
+  workspace_capture: full
+  workspace_capture_precheck: true
+metrics:
+  - name: task_completion
+    weight: 1.0
+    threshold: 1.0
+tasks:
+  - tasks/*.yaml

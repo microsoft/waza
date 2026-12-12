@@ -44,7 +44,7 @@ Perfect for skill authors, platform teams, and developers building AI-powered ap
 ## Quick Start
 
 Start credential-free with the [offline Quick Start](/waza/quick-start/).
-After installing v0.42.2 or building from source as described there:
+After installing v0.42.5 or building from source as described there:
 
 ```bash
 waza init my-eval-suite --no-skill
@@ -61,6 +61,10 @@ waza preflight evals/inventory/eval.yaml
 A mock pass proves harness wiring, not agent quality. Before real SDK execution,
 read the authentication, permissions and possible-cost prerequisites in Getting
 Started. Preflight is inventory, not execution or release assurance.
+From v0.42.3, fresh project defaults select the SDK's dynamic `auto` routing
+alias; eval scaffolds use the configured project default. v0.42.2 and earlier
+used an explicit model. Scaffolding is offline and does not prove model access.
+See [model selection](/waza/getting-started/#authenticate-before-real-execution).
 
 ## Key Features
 
@@ -83,7 +87,7 @@ skill: code-explainer
 config:
   executor: mock
   trials_per_task: 1
-  model: claude-sonnet-4.6
+  model: auto
   timeout_seconds: 300
 metrics:
   - name: task_completion

@@ -297,7 +297,6 @@ tests while iterating, then the applicable completion gates:
 | Existing workflow, loader, grader, result, or billing behavior | `NO_COLOR=1 make test-compat` in addition to the Go checks; see [the compatibility contract](docs/COMPATIBILITY.md). |
 | Dashboard | From `web/`: `npm run lint`, `npm run build`, `npx --no-install playwright test --project=chromium --retries=0`. |
 | Published site | From `site/`: `npm run build`, `npm run test:e2e -- --project=chromium --retries=0`. |
-| Site chat checks | From `site/`: `npm run test:chat-types`, `npm run test:chat-metadata`, `npm run test:chat-contract`, `npm run test:private-chat`, `npm run test:chat -- --project=chromium --retries=0`, and `npm run test:chat-unavailable -- --project=chromium --retries=0`. These also run for published-site changes in CI. |
 | Documentation examples | Build the current CLI with `make build`, then run `npm --prefix site run test:examples` with `WAZA_BIN` set to the absolute built executable path; follow the offline example job in [site CI](.github/workflows/site-ci.yml). |
 | CI/workflow | Exercise changed filters, environment, failure branches, and test discovery; verify new specs actually run rather than trusting a green skipped job. Declare explicit workflow `permissions` and per-job `timeout-minutes` when adding/changing workflows. |
 | Dependencies/releases | Run affected Go/site/dashboard gates and verify generated assets and version/changelog metadata agree with the actual diff. |
@@ -362,6 +361,10 @@ version check, upstream release commit, and schema checksum together.
 [docs/RELEASE.md](docs/RELEASE.md) is the authoritative release procedure.
 The `azd-publish` skill prepares metadata only; it does not replace the
 qualification, tagging, publication, and verification gates in that procedure.
+Perform the every-release beginner-deck check in [`.docs/README.md`](.docs/README.md).
+The learning-material handoff is nonblocking and may be split into
+authorized linked PRs, but the handoff must record the exact generator merge
+SHA and state that a source-only PR did not regenerate the `.pptx`.
 
 Before qualification, settle the milestone and backlog, then make the dated
 release-metadata change the exact commit intended for the tag. Keep

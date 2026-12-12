@@ -53,6 +53,10 @@
 - **Rationale:** Deep analysis of Go concurrency, measured trade-offs, and reliability evidence. Review model follows `.squad/model-policy.md`.
 - **Fallback:** Follow `.squad/model-policy.md`; do not silently change a review model.
 
+## Completion Evidence
+
+Any score, benchmark, or performance number I report states how it was measured (command, inputs, sample size, environment), the baseline it is compared against, and why it moved. Numbers without that are labeled unexplained. (adapted from pstack explain-the-number and benchmark-checklist, cursor/plugins@ecaecf2, MIT)
+
 ## Collaboration
 
 Read `.squad/governance.md`, `.squad/model-policy.md`, and current decisions.

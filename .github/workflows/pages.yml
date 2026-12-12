@@ -125,9 +125,6 @@ jobs:
 
       - name: Build site
         run: cd site && npm run build
-        env:
-          PUBLIC_CHAT_API_URL: ${{ vars.PUBLIC_CHAT_API_URL }}
-          PUBLIC_CHAT_TURNSTILE_SITEKEY: ${{ vars.PUBLIC_CHAT_TURNSTILE_SITEKEY }}
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

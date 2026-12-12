@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { captureReceipt, contracts, producerTitle } = require('./pr-completeness.cjs');
+const { captureReceipt, contracts, producerTitle, releaseMediaFile, releaseMediaTitle } = require('./pr-completeness.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const planWorkflow = fs.readFileSync(path.join(root, '.github/workflows/pr-completeness-plan.yml'), 'utf8');
@@ -128,8 +128,8 @@ func main() {
       const steps = Object.fromEntries(commands.map((command) => [command, { outcome: 'success', conclusion: 'success' }]));
       steps.checkout.outputs = { commit: tested };
       const reports = family === 'assurance' ? { browser: browser(producerTitle, 'assurance.spec.ts') } :
-        family === 'site' ? { browser: browser(), chat: browser(), chat_unavailable: browser() } :
-          family === 'dashboard' ? { browser: browser() } : undefined;
+        family === 'site' ? { browser: browser() } :
+          family === 'dashboard' ? { browser: browser(), release_media: browser(releaseMediaTitle, releaseMediaFile) } : undefined;
       receipts.push(captureReceipt(plan, family, unit, steps, tested, reports, plan.source));
     }
   }
@@ -323,8 +323,8 @@ test('producer capture failures reject older valid receipts without forbidding p
       const failed = runCapture('2', true);
       assert.equal(failed.execution.status, 1, failed.execution.stderr);
       assert.match(failed.execution.stderr, /PR completeness:/, 'failure must come from the real capture interpreter');
-      assert.throws(() => JSON.parse(fs.readFileSync(failed.receiptFile)), SyntaxError,
-        'failed capture must not produce a usable new receipt');
+      assert.equal(fs.existsSync(failed.receiptFile), false,
+        'failed capture must withhold the receipt file');
       // Derive the job result from the real capture exit status using Actions'
       // step semantics: a failed step fails its job unless continue-on-error
       // is set. The upload guard above skips the failed receipt, so admission
@@ -441,6 +441,23 @@ test('caller rejects missing, failed, cancelled and skipped dependencies and nes
     assert.ok(result.result.diagnostics.length > 0);
   }
   assert.equal(control.admit().status, 0, 'a previous rejected invocation must not contaminate the next one');
+});
+
+test('caller rejects removed, skipped and failed dashboard guard and no_launch steps', (t) => {
+  const control = fixture(t, '.github/workflows/changed.yml');
+  for (const step of ['guard', 'no_launch']) {
+    for (const status of ['removed', 'skipped', 'failure']) {
+      const result = control.admit((input) => {
+        const receipt = input.receipts.find((candidate) => candidate.family === 'dashboard');
+        if (status === 'removed') delete receipt.steps[step];
+        else receipt.steps[step] = { outcome: status, conclusion: status };
+      });
+      assert.equal(result.status, 1, `${step}: ${status}`);
+      assert.equal(result.result.passed, false, `${step}: ${status}`);
+      assert.ok(result.result.diagnostics.some((diagnostic) => diagnostic.includes(step)),
+        `${step}: ${status} must fail for that required step`);
+    }
+  }
 });
 
 test('caller rechecks API source and rejects denied, stale head/base and closed PR evidence', (t) => {

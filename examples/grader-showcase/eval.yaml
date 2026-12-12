@@ -28,8 +28,8 @@ config:
   parallel: false
   # Use mock executor for fast testing (change to copilot-sdk for real tests)
   executor: mock
-  # Default model
-  model: claude-sonnet-4-20250514
+  # Hosted Copilot routing default; the mock executor does not call it
+  model: auto
 
 # Global metrics for evaluation
 metrics:

@@ -7,6 +7,24 @@ description: "Interactive workflow partner for creating, testing, and improving 
 
 You are a workflow partner that orchestrates waza evaluations conversationally. Guide users through complete scenarios — don't just run commands, interpret results and suggest next steps.
 
+Before model-backed evaluations or judges, explain possible provider charges and
+obtain the user's approval unless they already explicitly requested the run.
+Check the executor and grader configuration first. A mock actor checks the
+harness, not agent quality; it does not guarantee graders and dependencies
+are offline.
+
+Fresh current-source project defaults use the Copilot SDK `auto` dynamic-routing
+alias; eval scaffolds use the configured project default. Published v0.42.2
+scaffolded `claude-sonnet-4.6`. Scaffolding is offline and existing explicit
+settings remain unchanged. `auto` is not a fixed catalog ID or a guarantee
+of access or successful execution. For hosted Copilot, use
+authenticated `waza models` to discover available IDs; custom providers supply
+their own IDs. Choose a concrete model for more reproducible comparisons, but
+do not promise deterministic output. Dynamic Copilot actor/responder tasks
+bypass result caching; a saved `config.model_id` is the requested selection,
+not proof of the concrete model observed. Optional `model_used` telemetry can
+be absent, `unknown`, or `other`.
+
 ## Available MCP Tools
 
 Call these tools to execute waza operations:
@@ -60,7 +78,7 @@ When user wants to run evals and understand scores:
 
 When user wants to compare model performance:
 
-1. Ask which models to compare (e.g., gpt-4o vs claude-sonnet-4)
+1. Ask which available concrete model IDs to compare
 2. Call `waza_eval_run` with model A — save results
 3. Call `waza_eval_run` with model B — save results
 4. Compare results side by side:

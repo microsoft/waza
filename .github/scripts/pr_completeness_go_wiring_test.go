@@ -14,7 +14,7 @@ import (
 var goReceiptSteps = map[string][]string{
 	"lint":                 {"checkout", "lint_controls", "workflow_controls", "lint"},
 	"linux":                {"checkout", "verify_modules", "download", "node", "guard", "inventory", "web_build", "format", "vet", "ci_tests", "no_launch", "binary", "integration"},
-	"windows":              {"checkout", "verify_modules", "download", "node", "guard", "vet", "ci_tests", "shell_controls", "no_launch", "binary", "integration"},
+	"windows":              {"checkout", "verify_modules", "download", "node", "guard", "web_build", "vet", "ci_tests", "shell_controls", "no_launch", "binary", "integration"},
 	"native":               {"checkout", "discovery_controls", "guard", "native_tests", "coverage"},
 	"linux-remaining":      {"checkout", "verify_modules", "download", "guard", "web_dependencies", "discovery_controls", "remaining_tests", "coverage_sources", "no_launch", "coverage", "observation"},
 	"linux-coverage-merge": {"requirements", "checkout", "setup_go", "node", "sources", "download", "merge", "coverage"},
@@ -87,6 +87,15 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		upload.With["name"] != "${{ steps.receipt.outputs.artifact_name }}" ||
 		upload.With["if-no-files-found"] != "error" {
 		return fmt.Errorf("%s must upload its exact receipt", label)
+	}
+	return checkGoReceiptStepInspection(receipt.Run, label, unit)
+}
+
+func checkGoReceiptStepInspection(run, label, unit string) error {
+	check := `pr-completeness.cjs check-steps \` + "\n" + `  "$receipt_dir/plan.json" go "` + unit + `"`
+	if !strings.Contains(run, check) ||
+		strings.Index(run, "pr-completeness.cjs check-steps") >= strings.Index(run, "pr-completeness.cjs receipt") {
+		return fmt.Errorf("%s must inspect required step outcomes before capturing its receipt", label)
 	}
 	return nil
 }
@@ -199,6 +208,7 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{remaining: true, old: "        id: remaining_tests\n"},
 		{old: "    uses: ./.github/workflows/docker-ci.yml\n    with:\n      pr_completeness_plan: ${{ needs.pr-scope.outputs.plan_artifact }}", replacement: "    uses: ./.github/workflows/docker-ci.yml"},
 		{old: `"$receipt_dir/plan.json" go "lint"`, replacement: `"$receipt_dir/plan.json" go "linux"`},
+		{old: "pr-completeness.cjs check-steps", replacement: "true # receipt step outcomes not inspected"},
 	} {
 		source := &goCI
 		if mutation.native {

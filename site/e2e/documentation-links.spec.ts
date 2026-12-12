@@ -52,9 +52,27 @@ test('published v0.42.2 is reachable from telemetry and the release sidebar', as
   await expect(main.getByRole('link', { name: 'PR #1155', exact: true }).first())
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/pull/1155');
   await expect(page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.42.2', exact: true })).toBeVisible();
+  await expect(page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.42.3', exact: true })).toBeVisible();
+  await expect(page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.42.4', exact: true })).toBeVisible();
 
   await main.getByRole('link', { name: 'release and download reference', exact: true }).click();
   await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
+});
+
+test('published v0.42.4 explains the hotfix and evidence boundary', async ({ page }) => {
+  await page.goto('/waza/releases/v0-42-4/');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.4: restore provider-aware model defaults');
+  const main = page.locator('main');
+  await expect(main).toContainText('Hotfix release, December 8, 2026');
+  await expect(main).toContainText('current standalone release');
+  await expect(main).toContainText('Qualification and publication evidence will be recorded after release');
+  // Rendered Markdown converts the apostrophe to a typographic quote.
+  await expect(main).toContainText(/The cache already fingerprints the eval['’]s effective model/);
+  const referenceLinks = main.getByRole('link', { name: 'release and download reference', exact: true });
+  await expect(referenceLinks).toHaveCount(2);
+  await referenceLinks.first().click();
+  await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
+  await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.5');
 });
 
 function htmlFiles(directory: string): string[] {
@@ -186,17 +204,23 @@ test('published release article distinguishes package publication from unverifie
   }
 });
 
-test('published v0.42.2 is current and verified v0.42.1 and v0.42.0 downloads remain historical', async ({ page }) => {
+test('published v0.42.5 is current and verified historical downloads remain available', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');
-  await expect(main).toContainText('Current published standalone release: v0.42.2');
+  await expect(main).toContainText('Current published standalone release: v0.42.5');
   await expect(main).not.toContainText('{{');
+  await expect(main).toContainText('v0.42.4 Download Binaries (Historical)');
+  await expect(main).toContainText('v0.42.3 Download Binaries (Historical)');
+  await expect(main).toContainText('v0.42.2 Download Binaries (Historical)');
   await expect(main).toContainText('v0.42.1 Download Binaries (Historical)');
   await expect(main).toContainText('v0.42.0 Download Binaries (Historical)');
   await expect(main.getByRole('link', { name: 'standalone release', exact: true }).first())
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/v0.42.2');
-  await expect(main.locator('a[href="https://github.com/microsoft/waza/releases/download/v0.42.2/checksums.txt"]').first())
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/download/v0.42.2/checksums.txt');
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/v0.42.5');
+  await expect(main.locator('a[href="https://github.com/microsoft/waza/releases/download/v0.42.5/checksums.txt"]').first())
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/download/v0.42.5/checksums.txt');
+  await expect(main.locator('a[href*="/releases/download/v0.42.5/waza-"]')).toHaveCount(6);
+  await expect(main.locator('a[href*="/releases/download/v0.42.4/waza-"]')).toHaveCount(6);
+  await expect(main.locator('a[href*="/releases/download/v0.42.3/waza-"]')).toHaveCount(6);
   await expect(main.locator('a[href*="/releases/download/v0.42.2/waza-"]')).toHaveCount(6);
   await expect(main.locator('a[href*="/releases/download/v0.42.1/waza-"]')).toHaveCount(6);
   await expect(main.locator('a[href*="/releases/download/v0.42.0/waza-"]')).toHaveCount(6);
@@ -209,13 +233,13 @@ test('published v0.42.2 is current and verified v0.42.1 and v0.42.0 downloads re
   await expect(page).toHaveURL(/\/waza\/releases\/v0-42-1\/$/);
   await page.locator('main').getByRole('link', { name: 'release and download reference', exact: true }).click();
   await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
-  await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.2');
+  await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.5');
 });
 
 test('historical v0.42.0 downloads retain their published release article', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');
-  await expect(main).toContainText('Current published standalone release: v0.42.2');
+  await expect(main).toContainText('Current published standalone release: v0.42.5');
   await main.getByRole('link', { name: 'Waza v0.42.0: verifiable production integration', exact: true }).click();
   await expect(page).toHaveURL(/\/waza\/releases\/v0-42-0\/$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.0: verifiable production integration');
@@ -229,7 +253,7 @@ test('historical v0.42.0 downloads retain their published release article', asyn
 test('current downloads retain the historical v0.41.0 publication record', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');
-  await expect(main).toContainText('Current published standalone release: v0.42.2');
+  await expect(main).toContainText('Current published standalone release: v0.42.5');
   const downloads = main.locator('a[href*="/releases/download/v0.42.0/waza-"]');
   await expect(downloads).toHaveCount(6);
   await main.getByRole('link', { name: 'Waza v0.41.0: recover durable work, keep the evidence', exact: true }).click();
@@ -250,7 +274,7 @@ test('current downloads retain the historical v0.41.0 publication record', async
 
 test('beginner learning order and published release availability are visible', async ({ page }) => {
   await page.goto('/waza/');
-  await expect(page.locator('main')).toContainText('New in v0.42.2');
+  await expect(page.locator('main')).toContainText('New in v0.42.5');
   await expect(page.locator('main')).not.toContainText('New in v0.41.0');
   await expect(page.locator('main')).not.toContainText('building upcoming main');
   await page.goto('/waza/quick-start/');
@@ -258,7 +282,7 @@ test('beginner learning order and published release availability are visible', a
   for (const name of ['Concepts and Learning Path', 'Project Configuration', 'Statistical Fields']) {
     await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   }
-  await expect(page.locator('main')).toContainText('Published standalone v0.42.2');
+  await expect(page.locator('main')).toContainText('Published standalone v0.42.5');
   await expect(page.locator('main')).toContainText('no source build is required');
   await expect(page.locator('main')).toContainText('If you prefer to build from source');
   await expect(page.locator('main')).toContainText('expect exit 1');
@@ -281,7 +305,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     const main = page.locator('main');
     await expect(main.locator('.starlight-aside')).toHaveCount(0);
     const announcement = main.getByRole('link', { name: 'Release article', exact: true });
-    await expect(announcement).toHaveAttribute('href', '/waza/releases/v0-42-2/');
+    await expect(announcement).toHaveAttribute('href', '/waza/releases/v0-42-5/');
     await expect(announcement).toBeInViewport();
     await expect(main.getByRole('link', { name: 'Explore what you can do', exact: true })).toBeInViewport();
     const paragraph = announcement.locator('..');
@@ -294,7 +318,12 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     }
 
     await announcement.click();
-    await expect(page).toHaveURL(/\/waza\/releases\/v0-42-2\/$/);
+    await expect(page).toHaveURL(/\/waza\/releases\/v0-42-5\/$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.5: validate spec compatibility strings');
+    await expect(page.locator('main')).toContainText('Fixed in this release');
+    await expect(page.locator('main')).toContainText('Waza v0.42.5 is the current standalone release');
+
+    await page.goto('/waza/releases/v0-42-2/');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.2: responder, trace and partial-grade fixes');
     await expect(page.locator('main')).toContainText('restricts adaptive responder sessions');
     await expect(page.locator('main')).toContainText('It does not establish the root cause');

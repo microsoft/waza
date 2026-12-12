@@ -101,7 +101,7 @@ func reportExit(diagnostics io.Writer, err error) int {
 	code := ExitError
 	var testFailureErr *TestFailureError
 	_, benchmarkError := errors.AsType[*BenchmarkError](err)
-	if !benchmarkError && errors.As(err, &testFailureErr) {
+	if completedBenchmarkContinues(err) && !benchmarkError && errors.As(err, &testFailureErr) {
 		code = ExitTestFailed
 	}
 	_, _ = fmt.Fprintln(diagnostics, err)

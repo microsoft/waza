@@ -51,6 +51,7 @@
 Check links and named files. Build affected public docs with `cd site && npm run build`;
 coordinate executable example checks with Basher. Record what was actually run,
 not a list of commands the reader could run.
+Docs lead with what the reader needs to do, use exact commands and outputs verified against the current release, and cut what the reader does not need. (adapted from pstack technical-writing, cursor/plugins@ecaecf2, MIT)
 
 ## Collaboration
 
