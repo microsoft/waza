@@ -10,6 +10,7 @@ const {
   commentMarker,
   commitCheckEvidence,
   compareSemver,
+  findIssue,
   followupMarker,
   fingerprint,
   parseAnalyzeArgs,
@@ -439,6 +440,26 @@ test('publisher preserves a human-owned exact-marker tracker comment without pat
   assert.equal(mutations().length, before);
 });
 
+test('tracker discovery requires agent:tracking and rejects ambiguity', () => {
+  const issuesFor = (list) => {
+    const calls = [];
+    return {
+      calls,
+      execFileSync(_command, args) {
+        const endpoint = args.find((arg) => arg.startsWith('repos/'));
+        calls.push(endpoint);
+        return JSON.stringify([list]);
+      },
+    };
+  };
+  const single = issuesFor([{ number: 40, title: 'Release v0.42.5' }]);
+  assert.equal(findIssue(single, repository, 'v0.42.5', '').number, 40);
+  assert.match(single.calls[0], /labels=release%3Av0\.42\.5%2Cagent%3Atracking/);
+  assert.equal(findIssue(issuesFor([]), repository, 'v0.42.5', ''), null);
+  assert.throws(() => findIssue(issuesFor([{ number: 40 }, { number: 41 }]), repository, 'v0.42.5', ''),
+    /Multiple release trackers/);
+});
+
 test('follow-up fingerprints are release-independent and PR bodies are not feedback', () => {
   assert.equal(fingerprint(repository, 'numeric-bounds'), fingerprint(repository, 'numeric-bounds'));
   assert.notEqual(fingerprint(repository, 'numeric-bounds'), fingerprint(repository, 'workflow-rerun'));
@@ -471,6 +492,8 @@ test('workflow contract is release-success, stable-tag, read-first, and write-ga
   assert.match(workflow, /retention-days: 90/);
   assert.match(workflow, /pr-feedback-reflection-\$\{\{ needs\.admission\.outputs\.tag \}\}-published-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /vars\.PR_REFLECTION_OPEN_ISSUES/);
+  assert.match(workflow, /name: \$\{\{ needs\.analyze\.outputs\.artifact \}\}/);
+  assert.doesNotMatch(workflow, /analysis-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /github\.event_name == 'workflow_run'/);
   assert.match(workflow, /inputs\.open_issues == true/);
   assert.doesNotMatch(workflow, /pull-requests: write|contents: write/);

@@ -644,12 +644,13 @@ function findIssue(io, repository, tag, explicit) {
     requireValue(object(issue) && !issue.pull_request && Number(issue.number) === number, 'Explicit tracker is not an issue in the target repository');
     return issue;
   }
-  const encoded = encodeURIComponent(`release:${tag}`);
+  // Release members share the release:<tag> label; only agent:tracking issues are trackers.
+  const encoded = encodeURIComponent(`release:${tag},agent:tracking`);
   const issues = restList(io,
-    `repos/${repository}/issues?state=all&labels=${encoded}&sort=created&direction=desc&per_page=100`)
-    .filter((issue) => !issue.pull_request)
-    .sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)) ||
-      right.number - left.number);
+    `repos/${repository}/issues?state=all&labels=${encoded}&per_page=100`)
+    .filter((issue) => !issue.pull_request);
+  requireValue(issues.length <= 1,
+    `Multiple release trackers match release:${tag}; rerun with an explicit tracker`);
   return issues[0] || null;
 }
 

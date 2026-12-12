@@ -69,7 +69,7 @@ while IFS= read -r -d '' relative; do
   if [[ "$relative" == *_test.go ]]; then
     package_set["./$(dirname "$relative")"]=1
     while IFS= read -r name; do
-      test_names["$name"]=1
+      test_names["$(dirname "$relative")/$name"]=1
     done < <(sed -n 's/^func \(Test[A-Za-z0-9_]*\)(.*\*testing\.T).*/\1/p' "$proof_tree/$relative")
   fi
 done < <(git diff --name-only -z --diff-filter=ACMR "$merge_base" HEAD)
@@ -90,14 +90,17 @@ log="$tmp_root/go-test.json"
 (cd "$proof_tree" && go "${go_args[@]}" "${packages[@]}") >"$log" 2>&1
 go_status=$?
 
-# Only top-level tests declared in the changed files count, so an unrelated
-# pre-existing failure in the same package cannot masquerade as proof.
+# Only top-level tests declared in the changed files count, keyed by package,
+# so an unrelated failure elsewhere cannot masquerade as proof.
+module=$(sed -n 's/^module[[:space:]]*//p' "$proof_tree/go.mod" | tr -d '"\r')
 ran=false
 failed=false
-event='"Action":"(pass|fail)","Package":"[^"]*","Test":"([^"/]+)"'
+event='"Action":"(pass|fail)","Package":"([^"]*)","Test":"([^"/]+)"'
 while IFS= read -r line; do
   [[ "$line" =~ $event ]] || continue
-  [ "${test_names[${BASH_REMATCH[2]}]:-}" = 1 ] || continue
+  package=${BASH_REMATCH[2]}
+  if [ "$package" = "$module" ]; then dir=.; else dir=${package#"$module/"}; fi
+  [ "${test_names[$dir/${BASH_REMATCH[3]}]:-}" = 1 ] || continue
   ran=true
   [ "${BASH_REMATCH[1]}" = fail ] && failed=true
 done < "$log"

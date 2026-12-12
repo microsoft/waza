@@ -93,6 +93,18 @@ commit_change "$repo"
 expect 2 unrelated-failure "$repo"
 grep -q '^INCONCLUSIVE:' "$scratch/out"
 
+# A same-named failing test in an unchanged package is not proof.
+repo="$scratch/samename"
+new_repo "$repo"
+mkdir -p "$repo/other"
+printf 'package other\n\nimport "testing"\n\nfunc TestValuePositive(t *testing.T) { t.Fatal("unrelated") }\n' > "$repo/other/other_test.go"
+git -C "$repo" add . && git -C "$repo" commit -qm "unrelated failing package" -q
+git -C "$repo" branch -f main HEAD
+printf 'package calc\n\nimport "testing"\n\nfunc TestValuePositive(t *testing.T) {\n\tif Value() < 1 {\n\t\tt.Fatal("negative")\n\t}\n}\n' > "$repo/calc/fix_test.go"
+commit_change "$repo"
+expect 2 same-name-other-package "$repo" ./calc ./other
+grep -q '^INCONCLUSIVE:' "$scratch/out"
+
 # A test that needs an API added by the change cannot build on the base.
 repo="$scratch/newapi"
 new_repo "$repo"
