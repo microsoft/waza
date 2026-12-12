@@ -549,4 +549,16 @@ test('a blocked patch candidate stays in backlog until its named blockers close 
   assert(!eligible.target.labels.some(l => l.name === 'release:backlog'));
   assert.doesNotMatch(eligible.tracker.body, /Blocked patch candidates/);
   assert.match(eligible.tracker.body, /- #1167/);
+  const raced = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [
+    issue(1167, [...readyTags, 'release:backlog']), issue(1231, ['type:feature', 'release:backlog'])] });
+  const list = raced.github.rest.issues.listForRepo;
+  raced.github.rest.issues.listForRepo = async input => {
+    const snapshot = await list(input);
+    raced.issues.find(i => i.number === 1167).labels.push({ name: 'agent:blocked' });
+    return snapshot;
+  };
+  await assert.rejects(planRelease(raced.github, context('schedule', {}),
+    fullPlan([candidate(), keep(1231)], { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true),
+  /#1167 became agent:blocked during planning; rerun the planner/);
+  assert(!raced.writes.some(([verb, data]) => verb === 'update' && data.issue_number === 1167 && 'milestone' in data));
 });

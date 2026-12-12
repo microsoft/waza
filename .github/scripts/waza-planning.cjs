@@ -343,6 +343,7 @@ async function planRelease(github, context, proposal, enabled) {
   // Release lesson L21: a patch never waits on blocked work, so an agent:blocked issue keeps its scope
   // until every named blocker has closed; with no named blocker it is held as well.
   const held = [];
+  const cleared = new Set();
   for (const item of plan.issues) {
     const issue = byIssue.get(item.number);
     if (!VERSION.test(item.release ?? '') || issue.milestone?.title === item.release || !labels(issue).includes('agent:blocked')) continue;
@@ -352,7 +353,10 @@ async function planRelease(github, context, proposal, enabled) {
       const { data: blocker } = await api.get({ ...REPO, issue_number: n });
       if (blocker.state !== 'closed') pending.push(n);
     }
-    if (blockers.length && !pending.length) continue;
+    if (blockers.length && !pending.length) {
+      cleared.add(item.number);
+      continue;
+    }
     held.push({ number: item.number, version: item.release, pending });
     proposedRelease.delete(item.number);
     item.release = null;
@@ -417,6 +421,10 @@ async function planRelease(github, context, proposal, enabled) {
   for (const item of plan.issues) {
     const { data: issue } = await api.get({ ...REPO, issue_number: item.number });
     if (!editable(issue)) throw new Error(`Issue #${item.number} changed during planning.`);
+    if (item.release !== null && VERSION.test(item.release) && issue.milestone?.title !== item.release &&
+        labels(issue).includes('agent:blocked') && !cleared.has(item.number)) {
+      throw new Error(`Issue #${item.number} became agent:blocked during planning; rerun the planner.`);
+    }
     let next = labels(issue);
     if (item.author_response && next.includes('needs-author-feedback')) {
       const history = await commentsFor(github, item.number);
