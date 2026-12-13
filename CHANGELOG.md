@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.89.0; `actions/setup-node` to v7.2.0.
 - **OpenTelemetry stdout/file span output** — With OpenTelemetry Go 1.48, `--otel-exporter stdout` and `--otel-exporter file` write each span and event attribute as a single-entry object in the OpenTelemetry non-OTLP representation (for example `{"waza.turn.trial":3}`) instead of `{"Key":...,"Value":{"Type":...,"Value":...}}` (#1311). The upstream exporter's format has no stability guarantee; OTLP export is unchanged.
 
+### Fixed
+
+- Run replay events now send `totalTasks: 0` for a run with no stored tasks, so
+  Dashboard Lab shows `0 / 0` instead of `Unavailable` (#1266).
+
 ## [0.42.5] - 2026-12-10
 
 **Waza v0.42.5 patch release.** This entry covers changes merged to `main`
@@ -46,11 +51,6 @@ Release tracking is [#1259](https://github.com/microsoft/waza/issues/1259).
 
 - No schema version, telemetry counter, usage-accounting contract or web
   behavior changed.
-
-### Fixed
-
-- Run replay events now send `totalTasks: 0` for a run with no stored tasks, so
-  Dashboard Lab shows `0 / 0` instead of `Unavailable` (#1266).
 
 ## [0.42.4] - 2026-12-08
 
