@@ -9,9 +9,12 @@ Every publisher must use the exact source SHA that completed qualification.
 
 `.github/scripts/pr-feedback-reflection.cjs` is a read-only, dependency-free
 reflection entrypoint for release-worker retrospectives. It uses `gh` and records
-the authenticated account; pass `--expected-login LOGIN` to fail collection when
-a different account is authenticated. It never switches accounts, posts,
-publishes, schedules, tags, or mutates repository state.
+the authenticated account in its default user mode; pass `--expected-login LOGIN`
+to fail collection when a different account is authenticated. The release
+workflow uses `GITHUB_TOKEN` with `--auth-mode github-actions-installation`,
+which records that token mode without claiming a user identity or calling
+`/user`. It never switches accounts, posts, publishes, schedules, tags, or
+mutates repository state.
 
 Choose exactly one selection mode:
 

@@ -105,6 +105,19 @@ commit_change "$repo"
 expect 2 same-name-other-package "$repo" ./calc ./other
 grep -q '^INCONCLUSIVE:' "$scratch/out"
 
+# A package with an existing failure cannot establish that the changed test
+# actually ran against a complete baseline, even if the package emitted a
+# test-failure event.
+repo="$scratch/partial-base-package"
+new_repo "$repo"
+printf 'package calc\n\nimport "testing"\n\nfunc TestUnchangedFailure(t *testing.T) { t.Fatal("pre-existing") }\n' > "$repo/calc/calc_test.go"
+git -C "$repo" add . && git -C "$repo" commit -qm "pre-existing failure" -q
+git -C "$repo" branch -f main HEAD
+printf 'package calc\n\nimport "testing"\n\nfunc TestValueMismatch(t *testing.T) {\n\tif Value() != 3 {\n\t\tt.Fatalf("Value() = %d, want 3", Value())\n\t}\n}\n' > "$repo/calc/fix_test.go"
+commit_change "$repo"
+expect 2 partial-base-package "$repo"
+grep -q 'untouched base package calc did not complete successfully' "$scratch/out"
+
 # A pre-existing failure in the same changed file is not proof.
 repo="$scratch/samefile"
 new_repo "$repo"
@@ -114,9 +127,9 @@ git -C "$repo" branch -f main HEAD
 printf 'package calc\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) { t.Fatal("pre-existing") }\n\nfunc TestValuePositive(t *testing.T) {\n\tif Value() < 1 {\n\t\tt.Fatal("negative")\n\t}\n}\n' > "$repo/calc/calc_test.go"
 commit_change "$repo"
 expect 2 same-file-pre-existing "$repo"
-grep -q 'pre-existing failures are excluded' "$scratch/out"
+grep -q 'untouched base package calc did not complete successfully' "$scratch/out"
 expect 2 same-file-pre-existing-recursive "$repo" ./...
-grep -q 'pre-existing failures are excluded' "$scratch/out"
+grep -q 'untouched base package calc did not complete successfully' "$scratch/out"
 
 # A new repository-root fixture is copied, so its absence cannot fake proof.
 repo="$scratch/roottestdata"
@@ -223,7 +236,7 @@ if [ "$got" -ne 2 ]; then
   printf 'FAIL base-setup-failure: expected exit 2, got %s\n' "$got" >&2
   exit 1
 fi
-grep -q 'untouched base package calc failed before producing test-failure evidence' "$scratch/out"
+grep -q 'untouched base package calc did not complete successfully' "$scratch/out"
 if grep -q '^PROVEN:' "$scratch/out"; then
   echo "FAIL base-setup-failure: baseline setup failure was treated as proof" >&2
   exit 1

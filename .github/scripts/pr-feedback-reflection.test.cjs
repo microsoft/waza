@@ -22,6 +22,7 @@ test('release workflow uses the public collector and uploads its evidence contra
   assert.match(workflow, /node \.github\/scripts\/pr-feedback-reflection\.cjs collect/);
   assert.match(workflow, /--from-tag "\$FROM_TAG"/);
   assert.match(workflow, /--to-tag "\$TO_TAG"/);
+  assert.match(workflow, /--auth-mode github-actions-installation/);
   assert.match(workflow, /taxonomy\.json/);
   assert.match(workflow, /path: \$\{\{ runner\.temp \}\}\/reflection\//);
   assert.match(workflow, /retention-days: 90/);
@@ -59,9 +60,10 @@ function fakeEnvironment(directory, scenario = fixture) {
   };
 }
 
-function runCLI(directory, args, fault = '', scenario = fixture) {
+function runCLI(directory, args, fault = '', scenario = fixture, environment = {}) {
   const env = fakeEnvironment(directory, scenario);
   if (fault) env.FAKE_GH_FAULT = fault;
+  Object.assign(env, environment);
   return spawnSync(process.execPath, [cli, ...args], {
     cwd: path.resolve(__dirname, '../..'),
     env,
@@ -71,12 +73,13 @@ function runCLI(directory, args, fault = '', scenario = fixture) {
   });
 }
 
-function collectArgs(output, selector = 'tags', expectedLogin = 'spboyer') {
+function collectArgs(output, selector = 'tags', expectedLogin = 'spboyer', authMode = 'user') {
   const args = ['collect', '--repo', 'microsoft/waza'];
   if (selector === 'tags') args.push('--from-tag', 'v9', '--to-tag', 'v10');
   if (selector === 'milestone') args.push('--milestone', 'Reflection fixture');
   if (selector === 'window') args.push('--since', SINCE, '--until', UNTIL);
   if (expectedLogin) args.push('--expected-login', expectedLogin);
+  if (authMode !== 'user') args.push('--auth-mode', authMode);
   args.push('--output', output);
   return args;
 }
@@ -265,6 +268,37 @@ test('collection without --expected-login records whichever account is authentic
   const evidence = JSON.parse(fs.readFileSync(output, 'utf8'));
   assert.equal(evidence.coverage.expected_account, null);
   assert.equal(evidence.coverage.authenticated_account, 'someone-else');
+});
+
+test('GitHub Actions installation-token collection records no user identity or /user lookup', (t) => {
+  const directory = scratch(t);
+  const output = path.join(directory, 'evidence.json');
+  const result = runCLI(directory,
+    collectArgs(output, 'tags', null, 'github-actions-installation'), '', fixture,
+    { GITHUB_ACTIONS: 'true', GH_TOKEN: 'installation-token' });
+  assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+  const evidence = JSON.parse(fs.readFileSync(output, 'utf8'));
+  assert.equal(evidence.coverage.authentication_mode, 'github-actions-installation');
+  assert.equal(evidence.coverage.expected_account, null);
+  assert.equal(evidence.coverage.authenticated_account, null);
+  assert.equal(calls(directory).some((args) => args.includes('user')), false);
+  const ledgerPath = path.join(directory, 'ledger.json');
+  const reportPath = path.join(directory, 'report.md');
+  fs.writeFileSync(ledgerPath, `${JSON.stringify(ledgerFixture(evidence), null, 2)}\n`);
+  const report = runCLI(directory, [
+    'report', '--input', output, '--ledger', ledgerPath, '--output', reportPath,
+  ]);
+  assert.equal(report.status, 0, report.stderr);
+});
+
+test('GitHub Actions installation-token collection is rejected outside Actions', (t) => {
+  const directory = scratch(t);
+  const output = path.join(directory, 'evidence.json');
+  const result = runCLI(directory,
+    collectArgs(output, 'tags', null, 'github-actions-installation'), '', fixture,
+    { GITHUB_ACTIONS: '', GH_TOKEN: '' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /requires GITHUB_ACTIONS and GH_TOKEN/);
 });
 
 test('tag collection follows nested annotated tags whose embedded names differ', (t) => {

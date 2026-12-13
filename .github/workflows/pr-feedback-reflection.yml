@@ -183,6 +183,7 @@ jobs:
             --repo "$REFLECTION_REPOSITORY" \
             --from-tag "$FROM_TAG" \
             --to-tag "$TO_TAG" \
+            --auth-mode github-actions-installation \
             --output "$RUNNER_TEMP/reflection/pr-feedback-evidence.json"
           cp .github/pr-feedback-taxonomy.json "$RUNNER_TEMP/reflection/taxonomy.json"
       - name: Summarize evidence coverage

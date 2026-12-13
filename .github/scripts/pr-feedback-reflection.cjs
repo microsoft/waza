@@ -20,6 +20,7 @@ const OWNER_BASES = new Set(['explicit_squad_label', 'linked_issue', 'path_chart
 const SOURCE_ROLES = new Set(['evidence', 'reply', 'duplicate', 'context']);
 const FIX_DISPOSITIONS = new Set(['verified-fix', 'non-reproduced', 'deferred', 'disputed', 'unknown']);
 const OCCURRENCE_ROLES = new Set(['evidence', 'duplicate']);
+const COLLECTION_AUTH_MODES = new Set(['user', 'github-actions-installation']);
 const OPAQUE_SERIALIZED_BODY = /^System\.[A-Za-z.]+(?:\d+)?(?:\[.*\])?$/;
 
 const PR_QUERY = `
@@ -284,9 +285,15 @@ function parseTimestamp(value, flag) {
 function parseCollect(args) {
   const options = optionsFrom(args, new Set([
     '--repo', '--from-tag', '--to-tag', '--milestone', '--since', '--until', '--output', '--expected-login',
+    '--auth-mode',
   ]));
   requireValue(options.repo, 'collect requires --repo');
   if (Object.hasOwn(options, 'expected-login')) exactText(options['expected-login'], 'Invalid --expected-login');
+  const authMode = options['auth-mode'] ?? 'user';
+  requireValue(COLLECTION_AUTH_MODES.has(authMode), 'Invalid --auth-mode');
+  requireValue(authMode === 'user' || !Object.hasOwn(options, 'expected-login'),
+    '--expected-login cannot be used with the GitHub Actions installation-token mode');
+  options.authMode = authMode;
   repositoryParts(options.repo);
   requireValue(options.output, 'collect requires --output');
   const tagFlags = Number(Object.hasOwn(options, 'from-tag')) + Number(Object.hasOwn(options, 'to-tag'));
@@ -712,7 +719,7 @@ function collectPR(state, repository, number) {
   return { pr, sources };
 }
 
-function createEvidence(repository, selector, expectedAccount) {
+function createEvidence(repository, selector, expectedAccount, authenticationMode) {
   return {
     kind: EVIDENCE_KIND,
     schema: SCHEMA,
@@ -733,6 +740,7 @@ function createEvidence(repository, selector, expectedAccount) {
         unclassified_sources: 0,
         opaque_serialized_sources: 0,
       },
+      authentication_mode: authenticationMode,
       expected_account: expectedAccount ?? null,
       authenticated_account: null,
       connections: [],
@@ -835,6 +843,13 @@ function resolveTag(state, repository, tag) {
 }
 
 function verifyAccount(state) {
+  const authenticationMode = state.evidence.coverage.authentication_mode;
+  if (authenticationMode === 'github-actions-installation') {
+    requireValue(process.env.GITHUB_ACTIONS === 'true' &&
+      typeof process.env.GH_TOKEN === 'string' && process.env.GH_TOKEN.length > 0,
+    'GitHub Actions installation-token mode requires GITHUB_ACTIONS and GH_TOKEN');
+    return;
+  }
   const output = runGh(state, ['api', '--method', 'GET', 'user', '--jq', '.login'], 'verify authenticated account').trim();
   exactText(output, 'Authenticated account response is invalid');
   const expected = state.evidence.coverage.expected_account;
@@ -1068,12 +1083,20 @@ function validateCompleteEvidence(evidence) {
   requireValue(Array.isArray(evidence.coverage.connections) &&
     evidence.coverage.connections.every((connection) => record(connection) && connection.complete === true),
   'Evidence coverage connection manifest is incomplete');
-  requireValue(typeof evidence.coverage.authenticated_account === 'string' &&
-    evidence.coverage.authenticated_account.length > 0,
-  'Evidence does not record the authenticated account');
-  requireValue(evidence.coverage.expected_account === null ||
-    evidence.coverage.authenticated_account === evidence.coverage.expected_account,
-  'Evidence was collected by an account other than its recorded --expected-login');
+  const authenticationMode = evidence.coverage.authentication_mode ?? 'user';
+  requireValue(COLLECTION_AUTH_MODES.has(authenticationMode), 'Evidence authentication mode is invalid');
+  if (authenticationMode === 'user') {
+    requireValue(typeof evidence.coverage.authenticated_account === 'string' &&
+      evidence.coverage.authenticated_account.length > 0,
+    'Evidence does not record the authenticated account');
+    requireValue(evidence.coverage.expected_account === null ||
+      evidence.coverage.authenticated_account === evidence.coverage.expected_account,
+    'Evidence was collected by an account other than its recorded --expected-login');
+  } else {
+    requireValue(evidence.coverage.expected_account === null &&
+      evidence.coverage.authenticated_account === null,
+    'Installation-token evidence must not claim a user account');
+  }
   requireValue(Array.isArray(evidence.coverage.errors) && evidence.coverage.errors.length === 0,
     'Evidence contains collection errors');
   requireValue(Array.isArray(evidence.coverage.truncation) && evidence.coverage.truncation.length === 0,
@@ -1161,7 +1184,10 @@ function validateCompleteEvidence(evidence) {
 }
 
 function collect(options) {
-  const state = { evidence: createEvidence(options.repo, options.selector, options['expected-login']), coverage: null };
+  const state = {
+    evidence: createEvidence(options.repo, options.selector, options['expected-login'], options.authMode),
+    coverage: null,
+  };
   state.coverage = state.evidence.coverage;
   try {
     verifyAccount(state);
@@ -1792,7 +1818,7 @@ function usage() {
   node .github/scripts/pr-feedback-reflection.cjs collect --repo OWNER/NAME (
     --from-tag TAG --to-tag TAG |
     --milestone TITLE |
-  ) [--expected-login LOGIN] --output evidence.json
+  ) [--expected-login LOGIN | --auth-mode github-actions-installation] --output evidence.json
   node .github/scripts/pr-feedback-reflection.cjs report
     --input evidence.json [--input another-evidence.json]
     --ledger findings.json [--frame sampling-frame.json] --output reflection.md
@@ -1800,7 +1826,7 @@ function usage() {
 Evidence schema: ${EVIDENCE_KIND} v${SCHEMA}
 Ledger schema: ${LEDGER_KIND} v${SCHEMA}
 Sampling frame schema: ${SAMPLING_FRAME_KIND} v${SAMPLING_FRAME_VERSION}
-Collection is read-only and records the authenticated gh account; --expected-login fails collection on a mismatch without switching accounts.
+Collection is read-only. User mode records the authenticated gh account, and --expected-login fails on mismatch without switching accounts. GitHub Actions installation-token mode records no user account and is limited to Actions with GH_TOKEN.
 Semantic classification, findings, ownership, and fixes belong in the ledger, not collection.
 Frame strata partition all evidence sources and estimate category finding counts as sum_s N_s * mean_s.
 `;
