@@ -34,6 +34,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          persist-credentials: false
 
       - name: Download PR completeness plan
         if: inputs.pr_completeness_plan != ''
@@ -64,7 +65,19 @@ jobs:
         id: tests
         env:
           SQUAD_SDK_READER: .git/squad-sdk-package/package/dist/casting/durable-registry.js
-        run: node --test .github/scripts/ralph-triage.test.cjs .github/scripts/squad-state.test.cjs .github/scripts/squad-casting.test.cjs .github/scripts/squad-triage.test.cjs .github/scripts/squad-governance.test.cjs .github/scripts/squad-worktree.test.cjs .github/scripts/waza-planning.test.cjs
+        run: node --test .github/scripts/ralph-triage.test.cjs .github/scripts/squad-state.test.cjs .github/scripts/squad-casting.test.cjs .github/scripts/squad-triage.test.cjs .github/scripts/squad-governance.test.cjs .github/scripts/squad-worktree.test.cjs .github/scripts/waza-planning.test.cjs .github/scripts/pr-feedback-reflection.test.cjs
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          cache: false
+
+      - name: Test regression proof exits with copied base-source fixtures
+        id: regression_proof
+        env:
+          GOTOOLCHAIN: local
+        run: bash .github/scripts/regression_proof_test.sh
 
       - name: Capture PR completeness receipt
         if: always() && inputs.pr_completeness_plan != ''
