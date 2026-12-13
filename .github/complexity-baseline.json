@@ -604,7 +604,7 @@
     {
       "file": "cmd/waza/cmd_gate.go",
       "function": "buildGateReport",
-      "complexity": 24
+      "complexity": 21
     },
     {
       "file": "cmd/waza/cmd_grade.go",
