@@ -601,4 +601,12 @@ test('a blocked patch candidate stays in backlog until its named blockers close 
   assert.equal(versioned.issues.find(i => i.number === 1167).milestone?.title, 'v0.42.7');
   assert.match(versioned.issues.find(i => i.title === 'Release v0.42.6').body, /- #1167 for v0.42\.6: patch candidate, blocked on #1231 \(scope v0\.42\.7\)/);
   assert.match(versioned.issues.find(i => i.title === 'Release plan (maintained by release planner)').body, /- #1167 for v0.42\.6: .*\(scope v0\.42\.7\)/);
+  const shippedMilestones = [structuredClone(milestone)];
+  const shipped = fake({ milestones: shippedMilestones, repoLabels: plannerLabels(), issues: [
+    issue(1167, [...readyTags, 'release:backlog', 'agent:blocked']), issue(1231, ['type:feature', 'release:backlog'])] });
+  await planRelease(shipped.github, context('schedule', {}),
+    fullPlan([candidate(), keep(1231)], { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  shippedMilestones[0].state = 'closed';
+  await planRelease(shipped.github, context('schedule', {}), fullPlan([keep(1167), keep(1231)]), true);
+  assert.doesNotMatch(shipped.issues.find(i => i.title === 'Release plan (maintained by release planner)').body, /Blocked patch candidates/);
 });

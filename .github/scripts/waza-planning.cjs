@@ -377,7 +377,7 @@ async function planRelease(github, context, proposal, enabled) {
       const [, n, v, from] = HELD_LINE.exec(line);
       const issue = inventory.find(i => i.number === Number(n));
       return (version === undefined || v === version) && !cleared.has(Number(n)) && !held.some(h => h.number === Number(n)) &&
-        issue?.state === 'open' && labels(issue).includes('agent:blocked') && scopeOf(issue) === from;
+        issue?.state === 'open' && labels(issue).includes('agent:blocked') && scopeOf(issue) === from && releases.get(v)?.state === 'open';
     });
     return [...carried, ...current.map(heldLine)];
   };
