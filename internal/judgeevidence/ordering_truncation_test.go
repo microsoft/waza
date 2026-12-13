@@ -224,3 +224,134 @@ func TestVerifyAdmitsTruncatedToolEventsOnlyInOrderedVersions(t *testing.T) {
 	require.NoError(t, seal(bundle))
 	require.ErrorContains(t, Verify(bundle, input.Origin), "unavailable or incomplete")
 }
+
+func TestCaptureTruncationNeverExposesSecretsCutByTheLimit(t *testing.T) {
+	// A PEM key that straddles the cutoff loses its footer when shortened, so
+	// the prefix alone no longer matches the private_key_pem rule.
+	key := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat("PRIVATEKEYMATERIALCANARY", 8000) + "\n-----END RSA PRIVATE KEY-----\n"
+	input := oversizedToolInput()
+	input.Selection.TruncateToolResults = true
+	input.Events[2] = copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{ToolCallID: "read-1", Success: true,
+		Result: &copilot.ToolExecutionCompleteResult{Content: key}}}
+	bundle := Capture(input)
+	require.Error(t, Verify(bundle, input.Origin))
+	require.Equal(t, "unavailable", bundle.ToolEvents.Availability)
+	require.Equal(t, "redacted_required", bundle.ToolEvents.Reason)
+	data, err := json.Marshal(bundle)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "PRIVATEKEYMATERIALCANARY")
+	require.NotContains(t, string(data), "BEGIN RSA PRIVATE KEY")
+}
+
+func TestCaptureTruncationCountsOnlySavedFixtureLiterals(t *testing.T) {
+	// A declared SHA matches the hex-token rule, so each kept copy is counted.
+	const literal = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, test := range []struct {
+		name    string
+		events  func(CaptureInput) []copilot.SessionEvent
+		files   bool
+		matches int
+	}{
+		// The tools fail their first projection; only the shortened prefixes are counted.
+		{name: "oversized tools", events: func(in CaptureInput) []copilot.SessionEvent { return in.Events }, matches: 3},
+		// The tools fit alone and are projected once in full before a selected
+		// file forces truncation; that discarded copy must not be counted.
+		{name: "file overflow", events: func(in CaptureInput) []copilot.SessionEvent {
+			return append(in.Events[:1:1], in.Events[3:]...)
+		}, files: true, matches: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := oversizedToolInput()
+			for i, event := range input.Events {
+				if complete, ok := event.Data.(*copilot.ToolExecutionCompleteData); ok && complete.ToolCallID != "small" {
+					content := literal + " " + complete.Result.Content + " " + literal
+					input.Events[i] = copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{ToolCallID: complete.ToolCallID,
+						Success: true, Result: &copilot.ToolExecutionCompleteResult{Content: content}}}
+				}
+			}
+			input.Events = test.events(input)
+			literals := []string{literal}
+			input.Selection.NonSecretLiterals = &literals
+			input.Selection.TruncateToolResults = true
+			if test.files {
+				content := strings.Repeat("f", 60<<10)
+				input.Selection.Files = []string{"report.txt"}
+				input.Files = &models.JudgeFileCapture{
+					Files:     []models.JudgeEvidenceFile{{Path: "report.txt", Content: content, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(content)))}},
+					Redaction: models.EvidenceRedaction{Policy: "default"},
+				}
+			}
+			bundle := Capture(input)
+			require.NoError(t, Verify(bundle, input.Origin))
+			require.Equal(t, TruncatedReason, bundle.ToolEvents.Reason)
+			saved := 0
+			for _, tool := range *bundle.ToolEvents.Items {
+				if result, ok := tool.Result.(map[string]any); ok {
+					content, _ := result["content"].(string)
+					saved += strings.Count(content, literal)
+				}
+			}
+			require.Equal(t, test.matches, saved, "each shortened result keeps its leading literal")
+			require.Equal(t, saved, bundle.FixtureLiterals.PreservedMatches, "counts describe only saved evidence")
+		})
+	}
+}
+
+func TestCaptureTruncationKeepsSmallResultsBesideAnOversizedOne(t *testing.T) {
+	input := observedInput()
+	input.Selection.TruncateToolResults = true
+	// A large task shrinks the room for tool events; marker-only forms of the
+	// small results below would then exceed it.
+	input.Task = strings.Repeat("t", 100<<10)
+	input.Events = []copilot.SessionEvent{{Data: &copilot.UserMessageData{Content: "Create a report"}}}
+	for i := range 1000 {
+		id := fmt.Sprintf("small-%d", i)
+		input.Events = append(input.Events,
+			copilot.SessionEvent{Data: &copilot.ToolExecutionStartData{ToolCallID: id, ToolName: "check"}},
+			copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{ToolCallID: id, Success: true,
+				Result: &copilot.ToolExecutionCompleteResult{Content: "ok"}}})
+	}
+	input.Events = append(input.Events,
+		copilot.SessionEvent{Data: &copilot.ToolExecutionStartData{ToolCallID: "large", ToolName: "view"}},
+		copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{ToolCallID: "large", Success: true,
+			Result: &copilot.ToolExecutionCompleteResult{Content: strings.Repeat("x", 300<<10)}}},
+		copilot.SessionEvent{Data: &copilot.AssistantMessageData{Content: "Report completed"}})
+	bundle := Capture(input)
+	require.NoError(t, Verify(bundle, input.Origin))
+	require.Equal(t, TruncatedReason, bundle.ToolEvents.Reason)
+	tools := *bundle.ToolEvents.Items
+	require.Len(t, tools, 1001)
+	for _, tool := range tools[:1000] {
+		result, ok := tool.Result.(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "ok", result["content"], "small results stay whole")
+	}
+	large, ok := tools[1000].Result.(map[string]any)
+	require.True(t, ok)
+	content, ok := large["content"].(string)
+	require.True(t, ok)
+	require.Contains(t, content, "[waza: tool result truncated")
+	require.Greater(t, strings.Index(content, "\n[waza:"), 1<<10, "the oversized result keeps as much as fits")
+}
+
+func TestTruncationPlanSizesAreMonotone(t *testing.T) {
+	tools := []models.ToolEvent{
+		{ToolCallID: "small", ToolName: "check", Turn: 1, Sequence: 2, Success: true, Result: &copilot.ToolExecutionCompleteResult{Content: "ok"}},
+		{ToolCallID: "multi", ToolName: "view", Turn: 1, Sequence: 3, Success: true, Result: &copilot.ToolExecutionCompleteResult{Content: strings.Repeat("é", 4000)}},
+		{ToolCallID: "detail", ToolName: "view", Turn: 1, Sequence: 4, Success: true, Result: &copilot.ToolExecutionCompleteResult{Content: "short", DetailedContent: ptr(strings.Repeat("d", 5000))}},
+	}
+	plan := newTruncationPlan(tools)
+	previous := projectionCost{}
+	for keep := 0; keep <= plan.largest+1; keep += 37 {
+		cost := costOf(plan.shortened(keep))
+		require.GreaterOrEqual(t, cost.encoded, previous.encoded, "keep %d", keep)
+		require.GreaterOrEqual(t, cost.bytes, previous.bytes, "keep %d", keep)
+		require.GreaterOrEqual(t, cost.nodes, previous.nodes, "keep %d", keep)
+		previous = cost
+	}
+	result, ok := plan.shortened(0)[0].Result.(*copilot.ToolExecutionCompleteResult)
+	require.True(t, ok, "a marker must never replace a smaller result")
+	require.Equal(t, "ok", result.Content)
+}
+
+func ptr[T any](value T) *T { return &value }

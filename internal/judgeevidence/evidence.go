@@ -293,7 +293,7 @@ func Capture(input CaptureInput) *models.JudgeEvidence {
 			*section.target = complete(text)
 		}
 	}
-	truncatableTools := captureConversation(bundle, input.Events, input.Selection.TruncateToolResults, &budget, copyValue)
+	conversation := captureConversation(bundle, input.Events, input.Selection.TruncateToolResults, &budget, copyValue, policy.PreservedCount)
 	if len(input.Selection.Files) == 0 {
 		bundle.Files = complete([]models.JudgeEvidenceFile{})
 	} else if input.Files != nil {
@@ -357,18 +357,17 @@ func Capture(input CaptureInput) *models.JudgeEvidence {
 	} else {
 		bundle.Diagnostics = append(bundle.Diagnostics, diagnostic("unobserved_file_capture"))
 	}
+	bundle.Selection.Files = slices.Clone(input.Selection.Files)
+	bundle.Selection.EvaluatorOnly = slices.Clone(input.Selection.EvaluatorOnly)
+	// Shorten before accounting, so the counts describe only saved evidence.
+	discardedPreserved := conversation.truncate(bundle, budget, copyValue, input.Selection)
 	bundle.Redaction.MatchCount += policy.MatchCount()
 	if bundle.FixtureLiterals != nil {
-		bundle.FixtureLiterals.PreservedMatches += policy.PreservedCount()
+		bundle.FixtureLiterals.PreservedMatches += policy.PreservedCount() - discardedPreserved
 	}
 	bundle.Redaction.AppliedRules = append(bundle.Redaction.AppliedRules, policy.MatchedRules()...)
 	slices.Sort(bundle.Redaction.AppliedRules)
 	bundle.Redaction.AppliedRules = slices.Compact(bundle.Redaction.AppliedRules)
-	bundle.Selection.Files = slices.Clone(input.Selection.Files)
-	bundle.Selection.EvaluatorOnly = slices.Clone(input.Selection.EvaluatorOnly)
-	if truncatableTools != nil && needsToolTruncation(bundle) {
-		truncateToolEvents(bundle, truncatableTools, budget, copyValue)
-	}
 	if err := seal(bundle); err != nil {
 		bundle.Task = unavailable[string]("limit_exceeded")
 		bundle.Output = unavailable[string]("limit_exceeded")
@@ -388,19 +387,26 @@ func Capture(input CaptureInput) *models.JudgeEvidence {
 	return bundle
 }
 
+// heldTools are tool events that opted-in capture may still shorten.
+// preservedBefore and preservedAfter bracket the first, possibly discarded,
+// projection so fixture-literal counts can exclude it.
+type heldTools struct {
+	tools                           []models.ToolEvent
+	preservedBefore, preservedAfter int
+}
+
 // captureConversation projects messages and tool events into the bundle. When
-// the selection accepts truncation, it returns the tool events and restores
-// their budget, so Capture can shorten them if the finished bundle does not
-// fit.
+// the selection accepts truncation, it holds the tool events and restores their
+// budget, so Capture can shorten them if the finished bundle does not fit.
 func captureConversation(bundle *models.JudgeEvidence, events []copilot.SessionEvent, truncate bool,
-	budget *projectionBudget, copyValue func(any, any) error) []models.ToolEvent {
+	budget *projectionBudget, copyValue func(any, any) error, preserved func() int) heldTools {
 	if len(events) > maxEvents {
 		bundle.Diagnostics = append(bundle.Diagnostics, diagnostic("limit_exceeded"))
-		return nil
+		return heldTools{}
 	}
 	if len(events) == 0 {
 		bundle.Diagnostics = append(bundle.Diagnostics, diagnostic("unobserved"))
-		return nil
+		return heldTools{}
 	}
 	messages, tools, err := projectEvents(events)
 	var copiedMessages []models.JudgeEvidenceMessage
@@ -410,17 +416,17 @@ func captureConversation(bundle *models.JudgeEvidence, events []copilot.SessionE
 	if err == nil {
 		bundle.Messages = complete(copiedMessages)
 		var copiedTools []models.ToolEvent
-		saved := *budget
+		saved, before := *budget, preserved()
 		err = copyValue(tools, &copiedTools)
 		if err == nil {
 			bundle.ToolEvents = complete(copiedTools)
 		}
 		if truncate && (err == nil || err.Error() == "limit_exceeded") {
 			*budget = saved
-			return tools
+			return heldTools{tools: tools, preservedBefore: before, preservedAfter: preserved()}
 		}
 		if err == nil {
-			return nil
+			return heldTools{}
 		}
 	}
 	bundle.ToolEvents = unavailable[[]models.ToolEvent](err.Error())
@@ -428,7 +434,7 @@ func captureConversation(bundle *models.JudgeEvidence, events []copilot.SessionE
 		bundle.Messages = unavailable[[]models.JudgeEvidenceMessage](err.Error())
 	}
 	bundle.Diagnostics = append(bundle.Diagnostics, diagnostic(err.Error()))
-	return nil
+	return heldTools{}
 }
 
 func projectEvents(events []copilot.SessionEvent) ([]models.JudgeEvidenceMessage, []models.ToolEvent, error) {

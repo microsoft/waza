@@ -2594,7 +2594,7 @@
     {
       "file": "internal/judgeevidence/evidence.go",
       "function": "Capture",
-      "complexity": 53
+      "complexity": 51
     },
     {
       "file": "internal/judgeevidence/evidence.go",
