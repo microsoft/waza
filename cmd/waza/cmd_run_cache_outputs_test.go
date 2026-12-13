@@ -142,3 +142,36 @@ func TestRunCacheMissesWhenSameStemSkillFileChanges(t *testing.T) {
 	require.Greater(t, countCacheEntries(t, cacheDir), first,
 		"editing a same-stem skill reference must store a new key")
 }
+
+func TestRunCacheHitRegeneratesJUnitReporter(t *testing.T) {
+	dir := t.TempDir()
+	specPath := writeSkillRootEval(t, dir, "test-skill")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	junitPath := filepath.Join(dir, "junit.xml")
+	run := func() {
+		resetRunGlobals()
+		cmd := newRunCommand()
+		cmd.SetArgs([]string{
+			specPath,
+			"--cache",
+			"--cache-dir", cacheDir,
+			"--reporter", "junit:" + junitPath,
+		})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		require.NoError(t, cmd.Execute())
+	}
+
+	run()
+	cacheEntries := countCacheEntries(t, cacheDir)
+	first, err := os.ReadFile(junitPath)
+	require.NoError(t, err)
+	require.Contains(t, string(first), `name="eval=test-eval;skill=test-skill;task=test-task-001"`)
+	require.NoError(t, os.Remove(junitPath))
+
+	run()
+	second, err := os.ReadFile(junitPath)
+	require.NoError(t, err)
+	require.Contains(t, string(second), `name="eval=test-eval;skill=test-skill;task=test-task-001"`)
+	require.Equal(t, cacheEntries, countCacheEntries(t, cacheDir))
+}

@@ -9,7 +9,7 @@ then the [offline Quick Start](../site/src/content/docs/quick-start.mdx).
 Mock trials prove harness wiring, not agent quality. Read the
 [authentication and usage prerequisites](../site/src/content/docs/getting-started.mdx#authenticate-before-real-execution)
 before model-backed runs. Scenario/preflight/evidence features were introduced in
-`v0.39.0` and remain in published `v0.42.4` (December 8, 2026); install the
+`v0.39.0` and remain in published `v0.42.5` (December 10, 2026); install the
 current release or run `waza update`.
 Explicit opt-in and platform limits still apply; see
 [availability](../site/src/content/docs/reference/releases.mdx).
@@ -123,14 +123,14 @@ Requires **Go 1.26+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended)
 locked dashboard dependencies and generates embedded assets before Go compilation:
 
 ```bash
-git clone --branch v0.42.4 https://github.com/microsoft/waza.git
+git clone --branch v0.42.5 https://github.com/microsoft/waza.git
 cd waza
 git lfs install
 git lfs pull
-make build VERSION=0.42.4
+make build VERSION=0.42.5
 ```
 
-In the pinned v0.42.4 checkout above, later builds reuse locked dependencies while
+In the pinned v0.42.5 checkout above, later builds reuse locked dependencies while
 `web/package.json` and `web/package-lock.json` are unchanged. If
 `web/node_modules` becomes stale or corrupt, restore it with:
 
@@ -896,6 +896,121 @@ Use `waza run eval.yaml --output results.json --reporter junit:results.xml`
 to save JSON and JUnit XML, including when a completed evaluation fails grading.
 The command retains its nonzero exit status; if writing the report also fails,
 the returned error includes both the grading failure and the write error.
+
+Reporter publication is invocation-scoped. A fixed path receives one aggregate
+`<testsuites>` document after all selected evals/models finish, so repeated
+skills and models do not overwrite earlier suites. This self-contained sample
+uses the offline mock executor, builds the current checkout, and creates the
+fixture in a temporary directory:
+
+```bash
+sample=$(mktemp -d)
+mkdir -p "$sample/fixture/tasks"
+go build -o "$sample/waza" ./cmd/waza
+
+cat >"$sample/fixture/eval.yaml" <<'YAML'
+name: junit-guide
+skill: junit-guide
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  parallel: false
+  executor: mock
+  model: fixture-model
+tasks:
+  - "tasks/*.yaml"
+YAML
+
+cat >"$sample/fixture/tasks/fail.yaml" <<'YAML'
+id: fail-task
+name: Duplicate label
+inputs:
+  prompt: "blocked"
+expected:
+  output_contains:
+    - "NEVER_MATCH_GUIDE_FIXTURE"
+YAML
+
+cat >"$sample/fixture/tasks/pass.yaml" <<'YAML'
+id: pass-task
+name: Duplicate label
+inputs:
+  prompt: "ready"
+expected:
+  output_contains:
+    - "ready"
+YAML
+
+set +e
+"$sample/waza" run "$sample/fixture/eval.yaml" \
+  --model model-a \
+  --model model-b \
+  --reporter "junit:$sample/results.xml" \
+  --output "$sample/results.json"
+status=$?
+set -e
+test "$status" -eq 1
+
+python3 - "$sample/results.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+root = ET.parse(sys.argv[1]).getroot()
+assert root.tag == "testsuites"
+assert (root.attrib["tests"], root.attrib["failures"], root.attrib["errors"]) == ("4", "2", "0")
+
+suites = root.findall("testsuite")
+assert len(suites) == 2
+for suite, model in zip(suites, ("model-a", "model-b")):
+    assert suite.attrib["name"] == f"junit-guide [model={model}]"
+    assert (suite.attrib["tests"], suite.attrib["failures"],
+            suite.attrib["errors"], suite.attrib["skipped"]) == ("2", "1", "0", "0")
+    assert {p.attrib["name"]: p.attrib["value"] for p in suite.find("properties")} == {
+        "skill": "junit-guide",
+        "model": model,
+        "engine": "mock",
+        "score": "0.5000",
+    }
+    cases = suite.findall("testcase")
+    assert [case.attrib["name"] for case in cases] == [
+        f"eval=junit-guide;skill=junit-guide;model={model};task=fail-task",
+        f"eval=junit-guide;skill=junit-guide;model={model};task=pass-task",
+    ]
+    assert [case.attrib["classname"] for case in cases] == ["junit-guide", "junit-guide"]
+    assert cases[0].find("failure") is not None
+    assert cases[1].find("failure") is None
+    assert all(case.find("error") is None and case.find("skipped") is None for case in cases)
+
+print("verified: 4 cases, 2 failures, 2 suites, exact task identities")
+PY
+```
+
+The two tasks intentionally share the display label `Duplicate label` but have
+distinct IDs. The mock response is identical across the two model labels, so
+`fail-task` fails and `pass-task` passes for both models; the command exits 1,
+and the fixture makes no model-selective quality claim. Its exact assertions
+verify both suite names, counters, properties, testcase IDs and statuses while
+leaving volatile timing and timestamp values unclaimed. Identity components are
+encoded with standard `net/url.QueryEscape`.
+For single-model runs the `model` component is omitted and the existing suite
+name is retained. Scenario suites use the eval name as `classname`.
+
+If an infrastructure error or cancellation stops an invocation, finalized
+earlier suites remain in the report, while unstarted eval/model selections are
+named on stderr and never synthesized as passed or skipped. If no outcome was
+finalized, Waza does not write an empty report; a requested destination is
+identified as stale/not from this invocation and any existing file is left
+untouched. A failed write is reported as unusable and possibly stale or
+truncated. These warnings do not change the command's exit policy.
+
+Missing or repeated task IDs and duplicate `(eval, skill, model)` suites receive
+deterministic `;occurrence=N` and `;suite=N` suffixes plus one warning. Keep
+eval namespaces and task IDs unique for durable CI history; fallback ordinals
+cannot be promised stable across filtering or reordering. This unreleased
+change, planned for v0.42.6 and not included in v0.42.5, intentionally
+changes testcase names and scenario classnames, so expect a one-time CI baseline
+reset. Per-model JSON filenames and JSON contents do not change.
 
 ### `waza dev <skill-name | skill-path>`
 

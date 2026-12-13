@@ -759,7 +759,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runSingleModelWithPartialPath",
-      "complexity": 95
+      "complexity": 88
     },
     {
       "file": "cmd/waza/cmd_run.go",

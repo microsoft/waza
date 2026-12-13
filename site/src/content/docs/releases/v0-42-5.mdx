@@ -3,10 +3,10 @@ title: "Waza v0.42.5: validate spec compatibility strings"
 description: Release notes for the v0.42.5 skill compatibility validation fix.
 ---
 
-**Patch release, December 10, 2026.** Waza v0.42.5 corrects how `waza check`
-validates the optional `compatibility` field in a skill specification. The
-verified standalone downloads and onboarding instructions still identify
-[v0.42.4](../../reference/releases/).
+**Patch release, December 10, 2026.** Waza v0.42.5 is the current standalone
+release; see the [release and download reference](../../reference/releases/).
+It corrects how `waza check` validates the optional `compatibility` field in a
+skill specification.
 
 Release scope and handoff are tracked in
 [#1259](https://github.com/microsoft/waza/issues/1259).
@@ -54,5 +54,23 @@ No schema version, telemetry counter, usage-accounting contract or web behavior
 changed. Existing CI and registry maintenance in the interval is not product
 release scope.
 
-Read [Waza v0.42.4](../v0-42-4/) for the preceding published release and its
-verified downloads.
+## Publication record
+
+Tag `v0.42.5` resolves to the release-metadata commit
+`c63dc2efcc545063297347a1e1e3052a6f878337`.
+[Release run 48617487472](https://github.com/microsoft/waza/actions/runs/48617487472)
+qualified that tag and published the standalone CLI, runner image and azd
+extension. The registry entry arrived through
+[release-sync PR #1280](https://github.com/microsoft/waza/pull/1280). A rerun of
+the CLI publisher during recovery left 21 of the 22 asset digests unchanged and
+rebuilt the evidence archive with the same file contents, as recorded on
+[#1259](https://github.com/microsoft/waza/issues/1259#issuecomment-7623982081).
+Report-only native smoke of the published bytes passed for all six standalone
+CLI platforms and for the azd extension on linux/amd64, darwin/arm64 and
+windows/amd64. No authenticated evaluation of the published binaries is
+recorded.
+
+Install standalone v0.42.5 from the
+[release and download reference](../../reference/releases/).
+
+Read [Waza v0.42.4](../v0-42-4/) for the preceding published release.
