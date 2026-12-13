@@ -260,6 +260,15 @@ function assertResponseDispatchContract(response) {
   for (const parameter of ['model', 'reasoning_effort', 'context_tier']) {
     assert.match(lightweight, new RegExp(`^${parameter}: "`, 'm'), parameter);
   }
+  assert.match(lightweight, /^  WORKTREE_PATH: \{worktree_path\}$/m);
+  assert.match(lightweight, /^  WORKTREE_MODE: \{true\|false\}$/m);
+  assert.match(lightweight, /^  STATE_BACKEND: \{state_backend\}$/m);
+  const worktreeBlock = lightweight.match(
+    /  \{% if WORKTREE_MODE %\}([\s\S]*?)  \{% endif %\}/);
+  assert.ok(worktreeBlock, 'Lightweight worktree protection must be conditional');
+  assert.match(worktreeBlock[1], /Dedicated worktree at `\{WORKTREE_PATH\}`/);
+  assert.match(worktreeBlock[1], /do not switch branches/);
+  assert.doesNotMatch(lightweight.replace(worktreeBlock[0], ''), /do not switch branches/i);
   assert.match(lightweight, /read-only queries.*agent_type: "explore".*same resolved/s);
 }
 
@@ -807,7 +816,12 @@ test('lightweight response mode resolves and forwards spawn controls without ful
   const response = read('.github/skills/coordinator-response-mode/SKILL.md');
   const spawn = prose(read('.squad/templates/spawn-reference.md'));
   const compatibility = prose(read('.squad/templates/client-compatibility-reference.md'));
+  const worktreeReference = read('.squad/templates/worktree-reference.md');
   assertResponseDispatchContract(response);
+  const disabled = worktreeReference.split('**3. If worktrees disabled:**')[1];
+  assert.match(disabled, /Set `WORKTREE_PATH` to `"n\/a"`/);
+  assert.match(disabled, /Set `WORKTREE_MODE` to `false`/);
+  assert.match(disabled, /Use existing `git checkout -b` flow \(no changes to current behavior\)/);
   for (const file of coordinatorFiles) {
     assert.match(prose(read(file)),
       /drop unsupported params.*reasoning_effort.*context_tier.*report their lack of native control/);
@@ -831,6 +845,22 @@ test('lightweight response mode resolves and forwards spawn controls without ful
     assert.throws(() => assertResponseDispatchContract(omitted),
       assert.AssertionError, `lightweight omitted ${parameter}`);
   }
+  for (const [field, pattern] of [
+    ['WORKTREE_PATH', /^  WORKTREE_PATH: .*$/m],
+    ['WORKTREE_MODE', /^  WORKTREE_MODE: .*$/m],
+    ['STATE_BACKEND', /^  STATE_BACKEND: .*$/m],
+  ]) {
+    const omitted = response.replace(pattern, '');
+    assert.notEqual(omitted, response, `${field}: mutation did not apply`);
+    assert.throws(() => assertResponseDispatchContract(omitted),
+      assert.AssertionError, `lightweight omitted ${field}`);
+  }
+  const unconditionalNoSwitch = response.replace(
+    /  \{% if WORKTREE_MODE %\}\n([\s\S]*?)  \{% endif %\}\n/,
+    '$1');
+  assert.notEqual(unconditionalNoSwitch, response, 'worktree guard mutation did not apply');
+  assert.throws(() => assertResponseDispatchContract(unconditionalNoSwitch),
+    assert.AssertionError, 'lightweight unconditional no-switch regression');
   assert.throws(() => assertResponseDispatchContract(response.replace(
     'Standard and Lightweight use this same mechanism.',
     'Standard resolves controls separately from Lightweight.')),

@@ -78,11 +78,11 @@ checkouts.
 | Session-init reference | 8,000 | 7,184 |
 | Spawn reference | 10,000 | 9,173 |
 | Worktree reference | 8,000 | 7,553 |
-| Response-mode skill | 6,000 | 3,940 |
+| Response-mode skill | 6,000 | 3,757 |
 | Ceremony configuration | 3,000 | 1,890 |
 | Decisions static preamble (before Accepted decisions) | 2,000 | 958 |
-| Cold-start instruction closure | 107,000 | 105,547 |
-| Required default-dispatch closure (adds fixed config/team/registry/ceremony data) | 117,000 | 116,840 |
+| Cold-start instruction closure | 107,000 | 105,364 |
+| Required default-dispatch closure (adds fixed config/team/registry/ceremony data) | 117,000 | 116,657 |
 
 The cold-start instruction list is executable in
 `squad-governance.test.cjs`: active coordinator, routing, governance, model
@@ -109,7 +109,7 @@ tool output, user-owned state, and inherited state are conditional or task state
 and are not counted here.
 
 Comparing the same eight instruction files in committed `HEAD` with the
-streamlined source gives 140,854 → 105,547 LF bytes (35,307 fewer, 25.07%).
+streamlined source gives 140,854 → 105,364 LF bytes (35,490 fewer, 25.20%).
 The coordinator alone is 89,260 → 54,303 LF bytes (34,957 fewer, 39.16%);
 the active and template copies remain behaviorally aligned. These measurements
 do not claim token or latency savings.

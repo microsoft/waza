@@ -21,10 +21,6 @@ history, ceremonies, or logging. Ordinary work gets one accountable owner.
 | **Standard** | Multi-file or judgment-heavy work | One owner with only task-relevant context |
 | **Full** | Independently deliverable outcomes owned by different specialists | Bounded parallel dispatch |
 
-Examples: Direct—branch/status; Lightweight—typo, line-local edit, explain one
-function; Standard—error handling or prompt review; Full—API plus independently
-owned UI. "Team" wording alone does not justify a split.
-
 ## Mode upgrade rules
 
 - If Lightweight needs one named historical fact, load only that artifact.
@@ -53,8 +49,7 @@ the model. Standard and Lightweight use this same mechanism.
 
 ## Lightweight Spawn Template
 
-Keep prompts compact: omit full charter, history, and decisions unless a named
-fact is required. Do not omit the `## Model` metadata inspection above.
+Do not omit the `## Model` metadata inspection above.
 
 ```
 agent_type: "general-purpose"
@@ -68,7 +63,12 @@ prompt: |
   You are {Name}, the {Role} on this project.
   TEAM ROOT: {team_root}
   CURRENT_DATETIME: <resolved CURRENT_DATETIME literal>
-  WORKTREE: {worktree_path}; do not switch branches.
+  WORKTREE_PATH: {worktree_path}
+  WORKTREE_MODE: {true|false}
+  {% if WORKTREE_MODE %}
+  **WORKTREE:** Dedicated worktree at `{WORKTREE_PATH}`; do not switch branches.
+  {% endif %}
+  STATE_BACKEND: {state_backend}
   **Requested by:** {current user name}
   TASK: {specific task}
   TARGET: {exact files}
@@ -78,5 +78,5 @@ prompt: |
   ⚠️ RESPONSE ORDER: After all tool calls, finish with a plain-text summary.
 ```
 
-For **read-only queries**, use `agent_type: "explore"` and the same resolved
-model/reasoning/context controls with a compact question.
+For **read-only queries**, use `agent_type: "explore"` with the same resolved
+controls and a compact question.
