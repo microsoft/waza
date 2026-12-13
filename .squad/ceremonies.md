@@ -1,22 +1,20 @@
 # Ceremonies
 
-> Team meetings that happen before or after work. Each squad configures their own.
-
 ## Design Review
 
 | Field | Value |
 |-------|-------|
-| **Trigger** | auto |
+| **Trigger** | manual |
 | **When** | before |
-| **Condition** | multi-agent task involving 2+ agents modifying shared systems |
+| **Condition** | shared-system change across 2+ agents |
 | **Facilitator** | Rusty (Lead) |
 | **Participants** | all-relevant |
 | **Time budget** | focused |
 | **Enabled** | ✅ yes |
 
 **Agenda:**
-1. Review the task and requirements
-2. Agree on interfaces and contracts between components
+1. Review task requirements
+2. Agree on component contracts
 3. Identify risks and edge cases
 4. Assign action items
 
@@ -26,19 +24,23 @@
 
 | Field | Value |
 |-------|-------|
-| **Trigger** | auto |
+| **Trigger** | manual |
 | **When** | before |
-| **Condition** | all PRs |
-| **Facilitator** | Rusty (Lead) |
-| **Participants** | code author + Rusty |
+| **Condition** | structured code review explicitly requested |
+| **Facilitator** | selected reviewer (Rusty only when qualified and not locked out) |
+| **Participants** | selected independent reviewer only; author may answer factual questions |
 | **Time budget** | focused |
 | **Enabled** | ✅ yes |
 
 **Responsibilities:**
-- Rusty reviews code quality, architectural alignment, test coverage
-- For Copilot SDK changes, Rusty reviews SDK contracts and compatibility evidence; Linus retains implementation ownership. Select another qualified AI reviewer if Rusty authored the work, preserving existing reviewer/author lockouts under `.squad/governance.md`.
-- For performance-critical paths, request benchmarking data
-- Approve or request revisions
+- Check code quality, architecture, and tests; for Copilot SDK scope, verify
+  contracts and compatibility. Linus keeps implementation ownership.
+- Require benchmark evidence for performance-critical paths.
+- Approve or request revisions. If Rusty authored the work, select another
+  qualified AI reviewer under `.squad/governance.md`.
+- This optional meeting never replaces the mandatory selected independent review
+  gate. It never pairs a rejecting gate with a locked-out author or revision
+  owner; the coordinator preserves all lockouts after rejection.
 
 ---
 
@@ -48,14 +50,14 @@
 |-------|-------|
 | **Trigger** | auto |
 | **When** | after |
-| **Condition** | build failure, test failure, or reviewer rejection |
+| **Condition** | explicit request, or recurring/systemic failure after correction |
 | **Facilitator** | Rusty (Lead) |
 | **Participants** | all-involved |
 | **Time budget** | focused |
 | **Enabled** | ✅ yes |
 
 **Agenda:**
-1. What happened? (facts only)
-2. Root cause analysis
-3. What should change?
-4. Action items for next iteration
+1. Confirm correction and record facts
+2. Identify the recurring/systemic cause
+3. Choose one prevention change
+4. Record bounded action items
