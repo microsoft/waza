@@ -43,10 +43,11 @@
           "type": ["array", "null"], "maxItems": 4096,
           "items": {
             "type": "object", "additionalProperties": false,
-            "required": ["turn", "sequence", "tool_name", "success"],
+            "required": ["turn", "sequence", "result_sequence", "tool_name", "success"],
             "properties": {
               "turn": {"type": "integer", "minimum": 0},
               "sequence": {"type": "integer", "minimum": 1},
+              "result_sequence": {"type": "integer", "minimum": 2},
               "tool_call_id": {"type": "string"},
               "tool_name": {"type": "string", "minLength": 1},
               "args": {},

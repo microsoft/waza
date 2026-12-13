@@ -824,9 +824,11 @@ section stays unavailable. Opting in never changes a bundle that already fits.
 Opt in only when a verdict does not depend on the
 omitted end of a long tool result.
 
-Bundles written by this version number messages and tool events with one shared
-`sequence`, so a judge can tell whether an assistant message came before or after
-a tool call, such as a warning before an `ask_user` confirmation.
+Bundles written by this version number messages, tool starts and tool results
+with one shared counter. Each tool event's `sequence` is when the call started and
+its `result_sequence` is when its result arrived, so a judge can tell whether a
+warning came before an `ask_user` confirmation, and whether a later call started
+only after that answer arrived or in parallel with the question.
 
 Evidence freezes after the last actor turn and command-mock finalization, before
 any final grader can resume or mutate the actor. Result schema `1.7` stores

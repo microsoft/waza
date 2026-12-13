@@ -1948,7 +1948,8 @@ task/conversation/tool/output evidence in a fresh isolated session, without acto
 continuation or live workspace access. Add `files: [report.json]` inside that
 object for explicit selected-file evidence. Required evidence fails closed;
 checkpoint, pairwise, and continued-session evidence judging are unsupported.
-Messages and tool events share one `sequence` in the frozen bundle (version `1.2`,
+Messages, tool starts (`sequence`) and tool results (`result_sequence`) share one
+counter in the frozen bundle (version `1.2`,
 or `1.3` with fixture declarations; saved `1.0`/`1.1` bundles stay readable).
 `truncate_tool_results: true` lets a grader judge a run whose largest tool results
 had to be shortened, with markers, to fit the 256 KiB bundle. `waza run --skip-graders`

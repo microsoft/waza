@@ -333,8 +333,10 @@ promised stable across runs.
 Requires a build containing this change; not in a published release.
 
 - New judge bundles are version `1.2` (`1.3` with fixture declarations). Their
-  `messages[]` carry a required `sequence` shared with `tool_events[]`, so the
-  order of messages and tool calls is preserved. Readers still admit `1.0` and
+  `messages[]` carry a required `sequence` shared with `tool_events[]`, whose
+  `sequence` records each tool start and whose new required `result_sequence`
+  records when its result arrived, so the order of messages, tool calls and
+  results is preserved. Readers still admit `1.0` and
   `1.1`, whose tool events keep their own 1..N numbering and whose messages have
   no `sequence`.
 - Final eval/task prompt graders may set the boolean

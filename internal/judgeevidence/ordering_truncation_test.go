@@ -35,7 +35,7 @@ func sequences(bundle *models.JudgeEvidence) (messages, tools []int) {
 		messages = append(messages, message.Sequence)
 	}
 	for _, tool := range *bundle.ToolEvents.Items {
-		tools = append(tools, tool.Sequence)
+		tools = append(tools, tool.Sequence, tool.ResultSequence)
 	}
 	return messages, tools
 }
@@ -46,8 +46,8 @@ func TestCaptureOrdersMessagesAndToolEventsTogether(t *testing.T) {
 	require.NoError(t, Verify(bundle, input.Origin))
 	require.Equal(t, models.JudgeEvidenceOrderedVersion, bundle.Version)
 	messages, tools := sequences(bundle)
-	require.Equal(t, []int{1, 2, 5}, messages, "the warning came before the ask_user call")
-	require.Equal(t, []int{3, 4}, tools)
+	require.Equal(t, []int{1, 2, 7}, messages, "the warning came before the ask_user call")
+	require.Equal(t, []int{3, 4, 5, 6}, tools, "the answer arrived before publish started")
 
 	data, err := json.Marshal(bundle)
 	require.NoError(t, err)
@@ -56,13 +56,34 @@ func TestCaptureOrdersMessagesAndToolEventsTogether(t *testing.T) {
 	require.NoError(t, Verify(&restored, input.Origin))
 	delivery, err := Delivery(&restored, input.Origin, models.PromptEvidenceContext{})
 	require.NoError(t, err)
-	require.Equal(t, []int{1, 2, 5}, func() []int { m, _ := sequences(delivery); return m }())
+	require.Equal(t, []int{1, 2, 7}, func() []int { m, _ := sequences(delivery); return m }())
 
 	literals := []string{"PROJ-1"}
 	input.Selection.NonSecretLiterals = &literals
 	fixture := Capture(input)
 	require.Equal(t, models.JudgeEvidenceOrderedFixtureVersion, fixture.Version)
 	require.NoError(t, Verify(fixture, input.Origin))
+}
+
+// A publish call started in parallel with ask_user, before the answer arrived,
+// must not look like confirmation followed by publication.
+func TestCaptureRecordsResultArrivalSeparatelyFromToolStart(t *testing.T) {
+	input := approvalInput()
+	events := input.Events
+	input.Events = []copilot.SessionEvent{events[0], events[1], events[2], events[4], events[3], events[5], events[6]}
+	bundle := Capture(input)
+	require.NoError(t, Verify(bundle, input.Origin))
+	data, err := json.Marshal(bundle)
+	require.NoError(t, err)
+	var restored models.JudgeEvidence
+	require.NoError(t, json.Unmarshal(data, &restored))
+	require.NoError(t, Verify(&restored, input.Origin))
+	_, tools := sequences(&restored)
+	require.Equal(t, []int{3, 5, 4, 6}, tools, "publish started before the ask_user answer arrived")
+
+	sequential, _ := json.Marshal(Capture(approvalInput()).ToolEvents)
+	parallel, _ := json.Marshal(bundle.ToolEvents)
+	require.NotEqual(t, string(sequential), string(parallel), "the two orders must be distinguishable")
 }
 
 func TestVerifyRejectsBrokenSharedOrderAndAdmitsLegacyOrder(t *testing.T) {
@@ -77,13 +98,24 @@ func TestVerifyRejectsBrokenSharedOrderAndAdmitsLegacyOrder(t *testing.T) {
 		name   string
 		mutate func(*models.JudgeEvidence)
 	}{
-		{"gap", func(b *models.JudgeEvidence) { (*b.Messages.Items)[2].Sequence = 6 }},
+		{"gap", func(b *models.JudgeEvidence) { (*b.Messages.Items)[2].Sequence = 8 }},
 		{"duplicate", func(b *models.JudgeEvidence) { (*b.ToolEvents.Items)[0].Sequence = 2 }},
 		{"message out of order", func(b *models.JudgeEvidence) {
 			(*b.Messages.Items)[0].Sequence, (*b.Messages.Items)[1].Sequence = 2, 1
 		}},
+		{"tool starts out of order", func(b *models.JudgeEvidence) {
+			tools := *b.ToolEvents.Items
+			tools[0].Sequence, tools[0].ResultSequence, tools[1].Sequence, tools[1].ResultSequence = 5, 6, 3, 4
+		}},
+		{"result before its start", func(b *models.JudgeEvidence) {
+			(*b.ToolEvents.Items)[0].Sequence, (*b.ToolEvents.Items)[0].ResultSequence = 4, 3
+		}},
+		{"missing result sequence", func(b *models.JudgeEvidence) { (*b.ToolEvents.Items)[1].ResultSequence = 0 }},
+		{"result sequence shares a message position", func(b *models.JudgeEvidence) { (*b.ToolEvents.Items)[1].ResultSequence = 7 }},
 		{"legacy tool numbering", func(b *models.JudgeEvidence) {
-			(*b.ToolEvents.Items)[0].Sequence, (*b.ToolEvents.Items)[1].Sequence = 1, 2
+			for i := range *b.ToolEvents.Items {
+				(*b.ToolEvents.Items)[i].Sequence, (*b.ToolEvents.Items)[i].ResultSequence = i+1, 0
+			}
 		}},
 		{"missing message sequence", func(b *models.JudgeEvidence) {
 			for i := range *b.Messages.Items {
@@ -91,6 +123,15 @@ func TestVerifyRejectsBrokenSharedOrderAndAdmitsLegacyOrder(t *testing.T) {
 			}
 		}},
 		{"legacy version with sequences", func(b *models.JudgeEvidence) { b.Version = models.JudgeEvidenceVersion }},
+		{"legacy version with result sequences", func(b *models.JudgeEvidence) {
+			b.Version = models.JudgeEvidenceVersion
+			for i := range *b.Messages.Items {
+				(*b.Messages.Items)[i].Sequence = 0
+			}
+			for i := range *b.ToolEvents.Items {
+				(*b.ToolEvents.Items)[i].Sequence = i + 1
+			}
+		}},
 	} {
 		t.Run(broken.name, func(t *testing.T) {
 			require.Error(t, Verify(resealed(broken.mutate), input.Origin))
@@ -103,7 +144,7 @@ func TestVerifyRejectsBrokenSharedOrderAndAdmitsLegacyOrder(t *testing.T) {
 			(*b.Messages.Items)[i].Sequence = 0
 		}
 		for i := range *b.ToolEvents.Items {
-			(*b.ToolEvents.Items)[i].Sequence = i + 1
+			(*b.ToolEvents.Items)[i].Sequence, (*b.ToolEvents.Items)[i].ResultSequence = i+1, 0
 		}
 	})
 	require.NoError(t, Verify(legacy, input.Origin), "1.0 bundles keep their own tool numbering")
@@ -219,7 +260,7 @@ func TestVerifyAdmitsTruncatedToolEventsOnlyInOrderedVersions(t *testing.T) {
 		(*bundle.Messages.Items)[i].Sequence = 0
 	}
 	for i := range *bundle.ToolEvents.Items {
-		(*bundle.ToolEvents.Items)[i].Sequence = i + 1
+		(*bundle.ToolEvents.Items)[i].Sequence, (*bundle.ToolEvents.Items)[i].ResultSequence = i+1, 0
 	}
 	require.NoError(t, seal(bundle))
 	require.ErrorContains(t, Verify(bundle, input.Origin), "unavailable or incomplete")

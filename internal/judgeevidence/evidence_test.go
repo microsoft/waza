@@ -29,15 +29,16 @@ func observedInput() CaptureInput {
 
 func TestFixtureAccountingHonorsSerializedProjectionBudget(t *testing.T) {
 	// The 16,384-node cap is unchanged; fields omitted by SDK JSON tags do not consume it.
-	// Each of the two messages also spends one node on its ordered sequence.
+	// Each of the two messages also spends one node on its ordered sequence,
+	// and the tool event one node on its result sequence.
 	tests := []struct {
 		count        int
 		wantCaptured bool
 	}{
+		{16330, true},
 		{16331, true},
-		{16332, true},
-		{16341, true},
-		{16342, false},
+		{16340, true},
+		{16341, false},
 	}
 	for _, test := range tests {
 		count := test.count

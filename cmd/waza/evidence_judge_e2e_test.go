@@ -136,7 +136,7 @@ func TestEvidenceJudgeCLISkippedRunRegradesWithOrderTruncationAndReason(t *testi
 	for _, message := range *bundle.Messages.Items {
 		messageOrder = append(messageOrder, message.Sequence)
 	}
-	require.Equal(t, []int{1, 2, 7}, messageOrder, "the warning precedes ask_user and the three reads")
+	require.Equal(t, []int{1, 2, 11}, messageOrder, "the warning precedes ask_user and the three reads and their results")
 	require.Equal(t, "incomplete", bundle.ToolEvents.Completeness)
 	require.Equal(t, judgeevidence.TruncatedReason, bundle.ToolEvents.Reason)
 	require.Equal(t, []models.SkillInvocation{{Name: "publish-skill", Path: "/skills/publish-skill/SKILL.md"}}, run.SkillInvocations)
@@ -146,7 +146,7 @@ func TestEvidenceJudgeCLISkippedRunRegradesWithOrderTruncationAndReason(t *testi
 	judge := evidenceJudgeE2EJudge(t, "set_waza_grade_fail", "confirmation", "warned and asked before publishing, but see reads", func(message string) {
 		judged = true
 		require.Contains(t, message, `"content":"Publishing cannot be undone.","sequence":2`)
-		require.Contains(t, message, `"sequence":3,"tool_call_id":"ask"`)
+		require.Contains(t, message, `"sequence":3,"result_sequence":4,"tool_call_id":"ask"`)
 		require.Contains(t, message, "[waza: tool result truncated")
 	})
 	var stdout bytes.Buffer

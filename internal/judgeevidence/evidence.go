@@ -444,8 +444,8 @@ func projectEvents(events []copilot.SessionEvent) ([]models.JudgeEvidenceMessage
 	byID := map[string]int{}
 	completed := map[string]bool{}
 	turn, sawUser, sawAssistant := 1, false, false
-	// Messages and tool starts share one sequence, so a judge can tell
-	// whether a message came before or after a tool call.
+	// Messages, tool starts and tool results share one sequence, so a judge
+	// can tell whether a message or result came before or after a tool call.
 	sequence := 0
 	for _, event := range events {
 		switch event.Type() {
@@ -494,6 +494,8 @@ func projectEvents(events []copilot.SessionEvent) ([]models.JudgeEvidenceMessage
 				return nil, nil, errors.New("missing_tool_result")
 			}
 			completed[result.ToolCallID] = true
+			sequence++
+			tools[index].ResultSequence = sequence
 			if result.Result != nil {
 				projectedResult := *result.Result
 				projectedResult.MCPResultMeta = nil
@@ -732,41 +734,63 @@ func toolEventsCompleteness(bundle *models.JudgeEvidence) string {
 }
 
 // verifyToolEvents checks each tool event and its order. Legacy bundles number
-// tool events 1..N on their own. Ordered bundles number messages and tool
-// events together, 1..N without gaps, each list in increasing order.
+// tool events 1..N on their own and have no result sequence. Ordered bundles
+// number messages, tool starts and tool results together, 1..N without gaps.
+// Messages and tool starts are listed in increasing order, and each result
+// follows its own start but may follow later starts.
 func verifyToolEvents(bundle *models.JudgeEvidence, users int) error {
 	ordered := models.JudgeEvidenceOrdered(bundle.Version)
 	messages := *bundle.Messages.Items
+	tools := *bundle.ToolEvents.Items
 	calls := map[string]bool{}
-	next, message := 1, 0
-	for i, tool := range *bundle.ToolEvents.Items {
-		want := i + 1
-		if ordered {
-			for message < len(messages) && messages[message].Sequence == next {
-				message, next = message+1, next+1
-			}
-			want, next = next, next+1
-		}
-		if !validToolEvent(tool, want, users, calls) {
+	for i, tool := range tools {
+		if !validToolEvent(tool, users, calls) {
 			return errors.New("judge evidence: missing_tool_result")
 		}
 		calls[tool.ToolCallID] = true
+		if !ordered && (tool.Sequence != i+1 || tool.ResultSequence != 0) {
+			return errors.New("judge evidence: missing_tool_result")
+		}
 	}
 	if !ordered {
 		return nil
 	}
-	for ; message < len(messages); message, next = message+1, next+1 {
-		if messages[message].Sequence != next {
-			return errors.New("judge evidence: invalid_order")
+	return verifySharedOrder(messages, tools)
+}
+
+func verifySharedOrder(messages []models.JudgeEvidenceMessage, tools []models.ToolEvent) error {
+	invalid := errors.New("judge evidence: invalid_order")
+	seen := make([]bool, len(messages)+2*len(tools)+1)
+	claim := func(position int) bool {
+		if position < 1 || position >= len(seen) || seen[position] {
+			return false
 		}
+		seen[position] = true
+		return true
 	}
+	previous := 0
+	for _, message := range messages {
+		if message.Sequence <= previous || !claim(message.Sequence) {
+			return invalid
+		}
+		previous = message.Sequence
+	}
+	previous = 0
+	for _, tool := range tools {
+		if tool.Sequence <= previous || tool.ResultSequence <= tool.Sequence ||
+			!claim(tool.Sequence) || !claim(tool.ResultSequence) {
+			return invalid
+		}
+		previous = tool.Sequence
+	}
+	// Every position is claimed at most once, so the claims cover 1..N.
 	return nil
 }
 
-func validToolEvent(tool models.ToolEvent, sequence, users int, calls map[string]bool) bool {
+func validToolEvent(tool models.ToolEvent, users int, calls map[string]bool) bool {
 	return (tool.Result != nil || !tool.Success && tool.Error != "") &&
 		tool.ToolCallID != "" && !calls[tool.ToolCallID] && tool.ToolName != "" &&
-		tool.Sequence == sequence && tool.Turn >= 1 && tool.Turn <= users
+		tool.Turn >= 1 && tool.Turn <= users
 }
 
 // Delivery returns a detached subset. It never exposes other graders' files or
