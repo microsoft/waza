@@ -68,15 +68,25 @@ TASK CONTEXT:
 1. **Before ceremonies** fire AFTER routing decisions but BEFORE agent spawn. The ceremony summary is included in all subsequent work-batch spawn prompts.
 2. **After ceremonies** fire when ALL agents in the batch have completed (success or failure).
 3. **Manual ceremonies** fire only on explicit user request ("run retro", "do a design review").
+   A selected ordinary review remains mandatory independently; a manual code-review
+   ceremony cannot make that gate optional or replace it.
 4. **Cooldown:** After a ceremony completes, skip auto-trigger checks for the immediately following step. This prevents ceremony loops.
 5. **Participant resolution:**
    - `all-relevant` → agents routed to the current task
    - `all-involved` → agents that participated in the completed batch
    - Named agents → spawn only those specific agents
-6. **Scribe integration:** Spawn Scribe (background) at ceremony start to record decisions and action items.
+6. **Scribe integration:** Do not spawn Scribe by default. After the Coordinator
+   accepts specific durable decision IDs, delegate only their merge through the
+   configured state contract.
 7. **Output format:**
    ```
    📋 {CeremonyName} completed — facilitated by {Facilitator}.
    Decisions: {count} | Action items: {count}.
    ```
-8. **Failure handling:** If the facilitator fails or times out, log a warning and proceed with work. Ceremonies must never block the pipeline indefinitely.
+8. **Failure handling:** If the facilitator fails or times out, report a warning
+   and proceed with work. Ceremonies must never block the pipeline indefinitely.
+9. **Retrospective trigger:** Correct the immediate rejection/test failure first.
+   Run a retrospective only for a recurring/systemic failure or explicit request.
+10. **Review lockouts:** A ceremony never pairs the code author or a rejecting
+    reviewer with the immediate revision. Resolve the selected independent gate
+    and all existing author/model lockouts before choosing participants.

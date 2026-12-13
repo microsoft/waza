@@ -16,6 +16,9 @@ internal/harbor/testdata/** text eol=lf
 .squad/casting/history.json text eol=lf
 .squad/casting/*.json text eol=lf
 .squad/casting/legacy-v0.10.0/** -text
+.squad/decisions/archive/2026-12-13-decisions.md text eol=lf
+.github/agents/squad.agent.md text eol=lf
+.squad/templates/squad.agent.md.template text eol=lf
 testdata/frozen-assurance-readers/** -text
 schemas/grader-assurance-1.0.schema.json text eol=lf
 schemas/grader-reference-1.0.schema.json text eol=lf
