@@ -159,7 +159,7 @@ function updateRegistryGuidance({ root, version, runUrl }) {
 
   const registry = JSON.parse(fs.readFileSync(path.join(root, 'registry.json'), 'utf8'));
   const latest = latestRegistryVersion(registry);
-  if (compareSemver(latest, version) !== 0) {
+  if (latest !== version) {
     throw new Error(`registry.json latest version ${latest} does not equal VERSION ${version}`);
   }
 

@@ -156,6 +156,13 @@ test('registry latest must equal VERSION', (t) => {
     /registry\.json latest version .* does not equal VERSION 999\.0\.0/,
   );
   assert.deepEqual(snapshot(directory), before);
+  bumpRegistry(directory, `0${fixtureVersion}`);
+  const bumped = snapshot(directory);
+  assert.throws(
+    () => updateRegistryGuidance({ root: directory, version: fixtureVersion, runUrl }),
+    /registry\.json latest version 0999\.0\.0 does not equal VERSION 999\.0\.0/,
+  );
+  assert.deepEqual(snapshot(directory), bumped);
 });
 
 test('downgrade fails without writes', (t) => {
