@@ -578,4 +578,17 @@ test('a blocked patch candidate stays in backlog until its named blockers close 
     fullPlan([candidate({ release: 'v0.42.7' })], { releases: [{ version: 'v0.42.7', summary: 'Next patch.' }] }), true);
   assert.equal(swept.issues.find(i => i.number === 1167).milestone?.title, 'v0.42.7');
   assert.doesNotMatch(swept.issues.find(i => i.title === 'Release v0.42.6').body, /Blocked patch candidates/);
+  const overall = () => swept.issues.find(i => i.title === 'Release plan (maintained by release planner)').body;
+  assert.doesNotMatch(overall(), /#1167 for v0.42\.6/);
+  assert.match(overall(), /### Release trackers/);
+  await planRelease(swept.github, context('schedule', {}), fullPlan([keep(1167), keep(1253)]), true);
+  assert.doesNotMatch(overall(), /Blocked patch candidates/);
+  const moved = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [
+    issue(1167, [...readyTags, 'release:backlog', 'agent:blocked']), issue(1231, ['type:feature', 'release:backlog'])] });
+  for (const target of ['v0.42.6', 'v0.42.7']) {
+    await planRelease(moved.github, context('schedule', {}),
+      fullPlan([candidate({ release: target }), keep(1231)], { releases: [{ version: target, summary: 'Patch.' }] }), true);
+  }
+  assert.doesNotMatch(moved.issues.find(i => i.title === 'Release v0.42.6').body, /#1167/);
+  assert.match(moved.issues.find(i => i.title === 'Release v0.42.7').body, /- #1167 for v0.42\.7: patch candidate, blocked on #1231/);
 });
