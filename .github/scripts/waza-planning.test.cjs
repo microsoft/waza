@@ -622,3 +622,34 @@ test('a blocked patch candidate stays in backlog until its named blockers close 
   await planRelease(shipped.github, context('schedule', {}), fullPlan([keep(1167), keep(1231)]), true);
   assert.doesNotMatch(shipped.issues.find(i => i.title === 'Release plan (maintained by release planner)').body, /Blocked patch candidates/);
 });
+
+test('a compact keep list covers unchanged issues and rejects duplicates or invalid numbers', async () => {
+  const run = context('schedule', {});
+  const f = fake({ repoLabels: plannerLabels(), issues: [issue(41, readyTags), issue(42, readyTags, { created_at: '2026-12-01T00:00:00Z' })] });
+  await planRelease(f.github, run, fullPlan([], { keep: [41, 42] }), true);
+  assert(!f.writes.some(([verb, data]) => data.issue_number === 41 || data.issue_number === 42));
+  await assert.rejects(planRelease(f.github, run, fullPlan([], { keep: [41] }), true), /omits open issues: #42/);
+  await assert.rejects(planRelease(f.github, run, fullPlan([keep(41)], { keep: [41, 42] }), true), /#41: duplicate issue/);
+  await assert.rejects(planRelease(f.github, run, fullPlan([], { keep: [41, '42'] }), true), /keep must list issue numbers/);
+});
+
+test('a member that closed as completed is not a scope change for release readiness', async () => {
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const member = (n, extra = {}) => issue(n, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone: structuredClone(milestone), ...extra });
+  const run = async reason => {
+    const f = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(),
+      issues: [member(1253), member(1254), member(1281)] });
+    const plan = numbers => fullPlan([], { keep: numbers, releases: [{ version: 'v0.42.6', summary: 'Patch.' }] });
+    await planRelease(f.github, context('schedule', {}), plan([1253, 1254, 1281]), true);
+    const tracker = () => f.issues.find(item => item.title === 'Release v0.42.6');
+    assert.match(tracker().body, /waza-release-scope:1253,1254,1281/);
+    Object.assign(f.issues.find(i => i.number === 1281), { state: 'closed', state_reason: reason });
+    await planRelease(f.github, context('schedule', {}), plan([1253, 1254]), true);
+    return tracker();
+  };
+  const completed = await run('completed');
+  assert(completed.labels.some(label => label.name === 'release:ready'));
+  assert.match(completed.body, /waza-release-scope:1253,1254 -->/);
+  const dropped = await run('not_planned');
+  assert(!dropped.labels.some(label => label.name === 'release:ready'));
+});

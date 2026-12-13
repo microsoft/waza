@@ -209,14 +209,18 @@ facts from proposals, and report errors and unresolved questions.
 Call `apply_release_plan` once with a JSON string:
 
 - `complete`: true only after you read `summary.json` and every file in
-  `issue_files`. Then `issues` has exactly one entry for every open issue in
-  the digest other than `agent:tracking` and `type:roadmap` trackers (use
-  `release: null`, `priority: null`, `readiness: keep`, `verified: true`,
-  `linked_pr` and a short `evidence` for unchanged issues), or only the
+  `issue_files`. Then every open issue in
+  the digest other than `agent:tracking` and `type:roadmap` trackers appears
+  exactly once, either in `issues` or in `keep`, or only the
   focus issue on a focused pass. A batch with `complete: false` is never
   applied, so emit `report_incomplete` instead.
 - `snapshot`: the digest's `snapshot` value.
-- `issues`: objects with `number`, `release` (`null` or omitted to keep,
+- `keep`: array of issue numbers you reviewed and verified that need no
+  release, priority or readiness change. Put every unchanged issue here
+  rather than in `issues`: the whole JSON string must stay under 10,000
+  bytes, so keep `evidence` and summaries short.
+- `issues`: objects only for issues with a proposed change or a
+  `blocked_on` note, with `number`, `release` (`null` or omitted to keep,
   `backlog`, or `vX.Y.Z`), `priority` (`null` or omitted to keep, or
   `p0`/`p1`/`p2`), `readiness`
   (`keep`, `ready`, `not-ready`), `verified` (boolean), `linked_pr` (false
