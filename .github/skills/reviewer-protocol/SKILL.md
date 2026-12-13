@@ -35,7 +35,12 @@ When an artifact is **rejected** by a Reviewer:
 4. **The locked-out author may NOT contribute to the revision** in any form — not as a co-author, advisor, or pair. The revision must be independently produced.
 5. **Lockout scope:** The lockout applies to the specific artifact that was rejected. The original author may still work on other unrelated artifacts.
 6. **Lockout duration:** The lockout persists for that revision cycle. If the revision is also rejected, the same rule applies again — the revision author is now also locked out, and a third agent must revise.
-7. **Deadlock handling:** If all eligible agents have been locked out of an artifact, the Coordinator MUST escalate to the user rather than re-admitting a locked-out author.
+7. **Deadlock handling:** Stop immediately and escalate rather than re-admitting a
+   locked-out author or evading the lock through another coordinator. Report the
+   artifact, unresolved blocker and counter-evidence, attempted independent
+   owners and exact models, all lockouts, max-3-cycle status, and the exact decision
+   needed. Never invent an identity or use an alternate coordinator to evade the
+   lock. Cycle 3 is terminal; there is no cycle 4.
 
 **Waza rejection boundary (Squad only):** Include concrete counter-evidence, the
 violated requirement, affected scope, and minimum condition for approval.
@@ -73,7 +78,9 @@ These coordination rules do not apply to ordinary Copilot work.
 2. Revision Engineer revises → rejected
 3. Quality Engineer revises → rejected
 4. All 3 eligible agents are now locked out
-5. Coordinator: "All eligible agents have been locked out. Escalating to user: [artifact details]"
+5. Coordinator: "Escalating now: [artifact], [unresolved blocker/evidence],
+   [attempted owners/models and lockouts], cycles 3/3, decision needed:
+   [exact choice]."
 
 **Example 4: Reviewer accidentally names original author**
 1. Original Author writes module → rejected
