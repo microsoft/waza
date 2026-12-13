@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -142,9 +141,10 @@ func testRuntimeReceivesGitHubHost(t *testing.T, cache string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	require.NoError(t, client.Start(ctx))
-	var stop sync.Once
-	t.Cleanup(func() { stop.Do(func() { _ = client.Stop() }) })
-	auth, err := client.(*evidenceJudgeOwnedClient).inner.RPC.Account.GetCurrentAuth(ctx)
+	t.Cleanup(func() { require.NoError(t, client.Stop()) })
+	owned, ok := client.(*evidenceJudgeOwnedClient)
+	require.True(t, ok)
+	auth, err := owned.inner.RPC.Account.GetCurrentAuth(ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, auth.AuthErrors, "a synthetic token cannot authenticate")
 	joined := strings.Join(auth.AuthErrors, "\n")
