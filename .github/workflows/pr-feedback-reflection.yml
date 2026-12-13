@@ -35,8 +35,15 @@ jobs:
       to_tag: ${{ steps.tags.outputs.to_tag }}
       from_tag: ${{ steps.tags.outputs.from_tag }}
     permissions:
+      actions: read
       contents: read
     steps:
+      - name: Checkout reflection tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
       - name: Validate release tag and source
         id: tags
         shell: bash
@@ -96,6 +103,12 @@ jobs:
             grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' |
             sort -V > "$tag_file"
           mapfile -t stable_tags < "$tag_file"
+          successful_release_tag_file="$RUNNER_TEMP/successful-release-tags.txt"
+          gh api --paginate \
+            "repos/$REPOSITORY/actions/workflows/release.yml/runs?event=push&status=success&per_page=100" \
+            --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push") | .head_branch' |
+            sed -nE '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/p' |
+            sort -Vu > "$successful_release_tag_file"
           from_tag="$MANUAL_FROM_TAG"
           if [ -n "$from_tag" ]; then
             if [[ ! "$from_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
@@ -128,16 +141,20 @@ jobs:
               exit 1
             fi
           else
-            found_to=false
-            for candidate in "${stable_tags[@]}"; do
-              if [ "$candidate" = "$to_tag" ]; then
-                found_to=true
-                break
-              fi
-              from_tag="$candidate"
-            done
-            if [ "$found_to" != true ] || [ -z "$from_tag" ]; then
-              echo "::error::Could not find the preceding stable tag for the release" >&2
+            from_tag="$(node - "$to_tag" "$tag_file" "$successful_release_tag_file" <<'NODE'
+          const fs = require('node:fs');
+          const { precedingSuccessfulReleaseTag } = require('./.github/scripts/pr-feedback-reflection.cjs');
+          const [toTag, stableTagsPath, successfulTagsPath] = process.argv.slice(2);
+          const readTags = (file) => fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean);
+          process.stdout.write(precedingSuccessfulReleaseTag(
+            toTag,
+            readTags(stableTagsPath),
+            readTags(successfulTagsPath),
+          ));
+          NODE
+          )"
+            if [ -z "$from_tag" ]; then
+              echo "::error::Could not find a preceding stable tag with a successful Release run" >&2
               exit 1
             fi
           fi

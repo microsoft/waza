@@ -220,6 +220,42 @@ else
   printf 'skip testdata-symlink (symlinks unavailable)\n'
 fi
 
+# A newly added symlink target cannot be supplied by the base checkout. Do not
+# let its absence turn a fixture-only failure into regression proof.
+repo="$scratch/testdata-symlink-new-target"
+new_repo "$repo"
+git -C "$repo" branch -f main HEAD
+git -C "$repo" config core.symlinks true
+mkdir -p "$repo/shared-fixtures"
+printf 'shared\n' > "$repo/shared-fixtures/want.txt"
+rm -rf "$repo/calc/testdata"
+cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestNewSharedFixture(t *testing.T) {
+	if _, err := os.ReadFile("testdata/want.txt"); err != nil {
+		t.Fatal(err)
+	}
+}
+EOF
+if ln -s ../shared-fixtures "$repo/calc/testdata" 2>/dev/null &&
+   [ -L "$repo/calc/testdata" ]; then
+  commit_change "$repo"
+else
+  git -C "$repo" add shared-fixtures/want.txt calc/fix_test.go
+  git -C "$repo" update-index --force-remove calc/testdata/want.txt
+  target_blob=$(printf '../shared-fixtures' | git -C "$repo" hash-object -w --stdin)
+  git -C "$repo" update-index --add --cacheinfo "120000,$target_blob,calc/testdata"
+  git -C "$repo" commit -qm change
+fi
+expect 2 testdata-symlink-new-target "$repo"
+grep -q 'testdata symlink target changed with the tests' "$scratch/out"
+
 # A pre-existing failure in the same changed file is not proof.
 repo="$scratch/samefile"
 new_repo "$repo"

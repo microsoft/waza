@@ -17,8 +17,12 @@ const UNTIL = '2026-12-11T20:48:52.912Z';
 const reflection = require(cli);
 
 test('release workflow uses the public collector and uploads its evidence contract', () => {
-  const workflow = fs.readFileSync(workflowFile, 'utf8');
+  const workflow = fs.readFileSync(workflowFile, 'utf8').replace(/\r\n/g, '\n');
+  const admission = workflow.slice(workflow.indexOf('  admission:'), workflow.indexOf('\n  collect:'));
   assert.match(workflow, /workflows: \[Release\]/);
+  assert.match(admission, /permissions:\s+actions: read\s+contents: read/);
+  assert.match(workflow, /actions\/workflows\/release\.yml\/runs\?event=push&status=success/);
+  assert.match(workflow, /precedingSuccessfulReleaseTag/);
   assert.match(workflow, /node \.github\/scripts\/pr-feedback-reflection\.cjs collect/);
   assert.match(workflow, /--from-tag "\$FROM_TAG"/);
   assert.match(workflow, /--to-tag "\$TO_TAG"/);
@@ -28,6 +32,21 @@ test('release workflow uses the public collector and uploads its evidence contra
   assert.match(workflow, /retention-days: 90/);
   assert.match(workflow, /issues: read/);
   assert.doesNotMatch(workflow, /issues: write|--taxonomy|pr-feedback-reflection\.cjs analyze/);
+});
+
+test('release predecessor skips stable tags without successful Release runs', () => {
+  assert.equal(
+    reflection.precedingSuccessfulReleaseTag(
+      'v0.42.6',
+      ['v0.42.4', 'v0.42.5', 'v0.42.6'],
+      ['v0.42.4', 'v0.42.6'],
+    ),
+    'v0.42.4',
+  );
+  assert.equal(
+    reflection.precedingSuccessfulReleaseTag('v0.42.6', ['v0.42.5', 'v0.42.6'], ['v0.42.6']),
+    '',
+  );
 });
 
 function scratch(t, name = 'pr-feedback-reflection-') {

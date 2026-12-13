@@ -858,6 +858,26 @@ function verifyAccount(state) {
   state.evidence.coverage.authenticated_account = output;
 }
 
+function compareStableTags(left, right) {
+  const leftParts = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(left);
+  const rightParts = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(right);
+  if (!leftParts || !rightParts) throw new Error('stable tags must use vX.Y.Z');
+  for (let index = 1; index <= 3; index += 1) {
+    const leftValue = BigInt(leftParts[index]);
+    const rightValue = BigInt(rightParts[index]);
+    if (leftValue !== rightValue) return leftValue < rightValue ? -1 : 1;
+  }
+  return 0;
+}
+
+function precedingSuccessfulReleaseTag(toTag, stableTags, successfulReleaseTags) {
+  const successful = new Set(successfulReleaseTags);
+  return stableTags
+    .filter((tag) => successful.has(tag) && compareStableTags(tag, toTag) < 0)
+    .sort(compareStableTags)
+    .at(-1) || '';
+}
+
 function selectTagRange(state, repository, selector) {
   const from = resolveTag(state, repository, selector.from_tag);
   const to = resolveTag(state, repository, selector.to_tag);
@@ -1869,4 +1889,5 @@ module.exports = {
   validateCompleteEvidence,
   validateLedger,
   validateSamplingFrame,
+  precedingSuccessfulReleaseTag,
 };

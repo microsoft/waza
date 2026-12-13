@@ -62,9 +62,11 @@ head_module=$(sed -n 's/^module[[:space:]]*//p' "$root/go.mod" | tr -d '"\r')
 # Renames become delete+add so the base copy of a renamed test cannot linger.
 changed=()
 deleted=()
+all_changed_paths=()
 declare -A package_set=()
 declare -A test_names=()
 while IFS= read -r -d '' status && IFS= read -r -d '' relative; do
+  all_changed_paths+=("$relative")
   case "$relative" in
     *_test.go|testdata|*/testdata|testdata/*|*/testdata/*) ;;
     *) continue ;;
@@ -82,6 +84,76 @@ while IFS= read -r -d '' status && IFS= read -r -d '' relative; do
     done < <(git show "HEAD:$relative" | sed -n 's/^func \(Test[A-Za-z0-9_]*\)(.*\*testing\.T).*/\1/p')
   fi
 done < <(git diff --name-status -z --no-renames "$merge_base" HEAD)
+
+normalize_repo_path() {
+  local input=$1
+  local component
+  local normalized=
+  local -a components=()
+  [[ "$input" != /* && "$input" != *\\* && "$input" != *$'\n'* ]] || return 1
+  IFS=/ read -r -a components <<< "$input"
+  for component in "${components[@]}"; do
+    case "$component" in
+      ''|.) ;;
+      ..)
+        [ -n "$normalized" ] || return 1
+        if [[ "$normalized" == */* ]]; then
+          normalized=${normalized%/*}
+        else
+          normalized=
+        fi
+        ;;
+      *)
+        if [ -n "$normalized" ]; then
+          normalized="$normalized/$component"
+        else
+          normalized=$component
+        fi
+        ;;
+    esac
+  done
+  if [ -z "$normalized" ]; then
+    printf '.'
+  else
+    printf '%s' "$normalized"
+  fi
+}
+
+# If a changed testdata symlink points at a fixture changed in the same commit,
+# the base overlay cannot faithfully reproduce that input without following
+# arbitrary paths. Refuse to claim proof instead of treating a missing fixture
+# as a regression.
+for relative in "${changed[@]}"; do
+  case "$relative" in
+    testdata|*/testdata) ;;
+    *) continue ;;
+  esac
+  tree_entry=$(git -C "$root" --literal-pathspecs ls-tree HEAD -- "$relative") ||
+    inconclusive "cannot inspect testdata path in HEAD: $relative"
+  [ -n "$tree_entry" ] || continue
+  if [ "${tree_entry%% *}" != 120000 ]; then
+    continue
+  fi
+  link_target_file="$tmp_root/symlink-target"
+  git -C "$root" cat-file blob "HEAD:$relative" >"$link_target_file" ||
+    inconclusive "cannot read testdata symlink target: $relative"
+  [ "$(wc -l <"$link_target_file")" -eq 0 ] ||
+    inconclusive "testdata symlink target contains a newline: $relative"
+  link_target=$(<"$link_target_file")
+  [[ "$link_target" != /* && "$link_target" != [A-Za-z]:* && "$link_target" != *\\* ]] ||
+    inconclusive "testdata symlink target is not a repository-relative path: $relative"
+  link_parent=$(dirname "$relative")
+  [ "$link_parent" = . ] || link_target="$link_parent/$link_target"
+  resolved_target=$(normalize_repo_path "$link_target") ||
+    inconclusive "testdata symlink target escapes the repository or cannot be resolved: $relative"
+  for changed_path in "${all_changed_paths[@]}"; do
+    if [ "$resolved_target" = . ] ||
+       [ "$changed_path" = "$resolved_target" ] ||
+       [[ "$changed_path" == "$resolved_target/"* ]]; then
+      inconclusive "testdata symlink target changed with the tests: $relative -> $resolved_target"
+    fi
+  done
+done
 
 [ "${#changed[@]}" -gt 0 ] || inconclusive "HEAD changes no *_test.go or testdata files"
 if [ "${#packages[@]}" -eq 0 ]; then
