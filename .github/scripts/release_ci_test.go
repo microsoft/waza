@@ -1783,7 +1783,7 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
 		"Verify selected Extensions Kit contract", "Sync Version Files", "Build Extension", "Pack Extension",
 		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance",
+		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
 		"Prepare registry-sync handoff", "Upload registry-sync handoff",
 	}); err != nil {
 		t.Fatal(err)
@@ -2610,7 +2610,7 @@ bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qua
 		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
 		"Verify selected Extensions Kit contract", "Sync Version Files", "Build Extension", "Pack Extension",
 		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance",
+		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
 		"Prepare registry-sync handoff", "Upload registry-sync handoff",
 	}); err != nil {
 		return err
@@ -2732,7 +2732,7 @@ func validateTagRelease(source []byte) error {
 		"Verify selected Extensions Kit contract",
 		"Sync Version Files", "Build Extension", "Pack Extension",
 		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance",
+		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
 		"Prepare registry-sync handoff", "Upload registry-sync handoff"}); err != nil {
 		return err
 	}
