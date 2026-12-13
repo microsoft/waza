@@ -364,9 +364,21 @@ async function planRelease(github, context, proposal, enabled) {
   }
   const heldLine = h => `- #${h.number} for ${h.version}: patch candidate, blocked on ${h.pending.map(n => `#${n}`).join(', ') || 'an unnamed blocker'}`;
   const heldSection = list => list.length ? `\n\n${HELD_HEADING}\n${list.join('\n')}` : '';
-  // A focused pass only re-evaluates its own issue, so it keeps the other held entries from the last full sweep.
-  const priorHeld = body => (body ?? '').split(`${HELD_HEADING}\n`)[1]?.split('\n\n')[0].split('\n')
-    .filter(line => /^- #\d+ for v\d+\.\d+\.\d+: patch candidate, blocked on /.test(line) && !line.startsWith(`- #${focus} `)) ?? [];
+  // A held entry persists across passes, including keep/backlog sweeps and focused passes on other issues,
+  // until its issue is moved (blockers cleared), closed, or no longer agent:blocked.
+  const HELD_LINE = /^- #(\d+) for (v\d+\.\d+\.\d+): patch candidate, blocked on /;
+  const heldLines = body => (body ?? '').split(`${HELD_HEADING}\n`)[1]?.split('\n\n')[0].split('\n')
+    .filter(line => HELD_LINE.test(line)) ?? [];
+  const heldFor = (body, inventory, version) => {
+    const current = held.filter(h => version === undefined || h.version === version);
+    const carried = heldLines(body).filter(line => {
+      const [, n, v] = HELD_LINE.exec(line);
+      const issue = inventory.find(i => i.number === Number(n));
+      return (version === undefined || v === version) && !cleared.has(Number(n)) && !current.some(h => h.number === Number(n)) &&
+        issue?.state === 'open' && labels(issue).includes('agent:blocked') && issue.milestone?.title !== v;
+    });
+    return [...carried, ...current.map(heldLine)];
+  };
   const setLabels = async (issue, next) => {
     const existing = labels(issue);
     const additions = [...new Set(next)].filter(label => !existing.includes(label));
@@ -531,7 +543,8 @@ async function planRelease(github, context, proposal, enabled) {
     const release = plan.releases.find(item => item.version === version);
     const old = trackerFor(refreshed, `Release ${version}`);
     if (!release && !old) continue;
-    if (focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version) continue;
+    if (focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version &&
+        !heldLines(old?.body).some(line => HELD_LINE.exec(line)[1] === String(focus))) continue;
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
     const eligible = members.filter(issue => !readinessFailed.has(issue.number) && labels(issue).includes('agent:ready') && !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)));
     // Release lesson L20: an open release prerequisite blocks release:ready until it lands, even when agent:ready.
@@ -543,7 +556,7 @@ async function planRelease(github, context, proposal, enabled) {
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
     const prerequisiteLines = prerequisites.length ?
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
-    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${heldSection([...(focus ? priorHeld(old?.body) : []), ...held.filter(h => h.version === version).map(heldLine)])}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${heldSection(heldFor(old?.body, refreshed, version))}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))))}\n\n${scopeMarker}`;
     const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
@@ -553,7 +566,7 @@ async function planRelease(github, context, proposal, enabled) {
   }
   const closureLines = plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.';
   if (!focus) {
-    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${heldSection(held.map(heldLine))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
+    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
       ['agent:tracking'], undefined);
   }
   return `Applied Waza planning batch for ${plan.issues.length} issues.\n\n### Closure candidates (human review)\n${closureLines}`;

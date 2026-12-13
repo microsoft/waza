@@ -569,4 +569,13 @@ test('a blocked patch candidate stays in backlog until its named blockers close 
   await planRelease(swept.github, context('workflow_dispatch', { inputs: { issue_number: 1253 } }), fullPlan([keep(1253)]), true);
   const focused = swept.issues.find(i => i.title === 'Release v0.42.6');
   assert.match(focused.body, /### Blocked patch candidates \(kept out of scope\)\n- #1167 for v0.42\.6: patch candidate, blocked on #1231/);
+  await planRelease(swept.github, context('schedule', {}), fullPlan([keep(1167), keep(1231), keep(1253)]), true);
+  const resweep = swept.issues.find(i => i.title === 'Release v0.42.6');
+  assert.match(resweep.body, /- #1167 for v0.42\.6: patch candidate, blocked on #1231/);
+  assert.match(swept.issues.find(i => i.title === 'Release plan (maintained by release planner)')?.body ?? '', /- #1167 for v0.42\.6: patch candidate, blocked on #1231/);
+  Object.assign(swept.issues.find(i => i.number === 1231), { state: 'closed', state_reason: 'completed' });
+  await planRelease(swept.github, context('workflow_dispatch', { inputs: { issue_number: 1167 } }),
+    fullPlan([candidate({ release: 'v0.42.7' })], { releases: [{ version: 'v0.42.7', summary: 'Next patch.' }] }), true);
+  assert.equal(swept.issues.find(i => i.number === 1167).milestone?.title, 'v0.42.7');
+  assert.doesNotMatch(swept.issues.find(i => i.title === 'Release v0.42.6').body, /Blocked patch candidates/);
 });
