@@ -815,7 +815,8 @@ only the start of its model-facing `content`, cut at a token boundary, followed 
 its other result fields are dropped. Before shortening anything, capture applies
 the redaction policy to the complete original tool events; if it would redact
 anything, the section is withheld as `redacted_required`, exactly as without
-truncation. Results that already fit, tool arguments,
+truncation. Tool events with more than 16 MiB of original text are not screened
+and stay unavailable. Results that already fit, tool arguments,
 messages, output and selected files are never shortened. The section is
 recorded as `completeness: incomplete` with reason `truncated`. Graders that did
 not opt in still reject that bundle. If even marker-only results cannot fit, the

@@ -18,9 +18,14 @@ import (
 // shortened to fit the bundle limit.
 const TruncatedReason = "truncated"
 
-// maxTruncationSourceBytes bounds the original tool results that are screened
-// for secrets before any of them is shortened.
-const maxTruncationSourceBytes = 64 << 20
+// maxTruncationSourceBytes bounds the text in the original tool events that
+// is screened for secrets before any of them is shortened. It is checked
+// without encoding; JSON escaping at most sextuples each byte, so the screen's
+// encoding stays near 100 MiB. maxTruncationSourceNodes bounds their values.
+const (
+	maxTruncationSourceBytes = 16 << 20
+	maxTruncationSourceNodes = 1 << 20
+)
 
 // accounting is the redaction and fixture-literal totals that Capture adds to
 // the bundle after truncation.
@@ -117,12 +122,13 @@ func screenToolEvents(tools []models.ToolEvent, selection models.PromptEvidenceC
 	if err != nil {
 		return 0, errors.New("invalid_fixture_literals")
 	}
+	bound := projectionBudget{bytes: maxTruncationSourceBytes, nodes: maxTruncationSourceNodes}
+	if bound.inspect(reflect.ValueOf(tools), 0) != nil {
+		return 0, errors.New("limit_exceeded")
+	}
 	raw, err := json.Marshal(tools)
 	if err != nil {
 		return 0, errors.New("invalid_evidence")
-	}
-	if len(raw) > maxTruncationSourceBytes {
-		return 0, errors.New("limit_exceeded")
 	}
 	parsed, err := jsonutil.Parse(raw)
 	if err != nil {

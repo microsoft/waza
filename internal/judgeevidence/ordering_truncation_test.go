@@ -507,3 +507,16 @@ func TestCaptureTruncationCutsAtTokenBoundaries(t *testing.T) {
 	require.Greater(t, len(prefix), 100<<10)
 	require.True(t, strings.HasSuffix(prefix, token+" "), "the prefix ends after a whole token")
 }
+
+// Truncation screens at most 16 MiB of original tool-event text, checked
+// before anything is encoded; larger tool events stay unavailable.
+func TestCaptureTruncationBoundsScreenedSource(t *testing.T) {
+	input := oversizedToolInput()
+	input.Selection.TruncateToolResults = true
+	input.Events[2] = copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{ToolCallID: "read-1", Success: true,
+		Result: &copilot.ToolExecutionCompleteResult{Content: strings.Repeat("word ", (16<<20)/5+1)}}}
+	bundle := Capture(input)
+	require.Error(t, Verify(bundle, input.Origin))
+	require.Equal(t, "unavailable", bundle.ToolEvents.Availability)
+	require.Equal(t, "limit_exceeded", bundle.ToolEvents.Reason)
+}
