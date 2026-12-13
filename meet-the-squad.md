@@ -79,16 +79,24 @@ checkouts.
 | Spawn reference | 10,000 | 9,173 |
 | Worktree reference | 8,000 | 7,553 |
 | Response-mode skill | 6,000 | 3,940 |
+| Ceremony configuration | 3,000 | 1,890 |
 | Decisions static preamble (before Accepted decisions) | 2,000 | 958 |
 | Cold-start instruction closure | 107,000 | 105,547 |
-| Required default-dispatch closure (adds fixed config/team/registry data) | 117,000 | 114,950 |
+| Required default-dispatch closure (adds fixed config/team/registry/ceremony data) | 117,000 | 116,840 |
 
 The cold-start instruction list is executable in
 `squad-governance.test.cjs`: active coordinator, routing, governance, model
 policy, session-init, spawn, and worktree references, plus the
 `.github/skills/coordinator-response-mode/SKILL.md` loaded by the core for the
 actual dispatch decision. The required default dispatch closure adds
-`.squad/config.json`, `.squad/team.md`, and `.squad/casting/registry.json`.
+`.squad/config.json` (583 LF bytes), `.squad/team.md` (4,481 LF bytes),
+`.squad/casting/registry.json` (4,339 LF bytes), and `.squad/ceremonies.md`
+(1,890 LF bytes), for an 11,293-byte fixed-data
+subtotal. Standard, Lightweight, and widened dispatch all use these same fixed
+inputs only to the extent their governing path requires them. Selected charters,
+conditional model/ceremony/history references, task-specific source and
+repo/backend state, and user task inputs remain conditional rather than fixed
+inventory.
 Trigger-based references have individual regression caps in the test. In
 particular, the 19,966-byte model selection reference loads when a preference
 applies or the user asks to set, clear, or query one. The decisions cap measures

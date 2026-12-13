@@ -41,6 +41,7 @@ const budgets = {
   config: 1000,
   team: 5000,
   castingRegistry: 5000,
+  ceremonies: 3000,
   coldStartInstructions: 107000,
   requiredDefaultDispatch: 117000,
   optionalReferences: {
@@ -74,6 +75,7 @@ const fixedStartupDataFiles = [
   '.squad/config.json',
   '.squad/team.md',
   '.squad/casting/registry.json',
+  '.squad/ceremonies.md',
 ];
 
 function decisionsPreamble(text) {
@@ -634,21 +636,41 @@ test('streamlined coordinator keeps the complete default dispatch closure bounde
     ['.squad/config.json', budgets.config],
     ['.squad/team.md', budgets.team],
     ['.squad/casting/registry.json', budgets.castingRegistry],
+    ['.squad/ceremonies.md', budgets.ceremonies],
   ];
   for (const [file, cap] of fixedCaps) {
     assert.ok(lfBytes(file).byteLength <= cap, `${file} exceeds ${cap} LF bytes`);
   }
   const coldStartLf = coldStartInstructionFiles
     .reduce((sum, file) => sum + lfBytes(file).byteLength, 0);
-  const fixedStartupLf = fixedStartupDataFiles
-    .reduce((sum, file) => sum + lfBytes(file).byteLength, 0);
-  const defaultDispatchLf = coldStartLf + fixedStartupLf;
+  const dispatchBytes = (fixedFiles, overrides = new Map()) => {
+    assert.ok(fixedFiles.includes('.squad/ceremonies.md'),
+      'fixed default dispatch inventory omits .squad/ceremonies.md');
+    const fixed = fixedFiles.reduce((sum, file) => {
+      const contents = overrides.has(file) ? overrides.get(file) : readRaw(file);
+      const normalized = contents.toString('utf8').replace(/\r\n/g, '\n');
+      return sum + Buffer.byteLength(normalized);
+    }, 0);
+    const overall = coldStartLf + fixed;
+    assert.ok(overall <= budgets.requiredDefaultDispatch,
+      `required default dispatch closure exceeds ${budgets.requiredDefaultDispatch} LF bytes`);
+    return { fixed, overall };
+  };
+  const measuredDispatch = dispatchBytes(fixedStartupDataFiles);
+  const fixedStartupLf = measuredDispatch.fixed;
+  const defaultDispatchLf = measuredDispatch.overall;
+  assert.throws(() => dispatchBytes(
+    fixedStartupDataFiles.filter((file) => file !== '.squad/ceremonies.md')),
+  /omits \.squad\/ceremonies\.md/);
+  const ceremonyGrowth = budgets.requiredDefaultDispatch - defaultDispatchLf + 1;
+  assert.throws(() => dispatchBytes(fixedStartupDataFiles, new Map([[
+    '.squad/ceremonies.md',
+    `${read('.squad/ceremonies.md')}${'x'.repeat(ceremonyGrowth)}`,
+  ]])), /required default dispatch closure exceeds 117000 LF bytes/);
   const conditionalModelReferenceLf =
     lfBytes('.squad/templates/model-selection-reference.md').byteLength;
   assert.ok(coldStartLf <= budgets.coldStartInstructions,
     `cold-start instruction closure exceeds ${budgets.coldStartInstructions} LF bytes`);
-  assert.ok(defaultDispatchLf <= budgets.requiredDefaultDispatch,
-    `required default dispatch closure exceeds ${budgets.requiredDefaultDispatch} LF bytes`);
   assert.ok(coldStartInstructionFiles.includes(
     '.github/skills/coordinator-response-mode/SKILL.md'),
   'default dispatch closure omits the core-required response-mode skill');
