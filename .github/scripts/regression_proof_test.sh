@@ -93,7 +93,7 @@ commit_change "$repo"
 expect 2 unrelated-failure "$repo"
 grep -q '^INCONCLUSIVE:' "$scratch/out"
 
-# A same-named failing test in an unchanged package is not proof.
+# A same-named failing test in an unchanged package is not run as evidence.
 repo="$scratch/samename"
 new_repo "$repo"
 mkdir -p "$repo/other"
@@ -102,8 +102,46 @@ git -C "$repo" add . && git -C "$repo" commit -qm "unrelated failing package" -q
 git -C "$repo" branch -f main HEAD
 printf 'package calc\n\nimport "testing"\n\nfunc TestValuePositive(t *testing.T) {\n\tif Value() < 1 {\n\t\tt.Fatal("negative")\n\t}\n}\n' > "$repo/calc/fix_test.go"
 commit_change "$repo"
-expect 2 same-name-other-package "$repo" ./calc ./other
-grep -q '^INCONCLUSIVE:' "$scratch/out"
+expect 1 same-name-other-package "$repo" ./calc ./other
+grep -q '^NOT PROVEN:' "$scratch/out"
+
+# Selective package arguments only require baseline results for changed test
+# packages covered by the requested selector.
+repo="$scratch/selected-package"
+new_repo "$repo"
+mkdir -p "$repo/other"
+printf 'package other\n\nfunc Value() int { return 1 }\n' > "$repo/other/other.go"
+printf 'package other\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) {}\n' > "$repo/other/other_test.go"
+git -C "$repo" add . && git -C "$repo" commit -qm "add second package"
+git -C "$repo" branch -f main HEAD
+printf 'package calc\n\nimport "testing"\n\nfunc TestCalcRegression(t *testing.T) {\n\tif Value() != 2 {\n\t\tt.Fatalf("Value() = %%d, want 2", Value())\n\t}\n}\n' > "$repo/calc/fix_test.go"
+printf 'package other\n\nimport "testing"\n\nfunc TestOtherRegression(t *testing.T) {\n\tif Value() != 2 {\n\t\tt.Fatalf("Value() = %%d, want 2", Value())\n\t}\n}\n' > "$repo/other/fix_test.go"
+commit_change "$repo"
+expect 0 selected-package "$repo" ./calc
+grep -q 'PROVEN: a changed test failed' "$scratch/out"
+grep -q 'TestCalcRegression' "$scratch/out"
+if grep -q 'TestOtherRegression' "$scratch/out"; then
+  echo "FAIL selected-package: unselected package test was run" >&2
+  exit 1
+fi
+
+# Scoped recursive selectors still require complete baselines for their
+# matching changed packages, while excluding matching tests outside the scope.
+repo="$scratch/selected-recursive-package"
+new_repo "$repo"
+printf 'package calc\n\nimport "testing"\n\nfunc TestUnchangedFailure(t *testing.T) { t.Fatal("pre-existing") }\n' > "$repo/calc/calc_test.go"
+mkdir -p "$repo/other"
+printf 'package other\n\nfunc Value() int { return 1 }\n' > "$repo/other/other.go"
+printf 'package other\n\nimport "testing"\n\nfunc TestExisting(t *testing.T) {}\n' > "$repo/other/other_test.go"
+git -C "$repo" add . && git -C "$repo" commit -qm "add second package with baseline failure"
+git -C "$repo" branch -f main HEAD
+printf 'package calc\n\nimport "testing"\n\nfunc TestCalcRegression(t *testing.T) {\n\tif Value() != 2 {\n\t\tt.Fatalf("Value() = %%d, want 2", Value())\n\t}\n}\n' > "$repo/calc/fix_test.go"
+printf 'package other\n\nimport "testing"\n\nfunc TestOtherRegression(t *testing.T) {\n\tif Value() != 2 {\n\t\tt.Fatalf("Value() = %%d, want 2", Value())\n\t}\n}\n' > "$repo/other/fix_test.go"
+commit_change "$repo"
+expect 2 selected-recursive-package "$repo" ./calc/...
+grep -q 'untouched base package calc did not complete successfully' "$scratch/out"
+expect 2 selected-recursive-trailing-slash "$repo" ./calc/.../
+grep -q 'untouched base package calc did not complete successfully' "$scratch/out"
 
 # A package with an existing failure cannot establish that the changed test
 # actually ran against a complete baseline, even if the package emitted a
@@ -117,6 +155,22 @@ printf 'package calc\n\nimport "testing"\n\nfunc TestValueMismatch(t *testing.T)
 commit_change "$repo"
 expect 2 partial-base-package "$repo"
 grep -q 'untouched base package calc did not complete successfully' "$scratch/out"
+
+# Go excludes testdata packages from recursive selectors. Their changed test
+# files must not become required baseline packages or block a valid proof.
+repo="$scratch/testdata-package-excluded"
+new_repo "$repo"
+printf 'package calc\n\nimport "testing"\n\nfunc TestCalcRegression(t *testing.T) {\n\tif Value() != 2 {\n\t\tt.Fatalf("Value() = %%d, want 2", Value())\n\t}\n}\n' > "$repo/calc/fix_test.go"
+mkdir -p "$repo/calc/testdata/helper"
+printf 'package helper\n\nimport "testing"\n\nfunc TestNotSelected(t *testing.T) { t.Fatal("excluded by recursive selector") }\n' > "$repo/calc/testdata/helper/helper_test.go"
+commit_change "$repo"
+expect 0 testdata-package-excluded "$repo" ./calc/...
+grep -q 'PROVEN: a changed test failed' "$scratch/out"
+grep -q 'TestCalcRegression' "$scratch/out"
+if grep -q 'TestNotSelected' "$scratch/out"; then
+  echo "FAIL testdata-package-excluded: Go's recursive selector ran testdata package" >&2
+  exit 1
+fi
 
 # A pre-existing failure in the same changed file is not proof.
 repo="$scratch/samefile"
@@ -219,7 +273,7 @@ mkdir -p "$fake_bin"
 real_go=$(command -v go)
 cat > "$fake_bin/go" <<'EOF'
 #!/usr/bin/env bash
-if [ ! -e "$GO_CALL_MARKER" ]; then
+if [ "$1" = test ] && [ ! -e "$GO_CALL_MARKER" ]; then
   : > "$GO_CALL_MARKER"
   printf '{"Action":"fail","Package":"example.invalid/proof/calc","Elapsed":0.0}\n'
   exit 1

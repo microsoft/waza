@@ -57,6 +57,7 @@ git -C "$root" worktree add --quiet --detach "$proof_tree" "$merge_base" ||
 
 head_commit=$(git rev-parse HEAD) || inconclusive "cannot resolve HEAD"
 module=$(sed -n 's/^module[[:space:]]*//p' "$proof_tree/go.mod" | tr -d '"\r')
+head_module=$(sed -n 's/^module[[:space:]]*//p' "$root/go.mod" | tr -d '"\r')
 
 # Renames become delete+add so the base copy of a renamed test cannot linger.
 changed=()
@@ -124,22 +125,46 @@ record_package_events() {
 }
 
 # Tests already failing on the untouched base are not evidence for this change.
-base_packages=()
-for package in "${packages[@]}"; do
-  # Recursive selectors such as ./... are expanded by go test itself.
-  [ -d "$proof_tree/${package%/...}" ] && base_packages+=("$package")
-done
-declare -A base_package_outcomes=()
-if [ "${#base_packages[@]}" -gt 0 ]; then
-  (cd "$proof_tree" && go "${go_args[@]}" "${base_packages[@]}") >"$tmp_root/base.json" 2>&1
-  record_package_events "$tmp_root/base.json" base_package_outcomes
+if ! (cd "$root" && go list -f '{{.ImportPath}}' "${packages[@]}") \
+  >"$tmp_root/selected-packages.txt" 2>"$tmp_root/selected-packages.err"; then
+  cat "$tmp_root/selected-packages.err" >&2
+  inconclusive "cannot resolve the requested package selectors against HEAD"
 fi
+declare -A selected_packages=()
+declare -A base_package_args_seen=()
+base_package_args=()
+while IFS= read -r import_path; do
+  if [ "$import_path" = "$head_module" ]; then
+    dir=.
+  elif [[ "$import_path" == "$head_module/"* ]]; then
+    dir=${import_path#"$head_module/"}
+  else
+    continue
+  fi
+  [ -n "${package_set["./$dir"]:-}" ] || continue
+  selected_packages["$dir"]=1
+  base_import_path=$module
+  [ "$dir" = "." ] || base_import_path="$module/$dir"
+  if [ -z "${base_package_args_seen[$base_import_path]:-}" ]; then
+    base_package_args_seen["$base_import_path"]=1
+    base_package_args+=("$base_import_path")
+  fi
+done < "$tmp_root/selected-packages.txt"
+[ "${#base_package_args[@]}" -gt 0 ] ||
+  inconclusive "the requested package selectors do not cover a changed test package"
 
+declare -A base_package_outcomes=()
+(cd "$proof_tree" && go "${go_args[@]}" "${base_package_args[@]}") >"$tmp_root/base.json" 2>&1
+record_package_events "$tmp_root/base.json" base_package_outcomes
+
+declare -A baseline_complete=()
 for package in "${!package_set[@]}"; do
   dir=${package#./}
+  [ -n "${selected_packages[$dir]:-}" ] || continue
   if [ "${base_package_outcomes[$dir]:-}" != pass ]; then
     inconclusive "the untouched base package $dir did not complete successfully"
   fi
+  baseline_complete["$dir"]=1
 done
 
 for relative in "${deleted[@]}"; do
@@ -150,7 +175,7 @@ git -C "$proof_tree" checkout -q "$head_commit" -- "${changed[@]}" ||
   inconclusive "cannot restore changed test inputs from HEAD"
 
 log="$tmp_root/go-test.json"
-(cd "$proof_tree" && go "${go_args[@]}" "${packages[@]}") >"$log" 2>&1
+(cd "$proof_tree" && go "${go_args[@]}" "${base_package_args[@]}") >"$log" 2>&1
 go_status=$?
 
 declare -A passed=() failed_now=()
@@ -160,9 +185,11 @@ record_events "$log" failed_now fail
 ran=false
 proven=false
 for identity in "${!test_names[@]}"; do
+  dir=${identity%/*}
+  [ -n "${selected_packages[$dir]:-}" ] || continue
   if [ -n "${failed_now[$identity]:-}" ]; then
     ran=true
-    proven=true
+    [ -n "${baseline_complete[$dir]:-}" ] && proven=true
   elif [ -n "${passed[$identity]:-}" ]; then
     ran=true
   fi
