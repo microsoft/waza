@@ -23,10 +23,15 @@ The current roster, ownership, and model assignments are in `.squad/team.md`,
 Follow these over historical model directives in decisions or member histories.
 `.squad/model-policy.md` is authoritative for reviewer selection, explicit
 fallbacks, exceptions, and evidence. Use `--agent squad --model hydrafusion`
-for Squad delegation; if the host rejects `hydrafusion`, explicitly retry with
-`mai-code-2`, never omitting or silently changing the model. Other Squad
-assignments use `.squad/config.json`. Hosts without model control must report
-that limitation rather than claiming these preferences were enforced.
+for Squad delegation. Make one explicit `hydrafusion` availability probe per
+session/host at most; cache only a confirmed rejection of that exact model ID.
+After such a rejection, later Squad delegation in the same session/host goes
+directly to explicit `mai-code-2`; do not probe `hydrafusion` again in that
+session/host. Clear the knowledge on session/host change.
+Never retry arbitrary task, permission, tool, test, or execution errors; never
+omit or silently change the model. Other Squad assignments use
+`.squad/config.json`. Hosts without model control must report that limitation
+rather than claiming these preferences were enforced.
 
 These files configure Squad; they do not turn ordinary Copilot work into a Squad
 Coordinator session. The canary check below remains scoped to actual Squad sessions.

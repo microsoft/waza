@@ -117,6 +117,16 @@ func TestMetadataCarryForwardControls(t *testing.T) {
 	}
 }
 
+func TestPRFeedbackReflectionControls(t *testing.T) {
+	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-feedback-reflection.test.cjs")
+	for metric, count := range map[string]int{"tests": 39, "pass": 39, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
+		if !pattern.Match(output) {
+			t.Fatalf("PR feedback reflection controls lack expected %s=%d evidence:\n%s", metric, count, output)
+		}
+	}
+}
+
 func checkCompletenessControlSelection(source []byte) error {
 	var workflow struct {
 		Env      map[string]yaml.Node `yaml:"env"`
@@ -1040,7 +1050,7 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 		"tools":               {"checkout", "integrity", "tests"},
 		"runtime":             {"checkout", "tests"},
 		"dashboard":           {"checkout", "node", "install", "go", "guard", "lint", "build", "chromium", "tests", "release-media", "no_launch"},
-		"site":                {"checkout", "node", "install", "build", "metadata", "chromium", "tests", "chat-tests"},
+		"site":                {"checkout", "node", "install", "build", "chromium", "tests"},
 		"examples":            {"checkout", "build", "examples"},
 		"container/image":     {"checkout", "build", "version"},
 		"container/reference": {"checkout", "controls", "subprocess", "native"},
@@ -1100,7 +1110,7 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 	if !upload {
 		return fmt.Errorf("%s receipt artifact upload is missing", label)
 	}
-	browserSteps := map[string][]string{"assurance": {"browser"}, "dashboard": {"tests", "release-media"}, "site": {"tests", "chat-tests"}}[family]
+	browserSteps := map[string][]string{"assurance": {"browser"}, "dashboard": {"tests", "release-media"}, "site": {"tests"}}[family]
 	for _, id := range browserSteps {
 		reported := 0
 		for _, command := range strings.Split(steps[id].Run, "&&") {
@@ -1199,7 +1209,7 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 					struct {
 						old         string
 						replacement string
-					}{"--project=chromium --retries=0 --reporter=github,line,json --output=test-results/chat-unavailable", "--project=chromium --reporter=github,line,json --output=test-results/chat-unavailable"},
+					}{"--project=chromium --retries=0 --reporter=github,line,json --output=test-results/site", "--project=chromium --reporter=github,line,json --output=test-results/site"},
 					struct {
 						old         string
 						replacement string
