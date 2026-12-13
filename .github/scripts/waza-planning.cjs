@@ -63,8 +63,11 @@ function unchangedBrief(prior, brief) {
     BRIEF.exec(prior.comment.body)?.[3] === (briefBlocks(brief).map(n => `#${n}`).join(',') || undefined));
 }
 
+// Only a line that opens with an affirmative declaration counts; passing mentions and negations do not.
+const RELEASE_PREREQUISITE = /^[ \t]*(?:>[ \t]*)*(?:this\s+is\s+a\s+release\s+prerequisite\b|release\s+prerequisite\s*:)/im;
+
 function releasePrerequisite(issue) {
-  return trustedAuthor(issue) && /\brelease\s+prerequisite\b/i.test(issue.body ?? '');
+  return trustedAuthor(issue) && RELEASE_PREREQUISITE.test(issue.body ?? '');
 }
 
 async function pendingDecision(github, number, issueLabels) {
@@ -208,21 +211,37 @@ async function clearDecisionLabels(github, issue, brief) {
   }
 }
 
+function issueProblem(item, focus, seen) {
+  if (!positive(item.number)) return 'number must be a positive integer';
+  if (seen.has(item.number)) return 'duplicate issue';
+  if (focus && item.number !== focus) return `outside focused issue #${focus}`;
+  if (!(item.release === null || item.release === 'backlog' || VERSION.test(item.release))) return 'release must be null, backlog or vX.Y.Z';
+  if (!(item.priority === null || /^p[012]$/.test(item.priority))) return 'priority must be null, p0, p1 or p2';
+  if (!['keep', 'ready', 'not-ready'].includes(item.readiness)) return 'readiness must be keep, ready or not-ready';
+  if (item.author_response !== undefined && !positive(item.author_response)) return 'author_response must be a comment ID';
+  if (item.dependencies !== undefined && (!Array.isArray(item.dependencies) || item.dependencies.length > 12 ||
+      item.dependencies.some(n => !positive(n) || n === item.number))) return 'dependencies must list up to 12 other issues';
+  return null;
+}
+
+// An omitted release or priority means keep, the same as null; explicit values are still validated.
+function normalizePlan(plan) {
+  if (!Array.isArray(plan?.issues)) return plan;
+  return { ...plan, issues: plan.issues.map(item => item && typeof item === 'object' ? {
+    ...item,
+    release: Object.hasOwn(item, 'release') ? item.release : null,
+    priority: Object.hasOwn(item, 'priority') ? item.priority : null,
+  } : item) };
+}
+
 function validatePlan(plan, focus) {
   if (!Array.isArray(plan.issues) || plan.issues.length > 200 ||
       !Array.isArray(plan.releases) || plan.releases.length > 12 ||
       !Array.isArray(plan.briefs) || plan.briefs.length > 15) throw new Error('Invalid or over-limit planning batch.');
   const unique = new Set();
   for (const item of plan.issues) {
-    if (!positive(item.number) || unique.has(item.number) || (focus && item.number !== focus) ||
-        !(item.release === null || item.release === 'backlog' || VERSION.test(item.release)) ||
-        !(item.priority === null || /^p[012]$/.test(item.priority)) ||
-        !['keep', 'ready', 'not-ready'].includes(item.readiness) ||
-        (item.author_response !== undefined && !positive(item.author_response)) ||
-        (item.dependencies !== undefined && (!Array.isArray(item.dependencies) || item.dependencies.length > 12 ||
-          item.dependencies.some(n => !positive(n) || n === item.number)))) {
-      throw new Error('Invalid, duplicate, or out-of-scope issue proposal.');
-    }
+    const problem = item && typeof item === 'object' ? issueProblem(item, focus, unique) : 'not an object';
+    if (problem) throw new Error(`Invalid issue proposal #${item?.number ?? '?'}: ${problem}.`);
     if (item.readiness !== 'keep') bodyText(item.evidence, 1500);
     if (item.release !== null || item.priority !== null) bodyText(item.evidence, 1500);
     if (item.readiness === 'ready' && !Array.isArray(item.dependencies)) throw new Error('Missing dependency inventory.');
@@ -243,10 +262,14 @@ function validatePlan(plan, focus) {
   }
   const briefIssues = new Set();
   for (const brief of plan.briefs) {
-    if (!positive(brief.number) || briefIssues.has(brief.number) || (focus && brief.number !== focus) ||
-        !Array.isArray(brief.blocks) || brief.blocks.length > 10 || brief.blocks.some(n => !positive(n) || n === brief.number) ||
-        !Array.isArray(brief.options) || brief.options.length < 2 || brief.options.length > 3 ||
-        !['A', 'B', 'C'].slice(0, brief.options.length).includes(brief.recommendation)) throw new Error('Invalid decision brief.');
+    const problem = !positive(brief.number) ? 'number must be a positive integer' :
+      briefIssues.has(brief.number) ? 'duplicate brief' :
+      focus && brief.number !== focus ? `outside focused issue #${focus}` :
+      !Array.isArray(brief.blocks) || brief.blocks.length > 10 || brief.blocks.some(n => !positive(n)) ? 'blocks must list up to 10 issue numbers' :
+      brief.blocks.includes(brief.number) ? 'blocks must not include the deciding issue' :
+      !Array.isArray(brief.options) || brief.options.length < 2 || brief.options.length > 3 ? 'options must have two or three entries' :
+      !['A', 'B', 'C'].slice(0, brief.options.length).includes(brief.recommendation) ? 'recommendation must name an offered letter' : null;
+    if (problem) throw new Error(`Invalid decision brief #${brief.number ?? '?'}: ${problem}.`);
     bodyText(brief.question, 500);
     brief.options.forEach(option => bodyText(option, 500));
     briefIssues.add(brief.number);
@@ -271,11 +294,12 @@ function unreleasedScope(issue, releases) {
     .find(version => version && releases.get(version)?.state !== 'closed');
 }
 
-async function planRelease(github, context, plan, enabled) {
+async function planRelease(github, context, proposal, enabled) {
   scope(context);
   const input = context.payload.inputs?.issue_number;
   const focus = input === undefined || input === '' ? null : Number(input);
   if (focus !== null && !positive(focus)) throw new Error('Invalid planner issue number.');
+  const plan = normalizePlan(proposal);
   validatePlan(plan, focus);
   if (plan.complete !== true) throw new Error('Incomplete planning batch: nothing was applied.');
   const api = github.rest.issues;
