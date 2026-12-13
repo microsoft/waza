@@ -107,7 +107,9 @@ test('generated guidance is valid input for the following release', async (t) =>
 
 test('version-prefix bumps replace only whole versions', (t) => {
   const directory = scratch(t);
-  const extended = `${guidanceVersion(directory)}0`;
+  bumpRegistry(directory, '998.0.5');
+  updateRegistryGuidance({ root: directory, version: '998.0.5', runUrl });
+  const extended = '998.0.50';
   bumpRegistry(directory, extended);
   assert.equal(updateRegistryGuidance({ root: directory, version: extended, runUrl }), true);
   const releases = fs.readFileSync(path.join(directory, 'site/src/content/docs/reference/releases.mdx'), 'utf8');
