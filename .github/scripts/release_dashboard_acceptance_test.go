@@ -89,7 +89,7 @@ func validateDashboardAcceptance(source []byte) error {
 			Outputs: map[string]string{"manifest-sha256": "${{ steps.dashboard.outputs.manifest_sha256 }}"},
 			Steps: []releaseStep{
 				checkout, run("Record control and admit accepted source"), goSetup, dependencies,
-				action("Setup Node", "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+				action("Setup Node", "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
 					map[string]string{"node-version": "22", "cache": "npm", "cache-dependency-path": "web/package-lock.json"}),
 				{Name: "Build genuine dashboard", WorkingDirectory: "web"},
 				pack, upload, record,
