@@ -652,6 +652,32 @@ test('a member that closed as completed is not a scope change for release readin
   assert.match(completed.body, /waza-release-scope:1253,1254 -->/);
   const dropped = await run('not_planned');
   assert(!dropped.labels.some(label => label.name === 'release:ready'));
+  for (const status of [404, 410]) {
+    const f = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [member(1253), member(1281)] });
+    const plan = numbers => fullPlan([], { keep: numbers, releases: [{ version: 'v0.42.6', summary: 'Patch.' }] });
+    await planRelease(f.github, context('schedule', {}), plan([1253, 1281]), true);
+    await planRelease(f.github, context('schedule', {}), plan([1253, 1281]), true);
+    const tracker = f.issues.find(item => item.title === 'Release v0.42.6');
+    assert(tracker.labels.some(label => label.name === 'release:ready'));
+    f.issues.splice(f.issues.findIndex(i => i.number === 1281), 1);
+    const getIssue = f.github.rest.issues.get;
+    f.github.rest.issues.get = async input => {
+      if (input.issue_number === 1281) throw Object.assign(new Error('gone'), { status });
+      return getIssue(input);
+    };
+    await planRelease(f.github, context('schedule', {}), plan([1253]), true);
+    assert(!tracker.labels.some(label => label.name === 'release:ready'), `deleted member (${status}) is a scope change`);
+    assert.match(tracker.body, /waza-release-scope:1253 -->/);
+  }
+  const failing = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [member(1253), member(1281)] });
+  await planRelease(failing.github, context('schedule', {}), fullPlan([], { keep: [1253, 1281], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  failing.issues.splice(failing.issues.findIndex(i => i.number === 1281), 1);
+  const getFailing = failing.github.rest.issues.get;
+  failing.github.rest.issues.get = async input => {
+    if (input.issue_number === 1281) throw Object.assign(new Error('server error'), { status: 502 });
+    return getFailing(input);
+  };
+  await assert.rejects(planRelease(failing.github, context('schedule', {}), fullPlan([], { keep: [1253] }), true), /server error/);
 });
 
 test('a full-repo planning batch stays under the 10,240-byte safe-job input cap', () => {

@@ -568,8 +568,13 @@ async function planRelease(github, context, proposal, enabled) {
     const priorScope = /<!-- waza-release-scope:([\d,]*) -->/.exec(old?.body ?? '')?.[1]?.split(',').filter(Boolean).map(Number);
     let sameScope = Boolean(priorScope) && members.every(issue => priorScope.includes(issue.number));
     for (const n of sameScope ? priorScope.filter(n => !members.some(issue => issue.number === n)) : []) {
-      const { data: left } = await api.get({ ...REPO, issue_number: n });
-      if (!(left.state === 'closed' && left.state_reason === 'completed' && left.milestone?.number === milestone.number)) sameScope = false;
+      let left;
+      try {
+        ({ data: left } = await api.get({ ...REPO, issue_number: n }));
+      } catch (error) {
+        if (error.status !== 404 && error.status !== 410) throw error;
+      }
+      if (!(left?.state === 'closed' && left.state_reason === 'completed' && left.milestone?.number === milestone.number)) sameScope = false;
     }
     const ready = allReviewed && !focus && members.length > 0 && eligible.length === members.length &&
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
