@@ -345,6 +345,8 @@ async function planRelease(github, context, proposal, enabled) {
   // until every named blocker has closed; with no named blocker it is held as well.
   const held = [];
   const cleared = new Set();
+  // The release scope an issue had when its move was held; a different scope later means it moved.
+  const scopeOf = issue => labels(issue).find(l => /^release:(v\d+\.\d+\.\d+|backlog)$/.test(l))?.slice('release:'.length) ?? 'unscoped';
   for (const item of plan.issues) {
     const issue = byIssue.get(item.number);
     if (!VERSION.test(item.release ?? '') || issue.milestone?.title === item.release || !labels(issue).includes('agent:blocked')) continue;
@@ -358,24 +360,24 @@ async function planRelease(github, context, proposal, enabled) {
       cleared.add(item.number);
       continue;
     }
-    held.push({ number: item.number, version: item.release, pending });
+    held.push({ number: item.number, version: item.release, pending, from: scopeOf(issue) });
     proposedRelease.delete(item.number);
     item.release = null;
   }
-  const heldLine = h => `- #${h.number} for ${h.version}: patch candidate, blocked on ${h.pending.map(n => `#${n}`).join(', ') || 'an unnamed blocker'}`;
+  const heldLine = h => `- #${h.number} for ${h.version}: patch candidate, blocked on ${h.pending.map(n => `#${n}`).join(', ') || 'an unnamed blocker'} (scope ${h.from})`;
   const heldSection = list => list.length ? `\n\n${HELD_HEADING}\n${list.join('\n')}` : '';
   // A held entry persists across passes, including keep/backlog sweeps and focused passes on other issues,
   // until its issue is moved (blockers cleared), closed, or no longer agent:blocked.
-  const HELD_LINE = /^- #(\d+) for (v\d+\.\d+\.\d+): patch candidate, blocked on /;
+  const HELD_LINE = /^- #(\d+) for (v\d+\.\d+\.\d+): patch candidate, blocked on .* \(scope ([a-z0-9.]+)\)$/;
   const heldLines = body => (body ?? '').split(`${HELD_HEADING}\n`)[1]?.split('\n\n')[0].split('\n')
     .filter(line => HELD_LINE.test(line)) ?? [];
   const heldFor = (body, inventory, version) => {
     const current = held.filter(h => version === undefined || h.version === version);
     const carried = heldLines(body).filter(line => {
-      const [, n, v] = HELD_LINE.exec(line);
+      const [, n, v, from] = HELD_LINE.exec(line);
       const issue = inventory.find(i => i.number === Number(n));
       return (version === undefined || v === version) && !cleared.has(Number(n)) && !held.some(h => h.number === Number(n)) &&
-        issue?.state === 'open' && labels(issue).includes('agent:blocked') && !labels(issue).some(l => /^release:v\d/.test(l));
+        issue?.state === 'open' && labels(issue).includes('agent:blocked') && scopeOf(issue) === from;
     });
     return [...carried, ...current.map(heldLine)];
   };
