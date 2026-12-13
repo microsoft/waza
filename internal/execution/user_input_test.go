@@ -540,7 +540,7 @@ func TestUserInputScriptFinishWaitsForInflightResponder(t *testing.T) {
 	finished := make(chan error, 1)
 	go func() { finished <- script.Finish() }()
 	select {
-	case <-finished:
+	case _ = <-finished:
 		t.Fatal("Finish must wait for a callback that is still answering")
 	case <-time.After(100 * time.Millisecond):
 	}

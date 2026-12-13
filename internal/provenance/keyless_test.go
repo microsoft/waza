@@ -868,8 +868,8 @@ func TestKeylessSignerCanceledQueuedCall(t *testing.T) {
 		require.ErrorIs(t, err, ErrSignerUnavailable)
 	case <-time.After(2 * time.Second):
 		cancelFirst()
-		<-firstDone
-		<-queuedDone
+		_ = <-firstDone
+		_ = <-queuedDone
 		t.Fatal("canceled caller remained queued behind the active signer")
 	}
 	close(release)

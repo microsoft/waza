@@ -49,7 +49,7 @@ func TestWalkWorkspaceCaptureRejectsDirectoryReplacedWithFIFOAfterCancellation(t
 		require.NoError(t, err)
 		defer func() { require.NoError(t, writer.Close()) }()
 		select {
-		case <-done:
+		case _ = <-done:
 		case <-time.After(time.Second):
 			t.Fatal("workspace capture did not unblock after opening the FIFO writer")
 		}

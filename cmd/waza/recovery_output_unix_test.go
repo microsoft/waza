@@ -200,7 +200,7 @@ func testRecoveryCommandMockDelayCancellationWithFullStderr(t *testing.T, poll f
 				if !waited {
 					cancel()
 					select {
-					case <-done:
+					case _ = <-done:
 					case <-time.After(3 * time.Second):
 						t.Error("child cleanup did not join within its bound")
 					}
@@ -412,7 +412,7 @@ func TestRecoveryCommandMockPassThroughOutput(t *testing.T) {
 			t.Cleanup(func() {
 				if !waited {
 					cancel()
-					<-done
+					_ = <-done
 				}
 			})
 			var pid int
@@ -616,7 +616,7 @@ func TestRecoveryCommandMockOutput(t *testing.T) {
 				t.Cleanup(func() {
 					if !waited {
 						cancel()
-						<-done
+						_ = <-done
 					}
 				})
 				require.NoError(t, output.SetReadDeadline(time.Now().Add(10*time.Second)))

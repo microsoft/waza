@@ -48,7 +48,7 @@ func TestSourceReadRejectsFIFOReplacementAtLastPreOpenCheck(t *testing.T) {
 		// to clean up a regression before failing, rather than orphaning a read.
 		fd, err := unix.Open(path, unix.O_RDWR|unix.O_NONBLOCK, 0)
 		require.NoError(t, err)
-		<-done
+		_ = <-done
 		require.NoError(t, unix.Close(fd))
 		t.Fatal("resolver waited for a writer after a raced FIFO replacement")
 	}
@@ -87,7 +87,7 @@ func TestSourceReadDirRejectsFIFOReplacementAtLastPreOpenCheck(t *testing.T) {
 		// Unblock only this replacement FIFO on the failing path.
 		fd, err := unix.Open(path, unix.O_RDWR|unix.O_NONBLOCK, 0)
 		require.NoError(t, err)
-		<-done
+		_ = <-done
 		require.NoError(t, unix.Close(fd))
 		t.Fatal("directory discovery waited for a replacement FIFO writer")
 	}

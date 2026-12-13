@@ -484,7 +484,7 @@ func TestRunnerTerminalCancellationWaitsForSuppliedReader(t *testing.T) {
 		cancel()
 		synctest.Wait()
 		select {
-		case <-done:
+		case _ = <-done:
 			t.Fatal("terminal return left the supplied read unjoined")
 		default:
 		}
