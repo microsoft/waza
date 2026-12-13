@@ -212,7 +212,8 @@ JSON string in its `proposal` argument (the input is capped at 10,240 bytes):
 - `complete`: true only after you read `summary.json` and every file in
   `issue_files`. Then every open issue in
   the digest other than `agent:tracking` and `type:roadmap` trackers appears
-  exactly once, either in `issues` or in `keep`, or only the
+  exactly once, either in `issues` or in `keep` (a closure candidate that is
+  otherwise unchanged may appear only in `closures`), or only the
   focus issue on a focused pass. A batch with `complete: false` is never
   applied, so call `safeoutputs-report_incomplete` instead.
 - `snapshot`: the digest's `snapshot` value.
