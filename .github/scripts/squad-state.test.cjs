@@ -76,7 +76,7 @@ test('Tess media ownership preserves role routing and generated capabilities', (
     assert.match(source, /SQUAD_COORDINATOR_CANARY_a8f3/);
   }
   assert.match(read('.github/agents/squad.agent.md'),
-    /Read `\.squad\/model-policy\.md` before selecting\s+a model\.[\s\S]*?Select reviewers and\s+fallbacks from that policy using the actual author model; never substitute the\s+author's exact model\./);
+    /Read `\.squad\/model-policy\.md` before selecting a model\.[\s\S]*?It overrides generic catalog guidance and provider boundaries\.[\s\S]*?For independent code review[\s\S]*?For bounded non-code review[\s\S]*?Never substitute the\s+author's exact model or identity\./);
   assert.match(read('.squad/agents/tess/charter.md'),
     /Adding this identity does not clear author\/reviewer lockouts/);
 });

@@ -12,7 +12,11 @@ support work.
 
 1. **Squad delegation:** use `agent_type` `Squad` and explicit model
    `hydrafusion`. If the host rejects `hydrafusion`, retry with explicit
-   `mai-code-2`; never silently fall back or omit the model.
+   `mai-code-2`; make this at most one explicit `hydrafusion` probe per
+   session/host. Cache only a confirmed model-availability rejection of that exact ID; after that
+   rejection, later Squad delegation in the same
+   session/host goes directly to explicit `mai-code-2`. Clear the knowledge on
+   session/host change. Never silently fall back or omit the model.
 2. **Code review:** select from the actual author's model. For MAI-family
    authors (`mai-code-2`, `mai-code-2-flash`, and related IDs), use an available
    `gpt-6*` reviewer. For every other author, prefer `hydrafusion-max`, then
@@ -78,15 +82,17 @@ no paid evaluations or paid media services are authorized.
 
 - Verify against the current host's advertised models. A syntactically valid ID
   does not prove entitlement, availability, or successful execution.
-- For authoring, try the other advertised Fusion ID (`hydrafusion-max` or
-  `hydrafusion`), then explicit `mai-code-2`.
+- For later Squad delegation, follow the one-probe/session-host cache rule above.
+  For other authoring, try the permitted next advertised Fusion ID under the
+   task's configured assignment, then explicit `mai-code-2`.
 - For mechanical support work, try advertised `mai-code-2-flash`, then
   `mai-code-1.1-flash`. Do not upgrade routine logging into a Fusion or premium
   implementation assignment.
 - Apply the review matrix above; if no permitted reviewer is available, report
   the blocker and obtain a decision. Never silently substitute the author's model.
 - Retry only confirmed model-availability failures, not arbitrary task, test,
-  permission, or tool errors. Try each candidate at most once.
+  permission, tool, or execution errors. Try each candidate at most once, with
+  the exact-ID cache scoped to one session/host.
 - Record an actual fallback and briefly surface the changed model. Do not
   silently omit the model parameter or switch to a provider outside the Fusion
   and MAI candidates. If they are exhausted, ask before using GPT or another
