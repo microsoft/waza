@@ -447,6 +447,120 @@ tasks:
 	return specPath
 }
 
+func TestRunCommand_DefaultWorkspaceRootRetainsTaskFixtureErrorsInReports(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createWorkspacePlacementSpec(t)
+	dir := t.TempDir()
+	outputPath := filepath.Join(dir, "results.json")
+	junitPath := filepath.Join(dir, "results.xml")
+
+	cmd := newRunCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{
+		specPath,
+		"--output", outputPath,
+		"--reporter", "junit:" + junitPath,
+	})
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "benchmark completed: 0 failed and 1 error(s)")
+	require.ErrorContains(t, err, "must not contain path traversal")
+
+	raw, err := os.ReadFile(outputPath)
+	require.NoError(t, err)
+	var outcome models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(raw, &outcome))
+	require.Len(t, outcome.TestOutcomes, 2)
+	byID := make(map[string]models.TestOutcome, len(outcome.TestOutcomes))
+	for _, result := range outcome.TestOutcomes {
+		byID[result.TestID] = result
+	}
+	require.Equal(t, models.StatusPassed, byID["good"].Status)
+	invalid := byID["invalid"]
+	require.Equal(t, models.StatusError, invalid.Status)
+	require.Len(t, invalid.Runs, 1)
+	require.ErrorContains(t, errors.New(invalid.Runs[0].ErrorMsg), "must not contain path traversal")
+
+	raw, err = os.ReadFile(junitPath)
+	require.NoError(t, err)
+	var report reporting.JUnitTestSuites
+	require.NoError(t, xml.Unmarshal(raw, &report))
+	require.Equal(t, 2, report.Tests)
+	require.Equal(t, 1, report.Errors)
+	require.Len(t, report.TestSuites, 1)
+	require.Len(t, report.TestSuites[0].TestCases, 2)
+	var invalidCase *reporting.JUnitTestCase
+	for i := range report.TestSuites[0].TestCases {
+		if strings.Contains(report.TestSuites[0].TestCases[i].Name, "invalid") {
+			invalidCase = &report.TestSuites[0].TestCases[i]
+			break
+		}
+	}
+	require.NotNil(t, invalidCase)
+	require.NotNil(t, invalidCase.Error)
+	require.Contains(t, invalidCase.Error.Message, "must not contain path traversal")
+}
+
+func TestRunCommand_CustomWorkspaceRootRejectsInvalidTaskFixtureDuringAdmission(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createWorkspacePlacementSpec(t)
+	dir := t.TempDir()
+	workspaceRoot := filepath.Join(dir, "workspaces")
+	require.NoError(t, os.Mkdir(workspaceRoot, 0o700))
+	outputPath := filepath.Join(dir, "results.json")
+	junitPath := filepath.Join(dir, "results.xml")
+
+	cmd := newRunCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{
+		specPath,
+		"--workspace-root", workspaceRoot,
+		"--output", outputPath,
+		"--reporter", "junit:" + junitPath,
+	})
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "inputs.context.fixture path")
+	require.ErrorContains(t, err, "must not contain path traversal")
+	require.NoFileExists(t, outputPath)
+	require.NoFileExists(t, junitPath)
+}
+
+func createWorkspacePlacementSpec(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	taskDir := filepath.Join(dir, "tasks")
+	require.NoError(t, os.MkdirAll(taskDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(taskDir, "good.yaml"), []byte(`id: good
+name: Good task
+inputs:
+  prompt: "Explain this code"
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(taskDir, "invalid.yaml"), []byte(`id: invalid
+name: Invalid task
+inputs:
+  prompt: "Explain this code"
+  context:
+    fixture: ../outside
+`), 0o600))
+	specPath := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(`name: workspace-placement
+skill: test-skill
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  parallel: false
+  executor: mock
+  model: test-model
+tasks:
+  - "tasks/*.yaml"
+`), 0o600))
+	return specPath
+}
+
 // helper creates a valid eval spec that deterministically fails via a regex grader.
 func createFailingTestSpec(t *testing.T, engine string) string {
 	t.Helper()

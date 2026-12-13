@@ -37,6 +37,9 @@ func ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir string) error {
 
 // ValidateTaskWorkspacePlacements checks directories selected by tasks.
 func ValidateTaskWorkspacePlacements(workspaceRoot, fixtureDir, specDir string, tasks []*models.TestCase) error {
+	if workspaceRoot == "" {
+		return nil
+	}
 	if err := ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir); err != nil {
 		return err
 	}
