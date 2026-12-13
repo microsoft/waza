@@ -119,7 +119,7 @@ export PATH="$HOME/bin:$PATH"
 
 ### 2. Install from Source
 
-Requires **Go 1.26+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**. `make build` installs
+Requires **Go 1.27.4+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**. `make build` installs
 locked dashboard dependencies and generates embedded assets before Go compilation:
 
 ```bash
@@ -1559,7 +1559,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v4
         with:
-          go-version: '1.26'
+          go-version: '1.27'
       - name: Install waza
         run: |
           curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash

@@ -289,8 +289,7 @@ must not be described as independently verifying CT log inclusion.
 Image/version remain **declared** claims unless independently pinned with
 `--expect-image-digest` / `--expect-waza-version`; keyless signing does not
 turn them into measured deployment evidence. There is no managed-KMS support
-or key-revocation workflow. Waza uses sigstore-go v1.3.0 to retain Go 1.26.4
-compatibility (v1.4.0 requires Go 1.27).
+or key-revocation workflow. Waza currently uses sigstore-go v1.3.0.
 
 Signing requests use 30-second service timeouts and a 90-second signer context.
 Queued callers, GitHub OIDC token requests, and Fulcio requests honor caller

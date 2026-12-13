@@ -17,9 +17,9 @@ case "$name" in
     case "$1" in
       version)
         if [ "$CASE" = version-error ]; then exit 9; fi
-        version=2.10.1
+        version=2.16.0
         if [ "$CASE" = version-mismatch ]; then version=2.12.2; fi
-        echo "golangci-lint has version $version built with go1.26.4"
+        echo "golangci-lint has version $version built with go1.27.4"
         ;;
       config)
         case "$*" in

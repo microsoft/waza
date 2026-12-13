@@ -197,7 +197,7 @@ Sources: [production-lifecycle regex benchmark](https://github.com/microsoft/waz
 
 ## Building and Testing
 
-> **Requires Go 1.26.4 or later**, matching `go.mod`. Go 1.26 language features and standard library APIs are safe to use. If you want to rely on features or stdlib additions introduced after Go 1.26, first bump the `go` version in `go.mod` to that minimum version.
+> **Requires Go 1.27.4 or later**, matching `go.mod`. Go 1.27 language features and standard library APIs are safe to use. If you want to rely on features or stdlib additions introduced after Go 1.27, first bump the `go` version in `go.mod` to that minimum version.
 
 The ordinary `cmd/waza` tests and `go test ./...` also require **Node.js 22.18+
 or 24+** on `PATH`. The interoperability conformance test executes the retained

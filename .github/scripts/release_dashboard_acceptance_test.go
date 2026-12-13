@@ -63,7 +63,7 @@ func validateDashboardAcceptance(source []byte) error {
 		"actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
 		map[string]string{"ref": acceptanceSource, "persist-credentials": "false"})
 	goSetup := action("Setup Go", "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
-		map[string]string{"go-version": "1.26", "cache-dependency-path": "go.sum"})
+		map[string]string{"go-version": "1.27", "cache-dependency-path": "go.sum"})
 	dependencies := releaseStep{Name: "Prepare offline checker dependencies"}
 	pack := run("Pack accepted-source dashboard")
 	pack.ID = "dashboard"
@@ -173,7 +173,7 @@ func TestDashboardAcceptanceContract(t *testing.T) {
 		{"azd x version)", "azd x version || true)"},
 		{"azd version\n", "azd login\n          azd version\n"},
 		{"azd version\n", "azd x publish\n          azd version\n"},
-		{"go-version: '1.26'", "go-version: '1.27'"},
+		{"go-version: '1.27'", "go-version: '1.28'"},
 	}
 	for _, newline := range []string{"\n", "\r\n"} {
 		original := strings.ReplaceAll(string(source), "\n", newline)

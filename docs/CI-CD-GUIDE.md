@@ -87,7 +87,7 @@ actual workflow sources. Shard and lint failure-handling checks use
 
 ### Full-tree lint and shrinking complexity debt
 
-`bash .github/scripts/lint.sh` validates the checksum-pinned v2.10.1 schema,
+`bash .github/scripts/lint.sh` validates the checksum-pinned v2.16.0 schema,
 checks the complexity ratchet, and runs every enabled linter without revision
 filters or diagnostic caps on the Linux/amd64 and Windows/amd64 build targets.
 This is cross-target analysis, not native runtime testing. Set `RUNNER_TEMP` to
@@ -112,7 +112,7 @@ after reporting and workspace cleanup succeed.
 the raw backlog and is not a substitute for exact baseline admission.
 
 The baseline at `.github/complexity-baseline.json` uses the exact
-`github.com/fzipp/gocyclo` v0.6.0 algorithm embedded in golangci-lint v2.10.1.
+`github.com/fzipp/gocyclo` v0.6.0 algorithm embedded in golangci-lint v2.16.0.
 The existing `min-complexity: 15` setting reports **strictly greater than 15**,
 not 15 itself. Identities are repository-relative file plus the upstream
 receiver/function name, never line numbers. Generic receiver type arguments
