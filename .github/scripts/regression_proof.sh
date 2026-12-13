@@ -113,8 +113,15 @@ record_events() {
 record_package_events() {
   local -n into=$2
   local line action package dir
+  local no_test_files='"Action":"output","Package":"([^"]*)","Output":".*\[no test files\]'
   local event='"Action":"(pass|fail)","Package":"([^"]*)"'
   while IFS= read -r line; do
+    if [[ "$line" =~ $no_test_files ]]; then
+      package=${BASH_REMATCH[1]}
+      if [ "$package" = "$module" ]; then dir=.; else dir=${package#"$module/"}; fi
+      into["$dir"]=pass
+      continue
+    fi
     [[ "$line" =~ $event ]] || continue
     [[ "$line" == *'"Test":'* ]] && continue
     action=${BASH_REMATCH[1]}

@@ -73,6 +73,18 @@ grep -q 'Value() = 1, want 2' "$scratch/out"
 git -C "$repo" worktree list | grep -q waza-regression-proof &&
   { echo "FAIL proven: temporary worktree was not removed" >&2; exit 1; }
 
+# A compiling package with no prior tests is a complete baseline.
+repo="$scratch/first-test"
+new_repo "$repo"
+git -C "$repo" rm -q calc/calc_test.go
+git -C "$repo" commit -qm "remove baseline test"
+git -C "$repo" branch -f main HEAD
+printf 'package calc\n\nimport "testing"\n\nfunc TestNewRegression(t *testing.T) {\n\tif Value() != 2 {\n\t\tt.Fatalf("Value() = %%d, want 2", Value())\n\t}\n}\n' > "$repo/calc/fix_test.go"
+commit_change "$repo"
+expect 0 first-test "$repo"
+grep -q '^PROVEN:' "$scratch/out"
+grep -q 'TestNewRegression' "$scratch/out"
+
 # A test that does not depend on the fix passes on the base: not proven.
 repo="$scratch/vacuous"
 new_repo "$repo"
