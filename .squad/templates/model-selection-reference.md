@@ -124,6 +124,69 @@ Every spawn acknowledgment names the resolved model, its source and a short rati
 📝 Docs Engineer ({model} · fallback) — updating docs — charter model unavailable; next in fast chain
 ```
 
+## Per-Agent Reasoning Effort
+
+Reasoning effort controls thinking depth and is independent of model selection.
+Valid values are `low`, `medium`, `high`, and `xhigh`; `auto` means the platform
+default. Resolve the first available layer:
+
+1. Persistent `.squad/config.json`:
+   `agentReasoningEffortOverrides.{agentName}`, then `defaultReasoningEffort`.
+2. A user directive applying to the current spawn.
+3. The agent charter's `## Model` → `**Reasoning Effort:**` value.
+4. Platform default: do not set a value.
+
+Use the **same selected model** when changing reasoning effort. A reasoning
+request is a session parameter, never permission to switch model variants.
+
+- "Always use xhigh thinking" or "think harder by default": save
+  `defaultReasoningEffort`, then acknowledge the saved default.
+- "Use xhigh thinking for {agent}": save
+  `agentReasoningEffortOverrides.{agent}`, then acknowledge the per-agent value.
+- "Clear thinking preference": remove the saved default and agent-specific
+  reasoning-effort fields, then acknowledge return to automatic selection.
+- A query asks for the effective preference and provenance only. Resolve the
+  same precedence and report persisted, session/directive, charter, or platform
+  default without changing configuration.
+
+When a non-default effective value resolves, pass it through the agent's
+charter-compiled spawn prompt or session config as `reasoningEffort`; keep the
+selected model unchanged. Show the effective effort with the model in the spawn
+acknowledgment. Do not invent keys or imply unsupported host enforcement.
+
+## Per-Agent Context Tier
+
+Context tier controls the available context window and is independent of model
+selection and reasoning effort. Valid values are `default` and `long_context`;
+`auto` means the platform default. A `long_context` request clamps to `default`
+when the selected model supports only one window. Resolve the first available
+layer:
+
+1. Persistent `.squad/config.json`:
+   `agentContextTierOverrides.{agentName}`, then `defaultContextTier`.
+2. A user directive applying to the current spawn.
+3. The agent charter's `## Model` → `**Context Tier:**` value.
+4. Platform default: do not set a value.
+
+Use the **same selected model** when changing context tier. A context request is
+a session parameter, never permission to switch model variants.
+
+- "Always use long context" or "1M window by default": save
+  `defaultContextTier`, then acknowledge the saved default.
+- "Use long context for {agent}": save
+  `agentContextTierOverrides.{agent}`, then acknowledge the per-agent value.
+- "Clear context tier preference": remove the saved default and agent-specific
+  context-tier fields, then acknowledge return to automatic selection.
+- A query asks for the effective preference and provenance only. Resolve the
+  same precedence and report persisted, session/directive, charter, or platform
+  default without changing configuration.
+
+When a non-default effective value resolves, pass it through the agent's
+charter-compiled spawn prompt or session config as `contextTier`; keep the
+selected model unchanged and preserve the model's supported-window clamp. Show
+the effective tier with the model in the spawn acknowledgment. Do not invent
+keys or imply unsupported host enforcement.
+
 ## Appendix A — Model catalog snapshot
 
 This appendix is catalog data, not spawn guidance. It mirrors `MODELS.FALLBACK_CHAINS` and `MODEL_CATALOG` in the SDK and is maintained with the model catalog. The guidance above refers only to tiers and sources; these lists turn a tier into model IDs.

@@ -4,6 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const root = fs.realpathSync(path.resolve(__dirname, '../..'));
+const readRaw = (file) => fs.readFileSync(path.join(root, file));
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 const prose = (text) => text.replace(/\s+/g, ' ');
 const charterFiles = [
@@ -22,6 +23,56 @@ const callerFiles = [
   '.github/skills/coordinator-init-mode/SKILL.md',
   '.github/skills/reviewer-protocol/SKILL.md',
   '.github/skills/agent-collaboration/SKILL.md',
+];
+const coordinatorFiles = [
+  '.github/agents/squad.agent.md',
+  '.squad/templates/squad.agent.md.template',
+];
+const budgets = {
+  coordinator: 56000,
+  decisionsIndex: 2000,
+  routing: 12000,
+  governance: 5000,
+  modelPolicy: 8000,
+  sessionInit: 8000,
+  spawn: 10000,
+  worktree: 8000,
+  responseMode: 6000,
+  config: 1000,
+  team: 5000,
+  castingRegistry: 5000,
+  coldStartInstructions: 107000,
+  requiredDefaultDispatch: 117000,
+  optionalReferences: {
+    '.squad/templates/coordinator-session-reference.md': 12000,
+    '.squad/templates/history-reference.md': 2000,
+    '.squad/templates/casting-lifecycle-reference.md': 10000,
+    '.squad/templates/specialist-gates-reference.md': 11000,
+    '.squad/templates/model-selection-reference.md': 22000,
+    '.squad/templates/ceremony-reference.md': 4500,
+    '.squad/templates/after-agent-reference.md': 7000,
+  },
+};
+const decisionsArchive = '.squad/decisions/archive/2026-12-13-decisions.md';
+const decisionsArchiveHash =
+  '7d4a2afc7b4d0dd0b705d98b6e033b2d14a5f6ffab467528b9597be6afeb3b32';
+const capabilitiesHash =
+  '854bb1aa44d1e9b3b193e6801648ab50e70a1f75cc8f2afc5f863660689618f2';
+const lfBytes = (file) => Buffer.from(readRaw(file).toString('utf8').replace(/\r\n/g, '\n'));
+const coldStartInstructionFiles = [
+  coordinatorFiles[0],
+  '.squad/routing.md',
+  '.squad/governance.md',
+  '.squad/model-policy.md',
+  '.squad/templates/session-init-reference.md',
+  '.squad/templates/spawn-reference.md',
+  '.squad/templates/worktree-reference.md',
+  '.github/skills/coordinator-response-mode/SKILL.md',
+];
+const fixedStartupDataFiles = [
+  '.squad/config.json',
+  '.squad/team.md',
+  '.squad/casting/registry.json',
 ];
 
 function assertClearance(text) {
@@ -99,6 +150,53 @@ function assertRejectionPolicy(text) {
   assert.doesNotMatch(policy, /usually the agent that produced|Pair mode|revise with grounding/i);
 }
 
+function assertDirectiveContract(core, reference) {
+  const coordinator = prose(core);
+  assert.match(coordinator, /Directive trigger.*always evaluate before routing/i);
+  assert.match(coordinator, /from now on/i);
+  assert.match(coordinator, /directive-only messages and mixed directive-plus-work messages/i);
+  assert.match(coordinator, /Ordinary work requests, factual questions.*route normally/i);
+  assert.match(coordinator,
+    /\.squad\/templates\/coordinator-session-reference\.md.*follow `### Directive Capture` before routing/i);
+  assert.match(reference, /^### Directive Capture$/m);
+  assert.match(reference, /\*\*When you detect a directive:\*\*/);
+  assert.match(reference, /If the message ALSO contains a work request, route that work normally after capturing/);
+  assert.match(reference, /directive-only and requires no repository change, no agent spawn is needed/);
+  assert.match(reference, /governed runtime memory tools/);
+  assert.match(reference, /Never create a local or gitignored Markdown proposal/);
+  assert.match(reference, /without pretending it was persisted/);
+}
+
+function assertPreferenceContract(core, reference) {
+  const trigger = prose(core);
+  assert.match(trigger, /Reasoning\/context trigger/i);
+  assert.match(trigger, /explicit set, clear, or query of either reasoning effort or context tier/i);
+  assert.match(trigger,
+    /load `?\.squad\/templates\/model-selection-reference\.md`? before answering or spawning/i);
+  assert.match(trigger, /Preserve the selected model exactly/i);
+  assert.match(trigger, /do not invent config keys/i);
+  for (const [heading, fields] of [
+    ['## Per-Agent Reasoning Effort', [
+      'agentReasoningEffortOverrides.{agentName}',
+      'defaultReasoningEffort',
+      'reasoningEffort',
+    ]],
+    ['## Per-Agent Context Tier', [
+      'agentContextTierOverrides.{agentName}',
+      'defaultContextTier',
+      'contextTier',
+    ]],
+  ]) {
+    assert.match(reference, new RegExp(`^${heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+    const section = reference.split(heading)[1].split(/\n## /)[0];
+    for (const field of fields) assert.ok(section.includes(field), `${heading}: ${field}`);
+    assert.match(section, /same selected model/i);
+    assert.match(section, /A query asks for the effective preference and provenance only/);
+    assert.match(section, /per-agent value/);
+    assert.match(section, /remove the saved default and agent-specific/i);
+  }
+}
+
 test('installed Squad help distinguishes coordinator and host-dependent menu invocation', () => {
   const validate = (text) => {
     assert.match(text, /Squad coordinator agent and the separate squad menu skill/);
@@ -163,8 +261,8 @@ test('delegated Scribe merges preserve Coordinator acceptance and decision-only 
     authority(hierarchy);
     assert.throws(() => authority(hierarchy.replace('coordinator-delegated Scribe may record',
       'Coordinator alone may record')), assert.AssertionError);
-    const spawn = source.split('**Scribe Spawn Template**')[1].split('**On-demand reference:**')[0];
-    prompt(spawn);
+    assert.match(source, /\.squad\/templates\/after-agent-reference\.md/);
+    assert.match(source, /Scribe only to merge explicit coordinator-accepted decision IDs/);
   }
   for (const file of ['.squad/agents/scribe/charter.md', '.squad/templates/scribe-charter.md']) {
     const source = prose(read(file));
@@ -287,18 +385,24 @@ test('reviewer consistency matrix covers active and seeded roles, policies, gate
   }
   for (const file of ['.github/agents/squad.agent.md', '.squad/templates/squad.agent.md.template']) {
     const source = read(file);
-    for (const [start, end] of [
-      ['## Rai — RAI Reviewer', '## Fact Checker —'],
-      ['## Fact Checker —', '## PRD Mode'],
-    ]) {
-      const role = source.split(start)[1].split(end)[0];
-      assertClearance(role);
-      assertPersistence(role);
-      assert.match(prose(role), /on request or selection as a bounded gate, never automatic review/);
-      assert.doesNotMatch(role, /spawned automatically|runs in background by default|auto-trigger|audit-trail\.md|history\.md|inbox\/fact-checker-/);
-      assert.match(prose(role), /ordinary Copilot work/);
-    }
-    t.diagnostic(`${file}: both roles agree on bounded activation, gate clearance and output ownership`);
+    const role = source.split('## Bounded Rai and Fact Checker Gates')[1]
+      .split('## PRD Mode')[0];
+    assertClearance(role);
+    assertPersistence(role);
+    assert.match(prose(role), /Activate only on explicit request or as a deliberately selected bounded gate/);
+    assert.doesNotMatch(role, /spawned automatically|runs in background by default|auto-trigger|audit-trail\.md|history\.md|inbox\/fact-checker-/);
+    assert.match(prose(role), /ordinary Copilot work/);
+    t.diagnostic(`${file}: bounded gate and output ownership are retained in core`);
+  }
+  const specialist = read('.squad/templates/specialist-gates-reference.md');
+  for (const [start, end] of [
+    ['## Rai — RAI Reviewer', '## Fact Checker —'],
+    ['## Fact Checker —', '---'],
+  ]) {
+    const role = specialist.split(start)[1].split(end)[0];
+    assertClearance(role);
+    assertPersistence(role);
+    assert.match(prose(role), /on request or selection as a bounded gate, never automatic review/);
   }
   const protocol = prose(read('.github/skills/reviewer-protocol/SKILL.md'));
   assert.match(protocol, /locked-out author may NOT contribute.*not as a co-author, advisor, or pair/);
@@ -397,4 +501,260 @@ test('closed v0.40.0 media task is history while per-release readiness gates rem
   }
   assert.match(tess, /claim any release ready while its scoped work is incomplete/);
   assert.match(tess, /\(#783\) was closed as not planned; it is history, not pending work/);
+});
+
+test('streamlined coordinator keeps the complete default dispatch closure bounded', (t) => {
+  const validate = (core, index) => {
+    assert.ok(Buffer.byteLength(core) <= budgets.coordinator,
+      `coordinator exceeds ${budgets.coordinator} bytes`);
+    assert.ok(Buffer.byteLength(index) <= budgets.decisionsIndex,
+      `decisions index exceeds ${budgets.decisionsIndex} bytes`);
+    for (const token of [
+      'SQUAD_COORDINATOR_CANARY_HEAD_b7d2',
+      'SQUAD_COORDINATOR_CANARY_a8f3',
+      'state-backend handshake',
+      '.squad/casting-transactions.md',
+      'concrete counter-evidence',
+      'max-3-cycle status',
+    ]) assert.ok(core.includes(token), `missing safety hook: ${token}`);
+    for (const reference of [
+      '.squad/templates/coordinator-session-reference.md',
+      '.squad/templates/history-reference.md',
+      '.squad/templates/casting-lifecycle-reference.md',
+      '.squad/templates/specialist-gates-reference.md',
+    ]) assert.ok(core.includes(reference), `missing concrete reference: ${reference}`);
+    assert.match(index, /historical ledger/);
+    assert.match(index, /governance.*model policy.*routing/s);
+    assert.ok(index.includes(decisionsArchiveHash.toUpperCase()));
+  };
+  const active = readRaw(coordinatorFiles[0]);
+  const template = readRaw(coordinatorFiles[1]);
+  const index = read('.squad/decisions.md');
+  validate(active, index);
+  validate(template, index);
+  assert.throws(() => validate(Buffer.concat([active,
+    Buffer.from('x'.repeat(budgets.coordinator))]), index), assert.AssertionError);
+  assert.throws(() => validate(active.toString('utf8').replace(
+    '.squad/templates/history-reference.md',
+    '.squad/templates/missing-reference.md'), index), assert.AssertionError);
+  assert.throws(() => validate(active, `${index}${'x'.repeat(budgets.decisionsIndex)}`),
+    assert.AssertionError);
+
+  const fixedCaps = [
+    [coordinatorFiles[0], budgets.coordinator],
+    ['.squad/routing.md', budgets.routing],
+    ['.squad/governance.md', budgets.governance],
+    ['.squad/model-policy.md', budgets.modelPolicy],
+    ['.squad/templates/session-init-reference.md', budgets.sessionInit],
+    ['.squad/templates/spawn-reference.md', budgets.spawn],
+    ['.squad/templates/worktree-reference.md', budgets.worktree],
+    ['.github/skills/coordinator-response-mode/SKILL.md', budgets.responseMode],
+    ['.squad/config.json', budgets.config],
+    ['.squad/team.md', budgets.team],
+    ['.squad/casting/registry.json', budgets.castingRegistry],
+  ];
+  for (const [file, cap] of fixedCaps) {
+    assert.ok(lfBytes(file).byteLength <= cap, `${file} exceeds ${cap} LF bytes`);
+  }
+  const coldStartLf = coldStartInstructionFiles
+    .reduce((sum, file) => sum + lfBytes(file).byteLength, 0);
+  const fixedStartupLf = fixedStartupDataFiles
+    .reduce((sum, file) => sum + lfBytes(file).byteLength, 0);
+  const defaultDispatchLf = coldStartLf + fixedStartupLf;
+  assert.ok(coldStartLf <= budgets.coldStartInstructions,
+    `cold-start instruction closure exceeds ${budgets.coldStartInstructions} LF bytes`);
+  assert.ok(defaultDispatchLf <= budgets.requiredDefaultDispatch,
+    `required default dispatch closure exceeds ${budgets.requiredDefaultDispatch} LF bytes`);
+  assert.ok(coldStartInstructionFiles.includes(
+    '.github/skills/coordinator-response-mode/SKILL.md'),
+  'default dispatch closure omits the core-required response-mode skill');
+  assert.ok(!coldStartInstructionFiles.includes('.squad/decisions.md'),
+    'task-relevant decisions index must remain outside the fixed default closure');
+  assert.match(read(coordinatorFiles[0]),
+    /Load `coordinator-response-mode` for the full trigger table and templates\./);
+  assert.match(prose(read(coordinatorFiles[0])),
+    /Agents read `\.squad\/decisions\.md` only when a concrete task-relevant decision is identified; they do not load the full ledger as routine spawn context\./);
+  for (const [file, cap] of Object.entries(budgets.optionalReferences)) {
+    assert.ok(lfBytes(file).byteLength <= cap, `${file} exceeds optional ${cap}-byte cap`);
+  }
+  t.diagnostic(`Cold-start instructions: ${coldStartLf} LF bytes; fixed data adds ${fixedStartupLf}; required default dispatch closure: ${defaultDispatchLf} LF bytes`);
+
+  const capabilities = (bytes) => {
+    const start = bytes.indexOf('<!-- SQUAD:TEAM-CAPABILITIES:BEGIN -->');
+    const end = bytes.indexOf('<!-- SQUAD:TEAM-CAPABILITIES:END -->');
+    return bytes.subarray(start, end + '<!-- SQUAD:TEAM-CAPABILITIES:END -->'.length);
+  };
+  const digest = require('node:crypto').createHash('sha256');
+  const activeCapabilities = capabilities(readRaw(coordinatorFiles[0]));
+  const templateCapabilities = capabilities(readRaw(coordinatorFiles[1]));
+  digest.update(activeCapabilities);
+  assert.equal(digest.digest('hex'), capabilitiesHash);
+  assert.deepEqual(activeCapabilities, templateCapabilities);
+});
+
+test('decisions archive preserves the original Git-LF bytes and extracted details', () => {
+  const archive = fs.readFileSync(path.join(root, decisionsArchive));
+  assert.equal(archive.byteLength, 28350);
+  assert.equal(require('node:crypto').createHash('sha256').update(archive).digest('hex'),
+    decisionsArchiveHash);
+  for (const [file, markers] of [
+    ['.squad/templates/coordinator-session-reference.md',
+      ['### Ceremonies', '### Directive Capture', '### Acknowledge Immediately']],
+    ['.squad/templates/history-reference.md', ['### Skill Confidence Lifecycle']],
+    ['.squad/templates/casting-lifecycle-reference.md',
+      ['### Adding Team Members', '## Casting & Persistent Naming']],
+    ['.squad/templates/specialist-gates-reference.md',
+      ['## Rai — RAI Reviewer', '## Fact Checker — Verification']],
+  ]) {
+    const text = read(file);
+    for (const marker of markers) assert.ok(text.includes(marker), `${file}: ${marker}`);
+    assert.throws(() => {
+      const missing = text.replace(markers[0], '## Removed');
+      for (const marker of markers) assert.ok(missing.includes(marker));
+    }, assert.AssertionError);
+  }
+  const tampered = Buffer.concat([archive, Buffer.from('x')]);
+  assert.notEqual(require('node:crypto').createHash('sha256').update(tampered).digest('hex'),
+    decisionsArchiveHash);
+});
+
+test('directive and preference procedures are always reachable with negative controls', () => {
+  const reference = read('.squad/templates/coordinator-session-reference.md');
+  const preferenceReference = read('.squad/templates/model-selection-reference.md');
+  for (const file of coordinatorFiles) {
+    const core = read(file);
+    assertDirectiveContract(core, reference);
+    assertPreferenceContract(core, preferenceReference);
+
+    const noDirectiveTrigger = core.replace(
+      /\*\*Directive trigger — always evaluate before routing:\*\*[\s\S]*?\n\n### Routing/,
+      '### Routing');
+    assert.throws(() => assertDirectiveContract(noDirectiveTrigger, reference),
+      assert.AssertionError, `${file}: missing core trigger`);
+    const noDirectiveProcedure = reference.replace(
+      /### Directive Capture[\s\S]*?\n### Memory Governance Tools/,
+      '### Memory Governance Tools');
+    assert.throws(() => assertDirectiveContract(core, noDirectiveProcedure),
+      assert.AssertionError, `${file}: heading-only directive control`);
+
+    const noPreferenceTrigger = core.replace(
+      /\*\*Reasoning\/context trigger:\*\*[\s\S]*?\n\n### Client Compatibility/,
+      '### Client Compatibility');
+    assert.throws(() => assertPreferenceContract(noPreferenceTrigger, preferenceReference),
+      assert.AssertionError, `${file}: missing preference trigger`);
+    const noPreferenceProcedure = preferenceReference.replace(
+      /## Per-Agent Reasoning Effort[\s\S]*?## Appendix A/,
+      '## Appendix A');
+    assert.throws(() => assertPreferenceContract(core, noPreferenceProcedure),
+      assert.AssertionError, `${file}: missing preference procedures`);
+  }
+});
+
+test('ordinary reviews stay independent while structured ceremonies remain optional', () => {
+  const governance = prose(read('.squad/governance.md'));
+  const ceremonies = read('.squad/ceremonies.md');
+  const reference = prose(read('.squad/templates/ceremony-reference.md'));
+  assert.match(governance, /Ordinary implementation work gets one independent, qualified review gate/);
+  const codeReview = ceremonies.split('## Code Review')[1].split(/\n---/)[0];
+  assert.match(codeReview, /\*\*Trigger\*\* \| manual/);
+  assert.doesNotMatch(codeReview, /code author \+ Rusty/);
+  assert.match(codeReview, /selected independent reviewer only/);
+  assert.match(codeReview, /never replaces the mandatory selected independent review\s+gate/);
+  assert.match(codeReview, /never pairs a rejecting gate with a locked-out author/);
+  assert.match(reference, /manual code-review ceremony cannot make that gate optional or replace it/);
+  assert.match(reference, /never pairs the code author or a rejecting reviewer/);
+  assert.throws(() => assert.doesNotMatch(
+    `${codeReview}\n| **Trigger** | auto |`, /Trigger\*\* \| auto/), assert.AssertionError);
+});
+
+test('dispatch, model and deadlock policy reject stale fan-out, Scribe and lock bypasses', () => {
+  const response = prose(read('.github/skills/coordinator-response-mode/SKILL.md'));
+  assert.match(response, /smallest sufficient response mode/);
+  assert.match(response, /one accountable owner/);
+  assert.match(response, /Scribe\/logging\/fan-out is never an upgrade default/);
+  assert.match(response, /not every rejection or failed test/);
+  assert.doesNotMatch(response, /Scribe included|full ceremony.*default|bias toward upgrading/i);
+  assert.throws(() => assert.doesNotMatch(`${response} Scribe included by default.`,
+    /Scribe included|full ceremony.*default|bias toward upgrading/i), assert.AssertionError);
+
+  const cacheContractFiles = [
+    '.squad/model-policy.md',
+    '.github/copilot-instructions.md',
+    'AGENTS.md',
+    '.github/agents/squad.agent.md',
+    '.squad/templates/squad.agent.md.template',
+  ];
+  const assertHydraCacheContract = (text) => {
+    const source = prose(text);
+    assert.doesNotMatch(source,
+      /session\/host[^.]*retry[^.]*`?hydrafusion`?[^.]*before[^.]*`?mai-code-2`?/i,
+      'confirmed-unavailable fallback must not probe hydrafusion again before MAI fallback');
+    assert.match(source, /one explicit `?hydrafusion`?.*probe|at most one explicit `hydrafusion` probe/i);
+    assert.match(source, /session\/host/);
+    assert.match(source, /cache only.*confirmed.*rejection.*exact.*(?:model ID|ID)/i);
+    assert.match(source,
+      /(?:after that rejection,[^.]*later[^.]*session\/host goes directly to explicit `mai-code-2`|after such a rejection,[^.]*later[^.]*session\/host goes directly to explicit `mai-code-2`|if it is confirmed unavailable, use explicit `mai-code-2` for later[^.]*same session\/host|cache only confirmed rejection[^.]*then use explicit `mai-code-2` for later delegation[^.]*session\/host)/i);
+    assert.match(source, /(?:do not|never).*probe.*hydrafusion.*again|later.*hydrafusion.*cache/i);
+    assert.match(source, /clear.*(?:session\/host|session.*host)/i);
+    assert.doesNotMatch(source,
+      /later same-session delegations must retry hydrafusion after rejection/i);
+    const retryClause = source.match(
+      /(?:do not retry|never retry|retry only)[^.;]*errors?\s*[,.;]/i)?.[0];
+    assert.ok(retryClause, 'missing bounded retry error clause');
+    assert.match(retryClause, /confirmed|arbitrary|unrelated/i);
+    for (const term of ['task', 'permission', 'tool', 'test', 'execution'])
+      assert.match(retryClause, new RegExp(term, 'i'));
+  };
+  for (const file of cacheContractFiles) {
+    const text = prose(read(file));
+    assertHydraCacheContract(text);
+    assert.doesNotMatch(text,
+      /later same-session delegations must retry hydrafusion after rejection/i, file);
+  }
+  const policy = read(cacheContractFiles[0]);
+  const actualFallback =
+    'If the host rejects `hydrafusion`, retry with explicit\n   `mai-code-2`';
+  assert.ok(policy.includes(actualFallback),
+    'model policy: missing actual one-probe fallback source sentence');
+  const retriedHydraBeforeMai = policy.replace(
+    actualFallback,
+    'The session/host must retry `hydrafusion` before using `mai-code-2`');
+  assert.notEqual(retriedHydraBeforeMai, policy,
+    'retry-hydrafusion negative mutation did not apply');
+  assert.match(retriedHydraBeforeMai,
+    /session\/host must retry `hydrafusion` before using `mai-code-2`/);
+  assert.throws(
+    () => assertHydraCacheContract(retriedHydraBeforeMai),
+    (error) => error instanceof assert.AssertionError
+      && error.message.includes(
+        'confirmed-unavailable fallback must not probe hydrafusion again before MAI fallback'),
+  );
+  assert.throws(() => assertHydraCacheContract(read(cacheContractFiles[0]).replace(
+    /confirmed model-availability rejection of that exact ID/i,
+    'any task, permission, tool, test, or execution error')),
+  assert.AssertionError);
+  assert.throws(() => assertHydraCacheContract(policy.replaceAll('session/host', 'global scope')),
+    assert.AssertionError);
+  assert.throws(() => assertHydraCacheContract(policy.replace(
+    /Clear the knowledge on\s+session\/host change\./,
+    'Keep the knowledge permanently.')),
+  assert.AssertionError);
+
+  const deadlock = (text) => {
+    const source = prose(text);
+    assert.match(source, /artifact/);
+    assert.match(source, /unresolved blocker.*counter-evidence/);
+    assert.match(source, /attempted independent owners.*exact models.*lockouts/);
+    assert.match(source, /max-3-cycle status/);
+    assert.match(source, /exact decision needed/);
+    assert.match(source, /never.*invent.*identity|never invent an identity/i);
+    assert.match(source, /(?:another|alternate) coordinator.*evade.*lock/i);
+  };
+  for (const file of [
+    '.github/agents/squad.agent.md',
+    '.squad/templates/squad.agent.md.template',
+    '.github/skills/reviewer-protocol/SKILL.md',
+  ]) deadlock(read(file));
+  assert.throws(() => deadlock(read('.github/skills/reviewer-protocol/SKILL.md')
+    .replaceAll('artifact', 'vague report')), assert.AssertionError);
 });

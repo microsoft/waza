@@ -20,8 +20,10 @@ of these — they are NOT loaded on every turn.
 |------|---------|-----------|
 | `after-agent-reference.md` | Coordinator | Collecting results after agent work |
 | `casting-reference.md` | Coordinator | Init Mode or adding/recasting team members |
+| `casting-lifecycle-reference.md` | Coordinator | Rare add/remove/recast/migration casting operations |
 | `ceremony-reference.md` | Coordinator | Running team ceremonies |
 | `client-compatibility-reference.md` | Coordinator | CLI / VS Code / App platform differences |
+| `coordinator-session-reference.md` | Coordinator | Issue awareness, directive capture, memory, and session acknowledgement |
 | `constraint-tracking.md` | Coordinator | Tracking budget constraints in a session |
 | `copilot-agent.md` | Coordinator | Adding @copilot as a team member |
 | `human-members.md` | Coordinator | Adding a human to the team roster |
@@ -29,6 +31,7 @@ of these — they are NOT loaded on every turn.
 | `mcp-config.md` | Coordinator | MCP server integration details |
 | `model-selection-reference.md` | Coordinator | Per-agent model and reasoning-effort selection |
 | `multi-agent-format.md` | Coordinator | Assembling multi-agent artifact output |
+| `history-reference.md` | Coordinator | Rare skill-confidence/history detail |
 | `orchestration-log.md` | Scribe | Writing per-agent orchestration log entries |
 | `plugin-marketplace.md` | Coordinator | Plugin marketplace discovery and install flow |
 | `prd-intake.md` | Coordinator | PRD Mode — ingesting a spec for decomposition |
@@ -36,6 +39,7 @@ of these — they are NOT loaded on every turn.
 | `raw-agent-output.md` | Coordinator | Raw agent output appendix format |
 | `session-init-reference.md` | Coordinator | Procedures run at every session start |
 | `spawn-reference.md` | Coordinator | Full agent spawn template and post-work instructions |
+| `specialist-gates-reference.md` | Coordinator | Bounded Rai/Fact Checker procedures |
 | `worktree-reference.md` | Coordinator | Worktree strategies, lifecycle, and pre-spawn setup |
 
 ### Agent bootstrap templates

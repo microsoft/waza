@@ -6,7 +6,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Trigger** | auto |
+| **Trigger** | manual |
 | **When** | before |
 | **Condition** | multi-agent task involving 2+ agents modifying shared systems |
 | **Facilitator** | Rusty (Lead) |
@@ -26,19 +26,22 @@
 
 | Field | Value |
 |-------|-------|
-| **Trigger** | auto |
+| **Trigger** | manual |
 | **When** | before |
-| **Condition** | all PRs |
-| **Facilitator** | Rusty (Lead) |
-| **Participants** | code author + Rusty |
+| **Condition** | explicit request for a structured code-review ceremony |
+| **Facilitator** | selected reviewer (Rusty only when qualified and not locked out) |
+| **Participants** | selected independent reviewer only; invite the author for factual questions, not review authority |
 | **Time budget** | focused |
 | **Enabled** | ✅ yes |
 
 **Responsibilities:**
-- Rusty reviews code quality, architectural alignment, test coverage
-- For Copilot SDK changes, Rusty reviews SDK contracts and compatibility evidence; Linus retains implementation ownership. Select another qualified AI reviewer if Rusty authored the work, preserving existing reviewer/author lockouts under `.squad/governance.md`.
+- The selected reviewer checks code quality, architectural alignment, and test coverage
+- For Copilot SDK changes, the selected reviewer checks SDK contracts and compatibility evidence; Linus retains implementation ownership. Select another qualified AI reviewer if Rusty authored the work, preserving existing reviewer/author lockouts under `.squad/governance.md`.
 - For performance-critical paths, request benchmarking data
 - Approve or request revisions
+- This optional meeting never replaces the mandatory selected independent review
+  gate. It never pairs a rejecting gate with a locked-out author or revision
+  owner, and after rejection the selecting coordinator must respect all lockouts.
 
 ---
 
@@ -48,14 +51,14 @@
 |-------|-------|
 | **Trigger** | auto |
 | **When** | after |
-| **Condition** | build failure, test failure, or reviewer rejection |
+| **Condition** | explicit request, or recurring/systemic failure after correction |
 | **Facilitator** | Rusty (Lead) |
 | **Participants** | all-involved |
 | **Time budget** | focused |
 | **Enabled** | ✅ yes |
 
 **Agenda:**
-1. What happened? (facts only)
-2. Root cause analysis
-3. What should change?
-4. Action items for next iteration
+1. Confirm correction is complete and record facts
+2. Identify recurring/systemic root cause
+3. Decide one prevention change
+4. Record bounded action items

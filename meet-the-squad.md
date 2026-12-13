@@ -61,6 +61,69 @@ The coordinator and managed templates are Squad 2.0.0; `.mcp.json` pins the same
 package for `squad_state`. The repository has no new root Node application or
 global CLI installation requirement.
 
+## Always-loaded budget and on-demand references
+
+Byte measurements below use Git-style LF bytes, not token counts or timing
+claims. Raw working-tree bytes can be larger on a CRLF checkout for files under
+the repository's default `* text=auto`; the exact-byte coordinator and archive
+inputs have explicit LF attributes and retain the same raw bytes on LF and CRLF
+checkouts.
+
+| Surface | Regression ceiling (LF bytes) | Current (LF bytes) |
+|---|---:|---:|
+| Active/template coordinator core | 56,000 each | 54,167 / 54,185 |
+| Routing | 12,000 | 11,590 |
+| Governance | 5,000 | 4,609 |
+| Model policy | 8,000 | 7,195 |
+| Session-init reference | 8,000 | 7,184 |
+| Spawn reference | 10,000 | 8,953 |
+| Worktree reference | 8,000 | 7,553 |
+| Response-mode skill | 6,000 | 5,480 |
+| Decisions index | 2,000 | 958 |
+| Cold-start instruction closure | 107,000 | 106,731 |
+| Required default-dispatch closure (adds fixed config/team/registry data) | 117,000 | 116,134 |
+
+The cold-start instruction list is executable in
+`squad-governance.test.cjs`: active coordinator, routing, governance, model
+policy, session-init, spawn, and worktree references, plus the
+`.github/skills/coordinator-response-mode/SKILL.md` loaded by the core for the
+actual dispatch decision. The required default dispatch closure adds
+`.squad/config.json`, `.squad/team.md`, and `.squad/casting/registry.json`.
+Its 106,731-byte cold-start subtotal replaces the old 100,197-byte review
+measurement after restoring directive and preference triggers and adds the
+5,480-byte response-mode skill. Trigger-based references have individual
+regression caps in the test; the decisions index, task-specific charters and
+source files, runtime tool output, user-owned state, and inherited state remain
+outside this fixed-source metric because they are conditional or task state.
+
+Comparing the same eight instruction files in committed `HEAD` with the
+streamlined source gives 140,854 → 106,731 LF bytes (34,123 fewer, 24.23%).
+The coordinator alone is 89,260 → 54,167 LF bytes (35,093 fewer, 39.32%);
+the active and template copies remain behaviorally aligned. These measurements
+do not claim token or latency savings.
+
+The generated Team Capabilities block is unchanged (4,325 LF bytes,
+SHA-256 `854BB1AA44D1E9B3B193E6801648AB50E70A1F75CC8F2AFC5F863660689618F2`)
+and must be rerendered only through the safe SDK procedure. The original
+committed 28,350-byte LF decisions blob is preserved at
+`.squad/decisions/archive/2026-12-13-decisions.md` with SHA-256
+`7D4A2AFC7B4D0DD0B705D98B6E033B2D14A5F6FFAB467528B9597BE6AFEB3B32`;
+the 958-byte live index links to that archive. The current CRLF working-tree
+representations are 982 bytes for the index and 28,350 bytes for the LF-pinned
+archive.
+
+On upgrade, preserve:
+
+- the HEAD/EOF canaries, state-backend handshake, Waza casting repair, strict
+  reviewer lockout, and model-policy hooks in both coordinator copies;
+- the concrete references and their complete fixed-input budget/integrity
+  regressions, plus fresh LF and CRLF linked-worktree evidence;
+- the decisions index/archive split and original committed Git-LF byte identity;
+- one explicit `hydrafusion` availability probe per session/host, followed by
+  direct explicit `mai-code-2` delegation only after confirmed rejection of that
+  exact model ID; and
+- no routine history load, Scribe/logging/fan-out, or automatic retrospective.
+
 The 2.0.0 upgrade merged the managed coordinator, its template, the managed
 skills, and `.squad/templates/` while keeping the Waza overrides below. It
 rejected the upgrader's generic Coding Agent block in contributor instructions,

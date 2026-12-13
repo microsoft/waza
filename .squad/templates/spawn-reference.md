@@ -64,7 +64,10 @@ Standard spawn via `task` tool — used in CLI, or as fallback when `create_sess
 - **`description`**: `"{Name}: {brief task summary}"` (e.g., `"Runtime Engineer: Design REST API endpoints"`, `"Experience Engineer: Build login form"`) — this is what appears in the UI, so it MUST carry the agent's name and what they're doing
 - **`prompt`**: The full agent prompt (see below)
 
-**⚡ Inline the charter.** Before spawning, read the agent's `charter.md` (resolve from team root: `{team_root}/.squad/agents/{name}/charter.md`) and paste its contents directly into the spawn prompt. This eliminates a tool call from the agent's critical path. The agent still reads its own `history.md` and `decisions.md`.
+**Inline only task-relevant context.** Lightweight work may use a compact role
+summary. Standard work may inline the relevant charter span; do not load every
+charter. Read an agent's history or the shared ledger only when a named historical
+fact is needed for the task.
 
 **Background spawn (the default):** Use the template below with `mode: "background"`.
 
@@ -125,10 +128,9 @@ prompt: |
   note refs, or write mutable `.squad/` state files by hand. Static config (charters,
   team.md, routing.md, skills) remains on disk and may be read with normal file tools.
 
-  Read `agents/{name}/history.md` with `squad_state_read` when state tools are available; otherwise fall back to `.squad/agents/{name}/history.md`.
-  Read `decisions.md` with `squad_state_read` when state tools are available; otherwise fall back to `.squad/decisions.md`.
-  If .squad/identity/wisdom.md exists, read it before starting work.
-  If .squad/identity/now.md exists, read it at spawn time.
+  Load `agents/{name}/history.md`, `decisions.md`, or identity files only when
+  the coordinator identifies a concrete task-relevant fact in them. Prefer state
+  tools for non-local reads; ordinary work does not require these files.
   Check project skill directories (.squad/skills/, .github/skills/, .copilot/skills/, .claude/skills/, .agents/skills/) for any SKILL.md the coordinator attached to your prompt.
   Read any relevant SKILL.md files before working.
 
@@ -160,11 +162,9 @@ prompt: |
   ⚠️ POST-WORK BUDGET: Spend at most 20 tool calls on post-work steps below.
   If you are running low on context or have used 60+ tool calls on primary work,
   skip post-work entirely -- Scribe handles it independently.
-  1. APPEND learnings with `squad_state_append` to `agents/{name}/history.md`.
-     Include architecture decisions, patterns, user preferences, and key file paths.
-     Use `<literal CURRENT_DATETIME value from your prompt>` as the entry timestamp.
-     Substitute the actual CURRENT_DATETIME value; do not write placeholder text.
-  2. If you made a team-relevant decision, call `squad_decide`. If that tool is
+  1. Do not append routine history or logs. If a recurring/systemic lesson needs
+     preservation, state that recommendation explicitly.
+  2. If you made a team-relevant decision, use `memory.write` or `squad_decide`. If that tool is
      unavailable, use `squad_state_write` to `decisions/inbox/{name}-{brief-slug}.md`.
   3. If state tools are unavailable, skip post-work state persistence and report the
      backend/tool availability problem in your final summary.
