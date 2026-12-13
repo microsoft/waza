@@ -134,13 +134,23 @@ test('actual API/model/schema and container paths select production consumers; u
     assert.equal(selected.container, true, file);
     assert.equal(selected.go, true, file);
   }
-  for (const file of ['.github/workflows/web-ci.yml', '.github/scripts/pr-completeness.cjs', 'web/src/lib/strictJson.ts',
+  for (const file of ['.github/workflows/web-ci.yml', '.github/workflows/pr-feedback-reflection.yml',
+    '.github/scripts/pr-completeness.cjs', 'web/src/lib/strictJson.ts',
     '.github/scripts/go_ci_test.go', '.github/scripts/docker_ci_test.go', '.github/scripts/pr_completeness_test.go',
     '.github/scripts/go_offline_env.sh']) {
     assert.equal(Object.values(applicability([file])).every(Boolean), true, file);
   }
   assert.equal(applicability(['.squad/routing.md']).tools, true);
   for (const file of ['.github/scripts/waza-planning.cjs', '.github/scripts/waza-planning.test.cjs']) {
+    assert.equal(applicability([file]).tools, true, file);
+  }
+  for (const file of [
+    '.github/pr-feedback-taxonomy.json',
+    '.github/scripts/pr-feedback-reflection.cjs',
+    '.github/scripts/pr-feedback-reflection.test.cjs',
+    '.github/scripts/regression_proof.sh',
+    '.github/scripts/regression_proof_test.sh',
+  ]) {
     assert.equal(applicability([file]).tools, true, file);
   }
   assert.equal(applicability(['.github/scripts/waza-planner.cjs']).tools, false);
@@ -384,6 +394,19 @@ test('site completeness requires the standard browser report and test outcome', 
   assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, false);
   site.steps.tests.outcome = 'success';
   site.browser_reports.browser = browser('site assertion', 'failed');
+  assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, false);
+});
+
+test('tools completeness requires both reflection regression controls', () => {
+  for (const unit of ['linux', 'windows']) {
+    assert.equal(contracts.tools.units[unit].includes('tests'), true);
+    assert.equal(contracts.tools.units[unit].includes('regression_proof'), true);
+  }
+  const control = fixture(['.github/pr-feedback-taxonomy.json']);
+  const receipt = control.receipts.find((candidate) =>
+    candidate.family === 'tools' && candidate.unit === 'linux');
+  assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, true);
+  receipt.steps.regression_proof = { outcome: 'skipped', conclusion: 'skipped' };
   assert.equal(evaluate(control.plan, control.needs, control.receipts, control.current_pr).passed, false);
 });
 

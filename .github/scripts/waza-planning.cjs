@@ -228,13 +228,18 @@ function issueProblem(item, focus, seen) {
 }
 
 // An omitted release or priority means keep, the same as null; explicit values are still validated.
+// `keep` lists unchanged, reviewed issues by number so a full sweep fits the 10,240-byte safe-job input cap.
 function normalizePlan(plan) {
   if (!Array.isArray(plan?.issues)) return plan;
-  return { ...plan, issues: plan.issues.map(item => item && typeof item === 'object' ? {
+  if (plan.keep !== undefined && (!Array.isArray(plan.keep) || plan.keep.some(n => !positive(n)))) {
+    throw new Error('Invalid planning batch: keep must list issue numbers.');
+  }
+  const kept = (plan.keep ?? []).map(number => ({ number, release: null, priority: null, readiness: 'keep', verified: true }));
+  return { ...plan, issues: [...plan.issues.map(item => item && typeof item === 'object' ? {
     ...item,
     release: Object.hasOwn(item, 'release') ? item.release : null,
     priority: Object.hasOwn(item, 'priority') ? item.priority : null,
-  } : item) };
+  } : item), ...kept] };
 }
 
 function validatePlan(plan, focus) {
@@ -559,7 +564,18 @@ async function planRelease(github, context, proposal, enabled) {
     const prerequisites = members.filter(releasePrerequisite);
     const allReviewed = plan.complete === true && members.every(issue => plan.issues.some(item => item.number === issue.number && item.verified === true));
     const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->`;
-    const sameScope = Boolean(old?.body?.includes(scopeMarker));
+    // A member that left by closing as completed in this milestone is finished work, not a scope change.
+    const priorScope = /<!-- waza-release-scope:([\d,]*) -->/.exec(old?.body ?? '')?.[1]?.split(',').filter(Boolean).map(Number);
+    let sameScope = Boolean(priorScope) && members.every(issue => priorScope.includes(issue.number));
+    for (const n of sameScope ? priorScope.filter(n => !members.some(issue => issue.number === n)) : []) {
+      let left;
+      try {
+        ({ data: left } = await api.get({ ...REPO, issue_number: n }));
+      } catch (error) {
+        if (error.status !== 404 && error.status !== 410) throw error;
+      }
+      if (!(left?.state === 'closed' && left.state_reason === 'completed' && left.milestone?.number === milestone.number)) sameScope = false;
+    }
     const ready = allReviewed && !focus && members.length > 0 && eligible.length === members.length &&
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
     const prerequisiteLines = prerequisites.length ?
