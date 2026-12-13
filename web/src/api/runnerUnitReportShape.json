@@ -780,6 +780,11 @@
           "type": "int64"
         },
         {
+          "name": "result_sequence",
+          "type": "int64",
+          "omitempty": true
+        },
+        {
           "name": "tool_call_id",
           "type": "string",
           "omitempty": true
