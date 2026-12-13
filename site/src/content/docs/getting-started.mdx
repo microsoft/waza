@@ -45,7 +45,7 @@ waza --version
 
 ### 2. Install from Source
 
-Requires **Go 1.27.4 or later**, **Git LFS**, **Make**, **Node.js 22.23.4+ (22.x) or 24+ (recommended)**, and **npm 9.6.5+**. This shared development baseline also supports the docs site; engine compatibility alone does not establish tested execution. The source build generates the dashboard assets before embedding them in the binary:
+Prerequisites depend on the revision: current source/HEAD requires **Go 1.27.4 or later**, while the `v0.42.5` tag checked out below declares **Go 1.26.4** and therefore requires **Go 1.26.4 or later**. Both revisions require **Git LFS**, **Make**, **Node.js 22.23.4+ (22.x) or 24+ (recommended)**, and **npm 9.6.5+**. This shared development baseline also supports the docs site; engine compatibility alone does not establish tested execution. The source build generates the dashboard assets before embedding them in the binary:
 
 ```bash
 git clone --branch v0.42.5 https://github.com/microsoft/waza.git
