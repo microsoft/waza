@@ -17,10 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   knowledge fingerprinting, tests, workflow wiring, and release configuration.
   The existing documentation-assistant URL now explains how agents consume the
   generated LLM-readable corpus.
-- **Copilot runtime dependencies** — Go SDK to `2.0.10`; the committed bundled
-  CLI remains `1.0.114`. SDK 2.0.7 through 2.0.10 add optional APIs and
-  performance fixes; the only breaking change is to the experimental canvas
-  provider API, which waza does not use.
+- **Copilot runtime dependencies** — Go SDK to `2.0.10` and bundled CLI to `1.0.114` (#1311). The bundled CLI is unchanged; SDK 2.0.7 through 2.0.10 add optional APIs and performance fixes, and their only breaking change is to the experimental canvas provider API, which waza does not use.
 - **Dependencies** — OpenTelemetry Go core, SDK, and stdout trace exporter to
   `1.48.0`; `go-runewidth` to `0.0.32`; dashboard `vite` 8.4.2, `eslint`
   10.16.0, `typescript-eslint` 8.75.0, `globals` 17.15.0, and `lucide-react`
