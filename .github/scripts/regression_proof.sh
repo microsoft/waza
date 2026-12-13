@@ -145,18 +145,37 @@ for relative in "${head_symlinks[@]}"; do
     inconclusive "testdata symlink target is not a repository-relative path: $relative"
   link_parent=$(dirname "$relative")
   [ "$link_parent" = . ] || link_target="$link_parent/$link_target"
+  link_path_cursor=
+  link_components=()
+  IFS=/ read -r -a link_components <<< "$link_target"
+  for component in "${link_components[@]}"; do
+    case "$component" in
+      ''|.) ;;
+      ..)
+        if [ -n "$link_path_cursor" ]; then
+          if [[ "$link_path_cursor" == */* ]]; then
+            link_path_cursor=${link_path_cursor%/*}
+          else
+            link_path_cursor=
+          fi
+        fi
+        ;;
+      *)
+        if [ -n "$link_path_cursor" ]; then
+          link_path_cursor="$link_path_cursor/$component"
+        else
+          link_path_cursor=$component
+        fi
+        for symlink_path in "${head_symlinks[@]}"; do
+          if [ "$symlink_path" = "$link_path_cursor" ]; then
+            inconclusive "testdata symlink target traverses another symlink: $relative -> $link_path_cursor"
+          fi
+        done
+        ;;
+    esac
+  done
   resolved_target=$(normalize_repo_path "$link_target") ||
     inconclusive "testdata symlink target escapes the repository or cannot be resolved: $relative"
-  target_component=$resolved_target
-  while [ "$target_component" != . ]; do
-    for symlink_path in "${head_symlinks[@]}"; do
-      if [ "$symlink_path" = "$target_component" ]; then
-        inconclusive "testdata symlink target traverses another symlink: $relative -> $target_component"
-      fi
-    done
-    [[ "$target_component" == */* ]] || break
-    target_component=${target_component%/*}
-  done
   for symlink_path in "${head_symlinks[@]}"; do
     if [ "$resolved_target" = . ] ||
        [ "$symlink_path" = "$resolved_target" ] ||

@@ -415,6 +415,50 @@ git -C "$repo" commit -qm change
 expect 2 testdata-directory-target-child-symlink "$repo"
 grep -q 'testdata symlink target contains another symlink' "$scratch/out"
 
+# Reject a symlink component before collapsing a later `..` that changes its
+# filesystem destination.
+repo="$scratch/testdata-symlink-before-parent-collapse"
+new_repo "$repo"
+git -C "$repo" config core.symlinks true
+mkdir -p "$repo/shared-fixtures/nested"
+printf 'base\n' > "$repo/shared-fixtures/want.txt"
+printf 'nested\n' > "$repo/shared-fixtures/nested/placeholder.txt"
+rm -f "$repo/calc/testdata/want.txt"
+if ln -s shared-fixtures/nested "$repo/fixture-alias" 2>/dev/null &&
+   ln -s ../../fixture-alias/../want.txt "$repo/calc/testdata/want.txt" 2>/dev/null &&
+   [ -L "$repo/fixture-alias" ] && [ -L "$repo/calc/testdata/want.txt" ]; then
+  git -C "$repo" add -A && git -C "$repo" commit -qm "add parent-collapse fixture symlinks"
+else
+  git -C "$repo" add shared-fixtures/want.txt shared-fixtures/nested/placeholder.txt
+  git -C "$repo" update-index --force-remove calc/testdata/want.txt
+  target_blob=$(printf 'shared-fixtures/nested' | git -C "$repo" hash-object -w --stdin)
+  git -C "$repo" update-index --add --cacheinfo "120000,$target_blob,fixture-alias"
+  target_blob=$(printf '../../fixture-alias/../want.txt' | git -C "$repo" hash-object -w --stdin)
+  git -C "$repo" update-index --add --cacheinfo "120000,$target_blob,calc/testdata/want.txt"
+  git -C "$repo" commit -qm "add parent-collapse fixture symlinks"
+fi
+git -C "$repo" branch -f main HEAD
+printf 'changed\n' > "$repo/shared-fixtures/want.txt"
+cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestChangedFixtureAfterParentCollapse(t *testing.T) {
+	data, err := os.ReadFile("testdata/want.txt")
+	if err != nil || string(data) != "changed\n" {
+		t.Fatalf("read fixture: %q, %v", data, err)
+	}
+}
+EOF
+git -C "$repo" add shared-fixtures/want.txt calc/fix_test.go
+git -C "$repo" commit -qm change
+expect 2 testdata-symlink-before-parent-collapse "$repo"
+grep -q 'testdata symlink target traverses another symlink' "$scratch/out"
+
 # A pre-existing failure in the same changed file is not proof.
 repo="$scratch/samefile"
 new_repo "$repo"
