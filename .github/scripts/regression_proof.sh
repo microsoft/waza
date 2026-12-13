@@ -66,7 +66,7 @@ declare -A package_set=()
 declare -A test_names=()
 while IFS= read -r -d '' status && IFS= read -r -d '' relative; do
   case "$relative" in
-    *_test.go|testdata/*|*/testdata/*) ;;
+    *_test.go|testdata|*/testdata|testdata/*|*/testdata/*) ;;
     *) continue ;;
   esac
   if [ "$status" = D ]; then

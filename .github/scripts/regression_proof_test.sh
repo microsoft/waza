@@ -184,6 +184,42 @@ if grep -q 'TestNotSelected' "$scratch/out"; then
   exit 1
 fi
 
+# Direct root and package testdata symlinks are changed inputs too.
+repo="$scratch/testdata-symlink"
+new_repo "$repo"
+rm -rf "$repo/calc/testdata"
+mkdir -p "$repo/shared-fixtures"
+printf 'shared\n' > "$repo/shared-fixtures/want.txt"
+git -C "$repo" add -A && git -C "$repo" commit -qm "add shared fixture"
+git -C "$repo" branch -f main HEAD
+git -C "$repo" config core.symlinks true
+if ln -s shared-fixtures "$repo/testdata" 2>/dev/null &&
+   ln -s ../shared-fixtures "$repo/calc/testdata" 2>/dev/null &&
+   [ -L "$repo/testdata" ] && [ -L "$repo/calc/testdata" ]; then
+  cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestSharedFixtures(t *testing.T) {
+	for _, path := range []string{"testdata/want.txt", "../testdata/want.txt"} {
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != "shared\n" {
+			t.Fatalf("read %s: %q, %v", path, data, err)
+		}
+	}
+}
+EOF
+  commit_change "$repo"
+  expect 1 testdata-symlink "$repo"
+  grep -q '^NOT PROVEN:' "$scratch/out"
+else
+  printf 'skip testdata-symlink (symlinks unavailable)\n'
+fi
+
 # A pre-existing failure in the same changed file is not proof.
 repo="$scratch/samefile"
 new_repo "$repo"
