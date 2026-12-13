@@ -443,6 +443,12 @@ async function planRelease(github, context, proposal, enabled) {
         labels(issue).includes('agent:blocked') && !cleared.has(item.number)) {
       throw new Error(`Issue #${item.number} became agent:blocked during planning; rerun the planner.`);
     }
+    if (cleared.has(item.number)) {
+      for (const n of item.blocked_on) {
+        const { data: blocker } = await api.get({ ...REPO, issue_number: n });
+        if (blocker.state !== 'closed') throw new Error(`Blocker #${n} of #${item.number} reopened during planning; rerun the planner.`);
+      }
+    }
     let next = labels(issue);
     if (item.author_response && next.includes('needs-author-feedback')) {
       const history = await commentsFor(github, item.number);

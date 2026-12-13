@@ -561,6 +561,18 @@ test('a blocked patch candidate stays in backlog until its named blockers close 
     fullPlan([candidate(), keep(1231)], { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true),
   /#1167 became agent:blocked during planning; rerun the planner/);
   assert(!raced.writes.some(([verb, data]) => verb === 'update' && data.issue_number === 1167 && 'milestone' in data));
+  const reopened = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [
+    issue(1167, [...readyTags, 'release:backlog', 'agent:blocked']), issue(1231, ['type:feature', 'release:backlog'], { state: 'closed', state_reason: 'completed' })] });
+  const getIssue = reopened.github.rest.issues.get;
+  let blockerReads = 0;
+  reopened.github.rest.issues.get = async input => {
+    if (input.issue_number === 1231 && ++blockerReads === 2) reopened.issues.find(i => i.number === 1231).state = 'open';
+    return getIssue(input);
+  };
+  await assert.rejects(planRelease(reopened.github, context('schedule', {}),
+    fullPlan([candidate()], { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true),
+  /Blocker #1231 of #1167 reopened during planning; rerun the planner/);
+  assert(!reopened.writes.some(([verb, data]) => verb === 'update' && data.issue_number === 1167 && 'milestone' in data));
   const member = issue(1253, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone: structuredClone(milestone) });
   const swept = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [
     issue(1167, [...readyTags, 'release:backlog', 'agent:blocked']), issue(1231, ['type:feature', 'release:backlog']), member] });
