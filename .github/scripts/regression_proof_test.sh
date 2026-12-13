@@ -256,6 +256,42 @@ fi
 expect 2 testdata-symlink-new-target "$repo"
 grep -q 'testdata symlink target changed with the tests' "$scratch/out"
 
+# A new symlink below testdata cannot make its newly added target look like a
+# production regression when the base overlay cannot reproduce the target.
+repo="$scratch/testdata-nested-symlink-new-target"
+new_repo "$repo"
+git -C "$repo" branch -f main HEAD
+git -C "$repo" config core.symlinks true
+mkdir -p "$repo/shared-fixtures"
+printf 'shared\n' > "$repo/shared-fixtures/want.txt"
+rm -f "$repo/calc/testdata/want.txt"
+cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestNewNestedSharedFixture(t *testing.T) {
+	if _, err := os.ReadFile("testdata/want.txt"); err != nil {
+		t.Fatal(err)
+	}
+}
+EOF
+if ln -s ../../shared-fixtures/want.txt "$repo/calc/testdata/want.txt" 2>/dev/null &&
+   [ -L "$repo/calc/testdata/want.txt" ]; then
+  commit_change "$repo"
+else
+  git -C "$repo" add shared-fixtures/want.txt calc/fix_test.go
+  git -C "$repo" update-index --force-remove calc/testdata/want.txt
+  target_blob=$(printf '../../shared-fixtures/want.txt' | git -C "$repo" hash-object -w --stdin)
+  git -C "$repo" update-index --add --cacheinfo "120000,$target_blob,calc/testdata/want.txt"
+  git -C "$repo" commit -qm change
+fi
+expect 2 testdata-nested-symlink-new-target "$repo"
+grep -q 'testdata symlink target changed with the tests' "$scratch/out"
+
 # A pre-existing failure in the same changed file is not proof.
 repo="$scratch/samefile"
 new_repo "$repo"

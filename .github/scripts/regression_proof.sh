@@ -119,13 +119,13 @@ normalize_repo_path() {
   fi
 }
 
-# If a changed testdata symlink points at a fixture changed in the same commit,
-# the base overlay cannot faithfully reproduce that input without following
-# arbitrary paths. Refuse to claim proof instead of treating a missing fixture
-# as a regression.
+# If a changed testdata symlink, including one beneath the directory, points at
+# a fixture changed in the same commit, the base overlay cannot faithfully
+# reproduce that input without following arbitrary paths. Refuse to claim proof
+# instead of treating a missing fixture as a regression.
 for relative in "${changed[@]}"; do
   case "$relative" in
-    testdata|*/testdata) ;;
+    testdata|*/testdata|testdata/*|*/testdata/*) ;;
     *) continue ;;
   esac
   tree_entry=$(git -C "$root" --literal-pathspecs ls-tree HEAD -- "$relative") ||
