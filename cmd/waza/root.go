@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/microsoft/waza/cmd/waza/dev"
@@ -169,12 +170,19 @@ func commandOutcome(err error, code int, entered bool) string {
 	return usagetelemetry.CommandRuntimeError
 }
 
+// updateCheckExemptCommands lists commands whose subtree never starts the
+// automatic update check.
+var updateCheckExemptCommands = []string{
+	"update", "telemetry", "preflight", "compare-plan", "compare-assurance-plan",
+	"compare-collect", "assure", "runner", "interop", "aggregate", "replay",
+}
+
 func shouldRunUpdateCheck(cmd *cobra.Command, noUpdateCheck bool) bool {
 	if noUpdateCheck || os.Getenv("WAZA_NO_UPDATE_CHECK") != "" {
 		return false
 	}
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Name() == "update" || c.Name() == "telemetry" || c.Name() == "preflight" || c.Name() == "compare-plan" || c.Name() == "compare-assurance-plan" || c.Name() == "compare-collect" || c.Name() == "assure" || c.Name() == "runner" || c.Name() == "interop" || c.Name() == "aggregate" {
+		if slices.Contains(updateCheckExemptCommands, c.Name()) {
 			return false
 		}
 	}
