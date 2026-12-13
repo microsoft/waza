@@ -16,16 +16,23 @@ are built from the same content as the website; see the
 → [CI regression gates](site/src/content/docs/guides/ci-cd.mdx).
 Mock success checks the harness, not agent quality or live service safety.
 
-**Version boundary (December 8, 2026):** the latest published standalone CLI is
-`v0.42.4` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.4),
-tag `v0.42.4`). Scenario authoring, preflight, selected-file evidence,
+**Version boundary (December 10, 2026):** the latest published standalone CLI is
+`v0.42.5` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.5),
+tag `v0.42.5`). Scenario authoring, preflight, selected-file evidence,
 assurance profiles, controlled release policies, recorded reliability, and the
 opt-in dashboard Lab were introduced in `v0.39.0` and remain included.
 Install the published binary or run `waza update`; a source build is optional.
 Platform, explicit opt-in, evidence, and paid-call restrictions still apply. See the
 [feature/platform matrix](site/src/content/docs/reference/releases.mdx#feature-availability).
 
-**v0.42.4 restores provider-aware model defaults** for `waza adversarial`:
+**v0.42.5 corrects skill `compatibility` validation** in `waza check`: when
+present, the field must be a string of 1-500 decoded, untrimmed Unicode code
+points. Invalid values keep the existing advisory warning, not-ready state and
+exit behavior. Read the
+[v0.42.5 release notes](https://microsoft.github.io/waza/releases/v0-42-5/)
+and [changelog](CHANGELOG.md#0425---2026-12-10).
+
+**v0.42.4 restored provider-aware model defaults** for `waza adversarial`:
 explicit `--model`, then project `defaults.model`, then hosted `auto`, while a
 custom provider without a configured model remains unset. It also removes the
 retired Sonnet 4 model ID from active examples and defaults, and changes
@@ -145,21 +152,21 @@ Requires Go 1.26+, Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 2
 Note: due to the use of LFS artifacts you cannot install waza using `go install`. To install waza outside of a normal release, clone the repository:
 
 ```bash
-git clone --branch v0.42.4 https://github.com/microsoft/waza.git
+git clone --branch v0.42.5 https://github.com/microsoft/waza.git
 cd waza
 
 # ensure git LFS-based artifacts are available (for embedded copilot binaries)
 git lfs install
 git lfs pull
 
-make build VERSION=0.42.4
+make build VERSION=0.42.5
 ./waza <waza command line>
 ```
 
-The `v0.42.4` tag carries `0.42.4` in `version.txt` and `extension.yaml`,
+The `v0.42.5` tag carries `0.42.5` in `version.txt` and `extension.yaml`,
 unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.4` explicitly
+`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.5` explicitly
 when building this tag. Official release builds inject the version from the
 tag with linker flags. A locally stamped binary is not a verified release asset,
 and does not prove extension registry synchronization.
@@ -184,10 +191,12 @@ azd waza --help
 The extension has its own version and artifact history; a command prefix does
 not establish parity with standalone main. Check `azd waza --version` and
 `azd waza --help` before following examples. The registry currently lists
-through `0.42.4`, matching the
-[separately published v0.42.4 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.4).
+through `0.42.5`, matching the
+[separately published v0.42.5 extension](https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.5).
 The source URL above follows `main`.
-The v0.42.4 registry update is tracked in [release-sync PR #1262](https://github.com/microsoft/waza/pull/1262).
+The v0.42.5 registry update is tracked in [release-sync PR #1280](https://github.com/microsoft/waza/pull/1280).
+The previous v0.42.4 registry update is tracked in
+[release-sync PR #1262](https://github.com/microsoft/waza/pull/1262).
 The previous v0.42.3 registry update is tracked in
 [release-sync PR #1249](https://github.com/microsoft/waza/pull/1249).
 The previous v0.42.2 registry update is tracked in
@@ -200,7 +209,12 @@ The registry's six URLs and SHA-256 values match the published archives; this
 does not prove execution on all platforms. Publication and registry
 synchronization are separate gates; check the installed version.
 
-The [v0.42.4 hotfix release](site/src/content/docs/releases/v0-42-4.mdx),
+The [v0.42.5 patch release](site/src/content/docs/releases/v0-42-5.mdx),
+published December 10, 2026, records the `compatibility` validation fix, its
+publication evidence and its compatibility boundary. The
+[v0.42.5 repository blog post](docs/blog/v0.42.5-compatibility-validation.md)
+explains the change. The
+[v0.42.4 hotfix release](site/src/content/docs/releases/v0-42-4.mdx),
 published December 8, 2026, records the retired-model removal, provider-aware
 adversarial defaults and their compatibility boundaries. The
 [repository blog post](docs/blog/v0.42.4-hotfix.md) explains the upgrade
@@ -1148,7 +1162,8 @@ use the eval name; legacy outcomes without either use `waza`. Duplicate/empty
 task IDs and duplicate eval/skill/model suites receive deterministic
 `;occurrence=N` / `;suite=N` suffixes and an actionable warning. Keep authored
 IDs unique because filtering or reordering cannot promise identical fallback
-history. This v0.42.5 identity migration intentionally resets CI baselines
+history. This identity migration, unreleased after v0.42.5 and planned for
+v0.42.6, intentionally resets CI baselines
 once, including scenario classname history.
 
 Use `waza new` to scaffold skills and evaluations; there is no `waza generate`

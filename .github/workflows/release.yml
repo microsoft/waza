@@ -92,7 +92,8 @@ jobs:
     name: Release CLI
     needs: [setup-version, qualification, runner-reference]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Run 48617487472 saw ~3.7 minutes of work for 2.4 GB; allow slower transfers and reruns.
+    timeout-minutes: 30
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,18 +140,41 @@ jobs:
           done
           (cd artifacts && sha256sum "${expected[@]}") > artifacts/checksums.txt
           cp qualification-package/assurance.json qualification-package/assurance.mdx artifacts/
-          tar -czf artifacts/release-qualification-evidence.tar.gz -C qualification .
+          source_epoch="$(git log -1 --format=%ct "$GITHUB_SHA")"
+          bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qualification-evidence.tar.gz "$source_epoch"
           echo "Generated checksums:"
           cat artifacts/checksums.txt
 
       - name: Create or Update GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.setup-version.outputs.tag }}"
           bash .github/scripts/release_tag_check.sh "$TAG"
           upload_release_assets() {
-            gh release upload "$TAG" artifacts/* \
+            remote_assets="$(gh release view "$TAG" --repo "${{ github.repository }}" \
+              --json assets --jq '.assets[] | [.name, (.digest // "")] | @tsv')"
+            declare -A remote_digests=()
+            while IFS=$'\t' read -r name digest; do
+              [ -n "$name" ] || continue
+              remote_digests["$name"]="$digest"
+            done <<< "$remote_assets"
+
+            uploads=()
+            for asset in artifacts/*; do
+              test -f "$asset"
+              name="${asset##*/}"
+              digest="sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)"
+              if [ "${remote_digests[$name]-}" != "$digest" ]; then
+                uploads+=("$asset")
+              fi
+            done
+            if [ "${#uploads[@]}" -eq 0 ]; then
+              echo "All release assets already match; skipping upload."
+              return
+            fi
+            gh release upload "$TAG" "${uploads[@]}" \
               --repo "${{ github.repository }}" \
               --clobber
           }

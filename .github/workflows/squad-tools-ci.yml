@@ -64,7 +64,7 @@ jobs:
         id: tests
         env:
           SQUAD_SDK_READER: .git/squad-sdk-package/package/dist/casting/durable-registry.js
-        run: node --test .github/scripts/ralph-triage.test.cjs .github/scripts/squad-state.test.cjs .github/scripts/squad-casting.test.cjs .github/scripts/squad-triage.test.cjs .github/scripts/squad-governance.test.cjs .github/scripts/squad-worktree.test.cjs
+        run: node --test .github/scripts/ralph-triage.test.cjs .github/scripts/squad-state.test.cjs .github/scripts/squad-casting.test.cjs .github/scripts/squad-triage.test.cjs .github/scripts/squad-governance.test.cjs .github/scripts/squad-worktree.test.cjs .github/scripts/waza-planning.test.cjs
 
       - name: Capture PR completeness receipt
         if: always() && inputs.pr_completeness_plan != ''
