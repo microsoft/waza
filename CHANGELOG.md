@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.89.0; `actions/setup-node` to v7.2.0.
 - **OpenTelemetry stdout/file span output** — With OpenTelemetry Go 1.48, `--otel-exporter stdout` and `--otel-exporter file` write each span and event attribute as a single-entry object in the OpenTelemetry non-OTLP representation (for example `{"waza.turn.trial":3}`) instead of `{"Key":...,"Value":{"Type":...,"Value":...}}` (#1311). The upstream exporter's format has no stability guarantee; OTLP export is unchanged.
 
+### Fixed
+
+- `waza replay` and `waza replay --bisect` no longer start the automatic update
+  check, so both stay offline as documented. (#1269)
+
 ## [0.42.5] - 2026-12-10
 
 **Waza v0.42.5 patch release.** This entry covers changes merged to `main`
