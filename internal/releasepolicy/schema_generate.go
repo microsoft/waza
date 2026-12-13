@@ -87,7 +87,11 @@ func (g *generator) fields(typ reflect.Type) (document, []string) {
 	requiredNames := map[string]bool{}
 	for i := 0; i < typ.NumField(); i++ {
 		field := typ.Field(i)
-		if typ == reflect.TypeFor[models.RunResult]() && field.Name == "InfrastructureDiagnostic" {
+		if typ == reflect.TypeFor[models.RunResult]() &&
+			(field.Name == "InfrastructureDiagnostic" || field.Name == "PartialValidations") {
+			continue
+		}
+		if typ == reflect.TypeFor[models.CheckpointOutcome]() && field.Name == "PartialValidations" {
 			continue
 		}
 		tag := field.Tag.Get("json")

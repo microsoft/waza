@@ -69,6 +69,7 @@ performance against predefined test cases.`,
 	cmd.AddCommand(newCoverageCommand())
 	cmd.AddCommand(dev.NewCommand())
 	cmd.AddCommand(newGradeCommand())
+	cmd.AddCommand(newExportCommand())
 	cmd.AddCommand(newAssureCommand())
 	cmd.AddCommand(newMetadataCommand(cmd))
 	cmd.AddCommand(newCheckCommand())

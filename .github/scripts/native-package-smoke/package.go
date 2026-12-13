@@ -18,12 +18,12 @@ import (
 
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func fileSHA256(path string) (string, error) {
+func fileSHA256(path string) (digest string, resultErr error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer closeResource(f, &resultErr)
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
@@ -59,7 +59,7 @@ func verifyCLIArtifact(dir string, p platform, sourceSHA string) (string, string
 
 // verifyExtensionProvenance requires the packed archive to be listed with its
 // actual digest in release-provenance.txt for the exact source commit.
-func verifyExtensionProvenance(dir string, p platform, sourceSHA string) (string, string, error) {
+func verifyExtensionProvenance(dir string, p platform, sourceSHA string) (path, hash string, resultErr error) {
 	archive := filepath.Join(dir, extensionArchiveName(p))
 	digest, err := fileSHA256(archive)
 	if err != nil {
@@ -69,7 +69,7 @@ func verifyExtensionProvenance(dir string, p platform, sourceSHA string) (string
 	if err != nil {
 		return "", "", fmt.Errorf("missing extension provenance: %w", err)
 	}
-	defer provenance.Close()
+	defer closeResource(provenance, &resultErr)
 	scanner := bufio.NewScanner(provenance)
 	if !scanner.Scan() || scanner.Text() != "source_sha="+sourceSHA {
 		return "", "", fmt.Errorf("extension provenance is not bound to %s", sourceSHA)
@@ -134,7 +134,7 @@ func extractExtension(archive string, p platform, manifest []byte, version, dest
 	return path, nil
 }
 
-func readArchive(path string) (map[string]*archiveEntry, error) {
+func readArchive(path string) (result map[string]*archiveEntry, resultErr error) {
 	entries := map[string]*archiveEntry{}
 	add := func(name string, regular bool, executable bool, r io.Reader) error {
 		if !regular || name != filepath.Base(name) || strings.ContainsAny(name, `/\`) {
@@ -155,14 +155,14 @@ func readArchive(path string) (map[string]*archiveEntry, error) {
 		if err != nil {
 			return nil, err
 		}
-		defer reader.Close()
+		defer closeResource(reader, &resultErr)
 		for _, file := range reader.File {
 			rc, err := file.Open()
 			if err != nil {
 				return nil, err
 			}
 			err = add(file.Name, file.Mode().IsRegular(), file.Mode()&0o111 != 0, rc)
-			rc.Close()
+			closeResource(rc, &err)
 			if err != nil {
 				return nil, err
 			}
@@ -173,11 +173,12 @@ func readArchive(path string) (map[string]*archiveEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer closeResource(f, &resultErr)
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		return nil, err
 	}
+	defer closeResource(gz, &resultErr)
 	tr := tar.NewReader(gz)
 	for {
 		header, err := tr.Next()

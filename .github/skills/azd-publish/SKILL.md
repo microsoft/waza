@@ -179,5 +179,5 @@ If **no**:
 - The changelog format must follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 - Version numbering must follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The prep PR branch is `chore/prepare-v{VERSION}`; `release/v{VERSION}` is reserved for the registry-sync PR that `release.yml` pushes
-- Before qualification, verify that the manual candidate version in `.github/workflows/release-qualification.yml` matches the committed release metadata; the current manual path hard-codes `0.42.0` and must be updated and tested for a different version
+- Before qualification, verify that `version.txt` and `extension.yaml` agree; manual Release Qualification takes only `candidate_sha` and reads the candidate version from that commit's `version.txt`
 - After the PR is merged, follow [Releasing](../../../AGENTS.md#releasing) and `docs/RELEASE.md`: qualify the exact `main` SHA, then push the `vX.Y.Z` tag so `release.yml` publishes the CLI and extension

@@ -14,7 +14,7 @@ import (
 var goReceiptSteps = map[string][]string{
 	"lint":                 {"checkout", "lint_controls", "workflow_controls", "lint"},
 	"linux":                {"checkout", "verify_modules", "download", "node", "guard", "inventory", "web_build", "format", "vet", "ci_tests", "no_launch", "binary", "integration"},
-	"windows":              {"checkout", "verify_modules", "download", "node", "guard", "vet", "ci_tests", "shell_controls", "no_launch", "binary", "integration"},
+	"windows":              {"checkout", "verify_modules", "download", "node", "guard", "web_build", "vet", "ci_tests", "shell_controls", "no_launch", "binary", "integration"},
 	"native":               {"checkout", "discovery_controls", "guard", "native_tests", "coverage"},
 	"linux-remaining":      {"checkout", "verify_modules", "download", "guard", "web_dependencies", "discovery_controls", "remaining_tests", "coverage_sources", "no_launch", "coverage", "observation"},
 	"linux-coverage-merge": {"requirements", "checkout", "setup_go", "node", "sources", "download", "merge", "coverage"},
@@ -24,6 +24,9 @@ var goReceiptSteps = map[string][]string{
 func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...string) error {
 	ids := map[string]releaseStep{}
 	var receipt, upload *releaseStep
+	sourceCheckout := false
+	baselineHistory := false
+	lintContext := false
 	for i, step := range job.Steps {
 		if step.ID != "" {
 			if _, duplicate := ids[step.ID]; duplicate {
@@ -37,6 +40,27 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		if step.Name == "Upload PR completeness receipt" {
 			upload = &job.Steps[i]
 		}
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			sourceCheckout = step.With["fetch-depth"] == receiptCheckoutDepth(label)
+		}
+		if step.Name == "Prepare complexity guard history" &&
+			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" &&
+			strings.Contains(step.Run, `test -n "$WAZA_COMPLEXITY_BASE"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "main:refs/remotes/origin/main"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`) {
+			baselineHistory = true
+		}
+		if step.Name == "Verify configuration and run golangci-lint" &&
+			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" {
+			lintContext = true
+		}
+	}
+	if label == "lint" {
+		if !sourceCheckout || !baselineHistory || !lintContext {
+			return fmt.Errorf("%s must fetch full history and pass the authoritative complexity guard base", label)
+		}
+	} else if !sourceCheckout {
+		return fmt.Errorf("%s must fetch both merge parents", label)
 	}
 	for _, contract := range contracts {
 		for _, id := range goReceiptSteps[contract] {
@@ -54,7 +78,7 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		return fmt.Errorf("%s must record the tested checkout only for completeness callers", label)
 	}
 	if receipt == nil || upload == nil || job.Steps[len(job.Steps)-1].Name != upload.Name ||
-		receipt.ID != "receipt" || receipt.If != "always() && "+guard || !receipt.ContinueOnError ||
+		receipt.ID != "receipt" || receipt.If != "always() && "+guard || receipt.ContinueOnError ||
 		receipt.Env["WAZA_COMPLETENESS_STEPS"] != "${{ toJSON(steps) }}" ||
 		!strings.Contains(receipt.Run, `pr-completeness.cjs receipt \`+"\n"+`  "$receipt_dir/plan.json" go "`+unit+`"`) {
 		return fmt.Errorf("%s must capture its go/%s receipt after every step", label, unit)
@@ -63,6 +87,15 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		upload.With["name"] != "${{ steps.receipt.outputs.artifact_name }}" ||
 		upload.With["if-no-files-found"] != "error" {
 		return fmt.Errorf("%s must upload its exact receipt", label)
+	}
+	return checkGoReceiptStepInspection(receipt.Run, label, unit)
+}
+
+func checkGoReceiptStepInspection(run, label, unit string) error {
+	check := `pr-completeness.cjs check-steps \` + "\n" + `  "$receipt_dir/plan.json" go "` + unit + `"`
+	if !strings.Contains(run, check) ||
+		strings.Index(run, "pr-completeness.cjs check-steps") >= strings.Index(run, "pr-completeness.cjs receipt") {
+		return fmt.Errorf("%s must inspect required step outcomes before capturing its receipt", label)
 	}
 	return nil
 }
@@ -152,6 +185,13 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		old, replacement  string
 	}{
 		{old: "        id: lint_controls\n"},
+		{old: "          fetch-depth: 0\n\n      - name: Prepare complexity guard history", replacement: "          fetch-depth: 2\n\n      - name: Prepare complexity guard history"},
+		{old: "      - name: Prepare complexity guard history\n"},
+		{old: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}"},
+		{old: `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`},
+		{old: `git fetch --no-tags origin "main:refs/remotes/origin/main"`},
+		{old: `test -n "$WAZA_COMPLEXITY_BASE"`},
+		{old: "          fetch-depth: 2", replacement: "          fetch-depth: 0"},
 		{old: "        id: integration\n"},
 		{old: "        id: requirements\n"},
 		{native: true, old: "        id: discovery_controls\n"},
@@ -162,11 +202,13 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "      dashboard, documentation,", replacement: "      documentation,"},
 		{old: "if: ${{ always() && github.event_name == 'pull_request' && " + goValidationIf + " }}", replacement: "if: ${{ always() && github.event_name == 'pull_request' }}"},
 		{old: "    if: github.event_name == 'pull_request' && " + goValidationIf + "\n", replacement: "    if: github.event_name == 'pull_request'\n"},
-		{old: "        id: receipt\n        # A stale-base receipt failure must not fail this required check;\n        # admission still fails closed on the missing receipt.\n        continue-on-error: true\n", replacement: "        id: receipt\n"},
-		{native: true, old: "        continue-on-error: true\n"},
+		{old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
+		{native: true, old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
+		{remaining: true, old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
 		{remaining: true, old: "        id: remaining_tests\n"},
 		{old: "    uses: ./.github/workflows/docker-ci.yml\n    with:\n      pr_completeness_plan: ${{ needs.pr-scope.outputs.plan_artifact }}", replacement: "    uses: ./.github/workflows/docker-ci.yml"},
 		{old: `"$receipt_dir/plan.json" go "lint"`, replacement: `"$receipt_dir/plan.json" go "linux"`},
+		{old: "pr-completeness.cjs check-steps", replacement: "true # receipt step outcomes not inspected"},
 	} {
 		source := &goCI
 		if mutation.native {

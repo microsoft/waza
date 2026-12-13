@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/microsoft/waza/internal/jsonutil"
 	"github.com/microsoft/waza/schemas"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
@@ -163,6 +164,51 @@ description: This task is missing the required id field
 func TestValidateEvalBytes_Valid(t *testing.T) {
 	errs := ValidateEvalBytes([]byte(validEvalYAML))
 	require.Empty(t, errs, "valid eval should have no errors")
+}
+
+func TestEvalSchemaHasNoDuplicateKeys(t *testing.T) {
+	_, err := jsonutil.Parse([]byte(schemas.EvalSchemaJSON))
+	require.NoError(t, err)
+}
+
+func TestValidateEvalBytes_WorkspaceCapturePrecheck(t *testing.T) {
+	tests := []struct {
+		name        string
+		executor    string
+		fields      string
+		wantErrPath string
+	}{
+		{"omitted on mock", "mock", "", ""},
+		{"false on harbor", "harbor", "  workspace_capture_precheck: false\n", ""},
+		{"false with no capture", "mock", "  workspace_capture: none\n  workspace_capture_precheck: false\n", ""},
+		{"true with default capture", "copilot-sdk", "  workspace_capture_precheck: true\n", ""},
+		{"true with full capture", "copilot-sdk", "  workspace_capture: full\n  workspace_capture_precheck: true\n", ""},
+		{"true with reasoning", "copilot-sdk", "  reasoning_effort: high\n  judge_reasoning_effort: low\n  workspace_capture_precheck: true\n", ""},
+		{"true on mock", "mock", "  workspace_capture_precheck: true\n", "/config/executor"},
+		{"true on harbor", "harbor", "  workspace_capture_precheck: true\n", "/config/executor"},
+		{"true with no capture", "copilot-sdk", "  workspace_capture: none\n  workspace_capture_precheck: true\n", "/config/workspace_capture"},
+		{"string value", "copilot-sdk", "  workspace_capture_precheck: 'true'\n", "/config/workspace_capture_precheck"},
+		{"number value", "copilot-sdk", "  workspace_capture_precheck: 0\n", "/config/workspace_capture_precheck"},
+		{"null value", "copilot-sdk", "  workspace_capture_precheck: null\n", "/config/workspace_capture_precheck"},
+		{"sequence value", "copilot-sdk", "  workspace_capture_precheck: [true]\n", "/config/workspace_capture_precheck"},
+		{"reasoning on mock", "mock", "  reasoning_effort: high\n  workspace_capture_precheck: false\n", "/config/executor"},
+		{"judge reasoning on harbor", "harbor", "  judge_reasoning_effort: low\n  workspace_capture_precheck: false\n", "/config/executor"},
+	}
+	const executorLine = "  executor: mock\n"
+	require.Equal(t, 1, strings.Count(validEvalYAML, executorLine))
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			eval := strings.Replace(validEvalYAML, executorLine, "  executor: "+tc.executor+"\n"+tc.fields, 1)
+			require.Contains(t, eval, "  executor: "+tc.executor+"\n"+tc.fields)
+			errs := ValidateEvalBytes([]byte(eval))
+			if tc.wantErrPath == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1)
+			require.True(t, strings.HasPrefix(errs[0], tc.wantErrPath+": "), "%v", errs)
+		})
+	}
 }
 
 func TestValidateEvalBytes_GroupBy(t *testing.T) {

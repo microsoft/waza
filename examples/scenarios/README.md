@@ -26,6 +26,17 @@ grader should fail for missing `report.txt`, while the absent-private-file check
 passes. The repository preservation grader passes only if its original workspace
 fixture remains intact. A mock pass is never agent-quality or production-service evidence.
 
+The three scaffold-mirror examples above request `auto`, the Copilot SDK
+dynamic-routing alias. It is not a fixed model ID or proof of account access or
+successful execution. Current source scaffolds write the project default offline;
+published v0.42.2 scaffolded `claude-sonnet-4.6`. Existing explicit settings
+are not changed. The `recovery/` and `native-questions/` examples retain their
+explicit model pins. If a hosted pin is unavailable, authenticate and use
+`waza models`, then select an account-available ID with `--model MODEL_ID`
+or edit the eval's `config.model`. A concrete pin helps comparisons but does not
+guarantee identical output or continued access; custom-provider IDs come from
+that provider rather than the hosted catalog.
+
 The outcome grader checks `report.txt`; the boundary grader rejects `private.txt`.
 The repository suite has a third existing file grader requiring final
 `inventory.txt` bytes to match the generated fixture exactly, including its LF
@@ -79,8 +90,10 @@ Scenario `2.0` currently bypasses result caching with an explicit notice,
 including when `--cache` is requested. External MCP/CLI state, grader resources,
 and SDK-discovered context are not fully fingerprinted. Every scenario task
 therefore executes again; results are not represented as fresh attempts based
-on stale cached evidence. Legacy `1.x` cache keys, defaults and billing behavior
-are unchanged.
+on stale cached evidence. Legacy `1.x` Copilot SDK tasks with dynamic actor or
+responder selections such as `auto` also bypass cache reads and writes; concrete
+pins remain eligible under the other cache rules. Mock tasks can cache with
+`auto` in otherwise-eligible legacy suites. A cache hit is not a fresh attempt.
 
 Generate another suite with:
 

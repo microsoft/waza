@@ -75,7 +75,7 @@ func runDev(cmd *cobra.Command, args []string) error {
 	// Only load model from config when in copilot mode
 	if copilotMode {
 		if !cmd.Flags().Changed("model") && pcfg.Dev.Model != "" {
-			modelID = pcfg.Dev.Model
+			modelID = configuredDevModel(pcfg.Dev.Model)
 		}
 	}
 
@@ -618,4 +618,13 @@ func runScaffoldTriggers(cmd *cobra.Command, skillDir string) error {
 	_, _ = fmt.Fprintf(out, "   → %s\n", outPath)
 
 	return nil
+}
+
+// configuredDevModel leaves the model unset when a custom provider would
+// otherwise receive "auto", which is a Copilot model selection.
+func configuredDevModel(model string) string {
+	if model == projectconfig.DefaultModel && (os.Getenv("COPILOT_BASE_URL") != "" || os.Getenv("COPILOT_PROVIDER_BASE_URL") != "") {
+		return ""
+	}
+	return model
 }

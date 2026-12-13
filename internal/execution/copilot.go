@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
@@ -14,8 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	copilot "github.com/github/copilot-sdk/go"
-	"github.com/github/copilot-sdk/go/rpc"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/copilot-sdk/go/v2/rpc"
 	"gopkg.in/yaml.v3"
 
 	"github.com/microsoft/waza/internal/commandmock"
@@ -23,6 +24,7 @@ import (
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/utils"
+	"github.com/microsoft/waza/internal/workspace"
 )
 
 // errFirstEventTimeout is the cancellation cause used when a session produces no
@@ -146,10 +148,13 @@ type CopilotEngine struct {
 	startErr     error
 	authComplete atomic.Bool
 
-	workspacesMu  sync.Mutex
-	workspaces    []string      // workspaces to clean up at Shutdown
-	gitResources  []GitResource // git resources to clean up before workspace removal
-	keepWorkspace bool          // when true, skip workspace cleanup on shutdown
+	workspacesMu      sync.Mutex
+	workspaces        []string      // workspaces to clean up at Shutdown
+	gitResources      []GitResource // git resources to clean up before workspace removal
+	stagingWorkspaces map[string]struct{}
+	shuttingDown      bool
+	keepWorkspace     bool // when true, skip workspace cleanup on shutdown
+	cloneGitResources func(context.Context, []models.GitResource, string) ([]GitResource, error)
 
 	// Persistent sessions stay bound to the client generation that created
 	// them, even if later new sessions refresh to a replacement shared client.
@@ -180,8 +185,13 @@ type CopilotEngine struct {
 	diagnostics *diagnosticState
 }
 
+// customProviderName names the single BYOK connection built from the
+// COPILOT_* provider environment. SDK v2 resolves unqualified model IDs
+// through Inference.DefaultProvider, so session models stay unqualified.
+const customProviderName = "waza-custom"
+
 type customProviderConfig struct {
-	config *copilot.ProviderConfig
+	config *copilot.NamedProviderConfig
 	host   string
 	err    error
 }
@@ -190,12 +200,43 @@ func (p customProviderConfig) enabled() bool {
 	return p.config != nil && p.err == nil
 }
 
-func (p customProviderConfig) sessionConfig() *copilot.ProviderConfig {
+// session returns the session model selection and inference options. Without
+// a custom provider it carries only the reasoning effort, leaving the session
+// on the default Copilot API path.
+//
+// SDK v2 parses a "/" in a model selection as a provider qualifier, so a
+// custom-provider model name such as "anthropic/claude-sonnet-4" would name
+// an unknown provider. Such names are registered as a provider-local model
+// definition whose WireModel is the original name, and the session selects
+// it by its qualified ID; the provider still receives the configured name.
+func (p customProviderConfig) session(model, reasoningEffort string) (string, copilot.SessionInferenceOptions) {
+	inference := copilot.SessionInferenceOptions{ReasoningEffort: reasoningEffort}
 	if p.config == nil {
-		return nil
+		return model, inference
 	}
 	clone := *p.config
-	return &clone
+	defaultProvider := copilot.String(clone.Name)
+	inference.DefaultProvider = &defaultProvider
+	inference.Providers = []copilot.NamedProviderConfig{clone}
+	if !strings.Contains(model, "/") {
+		return model, inference
+	}
+	localID := strings.ReplaceAll(model, "/", customProviderModelSeparator)
+	inference.Models = []copilot.ProviderModelConfig{{ID: localID, Provider: clone.Name, WireModel: model}}
+	return clone.Name + "/" + localID, inference
+}
+
+// customProviderModelSeparator replaces "/" in provider-local model IDs,
+// which the SDK reserves for provider qualification.
+const customProviderModelSeparator = "__"
+
+// github returns the session GitHub options. A custom provider disables the
+// Copilot API catalog so inference cannot silently fall back to it.
+func (p customProviderConfig) github() copilot.SessionGitHubOptions {
+	if p.config == nil {
+		return copilot.SessionGitHubOptions{}
+	}
+	return copilot.SessionGitHubOptions{Capi: &copilot.CapiSessionOptions{Enabled: copilot.Bool(false)}}
 }
 
 func (p customProviderConfig) applyToUsage(usage *models.UsageStats) {
@@ -230,7 +271,7 @@ func providerFromEnv() customProviderConfig {
 	if err != nil {
 		return customProviderConfig{err: err}
 	}
-	p := &copilot.ProviderConfig{BaseURL: base}
+	p := &copilot.NamedProviderConfig{Name: customProviderName, BaseURL: base}
 	if v := envFirst("COPILOT_PROVIDER", "COPILOT_PROVIDER_TYPE"); v != "" {
 		p.Type = v
 	}
@@ -337,12 +378,12 @@ func NewCopilotEngineBuilder(defaultModelID string, options *CopilotEngineBuilde
 	} else {
 		copilotOptions := &copilot.ClientOptions{
 			// workspace is set at the session level, instead of at the client.
-			LogLevel: "error",
+			Observability: copilot.ClientObservabilityOptions{LogLevel: "error"},
+			Mode:          copilot.ModeCodingAgent,
 
-			// SDK v1.0.0 moved CLIArgs onto the Connection. AutoStart/AutoRestart
-			// are no longer configurable — the SDK starts on demand and restarts
-			// internally. We still call client.Start() explicitly in Initialize().
-			Connection: copilot.StdioConnection{Args: cliArgs},
+			// SDK v2 defaults to in-process hosting; keep the spawned stdio
+			// runtime. We still call client.Start() explicitly in Initialize().
+			Runtime: copilot.SpawnedStdioConnection{Args: cliArgs},
 		}
 		client = options.NewCopilotClient(copilotOptions)
 		ownsClient = true
@@ -472,7 +513,7 @@ func (e *CopilotEngine) Initialize(ctx context.Context) error {
 }
 
 // ListModels returns the available models from the Copilot backend.
-func (e *CopilotEngine) ListModels(ctx context.Context) ([]copilot.ModelInfo, error) {
+func (e *CopilotEngine) ListModels(ctx context.Context) ([]copilot.Model, error) {
 	return e.currentClient().ListModels(ctx)
 }
 
@@ -559,7 +600,7 @@ func validateReasoningEffort(ctx context.Context, client CopilotClient, modelID,
 		if model.ID != modelID {
 			continue
 		}
-		if !model.Capabilities.Supports.ReasoningEffort {
+		if supports := model.Capabilities.Supports; supports == nil || supports.ReasoningEffort == nil || !*supports.ReasoningEffort {
 			return fmt.Errorf("model %q does not support reasoning effort; omit reasoning_effort or select a supporting model with waza models", modelID)
 		}
 		if len(model.SupportedReasoningEfforts) == 0 {
@@ -614,19 +655,17 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 
 	// Reuse an existing workspace when WorkspaceDir is provided (follow-up prompts),
 	// otherwise create a fresh one from the request resources.
-	var workspaceDir string
-	if req.WorkspaceDir != "" {
-		workspaceDir = req.WorkspaceDir
-	} else {
-		workspaceDir, err = e.setupWorkspace(ctx, req.Resources, req.GitResources)
-		if err != nil {
-			return nil, err
-		}
+	workspaceDir, workspaceGitResources, err := e.workspaceForRequest(ctx, req)
+	if err != nil {
+		return nil, err
 	}
 
 	workingDir, err := ResolveWorkDir(workspaceDir, req.WorkDir)
 	if err != nil {
 		return nil, err
+	}
+	if response := e.precheckInitialWorkspace(ctx, req, workspaceDir, workspaceGitResources, modelID, start); response != nil {
+		return response, nil
 	}
 	commandMockSession, err := e.commandMockSession(workspaceDir, req)
 	if err != nil {
@@ -707,78 +746,93 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		skipAmbientRetrieval = copilot.Bool(true)
 		memory = &copilot.MemoryConfiguration{Enabled: false}
 	}
+	sessionModel, inference := e.provider.session(modelID, req.ReasoningEffort)
 
 	if req.SessionID == "" {
 		// Create session with updated API
-		session, err = client.CreateSession(ctx, &copilot.SessionConfig{
-			Model:           modelID,
-			ReasoningEffort: req.ReasoningEffort,
-			Tools:           req.Tools,
-
-			OnPermissionRequest: permRequestCallback,
-			OnUserInputRequest:  req.UserInput.Handler(),
-			AvailableTools:      availableTools,
-			Hooks:               sessionHooks,
-
-			SkillDirectories:                   skillDirs,
-			EnableSkills:                       enableSkills,
-			WorkingDirectory:                   workingDir,
-			SystemMessage:                      systemMessage,
-			Streaming:                          streamingPtr(req.Streaming),
-			MCPServers:                         req.MCPServers,
-			Provider:                           e.provider.sessionConfig(),
-			EnableConfigDiscovery:              enableAmbientDiscovery,
-			EnableFileHooks:                    enableAmbientDiscovery,
-			EnableOnDemandInstructionDiscovery: enableAmbientDiscovery,
-			SkipCustomInstructions:             skipAmbientRetrieval,
-			SkipEmbeddingRetrieval:             skipAmbientRetrieval,
-			EnableSessionStore:                 enableAmbientDiscovery,
-			EnableHostGitOperations:            enableAmbientDiscovery,
-			Memory:                             memory,
+		session, err = client.CreateSession(ctx, &copilot.CreateSessionOptions{
+			Model:     sessionModel,
+			Inference: inference,
+			GitHub:    e.provider.github(),
+			Tools: copilot.SessionToolOptions{
+				Definitions:    req.Tools,
+				AvailableTools: availableTools,
+			},
+			Permissions: copilot.SessionPermissionOptions{OnRequest: permRequestCallback},
+			Interaction: copilot.SessionInteractionOptions{OnUserInputRequest: req.UserInput.Handler()},
+			Hooks: copilot.SessionHookOptions{
+				Handlers:              sessionHooks,
+				EnableRepositoryHooks: enableAmbientDiscovery,
+			},
+			Skills:                copilot.SessionSkillOptions{Directories: skillDirs, Enabled: enableSkills},
+			WorkingDirectory:      workingDir,
+			SystemMessage:         systemMessage,
+			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming)},
+			MCP:                   copilot.SessionMCPOptions{Servers: req.MCPServers},
+			EnableConfigDiscovery: enableAmbientDiscovery,
+			Instructions: copilot.CreateSessionInstructionOptions{
+				OnDemandDiscovery:      enableAmbientDiscovery,
+				SkipCustomInstructions: skipAmbientRetrieval,
+			},
+			State: copilot.SessionStateOptions{
+				SkipEmbeddingRetrieval:  skipAmbientRetrieval,
+				EnableCrossSessionStore: enableAmbientDiscovery,
+				Memory:                  memory,
+			},
+			Git: copilot.SessionGitOptions{EnableHostGitOperations: enableAmbientDiscovery},
 		})
 
 		if err != nil {
 			if op := operationFrom(ctx); op != nil {
+				op.recordModelFailure(err, "", modelID, sessionModel, e.provider.enabled())
 				op.report(StageExecute, CodeCreate, "")
 				return nil, op.err()
 			}
-			return nil, fmt.Errorf("failed to create session: %w", err)
+			return nil, fmt.Errorf("failed to create session: %w",
+				addModelUnavailableHint(err, "", modelID, sessionModel, e.provider.enabled()))
 		}
 	} else {
-		session, err = client.ResumeSessionWithOptions(ctx, req.SessionID, &copilot.ResumeSessionConfig{
-			Model:           modelID,
-			ReasoningEffort: req.ReasoningEffort,
-			Tools:           req.Tools,
-
-			OnPermissionRequest: permRequestCallback,
-			OnUserInputRequest:  req.UserInput.Handler(),
-			AvailableTools:      availableTools,
-			Hooks:               sessionHooks,
-
+		session, err = client.ResumeSessionWithOptions(ctx, req.SessionID, &copilot.ResumeSessionOptions{
+			Model:     sessionModel,
+			Inference: inference,
+			GitHub:    e.provider.github(),
+			Tools: copilot.SessionToolOptions{
+				Definitions:    req.Tools,
+				AvailableTools: availableTools,
+			},
+			Permissions: copilot.SessionPermissionOptions{OnRequest: permRequestCallback},
+			Interaction: copilot.SessionInteractionOptions{OnUserInputRequest: req.UserInput.Handler()},
+			Hooks: copilot.SessionHookOptions{
+				Handlers:              sessionHooks,
+				EnableRepositoryHooks: enableAmbientDiscovery,
+			},
 			// these are the directory for the skill itself.
-			SkillDirectories:                   skillDirs,
-			EnableSkills:                       enableSkills,
-			WorkingDirectory:                   workingDir,
-			SystemMessage:                      systemMessage,
-			Streaming:                          streamingPtr(req.Streaming),
-			MCPServers:                         req.MCPServers,
-			Provider:                           e.provider.sessionConfig(),
-			EnableConfigDiscovery:              enableAmbientDiscovery,
-			EnableFileHooks:                    enableAmbientDiscovery,
-			EnableOnDemandInstructionDiscovery: enableAmbientDiscovery,
-			SkipCustomInstructions:             skipAmbientRetrieval,
-			SkipEmbeddingRetrieval:             skipAmbientRetrieval,
-			EnableSessionStore:                 enableAmbientDiscovery,
-			EnableHostGitOperations:            enableAmbientDiscovery,
-			Memory:                             memory,
+			Skills:                copilot.SessionSkillOptions{Directories: skillDirs, Enabled: enableSkills},
+			WorkingDirectory:      workingDir,
+			SystemMessage:         systemMessage,
+			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming)},
+			MCP:                   copilot.SessionMCPOptions{Servers: req.MCPServers},
+			EnableConfigDiscovery: enableAmbientDiscovery,
+			Instructions: copilot.SessionInstructionOptions{
+				OnDemandDiscovery:      enableAmbientDiscovery,
+				SkipCustomInstructions: skipAmbientRetrieval,
+			},
+			State: copilot.SessionStateOptions{
+				SkipEmbeddingRetrieval:  skipAmbientRetrieval,
+				EnableCrossSessionStore: enableAmbientDiscovery,
+				Memory:                  memory,
+			},
+			Git: copilot.SessionGitOptions{EnableHostGitOperations: enableAmbientDiscovery},
 		})
 
 		if err != nil {
 			if op := operationFrom(ctx); op != nil {
+				op.recordModelFailure(err, "", modelID, sessionModel, e.provider.enabled())
 				op.report(StageExecute, CodeResume, req.SessionID)
 				return nil, op.err()
 			}
-			return nil, fmt.Errorf("failed to resume session (%s): %w", req.SessionID, err)
+			return nil, fmt.Errorf("failed to resume session (%s): %w", req.SessionID,
+				addModelUnavailableHint(err, "", modelID, sessionModel, e.provider.enabled()))
 		}
 	}
 
@@ -925,12 +979,17 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	// When CancelOnSkillInvocation is set, derive a cancellable context so we
 	// can abort SendAndWait as soon as a skill invocation event arrives. This
 	// lets trigger tests terminate early once the skill fires, rather than
-	// waiting for the agent to finish its full turn.
+	// waiting for the agent to finish its full turn. CancelOnSkillName limits
+	// this to the target skill so an unrelated invocation cannot truncate it.
 	if req.CancelOnSkillInvocation {
 		var cancelSkill context.CancelFunc
 		ctx, cancelSkill = context.WithCancel(ctx)
 		cancelSkillCtx = cancelSkill
-		eventsCollector.SetOnSkillInvoked(func(_ SkillInvocation) {
+		cancelOnName := req.CancelOnSkillName
+		eventsCollector.SetOnSkillInvoked(func(si SkillInvocation) {
+			if cancelOnName != "" && !si.MatchesName(cancelOnName) {
+				return
+			}
 			canceledForSkill.Store(true)
 			cancelSkill()
 		})
@@ -940,6 +999,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	// session.shutdown events later during client.Stop(). The usage handler is
 	// stored in e.collectors so we can read final usage after shutdown.
 	var eventsMu sync.Mutex
+	var diagnosticEventMessage string
 	var responseEventID string
 	var responseEventSeen bool
 	turnEventsDrained := make(chan struct{})
@@ -954,6 +1014,12 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 	activity := ActivityObserverFrom(ctx)
 	actorStart := actorStartObserverFrom(ctx)
+	modelEventsActive := true
+	defer func() {
+		eventsMu.Lock()
+		modelEventsActive = false
+		eventsMu.Unlock()
+	}()
 	collectEvent := func(event copilot.SessionEvent) {
 		if activity != nil {
 			switch event.Type() {
@@ -965,6 +1031,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		}
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
+		if modelEventsActive {
+			recordObservedModel(ctx, event)
+		}
 		if actorStart != nil && event.Type() == copilot.SessionEventTypeAssistantTurnStart {
 			actorStart()
 		}
@@ -999,6 +1068,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				}
 			}
 			if event.Type() == copilot.SessionEventTypeSessionError {
+				eventsMu.Lock()
+				diagnosticEventMessage, _ = copilotevents.Message(event)
+				eventsMu.Unlock()
 				operationFrom(ctx).report(StageExecute, CodeSend, sessionID)
 				sendDiagnostic.Store(true)
 				event.Data = &copilot.SessionErrorData{Message: (&DiagnosticError{Diagnostic: ExecutionDiagnostic{Stage: StageExecute, Code: CodeSend}}).Error()}
@@ -1161,6 +1233,11 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			// errors that are returned inline, as part of the conversation, also come back
 			// in the returned error. Rather than having one of those fun functions that returns
 			// both an error and a result, I'll just put the error message in the ExecutionResponse.
+			eventsMu.Lock()
+			eventMessage := eventsCollector.ErrorMessage()
+			diagnosticMessage := diagnosticEventMessage
+			eventsMu.Unlock()
+			err = e.annotateModelSendFailure(ctx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
 			errMsg = err.Error()
 		}
 		if err != nil && e.diagnostics != nil {
@@ -1229,6 +1306,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		DurationMs:            duration.Milliseconds(),
 		ToolCalls:             toolCalls,
 		ErrorMsg:              errMsg,
+		ExecutionCause:        e.exposedExecutionCause(err),
 		Success:               err == nil && workspaceCaptureErr == nil,
 		ExecutionSucceeded:    err == nil,
 		WorkspaceDir:          workspaceDir,
@@ -1267,7 +1345,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		}
 		if resp.Success {
 			resp.Success = false
-			resp.ErrorMsg = fmt.Sprintf("tool policy violation: %d tool call(s) denied by .agent.md `tools:` policy", len(denials))
+			resp.ErrorMsg = ToolPolicyViolationMessage(len(denials))
 		}
 	}
 
@@ -1279,6 +1357,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 // error.
 func (e *CopilotEngine) Shutdown(ctx context.Context) error {
 	e.shutdownOnce.Do(func() {
+		e.workspacesMu.Lock()
+		e.shuttingDown = true
+		e.workspacesMu.Unlock()
 		e.cancelPendingStartup()
 		if e.diagnostics != nil {
 			e.shutdownErr = e.shutdownDiagnostic(ctx)
@@ -1303,8 +1384,8 @@ func (e *CopilotEngine) forceStopClient(client CopilotClient) {
 	if !e.ownsClient {
 		return
 	}
-	if force, ok := client.(interface{ ForceStop() }); ok {
-		force.ForceStop()
+	if _, err := forceStopClient(client); err != nil {
+		slog.Warn("copilot force stop failed")
 	}
 }
 
@@ -1674,37 +1755,200 @@ func (e *CopilotEngine) getSkillDirs(cwd string, req *ExecutionRequest) []string
 	return skillDirs
 }
 
-func (e *CopilotEngine) setupWorkspace(ctx context.Context, resources []ResourceFile, gitResources []models.GitResource) (string, error) {
+func (e *CopilotEngine) workspaceForRequest(ctx context.Context, req *ExecutionRequest) (string, []GitResource, error) {
+	if req.WorkspaceDir != "" {
+		return req.WorkspaceDir, nil, nil
+	}
+	return e.setupWorkspace(ctx, req.Resources, req.GitResources)
+}
+
+func (e *CopilotEngine) precheckInitialWorkspace(ctx context.Context, req *ExecutionRequest, workspaceDir string, resources []GitResource, modelID string, start time.Time) *ExecutionResponse {
+	if !req.WorkspaceCapturePrecheck || req.SkipWorkspaceCapture || req.SessionID != "" || req.WorkspaceDir != "" {
+		return nil
+	}
+	if captureErr := precheckWorkspaceFiles(workspaceDir, req.WorkspaceCapturePaths); captureErr != nil {
+		return e.precheckFailureResponse(ctx, workspaceDir, resources, modelID, start, captureErr)
+	}
+	return nil
+}
+
+func (e *CopilotEngine) setupWorkspace(ctx context.Context, resources []ResourceFile, gitResources []models.GitResource) (string, []GitResource, error) {
 	workspaceDir, err := os.MkdirTemp("", "waza-*")
 
 	if err != nil {
-		return "", fmt.Errorf("failed to create temp workspace: %w", err)
+		return "", nil, fmt.Errorf("failed to create temp workspace: %w", err)
 	}
 
-	e.workspacesMu.Lock()
-	e.workspaces = append(e.workspaces, workspaceDir)
-	e.workspacesMu.Unlock()
+	if err := e.beginWorkspaceStaging(workspaceDir); err != nil {
+		return "", nil, errors.Join(err, e.cleanupStagedWorkspace(ctx, workspaceDir, nil))
+	}
 
 	// Write resource files to workspace
 	if err := setupWorkspaceResources(workspaceDir, resources); err != nil {
-		return "", fmt.Errorf("failed to setup resources at workspace %s: %w", workspaceDir, err)
+		setupErr := fmt.Errorf("failed to setup resources at workspace %s: %w", workspaceDir, err)
+		return "", nil, errors.Join(setupErr, e.abortWorkspaceStaging(ctx, workspaceDir, nil))
 	}
 
 	// Materialize git resources (e.g. worktrees) into the workspace.
 	// These must be cleaned up BEFORE the workspace directory is removed
 	// at shutdown so `git worktree remove` can update bookkeeping in the
 	// source repository's .git/worktrees/.
-	gitRes, err := CloneGitResources(ctx, gitResources, workspaceDir)
-	if err != nil {
-		return "", fmt.Errorf("failed to materialize git resources at workspace %s: %w", workspaceDir, err)
+	cloneResources := e.cloneGitResources
+	if cloneResources == nil {
+		cloneResources = CloneGitResources
 	}
-	if len(gitRes) > 0 {
-		e.workspacesMu.Lock()
-		e.gitResources = append(e.gitResources, gitRes...)
-		e.workspacesMu.Unlock()
+	gitRes, err := cloneResources(ctx, gitResources, workspaceDir)
+	if err != nil {
+		setupErr := fmt.Errorf("failed to materialize git resources at workspace %s: %w", workspaceDir, err)
+		return "", nil, errors.Join(setupErr, e.abortWorkspaceStaging(ctx, workspaceDir, nil))
+	}
+	if err := e.finishWorkspaceStaging(ctx, workspaceDir, gitRes); err != nil {
+		return "", nil, err
 	}
 
-	return workspaceDir, nil
+	return workspaceDir, gitRes, nil
+}
+
+var errEngineShutdownDuringWorkspaceStaging = errors.New("engine shut down during workspace staging")
+
+func (e *CopilotEngine) finishWorkspaceStaging(ctx context.Context, workspaceDir string, resources []GitResource) error {
+	e.workspacesMu.Lock()
+	_, stagingOwned := e.stagingWorkspaces[workspaceDir]
+	delete(e.stagingWorkspaces, workspaceDir)
+	shuttingDown := e.shuttingDown
+	if stagingOwned && !shuttingDown {
+		e.workspaces = append(e.workspaces, workspaceDir)
+		e.gitResources = append(e.gitResources, resources...)
+	}
+	e.workspacesMu.Unlock()
+
+	if !stagingOwned {
+		return fmt.Errorf("workspace %q is not staging-owned", workspaceDir)
+	}
+	if !shuttingDown {
+		return nil
+	}
+
+	shutdownErr := fmt.Errorf("%w at workspace %q", errEngineShutdownDuringWorkspaceStaging, workspaceDir)
+	cleanupErr := e.cleanupStagedWorkspace(ctx, workspaceDir, resources)
+	if cleanupErr != nil {
+		return errors.Join(shutdownErr, fmt.Errorf("clean staged workspace: %w", cleanupErr))
+	}
+	return shutdownErr
+}
+
+func (e *CopilotEngine) beginWorkspaceStaging(workspaceDir string) error {
+	e.workspacesMu.Lock()
+	defer e.workspacesMu.Unlock()
+	if e.shuttingDown {
+		return fmt.Errorf("%w at workspace %q", errEngineShutdownDuringWorkspaceStaging, workspaceDir)
+	}
+	if e.stagingWorkspaces == nil {
+		e.stagingWorkspaces = make(map[string]struct{})
+	}
+	e.stagingWorkspaces[workspaceDir] = struct{}{}
+	return nil
+}
+
+func (e *CopilotEngine) abortWorkspaceStaging(ctx context.Context, workspaceDir string, resources []GitResource) error {
+	e.workspacesMu.Lock()
+	_, stagingOwned := e.stagingWorkspaces[workspaceDir]
+	delete(e.stagingWorkspaces, workspaceDir)
+	e.workspacesMu.Unlock()
+	if !stagingOwned {
+		return fmt.Errorf("workspace %q is not staging-owned", workspaceDir)
+	}
+	return e.cleanupStagedWorkspace(ctx, workspaceDir, resources)
+}
+
+func (e *CopilotEngine) cleanupStagedWorkspace(ctx context.Context, workspaceDir string, resources []GitResource) error {
+	cleanupCtx, cancel := cleanupContext(ctx, 30*time.Second)
+	defer cancel()
+
+	var cleanupErr error
+	for _, resource := range resources {
+		if err := resource.Cleanup(cleanupCtx); err != nil {
+			cleanupErr = errors.Join(cleanupErr, err)
+		}
+	}
+	if cleanupErr != nil {
+		return cleanupErr
+	}
+	if e.keepWorkspace {
+		fmt.Fprintf(os.Stderr, "Workspace preserved: %s\n", workspaceDir)
+		return nil
+	}
+	return os.RemoveAll(workspaceDir)
+}
+
+func (e *CopilotEngine) precheckFailureResponse(ctx context.Context, workspaceDir string, resources []GitResource, modelID string, start time.Time, captureErr error) *ExecutionResponse {
+	response := &ExecutionResponse{
+		ModelID:                        modelID,
+		DurationMs:                     time.Since(start).Milliseconds(),
+		ErrorMsg:                       captureErr.Error(),
+		WorkspaceDir:                   workspaceDir,
+		WorkspaceCaptureError:          captureErr.Error(),
+		WorkspaceCaptureCause:          captureErr,
+		WorkspaceCapturePrecheckFailed: true,
+	}
+	if err := e.cleanupPrecheckWorkspace(ctx, workspaceDir, resources); err != nil {
+		if errors.Is(err, errPrecheckWorkspaceAlreadyClaimed) {
+			response.ErrorMsg += "; staged workspace cleanup was already claimed; see workspace_dir"
+		} else {
+			response.ErrorMsg += "; staged workspace cleanup failed; see workspace_dir"
+		}
+		response.AdditionalInfrastructureFailure = true
+	}
+	return response
+}
+
+var errPrecheckWorkspaceAlreadyClaimed = errors.New("staged workspace cleanup was already claimed")
+
+func (e *CopilotEngine) cleanupPrecheckWorkspace(ctx context.Context, workspaceDir string, resources []GitResource) error {
+	e.workspacesMu.Lock()
+	workspaceClaimed := false
+	for i, registered := range e.workspaces {
+		if registered == workspaceDir {
+			e.workspaces = append(e.workspaces[:i], e.workspaces[i+1:]...)
+			workspaceClaimed = true
+			break
+		}
+	}
+	claimedResources := make([]GitResource, 0, len(resources))
+	for _, resource := range resources {
+		for i, registered := range e.gitResources {
+			if registered == resource {
+				e.gitResources = append(e.gitResources[:i], e.gitResources[i+1:]...)
+				claimedResources = append(claimedResources, resource)
+				break
+			}
+		}
+	}
+	e.workspacesMu.Unlock()
+
+	cleanupCtx, cancel := cleanupContext(ctx, 30*time.Second)
+	defer cancel()
+	var cleanupErr error
+	for _, resource := range claimedResources {
+		if err := resource.Cleanup(cleanupCtx); err != nil {
+			cleanupErr = errors.Join(cleanupErr, err)
+		}
+	}
+	if cleanupErr != nil {
+		if !workspaceClaimed {
+			return errors.Join(cleanupErr, errPrecheckWorkspaceAlreadyClaimed)
+		}
+		return cleanupErr
+	}
+	if !workspaceClaimed {
+		return errPrecheckWorkspaceAlreadyClaimed
+	}
+	if e.keepWorkspace {
+		fmt.Fprintf(os.Stderr, "Workspace preserved: %s\n", workspaceDir)
+	} else if err := os.RemoveAll(workspaceDir); err != nil {
+		return err
+	}
+	return nil
 }
 
 func joinStrings(parts []string) string {
@@ -1775,16 +2019,40 @@ func buildSkillSystemMessageChecked(skillDirs []string, skillName string, inject
 // ResolveAgentDefinition uses the same selection and SKILL.md precedence as
 // system-message injection, including nested directories and fallback names.
 func ResolveAgentDefinition(skillDirs []string, skillName string) (string, *skill.AgentFrontmatter, error) {
-	sd, err := findSkillDefinition(skillDirs, skillName)
+	return resolveAgentDefinition(skillDirs, skillName, runtimeDefinitionReader)
+}
+
+// ResolveAgentDefinitionOffline applies ResolveAgentDefinition precedence for
+// static inspection, but reads only regular definitions and reports any
+// unreadable SKILL.md instead of blocking or falling back to agent files.
+func ResolveAgentDefinitionOffline(skillDirs []string, skillName string) (string, *skill.AgentFrontmatter, error) {
+	return resolveAgentDefinition(skillDirs, skillName, offlineDefinitionReader)
+}
+
+func resolveAgentDefinition(skillDirs []string, skillName string, reader definitionReader) (string, *skill.AgentFrontmatter, error) {
+	sd, err := findSkillDefinitionWithReader(skillDirs, skillName, true, reader)
 	if err != nil || sd == nil || !skill.IsAgentFile(sd.Path) {
 		return "", nil, err
 	}
 	fm, _, err := skill.ParseAgentFrontmatter(sd.Content)
 	if err != nil {
-		return "", nil, fmt.Errorf("parsing agent %q: %w", sd.Path, err)
+		return "", nil, &AgentDefinitionParseError{Path: sd.Path, Err: err}
 	}
 	return sd.Path, fm, nil
 }
+
+// AgentDefinitionParseError reports malformed agent frontmatter. Err may quote
+// frontmatter values, so reports that must not disclose them should use Path.
+type AgentDefinitionParseError struct {
+	Path string
+	Err  error
+}
+
+func (e *AgentDefinitionParseError) Error() string {
+	return fmt.Sprintf("parsing agent %q: %v", e.Path, e.Err)
+}
+
+func (e *AgentDefinitionParseError) Unwrap() error { return e.Err }
 
 // ResolveSkillDefinitionPath returns the SKILL.md or agent file selected for
 // skillName with the same discovery used for system-message injection.
@@ -1807,52 +2075,42 @@ func findSkillDefinition(skillDirs []string, skillName string) (*skillDefinition
 	return findSkillDefinitionWithLogging(skillDirs, skillName, true)
 }
 
+// definitionReader reads a definition file. strictSkill reports every SKILL.md
+// read error other than absence instead of falling back to agent files.
+type definitionReader struct {
+	read        func(string) ([]byte, error)
+	strictSkill bool
+}
+
+var (
+	runtimeDefinitionReader = definitionReader{read: os.ReadFile}
+	offlineDefinitionReader = definitionReader{read: workspace.ReadSkillDefinition, strictSkill: true}
+)
+
 func findSkillDefinitionWithLogging(skillDirs []string, skillName string, logRaw bool) (*skillDefinition, error) {
+	return findSkillDefinitionWithReader(skillDirs, skillName, logRaw, runtimeDefinitionReader)
+}
+
+func findSkillDefinitionWithReader(skillDirs []string, skillName string, logRaw bool, reader definitionReader) (*skillDefinition, error) {
 	if skillName == "" {
 		return nil, nil
 	}
-	for _, dir := range skillDirs {
-		// Check direct SKILL.md in this directory
-		sd, err := loadSkillDefinitionWithLogging(dir, logRaw, skillName)
+	var found *skillDefinition
+	err := skill.WalkDirectories(skillDirs, func(dir string, _ bool) (skill.WalkAction, error) {
+		sd, err := loadSkillDefinitionWithReader(dir, logRaw, reader, skillName)
 		if err != nil {
-			return nil, err
+			return skill.WalkStop, err
 		}
 		if sd != nil {
 			if strings.EqualFold(sd.Name, skillName) {
-				return sd, nil
+				found = sd
+				return skill.WalkStop, nil
 			}
-			if !skill.IsAgentFile(sd.Path) {
-				continue
-			}
+			return skill.AfterDefinition(sd.Path), nil
 		}
-
-		// Walk one level of subdirectories to find nested skills
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			// Skip hidden dirs, node_modules, vendor
-			name := entry.Name()
-			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
-				continue
-			}
-			sd, err := loadSkillDefinitionWithLogging(filepath.Join(dir, name), logRaw, skillName)
-			if err != nil {
-				return nil, err
-			}
-			if sd != nil {
-				if strings.EqualFold(sd.Name, skillName) {
-					return sd, nil
-				}
-			}
-		}
-	}
-
-	return nil, nil
+		return skill.WalkContinue, nil
+	})
+	return found, err
 }
 
 // skillContextBlock prefixes the skill body with its absolute directory so
@@ -1916,10 +2174,13 @@ func buildInstructionSystemMessage(instructions []InstructionFile) string {
 	return sb.String()
 }
 
-func loadSkillDefinitionWithLogging(dir string, logRaw bool, selectedName ...string) (*skillDefinition, error) {
+func loadSkillDefinitionWithReader(dir string, logRaw bool, reader definitionReader, selectedName ...string) (*skillDefinition, error) {
 	// Try SKILL.md first (existing behavior)
 	skillPath := filepath.Join(dir, "SKILL.md")
-	data, err := os.ReadFile(skillPath)
+	data, err := reader.read(skillPath)
+	if err != nil && reader.strictSkill && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("reading skill %q: %w", skillPath, err)
+	}
 	if err == nil {
 		content := string(data)
 		name, desc := parseSkillFrontmatter(content)
@@ -1941,14 +2202,14 @@ func loadSkillDefinitionWithLogging(dir string, logRaw bool, selectedName ...str
 	for _, entry := range entries {
 		if !entry.IsDir() && skill.IsAgentFile(entry.Name()) {
 			agentPath := filepath.Join(dir, entry.Name())
-			agentData, readErr := os.ReadFile(agentPath)
+			agentData, readErr := reader.read(agentPath)
 			if readErr != nil {
 				return nil, fmt.Errorf("reading agent %q: %w", agentPath, readErr)
 			}
 			content := string(agentData)
 			fm, _, parseErr := skill.ParseAgentFrontmatter(content)
 			if parseErr != nil {
-				return nil, fmt.Errorf("parsing agent %q: %w", agentPath, parseErr)
+				return nil, &AgentDefinitionParseError{Path: agentPath, Err: parseErr}
 			}
 			name, desc := fm.Name, fm.Description
 			if name == "" {

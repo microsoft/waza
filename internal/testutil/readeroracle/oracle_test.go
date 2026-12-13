@@ -56,10 +56,17 @@ func TestDescribe(t *testing.T) {
 	require.False(t, wrapped.Deadline)
 	require.Len(t, wrapped.Causes, 1)
 	require.True(t, wrapped.Causes[0].Canceled)
-	joined := Describe(errors.Join(typeError, context.DeadlineExceeded))
+	joinedErr := errors.Join(typeError, context.DeadlineExceeded)
+	joined := Describe(joinedErr)
 	require.True(t, joined.Deadline)
 	require.False(t, joined.Canceled)
 	require.Len(t, joined.Causes, 2)
 	require.Equal(t, *Describe(typeError), joined.Causes[0])
 	require.Equal(t, *Describe(context.DeadlineExceeded), joined.Causes[1])
+
+	wrappedJoin := Describe(fmt.Errorf("reader: %w", joinedErr))
+	require.Len(t, wrappedJoin.Causes, 1)
+	require.Len(t, wrappedJoin.Causes[0].Causes, 2)
+	require.Equal(t, *Describe(typeError), wrappedJoin.Causes[0].Causes[0])
+	require.Equal(t, *Describe(context.DeadlineExceeded), wrappedJoin.Causes[0].Causes[1])
 }

@@ -1,14 +1,76 @@
 package orchestration
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/config"
+	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRequiredSkillDiscoverySelectsRuntimeAndOfflineReaders(t *testing.T) {
+	for _, filename := range []string{"SKILL.md", "reviewed.agent.md"} {
+		t.Run(filename, func(t *testing.T) {
+			dir := t.TempDir()
+			good := filepath.Join(dir, "good")
+			bad := filepath.Join(dir, "bad")
+			require.NoError(t, os.MkdirAll(good, 0o700))
+			require.NoError(t, os.MkdirAll(bad, 0o700))
+			content := []byte("---\nname: required\ndescription: Required definition\n---\nBody\n")
+			require.NoError(t, os.WriteFile(filepath.Join(good, filename), content, 0o600))
+			path := filepath.Join(bad, filename)
+			if filename == "SKILL.md" {
+				require.NoError(t, os.Mkdir(path, 0o700))
+			} else {
+				require.NoError(t, os.Mkdir(filepath.Join(bad, "directory"), 0o700))
+				symlinkRequiredDefinition(t, "directory", path)
+			}
+			parse := parseSkillName
+			if filename != "SKILL.md" {
+				parse = parseAgentName
+			}
+			_, err := parse(path)
+			var pathErr *os.PathError
+			require.ErrorAs(t, err, &pathErr, "runtime parsers must retain os.ReadFile errors")
+			spec := &models.EvalSpec{Config: models.Config{
+				SkillPaths: []string{good, bad}, RequiredSkills: []string{"required"},
+			}}
+			runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), nil)
+			warnings, err := os.CreateTemp(dir, "runtime-warnings")
+			require.NoError(t, err)
+			runtimeErr := func() error {
+				stderr := os.Stderr
+				os.Stderr = warnings
+				defer func() { os.Stderr = stderr }()
+				return runner.validateRequiredSkills()
+			}()
+			require.NoError(t, warnings.Close())
+			require.NoError(t, runtimeErr, "runtime discovery still warns and skips unreadable definitions")
+			warningBytes, err := os.ReadFile(warnings.Name())
+			require.NoError(t, err)
+			require.Contains(t, string(warningBytes), fmt.Sprintf("%q", path))
+			require.Contains(t, string(warningBytes), "not a regular file")
+			err = ValidateRequiredSkillConfiguration(spec, dir)
+			var readErr *definitionReadError
+			require.ErrorAs(t, err, &readErr)
+			require.Equal(t, path, readErr.path)
+			require.Contains(t, []string{
+				"assurance: input must be a regular file",
+				fmt.Sprintf("skill definition %q is not a regular file", path),
+			}, readErr.err.Error(), "offline admission must specifically reject the non-regular definition")
+
+			require.NoError(t, os.Remove(path))
+			require.NoError(t, os.WriteFile(path, []byte("---\nname: alternative\ndescription: Alternative definition\n---\nBody\n"), 0o600))
+			require.NoError(t, runner.validateRequiredSkills())
+			require.NoError(t, ValidateRequiredSkillConfiguration(spec, dir), "regular definition controls must pass both callers")
+		})
+	}
+}
 
 func TestDiscoverSkills(t *testing.T) {
 	// Create a temporary directory for testing
@@ -47,7 +109,7 @@ Another test skill.
 	// skill3 has no SKILL.md
 
 	t.Run("discovers all skills", func(t *testing.T) {
-		discovered, err := discoverSkills([]string{skill1Dir, skill2Dir, skill3Dir})
+		discovered, err := discoverSkills([]string{skill1Dir, skill2Dir, skill3Dir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 2)
 		assert.Contains(t, discovered, "test-skill-1")
@@ -58,14 +120,14 @@ Another test skill.
 
 	t.Run("handles non-existent directory", func(t *testing.T) {
 		nonExistentDir := filepath.Join(tmpDir, "does-not-exist")
-		discovered, err := discoverSkills([]string{skill1Dir, nonExistentDir})
+		discovered, err := discoverSkills([]string{skill1Dir, nonExistentDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "test-skill-1")
 	})
 
 	t.Run("handles empty directory list", func(t *testing.T) {
-		discovered, err := discoverSkills([]string{})
+		discovered, err := discoverSkills([]string{}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 0)
 	})
@@ -255,7 +317,7 @@ You are a security reviewer.
 	require.NoError(t, os.WriteFile(filepath.Join(agentDir, "security-reviewer.agent.md"), []byte(agentContent), 0644))
 
 	t.Run("discovers agent files", func(t *testing.T) {
-		discovered, err := discoverSkills([]string{agentDir})
+		discovered, err := discoverSkills([]string{agentDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "security-reviewer")
@@ -275,7 +337,7 @@ Skill body.
 		require.NoError(t, os.WriteFile(filepath.Join(bothDir, "SKILL.md"), []byte(skillContent), 0644))
 		require.NoError(t, os.WriteFile(filepath.Join(bothDir, "my.agent.md"), []byte(agentContent), 0644))
 
-		discovered, err := discoverSkills([]string{bothDir})
+		discovered, err := discoverSkills([]string{bothDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "skill-wins")
@@ -293,11 +355,82 @@ Body only.
 `
 		require.NoError(t, os.WriteFile(filepath.Join(noNameDir, "fallback.agent.md"), []byte(noNameContent), 0644))
 
-		discovered, err := discoverSkills([]string{noNameDir})
+		discovered, err := discoverSkills([]string{noNameDir}, nil)
 		require.NoError(t, err)
 		assert.Len(t, discovered, 1)
 		assert.Contains(t, discovered, "fallback")
 	})
+}
+
+func TestDiscoverSkillsStopsAfterMalformedAgent(t *testing.T) {
+	const valid = "---\nname: wanted\n---\nBody\n"
+	const malformed = "---\nname: [private-payload\n---\n"
+	for _, tc := range []struct {
+		name       string
+		files      []requiredDefinitionFixture
+		admitted   bool
+		lastRead   string
+		discovered string
+	}{
+		{
+			name:     "malformed first",
+			files:    []requiredDefinitionFixture{{"a.agent.md", malformed}, {"b.agent.md", valid}},
+			lastRead: "a.agent.md",
+		},
+		{
+			name: "valid first",
+			files: []requiredDefinitionFixture{
+				{"a.agent.md", valid},
+				{"b.agent.md", malformed},
+				{"c.agent.md", "---\nname: later\n---\nBody\n"},
+			},
+			admitted:   true,
+			lastRead:   "b.agent.md",
+			discovered: "wanted",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			collection := filepath.Join(root, "collection")
+			require.NoError(t, os.Mkdir(collection, 0o700))
+			for _, file := range tc.files {
+				require.NoError(t, os.WriteFile(filepath.Join(collection, file.path), []byte(file.content), 0o600))
+			}
+			var reads []string
+			var warnings []string
+			discovered, err := discoverSkillsWithReporter(
+				[]string{collection},
+				nil,
+				func(path string) ([]byte, error) {
+					reads = append(reads, filepath.Base(path))
+					return readSkillDefinition(path)
+				},
+				func(path string, _ error) {
+					warnings = append(warnings, filepath.Base(path))
+				},
+			)
+			require.NoError(t, err)
+			require.Equal(t, tc.lastRead, reads[len(reads)-1])
+			require.Len(t, warnings, 1)
+			require.Equal(t, tc.lastRead, warnings[0])
+			require.NotContains(t, reads, "c.agent.md")
+			if tc.discovered == "" {
+				require.Empty(t, discovered)
+			} else {
+				require.Contains(t, discovered, tc.discovered)
+			}
+
+			spec := &models.EvalSpec{Scenario: "inventory", Config: models.Config{
+				SkillPaths: []string{"collection"}, RequiredSkills: []string{"wanted"},
+			}}
+			err = ValidateRequiredSkillConfiguration(spec, root)
+			if tc.admitted {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "required skills not found")
+			}
+		})
+	}
 }
 
 func TestParseAgentName(t *testing.T) {

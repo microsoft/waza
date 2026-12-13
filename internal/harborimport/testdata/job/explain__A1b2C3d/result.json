@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "task_name": "explain",
+  "trial_name": "explain__A1b2C3d",
+  "trial_uri": "file:///redacted/jobs/fixture/explain__A1b2C3d",
+  "config": {
+    "agent": {"name": "claude-code", "model_name": "anthropic/claude-sonnet-4-5"},
+    "environment": {"type": "docker"},
+    "job_id": "0b5f6a3e-0000-4000-8000-000000001166"
+  },
+  "agent_info": {"name": "claude-code", "version": "2.0.0", "model_info": {"name": "claude-sonnet-4-5", "provider": "anthropic"}},
+  "agent_result": {"n_input_tokens": 380, "n_cache_tokens": 70, "n_output_tokens": 60, "cost_usd": 0.0042},
+  "verifier_result": {"rewards": {"explanation_file": 1.0, "aggregate": 1.0}},
+  "exception_info": null,
+  "started_at": "2026-12-02T12:00:00Z",
+  "agent_execution": {"started_at": "2026-12-02T12:00:10Z", "finished_at": "2026-12-02T12:00:14.500Z"},
+  "step_results": null
+}

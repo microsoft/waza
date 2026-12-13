@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -243,10 +244,10 @@ func TestRunCommandPreservesCancellationWhenSharedClientStopSucceeds(t *testing.
 			stopped := false
 			runSharedClientShutdownTimeout = 5 * time.Millisecond
 			shutdownSharedClientForRun = func(cleanupCtx context.Context) error {
-				switch tt.err {
-				case context.Canceled:
+				switch {
+				case errors.Is(tt.err, context.Canceled):
 					cancel()
-				case context.DeadlineExceeded:
+				case errors.Is(tt.err, context.DeadlineExceeded):
 					<-cleanupCtx.Done()
 				}
 				stopped = true

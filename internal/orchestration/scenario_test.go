@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/cache"
 	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/copilotevents"
@@ -324,6 +324,7 @@ func TestScenarioRequiredSkillsUseEnabledPaths(t *testing.T) {
 		scenario string
 		paths    []string
 		disabled []string
+		required string
 		wantErr  string
 	}{
 		{name: "enabled", scenario: "inventory", paths: []string{"skills/foo"}},
@@ -334,10 +335,18 @@ func TestScenarioRequiredSkillsUseEnabledPaths(t *testing.T) {
 		{name: "none-marker", scenario: "inventory", paths: []string{"none"}, wantErr: "no skill_directories"},
 		{name: "legacy-named-filter-preserved", paths: []string{"skills/foo"}, disabled: []string{"foo"}},
 		{name: "legacy-wildcard-preserved", paths: []string{"skills/foo"}, disabled: []string{"*"}},
+		{name: "parent-disabled-child-name", scenario: "inventory", paths: []string{"skills"}, disabled: []string{"foo"}, wantErr: "foo"},
+		{name: "parent-disabled-child-path", scenario: "inventory", paths: []string{"skills"}, disabled: []string{filepath.Join("skills", "foo")}, wantErr: "foo"},
+		{name: "parent-enabled-sibling", scenario: "inventory", paths: []string{"skills"}, disabled: []string{"foo"}, required: "bar"},
+		{name: "legacy-parent-disabled-child", paths: []string{"skills"}, disabled: []string{"foo"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			required := tt.required
+			if required == "" {
+				required = "foo"
+			}
 			spec := &models.EvalSpec{Scenario: tt.scenario, Config: models.Config{
-				SkillPaths: tt.paths, DisabledSkills: tt.disabled, RequiredSkills: []string{"foo"},
+				SkillPaths: tt.paths, DisabledSkills: tt.disabled, RequiredSkills: []string{required},
 			}}
 			runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), nil)
 			err := runner.validateRequiredSkills()

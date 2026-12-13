@@ -6,6 +6,369 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- Publish build-time `llms.txt` and `llms-full.txt` documentation feeds for AI
+  agents at the configured site base, with output and browser regression tests.
+
+### Changed
+
+- Remove the retired documentation chat assistant, its public/private transport,
+  knowledge fingerprinting, tests, workflow wiring, and release configuration.
+  The existing documentation-assistant URL now explains how agents consume the
+  generated LLM-readable corpus.
+
+## [0.42.5] - 2026-12-10
+
+**Waza v0.42.5 patch release.** This entry covers changes merged to `main`
+since published v0.42.4 (`7088089858b072cf6971e87c72bc6ca1ab641d17`) through
+`e02b37219e4395de2b97dd562132eb083f1a9428`, plus this release-metadata commit.
+Release tracking is [#1259](https://github.com/microsoft/waza/issues/1259).
+
+### Fixed
+
+- `waza check` now validates the optional skill `compatibility` field against
+  the Agent Skills specification: when present, it must be a string containing
+  1-500 decoded, untrimmed Unicode code points. Invalid values produce the
+  existing advisory warning and readiness behavior rather than a command exit
+  failure (#1252).
+
+### Compatibility
+
+- No schema version, telemetry counter, usage-accounting contract or web
+  behavior changed.
+
+## [0.42.4] - 2026-12-08
+
+**Waza v0.42.4 hotfix.** This entry covers changes merged to `main` since
+published v0.42.3 (`06377349c31c24f57139887308a288158eb309c9`) through
+`b93c19bda50a830d083c91284d41ff56272b1ff0` (#1260), plus this release-metadata
+commit. Qualification and publication evidence will be recorded after release.
+Release tracking is [#1255](https://github.com/microsoft/waza/issues/1255).
+
+### Fixed
+
+- `waza dev --copilot` now defaults to `auto` instead of the retired
+  `claude-sonnet-4-20250514`, and leaves the model unset for a custom provider
+  (#1251).
+- `waza adversarial` now resolves models in this order: explicit `--model`,
+  explicit project `defaults.model`, hosted Copilot `auto`; with a custom
+  provider and no configured model, the synthesized spec leaves the model
+  unset. This carries forward the external contribution in #1242 while
+  preserving provider-aware defaults. Shipped examples, schemas and active
+  documentation no longer recommend the retired model, and an executable guard
+  retains only intentional changelog-history and pricing-test references
+  (release tracking: [#1255](https://github.com/microsoft/waza/issues/1255)).
+
+### Compatibility
+
+- No schema version, telemetry counter or usage-accounting contract changed.
+  Saved adversarial evidence now records the resolved requested model instead
+  of the retired hard-coded value; custom-provider runs may record no requested
+  model. Live SDK-observed model evidence remains unchanged.
+
+## [0.42.3] - 2026-12-08
+
+Published December 8, 2026 from qualified tag commit `06377349c31c24f57139887308a288158eb309c9`.
+Candidate qualification run [47938054774](https://github.com/microsoft/waza/actions/runs/47938054774)
+succeeded. An earlier attempt,
+[run 47929825924](https://github.com/microsoft/waza/actions/runs/47929825924),
+failed only at the offline attestation trusted-root pin check because GitHub's
+Sigstore trusted root had rotated, adding a Fulcio CA and TSA that chain to the
+same root without removing entries; the pinned root was refreshed after review,
+and the check was not weakened. Tag-triggered publication run
+[47946632775](https://github.com/microsoft/waza/actions/runs/47946632775)
+qualified the tag again and succeeded on its first attempt, publishing the
+standalone release, runner image and azd extension.
+[Release-sync PR #1249](https://github.com/microsoft/waza/pull/1249) carried the
+verified generated `registry.json` update; after a follow-up commit aligned the
+registry guidance and release tests, it was squash-merged to `main` as
+[`df8f5a0a`](https://github.com/microsoft/waza/commit/df8f5a0a63275a5794c4500926045d59e6e3080f).
+Pages [run 47955800122](https://github.com/microsoft/waza/actions/runs/47955800122)
+deployed the site from the tagged source. Report-only native smoke of the
+published bytes passed for all six standalone CLI platforms and for the azd
+extension on linux/amd64, darwin/arm64 and windows/amd64; it does not establish
+execution for extension platforms that were not smoked.
+This entry covers changes merged to `main` since published v0.42.2
+(`0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`) through the release-metadata
+commit `06377349c31c24f57139887308a288158eb309c9` (#1247). See the
+[release article](site/src/content/docs/releases/v0-42-3.mdx) and
+[download reference](site/src/content/docs/reference/releases.mdx) for scope,
+registry status and verification caveats. Standalone publication does not
+itself establish native execution, authenticated validation, azd extension
+publication or registry synchronization. The published v0.42.3 binaries have no
+recorded authenticated evaluation. Release tracking remains in
+[#1198](https://github.com/microsoft/waza/issues/1198).
+
+### Added
+
+- **Harbor integration** — `waza export harbor <eval.yaml>` compiles
+  single-turn tasks, fixtures and skills into a self-contained Harbor dataset
+  verified in-container by a static Linux waza (`waza grade harbor`).
+  Filesystem graders produce rewards; other graders are deferred and preserved
+  in versioned `waza-export.json` metadata (#1178). `waza results import harbor
+  <job-dir>` converts Harbor verifier rewards and supported ATIF trajectories
+  into waza results JSON for the dashboard, `waza compare` and baselines;
+  unsupported graders make the run an error unless `--skip-unsupported` records
+  them as skipped (#1180). `waza run --engine harbor` (or
+  `config.executor: harbor`) runs one exported dataset as a Harbor job and
+  imports its evidence with the original eval's graders. It requires the
+  optional `harbor` CLI and a sandbox such as Docker; Windows and macOS also
+  need `--verifier-binary` pointing to a static Linux waza from the same
+  revision (#1181). See the Harbor integration guide (#1182) and the ATIF
+  trajectory fidelity assessment (#1177). Export is a task-format conversion,
+  not identical Copilot SDK prompt injection, and filesystem rewards alone are
+  not a complete waza verdict.
+- **Opt-in workspace capture precheck** — `config.workspace_capture_precheck:
+  true` (default `false`; `copilot-sdk` only and incompatible with
+  `workspace_capture: none`) checks the staged initial workspace against the
+  existing capture limits before the actor session is created. A failure is
+  reported as a workspace-capture failure and `waza run` exits 2 without
+  creating that task's actor session. Opt-in runs bypass result-cache reads and
+  writes; resumed and follow-up sessions are not checked, and passing does not
+  guarantee post-turn capture. Preflight reports `workspace.capture_precheck`
+  as unresolved (#1168, #1243).
+- **Observed model usage in product telemetry** — When product usage telemetry
+  is enabled (released builds on developer machines; never in CI), events
+  include allowlisted live SDK-observed model names and their role (actor,
+  judge, responder or other). Custom model identifiers are reduced to `other`,
+  and configured models alone are not recorded as usage. Model events require
+  collector schema 1.1 support before they appear in analytics (#1171).
+
+### Changed
+
+- **Default model is `auto`** — Fresh `waza init` projects and Copilot SDK
+  evaluations with no configured model now use the SDK's `auto` routing alias
+  instead of `claude-sonnet-4.6`; the interactive init prompt accepts any model
+  ID. Explicit model settings, including explicit empty or null project models
+  and custom-provider configurations without a model, are preserved. `auto`
+  requests dynamic selection, not a fixed model or entitlement. Copilot SDK
+  tasks with a dynamic actor or responder model bypass result-cache reads and
+  writes, and saved `config.model_id` records the requested selection, not the
+  concrete model that ran (#1211, #1238).
+- **Copilot runtime dependencies** — Go SDK to `2.0.6` and bundled CLI to `1.0.114` (#1229). The bundled CLI is unchanged; SDK 2.0.2 through 2.0.6 add only optional Go APIs and keep protocol 4 negotiation.
+- **Dependencies** — Go: azd `1.40.0`, `klauspost/compress` `1.20.5`,
+  `go-securesystemslib` `0.11.1` and `sigstore/protobuf-specs` `0.5.2`.
+  Dashboard: `lucide-react` `1.86.0`, `vite` `8.4.1` and
+  `@vitejs/plugin-react` `6.3.1`. Site: `astro` `7.4.14`,
+  `@astrojs/starlight` `0.43.2` and `sharp` `0.35.6`. Workflows:
+  `actions/setup-go` `7.1.0` and `Azure/setup-azd` `2.4.1` (#1176, #1229).
+
+### Fixed
+
+- **Required skills in parent directories** — `config.required_skills`
+  admission in `waza run`, offline preflight and Harbor export now accepts a
+  `skill_directories` entry that is a collection of immediate child skill
+  directories, not only a direct skill. Relative paths resolve from the eval
+  YAML's directory, names match case-insensitively, and grandchildren are not
+  searched. Harbor admits only `SKILL.md`-backed directories that the exporter
+  stages. Admission remains eval-level and does not prove that a task can
+  access or invoke the skill (#1179, #1234).
+- **Health endpoint version** — `GET /api/health` on `waza serve` reports the
+  running CLI version (the raw `waza --version` value, or `dev` when none is
+  supplied) instead of a stale hard-coded `0.4.0-alpha.1` (#1210, #1233).
+- **Model-unavailable recovery** — Recognized model-unavailable Copilot SDK
+  errors keep the original SDK cause and add a recovery hint: list available
+  models with `waza models` (or check a custom provider's model IDs), then pass
+  `--model` or update `defaults.model`, `config.model`, an explicit prompt
+  grader model or `inputs.responder.model`. These remain errors; `waza run`
+  exits 2 (#1211, #1238).
+- **Session-log and inline-script cleanup failures** — `--session-log` write or
+  close failures print a stderr warning for each affected log without changing
+  the run's exit status or results. Inline script graders write through the
+  created file handle and warn when the temporary script cannot be removed
+  (#1209). Wrapped errors elsewhere now preserve their causes (#1208).
+
+### CI and release maintenance
+
+These changes affect contributors and the release process, not the installed
+CLI:
+
+- Go lint covers the full tree with a shrink-only cyclomatic-complexity
+  baseline, after a new-code lint pilot and removal or explanation of lint
+  suppressions (#1199, #1201, #1203, #1204, #1222). Workflow and
+  generated-file safeguards are enforced in CI (#1191).
+- Linux remaining-shard and Windows Go jobs that run `cmd/waza` tests build
+  genuine dashboard assets instead of placeholder embeds (#1233).
+- Release materials and checks (#1240): PR-completeness keeps selecting Site
+  validation for caption-only changes, every receipt writer prechecks its
+  required steps, the Go-backed Playwright fixtures and release-media
+  screenshot smoke run behind the rejecting Copilot runtime guard, and the
+  release-media and beginner-deck procedures are documented. A beginner Waza
+  deck and its generator live under `.docs/` (#1230). A static TypeScript
+  runtime-guard checker was deferred to v0.43.0 (#1246).
+
+## [0.42.2] - 2026-12-02
+
+Published December 2, 2026 from qualified tag commit `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`.
+Candidate qualification run [46764254715](https://github.com/microsoft/waza/actions/runs/46764254715)
+succeeded; tag-triggered publication run
+[46772608601](https://github.com/microsoft/waza/actions/runs/46772608601)
+qualified the tag again and succeeded on its first attempt, publishing the
+standalone release, runner image and azd extension.
+[Release-sync PR #1172](https://github.com/microsoft/waza/pull/1172) carried the
+verified generated `registry.json` update; after follow-up commits aligned the
+registry guidance and release test, it was squash-merged to `main` as
+[`5d6bd9cd`](https://github.com/microsoft/waza/commit/5d6bd9cd143b33109bae7131d569f9a86c22b149).
+Pages [run 46780429663](https://github.com/microsoft/waza/actions/runs/46780429663)
+deployed the site from the tagged source. Report-only native smoke of the
+published bytes passed for all six standalone CLI platforms and for the azd
+extension on linux/amd64, darwin/arm64 and windows/amd64; it does not establish
+execution for extension platforms that were not smoked.
+This entry covers the v0.42.2 patch scope, including the responder changes in
+#1155, merged through `main` commit `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f`, compared with published
+v0.42.1 (`9375fbd6e56d723da9a23adc1a67a20a99ba06b0`). See the
+[release article](site/src/content/docs/releases/v0-42-2.mdx) and
+[download reference](site/src/content/docs/reference/releases.mdx) for scope,
+registry status and verification caveats. Standalone publication does not
+itself establish native execution, authenticated validation, azd extension
+publication or registry synchronization. Release tracking remains in
+[#1140](https://github.com/microsoft/waza/issues/1140).
+
+### Added
+
+- Completed grader results preceding an operational grading error are retained
+  as unscored `partial_validations` in results `1.9`, including checkpoint
+  errors. The run remains an error; incomplete results are not scored (#1151).
+- `waza.responder.decision_calls` span event and `responder decision call
+  rejected` log warning for responder turns with rejected or duplicate decision
+  calls. They record only each call's response index, tool, outcome category,
+  and answer length; never answer text or call or turn IDs (#1155).
+
+### Changed
+
+- Adaptive responder sessions expose only the three decision tools
+  (`responder_reply`, `responder_stop`, `responder_abstain`); built-in and
+  other tools are denied (#1155). In bounded Windows runs of the #1123 fixture,
+  the responder issued empty `responder_reply` calls only when other tools were
+  offered; this is evidence on one fixture and model, not a confirmed root cause
+  of every reported empty-answer failure (related to #1123). Rejected decision
+  calls still fail the run, even when a stop or valid reply follows. Denied tool
+  attempts also fail the run even if a decision is recorded, retaining any
+  reported execution or cleanup failure. `responder_stop` requires an explicit
+  empty object (`{}`); missing, null, non-object and nonempty arguments are
+  rejected as malformed. Before publication, as verification of the merged
+  source `0d704971cf3eb0bd9d9092bf1f5067dbc4b9ca3f` (completed at about
+  23:00 UTC on December 1, 2026), exactly three sequential paid runs of the unmodified #1123 fixture, with no
+  retries, each recorded a clean responder that stopped after one follow-up,
+  with zero rejected decision calls and zero task errors. The fixture's
+  original `text` grader (`contains_cs: BLUE`) failed in all three runs because
+  the actor answered `Blue.`, so each run exited 1. Each run also logged one
+  `Session not found` final-usage warning and used the session-event usage
+  fallback. This is pre-publication source verification, not an evaluation of
+  the published binaries, which have no recorded authenticated evaluation. This
+  is a bounded, partial mitigation: it is not a full fixture
+  pass or a proven root cause, and #1123 remains open
+  ([evidence](https://github.com/microsoft/waza/issues/1123#issuecomment-7328647527)).
+- Opt-in OpenTelemetry traces use observed actor-turn boundaries and
+  `waza.usage` events with explicit scope, state and provider rather than
+  synthesized model-call spans. This changes the trace shape but not saved
+  evaluation billing or dashboard billing (#1145).
+- Dashboard development dependencies update `typescript-eslint` to address the
+  `minimatch` advisory and `cross-spawn` to 7.1.2 (#1147, #1160).
+- Deterministic SDK-runtime regression coverage exercises responder decision
+  rejection (#1150).
+- The v0.42.1 publication record adds bounded post-publication SDK v2 evidence
+  for Windows amd64, macOS arm64 and containerized Linux amd64, including the
+  Linux resume-event limitation (#1154). This does not verify v0.42.2.
+- Release tooling adds a native smoke workflow for published assets and a
+  policy-restricted registry-sync handoff (#1141, #1156).
+
+### Fixed
+
+- Trigger probes report failed execution responses and cancel early only for
+  the identified target skill; unidentified invocations remain incomplete
+  evidence (#1144).
+- Free-form tool arguments no longer appear in projection warning logs (#1149).
+- On Linux, mitigate unjoined Copilot runtime cleanup by confirming identified
+  child reaps where possible and reporting unconfirmed cleanup, not claiming a
+  reap guarantee. Requests capable of automatic restart that overlap graceful
+  or forced cleanup conservatively retain an unconfirmed result, including
+  usage-fallback resumption. Pending-start cancellation retains force-stop
+  intent if startup finishes before its cleanup worker runs. Auto-starts outside
+  cleanup and exits before identification remain limitations; Windows and macOS retain their existing
+  behavior (#1157).
+- Go PR receipt capture errors fail their producer jobs, so an older valid
+  same-run receipt cannot mask a failed recapture. Legitimate partial reruns
+  still retain same-source evidence for untouched units (#1159).
+- PR completeness admission downloads only the newest retained receipt per unit,
+  avoiding broken superseded artifact blobs on reruns while rejecting missing,
+  ambiguous or invalid current evidence without falling back (#1158). PR
+  metadata edits retain only verified same-source validation (#1148).
+
+## [0.42.1] - 2026-11-30
+
+Published November 30, 2026 from qualified tag commit `9375fbd6e56d723da9a23adc1a67a20a99ba06b0`.
+Qualification run [46334042587](https://github.com/microsoft/waza/actions/runs/46334042587) succeeded;
+publication run [46339374353](https://github.com/microsoft/waza/actions/runs/46339374353)
+published the CLI, runner image and extension. The extension job failed only
+when policy denied automated PR creation; [release-sync PR #1137](https://github.com/microsoft/waza/pull/1137)
+was opened manually with the generated registry entry and merged as `main` commit
+`c362460f6ccab008909235546a83d05454cf1ab7`. Pages deployment runs
+[46344715064](https://github.com/microsoft/waza/actions/runs/46344715064) (fallback) and
+[46419725766](https://github.com/microsoft/waza/actions/runs/46419725766) (main push) succeeded. The release skipped native package smoke;
+[run 46344724308](https://github.com/microsoft/waza/actions/runs/46344724308)
+succeeded as a separate same-source rebuild only, not execution of published bytes.
+After publication, [run 46496310126](https://github.com/microsoft/waza/actions/runs/46496310126)
+passed offline native smoke of the published standalone and extension bytes on
+six standalone and three extension targets.
+This entry covers the v0.42.1 hotfix scope merged through `main` commit
+`9901f31ef85d5c52e1c4c25bfbcefe93d94d1e46`, compared with published v0.42.0
+(`0dffb882834bedd3c798ca9d2917a2bf20b353cf`). See the
+[release article](site/src/content/docs/releases/v0-42-1.mdx),
+[repository blog](docs/blog/v0.42.1-hotfix.md) and
+[download reference](site/src/content/docs/reference/releases.mdx) for scope,
+migration, registry status and verification caveats. Standalone publication
+does not itself establish native execution, authenticated validation, azd
+extension publication or registry synchronization.
+
+### Fixed
+
+- Task generation uses returned execution events rather than requiring a
+  home-directory session `events.jsonl`; unsuccessful or missing execution
+  responses fail explicitly before creating a task (#1109).
+- `new skill --output-dir` honors the selected scaffold destination instead
+  of discovering and writing into an ancestor workspace (#1089).
+- azd extension examples use the supported `new eval` command instead of the
+  nonexistent `generate` command (#1110).
+- `tokens count` and `tokens profile` reject unsupported output formats
+  instead of silently succeeding (#1088, #1108).
+- Development reports consume scaffolded trigger examples (#1090, #1107).
+- Generated CI pins a standalone release, action commit SHAs and Ubuntu
+  24.04; pull requests run offline preflight and live agent execution requires
+  an explicit manual default-branch dispatch and configured environment (#947).
+  Standalone skill scaffolds share this policy; mock results and missing or
+  unknown executor identities cannot pass the agent gate.
+- Go CI capture preserves terminal test evidence despite spinner carriage
+  returns; Windows snapshot purity checks compare public filesystem properties.
+- Candidate qualification reads the version from its exact reviewed source
+  metadata instead of hard-coding the previous release.
+
+### Changed
+
+- Updated `go-jose/v4` from 4.1.4 to 4.1.6 for GHSA-mgcc-cww5-fp2q (#1103).
+  The dependency now has a default 4096-bit RSA key-size limit and removes
+  `RandReader`; affected embedders should review upstream migration notes.
+- **Copilot runtime dependencies** — Migrate to the Copilot Go SDK v2 module `github.com/microsoft/copilot-sdk/go/v2`; Go SDK to `2.0.1` and bundled CLI to `1.0.114` (#1117). Session policy, provider, permission, and evaluation-result contracts are preserved. External `COPILOT_CLI_PATH` runtimes must support protocol 4; protocol-3 runtimes are rejected before session creation. `models --json` omits four optional fields no longer reported upstream: `billing.tokenPrices.cachePrice`, `billing.tokenPrices.contextMax`, `billing.tokenPrices.longContext.cachePrice`, and `billing.tokenPrices.longContext.contextMax`; missing values are not synthesized.
+  **Validation limitation:** At publication, authenticated create/resume and
+  live evaluation on the final source were unverified. Evidence consisted of
+  offline checks and one earlier preliminary single-turn live run; final-head
+  authenticated validation was deferred. After publication, authenticated
+  create/resume, graders and task generation on the published Windows amd64
+  binaries passed, as [recorded on #1117](https://github.com/microsoft/waza/issues/1117#issuecomment-7289971883).
+  The published macOS arm64 standalone binary and registry-installed extension
+  each passed an authenticated two-turn create/resume evaluation on a native
+  host, as [recorded for macOS arm64](https://github.com/microsoft/waza/issues/1117#issuecomment-7293753050).
+  In a Debian 12 container, the published Linux amd64 standalone binary and
+  registry-installed extension each passed an authenticated two-turn
+  evaluation, as [recorded for Linux amd64](https://github.com/microsoft/waza/issues/1117#issuecomment-7294448575).
+  Those uninstrumented Linux transcripts lacked a `session.resume` event, which
+  a separate proxy-instrumented run captured; a matching v0.42.0 run also
+  lacked it (#1152). One Auto-routed Linux extension attempt failed because the
+  routing service was busy before the explicit-model attempt.
+  Authenticated behavior on other architectures and bare-metal Linux has not
+  been verified, and these scenarios do not cover every SDK feature, provider,
+  tool policy or integration.
 
 ## [0.42.0] - 2026-11-21
 
@@ -1315,7 +1678,12 @@ pip install waza
 - YAML escaping for regex patterns with backslashes
 - Progress bar now shows 100% on completion
 
-[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.5...HEAD
+[0.42.5]: https://github.com/microsoft/waza/compare/v0.42.4...v0.42.5
+[0.42.4]: https://github.com/microsoft/waza/compare/v0.42.3...v0.42.4
+[0.42.3]: https://github.com/microsoft/waza/compare/v0.42.2...v0.42.3
+[0.42.2]: https://github.com/microsoft/waza/compare/v0.42.1...v0.42.2
+[0.42.1]: https://github.com/microsoft/waza/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/microsoft/waza/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/microsoft/waza/compare/v0.40.1...v0.41.0
 [0.38.6]: https://github.com/microsoft/waza/compare/azd-ext-microsoft-azd-waza_0.38.5...azd-ext-microsoft-azd-waza_0.38.6

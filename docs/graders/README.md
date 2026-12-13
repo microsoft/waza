@@ -354,6 +354,16 @@ classification — a false negative for should-trigger prompts or a false positi
 for should-not-trigger prompts. The error count is reported separately so you can
 distinguish engine failures from genuine misclassifications.
 
+Execution failures include engine responses that report an unsuccessful
+execution (for example, a failed send or a timeout) without returning a Go
+error. Such a probe is never recorded as an observed true negative or true
+positive. Its result carries the response diagnostic in `error_msg`, and keeps
+any observed output, transcript, tool calls, and session ID. The expected
+cancellation after the target skill is invoked remains a successful
+observation. Errors still affect the run outcome only through the
+`trigger_accuracy` threshold; a separate strict error gate is tracked in
+[#1026](https://github.com/microsoft/waza/issues/1026).
+
 ## Creating Custom Graders
 
 Implement the `Grader` interface in Go and register it in `internal/graders/grader.go`:

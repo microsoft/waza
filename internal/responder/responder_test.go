@@ -3,10 +3,11 @@ package responder
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/require"
@@ -30,10 +31,31 @@ func TestDecisionToolsRecordReply(t *testing.T) {
 func TestDecisionToolsRecordStop(t *testing.T) {
 	d := &decisionRecorder{}
 	stop := findTool(t, d.tools(), toolStop)
+	require.Equal(t, false, stop.Parameters["additionalProperties"], "stop's advertised schema must reject extra properties")
 	_, err := stop.Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
 	require.NoError(t, err)
 	require.True(t, d.set)
 	require.Equal(t, DecisionStop, d.decision.Kind)
+}
+
+func TestDecisionToolsRejectMalformedStop(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args any
+	}{
+		{name: "missing", args: nil},
+		{name: "extra property", args: map[string]any{"unexpected": "PRIVATE_VALUE"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &decisionRecorder{}
+			stop := findTool(t, d.tools(), toolStop)
+			_, err := stop.Handler(copilot.ToolInvocation{Arguments: tc.args})
+			require.EqualError(t, err, "responder_stop requires an empty argument object")
+			require.False(t, d.set)
+			require.Equal(t, err, d.err)
+			require.Equal(t, []decisionCall{{Tool: toolStop, Outcome: outcomeRejectedMalformed, ResponseIndex: -1}}, d.calls)
+		})
+	}
 }
 
 func TestDecisionToolsRecordAbstain(t *testing.T) {
@@ -139,7 +161,7 @@ func TestClassifyWithoutDecision(t *testing.T) {
 			t.Run(tc.name+"/"+phase, func(t *testing.T) {
 				exec := &fakeExecutor{
 					respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
-						_, err := findTool(t, req.Tools, toolStop).Handler(copilot.ToolInvocation{})
+						_, err := findTool(t, req.Tools, toolStop).Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
 						require.NoError(t, err)
 						return &execution.ExecutionResponse{SessionID: "resp-1", Success: true}, nil
 					},
@@ -224,6 +246,70 @@ func TestClassifyDecisionPrecedence(t *testing.T) {
 				if result != "nil response" {
 					require.Equal(t, "resp-1", exec.calls[1].SessionID)
 				}
+			})
+		}
+	}
+}
+
+func TestClassifyPolicyDenialPreservesExecutionError(t *testing.T) {
+	exec := &fakeExecutor{
+		respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+			_, err := findTool(t, req.Tools, toolStop).Handler(copilot.ToolInvocation{Arguments: map[string]any{}})
+			require.NoError(t, err)
+			return &execution.ExecutionResponse{
+				ErrorMsg:          "synthetic provider rejection",
+				ToolPolicyDenials: []execution.ToolPolicyDenial{{Tool: "bash", Kind: "shell"}},
+			}, context.Canceled
+		},
+	}
+	classifier := New(exec, models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
+	decision, err := classifier.Classify(t.Context(), "Synthetic question?")
+	require.Equal(t, Decision{}, decision)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "tool policy violation: 1 tool call(s) denied")
+	require.ErrorContains(t, err, "synthetic provider rejection")
+}
+
+// A rejected call always fails the classification, whatever order the
+// handlers run in and whether or not a valid decision accompanies it.
+func TestClassifyRejectedDecisionCallIsOrderIndependent(t *testing.T) {
+	valid := map[string]any{"answer": "Blue"}
+	for _, tc := range []struct {
+		name     string
+		rejected map[string]any
+		wantErr  string
+	}{
+		{"empty", map[string]any{"answer": " "}, "responder tool call invalid: responder_reply called with empty answer"},
+		{"malformed", map[string]any{"answer": 7}, "responder tool call invalid: decode responder_reply arguments: "},
+	} {
+		for _, schedule := range []string{"rejected first", "valid first"} {
+			t.Run(tc.name+"/"+schedule, func(t *testing.T) {
+				exec := &fakeExecutor{
+					respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+						respond := findTool(t, req.Tools, toolRespond)
+						order := []map[string]any{tc.rejected, valid}
+						if schedule == "valid first" {
+							order = []map[string]any{valid, tc.rejected}
+						}
+						// Run each handler on its own goroutine, as the SDK does,
+						// but release them in a fixed order.
+						for _, args := range order {
+							done := make(chan struct{})
+							go func() {
+								defer close(done)
+								_, _ = respond.Handler(copilot.ToolInvocation{Arguments: args})
+							}()
+							<-done
+						}
+						return &execution.ExecutionResponse{SessionID: "resp-1", Success: true}, nil
+					},
+				}
+				c := New(exec, models.ResponderConfig{Instructions: "synthetic brief"}, "test-model")
+				d, err := c.Classify(t.Context(), "Synthetic question?")
+				require.Error(t, err)
+				require.True(t, strings.HasPrefix(err.Error(), tc.wantErr), err.Error())
+				require.Equal(t, Decision{}, d)
+				require.Len(t, exec.calls, 1, "classification must not retry")
 			})
 		}
 	}
@@ -383,10 +469,10 @@ func TestDecisionToolsConcurrentCallsRecordOne(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for _, call := range []func(){
-		func() { respond.Handler(copilot.ToolInvocation{Arguments: map[string]any{"answer": "a"}}) }, //nolint:errcheck
-		func() { stop.Handler(copilot.ToolInvocation{Arguments: map[string]any{}}) },                 //nolint:errcheck
+		func() { respond.Handler(copilot.ToolInvocation{Arguments: map[string]any{"answer": "a"}}) }, //nolint:errcheck // losing decisions fail by design; d.err is asserted below
+		func() { stop.Handler(copilot.ToolInvocation{Arguments: map[string]any{}}) },                 //nolint:errcheck // losing decisions fail by design; d.err is asserted below
 		func() {
-			abstain.Handler(copilot.ToolInvocation{Arguments: map[string]any{"reason": "r"}}) //nolint:errcheck
+			abstain.Handler(copilot.ToolInvocation{Arguments: map[string]any{"reason": "r"}}) //nolint:errcheck // losing decisions fail by design; d.err is asserted below
 		},
 	} {
 		wg.Add(1)

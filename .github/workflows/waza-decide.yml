@@ -1,0 +1,42 @@
+name: Waza Decision Record
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Issue containing the current brief
+        type: number
+        required: true
+      comment_id:
+        description: Comment containing the original /decide command
+        type: number
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: waza-decide-${{ inputs.issue_number }}
+  cancel-in-progress: false
+
+jobs:
+  record:
+    if: github.repository == 'microsoft/waza' && github.ref == 'refs/heads/main' && github.actor == 'spboyer'
+    environment: waza-decision-attestation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          WAZA_PLANNING_WRITES: ${{ vars.WAZA_PLANNING_WRITES }}
+        with:
+          script: |
+            const { decide } = require('./.github/scripts/waza-planning.cjs');
+            await core.summary.addRaw(await decide(github, context, process.env.WAZA_PLANNING_WRITES === 'true')).write();

@@ -680,7 +680,7 @@ func hashFile(h io.Writer, path string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close() //nolint:errcheck
+	defer f.Close() //nolint:errcheck // read-only handle; io.Copy already reports any read failure
 
 	if _, err := io.Copy(h, f); err != nil {
 		return err

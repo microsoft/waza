@@ -41,6 +41,32 @@ func TestFreezeCapturedNativeRequestOptionalWorkspaceCapturePaths(t *testing.T) 
 	}
 }
 
+func TestFreezeCapturedNativeRequestOptionalCancelOnSkillName(t *testing.T) {
+	for _, test := range []struct {
+		name, skill string
+	}{
+		{name: "empty"},
+		{name: "populated", skill: "target"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw, err := FreezeCapturedNativeRequest(&execution.ExecutionRequest{
+				NoSkills: true, SkipWorkspaceCapture: true,
+				ToolPolicy:        &execution.ToolPolicy{Mode: execution.ToolPolicyDenyAll},
+				CancelOnSkillName: test.skill,
+			})
+			require.NoError(t, err)
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw, &fields))
+			require.Contains(t, fields, "CancelOnSkillInvocation", "control: existing members remain encoded")
+			if test.skill == "" {
+				require.NotContains(t, fields, "CancelOnSkillName")
+			} else {
+				require.JSONEq(t, `"target"`, string(fields["CancelOnSkillName"]))
+			}
+		})
+	}
+}
+
 type observedRequestFiles struct {
 	RequestFiles
 	roles []string

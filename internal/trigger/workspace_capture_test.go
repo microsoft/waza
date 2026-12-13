@@ -28,3 +28,15 @@ func TestTriggerWorkspaceCaptureAdmission(t *testing.T) {
 	require.ErrorContains(t, err, "workspace_capture none")
 	require.Nil(t, engine.LastReq())
 }
+
+func TestTriggerWorkspaceCapturePrecheckPropagates(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		spec := &models.EvalSpec{Config: models.Config{EngineType: "copilot-sdk", WorkspaceCapturePrecheck: enabled}}
+		engine := &capturingEngine{}
+		runner := NewRunner(&TestSpec{Skill: "example"}, engine, config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir())), nil)
+		_, err := runner.testTrigger(t.Context(), "hello")
+		require.NoError(t, err)
+		require.Equal(t, enabled, engine.LastReq().WorkspaceCapturePrecheck)
+		require.False(t, engine.LastReq().SkipWorkspaceCapture)
+	}
+}

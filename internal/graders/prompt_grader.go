@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	copilot "github.com/github/copilot-sdk/go"
-	"github.com/github/copilot-sdk/go/rpc"
 	"github.com/go-viper/mapstructure/v2"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/copilot-sdk/go/v2/rpc"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/usagetelemetry"
@@ -216,7 +216,7 @@ func (p *promptGrader) gradeIndependent(ctx context.Context, gradingContext *Con
 				if err != nil {
 					return nil, fmt.Errorf("failed to send prompt: %w", err)
 				}
-				return nil, fmt.Errorf("failed to send prompt: %s", resp.ErrorMsg)
+				return nil, fmt.Errorf("failed to send prompt: %w", resp.Failure())
 			}
 			slog.WarnContext(ctx, "prompt grader: ignoring post-grade session error (grades already collected)",
 				"err", promptGraderErrorMessage(resp, err), "passes", len(wazaTools.Passes), "failures", len(wazaTools.Failures))
@@ -322,13 +322,16 @@ func executePromptGrader(ctx context.Context, gradingContext *Context, req *exec
 	}
 	execCtx, cancel := context.WithTimeout(ctx, resolvePromptGraderTimeoutWithRedaction(gradingContext.OutputPresent))
 	defer cancel()
-	resp, err := execution.ExecuteRecorded(execCtx, gradingContext.Executor, req)
+	resp, err := execution.ExecuteRecorded(usagetelemetry.WithModelRole(execCtx, usagetelemetry.ModelRoleJudge), gradingContext.Executor, req)
 	if resp != nil {
 		if gradingContext.RecordResponseUsage != nil {
 			gradingContext.RecordResponseUsage(resp)
 		} else if gradingContext.RecordUsage != nil {
 			gradingContext.RecordUsage(models.SessionDigest{SessionID: resp.SessionID, Usage: resp.Usage})
 		}
+	}
+	if gradingContext.ObserveResponseUsage != nil {
+		gradingContext.ObserveResponseUsage(gradingContext.Executor, req.SessionID, resp)
 	}
 	return resp, err
 }
@@ -595,7 +598,7 @@ func (p *promptGrader) runPairwiseOnce(
 		if err != nil {
 			return nil, fmt.Errorf("failed to send pairwise prompt: %w", err)
 		}
-		return nil, fmt.Errorf("failed to send pairwise prompt: %s", resp.ErrorMsg)
+		return nil, fmt.Errorf("failed to send pairwise prompt: %w", resp.Failure())
 	}
 
 	if !judgment.set {

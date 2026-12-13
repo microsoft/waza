@@ -3,15 +3,18 @@ package suggest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	waza "github.com/microsoft/waza"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/skill"
+	"github.com/microsoft/waza/internal/testutil/copilotfake"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,6 +55,34 @@ Summarize things.
 `
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(raw), 0o644))
 	return dir
+}
+
+func TestGenerateSurfacesSDKModelFailure(t *testing.T) {
+	for _, selectionPass := range []bool{false, true} {
+		t.Run(fmt.Sprintf("selection=%t", selectionPass), func(t *testing.T) {
+			t.Setenv("COPILOT_BASE_URL", "")
+			t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
+			cause := &copilot.RPCError{Code: -32603, Message: `Execution failed: Model "unavailable-model" is not available.`}
+			client := &copilotfake.Client{Send: func(options *copilot.CreateSessionOptions, _ copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+				require.Equal(t, "unavailable-model", options.Model)
+				return nil, cause
+			}}
+			engine := execution.NewCopilotEngineBuilder("unavailable-model", &execution.CopilotEngineBuilderOptions{
+				NewCopilotClient: func(*copilot.ClientOptions) execution.CopilotClient { return client },
+			}).Build()
+			require.NoError(t, engine.Initialize(t.Context()))
+			t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+			opts := Options{SkillPath: writeGenerateSkill(t)}
+			if selectionPass {
+				opts.GraderDocs = waza.GraderDocsFS
+			}
+			_, err := Generate(t.Context(), engine, opts)
+			require.ErrorIs(t, err, cause)
+			require.ErrorContains(t, err, "waza models")
+			require.ErrorContains(t, err, "--model <id>")
+			require.EqualValues(t, 1, client.Creates.Load())
+		})
+	}
 }
 
 func TestBuildPromptIncludesSkillMetadata(t *testing.T) {
@@ -182,6 +213,21 @@ func TestGenerateSurfacesGraderSelectionEngineError(t *testing.T) {
 
 	require.ErrorContains(t, err, "grader selection: engine execution failed: upstream rejected grader selection")
 	require.NotContains(t, err.Error(), "parsing suggest response")
+}
+
+func TestGenerateEmptyEngineErrorPreservesCause(t *testing.T) {
+	cause := errors.New("private execution error")
+	engine := &generateTestEngine{responses: []*execution.ExecutionResponse{
+		{ExecutionCause: cause},
+	}}
+
+	_, err := Generate(context.Background(), engine, Options{
+		SkillPath:  writeGenerateSkill(t),
+		GraderDocs: waza.GraderDocsFS,
+	})
+
+	require.EqualError(t, err, "grader selection: engine execution failed")
+	require.ErrorIs(t, err, cause)
 }
 
 func TestGenerateSurfacesImplementationEngineError(t *testing.T) {

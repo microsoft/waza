@@ -12,7 +12,6 @@ import (
 	waza "github.com/microsoft/waza"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/projectconfig"
-	"github.com/microsoft/waza/internal/scaffold"
 	suggestpkg "github.com/microsoft/waza/internal/suggest"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -35,7 +34,7 @@ type suggestFlags struct {
 
 func newSuggestCommand() *cobra.Command {
 	flags := &suggestFlags{
-		model:  projectconfig.New().Defaults.Model,
+		model:  resolveDefaultActorModel(nil),
 		dryRun: true,
 		format: "yaml",
 	}
@@ -56,7 +55,11 @@ and task ids are preserved).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !cmd.Flags().Changed("model") {
-				_, flags.model = scaffold.ReadProjectDefaults()
+				projectCfg, err := projectconfig.Load(".")
+				if err != nil {
+					projectCfg = projectconfig.New()
+				}
+				flags.model = resolveDefaultActorModel(projectCfg)
 			}
 			return runSuggestCommand(cmd, args[0], flags)
 		},

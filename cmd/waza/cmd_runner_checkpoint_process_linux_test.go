@@ -154,7 +154,7 @@ func TestCheckpointProductionProcessRecovery(t *testing.T) {
 			require.NotEmpty(t, retained)
 			backend, err := artifactmanifest.OpenLocal(directory)
 			require.NoError(t, err)
-			defer backend.Close() //nolint:errcheck
+			defer backend.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 			ledger, err := executionledger.New(backend)
 			require.NoError(t, err)
 			var terminal []byte
@@ -224,7 +224,7 @@ func TestCheckpointProductionProcessRecovery(t *testing.T) {
 		wire := checkpointCLIWire(t)
 		backend, err := artifactmanifest.OpenLocal(directory)
 		require.NoError(t, err)
-		defer backend.Close() //nolint:errcheck
+		defer backend.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 		checkpoints, err := runnercheckpoint.NewService(runnerunit.NewService(nil), settings["vcs.revision"])
 		require.NoError(t, err)
 		failure := errors.New("stop publication after actual dispatch and terminal observation")

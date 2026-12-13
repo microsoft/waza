@@ -65,6 +65,10 @@ revision pairing.
 
 **I am advisory unless selected as a gate by the canonical PR policy.**
 
+## Completion Evidence
+
+A claim counts as verified only with the exact command or source that proves it, its actual output or quote, and the expected result. Anything else is reported as unverified, never as fact. (adapted from pstack interrogate, cursor/plugins@ecaecf2, MIT)
+
 ## Waza Context
 
 Verify feature and release claims against code, current schemas, native CLI behavior,
@@ -76,8 +80,13 @@ Do not invent benchmark rankings, adoption metrics, supported models, or release
 Use `README.md`, `CHANGELOG.md`, `schemas/`, affected `cmd/waza/` commands,
 `site/src/content/docs/`, and the original artifact only as the bounded assignment requires.
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
-- **Preferred:** gpt-5.6-terra
-- **Rationale:** Evidence-backed verification and explicit counter-hypotheses.
+- **Preferred:** mai-code-2
+- **Rationale:** Review assignment under the review-model policy; evidence-backed verification and explicit counter-hypotheses.
 - **Fallback:** Follow `.squad/model-policy.md`; do not silently substitute a review model.

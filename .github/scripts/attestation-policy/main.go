@@ -98,7 +98,7 @@ func sourceRepositoryID(raw json.RawMessage) (string, error) {
 
 func run(args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: attestation-policy root <repository-id> <trusted-root-sha256> <trusted-root-file> | verify <repository-id> <trusted-root-sha256> <trusted-root-file> <report-file>...")
+		return errors.New("usage: attestation-policy root <repository-id> <trusted-root-sha256> <trusted-root-file> | verify <repository-id> <trusted-root-sha256> <trusted-root-file> <report-file> [<report-file>]")
 	}
 	switch args[0] {
 	case "root":
@@ -112,7 +112,7 @@ func run(args []string) error {
 		return validateTrustedRoot(args[1], args[2], root)
 	case "verify":
 		if len(args) < 5 {
-			return errors.New("usage: attestation-policy verify <repository-id> <trusted-root-sha256> <trusted-root-file> <report-file>...")
+			return errors.New("usage: attestation-policy verify <repository-id> <trusted-root-sha256> <trusted-root-file> <report-file> [<report-file>]")
 		}
 		root, err := os.ReadFile(args[3])
 		if err != nil {
@@ -128,7 +128,7 @@ func run(args []string) error {
 		}
 		return verifyAttestations(args[1], args[2], root, reports)
 	default:
-		return errors.New("usage: attestation-policy root <repository-id> <trusted-root-sha256> <trusted-root-file> | verify <repository-id> <trusted-root-sha256> <trusted-root-file> <report-file>...")
+		return errors.New("usage: attestation-policy root <repository-id> <trusted-root-sha256> <trusted-root-file> | verify <repository-id> <trusted-root-sha256> <trusted-root-file> <report-file> [<report-file>]")
 	}
 }
 

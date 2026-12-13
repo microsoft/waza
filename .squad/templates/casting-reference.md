@@ -3,7 +3,7 @@
 On-demand reference for Squad's casting system. Loaded during Init Mode or when adding team members.
 
 **Waza project repair:** This managed reference is locally corrected for the
-manifest-backed Squad 1.0.0 pair. All changes below describe in-memory changes
+manifest-backed Squad 2.0.0 pair. All changes below describe in-memory changes
 inside `.squad/casting-transactions.md`'s locked SDK writer, never unilateral file
 edits. Initialization, retirement, re-casting and custom universes use that same
 transaction. Preserve this narrow override when upgrading.

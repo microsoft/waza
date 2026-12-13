@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/telemetry"
 )
 
 // checkpointRunner manages per-turn checkpoint evaluation during a multi-turn
@@ -32,6 +34,9 @@ type checkpointRunner struct {
 	// stopped is true once any "on_failure: stop" checkpoint has failed,
 	// at which point the multi-turn driver should break out of its loop.
 	stopped bool
+	// stopMessage is kept separate from ExecutionResponse.ErrorMsg until
+	// execution-error classification has completed.
+	stopMessage string
 }
 
 // newCheckpointRunner builds a checkpointRunner from a TestCase. Returns nil
@@ -57,7 +62,8 @@ func newCheckpointRunner(runner *EvalRunner, tc *models.TestCase) *checkpointRun
 // runForTurn evaluates the checkpoint (if any) scheduled for the given
 // 1-based turn number. It returns true when the multi-turn loop should stop
 // (i.e., an "on_failure: stop" checkpoint failed). When stop is requested,
-// it also sets resp.ErrorMsg so the run is recorded as failed.
+// it records a separate diagnostic so the run is recorded as failed without
+// misclassifying it as an execution error.
 //
 // Safe to call on a nil receiver, in which case it is a no-op returning false.
 func (cr *checkpointRunner) runForTurn(ctx context.Context, turn int, resp *execution.ExecutionResponse) bool {
@@ -92,8 +98,9 @@ func (cr *checkpointRunner) runForTurn(ctx context.Context, turn int, resp *exec
 		DisplayName: cr.tc.DisplayName,
 		Validators:  cp.Graders,
 	}
+	gradingCtx, endGrading := cr.runner.startTracedGrading(ctx, gCtx, "waza.checkpoint", telemetry.AttrWazaTurnNumber.Int(turn))
 	results, err := graders.RunAll(
-		ctx,
+		gradingCtx,
 		nil, // no spec-level graders at checkpoint boundaries
 		stub,
 		gCtx,
@@ -101,6 +108,7 @@ func (cr *checkpointRunner) runForTurn(ctx context.Context, turn int, resp *exec
 		cr.runner.cfg.Spec().Config.JudgeReasoningEffort,
 		cr.runner.updateSnapshots,
 	)
+	endGrading(err)
 	outcome := models.CheckpointOutcome{
 		AfterTurn:   turn,
 		Status:      models.StatusPassed,
@@ -109,10 +117,10 @@ func (cr *checkpointRunner) runForTurn(ctx context.Context, turn int, resp *exec
 	if err != nil {
 		// Synthesize a single failed-grader entry so downstream consumers
 		// can still see what went wrong, mirroring how runGraders surfaces
-		// errors via resp.ErrorMsg.
-		if outcome.Validations == nil {
-			outcome.Validations = make(map[string]models.GraderResults)
-		}
+		// errors via resp.ErrorMsg. Graders that completed before the error
+		// are kept as unscored partial evidence, never mixed into Validations.
+		outcome.PartialValidations = results
+		outcome.Validations = make(map[string]models.GraderResults, 1)
 		outcome.Validations["_checkpoint_error"] = models.GraderResults{
 			Name:     "_checkpoint_error",
 			Type:     models.GraderKind("checkpoint_error"),
@@ -122,6 +130,7 @@ func (cr *checkpointRunner) runForTurn(ctx context.Context, turn int, resp *exec
 			Weight:   1.0,
 		}
 		outcome.Status = models.StatusError
+		resp.ExecutionCause = errors.Join(resp.ExecutionCause, err)
 	}
 
 	failed := outcome.Status != models.StatusPassed
@@ -169,16 +178,44 @@ func (cr *checkpointRunner) runForTurn(ctx context.Context, turn int, resp *exec
 		if len(failedNames) > 0 {
 			msg += ": " + strings.Join(failedNames, ", ")
 		}
-		// Preserve any prior error rather than overwriting silently.
-		if resp.ErrorMsg == "" {
-			resp.ErrorMsg = msg
-		} else {
-			resp.ErrorMsg = resp.ErrorMsg + "; " + msg
-		}
+		cr.stopMessage = msg
 	}
 
 	cr.outcomes = append(cr.outcomes, outcome)
 	return outcome.Stopped
+}
+
+func appendResponseError(resp *execution.ExecutionResponse, message string) {
+	if resp.ErrorMsg == "" {
+		resp.ErrorMsg = message
+		return
+	}
+	resp.ErrorMsg += "; " + message
+}
+
+func (cr *checkpointRunner) stopErrorMessage() string {
+	if cr == nil {
+		return ""
+	}
+	return cr.stopMessage
+}
+
+func (cr *checkpointRunner) operationalErrorDetails() []string {
+	if cr == nil {
+		return nil
+	}
+	var details []string
+	for _, outcome := range cr.outcomes {
+		if outcome.Status != models.StatusError {
+			continue
+		}
+		for _, result := range outcome.Validations {
+			if result.Feedback != "" {
+				details = append(details, fmt.Sprintf("checkpoint after_turn=%d grader error: %s", outcome.AfterTurn, result.Feedback))
+			}
+		}
+	}
+	return details
 }
 
 // results returns the accumulated per-turn outcomes (sorted by turn).

@@ -12,6 +12,10 @@ linters:
     - unconvert
     - unused
     - staticcheck
+    - nolintlint
+    - godox
+    - gocyclo
+    - errorlint
   settings:
     errcheck:
       check-type-assertions: true
@@ -24,6 +28,15 @@ linters:
         - fieldalignment
     misspell:
       locale: US
+    nolintlint:
+      require-specific: true
+      require-explanation: true
+      allow-unused: false
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false
 
 formatters:
   enable:

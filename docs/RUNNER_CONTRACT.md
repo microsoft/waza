@@ -289,9 +289,32 @@ gets a fresh working directory and an environment containing only test-owned
 `HOME`, `COPILOT_HOME`, `TMPDIR`, `PATH`, the override, `NO_COLOR`, and the two
 synthetic fixture controls. Credentials, provider settings and proxy variables
 are not inherited. The SDK additionally injects its
-`COPILOT_RUNTIME_PROCESS_FILE_LOGGING` flag; the fixture records environment key
+`COPILOT_RUNTIME_PROCESS_FILE_LOGGING` flag, and waza adds a random per-client
+`WAZA_RUNTIME_OWNER` marker. On Linux, waza attempts bounded confirmation that
+the SDK reaped an identified runtime; if startup remains pending, identification
+fails, or reaping cannot be confirmed, cleanup is reported as unconfirmed and
+the failure persists even if a later cleanup succeeds. This is a mitigation,
+not a guarantee that every spawned child is identified or reaped. Requests that
+can invoke SDK `ensureConnected`, including usage-fallback resumption, are
+observed across graceful and forced cleanup. If one overlaps cleanup, the
+result remains unconfirmed even if the request finishes first or a known child
+is reaped; the SDK may have spawned an unidentified replacement. Concurrent
+cleanup keeps observation active until each background teardown and reap wait
+finishes, not just until the caller's deadline. This conservatively reports
+uncertainty for overlapping requests that did not actually restart. Ordinary
+session sends do not invoke `ensureConnected` and do not taint cleanup.
+An interrupted pending startup retains force-stop intent even if startup
+finishes before its cleanup worker decides how to stop the transport.
+Auto-starts outside cleanup can still evade identification, and a runtime can
+crash before identification; neither absence from procfs nor an early startup
+failure proves the SDK joined its process waiter. Reap confirmation is
+unsupported on Windows and macOS,
+where existing cleanup behavior remains unchanged. See
+[microsoft/copilot-sdk#2940](https://github.com/microsoft/copilot-sdk/issues/2940).
+The fixture records environment key
 names and asserts the complete inventory, including absence of deliberately
-seeded ambient credential/provider sentinels.
+seeded ambient credential/provider sentinels; terminal output and the RPC log
+must not contain the ownership marker's value.
 
 The controls validate the actual terminal JSON against its schema and
 input-derived identity, the selected task/trial/attempt, grader verdicts, and

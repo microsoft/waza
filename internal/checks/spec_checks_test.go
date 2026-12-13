@@ -216,35 +216,145 @@ func TestSpecDescriptionChecker(t *testing.T) {
 }
 
 func TestSpecCompatibilityChecker(t *testing.T) {
+	const typeSummary = "Compatibility field must be a string (1-500 characters)"
+	const typeEvidence = "agentskills.io spec: compatibility is optional; when provided it must be a string of 1-500 characters describing environment requirements"
+
 	tests := []struct {
-		name   string
-		sk     skill.Skill
-		passed bool
+		name     string
+		sk       skill.Skill
+		passed   bool
+		summary  string
+		status   CheckStatus
+		evidence string
 	}{
 		{
-			name:   "no compatibility field",
-			sk:     makeSkill("s", "d", map[string]any{}, ""),
-			passed: true,
+			name:    "no compatibility field",
+			sk:      makeSkill("s", "d", map[string]any{}, ""),
+			passed:  true,
+			summary: "No compatibility field (optional)",
+			status:  StatusOK,
 		},
 		{
-			name:   "valid compatibility map",
-			sk:     makeSkill("s", "d", map[string]any{"compatibility": map[string]any{"editors": "vscode"}}, ""),
-			passed: true,
+			name:     "empty",
+			sk:       makeSkill("s", "d", map[string]any{"compatibility": ""}, ""),
+			passed:   false,
+			summary:  "Compatibility field is 0 characters (must be 1-500)",
+			status:   StatusWarning,
+			evidence: typeEvidence,
 		},
 		{
-			name:   "compatibility is a string (not a map)",
-			sk:     makeSkill("s", "d", map[string]any{"compatibility": "Works with copilot"}, ""),
-			passed: false,
+			name:    "one character",
+			sk:      makeSkill("s", "d", map[string]any{"compatibility": "x"}, ""),
+			passed:  true,
+			summary: "Compatibility field is valid",
+			status:  StatusOK,
 		},
 		{
-			name:   "compatibility map with non-string value",
-			sk:     makeSkill("s", "d", map[string]any{"compatibility": map[string]any{"editors": 42}}, ""),
-			passed: false,
+			name:    "499 characters",
+			sk:      makeSkill("s", "d", map[string]any{"compatibility": strings.Repeat("x", 499)}, ""),
+			passed:  true,
+			summary: "Compatibility field is valid",
+			status:  StatusOK,
 		},
 		{
-			name:   "no frontmatter",
-			sk:     skill.Skill{},
-			passed: true,
+			name:    "500 characters",
+			sk:      makeSkill("s", "d", map[string]any{"compatibility": strings.Repeat("x", 500)}, ""),
+			passed:  true,
+			summary: "Compatibility field is valid",
+			status:  StatusOK,
+		},
+		{
+			name:     "501 characters",
+			sk:       makeSkill("s", "d", map[string]any{"compatibility": strings.Repeat("x", 501)}, ""),
+			passed:   false,
+			summary:  "Compatibility field is 501 characters (must be 1-500)",
+			status:   StatusWarning,
+			evidence: typeEvidence,
+		},
+		{
+			name:    "500 multibyte characters",
+			sk:      makeSkill("s", "d", map[string]any{"compatibility": strings.Repeat("界", 500)}, ""),
+			passed:  true,
+			summary: "Compatibility field is valid",
+			status:  StatusOK,
+		},
+		{
+			name:     "501 multibyte characters",
+			sk:       makeSkill("s", "d", map[string]any{"compatibility": strings.Repeat("界", 501)}, ""),
+			passed:   false,
+			summary:  "Compatibility field is 501 characters (must be 1-500)",
+			status:   StatusWarning,
+			evidence: typeEvidence,
+		},
+		{
+			name:    "quoted whitespace",
+			sk:      makeSkill("s", "d", map[string]any{"compatibility": " "}, ""),
+			passed:  true,
+			summary: "Compatibility field is valid",
+			status:  StatusOK,
+		},
+		{
+			name:     "null",
+			sk:       makeSkill("s", "d", map[string]any{"compatibility": nil}, ""),
+			passed:   false,
+			summary:  typeSummary,
+			status:   StatusWarning,
+			evidence: typeEvidence,
+		},
+		{
+			name:     "empty map",
+			sk:       makeSkill("s", "d", map[string]any{"compatibility": map[string]any{}}, ""),
+			passed:   false,
+			summary:  typeSummary,
+			status:   StatusWarning,
+			evidence: typeEvidence,
+		},
+		{
+			name:     "map",
+			sk:       makeSkill("s", "d", map[string]any{"compatibility": map[string]any{"editors": "vscode"}}, ""),
+			passed:   false,
+			summary:  typeSummary,
+			status:   StatusWarning,
+			evidence: typeEvidence,
+		},
+		{
+			name:     "nested map",
+			sk:       makeSkill("s", "d", map[string]any{"compatibility": map[string]any{"platform": map[string]any{"os": "linux"}}}, ""),
+			passed:   false,
+			summary:  typeSummary,
+			status:   StatusWarning,
+			evidence: typeEvidence,
+		},
+		{
+			name:     "list",
+			sk:       makeSkill("s", "d", map[string]any{"compatibility": []any{"vscode"}}, ""),
+			passed:   false,
+			summary:  typeSummary,
+			status:   StatusWarning,
+			evidence: typeEvidence,
+		},
+		{
+			name:     "number",
+			sk:       makeSkill("s", "d", map[string]any{"compatibility": 42}, ""),
+			passed:   false,
+			summary:  typeSummary,
+			status:   StatusWarning,
+			evidence: typeEvidence,
+		},
+		{
+			name:     "boolean",
+			sk:       makeSkill("s", "d", map[string]any{"compatibility": true}, ""),
+			passed:   false,
+			summary:  typeSummary,
+			status:   StatusWarning,
+			evidence: typeEvidence,
+		},
+		{
+			name:    "no frontmatter",
+			sk:      skill.Skill{},
+			passed:  true,
+			summary: "No compatibility field (optional)",
+			status:  StatusOK,
 		},
 	}
 	checker := &SpecCompatibilityChecker{}
@@ -253,6 +363,60 @@ func TestSpecCompatibilityChecker(t *testing.T) {
 			result, err := checker.Check(tt.sk)
 			require.NoError(t, err)
 			require.Equal(t, tt.passed, result.Passed)
+			require.Equal(t, "spec-compatibility", result.Name)
+			require.Equal(t, tt.summary, result.Summary)
+			data, ok := result.Data.(*ScoreCheckData)
+			require.True(t, ok)
+			require.Equal(t, tt.status, data.Status)
+			require.Equal(t, tt.evidence, data.Evidence)
+		})
+	}
+}
+
+func TestSpecCompatibilityChecker_DecodedYAML(t *testing.T) {
+	tests := []struct {
+		name        string
+		yamlValue   string
+		wantValue   string
+		passed      bool
+		wantSummary string
+	}{
+		{
+			name:      "quoted whitespace is one character",
+			yamlValue: `" "`,
+			wantValue: " ",
+			passed:    true,
+		},
+		{
+			name:      "folded value counts decoded space",
+			yamlValue: ">-\n  " + strings.Repeat("a", 250) + "\n  " + strings.Repeat("b", 249),
+			wantValue: strings.Repeat("a", 250) + " " + strings.Repeat("b", 249),
+			passed:    true,
+		},
+		{
+			name:        "literal value retains 501 characters",
+			yamlValue:   "|-\n  " + strings.Repeat("界", 501),
+			wantValue:   strings.Repeat("界", 501),
+			passed:      false,
+			wantSummary: "Compatibility field is 501 characters (must be 1-500)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			content := "---\nname: s\ndescription: d\ncompatibility: " + tt.yamlValue + "\n---\n"
+			var sk skill.Skill
+			require.NoError(t, sk.UnmarshalTextWithoutTokenCount([]byte(content)))
+			require.Equal(t, tt.wantValue, sk.FrontmatterRaw["compatibility"])
+
+			result, err := (&SpecCompatibilityChecker{}).Check(sk)
+			require.NoError(t, err)
+			require.Equal(t, tt.passed, result.Passed)
+			if tt.wantSummary == "" {
+				require.Equal(t, "Compatibility field is valid", result.Summary)
+			} else {
+				require.Equal(t, tt.wantSummary, result.Summary)
+			}
 		})
 	}
 }

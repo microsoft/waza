@@ -134,7 +134,7 @@ func NewTokenizerForEncoding(encoding string, extraSpecialTokens map[string]int)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open embedded model file %s: %w", fileName, err)
 	}
-	defer f.Close() //nolint:errcheck
+	defer f.Close() //nolint:errcheck // embed.FS files are in memory and Close always returns nil
 
 	return NewTokenizerFromReader(f, specialTokens, regexPattern, defaultCacheSize)
 }

@@ -4,6 +4,7 @@ package releasepolicy
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/microsoft/waza/internal/models"
 )
@@ -262,9 +263,19 @@ type Results struct {
 	Rows         []ActualRunRow `json:"rows"`
 }
 
-// releaseV1Row preserves the published closed 1.0 release schema.
+// releaseV1Row preserves the published closed 1.0 release schema. Fields added
+// to run results after that schema was published, such as unscored partial
+// grader evidence (#1114), stay outside the versioned release contract.
 func releaseV1Row(row ActualRunRow) ActualRunRow {
 	row.Run.InfrastructureDiagnostic = nil
+	row.Run.PartialValidations = nil
+	if row.Run.Checkpoints != nil {
+		checkpoints := slices.Clone(row.Run.Checkpoints)
+		for i := range checkpoints {
+			checkpoints[i].PartialValidations = nil
+		}
+		row.Run.Checkpoints = checkpoints
+	}
 	return row
 }
 

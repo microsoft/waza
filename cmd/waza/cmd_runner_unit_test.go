@@ -388,8 +388,8 @@ func TestRunnerUnitInputCancellationAndFailures(t *testing.T) {
 				t.Run(control, func(t *testing.T) {
 					input, producer, err := os.Pipe()
 					require.NoError(t, err)
-					defer input.Close()    //nolint:errcheck
-					defer producer.Close() //nolint:errcheck
+					defer input.Close()    //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
+					defer producer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 					if err := input.SetReadDeadline(time.Time{}); err != nil {
 						require.ErrorIs(t, err, os.ErrNoDeadline)
 						if control == "pollable-file" {

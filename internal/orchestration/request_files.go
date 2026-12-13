@@ -32,7 +32,7 @@ func encodeCallbackFreeRequest(req *execution.ExecutionRequest) ([]byte, error) 
 // FreezeCapturedNativeRequest encodes all native CLIENT request fields, not the
 // narrower nativetask intent projection and not a runtime/provider identity.
 func FreezeCapturedNativeRequest(req *execution.ExecutionRequest) ([]byte, error) {
-	if req == nil || !req.NoSkills || !req.SkipWorkspaceCapture || req.EphemeralSession ||
+	if req == nil || !req.NoSkills || !req.SkipWorkspaceCapture || req.WorkspaceCapturePrecheck || req.EphemeralSession ||
 		req.ToolPolicy == nil || req.ToolPolicy.Mode != execution.ToolPolicyDenyAll ||
 		req.SessionID != "" || req.WorkspaceDir != "" || len(req.SkillPaths) != 0 ||
 		len(req.MCPServers) != 0 || len(req.GitResources) != 0 || len(req.CommandMocks) != 0 {
@@ -93,7 +93,7 @@ func ValidateNativeSnapshotConfiguration(spec *models.EvalSpec, tc *models.TestC
 		spec.Config.TriggerSkillRouting {
 		return fmt.Errorf("unsupported native model/skill/agent configuration")
 	}
-	if spec.Baseline || spec.Config.Concurrent || spec.Config.Workers != 0 ||
+	if unsupportedNativeExecutionMode(spec) ||
 		!reflect.ValueOf(spec.Hooks).IsZero() || len(spec.MCPMocks) != 0 || len(tc.MCPMocks) != 0 ||
 		len(spec.Config.ServerConfigs) != 0 || spec.CommandMocks != nil ||
 		tc.CommandMocks != nil || tc.UserInputResponses != nil || spec.Config.NativeUserInput ||
@@ -129,6 +129,10 @@ func ValidateNativeSnapshotConfiguration(spec *models.EvalSpec, tc *models.TestC
 		return fmt.Errorf("native snapshot requires an independent text grader")
 	}
 	return tc.ValidateForExecutor(spec.Config.EngineType)
+}
+
+func unsupportedNativeExecutionMode(spec *models.EvalSpec) bool {
+	return spec.Baseline || spec.Config.Concurrent || spec.Config.Workers != 0 || spec.Config.WorkspaceCapturePrecheck
 }
 
 // BuildCapturedNativeRequest uses the ordinary runner constructor logic, with

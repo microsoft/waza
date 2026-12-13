@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -73,8 +76,44 @@ func TestControlledCLIRequiredBoundaries(t *testing.T) {
 		if err := cmd.Execute(); !errors.As(err, &exit) || exit.Code != 1 {
 			t.Fatalf("missing explicit inputs did not reject: %v", err)
 		}
-
 	}
+	t.Run("native runtime requirement rejected in process", func(t *testing.T) {
+		example := testutil.RepoFile(t, "examples", "controlled-comparison")
+		required, err := os.ReadFile(filepath.Join(example, "requirements.json"))
+		require.NoError(t, err)
+		requirements, err := releasepolicy.DecodeRequirementsInput(required)
+		require.NoError(t, err)
+		require.False(t, requirements.Assurance)
+		require.Empty(t, requirements.Billing)
+		// Runtime observation is the sole unsupported native requirement in this
+		// otherwise valid plan input. Native admission rejects it before capture.
+		requirements.Runtime = true
+		required, err = json.Marshal(requirements)
+		require.NoError(t, err)
+
+		dir := t.TempDir()
+		requirementsPath := filepath.Join(dir, "requirements.json")
+		require.NoError(t, os.WriteFile(requirementsPath, required, 0o600))
+		output := filepath.Join(dir, "must-not-exist.json")
+		command := newComparePlanCommand()
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+		command.SetArgs([]string{"--collector", "native-copilot",
+			"--baseline-eval", filepath.Join(example, "eval.yaml"),
+			"--candidate-eval", filepath.Join(example, "eval.yaml"),
+			"--design", filepath.Join(example, "design.json"),
+			"--requirements", requirementsPath, "--output", output})
+
+		// This parent-process Execute reaches RunE's native-copilot branch and
+		// PlanNative directly. Mock planning accepts runtime requirements, so
+		// the exact native-only diagnostic also guards against a mock-only path.
+		err = command.Execute()
+		var exit *ExitCodeError
+		require.ErrorAs(t, err, &exit)
+		require.Equal(t, 1, exit.Code)
+		require.EqualError(t, err, "native profile cannot provide authenticated assurance or observed runtime versions; remove unsupported required dimensions before collection")
+		require.NoFileExists(t, output, "native admission must reject before policy or executable capture is persisted")
+	})
 	t.Run("native explicit selection", func(t *testing.T) {
 		if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 			t.Skip("native durable planning requires Linux or macOS")
@@ -107,12 +146,21 @@ func TestControlledCLIRequiredBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		required := write("requirements.json", string(raw))
 		policy := filepath.Join(directory, "policy.json")
-		plan := newComparePlanCommand()
-		plan.SetOut(io.Discard)
-		plan.SetErr(io.Discard)
-		plan.SetArgs([]string{"--collector", "native-copilot", "--baseline-eval", eval, "--candidate-eval", eval,
-			"--design", design, "--requirements", required, "--output", policy})
-		require.NoError(t, plan.Execute())
+		binary := buildNativePlanCLI(t)
+		command := exec.CommandContext(t.Context(), binary, "--no-telemetry", "--no-update-check", "compare-plan",
+			"--collector", "native-copilot", "--baseline-eval", eval, "--candidate-eval", eval,
+			"--design", design, "--requirements", required, "--output", policy)
+		command.Env = append(os.Environ(), "WAZA_TELEMETRY_OPTOUT=1", "DO_NOT_TRACK=1", "WAZA_NO_UPDATE_CHECK=1", "NO_COLOR=1")
+		if testing.CoverMode() != "" {
+			cover := flag.Lookup("test.gocoverdir")
+			require.NotNil(t, cover)
+			require.NotEmpty(t, cover.Value.String())
+			// Go merges production-child counters from the parent's coverage directory.
+			command.Env = append(command.Env, "GOCOVERDIR="+cover.Value.String())
+		}
+		output, err := command.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		require.Contains(t, string(output), "Precollection policy: ")
 		raw, err = os.ReadFile(policy)
 		require.NoError(t, err)
 		_, _, _, err = controlledcomparison.DecodeNativePolicy(raw)
@@ -146,4 +194,30 @@ func TestControlledCLIRequiredBoundaries(t *testing.T) {
 			t.Fatalf("explicit offline policy path enabled network update check: %v", args)
 		}
 	}
+}
+
+func buildNativePlanCLI(t *testing.T) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "waza")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	args := []string{"build", "-ldflags", "-s -w", "-o", binary}
+	info, ok := debug.ReadBuildInfo()
+	require.True(t, ok, "fixture must preserve the parent test binary's race setting")
+	for _, setting := range info.Settings {
+		if setting.Key == "-race" && setting.Value == "true" {
+			args = append(args, "-race")
+			break
+		}
+	}
+	if mode := testing.CoverMode(); mode != "" {
+		args = append(args, "-cover", "-covermode="+mode, "-coverpkg=.")
+	}
+	args = append(args, ".")
+	command := exec.CommandContext(t.Context(), "go", args...)
+	command.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	output, err := command.CombinedOutput()
+	require.NoError(t, err, "building production native-plan CLI: %s", output)
+	return binary
 }

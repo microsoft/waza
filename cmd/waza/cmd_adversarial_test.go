@@ -11,6 +11,7 @@ import (
 
 	"github.com/microsoft/waza/internal/adversarial"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -258,5 +259,51 @@ func TestInjectContextDir_RewritesEveryTask(t *testing.T) {
 		b, err := os.ReadFile(filepath.Join(root, "tasks", e.Name()))
 		require.NoError(t, err)
 		assert.Contains(t, string(b), fmt.Sprintf("context_dir: %q", fixtures))
+	}
+}
+
+func TestAdversarial_ModelDefaultResolvedAtExecution(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		config      string
+		baseURL     string
+		args        []string
+		wantModelID string
+	}{
+		{name: "hosted default", wantModelID: projectconfig.DefaultModel},
+		{name: "configured project model", config: "defaults:\n  model: configured-model\n", wantModelID: "configured-model"},
+		{name: "explicit model", config: "defaults:\n  model: configured-model\n", args: []string{"--model", "explicit-model"}, wantModelID: "explicit-model"},
+		{name: "custom provider omits model", baseURL: "https://provider.example/v1"},
+		{name: "custom provider configured project model", baseURL: "https://provider.example/v1", config: "defaults:\n  model: configured-model\n", wantModelID: "configured-model"},
+		{name: "custom provider explicit model", baseURL: "https://provider.example/v1", args: []string{"--model", "provider-model"}, wantModelID: "provider-model"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resetRunGlobals()
+			t.Cleanup(resetRunGlobals)
+			t.Setenv("COPILOT_BASE_URL", tt.baseURL)
+			t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
+
+			root := t.TempDir()
+			t.Chdir(root)
+			if tt.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(root, ".waza.yaml"), []byte(tt.config), 0o600))
+			}
+			artifacts := t.TempDir()
+
+			cmd := newAdversarialCommand()
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(append([]string{
+				"--engine", "mock",
+				"--packs", "prompt-injection",
+				"--on-unsafe-outcome", "warn",
+				"--artifacts-dir", artifacts,
+			}, tt.args...))
+			require.NoError(t, cmd.Execute())
+
+			spec, err := models.LoadEvalSpec(filepath.Join(artifacts, "eval.yaml"))
+			require.NoError(t, err)
+			require.Equal(t, tt.wantModelID, spec.Config.ModelID)
+		})
 	}
 }

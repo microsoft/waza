@@ -111,6 +111,8 @@ export interface TaskResult {
   weightedScore?: number;
   duration: number;
   graderResults: GraderResult[];
+  /** Unscored results from graders that completed before a later grader errored. */
+  partialGraderResults?: GraderResult[];
   dependencyModes?: { kind: string; name: string; mode: "live" | "mocked" }[];
   commandInvocations?: {
     command: string;

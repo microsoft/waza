@@ -26,12 +26,47 @@ pending push runs. Release publication is not cancelled by that PR policy.
 An `edited` event that changes the base (`github.event.changes.base`) is a full
 validation run in the PR group, so retargeting a PR reruns the gate and cancels
 the superseded run. A body- or title-only edit uses its own run-ID group and
-cannot cancel validation. Every validation job is skipped on that run, and the
-required jobs (`Lint`, `ubuntu-latest`, `windows-latest`) are renamed
-`PR metadata (<check> not selected)`. The skipped run therefore never publishes
-a context with a required name, so the results from the last push stand.
+cannot cancel validation. Validation jobs are skipped on that run. GitHub records
+the three original required validation jobs under their unevaluated conditional
+name expressions, not the `PR metadata (<check> not selected)` strings declared
+inside those expressions. These skipped entries are distinct from the required
+contexts emitted by the separate carry-forward jobs below.
 
-This is an ordinary `pull_request` workflow with `contents: read`, not
+Branch rules evaluate required checks from the newest run of the workflow on
+the PR head, so a skipped metadata run alone would hide the last push's results
+and block merge. Each metadata-only run therefore re-reports the required
+checks (`Lint`, `ubuntu-latest`, `windows-latest`, and
+`completeness / PR completeness`) through
+`.github/scripts/pr-metadata-carry-forward.cjs`:
+
+- `PR metadata awaits validation` selects the most recently started validation
+  run (or rerun attempt) of the same head SHA, ordered by `run_started_at`
+  rather than run number, and waits until it finishes, up to 100 minutes.
+  If eligible validation runs tie at the newest start time, selection fails
+  closed because second-resolution timestamps cannot order their attempts.
+  Metadata-only runs are excluded before checking for that ambiguity.
+- It downloads that run's newest unexpired source-bound completeness plan
+  (`pr-completeness-plan-<run>-<attempt>`), resolved from the run's actual
+  artifacts rather than job attempts: a partial rerun relabels retained jobs
+  with the new attempt but keeps the original plan. A plan attempt above the
+  run's latest attempt, a duplicate, or an expired newest plan fails. It attests that the plan names this
+  repository, workflow, PR number, head SHA, base ref, and base SHA, and that the
+  PR still has that head and base. A different PR that shares the head, or a
+  base that advanced after validation, fails attestation.
+- One `metadata-carry-forward` job per required check takes that check's name
+  and mirrors that job's conclusion from the attested run only. A base retarget
+  is a newer validation run, so later edits mirror the retargeted result.
+- Failed, cancelled, skipped, missing, unattested, or unfinished validation
+  fails the carried check. So does a head push, a base ref or base SHA change,
+  or a closed PR. The script never reports success without a successful
+  validation job of the same name in the attested run.
+
+Each carried job writes a step-summary table and a notice or error annotation
+naming the check, outcome, reason, and source run and job URLs. Use them to
+trace a carried result to the validation that produced it.
+
+This is an ordinary `pull_request` workflow with `contents: read` (the carry-forward
+jobs add only `actions: read` and `pull-requests: read`), not
 `pull_request_target` or release/dispatch workflows. The existing `Lint`,
 `ubuntu-latest`, and `windows-latest` jobs, five native Linux shards, exhaustive
 test-selection/coverage verification, and pinned lint-schema checks remain
@@ -50,13 +85,72 @@ actual workflow sources. Shard and lint failure-handling checks use
 `bash .github/scripts/go_remaining_shard_test.sh`, and
 `bash .github/scripts/lint_test.sh`.
 
+### Full-tree lint and shrinking complexity debt
+
+`bash .github/scripts/lint.sh` validates the checksum-pinned v2.10.1 schema,
+checks the complexity ratchet, and runs every enabled linter without revision
+filters or diagnostic caps on the Linux/amd64 and Windows/amd64 build targets.
+This is cross-target analysis, not native runtime testing. Set `RUNNER_TEMP` to
+an existing scratch directory before invoking it locally. Other linter findings
+are never admitted by the complexity baseline.
+
+Before measurement or lint execution, configuration admission requires the
+exact approved enabled-linter and formatter sets, linter settings, test scope,
+and uncapped reporting settings. Ordering within these sets is immaterial.
+Missing, extra, or duplicate members, exclusions, alternate defaults/disable
+fields, unknown fields, YAML aliases/merges, and multiple documents fail closed.
+Changing `.golangci.yml` therefore also requires reviewing its independent
+coverage contract in `internal/lintbaseline/config.go`; schema validity alone
+does not prove full-tree coverage.
+
+The native package receipt reader preserves GitHub's canonical `cancelled`
+conclusion; its one literal-scoped spelling exception does not admit other
+spellings or statuses. Native smoke tooling propagates resource-close,
+workspace-cleanup and reporting failures, and publishes a success receipt only
+after reporting and workspace cleanup succeed.
+`make lint` invokes this same entrypoint. A direct `golangci-lint run` emits
+the raw backlog and is not a substitute for exact baseline admission.
+
+The baseline at `.github/complexity-baseline.json` uses the exact
+`github.com/fzipp/gocyclo` v0.6.0 algorithm embedded in golangci-lint v2.10.1.
+The existing `min-complexity: 15` setting reports **strictly greater than 15**,
+not 15 itself. Identities are repository-relative file plus the upstream
+receiver/function name, never line numbers. Generic receiver type arguments
+are normalized by upstream; ambiguous identities fail rather than merging.
+The root-module source union explicitly combines `./...` with
+`./.github/scripts/...`, including workflow/release tests and the complexity
+command that Go's ordinary wildcard omits. Tests are included and each distinct
+admitted file is measured once. Both measurement and lint share this inventory;
+nested modules, vendored packages, and installed `node_modules` dependencies
+are excluded. Infrastructure controls also retain their separate execution gates.
+
+To shrink debt, refactor the existing function, then run
+`go run ./.github/scripts/complexity snapshot` and replace the baseline with
+that output. Review the baseline diff: still-high improvements must reduce
+their recorded complexity; removed or at-most-15 functions must lose their
+entry. New over-threshold functions, increases, duplicate/malformed entries,
+and stale values fail `go test ./internal/lintbaseline` and the lint entrypoint.
+The snapshot command only prints measurements; it does not authorize growth.
+
+The separate Git base guard rejects baseline additions or increases even if
+source and snapshot change together. Local checks use `origin/main`;
+`WAZA_COMPLEXITY_BASE` can specify the actual selected base commit for a stack.
+CI passes the authoritative PR base SHA, push-before SHA, freshly fetched main
+for dispatch, or exact release source SHA, and retains the necessary history. Missing/unresolved base
+evidence fails. The initial reviewed bootstrap is allowed only against
+`ed7f940dd7364e7c4193a2745dac0eac1c5903a7`; a later deletion cannot reactivate it.
+Run `go run ./.github/scripts/complexity check` to exercise both the current-tree
+ratchet and this base guard. Release checks compare the already-landed source
+baseline to itself; PR, push, and dispatch admission enforce shrink-only changes.
+
 The five native Linux shards use deterministic longest-first duration balancing.
 `.github/scripts/go_test_shard_durations.tsv` records observed top-level
 race/atomic durations and their source runs. Record run, attempt, and checkout
 SHA for every sample; document any aggregation and apply it consistently rather
 than cherry-picking runs. When independent cases are promoted from a parent,
 use each case's disjoint child PASS span, never both parent and child durations.
-The current table records one PR run for the bundled CLI 1.0.112 payload; its
+The table records one historical PR run for the bundled CLI 1.0.112 payload
+(Copilot SDK v1); it has not been re-measured for any later bundled runtime. Its
 header identifies the shard that reached its deadline and the single projected
 cost, which should be replaced by successful main-push samples.
 Timing history affects placement only: discovery still determines the complete
@@ -67,7 +161,7 @@ deadline, atomic coverage, full discovery inventory, and selected test names;
 the aggregate gate verifies identical inventories and exactly-once selection.
 Planner estimates and replayed assignments are diagnostics only; acceptance
 depends on measured workflow runs.
-The bundled CLI 1.0.112 payload raised the native total to about 6,400
+Historically, the bundled CLI 1.0.112 payload raised the native total to about 6,400
 seconds; four shards then averaged about 1,600 seconds against the
 1,800-second deadline, so a runner only 13% slower timed out. Five shards keep
 the planned maximum near 1,300 seconds without raising the deadline or
@@ -128,10 +222,22 @@ exactly-once assignments, and valid coverage across all four selected
 receipts. The merged coverage artifact is replaceable on retry so rerunning
 its producer does not fail on an existing artifact name.
 
-PR completeness receipts are also retained per workflow attempt, and admission
-downloads receipts from all attempts of the same run. For each unit, the
-newest receipt is authoritative; a failed newer receipt cannot fall back to an
+PR completeness receipts are also retained per workflow attempt. Before download,
+admission paginates the same-run REST artifact inventory and selects the unique
+newest attempt at or before the current attempt for each unit. Only selected
+artifact IDs are downloaded, each into its own named directory; superseded blobs
+are never fetched. Partial reruns retain older receipts for units not rerun.
+Selected IDs, names and attempts are logged. Admission and its caller grant only
+`actions: read` for artifact access, alongside their existing read scopes.
+Malformed, cross-run, future-attempt, duplicate-newest and missing required
+artifacts fail selection. For each unit, the newest receipt is authoritative;
+a failed download or invalid newer receipt cannot fall back to an
 older passing one.
+Applicable Go receipt capture failures also fail the producer job. Admission
+rejects that failed dependency even if a valid older receipt for the same
+tested source remains available. Older same-source receipts remain valid for
+untouched units in a partial rerun; admission does not require every receipt
+to come from the current attempt.
 
 For issue #825, acceptance remains three distinct successful main-push runs
 after merge, each with native shard max/min `<= 1.25` and total Go CI
@@ -173,6 +279,65 @@ not in exported layers, so the Docker build verifies that `/go/pkg/mod`,
 `TestDockerRunnerBuildInputs`, `TestDockerGoCacheContract` and
 `TestDockerRuntimeCacheProbe` check these inputs. The one-off #836 cache measurement harness was removed once #836
 merged; its evidence stays on that PR (run 43475352771).
+
+## Waza agentic planning
+
+Waza Issue Intake Triage and Waza Release Planner use Copilot with
+`model: router`. Triage handles new and reopened issues and supports manual
+review by issue number. It adds only allowed intake labels and hands changed
+issues to the planner with an Actions dispatch. The planner accepts focused
+dispatches and sweeps the repository daily. Agent jobs read; separate
+threat-gated jobs validate proposals before writing.
+
+Before the planner agent starts, a deterministic step pages every open issue,
+its comments, open pull requests, recent closures, milestones, releases, tags
+and commits into compact files under `/tmp/gh-aw/planning`, with GitHub's
+closing pull request links and parsed decision-marker metadata. Titles, branch
+names and text by authors without write access are withheld. The apply job
+never writes a batch with `complete: false`, and rejects a complete batch whose
+digest snapshot predates the run, that omits an open issue, or that lists an
+issue in, or proposed for, an unpublished release as a closure candidate.
+Closure candidates are reported in the run summary, and in the plan tracker on
+full passes. These checks also run when writes are disabled.
+
+The repository variable `WAZA_PLANNING_WRITES` must be exactly `true` for the
+workflows to mutate Waza or dispatch another workflow. Leave it unset until
+parity is verified and the owners coordinate cutover. Do not disable full
+Release Delivery or Decision Review: they also own implementation,
+publishing, promotion, follow-up, and telemetry outside these workflows.
+
+To attest a `/decide` command against an Actions-owned brief, dispatch
+**Waza Decision Record** with the issue and original comment IDs. The job
+requires an independently approved deployment review by `spboyer` on the
+`waza-decision-attestation` GitHub environment, and validates the review
+history before appending the record. An absent approval is not authorization.
+The recorder rejects stale, edited, unoffered, out-of-order, and legacy
+commands without writing.
+
+### Cutover gates
+
+Keep `WAZA_PLANNING_WRITES` unset until every gate is closed:
+
+- **Environment protection:** an admin creates `waza-decision-attestation`
+  with `spboyer` as required reviewer. Without it there is no approval record
+  and the recorder fails closed.
+- **Legacy briefs:** the Actions token cannot edit briefs authored by
+  `@spboyer`, so the recorder rejects them. The current decision producer
+  must keep handling them.
+- **Producer receipts:** human or Squad choices acquired by the existing
+  Decision Review producer are not ingested. That producer stays
+  authoritative until a trusted receipt contract is integrated.
+- **Label attribution:** the recorder clears `agent:needs-decision` or
+  `agent:blocked` only when a trusted marker binds the current label event to
+  the brief. No producer emits that marker yet, so labels stay in place.
+- **Planner parity:** compare planner proposals with current release
+  planning, including version and milestone scope and readiness regression,
+  before enabling writes.
+- **Ownership:** Release Delivery and Decision Review remain enabled.
+
+Compile changes to the Markdown sources with
+`gh aw compile waza-triage waza-planner --strict` using gh-aw v1.4.8, and keep
+the generated locks with their sources.
 
 ## Proposed PR completeness gate
 
@@ -227,9 +392,9 @@ interface as assurance, tools and runtime. It is inactive unless a caller passes
 a plan; with a plan the dashboard bypasses its path filter, and site/examples use
 the caller's plan-selected `site`/`examples` inputs instead of path filters.
 Receipt capture still re-verifies applicability and fails closed for an
-unselected family. Contract step ids reuse the existing workflow ids (`tests`,
-`chat-tests`, `ci_tests`, `native_tests`) so evidence and receipts share one
-execution. Plan-mode runs use a separate `-completeness` concurrency group so a
+unselected family. Contract step ids reuse the existing workflow ids (`tests`, `ci_tests`,
+`native_tests`) so evidence and receipts share one execution. Plan-mode runs use
+a separate `-completeness` concurrency group so a
 caller cannot cancel or be cancelled by a standalone run.
 
 ### Go caller wiring
@@ -251,7 +416,11 @@ On `pull_request` events `go-ci.yml` runs `pr-scope` (the plan workflow), then:
   producer fails the check.
 
 `TestGoCompletenessReceiptWiring` rejects removed step ids, unguarded or
-non-`always()` receipts, dropped dependencies and unwired callers.
+non-`always()` receipts, failure-masking capture steps, dropped dependencies
+and unwired callers. Production-caller controls execute all six Go capture
+blocks (including both build platforms), inject a capture error and verify
+admission rejects the failed producer despite an older valid same-run receipt.
+Successful capture and untouched-unit partial reruns remain passing controls.
 
 The dashboard, site/examples, assurance, tools and runtime workflows no longer
 have standalone `pull_request` triggers. Pull requests reach them only through
@@ -263,13 +432,12 @@ caller. Its path-filtered `push` trigger on `main` is unchanged.
 
 Receipt capture stays fail-closed. If GitHub builds the merge commit after
 `main` advanced, the payload `base.sha` is stale and source binding rejects it
-("Merge parents do not match event base and head"). Each `Capture PR
-completeness receipt` step is `continue-on-error: true`, so that race does not
-fail `Lint`, `ubuntu-latest`, `windows-latest` or a native shard. The upload
-step only runs on `steps.receipt.outcome == 'success'`, so admission still fails
-`PR completeness` on the missing receipt and the PR must be updated. Test
-failures inside the job still fail it; `TestGoCompletenessReceiptWiring` rejects
-removing `continue-on-error` from a receipt.
+("Merge parents do not match event base and head"). An applicable `Capture PR
+completeness receipt` failure fails its producer job and therefore `PR
+completeness`, including when the same tested SHA has an older receipt. Update
+the PR head to refresh stale event-base evidence; do not mask capture errors.
+The upload step still runs only on `steps.receipt.outcome == 'success'` and
+rejects missing files. Test failures inside the job continue to fail it.
 
 The proposed ordinary-PR entrypoint is the existing Go workflow, with local
 reusable calls to the existing auxiliary validators. This avoids cross-run
@@ -281,7 +449,7 @@ full-diff review:
 |---|---|
 | Go, lint, native Linux shards and Windows | Every ordinary PR, preserving the existing native gates. |
 | Dashboard Chromium | Dashboard files, backend `cmd/`, `internal/`, schemas, root Go inputs, module versions, runner examples, and `.github/scripts/ci-evidence*` collectors. |
-| Site and chat Chromium | Site/docs, documented metadata, schemas, model/embedded-runtime inputs and frozen-reader fixtures; `Makefile`, web Playwright config, `package.json`, lockfile and screenshot specs read by documentation checks; registered serve flags in `cmd/waza/cmd_serve.go`; exact checked web/compatibility/interop and linked repository files; and `examples/` directory-existence dependencies. |
+| Site Chromium | Site/docs, documented metadata, schemas, model/embedded-runtime inputs and frozen-reader fixtures; `Makefile`, web Playwright config, `package.json`, lockfile and screenshot specs read by documentation checks; registered serve flags in `cmd/waza/cmd_serve.go`; exact checked web/compatibility/interop and linked repository files; and `examples/` directory-existence dependencies. |
 | Offline documentation examples | Site/docs/examples, backend/schema/module inputs, dashboard inputs, `Makefile`, and `examples/runner/unit.json` consumed by the production-CLI release example. |
 | Offline Grader Assurance | Backend/schema/module inputs, assurance viewer and reader scripts, immutable `testdata/frozen-assurance-readers` custody inputs and their `.gitattributes` checkout-byte rules, grader docs and examples. |
 | Docker image and native runner contracts | Container/context files, `.gitattributes` LFS checkout rules for embedded assets, backend/schema/module/root Go inputs, dashboard, runner examples and admitted native probe fixtures. |
@@ -311,7 +479,7 @@ the same exact serve-source leaf. This integration traces the added declaration
 and reader inputs, not a new complete prebuild-input census.
 
 Instruction-only `AGENTS.md` edits retain the existing exemption from expensive
-site/chat auxiliary suites. Documentation link checks also observe its
+site browser suites. Documentation link checks also observe its
 existence/type, so deletion or type replacement remains a known coverage gap
 under this exemption. No status-aware wire extension or separate cheap job is
 implemented here; this matrix does not claim unconditional coverage of all
@@ -343,13 +511,16 @@ runner's implicit PowerShell as Bash. The intentionally Linux-only inventory
 step is not shell-validated as Windows execution, and unrelated optional steps
 do not acquire a new shell restriction.
 
-The existing required Windows job also selects the two hidden shell-control
-families explicitly, since ordinary `go test ./...` omits `.github/scripts`.
-The Windows-only step runs `TestCompletenessGoLintShellExecution` and
-`TestOrdinaryShellOverridesAndDisabledPaths` uncached and verbose with a
+The existing required Windows job also selects the hidden shell-control and
+PowerShell build families explicitly, since ordinary `go test ./...` omits
+`.github/scripts`. The Windows-only step runs
+`TestCompletenessGoLintShellExecution`,
+`TestOrdinaryShellOverridesAndDisabledPaths`, and
+`TestPowerShellBuildNativeFree` (the native-free `build.ps1` regression, which
+skips on other hosts) uncached and verbose with a
 five-minute Go deadline, after Node and the rejecting runtime are ready.
 Its Bash pipeline propagates command failures, normalizes only terminal CRLF,
-and requires both named top-level RUN/PASS records with no skipped controls.
+and requires all three named top-level RUN/PASS records with no skipped controls.
 The subsequent runtime-marker check covers this step too. The Linux job skips
 this Windows-only step while its existing GoLint package selection remains
 unchanged. Static selection regressions are not native Windows execution:
@@ -389,11 +560,9 @@ capture retains required outcomes and case results, not unrelated action outputs
 or browser logs. This is workflow-execution evidence, not independent attestation
 or a performance/model-quality claim.
 
-Site's single compound `chat-tests` step runs private-chat controls, chat Chromium and
-unavailable-service Chromium in an `&&` chain. Its outcome covers that entire
-chain, not independently observed outcomes for each subcommand. The two browser
-reports remain required, but the receipt must not invent a separate
-`chat_unavailable` or private-chat step outcome.
+Site's `tests` step runs the full zero-retry Chromium suite and writes one
+Playwright JSON report. Its outcome and report provide the site's browser
+evidence; completeness does not infer separate command outcomes.
 
 Final admission additionally requires a fresh PR API snapshot matching the
 tested PR number, open state, repository, head SHA and base SHA/ref. Missing
@@ -566,7 +735,10 @@ jobs:
 
 ### Multi-Model Comparison
 
-Compare performance across models in CI:
+Compare performance across models in CI. The IDs below are illustrative pins,
+not an account catalog. For hosted Copilot, authenticate and check `waza models`,
+then choose IDs permitted for your account. Custom providers use their own model
+IDs. Live evaluations may incur usage costs.
 
 ```yaml
 name: Multi-Model Evaluation
@@ -583,7 +755,7 @@ jobs:
         model:
           - gpt-4o
           - gpt-4-turbo
-          - claude-sonnet-4-20250514
+          - auto
     steps:
       - uses: actions/checkout@v4
 
@@ -720,7 +892,7 @@ strategy:
     gpt4o:
       MODEL: gpt-4o
     claude:
-      MODEL: claude-sonnet-4-20250514
+      MODEL: auto
     gpt4turbo:
       MODEL: gpt-4-turbo
 
@@ -765,6 +937,14 @@ copilot auth login
 ## Best Practices
 
 ### 1. Cache Results for Faster CI
+
+`--cache` requests reuse; it does not guarantee a cache hit. In current source,
+scenario `2.0` tasks and legacy `1.x` Copilot SDK tasks with a dynamic actor or
+responder selection such as `auto` bypass cache reads and writes. Fresh Copilot
+project defaults use `auto`, a dynamic selector rather than a fixed model.
+Concrete pins are eligible only under the other cache rules; eligible mock tasks
+can still cache with `auto`. A cache hit reuses prior evidence, not a fresh
+attempt.
 
 ```yaml
 - uses: actions/cache@v4
@@ -918,7 +1098,7 @@ jobs:
   "timestamp": "2026-11-06T10:30:00Z",
   "config": {
     "runs_per_test": 1,
-    "model_id": "claude-sonnet-4-20250514",
+    "model_id": "auto",
     "engine_type": "copilot-sdk",
     "timeout_sec": 300
   },
@@ -963,7 +1143,7 @@ Set pass thresholds in `eval.yaml`:
 
 ```yaml
 config:
-  model: claude-sonnet-4-20250514
+  model: auto
   pass_threshold: 0.8
   metrics:
     - name: task_completion
@@ -1003,7 +1183,7 @@ waza run evals/my-skill/eval.yaml \
 
 ### Issue: Out of tokens
 
-**Solution:** Filter tasks or use caching:
+**Solution:** Filter tasks; a cache hit can reduce work only for eligible tasks:
 ```yaml
 - name: Run evaluation (filtered)
   run: waza run evals/my-skill/eval.yaml \

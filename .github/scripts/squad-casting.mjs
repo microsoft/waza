@@ -3,12 +3,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export async function updateCastingPair(castingDir, mutate, readerPath = process.env.SQUAD_SDK_READER) {
-  if (!readerPath) throw new Error('Set SQUAD_SDK_READER to the verified Squad 1.0.0 durable-registry.js');
+  if (!readerPath) throw new Error('Set SQUAD_SDK_READER to the verified Squad 2.0.0 durable-registry.js');
   const reader = path.resolve(readerPath);
   const packageRoot = path.resolve(path.dirname(reader), '../..');
   const pkg = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
-  if (pkg.name !== '@bradygaster/squad-sdk' || pkg.version !== '1.0.0') {
-    throw new Error('Casting updates require the verified @bradygaster/squad-sdk@1.0.0 package');
+  if (pkg.name !== '@bradygaster/squad-sdk' || pkg.version !== '2.0.0') {
+    throw new Error('Casting updates require the verified @bradygaster/squad-sdk@2.0.0 package');
   }
   const sdk = await import(pathToFileURL(reader).href);
   const { parseAgentProvenanceRegistry } = await import(

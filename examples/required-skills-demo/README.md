@@ -1,99 +1,61 @@
-# Required Skills Validation Demo
+# Required Skills Validation
 
-This example demonstrates the `required_skills` preflight validation feature in waza.
+This README illustrates how `required_skills` checks names in eval-level skill
+directories. **It is not a runnable demo:** no eval, task, or skill definitions
+for the examples below are included in this directory.
 
-## Overview
+## Parent collection
 
-The `required_skills` field in the eval config allows you to specify which skills must be present before the evaluation starts. This is particularly useful for orchestration skills that call other skills during execution.
+Assume an eval directory contains a `skills` collection with no `SKILL.md` or
+`*.agent.md` files at its root, and these valid, readable regular definitions:
 
-## Example Scenario
+- `skills/azure-deploy/SKILL.md`, with frontmatter name `azure-deploy`
+- `skills/azure-prepare/SKILL.md`, with frontmatter name `azure-prepare`
+- `skills/azure-validate/SKILL.md`, with frontmatter name `azure-validate`
 
-Consider an orchestration skill like `azure-deploy` that calls other skills:
-- `azure-prepare` - prepares the Azure environment
-- `azure-validate` - validates the Azure configuration
-
-If these dependent skills aren't available in the `skill_directories`, the eval will run but the agent won't be able to invoke them, leading to confusing failures.
-
-## Usage
-
-### With All Required Skills Present
+This illustrative eval configuration fragment lists the parent directory once:
 
 ```yaml
 config:
   skill_directories:
-    - ./skills/azure-deploy
-    - ./skills/azure-prepare
-    - ./skills/azure-validate
+    - ./skills
   required_skills:
     - azure-deploy
     - azure-prepare
     - azure-validate
 ```
 
-**Result:** ✓ Validation passes, eval runs normally
+The directory resolves relative to the eval file. Given the assumptions above,
+required-skill discovery can match the names in eligible immediate child
+directories. It does not recursively scan grandchildren; a direct `SKILL.md`
+at the collection root takes precedence and prevents scanning its children.
+Hidden child directories and those named `node_modules` or `vendor` are
+excluded.
 
-```
-✓ Required skills validation passed (3/3 skills found)
-```
+## Validation and timing
 
-### With Missing Required Skills
+When the check runs, a missing required name fails validation. An omitted or
+empty `required_skills` skips this check, not other validation.
 
-```yaml
-config:
-  skill_directories:
-    - ./skills/azure-deploy  # Only has azure-deploy
-  required_skills:
-    - azure-deploy
-    - azure-prepare
-    - azure-validate
-```
+`waza preflight` performs the eval-level check without starting an engine.
+`waza run` checks before executing tasks, but run setup (including a configured
+`before_run` hook), task admission, and engine initialization can happen first.
+A required-skill failure therefore does not mean that no setup has run.
 
-**Result:** ✗ Clear error before eval starts
+Malformed definitions are warned about and skipped. Preflight reports
+unreadable or non-regular definitions as invalid; runtime required-skill
+discovery warns and skips them.
 
-```
-Error: skill validation failed:
-required skills not found:
-  - azure-prepare
-  - azure-validate
+## Task overrides
 
-Searched directories:
-  - ./skills/azure-deploy
-
-Found skills:
-  - azure-deploy
-```
-
-### Backward Compatible (No required_skills)
+The check uses eval-level paths, not each task's eventual selection. A nonempty
+task-level `skill_directories` replaces the eval-level paths. In a scenario,
+this illustrative task fragment disables skills for that task:
 
 ```yaml
-config:
-  skill_directories:
-    - ./skills/azure-deploy
-  # No required_skills specified
+skill_directories: []
 ```
 
-**Result:** ✓ Validation skipped, eval runs normally (backward compatible)
-
-## Benefits
-
-1. **Early Error Detection** - Catches missing skills before eval starts, not during execution
-2. **Clear Error Messages** - Shows exactly what's missing and where waza looked
-3. **Better Developer Experience** - Orchestration skill authors can document dependencies clearly
-4. **Backward Compatible** - If `required_skills` is omitted, behavior is unchanged
-
-## Implementation Details
-
-- **Field:** `required_skills` in config section (array of strings)
-- **Validation:** Runs after engine initialization, before loading test cases
-- **Discovery:** Scans each `skill_directories` for SKILL.md files
-- **Parsing:** Extracts skill name from SKILL.md frontmatter `name` field
-- **Error Format:** Lists missing skills, searched directories, and found skills
-- **Backward Compatible:** Empty or omitted `required_skills` skips validation
-
-## Testing
-
-Run the tests to see the feature in action:
-
-```bash
-go test ./internal/orchestration/... -run TestValidateRequiredSkills
-```
+The eval-level check can pass based on `./skills` even though the task receives
+no skills. Admission does not guarantee that a required skill remains available
+or can be loaded or invoked after task overrides.

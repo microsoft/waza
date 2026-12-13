@@ -9,6 +9,16 @@ import test from 'node:test';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (path) => readFileSync(resolve(root, path), 'utf8');
 const serveCommandInput = 'cmd/waza/cmd_serve.go';
+const harborCommandInputs = [
+  'cmd/waza/cmd_run_harbor.go', 'cmd/waza/cmd_run.go',
+  'cmd/waza/cmd_export.go', 'cmd/waza/cmd_results_import.go',
+];
+const harborSampleInputs = [
+  'examples/harbor-run/eval.yaml', 'examples/harbor-run/tasks/report.yaml',
+  'examples/harbor-run/solutions/write-report/solve.sh',
+  'examples/harbor-export/skills/write-report/SKILL.md',
+  'examples/harbor-export/fixtures/input.txt',
+];
 const catalogInputs = {
   native: 'internal/models/outcome.go',
   schema: 'schemas/eval.schema.json',
@@ -19,9 +29,19 @@ const dashboardMediaInputs = [
   'web/e2e/screenshots.spec.ts', 'web/e2e/release-screenshots.spec.ts',
   'web/e2e/runner-negotiation.spec.ts', '.github/workflows/web-ci.yml',
 ];
+const releaseLabInputs = [
+  serveCommandInput, 'docs/RELEASE-MEDIA.md', 'docs/templates/release-media-task.md',
+];
 const homepageInputs = [
-  'site/src/pages/index.astro', 'site/src/styles/home.css',
+  'site/src/pages/index.astro', 'site/src/styles/home.css', 'site/src/content/docs/quick-start.mdx',
   'site/src/content/docs/overview.mdx', 'site/e2e/homepage.spec.ts',
+];
+const postPublicationInputs = [
+  'docs/GUIDE.md', 'site/src/content/docs/getting-started.mdx',
+  'site/src/content/docs/concepts.mdx', 'site/src/content/docs/reference/cli.mdx',
+  'site/astro.config.mjs', 'site/tests/documentation.test.mjs',
+  'site/e2e/documentation-links.spec.ts', 'site/e2e/external-interoperability.spec.ts',
+  'site/e2e/runner-compatibility.spec.ts',
 ];
 const embeddedTargets = ['darwin_amd64', 'darwin_arm64', 'linux_amd64', 'linux_arm64', 'windows_amd64', 'windows_arm64'];
 const embeddedFiles = embeddedTargets.flatMap((target) => [
@@ -35,8 +55,67 @@ const releaseInputs = [
   'version.txt', 'extension.yaml', 'registry.json', 'go.mod', 'CHANGELOG.md',
   'internal/models/schema_version.go', ...embeddedFiles, ...embeddedAssets,
 ];
+const hotfixReleaseNotes = [
+  'docs/blog/v0.42.1-hotfix.md',
+  'site/src/content/docs/releases/v0-42-1.mdx',
+];
+function publishedReleaseVersion(changelog, reference) {
+  const published = reference.match(/^## Current published standalone release: v(\d+\.\d+\.\d+)\s*$/m)?.[1];
+  assert.ok(published, 'the download reference must explicitly identify the published release');
+  const entry = changelog.split(/^## /m).find((section) => section.startsWith(`[${published}] - `));
+  assert.ok(entry, 'the published version must have a dated changelog entry');
+  assert.match(entry, /^\[[\d.]+\] - \d{4}-\d{2}-\d{2}\s*$/m);
+  assert.doesNotMatch(entry, /^(?:\*\*)?(?:Hotfix|Release) candidate\b/im, 'a candidate is not a publication record');
+  return published;
+}
 const withoutCode = (text) => text.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gm, '');
 const slug = (text) => text.toLowerCase().replace(/<\/?[a-z][a-z0-9]*(?:\s[^>]*)?>/g, '').replace(/[^\p{L}\p{N}_ -]/gu, '').replace(/ /g, '-');
+
+test('Harbor guide preserves executable workflows and evidence boundaries', () => {
+  const guide = read('site/src/content/docs/guides/harbor.mdx');
+  assert.match(guide, /```mermaid\nflowchart LR/);
+  for (const command of ['waza export harbor', 'harbor run --path', 'waza results import harbor',
+    'waza run examples/harbor-run/eval.yaml --engine harbor']) {
+    assert.ok(guide.includes(command), `missing workflow: ${command}`);
+  }
+  const runSource = read('cmd/waza/cmd_run_harbor.go');
+  const exportSource = read('cmd/waza/cmd_export.go');
+  const importSource = read('cmd/waza/cmd_results_import.go');
+  for (const [command, source] of [
+    ['waza run', runSource + read('cmd/waza/cmd_run.go')],
+    ['waza export harbor', exportSource],
+    ['waza results import harbor', importSource],
+  ]) {
+    for (const block of guide.matchAll(/```bash\n([\s\S]*?)```/g)) {
+      const example = block[1].replace(/\\\n\s*/g, ' ');
+      if (!example.startsWith(command + ' ')) continue;
+      for (const [, flag] of example.matchAll(/--([a-z][a-z-]*)/g)) {
+        assert.ok(source.includes(`"${flag}"`), `${command} does not register --${flag}`);
+      }
+    }
+  }
+  const matrix = guide.split('## Grader support matrix\n')[1].split('## Limits, credentials, and cleanup\n')[0];
+  for (const kind of ['file', 'diff', 'text', 'json_schema', 'code', 'program',
+    'action_sequence', 'tool_calls', 'tool_constraint', 'behavior', 'skill_invocation', 'prompt', 'trigger']) {
+    assert.ok(matrix.includes(`\`${kind}\``), `missing grader: ${kind}`);
+  }
+  assert.match(matrix, /--filesystem-programs/);
+  assert.match(matrix, /--skip-unsupported/);
+  assert.match(matrix, /With `--dataset`, a grader assigned to\s+the verifier is unsupported if its reward is missing/);
+  assert.match(matrix, /`WAZA_WORKSPACE_DIR` points to a new\s+empty temporary directory, not the agent's workspace/);
+  assert.match(guide, /CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags copilot_no_inprocess/);
+  assert.match(guide, /--skill \.\/examples\/harbor-export\/skills\/write-report/);
+  assert.match(guide, /--context-dir examples\/harbor-export\/fixtures/);
+  assert.equal(read('examples/harbor-export/fixtures/input.txt').trim(), 'ready');
+  assert.ok(existsSync(resolve(root, 'examples/harbor-export/skills/write-report/SKILL.md')));
+  assert.match(read('examples/harbor-run/eval.yaml'), /name: report_exists/);
+  assert.match(read('examples/harbor-run/tasks/report.yaml'), /id: write-report/);
+  assert.match(read('examples/harbor-run/solutions/write-report/solve.sh'), /report\.json/);
+  assert.match(read('site/astro.config.mjs'), /slug: 'guides\/harbor'/);
+  for (const path of ['README.md', 'site/src/content/docs/reference/cli.mdx']) {
+    assert.ok(read(path).includes('/guides/harbor/'), `${path} must link the guide`);
+  }
+});
 
 test('CI/CD guide preserves readable punctuation and copyable result labels', () => {
   const guide = read('site/src/content/docs/guides/ci-cd.mdx');
@@ -52,6 +131,32 @@ test('CI/CD guide preserves readable punctuation and copyable result labels', ()
     '- **[Graders Guide](../graders/)** — Set up scoring rules',
     '- **[Examples](https://github.com/microsoft/waza/tree/main/examples)** — Real eval setups',
   ].join('\n'));
+});
+
+test('init and CI documentation states credential and artifact boundaries', () => {
+  for (const path of ['docs/GUIDE.md', 'site/src/content/docs/guides/ci-cd.mdx',
+    'site/src/content/docs/reference/cli.mdx']) {
+    const text = read(path).replace(/\s+/g, ' ');
+    for (const warning of [
+      'Program graders and other eval code inherit COPILOT_GITHUB_TOKEN.',
+      'Their output can appear in results.json and uploaded artifacts retained for 30 days.',
+      'Waza does not redact secrets from these outputs or artifacts.',
+      'GitHub log masking does not protect artifacts.',
+      'Store WAZA_COPILOT_TOKEN only in a protected waza-agent environment.',
+      'destination repository, create this environment and select only the default branch for deployment, require reviewers',
+      'verify those settings before adding WAZA_COPILOT_TOKEN.',
+      'Where independent approval is required, prevent self-review and disable admin bypass where available.',
+      'GitHub auto-creates an unknown referenced environment with no protection rules or secrets.',
+      "The workflow's if/ref condition is not the protection boundary: a modified branch workflow can remove it.",
+      'Do not define a same-named repository or organization secret.',
+      'If the environment secret is missing, GitHub can silently use that broader-scoped secret.',
+      "Protection availability depends on the repository's visibility and GitHub plan.",
+      'Required reviewers are unavailable for private repositories on GitHub Free, Pro, or Team.',
+      'Do not enable the credentialed job if the recommended branch restrictions or required reviewers cannot be configured.',
+    ]) {
+      assert.ok(text.includes(warning), `${path}: missing ${warning}`);
+    }
+  }
 });
 
 const runnerCommands = [
@@ -218,7 +323,15 @@ test('runner identity fixtures trigger consumer validation and publication witho
 
 function assertMediaSelection(web, site) {
   assert.match(web, /testIgnore: \[\s*\.\.\.\(process\.env\.WAZA_REFRESH_DOCS_MEDIA === "1"\s*\? \[\]\s*: \["\*\*\/screenshots\.spec\.ts", "\*\*\/release-screenshots\.spec\.ts"\]\),\s*\.\.\.\(process\.env\.WAZA_RELEASE_MEDIA_DIR \? \[\] : \["\*\*\/release-media\.spec\.ts"\]\),\s*\]/);
-  assert.match(site, /testIgnore: \[\s*'chat\.spec\.ts', 'chat-unavailable\.spec\.ts',\s*\.\.\.\(process\.env\.WAZA_REFRESH_DOCS_MEDIA === '1' \? \[\] : \['\*\*\/screenshots\.spec\.ts'\]\),\s*\]/);
+  assert.match(site, /testIgnore: process\.env\.WAZA_REFRESH_DOCS_MEDIA === '1' \? \[\] : \['\*\*\/screenshots\.spec\.ts'\]/);
+}
+
+function evaluateWebPlaywright(source, env) {
+  const executable = source
+    .replace(/^import \{ defineConfig \} from "@playwright\/test";\r?\n/, '')
+    .replace('export default defineConfig(', 'return defineConfig(');
+  assert.notEqual(executable, source, 'expected a testable Playwright default config');
+  return Function('defineConfig', 'process', executable)((config) => config, { env });
 }
 
 test('routine browser discovery excludes only media-only specs and refresh restores them', () => {
@@ -231,6 +344,64 @@ test('routine browser discovery excludes only media-only specs and refresh resto
   assert.throws(() => assertMediaSelection(web, site.replace("'**/screenshots.spec.ts'", "'**/*.spec.ts'")));
   assert.throws(() => assertMediaSelection(web.replace('=== "1"', '!== "1"'), site));
   assert.throws(() => assertMediaSelection(web, site.replace("=== '1'", "!== '1'")));
+  const local = evaluateWebPlaywright(web, {});
+  const localCapture = evaluateWebPlaywright(web, { WAZA_RELEASE_MEDIA_DIR: '/runner-temp/release-media' });
+  const ordinaryCI = evaluateWebPlaywright(web, { CI: 'true' });
+  const captureCI = evaluateWebPlaywright(web, { CI: 'true', WAZA_RELEASE_MEDIA_DIR: '/runner-temp/release-media' });
+  const emptyCapture = evaluateWebPlaywright(web, { WAZA_RELEASE_MEDIA_DIR: '' });
+  assert.equal(local.webServer.reuseExistingServer, true, 'ordinary local runs may reuse port 4173');
+  assert.equal(ordinaryCI.webServer.reuseExistingServer, false, 'ordinary CI must retain conflict failure');
+  assert.equal(localCapture.webServer.reuseExistingServer, false, 'capture must fail on an existing local port');
+  assert.equal(captureCI.webServer.reuseExistingServer, false, 'capture must fail on an existing CI port');
+  assert.equal(emptyCapture.webServer.reuseExistingServer, true, 'empty capture input remains ordinary local behavior');
+  assert.ok(local.testIgnore.includes('**/release-media.spec.ts'));
+  assert.ok(ordinaryCI.testIgnore.includes('**/release-media.spec.ts'));
+  assert.ok(emptyCapture.testIgnore.includes('**/release-media.spec.ts'));
+  assert.ok(!localCapture.testIgnore.includes('**/release-media.spec.ts'));
+  assert.ok(!captureCI.testIgnore.includes('**/release-media.spec.ts'));
+});
+
+test('hosted dashboard CI explicitly selects the screenshot journey and verifies its execution report', () => {
+  const workflow = read('.github/workflows/web-ci.yml').replace(/\r\n?/g, '\n');
+  const smoke = workflow.match(/- name: Smoke release-media screenshot journey\n([\s\S]*?)(?=^      - name:)/m)?.[1];
+  const discovery = workflow.match(/- name: Discover dashboard tests without execution\n([\s\S]*?)(?=^      - name:)/m)?.[1];
+  const ordinary = workflow.match(/- name: Test dashboard\n([\s\S]*?)(?=^      - name:)/m)?.[1];
+  assert.ok(smoke && discovery && ordinary, 'ordinary and explicit dashboard browser steps must exist');
+  assert.match(smoke, /id: release-media/);
+  assert.match(smoke, /WAZA_RELEASE_MEDIA_DIR: \$\{\{ runner\.temp \}\}\/dashboard-release-media/);
+  assert.match(smoke, /PLAYWRIGHT_JSON_OUTPUT_NAME: \$\{\{ runner\.temp \}\}\/dashboard-release-media-report\.json/);
+  assert.match(smoke, /playwright test e2e\/release-media\.spec\.ts --project=chromium --retries=0 --workers=1/);
+  const grep = smoke.match(/--grep '([^']+)'/)?.[1];
+  assert.ok(grep, 'release-media smoke must expose its production selector');
+  const screenshotTitle = 'screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence';
+  const combined = (file, title) => ['', 'chromium', file, title].join(' ');
+  const selects = (file, title) => new RegExp(grep, 'gi').test(combined(file, title));
+  assert.equal(selects('release-media.spec.ts', screenshotTitle), true);
+  for (const title of [
+    'video: retries, lineage and lifecycle',
+    'video: checkpoint resume',
+    'video: evidence states in aggregates',
+    `${screenshotTitle} extra`,
+    `near-miss ${screenshotTitle}`,
+    `prefix ${screenshotTitle}`,
+  ]) {
+    assert.equal(selects('release-media.spec.ts', title), false, title);
+  }
+  assert.equal(selects('release-media-near-miss.spec.ts', screenshotTitle), false,
+    'same title in a near-miss file is rejected');
+  const oldGrep = '(^| › )screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence$';
+  assert.equal(new RegExp(oldGrep, 'gi').test(combined('release-media.spec.ts', screenshotTitle)), false,
+    'old separator-based grep must select zero real Playwright inputs');
+  assert.match(smoke, /--output="\$\{\{ runner\.temp \}\}\/dashboard-release-media-test-results"/);
+  assert.match(smoke, /pr-completeness\.cjs verify-browser dashboard release_media "\$RUNNER_TEMP\/dashboard-release-media-report\.json"/);
+  assert.doesNotMatch(smoke, /npm run release:media|docs\/images|site\/public\/images/);
+  assert.match(read('web/playwright.config.ts'), /video: "off"/);
+  assert.doesNotMatch(discovery, /release-media\.spec\.ts|WAZA_RELEASE_MEDIA_DIR/);
+  assert.doesNotMatch(ordinary, /release-media\.spec\.ts|WAZA_RELEASE_MEDIA_DIR/);
+  const spec = read('web/e2e/release-media.spec.ts');
+  assert.ok(spec.includes('test("screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence"'));
+  assert.ok(spec.includes('test("video: retries, lineage and lifecycle"'));
+  assert.ok(spec.includes('test("video: checkpoint resume"'));
 });
 
 function anchors(text) {
@@ -293,7 +464,20 @@ test('catalogs enumerate exactly the native enum and schema kinds', () => {
   }
 });
 
+const lineEndingVariants = (text) => {
+  const lf = text.replace(/\r\n?/g, '\n');
+  return [['LF', lf], ['CRLF', lf.replace(/\n/g, '\r\n')]];
+};
+
+function replaceWorkflowText(workflow, oldText, replacement, message) {
+  const newline = workflow.includes('\r\n') ? '\r\n' : '\n';
+  const mutated = workflow.replace(oldText.replace(/\n/g, newline), replacement.replace(/\n/g, newline));
+  assert.notEqual(mutated, workflow, message);
+  return mutated;
+}
+
 function assertSiteDiscovery(workflow, inputs) {
+  workflow = workflow.replace(/\r\n?/g, '\n');
   const push = workflow.match(/^  push:\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
   const site = workflow.match(/^            site:\n([\s\S]*?)(?=^            examples:)/m)?.[1];
   assert.ok(push && site, 'expected workflow event/filter blocks must exist');
@@ -307,6 +491,10 @@ function assertSiteDiscovery(workflow, inputs) {
     assert.ok(paths(push).some((pattern) => matches(pattern, input)), `${input}: main push gate excludes documentation input`);
   }
   assert.ok(!paths(site).some((pattern) => matches(pattern, 'internal/cache/cache.go')), 'unrelated Go code must not select the PR site build');
+  for (const input of ['AGENTS.md', '.docs/README.md', '.docs/build_deck.py']) {
+    assert.ok(!paths(site).some((pattern) => matches(pattern, input)), `${input}: unrelated input must not select the PR site build`);
+    assert.ok(!paths(push).some((pattern) => matches(pattern, input)), `${input}: unrelated input must not select the main push workflow`);
+  }
   const build = workflow.match(/^      - name: Build site\n([\s\S]*?)(?=^      - name:)/m)?.[1];
   assert.ok(build, 'site build step must exist');
   assert.match(build, /if: needs\.changes\.outputs\.site == 'true' \|\| github\.event_name == 'push'/);
@@ -317,63 +505,119 @@ function assertSiteDiscovery(workflow, inputs) {
 }
 
 test('every catalog, release, homepage, Docker and dashboard media input enables PR site checks and the main push workflow', () => {
-  assertSiteDiscovery(read('.github/workflows/site-ci.yml'),
-    [...Object.values(catalogInputs).flat(), ...releaseInputs, ...homepageInputs, ...dashboardMediaInputs,
-      '.github/workflows/docker-ci.yml', serveCommandInput]);
-});
-
-test('release manifest discovery rejects omission from either production selector', () => {
-  const workflow = read('.github/workflows/site-ci.yml');
-  const input = 'extension.yaml';
-  assertSiteDiscovery(workflow, [input]);
-  for (const [selector, line, diagnostic] of [
-    ['PR site filter', `              - '${input}'\n`, /PR site filter excludes documentation input/],
-    ['main push', `      - '${input}'\n`, /main push gate excludes documentation input/],
-  ]) {
-    const mutated = workflow.replace(line, '');
-    assert.notEqual(mutated, workflow, `${selector} mutation must remove the actual selector`);
-    assert.throws(() => assertSiteDiscovery(mutated, [input]), diagnostic, selector);
+  for (const [, workflow] of lineEndingVariants(read('.github/workflows/site-ci.yml'))) {
+    assertSiteDiscovery(workflow,
+      [...Object.values(catalogInputs).flat(), ...releaseInputs, ...hotfixReleaseNotes,
+        'site/src/content/docs/reference/releases.mdx', ...postPublicationInputs, ...homepageInputs, ...dashboardMediaInputs,
+        '.github/workflows/docker-ci.yml', ...releaseLabInputs, ...harborCommandInputs, ...harborSampleInputs]);
   }
 });
 
-test('dashboard media guard discovery rejects removal from either production selector', () => {
-  const workflow = read('.github/workflows/site-ci.yml');
-  assertSiteDiscovery(workflow, dashboardMediaInputs);
-  const site = workflow.match(/^            site:\n([\s\S]*?)(?=^            examples:)/m)?.[1];
-  assert.ok(site, 'PR site filter must exist');
-  assert.doesNotMatch(site, /'web\/\*\*'/, 'unrelated dashboard changes must not select Site guards');
-  for (const input of dashboardMediaInputs) {
+test('release manifest discovery rejects omission from either production selector', () => {
+  const input = 'extension.yaml';
+  for (const [lineEnding, workflow] of lineEndingVariants(read('.github/workflows/site-ci.yml'))) {
+    assertSiteDiscovery(workflow, [input]);
     for (const [selector, line, diagnostic] of [
       ['PR site filter', `              - '${input}'\n`, /PR site filter excludes documentation input/],
-      ['main push', input.startsWith('web/') ? "      - 'web/**'\n" : `      - '${input}'\n`,
-        /main push gate excludes documentation input/],
+      ['main push', `      - '${input}'\n`, /main push gate excludes documentation input/],
     ]) {
-      const mutated = workflow.replace(line, '');
-      assert.notEqual(mutated, workflow, `${input}: ${selector} mutation must remove the actual selector`);
-      assert.throws(() => assertSiteDiscovery(mutated, [input]), diagnostic, `${input}: ${selector}`);
+      const message = `${lineEnding}: ${selector}`;
+      const mutated = replaceWorkflowText(workflow, line, '', `${message} mutation must remove the actual selector`);
+      assert.throws(() => assertSiteDiscovery(mutated, [input]), diagnostic, message);
     }
   }
 });
 
-test('serve flag source selects site checks and selector omissions fail closed', () => {
-  const workflow = read('.github/workflows/site-ci.yml');
-  assertSiteDiscovery(workflow, [serveCommandInput]);
-  const site = workflow.match(/^            site:\n([\s\S]*?)(?=^            examples:)/m)?.[1];
-  assert.ok(site, 'PR site filter must exist');
-  assert.ok(site.includes(`'${serveCommandInput}'`), 'serve source must have an exact PR site selector');
-  assert.doesNotMatch(site, /'(?:cmd\/\*\*|cmd\/waza\/\*\*|cmd\/waza\/cmd_run\.go)'/,
-    'unrelated commands must not select site checks for the serve guard');
-  for (const [selector, line, diagnostic] of [
-    ['PR site filter', `              - '${serveCommandInput}'\n`, /PR site filter excludes documentation input/],
-    ['main push', "      - 'cmd/waza/**'\n", /main push gate excludes documentation input/],
-  ]) {
-    const mutated = workflow.replace(line, '');
-    assert.notEqual(mutated, workflow, `${selector} mutation must remove the actual selector`);
-    assert.throws(() => assertSiteDiscovery(mutated, [serveCommandInput]), diagnostic, selector);
+test('dashboard media guard discovery rejects removal from either production selector', () => {
+  for (const [lineEnding, workflow] of lineEndingVariants(read('.github/workflows/site-ci.yml'))) {
+    assertSiteDiscovery(workflow, dashboardMediaInputs);
+    const normalized = workflow.replace(/\r\n?/g, '\n');
+    const push = normalized.match(/^  push:\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
+    const site = normalized.match(/^            site:\n([\s\S]*?)(?=^            examples:)/m)?.[1];
+    assert.ok(push && site, `${lineEnding}: production site selectors must exist`);
+    assert.doesNotMatch(site, /'web\/\*\*'/, 'unrelated dashboard changes must not select Site guards');
+    for (const input of dashboardMediaInputs) {
+      const pushSelector = input.startsWith('web/') ? 'web/**' : input;
+      for (const [selector, line, diagnostic] of [
+        ['PR site filter', `              - '${input}'\n`, /PR site filter excludes documentation input/],
+        ['main push', `      - '${pushSelector}'\n`,
+          /main push gate excludes documentation input/],
+      ]) {
+        const message = `${lineEnding}: ${input}: ${selector}`;
+        const mutated = replaceWorkflowText(workflow, line, '', `${message} mutation must remove the actual selector`);
+        const mutatedNormalized = mutated.replace(/\r\n?/g, '\n');
+        const mutatedPush = mutatedNormalized.match(/^  push:\n([\s\S]*?)(?=^  workflow_call:)/m)?.[1];
+        const mutatedSite = mutatedNormalized.match(/^            site:\n([\s\S]*?)(?=^            examples:)/m)?.[1];
+        assert.ok(mutatedPush && mutatedSite, `${message}: selector blocks must remain intact`);
+        if (selector === 'PR site filter') {
+          assert.match(mutatedPush, new RegExp(`^      - '${pushSelector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'$`, 'm'),
+            `${message}: push selector must remain intact`);
+          assert.doesNotMatch(mutatedSite, new RegExp(`^\\s+- '${input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'$`, 'm'),
+            `${message}: exact PR leaf must be removed`);
+        } else {
+          assert.match(mutatedSite, new RegExp(`^\\s+- '${input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'$`, 'm'),
+            `${message}: exact PR leaf must remain intact`);
+          assert.doesNotMatch(mutatedPush, new RegExp(`^      - '${pushSelector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'$`, 'm'),
+            `${message}: push selector must be removed`);
+        }
+        assert.throws(() => assertSiteDiscovery(mutated, [input]), diagnostic, message);
+      }
+    }
   }
-  const exactPush = workflow.replace("      - 'cmd/waza/**'\n", `      - '${serveCommandInput}'\n`);
-  assert.notEqual(exactPush, workflow, 'alternative push selector must change the actual workflow');
-  assertSiteDiscovery(exactPush, [serveCommandInput]);
+});
+
+test('Lab command and release-media documentation inputs select site checks and selector omissions fail closed', () => {
+  for (const [lineEnding, workflow] of lineEndingVariants(read('.github/workflows/site-ci.yml'))) {
+    assertSiteDiscovery(workflow, releaseLabInputs);
+    const normalized = workflow.replace(/\r\n?/g, '\n');
+    const site = normalized.match(/^            site:\n([\s\S]*?)(?=^            examples:)/m)?.[1];
+    assert.ok(site, `${lineEnding}: PR site filter must exist`);
+    for (const input of [serveCommandInput]) {
+      assert.ok(site.includes(`'${input}'`), `${lineEnding}: ${input}: PR site selector must be exact`);
+    }
+    assert.doesNotMatch(site, /'(?:cmd\/\*\*|cmd\/waza\/\*\*)'/,
+      'unrelated commands must not select site checks');
+    assert.doesNotMatch(site, /'web\/\*\*'/, 'unrelated dashboard paths must not select the site guard');
+    for (const [input, filter, push] of [
+      [serveCommandInput, serveCommandInput, 'cmd/waza/**'],
+      ['docs/RELEASE-MEDIA.md', 'docs/**', 'docs/**'],
+      ['docs/templates/release-media-task.md', 'docs/**', 'docs/**'],
+    ]) {
+      for (const [selector, line, diagnostic] of [
+        ['PR site filter', `              - '${filter}'\n`, /PR site filter excludes documentation input/],
+        ['main push', `      - '${push}'\n`, /main push gate excludes documentation input/],
+      ]) {
+        const message = `${lineEnding}: ${input}: ${selector}`;
+        const mutated = replaceWorkflowText(workflow, line, '', `${message} mutation must remove the actual selector`);
+        assert.throws(() => assertSiteDiscovery(mutated, [input]), diagnostic, message);
+      }
+    }
+    const exactPush = replaceWorkflowText(
+      workflow, "      - 'cmd/waza/**'\n", `      - '${serveCommandInput}'\n`,
+      `${lineEnding}: alternative push selector must change the actual workflow`);
+    assertSiteDiscovery(exactPush, [serveCommandInput]);
+  }
+});
+
+test('Harbor documentation dependencies select site checks and omissions fail closed', () => {
+  for (const [lineEnding, workflow] of lineEndingVariants(read('.github/workflows/site-ci.yml'))) {
+    assertSiteDiscovery(workflow, [...harborCommandInputs, ...harborSampleInputs]);
+    for (const input of [...harborCommandInputs, ...harborSampleInputs]) {
+      const sampleRoot = input.startsWith('examples/harbor-run/') ? 'examples/harbor-run/**'
+        : 'examples/harbor-export/**';
+      const filter = input.startsWith('cmd/') ? input : sampleRoot;
+      for (const [selector, line, diagnostic] of [
+        ['PR site filter', `              - '${filter}'\n`, /PR site filter excludes documentation input/],
+        ['main push', `      - '${input.startsWith('cmd/') ? 'cmd/waza/**' : sampleRoot}'\n`,
+          /main push gate excludes documentation input/],
+      ]) {
+        const message = `${lineEnding}: ${input}: ${selector}`;
+        const mutated = replaceWorkflowText(
+          workflow, line, '', `${message} mutation must remove the actual selector`);
+        assert.throws(() => assertSiteDiscovery(mutated, [input]), diagnostic, message);
+      }
+    }
+  }
 });
 
 test('Docker guard discovery rejects removal from either production site selector', () => {
@@ -490,7 +734,6 @@ test('source development prerequisites agree with the locked frontend engines', 
     'README.md', 'docs/GUIDE.md', 'site/src/content/docs/getting-started.mdx',
     'site/src/content/docs/quick-start.mdx', 'site/src/content/docs/about.mdx',
     'site/src/content/docs/reference/releases.mdx', 'site/src/content/docs/guides/ci-cd.mdx',
-    'site/src/content/docs/guides/docs-assistant.mdx',
   ]) {
     const text = read(path);
     assert.match(text, /Node(?:\.js)? 22\.23\.4\+/, `${path}: document the shared Node 22 minimum`);
@@ -588,9 +831,11 @@ test('concepts distinguish repeated trials from discarded retry outputs', () => 
 });
 
 test('release articles are linked from Releases and retain their existing screenshot assets', () => {
-  for (const slug of ['v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
+  for (const slug of ['v0-42-5', 'v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
     const article = read(`site/src/content/docs/releases/${slug}.mdx`);
-    assert.ok(read('site/astro.config.mjs').includes(`slug: 'releases/${slug}'`));
+    if (slug !== 'v0-42-4') {
+      assert.ok(read('site/astro.config.mjs').includes(`slug: 'releases/${slug}'`));
+    }
     assert.ok(read('site/src/content/docs/reference/releases.mdx').includes(`](../../releases/${slug}/)`));
     const screenshots = [...article.matchAll(/<ZoomImage src="([^"]+)" alt="([^"]+)" \/>/g)];
     assert.equal(screenshots.length, /^v0-(?:40|41|42)-/.test(slug) ? 0 : 3, slug);
@@ -605,6 +850,528 @@ test('release articles are linked from Releases and retain their existing screen
   assert.match(article, /Synthetic demo screenshot, not production telemetry/);
   assert.match(article, /Fixture-backed native-profile view/);
 });
+
+test('v0.42.5 patch is documented as the published release', () => {
+  const article = read('site/src/content/docs/releases/v0-42-5.mdx').replace(/\s+/g, ' ');
+  const reference = read('site/src/content/docs/reference/releases.mdx');
+  const changelog = read('CHANGELOG.md');
+  const sidebar = read('site/astro.config.mjs');
+  const entry = changelog.replace(/\r\n/g, '\n')
+    .split(/^## \[0\.42\.5\] - \d{4}-\d{2}-\d{2}$/m)[1]?.split('\n## [')[0] ?? '';
+  const blog = read('docs/blog/v0.42.5-compatibility-validation.md').replace(/\s+/g, ' ');
+
+  assert.ok(entry, 'CHANGELOG must contain a dated 0.42.5 entry');
+  assert.match(entry, /7088089858b072cf6971e87c72bc6ca1ab641d17/);
+  assert.match(entry, /e02b37219e4395de2b97dd562132eb083f1a9428/);
+  assert.match(entry, /#1252/);
+  assert.match(entry, /1-500 decoded, untrimmed Unicode code points/);
+  assert.match(article, /Patch release, December 10, 2026/);
+  assert.match(article, /7088089858b072cf6971e87c72bc6ca1ab641d17/);
+  assert.match(article, /e02b37219e4395de2b97dd562132eb083f1a9428/);
+  assert.match(article, /advisory warning/);
+  assert.match(article, /readiness/i);
+  assert.match(blog, /decoded, untrimmed Unicode code points/);
+  assert.match(blog, /v0\.42\.5 is the current published standalone release/);
+  assert.doesNotMatch(blog, /downloads remain the v0\.42\.4 assets/);
+  assert.doesNotMatch(article, /\b(?:candidate|pending)\b/i);
+  assert.match(article, /Waza v0\.42\.5 is the current standalone release/);
+  assert.match(article, /Tag `v0\.42\.5` resolves to the release-metadata commit `c63dc2efcc545063297347a1e1e3052a6f878337`/);
+  assert.match(article, /\[Release run 48617487472\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/48617487472\)/);
+  assert.match(article, /No authenticated evaluation of the published binaries is recorded/);
+  assert.match(reference, /v0\.42\.5: validate spec compatibility strings/);
+  assert.match(reference, /Current published standalone release: v0\.42\.5/);
+  assert.match(sidebar, /Waza v0\.42\.5.*releases\/v0-42-5/);
+  assert.equal(publishedReleaseVersion(changelog, reference), '0.42.5');
+});
+
+test('v0.42.4 hotfix remains a historical published release', () => {
+  const article = read('site/src/content/docs/releases/v0-42-4.mdx').replace(/\s+/g, ' ');
+  const reference = read('site/src/content/docs/reference/releases.mdx');
+  const changelog = read('CHANGELOG.md');
+  const sidebar = read('site/astro.config.mjs');
+  const entry = changelog.split(/^## \[0\.42\.4\] - \d{4}-\d{2}-\d{2}$/m)[1]?.split('\n## [')[0] ?? '';
+  const blog = read('docs/blog/v0.42.4-hotfix.md');
+
+  assert.ok(entry, 'CHANGELOG must contain a dated 0.42.4 entry');
+  assert.match(entry, /Qualification and publication evidence will be recorded after release/);
+  assert.match(entry, /06377349c31c24f57139887308a288158eb309c9/);
+  assert.match(entry, /b93c19bda50a830d083c91284d41ff56272b1ff0/);
+  assert.match(entry, /No schema version, telemetry counter or usage-accounting contract changed/);
+  assert.match(entry, /explicit `--model`/);
+  assert.match(entry, /custom\s+provider/i);
+  assert.match(article, /Hotfix release, December 8, 2026/);
+  assert.match(article, /superseded as the current standalone release by \[v0\.42\.5\]\(\.\.\/v0-42-5\/\)/);
+  assert.match(article, /Qualification and publication evidence will be recorded after release/);
+  assert.match(article, /PR #1242/);
+  assert.match(article, /The cache already fingerprints the eval['’]s effective model/);
+  assert.match(blog, /@pcbeingused33/);
+  assert.match(blog, /PR #1251/);
+  assert.match(blog, /custom providers? remain unset/i);
+  assert.match(reference, /v0\.42\.4: restore provider-aware model defaults/);
+  assert.match(reference, /^## v0\.42\.4 publication record \(historical\)$/m);
+  assert.match(sidebar, /Waza v0\.42\.4.*releases\/v0-42-4/);
+  assert.equal(publishedReleaseVersion(changelog, reference), '0.42.5');
+});
+
+test('published v0.42.3 patch remains historical and linked from shared navigation', () => {
+  const article = read('site/src/content/docs/releases/v0-42-3.mdx');
+  const reference = read('site/src/content/docs/reference/releases.mdx');
+  const changelog = read('CHANGELOG.md');
+  const sidebar = read('site/astro.config.mjs');
+  assert.equal(publishedReleaseVersion(changelog, reference), '0.42.5');
+  assert.match(article, /^\*\*Published [A-Z][a-z]+ \d{1,2}, \d{4}\.\*\*/m);
+  assert.match(article, /qualified\s+and published source frontier is tag commit\s+`[0-9a-f]{40}`/);
+  assert.doesNotMatch(article, /Candidate draft|New in this candidate/);
+  assert.match(article, /compare\/v0\.42\.2\.\.[0-9a-f]{40}/);
+  assert.match(read('site/src/content/docs/releases/v0-42-2.mdx'), /^\*\*Published [A-Z][a-z]+ \d{1,2}, \d{4}\.\*\*/m);
+  assert.match(read('site/src/content/docs/releases/v0-42-1.mdx'), /^\*\*Published [A-Z][a-z]+ \d{1,2}, \d{4}\.\*\*/m);
+  assert.match(sidebar, /Waza v0\.42\.3.*releases\/v0-42-3/);
+  assert.match(sidebar, /Waza v0\.42\.2.*releases\/v0-42-2/);
+  assert.match(sidebar, /Waza v0\.42\.1.*releases\/v0-42-1/);
+  assert.match(reference, /v0\.42\.3: Harbor interoperability and auto model defaults/);
+  assert.match(reference, /v0\.42\.2: responder, trace and partial-grade fixes/);
+  assert.match(reference, /v0\.42\.1: close the dogfood loop/);
+  assert.match(read('site/src/content/docs/quick-start.mdx'), /Published standalone `v0\.42\.5`/);
+  const readme = read('README.md').replace(/\s+/g, ' ');
+  assert.match(readme, /\[v0\.42\.5 patch release\]\(site\/src\/content\/docs\/releases\/v0-42-5\.mdx\), published December 10, 2026/);
+  assert.match(readme, /\[v0\.42\.4 hotfix release\]\(site\/src\/content\/docs\/releases\/v0-42-4\.mdx\), published December 8, 2026/);
+  assert.match(readme, /\[v0\.42\.3 patch release\]\(site\/src\/content\/docs\/releases\/v0-42-3\.mdx\), published December 8, 2026/);
+  assert.match(readme, /\[v0\.42\.1 hotfix\]\(site\/src\/content\/docs\/releases\/v0-42-1\.mdx\), published November 30, 2026/);
+  assert.doesNotMatch(readme, /v0\.42\.[1-5] (?:hotfix |patch )?candidate|not yet a publication record/, 'README must not describe published releases as candidates');
+  for (const path of [
+    'README.md', 'CHANGELOG.md', 'docs/blog/v0.42.1-hotfix.md', 'docs/blog/v0.42.4-hotfix.md', 'docs/GUIDE.md',
+    'site/src/content/docs/releases/v0-42-1.mdx',
+    'site/src/content/docs/releases/v0-42-2.mdx',
+    'site/src/content/docs/releases/v0-42-3.mdx',
+    'site/src/content/docs/releases/v0-42-5.mdx',
+    'site/src/content/docs/reference/releases.mdx',
+    'site/src/content/docs/quick-start.mdx', 'site/src/content/docs/getting-started.mdx',
+    'site/src/content/docs/reference/cli.mdx',
+  ]) {
+    assert.doesNotMatch(read(path), /\{\{[A-Z_]+\}\}/, `${path}: publication placeholders must be replaced`);
+  }
+});
+
+function documentationSentences(text) {
+  return text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
+}
+
+const recordedObservationLink = /\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-(\d+)\)/;
+const negatedSuccess = /\b(?:no\s+authenticated(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)(?:\s+(?:has|have|had|was|were|is|are|did|does|do))?|did(?: not|n't)\s+complet(?:e|ed) successfully|did(?: not|n't)|does(?: not|n't)|do(?: not|n't)|was not|were not|is not|are not|isn't|aren't|wasn't|weren't|has not|have not|hasn't|haven't|not(?:\s+been)?|never(?:\s+been)?)\s+(?:been\s+)?(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|work(?:s|ed)?|green|verified|validated)\b/gi;
+// Recognized scope terms for this bounded regression guard, not arbitrary prose analysis.
+const continuationScopeTerm = /\b(?:windows|linux|macos|darwin|arm64|amd64|aarch64|x64|x86(?:[_-]64)?|native|bare[ -]metal|rosetta|hosts?|platforms?|architectures?|operating systems?|cross-platform|every|all|any|resume)\b/gi;
+
+// Only post-publication results recorded on #1117 may report authenticated success, and each
+// sentence must stay within the operating system, architecture and environment its record observed.
+const recordedAuthenticatedScopes = [
+  {
+    platform: 'Windows amd64',
+    comments: ['7289971883', '7290505233', '7290645502'],
+    scope: /\bpublished Windows amd64\b/i,
+    os: /\bwindows\b/gi,
+    osArch: /\bwindows amd64\b/gi,
+    excluded: /\b(?:linux|macos|darwin|arm64|every|all|any|cross-platform|platforms?)\b/i,
+    continuation: /^(?:windows|amd64|x64|resume)$/i,
+  },
+  {
+    platform: 'macOS arm64',
+    comments: ['7293753050'],
+    scope: /\bpublished macOS arm64\b/i,
+    os: /\bmacos\b/gi,
+    osArch: /\bmacos arm64\b/gi,
+    excluded: /\b(?:windows|linux|darwin|amd64|x64|x86(?:[_-]64)?|rosetta|every|all|any|cross-platform|platforms?)\b/i,
+    continuation: /^(?:macos|arm64|native|host|resume)$/i,
+  },
+  {
+    // Containerized, not bare-metal; uninstrumented transcripts did not record session.resume (#1152).
+    platform: 'Linux amd64',
+    comments: ['7294448575'],
+    scope: /^(?=.*\bpublished Linux amd64\b)(?=.*\bcontainer\b)/i,
+    os: /\blinux\b/gi,
+    osArch: /\blinux amd64\b/gi,
+    excluded: /\b(?:windows|macos|darwin|arm64|every|all|any|cross-platform|platforms?|native|bare-metal)\b|resume/i,
+    continuation: /^(?:linux|amd64|x64)$/i,
+  },
+];
+
+function boundedEvidencePlatform(sentence) {
+  const comments = [...sentence.matchAll(new RegExp(recordedObservationLink, 'g'))].map((match) => match[1]);
+  if (comments.length === 0) return undefined;
+  // The cited sentence may name only the scope terms its record also permits for a continuation.
+  const namedScope = sentence.match(continuationScopeTerm) ?? [];
+  return recordedAuthenticatedScopes.find(({ comments: recorded, scope, os, osArch, excluded, continuation }) =>
+    comments.every((comment) => recorded.includes(comment))
+    && scope.test(sentence)
+    && namedScope.every((term) => continuation.test(term))
+    && (sentence.match(os) ?? []).length === (sentence.match(osArch) ?? []).length
+    && !excluded.test(sentence))?.platform;
+}
+
+function boundedAuthenticatedEvidence(text, platform) {
+  return documentationSentences(text).filter((sentence) => boundedEvidencePlatform(sentence) === platform);
+}
+
+function assertRecordedPlatformEvidence(text, label) {
+  const windows = boundedAuthenticatedEvidence(text, 'Windows amd64');
+  const macos = boundedAuthenticatedEvidence(text, 'macOS arm64');
+  const linux = boundedAuthenticatedEvidence(text, 'Linux amd64');
+  assert.equal(macos.length, 1, `${label}: report the recorded macOS arm64 observation once`);
+  assert.match(macos[0], /\[recorded for macOS arm64\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7293753050\)/);
+  assert.match(macos[0], /standalone binary and (?:the )?registry-installed extension each passed an authenticated two-turn create\/resume evaluation/);
+  assert.equal(linux.length, 1, `${label}: report the recorded containerized Linux amd64 observation once`);
+  assert.match(linux[0], /\[recorded for Linux amd64\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7294448575\)/);
+  assert.match(linux[0], /Debian 12 container/);
+  assert.match(text, /\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1152\)|\(#1152\)/, `${label}: track the missing Linux resume event`);
+  assert.doesNotMatch(text, /amd64 only|other platforms remain unverified|stays open|is (?:now )?closed/i, `${label}: superseded or unverified status`);
+  assert.doesNotMatch(text.replace(negatedSuccess, ''), /\b(?:pass(?:ed|es)?|verified|validated|works?)\s+(?:on|across)\s+(?:all|every)\s+(?:supported\s+)?(?:platforms?|architectures?|operating systems)\b|cross-platform (?:validation|coverage)|bare-metal Linux (?:host )?passed/i, `${label}: overbroad platform claim`);
+  assert.match(text.replace(/\s+/g, ' '), /bare-metal Linux/, `${label}: disclose that Linux evidence is containerized`);
+  for (const [observation, mutations] of [
+    [macos[0], [
+      ['unscoped macOS', (sentence) => sentence.replaceAll('macOS arm64', 'macOS')],
+      ['macOS amd64', (sentence) => sentence.replaceAll('macOS arm64', 'macOS amd64')],
+      ['added macOS x64', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 and x64')],
+      ['added macOS x86_64', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 and x86_64')],
+      ['macOS under Rosetta', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 under Rosetta')],
+      ['added Linux', (sentence) => sentence.replace('published macOS arm64', 'published macOS arm64 and Linux')],
+      ['all features', (sentence) => sentence.replace('passed', 'passed for all SDK features')],
+      ['unpublished build', (sentence) => sentence.replace('published macOS arm64', 'macOS arm64')],
+      ['mismatched record', (sentence) => sentence.replace('7293753050', '7290645502')],
+    ]],
+    [linux[0], [
+      ['unscoped Linux', (sentence) => sentence.replaceAll('Linux amd64', 'Linux')],
+      ['Linux arm64', (sentence) => sentence.replaceAll('Linux amd64', 'Linux arm64')],
+      ['bare-metal host', (sentence) => sentence.replace('container', 'bare-metal host')],
+      ['added bare metal', (sentence) => sentence.replace('Debian 12 container', 'Debian 12 container and on bare metal')],
+      ['added Linux aarch64', (sentence) => sentence.replace('published Linux amd64', 'published Linux amd64 and aarch64')],
+      ['unrecorded resume', (sentence) => sentence.replace('two-turn', 'two-turn create/resume')],
+      ['every platform', (sentence) => sentence.replace('passed', 'passed on every platform')],
+      ['mismatched record', (sentence) => sentence.replace('7294448575', '7293753050')],
+    ]],
+    ...windows.map((observation) => [observation, [
+      ['added Windows aarch64', (sentence) => sentence.replace('published Windows amd64', 'published Windows amd64 and aarch64')],
+      ['added Windows x86', (sentence) => sentence.replace('published Windows amd64', 'published Windows amd64 and x86')],
+      ['Windows arm64', (sentence) => sentence.replaceAll('Windows amd64', 'Windows arm64')],
+    ]]),
+  ]) {
+    for (const continuation of [
+      'Those checks passed on Windows arm64.',
+      'Those checks passed on macOS amd64.',
+      'Those checks passed on native Linux amd64.',
+      'Those checks passed on bare-metal Linux.',
+    ]) {
+      assert.equal(claimsUnsupportedEvaluationPass(`${observation} ${continuation}`), true, `${label}: continuation must not widen recorded scope: ${continuation}`);
+    }
+    assert.equal(claimsUnsupportedEvaluationPass(`${observation} Those checks passed.`), false, `${label}: unscoped continuation of recorded evidence must remain accepted`);
+    assert.equal(claimsUnsupportedEvaluationPass(observation.replace(recordedObservationLink, '](https://example.invalid)')), true, `${label}: the observation must be accepted only because it is bounded`);
+    for (const [control, mutate] of mutations) {
+      const claim = mutate(observation);
+      assert.notEqual(claim, observation, `control must change the observation: ${control}`);
+      assert.equal(claimsUnsupportedEvaluationPass(`${text} ${claim}`), true, `control must be detected: ${control}`);
+    }
+  }
+  return windows;
+}
+
+function claimsUnsupportedEvaluationPass(text) {
+  const sentences = documentationSentences(text);
+  const evaluationClaim = /\b(?:windows|linux|macos|authenticated|live|synthetic)\b/i;
+  const evaluation = /\b(?:evaluation|live run|create\/resume)\b/i;
+  const authenticatedActivity = /\bauthenticated\b(?:\s+[\w/-]+)*?\s+(?:checks?|tests?|runs?)\b/i;
+  const hasClaimContext = (text) => (evaluation.test(text) && evaluationClaim.test(text)) || authenticatedActivity.test(text);
+  const success = /\b(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|completed successfully|work(?:s|ed)?|green|verified|validated)\b/i;
+  const referencedSuccess = /\b(?:it|they|(?:(?:that|this|the|these|those)|(?:all|both|every|each)(?:\s+of)?(?:\s+(?:the|these|those))?)\s+(?:evaluations?|runs?|checks?|tests?))\s+(?:(?:has|have|was|were|is|are|did|does|do)\s+)?(?:been\s+)?(?:(?:\w+ly|also|all|each)\s+){0,2}(?:pass(?:ed)?|succeed(?:ed)?|success(?:ful(?:ly)?)?|complet(?:e|ed) successfully|work(?:s|ed)?|green|verified|validated)\b/i;
+
+  return sentences.some((sentence, index) => {
+    if (boundedEvidencePlatform(sentence)) return false;
+    const positiveSentence = sentence.replace(negatedSuccess, '');
+    if (!success.test(positiveSentence)) return false;
+    const priorSentence = sentences[index - 1] ?? '';
+    const isReference = referencedSuccess.test(positiveSentence);
+    const priorScope = recordedAuthenticatedScopes.find(({ platform }) => platform === boundedEvidencePlatform(priorSentence));
+    if (priorScope && isReference) {
+      // Drop the reference and predicate so "All checks passed" is not itself read as widening scope.
+      const namedScope = positiveSentence.replace(referencedSuccess, '').match(continuationScopeTerm) ?? [];
+      return !namedScope.every((term) => priorScope.continuation.test(term));
+    }
+    return hasClaimContext(sentence) || (isReference && hasClaimContext(priorSentence));
+  });
+}
+
+test('authenticated evidence guard handles the reviewed environment, work and no-checks claims', () => {
+  const changelog = hotfixChangelogEntry();
+  const [linux] = boundedAuthenticatedEvidence(changelog, 'Linux amd64');
+  const [macos] = boundedAuthenticatedEvidence(changelog, 'macOS arm64');
+  assert.ok(linux);
+  assert.ok(macos);
+  const cases = [
+    [`${linux} That evaluation passed on bare metal Linux amd64.`, true],
+    [`${macos} That evaluation passed under Rosetta.`, true],
+    ['Authenticated SDK checks work on Linux arm64.', true],
+    ['The authenticated SDK test works on Linux arm64.', true],
+    ['Authenticated SDK checks do not work on Linux arm64.', false],
+    ['No authenticated SDK checks passed on Windows arm64.', false],
+    ['No authenticated SDK checks work on Linux arm64.', false],
+    ['No authenticated SDK checks passed on Windows arm64, but authenticated SDK checks work on Linux arm64.', true],
+  ];
+  assert.deepEqual(
+    cases.map(([claim]) => ({ claim, unsupported: claimsUnsupportedEvaluationPass(claim) })),
+    cases.map(([claim, unsupported]) => ({ claim, unsupported })),
+  );
+});
+
+test('authenticated evidence guard accepts negated subjects with auxiliaries', () => {
+  const cases = [
+    ['No authenticated SDK checks have passed on Windows arm64.', false],
+    ['No authenticated SDK checks have been verified on every supported platform.', false],
+    ['No authenticated SDK tests had been validated on Linux arm64.', false],
+    ['No authenticated SDK run was successful on macOS amd64.', false],
+    ['No authenticated SDK tests were green on Linux arm64.', false],
+    ['No authenticated SDK checks do work on Linux arm64.', false],
+    ['No authenticated SDK checks have passed on Windows arm64, but authenticated SDK checks work on Linux arm64.', true],
+    ['No authenticated SDK checks have been verified on every supported platform, but authenticated SDK checks passed on Windows arm64.', true],
+  ];
+  assert.deepEqual(
+    cases.map(([claim]) => ({ claim, unsupported: claimsUnsupportedEvaluationPass(claim) })),
+    cases.map(([claim, unsupported]) => ({ claim, unsupported })),
+  );
+});
+
+test('recorded platform assertion accepts negated subjects with auxiliaries', () => {
+  const entry = hotfixChangelogEntry();
+  for (const limitation of [
+    'No authenticated SDK checks have passed on Windows arm64.',
+    'No authenticated SDK checks have been verified on every supported platform.',
+  ]) {
+    assert.doesNotThrow(() => assertRecordedPlatformEvidence(`${entry} ${limitation}`, 'CHANGELOG.md'), limitation);
+    const affirmative = limitation.replace(/^No /, '');
+    assert.notEqual(affirmative, limitation);
+    assert.equal(claimsUnsupportedEvaluationPass(affirmative), true, `must reject: ${affirmative}`);
+  }
+  assert.throws(
+    () => assertRecordedPlatformEvidence(`${entry} No authenticated SDK checks have passed on Windows arm64, but authenticated SDK checks have been verified on every supported platform.`, 'CHANGELOG.md'),
+    /overbroad platform claim/,
+    'a negated subject must not hide a later affirmative claim',
+  );
+});
+
+test('authenticated check, test and run claims stay within recorded platform evidence', () => {
+  for (const claim of [
+    'Authenticated Copilot SDK v2 end-to-end live checks passed on Windows arm64.',
+    'Authenticated SDK checks were verified on Windows arm64.',
+    'Authenticated SDK checks were validated on Linux arm64.',
+    'Authenticated SDK checks on Windows arm64 have been verified.',
+    'Authenticated SDK checks ran on macOS amd64. That run was verified.',
+    'Authenticated SDK tests ran on native Linux amd64. That run was validated.',
+    'Authenticated SDK checks ran on macOS amd64. The checks passed.',
+    'Authenticated SDK tests ran on native Linux amd64. Those tests passed.',
+    'Authenticated SDK runs ran on Windows arm64. These runs succeeded.',
+    'Authenticated SDK checks ran on bare-metal Linux. They have been verified.',
+    'Authenticated SDK checks ran on macOS amd64. All checks passed.',
+    'Authenticated SDK runs ran on Windows arm64. Both runs passed.',
+    'Authenticated SDK tests ran on Linux arm64. Every test passed.',
+    'Authenticated SDK checks ran on bare-metal Linux. Each of the checks was verified.',
+    'Authenticated SDK checks passed on Windows arm64.',
+    'Authenticated Linux checks passed on a bare-metal host.',
+    'Authenticated SDK tests passed on Linux arm64.',
+    'Authenticated runs succeeded on macOS amd64.',
+    'Authenticated checks passed on native Linux amd64.',
+    'The authenticated SDK test passed on bare-metal Linux.',
+    'Authenticated runs passed on every supported platform.',
+  ]) {
+    assert.equal(claimsUnsupportedEvaluationPass(claim), true, `must reject: ${claim}`);
+  }
+  for (const statement of [
+    'Authenticated behavior on other architectures and bare-metal Linux has not been verified.',
+    'Authenticated SDK checks did not pass on Windows arm64.',
+    'Authenticated Copilot SDK v2 end-to-end live checks did not pass on Windows arm64.',
+    'Authenticated SDK checks were not verified on Windows arm64.',
+    'Authenticated SDK checks were not validated on Linux arm64.',
+    'Authenticated SDK checks on Windows arm64 have not been verified.',
+    'Authenticated SDK checks ran on macOS amd64. That run was not verified.',
+    'Authenticated SDK tests ran on native Linux amd64. That run was not validated.',
+    'Authenticated SDK checks ran on macOS amd64. The checks did not pass.',
+    'Authenticated SDK tests ran on native Linux amd64. Those tests have not been verified.',
+    'Authenticated SDK runs ran on Windows arm64. These runs were not validated.',
+    'Authenticated SDK checks ran on macOS amd64. All checks did not pass.',
+    'Authenticated SDK runs ran on Windows arm64. Both runs have not been verified.',
+    'The offline native smoke passed on every published target.',
+  ]) {
+    assert.equal(claimsUnsupportedEvaluationPass(statement), false, `must not reject: ${statement}`);
+  }
+  const changelog = hotfixChangelogEntry().replace(/\s+/g, ' ');
+  for (const platform of ['Windows amd64', 'macOS arm64', 'Linux amd64']) {
+    const [recorded] = boundedAuthenticatedEvidence(changelog, platform);
+    assert.ok(recorded, `CHANGELOG.md: recorded ${platform} evidence must remain accepted`);
+    assert.equal(claimsUnsupportedEvaluationPass(recorded), false, `recorded ${platform} evidence must remain accepted`);
+    assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed.`), false, `recorded ${platform} continuation must remain accepted`);
+    const sameScope = platform === 'Linux amd64'
+      ? 'Linux amd64 in a Debian 12 container on Docker Desktop'
+      : platform;
+    for (const subject of ['Those checks', 'All checks', 'Both tests', 'Every test', 'Each run', 'That evaluation']) {
+      const continuation = `${subject} passed on ${sameScope}.`;
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${continuation}`), false, `recorded ${platform} same-scope continuation must remain accepted: ${continuation}`);
+    }
+    if (platform === 'macOS arm64') {
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed on native macOS arm64.`), false, 'native macOS arm64 repeats the recorded environment');
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} Those checks passed on x64.`), true, 'x64 must not widen the recorded macOS arm64 scope');
+    }
+    for (const continuation of [
+      'Those checks passed on Windows arm64.',
+      'Those checks passed on macOS amd64.',
+      'Those checks passed on native Linux amd64.',
+      'Those checks passed on bare-metal Linux.',
+      'That evaluation passed on every supported platform.',
+    ]) {
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${continuation}`), true, `recorded ${platform} continuation must not widen scope: ${continuation}`);
+      const negated = continuation.replace('passed', 'did not pass');
+      assert.equal(claimsUnsupportedEvaluationPass(`${recorded} ${negated}`), false, `recorded ${platform} negated continuation must remain accepted: ${negated}`);
+    }
+  }
+});
+
+function hotfixChangelogEntry() {
+  const entry = read('CHANGELOG.md').match(/^## \[0\.42\.1\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)^## \[/m);
+  assert.ok(entry, 'the changelog must contain a v0.42.1 entry');
+  return entry[2];
+}
+
+test('v0.42.1 changelog discloses SDK v2 limits without an unsupported live evaluation claim', () => {
+  const entry = hotfixChangelogEntry().replace(/\s+/g, ' ');
+  for (const field of [
+    'billing.tokenPrices.cachePrice',
+    'billing.tokenPrices.contextMax',
+    'billing.tokenPrices.longContext.cachePrice',
+    'billing.tokenPrices.longContext.contextMax',
+  ]) {
+    assert.ok(entry.includes(`\`${field}\``), `CHANGELOG.md: disclose omitted optional field ${field}`);
+  }
+  assert.match(entry, /At publication, authenticated create\/resume and live evaluation on the final source were unverified/);
+  assert.match(entry, /\[run 46496310126\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46496310126\) passed offline native smoke of the published standalone and extension bytes/);
+  assert.equal(assertRecordedPlatformEvidence(entry, 'CHANGELOG.md').length, 1, 'CHANGELOG.md: report the recorded Windows amd64 observation once');
+  assert.doesNotThrow(() => assertRecordedPlatformEvidence(`${entry} Authenticated SDK checks have not been verified on every supported platform.`, 'CHANGELOG.md'), 'a negated platform limitation must remain accepted');
+  assert.throws(() => assertRecordedPlatformEvidence(`${entry} Authenticated SDK checks have been verified on every supported platform.`, 'CHANGELOG.md'), /overbroad platform claim/);
+  assert.match(entry, /Authenticated behavior on other architectures and bare-metal Linux has not been verified/);
+  assert.doesNotMatch(entry, /final source remain unverified/, 'CHANGELOG.md: label the original limitation as publication-time status');
+  assert.equal(claimsUnsupportedEvaluationPass(entry), false);
+});
+
+function hotfixSourceFrontier() {
+  const entry = hotfixChangelogEntry();
+  const frontier = entry.replace(/\s+/g, ' ').match(/Published [A-Z][a-z]+ \d{1,2}, \d{4} from qualified tag commit `([0-9a-f]{40})`/)?.[1];
+  assert.ok(frontier, 'the v0.42.1 changelog entry must name its full qualified tag frontier');
+  assert.match(entry.replace(/\s+/g, ' '), /Qualification run \[46334042587\].*?publication run \[46339374353\]/);
+  return frontier;
+}
+
+for (const path of hotfixReleaseNotes) {
+  test(`published SDK v2 evidence remains qualified in ${path}`, () => {
+    const notes = read(path).replace(/\s+/g, ' ');
+    assert.match(notes, /https:\/\/github\.com\/microsoft\/waza\/pull\/1118/);
+    assert.match(notes, /published v0\.42\.1/i);
+    assert.match(notes, /qualified and published source frontier is tag commit `[0-9a-f]{40}`/);
+    assert.ok(notes.includes(`\`${hotfixSourceFrontier()}\``), `${path}: use the changelog's full source frontier`);
+    assert.doesNotMatch(notes, /\{\{[A-Z_]+\}\}/, `${path}: publication placeholders must be replaced`);
+    assert.match(notes, /custom Copilot CLI supplied through `COPILOT_CLI_PATH` must speak protocol 4.*?protocol-3 runtimes, including CLI 1\.0\.85, fail at startup before a session is created/i);
+    for (const field of [
+      'billing.tokenPrices.cachePrice',
+      'billing.tokenPrices.contextMax',
+      'billing.tokenPrices.longContext.cachePrice',
+      'billing.tokenPrices.longContext.contextMax',
+    ]) {
+      assert.ok(notes.includes(field), `${path}: disclose omitted optional field ${field}`);
+    }
+    assert.match(notes, /cacheReadPrice` and `maxPromptTokens`, respectively, when available\. Those fields are optional too/i);
+    assert.match(notes, /prompt graders with `evidence_context`, an override must identify the pinned embedded executable/i);
+    assert.match(notes, /owned native execution rejects any nonempty `COPILOT_CLI_PATH` override; clear the variable/i);
+    assert.match(notes, /same tree as its final pull request head, `675c916b1a7a6258fafed2f616f4fc5ca385c969`/i);
+    assert.match(notes, /Go CI run 46322595834\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46322595834\).*?guarded offline runtime/i);
+    assert.match(notes, /native-platform run 46322595806\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46322595806\).*?candidate packages.*?Those are not the distributed release bytes/i);
+    assert.match(notes, /At publication, authenticated session create\/resume and live evaluation on the final source were explicitly deferred and unverified/i);
+    assert.doesNotMatch(notes, /final source were explicitly deferred and remain unverified|remain separate and unavailable/i, `${path}: superseded release-time status must be labeled as such`);
+    assert.match(notes, /earlier preliminary single-turn live run does not establish them for the final source/i);
+    assert.match(notes, /\[(?:published-release native smoke run|Run) 46496310126\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46496310126\) downloaded the published v0\.42\.1 standalone and extension assets, verified them against `checksums\.txt` and `release-provenance\.txt`/);
+    assert.match(notes, /six standalone targets \(Linux, macOS and Windows on amd64 and arm64\) and three extension targets \(linux\/amd64, darwin\/arm64 and windows\/amd64\) under a guard that rejects Copilot runtime launch\. It did not use signed-in sessions/);
+    assert.match(notes, /\[Additional Windows amd64 checks\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7290505233\)/);
+    assert.match(notes, /They do not cover every SDK feature, provider, tool policy or integration, and authenticated behavior on the other published architectures has not been verified\. The published-byte native smoke (?:below|above) reaches more targets, but it runs offline/);
+    assert.match(notes, /first installed-extension run using Auto failed because the model routing service was busy/, `${path}: disclose the failed Linux attempt`);
+    assert.match(notes, /proxy-instrumented run confirmed the resume request and captured the event/, `${path}: distinguish instrumented resume evidence`);
+    assert.doesNotMatch(notes, /every SDK feature, provider, tool policy and integration, remain unverified/, `${path}: do not imply the recorded checks verified nothing`);
+    const windowsEvidence = assertRecordedPlatformEvidence(notes, path);
+    assert.equal(windowsEvidence.length, 2, `${path}: report the recorded standalone and installed-extension Windows amd64 observations`);
+    assert.match(windowsEvidence[0], /\[recorded on #1117\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7289971883\)/);
+    assert.match(windowsEvidence[0], /create\/resume/);
+    assert.match(windowsEvidence[1], /\[installed from the Waza registry\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1117#issuecomment-7290645502\).*create\/resume scenario through `azd waza run` with the bundled runtime/);
+    assert.doesNotMatch(notes, /rather than through azd/, `${path}: the installed azd entry point was observed`);
+    assert.equal(claimsUnsupportedEvaluationPass(notes), false, `${path}: no unsupported live or platform evaluation claim`);
+    for (const observation of windowsEvidence) {
+      assert.equal(claimsUnsupportedEvaluationPass(observation.replace(recordedObservationLink, '](https://example.invalid)')), true, `${path}: the Windows observation must be accepted only because it is bounded`);
+      for (const [label, mutate] of [
+        ['unscoped Windows', (sentence) => sentence.replaceAll('Windows amd64', 'Windows')],
+        ['Windows arm64', (sentence) => sentence.replaceAll('Windows amd64', 'Windows arm64')],
+        ['added Linux', (sentence) => sentence.replace('Windows amd64', 'Windows amd64 and Linux')],
+        ['every platform', (sentence) => sentence.replace('passed', 'passed on every platform')],
+        ['all features', (sentence) => sentence.replace('passed', 'passed for all SDK features')],
+        ['unpublished build', (sentence) => sentence.replace('published Windows amd64', 'Windows amd64')],
+        ['unrecorded observation', (sentence) => sentence.replace(recordedObservationLink, '](https://github.com/microsoft/waza/issues/1117)')],
+        ['mismatched record', (sentence) => sentence.replace(recordedObservationLink, '](https://github.com/microsoft/waza/issues/1117#issuecomment-7293753050)')],
+      ]) {
+        const claim = mutate(observation);
+        assert.notEqual(claim, observation, `control must change the observation: ${label}`);
+        assert.equal(claimsUnsupportedEvaluationPass(`${notes} ${claim}`), true, `control must be detected: ${label}`);
+      }
+    }
+    assert.doesNotMatch(notes, /#1114|#1120/, 'deferred work must not be included in the candidate scope');
+    for (const claim of [
+      'A preliminary synthetic evaluation on Windows also passed.',
+      'A preliminary synthetic evaluation on Windows.\nThat evaluation passed.',
+      'A preliminary synthetic Windows evaluation passed.',
+      'A Windows synthetic evaluation succeeded.',
+      'The live run on Windows passed.',
+      'The authenticated live evaluation on Linux passed.',
+      'The live evaluation on Linux was successful.',
+      'The live evaluation on Linux was completed successfully.',
+      'Authenticated create/resume on macOS succeeded.',
+      'Authenticated create/resume and every SDK feature passed.',
+    ]) {
+      assert.equal(claimsUnsupportedEvaluationPass(`${notes} ${claim}`), true, `control must be detected: ${claim}`);
+    }
+    assert.equal(
+      claimsUnsupportedEvaluationPass('A live evaluation was run on Linux. It passed.'),
+      true,
+      `${path}: an explicit pronoun continuation must inherit the prior evaluation context`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('A live evaluation was run on Linux. It also passed.'),
+      true,
+      `${path}: an adverbial success continuation must retain its evaluation context`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('The live evaluation on Linux was not successful.'),
+      false,
+      `${path}: a negated success must not be reported as a successful evaluation claim`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('The live evaluation on Linux did not complete successfully.'),
+      false,
+      `${path}: negated completion must not be reported as successful`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('The live evaluation on Linux remains unverified. This offline check passed.'),
+      false,
+      `${path}: an offline-check reference must not inherit the adjacent live-evaluation context`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass('The live evaluation on Linux remains unverified. It was not run, but the offline check passed.'),
+      false,
+      `${path}: an unrelated success in a pronoun sentence must not inherit evaluation context`,
+    );
+    assert.equal(
+      claimsUnsupportedEvaluationPass(`${notes} Offline Linux checks passed. Authenticated live evaluation on the final source remains unverified.`),
+      false,
+      `${path}: unrelated offline checks must not be attributed to the unverified live evaluation`,
+    );
+  });
+}
 
 test('v0.41.0 article is a published release record with its limits', () => {
   const article = read('site/src/content/docs/releases/v0-41-0.mdx');
@@ -648,8 +1415,6 @@ test('v0.42.0 published article retains production integration limits', () => {
   assert.match(article, /^title: "Waza v0\.42\.0: verifiable production integration"$/m);
   assert.match(visible, /\*\*Released November 21, 2026\.\*\*/);
   assert.doesNotMatch(visible, /publication pending|\*\*Draft|preview|is pending/i);
-  assert.match(read('version.txt'), /^0\.42\.0\s*$/);
-  assert.match(read('extension.yaml'), /^version: 0\.42\.0$/m);
   const changelog = read('CHANGELOG.md');
   const candidate = changelog.split('## [0.42.0] - 2026-11-21')[1]?.split('## [0.41.0]')[0];
   assert.ok(candidate, 'candidate must own the folded Unreleased entries');
@@ -691,11 +1456,70 @@ test('v0.42.0 published article retains production integration limits', () => {
   assert.match(publication, /policy\s+denied its registry PR creation[\s\S]*manually/);
   assert.match(publication, /passed its native smoke matrix using a same-source rebuild, not the published bytes/);
   assert.doesNotMatch(changelog + article, /PENDING SIGNER FOLLOW-UP|Date TBD|## \[0\.42\.0\] - TBD/);
-  assert.match(read('README.md'), /\*\*v0\.42\.0 adds\*\*/);
+  assert.match(read('README.md'), /\*\*v0\.42\.0 added\*\*/);
   assert.ok(read('site/astro.config.mjs').includes("{ label: 'Waza v0.42.0', slug: 'releases/v0-42-0' }"));
   const reference = read('site/src/content/docs/reference/releases.mdx');
   assert.ok(reference.includes('[**Waza v0.42.0: verifiable production integration**](../../releases/v0-42-0/)'));
   assert.doesNotMatch(reference + read('README.md'), /v0\.42\.0 preview|still being finalized/);
+});
+
+test('published v0.42.2 records publication and bounded responder evidence', () => {
+  const changelog = read('CHANGELOG.md');
+  const entry = changelog.split(/^## \[0\.42\.2\] - \d{4}-\d{2}-\d{2}$/m)[1]?.split('\n## [')[0] ?? '';
+  const flatEntry = entry.replace(/\s+/g, ' ');
+  const article = read('site/src/content/docs/releases/v0-42-2.mdx').replace(/\s+/g, ' ');
+  const guide = read('site/src/content/docs/guides/otel.mdx').replace(/\s+/g, ' ');
+  const sidebar = read('site/astro.config.mjs');
+  const sourceScope = article.split('## Source scope')[1] ?? '';
+
+  assert.ok(entry, 'CHANGELOG must contain a dated 0.42.2 entry');
+  assert.doesNotMatch(changelog, /## \[0\.42\.2\] - Unreleased/);
+  for (const pr of ['#1145', '#1151', '#1154', '#1155']) {
+    assert.ok(entry.includes(pr), `changelog must include ${pr}`);
+  }
+  for (const text of [flatEntry, article]) {
+    assert.match(text, /unmodified #1123 fixture/);
+    assert.match(text, /no retries/);
+    assert.match(text, /`contains_cs: BLUE`/);
+    assert.match(text, /`Blue\.`/);
+    assert.match(text, /`Session not found`/);
+    assert.match(text, /not a full fixture pass or a proven root cause/);
+    assert.match(text, /issues\/1123#issuecomment-7328647527/);
+    assert.doesNotMatch(text, /original fixture on the final candidate remains pending/);
+    assert.match(text, /pre-publication source verification, not an evaluation of(?: the)? published (?:v0\.42\.2 )?binaries/);
+    assert.match(text, /no recorded authenticated evaluation/);
+  }
+  assert.doesNotMatch(article, /beyond the bounded #1123/);
+  assert.doesNotMatch(article, /Candidate draft/);
+  assert.match(article, /PR #1155\]\(https:\/\/github\.com\/microsoft\/waza\/pull\/1155\)/);
+  assert.match(article, /PR #1154\]\(https:\/\/github\.com\/microsoft\/waza\/pull\/1154\)/);
+  assert.match(article, /It does not establish the root cause/);
+  assert.match(article, /A final-grader error leaves `validations` empty; a checkpoint error retains `_checkpoint_error` there/);
+  assert.match(sourceScope, /compare\/v0\.42\.1\.\.[0-9a-f]{40}/);
+  assert.match(guide, /\[v0\.42\.2\]\(\.\.\/\.\.\/releases\/v0-42-2\/\)/);
+  assert.doesNotMatch(guide, /v0\.42\.2 candidate|not yet qualified or published/);
+  assert.match(sidebar, /slug: 'releases\/v0-42-2'/);
+  assert.match(sidebar, /slug: 'releases\/v0-42-1'/);
+});
+
+test('v0.42.3 publication record is dated and scoped to the tag', () => {
+  const changelog = read('CHANGELOG.md');
+  const entry = changelog.split(/^## \[0\.42\.3\] - \d{4}-\d{2}-\d{2}$/m)[1]?.split('\n## [')[0] ?? '';
+  const article = read('site/src/content/docs/releases/v0-42-3.mdx').replace(/\s+/g, ' ');
+  const sourceScope = article.split('## Source scope')[1] ?? '';
+
+  assert.ok(entry, 'CHANGELOG must contain a dated 0.42.3 entry');
+  assert.doesNotMatch(changelog, /## \[0\.42\.3\] - Unreleased/);
+  for (const pr of ['#1178', '#1238', '#1243', '#1249']) {
+    assert.ok(entry.includes(pr), `changelog must include ${pr}`);
+  }
+  for (const text of [entry.replace(/\s+/g, ' '), article]) {
+    assert.match(text, /06377349c31c24f57139887308a288158eb309c9/);
+    assert.match(text, /actions\/runs\/47946632775/);
+    assert.match(text, /no recorded authenticated evaluation/);
+  }
+  assert.doesNotMatch(article, /Candidate draft|not published, qualified or tagged/);
+  assert.match(sourceScope, /compare\/v0\.42\.2\.\.[0-9a-f]{40}/);
 });
 
 test('v0.42.0 availability labels and Pages publication gate are consistent', () => {
@@ -961,21 +1785,21 @@ test('v0.41 features are labeled as released in v0.41.0', () => {
   }
 });
 
-test('v0.40.1 article owns hotfix detail while the homepage leads with the current release', () => {
+test('v0.42.5 article owns patch detail while the homepage leads with the current release', () => {
   const homepage = read('site/src/pages/index.astro');
   const intro = homepage.split('<p class="hero-promise">')[0];
   assert.doesNotMatch(intro, /<Aside\b/);
-  assert.equal((intro.match(/href=\{docs\('releases\/v0-42-0'\)\}/g) ?? []).length, 1);
-  assert.match(intro, /New in v0\.42\.0:/);
-  assert.doesNotMatch(intro, /New in v0\.41\.0/);
+  assert.equal((intro.match(/href=\{docs\('releases\/v0-42-5'\)\}/g) ?? []).length, 1);
+  assert.match(intro, /New in v0\.42\.5:/);
+  assert.doesNotMatch(intro, /New in v0\.4[01]\.\d|New in v0\.42\.[01234]:/);
   const announcement = intro.replace(/\s+/g, ' ');
   for (const boundary of [
-    'Provenance.',
-    'Keyless signing: opt-in',
-    'trusted roots',
-    'Windows peak memory unsupported',
-    'No sandbox or deployment approval',
+    'validates an optional skill <code>compatibility</code> value',
+    '1-500 code-point string',
+    'advisory warning and exit behavior',
   ]) assert.ok(announcement.includes(boundary), boundary);
+  assert.doesNotMatch(announcement, /(?:all|every) (?:supported )?(?:platforms?|architectures?)|root cause|#1123/, 'responder evidence limits belong in the release article');
+  assert.doesNotMatch(announcement, /no extra setup/, 'only runtime setup is unnecessary; live evaluations still need authentication');
   assert.match(homepage, /A mock pass proves harness wiring, not agent quality/);
   assert.match(homepage, /authentication, permissions and possible-cost prerequisites/);
   assert.match(read('README.md'), /https:\/\/microsoft\.github\.io\/waza\/releases\/v0-40-1\//);
@@ -1040,15 +1864,46 @@ test('Dashboard Lab article distinguishes saved results, synthetic examples, and
   assert.match(read('site/src/content/docs/releases/v0-39-0.mdx'), /\]\(\.\.\/dashboard-lab\/\)/);
 });
 
-test('release overview identifies the published version and retains the former availability anchor', () => {
+test('release overview identifies v0.42.5 and retains verified historical downloads', () => {
   const overview = read('site/src/content/docs/reference/releases.mdx');
-  assert.match(overview, /## Current published standalone release: v0\.42\.0/);
+  assert.match(overview, /## Current published standalone release: v0\.42\.5/);
+  assert.match(overview, /### v0\.42\.4 Download Binaries \(Historical\)/);
+  assert.match(overview, /### v0\.42\.3 Download Binaries \(Historical\)/);
+  assert.match(overview, /### v0\.42\.2 Download Binaries \(Historical\)/);
+  assert.match(overview, /### v0\.42\.1 Download Binaries \(Historical\)/);
+  assert.match(overview, /## v0\.42\.0 Download Binaries \(Historical\)/);
   assert.match(overview, /id="upcoming-main-only-capabilities"/);
   const downloads = [...overview.matchAll(/releases\/download\/v0\.42\.0\/(waza-[^)\s]+)/g)].map((match) => match[1]);
   assert.deepEqual(downloads.toSorted(), [
     'waza-darwin-amd64', 'waza-darwin-arm64', 'waza-linux-amd64',
     'waza-linux-arm64', 'waza-windows-amd64.exe', 'waza-windows-arm64.exe',
   ]);
+  for (const version of ['0.42.1', '0.42.2', '0.42.3', '0.42.4', '0.42.5']) {
+    const assets = [...overview.matchAll(new RegExp(`releases/download/v${version.replaceAll('.', '\\.')}/(waza-[^)\\s]+)`, 'g'))].map((match) => match[1]);
+    assert.deepEqual([...new Set(assets)].toSorted(), downloads.toSorted(), `v${version} downloads`);
+  }
+  const historicalDownloads = overview.split('## v0.42.0 Download Binaries (Historical)')[1].split('## Quick Install')[0];
+  assert.match(historicalDownloads, /same-source rebuild, not the published bytes/);
+  const currentRelease = overview.split('## Current published standalone release: v0.42.5')[1].split('## v0.42.4 publication record (historical)')[0];
+  assert.match(currentRelease, /releases\/download\/v0\.42\.5\/checksums\.txt/);
+  assert.match(currentRelease, /\[Release run 48617487472\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/48617487472\)/);
+  assert.match(currentRelease, /The published v0\.42\.5 binaries have no recorded authenticated\s+evaluation/);
+  assert.equal(claimsUnsupportedEvaluationPass(currentRelease), false);
+  const v0424Release = overview.split('## v0.42.4 publication record (historical)')[1].split('## v0.42.3 publication record (historical)')[0];
+  assert.match(v0424Release, /releases\/download\/v0\.42\.4\/checksums\.txt/);
+  assert.equal(claimsUnsupportedEvaluationPass(v0424Release), false);
+  const v0422Release = overview.split('## v0.42.2 publication record (historical)')[1].split('## v0.42.1 publication record (historical)')[0];
+  assert.match(v0422Release, /releases\/download\/v0\.42\.2\/checksums\.txt/);
+  assert.match(v0422Release, /releases\/v0-42-2\/#responder-restrictions/);
+  assert.equal(claimsUnsupportedEvaluationPass(v0422Release), false);
+  const previousRelease = overview.split('## v0.42.1 publication record (historical)')[1].split('## v0.42.0 qualification and publication boundaries')[0];
+  assert.match(previousRelease, /native-platform run 46344724308\]\([^)]+\)\s+succeeded as a same-source rebuild of the tagged source only; it did not test\s+the published bytes/);
+  assert.doesNotMatch(previousRelease, /no completed result\s+is claimed/);
+  assert.match(previousRelease, /\[published-release native smoke run 46496310126\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/46496310126\)/);
+  assert.equal(assertRecordedPlatformEvidence(previousRelease, 'releases overview').length, 1, 'report the recorded Windows amd64 observation once');
+  assert.match(previousRelease.replace(/\s+/g, ' '), /Authenticated behavior on other architectures and bare-metal Linux has not been verified/);
+  assert.equal(claimsUnsupportedEvaluationPass(previousRelease), false);
+  assert.doesNotMatch(historicalDownloads, /smoke of these exact files/);
   assert.match(overview, /releases\/download\/v0\.42\.0\/checksums\.txt/);
   assert.match(overview, /publication does not\s+by itself establish execution on every platform/);
   assert.doesNotMatch(overview, /releases\/(?:download|tag)\/v0\.38\.10/);
@@ -1070,26 +1925,34 @@ test('extension installation guidance identifies the current registry version', 
   assert.match(section, /azd waza --version/);
   assert.match(section, /azd waza <command> --help/);
   assert.doesNotMatch(section, /published `0\.38\.10` is a separate extension artifact/);
-  assert.match(section, /existing source or installation\s+may need updating before it selects v0\.42\.0/);
+  assert.ok(section.replace(/\s+/g, ' ').includes(
+    `existing source or installation may need updating before it selects v${latest}.`));
   const release = read('site/src/content/docs/reference/releases.mdx');
   assert.match(release, /commit `00c037e76ec1797b53722c01f2a8cab3c2cf86aa`/);
   assert.match(release, /exactly six platform URLs, entrypoints and SHA-256 values matching the\s+published archives/);
   assert.match(release, /does not establish execution on all six platforms or prove that an existing\s+installation has updated to v0\.42\.0/);
-  assert.match(release, /repository registry lists through `0\.42\.0`/);
+  assert.equal(release.match(/repository registry lists through `([^`]+)`/)?.[1], latest);
+  assert.ok(release.replace(/\s+/g, ' ').includes(
+    `does not establish execution on all six platforms or prove that an existing installation has updated to v${latest}.`));
   assert.doesNotMatch(section + release, /not yet merged to main|merge to main\s+remains pending|registry still lists through `0\.39\.1`/);
   for (const text of [read('README.md'), section, release]) {
     assert.match(text, /source (?:URL above|below) follows `main`/);
-    assert.ok(text.includes('releases/tag/azd-ext-microsoft-azd-waza_0.42.0)'));
+    assert.ok(text.includes(`releases/tag/azd-ext-microsoft-azd-waza_${latest})`));
+    assert.ok(text.includes('[release-sync PR #1280](https://github.com/microsoft/waza/pull/1280)'));
+    assert.ok(text.includes('[release-sync PR #1262](https://github.com/microsoft/waza/pull/1262)'));
+    assert.ok(text.includes('[release-sync PR #1249](https://github.com/microsoft/waza/pull/1249)'));
+    assert.ok(text.includes('[release-sync PR #1172](https://github.com/microsoft/waza/pull/1172)'));
+    assert.ok(text.includes('[release-sync PR #1137](https://github.com/microsoft/waza/pull/1137)'));
     assert.ok(text.includes('[release-sync PR #1104](https://github.com/microsoft/waza/pull/1104)'));
     assert.doesNotMatch(text, /before (?:the\s+)?(?:\[release-sync PR #1104\][^\n]*|merge)|after the merge it includes/i);
   }
 });
 
 test('release entry points agree on published versions and the current runner result writer', () => {
-  const release = read('CHANGELOG.md').match(/^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$/m);
-  assert.ok(release, 'a dated release entry, not post-tag synchronization metadata, identifies the published version');
-  const published = release[1];
-  assert.match(read('version.txt').trim(), /^\d+\.\d+\.\d+$/);
+  const published = publishedReleaseVersion(read('CHANGELOG.md'), read('site/src/content/docs/reference/releases.mdx'));
+  const sourceVersion = read('version.txt').trim();
+  assert.match(sourceVersion, /^\d+\.\d+\.\d+$/);
+  assert.equal(read('extension.yaml').match(/^version: (\S+)\s*$/m)?.[1], sourceVersion);
   const readme = read('README.md').replace(/\s+/g, ' ');
   assert.equal(readme.match(/published standalone CLI is `v([^`]+)`/)?.[1], published);
   assert.equal(
@@ -1124,7 +1987,7 @@ test('release entry points agree on published versions and the current runner re
     .find((line) => line.startsWith('- **Bounded local compatibility'));
   assert.match(changelogEntry ?? '', new RegExp(`writer schema ${escapedReleaseWriter}\\b`));
 
-  const sdk = read('go.mod').match(/github\.com\/github\/copilot-sdk\/go v(\S+)/)?.[1];
+  const sdk = read('go.mod').match(/github\.com\/microsoft\/copilot-sdk\/go\/v2 v(\S+)/)?.[1];
   const bundledCLI = read('internal/embedded/zcopilot_darwin_arm64.go').match(/Version:\s+"([^"]+)"/)?.[1];
   assert.ok(sdk && bundledCLI);
   for (const path of embeddedFiles) {
@@ -1145,7 +2008,7 @@ test('release entry points agree on published versions and the current runner re
     }
   }
   assert.ok(read('site/src/content/docs/reference/cli.mdx').includes(
-    `github.com/github/copilot-sdk/go\` v${sdk} with bundled CLI ${bundledCLI}`,
+    `github.com/microsoft/copilot-sdk/go/v2\` v${sdk} with bundled CLI ${bundledCLI}`,
   ));
   const runtimeEntry = read('CHANGELOG.md').split('\n')
     .find((line) => line.startsWith('- **Copilot runtime dependencies**'));
@@ -1288,15 +2151,16 @@ test('tagged source builds explicitly stamp the release rather than trusting sta
   const makefile = read('Makefile');
   assert.match(makefile, /^VERSION\?=0\.0\.0-dev$/m);
   assert.match(makefile, /^LDFLAGS=-ldflags "-X main\.version=\$\(VERSION\)"$/m);
-  assert.match(makefile, /go build \$\(LDFLAGS\) -o \$\(BUILD_DIR\)\/\$\(BINARY_NAME\) \.\/cmd\/waza/);
+  assert.match(makefile, /^GO_BUILD_TAGS=-tags copilot_no_inprocess$/m);
+  assert.match(makefile, /go build \$\(GO_BUILD_TAGS\) \$\(LDFLAGS\) -o \$\(BUILD_DIR\)\/\$\(BINARY_NAME\) \.\/cmd\/waza/);
   const release = read('.github/workflows/release-qualification.yml');
   assert.match(release, /version="\$\{EVENT_REF#refs\/tags\/v\}"/);
   assert.match(release, /test "\$VERSION_INPUT" = "\$version"/);
   assert.match(release, /-ldflags "-X main\.version=\$\{VERSION\}"/);
   for (const path of ['README.md', 'site/src/content/docs/reference/releases.mdx']) {
     const text = read(path);
-    assert.match(text, /git clone --branch v0\.42\.0 https:\/\/github\.com\/microsoft\/waza\.git/, path);
-    assert.match(text, /make build VERSION=0\.42\.0/, path);
+    assert.match(text, /git clone --branch v0\.42\.5 https:\/\/github\.com\/microsoft\/waza\.git/, path);
+    assert.match(text, /make build VERSION=0\.42\.5/, path);
     assert.match(text, /`version\.txt` and `extension\.yaml`/, path);
     assert.match(text, /defaults to `VERSION=0\.0\.0-dev`/, path);
     assert.match(text, /`d537bf00d4d442a1935ceba2fbc664b9ccb497b2`/, path);
@@ -1316,8 +2180,7 @@ function taggedBuildVersions(text) {
 }
 
 test('current onboarding uses matching published source tags and build stamps', () => {
-  const published = read('CHANGELOG.md').match(/^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}$/m)?.[1];
-  assert.ok(published);
+  const published = publishedReleaseVersion(read('CHANGELOG.md'), read('site/src/content/docs/reference/releases.mdx'));
   for (const path of ['README.md', 'docs/GUIDE.md', 'site/src/content/docs/quick-start.mdx',
     'site/src/content/docs/getting-started.mdx', 'site/src/content/docs/reference/releases.mdx']) {
     assert.ok(taggedBuildVersions(read(path)).includes(published), `${path} must show the published release`);
@@ -1334,6 +2197,21 @@ test('current onboarding uses matching published source tags and build stamps', 
   assert.deepEqual(taggedBuildVersions(historical), ['0.40.0']);
   assert.throws(() => taggedBuildVersions(historical.replace('VERSION=0.40.0', 'VERSION=0.41.0')));
   assert.throws(() => taggedBuildVersions(historical.replace(' VERSION=0.40.0', '')));
+});
+
+test('a dated candidate cannot replace the verified published download version', () => {
+  const changelog = read('CHANGELOG.md');
+  const reference = read('site/src/content/docs/reference/releases.mdx');
+  const published = publishedReleaseVersion(changelog, reference);
+  const [major, minor, patch] = published.split('.').map(Number);
+  const candidate = `${major}.${minor}.${patch + 1}`;
+  const staged = `## [${candidate}] - 2026-11-23\n\nHotfix candidate; qualification and publication are pending.\n\n${changelog}`;
+  assert.equal(publishedReleaseVersion(staged, reference), published);
+  const promoted = reference.replace(
+    `## Current published standalone release: v${published}`,
+    `## Current published standalone release: v${candidate}`,
+  );
+  assert.throws(() => publishedReleaseVersion(staged, promoted), /a candidate is not a publication record/);
 });
 
 function assertSchemaAttribution(text, sourceWriter) {
@@ -1408,6 +2286,42 @@ test('waza serve reference lists only flags the serve command registers', () => 
     /waza serve --stdio\b/,
     'dashboard guide must not reintroduce waza serve --stdio',
   );
+});
+
+test('release material and Lab captions use waza serve --lab consistently', () => {
+  for (const [lineEnding, command] of lineEndingVariants(read(serveCommandInput))) {
+    assert.match(command, /Use:\s+"serve"/, `${lineEnding}: Lab guidance must name the registered serve command`);
+    assert.match(command, /\.BoolVar\(&lab,\s*"lab"/,
+      `${lineEnding}: Lab guidance must use the registered --lab flag`);
+  }
+
+  const releaseMaterial = [
+    'docs/RELEASE-MEDIA.md', 'docs/templates/release-media-task.md', 'web/e2e/release-media.spec.ts',
+  ];
+  for (const path of releaseMaterial) {
+    for (const [lineEnding, text] of lineEndingVariants(read(path))) {
+      assert.doesNotMatch(text, /waza dashboard --lab\b/,
+        `${lineEnding}: ${path} must not use the invalid dashboard command`);
+    }
+  }
+
+  for (const path of ['docs/RELEASE-MEDIA.md', 'docs/templates/release-media-task.md']) {
+    for (const [lineEnding, text] of lineEndingVariants(read(path))) {
+      assert.match(text, /waza serve --lab\b/,
+        `${lineEnding}: ${path} must use the registered Lab command`);
+    }
+  }
+
+  for (const [lineEnding, source] of lineEndingVariants(read('web/e2e/release-media.spec.ts'))) {
+    const labCaptions = [...source.matchAll(/captions\.say\("([^"]*--lab[^"]*)"/g)]
+      .map((match) => match[1]);
+    assert.ok(labCaptions.length > 0,
+      `${lineEnding}: release-media capture must retain at least one Lab caption`);
+    for (const caption of labCaptions) {
+      assert.match(caption, /waza serve --lab\b/,
+        `${lineEnding}: release-media caption diverged: ${caption}`);
+    }
+  }
 });
 
 test('optimizer schemas are published at their canonical $id', () => {

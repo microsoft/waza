@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/spf13/cobra"
 )
@@ -67,11 +67,11 @@ func newModelsCommandWithOptions(options *modelsCommandOptions) *cobra.Command {
 			})
 
 			if jsonOutput {
-				data, err := json.MarshalIndent(models, "", "  ")
+				data, err := json.MarshalIndent(modelsJSON(models), "", "  ")
 				if err != nil {
 					return fmt.Errorf("failed to marshal models: %w", err)
 				}
-				fmt.Fprintln(cmd.OutOrStdout(), string(data)) //nolint:errcheck
+				fmt.Fprintln(cmd.OutOrStdout(), string(data)) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 				return nil
 			}
 
@@ -84,11 +84,11 @@ func newModelsCommandWithOptions(options *modelsCommandOptions) *cobra.Command {
 	return cmd
 }
 
-func renderModelsTable(cmd *cobra.Command, models []copilot.ModelInfo) error {
+func renderModelsTable(cmd *cobra.Command, models []copilot.Model) error {
 	w := cmd.OutOrStdout()
 
 	if len(models) == 0 {
-		fmt.Fprintln(w, "No models available.") //nolint:errcheck
+		fmt.Fprintln(w, "No models available.") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		return nil
 	}
 
@@ -105,28 +105,28 @@ func renderModelsTable(cmd *cobra.Command, models []copilot.ModelInfo) error {
 	}
 
 	header := fmt.Sprintf("%-*s  %-*s  %-8s  %s", idWidth, "MODEL ID", nameWidth, "NAME", "VISION", "CONTEXT WINDOW")
-	fmt.Fprintln(w, header)                             //nolint:errcheck
-	fmt.Fprintln(w, strings.Repeat("─", len(header)+4)) //nolint:errcheck
+	fmt.Fprintln(w, header)                             //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(w, strings.Repeat("─", len(header)+4)) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
 	for _, m := range models {
 		vision := "no"
-		if m.Capabilities.Supports.Vision {
+		if supports := m.Capabilities.Supports; supports != nil && supports.Vision != nil && *supports.Vision {
 			vision = "yes"
 		}
 
 		contextWindow := "-"
-		if m.Capabilities.Limits.MaxContextWindowTokens != nil && *m.Capabilities.Limits.MaxContextWindowTokens > 0 {
-			contextWindow = formatTokenCount(*m.Capabilities.Limits.MaxContextWindowTokens)
+		if limits := m.Capabilities.Limits; limits != nil && limits.MaxContextWindowTokens != nil && *limits.MaxContextWindowTokens > 0 {
+			contextWindow = formatTokenCount(*limits.MaxContextWindowTokens)
 		}
 
-		fmt.Fprintf(w, "%-*s  %-*s  %-8s  %s\n", idWidth, m.ID, nameWidth, m.Name, vision, contextWindow) //nolint:errcheck
+		fmt.Fprintf(w, "%-*s  %-*s  %-8s  %s\n", idWidth, m.ID, nameWidth, m.Name, vision, contextWindow) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
 
-	fmt.Fprintf(w, "\n%d models available\n", len(models)) //nolint:errcheck
+	fmt.Fprintf(w, "\n%d models available\n", len(models)) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	return nil
 }
 
-func formatTokenCount(tokens int) string {
+func formatTokenCount(tokens int64) string {
 	if tokens >= 1_000_000 {
 		return fmt.Sprintf("%dM", tokens/1_000_000)
 	}

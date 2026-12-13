@@ -102,7 +102,7 @@ type ownedObservedReader struct {
 func (reader *ownedObservedReader) Read(data []byte) (int, error) {
 	reader.once.Do(func() { close(reader.entered) })
 	n, err := reader.PipeReader.Read(data)
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		reader.eofOnce.Do(func() { close(reader.eof) })
 	}
 	return n, err

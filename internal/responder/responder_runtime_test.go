@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/require"
@@ -95,13 +95,12 @@ func newResponderRuntimeEngine(t *testing.T, cli, origin string, emptyMode bool)
 				}
 			}
 			no := false
-			options.Connection = copilot.StdioConnection{Path: cli, Env: env}
-			options.WorkingDirectory, options.BaseDirectory = home, home
-			options.UseLoggedInUser = &no
+			options.Runtime = copilot.SpawnedStdioConnection{Path: cli, Env: env, WorkingDirectory: home, BaseDirectory: home}
+			options.GitHub.UseLoggedInUser = &no
 			if emptyMode {
 				options.Mode = copilot.ModeEmpty
 			}
-			options.RequestHandler = &copilot.CopilotRequestHandler{
+			options.Models.RequestHandler = &copilot.CopilotRequestHandler{
 				Transport: transport,
 				OpenWebSocket: func(*copilot.CopilotRequestContext) (copilot.CopilotWebSocketHandler, error) {
 					return nil, fmt.Errorf("responder probe denies WebSockets")
@@ -231,11 +230,40 @@ func TestResponderTerminalRuntime(t *testing.T) {
 	}
 }
 
-func TestResponderExecutionErrorRuntime(t *testing.T) {
+// The SDK returns a rejected terminal call to the model and continues the
+// turn, so the model may issue a stop or valid decision in a later model
+// response. The responder never lets a later decision supersede a rejected
+// call: the classification fails with the first rejection whether the valid
+// call arrives in a later response, the same batch, or not at all. The
+// observed sequence is two empty replies followed by a stop, each in its own
+// model response.
+func TestResponderRejectedDecisionRuntime(t *testing.T) {
 	cli := responderRuntimeCLI(t)
-	for _, outcome := range []string{"decision", "text", "provider failure"} {
+	call := func(id, name, args string) map[string]any {
+		return map[string]any{"id": id, "type": "function", "function": map[string]any{"name": name, "arguments": args}}
+	}
+	empty := call("empty", toolRespond, `{"answer":""}`)
+	emptyAgain := call("empty-again", toolRespond, `{"answer":""}`)
+	stopCall := call("stop", toolStop, `{}`)
+	malformedStop := call("malformed-stop", toolStop, `{"unexpected":"synthetic private value"}`)
+	valid := call("valid", toolRespond, `{"answer":"synthetic answer"}`)
+	const emptyErr = "responder tool call invalid: responder_reply called with empty answer"
+	for _, tc := range []struct {
+		name         string
+		rounds       [][]any
+		wantCalls    int32
+		wantRequests int32
+		wantErr      string
+	}{
+		{"empty empty stop", [][]any{{empty}, {emptyAgain}, {stopCall}}, 3, 3, emptyErr},
+		{"rejected then valid", [][]any{{empty}, {valid}}, 2, 2, emptyErr},
+		{"rejected then text", [][]any{{empty}, nil}, 1, 2, emptyErr},
+		{"batched valid and rejected", [][]any{{valid, empty}}, 2, 0, emptyErr},
+		{"batched rejected and valid", [][]any{{empty, valid}}, 2, 0, emptyErr},
+		{"malformed stop", [][]any{{malformedStop}, nil}, 1, 2, "responder tool call invalid: responder_stop requires an empty argument object"},
+	} {
 		for _, phase := range []string{"initial", "resumed"} {
-			t.Run(outcome+"/"+phase, func(t *testing.T) {
+			t.Run(tc.name+"/"+phase, func(t *testing.T) {
 				var requests, callbacks atomic.Int32
 				var finalTurn atomic.Bool
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +273,106 @@ func TestResponderExecutionErrorRuntime(t *testing.T) {
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
+					count := int(requests.Add(1))
+					w.Header().Set("Content-Type", "application/json")
+					message := map[string]any{"role": "assistant", "content": "synthetic plain text"}
+					finish := "stop"
+					calls := []any{valid}
+					if finalTurn.Load() {
+						calls = nil
+						if count <= len(tc.rounds) {
+							calls = tc.rounds[count-1]
+						}
+					} else if count > 1 {
+						calls = nil
+					}
+					if calls != nil {
+						message["content"] = nil
+						message["tool_calls"] = calls
+						finish = "tool_calls"
+					}
+					err = json.NewEncoder(w).Encode(map[string]any{
+						"id": "synthetic", "object": "chat.completion", "model": "gpt-4.1",
+						"choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": finish}},
+						"usage":   map[string]int{"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
+					})
+					if err != nil {
+						t.Errorf("writing synthetic response: %v", err)
+					}
+				}))
+				defer server.Close()
+				engine, ctx := newResponderRuntimeEngine(t, cli, server.URL, false)
+				exec := &fakeExecutor{respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+					for i := range req.Tools {
+						require.True(t, req.Tools[i].IsTerminal)
+						handler := req.Tools[i].Handler
+						req.Tools[i].Handler = func(inv copilot.ToolInvocation) (copilot.ToolResult, error) {
+							callbacks.Add(1)
+							return handler(inv)
+						}
+					}
+					return engine.Execute(ctx, req)
+				}}
+				classifier := New(exec, models.ResponderConfig{Instructions: "Use the synthetic decision."}, "gpt-4.1")
+				turns := 1
+				if phase == "resumed" {
+					turns = 2
+				}
+				for turn := range turns {
+					finalTurn.Store(turn == turns-1)
+					requests.Store(0)
+					callbacks.Store(0)
+					d, err := classifier.Classify(ctx, "Synthetic question?")
+					if turn > 0 {
+						require.Equal(t, exec.calls[0].SessionID, "")
+						require.NotEmpty(t, exec.calls[turn].SessionID, "must exercise native session resumption")
+					}
+					if !finalTurn.Load() {
+						require.NoError(t, err)
+						continue
+					}
+					t.Logf("model requests=%d, decision callbacks=%d", requests.Load(), callbacks.Load())
+					require.Equal(t, tc.wantCalls, callbacks.Load(), "every synthetic decision call must reach the real recorder")
+					if tc.wantRequests > 0 {
+						require.Equal(t, tc.wantRequests, requests.Load(), "the SDK must continue after the rejection and stop after a decision or text")
+					}
+					require.Equal(t, Decision{}, d)
+					require.EqualError(t, err, tc.wantErr)
+				}
+				require.Len(t, exec.calls, turns)
+			})
+		}
+	}
+}
+
+func TestResponderExecutionErrorRuntime(t *testing.T) {
+	cli := responderRuntimeCLI(t)
+	for _, outcome := range []string{"decision", "text", "provider failure"} {
+		for _, phase := range []string{"initial", "resumed"} {
+			t.Run(outcome+"/"+phase, func(t *testing.T) {
+				var requests, callbacks atomic.Int32
+				var finalTurn atomic.Bool
+				var offeredTools atomic.Value
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var body struct {
+						Tools []struct {
+							Function struct {
+								Name string `json:"name"`
+							} `json:"function"`
+						} `json:"tools"`
+					}
+					if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&body); err != nil {
+						t.Errorf("reading synthetic request: %v", err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					names := make([]string, 0, len(body.Tools))
+					for _, tool := range body.Tools {
+						names = append(names, tool.Function.Name)
+					}
+					offeredTools.Store(names)
 					requests.Add(1)
+					var err error
 					w.Header().Set("Content-Type", "application/json")
 					if finalTurn.Load() && outcome == "provider failure" {
 						w.WriteHeader(http.StatusBadRequest)
@@ -272,12 +399,13 @@ func TestResponderExecutionErrorRuntime(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				// Keep the default CLI mode and Classify's tool policy, unlike the
-				// terminality probe's empty mode and explicit decision allowlist.
+				// Keep the default CLI mode, which otherwise offers built-in tools,
+				// so the provider-visible tool list proves Classify's allowlist.
 				engine, ctx := newResponderRuntimeEngine(t, cli, server.URL, false)
 				var response *execution.ExecutionResponse
 				exec := &fakeExecutor{respond: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
-					require.Nil(t, req.ToolPolicy)
+					require.NotNil(t, req.ToolPolicy)
+					require.True(t, req.ToolPolicy.Active())
 					for i := range req.Tools {
 						require.True(t, req.Tools[i].IsTerminal)
 						handler := req.Tools[i].Handler
@@ -312,6 +440,8 @@ func TestResponderExecutionErrorRuntime(t *testing.T) {
 						require.Equal(t, sessionID, response.SessionID)
 					}
 					require.EqualValues(t, 1, requests.Load())
+					require.ElementsMatch(t, []string{toolRespond, toolStop, toolAbstain}, offeredTools.Load(),
+						"the model must be offered only the responder decision tools")
 					if !finalTurn.Load() || outcome == "decision" {
 						require.NoError(t, err)
 						require.True(t, response.Success)

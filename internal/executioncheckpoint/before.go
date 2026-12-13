@@ -110,5 +110,6 @@ func completionAbsent(err error) bool {
 		err = cause
 	}
 	// Aggregate failures cannot establish absence, even if one cause is missing.
-	return err == artifactmanifest.ErrMissing
+	_, joined := any(err).(interface{ Unwrap() []error })
+	return !joined && errors.Is(err, artifactmanifest.ErrMissing)
 }

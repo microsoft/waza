@@ -29,6 +29,7 @@ Requires a storage section in .waza.yaml:
 
 	cmd.AddCommand(newResultsListCommand())
 	cmd.AddCommand(newResultsCompareCommand())
+	cmd.AddCommand(newResultsImportCommand())
 
 	return cmd
 }

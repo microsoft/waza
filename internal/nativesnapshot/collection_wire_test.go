@@ -44,6 +44,26 @@ func TestCollectionCaptureReadsPreWorkspaceCapturePathsRequests(t *testing.T) {
 	}
 }
 
+func TestCollectionCaptureReadsPreCancelOnSkillNameRequests(t *testing.T) {
+	_, locations := fixture(t)
+	captured, err := CaptureCollection(t.Context(), locations)
+	require.NoError(t, err)
+	canonical := string(captured.capture.prepared.canonical)
+	// Captures written before CancelOnSkillName existed have no such member;
+	// an empty value must keep encoding to those exact native CLIENT bytes.
+	require.Contains(t, canonical, `"CancelOnSkillInvocation":false`, "control: request members are present")
+	require.NotContains(t, canonical, `"CancelOnSkillName"`)
+	raw, err := captured.Marshal(t.Context())
+	require.NoError(t, err)
+	retained, err := ReadCollectionCapture(t.Context(), raw)
+	require.NoError(t, err, "pre-change collection captures must reconstruct unchanged native CLIENT bytes")
+	for _, arm := range []releasepolicy.Arm{releasepolicy.Baseline, releasepolicy.Candidate} {
+		request, err := retained.Request(t.Context(), arm, "task")
+		require.NoError(t, err)
+		require.Empty(t, request.CancelOnSkillName)
+	}
+}
+
 func TestCollectionCaptureRawWireAdmission(t *testing.T) {
 	for _, test := range []struct {
 		name string

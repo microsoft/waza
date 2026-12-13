@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/web"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +49,85 @@ func TestHealthEndpoint(t *testing.T) {
 	err := json.Unmarshal(rec.Body.Bytes(), &body)
 	require.NoError(t, err)
 	assert.Equal(t, "ok", body["status"])
+	assert.Equal(t, "dev", body["version"])
+}
+
+func TestHealthVersionsAreScopedToEachServer(t *testing.T) {
+	configs := []struct {
+		version string
+		want    string
+		storage *projectconfig.StorageConfig
+	}{
+		{version: "1.2.3-test+one", want: "1.2.3-test+one"},
+		{version: "v7.8.9-rc.2", want: "v7.8.9-rc.2", storage: &projectconfig.StorageConfig{Enabled: true, Provider: "local"}},
+		{want: "dev"},
+	}
+	servers := make([]*httptest.Server, 0, len(configs))
+	for _, cfg := range configs {
+		srv, err := New(Config{
+			ResultsDir:    t.TempDir(),
+			NoBrowser:     true,
+			Logger:        discardLogger(),
+			StorageConfig: cfg.storage,
+			Version:       cfg.version,
+		})
+		require.NoError(t, err)
+		server := httptest.NewServer(srv.Handler())
+		t.Cleanup(server.Close)
+		server.Client().Timeout = 5 * time.Second
+		servers = append(servers, server)
+	}
+
+	type healthResult struct {
+		index       int
+		status      int
+		contentType string
+		body        []byte
+		err         error
+	}
+	start := make(chan struct{})
+	results := make(chan healthResult, 2*len(configs))
+	for _, index := range []int{0, 1, 2, 0, 1, 2} {
+		go func(index int) {
+			<-start
+			server := servers[index]
+			resp, err := server.Client().Get(server.URL + "/api/health")
+			if err != nil {
+				results <- healthResult{index: index, err: err}
+				return
+			}
+			body, readErr := io.ReadAll(resp.Body)
+			closeErr := resp.Body.Close()
+			results <- healthResult{
+				index: index, status: resp.StatusCode, contentType: resp.Header.Get("Content-Type"),
+				body: body, err: errors.Join(readErr, closeErr),
+			}
+		}(index)
+	}
+	close(start)
+	seen := make([]int, len(configs))
+	for range 2 * len(configs) {
+		result := <-results
+		require.NoError(t, result.err)
+		require.Equal(t, http.StatusOK, result.status)
+		require.Equal(t, "application/json", result.contentType)
+		var health map[string]string
+		require.NoError(t, json.Unmarshal(result.body, &health))
+		require.Equal(t, map[string]string{"status": "ok", "version": configs[result.index].want}, health)
+		seen[result.index]++
+	}
+	require.Equal(t, []int{2, 2, 2}, seen)
+
+	resp, err := servers[1].Client().Get(servers[1].URL + "/api/storage/status")
+	require.NoError(t, err)
+	body, readErr := io.ReadAll(resp.Body)
+	closeErr := resp.Body.Close()
+	require.NoError(t, readErr)
+	require.NoError(t, closeErr)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var storage map[string]any
+	require.NoError(t, json.Unmarshal(body, &storage))
+	require.Equal(t, map[string]any{"configured": true, "provider": "local"}, storage)
 }
 
 func TestAPISummaryReturnsJSON(t *testing.T) {

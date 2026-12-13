@@ -1,0 +1,109 @@
+---
+on:
+  schedule:
+    - cron: daily around 7:00 on weekdays
+  workflow_dispatch:
+  skip-if-match: 'is:issue is:open "gh-aw-workflow-id: go-fan" in:body'
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  copilot-requests: write
+
+network:
+  allowed:
+    - github
+
+imports:
+  - uses: shared/issue-report-only.md
+    with:
+      labels:
+        - dependencies
+        - type:infrastructure
+        - ci-cd
+        - squad:virgil
+      title-prefix: "[go-fan] "
+  - shared/reporting.md
+  - shared/waza-continuous-improvement.md
+  - shared/waza-go-source-analysis.md
+
+description: "Weekday evidence-first review of one direct Go dependency used by Waza"
+emoji: 🐹
+engine:
+  id: copilot
+  bare: true
+  model-provider: github
+model-routing: false
+name: Go Fan
+strict: true
+timeout-minutes: 30
+max-turns: 20
+
+observability:
+  otlp: false
+
+jobs:
+  agent:
+    timeout-minutes: 30
+  detection:
+    timeout-minutes: 10
+
+source: github/gh-aw/.github/workflows/go-fan.md@cf672387375df3cb6eeb545f5debc5904d9bd6c4
+source-sha: "cf672387375df3cb6eeb545f5debc5904d9bd6c4"
+---
+
+# Go Fan - Weekday Waza dependency review
+
+Review one direct Go dependency at a time. Produce at most one issue, and only
+when version-specific upstream evidence identifies a concrete Waza improvement.
+Never mutate repository state or run repository tests.
+
+## Select one direct dependency
+
+1. Read `go.mod` and extract only direct requirements. Exclude `// indirect`.
+2. Search the existing `[go-fan]` issues and pull requests. Treat recent closed
+   issues as the round-robin history and select the first eligible module not
+   covered by an open or recent report. A human rejection remains negative
+   evidence; do not retry the same finding without new counter-evidence.
+3. Through the declared GitHub tool, gather each direct GitHub-hosted
+   dependency's `pushed_at`, exact latest release or tag, changelog, and matching
+   API/source documentation. Sort by `pushed_at` descending and module path
+   ascending when metadata is unavailable.
+4. From that stable order, select the first module not reported during the
+   preceding 30 days. If none is eligible, emit `noop`.
+
+## Analyze actual Waza use
+
+For the selected module:
+
+1. Record the exact Waza version and active `go` directive.
+2. Find every production import and material call site under `cmd/waza/` and
+   `internal/`. Cite each one as `path:line`; count observed sites rather than
+   estimating.
+3. Compare the exact version Waza uses with version-specific upstream API,
+   release, migration, Go-version, and peer-dependency evidence.
+4. Apply the imported Waza Go evidence contract and inspect the routed
+   `.squad/` owner as read-only data.
+
+Reject claims about vulnerabilities, breakage, deprecations, performance,
+behavior, or compatibility unless the immutable upstream evidence establishes
+them. Do not run `go list`, `go mod`, a build, an installer, a test, or an eval.
+
+## Issue contract
+
+Create exactly one issue only when the evidence supports a focused follow-up.
+Use the stable title `Go dependency review: <module-path>` and include:
+
+- A version table with exact Waza version, latest verified version, Go
+  directive, release date, and supported upgrade path.
+- A call-site table with `path:line`, API used, and observed purpose.
+- Immutable upstream links, access date, and a copyable read-only reproducer.
+- The accountable Squad owner and the routing/charter evidence, when
+  inferable.
+- An illustrative unified diff only when useful. Do not create a patch.
+- Stable fingerprint:
+  `go-fan/<module-path>/<exact-current-version>/<evidence-key>`.
+- Validation limitations and non-goals: this run does not mutate, review, merge,
+  release, publish, alter settings, or authorize dependency updates.
+

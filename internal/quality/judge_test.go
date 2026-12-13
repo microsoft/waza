@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil/copilotfake"
 	"github.com/stretchr/testify/require"
 )
 
@@ -85,6 +87,26 @@ func TestJudge_EngineError(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "judge execution")
+}
+
+func TestJudgeSurfacesSDKModelFailure(t *testing.T) {
+	t.Setenv("COPILOT_BASE_URL", "")
+	t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
+	cause := &copilot.RPCError{Code: -32603, Message: `Execution failed: Model "unavailable-model" is not available.`}
+	client := &copilotfake.Client{Send: func(options *copilot.CreateSessionOptions, _ copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+		require.Equal(t, "unavailable-model", options.Model)
+		return nil, cause
+	}}
+	engine := execution.NewCopilotEngineBuilder("unavailable-model", &execution.CopilotEngineBuilderOptions{
+		NewCopilotClient: func(*copilot.ClientOptions) execution.CopilotClient { return client },
+	}).Build()
+	require.NoError(t, engine.Initialize(t.Context()))
+	t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+	_, err := Judge(t.Context(), engine, JudgeOptions{SkillPath: writeTestSkill(t)})
+	require.ErrorIs(t, err, cause)
+	require.ErrorContains(t, err, "judge execution")
+	require.ErrorContains(t, err, "waza models")
+	require.ErrorContains(t, err, "--model <id>")
 }
 
 func TestJudge_InvalidJSON(t *testing.T) {

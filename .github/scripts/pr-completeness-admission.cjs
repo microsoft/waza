@@ -3,6 +3,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { TextDecoder } = require('node:util');
 const { parseStrictJSON } = require('../../web/src/lib/strictJson.ts');
+const { contracts } = require('./pr-completeness.cjs');
 
 const interpreter = path.join(__dirname, 'pr-completeness.cjs');
 const decode = (bytes) => parseStrictJSON(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -60,6 +61,68 @@ function receipts(directory) {
   });
 }
 
+function selectReceipts(planDirectory) {
+  const planFile = path.join(planDirectory, 'plan.json');
+  const outputs = invoke(['outputs', planFile]);
+  requireValue(outputs.plan_artifact === process.env.WAZA_COMPLETENESS_PLAN, 'Plan artifact name does not match current run/attempt');
+  const value = readJSON(planFile);
+  const run = process.env.GITHUB_RUN_ID;
+  const attempt = process.env.GITHUB_RUN_ATTEMPT;
+  requireValue(/^[1-9][0-9]*$/.test(run) && /^[1-9][0-9]*$/.test(attempt), 'Invalid current run/attempt');
+  requireValue(typeof process.env.GH_TOKEN === 'string' && process.env.GH_TOKEN.length > 0,
+    'Missing artifact read token');
+  const response = execute('gh', ['api', '--hostname', 'github.com', '--paginate', '--slurp',
+    `repos/microsoft/waza/actions/runs/${run}/artifacts?per_page=100`]);
+  requireValue(response.status === 0, 'Same-run artifact inventory is unavailable');
+  const pages = decode(response.stdout);
+  requireValue(Array.isArray(pages) && pages.length > 0, 'Invalid artifact inventory pages');
+  const units = new Map();
+  for (const page of pages) {
+    requireValue(page !== null && Array.isArray(page.artifacts), 'Invalid artifact inventory page');
+    for (const artifact of page.artifacts) {
+      requireValue(artifact !== null && typeof artifact.name === 'string', 'Invalid artifact metadata');
+      if (!artifact.name.startsWith('pr-completeness-receipt-')) continue;
+      const match = /^pr-completeness-receipt-([a-z]+)-([a-z0-9]+(?:-[a-z0-9]+)*)-([1-9][0-9]*)-([1-9][0-9]*)$/.exec(artifact.name);
+      requireValue(match, `Malformed receipt artifact name: ${artifact.name}`);
+      const [, family, unit, artifactRun, artifactAttempt] = match;
+      requireValue(Object.hasOwn(contracts, family) && Object.hasOwn(contracts[family].units, unit),
+        `Unknown receipt artifact unit: ${artifact.name}`);
+      requireValue(artifactRun === run && String(artifact.workflow_run?.id) === run,
+        `Cross-run receipt artifact: ${artifact.name}`);
+      requireValue(BigInt(artifactAttempt) <= BigInt(attempt), `Future-attempt receipt artifact: ${artifact.name}`);
+      requireValue(Number.isSafeInteger(artifact.id) && artifact.id > 0, `Invalid receipt artifact ID: ${artifact.name}`);
+      const key = `${family}/${unit}`;
+      const found = units.get(key);
+      if (!found || BigInt(artifactAttempt) > BigInt(found.attempt)) {
+        units.set(key, { attempt: artifactAttempt, artifacts: [artifact] });
+      } else if (artifactAttempt === found.attempt) {
+        found.artifacts.push(artifact);
+      }
+    }
+  }
+  for (const [family, contract] of Object.entries(contracts)) {
+    if (!value.applicable[family]) continue;
+    for (const unit of Object.keys(contract.units)) {
+      requireValue(units.has(`${family}/${unit}`), `Missing required receipt artifact: ${family}/${unit}`);
+    }
+  }
+  const selected = [];
+  for (const [unit, found] of units) {
+    requireValue(found.artifacts.length === 1, `Duplicate newest receipt artifacts: ${unit} attempt ${found.attempt}`);
+    const artifact = found.artifacts[0];
+    requireValue(artifact.expired === false, `Selected receipt artifact expired: ${artifact.name}`);
+    selected.push({ id: artifact.id, name: artifact.name, attempt: found.attempt });
+  }
+  requireValue(selected.length > 0, 'No receipt artifacts selected');
+  selected.sort((a, b) => a.name.localeCompare(b.name));
+  for (const artifact of selected) {
+    process.stderr.write(`Selected receipt artifact ID=${artifact.id} name=${artifact.name} attempt=${artifact.attempt}\n`);
+  }
+  requireValue(process.env.GITHUB_OUTPUT, 'Missing workflow output destination');
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `artifact_ids=${selected.map((artifact) => artifact.id).join(',')}\n`);
+  return selected;
+}
+
 function admit(planDirectory, receiptDirectory, resultDirectory) {
   requireValue(fs.lstatSync(planDirectory).isDirectory(), 'Plan download root is not a directory');
   const files = fs.readdirSync(planDirectory);
@@ -104,9 +167,10 @@ if (require.main === module) {
     const args = process.argv.slice(2);
     let result;
     if (args[0] === 'plan' && args.length === 2) result = plan(args[1]);
+    else if (args[0] === 'select-receipts' && args.length === 2) result = selectReceipts(args[1]);
     else {
       requireValue(args[0] === 'admit' && args.length === 4,
-        'Usage: pr-completeness-admission.cjs plan DIRECTORY | admit PLAN_DIRECTORY RECEIPT_DIRECTORY RESULT_DIRECTORY');
+        'Usage: pr-completeness-admission.cjs plan DIRECTORY | select-receipts PLAN_DIRECTORY | admit PLAN_DIRECTORY RECEIPT_DIRECTORY RESULT_DIRECTORY');
       result = admit(...args.slice(1));
     }
     process.stdout.write(`${JSON.stringify(result)}\n`);

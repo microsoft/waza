@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -98,10 +99,30 @@ process.stdout.write(JSON.stringify(require("./pr-completeness.cjs").applicabili
 
 func TestCompletenessProductionCLIControls(t *testing.T) {
 	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-completeness.test.cjs")
-	for metric, count := range map[string]int{"tests": 20, "pass": 20, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+	for metric, count := range map[string]int{"tests": 23, "pass": 23, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
 		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
 		if !pattern.Match(output) {
 			t.Fatalf("production Node controls lack expected %s=%d evidence:\n%s", metric, count, output)
+		}
+	}
+}
+
+func TestMetadataCarryForwardControls(t *testing.T) {
+	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-metadata-carry-forward.test.cjs")
+	for metric, count := range map[string]int{"tests": 14, "pass": 14, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
+		if !pattern.Match(output) {
+			t.Fatalf("metadata carry-forward controls lack expected %s=%d evidence:\n%s", metric, count, output)
+		}
+	}
+}
+
+func TestPRFeedbackReflectionControls(t *testing.T) {
+	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-feedback-reflection.test.cjs")
+	for metric, count := range map[string]int{"tests": 39, "pass": 39, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
+		if !pattern.Match(output) {
+			t.Fatalf("PR feedback reflection controls lack expected %s=%d evidence:\n%s", metric, count, output)
 		}
 	}
 }
@@ -194,11 +215,45 @@ func effectiveWindowsEnv(name string, scopes ...map[string]yaml.Node) (yaml.Node
 	return effective, present, nil
 }
 
+func replaceCompletenessWorkflowText(t *testing.T, source []byte, old, replacement string) []byte {
+	t.Helper()
+	newline := "\n"
+	if bytes.Contains(source, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	old = strings.ReplaceAll(old, "\n", newline)
+	replacement = strings.ReplaceAll(replacement, "\n", newline)
+	changed := bytes.Replace(source, []byte(old), []byte(replacement), 1)
+	if bytes.Equal(changed, source) {
+		t.Fatal("mutation did not change the actual production workflow")
+	}
+	return changed
+}
+
 func TestCompletenessControlsSelectedByGoLint(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-ci.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	lf := normalizeWorkflowLineEndings(source)
+	for _, variant := range []struct {
+		name   string
+		source []byte
+	}{
+		{name: "LF", source: lf},
+		{name: "CRLF", source: bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n"))},
+	} {
+		if bytes.Equal(variant.source, nil) {
+			t.Fatalf("%s workflow variant is empty", variant.name)
+		}
+		t.Run("line-endings="+variant.name, func(t *testing.T) {
+			testCompletenessControlsSelectedByGoLint(t, variant.source)
+		})
+	}
+}
+
+func testCompletenessControlsSelectedByGoLint(t *testing.T, source []byte) {
+	t.Helper()
 	check := checkCompletenessControlSelection
 	if err := check(source); err != nil {
 		t.Fatal(err)
@@ -206,22 +261,26 @@ func TestCompletenessControlsSelectedByGoLint(t *testing.T) {
 	if err := check([]byte(strings.Replace(string(source), "go test -count=1 -v", "go test -count=1", 1))); err != nil {
 		t.Fatalf("unfiltered nonverbose controls must remain valid: %v", err)
 	}
-	lintHeader := regexp.MustCompile(`(?m)^  lint:\n`).FindIndex(source)
+	mutateLint := completenessLintBlockMutator(t, source)
+	testCompletenessLintContinueOnError(t, check, mutateLint)
+	testCompletenessGOFlags(t, check, source)
+	testCompletenessLintSourceMutations(t, check, mutateLint)
+}
+
+func completenessLintBlockMutator(t *testing.T, source []byte) func(string, string) []byte {
+	t.Helper()
+	lintHeader := regexp.MustCompile(`(?m)^  lint:\r?\n`).FindIndex(source)
 	if lintHeader == nil {
 		t.Fatal("actual production Lint block is missing")
 	}
 	lintEnd := len(source)
-	if nextJob := regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:\n`).FindIndex(source[lintHeader[1]:]); nextJob != nil {
+	if nextJob := regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:\r?\n`).FindIndex(source[lintHeader[1]:]); nextJob != nil {
 		lintEnd = lintHeader[1] + nextJob[0]
 	}
-	mutateLint := func(old, replacement string) []byte {
+	return func(old, replacement string) []byte {
 		t.Helper()
-		original := string(source[lintHeader[0]:lintEnd])
-		block := strings.Replace(original, old, replacement, 1)
-		if block == original {
-			t.Fatalf("mutation did not change the actual Lint block: %q", old)
-		}
-		mutated := []byte(string(source[:lintHeader[0]]) + block + string(source[lintEnd:]))
+		block := replaceCompletenessWorkflowText(t, source[lintHeader[0]:lintEnd], old, replacement)
+		mutated := append(append(append([]byte(nil), source[:lintHeader[0]]...), block...), source[lintEnd:]...)
 		end := lintHeader[0] + len(block)
 		if !bytes.Equal(mutated[:lintHeader[0]], source[:lintHeader[0]]) ||
 			!bytes.Equal(mutated[end:], source[lintEnd:]) {
@@ -229,6 +288,14 @@ func TestCompletenessControlsSelectedByGoLint(t *testing.T) {
 		}
 		return mutated
 	}
+}
+
+func testCompletenessLintContinueOnError(
+	t *testing.T,
+	check func([]byte) error,
+	mutateLint func(string, string) []byte,
+) {
+	t.Helper()
 	t.Run("explicit-false-valid", func(t *testing.T) {
 		mutated := mutateLint("run: go test -count=1", "continue-on-error: false\n        run: go test -count=1")
 		if err := check(mutated); err != nil {
@@ -241,34 +308,35 @@ func TestCompletenessControlsSelectedByGoLint(t *testing.T) {
 			t.Fatal("actual step must reject true or dynamic continue-on-error")
 		}
 	}
-	setFlags := func(source []byte, scope, value string) []byte {
-		t.Helper()
-		anchors := map[string]string{
-			"workflow": "permissions:\n",
-			"job":      "  lint:\n",
-			"step":     "      - name: Test Go workflow trigger selection\n",
-		}
-		replacements := map[string]string{
-			"workflow": "env:\n  GOFLAGS: " + value + "\n\npermissions:\n",
-			"job":      "  lint:\n    env:\n      GOFLAGS: " + value + "\n",
-			"step":     "      - name: Test Go workflow trigger selection\n        env:\n          GOFLAGS: " + value + "\n",
-		}
-		mutated := strings.Replace(string(source), anchors[scope], replacements[scope], 1)
-		if mutated == string(source) {
-			t.Fatalf("%s GOFLAGS control did not change the actual workflow", scope)
-		}
-		return []byte(mutated)
+}
+
+func setCompletenessGOFlags(t *testing.T, source []byte, scope, value string) []byte {
+	t.Helper()
+	anchors := map[string]string{
+		"workflow": "permissions:\n",
+		"job":      "  lint:\n",
+		"step":     "      - name: Test Go workflow trigger selection\n",
 	}
+	replacements := map[string]string{
+		"workflow": "env:\n  GOFLAGS: " + value + "\n\npermissions:\n",
+		"job":      "  lint:\n    env:\n      GOFLAGS: " + value + "\n",
+		"step":     "      - name: Test Go workflow trigger selection\n        env:\n          GOFLAGS: " + value + "\n",
+	}
+	return replaceCompletenessWorkflowText(t, source, anchors[scope], replacements[scope])
+}
+
+func testCompletenessGOFlags(t *testing.T, check func([]byte) error, source []byte) {
+	t.Helper()
 	for _, scope := range []string{"workflow", "job", "step"} {
 		t.Run(scope+"-literal-empty-valid", func(t *testing.T) {
-			if err := check(setFlags(source, scope, `""`)); err != nil {
+			if err := check(setCompletenessGOFlags(t, source, scope, `""`)); err != nil {
 				t.Fatalf("literal empty GOFLAGS must remain valid: %v", err)
 			}
 		})
 		for i, value := range []string{`"-run=TestWorkflowTriggerTypedInputs"`, `"-v"`,
 			`"${{ inputs.go_flags }}"`, `" "`, "null", "false", "1"} {
 			t.Run(fmt.Sprintf("%s-unsafe-flags-%d", scope, i), func(t *testing.T) {
-				if err := check(setFlags(source, scope, value)); err == nil {
+				if err := check(setCompletenessGOFlags(t, source, scope, value)); err == nil {
 					t.Fatal("nonempty or unprovable effective GOFLAGS must reject control selection")
 				}
 			})
@@ -279,19 +347,28 @@ func TestCompletenessControlsSelectedByGoLint(t *testing.T) {
 	} {
 		t.Run(override.lower+"-overridden-by-"+override.higher, func(t *testing.T) {
 			for _, value := range []string{`"-run=TestWorkflowTriggerTypedInputs"`, `"${{ inputs.go_flags }}"`} {
-				lower := setFlags(source, override.lower, value)
-				if err := check(setFlags(lower, override.higher, `""`)); err != nil {
+				lower := setCompletenessGOFlags(t, source, override.lower, value)
+				if err := check(setCompletenessGOFlags(t, lower, override.higher, `""`)); err != nil {
 					t.Fatalf("higher literal empty GOFLAGS must override lower unsafe value: %v", err)
 				}
 			}
 		})
 	}
 	t.Run("step-unsafe-overrides-empty-job", func(t *testing.T) {
-		lower := setFlags(setFlags(source, "workflow", `"-run=TestWorkflowTriggerTypedInputs"`), "job", `""`)
-		if err := check(setFlags(lower, "step", `"-run=TestWorkflowTriggerTypedInputs"`)); err == nil {
+		lower := setCompletenessGOFlags(t, setCompletenessGOFlags(
+			t, source, "workflow", `"-run=TestWorkflowTriggerTypedInputs"`), "job", `""`)
+		if err := check(setCompletenessGOFlags(t, lower, "step", `"-run=TestWorkflowTriggerTypedInputs"`)); err == nil {
 			t.Fatal("higher unsafe GOFLAGS must not inherit lower empty admission")
 		}
 	})
+}
+
+func testCompletenessLintSourceMutations(
+	t *testing.T,
+	check func([]byte) error,
+	mutateLint func(string, string) []byte,
+) {
+	t.Helper()
 	withHelper := mutateLint(" ./.github/scripts/release-assets-helper", " ./.github/scripts/release-assets-helper ./.github/scripts/future-helper")
 	if err := check(withHelper); err != nil {
 		t.Fatalf("literal future helper package must remain valid: %v", err)
@@ -479,19 +556,19 @@ func TestCompletenessWindowsControlsSelectedByNativeJob(t *testing.T) {
 	}
 	source = normalizeWorkflowLineEndings(source)
 	const command = `log="$(mktemp)"
-go test -count=1 -v -timeout=5m -run '^Test(CompletenessGoLintShellExecution|OrdinaryShellOverridesAndDisabledPaths)$' ./.github/scripts | sed 's/\r$//' | tee "$log"
+go test -count=1 -v -timeout=5m -run '^Test(CompletenessGoLintShellExecution|OrdinaryShellOverridesAndDisabledPaths|PowerShellBuildNativeFree)$' ./.github/scripts | sed 's/\r$//' | tee "$log"
 if grep -q -- '--- SKIP:' "$log"; then
   echo "Native Windows shell controls must not skip." >&2
   exit 1
 fi
-for control in TestCompletenessGoLintShellExecution TestOrdinaryShellOverridesAndDisabledPaths; do
+for control in TestCompletenessGoLintShellExecution TestOrdinaryShellOverridesAndDisabledPaths TestPowerShellBuildNativeFree; do
   grep -Fxq "=== RUN   $control" "$log"
   grep -Eq "^--- PASS: $control \([0-9.]+s\)$" "$log"
 done
 rm "$log"
 `
-	controls := []string{"TestCompletenessGoLintShellExecution", "TestOrdinaryShellOverridesAndDisabledPaths"}
-	for _, name := range []string{"pr_completeness_test.go", "go_ci_test.go"} {
+	controls := []string{"TestCompletenessGoLintShellExecution", "TestOrdinaryShellOverridesAndDisabledPaths", "TestPowerShellBuildNativeFree"}
+	for _, name := range []string{"pr_completeness_test.go", "go_ci_test.go", "powershell_build_test.go"} {
 		file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -523,7 +600,7 @@ rm "$log"
 			}
 		}
 	}
-	if controls[0] != "" || controls[1] != "" {
+	if slices.ContainsFunc(controls, func(control string) bool { return control != "" }) {
 		t.Fatalf("native selector names missing actual Go test declarations: %q", controls)
 	}
 	check := func(input []byte) error {
@@ -679,14 +756,15 @@ rm "$log"
 		{controlStep, controlStep + "        shell: bash -e {0}\n"},
 		{"        os: [windows-latest]", "        os: [ubuntu-latest]"},
 		{
-			`go test -count=1 -v -timeout=5m -run '^Test(CompletenessGoLintShellExecution|OrdinaryShellOverridesAndDisabledPaths)$' ./.github/scripts`,
-			`go test -count=1 -v -timeout=0 -run '^Test(CompletenessGoLintShellExecution|OrdinaryShellOverridesAndDisabledPaths)$' ./.github/scripts`,
+			`go test -count=1 -v -timeout=5m -run '^Test(CompletenessGoLintShellExecution|OrdinaryShellOverridesAndDisabledPaths|PowerShellBuildNativeFree)$' ./.github/scripts`,
+			`go test -count=1 -v -timeout=0 -run '^Test(CompletenessGoLintShellExecution|OrdinaryShellOverridesAndDisabledPaths|PowerShellBuildNativeFree)$' ./.github/scripts`,
 		},
 		{
-			`go test -count=1 -v -timeout=5m -run '^Test(CompletenessGoLintShellExecution|OrdinaryShellOverridesAndDisabledPaths)$' ./.github/scripts`,
-			`go test -count=1 -timeout=5m -run '^Test(CompletenessGoLintShellExecution|OrdinaryShellOverridesAndDisabledPaths)$' ./.github/scripts`,
+			`go test -count=1 -v -timeout=5m -run '^Test(CompletenessGoLintShellExecution|OrdinaryShellOverridesAndDisabledPaths|PowerShellBuildNativeFree)$' ./.github/scripts`,
+			`go test -count=1 -timeout=5m -run '^Test(CompletenessGoLintShellExecution|OrdinaryShellOverridesAndDisabledPaths|PowerShellBuildNativeFree)$' ./.github/scripts`,
 		},
-		{"OrdinaryShellOverridesAndDisabledPaths)$", "MissingControl)$"},
+		{"OrdinaryShellOverridesAndDisabledPaths|PowerShellBuildNativeFree)$", "OrdinaryShellOverridesAndDisabledPaths)$"},
+		{" TestPowerShellBuildNativeFree; do", "; do"},
 		{`          if grep -q -- '--- SKIP:' "$log"; then`, "          if false; then"},
 		{`            grep -Fxq "=== RUN   $control" "$log"`, ":"},
 		{`            grep -Eq "^--- PASS: $control \([0-9.]+s\)$" "$log"`, ":"},
@@ -717,13 +795,15 @@ rm "$log"
 		status int
 		valid  bool
 	}{
-		{"complete", "=== RUN   TestCompletenessGoLintShellExecution\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\n", 0, true},
-		{"complete-crlf", "=== RUN   TestCompletenessGoLintShellExecution\r\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\r\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\r\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\r\n", 0, true},
+		{"complete", "=== RUN   TestCompletenessGoLintShellExecution\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\n=== RUN   TestPowerShellBuildNativeFree\n--- PASS: TestPowerShellBuildNativeFree (0.01s)\n", 0, true},
+		{"complete-crlf", "=== RUN   TestCompletenessGoLintShellExecution\r\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\r\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\r\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\r\n=== RUN   TestPowerShellBuildNativeFree\r\n--- PASS: TestPowerShellBuildNativeFree (0.01s)\r\n", 0, true},
 		{"empty", "testing: warning: no tests to run\nPASS\n", 0, false},
+		{"missing-powershell-build", "=== RUN   TestCompletenessGoLintShellExecution\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\n", 0, false},
+		{"skipped-powershell-build", "=== RUN   TestCompletenessGoLintShellExecution\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\n=== RUN   TestPowerShellBuildNativeFree\n--- SKIP: TestPowerShellBuildNativeFree (0.00s)\n", 0, false},
 		{"missing-family", "=== RUN   TestCompletenessGoLintShellExecution\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\n", 0, false},
-		{"skipped", "=== RUN   TestCompletenessGoLintShellExecution\n--- SKIP: TestCompletenessGoLintShellExecution (0.01s)\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\n", 0, false},
-		{"skipped-subtest", "=== RUN   TestCompletenessGoLintShellExecution\n=== RUN   TestCompletenessGoLintShellExecution/required-native-case\n    --- SKIP: TestCompletenessGoLintShellExecution/required-native-case (0.01s)\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\n", 0, false},
-		{"failed-command", "=== RUN   TestCompletenessGoLintShellExecution\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\n", 27, false},
+		{"skipped", "=== RUN   TestCompletenessGoLintShellExecution\n--- SKIP: TestCompletenessGoLintShellExecution (0.01s)\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\n=== RUN   TestPowerShellBuildNativeFree\n--- PASS: TestPowerShellBuildNativeFree (0.01s)\n", 0, false},
+		{"skipped-subtest", "=== RUN   TestCompletenessGoLintShellExecution\n=== RUN   TestCompletenessGoLintShellExecution/required-native-case\n    --- SKIP: TestCompletenessGoLintShellExecution/required-native-case (0.01s)\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\n=== RUN   TestPowerShellBuildNativeFree\n--- PASS: TestPowerShellBuildNativeFree (0.01s)\n", 0, false},
+		{"failed-command", "=== RUN   TestCompletenessGoLintShellExecution\n--- PASS: TestCompletenessGoLintShellExecution (0.01s)\n=== RUN   TestOrdinaryShellOverridesAndDisabledPaths\n--- PASS: TestOrdinaryShellOverridesAndDisabledPaths (0.01s)\n=== RUN   TestPowerShellBuildNativeFree\n--- PASS: TestPowerShellBuildNativeFree (0.01s)\n", 27, false},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			scratch := t.TempDir()
@@ -839,6 +919,13 @@ type receiptJob struct {
 	units  []string
 	runner string
 	guard  string
+}
+
+func receiptCheckoutDepth(family string) string {
+	if family == "lint" {
+		return "0"
+	}
+	return "2"
 }
 
 func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) error {
@@ -962,8 +1049,8 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 		"assurance":           {"checkout", "build", "custody", "guard", "qualification", "export", "preserved_export", "consent", "reader", "preserved_reader", "browser"},
 		"tools":               {"checkout", "integrity", "tests"},
 		"runtime":             {"checkout", "tests"},
-		"dashboard":           {"checkout", "node", "install", "go", "lint", "build", "chromium", "tests"},
-		"site":                {"checkout", "node", "install", "build", "metadata", "chromium", "tests", "chat-tests"},
+		"dashboard":           {"checkout", "node", "install", "go", "guard", "lint", "build", "chromium", "tests", "release-media", "no_launch"},
+		"site":                {"checkout", "node", "install", "build", "chromium", "tests"},
 		"examples":            {"checkout", "build", "examples"},
 		"container/image":     {"checkout", "build", "version"},
 		"container/reference": {"checkout", "controls", "subprocess", "native"},
@@ -1023,7 +1110,7 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 	if !upload {
 		return fmt.Errorf("%s receipt artifact upload is missing", label)
 	}
-	browserSteps := map[string][]string{"assurance": {"browser"}, "dashboard": {"tests"}, "site": {"tests", "chat-tests"}}[family]
+	browserSteps := map[string][]string{"assurance": {"browser"}, "dashboard": {"tests", "release-media"}, "site": {"tests"}}[family]
 	for _, id := range browserSteps {
 		reported := 0
 		for _, command := range strings.Split(steps[id].Run, "&&") {
@@ -1038,6 +1125,22 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 		if reported == 0 {
 			return fmt.Errorf("%s browser receipt step %s lacks JSON evidence", label, id)
 		}
+	}
+	return checkAuxiliaryReceiptPreflight(receipt.Run, label, family, unit)
+}
+
+func checkAuxiliaryReceiptPreflight(run, label, family, unit string) error {
+	if family != "dashboard" && family != "site" && family != "examples" {
+		return nil
+	}
+	preflight := `pr-completeness.cjs check-steps \` + "\n" +
+		`  "$RUNNER_TEMP/pr-completeness-plan/plan.json" ` + family + " " + unit + ` \` + "\n" +
+		`  "$receipt_dir/steps.json"`
+	checkAt := strings.Index(run, preflight)
+	captureAt := strings.Index(run, "pr-completeness.cjs receipt")
+	reportAt := strings.Index(run, `node - "$receipt_dir/browser.json"`)
+	if checkAt < 0 || captureAt <= checkAt || (reportAt >= 0 && reportAt <= checkAt) {
+		return fmt.Errorf("%s receipt must check required outcomes before reading reports or capturing receipt", label)
 	}
 	return nil
 }
@@ -1068,17 +1171,9 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			source = normalizeWorkflowLineEndings(source)
 			check := func(source []byte) error {
-				for _, job := range workflow.jobs {
-					family := workflow.family
-					if job.family != "" {
-						family = job.family
-					}
-					if err := checkAuxiliaryReceiptJob(source, family, job); err != nil {
-						return err
-					}
-				}
-				return nil
+				return checkAuxiliaryReceiptJobs(source, workflow.family, workflow.jobs)
 			}
 			if err := check(source); err != nil {
 				t.Fatal(err)
@@ -1095,6 +1190,7 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 				{"path: ${{ runner.temp }}/pr-completeness-receipt", "path: ${{ runner.temp }}/unrelated/steps.json #"},
 				{"id: checkout", "id: unrecorded_checkout"},
 				{"fetch-depth: 2", "fetch-depth: 1"},
+				{"fetch-depth: 2", "fetch-depth: 0"},
 			}
 			if workflow.family == "site" {
 				mutations = append(mutations,
@@ -1105,16 +1201,33 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 					struct {
 						old         string
 						replacement string
+					}{"          lfs: true\n          fetch-depth: 2", "          lfs: true\n          fetch-depth: 0"},
+					struct {
+						old         string
+						replacement string
 					}{"examples examples", "examples site"},
 					struct {
 						old         string
 						replacement string
-					}{"--project=chromium --retries=0 --reporter=github,line,json --output=test-results/chat-unavailable", "--project=chromium --reporter=github,line,json --output=test-results/chat-unavailable"},
+					}{"--project=chromium --retries=0 --reporter=github,line,json --output=test-results/site", "--project=chromium --reporter=github,line,json --output=test-results/site"},
 					struct {
 						old         string
 						replacement string
 					}{"if: always() && inputs.pr_completeness_plan != '' && needs.changes.outputs.site == 'true'", "if: always() && inputs.pr_completeness_plan != ''"},
+					struct {
+						old         string
+						replacement string
+					}{"pr-completeness.cjs check-steps", "true # receipt step outcomes not inspected"},
 				)
+			}
+			if workflow.family == "dashboard" {
+				mutations = append(mutations, struct {
+					old         string
+					replacement string
+				}{
+					"node .github/scripts/pr-completeness.cjs check-steps",
+					"true # receipt step outcomes not inspected",
+				})
 			}
 			if workflow.family == "container" {
 				mutations = append(mutations, struct {
@@ -1147,6 +1260,19 @@ func TestAuxiliaryValidationReceiptWiring(t *testing.T) {
 			}
 		})
 	}
+}
+
+func checkAuxiliaryReceiptJobs(source []byte, workflowFamily string, jobs []receiptJob) error {
+	for _, job := range jobs {
+		family := workflowFamily
+		if job.family != "" {
+			family = job.family
+		}
+		if err := checkAuxiliaryReceiptJob(source, family, job); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func TestWorkflowTriggerTypedInputs(t *testing.T) {

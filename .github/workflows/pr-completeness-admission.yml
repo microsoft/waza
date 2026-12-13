@@ -11,9 +11,10 @@ on:
         required: true
 
 permissions:
-  # Checkout and the fresh PR API snapshot only; unspecified scopes are none.
+  # Checkout, same-run artifact reads and the fresh PR API snapshot only.
   # Reusable workflows cannot raise the caller's permission ceiling.
   contents: read
+  actions: read
   pull-requests: read
 
 jobs:
@@ -36,10 +37,17 @@ jobs:
         with:
           name: ${{ inputs.pr_completeness_plan }}
           path: ${{ runner.temp }}/pr-completeness-plan
-      - name: Download receipts from all attempts of this run
+      - name: Select newest receipt artifact for each unit
+        id: receipts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WAZA_COMPLETENESS_PLAN: ${{ inputs.pr_completeness_plan }}
+        run: node .github/scripts/pr-completeness-admission.cjs select-receipts "$RUNNER_TEMP/pr-completeness-plan"
+      - name: Download selected receipt artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: pr-completeness-receipt-*-${{ github.run_id }}-*
+          artifact-ids: ${{ steps.receipts.outputs.artifact_ids }}
           merge-multiple: false
           path: ${{ runner.temp }}/pr-completeness-receipts
       - name: Admit current source and all applicable evidence

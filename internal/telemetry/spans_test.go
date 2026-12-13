@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -59,18 +60,14 @@ func TestSpanHierarchyAndGenAIAttributes(t *testing.T) {
 		TestID: "tc1", DisplayName: "Explain recursion",
 	})
 	turnCtx, turnSpan := StartTurnSpan(taskCtx, p, TurnInfo{
-		Number: 1, Kind: "initial", Model: "gpt-4o",
+		Number: 1, Kind: "initial", Model: "gpt-4o", Engine: "copilot",
 		SessionID: "sess-xyz", WorkspaceDir: "/tmp/ws",
 		Prompt: "please explain this code",
 	})
 	RecordToolCall(turnCtx, p, ToolCallInfo{
 		Name: "view", CallID: "tc-1",
-		Arguments: `{"path":"main.go"}`, Result: "ok", Success: true,
-	})
-	RecordModelCall(turnCtx, p, ModelCallInfo{
-		System: GenAISystemCopilot, RequestModel: "gpt-4o",
-		ResponseModel: "gpt-4o", InputTokens: 120, OutputTokens: 60,
-		CacheReads: 10, PremiumReqs: 1.5,
+		Arguments: `{"path":"main.go"}`, Result: "ok", Success: true, OutcomeKnown: true,
+		Start: time.Unix(100, 0), End: time.Unix(102, 0),
 	})
 	RecordCompletion(turnSpan, p, "the agent's reply")
 	turnSpan.End()
@@ -78,32 +75,27 @@ func TestSpanHierarchyAndGenAIAttributes(t *testing.T) {
 	evalSpan.End()
 
 	spans := exp.GetSpans().Snapshots()
-	require.Len(t, spans, 5, "expected eval+task+turn+tool+model spans")
+	require.Len(t, spans, 4, "expected eval+task+turn+tool spans")
 
 	eval := findSpan(t, spans, "waza.eval")
 	task := findSpan(t, spans, "waza.task")
 	turn := findSpan(t, spans, "waza.turn")
 	tool := findSpan(t, spans, "waza.tool_call")
-	model := findSpan(t, spans, "waza.model_call")
 
 	// Parent links form the documented hierarchy.
 	require.False(t, eval.Parent().HasSpanID(), "eval span should be a root")
 	require.Equal(t, eval.SpanContext().SpanID(), task.Parent().SpanID(), "task parent should be eval")
 	require.Equal(t, task.SpanContext().SpanID(), turn.Parent().SpanID(), "turn parent should be task")
 	require.Equal(t, turn.SpanContext().SpanID(), tool.Parent().SpanID(), "tool parent should be turn")
-	require.Equal(t, turn.SpanContext().SpanID(), model.Parent().SpanID(), "model parent should be turn")
+	require.Equal(t, time.Unix(100, 0), tool.StartTime())
+	require.Equal(t, time.Unix(102, 0), tool.EndTime())
 
 	// GenAI conformance: required keys present with expected types.
 	turnAttrs := attrMap(turn)
-	require.Equal(t, GenAISystemCopilot, turnAttrs[AttrGenAISystem].AsString())
+	require.NotContains(t, turnAttrs, AttrGenAISystem)
+	require.Equal(t, "copilot", turnAttrs[AttrWazaEvalEngine].AsString())
 	require.Equal(t, "gpt-4o", turnAttrs[AttrGenAIRequestModel].AsString())
 	require.Equal(t, GenAIOperationChat, turnAttrs[AttrGenAIOperationName].AsString())
-
-	modelAttrs := attrMap(model)
-	require.Equal(t, GenAISystemCopilot, modelAttrs[AttrGenAISystem].AsString())
-	require.EqualValues(t, 120, modelAttrs[AttrGenAIUsageInputTokens].AsInt64())
-	require.EqualValues(t, 60, modelAttrs[AttrGenAIUsageOutputTokens].AsInt64())
-	require.EqualValues(t, 10, modelAttrs[AttrGenAIUsageCacheReadTokens].AsInt64())
 
 	toolAttrs := attrMap(tool)
 	require.Equal(t, "view", toolAttrs[AttrGenAIToolName].AsString())
@@ -115,8 +107,8 @@ func TestPayloadRedactionDefault(t *testing.T) {
 	p, exp := newRecordingProvider(t, Config{Exporter: ExporterStdout}) // IncludePayloads false
 
 	ctx := context.Background()
-	_, turn := StartTurnSpan(ctx, p, TurnInfo{Number: 1, Prompt: "secret prompt"})
-	RecordToolCall(ctx, p, ToolCallInfo{
+	turnCtx, turn := StartTurnSpan(ctx, p, TurnInfo{Number: 1, Prompt: "secret prompt"})
+	RecordToolCall(turnCtx, p, ToolCallInfo{
 		Name: "bash", Arguments: `{"command":"rm -rf /"}`,
 		Result: "destroyed", Success: false,
 	})
@@ -154,8 +146,16 @@ func TestPayloadRedactionDefault(t *testing.T) {
 		"prompt and completion hashes must be distinct attributes")
 
 	// Tool args + result on the tool span are also distinct.
-	toolSpan := findSpan(t, spans, "waza.tool_call")
-	toolAttrs := attrMap(toolSpan)
+	require.Len(t, spans, 1, "missing boundaries must not create an operation span")
+	require.Len(t, turnSpan.Events(), 1)
+	require.Equal(t, "waza.tool_observation", turnSpan.Events()[0].Name)
+	toolAttrs := map[attribute.Key]attribute.Value{}
+	for _, kv := range turnSpan.Events()[0].Attributes {
+		toolAttrs[kv.Key] = kv.Value
+	}
+	require.Equal(t, "unavailable", toolAttrs[AttrWazaTiming].AsString())
+	require.NotContains(t, toolAttrs, AttrGenAIToolArguments)
+	require.NotContains(t, toolAttrs, AttrGenAIToolResult)
 	require.NotEmpty(t, toolAttrs[AttrWazaToolArgsHash].AsString())
 	require.Greater(t, toolAttrs[AttrWazaToolArgsLength].AsInt64(), int64(0))
 	require.NotEmpty(t, toolAttrs[AttrWazaToolResultHash].AsString())
@@ -170,8 +170,9 @@ func TestPayloadIncludeOptIn(t *testing.T) {
 	p, exp := newRecordingProvider(t, Config{Exporter: ExporterStdout, IncludePayloads: true})
 
 	ctx := context.Background()
-	_, turn := StartTurnSpan(ctx, p, TurnInfo{Number: 1, Prompt: "hello"})
-	RecordToolCall(ctx, p, ToolCallInfo{Name: "view", Arguments: `{"path":"x"}`, Result: "ok", Success: true})
+	turnCtx, turn := StartTurnSpan(ctx, p, TurnInfo{Number: 1, Prompt: "hello"})
+	RecordToolCall(turnCtx, p, ToolCallInfo{Name: "view", CallID: "call", Arguments: `{"path":"x"}`, Result: "ok", Success: true,
+		Start: time.Unix(100, 0), End: time.Unix(101, 0)})
 	turn.End()
 
 	spans := exp.GetSpans().Snapshots()
@@ -196,6 +197,15 @@ func TestDisabledProviderEmitsNothing(t *testing.T) {
 	require.False(t, span.IsRecording())
 	span.End()
 	require.NoError(t, p.Shutdown(context.Background()))
+
+	recording, exp := newRecordingProvider(t, Config{Exporter: ExporterStdout})
+	ctx, parent := recording.Tracer().Start(t.Context(), "foreign-parent")
+	RecordToolCall(ctx, p, ToolCallInfo{Name: "view", CallID: "call"})
+	RecordToolCall(ctx, nil, ToolCallInfo{Name: "view", CallID: "call"})
+	parent.End()
+	spans := exp.GetSpans().Snapshots()
+	require.Len(t, spans, 1)
+	require.Empty(t, spans[0].Events(), "disabled tracing must not annotate another provider's parent")
 }
 
 func TestParseHeaders(t *testing.T) {
@@ -244,6 +254,34 @@ func TestConfigValidate(t *testing.T) {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestToolCallWithoutUsableBoundariesIsOnlyAnObservation(t *testing.T) {
+	for _, test := range []struct {
+		name, id   string
+		start, end time.Time
+	}{
+		{"missing", "call", time.Time{}, time.Time{}},
+		{"missing end", "call", time.Unix(100, 0), time.Time{}},
+		{"reversed", "call", time.Unix(102, 0), time.Unix(100, 0)},
+		{"equal", "call", time.Unix(100, 0), time.Unix(100, 0)},
+		{"missing identity", "", time.Unix(100, 0), time.Unix(102, 0)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p, exp := newRecordingProvider(t, Config{Exporter: ExporterStdout})
+			ctx, span := StartTurnSpan(t.Context(), p, TurnInfo{Number: 1, Engine: "mock"})
+			RecordToolCall(ctx, p, ToolCallInfo{Name: "view", CallID: test.id, Start: test.start, End: test.end})
+			span.End()
+			spans := exp.GetSpans().Snapshots()
+			require.Len(t, spans, 1)
+			require.Equal(t, "waza.turn", spans[0].Name())
+			require.Len(t, spans[0].Events(), 1)
+			require.Equal(t, "waza.tool_observation", spans[0].Events()[0].Name)
+			for _, attr := range spans[0].Events()[0].Attributes {
+				require.NotEqual(t, AttrWazaToolSuccess, attr.Key, "missing outcome must not become false")
 			}
 		})
 	}

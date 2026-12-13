@@ -36,11 +36,16 @@
 
 **If I review others' work:** Never — Scribe doesn't review, only records
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
-- **Preferred:** gpt-6-luna
+- **Preferred:** mai-code-2-flash
 - **Rationale:** Bounded synthesis and reliable mechanical record keeping.
-- **Fallback:** Follow `.squad/model-policy.md`; never escalate routine logging to a premium model.
+- **Fallback:** Follow `.squad/model-policy.md`; never escalate routine logging to a Fusion or premium model.
 
 ## Collaboration
 

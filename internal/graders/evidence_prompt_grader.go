@@ -9,11 +9,12 @@ import (
 	"sync"
 	"time"
 
-	copilot "github.com/github/copilot-sdk/go"
-	"github.com/github/copilot-sdk/go/rpc"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/copilot-sdk/go/v2/rpc"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/judgeevidence"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
 func (p *promptGrader) gradeEvidence(ctx context.Context, grading *Context) (result *models.GraderResults, resultErr error) {
@@ -132,7 +133,7 @@ func (p *promptGrader) gradeEvidence(ctx context.Context, grading *Context) (res
 	}
 	execCtx, cancel := context.WithTimeout(ctx, resolvePromptGraderTimeoutWithRedaction(true))
 	defer cancel()
-	response, executeErr := execution.ExecuteRecorded(execCtx, grading.EvidenceExecutor, request)
+	response, executeErr := execution.ExecuteRecorded(usagetelemetry.WithModelRole(execCtx, usagetelemetry.ModelRoleJudge), grading.EvidenceExecutor, request)
 	mu.Lock()
 	active = false
 	finalPasses, finalFailures, invalidCallback := passes, failures, invalid
@@ -145,11 +146,14 @@ func (p *promptGrader) gradeEvidence(ctx context.Context, grading *Context) (res
 		} else if grading.RecordUsage != nil {
 			grading.RecordUsage(models.SessionDigest{SessionID: response.SessionID, Usage: response.Usage})
 		}
-		if len(response.ToolPolicyDenials) > 0 {
-			observation.Diagnostics = []models.EvidenceDiagnostic{{Category: "prompt_judging",
-				Code: "judge_policy_denied", Message: "A tool outside the isolated judge policy was denied."}}
-			return nil, errors.New("evidence prompt grader: judge_policy_denied")
-		}
+	}
+	if grading.ObserveResponseUsage != nil {
+		grading.ObserveResponseUsage(grading.EvidenceExecutor, request.SessionID, response)
+	}
+	if response != nil && len(response.ToolPolicyDenials) > 0 {
+		observation.Diagnostics = []models.EvidenceDiagnostic{{Category: "prompt_judging",
+			Code: "judge_policy_denied", Message: "A tool outside the isolated judge policy was denied."}}
+		return nil, errors.New("evidence prompt grader: judge_policy_denied")
 	}
 	if executeErr != nil {
 		return nil, fmt.Errorf("evidence prompt grader execution failed: %w", executeErr)

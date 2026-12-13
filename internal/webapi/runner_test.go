@@ -40,7 +40,7 @@ func TestRunnerNegotiationTransport(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			response, err := server.Client().Post(server.URL+"/api/v1/runner/negotiate", tc.media, strings.NewReader(tc.body))
 			require.NoError(t, err)
-			defer response.Body.Close() //nolint:errcheck
+			defer func() { require.NoError(t, response.Body.Close()) }()
 			require.Equal(t, tc.status, response.StatusCode)
 			var body runnercontract.Response
 			require.NoError(t, json.NewDecoder(response.Body).Decode(&body))
@@ -54,7 +54,7 @@ func TestRunnerNegotiationTransport(t *testing.T) {
 	}
 	response, err := server.Client().Get(server.URL + "/api/v1/runner/capabilities")
 	require.NoError(t, err)
-	defer response.Body.Close() //nolint:errcheck
+	defer func() { require.NoError(t, response.Body.Close()) }()
 	var advertisement runnercontract.Advertisement
 	require.NoError(t, json.NewDecoder(response.Body).Decode(&advertisement))
 	require.Equal(t, runnercontract.Capabilities(), advertisement)
@@ -67,7 +67,7 @@ func TestRunnerNegotiationPartialUploadIsBounded(t *testing.T) {
 	defer server.Close()
 	conn, err := net.Dial("tcp", strings.TrimPrefix(server.URL, "http://"))
 	require.NoError(t, err)
-	defer conn.Close() //nolint:errcheck
+	defer func() { require.NoError(t, conn.Close()) }()
 	require.NoError(t, conn.SetDeadline(time.Now().Add(8*time.Second)))
 	_, err = fmt.Fprint(conn, "POST /api/v1/runner/negotiate HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{")
 	require.NoError(t, err)

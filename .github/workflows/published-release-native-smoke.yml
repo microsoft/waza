@@ -1,0 +1,192 @@
+# Published release native smoke (#905).
+#
+# Manually smokes the bytes already published on a GitHub Release, on native
+# runners, with the tagged source's own checker. Nothing is built or published:
+# the tag must resolve to the expected source commit, every CLI asset must
+# match checksums.txt and its sidecars, every extension archive must match
+# release-provenance.txt, and the verified files are then handed to
+# native-package-smoke.yml exactly as a release run hands over its packages.
+# The runtime guard rejects any Copilot launch, so no live model is called.
+
+name: Published release native smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published CLI release tag, for example v0.42.1
+        type: string
+        required: true
+      source_sha:
+        description: Full commit SHA the tag must resolve to
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-release-native-smoke-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release-packages:
+    name: Published release packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+      run_attempt: ${{ steps.source.outputs.run_attempt }}
+    steps:
+      - name: Resolve tag to expected source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] || fail "tag $TAG is not a release tag"
+          version="${BASH_REMATCH[1]}"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "source_sha must be a full lowercase commit SHA"
+          resolved="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)"
+          [[ "$resolved" == "$SOURCE_SHA" ]] || fail "tag $TAG resolves to $resolved, not $SOURCE_SHA"
+          printf 'version=%s\nrun_attempt=%s\n' "$version" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Download published assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/cli" \
+            --pattern checksums.txt --pattern 'waza-*'
+          gh release download "azd-ext-microsoft-azd-waza_$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --dir "$RUNNER_TEMP/extension" --pattern release-provenance.txt --pattern 'microsoft-azd-waza-*'
+
+      - name: Verify published assets
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          only_line() { # sets $listed to the single line whose second field is $2
+            listed="$(awk -v name="$2" '$2 == name' "$1")"
+            [[ -n "$listed" && "$listed" != *$'\n'* ]] || fail "$1 must list $2 exactly once"
+          }
+          targets=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64)
+          cd "$RUNNER_TEMP/cli"
+          for target in "${targets[@]}"; do
+            name="waza-$target"
+            [[ "$target" == windows-* ]] && name="$name.exe"
+            for file in "$name" "$name.sha256" "$name.source-sha.txt"; do
+              [[ -f "$file" ]] || fail "missing published asset $file"
+            done
+            only_line checksums.txt "$name"
+            [[ "${listed%%  *}" == "$(sha256sum "$name" | cut -d ' ' -f 1)" ]] || fail "$name does not match checksums.txt"
+            [[ "$listed" == "$(cat "$name.sha256")" ]] || fail "$name.sha256 does not match checksums.txt"
+            [[ "$(cat "$name.source-sha.txt")" == "$SOURCE_SHA" ]] || fail "$name was not built from $SOURCE_SHA"
+          done
+          cd "$RUNNER_TEMP/extension"
+          [[ -f release-provenance.txt ]] || fail "missing published asset release-provenance.txt"
+          [[ "$(head -n 1 release-provenance.txt)" == "source_sha=$SOURCE_SHA" ]] ||
+            fail "extension provenance is not bound to $SOURCE_SHA"
+          for target in "${targets[@]}"; do
+            archive="microsoft-azd-waza-$target.zip"
+            [[ "$target" == linux-* ]] && archive="microsoft-azd-waza-$target.tar.gz"
+            [[ -f "$archive" ]] || fail "missing published asset $archive"
+            only_line release-provenance.txt "artifacts/$archive"
+            [[ "${listed%%  *}" == "$(sha256sum "$archive" | cut -d ' ' -f 1)" ]] ||
+              fail "$archive does not match release-provenance.txt"
+          done
+
+      - name: Upload linux/amd64 CLI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-waza-linux-amd64-${{ github.run_id }}-${{ steps.source.outputs.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cli/waza-linux-amd64
+            ${{ runner.temp }}/cli/waza-linux-amd64.sha256
+            ${{ runner.temp }}/cli/waza-linux-amd64.source-sha.txt
+          if-no-files-found: error
+      - name: Upload linux/arm64 CLI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-waza-linux-arm64-${{ github.run_id }}-${{ steps.source.outputs.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cli/waza-linux-arm64
+            ${{ runner.temp }}/cli/waza-linux-arm64.sha256
+            ${{ runner.temp }}/cli/waza-linux-arm64.source-sha.txt
+          if-no-files-found: error
+      - name: Upload darwin/amd64 CLI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-waza-darwin-amd64-${{ github.run_id }}-${{ steps.source.outputs.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cli/waza-darwin-amd64
+            ${{ runner.temp }}/cli/waza-darwin-amd64.sha256
+            ${{ runner.temp }}/cli/waza-darwin-amd64.source-sha.txt
+          if-no-files-found: error
+      - name: Upload darwin/arm64 CLI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-waza-darwin-arm64-${{ github.run_id }}-${{ steps.source.outputs.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cli/waza-darwin-arm64
+            ${{ runner.temp }}/cli/waza-darwin-arm64.sha256
+            ${{ runner.temp }}/cli/waza-darwin-arm64.source-sha.txt
+          if-no-files-found: error
+      - name: Upload windows/amd64 CLI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-waza-windows-amd64-${{ github.run_id }}-${{ steps.source.outputs.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cli/waza-windows-amd64.exe
+            ${{ runner.temp }}/cli/waza-windows-amd64.exe.sha256
+            ${{ runner.temp }}/cli/waza-windows-amd64.exe.source-sha.txt
+          if-no-files-found: error
+      - name: Upload windows/arm64 CLI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-waza-windows-arm64-${{ github.run_id }}-${{ steps.source.outputs.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cli/waza-windows-arm64.exe
+            ${{ runner.temp }}/cli/waza-windows-arm64.exe.sha256
+            ${{ runner.temp }}/cli/waza-windows-arm64.exe.source-sha.txt
+          if-no-files-found: error
+
+      - name: Upload extension packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-packages-${{ github.run_id }}-${{ steps.source.outputs.run_attempt }}
+          path: ${{ runner.temp }}/extension
+          if-no-files-found: error
+
+  native-smoke:
+    needs: [release-packages]
+    uses: ./.github/workflows/native-package-smoke.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      version: ${{ needs.release-packages.outputs.version }}
+      package_run_attempt: ${{ needs.release-packages.outputs.run_attempt }}
+      extension_package_run_attempt: ${{ needs.release-packages.outputs.run_attempt }}
+
+  result:
+    name: Published release native smoke result
+    needs: [release-packages, native-smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every stage to succeed
+        env:
+          PACKAGES_RESULT: ${{ needs.release-packages.result }}
+          SMOKE_RESULT: ${{ needs.native-smoke.result }}
+        run: |
+          test "$PACKAGES_RESULT" = success
+          test "$SMOKE_RESULT" = success

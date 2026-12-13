@@ -1,0 +1,131 @@
+{
+  "schema_version": "ATIF-v1.7",
+  "session_id": "synthetic-atif-fidelity",
+  "trajectory_id": "synthetic-claude-root",
+  "agent": {
+    "name": "claude-code",
+    "version": "synthetic-not-a-captured-run",
+    "model_name": "synthetic-model"
+  },
+  "notes": "Original synthetic fixture for microsoft/waza#1163 and #1166. Schema/converter-shaped example, not captured Harbor output. Timestamps are illustrative; agent execution duration is unknown without trial result timing.",
+  "extra": {
+    "synthetic": true,
+    "harbor_schema_commit": "e4268312d95b1b69734bfe9c74bea21be1ba4858",
+    "purpose": "Ordered repeated/parallel tools, explicit Skill call, ID-correlated results, failed tool, and non-additive aggregate usage."
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-12-02T12:00:00Z",
+      "source": "user",
+      "message": "Use code-explainer to explain example.py."
+    },
+    {
+      "step_id": 2,
+      "timestamp": "2026-12-02T12:00:01Z",
+      "source": "agent",
+      "message": "I will invoke code-explainer.",
+      "tool_calls": [
+        {
+          "tool_call_id": "skill-1",
+          "function_name": "Skill",
+          "arguments": {
+            "skill": "code-explainer"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "skill-1",
+            "content": "Explain the requested code accurately.",
+            "extra": {
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 100,
+        "completion_tokens": 20,
+        "cached_tokens": 20
+      }
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-12-02T12:00:02Z",
+      "source": "agent",
+      "message": "Inspect the example and check the environment.",
+      "tool_calls": [
+        {
+          "tool_call_id": "bash-1",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "printf hello"
+          }
+        },
+        {
+          "tool_call_id": "read-1",
+          "function_name": "Read",
+          "arguments": {
+            "file_path": "/app/example.py"
+          }
+        },
+        {
+          "tool_call_id": "bash-2",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "false"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "read-1",
+            "content": "print('hello')",
+            "extra": {
+              "tool_result_is_error": false
+            }
+          },
+          {
+            "source_call_id": "bash-2",
+            "content": "Command exited with code 1.",
+            "extra": {
+              "tool_result_is_error": true
+            }
+          },
+          {
+            "source_call_id": "bash-1",
+            "content": "hello",
+            "extra": {
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 200,
+        "completion_tokens": 30,
+        "cached_tokens": 50
+      }
+    },
+    {
+      "step_id": 4,
+      "timestamp": "2026-12-02T12:00:04Z",
+      "source": "agent",
+      "message": "The example prints hello.",
+      "metrics": {
+        "prompt_tokens": 80,
+        "completion_tokens": 10,
+        "cached_tokens": 0
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 380,
+    "total_completion_tokens": 60,
+    "total_cached_tokens": 70,
+    "total_steps": 4
+  }
+}

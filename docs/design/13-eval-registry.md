@@ -3,8 +3,8 @@
 **Issue:** [#13 — Eval & Grader Registry — design doc](https://github.com/microsoft/waza/issues/13)
 **Sub-issues addressed:** [#15](https://github.com/microsoft/waza/issues/15) (Go-module-style references), [#17](https://github.com/microsoft/waza/issues/17) (composable eval construction), [#18](https://github.com/microsoft/waza/issues/18) (plugin extensibility)
 **Author:** @copilot (research)
-**Status:** Draft for review
-**Date:** 2026-06-19
+**Status:** Historical proposal; current implementation summarized in section 3
+**Date:** 2026-06-19 (proposal); as-is checked 2026-12-04
 
 > **Note on location:** Issue #13 originally specified `docs/research/waza-eval-registry-design.md`, but `docs/design/` is the established convention for reviewable architecture decisions (`docs/design/135-improve-concurrency.md`, `docs/design/194-baseline-skill-impact.md`). This PR makes `docs/design/13-eval-registry.md` the canonical design and supersedes any earlier research notes for the eval and grader registry.
 
@@ -12,9 +12,16 @@
 
 ## 1. Problem
 
-Waza's #1 competitive gap vs. OpenAI Evals is the lack of a shared registry of reusable graders and evals. Today every eval author writes graders locally in `eval.yaml`, copies `code`/`prompt`/`program` blocks between repos, and re-invents rubrics. There is no published surface for `github.com/waza-evals/fact@v1.0`, no `waza registry search`, and no way to extend the grader catalog beyond the built-in `GraderKind` set (see `internal/models/outcome.go`).
+The original proposal addressed sharing reusable graders and evals without
+copying local grader definitions between repositories. Waza now implements
+remote grader presets and registry CLI commands, with limits described in
+section 3. Those shipped surfaces must not be confused with the broader
+discovery, packaging and plugin design below.
 
-This document is design-only. It covers:
+Sections 2 and 4 onward retain the proposed design, not a description of
+shipped behavior or an implementation commitment. Their commands, flags,
+lockfile/cache layouts and security guarantees are future-looking unless
+explicitly identified as implemented in section 3. The proposal covers:
 
 - **#15** — How `eval.yaml` references remote graders (versioning, caching, auth, transitive deps).
 - **#17** — How users discover, add, and compose remote graders with local overrides (CLI UX, conflict resolution, scaffolding).
@@ -42,34 +49,58 @@ Backend choice (#16 — Git vs OCI vs Releases vs federated) is **out of scope**
 
 ## 3. Current architecture (as-is)
 
-`EvalSpec.Graders` is a `[]GraderConfig` (`internal/models/spec.go`). Each entry is:
+Checked against the source tree on 2026-12-04:
 
-```yaml
-graders:
-  - type: text                # GraderKind enum
-    name: identifies_severity
-    config:                   # type-specific parameters
-      regex_match: ["(?i)severity"]
-```
+- [`GraderConfig`](../../internal/models/spec.go) supports local typed graders
+  and `ref` entries. YAML decoding calls `Validate()`, which already permits an
+  unresolved `ref` without a kind. Remote presets expand into existing grader
+  kinds; they do not add a new plugin runtime.
+- [`ParseRef`](../../internal/registry/ref.go) requires
+  `<host>/<owner>/<repo>[/path][#export]@<version>`. For example,
+  `github.com/waza-evals/fact#factuality@v1.0.0` selects a manifest export.
+  The export precedes `@version`, unlike the historical proposal below.
+- [`waza get`](../../cmd/waza/cmd_get.go) resolves refs via Git and writes
+  `waza.lock`. The [resolver](../../internal/registry/resolver.go) caches source
+  by host/owner/repo/commit under `WAZA_MODULE_CACHE`, or `~/.waza/cache` by default.
+  It uses Git's configured authentication, not the credential lookup proposed
+  in section 5.4.
+- [`waza run`](../../cmd/waza/cmd_run.go) expands locked eval-level graders from
+  the existing cache, verifies the directory digest, and merges local overrides.
+  Missing locks, entries or cached modules fail with guidance to run `waza get`;
+  this path does not fetch missing modules automatically.
+- [`waza registry add`](../../cmd/waza/cmd_registry_add.go) writes a ref entry and
+  updates `waza.lock`; it supports `--eval`, `--name`, repeatable `--set`, and
+  `--allow-exec`. Remote program graders require explicit trust via confirmation
+  or that flag, not a sandbox.
+- [`waza registry search`](../../cmd/waza/cmd_registry_search.go) exists, but
+  filters bundled sample metadata rather than fetching live indexes. It supports
+  `--kind`, `--registry`, and `--format`. [Configured registry sources](../../internal/config/registry.go)
+  do not prove live discovery. The registry command currently registers only
+  `search` and `add`.
 
-`GraderKind` is a string type with **13 known built-in kinds** (see `internal/models/outcome.go`). The current YAML loader does not strictly reject unknown kinds during parsing (unknown kinds fall back to generic parameters), so in practice the closed-set enforcement is primarily a schema / grader-construction concern.
+Built-in kinds remain defined in
+[`internal/models/outcome.go`](../../internal/models/outcome.go), with typed
+parameter decoding in
+[`internal/models/grader_params.go`](../../internal/models/grader_params.go).
+Unknown YAML kinds fall back to generic parameters; parsing alone is not
+closed-set enforcement.
 
 ```mermaid
 graph LR
     A[eval.yaml] --> B[LoadEvalSpec]
-    B --> C[GraderConfig]
-    C --> D{Kind switch}
-    D --> E[InlineScript]
-    D --> F[Prompt]
-    D --> G[Program]
-    D --> H[... 10 more]
-    style C fill:#e8f5e9
-    style D fill:#fff3e0
+    B --> C[Local graders and unresolved refs]
+    C --> D[Expand locked refs from verified cache]
+    L[waza.lock] --> D
+    D --> E[Merge local overrides]
+    E --> F[Construct existing grader kinds]
 ```
 
-Because `GraderConfig.UnmarshalYAML` currently calls `Validate()` during YAML decoding, implementing `ref:` resolution will likely require deferring per-grader validation until after a resolver pass (or allowing unresolved `ref:` entries to bypass validation until they are expanded into a concrete grader kind).
+The `eval.lock.yaml` layout, OS user-cache registry tree, automatic resolution
+during run, additional registry subcommands and WASM/WGP runtime below remain
+proposal text; they are not current contracts. This source inspection is not
+live registry or remote execution evidence.
 
-## 4. Decision summary
+## 4. Proposed decision summary (future design)
 
 | # | Decision | Recommendation | Alternatives considered |
 |---|----------|----------------|--------------------------|

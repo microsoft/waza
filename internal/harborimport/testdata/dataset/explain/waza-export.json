@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "source_eval": "evals/code-explainer/eval.yaml",
+  "skill": "code-explainer",
+  "eval_yaml": "name: code-explainer-eval\n",
+  "task_id": "explain",
+  "source_task": "tasks/explain.yaml",
+  "task_yaml": "id: explain\n",
+  "graders": [
+    {"name": "explanation_file", "type": "file", "config": {"must_exist": ["/app/explanation.md"]}}
+  ],
+  "deferred_graders": [
+    {"grader": {"name": "uses_skill_then_reads", "type": "action_sequence", "config": {"matching_mode": "in_order_match", "expected_actions": ["Skill", "Read"]}}, "reason": "requires the agent transcript"},
+    {"grader": {"name": "token_budget", "type": "behavior", "config": {"max_tokens": 1000, "required_tools": ["Read"]}}, "reason": "requires the agent transcript"},
+    {"grader": {"name": "reads_example", "type": "tool_constraint", "weight": 2, "config": {"expect_tools": [{"tool": "Read", "args": {"file_path": {"regex": "example\\.py$"}}}], "reject_tools": [{"tool": "Bash", "command_pattern": "rm -rf"}]}}, "reason": "requires the agent transcript"},
+    {"grader": {"name": "invokes_skill", "type": "skill_invocation", "config": {"required_skills": ["code-explainer"], "mode": "any_order"}}, "reason": "requires the agent transcript"},
+    {"grader": {"name": "mentions_hello", "type": "text", "config": {"contains": ["prints hello"]}}, "reason": "requires final actor output"},
+    {"grader": {"name": "judge_quality", "type": "prompt", "config": {"prompt": "Is the explanation accurate?"}}, "reason": "requires a judge model"},
+    {"grader": {"name": "routes_here", "type": "trigger", "config": {"skill_path": "skills/code-explainer/SKILL.md"}}, "reason": "requires skill routing"},
+    {"grader": {"name": "_expectations", "type": "expectations", "config": {"must_include": ["hello"]}}, "reason": "requires final actor output; preserved in task_yaml"}
+  ]
+}

@@ -96,8 +96,11 @@ func TestCheckpointEngineStartsOnlyAfterDispatchDecision(t *testing.T) {
 			return nil, errors.New("runtime constructed before reservation")
 		}
 		started, err := ledger.HasDistinctDecision(t.Context(), executionID)
-		if err != nil || !started {
-			return nil, fmt.Errorf("runtime constructed without persisted dispatch decision: %v", err)
+		if err != nil {
+			return nil, fmt.Errorf("runtime constructed without persisted dispatch decision: %w", err)
+		}
+		if !started {
+			return nil, errors.New("runtime constructed without persisted dispatch decision")
 		}
 		// The profile requires a concrete mock. Its successful Execute also
 		// requires Initialize, both after this factory observed dispatch.

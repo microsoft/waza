@@ -355,6 +355,18 @@ function TaskRow({ task }: { task: TaskResult }) {
         task.graderResults.map((g) => (
           <GraderRow key={g.name} grader={g} />
         ))}
+      {expanded && task.partialGraderResults && task.partialGraderResults.length > 0 && (
+        <>
+          <tr className="border-b border-zinc-700/30">
+            <td colSpan={6} className="py-2 pl-12 pr-4 text-xs text-amber-300" data-testid="partial-grader-notice">
+              Grading stopped on an error. These graders completed first; their results are incomplete evidence and are not scored.
+            </td>
+          </tr>
+          {task.partialGraderResults.map((g) => (
+            <GraderRow key={`partial-${g.name}`} grader={g} />
+          ))}
+        </>
+      )}
     </>
   );
 }

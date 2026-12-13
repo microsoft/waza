@@ -276,7 +276,7 @@ echo "🔄 Compare tokens between versions:"
 echo "🎯 Starting Sensei development loop..."
 ./waza-bin dev examples/code-explainer/eval.yaml \
   --context-dir examples/code-explainer/fixtures \
-  --model claude-sonnet-4-20250514
+  --model auto
 
 # Explanation of what the loop shows:
 echo ""
@@ -651,7 +651,7 @@ config:
   timeout_seconds: 180
   parallel: false
   executor: copilot-sdk
-  model: claude-sonnet-4-20250514
+  model: auto
 
 metrics:
   - name: quality

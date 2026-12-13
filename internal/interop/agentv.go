@@ -4,6 +4,7 @@ package interop
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -137,7 +138,7 @@ func document(data []byte) (*yaml.Node, error) {
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("definition must be a nonnull mapping")
 	}
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("definition must contain exactly one document")
 	}
 	if err := safeNode(doc.Content[0], "$", 0); err != nil {

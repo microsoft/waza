@@ -42,6 +42,11 @@
           "type": "map:models.GraderResults"
         },
         {
+          "name": "partial_validations",
+          "type": "map:models.GraderResults",
+          "omitempty": true
+        },
+        {
           "name": "stopped",
           "type": "bool",
           "omitempty": true
@@ -461,6 +466,11 @@
         {
           "name": "validations",
           "type": "map:models.GraderResults"
+        },
+        {
+          "name": "partial_validations",
+          "type": "map:models.GraderResults",
+          "omitempty": true
         },
         {
           "name": "session_digest",

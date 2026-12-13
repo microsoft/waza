@@ -1,6 +1,6 @@
 # Waza casting transactions
 
-This is a narrow **project-owned repair** to Squad 1.0.0 managed procedures.
+This is a narrow **project-owned repair** to Squad 2.0.0 managed procedures.
 Upstream add/remove/init/wiring guidance can describe registry-only writes, which
 invalidate the manifest-backed pair installed here. These repaired files are not
 pristine upstream bytes. Preserve this override and its tests when upgrading.
@@ -8,8 +8,8 @@ pristine upstream bytes. Preserve this override and its tests when upgrading.
 ## One writer for the whole pair
 
 After explicit approval for a team change, use
-`.github/scripts/squad-casting.mjs`'s `updateCastingPair` for **every** local/worktree
-canonical casting mutation: initialization into an empty target, add,
+`.github/scripts/squad-casting.mjs`'s `updateCastingPair` for **every** canonical
+casting mutation on the source branch: initialization into an empty target, add,
 retire/status change, role/name/universe changes, overflow, and re-casting.
 Old v0.10 state requires the separate archive-and-initialize maintenance procedure
 below, not an in-place normalization callback. Never write `registry.json`,
@@ -17,7 +17,7 @@ below, not an in-place normalization callback. Never write `registry.json`,
 tools. Do not remove the manifest, weaken hash checks, normalize bytes on read, or
 regenerate checksums to conceal a unilateral edit.
 
-The helper imports the verified `@bradygaster/squad-sdk@1.0.0` package's actual
+The helper imports the verified `@bradygaster/squad-sdk@2.0.0` package's actual
 `dist/casting/durable-registry.js` API. Set `SQUAD_SDK_READER` to its absolute path;
 the package must be acquired and integrity-verified as described in
 `meet-the-squad.md` / Squad Tools CI. Package identity/version checks in the helper
@@ -204,10 +204,14 @@ stopped until the operator verifies both the complete archive and new target.
 The repository's existing `legacy-v0.10.0/` files are immutable reference inputs;
 `.gitattributes` disables checkout conversion for them, including on Windows.
 
-For **non-local backends**, do not invoke this local filesystem helper or write
-individual casting keys through generic state tools. Require a backend-supported
-equivalent atomic paired transaction and verified read-back. If none is exposed,
-stop and report the limitation; never silently fall back to local state.
+Squad 2.0.0 treats `.squad/casting/` as **source-branch configuration for every
+state backend**, not runtime state. Its `squad_state_write`, `squad_state_append`
+and `squad_state_delete` tools reject casting keys and the other static team files
+(`team.md`, `routing.md`, `config.json`, charters, templates and skills). Commit
+casting changes on the normal source branch through this helper's locked SDK
+transaction; never route them through state tools or move them onto `squad-state`.
+Approved roster, routing, configuration and charter edits are ordinary reviewed
+source edits, made only after the paired casting commit is accepted.
 
 ## Member-change follow-through
 

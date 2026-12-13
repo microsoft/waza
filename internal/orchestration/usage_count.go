@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
 type taskExecutionCounterKey struct{}
@@ -39,6 +40,7 @@ func (c *taskExecutionCounter) bounds() (int, int) {
 
 // executeActorRecorded observes only actor turns, not responder or grader calls.
 func (r *EvalRunner) executeActorRecorded(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	ctx = usagetelemetry.WithModelRole(ctx, usagetelemetry.ModelRoleActor)
 	marker, ok := ctx.Value(taskExecutionMarkerKey{}).(*taskExecutionMarker)
 	if !ok {
 		return execution.ExecuteRecorded(ctx, r.engine, req)

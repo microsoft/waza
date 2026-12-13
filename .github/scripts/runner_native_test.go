@@ -121,6 +121,9 @@ func TestRunnerNativeProductionProcess(t *testing.T) {
 			}
 			require.Equal(t, &request.Selection, terminal.Selection)
 			require.NoError(t, logErr)
+			for name, body := range map[string][]byte{"stdout": stdout.Bytes(), "stderr": stderr.Bytes(), "RPC log": log} {
+				require.NotContains(t, string(body), "WAZA_RUNTIME_OWNER=", "%s must not expose the runtime ownership token", name)
+			}
 			decoder := json.NewDecoder(bytes.NewReader(log))
 			counts := make(map[string]int)
 			for {
@@ -139,28 +142,53 @@ func TestRunnerNativeProductionProcess(t *testing.T) {
 				switch entry.Method {
 				case "fixture.start":
 					require.True(t, slices.Contains(entry.Args, "--stdio"))
+					// WAZA_RUNTIME_OWNER is waza's per-client ownership marker,
+					// used to confirm the SDK reaped the runtime it spawned.
 					require.ElementsMatch(t, []string{
 						"HOME", "COPILOT_HOME", "TMPDIR", "PATH", "NO_COLOR",
 						"COPILOT_CLI_PATH", "WAZA_SYNTHETIC_MODE", "WAZA_SYNTHETIC_LOG",
-						"COPILOT_RUNTIME_PROCESS_FILE_LOGGING",
-					}, entry.EnvironmentKeys, "only the explicit child environment and SDK logging flag may reach the fixture")
+						"COPILOT_RUNTIME_PROCESS_FILE_LOGGING", "WAZA_RUNTIME_OWNER",
+					}, entry.EnvironmentKeys, "only the explicit child environment, SDK logging flag, and runtime ownership marker may reach the fixture")
 				case "session.create":
 					require.Equal(t, "synthetic-no-provider", entry.Params["model"])
-					require.Equal(t, false, entry.Params["enableSkills"])
-					require.Equal(t, []any{}, entry.Params["availableTools"])
-					require.Empty(t, entry.Params["mcpServers"])
-					require.Empty(t, entry.Params["tools"])
-					for _, field := range []string{
-						"enableConfigDiscovery", "enableFileHooks", "enableOnDemandInstructionDiscovery",
-						"enableSessionStore", "enableHostGitOperations",
-					} {
-						require.Equal(t, false, entry.Params[field], "%s must explicitly disable runtime defaults", field)
+					// SDK v2 nests session options into wire groups.
+					group := func(name string) map[string]any {
+						value, ok := entry.Params[name].(map[string]any)
+						require.True(t, ok, "session.create must carry the %q group", name)
+						return value
 					}
-					require.Equal(t, true, entry.Params["skipCustomInstructions"])
-					require.Equal(t, true, entry.Params["skipEmbeddingRetrieval"])
-					require.Equal(t, map[string]any{"enabled": false}, entry.Params["memory"])
+					require.Equal(t, false, group("skills")["enabled"])
+					tools := group("tools")
+					require.Contains(t, tools, "availableTools")
+					require.Equal(t, []any{}, tools["availableTools"])
+					require.Empty(t, tools["definitions"])
+					if mcp, ok := entry.Params["mcp"].(map[string]any); ok {
+						require.Empty(t, mcp["servers"])
+					}
+					require.Equal(t, false, entry.Params["enableConfigDiscovery"], "enableConfigDiscovery must explicitly disable runtime defaults")
+					for _, field := range []struct{ group, key string }{
+						{"hooks", "enableRepositoryHooks"},
+						{"instructions", "onDemandDiscovery"},
+						{"state", "enableCrossSessionStore"},
+						{"git", "enableHostGitOperations"},
+					} {
+						require.Equal(t, false, group(field.group)[field.key], "%s.%s must explicitly disable runtime defaults", field.group, field.key)
+					}
+					require.Equal(t, true, group("instructions")["skipCustomInstructions"])
+					require.Equal(t, true, group("state")["skipEmbeddingRetrieval"])
+					require.Equal(t, map[string]any{"enabled": false}, group("state")["memory"])
+					for _, legacy := range []string{
+						"enableSkills", "availableTools", "mcpServers", "enableFileHooks",
+						"enableOnDemandInstructionDiscovery", "enableSessionStore", "enableHostGitOperations",
+						"skipCustomInstructions", "skipEmbeddingRetrieval", "memory",
+					} {
+						require.NotContains(t, entry.Params, legacy, "v1 flat field %s must not reach the v2 runtime", legacy)
+					}
 				case "session.options.update":
-					require.Equal(t, true, entry.Params["skipCustomInstructions"])
+					instructions, ok := entry.Params["instructions"].(map[string]any)
+					require.True(t, ok, "session.options.update must carry the instructions group")
+					require.Equal(t, true, instructions["skipCustomInstructions"])
+					require.NotContains(t, entry.Params, "skipCustomInstructions", "v1 flat field must not reach the v2 runtime")
 				case "session.send":
 					require.Equal(t, "hello", entry.Params["prompt"])
 				}

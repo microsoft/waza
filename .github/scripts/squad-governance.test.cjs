@@ -384,3 +384,17 @@ test('active and delivered rejection callers preserve independent ownership and 
       /original author addresses feedback|\{Author\} revises|Pair mode|pair-mode guidance|enters pair mode/i, file);
   }
 });
+
+test('closed v0.40.0 media task is history while per-release readiness gates remain', () => {
+  const media = prose(read('docs/RELEASE-MEDIA.md'));
+  const tess = prose(read('.squad/agents/tess/charter.md'));
+  assert.match(media, /\[issue #783\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/783\), was closed as not planned/);
+  assert.match(media, /no v0\.40\.0 media deliverable exists or is pending/);
+  assert.match(media, /Every later release still uses the per-release task and readiness gates/);
+  assert.match(media, /## Readiness handoff/);
+  for (const text of [media, tess]) {
+    assert.doesNotMatch(text, /planning target is v0\.40\.0|currently unassigned|capture explicitly deferred|v0\.40\.0 capture remains deferred/);
+  }
+  assert.match(tess, /claim any release ready while its scoped work is incomplete/);
+  assert.match(tess, /\(#783\) was closed as not planned; it is history, not pending work/);
+});

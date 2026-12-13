@@ -3,6 +3,7 @@ package jsonrpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 )
@@ -29,7 +30,7 @@ func (s *Server) ServeTransport(t *Transport) {
 	for {
 		req, rawJSON, err := t.ReadRequest()
 		if err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				return
 			}
 			s.logger.Debug("read error", "error", err)

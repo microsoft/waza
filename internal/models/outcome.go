@@ -288,9 +288,15 @@ type RunResult struct {
 	// Status contains the overall status of the run.
 	// NOTE: if Status == [StatusError], then [ErrorMsg] will be set to the
 	// message from the error.
-	Status                   Status                    `json:"status"`
-	DurationMs               int64                     `json:"duration_ms"`
-	Validations              map[string]GraderResults  `json:"validations"`
+	Status      Status                   `json:"status"`
+	DurationMs  int64                    `json:"duration_ms"`
+	Validations map[string]GraderResults `json:"validations"`
+	// PartialValidations holds results from graders that completed before a
+	// later grader stopped grading with an operational error. It is set only on
+	// error runs, is incomplete evidence, and is never scored or counted toward
+	// pass/fail; Validations stays empty for these runs. Optional additive
+	// field written by results 1.9 writers (see issue #1114).
+	PartialValidations       map[string]GraderResults  `json:"partial_validations,omitempty"`
 	SessionDigest            SessionDigest             `json:"session_digest"`
 	GraderSessions           []SessionDigest           `json:"grader_sessions,omitempty"`
 	Transcript               []TranscriptEvent         `json:"transcript,omitempty"`
@@ -354,6 +360,11 @@ type CheckpointOutcome struct {
 	// Validations maps grader identifier to result, identical to
 	// RunResult.Validations.
 	Validations map[string]GraderResults `json:"validations"`
+	// PartialValidations holds checkpoint grader results that completed before
+	// a later checkpoint grader errored. It is set only when Status is
+	// StatusError, is never scored, and Validations then carries only the
+	// synthetic _checkpoint_error entry. Optional additive field (#1114).
+	PartialValidations map[string]GraderResults `json:"partial_validations,omitempty"`
 	// Stopped is true when this checkpoint had `on_failure: stop` and at
 	// least one grader failed, terminating the multi-turn loop after this
 	// turn.

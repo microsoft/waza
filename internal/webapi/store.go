@@ -2,10 +2,12 @@ package webapi
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 
-	copilot "github.com/github/copilot-sdk/go"
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/evidence"
 	"github.com/microsoft/waza/internal/judgeevidence"
@@ -370,14 +372,10 @@ func outcomeToDetail(o *models.EvaluationOutcome) *RunDetail {
 				tr.Duration = float64(run.DurationMs) / 1000.0
 			}
 			for _, v := range run.Validations {
-				tr.GraderResults = append(tr.GraderResults, GraderResult{
-					Name:    v.Name,
-					Type:    string(v.Type),
-					Passed:  v.Passed,
-					Score:   v.Score,
-					Weight:  v.Weight,
-					Message: v.Feedback,
-				})
+				tr.GraderResults = append(tr.GraderResults, graderResultResponse(v))
+			}
+			for _, name := range slices.Sorted(maps.Keys(run.PartialValidations)) {
+				tr.PartialGraderResults = append(tr.PartialGraderResults, graderResultResponse(run.PartialValidations[name]))
 			}
 			tr.Transcript = mapTranscriptEvents(run.Transcript)
 			tr.SessionDigest = mapSessionDigest(&run.SessionDigest)
@@ -404,6 +402,17 @@ func outcomeToDetail(o *models.EvaluationOutcome) *RunDetail {
 	}
 
 	return detail
+}
+
+func graderResultResponse(v models.GraderResults) GraderResult {
+	return GraderResult{
+		Name:    v.Name,
+		Type:    string(v.Type),
+		Passed:  v.Passed,
+		Score:   v.Score,
+		Weight:  v.Weight,
+		Message: v.Feedback,
+	}
 }
 
 func confidenceIntervalResponse(ci *statistics.ConfidenceInterval) *ConfidenceIntervalResponse {

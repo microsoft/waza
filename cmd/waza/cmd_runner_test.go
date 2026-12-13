@@ -233,8 +233,8 @@ func (errorReader) Read([]byte) (int, error) { return 0, errors.New("injected re
 
 func TestRunnerNegotiationCanceledOpenInput(t *testing.T) {
 	input, producer := io.Pipe()
-	defer input.Close()    //nolint:errcheck
-	defer producer.Close() //nolint:errcheck
+	defer input.Close()    //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
+	defer producer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cmd := newRunnerCommand()

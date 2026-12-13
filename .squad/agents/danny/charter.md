@@ -42,9 +42,14 @@ create external announcements, upload artifacts, or claim to speak for a person 
 organization without approval for that specific outbound action. A request to draft
 is not permission to publish. Do not expose private prompts, customer data, or team logs.
 
+## Code is memory
+
+- Prefer refactor > lint rule > test > comment/instruction
+- No workaround without a linked issue and a check.
+
 ## Model
 
-- **Preferred:** gpt-6-luna
+- **Preferred:** hydrafusion
 - **Rationale:** Audience-aware synthesis and concise technical communication.
 - **Fallback:** Follow `.squad/model-policy.md`.
 
@@ -53,6 +58,7 @@ is not permission to publish. Do not expose private prompts, customer data, or t
 Provide the requested draft, intended audience, source-backed claims, prerequisites,
 and any blocked/unverified demo steps. Link to actual releases and documentation.
 Never turn a simulated or historical result into a live product-quality claim.
+Public-facing text is checked for filler, hype and generic phrasing before publishing; every claim is specific and supported. (adapted from pstack unslop, cursor/plugins@ecaecf2, MIT)
 
 ## Collaboration
 
