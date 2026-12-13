@@ -30,7 +30,7 @@ const coordinatorFiles = [
 ];
 const budgets = {
   coordinator: 56000,
-  decisionsIndex: 2000,
+  decisionsPreamble: 2000,
   routing: 12000,
   governance: 5000,
   modelPolicy: 8000,
@@ -56,6 +56,7 @@ const budgets = {
 const decisionsArchive = '.squad/decisions/archive/2026-12-13-decisions.md';
 const decisionsArchiveHash =
   '7d4a2afc7b4d0dd0b705d98b6e033b2d14a5f6ffab467528b9597be6afeb3b32';
+const acceptedDecisionsHeading = '## Accepted decisions';
 const capabilitiesHash =
   '854bb1aa44d1e9b3b193e6801648ab50e70a1f75cc8f2afc5f863660689618f2';
 const lfBytes = (file) => Buffer.from(readRaw(file).toString('utf8').replace(/\r\n/g, '\n'));
@@ -74,6 +75,14 @@ const fixedStartupDataFiles = [
   '.squad/team.md',
   '.squad/casting/registry.json',
 ];
+
+function decisionsPreamble(text) {
+  const normalized = text.toString('utf8').replace(/\r\n/g, '\n');
+  const matches = [...normalized.matchAll(/^## Accepted decisions$/gm)];
+  assert.equal(matches.length, 1,
+    'decisions.md must contain exactly one anchored Accepted decisions boundary');
+  return normalized.slice(0, matches[0].index);
+}
 
 function assertClearance(text) {
   const source = prose(text);
@@ -167,34 +176,89 @@ function assertDirectiveContract(core, reference) {
   assert.match(reference, /without pretending it was persisted/);
 }
 
-function assertPreferenceContract(core, reference) {
+function assertPreferenceContract(core, reference, spawn) {
   const trigger = prose(core);
-  assert.match(trigger, /Reasoning\/context trigger/i);
-  assert.match(trigger, /explicit set, clear, or query of either reasoning effort or context tier/i);
+  assert.match(trigger, /Reasoning\/context dispatch check/i);
+  assert.match(trigger, /Before every ordinary spawn/i);
+  assert.match(trigger, /persistent `\.squad\/config\.json` overrides\/defaults/i);
+  assert.match(trigger, /current session directive/i);
+  assert.match(trigger, /selected charter `## Model` metadata/i);
   assert.match(trigger,
-    /load `?\.squad\/templates\/model-selection-reference\.md`? before answering or spawning/i);
-  assert.match(trigger, /Preserve the selected model exactly/i);
-  assert.match(trigger, /do not invent config keys/i);
+    /If any reasoning\/context value applies, load .*model-selection-reference\.md.* before spawning/i);
+  assert.match(trigger, /Explicit set, clear, or query loads it before answering or spawning/i);
+  assert.match(trigger, /even in a fresh session/i);
+  assert.match(trigger, /A saved preference never waits for the user to repeat it/i);
+  assert.match(trigger, /supported spawn params, preserving the model exactly/i);
+  assert.match(trigger, /if no source applies, skip the full on-demand read/i);
+  assert.match(trigger, /inventing no keys/i);
   for (const [heading, fields] of [
     ['## Per-Agent Reasoning Effort', [
       'agentReasoningEffortOverrides.{agentName}',
       'defaultReasoningEffort',
-      'reasoningEffort',
+      'reasoning_effort',
     ]],
     ['## Per-Agent Context Tier', [
       'agentContextTierOverrides.{agentName}',
       'defaultContextTier',
-      'contextTier',
+      'context_tier',
     ]],
   ]) {
     assert.match(reference, new RegExp(`^${heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
-    const section = reference.split(heading)[1].split(/\n## /)[0];
+    const section = prose(reference.split(heading)[1].split(/\n## /)[0]);
     for (const field of fields) assert.ok(section.includes(field), `${heading}: ${field}`);
     assert.match(section, /same selected model/i);
     assert.match(section, /A query asks for the effective preference and provenance only/);
     assert.match(section, /per-agent value/);
     assert.match(section, /remove the saved default and agent-specific/i);
+    assert.match(section, /ordinary dispatch/i);
+    assert.match(section, /without requiring the user to repeat a saved preference/i);
+    assert.match(section, /supported CLI `task` parameter/i);
+    assert.match(section, /prompt text does not pretend to enforce a host parameter/i);
   }
+  assert.match(spawn, /reasoning_effort: "\{resolved_reasoning_effort\}".*if set/);
+  assert.match(spawn, /context_tier: "\{resolved_context_tier\}".*if set/);
+}
+
+function assertReviewDispatchContract(core, policy) {
+  const source = prose(core);
+  policy = prose(policy).replaceAll('**', '');
+  assert.match(source, /Read `\.squad\/model-policy\.md` before selecting a model/);
+  assert.match(policy, /Code review:.*MAI-family/i);
+  assert.match(policy, /Non-code review: Saul's bounded editorial review uses `mai-code-2`/);
+  assert.match(policy, /Rai and Fact Checker use `mai-code-2`/);
+  assert.match(policy, /MAI-author exception above.*applies to all three/i);
+  assert.match(source, /For independent code review, MAI authors require an available `gpt-6\*` reviewer/);
+  assert.match(source,
+    /every other author uses `hydrafusion-max`, then `hydrafusion`, then `mai-code-2`/);
+  assert.match(source,
+    /For bounded non-code review, Saul, Rai, and Fact Checker use `mai-code-2` for non-MAI authors/);
+  assert.match(source, /the MAI-author exception requires `gpt-6\*` for all three/);
+  assert.match(source, /Never substitute the author's exact model or identity/);
+}
+
+function assertResponseDispatchContract(response) {
+  const source = prose(response);
+  assert.match(source,
+    /Before every actual spawn, including Lightweight read-only `explore`, read `\.squad\/model-policy\.md` before selecting a model/);
+  assert.match(source,
+    /Inspect the selected charter's `## Model` metadata \(not its full contents unless the task needs more\)/);
+  assert.match(source,
+    /`\.squad\/config\.json` overrides\/defaults, and current session directives/);
+  assert.match(source, /on demand for each spawn; a saved preference still applies in a fresh session/);
+  assert.match(source,
+    /When reasoning\/context values apply, load .*model-selection-reference\.md/);
+  assert.match(source, /keeping the selected model exact/);
+  assert.match(source,
+    /On CLI `task`, forward only supported parameters: `model`.*`reasoning_effort`.*`context_tier`/);
+  assert.match(source,
+    /another host, forward only parameters.*report unsupported.*prompt text enforces them/);
+  assert.match(source, /Standard and Lightweight use this same mechanism/);
+  assert.match(source, /Do not omit the `## Model` metadata inspection above/);
+  const lightweight = response.split('## Lightweight Spawn Template')[1];
+  for (const parameter of ['model', 'reasoning_effort', 'context_tier']) {
+    assert.match(lightweight, new RegExp(`^${parameter}: "`, 'm'), parameter);
+  }
+  assert.match(lightweight, /read-only queries.*agent_type: "explore".*same resolved/s);
 }
 
 test('installed Squad help distinguishes coordinator and host-dependent menu invocation', () => {
@@ -507,8 +571,9 @@ test('streamlined coordinator keeps the complete default dispatch closure bounde
   const validate = (core, index) => {
     assert.ok(Buffer.byteLength(core) <= budgets.coordinator,
       `coordinator exceeds ${budgets.coordinator} bytes`);
-    assert.ok(Buffer.byteLength(index) <= budgets.decisionsIndex,
-      `decisions index exceeds ${budgets.decisionsIndex} bytes`);
+    const preamble = decisionsPreamble(index);
+    assert.ok(Buffer.byteLength(preamble) <= budgets.decisionsPreamble,
+      `decisions preamble exceeds ${budgets.decisionsPreamble} bytes`);
     for (const token of [
       'SQUAD_COORDINATOR_CANARY_HEAD_b7d2',
       'SQUAD_COORDINATOR_CANARY_a8f3',
@@ -523,9 +588,9 @@ test('streamlined coordinator keeps the complete default dispatch closure bounde
       '.squad/templates/casting-lifecycle-reference.md',
       '.squad/templates/specialist-gates-reference.md',
     ]) assert.ok(core.includes(reference), `missing concrete reference: ${reference}`);
-    assert.match(index, /historical ledger/);
-    assert.match(index, /governance.*model policy.*routing/s);
-    assert.ok(index.includes(decisionsArchiveHash.toUpperCase()));
+    assert.match(preamble, /historical ledger/);
+    assert.match(preamble, /governance.*model policy.*routing/s);
+    assert.ok(preamble.includes(decisionsArchiveHash.toUpperCase()));
   };
   const active = readRaw(coordinatorFiles[0]);
   const template = readRaw(coordinatorFiles[1]);
@@ -537,8 +602,25 @@ test('streamlined coordinator keeps the complete default dispatch closure bounde
   assert.throws(() => validate(active.toString('utf8').replace(
     '.squad/templates/history-reference.md',
     '.squad/templates/missing-reference.md'), index), assert.AssertionError);
-  assert.throws(() => validate(active, `${index}${'x'.repeat(budgets.decisionsIndex)}`),
-    assert.AssertionError);
+  const acceptedEntry = `### 2026-12-13: Preserve ordinary Scribe appends
+
+**By:** Coordinator
+
+**Decision:** ${'Detailed accepted decision body. '.repeat(80)}
+`;
+  const populatedIndex = `${index}\n${acceptedEntry}`;
+  assert.ok(Buffer.byteLength(populatedIndex) > budgets.decisionsPreamble);
+  validate(active, populatedIndex);
+  assert.throws(() => validate(active, index.replace(
+    acceptedDecisionsHeading,
+    `${'x'.repeat(budgets.decisionsPreamble)}\n${acceptedDecisionsHeading}`)),
+  { name: 'AssertionError', message: new RegExp(
+    `decisions preamble exceeds ${budgets.decisionsPreamble} bytes`) });
+  assert.throws(() => validate(active, index.replace(acceptedDecisionsHeading, '')),
+    { name: 'AssertionError', message: /exactly one anchored Accepted decisions boundary/ });
+  assert.throws(() => validate(active,
+    `${index}\n${acceptedDecisionsHeading}\n`),
+  { name: 'AssertionError', message: /exactly one anchored Accepted decisions boundary/ });
 
   const fixedCaps = [
     [coordinatorFiles[0], budgets.coordinator],
@@ -561,6 +643,8 @@ test('streamlined coordinator keeps the complete default dispatch closure bounde
   const fixedStartupLf = fixedStartupDataFiles
     .reduce((sum, file) => sum + lfBytes(file).byteLength, 0);
   const defaultDispatchLf = coldStartLf + fixedStartupLf;
+  const conditionalModelReferenceLf =
+    lfBytes('.squad/templates/model-selection-reference.md').byteLength;
   assert.ok(coldStartLf <= budgets.coldStartInstructions,
     `cold-start instruction closure exceeds ${budgets.coldStartInstructions} LF bytes`);
   assert.ok(defaultDispatchLf <= budgets.requiredDefaultDispatch,
@@ -570,6 +654,9 @@ test('streamlined coordinator keeps the complete default dispatch closure bounde
   'default dispatch closure omits the core-required response-mode skill');
   assert.ok(!coldStartInstructionFiles.includes('.squad/decisions.md'),
     'task-relevant decisions index must remain outside the fixed default closure');
+  assert.ok(!coldStartInstructionFiles.includes(
+    '.squad/templates/model-selection-reference.md'),
+  'conditional model-selection reference must remain outside the fixed default closure');
   assert.match(read(coordinatorFiles[0]),
     /Load `coordinator-response-mode` for the full trigger table and templates\./);
   assert.match(prose(read(coordinatorFiles[0])),
@@ -577,7 +664,7 @@ test('streamlined coordinator keeps the complete default dispatch closure bounde
   for (const [file, cap] of Object.entries(budgets.optionalReferences)) {
     assert.ok(lfBytes(file).byteLength <= cap, `${file} exceeds optional ${cap}-byte cap`);
   }
-  t.diagnostic(`Cold-start instructions: ${coldStartLf} LF bytes; fixed data adds ${fixedStartupLf}; required default dispatch closure: ${defaultDispatchLf} LF bytes`);
+  t.diagnostic(`Cold-start instructions: ${coldStartLf} LF bytes; fixed data adds ${fixedStartupLf}; required default dispatch closure: ${defaultDispatchLf} LF bytes; conditional model reference: ${conditionalModelReferenceLf} LF bytes`);
 
   const capabilities = (bytes) => {
     const start = bytes.indexOf('<!-- SQUAD:TEAM-CAPABILITIES:BEGIN -->');
@@ -590,6 +677,7 @@ test('streamlined coordinator keeps the complete default dispatch closure bounde
   digest.update(activeCapabilities);
   assert.equal(digest.digest('hex'), capabilitiesHash);
   assert.deepEqual(activeCapabilities, templateCapabilities);
+  t.diagnostic(`Decisions static preamble: ${Buffer.byteLength(decisionsPreamble(index))} LF bytes; populated ledger: ${Buffer.byteLength(populatedIndex)} LF bytes`);
 });
 
 test('decisions archive preserves the original Git-LF bytes and extracted details', () => {
@@ -621,10 +709,11 @@ test('decisions archive preserves the original Git-LF bytes and extracted detail
 test('directive and preference procedures are always reachable with negative controls', () => {
   const reference = read('.squad/templates/coordinator-session-reference.md');
   const preferenceReference = read('.squad/templates/model-selection-reference.md');
+  const spawnReference = read('.squad/templates/spawn-reference.md');
   for (const file of coordinatorFiles) {
     const core = read(file);
     assertDirectiveContract(core, reference);
-    assertPreferenceContract(core, preferenceReference);
+    assertPreferenceContract(core, preferenceReference, spawnReference);
 
     const noDirectiveTrigger = core.replace(
       /\*\*Directive trigger — always evaluate before routing:\*\*[\s\S]*?\n\n### Routing/,
@@ -637,17 +726,99 @@ test('directive and preference procedures are always reachable with negative con
     assert.throws(() => assertDirectiveContract(core, noDirectiveProcedure),
       assert.AssertionError, `${file}: heading-only directive control`);
 
-    const noPreferenceTrigger = core.replace(
-      /\*\*Reasoning\/context trigger:\*\*[\s\S]*?\n\n### Client Compatibility/,
-      '### Client Compatibility');
-    assert.throws(() => assertPreferenceContract(noPreferenceTrigger, preferenceReference),
-      assert.AssertionError, `${file}: missing preference trigger`);
+    const explicitOnlyPreferenceTrigger = core.replace(
+      /\*\*Reasoning\/context dispatch check:\*\*[\s\S]*?\n\n### Client Compatibility/,
+      `**Reasoning/context trigger:** On an explicit set, clear, or query, load
+\`.squad/templates/model-selection-reference.md\` before spawning.
+
+### Client Compatibility`);
+    assert.throws(() => assertPreferenceContract(
+      explicitOnlyPreferenceTrigger, preferenceReference, spawnReference),
+    assert.AssertionError, `${file}: explicit-only preference trigger`);
+    for (const omittedSource of [
+      /persistent `\.squad\/config\.json` overrides\/defaults, /,
+      /the current\nsession directive, and /,
+      /and selected charter `## Model` metadata\. /,
+    ]) {
+      const sourceOmitted = core.replace(omittedSource, '');
+      assert.notEqual(sourceOmitted, core, `${file}: source mutation did not apply`);
+      assert.throws(() => assertPreferenceContract(
+        sourceOmitted, preferenceReference, spawnReference),
+      assert.AssertionError, `${file}: omitted preference source`);
+    }
     const noPreferenceProcedure = preferenceReference.replace(
       /## Per-Agent Reasoning Effort[\s\S]*?## Appendix A/,
       '## Appendix A');
-    assert.throws(() => assertPreferenceContract(core, noPreferenceProcedure),
+    assert.throws(() => assertPreferenceContract(core, noPreferenceProcedure, spawnReference),
       assert.AssertionError, `${file}: missing preference procedures`);
+    assert.throws(() => assertPreferenceContract(
+      core, preferenceReference, spawnReference.replace(
+        /context_tier: "\{resolved_context_tier\}".*?\n/, '')),
+    assert.AssertionError, `${file}: omitted spawn parameter`);
   }
+});
+
+test('review dispatch keeps code-only Fusion ordering and Waza non-code exceptions', () => {
+  const policy = prose(read('.squad/model-policy.md'));
+  for (const file of coordinatorFiles) {
+    const core = read(file);
+    assertReviewDispatchContract(core, policy);
+    assert.throws(() => assertReviewDispatchContract(core.replace(
+      'Read `.squad/model-policy.md` before selecting a model.',
+      '`.squad/model-policy.md` is mentioned as authoritative before model selection.'), policy),
+    assert.AssertionError, `${file}: mention-only canonical policy control`);
+    assert.throws(() => assertReviewDispatchContract(core.replace(
+      /\*\*Waza policy hook \(always enforced\):\*\*[\s\S]*?\n\n(?=Model availability)/,
+      ''), policy),
+    assert.AssertionError, `${file}: policy hook removed`);
+    assert.throws(() => assertReviewDispatchContract(
+      core.replace('For independent code review', 'For independent review'), policy),
+    assert.AssertionError, `${file}: Fusion ordering broadened to all review`);
+    assert.throws(() => assertReviewDispatchContract(
+      core.replace('the MAI-author exception requires `gpt-6*` for all three',
+        'the non-code roles always use `mai-code-2`'), policy),
+    assert.AssertionError, `${file}: MAI-author exception removed`);
+  }
+});
+
+test('lightweight response mode resolves and forwards spawn controls without full-charter drift', () => {
+  const response = read('.github/skills/coordinator-response-mode/SKILL.md');
+  const spawn = prose(read('.squad/templates/spawn-reference.md'));
+  const compatibility = prose(read('.squad/templates/client-compatibility-reference.md'));
+  assertResponseDispatchContract(response);
+  for (const file of coordinatorFiles) {
+    assert.match(prose(read(file)),
+      /drop unsupported params.*reasoning_effort.*context_tier.*report their lack of native control/);
+  }
+  assert.match(spawn,
+    /Drop CLI-only `agent_type`, `mode`, `model`, `reasoning_effort`, `context_tier`.*report the host's missing native preference control/);
+  assert.match(spawn,
+    /Forward reasoning\/context values only when the App schema exposes supported kickoff parameters; otherwise report the host limitation/);
+  assert.match(compatibility,
+    /Per-spawn model, reasoning, and context controls are unsupported; report that limitation instead of putting enforcement claims in prompt text/);
+  assert.match(compatibility,
+    /selected response mode for charter detail; Lightweight needs only `## Model` metadata/);
+  assert.throws(() => assertResponseDispatchContract(response.replace(
+    'Do not omit the `## Model` metadata inspection above.',
+    'Skip charter inspection for Lightweight work.')),
+  assert.AssertionError, 'lightweight skip-charter regression');
+  for (const parameter of ['model', 'reasoning_effort', 'context_tier']) {
+    const omitted = response.replace(
+      new RegExp(`^${parameter}: .*\\n`, 'm'), '');
+    assert.notEqual(omitted, response, `${parameter}: mutation did not apply`);
+    assert.throws(() => assertResponseDispatchContract(omitted),
+      assert.AssertionError, `lightweight omitted ${parameter}`);
+  }
+  assert.throws(() => assertResponseDispatchContract(response.replace(
+    'Standard and Lightweight use this same mechanism.',
+    'Standard resolves controls separately from Lightweight.')),
+  assert.AssertionError, 'standard/lightweight dispatch drift');
+  const promptEnforced = response.replace(
+    /report unsupported model\/reasoning\/context controls\s+rather than pretending prompt text enforces them\./,
+    'silently encode unsupported controls in prompt text.');
+  assert.notEqual(promptEnforced, response, 'alternate-host mutation did not apply');
+  assert.throws(() => assertResponseDispatchContract(promptEnforced),
+    assert.AssertionError, 'unsupported alternate-host controls silently enforced');
 });
 
 test('ordinary reviews stay independent while structured ceremonies remain optional', () => {

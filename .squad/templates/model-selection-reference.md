@@ -149,10 +149,13 @@ request is a session parameter, never permission to switch model variants.
   same precedence and report persisted, session/directive, charter, or platform
   default without changing configuration.
 
-When a non-default effective value resolves, pass it through the agent's
-charter-compiled spawn prompt or session config as `reasoningEffort`; keep the
-selected model unchanged. Show the effective effort with the model in the spawn
-acknowledgment. Do not invent keys or imply unsupported host enforcement.
+During ordinary dispatch, the coordinator's lightweight preference check
+discovers these sources before spawning, without requiring the user to repeat a
+saved preference. When a non-default effective value resolves, pass it as the
+supported CLI `task` parameter `reasoning_effort`; keep the selected model
+unchanged. Show the effective effort with the model in the spawn acknowledgment.
+On a host that does not expose that parameter, report the limitation; prompt
+text does not pretend to enforce a host parameter.
 
 ## Per-Agent Context Tier
 
@@ -181,11 +184,14 @@ a session parameter, never permission to switch model variants.
   same precedence and report persisted, session/directive, charter, or platform
   default without changing configuration.
 
-When a non-default effective value resolves, pass it through the agent's
-charter-compiled spawn prompt or session config as `contextTier`; keep the
-selected model unchanged and preserve the model's supported-window clamp. Show
-the effective tier with the model in the spawn acknowledgment. Do not invent
-keys or imply unsupported host enforcement.
+During ordinary dispatch, the coordinator's lightweight preference check
+discovers these sources before spawning, without requiring the user to repeat a
+saved preference. When a non-default effective value resolves, pass it as the
+supported CLI `task` parameter `context_tier`; keep the selected model unchanged
+and preserve the model's supported-window clamp. Show the effective tier with
+the model in the spawn acknowledgment. On a host that does not expose that
+parameter, report the limitation; prompt text does not pretend to enforce a host
+parameter.
 
 ## Appendix A — Model catalog snapshot
 

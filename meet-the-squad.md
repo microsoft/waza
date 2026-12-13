@@ -71,17 +71,17 @@ checkouts.
 
 | Surface | Regression ceiling (LF bytes) | Current (LF bytes) |
 |---|---:|---:|
-| Active/template coordinator core | 56,000 each | 54,167 / 54,185 |
+| Active/template coordinator core | 56,000 each | 54,303 / 54,321 |
 | Routing | 12,000 | 11,590 |
 | Governance | 5,000 | 4,609 |
 | Model policy | 8,000 | 7,195 |
 | Session-init reference | 8,000 | 7,184 |
-| Spawn reference | 10,000 | 8,953 |
+| Spawn reference | 10,000 | 9,173 |
 | Worktree reference | 8,000 | 7,553 |
-| Response-mode skill | 6,000 | 5,480 |
-| Decisions index | 2,000 | 958 |
-| Cold-start instruction closure | 107,000 | 106,731 |
-| Required default-dispatch closure (adds fixed config/team/registry data) | 117,000 | 116,134 |
+| Response-mode skill | 6,000 | 3,940 |
+| Decisions static preamble (before Accepted decisions) | 2,000 | 958 |
+| Cold-start instruction closure | 107,000 | 105,547 |
+| Required default-dispatch closure (adds fixed config/team/registry data) | 117,000 | 114,950 |
 
 The cold-start instruction list is executable in
 `squad-governance.test.cjs`: active coordinator, routing, governance, model
@@ -89,16 +89,20 @@ policy, session-init, spawn, and worktree references, plus the
 `.github/skills/coordinator-response-mode/SKILL.md` loaded by the core for the
 actual dispatch decision. The required default dispatch closure adds
 `.squad/config.json`, `.squad/team.md`, and `.squad/casting/registry.json`.
-Its 106,731-byte cold-start subtotal replaces the old 100,197-byte review
-measurement after restoring directive and preference triggers and adds the
-5,480-byte response-mode skill. Trigger-based references have individual
-regression caps in the test; the decisions index, task-specific charters and
-source files, runtime tool output, user-owned state, and inherited state remain
-outside this fixed-source metric because they are conditional or task state.
+Trigger-based references have individual regression caps in the test. In
+particular, the 19,966-byte model selection reference loads when a preference
+applies or the user asks to set, clear, or query one. The decisions cap measures
+only the LF-normalized static preamble before the unique anchored
+`## Accepted decisions` boundary, including its current-source links and archive
+hash. Append-only accepted `###` entries below that boundary remain governed by
+the existing 20,480-byte/30-day and 51,200-byte/7-day archival thresholds rather
+than the static-preamble budget. Task-specific charters and source files, runtime
+tool output, user-owned state, and inherited state are conditional or task state
+and are not counted here.
 
 Comparing the same eight instruction files in committed `HEAD` with the
-streamlined source gives 140,854 → 106,731 LF bytes (34,123 fewer, 24.23%).
-The coordinator alone is 89,260 → 54,167 LF bytes (35,093 fewer, 39.32%);
+streamlined source gives 140,854 → 105,547 LF bytes (35,307 fewer, 25.07%).
+The coordinator alone is 89,260 → 54,303 LF bytes (34,957 fewer, 39.16%);
 the active and template copies remain behaviorally aligned. These measurements
 do not claim token or latency savings.
 
@@ -108,9 +112,10 @@ and must be rerendered only through the safe SDK procedure. The original
 committed 28,350-byte LF decisions blob is preserved at
 `.squad/decisions/archive/2026-12-13-decisions.md` with SHA-256
 `7D4A2AFC7B4D0DD0B705D98B6E033B2D14A5F6FFAB467528B9597BE6AFEB3B32`;
-the 958-byte live index links to that archive. The current CRLF working-tree
-representations are 982 bytes for the index and 28,350 bytes for the LF-pinned
-archive.
+the 958-byte static preamble links to that archive. The live file's append-only
+accepted-decision section begins after the `## Accepted decisions` boundary. The
+current CRLF working-tree representation of the preamble is 982 bytes, and the
+LF-pinned archive remains 28,350 bytes.
 
 On upgrade, preserve:
 

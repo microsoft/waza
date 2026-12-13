@@ -30,6 +30,8 @@ When `create_session` is available, spawn commit-producing agents as **sub-sessi
 - **`kickoff.prompt`**: The full agent prompt (same as task prompt below)
 - **`kickoff.mode`**: `"autopilot"` (agents work autonomously)
 - **`kickoff.model`**: `"{resolved_model}"`
+- Forward reasoning/context values only when the App schema exposes supported
+  kickoff parameters; otherwise report the host limitation.
 
 **Constraints:**
 - **Max depth:** 1 — no sub-sub-sessions. If an agent needs to delegate, it uses `task` tool.
@@ -45,8 +47,7 @@ create_session({
   kickoff: {
     prompt: "{full agent prompt — see template below}",
     mode: "autopilot",
-    model: "{resolved_model}",
-    reasoning_effort: "{resolved_effort}"
+    model: "{resolved_model}"
   }
 })
 ```
@@ -73,13 +74,18 @@ fact is needed for the task.
 
 **Sync spawn (when required):** Use the template below and omit the `mode` parameter (sync is default).
 
-> **VS Code equivalent:** Use `runSubagent` with the prompt content below. Drop `agent_type`, `mode`, `model`, and `description` parameters. Multiple subagents in one turn run concurrently. Sync is the default on VS Code.
+> **VS Code equivalent:** Use `runSubagent` with the prompt below. Drop CLI-only
+`agent_type`, `mode`, `model`, `reasoning_effort`, `context_tier`, and
+`description`; report the host's missing native preference control. Sync is
+the default.
 
 **Template for any agent** (substitute `{Name}`, `{Role}`, `{name}`, and inline the charter):
 
 ```
 agent_type: "general-purpose"
 model: "{resolved_model}"
+reasoning_effort: "{resolved_reasoning_effort}" # if set
+context_tier: "{resolved_context_tier}" # if set
 mode: "background"
 name: "{name}"
 description: "{emoji} {Name}: {brief task summary}"

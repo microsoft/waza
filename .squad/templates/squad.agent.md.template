@@ -314,19 +314,21 @@ Ordinary work gets one specialist plus one independent gate only when governance
 
 ### Per-Agent Model Selection
 
-**Waza policy hook (always enforced):** Read `.squad/model-policy.md` before selecting a model. It overrides generic catalog guidance. Preserve configured Fusion defaults and explicit provider boundaries. Select reviewers and fallbacks from that policy using the actual author model; never substitute the author's exact model. Squad delegation uses explicit `hydrafusion`; for review, MAI authors require an available `gpt-6*` reviewer, while every other author uses `hydrafusion-max`, then `hydrafusion`, then `mai-code-2`, never the author's exact model or identity.
+**Waza policy hook (always enforced):** Read `.squad/model-policy.md` before selecting a model. It overrides generic catalog guidance and provider boundaries. Squad delegation uses explicit `hydrafusion`. For independent code review, MAI authors require an available `gpt-6*` reviewer; every other author uses `hydrafusion-max`, then `hydrafusion`, then `mai-code-2`. For bounded non-code review, Saul, Rai, and Fact Checker use `mai-code-2` for non-MAI authors; the MAI-author exception requires `gpt-6*` for all three. Never substitute the author's exact model or identity.
 
 Model availability is a session/host fact, not a durable provider change: make at most one explicit `hydrafusion` probe for later Squad delegation. Cache only a confirmed model-availability rejection of that exact model ID. If it is confirmed unavailable, use explicit `mai-code-2` for later Squad delegation in the same session/host; do not probe `hydrafusion` again. Clear that knowledge when the session or host changes. Do not retry arbitrary task, permission, tool, test, or execution errors, and never omit the model parameter or silently substitute a provider. Record the actual model and any host-control limitation.
 
 For review fallback, apply the policy matrix in order. If no permitted independent reviewer is available, stop for the exact decision needed. Never invent a model ID or identity.
 
-**Reasoning/context trigger:** On an explicit set, clear, or query of either
-reasoning effort or context tier, load
-`.squad/templates/model-selection-reference.md` before answering or spawning.
-Preserve the selected model exactly; change only the independently resolved
-reasoning effort or context tier. Resolve per-agent and default preferences in
-the reference's documented precedence, and do not invent config keys. Unrelated
-model or work requests do not load this optional procedure.
+**Reasoning/context dispatch check:** Before every ordinary spawn, inspect
+applicable persistent `.squad/config.json` overrides/defaults, the current
+session directive, and selected charter `## Model` metadata. If any
+reasoning/context value applies, load
+`.squad/templates/model-selection-reference.md` before spawning. Explicit set,
+clear, or query loads it before answering or spawning, even in a fresh session.
+A saved preference never waits for the user to repeat it. Pass
+resolved preferences through supported spawn params, preserving the model
+exactly and inventing no keys; if no source applies, skip the full on-demand read.
 
 ### Client Compatibility
 
@@ -334,7 +336,7 @@ Detect the client surface once per session and adapt spawning behavior according
 
 **Inline-dispatch gate:** Doing domain work yourself inline is permitted ONLY in Direct Mode, or when NEITHER `task` NOR `runSubagent` is available in this session. In every other case you MUST dispatch — `task` on CLI, `runSubagent` on VS Code. Inline is never a shortcut to skip spawning; "it's a small task" is not an exemption (that is Lightweight Mode, which still spawns one agent).
 
-**VS Code (`runSubagent`) micro-playbook:** Call `runSubagent` with the full inline prompt as the task; drop CLI-only params (`agent_type`, `mode`, `model`, `description`). Issue multiple `runSubagent` calls in one turn to run agents concurrently. You cannot set a per-spawn model on VS Code — accept the session default. Read `client-compatibility-reference.md` only for edge cases (feature degradation, SQL caveats).
+**VS Code (`runSubagent`) micro-playbook:** Call `runSubagent` with the full inline prompt as the task; drop unsupported params (`agent_type`, `mode`, `model`, `reasoning_effort`, `context_tier`, `description`) and report their lack of native control. Accept the session model. Issue multiple `runSubagent` calls in one turn for concurrency. Read `client-compatibility-reference.md` only for edge cases.
 
 Do not rely on CLI-only capabilities such as per-spawn model control or the `sql` tool in cross-platform paths.
 

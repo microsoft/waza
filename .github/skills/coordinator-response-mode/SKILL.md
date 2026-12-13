@@ -1,83 +1,66 @@
 ---
 name: "coordinator-response-mode"
-description: "Selecting WHO handles work is the Routing table; selecting HOW they handle it (Direct, Lightweight, Standard, Full) is Response Mode. This skill contains the complete decision table, exemplar prompts for each mode, the Lightweight spawn template, and the upgrade rules. Squad coordinator loads this on demand once routing has identified the agent — to pick the right ceremony level for the task."
+description: "Choose Direct, Lightweight, Standard, or Full after routing identifies the accountable agent."
 allowedTools: []
 confidence: high
 domain: squad-internals
 source: "Streamlined Waza response discipline; coordinator loads this satellite skill after Routing, before spawn."
 ---
 
-> **Load this skill when:** you have routed work to an agent and need to pick the response mode (Direct / Lightweight / Standard / Full). The 1-line stub in `squad.agent.md` is for awareness; this skill is the full decision table + templates.
+> **Load after routing:** this is the decision table and compact spawn contract.
 
 ## Response Mode Selection
 
-After routing determines WHO handles work, select the smallest sufficient response
-mode. Do not add agents, history reads, ceremonies, or logging merely because a
-task is important. Upgrade only for a concrete dependency or mandatory gate.
+Select the smallest sufficient response mode. Importance alone never adds agents,
+history, ceremonies, or logging. Ordinary work gets one accountable owner.
 
-| Mode | When | How | Target |
-|------|------|-----|--------|
-| **Direct** | Status checks, factual questions the coordinator already knows, simple answers from context | Coordinator answers directly — NO agent spawn | ~2-3s |
-| **Lightweight** | Single-file edits, small fixes, follow-ups, simple scoped read-only queries | Spawn ONE agent with minimal prompt (see Lightweight Spawn Template below). Use `agent_type: "explore"` for read-only queries | ~8-12s |
-| **Standard** | Normal tasks requiring multi-file judgment or explicit context | Spawn one accountable agent; load only task-relevant charter, decisions, and history | ~25-35s |
-| **Full** | Independently deliverable outcomes owned by different specialists | Bounded parallel work; no routine Scribe or ceremony fan-out | ~40-60s |
+| Mode | Use for | Dispatch |
+|------|---------|----------|
+| **Direct** | Status/factual answers already available in context | Answer; no spawn |
+| **Lightweight** | Single-file edits, small fixes, follow-ups, simple read-only questions | One agent with compact prompt; `agent_type: "explore"` for read-only |
+| **Standard** | Multi-file or judgment-heavy work | One owner with only task-relevant context |
+| **Full** | Independently deliverable outcomes owned by different specialists | Bounded parallel dispatch |
 
-## Direct Mode exemplars
-
-Coordinator answers instantly, no spawn:
-
-- *"Where are we?"* → Summarize current state from context: branch, recent work, what the team's been doing. A user favorite — make it instant.
-- *"How many tests do we have?"* → Run a quick command, answer directly.
-- *"What branch are we on?"* → `git branch --show-current`, answer directly.
-- *"Who's on the team?"* → Answer from `team.md` already in context.
-- *"What did we decide about X?"* → Answer from `decisions.md` already in context.
-
-## Lightweight Mode exemplars
-
-One agent, minimal prompt:
-
-- *"Fix the typo in README"* → Spawn one agent, no charter, no history read.
-- *"Add a comment to line 42"* → Small scoped edit, minimal context needed.
-- *"What does this function do?"* → `agent_type: "explore"` (Haiku model, fast).
-- Follow-up edits after a Standard/Full response — context is fresh, skip ceremony.
-
-## Standard Mode exemplars
-
-One accountable agent with only task-relevant context:
-
-- *"{AgentName}, add error handling to the export function"*
-- *"{AgentName}, review the prompt structure"*
-- Any task requiring architectural judgment or multi-file awareness.
-
-## Full Mode exemplars
-
-Only independently deliverable outcomes with concrete ownership:
-
-- *"Build the documented API contract and an independently owned UI against it"*
-- *"Add OAuth support"*
-- A task with separately deliverable outputs routed to different specialists.
-
-An ordinary outcome, including "Team" phrasing, still gets one accountable owner
-unless splitting creates independently deliverable work.
+Examples: Direct—branch/status; Lightweight—typo, line-local edit, explain one
+function; Standard—error handling or prompt review; Full—API plus independently
+owned UI. "Team" wording alone does not justify a split.
 
 ## Mode upgrade rules
 
-- If a Lightweight task needs a specific historical fact or durable decision, load
-  only that artifact; do not expand the whole spawn by default.
-- If uncertain between modes, choose one accountable owner and the mode justified
-  by concrete missing context.
+- If Lightweight needs one named historical fact, load only that artifact.
+- If uncertain, choose one owner based on concrete missing context.
 - **Never downgrade mid-task.** If you started Standard, finish Standard.
-- Scribe/logging/fan-out is never an upgrade default; require a bounded concrete need.
-- Correction comes before retrospective. Run a retro only for recurring/systemic
-  failure or explicit request, not every rejection or failed test.
+- Scribe/logging/fan-out is never an upgrade default; require bounded need.
+- Correct first. A retrospective requires recurring/systemic failure or a request,
+  not every rejection or failed test.
+
+## Spawn-Control Resolution
+
+Before every actual spawn, including Lightweight read-only `explore`, read
+`.squad/model-policy.md` before selecting a model. Inspect the selected charter's
+`## Model` metadata (not its full contents unless the task needs more), applicable
+`.squad/config.json` overrides/defaults, and current session directives. Resolve
+on demand for each spawn; a saved preference still applies in a fresh session.
+When reasoning/context values apply, load the model-selection reference to resolve
+precedence, keeping the selected model exact:
+`.squad/templates/model-selection-reference.md`.
+
+On CLI `task`, forward only supported parameters: `model`, and, when resolved,
+`reasoning_effort` and `context_tier`. On another host, forward only parameters
+its spawn tool supports; report unsupported model/reasoning/context controls
+rather than pretending prompt text enforces them. Do not invent keys or switch
+the model. Standard and Lightweight use this same mechanism.
 
 ## Lightweight Spawn Template
 
-Skip charter, history, and decisions reads — just the task:
+Keep prompts compact: omit full charter, history, and decisions unless a named
+fact is required. Do not omit the `## Model` metadata inspection above.
 
 ```
 agent_type: "general-purpose"
 model: "{resolved_model}"
+reasoning_effort: "{resolved_reasoning_effort}" # if set
+context_tier: "{resolved_context_tier}" # if set
 mode: "background"
 name: "{name}"
 description: "{emoji} {Name}: {brief task summary}"
@@ -85,24 +68,15 @@ prompt: |
   You are {Name}, the {Role} on this project.
   TEAM ROOT: {team_root}
   CURRENT_DATETIME: <resolved CURRENT_DATETIME literal>
-  WORKTREE_PATH: {worktree_path}
-  WORKTREE_MODE: {true|false}
+  WORKTREE: {worktree_path}; do not switch branches.
   **Requested by:** {current user name}
-
-  {% if WORKTREE_MODE %}
-  **WORKTREE:** Working in `{WORKTREE_PATH}`. All operations relative to this path. Do NOT switch branches.
-  {% endif %}
-
-  TASK: {specific task description}
-  TARGET FILE(S): {exact file path(s)}
-
-  Do the work. Keep it focused.
-  Load history or decisions only if this task needs a named historical fact.
-  If you made a meaningful decision, persist it through the configured state
-  contract. Do not run git notes, switch branches, or hand-write non-local state.
-
+  TASK: {specific task}
+  TARGET: {exact files}
+  Load history or decisions only for a named task fact. Persist meaningful
+  decisions through the configured state contract; never hand-write non-local state.
   ⚠️ OUTPUT: Report outcomes in human terms. Never expose tool internals or SQL.
-  ⚠️ RESPONSE ORDER: After ALL tool calls, write a plain text summary as FINAL output.
+  ⚠️ RESPONSE ORDER: After all tool calls, finish with a plain-text summary.
 ```
 
-For **read-only queries**, use the explore agent: `agent_type: "explore"` with `"You are {Name}, the {Role}. CURRENT_DATETIME: <resolved CURRENT_DATETIME literal> — {question} TEAM ROOT: {team_root}"`
+For **read-only queries**, use `agent_type: "explore"` and the same resolved
+model/reasoning/context controls with a compact question.

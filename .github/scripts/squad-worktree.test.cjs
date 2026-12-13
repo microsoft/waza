@@ -42,6 +42,7 @@ test('documented Squad regressions run in a genuine linked Git worktree', (t) =>
     '.github/skills/agent-collaboration/SKILL.md',
     '.github/skills/squad/SKILL.md',
     '.github/skills/squad-help/SKILL.md',
+    '.squad/templates/client-compatibility-reference.md',
     '.squad/config.json',
     '.squad/team.md',
     '.squad/routing.md',

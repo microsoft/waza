@@ -22,3 +22,4 @@ Current policy is authoritative; archived entries remain historical records.
 Archived claims, model assignments and dates are not current instructions.
 New accepted decisions append through the configured state backend only; local
 backend writing follows the governed Coordinator/Scribe acceptance path.
+## Accepted decisions
