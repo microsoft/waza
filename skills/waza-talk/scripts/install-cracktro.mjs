@@ -7,9 +7,9 @@
 //
 // Usage (from the repository root): node skills/waza-talk/scripts/install-cracktro.mjs [--force]
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const PIN = Object.freeze({
   repo: "githubnext/cracktro",
@@ -55,14 +55,21 @@ function install(force) {
       throw new Error(`${PIN.repo}@${PIN.tag} resolved to ${head}, expected pinned ${PIN.commit}`);
     }
     const treeSha = git(["rev-parse", `HEAD:${PIN.path}`], checkout);
-    rmSync(dest, { recursive: true, force: true });
-    cpSync(join(checkout, ...PIN.path.split("/")), dest, {
-      recursive: true,
-      filter: file => {
-        if (lstatSync(file).isSymbolicLink()) throw new Error(`Refusing symbolic link in upstream skill: ${file}`);
-        return true;
-      },
-    });
+    mkdirSync(dirname(dest), { recursive: true });
+    if (force) rmSync(dest, { recursive: true, force: true });
+    mkdirSync(dest);
+    const source = join(checkout, ...PIN.path.split("/"));
+    for (const entry of readdirSync(source)) {
+      cpSync(join(source, entry), join(dest, entry), {
+        recursive: true,
+        force: false,
+        errorOnExist: true,
+        filter: file => {
+          if (lstatSync(file).isSymbolicLink()) throw new Error(`Refusing symbolic link in upstream skill: ${file}`);
+          return true;
+        },
+      });
+    }
     const skillFile = join(dest, "SKILL.md");
     writeFileSync(skillFile, withMetadata(readFileSync(skillFile, "utf8"), treeSha));
     const version = execFileSync(process.execPath, [join(dest, "scaffold.mjs"), "--version"], { encoding: "utf8" }).trim();

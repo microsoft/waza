@@ -98,6 +98,28 @@ test('the dashboard screenshot loads from the deck folder', async ({ page }) => 
   expect(await shot.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1280);
 });
 
+test('scaffolding and finale recipes use the generated project paths in both views', async ({ page }) => {
+  await openDeck(page, '#scaffold');
+  await expect(page.locator('section.slide.active .wz-cmd').nth(1)).toContainText(
+    'waza new skill my-skill --output-dir my-project',
+  );
+  await openDeck(page, '#get-started');
+  const commands = page.locator('section.slide.active .wz-cmd');
+  await expect(commands.nth(0)).toContainText('waza init my-project --no-skill && cd my-project');
+  await expect(commands.nth(1)).toContainText('config.executor: mock in evals/my-skill/eval.yaml');
+  await expect(commands.nth(2)).toContainText('waza run evals/my-skill/eval.yaml --engine mock');
+  await expect(commands.nth(3)).toContainText('waza preflight evals/my-skill/eval.yaml --strict');
+
+  const reading = page.getByRole('main', { name: 'Low vision reading view' });
+  await page.goto(`${DECK}?view=reading&slide=scaffold`);
+  await expect(reading).toContainText('waza new skill my-skill --output-dir my-project');
+  await page.goto(`${DECK}?view=reading&slide=get-started`);
+  await expect(reading).toContainText('waza init my-project --no-skill && cd my-project');
+  await expect(reading).toContainText('set config.executor: mock in evals/my-skill/eval.yaml');
+  await expect(reading).toContainText('waza run evals/my-skill/eval.yaml --engine mock');
+  await expect(reading).toContainText('waza preflight evals/my-skill/eval.yaml --strict');
+});
+
 test('keyboard steps run each scene before Alt+Right skips to the next slide', async ({ page }) => {
   await openDeck(page, '#pipeline');
   expect(await state(page)).toMatchObject({ id: 'pipeline', steps: [0, 4] });

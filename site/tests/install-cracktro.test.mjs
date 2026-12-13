@@ -1,0 +1,59 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+const installer = new URL('../../skills/waza-talk/scripts/install-cracktro.mjs', import.meta.url).href;
+
+for (const scenario of ['normal', 'concurrent', 'force']) {
+  test(`Cracktro installer: ${scenario}`, (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'waza-installer-test-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const script = `
+      import childProcess from 'node:child_process';
+      import { mkdirSync, writeFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      import { syncBuiltinESMExports } from 'node:module';
+      const dest = join('.agents', 'skills', 'cracktro');
+      childProcess.execFileSync = (command, args) => {
+        if (command === process.execPath) return 'v0.2.0';
+        if (command !== 'git') throw new Error('Unexpected process: ' + command);
+        if (args.includes('clone')) {
+          const source = join(args.at(-1), 'skills', 'cracktro');
+          mkdirSync(source, { recursive: true });
+          writeFileSync(join(source, 'SKILL.md'), '---\\nname: cracktro\\n---\\n');
+          if (${JSON.stringify(scenario)} !== 'normal') {
+            mkdirSync(dest, { recursive: true });
+            writeFileSync(join(dest, 'local.txt'), 'keep my edits');
+          }
+          return '';
+        }
+        if (args.at(-1) === 'HEAD') return 'd9b2c4ea151978a4ae0d4c1cf69ee0a9e94769cf';
+        if (args.at(-1) === 'HEAD:skills/cracktro') return 'verified-tree';
+        throw new Error('Unexpected git arguments: ' + args.join(' '));
+      };
+      syncBuiltinESMExports();
+      ${scenario === 'force' ? "process.argv.push('--force');" : ''}
+      await import(${JSON.stringify(installer)});
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
+      cwd,
+      encoding: 'utf8',
+    });
+    assert.ifError(result.error);
+    const dest = join(cwd, '.agents', 'skills', 'cracktro');
+    if (scenario === 'concurrent') {
+      assert.notEqual(result.status, 0, 'must reject a destination created during clone');
+      assert.match(result.stderr, /EEXIST/);
+      assert.equal(readFileSync(join(dest, 'local.txt'), 'utf8'), 'keep my edits');
+      assert.throws(() => readFileSync(join(dest, 'SKILL.md')), { code: 'ENOENT' });
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(readFileSync(join(dest, 'SKILL.md'), 'utf8'), /github-tree-sha: verified-tree/);
+      assert.match(result.stdout, /Installed githubnext\/cracktro@v0\.2\.0/);
+      assert.throws(() => readFileSync(join(dest, 'local.txt')), { code: 'ENOENT' });
+    }
+  });
+}

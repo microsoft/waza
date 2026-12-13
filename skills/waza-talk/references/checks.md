@@ -24,11 +24,17 @@ the illustrative labels:
 
 ```bash
 npm --prefix site run build
+node --test site/tests/install-cracktro.test.mjs
 cd site && npx --no-install playwright test e2e/talk.spec.ts --project=chromium --retries=0
 ```
 
 On Windows, if the documentation prebuild tests fail only because of CRLF
 input, build from an LF `git archive` export as described in `AGENTS.md`.
+
+The installer reserves its destination exclusively after verifying the clone.
+Without `--force`, a destination created during cloning is left unchanged.
+Copy failures can leave a partial installation at `.agents/skills/cracktro`;
+inspect it before retrying with `--force`, which discards local edits.
 
 Before handing off, confirm that:
 

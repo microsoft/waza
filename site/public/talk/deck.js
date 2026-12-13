@@ -455,7 +455,7 @@
           { class: "wz-steps" },
           h("p", { class: "wz-cmd", "data-step": "1" }, h("b", {}, "waza init"), " my-project --no-skill",
             h("small", {}, "Project layout plus a CI workflow for offline preflight on PRs.")),
-          h("p", { class: "wz-cmd", "data-step": "2" }, h("b", {}, "waza new skill"), " my-skill",
+          h("p", { class: "wz-cmd", "data-step": "2" }, h("b", {}, "waza new skill"), " my-skill --output-dir my-project",
             h("small", {}, "A skill and its eval suite: spec, tasks and fixtures.")),
           h("p", { class: "wz-cmd", "data-step": "3" }, h("b", {}, "Offline"),
             h("small", {}, "Scaffolding does not check model access or start an agent."))
@@ -532,7 +532,7 @@
       reading: {
         summary: "waza init lays out a project with an offline preflight workflow, and waza new skill adds a skill with its eval spec, tasks and fixtures, without calling a model.",
         blocks: [
-          { type: "code", text: "waza init my-project --no-skill\nwaza new skill my-skill" },
+          { type: "code", text: "waza init my-project --no-skill\nwaza new skill my-skill --output-dir my-project" },
           { type: "code", text: TREE.map(([, line]) => line).join("\n") },
           { type: "text", text: "Scaffolding is offline: it does not check model access or start an agent." },
         ],
@@ -1613,10 +1613,10 @@
 
   // ---------- finale ----------
   const START = [
-    ["waza init", " my-project", "Lay out the project and its offline CI workflow."],
-    ["waza new skill", " my-skill", "Write the skill, its tasks and graders."],
-    ["waza run", " eval.yaml --engine mock", "Prove the harness offline."],
-    ["waza preflight", " eval.yaml --strict", "Gate the setup before any paid run."],
+    ["waza init", " my-project --no-skill && cd my-project", "Lay out the project, then enter it."],
+    ["waza new skill", " my-skill", "Write the suite; set config.executor: mock in evals/my-skill/eval.yaml."],
+    ["waza run", " evals/my-skill/eval.yaml --engine mock", "Prove the harness offline."],
+    ["waza preflight", " evals/my-skill/eval.yaml --strict", "Gate the setup before any paid run."],
   ];
   const getStartedSlide = ({ h, reveal }) => {
     const el = h(
@@ -1656,7 +1656,11 @@
         "What: Four commands from an empty folder to a gated eval.\nWhy: Every step up to here is offline and free; a live run is a deliberate next step.\nWhen: One command per step, then point to the docs.",
       reading: {
         summary: "Start with offline scaffolding, a mock run and strict preflight, then move to live agent runs deliberately.",
-        blocks: [{ type: "code", text: START.map(([verb, rest]) => verb + rest).join("\n") }],
+        blocks: [
+          { type: "code", text: START.slice(0, 2).map(([verb, rest]) => verb + rest).join("\n") },
+          { type: "text", text: "Before running either check, set config.executor: mock in evals/my-skill/eval.yaml. The --engine mock flag affects only that run; it does not change the saved executor used by strict preflight." },
+          { type: "code", text: START.slice(2).map(([verb, rest]) => verb + rest).join("\n") },
+        ],
       },
       el,
       ...stepped(reveal, el.querySelector(".wz-steps"), 4),
