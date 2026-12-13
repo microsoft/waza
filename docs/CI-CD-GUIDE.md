@@ -86,6 +86,15 @@ actual workflow sources. Shard and lint failure-handling checks use
 `bash .github/scripts/go_remaining_shard_test.sh`, and
 `bash .github/scripts/lint_test.sh`.
 
+### Release-feedback learning loop
+
+The read-only [`pr-feedback-reflection.yml`](../.github/workflows/pr-feedback-reflection.yml)
+workflow collects merged-PR feedback for the preceding stable-tag range and
+uploads a 90-day evidence artifact with its taxonomy snapshot. The release
+worker builds the source-linked ledger and deterministic report from that
+contract; workflow behavior, schema, and artifact details are documented in
+[`docs/RELEASE.md`](RELEASE.md#merged-pr-feedback-reflection).
+
 ### Full-tree lint and shrinking complexity debt
 
 `bash .github/scripts/lint.sh` requires the exact v2.16.0 binary to validate

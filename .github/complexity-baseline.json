@@ -997,11 +997,6 @@
       "complexity": 26
     },
     {
-      "file": "cmd/waza/root.go",
-      "function": "shouldRunUpdateCheck",
-      "complexity": 17
-    },
-    {
       "file": "cmd/waza/runner_operation_child.go",
       "function": "init",
       "complexity": 16
