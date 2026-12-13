@@ -657,12 +657,13 @@ collect published-byte evidence separately without retrying publication.
 
 The registry-sync PR remains open until its normal review requirements and real
 CI checks pass. The release workflow does not synthesize successful checks or
-merge this PR itself. Include matching README/site registry-version guidance
-and documentation assertions in the post-publication sync plan: update these
-only after publication verification, not by labeling candidate content as
-published. If more source changes are necessary, complete the immutable-head
-handoff first, then use a reviewed follow-up or a normally merged update with
-fresh current-head checks; never force-push the admitted head.
+merge this PR itself. The generated sync commit includes `registry.json` together
+with matching README and site registry-version guidance. This generation runs
+only after publication verification, so the normal sync commit needs no manual
+guidance follow-up. If more source changes are necessary,
+complete the immutable-head handoff first, then use a reviewed follow-up or a
+normally merged update with fresh current-head checks; never force-push the
+admitted head.
 When the workflow token creates
 the PR successfully, the resulting CI runs require approval: a maintainer with
 write access must select **Approve workflows to run** in the PR's merge box.
