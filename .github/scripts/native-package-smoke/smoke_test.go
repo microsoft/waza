@@ -129,7 +129,7 @@ func TestWorkflowMatricesMatchNativePlatforms(t *testing.T) {
 		evidencePermissions["contents"] != "read" || evidencePermissions["actions"] != "read" {
 		t.Errorf("evidence permissions = %#v; want contents/actions read only", evidencePermissions)
 	}
-	workflow := string(repoFile(t, ".github", "workflows", "native-package-smoke.yml"))
+	workflow := strings.ReplaceAll(string(repoFile(t, ".github", "workflows", "native-package-smoke.yml")), "\r\n", "\n")
 	for _, required := range []string{
 		"package_run_attempt:",
 		"extension_package_run_attempt:",

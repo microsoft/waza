@@ -9,9 +9,12 @@ Every publisher must use the exact source SHA that completed qualification.
 
 `.github/scripts/pr-feedback-reflection.cjs` is a read-only, dependency-free
 reflection entrypoint for release-worker retrospectives. It uses `gh` and records
-the authenticated account; pass `--expected-login LOGIN` to fail collection when
-a different account is authenticated. It never switches accounts, posts,
-publishes, schedules, tags, or mutates repository state.
+the authenticated account in its default user mode; pass `--expected-login LOGIN`
+to fail collection when a different account is authenticated. The release
+workflow uses `GITHUB_TOKEN` with `--auth-mode github-actions-installation`,
+which records that token mode without claiming a user identity or calling
+`/user`. It never switches accounts, posts, publishes, schedules, tags, or
+mutates repository state.
 
 Choose exactly one selection mode:
 
@@ -84,9 +87,20 @@ network or model inference:
 node --test .github/scripts/pr-feedback-reflection.test.cjs
 ```
 
-No release-worker implementation is present in this checkout. These commands
-document its callable boundary only; they add no schedule or publishing
-dependency to qualification or release.
+After a successful stable-tag `Release` workflow run,
+`.github/workflows/pr-feedback-reflection.yml` collects the tag range from the
+preceding stable tag with a successful `Release` workflow run through the new
+tag. Failed releases do not advance the automatic predecessor. Manual dispatch
+accepts an explicit `to_tag` and optional `from_tag`; without `from_tag`, it
+uses the preceding successful release tag. It uploads
+`pr-feedback-evidence-<tag>-run-<run_id>-attempt-<run_attempt>` containing
+`pr-feedback-evidence.json` with `kind: waza.pr-feedback-evidence` and
+`schema: 1`, plus the `taxonomy.json` snapshot used for the retro. The release
+worker consumes those files, creates the source-linked
+`waza.pr-feedback-ledger`, and invokes `report`; raw collected evidence is not a
+semantic reflection or a decision to open follow-up issues.
+The workflow is read-only apart from its retained artifact and does not add a
+publishing dependency to qualification or release.
 
 ## v0.42.1 dogfood hotfix
 
