@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `waza replay` and `waza replay --bisect` no longer start the automatic update
-  check, so both stay offline as documented. #1269
+  check, so both stay offline as documented. (#1269)
 
 ## [0.42.5] - 2026-12-10
 
