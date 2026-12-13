@@ -303,9 +303,10 @@ tests while iterating, then the applicable completion gates:
 
 A missing tool, skipped test family, or unexecuted step is not a passing check.
 `make lint` uses the fail-closed `.github/scripts/lint.sh` entrypoint, including
-the pinned release schema and complexity ratchet; it requires `RUNNER_TEMP`
-to name an existing scratch directory. Preserve that validation when changing
-lint tooling. Offline gates must explicitly disable live-test opt-ins
+configuration verification with the exact-version-gated binary's embedded
+schema and the complexity ratchet; it requires `RUNNER_TEMP` to name an existing
+scratch directory. Preserve that validation when changing lint tooling.
+Offline gates must explicitly disable live-test opt-ins
 and prove that the chosen runtimes work. `ENABLE_COPILOT_TESTS=false` alone does
 not prevent ordinary SDK execution; use the [offline Go setup](#offline-go-checks).
 Never claim native Windows coverage from cross-compilation or Unix tests.
@@ -347,14 +348,14 @@ from task/runtime failure. Never weaken the evidence checks or runtime guard
 to accept it. Offline harness results are not live agent-quality evidence.
 
 The Go lint job uses `.github/scripts/lint.sh` to require configuration
-validation against a checksum-pinned upstream release schema before running lint.
+validation with the exact-version-gated binary's embedded schema before running lint.
 It explicitly checks the root-module `./...` and `./.github/scripts/...` package
 union, including tests, on Linux/amd64 and Windows/amd64 without revision filters
 or diagnostic caps. Exact gocyclo
 admission and shrink-only baseline maintenance are documented in
 [the contributor lint procedure](docs/CI-CD-GUIDE.md#full-tree-lint-and-shrinking-complexity-debt).
 When upgrading golangci-lint, update the workflow version and the script's
-version check, upstream release commit, and schema checksum together.
+version check together; there is no separate schema pin.
 
 ## Releasing
 

@@ -144,7 +144,7 @@ func TestReleaseWorkflowGates(t *testing.T) {
 		{"skipped-windows-guard", "      - name: Install and prove Windows rejecting runtime guard\n", "      - name: Install and prove Windows rejecting runtime guard\n        if: 'false'\n"},
 		{"missing-windows-launch-check", `run: test ! -e "$COPILOT_CLI_PATH.invoked"`, "run: ':'"},
 		{"tolerated-windows-launch-check", "      - name: Reject forbidden Windows runtime launches\n", "      - name: Reject forbidden Windows runtime launches\n        continue-on-error: true\n"},
-		{"missing-lint-schema", "run: bash .github/scripts/lint.sh", "run: golangci-lint run"},
+		{"bypassed-lint-config-verification", "run: bash .github/scripts/lint.sh", "run: golangci-lint run"},
 		{"skipped-lint", "      - name: Verify pinned configuration and run golangci-lint\n", "      - name: Verify pinned configuration and run golangci-lint\n        if: 'false'\n"},
 		{"tolerated-lint", "      - name: Verify pinned configuration and run golangci-lint\n", "      - name: Verify pinned configuration and run golangci-lint\n        continue-on-error: true\n"},
 		{"tolerated-lint-job", "  lint:\n", "  lint:\n    continue-on-error: true\n"},
@@ -2324,7 +2324,7 @@ func validateReleaseValidation(source []byte) error {
 		lintSteps["Verify pinned configuration and run golangci-lint"].Run != "bash .github/scripts/lint.sh" ||
 		lintSteps["Verify pinned configuration and run golangci-lint"].Env["WAZA_COMPLEXITY_BASE"] != "${{ github.sha }}" ||
 		lintSteps["Checkout Repository"].With["fetch-depth"] != "0" {
-		return fmt.Errorf("release validation must retain pinned lint schema verification with complete candidate history")
+		return fmt.Errorf("release validation must retain fail-closed lint configuration verification with complete candidate history")
 	}
 	evidence := steps["Upload complete validation evidence"]
 	if evidence.With["name"] != "release-validation-${{ github.sha }}-${{ github.run_attempt }}" ||
