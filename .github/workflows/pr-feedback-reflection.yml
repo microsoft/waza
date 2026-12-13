@@ -6,36 +6,20 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
-      tag:
+      to_tag:
         description: Stable release tag to analyze (vX.Y.Z)
         required: true
         type: string
-      previous_tag:
-        description: Optional prior stable tag
+      from_tag:
+        description: Optional previous stable tag (defaults to the preceding stable tag)
         required: false
         type: string
-        default: ''
-      tracker:
-        description: Optional release tracker issue number
-        required: false
-        type: string
-        default: ''
-      post_comment:
-        description: Upsert the exact-marker comment on the tracker
-        required: false
-        type: boolean
-        default: false
-      open_issues:
-        description: Open deduplicated follow-up issues for recurring unchecked patterns
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-feedback-reflection-${{ github.event.workflow_run.head_branch || inputs.tag }}
+  group: pr-feedback-reflection-${{ github.event.workflow_run.head_branch || inputs.to_tag }}
   cancel-in-progress: false
 
 jobs:
@@ -48,18 +32,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
-      previous_tag: ${{ inputs.previous_tag || '' }}
+      to_tag: ${{ steps.tags.outputs.to_tag }}
+      from_tag: ${{ steps.tags.outputs.from_tag }}
     permissions:
       contents: read
-      actions: read
     steps:
-      - name: Admit stable tag and release source
-        id: tag
+      - name: Validate release tag and source
+        id: tags
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          MANUAL_TAG: ${{ inputs.tag || '' }}
+          MANUAL_TO_TAG: ${{ inputs.to_tag || '' }}
+          MANUAL_FROM_TAG: ${{ inputs.from_tag || '' }}
           RUN_TAG: ${{ github.event.workflow_run.head_branch || '' }}
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha || '' }}
           REPOSITORY: ${{ github.repository }}
@@ -67,16 +51,16 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = workflow_dispatch ]; then
-            tag="$MANUAL_TAG"
+            to_tag="$MANUAL_TO_TAG"
           else
-            tag="$RUN_TAG"
+            to_tag="$RUN_TAG"
           fi
-          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            printf '::error::Release reflection requires a stable vX.Y.Z tag: %s\n' "$tag" >&2
+          if [[ ! "$to_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            printf '::error::Reflection requires a stable vX.Y.Z tag: %s\n' "$to_tag" >&2
             exit 1
           fi
           read -r object_type actual_sha < <(
-            gh api "repos/$REPOSITORY/git/ref/tags/$tag" \
+            gh api "repos/$REPOSITORY/git/ref/tags/$to_tag" \
               --jq '.object | "\(.type) \(.sha)"'
           )
           tag_depth=0
@@ -105,18 +89,73 @@ jobs:
               exit 1
             fi
           fi
-          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 
-  analyze:
-    name: Analyze merged PR feedback
+          tag_file="$RUNNER_TEMP/stable-tags.txt"
+          gh api --paginate "repos/$REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref' |
+            sed 's#^refs/tags/##' |
+            grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' |
+            sort -V > "$tag_file"
+          mapfile -t stable_tags < "$tag_file"
+          from_tag="$MANUAL_FROM_TAG"
+          if [ -n "$from_tag" ]; then
+            if [[ ! "$from_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+               [ "$from_tag" = "$to_tag" ]; then
+              printf '::error::Invalid previous stable tag: %s\n' "$from_tag" >&2
+              exit 1
+            fi
+            found_from=false
+            for candidate in "${stable_tags[@]}"; do
+              if [ "$candidate" = "$from_tag" ]; then
+                found_from=true
+                break
+              fi
+            done
+            if [ "$found_from" != true ]; then
+              printf '::error::Previous tag is not an existing stable tag: %s\n' "$from_tag" >&2
+              exit 1
+            fi
+            found_from_before_to=false
+            for candidate in "${stable_tags[@]}"; do
+              if [ "$candidate" = "$from_tag" ]; then
+                found_from_before_to=true
+              fi
+              if [ "$candidate" = "$to_tag" ]; then
+                break
+              fi
+            done
+            if [ "$found_from_before_to" != true ]; then
+              printf '::error::Previous tag must precede the release tag: %s to %s\n' "$from_tag" "$to_tag" >&2
+              exit 1
+            fi
+          else
+            found_to=false
+            for candidate in "${stable_tags[@]}"; do
+              if [ "$candidate" = "$to_tag" ]; then
+                found_to=true
+                break
+              fi
+              from_tag="$candidate"
+            done
+            if [ "$found_to" != true ] || [ -z "$from_tag" ]; then
+              echo "::error::Could not find the preceding stable tag for the release" >&2
+              exit 1
+            fi
+          fi
+          if [[ ! "$from_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+             [ "$from_tag" = "$to_tag" ]; then
+            printf '::error::Invalid tag range: %s to %s\n' "$from_tag" "$to_tag" >&2
+            exit 1
+          fi
+          printf 'to_tag=%s\nfrom_tag=%s\n' "$to_tag" "$from_tag" >> "$GITHUB_OUTPUT"
+
+  collect:
+    name: Collect merged PR feedback
     needs: [admission]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     outputs:
-      # A failed-job rerun of publish has a newer run_attempt than the analysis it reuses.
       artifact: ${{ steps.artifact.outputs.name }}
     permissions:
-      actions: read
       contents: read
       issues: read
       pull-requests: read
@@ -130,113 +169,56 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
-      - name: Analyze paginated release feedback
+      - name: Collect paginated release feedback
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REFLECTION_REPOSITORY: ${{ github.repository }}
-          REFLECTION_TAG: ${{ needs.admission.outputs.tag }}
-          PREVIOUS_TAG: ${{ needs.admission.outputs.previous_tag }}
+          FROM_TAG: ${{ needs.admission.outputs.from_tag }}
+          TO_TAG: ${{ needs.admission.outputs.to_tag }}
         shell: bash
         run: |
           set -euo pipefail
-          args=(
-            analyze
-            --repo "$REFLECTION_REPOSITORY"
-            --tag "$REFLECTION_TAG"
-            --taxonomy .github/pr-feedback-taxonomy.json
-            --out "$RUNNER_TEMP/pr-feedback-reflection.json"
-          )
-          if [ -n "$PREVIOUS_TAG" ]; then
-            args+=(--previous-tag "$PREVIOUS_TAG")
-          fi
-          node .github/scripts/pr-feedback-reflection.cjs "${args[@]}"
-      - name: Publish the bounded reflection summary
+          mkdir -p "$RUNNER_TEMP/reflection"
+          node .github/scripts/pr-feedback-reflection.cjs collect \
+            --repo "$REFLECTION_REPOSITORY" \
+            --from-tag "$FROM_TAG" \
+            --to-tag "$TO_TAG" \
+            --output "$RUNNER_TEMP/reflection/pr-feedback-evidence.json"
+          cp .github/pr-feedback-taxonomy.json "$RUNNER_TEMP/reflection/taxonomy.json"
+      - name: Summarize evidence coverage
         run: |
-          node - "$RUNNER_TEMP/pr-feedback-reflection.json" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
+          node - "$RUNNER_TEMP/reflection/pr-feedback-evidence.json" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
           const fs = require('node:fs');
-          const value = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-          if (value.schema !== 'waza.pr-feedback-reflection/v1') throw new Error('Unexpected reflection schema');
-          process.stdout.write(value.markdown);
+          const evidence = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (evidence.kind !== 'waza.pr-feedback-evidence' || evidence.schema !== 1) {
+            throw new Error('Unexpected PR feedback evidence schema');
+          }
+          const coverage = evidence.coverage.api;
+          if (coverage.complete !== true) throw new Error('Collection did not complete');
+          process.stdout.write([
+            '## PR feedback evidence',
+            '',
+            `- Range: \`${evidence.selector.from_tag}\` to \`${evidence.selector.to_tag}\``,
+            `- Merged PRs: ${coverage.prs}`,
+            `- Feedback sources: ${coverage.feedback_sources}`,
+            `- Unclassified sources for the release retro: ${evidence.unclassified.length}`,
+            `- Opaque serialized sources: ${evidence.opaque_serialized.length}`,
+            '',
+            'The evidence artifact is input to the release worker; semantic classification and follow-up decisions remain in its source-linked ledger.',
+            '',
+          ].join('\n'));
           NODE
-      - name: Name analysis artifact
+      - name: Name evidence artifact
         id: artifact
         env:
-          REFLECTION_TAG: ${{ needs.admission.outputs.tag }}
+          TO_TAG: ${{ needs.admission.outputs.to_tag }}
+          RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: printf 'name=pr-feedback-reflection-%s-analysis-%s\n' "$REFLECTION_TAG" "$RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - name: Upload analysis
+        run: printf 'name=pr-feedback-evidence-%s-run-%s-attempt-%s\n' "$TO_TAG" "$RUN_ID" "$RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Upload evidence for release retro
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.artifact.outputs.name }}
-          path: ${{ runner.temp }}/pr-feedback-reflection.json
-          if-no-files-found: error
-          retention-days: 90
-
-  publish:
-    name: Publish gated reflection
-    needs: [admission, analyze]
-    # Follow-up fingerprints span releases, so publications serialize across tags.
-    concurrency:
-      group: pr-feedback-reflection-publish
-      cancel-in-progress: false
-    if: >-
-      github.event_name == 'workflow_run' ||
-      inputs.post_comment == true ||
-      inputs.open_issues == true
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      actions: read
-      contents: read
-      issues: write
-      pull-requests: read
-    steps:
-      - name: Checkout reflection tooling
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
-      - name: Download analysis
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.analyze.outputs.artifact }}
-          path: ${{ runner.temp }}/reflection
-      - name: Publish exact-marker comment and gated issues
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REFLECTION_REPOSITORY: ${{ github.repository }}
-          TRACKER: ${{ inputs.tracker || '' }}
-          EVENT_NAME: ${{ github.event_name }}
-          POST_COMMENT: ${{ inputs.post_comment || false }}
-          OPEN_ISSUES: ${{ inputs.open_issues || false }}
-          OPEN_ISSUES_ON_RELEASE: ${{ vars.PR_REFLECTION_OPEN_ISSUES || 'false' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(
-            publish
-            --reflection "$RUNNER_TEMP/reflection/pr-feedback-reflection.json"
-            --repo "$REFLECTION_REPOSITORY"
-          )
-          if [ -n "$TRACKER" ]; then
-            args+=(--tracker "$TRACKER")
-          fi
-          if [ "$EVENT_NAME" = workflow_run ] || [ "$POST_COMMENT" = true ]; then
-            args+=(--post-comment)
-          fi
-          if { [ "$EVENT_NAME" = workflow_dispatch ] && [ "$OPEN_ISSUES" = true ]; } ||
-             { [ "$EVENT_NAME" = workflow_run ] && [ "$OPEN_ISSUES_ON_RELEASE" = true ]; }; then
-            args+=(--open-issues)
-          fi
-          node .github/scripts/pr-feedback-reflection.cjs "${args[@]}"
-      - name: Upload published reflection
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pr-feedback-reflection-${{ needs.admission.outputs.tag }}-published-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/reflection/pr-feedback-reflection.json
+          path: ${{ runner.temp }}/reflection/
           if-no-files-found: error
           retention-days: 90

@@ -134,7 +134,8 @@ test('actual API/model/schema and container paths select production consumers; u
     assert.equal(selected.container, true, file);
     assert.equal(selected.go, true, file);
   }
-  for (const file of ['.github/workflows/web-ci.yml', '.github/scripts/pr-completeness.cjs', 'web/src/lib/strictJson.ts',
+  for (const file of ['.github/workflows/web-ci.yml', '.github/workflows/pr-feedback-reflection.yml',
+    '.github/scripts/pr-completeness.cjs', 'web/src/lib/strictJson.ts',
     '.github/scripts/go_ci_test.go', '.github/scripts/docker_ci_test.go', '.github/scripts/pr_completeness_test.go',
     '.github/scripts/go_offline_env.sh']) {
     assert.equal(Object.values(applicability([file])).every(Boolean), true, file);

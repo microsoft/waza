@@ -194,6 +194,42 @@ commit_change "$repo"
 expect 2 new-api "$repo"
 grep -q 'do not compile against the base' "$scratch/out"
 
+# A base setup failure without test results cannot establish that a head failure
+# is a regression. Fail the first go invocation, then run the changed test.
+repo="$scratch/base-setup-failure"
+new_repo "$repo"
+printf 'package calc\n\nfunc Value() int { return 2 }\n' > "$repo/calc/calc.go"
+printf 'package calc\n\nimport "testing"\n\nfunc TestValueMismatch(t *testing.T) {\n\tif Value() != 3 {\n\t\tt.Fatalf(\"Value() = %d, want 3\", Value())\n\t}\n}\n' > "$repo/calc/fix_test.go"
+commit_change "$repo"
+fake_bin="$scratch/fake-go"
+mkdir -p "$fake_bin"
+real_go=$(command -v go)
+cat > "$fake_bin/go" <<'EOF'
+#!/usr/bin/env bash
+if [ ! -e "$GO_CALL_MARKER" ]; then
+  : > "$GO_CALL_MARKER"
+  printf '{"Action":"fail","Package":"example.invalid/proof/calc","Elapsed":0.0}\n'
+  exit 1
+fi
+exec "$REAL_GO" "$@"
+EOF
+chmod +x "$fake_bin/go"
+got=0
+(cd "$repo" && PATH="$fake_bin:$PATH" REAL_GO="$real_go" \
+  GO_CALL_MARKER="$scratch/go-call-marker" bash "$script" --base main) \
+  >"$scratch/out" 2>&1 || got=$?
+if [ "$got" -ne 2 ]; then
+  cat "$scratch/out" >&2
+  printf 'FAIL base-setup-failure: expected exit 2, got %s\n' "$got" >&2
+  exit 1
+fi
+grep -q 'untouched base package calc failed before producing test-failure evidence' "$scratch/out"
+if grep -q '^PROVEN:' "$scratch/out"; then
+  echo "FAIL base-setup-failure: baseline setup failure was treated as proof" >&2
+  exit 1
+fi
+printf 'ok base-setup-failure (exit %s)\n' "$got"
+
 # Source-only changes have no test to prove.
 repo="$scratch/notests"
 new_repo "$repo"

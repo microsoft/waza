@@ -8,12 +8,26 @@ const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 
 const cli = path.join(__dirname, 'pr-feedback-reflection.cjs');
+const workflowFile = path.join(__dirname, '..', 'workflows', 'pr-feedback-reflection.yml');
 const fixture = path.join(__dirname, 'fixtures', 'pr-feedback-reflection', 'complete.json');
 const opaqueFixture = path.join(__dirname, 'fixtures', 'pr-feedback-reflection', 'opaque.json');
 const fakeGh = path.join(__dirname, 'fixtures', 'pr-feedback-reflection', 'fake-gh.cjs');
 const SINCE = '2026-09-12T20:48:52.912Z';
 const UNTIL = '2026-12-11T20:48:52.912Z';
 const reflection = require(cli);
+
+test('release workflow uses the public collector and uploads its evidence contract', () => {
+  const workflow = fs.readFileSync(workflowFile, 'utf8');
+  assert.match(workflow, /workflows: \[Release\]/);
+  assert.match(workflow, /node \.github\/scripts\/pr-feedback-reflection\.cjs collect/);
+  assert.match(workflow, /--from-tag "\$FROM_TAG"/);
+  assert.match(workflow, /--to-tag "\$TO_TAG"/);
+  assert.match(workflow, /taxonomy\.json/);
+  assert.match(workflow, /path: \$\{\{ runner\.temp \}\}\/reflection\//);
+  assert.match(workflow, /retention-days: 90/);
+  assert.match(workflow, /issues: read/);
+  assert.doesNotMatch(workflow, /issues: write|--taxonomy|pr-feedback-reflection\.cjs analyze/);
+});
 
 function scratch(t, name = 'pr-feedback-reflection-') {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), name));

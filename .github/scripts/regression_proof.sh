@@ -109,6 +109,20 @@ record_events() {
   done < "$1"
 }
 
+record_package_events() {
+  local -n into=$2
+  local line action package dir
+  local event='"Action":"(pass|fail)","Package":"([^"]*)"'
+  while IFS= read -r line; do
+    [[ "$line" =~ $event ]] || continue
+    [[ "$line" == *'"Test":'* ]] && continue
+    action=${BASH_REMATCH[1]}
+    package=${BASH_REMATCH[2]}
+    if [ "$package" = "$module" ]; then dir=.; else dir=${package#"$module/"}; fi
+    into["$dir"]=$action
+  done < "$1"
+}
+
 # Tests already failing on the untouched base are not evidence for this change.
 base_packages=()
 for package in "${packages[@]}"; do
@@ -116,10 +130,27 @@ for package in "${packages[@]}"; do
   [ -d "$proof_tree/${package%/...}" ] && base_packages+=("$package")
 done
 declare -A base_failed=()
+declare -A base_package_outcomes=()
 if [ "${#base_packages[@]}" -gt 0 ]; then
   (cd "$proof_tree" && go "${go_args[@]}" "${base_packages[@]}") >"$tmp_root/base.json" 2>&1
   record_events "$tmp_root/base.json" base_failed fail
+  record_package_events "$tmp_root/base.json" base_package_outcomes
 fi
+
+declare -A base_failed_packages=()
+for identity in "${!base_failed[@]}"; do
+  base_failed_packages["${identity%/*}"]=1
+done
+for package in "${!package_set[@]}"; do
+  dir=${package#./}
+  if [ -z "${base_package_outcomes[$dir]:-}" ]; then
+    inconclusive "the untouched base produced no test result for package $dir"
+  fi
+  if [ "${base_package_outcomes[$dir]}" = fail ] &&
+    [ -z "${base_failed_packages[$dir]:-}" ]; then
+    inconclusive "the untouched base package $dir failed before producing test-failure evidence"
+  fi
+done
 
 for relative in "${deleted[@]}"; do
   rm -rf -- "${proof_tree:?}/$relative"
