@@ -1,13 +1,13 @@
 package judgeevidence
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/jsonutil"
@@ -22,53 +22,55 @@ const TruncatedReason = "truncated"
 // for secrets before any of them is shortened.
 const maxTruncationSourceBytes = 64 << 20
 
-// truncate shortens the held tool events if the finished bundle does not fit.
-// It returns the fixture-literal matches counted by the discarded first
-// projection, which Capture excludes from its accounting.
-func (h heldTools) truncate(bundle *models.JudgeEvidence, budget projectionBudget, copyValue func(any, any) error,
-	selection models.PromptEvidenceContext) int {
-	if h.tools == nil || !needsToolTruncation(bundle, h.tools, budget, selection) {
-		return 0
-	}
-	truncateToolEvents(bundle, h.tools, budget, copyValue, selection)
-	return h.preservedAfter - h.preservedBefore
+// accounting is the redaction and fixture-literal totals that Capture adds to
+// the bundle after truncation.
+type accounting struct {
+	matches, preserved int
+	rules              []string
 }
 
-// needsToolTruncation reports whether the tool events were held back as too
-// large, or the finished bundle or its projection budget cannot also hold
-// them. It measures the original projection, as untruncated capture does,
-// not its JSON-decoded copy.
-func needsToolTruncation(bundle *models.JudgeEvidence, tools []models.ToolEvent, budget projectionBudget,
-	selection models.PromptEvidenceContext) bool {
-	if bundle.ToolEvents.Items == nil || budget.inspect(reflect.ValueOf(tools), 0) != nil {
-		return true
-	}
-	data, err := json.Marshal(withFinalAccountingBound(bundle, selection))
-	return err != nil || len(data) > models.JudgeEvidenceMaxBytes
-}
-
-// withFinalAccountingBound returns a copy of bundle whose digest, redaction and
-// fixture-literal fields are at least as large as Capture can make them after
-// truncation, so sizing cannot be invalidated by the final accounting.
-func withFinalAccountingBound(bundle *models.JudgeEvidence, selection models.PromptEvidenceContext) models.JudgeEvidence {
-	const largestCount = 1<<31 - 1
+// finished returns a copy of bundle with the given final accounting and a
+// placeholder digest, so its encoded size equals the sealed bundle's.
+func (a accounting) finished(bundle *models.JudgeEvidence) models.JudgeEvidence {
 	probe := *bundle
 	probe.SHA256 = strings.Repeat("0", 64)
-	probe.Redaction.MatchCount = largestCount
-	rules := append(slices.Clone(bundle.Redaction.AppliedRules), "sensitive_key")
-	if policy, err := capturePolicy(selection); err == nil {
-		for _, rule := range policy.Rules {
-			rules = append(rules, rule.Name)
-		}
-	}
+	probe.Redaction.MatchCount += a.matches
+	rules := append(slices.Clone(bundle.Redaction.AppliedRules), a.rules...)
 	slices.Sort(rules)
 	probe.Redaction.AppliedRules = slices.Compact(rules)
 	if bundle.FixtureLiterals != nil {
 		literals := *bundle.FixtureLiterals
-		literals.PreservedMatches = largestCount
+		literals.PreservedMatches += a.preserved
 		probe.FixtureLiterals = &literals
 	}
 	return probe
+}
+
+// truncate shortens the held tool events if the finished bundle does not fit.
+// current is the capture policy's accounting so far. It returns the
+// fixture-literal matches counted by the discarded first projection, which
+// Capture excludes from its accounting.
+func (h heldTools) truncate(bundle *models.JudgeEvidence, budget projectionBudget, copyValue func(any, any) error,
+	selection models.PromptEvidenceContext, current accounting) int {
+	if h.tools == nil || !needsToolTruncation(bundle, h.tools, budget, current) {
+		return 0
+	}
+	discarded := h.preservedAfter - h.preservedBefore
+	current.preserved -= discarded
+	truncateToolEvents(bundle, h.tools, budget, copyValue, selection, current)
+	return discarded
+}
+
+// needsToolTruncation reports whether the tool events were held back as too
+// large, or the finished bundle or its projection budget cannot also hold
+// them. It measures the original projection, as untruncated capture does, not
+// its JSON-decoded copy, and the bundle's exact final accounting.
+func needsToolTruncation(bundle *models.JudgeEvidence, tools []models.ToolEvent, budget projectionBudget, final accounting) bool {
+	if bundle.ToolEvents.Items == nil || budget.inspect(reflect.ValueOf(tools), 0) != nil {
+		return true
+	}
+	data, err := json.Marshal(final.finished(bundle))
+	return err != nil || len(data) > models.JudgeEvidenceMaxBytes
 }
 
 // truncateToolEvents shortens the largest tool results until the bundle fits.
@@ -77,12 +79,14 @@ func withFinalAccountingBound(bundle *models.JudgeEvidence, selection models.Pro
 // never admits a result that untruncated capture would withhold for redaction,
 // and fails closed if even marker-only results do not fit.
 func truncateToolEvents(bundle *models.JudgeEvidence, tools []models.ToolEvent, budget projectionBudget,
-	copyValue func(any, any) error, selection models.PromptEvidenceContext) {
-	err := screenToolResults(tools, selection)
+	copyValue func(any, any) error, selection models.PromptEvidenceContext, current accounting) {
+	preserved, err := screenToolEvents(tools, selection)
 	var copied []models.ToolEvent
 	if err == nil {
+		// The shortened copy cannot preserve more literals than the originals.
+		current.preserved += preserved
 		var room int
-		room, err = toolEventsRoom(bundle, selection)
+		room, err = toolEventsRoom(bundle, current)
 		if err == nil {
 			plan := newTruncationPlan(tools)
 			keep, fits := plan.largestFitting(room, budget)
@@ -102,43 +106,46 @@ func truncateToolEvents(bundle *models.JudgeEvidence, tools []models.ToolEvent, 
 		Availability: "captured", Completeness: "incomplete", Items: &copied, Reason: TruncatedReason}
 }
 
-// screenToolResults applies the capture redaction policy to every complete
-// original result. A secret that the shortened prefix would cut through, such
-// as a PEM key without its footer, would otherwise escape detection. It uses a
-// separate policy, so it does not change the bundle's redaction accounting.
-func screenToolResults(tools []models.ToolEvent, selection models.PromptEvidenceContext) error {
+// screenToolEvents applies the capture redaction policy to the complete
+// original tool events and fails if it would change anything, exactly as
+// untruncated capture does. A secret that the shortened prefix would cut
+// through, such as a PEM key without its footer, would otherwise escape
+// detection. It uses a separate policy, so the bundle's accounting is
+// unchanged, and returns that policy's fixture-literal count.
+func screenToolEvents(tools []models.ToolEvent, selection models.PromptEvidenceContext) (int, error) {
 	policy, err := capturePolicy(selection)
 	if err != nil {
-		return errors.New("invalid_fixture_literals")
+		return 0, errors.New("invalid_fixture_literals")
 	}
-	total := 0
-	for _, tool := range tools {
-		if tool.Result == nil {
-			continue
-		}
-		data, err := json.Marshal(tool.Result)
-		if err != nil {
-			return errors.New("invalid_evidence")
-		}
-		if total += len(data); total > maxTruncationSourceBytes {
-			return errors.New("limit_exceeded")
-		}
-		parsed, err := jsonutil.Parse(data)
-		if err != nil {
-			return errors.New("invalid_evidence")
-		}
-		policy.RedactAny(parsed)
+	raw, err := json.Marshal(tools)
+	if err != nil {
+		return 0, errors.New("invalid_evidence")
 	}
-	if policy.MatchCount() != 0 {
-		return errors.New("redacted_required")
+	if len(raw) > maxTruncationSourceBytes {
+		return 0, errors.New("limit_exceeded")
 	}
-	return nil
+	parsed, err := jsonutil.Parse(raw)
+	if err != nil {
+		return 0, errors.New("invalid_evidence")
+	}
+	clean, err := json.Marshal(policy.RedactAny(parsed))
+	if err != nil {
+		return 0, errors.New("invalid_evidence")
+	}
+	normalized, err := json.Marshal(parsed)
+	if err != nil {
+		return 0, errors.New("invalid_evidence")
+	}
+	if !bytes.Equal(normalized, clean) {
+		return 0, errors.New("redacted_required")
+	}
+	return policy.PreservedCount(), nil
 }
 
 // toolEventsRoom returns how many encoded bytes the tool events may use once
-// the final accounting fields are written.
-func toolEventsRoom(bundle *models.JudgeEvidence, selection models.PromptEvidenceContext) (int, error) {
-	probe := withFinalAccountingBound(bundle, selection)
+// the final accounting is written.
+func toolEventsRoom(bundle *models.JudgeEvidence, final accounting) (int, error) {
+	probe := final.finished(bundle)
 	empty := []models.ToolEvent{}
 	probe.ToolEvents = models.JudgeEvidenceSection[[]models.ToolEvent]{
 		Availability: "captured", Completeness: "incomplete", Items: &empty, Reason: TruncatedReason}
@@ -235,18 +242,29 @@ func (p truncationPlan) largestFitting(room int, budget projectionBudget) (int, 
 	return low, true
 }
 
-// shortenResult keeps the first keep bytes of the model-facing content, cut at
-// a rune boundary, and states what was dropped. It reuses the result type, so a
-// shortened result never costs more projection nodes than its original.
+// shortenResult keeps the start of the model-facing content, cut at the last
+// token boundary within keep bytes, and states what was dropped. Cutting inside
+// a token could leave a prefix that matches a redaction rule the whole token
+// does not, such as part of a declared SHA or of a longer hex string. It reuses
+// the result type, so a shortened result never costs more projection nodes
+// than its original.
 func shortenResult(result any, keep int) *copilot.ToolExecutionCompleteResult {
 	content := resultContent(result)
 	end := min(keep, len(content))
-	for end > 0 && end < len(content) && !utf8.RuneStart(content[end]) {
-		end--
+	if end < len(content) {
+		for end > 0 && !tokenBoundary(content[end-1]) {
+			end--
+		}
 	}
 	return &copilot.ToolExecutionCompleteResult{Content: content[:end] + fmt.Sprintf(
 		"\n[waza: tool result truncated to fit the judge evidence limit; kept %d of %d content bytes; other result fields omitted]",
 		end, len(content))}
+}
+
+// tokenBoundary reports the ASCII separators that end a token for redaction
+// and fixture-literal matching.
+func tokenBoundary(b byte) bool {
+	return strings.IndexByte(" \t\r\n\f\v,;:'\"()[]{}<>", b) >= 0
 }
 
 func resultContent(result any) string {

@@ -114,8 +114,8 @@ func TestVerifyRejectsBrokenSharedOrderAndAdmitsLegacyOrder(t *testing.T) {
 
 func oversizedToolInput() CaptureInput {
 	input := observedInput()
-	// Three 100 KiB results of two-byte runes exceed the 256 KiB bundle limit.
-	large := strings.Repeat("é", 50<<10)
+	// Three 100 KiB results of two-byte runes and spaces exceed the 256 KiB bundle limit.
+	large := strings.Repeat("éé ", 20480)
 	input.Events = []copilot.SessionEvent{{Data: &copilot.UserMessageData{Content: "Create a report"}}}
 	for _, id := range []string{"read-1", "read-2", "read-3"} {
 		input.Events = append(input.Events,
@@ -153,7 +153,7 @@ func TestCaptureTruncatesOversizedToolResultsOnlyWhenOptedIn(t *testing.T) {
 
 	tools := *bundle.ToolEvents.Items
 	require.Len(t, tools, 4)
-	large := strings.Repeat("é", 50<<10)
+	large := strings.Repeat("éé ", 20480)
 	for _, tool := range tools[:3] {
 		result, ok := tool.Result.(map[string]any)
 		require.True(t, ok)
@@ -314,7 +314,7 @@ func TestCaptureTruncationKeepsSmallResultsBesideAnOversizedOne(t *testing.T) {
 	input.Events = append(input.Events,
 		copilot.SessionEvent{Data: &copilot.ToolExecutionStartData{ToolCallID: "large", ToolName: "view"}},
 		copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{ToolCallID: "large", Success: true,
-			Result: &copilot.ToolExecutionCompleteResult{Content: strings.Repeat("x", 300<<10)}}},
+			Result: &copilot.ToolExecutionCompleteResult{Content: strings.Repeat("xxxxxxx ", 38400)}}},
 		copilot.SessionEvent{Data: &copilot.AssistantMessageData{Content: "Report completed"}})
 	bundle := Capture(input)
 	require.NoError(t, Verify(bundle, input.Origin))
@@ -429,4 +429,81 @@ func TestCaptureTruncationLeavesRoomForFinalFixtureCounts(t *testing.T) {
 			require.LessOrEqual(t, len(data), models.JudgeEvidenceMaxBytes)
 		})
 	}
+}
+
+// A credential under a sensitive structured key must keep the result out of
+// the bundle, as untruncated capture does, even when truncation would drop
+// that field and keep the same opaque value in the content prefix.
+func TestCaptureTruncationWithholdsSensitiveStructuredResults(t *testing.T) {
+	const credential = "OPAQUE_CREDENTIAL_CANARY_7Q"
+	input := oversizedToolInput()
+	input.Selection.TruncateToolResults = true
+	input.Events[2] = copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{ToolCallID: "read-1", Success: true,
+		Result: &copilot.ToolExecutionCompleteResult{Content: credential + " " + strings.Repeat("x", 120<<10),
+			StructuredContent: map[string]any{"password": credential}}}}
+	bundle := Capture(input)
+	require.Error(t, Verify(bundle, input.Origin))
+	require.Equal(t, "redacted_required", bundle.ToolEvents.Reason)
+	data, err := json.Marshal(bundle)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), credential)
+}
+
+// With exact final accounting, opting in never truncates or withholds clean
+// tool events in a bundle that fits, even within bytes of the limit.
+func TestCaptureTruncationOptInKeepsBundlesAtTheSizeLimit(t *testing.T) {
+	withTask := func(size int) CaptureInput {
+		input := smallToolInput(3)
+		input.Task = strings.Repeat("t", size)
+		return input
+	}
+	fits := func(size int) bool {
+		input := withTask(size)
+		return Verify(Capture(input), input.Origin) == nil
+	}
+	low, high := 1, models.JudgeEvidenceMaxBytes
+	require.True(t, fits(low))
+	require.False(t, fits(high))
+	for low < high {
+		middle := low + (high-low+1)/2
+		if fits(middle) {
+			low = middle
+		} else {
+			high = middle - 1
+		}
+	}
+	input := withTask(low)
+	plain := Capture(input)
+	input.Selection.TruncateToolResults = true
+	opted := Capture(input)
+	require.NoError(t, Verify(opted, input.Origin))
+	require.Equal(t, "complete", opted.ToolEvents.Completeness)
+	require.Equal(t, plain.ToolEvents, opted.ToolEvents)
+}
+
+// A shortened prefix ends at a token boundary, so it never leaves part of a
+// token that matches a redaction rule the whole token does not.
+func TestCaptureTruncationCutsAtTokenBoundaries(t *testing.T) {
+	// 70 hex characters do not match the 32-64 character key rule as a whole
+	// token, but any 32-64 character prefix of one would.
+	token := strings.Repeat("ab", 35)
+	input := observedInput()
+	input.Selection.TruncateToolResults = true
+	input.Events = []copilot.SessionEvent{
+		{Data: &copilot.UserMessageData{Content: "Create a report"}},
+		{Data: &copilot.ToolExecutionStartData{ToolCallID: "large", ToolName: "view"}},
+		{Data: &copilot.ToolExecutionCompleteData{ToolCallID: "large", Success: true,
+			Result: &copilot.ToolExecutionCompleteResult{Content: strings.Repeat(token+" ", 5000)}}},
+		{Data: &copilot.AssistantMessageData{Content: "Report completed"}},
+	}
+	bundle := Capture(input)
+	require.NoError(t, Verify(bundle, input.Origin))
+	require.Equal(t, TruncatedReason, bundle.ToolEvents.Reason)
+	result, ok := (*bundle.ToolEvents.Items)[0].Result.(map[string]any)
+	require.True(t, ok)
+	content, ok := result["content"].(string)
+	require.True(t, ok)
+	prefix := content[:strings.Index(content, "\n[waza:")]
+	require.Greater(t, len(prefix), 100<<10)
+	require.True(t, strings.HasSuffix(prefix, token+" "), "the prefix ends after a whole token")
 }

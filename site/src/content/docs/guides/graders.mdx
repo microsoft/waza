@@ -810,13 +810,17 @@ evidence_context:
 
 When any final grader opts in and the bundle does not fit, capture shortens the
 largest tool results to a common size until it does. Each shortened result keeps
-only the start of its model-facing `content`, followed by a
+only the start of its model-facing `content`, cut at a token boundary, followed by a
 `[waza: tool result truncated ...]` marker that states how many bytes were kept;
-its other result fields are dropped. Results that already fit, tool arguments,
+its other result fields are dropped. Before shortening anything, capture applies
+the redaction policy to the complete original tool events; if it would redact
+anything, the section is withheld as `redacted_required`, exactly as without
+truncation. Results that already fit, tool arguments,
 messages, output and selected files are never shortened. The section is
 recorded as `completeness: incomplete` with reason `truncated`. Graders that did
 not opt in still reject that bundle. If even marker-only results cannot fit, the
-section stays unavailable. Opt in only when a verdict does not depend on the
+section stays unavailable. Opting in never changes a bundle that already fits.
+Opt in only when a verdict does not depend on the
 omitted end of a long tool result.
 
 Bundles written by this version number messages and tool events with one shared

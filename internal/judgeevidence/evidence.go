@@ -360,7 +360,8 @@ func Capture(input CaptureInput) *models.JudgeEvidence {
 	bundle.Selection.Files = slices.Clone(input.Selection.Files)
 	bundle.Selection.EvaluatorOnly = slices.Clone(input.Selection.EvaluatorOnly)
 	// Shorten before accounting, so the counts describe only saved evidence.
-	discardedPreserved := conversation.truncate(bundle, budget, copyValue, input.Selection)
+	discardedPreserved := conversation.truncate(bundle, budget, copyValue, input.Selection,
+		accounting{matches: policy.MatchCount(), preserved: policy.PreservedCount(), rules: policy.MatchedRules()})
 	bundle.Redaction.MatchCount += policy.MatchCount()
 	if bundle.FixtureLiterals != nil {
 		bundle.FixtureLiterals.PreservedMatches += policy.PreservedCount() - discardedPreserved
