@@ -1,4 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { latestExtensionVersion } from '../tests/registry-guidance-assertions.mjs';
+
+const extensionVersion = latestExtensionVersion(
+  JSON.parse(readFileSync(new URL('../../registry.json', import.meta.url), 'utf8')));
 
 test('local compatibility navigation, profiles and executable examples retain /waza', async ({ page }) => {
   await page.goto('/waza/reference/cli/');
@@ -76,8 +81,8 @@ test('release separates standalone assets, extension sync and image acceptance',
   await expect(main.getByRole('link', { name: '#865', exact: true }))
     .toHaveAttribute('href', 'https://github.com/microsoft/waza/issues/865');
   await expect(main.getByRole('link', { name: 'published extension release', exact: true }))
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_0.42.5');
-  await expect(main).toContainText('The repository registry lists through 0.42.5.');
+    .toHaveAttribute('href', `https://github.com/microsoft/waza/releases/tag/azd-ext-microsoft-azd-waza_${extensionVersion}`);
+  await expect(main).toContainText(`The repository registry lists through ${extensionVersion}.`);
   const v0425SyncLinks = main.getByRole('link', { name: 'release-sync PR #1280', exact: true });
   await expect(v0425SyncLinks).toHaveCount(2);
   for (const link of await v0425SyncLinks.all()) {
