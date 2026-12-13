@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The existing documentation-assistant URL now explains how agents consume the
   generated LLM-readable corpus.
 
+### Fixed
+
+- `waza replay` and `waza replay --bisect` no longer start the automatic update
+  check, so both stay offline as documented. #1269
+
 ## [0.42.5] - 2026-12-10
 
 **Waza v0.42.5 patch release.** This entry covers changes merged to `main`
