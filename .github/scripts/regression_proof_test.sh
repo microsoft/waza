@@ -373,6 +373,48 @@ git -C "$repo" commit -qm change
 expect 2 testdata-chained-symlink-changed-target "$repo"
 grep -q 'testdata symlink target traverses another symlink' "$scratch/out"
 
+# A directory target containing a file symlink can also hide changed fixture
+# bytes from the base overlay; reject that layout instead of claiming proof.
+repo="$scratch/testdata-directory-target-child-symlink"
+new_repo "$repo"
+rm -rf "$repo/calc/testdata"
+mkdir -p "$repo/shared-fixtures" "$repo/payload"
+printf 'base\n' > "$repo/payload/want.txt"
+if ln -s ../shared-fixtures "$repo/calc/testdata" 2>/dev/null &&
+   ln -s ../payload/want.txt "$repo/shared-fixtures/want.txt" 2>/dev/null &&
+   [ -L "$repo/calc/testdata" ] && [ -L "$repo/shared-fixtures/want.txt" ]; then
+  git -C "$repo" add -A && git -C "$repo" commit -qm "add fixture symlinks"
+else
+  git -C "$repo" add payload/want.txt
+  git -C "$repo" update-index --force-remove calc/testdata/want.txt
+  target_blob=$(printf '../shared-fixtures' | git -C "$repo" hash-object -w --stdin)
+  git -C "$repo" update-index --add --cacheinfo "120000,$target_blob,calc/testdata"
+  target_blob=$(printf '../payload/want.txt' | git -C "$repo" hash-object -w --stdin)
+  git -C "$repo" update-index --add --cacheinfo "120000,$target_blob,shared-fixtures/want.txt"
+  git -C "$repo" commit -qm "add fixture symlinks"
+fi
+git -C "$repo" branch -f main HEAD
+printf 'changed\n' > "$repo/payload/want.txt"
+cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestChangedFixtureBehindDirectorySymlink(t *testing.T) {
+	data, err := os.ReadFile("testdata/want.txt")
+	if err != nil || string(data) != "changed\n" {
+		t.Fatalf("read fixture: %q, %v", data, err)
+	}
+}
+EOF
+git -C "$repo" add payload/want.txt calc/fix_test.go
+git -C "$repo" commit -qm change
+expect 2 testdata-directory-target-child-symlink "$repo"
+grep -q 'testdata symlink target contains another symlink' "$scratch/out"
+
 # A pre-existing failure in the same changed file is not proof.
 repo="$scratch/samefile"
 new_repo "$repo"

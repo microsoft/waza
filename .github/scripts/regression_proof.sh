@@ -157,6 +157,13 @@ for relative in "${head_symlinks[@]}"; do
     [[ "$target_component" == */* ]] || break
     target_component=${target_component%/*}
   done
+  for symlink_path in "${head_symlinks[@]}"; do
+    if [ "$resolved_target" = . ] ||
+       [ "$symlink_path" = "$resolved_target" ] ||
+       [[ "$symlink_path" == "$resolved_target/"* ]]; then
+      inconclusive "testdata symlink target contains another symlink: $relative -> $symlink_path"
+    fi
+  done
   for changed_path in "${all_changed_paths[@]}"; do
     if [ "$resolved_target" = . ] ||
        [ "$changed_path" = "$resolved_target" ] ||
