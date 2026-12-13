@@ -434,8 +434,8 @@ github.com/microcosm-cc/bluemonday v1.0.27 h1:MpEUotklkwCSLeH+Qdx1VJgNqLlpY2KXwX
 github.com/microcosm-cc/bluemonday v1.0.27/go.mod h1:jFi9vgW+H7c3V0lb6nR74Ib/DIB5OBs92Dimizgw2cA=
 github.com/microsoft/ApplicationInsights-Go v0.4.4 h1:G4+H9WNs6ygSCe6sUyxRc2U81TI5Es90b2t/MwX5KqY=
 github.com/microsoft/ApplicationInsights-Go v0.4.4/go.mod h1:fKRUseBqkw6bDiXTs3ESTiU/4YTIHsQS4W3fP2ieF4U=
-github.com/microsoft/copilot-sdk/go/v2 v2.0.6 h1:Ojh2DLh5v5AfEDrupnY81XZKigfYk+I7IjFa8sjADbM=
-github.com/microsoft/copilot-sdk/go/v2 v2.0.6/go.mod h1:uhs/K0Qt3qMNAPRi02PWaMxwMdWHzFvbcTRGMMQUpzA=
+github.com/microsoft/copilot-sdk/go/v2 v2.0.10 h1:GJlNnrm1bJxdY4KqZOkplkPzPMV5eCPe9plWTMmVMt0=
+github.com/microsoft/copilot-sdk/go/v2 v2.0.10/go.mod h1:uhs/K0Qt3qMNAPRi02PWaMxwMdWHzFvbcTRGMMQUpzA=
 github.com/microsoft/go-deviceid v1.0.0 h1:i5AQ654Xk9kfvwJeKQm3w2+eT1+ImBDVEpAR0AjpP40=
 github.com/microsoft/go-deviceid v1.0.0/go.mod h1:KY13FeVdHkzD8gy+6T8+kVmD/7RMpTaWW75K+T4uZWg=
 github.com/mitchellh/go-homedir v1.1.0 h1:lukF9ziXFxDFPkA1vsr5zpc1XuPDn/wFntq5mG+4E0Y=
