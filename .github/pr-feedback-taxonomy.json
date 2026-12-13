@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "description": "Stable ledger categories for pr-feedback-reflection.cjs retros. Use these ids as waza.pr-feedback-ledger categories so recurrence is comparable across releases; check names the executable control, or null when none exists yet.",
+  "categories": [
+    {
+      "id": "regression-not-proven",
+      "title": "Regression test would still pass without the fix",
+      "owner": "basher",
+      "check": ".github/scripts/regression_proof.sh"
+    },
+    {
+      "id": "contract-parity",
+      "title": "Schema, Go loader, TypeScript reader, or docs disagree on a wire contract",
+      "owner": "linus",
+      "check": null
+    },
+    {
+      "id": "presence-null-zero",
+      "title": "Omitted, null, empty, and zero values conflated",
+      "owner": "linus",
+      "check": "make test-compat"
+    },
+    {
+      "id": "error-status",
+      "title": "Error swallowed or final status/exit code disagrees with the failure",
+      "owner": "linus",
+      "check": null
+    },
+    {
+      "id": "effective-config",
+      "title": "Effective configuration, configured filenames, disable flags, or cache keys diverge",
+      "owner": "linus",
+      "check": null
+    },
+    {
+      "id": "lifecycle-concurrency",
+      "title": "Cancellation, timeout, race, or resource-release ordering",
+      "owner": "turk",
+      "check": "go test -race"
+    },
+    {
+      "id": "numeric-bounds",
+      "title": "Overflow, precision, or unbounded numeric/size limits",
+      "owner": "turk",
+      "check": null
+    },
+    {
+      "id": "filesystem-safety",
+      "title": "Path confinement, symlinks, permissions, or publication atomicity",
+      "owner": "linus",
+      "check": null
+    },
+    {
+      "id": "workflow-rerun",
+      "title": "Workflow wiring, reruns, attempts, artifacts, or filters",
+      "owner": "virgil",
+      "check": null
+    },
+    {
+      "id": "windows-native",
+      "title": "Windows or native-platform behavior differs",
+      "owner": "virgil",
+      "check": "native Windows CI"
+    },
+    {
+      "id": "docs-stale-claim",
+      "title": "Documentation, release notes, or PR text claims something the code or another page contradicts",
+      "owner": "livingston",
+      "check": null
+    },
+    {
+      "id": "accessibility",
+      "title": "Accessibility or keyboard interaction regression",
+      "owner": "yen",
+      "check": "web Playwright"
+    },
+    {
+      "id": "squad-policy",
+      "title": "Squad model, routing, charter, or label policy inconsistency",
+      "owner": "rusty",
+      "check": null
+    }
+  ]
+}

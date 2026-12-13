@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Run replay events now send `totalTasks: 0` for a run with no stored tasks, so
   Dashboard Lab shows `0 / 0` instead of `Unavailable` (#1266).
+- `waza replay` and `waza replay --bisect` no longer start the automatic update
+  check, so both stay offline as documented. (#1269)
 
 ## [0.42.5] - 2026-12-10
 
