@@ -125,9 +125,12 @@ normalize_repo_path() {
 head_tree="$tmp_root/head-tree"
 git -C "$root" ls-tree -r -z --full-tree HEAD >"$head_tree" ||
   inconclusive "cannot inspect HEAD for testdata symlinks"
+head_symlinks=()
 while IFS= read -r -d '' tree_entry; do
   [ "${tree_entry%% *}" = 120000 ] || continue
-  relative=${tree_entry#*$'\t'}
+  head_symlinks+=("${tree_entry#*$'\t'}")
+done <"$head_tree"
+for relative in "${head_symlinks[@]}"; do
   case "$relative" in
     testdata|*/testdata|testdata/*|*/testdata/*) ;;
     *) continue ;;
@@ -144,6 +147,16 @@ while IFS= read -r -d '' tree_entry; do
   [ "$link_parent" = . ] || link_target="$link_parent/$link_target"
   resolved_target=$(normalize_repo_path "$link_target") ||
     inconclusive "testdata symlink target escapes the repository or cannot be resolved: $relative"
+  target_component=$resolved_target
+  while [ "$target_component" != . ]; do
+    for symlink_path in "${head_symlinks[@]}"; do
+      if [ "$symlink_path" = "$target_component" ]; then
+        inconclusive "testdata symlink target traverses another symlink: $relative -> $target_component"
+      fi
+    done
+    [[ "$target_component" == */* ]] || break
+    target_component=${target_component%/*}
+  done
   for changed_path in "${all_changed_paths[@]}"; do
     if [ "$resolved_target" = . ] ||
        [ "$changed_path" = "$resolved_target" ] ||
@@ -151,7 +164,7 @@ while IFS= read -r -d '' tree_entry; do
       inconclusive "testdata symlink target changed with the tests: $relative -> $resolved_target"
     fi
   done
-done <"$head_tree"
+done
 
 [ "${#changed[@]}" -gt 0 ] || inconclusive "HEAD changes no *_test.go or testdata files"
 if [ "${#packages[@]}" -eq 0 ]; then

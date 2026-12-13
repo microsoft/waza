@@ -331,6 +331,48 @@ git -C "$repo" commit -qm change
 expect 2 testdata-existing-symlink-changed-target "$repo"
 grep -q 'testdata symlink target changed with the tests' "$scratch/out"
 
+# Chained symlinks are not resolved through the base overlay. Refuse proof
+# rather than treating a stale fixture behind the chain as a production fix.
+repo="$scratch/testdata-chained-symlink-changed-target"
+new_repo "$repo"
+rm -rf "$repo/calc/testdata"
+mkdir -p "$repo/shared-fixtures"
+printf 'base\n' > "$repo/shared-fixtures/want.txt"
+if ln -s ../fixture-alias "$repo/calc/testdata" 2>/dev/null &&
+   ln -s shared-fixtures "$repo/fixture-alias" 2>/dev/null &&
+   [ -L "$repo/calc/testdata" ] && [ -L "$repo/fixture-alias" ]; then
+  git -C "$repo" add -A && git -C "$repo" commit -qm "add chained fixture symlinks"
+else
+  git -C "$repo" add shared-fixtures/want.txt
+  git -C "$repo" update-index --force-remove calc/testdata/want.txt
+  target_blob=$(printf '../fixture-alias' | git -C "$repo" hash-object -w --stdin)
+  git -C "$repo" update-index --add --cacheinfo "120000,$target_blob,calc/testdata"
+  target_blob=$(printf 'shared-fixtures' | git -C "$repo" hash-object -w --stdin)
+  git -C "$repo" update-index --add --cacheinfo "120000,$target_blob,fixture-alias"
+  git -C "$repo" commit -qm "add chained fixture symlinks"
+fi
+git -C "$repo" branch -f main HEAD
+printf 'changed\n' > "$repo/shared-fixtures/want.txt"
+cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestChangedChainedSharedFixture(t *testing.T) {
+	data, err := os.ReadFile("testdata/want.txt")
+	if err != nil || string(data) != "changed\n" {
+		t.Fatalf("read fixture: %q, %v", data, err)
+	}
+}
+EOF
+git -C "$repo" add shared-fixtures/want.txt calc/fix_test.go
+git -C "$repo" commit -qm change
+expect 2 testdata-chained-symlink-changed-target "$repo"
+grep -q 'testdata symlink target traverses another symlink' "$scratch/out"
+
 # A pre-existing failure in the same changed file is not proof.
 repo="$scratch/samefile"
 new_repo "$repo"
