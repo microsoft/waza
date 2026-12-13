@@ -372,6 +372,10 @@ jobs:
             artifacts/release-provenance.txt \
             --repo "${{ github.repository }}"
 
+      - name: Update registry guidance
+        shell: bash
+        run: node .github/scripts/registry-guidance.cjs
+
       # ── Commit version + registry changes back via PR ──
       # Preserve the exact sync before offering a credential-free handoff.
       - name: Prepare registry-sync handoff
@@ -383,7 +387,9 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           git checkout -b "$BRANCH"
-          git add registry.json version.txt extension.yaml
+          git add registry.json version.txt extension.yaml README.md \
+            site/src/content/docs/getting-started.mdx \
+            site/src/content/docs/reference/releases.mdx
           git commit -m "chore: Update registry and sync versions for v${VERSION}" \
             -m "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"
 
@@ -443,7 +449,7 @@ jobs:
             $0 == "## Summary" { print; print "\nRegistry synchronization for extension v" version ". Packages and provenance were published by [this workflow](" run ") from " sha "."; next }
             $0 == "## Related issue" { print; print "\nRelease metadata synchronization; no issue is automatically closed."; next }
             $0 == "- Scope:" { print "- Scope: Generated registry and already-admitted target version metadata."; next }
-            $0 == "- Key files changed:" { print "- Key files changed: registry.json; version.txt and extension.yaml only if staged changes exist."; next }
+            $0 == "- Key files changed:" { print "- Key files changed: registry.json; matching README and site registry guidance; version.txt and extension.yaml only if staged changes exist."; next }
             $0 == "- Important decisions:" { print "- Important decisions: Exclusive branch creation; no existing branch was replaced."; next }
             $0 == "- Follow-ups or known gaps:" { print "- Follow-ups or known gaps: Normal independent review, workflow approval, and current-head CI remain required."; next }
             $0 == "- [ ] CI/CD or release change" { print "- [x] CI/CD or release change"; next }

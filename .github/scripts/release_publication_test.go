@@ -39,11 +39,18 @@ func validateExtensionTail(steps map[string]releaseStep) error {
 			`*.zip|*.tar.gz) ;;`,
 			`exit 1`,
 		},
+		"Update registry guidance": {
+			`node .github/scripts/registry-guidance.cjs`,
+		},
 		"Prepare registry-sync handoff": {
+			`git add registry.json version.txt extension.yaml README.md`,
+			`site/src/content/docs/getting-started.mdx`,
+			`site/src/content/docs/reference/releases.mdx`,
 			`push_receipt="$(git push --porcelain --force-with-lease="refs/heads/$BRANCH:" origin "HEAD:refs/heads/$BRANCH")" || {`,
 			`$1 == "*" && $2 == ref && $3 == "[new branch]"`,
 			`Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>`,
 			`.github/PULL_REQUEST_TEMPLATE.md > "$PR_BODY"`,
+			`matching README and site registry guidance`,
 			`node .github/scripts/release-registry-pr.cjs prepare "$sync_sha" "$PR_BODY"`,
 			`sync_sha="${existing_sha:-$(git rev-parse HEAD)}"`,
 		},
@@ -66,6 +73,9 @@ func validateExtensionTail(steps map[string]releaseStep) error {
 	}
 	if steps["Prepare registry-sync handoff"].Shell != "bash" {
 		return fmt.Errorf("registry-sync preparation must retain Bash failure semantics")
+	}
+	if steps["Update registry guidance"].Shell != "bash" {
+		return fmt.Errorf("registry guidance generation must retain Bash failure semantics")
 	}
 	return validateRegistryArtifact(steps["Upload registry-sync handoff"],
 		"registry-sync-${{ github.run_id }}-${{ github.run_attempt }}", "${{ runner.temp }}/registry-sync-handoff")
@@ -144,9 +154,17 @@ func publicationRepository(t *testing.T) (dir, remote, source, other string) {
 	publicationGit(t, remote, "init", "-q", "--bare")
 	publicationGit(t, dir, "config", "user.name", "release fixture")
 	publicationGit(t, dir, "config", "user.email", "release@example.invalid")
+	publicationGit(t, dir, "config", "core.autocrlf", "false")
+	publicationGit(t, dir, "config", "core.safecrlf", "false")
 	writeReleaseFile(t, filepath.Join(dir, "registry.json"), []byte("{}\n"))
 	writeReleaseFile(t, filepath.Join(dir, "version.txt"), []byte("1.2.3\n"))
 	writeReleaseFile(t, filepath.Join(dir, "extension.yaml"), []byte("version: 1.2.3\n"))
+	writeReleaseFile(t, filepath.Join(dir, "README.md"), []byte("registry guidance\n"))
+	if err := os.MkdirAll(filepath.Join(dir, "site", "src", "content", "docs", "reference"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeReleaseFile(t, filepath.Join(dir, "site", "src", "content", "docs", "getting-started.mdx"), []byte("getting-started guidance\n"))
+	writeReleaseFile(t, filepath.Join(dir, "site", "src", "content", "docs", "reference", "releases.mdx"), []byte("release guidance\n"))
 	publicationGit(t, dir, "add", ".")
 	publicationGit(t, dir, "commit", "-qm", "validated source")
 	source = publicationGit(t, dir, "rev-parse", "HEAD")
@@ -395,7 +413,8 @@ func TestReleaseRegistryBranchExclusive(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, line := range strings.Split(string(template), "\n") {
+				normalizedTemplate := strings.ReplaceAll(string(template), "\r\n", "\n")
+				for _, line := range strings.Split(normalizedTemplate, "\n") {
 					if strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "<!--") {
 						if !strings.Contains(string(body), line) {
 							t.Fatalf("generated PR lost template heading/comment %q", line)
@@ -416,6 +435,13 @@ func TestReleaseRegistryPRHandoff(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "node", "--test", "release-registry-pr.test.cjs")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("registry PR handoff tests: %v\n%s", err, output)
+	}
+}
+
+func TestRegistryGuidance(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), "node", "--test", "registry-guidance.test.cjs")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("registry guidance tests: %v\n%s", err, output)
 	}
 }
 
