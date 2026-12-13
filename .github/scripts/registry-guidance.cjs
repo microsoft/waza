@@ -78,7 +78,7 @@ function replaceSingle(text, pattern, replacement, description) {
 
 function versionAnchor(version, label) {
   const escaped = escapeRegex(version);
-  return new RegExp(`(${label})${escaped}`);
+  return new RegExp(`(${label})${escaped}(?=\`)`);
 }
 
 function escapeRegex(text) {
@@ -215,8 +215,8 @@ function updateRegistryGuidance({ root, version, runUrl }) {
   if (releasesVersionCount !== 2) {
     throw new Error(`releases current registry versions must match exactly twice; found ${releasesVersionCount}`);
   }
-  let releases = guidance.releases.replace(releasesVersionPattern, `$1${version}`)
-    .replace(releasesVersionPattern, `$1${version}`);
+  let releases = guidance.releases.replace(
+    new RegExp(releasesVersionPattern.source, 'g'), `$1${version}`);
   releases = replaceSingle(releases,
     new RegExp(`\\[published extension release\\]\\(${escapeRegex(releaseBase)}${escapeRegex(previous)}\\)\\n`, 'g'),
     `[published extension release](${releaseBase}${version})\n`,

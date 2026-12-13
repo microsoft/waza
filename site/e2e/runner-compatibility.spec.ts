@@ -1,12 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { latestExtensionVersion } from '../tests/registry-guidance-assertions.mjs';
 
-const registry = JSON.parse(readFileSync(new URL('../../registry.json', import.meta.url), 'utf8'));
-const extensionVersion = registry.extensions
-  .find(({ id }: { id: string }) => id === 'microsoft.azd.waza')
-  .versions.map(({ version }: { version: string }) => version)
-  .toSorted((left: string, right: string) => left.localeCompare(right, 'en', { numeric: true }))
-  .at(-1);
+const extensionVersion = latestExtensionVersion(
+  JSON.parse(readFileSync(new URL('../../registry.json', import.meta.url), 'utf8')));
 
 test('local compatibility navigation, profiles and executable examples retain /waza', async ({ page }) => {
   await page.goto('/waza/reference/cli/');

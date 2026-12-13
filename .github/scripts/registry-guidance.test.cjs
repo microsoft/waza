@@ -34,6 +34,10 @@ function snapshot(directory) {
     [relative, fs.readFileSync(path.join(directory, relative), 'utf8')]));
 }
 
+function countOf(text, needle) {
+  return text.split(needle).length - 1;
+}
+
 function guidanceVersion(directory) {
   const readme = fs.readFileSync(path.join(directory, 'README.md'), 'utf8');
   const version = readme.match(/registry currently lists\s+through `([^`]+)`/)?.[1];
@@ -99,6 +103,30 @@ test('generated guidance is valid input for the following release', async (t) =>
     assert.equal(updateRegistryGuidance({ root: directory, version: fixtureVersion, runUrl: secondRun }), false);
     assert.deepEqual(snapshot(directory), generated);
   }
+});
+
+test('version-prefix bumps replace only whole versions', (t) => {
+  const directory = scratch(t);
+  const extended = `${guidanceVersion(directory)}0`;
+  bumpRegistry(directory, extended);
+  assert.equal(updateRegistryGuidance({ root: directory, version: extended, runUrl }), true);
+  const releases = fs.readFileSync(path.join(directory, 'site/src/content/docs/reference/releases.mdx'), 'utf8');
+  assert.equal(countOf(releases, `registry lists through \`${extended}\``), 2);
+  assert.equal(countOf(releases, `registry lists through \`${extended}0\``), 0);
+});
+
+test('prerelease-to-stable promotion agrees with the site assertions', async (t) => {
+  const directory = scratch(t);
+  const module = await import(pathToFileURL(path.join(root,
+    'site/tests/registry-guidance-assertions.mjs')).href);
+  const read = (relative) => fs.readFileSync(path.join(directory, relative), 'utf8');
+  bumpRegistry(directory, '998.0.0-rc.1');
+  updateRegistryGuidance({ root: directory, version: '998.0.0-rc.1', runUrl });
+  module.assertRegistryGuidance(read);
+  bumpRegistry(directory, '998.0.0');
+  updateRegistryGuidance({ root: directory, version: '998.0.0', runUrl });
+  assert.equal(module.latestExtensionVersion(JSON.parse(read('registry.json'))), '998.0.0');
+  module.assertRegistryGuidance(read);
 });
 
 test('missing anchor fails before writing any guidance file', (t) => {
