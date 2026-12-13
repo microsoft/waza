@@ -355,3 +355,78 @@ func TestTruncationPlanSizesAreMonotone(t *testing.T) {
 }
 
 func ptr[T any](value T) *T { return &value }
+
+func smallToolInput(count int) CaptureInput {
+	input := observedInput()
+	input.Events = []copilot.SessionEvent{{Data: &copilot.UserMessageData{Content: "Create a report"}}}
+	for i := range count {
+		id := fmt.Sprintf("c%d", i)
+		input.Events = append(input.Events,
+			copilot.SessionEvent{Data: &copilot.ToolExecutionStartData{ToolCallID: id, ToolName: "check"}},
+			copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{ToolCallID: id, Success: true,
+				Result: &copilot.ToolExecutionCompleteResult{Content: "ok"}}})
+	}
+	input.Events = append(input.Events, copilot.SessionEvent{Data: &copilot.AssistantMessageData{Content: "Report completed"}})
+	return input
+}
+
+// Opting into truncation must not change a bundle that fits untruncated, even
+// at the projection-node limit, where JSON-decoded copies cost more nodes than
+// the original projection.
+func TestCaptureTruncationOptInLeavesFittingBundlesUnchanged(t *testing.T) {
+	fits := func(count int) bool {
+		input := smallToolInput(count)
+		return Verify(Capture(input), input.Origin) == nil
+	}
+	low, high := 1, 4000
+	require.True(t, fits(low))
+	require.False(t, fits(high), "the fixture must reach the projection limit")
+	for low < high {
+		middle := low + (high-low+1)/2
+		if fits(middle) {
+			low = middle
+		} else {
+			high = middle - 1
+		}
+	}
+	for _, count := range []int{low - 1, low} {
+		input := smallToolInput(count)
+		plain := Capture(input)
+		input.Selection.TruncateToolResults = true
+		opted := Capture(input)
+		require.NoError(t, Verify(opted, input.Origin), "count %d", count)
+		require.Equal(t, "complete", opted.ToolEvents.Completeness, "count %d: nothing needed shortening", count)
+		require.Empty(t, opted.ToolEvents.Reason)
+		require.Equal(t, plain.ToolEvents, opted.ToolEvents, "count %d", count)
+	}
+}
+
+// Sizing must leave room for the final fixture-literal count, which Capture
+// writes after truncation; otherwise the sealed bundle overflows and every
+// section is withheld.
+func TestCaptureTruncationLeavesRoomForFinalFixtureCounts(t *testing.T) {
+	const literal = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, repeat := range []int{900, 2600, 7000} {
+		t.Run(fmt.Sprint(repeat), func(t *testing.T) {
+			input := observedInput()
+			literals := []string{literal}
+			input.Selection.NonSecretLiterals = &literals
+			input.Selection.TruncateToolResults = true
+			content := strings.Repeat(literal+" ", repeat) + strings.Repeat("x", 300<<10)
+			input.Events = []copilot.SessionEvent{
+				{Data: &copilot.UserMessageData{Content: "Create a report"}},
+				{Data: &copilot.ToolExecutionStartData{ToolCallID: "large", ToolName: "view"}},
+				{Data: &copilot.ToolExecutionCompleteData{ToolCallID: "large", Success: true,
+					Result: &copilot.ToolExecutionCompleteResult{Content: content}}},
+				{Data: &copilot.AssistantMessageData{Content: "Report completed"}},
+			}
+			bundle := Capture(input)
+			require.NoError(t, Verify(bundle, input.Origin))
+			require.Equal(t, TruncatedReason, bundle.ToolEvents.Reason)
+			require.Positive(t, bundle.FixtureLiterals.PreservedMatches)
+			data, err := json.Marshal(bundle)
+			require.NoError(t, err)
+			require.LessOrEqual(t, len(data), models.JudgeEvidenceMaxBytes)
+		})
+	}
+}

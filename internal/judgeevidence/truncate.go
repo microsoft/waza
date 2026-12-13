@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -26,7 +27,7 @@ const maxTruncationSourceBytes = 64 << 20
 // projection, which Capture excludes from its accounting.
 func (h heldTools) truncate(bundle *models.JudgeEvidence, budget projectionBudget, copyValue func(any, any) error,
 	selection models.PromptEvidenceContext) int {
-	if h.tools == nil || !needsToolTruncation(bundle, budget) {
+	if h.tools == nil || !needsToolTruncation(bundle, h.tools, budget, selection) {
 		return 0
 	}
 	truncateToolEvents(bundle, h.tools, budget, copyValue, selection)
@@ -34,18 +35,40 @@ func (h heldTools) truncate(bundle *models.JudgeEvidence, budget projectionBudge
 }
 
 // needsToolTruncation reports whether the tool events were held back as too
-// large, or the finished bundle or its projection budget cannot also hold them.
-func needsToolTruncation(bundle *models.JudgeEvidence, budget projectionBudget) bool {
-	if bundle.ToolEvents.Items == nil {
+// large, or the finished bundle or its projection budget cannot also hold
+// them. It measures the original projection, as untruncated capture does,
+// not its JSON-decoded copy.
+func needsToolTruncation(bundle *models.JudgeEvidence, tools []models.ToolEvent, budget projectionBudget,
+	selection models.PromptEvidenceContext) bool {
+	if bundle.ToolEvents.Items == nil || budget.inspect(reflect.ValueOf(tools), 0) != nil {
 		return true
 	}
-	if budget.inspect(reflect.ValueOf(*bundle.ToolEvents.Items), 0) != nil {
-		return true
-	}
+	data, err := json.Marshal(withFinalAccountingBound(bundle, selection))
+	return err != nil || len(data) > models.JudgeEvidenceMaxBytes
+}
+
+// withFinalAccountingBound returns a copy of bundle whose digest, redaction and
+// fixture-literal fields are at least as large as Capture can make them after
+// truncation, so sizing cannot be invalidated by the final accounting.
+func withFinalAccountingBound(bundle *models.JudgeEvidence, selection models.PromptEvidenceContext) models.JudgeEvidence {
+	const largestCount = 1<<31 - 1
 	probe := *bundle
 	probe.SHA256 = strings.Repeat("0", 64)
-	data, err := json.Marshal(probe)
-	return err != nil || len(data) > models.JudgeEvidenceMaxBytes
+	probe.Redaction.MatchCount = largestCount
+	rules := append(slices.Clone(bundle.Redaction.AppliedRules), "sensitive_key")
+	if policy, err := capturePolicy(selection); err == nil {
+		for _, rule := range policy.Rules {
+			rules = append(rules, rule.Name)
+		}
+	}
+	slices.Sort(rules)
+	probe.Redaction.AppliedRules = slices.Compact(rules)
+	if bundle.FixtureLiterals != nil {
+		literals := *bundle.FixtureLiterals
+		literals.PreservedMatches = largestCount
+		probe.FixtureLiterals = &literals
+	}
+	return probe
 }
 
 // truncateToolEvents shortens the largest tool results until the bundle fits.
@@ -59,7 +82,7 @@ func truncateToolEvents(bundle *models.JudgeEvidence, tools []models.ToolEvent, 
 	var copied []models.ToolEvent
 	if err == nil {
 		var room int
-		room, err = toolEventsRoom(bundle)
+		room, err = toolEventsRoom(bundle, selection)
 		if err == nil {
 			plan := newTruncationPlan(tools)
 			keep, fits := plan.largestFitting(room, budget)
@@ -112,10 +135,10 @@ func screenToolResults(tools []models.ToolEvent, selection models.PromptEvidence
 	return nil
 }
 
-// toolEventsRoom returns how many encoded bytes the tool events may use.
-func toolEventsRoom(bundle *models.JudgeEvidence) (int, error) {
-	probe := *bundle
-	probe.SHA256 = strings.Repeat("0", 64)
+// toolEventsRoom returns how many encoded bytes the tool events may use once
+// the final accounting fields are written.
+func toolEventsRoom(bundle *models.JudgeEvidence, selection models.PromptEvidenceContext) (int, error) {
+	probe := withFinalAccountingBound(bundle, selection)
 	empty := []models.ToolEvent{}
 	probe.ToolEvents = models.JudgeEvidenceSection[[]models.ToolEvent]{
 		Availability: "captured", Completeness: "incomplete", Items: &empty, Reason: TruncatedReason}
