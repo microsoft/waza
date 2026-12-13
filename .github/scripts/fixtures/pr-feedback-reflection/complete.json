@@ -1,0 +1,68 @@
+{
+  "repository": "microsoft/waza",
+  "milestone": "Reflection fixture",
+  "tags": {
+    "v9": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "v10": "cccccccccccccccccccccccccccccccccccccccc"
+  },
+  "compare": {
+    "commits": [
+      { "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "parents": 2, "prs": [101] },
+      { "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "parents": 1, "prs": [102] },
+      { "sha": "cccccccccccccccccccccccccccccccccccccccc", "parents": 1, "prs": [103] },
+      { "sha": "dddddddddddddddddddddddddddddddddddddddd", "parents": 1 }
+    ]
+  },
+  "prs": {
+    "101": {
+      "number": 101,
+      "title": "Alpha and beta feedback",
+      "mergedAt": "2026-09-12T20:48:52.912Z",
+      "head": "1111111111111111111111111111111111111111",
+      "base": "2222222222222222222222222222222222222222",
+      "merge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "pagination": true,
+      "labels": ["squad:virgil", "bug"],
+      "paths": ["cmd/waza/main.go", ".github/scripts/check.cjs"],
+      "reviewBody": "Alpha issue. Beta issue. <script>|unsafe</script>",
+      "commentBody": "Alpha issue. duplicate <tag>& | text"
+    },
+    "102": {
+      "number": 102,
+      "title": "No feedback merged PR",
+      "mergedAt": "2026-12-11T20:48:52.912Z",
+      "head": "3333333333333333333333333333333333333333",
+      "base": "4444444444444444444444444444444444444444",
+      "merge": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pagination": false,
+      "reviews": 0,
+      "comments": 0,
+      "threads": 0,
+      "labels": ["bug"]
+    },
+    "103": {
+      "number": 103,
+      "title": "Recurring test gap",
+      "mergedAt": "2026-10-12T20:48:52.911Z",
+      "head": "5555555555555555555555555555555555555555",
+      "base": "6666666666666666666666666666666666666666",
+      "merge": "cccccccccccccccccccccccccccccccccccccccc",
+      "pagination": false,
+      "reviews": 0,
+      "comments": 1,
+      "threads": 0,
+      "labels": ["squad:virgil"],
+      "commentBody": "Alpha issue. missing test"
+    },
+    "104": {
+      "number": 104,
+      "title": "Closed but not merged",
+      "mergedAt": null,
+      "head": "7777777777777777777777777777777777777777",
+      "base": "8888888888888888888888888888888888888888",
+      "merge": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "pagination": false,
+      "labels": ["bug"]
+    }
+  }
+}

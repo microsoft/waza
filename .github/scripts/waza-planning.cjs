@@ -63,6 +63,14 @@ function unchangedBrief(prior, brief) {
     BRIEF.exec(prior.comment.body)?.[3] === (briefBlocks(brief).map(n => `#${n}`).join(',') || undefined));
 }
 
+// Only a line that opens with an affirmative declaration counts; passing mentions and negations do not.
+const HELD_HEADING = '### Blocked patch candidates (kept out of scope)';
+const RELEASE_PREREQUISITE = /^[ \t]*(?:>[ \t]*)*(?:this\s+is\s+a\s+release\s+prerequisite\b|release\s+prerequisite\s*:)/im;
+
+function releasePrerequisite(issue) {
+  return trustedAuthor(issue) && RELEASE_PREREQUISITE.test(issue.body ?? '');
+}
+
 async function pendingDecision(github, number, issueLabels) {
   const history = await commentsFor(github, number);
   const local = currentBrief(history, number);
@@ -204,21 +212,39 @@ async function clearDecisionLabels(github, issue, brief) {
   }
 }
 
+function issueProblem(item, focus, seen) {
+  if (!positive(item.number)) return 'number must be a positive integer';
+  if (seen.has(item.number)) return 'duplicate issue';
+  if (focus && item.number !== focus) return `outside focused issue #${focus}`;
+  if (!(item.release === null || item.release === 'backlog' || VERSION.test(item.release))) return 'release must be null, backlog or vX.Y.Z';
+  if (!(item.priority === null || /^p[012]$/.test(item.priority))) return 'priority must be null, p0, p1 or p2';
+  if (!['keep', 'ready', 'not-ready'].includes(item.readiness)) return 'readiness must be keep, ready or not-ready';
+  if (item.author_response !== undefined && !positive(item.author_response)) return 'author_response must be a comment ID';
+  if (item.dependencies !== undefined && (!Array.isArray(item.dependencies) || item.dependencies.length > 12 ||
+      item.dependencies.some(n => !positive(n) || n === item.number))) return 'dependencies must list up to 12 other issues';
+  if (item.blocked_on !== undefined && (!Array.isArray(item.blocked_on) || item.blocked_on.length > 12 ||
+      item.blocked_on.some(n => !positive(n) || n === item.number))) return 'blocked_on must list up to 12 other issues';
+  return null;
+}
+
+// An omitted release or priority means keep, the same as null; explicit values are still validated.
+function normalizePlan(plan) {
+  if (!Array.isArray(plan?.issues)) return plan;
+  return { ...plan, issues: plan.issues.map(item => item && typeof item === 'object' ? {
+    ...item,
+    release: Object.hasOwn(item, 'release') ? item.release : null,
+    priority: Object.hasOwn(item, 'priority') ? item.priority : null,
+  } : item) };
+}
+
 function validatePlan(plan, focus) {
   if (!Array.isArray(plan.issues) || plan.issues.length > 200 ||
       !Array.isArray(plan.releases) || plan.releases.length > 12 ||
       !Array.isArray(plan.briefs) || plan.briefs.length > 15) throw new Error('Invalid or over-limit planning batch.');
   const unique = new Set();
   for (const item of plan.issues) {
-    if (!positive(item.number) || unique.has(item.number) || (focus && item.number !== focus) ||
-        !(item.release === null || item.release === 'backlog' || VERSION.test(item.release)) ||
-        !(item.priority === null || /^p[012]$/.test(item.priority)) ||
-        !['keep', 'ready', 'not-ready'].includes(item.readiness) ||
-        (item.author_response !== undefined && !positive(item.author_response)) ||
-        (item.dependencies !== undefined && (!Array.isArray(item.dependencies) || item.dependencies.length > 12 ||
-          item.dependencies.some(n => !positive(n) || n === item.number)))) {
-      throw new Error('Invalid, duplicate, or out-of-scope issue proposal.');
-    }
+    const problem = item && typeof item === 'object' ? issueProblem(item, focus, unique) : 'not an object';
+    if (problem) throw new Error(`Invalid issue proposal #${item?.number ?? '?'}: ${problem}.`);
     if (item.readiness !== 'keep') bodyText(item.evidence, 1500);
     if (item.release !== null || item.priority !== null) bodyText(item.evidence, 1500);
     if (item.readiness === 'ready' && !Array.isArray(item.dependencies)) throw new Error('Missing dependency inventory.');
@@ -239,24 +265,46 @@ function validatePlan(plan, focus) {
   }
   const briefIssues = new Set();
   for (const brief of plan.briefs) {
-    if (!positive(brief.number) || briefIssues.has(brief.number) || (focus && brief.number !== focus) ||
-        !Array.isArray(brief.blocks) || brief.blocks.length > 10 || brief.blocks.some(n => !positive(n) || n === brief.number) ||
-        !Array.isArray(brief.options) || brief.options.length < 2 || brief.options.length > 3 ||
-        !['A', 'B', 'C'].slice(0, brief.options.length).includes(brief.recommendation)) throw new Error('Invalid decision brief.');
+    const problem = !positive(brief.number) ? 'number must be a positive integer' :
+      briefIssues.has(brief.number) ? 'duplicate brief' :
+      focus && brief.number !== focus ? `outside focused issue #${focus}` :
+      !Array.isArray(brief.blocks) || brief.blocks.length > 10 || brief.blocks.some(n => !positive(n)) ? 'blocks must list up to 10 issue numbers' :
+      brief.blocks.includes(brief.number) ? 'blocks must not include the deciding issue' :
+      !Array.isArray(brief.options) || brief.options.length < 2 || brief.options.length > 3 ? 'options must have two or three entries' :
+      !['A', 'B', 'C'].slice(0, brief.options.length).includes(brief.recommendation) ? 'recommendation must name an offered letter' : null;
+    if (problem) throw new Error(`Invalid decision brief #${brief.number ?? '?'}: ${problem}.`);
     bodyText(brief.question, 500);
     brief.options.forEach(option => bodyText(option, 500));
     briefIssues.add(brief.number);
   }
+  const closures = new Set();
+  if (!Array.isArray(plan.closures) || plan.closures.length > 30) throw new Error('Invalid closure candidates.');
+  for (const closure of plan.closures) {
+    if (!positive(closure.number) || closures.has(closure.number) || (focus && closure.number !== focus)) {
+      throw new Error('Invalid closure candidates.');
+    }
+    bodyText(closure.evidence, 1000);
+    closures.add(closure.number);
+  }
+  if (typeof plan.snapshot !== 'string' || Number.isNaN(Date.parse(plan.snapshot))) throw new Error('Missing digest snapshot time.');
   bodyText(plan.summary, 5000);
 }
 
-async function planRelease(github, context, plan, enabled) {
+// A fix is not shipped until its release milestone is closed after publication.
+function unreleasedScope(issue, releases) {
+  if (issue.milestone && issue.milestone.state !== 'closed') return issue.milestone.title;
+  return labels(issue).map(label => /^release:(v\d+\.\d+\.\d+)$/.exec(label)?.[1])
+    .find(version => version && releases.get(version)?.state !== 'closed');
+}
+
+async function planRelease(github, context, proposal, enabled) {
   scope(context);
   const input = context.payload.inputs?.issue_number;
   const focus = input === undefined || input === '' ? null : Number(input);
   if (focus !== null && !positive(focus)) throw new Error('Invalid planner issue number.');
+  const plan = normalizePlan(proposal);
   validatePlan(plan, focus);
-  if (!enabled) return `Cutover disabled: validated ${plan.issues.length} issue proposals, ${plan.releases.length} release proposals and ${plan.briefs.length} briefs.\n\n${plan.summary}`;
+  if (plan.complete !== true) throw new Error('Incomplete planning batch: nothing was applied.');
   const api = github.rest.issues;
   const inventory = () => github.paginate(api.listForRepo, { ...REPO, state: 'open', per_page: 100 });
   const open = await inventory();
@@ -264,6 +312,16 @@ async function planRelease(github, context, plan, enabled) {
   if (plan.issues.some(item => !byIssue.has(item.number)) || plan.briefs.some(item => !byIssue.has(item.number))) {
     throw new Error('Planning target is no longer an open implementation issue.');
   }
+  const covered = new Set(plan.issues.map(item => item.number));
+  // The digest is written inside this run, so an earlier snapshot cannot come from it.
+  const { data: run } = await github.rest.actions.getWorkflowRun({ ...REPO, run_id: context.runId });
+  if (!(Date.parse(plan.snapshot) >= Date.parse(run.run_started_at))) {
+    throw new Error('Digest snapshot predates this planning run.');
+  }
+  const omitted = focus ? (covered.has(focus) ? [] : [focus]) :
+    [...byIssue.values()].filter(issue => !covered.has(issue.number) && Date.parse(issue.created_at) <= Date.parse(plan.snapshot))
+      .map(issue => issue.number);
+  if (omitted.length) throw new Error(`Complete planning batch omits open issues: ${omitted.map(n => `#${n}`).join(', ')}.`);
   const repoLabels = await github.paginate(api.listLabelsForRepo, { ...REPO, per_page: 100 });
   const known = new Set(repoLabels.map(label => label.name));
   const milestones = await github.paginate(api.listMilestones, { ...REPO, state: 'all', per_page: 100 });
@@ -283,6 +341,46 @@ async function planRelease(github, context, plan, enabled) {
   }
   if (focus && plan.releases.some(({ version }) => byIssue.get(focus)?.milestone?.title !== version &&
       !plan.issues.some(item => item.release === version))) throw new Error('Focused plan proposed an unrelated release.');
+  // Release lesson L21: a patch never waits on blocked work, so an agent:blocked issue keeps its scope
+  // until every named blocker has closed; with no named blocker it is held as well.
+  const held = [];
+  const cleared = new Set();
+  // The release scope an issue had when its move was held; a different scope later means it moved.
+  const scopeOf = issue => labels(issue).find(l => /^release:(v\d+\.\d+\.\d+|backlog)$/.test(l))?.slice('release:'.length) ?? 'unscoped';
+  for (const item of plan.issues) {
+    const issue = byIssue.get(item.number);
+    if (!VERSION.test(item.release ?? '') || issue.milestone?.title === item.release || !labels(issue).includes('agent:blocked')) continue;
+    const blockers = item.blocked_on ?? [];
+    const pending = [];
+    for (const n of blockers) {
+      const { data: blocker } = await api.get({ ...REPO, issue_number: n });
+      if (blocker.state !== 'closed') pending.push(n);
+    }
+    if (blockers.length && !pending.length) {
+      cleared.add(item.number);
+      continue;
+    }
+    held.push({ number: item.number, version: item.release, pending, from: scopeOf(issue) });
+    proposedRelease.delete(item.number);
+    item.release = null;
+  }
+  const heldLine = h => `- #${h.number} for ${h.version}: patch candidate, blocked on ${h.pending.map(n => `#${n}`).join(', ') || 'an unnamed blocker'} (scope ${h.from})`;
+  const heldSection = list => list.length ? `\n\n${HELD_HEADING}\n${list.join('\n')}` : '';
+  // A held entry persists across passes, including keep/backlog sweeps and focused passes on other issues,
+  // until its issue is moved (blockers cleared), closed, or no longer agent:blocked.
+  const HELD_LINE = /^- #(\d+) for (v\d+\.\d+\.\d+): patch candidate, blocked on .* \(scope ([a-z0-9.]+)\)$/;
+  const heldLines = body => (body ?? '').split(`${HELD_HEADING}\n`)[1]?.split('\n\n')[0].split('\n')
+    .filter(line => HELD_LINE.test(line)) ?? [];
+  const heldFor = (body, inventory, version) => {
+    const current = held.filter(h => version === undefined || h.version === version);
+    const carried = heldLines(body).filter(line => {
+      const [, n, v, from] = HELD_LINE.exec(line);
+      const issue = inventory.find(i => i.number === Number(n));
+      return (version === undefined || v === version) && !cleared.has(Number(n)) && !held.some(h => h.number === Number(n)) &&
+        issue?.state === 'open' && labels(issue).includes('agent:blocked') && scopeOf(issue) === from && releases.get(v)?.state === 'open';
+    });
+    return [...carried, ...current.map(heldLine)];
+  };
   const setLabels = async (issue, next) => {
     const existing = labels(issue);
     const additions = [...new Set(next)].filter(label => !existing.includes(label));
@@ -314,6 +412,18 @@ async function planRelease(github, context, plan, enabled) {
       throw new Error(`No verified decision authorizes the scope change for #${item.number}.`);
     }
   }
+  for (const closure of plan.closures) {
+    const target = byIssue.get(closure.number);
+    if (!target) throw new Error(`Closure candidate #${closure.number} is not an open implementation issue.`);
+    const unreleased = unreleasedScope(target, releases) ?? [proposedRelease.get(closure.number)]
+      .find(version => VERSION.test(version) && releases.get(version)?.state !== 'closed');
+    if (unreleased) throw new Error(`#${closure.number} is scoped to unpublished ${unreleased}; it stays open until that release publishes.`);
+  }
+  if (!enabled) {
+    return `Cutover disabled: preflight passed for ${plan.issues.length} issue proposals, ${plan.releases.length} release proposals, ` +
+      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}\n\n### Closure candidates (human review)\n` +
+      `${plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.'}`;
+  }
   for (const { version } of plan.releases) {
     const tag = `release:${version}`;
     if (!known.has(tag)) {
@@ -329,6 +439,16 @@ async function planRelease(github, context, plan, enabled) {
   for (const item of plan.issues) {
     const { data: issue } = await api.get({ ...REPO, issue_number: item.number });
     if (!editable(issue)) throw new Error(`Issue #${item.number} changed during planning.`);
+    if (item.release !== null && VERSION.test(item.release) && issue.milestone?.title !== item.release &&
+        labels(issue).includes('agent:blocked') && !cleared.has(item.number)) {
+      throw new Error(`Issue #${item.number} became agent:blocked during planning; rerun the planner.`);
+    }
+    if (cleared.has(item.number)) {
+      for (const n of item.blocked_on) {
+        const { data: blocker } = await api.get({ ...REPO, issue_number: n });
+        if (blocker.state !== 'closed') throw new Error(`Blocker #${n} of #${item.number} reopened during planning; rerun the planner.`);
+      }
+    }
     let next = labels(issue);
     if (item.author_response && next.includes('needs-author-feedback')) {
       const history = await commentsFor(github, item.number);
@@ -431,27 +551,185 @@ async function planRelease(github, context, plan, enabled) {
     const release = plan.releases.find(item => item.version === version);
     const old = trackerFor(refreshed, `Release ${version}`);
     if (!release && !old) continue;
-    if (focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version) continue;
+    if (focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version &&
+        !heldLines(old?.body).some(line => HELD_LINE.exec(line)[1] === String(focus))) continue;
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
     const eligible = members.filter(issue => !readinessFailed.has(issue.number) && labels(issue).includes('agent:ready') && !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)));
+    // Release lesson L20: an open release prerequisite blocks release:ready until it lands, even when agent:ready.
+    const prerequisites = members.filter(releasePrerequisite);
     const allReviewed = plan.complete === true && members.every(issue => plan.issues.some(item => item.number === issue.number && item.verified === true));
     const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->`;
     const sameScope = Boolean(old?.body?.includes(scopeMarker));
     const ready = allReviewed && !focus && members.length > 0 && eligible.length === members.length &&
-      !changedScope.has(version) && sameScope;
-    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+      !changedScope.has(version) && sameScope && prerequisites.length === 0;
+    const prerequisiteLines = prerequisites.length ?
+      `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
+    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${heldSection(heldFor(old?.body, refreshed, version))}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))))}\n\n${scopeMarker}`;
     const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
-      members.length > 0 && eligible.length === members.length;
+      members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
     const tracker = await updateTracker(old, `Release ${version}`, body,
       ['type:roadmap', 'agent:tracking', `release:${version}`, ...(ready || keepReady ? ['release:ready'] : [])], milestone.number);
     summaries.push(`- ${version}: #${tracker.number} (${eligible.length}/${members.length} ready)`);
   }
+  const closureLines = plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.';
   if (!focus) {
-    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}`,
+    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
       ['agent:tracking'], undefined);
+  } else if (oldPlan) {
+    // A focused pass leaves the overall plan alone except for its held section, which must not keep stale entries.
+    const plan0 = trackerFor(refreshed, PLAN_TITLE) ?? oldPlan;
+    const text = (plan0.body ?? '').split('\n\nGenerated by [Waza planning]')[0];
+    const stripped = text.replace(/\n\n### Blocked patch candidates \(kept out of scope\)\n(?:- [^\n]*(?:\n|$))*/, '\n\n');
+    const [head, ...rest] = stripped.replace(/\n\n\n+/g, '\n\n').split('\n\n### Release trackers');
+    const body = `${head.replace(/\n+$/, '')}${heldSection(heldFor(text, refreshed))}${rest.length ? `\n\n### Release trackers${rest.join('\n\n### Release trackers')}` : ''}`;
+    if (body !== text) await updateTracker(plan0, PLAN_TITLE, body, labels(plan0), undefined);
   }
-  return `Applied Waza planning batch for ${plan.issues.length} issues.`;
+  return `Applied Waza planning batch for ${plan.issues.length} issues.\n\n### Closure candidates (human review)\n${closureLines}`;
+}
+
+const DIGEST_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+// Only this workflow's own writer and the platform bot the integrity policy names are trusted.
+const DIGEST_TRUSTED_BOTS = ['github-actions[bot]', 'dependabot[bot]'];
+const DIGEST_MARKERS = /decision-brief:v1|decision-pointer:v1|waza-decision-record:v1|waza-decision-label:v1|waza-author-feedback:v1/;
+const DIGEST_CHUNK_BYTES = 20000;
+
+function compact(text, max) {
+  const value = (text ?? '').replace(/\s+/g, ' ').trim();
+  return { text: value.slice(0, max), length: value.length, truncated: value.length > max };
+}
+
+async function pages(github, route, params) {
+  const items = [];
+  for (let page = 1; ; page++) {
+    const { data } = await github.request(route, { ...REPO, ...params, per_page: 100, page });
+    if (!Array.isArray(data)) throw new Error(`Unexpected page shape for ${route}.`);
+    if (data.length === 0) return items;
+    items.push(...data);
+    if (page > 50) throw new Error(`Refusing to read more than 50 pages of ${route}.`);
+  }
+}
+
+// Untrusted authors' text is withheld, matching the agent's approved-integrity GitHub reads.
+function trustedAuthor(item) {
+  return DIGEST_TRUSTED.includes(item.author_association) ||
+    (item.user?.type === 'Bot' && DIGEST_TRUSTED_BOTS.includes(item.user.login));
+}
+
+function markerMetadata(comment) {
+  const body = comment.body ?? '';
+  const brief = BRIEF.exec(body);
+  const pointer = /<!-- decision-pointer:v1 brief=(\S+) -->/.exec(body);
+  const label = /<!-- waza-decision-label:v1 id=(\S+) rev=(\d+) label=(\S+) event=(\d+) -->/.exec(body);
+  const parsedBrief = brief ? { comment, id: brief[1], rev: Number(brief[2]) } : null;
+  return {
+    brief: brief ? { id: brief[1], rev: Number(brief[2]), blocks: (brief[3]?.match(/\d+/g) ?? []).map(Number) } : null,
+    recorded_choice: parsedBrief ? recordedChoice(parsedBrief) : null,
+    pointer: pointer ? pointer[1] : null,
+    label: label ? { id: label[1], rev: Number(label[2]), label: label[3], event: Number(label[4]) } : null,
+    author_feedback: body.includes(FEEDBACK),
+  };
+}
+
+async function linkedPullRequests(github) {
+  const links = new Map();
+  let after = null;
+  for (let page = 1; ; page++) {
+    const result = await github.graphql(`query($owner: String!, $repo: String!, $after: String) {
+      repository(owner: $owner, name: $repo) { issues(states: OPEN, first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { number closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { totalCount nodes { number state } } } } } }`,
+    { ...REPO, after });
+    const { nodes, pageInfo } = result.repository.issues;
+    for (const node of nodes) {
+      const refs = node.closedByPullRequestsReferences;
+      if (refs.totalCount > refs.nodes.length) throw new Error(`Too many linked pull requests on #${node.number}.`);
+      links.set(node.number, refs.nodes.map(pr => ({ number: pr.number, state: pr.state })));
+    }
+    if (!pageInfo.hasNextPage) return links;
+    if (page > 50) throw new Error('Refusing to read more than 50 pages of linked pull requests.');
+    after = pageInfo.endCursor;
+  }
+}
+
+async function buildDigest(github, now = new Date()) {
+  const snapshot = now.toISOString();
+  const since = new Date(now.getTime() - 14 * 24 * 3600 * 1000).toISOString();
+  const open = await pages(github, 'GET /repos/{owner}/{repo}/issues', { state: 'open' });
+  const linked = await linkedPullRequests(github);
+  const issues = [];
+  for (const issue of open.filter(item => !item.pull_request)) {
+    const trusted = trustedAuthor(issue);
+    const comments = issue.comments ? await pages(github, 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments',
+      { issue_number: issue.number }) : [];
+    const markers = comments.filter(c => trustedAuthor(c) && DIGEST_MARKERS.test(c.body ?? ''));
+    const recent = comments.filter(c => trustedAuthor(c) && !markers.includes(c)).slice(-2);
+    const authorReplies = comments.filter(c => c.user?.login === issue.user?.login && !markers.includes(c) && !recent.includes(c));
+    const body = compact(issue.body, 1500);
+    issues.push({
+      number: issue.number, title: trusted ? issue.title : null, title_withheld: !trusted,
+      author: issue.user?.login, association: issue.author_association,
+      created_at: issue.created_at, updated_at: issue.updated_at,
+      labels: labels(issue), milestone: issue.milestone ? { title: issue.milestone.title, state: issue.milestone.state } : null,
+      assignees: (issue.assignees ?? []).map(a => a.login), linked_prs: linked.get(issue.number) ?? null,
+      body: trusted ? body.text : null, body_length: body.length, body_truncated: trusted && body.truncated,
+      body_withheld: !trusted, comment_count: comments.length,
+      comments: [...markers, ...recent, ...authorReplies.slice(-1)].map(c => {
+        const marker = markers.includes(c);
+        const text = compact(c.body, marker ? 600 : 300);
+        return { id: c.id, author: c.user?.login, association: c.author_association, created_at: c.created_at,
+          updated_at: c.updated_at, marker, ...(marker ? { metadata: markerMetadata(c) } : {}),
+          text: trustedAuthor(c) ? text.text : null, text_truncated: trustedAuthor(c) && text.truncated, withheld: !trustedAuthor(c) };
+      }),
+    });
+  }
+  const pulls = await pages(github, 'GET /repos/{owner}/{repo}/pulls', { state: 'open' });
+  const closed = (await pages(github, 'GET /repos/{owner}/{repo}/issues', { state: 'closed', since }))
+    .filter(item => !item.pull_request && item.closed_at >= since);
+  const milestones = await pages(github, 'GET /repos/{owner}/{repo}/milestones', { state: 'all' });
+  const releases = (await github.request('GET /repos/{owner}/{repo}/releases', { ...REPO, per_page: 30 })).data;
+  const tags = await pages(github, 'GET /repos/{owner}/{repo}/tags', {});
+  const commits = (await github.request('GET /repos/{owner}/{repo}/commits', { ...REPO, sha: 'main', per_page: 60 })).data;
+  const tagNames = new Set(tags.map(tag => tag.name));
+  const summary = {
+    snapshot, since, open_issues: issues.length,
+    milestones: milestones.map(m => ({ number: m.number, title: m.title, state: m.state, open_issues: m.open_issues,
+      closed_issues: m.closed_issues, tag_published: tagNames.has(m.title) })),
+    pulls: pulls.map(p => ({ number: p.number, title: trustedAuthor(p) ? p.title : null, draft: p.draft,
+      head: trustedAuthor(p) ? p.head?.ref : null, author: p.user?.login, withheld: !trustedAuthor(p),
+      references: trustedAuthor(p) ? [...new Set((p.body ?? '').match(/#\d+/g) ?? [])] : [] })),
+    closed: closed.map(i => ({ number: i.number, title: trustedAuthor(i) ? i.title : null, state_reason: i.state_reason, closed_at: i.closed_at,
+      milestone: i.milestone?.title ?? null, labels: labels(i) })),
+    releases: releases.map(r => ({ tag: r.tag_name, published_at: r.published_at, prerelease: r.prerelease, draft: r.draft })),
+    tags: tags.map(t => t.name),
+    commits: commits.map(c => ({ sha: c.sha.slice(0, 12), date: c.commit.author?.date, subject: c.commit.message.split('\n')[0].slice(0, 120) })),
+  };
+  const chunks = [];
+  let current = [];
+  for (const issue of issues) {
+    const next = [...current, issue];
+    if (current.length && Buffer.byteLength(next.map(item => JSON.stringify(item)).join('\n')) > DIGEST_CHUNK_BYTES) {
+      chunks.push(current);
+      current = [issue];
+    } else {
+      current = next;
+    }
+  }
+  if (current.length) chunks.push(current);
+  summary.issue_files = chunks.map((chunk, index) => ({ file: `issues-${String(index + 1).padStart(2, '0')}.jsonl`,
+    issues: chunk.map(item => item.number) }));
+  return { summary, chunks };
+}
+
+async function writeDigest(github, directory) {
+  const path = require('node:path');
+  const { summary, chunks } = await buildDigest(github);
+  fs.mkdirSync(directory, { recursive: true });
+  for (const [index, chunk] of chunks.entries()) {
+    fs.writeFileSync(path.join(directory, summary.issue_files[index].file), chunk.map(item => JSON.stringify(item)).join('\n') + '\n');
+  }
+  fs.writeFileSync(path.join(directory, 'summary.json'), JSON.stringify(summary));
+  return `Planning digest: ${summary.open_issues} open issues in ${chunks.length} files at ${summary.snapshot}.`;
 }
 
 async function apply(type, github, context) {
@@ -462,4 +740,4 @@ async function apply(type, github, context) {
   return (type === 'apply_triage' ? triage : planRelease)(github, context, JSON.parse(selected[0].proposal), enabled);
 }
 
-module.exports = { apply, decide, planRelease, triage };
+module.exports = { apply, buildDigest, decide, planRelease, triage, writeDigest };
