@@ -292,6 +292,45 @@ fi
 expect 2 testdata-nested-symlink-new-target "$repo"
 grep -q 'testdata symlink target changed with the tests' "$scratch/out"
 
+# An unchanged testdata symlink still makes its changed target unavailable to
+# the base overlay, so fixture-only failures cannot prove a production fix.
+repo="$scratch/testdata-existing-symlink-changed-target"
+new_repo "$repo"
+rm -rf "$repo/calc/testdata"
+mkdir -p "$repo/shared-fixtures"
+printf 'base\n' > "$repo/shared-fixtures/want.txt"
+if ln -s ../shared-fixtures "$repo/calc/testdata" 2>/dev/null &&
+   [ -L "$repo/calc/testdata" ]; then
+  git -C "$repo" add -A && git -C "$repo" commit -qm "add shared fixture symlink"
+else
+  git -C "$repo" add shared-fixtures/want.txt
+  git -C "$repo" update-index --force-remove calc/testdata/want.txt
+  target_blob=$(printf '../shared-fixtures' | git -C "$repo" hash-object -w --stdin)
+  git -C "$repo" update-index --add --cacheinfo "120000,$target_blob,calc/testdata"
+  git -C "$repo" commit -qm "add shared fixture symlink"
+fi
+git -C "$repo" branch -f main HEAD
+printf 'changed\n' > "$repo/shared-fixtures/want.txt"
+cat > "$repo/calc/fix_test.go" <<'EOF'
+package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestChangedSharedFixture(t *testing.T) {
+	data, err := os.ReadFile("testdata/want.txt")
+	if err != nil || string(data) != "changed\n" {
+		t.Fatalf("read fixture: %q, %v", data, err)
+	}
+}
+EOF
+git -C "$repo" add shared-fixtures/want.txt calc/fix_test.go
+git -C "$repo" commit -qm change
+expect 2 testdata-existing-symlink-changed-target "$repo"
+grep -q 'testdata symlink target changed with the tests' "$scratch/out"
+
 # A pre-existing failure in the same changed file is not proof.
 repo="$scratch/samefile"
 new_repo "$repo"

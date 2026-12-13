@@ -119,21 +119,19 @@ normalize_repo_path() {
   fi
 }
 
-# If a changed testdata symlink, including one beneath the directory, points at
-# a fixture changed in the same commit, the base overlay cannot faithfully
-# reproduce that input without following arbitrary paths. Refuse to claim proof
-# instead of treating a missing fixture as a regression.
-for relative in "${changed[@]}"; do
+# A testdata symlink can be unchanged while its target changes, leaving the base
+# fixture in the overlay. Inspect all HEAD symlinks under testdata so a stale
+# target cannot be mistaken for a production regression.
+head_tree="$tmp_root/head-tree"
+git -C "$root" ls-tree -r -z --full-tree HEAD >"$head_tree" ||
+  inconclusive "cannot inspect HEAD for testdata symlinks"
+while IFS= read -r -d '' tree_entry; do
+  [ "${tree_entry%% *}" = 120000 ] || continue
+  relative=${tree_entry#*$'\t'}
   case "$relative" in
     testdata|*/testdata|testdata/*|*/testdata/*) ;;
     *) continue ;;
   esac
-  tree_entry=$(git -C "$root" --literal-pathspecs ls-tree HEAD -- "$relative") ||
-    inconclusive "cannot inspect testdata path in HEAD: $relative"
-  [ -n "$tree_entry" ] || continue
-  if [ "${tree_entry%% *}" != 120000 ]; then
-    continue
-  fi
   link_target_file="$tmp_root/symlink-target"
   git -C "$root" cat-file blob "HEAD:$relative" >"$link_target_file" ||
     inconclusive "cannot read testdata symlink target: $relative"
@@ -153,7 +151,7 @@ for relative in "${changed[@]}"; do
       inconclusive "testdata symlink target changed with the tests: $relative -> $resolved_target"
     fi
   done
-done
+done <"$head_tree"
 
 [ "${#changed[@]}" -gt 0 ] || inconclusive "HEAD changes no *_test.go or testdata files"
 if [ "${#packages[@]}" -eq 0 ]; then
