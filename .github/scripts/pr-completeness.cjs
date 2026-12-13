@@ -28,7 +28,7 @@ const contracts = {
     },
   },
   dashboard: { needs: ['dashboard'], units: { dashboard: ['checkout', 'node', 'install', 'go', 'guard', 'lint', 'build', 'chromium', 'tests', 'release-media', 'no_launch'] } },
-  site: { needs: ['documentation'], units: { site: ['checkout', 'node', 'install', 'build', 'metadata', 'chromium', 'tests', 'chat-tests'] } },
+  site: { needs: ['documentation'], units: { site: ['checkout', 'node', 'install', 'build', 'chromium', 'tests'] } },
   examples: { needs: ['documentation'], units: { examples: ['checkout', 'build', 'examples'] } },
   assurance: {
     needs: ['assurance'],
@@ -41,7 +41,7 @@ const contracts = {
   tools: { needs: ['tools'], units: { linux: ['checkout', 'integrity', 'tests'], windows: ['checkout', 'integrity', 'tests'] } },
   runtime: { needs: ['runtime'], units: { linux: ['checkout', 'tests'], macos: ['checkout', 'tests'] } },
 };
-const browserCommands = { dashboard: ['browser', 'release_media'], site: ['browser', 'chat', 'chat_unavailable'], assurance: ['browser'] };
+const browserCommands = { dashboard: ['browser', 'release_media'], site: ['browser'], assurance: ['browser'] };
 const runtimeInputs = Object.freeze([
   'internal/agentevent', 'internal/cache', 'internal/commandmock', 'internal/config', 'internal/copilotconfig', 'internal/copilotevents', 'internal/dataset',
   'internal/embedded', 'internal/evidence', 'internal/execution', 'internal/executionbudget', 'internal/faultsequence', 'internal/fixtureliterals',
@@ -155,7 +155,7 @@ function applicability(paths) {
       matches('Dockerfile', '.dockerignore', '.gitattributes', 'version.txt', 'web', 'examples/runner', 'docs/graders',
         '.github/scripts/testdata/runner-runtime', '.github/scripts/testdata/native-bundle-probe'),
     tools: all || matches('.squad', '.github/skills', '.github/agents', '.github/PR_REQUIREMENTS.md', '.gitattributes') ||
-      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad)[^/]*\.(?:cjs|mjs)$/.test(file)),
+      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-planning)[^/]*\.(?:cjs|mjs)$/.test(file)),
     runtime: all || modules || matches('.gitattributes', ...runtimeInputs),
   };
 }

@@ -286,6 +286,14 @@ waza run <eval-path> --no-cache \
   --reporter junit:test-results.xml
 ```
 
+For multi-model or multi-skill selection, the JUnit destination is published
+once with one suite per finalized outcome; earlier suites are never overwritten
+by the last model or skill. Task IDs, not display labels, drive testcase
+identity. Use unique authored eval and task IDs: deterministic occurrence/suite
+suffixes protect legacy collisions for the current selection, but filtered or
+reordered runs can have different fallback history. Completed failures retain
+their nonzero status, and partial aborts retain only finalized suites.
+
 Set `config.executor: copilot-sdk` before behavioral evaluation. Use
 `config.executor: mock` only to check task loading, fixture copying, and grader
 plumbing without a real agent session, then restore `copilot-sdk` before

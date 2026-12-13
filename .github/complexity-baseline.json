@@ -489,7 +489,7 @@
     {
       "file": ".github/scripts/site_ci_test.go",
       "function": "validateSiteWorkflow",
-      "complexity": 80
+      "complexity": 76
     },
     {
       "file": ".github/scripts/verify-runner-reference-guard/publication.go",
@@ -759,7 +759,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runSingleModelWithPartialPath",
-      "complexity": 95
+      "complexity": 88
     },
     {
       "file": "cmd/waza/cmd_run.go",

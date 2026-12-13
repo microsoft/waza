@@ -128,7 +128,7 @@ func main() {
       const steps = Object.fromEntries(commands.map((command) => [command, { outcome: 'success', conclusion: 'success' }]));
       steps.checkout.outputs = { commit: tested };
       const reports = family === 'assurance' ? { browser: browser(producerTitle, 'assurance.spec.ts') } :
-        family === 'site' ? { browser: browser(), chat: browser(), chat_unavailable: browser() } :
+        family === 'site' ? { browser: browser() } :
           family === 'dashboard' ? { browser: browser(), release_media: browser(releaseMediaTitle, releaseMediaFile) } : undefined;
       receipts.push(captureReceipt(plan, family, unit, steps, tested, reports, plan.source));
     }

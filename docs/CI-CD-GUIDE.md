@@ -280,6 +280,65 @@ not in exported layers, so the Docker build verifies that `/go/pkg/mod`,
 `TestDockerRuntimeCacheProbe` check these inputs. The one-off #836 cache measurement harness was removed once #836
 merged; its evidence stays on that PR (run 43475352771).
 
+## Waza agentic planning
+
+Waza Issue Intake Triage and Waza Release Planner use Copilot with
+`model: router`. Triage handles new and reopened issues and supports manual
+review by issue number. It adds only allowed intake labels and hands changed
+issues to the planner with an Actions dispatch. The planner accepts focused
+dispatches and sweeps the repository daily. Agent jobs read; separate
+threat-gated jobs validate proposals before writing.
+
+Before the planner agent starts, a deterministic step pages every open issue,
+its comments, open pull requests, recent closures, milestones, releases, tags
+and commits into compact files under `/tmp/gh-aw/planning`, with GitHub's
+closing pull request links and parsed decision-marker metadata. Titles, branch
+names and text by authors without write access are withheld. The apply job
+never writes a batch with `complete: false`, and rejects a complete batch whose
+digest snapshot predates the run, that omits an open issue, or that lists an
+issue in, or proposed for, an unpublished release as a closure candidate.
+Closure candidates are reported in the run summary, and in the plan tracker on
+full passes. These checks also run when writes are disabled.
+
+The repository variable `WAZA_PLANNING_WRITES` must be exactly `true` for the
+workflows to mutate Waza or dispatch another workflow. Leave it unset until
+parity is verified and the owners coordinate cutover. Do not disable full
+Release Delivery or Decision Review: they also own implementation,
+publishing, promotion, follow-up, and telemetry outside these workflows.
+
+To attest a `/decide` command against an Actions-owned brief, dispatch
+**Waza Decision Record** with the issue and original comment IDs. The job
+requires an independently approved deployment review by `spboyer` on the
+`waza-decision-attestation` GitHub environment, and validates the review
+history before appending the record. An absent approval is not authorization.
+The recorder rejects stale, edited, unoffered, out-of-order, and legacy
+commands without writing.
+
+### Cutover gates
+
+Keep `WAZA_PLANNING_WRITES` unset until every gate is closed:
+
+- **Environment protection:** an admin creates `waza-decision-attestation`
+  with `spboyer` as required reviewer. Without it there is no approval record
+  and the recorder fails closed.
+- **Legacy briefs:** the Actions token cannot edit briefs authored by
+  `@spboyer`, so the recorder rejects them. The current decision producer
+  must keep handling them.
+- **Producer receipts:** human or Squad choices acquired by the existing
+  Decision Review producer are not ingested. That producer stays
+  authoritative until a trusted receipt contract is integrated.
+- **Label attribution:** the recorder clears `agent:needs-decision` or
+  `agent:blocked` only when a trusted marker binds the current label event to
+  the brief. No producer emits that marker yet, so labels stay in place.
+- **Planner parity:** compare planner proposals with current release
+  planning, including version and milestone scope and readiness regression,
+  before enabling writes.
+- **Ownership:** Release Delivery and Decision Review remain enabled.
+
+Compile changes to the Markdown sources with
+`gh aw compile waza-triage waza-planner --strict` using gh-aw v1.4.8, and keep
+the generated locks with their sources.
+
 ## Proposed PR completeness gate
 
 Issue #900 adds an **additive gate, not a replacement for native Go checks**.
@@ -333,9 +392,9 @@ interface as assurance, tools and runtime. It is inactive unless a caller passes
 a plan; with a plan the dashboard bypasses its path filter, and site/examples use
 the caller's plan-selected `site`/`examples` inputs instead of path filters.
 Receipt capture still re-verifies applicability and fails closed for an
-unselected family. Contract step ids reuse the existing workflow ids (`tests`,
-`chat-tests`, `ci_tests`, `native_tests`) so evidence and receipts share one
-execution. Plan-mode runs use a separate `-completeness` concurrency group so a
+unselected family. Contract step ids reuse the existing workflow ids (`tests`, `ci_tests`,
+`native_tests`) so evidence and receipts share one execution. Plan-mode runs use
+a separate `-completeness` concurrency group so a
 caller cannot cancel or be cancelled by a standalone run.
 
 ### Go caller wiring
@@ -390,7 +449,7 @@ full-diff review:
 |---|---|
 | Go, lint, native Linux shards and Windows | Every ordinary PR, preserving the existing native gates. |
 | Dashboard Chromium | Dashboard files, backend `cmd/`, `internal/`, schemas, root Go inputs, module versions, runner examples, and `.github/scripts/ci-evidence*` collectors. |
-| Site and chat Chromium | Site/docs, documented metadata, schemas, model/embedded-runtime inputs and frozen-reader fixtures; `Makefile`, web Playwright config, `package.json`, lockfile and screenshot specs read by documentation checks; registered serve flags in `cmd/waza/cmd_serve.go`; exact checked web/compatibility/interop and linked repository files; and `examples/` directory-existence dependencies. |
+| Site Chromium | Site/docs, documented metadata, schemas, model/embedded-runtime inputs and frozen-reader fixtures; `Makefile`, web Playwright config, `package.json`, lockfile and screenshot specs read by documentation checks; registered serve flags in `cmd/waza/cmd_serve.go`; exact checked web/compatibility/interop and linked repository files; and `examples/` directory-existence dependencies. |
 | Offline documentation examples | Site/docs/examples, backend/schema/module inputs, dashboard inputs, `Makefile`, and `examples/runner/unit.json` consumed by the production-CLI release example. |
 | Offline Grader Assurance | Backend/schema/module inputs, assurance viewer and reader scripts, immutable `testdata/frozen-assurance-readers` custody inputs and their `.gitattributes` checkout-byte rules, grader docs and examples. |
 | Docker image and native runner contracts | Container/context files, `.gitattributes` LFS checkout rules for embedded assets, backend/schema/module/root Go inputs, dashboard, runner examples and admitted native probe fixtures. |
@@ -420,7 +479,7 @@ the same exact serve-source leaf. This integration traces the added declaration
 and reader inputs, not a new complete prebuild-input census.
 
 Instruction-only `AGENTS.md` edits retain the existing exemption from expensive
-site/chat auxiliary suites. Documentation link checks also observe its
+site browser suites. Documentation link checks also observe its
 existence/type, so deletion or type replacement remains a known coverage gap
 under this exemption. No status-aware wire extension or separate cheap job is
 implemented here; this matrix does not claim unconditional coverage of all
@@ -501,11 +560,9 @@ capture retains required outcomes and case results, not unrelated action outputs
 or browser logs. This is workflow-execution evidence, not independent attestation
 or a performance/model-quality claim.
 
-Site's single compound `chat-tests` step runs private-chat controls, chat Chromium and
-unavailable-service Chromium in an `&&` chain. Its outcome covers that entire
-chain, not independently observed outcomes for each subcommand. The two browser
-reports remain required, but the receipt must not invent a separate
-`chat_unavailable` or private-chat step outcome.
+Site's `tests` step runs the full zero-retry Chromium suite and writes one
+Playwright JSON report. Its outcome and report provide the site's browser
+evidence; completeness does not infer separate command outcomes.
 
 Final admission additionally requires a fresh PR API snapshot matching the
 tested PR number, open state, repository, head SHA and base SHA/ref. Missing

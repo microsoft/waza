@@ -35,10 +35,9 @@ func (e *traceTestEngine) SessionUsageObservation(string) execution.SessionUsage
 	return execution.SessionUsageObservation{Source: "rpc", Complete: e.complete, ModelAttributionComplete: e.complete}
 }
 
-type exportedTraceAttribute struct {
-	Key   string
-	Value struct{ Value any }
-}
+// exportedTraceAttribute is one stdouttrace attribute, encoded as a
+// single-entry object using the OpenTelemetry non-OTLP representation.
+type exportedTraceAttribute map[string]any
 
 type exportedTraceEvent struct {
 	Name       string
@@ -60,7 +59,9 @@ type exportedTraceSpan struct {
 func traceAttributes(attrs []exportedTraceAttribute) map[string]any {
 	result := make(map[string]any)
 	for _, attr := range attrs {
-		result[attr.Key] = attr.Value.Value
+		for key, value := range attr {
+			result[key] = value
+		}
 	}
 	return result
 }

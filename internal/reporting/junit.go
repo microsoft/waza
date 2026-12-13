@@ -3,8 +3,10 @@ package reporting
 import (
 	"encoding/xml"
 	"fmt"
+	"net/url"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/microsoft/waza/internal/models"
@@ -72,12 +74,73 @@ type JUnitProperty struct {
 	Value string `xml:"value,attr"`
 }
 
+type JUnitOutcome struct {
+	Outcome             *models.EvaluationOutcome
+	RequestedModelCount int
+}
+
 // ConvertToJUnit converts an EvaluationOutcome to JUnit XML format.
 func ConvertToJUnit(outcome *models.EvaluationOutcome) *JUnitTestSuites {
+	suites, _ := ConvertToJUnitOutcomes([]JUnitOutcome{{Outcome: outcome}})
+	return suites
+}
+
+func ConvertToJUnitOutcomes(outcomes []JUnitOutcome) (*JUnitTestSuites, bool) {
+	report := &JUnitTestSuites{}
+	typeCounts := make(map[string]int, len(outcomes))
+	for _, item := range outcomes {
+		if item.Outcome == nil {
+			continue
+		}
+		typeCounts[junitSuiteIdentityKey(item.Outcome, item.RequestedModelCount > 1)]++
+	}
+	typeOccurrences := make(map[string]int, len(typeCounts))
+	usedFallback := false
+
+	for _, item := range outcomes {
+		outcome := item.Outcome
+		if outcome == nil {
+			continue
+		}
+		key := junitSuiteIdentityKey(outcome, item.RequestedModelCount > 1)
+		typeOccurrences[key]++
+		suiteOccurrence := 0
+		if typeCounts[key] > 1 {
+			suiteOccurrence = typeOccurrences[key]
+			usedFallback = true
+		}
+		suite := convertOutcomeToJUnitSuite(outcome, item.RequestedModelCount > 1, suiteOccurrence)
+		report.TestSuites = append(report.TestSuites, suite)
+		report.Tests += suite.Tests
+		report.Failures += suite.Failures
+		report.Errors += suite.Errors
+		report.Time += suite.Time
+		if len(suite.TestCases) == 0 {
+			continue
+		}
+		if strings.Contains(suite.TestCases[0].Name, ";occurrence=") {
+			usedFallback = true
+		} else {
+			for _, tc := range suite.TestCases[1:] {
+				if strings.Contains(tc.Name, ";occurrence=") {
+					usedFallback = true
+					break
+				}
+			}
+		}
+	}
+	return report, usedFallback
+}
+
+func convertOutcomeToJUnitSuite(outcome *models.EvaluationOutcome, multiModel bool, suiteOccurrence int) JUnitTestSuite {
 	durationSec := float64(outcome.Digest.DurationMs) / 1000.0
+	name := outcome.BenchName
+	if multiModel {
+		name = fmt.Sprintf("%s [model=%s]", outcome.BenchName, url.QueryEscape(outcome.Setup.ModelID))
+	}
 
 	suite := JUnitTestSuite{
-		Name:      outcome.BenchName,
+		Name:      name,
 		Tests:     outcome.Digest.TotalTests,
 		Failures:  outcome.Digest.Failed,
 		Errors:    outcome.Digest.Errors,
@@ -92,21 +155,31 @@ func ConvertToJUnit(outcome *models.EvaluationOutcome) *JUnitTestSuites {
 		},
 	}
 
+	taskCounts := make(map[string]int, len(outcome.TestOutcomes))
 	for _, to := range outcome.TestOutcomes {
-		tc := convertTestOutcome(outcome.SkillTested, &to)
+		taskCounts[to.TestID]++
+	}
+	taskOccurrences := make(map[string]int, len(taskCounts))
+	classname := outcome.SkillTested
+	if strings.TrimSpace(classname) == "" {
+		classname = outcome.BenchName
+	}
+	if strings.TrimSpace(classname) == "" {
+		classname = "waza"
+	}
+	for _, to := range outcome.TestOutcomes {
+		taskOccurrences[to.TestID]++
+		occurrence := 0
+		if to.TestID == "" || taskCounts[to.TestID] > 1 {
+			occurrence = taskOccurrences[to.TestID]
+		}
+		tc := convertTestOutcome(classname, &to, outcome, multiModel, occurrence, suiteOccurrence)
 		suite.TestCases = append(suite.TestCases, tc)
 	}
-
-	return &JUnitTestSuites{
-		Tests:      outcome.Digest.TotalTests,
-		Failures:   outcome.Digest.Failed,
-		Errors:     outcome.Digest.Errors,
-		Time:       durationSec,
-		TestSuites: []JUnitTestSuite{suite},
-	}
+	return suite
 }
 
-func convertTestOutcome(skill string, to *models.TestOutcome) JUnitTestCase {
+func convertTestOutcome(classname string, to *models.TestOutcome, outcome *models.EvaluationOutcome, multiModel bool, occurrence, suiteOccurrence int) JUnitTestCase {
 	// Compute duration from stats or runs
 	var durationSec float64
 	if to.Stats != nil && to.Stats.AvgDurationMs > 0 {
@@ -119,9 +192,23 @@ func convertTestOutcome(skill string, to *models.TestOutcome) JUnitTestCase {
 		durationSec = float64(totalMs) / float64(len(to.Runs)) / 1000.0
 	}
 
+	name := "eval=" + url.QueryEscape(outcome.BenchName) +
+		";skill=" + url.QueryEscape(outcome.SkillTested) +
+		";"
+	if multiModel {
+		name += "model=" + url.QueryEscape(outcome.Setup.ModelID) + ";"
+	}
+	name += "task=" + url.QueryEscape(to.TestID)
+	if occurrence > 0 {
+		name += fmt.Sprintf(";occurrence=%d", occurrence)
+	}
+	if suiteOccurrence > 0 {
+		name += fmt.Sprintf(";suite=%d", suiteOccurrence)
+	}
+
 	tc := JUnitTestCase{
-		Name:      to.DisplayName,
-		Classname: skill,
+		Name:      name,
+		Classname: classname,
 		Time:      durationSec,
 	}
 
@@ -135,6 +222,15 @@ func convertTestOutcome(skill string, to *models.TestOutcome) JUnitTestCase {
 	}
 
 	return tc
+}
+
+func junitSuiteIdentityKey(outcome *models.EvaluationOutcome, multiModel bool) string {
+	key := url.QueryEscape(outcome.BenchName) + "\x00" +
+		url.QueryEscape(outcome.SkillTested)
+	if multiModel {
+		key += "\x00" + url.QueryEscape(outcome.Setup.ModelID)
+	}
+	return key
 }
 
 func buildFailure(to *models.TestOutcome) *JUnitFailure {
@@ -201,8 +297,14 @@ func formatFailedGraders(validations map[string]models.GraderResults) string {
 
 // WriteJUnitXML writes JUnit XML to the specified file path.
 func WriteJUnitXML(outcome *models.EvaluationOutcome, path string) error {
-	suites := ConvertToJUnit(outcome)
+	return writeJUnitXML(ConvertToJUnit(outcome), path)
+}
 
+func WriteJUnitXMLReport(suites *JUnitTestSuites, path string) error {
+	return writeJUnitXML(suites, path)
+}
+
+func writeJUnitXML(suites *JUnitTestSuites, path string) error {
 	data, err := xml.MarshalIndent(suites, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling JUnit XML: %w", err)
