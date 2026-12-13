@@ -208,6 +208,13 @@ waza run eval.yaml --otel-exporter stdout
 waza run eval.yaml --otel-exporter file --otel-file traces.json
 ```
 
+Both use the upstream OpenTelemetry Go stdout exporter, whose output is meant
+for inspection and has no format stability guarantee. Each span and event
+attribute is a single-entry object in the
+[OpenTelemetry non-OTLP representation](https://opentelemetry.io/docs/specs/otel/common/#anyvalue-representation-for-non-otlp-protocols),
+for example `{"waza.turn.trial":3}`. Use the `otlp` exporter when a collector
+or backend needs the standard OTLP format.
+
 ## Payload redaction
 
 By default waza strips prompt, tool-argument, tool-result, and completion
