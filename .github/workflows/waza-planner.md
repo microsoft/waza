@@ -157,7 +157,14 @@ inventory is incomplete: emit `report_incomplete` instead of a plan.
    fixed, a closure candidate or a duplicate of the merged work. List closure
    candidates for a human only in `closures`; do not close them.
 2. Identify latest-release regressions, security issues, crashes, data loss,
-   and broken installs or CI as patch candidates. Plan other actionable work
+   and broken installs or CI as patch candidates. A patch candidate with
+   `agent:blocked` on an open external or upstream blocker stays where it is
+   (usually `release:backlog`): keep its `release` unchanged, name the
+   blockers in `blocked_on`, and describe it in the release summary as
+   "patch candidate, blocked on #N". Never put blocked work in a patch
+   milestone, because a patch does not wait on unready work (release lesson
+   L21). The safe job holds such a move until every named blocker closes.
+   Plan other actionable work
    for the current or next minor or `release:backlog` based on priority,
    dependencies, and roadmap scope. Propose matching `vX.Y.Z` milestones and
    `release:vX.Y.Z` labels; identify shipped milestones needing human closure.
@@ -216,7 +223,8 @@ Call `apply_release_plan` once with a JSON string:
   only if `linked_prs` is an empty list and no pull request references the
   issue), `evidence` (text), and for `ready` an
   `acceptance` text and `dependencies` array of issue numbers (empty only
-  when none). An optional `author_response` is the comment ID of a verified
+  when none). An optional `blocked_on` array names the open issues an
+  `agent:blocked` issue waits on. An optional `author_response` is the comment ID of a verified
   answer from the issue author to the intake question. Never claim a closed
   dependency has been satisfied without
   checking the reason it closed and the corresponding evidence.
