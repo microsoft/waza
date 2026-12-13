@@ -653,3 +653,19 @@ test('a member that closed as completed is not a scope change for release readin
   const dropped = await run('not_planned');
   assert(!dropped.labels.some(label => label.name === 'release:ready'));
 });
+
+test('a full-repo planning batch stays under the 10,240-byte safe-job input cap', () => {
+  const CAP = 10240;
+  const evidence = 'x'.repeat(200);
+  const changed = Array.from({ length: 12 }, (_, i) => ({ number: 1300 + i, release: 'backlog', readiness: 'keep', verified: true, linked_pr: false, evidence }));
+  const batch = (keepCount, extra = {}) => JSON.stringify({
+    complete: true, snapshot: '2026-12-13T19:31:15.896Z', issues: changed,
+    keep: Array.from({ length: keepCount }, (_, i) => 1000 + i),
+    releases: [{ version: 'v0.42.6', summary: 'y'.repeat(400) }, { version: 'v0.43.0', summary: 'y'.repeat(400) }],
+    briefs: [], closures: [{ number: 1041, evidence }], summary: 'z'.repeat(1500), ...extra });
+  assert(Buffer.byteLength(batch(72)) < CAP, `84-issue batch is ${Buffer.byteLength(batch(72))} bytes`);
+  assert(Buffer.byteLength(batch(188)) < CAP, `200-issue batch is ${Buffer.byteLength(batch(188))} bytes`);
+  const prompt = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'workflows', 'waza-planner.md'), 'utf8');
+  assert.match(prompt, /`safeoutputs-apply_release_plan` tool/);
+  assert.doesNotMatch(prompt, /Call `apply_release_plan`/);
+});
