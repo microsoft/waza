@@ -13,6 +13,7 @@ const MAX_FAILED_JOBS = 20;
 const MAX_LOG_DOWNLOAD_BYTES = 8 * 1024 * 1024;
 const MAX_LOG_BYTES_PER_JOB = 96 * 1024;
 const MAX_LOG_WINDOWS = 60;
+const MAX_LOG_LINE_CHARS = 1_000;
 const MAX_DIFF_FILES = 40;
 const MAX_DIFF_BYTES_PER_FILE = 24 * 1024;
 const MAX_PROPOSALS = 8;
@@ -514,7 +515,9 @@ function selectLogEvidence(raw) {
     allMatches.unshift(supportingMatches[index]);
   }
   allMatches.sort((left, right) => left - right);
-  const complete = criticalMatches.length <= MAX_LOG_WINDOWS;
+  const criticalTruncated = criticalMatches.some(index =>
+    !criticalFailure.test(lines[index].slice(0, MAX_LOG_LINE_CHARS)));
+  const complete = criticalMatches.length <= MAX_LOG_WINDOWS && !criticalTruncated;
   const admittedMatches = criticalMatches.length > MAX_LOG_WINDOWS
     ? criticalMatches.slice(-MAX_LOG_WINDOWS)
     : allMatches;
@@ -526,12 +529,12 @@ function selectLogEvidence(raw) {
   }
 
   const chosen = [...selected].sort((left, right) => left - right)
-    .map(index => `[${index + 1}] ${redactLine(lines[index].slice(0, 1_000))}`);
+    .map(index => `[${index + 1}] ${redactLine(lines[index].slice(0, MAX_LOG_LINE_CHARS))}`);
   const tailBudget = Math.min(12 * 1024, MAX_LOG_BYTES_PER_JOB / 4);
   const tailLines = [];
   let tailBytes = 0;
   for (let index = lines.length - 1; index >= 0; index--) {
-    const entry = `[${index + 1}] ${redactLine(lines[index].slice(0, 1_000))}`;
+    const entry = `[${index + 1}] ${redactLine(lines[index].slice(0, MAX_LOG_LINE_CHARS))}`;
     const entryBytes = Buffer.byteLength(entry, 'utf8') + 1;
     if (tailBytes + entryBytes > tailBudget) break;
     tailLines.unshift(entry);

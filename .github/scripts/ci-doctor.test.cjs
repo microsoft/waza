@@ -1592,6 +1592,11 @@ test('final review: credentials, omitted log windows and per-write PR rechecks f
   assert.match(extraction.log, /No space left on device/, 'infrastructure markers are retained as critical');
   assert.equal(hasInfrastructureEvidence([{ log: extraction.log }]), true);
 
+  const truncatedMarker = extractLogEvidence(`Error: ${'x'.repeat(1_100)} No space left on device`);
+  assert.equal(truncatedMarker.complete, false, 'a critical marker past the line limit marks extraction incomplete');
+  assert.equal(extractLogEvidence(`--- FAIL: TestX ${'y'.repeat(1_100)}`).complete, true,
+    'a critical marker inside the line limit stays complete');
+
   const writes = [];
   let checks = 0;
   const items = [
