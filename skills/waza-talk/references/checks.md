@@ -22,6 +22,11 @@ Then build the site and run the host spec, which covers the `/waza` base, the
 pinned release, keyboard steps, muted-by-default sound, reduced motion and
 the illustrative labels:
 
+The offline response-text eval does not infer authored audio behavior from
+phrases about sound. Its refusal fixture accepts explicit negated autoplay
+language. The browser sound test checks the actual sample deck: no audio
+context before opt-in, then an observed context after the viewer enables sound.
+
 ```bash
 npm --prefix site run build
 node --test site/tests/install-cracktro.test.mjs

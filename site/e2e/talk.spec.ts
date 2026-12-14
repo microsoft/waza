@@ -113,9 +113,18 @@ test('scaffolding and finale recipes use the generated project paths in both vie
   await expect(page.locator('section.slide.active .wz-cmd')).toHaveText(
     'waza spec verify skills/my-skill evals/my-skill/eval.yaml --fail --format github-actions',
   );
-  expect(await page.locator('section.slide.active .wz-foot').evaluate((el) =>
-    el.getBoundingClientRect().right <= el.closest('section')!.getBoundingClientRect().right,
-  )).toBe(true);
+  const footerFits = () => page.locator('section.slide.active .wz-foot').evaluate((el) => {
+    const slide = el.closest('section')!.getBoundingClientRect();
+    return el.scrollWidth <= el.clientWidth && Array.from(el.children).every((child) => {
+      const bounds = child.getBoundingClientRect();
+      return bounds.left >= slide.left && bounds.right <= slide.right;
+    });
+  });
+  expect(await footerFits()).toBe(true);
+  const noWrap = await page.addStyleTag({ content: '.wz-map .wz-cmd { white-space: nowrap !important; }' });
+  expect(await footerFits()).toBe(false);
+  await noWrap.evaluate((el) => el.remove());
+  expect(await footerFits()).toBe(true);
 
   const reading = page.getByRole('main', { name: 'Low vision reading view' });
   await page.goto(`${DECK}?view=reading&slide=scaffold`);

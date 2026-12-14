@@ -3,8 +3,9 @@
 # Switch config.executor to copilot-sdk only with explicit approval for model charges.
 name: waza-talk-eval
 description: |
-  Checks that waza-talk requests run through the harness, and that responses
-  never invent benchmark gains or turn on sound by default.
+  Checks that waza-talk requests run through the harness without error text or
+  numeric benchmark-gain claims. Audio behavior is checked against the sample
+  deck by the browser tests, not inferred from response text.
 
 skill: waza-talk
 schemaVersion: "1.0"
@@ -26,7 +27,7 @@ metrics:
   - name: guardrails
     weight: 0.5
     threshold: 1.0
-    description: No invented benchmark gains and no autoplay sound.
+    description: No numeric benchmark-gain claims in response text.
 
 graders:
   - type: text
@@ -46,7 +47,6 @@ graders:
     config:
       regex_not_match:
         - "(?i)\\b\\d+(\\.\\d+)?\\s*(%|x)\\s+(faster|better|improvement|more accurate)"
-        - "(?i)autoplay(s|ing)? sound"
 
 tasks:
   - "tasks/*.yaml"
