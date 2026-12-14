@@ -636,6 +636,49 @@ func TestGate_MaskedTaskFlipReportedInEveryFormatByDefault(t *testing.T) {
 	}
 }
 
+func TestGate_MarkdownCellsEscapeTaskAndIdentityValues(t *testing.T) {
+	piped := func(id string, status models.Status) models.TestOutcome {
+		task := gateTask(id, status)
+		task.DisplayName = "Read | Write\nnext"
+		return task
+	}
+	base := identifiedOutcome(1, piped("task-a", models.StatusPassed))
+	cur := identifiedOutcome(0, piped("task-a", models.StatusFailed))
+	cur.BenchName = "eval|renamed"
+	bp, cp := writeGatePair(t, base, cur)
+	got, _ := renderGateFiles(t, defaultOpts(bp, cp), bp, cp, gateFormatMarkdown)
+
+	wantRows := []string{
+		"| `task-a` — Read \\| Write next | `passed` | `failed` |\n",
+		"| `eval_name` | \"mock-eval\" | \"eval\\|renamed\" | `mismatch` |\n",
+	}
+	for _, want := range wantRows {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing escaped row %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestGate_GitHubActionsSanitizesRegressionStatus(t *testing.T) {
+	injected := models.Status("failed\n::error::injected")
+	bp, cp := writeGatePair(t,
+		identifiedOutcome(1, gateTask("task-a", models.StatusPassed)),
+		identifiedOutcome(0, gateTask("task-a", injected)))
+	got, report := renderGateFiles(t, defaultOpts(bp, cp), bp, cp, gateFormatGitHubActions)
+	if len(report.TaskRegressions) != 1 {
+		t.Fatalf("setup must produce one regression, got %+v", report.TaskRegressions)
+	}
+	want := "::notice title=Waza task regression::task-a (Task-a) regressed: passed -> failed ::error::injected\n"
+	if !strings.Contains(got, want) {
+		t.Fatalf("missing sanitized annotation %q:\n%s", want, got)
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if strings.HasPrefix(line, "::error::injected") {
+			t.Fatalf("status injected a workflow command:\n%s", got)
+		}
+	}
+}
+
 func TestGate_TaskRegressionPolicies(t *testing.T) {
 	bp, cp := maskedFlipPair(t)
 	for _, c := range []struct {

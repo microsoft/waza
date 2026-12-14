@@ -800,8 +800,17 @@ func renderTaskRegressionsMarkdown(out io.Writer, r *GateReport) {
 	fprintln(out, "| Task | Baseline | Current |")
 	fprintln(out, "|---|---|---|")
 	for _, t := range r.TaskRegressions {
-		fprintf(out, "| `%s` — %s | `%s` | `%s` |\n", t.TestID, t.DisplayName, t.BaselineStatus, t.CurrentStatus)
+		fprintf(out, "| `%s` — %s | `%s` | `%s` |\n", mdTableCell(t.TestID), mdTableCell(t.DisplayName),
+			mdTableCell(string(t.BaselineStatus)), mdTableCell(string(t.CurrentStatus)))
 	}
+}
+
+// mdTableCell keeps a value inside one Markdown table cell: line breaks would
+// end the row and unescaped pipes would add columns (GFM requires `\|` even
+// inside code spans).
+func mdTableCell(s string) string {
+	s = sanitizeGHA(s)
+	return strings.ReplaceAll(s, "|", `\|`)
 }
 
 // renderComparabilityMarkdown prints nothing when every field matches.
@@ -815,7 +824,7 @@ func renderComparabilityMarkdown(out io.Writer, r *GateReport) {
 	fprintln(out, "|---|---|---|---|")
 	for _, f := range c.Fields {
 		fprintf(out, "| `%s` | %s | %s | `%s` |\n", f.Field,
-			formatIdentityValue(f.Baseline), formatIdentityValue(f.Current), f.Status)
+			mdTableCell(formatIdentityValue(f.Baseline)), mdTableCell(formatIdentityValue(f.Current)), f.Status)
 	}
 }
 
@@ -896,7 +905,8 @@ func renderTaskRegressionsGitHubActions(out io.Writer, r *GateReport) {
 	}
 	for _, t := range r.TaskRegressions {
 		fprintf(out, "::%s title=Waza task regression::%s (%s) regressed: %s -> %s\n",
-			level, sanitizeGHA(t.TestID), sanitizeGHA(t.DisplayName), t.BaselineStatus, t.CurrentStatus)
+			level, sanitizeGHA(t.TestID), sanitizeGHA(t.DisplayName),
+			sanitizeGHA(string(t.BaselineStatus)), sanitizeGHA(string(t.CurrentStatus)))
 	}
 }
 
