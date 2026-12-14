@@ -441,12 +441,16 @@ function parseOptions(args, command) {
     else if (command === 'stack' && key === '--parent-head') opts.parentHead = sha(next, '--parent-head');
     else if (command === 'stack' && key === '--parent-pr') opts.parentPr = integer(next, '--parent-pr', 1);
     else if (command === 'stack' && key === '--retarget-from') opts.retargetFrom = sha(next, '--retarget-from');
+    else if (command === 'stack' && key === '--retarget-head') opts.retargetHead = sha(next, '--retarget-head');
     else fail(`unknown option ${key}`);
   }
   if (!opts.repo || !opts.pr) fail('--repo and --pr are required');
   repoParts(opts.repo);
   if (command === 'evaluate' && opts.epoch === undefined) fail('--epoch is required for evaluate');
   if (opts.retargetFrom && !opts.parentPr) fail('--retarget-from requires --parent-pr');
+  if (Boolean(opts.retargetFrom) !== Boolean(opts.retargetHead)) {
+    fail('--retarget-from and --retarget-head must be given together');
+  }
   return opts;
 }
 
@@ -509,7 +513,9 @@ async function stackWalk(runGh, opts) {
     const defaultSha = ref.object?.sha;
     if (!defaultSha) fail('default branch SHA is unreadable');
     const currentComparison = compare(runGh, opts.repo, defaultSha, root.head.sha, 'retarget current');
-    const priorComparison = compare(runGh, opts.repo, opts.retargetFrom, root.head.sha, 'retarget source');
+    // Pin the reviewed pre-retarget change set (old parent...old child head) so a later push that
+    // drops child changes cannot remove them from both sides of the comparison.
+    const priorComparison = compare(runGh, opts.repo, opts.retargetFrom, opts.retargetHead, 'retarget source');
     const currentDiff = normalizedDiff(currentComparison);
     const priorDiff = normalizedDiff(priorComparison);
     if (currentDiff.issue || priorDiff.issue) {
@@ -587,8 +593,8 @@ async function evaluate(runGh, opts) {
       stack: [],
     }, opts);
   }
-  const rules = ghJson(runGh,
-    ['api', `repos/${opts.repo}/rules/branches/${encodeURIComponent(baseRef)}`], 'branch rules');
+  // The branch-rules endpoint is paginated; a later page can carry another required_status_checks rule.
+  const rules = pages(runGh, `repos/${opts.repo}/rules/branches/${encodeURIComponent(baseRef)}`, 'branch rules');
   const requirements = requiredCheckRequirements(rules);
   const strict = ruleStrict(rules);
   const base = ghJson(runGh,

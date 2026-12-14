@@ -327,7 +327,7 @@ node .github/scripts/merge-lane.cjs evaluate --repo OWNER/NAME --pr N --epoch E 
   [--reviewed-head SHA] [--review-evidence URL] \
   [--refreshes-used K] [--max-refreshes 2] [--hold-label LABEL]...
 node .github/scripts/merge-lane.cjs stack --repo OWNER/NAME --pr N \
-  [--parent-head SHA] [--parent-pr P] [--retarget-from SHA]
+  [--parent-head SHA] [--parent-pr P] [--retarget-from SHA --retarget-head SHA]
 ```
 
 `admit`, `refresh`, `merge-ready`, `merged` (when the base parent matches), and
@@ -343,7 +343,7 @@ worker must not refresh another pull request's work. Decisions are reconciled
 by rereading GitHub state, not by trusting a cached command result. The command
 replaces no worker state, never mutates GitHub, and treats missing required
 status rules, checks, reviews, ancestry, or branch data as unavailable.
-Required contexts are the union across every applicable ruleset's
+Required contexts are the union, across every page of the branch-rules response, of each applicable ruleset's
 `required_status_checks` rule, and the base must be up to date when any of them
 is strict. For each required context, the latest evidence is the check run or
 commit status with the highest GitHub id, so a newly queued rerun counts as
@@ -375,13 +375,15 @@ Only a verified native stack may target pushed parent branches. The
 `stack` command walks same-repository open pull requests whose `head.ref`
 matches the child's base, requires a unique parent, and rejects orphaned,
 ambiguous, moved, cyclic, or excessive chains. Parent PRs land bottom-up.
-After landing, post-retarget validation (`--retarget-from` with the required
-`--parent-pr`) first requires that the child now targets the default branch
+After landing, post-retarget validation (`--retarget-from` with the old parent
+head, `--retarget-head` with the child head recorded before the retarget, and the
+required `--parent-pr`) first requires that the child now targets the default branch
 (otherwise `not-retargeted`) and is a same-repository head (a fork head returns
 `retarget-not-native`, because a dependency-only chain is never validated as a
 native retarget). It then confirms that the parent landed on the
 default branch, and that
-the new default-base diff matches the pre-retarget child diff patch for patch,
+the new default-base diff of the current child head matches the pinned
+pre-retarget change set (old parent head to recorded child head) patch for patch,
 in both directions.
 Any difference, such as reintroduced parent hunks, child changes that
 disappeared, or upstream edits to a file

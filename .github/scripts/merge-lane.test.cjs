@@ -518,7 +518,8 @@ test('retarget validation compares content and reports parent changes', async ()
   routes[`repos/microsoft/waza/compare/${SHA.c}...${SHA.b}`] = { files: [childOnly] };
   routes[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] =
     { files: [change('shared.txt', '@@ -3,2 +3,3 @@\n a\n+child')] };
-  const args = ['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1', '--retarget-from', SHA.c];
+  const args = ['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1', '--retarget-from', SHA.c,
+    '--retarget-head', SHA.b];
   let output = (await main(args, { runGh: readOnlyGh(routes).runGh })).output;
   assert.equal(output.ok, true);
   assert.equal(output.reason, 'parent-landed');
@@ -542,6 +543,41 @@ test('retarget validation compares content and reports parent changes', async ()
     { runGh: readOnlyGh(routes).runGh }), /--retarget-from requires --parent-pr/);
 });
 
+test('retarget pins the pre-retarget child head so dropped child changes are detected', async () => {
+  const root = pull(2, 'child', SHA.b, 'main');
+  const routes = landedParentRoutes(stackRoutes(root));
+  routes['repos/microsoft/waza/git/ref/heads/main'] = { object: { sha: SHA.a } };
+  const kept = change('kept.txt', '@@ -1,2 +1,3 @@\n a\n+kept');
+  routes[`repos/microsoft/waza/compare/${SHA.c}...${SHA.d}`] =
+    { files: [kept, change('dropped.txt', '@@ -0,0 +1 @@\n+d', 'added')] };
+  routes[`repos/microsoft/waza/compare/${SHA.c}...${SHA.b}`] = { files: [kept] };
+  routes[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] = { files: [kept] };
+  const { output, exitCode } = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
+    '--retarget-from', SHA.c, '--retarget-head', SHA.d], { runGh: readOnlyGh(routes).runGh });
+  assert.equal(output.reason, 'retarget-diff-mismatch');
+  assert.deepEqual(output.missing, ['dropped.txt']);
+  assert.equal(exitCode, 2);
+  await assert.rejects(main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
+    '--retarget-from', SHA.c], { runGh: readOnlyGh(routes).runGh }), /must be given together/);
+});
+
+test('evaluate aggregates required-status rules from every page of branch rules', async () => {
+  const pageOne = [{ type: 'pull_request', parameters: {} }, { type: 'required_status_checks', parameters: {
+    strict_required_status_checks_policy: false, required_status_checks: [{ context: 'build' }] } }];
+  const pageTwo = [{ type: 'required_status_checks', parameters: {
+    strict_required_status_checks_policy: true, required_status_checks: [{ context: 'late' }] } }];
+  const routes = evaluationRoutes({ routes: { 'repos/microsoft/waza/rules/branches/main': [pageOne, pageTwo] } });
+  const fake = readOnlyGh(routes);
+  const { output } = await main(['evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2',
+    '--lane-pr', '1328', '--expected-head', SHA.b, '--expected-base', SHA.a, '--reviewed-head', SHA.b],
+  { runGh: fake.runGh });
+  assert.deepEqual(output.required, [{ context: 'build', state: 'success' }, { context: 'late', state: 'missing' }]);
+  assert.equal(output.strict, true);
+  assert.equal(output.decision, 'wait');
+  const rulesCall = fake.calls.find((args) => args.join(' ').includes('rules/branches'));
+  assert.ok(rulesCall.includes('--paginate') && rulesCall.includes('--slurp'), rulesCall.join(' '));
+});
+
 test('retarget blocks when the comparison file list reaches the API cap', async () => {
   const root = pull(2, 'child', SHA.b, 'main');
   const routes = stackRoutes(root);
@@ -551,7 +587,7 @@ test('retarget blocks when the comparison file list reaches the API cap', async 
   };
   routes[`repos/microsoft/waza/compare/${SHA.c}...${SHA.b}`] = { files: [] };
   const output = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
-    '--retarget-from', SHA.c], { runGh: readOnlyGh(routes).runGh });
+    '--retarget-from', SHA.c, '--retarget-head', SHA.b], { runGh: readOnlyGh(routes).runGh });
   assert.equal(output.output.reason, 'retarget-compare-incomplete');
   assert.equal(output.exitCode, 2);
 });
@@ -563,7 +599,7 @@ test('post-retarget validation rejects a child that still targets its open paren
   routes['repos/microsoft/waza/pulls/1'] = parent;
   const fake = readOnlyGh(routes);
   const { output, exitCode } = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
-    '--retarget-from', SHA.a], { runGh: fake.runGh });
+    '--retarget-from', SHA.a, '--retarget-head', SHA.b], { runGh: fake.runGh });
   assert.equal(output.ok, false);
   assert.equal(output.reason, 'not-retargeted');
   assert.equal(exitCode, 2);
@@ -574,7 +610,7 @@ test('post-retarget validation never succeeds for a fork-head dependency', async
   const fork = pull(3, 'fork', SHA.c, 'parent', 'octo/waza');
   const fake = readOnlyGh(stackRoutes(fork));
   const { output, exitCode } = await main(['stack', '--repo', 'microsoft/waza', '--pr', '3', '--parent-pr', '1',
-    '--retarget-from', SHA.a], { runGh: fake.runGh });
+    '--retarget-from', SHA.a, '--retarget-head', SHA.b], { runGh: fake.runGh });
   assert.equal(output.kind, 'dependency-only');
   assert.equal(output.ok, false);
   assert.equal(output.reason, 'retarget-not-native');
