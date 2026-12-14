@@ -1,10 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const screenshotDir = fileURLToPath(new URL('../../docs/images/', import.meta.url));
+const deployedSiteOrigin = 'https://microsoft.github.io';
 
 test('CI/CD guide renders readable symbols and preserves Next Steps navigation', async ({ page }) => {
   await page.goto('/waza/guides/ci-cd/');
@@ -82,41 +83,82 @@ function htmlFiles(directory: string): string[] {
   });
 }
 
-test('all built internal page routes, fragments and image assets resolve under the deployed base', async ({ page, request }) => {
+function hasSiteBase(pathname: string): boolean {
+  return pathname === '/waza' || pathname.startsWith('/waza/');
+}
+
+function previewTarget(href: string, previewOrigin: string): URL | undefined {
+  const url = new URL(href);
+  if (!['http:', 'https:'].includes(url.protocol)) return;
+  if (url.origin === previewOrigin) return url;
+  if (url.origin !== deployedSiteOrigin || !hasSiteBase(url.pathname)) return;
+  return new URL(url.pathname + url.search + url.hash, previewOrigin);
+}
+
+async function linkFailure(request: APIRequestContext, url: URL): Promise<string | undefined> {
+  const response = await request.get(url.href, { maxRedirects: 0 });
+  if (response.status() !== 200) return `HTTP ${response.status()}`;
+  if (url.hash && !(await response.text()).includes(`id="${decodeURIComponent(url.hash.slice(1))}"`)) {
+    return 'missing fragment';
+  }
+}
+
+test('canonical Waza URLs are checked against the built preview, without following unrelated URLs', async ({ request, baseURL }) => {
+  const previewOrigin = new URL('/waza/', baseURL).origin;
+  const target = (href: string) => previewTarget(href, previewOrigin);
+  const stable = target('https://microsoft.github.io/waza/overview/?source=docs#what-can-waza-do');
+  const stale = target('https://microsoft.github.io/waza/overview/#unpublished-heading');
+  if (!stable || !stale) throw new Error('canonical Waza URLs must be checked');
+  expect(stable.href).toBe(`${previewOrigin}/waza/overview/?source=docs#what-can-waza-do`);
+  expect(await linkFailure(request, stable)).toBeUndefined();
+  expect(await linkFailure(request, stale)).toBe('missing fragment');
+  expect(target('https://microsoft.github.io/waza-preview/')).toBeUndefined();
+  expect(target('https://microsoft.github.io.example/waza/')).toBeUndefined();
+  expect(target(`${previewOrigin}/reference/cli/`)?.pathname).toBe('/reference/cli/');
+});
+
+test('all built internal page routes, fragments and image assets resolve under the deployed base', async ({ page, request, baseURL }) => {
   test.setTimeout(120_000);
-  const links = new Map<string, string>();
-  const images = new Set<string>();
+  const previewOrigin = new URL('/waza/', baseURL).origin;
+  await page.route(/^https?:/, (route) =>
+    new URL(route.request().url()).origin === previewOrigin ? route.continue() : route.abort());
+  const links = new Map<string, { url: URL; source: string }>();
+  const images = new Map<string, URL>();
   const failures: string[] = [];
-  for (const file of htmlFiles(dist)) {
-    const route = `/waza/${relative(dist, file).replace(/index\.html$/, '')}`;
+  const files = htmlFiles(dist);
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files) {
+    const route = `/waza/${relative(dist, file).split(sep).join('/').replace(/index\.html$/, '')}`;
     const response = await page.goto(route);
     expect(response?.status(), route).toBe(200);
+    expect(new URL(page.url()).origin, route).toBe(previewOrigin);
     const targets = await page.locator('html').evaluate((document) => ({
       links: [...document.querySelectorAll<HTMLAnchorElement>('a[href]')].map((a) => a.href),
       images: [...document.querySelectorAll<HTMLImageElement>('img[src]')].map((img) => img.src),
     }));
-    for (const target of targets.links) {
-      const url = new URL(target);
-      if (url.origin !== new URL(page.url()).origin) continue;
-      if (!/^\/waza(?:\/|$)/.test(url.pathname)) failures.push(`${route}: missing base in ${target}`);
-      links.set(url.pathname + url.hash, route);
-    }
-    for (const target of targets.images) {
-      const url = new URL(target);
-      if (url.origin === new URL(page.url()).origin) images.add(url.pathname);
-    }
-  }
-  for (const [target, source] of links) {
-    const url = new URL(target, 'http://localhost:4321');
-    const response = await request.get(url.pathname);
-    if (response.status() !== 200) failures.push(`${source} -> ${target}: HTTP ${response.status()}`);
-    if (url.hash) {
-      const id = decodeURIComponent(url.hash.slice(1));
-      if (!(await response.text()).includes(`id="${id}"`)) failures.push(`${source} -> ${target}: missing fragment`);
+    for (const [kind, hrefs] of [['link', targets.links], ['image', targets.images]] as const) {
+      for (const href of hrefs) {
+        const url = previewTarget(href, previewOrigin);
+        if (!url) continue;
+        if (!hasSiteBase(url.pathname)) {
+          failures.push(`${route}: missing base in ${href}`);
+        } else if (kind === 'link') {
+          if (!links.has(url.href)) links.set(url.href, { url, source: route });
+        } else {
+          url.hash = '';
+          images.set(url.href, url);
+        }
+      }
     }
   }
-  for (const image of images) expect((await request.get(image)).status(), image).toBe(200);
-  console.log(`Checked ${htmlFiles(dist).length} built pages, ${links.size} distinct internal route/fragments and ${images.size} local images.`);
+  for (const { url, source } of links.values()) {
+    const failure = await linkFailure(request, url);
+    if (failure) failures.push(`${source} -> ${url.pathname}${url.search}${url.hash}: ${failure}`);
+  }
+  for (const image of images.values()) {
+    expect((await request.get(image.href, { maxRedirects: 0 })).status(), image.pathname).toBe(200);
+  }
+  console.log(`Checked ${files.length} built pages, ${links.size} distinct internal route/fragments and ${images.size} local images.`);
   expect(failures).toEqual([]);
 });
 
