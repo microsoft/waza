@@ -643,8 +643,8 @@ func TestDiagnosticDrainsInFlightEventObserverBeforeReturning(t *testing.T) {
 	go func() { _, err := e.Execute(context.Background(), req); done <- err }()
 	<-entered
 	select {
-	case _ = <-done:
-		t.Fatal("execution returned before observer completed")
+	case err := <-done:
+		t.Fatalf("execution returned before observer completed: %v", err)
 	case <-time.After(20 * time.Millisecond):
 	}
 	unblock()

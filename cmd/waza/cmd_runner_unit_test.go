@@ -515,8 +515,8 @@ func TestRunnerUnitInputCancellationAndFailures(t *testing.T) {
 					cancel()
 					synctest.Wait()
 					select {
-					case _ = <-done:
-						t.Fatal("command return left the supplied read unjoined")
+					case err := <-done:
+						t.Fatalf("command return left the supplied read unjoined: %v", err)
 					default:
 					}
 					close(reader.release)

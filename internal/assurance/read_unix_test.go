@@ -30,7 +30,9 @@ func TestReadDocumentRejectsFIFOWithoutWaitingForWriter(t *testing.T) {
 	case <-time.After(time.Second):
 		fd, err := unix.Open(name, unix.O_RDWR|unix.O_NONBLOCK, 0)
 		require.NoError(t, err)
-		_ = <-done
+		if err := <-done; err != nil {
+			t.Logf("unblocked FIFO reader returned an error: %v", err)
+		}
 		require.NoError(t, unix.Close(fd))
 		t.Fatal("document reader waited for a FIFO writer")
 	}
