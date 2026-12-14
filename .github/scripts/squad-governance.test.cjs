@@ -902,11 +902,33 @@ test('dispatch, model and deadlock policy reject stale fan-out, Scribe and lock 
 
   const cacheContractFiles = [
     '.squad/model-policy.md',
-    '.github/copilot-instructions.md',
-    'AGENTS.md',
     '.github/agents/squad.agent.md',
     '.squad/templates/squad.agent.md.template',
   ];
+  const directWorkRule = prose(
+    'Implement work directly: do not invoke the Squad agent or role-play Squad\n'
+    + 'charters. Use at most one general-purpose subagent, with a stated goal, success\n'
+    + 'criteria, exact files, and a 30-minute budget (45 minutes maximum); if it has not\n'
+    + 'handed off by 45 minutes, take over and never reuse it. Every PR gets exactly one\n'
+    + 'independent agent-run code review from a different model family than the author,\n'
+    + 'in addition to any reviews the repository ruleset requires (Copilot pull request\n'
+    + 'review does not count as that review): a MAI-authored PR gets a `gpt-6*`\n'
+    + 'reviewer, a Fusion-authored PR gets `mai-code-2`, and any other author gets\n'
+    + 'Fusion (`hydrafusion`), then `mai-code-2`. Never use the author\'s model,\n'
+    + 'and record the author and reviewer models in the PR.');
+  const assertDirectWorkRule = (text, file) => {
+    const source = prose(text);
+    assert.ok(source.includes(directWorkRule), `${file}: missing direct-work and single-review rule`);
+    assert.doesNotMatch(source, /--agent squad|For Squad delegation|availability probe/i, file);
+  };
+  for (const file of ['AGENTS.md', '.github/copilot-instructions.md'])
+    assertDirectWorkRule(read(file), file);
+  assert.throws(() => assertDirectWorkRule(
+    read('AGENTS.md').replace('Every PR gets exactly one', 'Every PR gets at least one'),
+    'AGENTS.md'), assert.AssertionError);
+  assert.throws(() => assertDirectWorkRule(
+    `${read('AGENTS.md')}\nUse \`--agent squad --model hydrafusion\` for Squad delegation.`,
+    'AGENTS.md'), assert.AssertionError);
   const assertHydraCacheContract = (text) => {
     const source = prose(text);
     assert.doesNotMatch(source,

@@ -17,12 +17,19 @@ See [Meet the Squad](meet-the-squad.md) for current owners, the pinned Squad
 tooling, and upgrade/verification procedures. `.squad/team.md` and
 `.squad/routing.md` define the active team; `.squad/governance.md` defines bounded
 collaboration and independent review. Persisted Fusion/MAI role assignments live
-in `.squad/config.json`, with code-review and fallback rules in
-`.squad/model-policy.md`. For Squad delegation, one explicit `hydrafusion`
-availability probe is allowed per session/host; cache only confirmed rejection
-of that exact ID, then use explicit `mai-code-2` for later delegation in that
-session/host; do not probe `hydrafusion` again there. Clear on session/host change. Do not retry unrelated task, tool,
-permission, test, or execution errors. Historical model directives are superseded.
+in `.squad/config.json`.
+
+Implement work directly: do not invoke the Squad agent or role-play Squad
+charters. Use at most one general-purpose subagent, with a stated goal, success
+criteria, exact files, and a 30-minute budget (45 minutes maximum); if it has not
+handed off by 45 minutes, take over and never reuse it. Every PR gets exactly one
+independent agent-run code review from a different model family than the author,
+in addition to any reviews the repository ruleset requires (Copilot pull request
+review does not count as that review): a MAI-authored PR gets a `gpt-6*`
+reviewer, a Fusion-authored PR gets `mai-code-2`, and any other author gets
+Fusion (`hydrafusion`), then `mai-code-2`. Never use the author's model, and record the author and reviewer models in the PR. Do not
+retry unrelated task, tool, permission, test, or execution errors. Historical
+model directives are superseded.
 
 ## Project Tracking
 
