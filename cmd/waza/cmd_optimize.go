@@ -128,6 +128,7 @@ func runOptimize(cmd *cobra.Command, specPath string, opts *optimizeRunOptions) 
 	pin, err := pinOptimizeSuite(optimizer.SuiteOptions{
 		SpecPath:          specPath,
 		ContextDir:        opts.contextDir,
+		WorkspaceRoot:     workspaceRoot,
 		Target:            target,
 		OptimizationTags:  opts.optimizationTags,
 		QualificationTags: opts.qualificationTags,

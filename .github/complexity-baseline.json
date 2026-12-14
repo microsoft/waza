@@ -3083,11 +3083,6 @@
     },
     {
       "file": "internal/optimizer/evaluator.go",
-      "function": "(*HarnessEvaluator).Evaluate",
-      "complexity": 16
-    },
-    {
-      "file": "internal/optimizer/evaluator.go",
       "function": "(*HarnessEvaluator).run",
       "complexity": 21
     },

@@ -101,6 +101,139 @@ func TestHarnessEndToEndAccepted(t *testing.T) {
 	}
 }
 
+func TestHarnessRejectsWorkspaceAncestorInstructionDrift(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(t *testing.T, root string)
+	}{
+		{
+			name: "edited AGENTS",
+			mutate: func(t *testing.T, root string) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("rule v2"), 0o600))
+			},
+		},
+		{
+			name: "added copilot instructions",
+			mutate: func(t *testing.T, root string) {
+				t.Helper()
+				githubDir := filepath.Join(root, ".github")
+				require.NoError(t, os.MkdirAll(githubDir, 0o755))
+				require.NoError(t, os.WriteFile(
+					filepath.Join(githubDir, "copilot-instructions.md"),
+					[]byte("new rule"),
+					0o600,
+				))
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			suite := filepath.Join(parent, "suite")
+			require.NoError(t, os.CopyFS(suite, os.DirFS(exampleDir)))
+			workspaceRoot := filepath.Join(parent, "workspaces")
+			require.NoError(t, os.Mkdir(workspaceRoot, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(parent, "AGENTS.md"), []byte("rule v1"), 0o600))
+
+			pin, err := PinSuite(SuiteOptions{
+				SpecPath:          filepath.Join(suite, "eval.yaml"),
+				WorkspaceRoot:     workspaceRoot,
+				Target:            TargetContextOverlay,
+				OptimizationTags:  []string{"optimization"},
+				QualificationTags: []string{"qualification"},
+			})
+			require.NoError(t, err)
+			require.NoError(t, pin.Verify(nil))
+
+			tc.mutate(t, parent)
+			require.ErrorContains(t, pin.Verify(nil), "workspace ancestor instructions changed")
+
+			factoryCalled := false
+			h := HarnessEvaluator{
+				Pin:           pin,
+				Target:        TargetContextOverlay,
+				WorkspaceRoot: workspaceRoot,
+				OutputDir:     filepath.Join(parent, "out"),
+				EngineFactory: func(models.Config) (execution.AgentEngine, error) {
+					factoryCalled = true
+					return execution.NewMockEngine("mock"), nil
+				},
+			}
+			ev := h.Evaluate(t.Context(), EvaluateRequest{Split: pin.Optimization})
+			require.Equal(t, CategorySuiteChanged, ev.State)
+			require.False(t, factoryCalled)
+		})
+	}
+}
+
+func TestHarnessRejectsClearedWorkspaceRoot(t *testing.T) {
+	suite := copySuite(t)
+	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+	require.NoError(t, os.Mkdir(workspaceRoot, 0o755))
+	pin, err := PinSuite(SuiteOptions{
+		SpecPath:          filepath.Join(suite, "eval.yaml"),
+		WorkspaceRoot:     workspaceRoot,
+		Target:            TargetContextOverlay,
+		OptimizationTags:  []string{"optimization"},
+		QualificationTags: []string{"qualification"},
+	})
+	require.NoError(t, err)
+
+	factoryCalled := false
+	h := HarnessEvaluator{
+		Pin:       pin,
+		Target:    TargetContextOverlay,
+		OutputDir: filepath.Join(t.TempDir(), "out"),
+		EngineFactory: func(models.Config) (execution.AgentEngine, error) {
+			factoryCalled = true
+			return execution.NewMockEngine("mock"), nil
+		},
+	}
+	ev := h.Evaluate(t.Context(), EvaluateRequest{Split: pin.Optimization})
+	require.Equal(t, CategorySuiteChanged, ev.State)
+	require.Contains(t, ev.Error, "workspace root changed")
+	require.False(t, factoryCalled)
+}
+
+func TestHarnessReportSchemaAcceptsWorkspaceRoot(t *testing.T) {
+	suite := copySuite(t)
+	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+	require.NoError(t, os.Mkdir(workspaceRoot, 0o755))
+	pin, err := PinSuite(SuiteOptions{
+		SpecPath:          filepath.Join(suite, "eval.yaml"),
+		WorkspaceRoot:     workspaceRoot,
+		Target:            TargetContextOverlay,
+		OptimizationTags:  []string{"optimization"},
+		QualificationTags: []string{"qualification"},
+		WazaVersion:       "test",
+	})
+	require.NoError(t, err)
+	seed, err := LoadSeed(filepath.Join(suite, "seed"), TargetContextOverlay)
+	require.NoError(t, err)
+	out := filepath.Join(t.TempDir(), "out")
+	cfg := Config{
+		Adapter:   NewFakeAdapter(),
+		Pin:       pin,
+		Target:    TargetContextOverlay,
+		Seed:      seed,
+		OutputDir: out,
+		Evaluator: &HarnessEvaluator{
+			Pin:           pin,
+			Target:        TargetContextOverlay,
+			EngineFactory: mockFactory,
+			OutputDir:     out,
+			WazaVersion:   "test",
+			WorkspaceRoot: workspaceRoot,
+		},
+	}
+
+	_, err = Run(t.Context(), cfg)
+	require.NoError(t, err)
+	validateReportSchema(t, out)
+}
+
 // mutatingAdapter edits a task file before proposing, simulating a suite
 // change during a run.
 type mutatingAdapter struct {

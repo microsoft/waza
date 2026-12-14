@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,56 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestCopilotShutdownStopFailurePreservesWorkspaceAndReleasesRoot(t *testing.T) {
+	stopFailure := errors.New("client stop failed")
+	client := &startupBarrierClient{stopError: stopFailure}
+	root := filepath.Join(t.TempDir(), "workspaces")
+	engine := &CopilotEngine{
+		ownsClient:    true,
+		client:        client,
+		workspaceRoot: root,
+	}
+	workspace, _, err := engine.setupWorkspace(t.Context(), nil, nil)
+	require.NoError(t, err)
+	sentinel := filepath.Join(workspace, "sentinel.txt")
+	require.NoError(t, os.WriteFile(sentinel, []byte("keep"), 0o600))
+
+	err = engine.Shutdown(t.Context())
+	require.ErrorIs(t, err, stopFailure)
+	require.DirExists(t, workspace)
+	require.FileExists(t, sentinel)
+
+	engine.workspacesMu.Lock()
+	workspaceCount := len(engine.workspaces)
+	engine.workspacesMu.Unlock()
+	require.Zero(t, workspaceCount)
+
+	engine.workspaceParents.mu.Lock()
+	poolClosed := engine.workspaceParents.closed
+	parents := make([]*ownedWorkspaceParent, 0, len(engine.workspaceParents.parents)+len(engine.workspaceParents.retired))
+	for _, parent := range engine.workspaceParents.parents {
+		parents = append(parents, parent)
+	}
+	parents = append(parents, engine.workspaceParents.retired...)
+	engine.workspaceParents.mu.Unlock()
+	require.True(t, poolClosed)
+	require.NotEmpty(t, parents)
+	for _, parent := range parents {
+		parent.refMu.Lock()
+		refs := parent.refs
+		parent.refMu.Unlock()
+		parent.mu.RLock()
+		parentRoot := parent.root
+		parent.mu.RUnlock()
+		require.Zero(t, refs)
+		require.Nil(t, parentRoot)
+	}
+
+	moved := root + "-moved"
+	t.Cleanup(func() { _ = os.RemoveAll(moved) })
+	require.NoError(t, os.Rename(root, moved))
+}
 
 func canonicalTestPath(t *testing.T, path string) string {
 	t.Helper()

@@ -2,6 +2,9 @@ package orchestration
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +17,34 @@ import (
 	"github.com/microsoft/waza/internal/models"
 	"gopkg.in/yaml.v3"
 )
+
+// WorkspaceAncestorInstructionsDigest fingerprints instruction files that an
+// agent can discover above a custom workspace root.
+func WorkspaceAncestorInstructionsDigest(workspaceRoot string) (string, error) {
+	if strings.TrimSpace(workspaceRoot) == "" {
+		return "", nil
+	}
+	files, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+	if err != nil {
+		return "", err
+	}
+
+	hash := sha256.New()
+	_, _ = hash.Write([]byte("workspace-ancestor-instructions-v1"))
+	_ = binary.Write(hash, binary.BigEndian, uint64(len(files)))
+	for _, file := range files {
+		writeWorkspaceInstructionDigestField(hash, []byte(file.Role))
+		writeWorkspaceInstructionDigestField(hash, []byte(file.Path))
+		writeWorkspaceInstructionDigestField(hash, file.Content)
+	}
+	sum := hash.Sum(nil)
+	return "sha256:" + hex.EncodeToString(sum), nil
+}
+
+func writeWorkspaceInstructionDigestField(hash interface{ Write([]byte) (int, error) }, value []byte) {
+	_ = binary.Write(hash, binary.BigEndian, uint64(len(value)))
+	_, _ = hash.Write(value)
+}
 
 func taskUsesDynamicCopilotModel(spec *models.EvalSpec, tc *models.TestCase) bool {
 	if spec.Config.EngineType != "copilot-sdk" {

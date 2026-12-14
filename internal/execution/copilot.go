@@ -1459,7 +1459,30 @@ func (e *CopilotEngine) doShutdown(ctx context.Context) (result error) {
 	// docs/design/135-improve-concurrency.md (R2).
 	if e.ownsClient {
 		if err := currentClient.Stop(); err != nil {
-			return fmt.Errorf("failed to stop client: %w", err)
+			e.commandMocksMu.Lock()
+			commandMockSessions := e.commandMockSessions
+			e.commandMockSessions = make(map[string]*commandmock.Session)
+			e.commandMocksMu.Unlock()
+			for _, commandSession := range commandMockSessions {
+				if _, closeErr := commandSession.Close(); closeErr != nil {
+					slog.Warn("failed to close command-mock task session", "error", closeErr)
+				}
+			}
+
+			e.workspacesMu.Lock()
+			workspaces := e.workspaces
+			e.workspaces = nil
+			e.gitResources = nil
+			e.workspacesMu.Unlock()
+			preserveErrs := make([]error, 0, len(workspaces))
+			for _, workspace := range workspaces {
+				if preserveErr := workspace.Preserve(); preserveErr != nil {
+					preserveErrs = append(preserveErrs, fmt.Errorf("preserving workspace %q: %w", workspace.Path(), preserveErr))
+				}
+			}
+			errs := []error{fmt.Errorf("failed to stop client: %w", err)}
+			errs = append(errs, preserveErrs...)
+			return errors.Join(errs...)
 		}
 	}
 	e.commandMocksMu.Lock()
