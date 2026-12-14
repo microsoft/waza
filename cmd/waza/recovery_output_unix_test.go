@@ -201,9 +201,7 @@ func testRecoveryCommandMockDelayCancellationWithFullStderr(t *testing.T, poll f
 					cancel()
 					select {
 					case err := <-done:
-						if err != nil {
-							t.Logf("child cleanup returned an error: %v", err)
-						}
+						logCleanupError(t, "child cleanup", err)
 					case <-time.After(3 * time.Second):
 						t.Error("child cleanup did not join within its bound")
 					}
@@ -415,9 +413,7 @@ func TestRecoveryCommandMockPassThroughOutput(t *testing.T) {
 			t.Cleanup(func() {
 				if !waited {
 					cancel()
-					if err := <-done; err != nil {
-						t.Logf("pass-through child cleanup returned an error: %v", err)
-					}
+					logCleanupError(t, "pass-through child cleanup", <-done)
 				}
 			})
 			var pid int
@@ -621,9 +617,7 @@ func TestRecoveryCommandMockOutput(t *testing.T) {
 				t.Cleanup(func() {
 					if !waited {
 						cancel()
-						if err := <-done; err != nil {
-							t.Logf("output child cleanup returned an error: %v", err)
-						}
+						logCleanupError(t, "output child cleanup", <-done)
 					}
 				})
 				require.NoError(t, output.SetReadDeadline(time.Now().Add(10*time.Second)))
@@ -702,5 +696,13 @@ func TestRecoveryCommandMockOutput(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// logCleanupError records a joined child's error without changing the test outcome.
+func logCleanupError(t *testing.T, label string, err error) {
+	t.Helper()
+	if err != nil {
+		t.Logf("%s returned an error: %v", label, err)
 	}
 }
