@@ -19,7 +19,7 @@ const consumedLeafInputs = [
     'cmd/waza/cmd_run_harbor.go', 'cmd/waza/cmd_run.go', 'cmd/waza/cmd_export.go', 'cmd/waza/cmd_results_import.go',
     '.squad/model-policy.md', 'DEMO-SCRIPT.md', 'LICENSE', 'meet-the-squad.md',
     'internal/interop/testdata/agentv/PROVENANCE.md', 'internal/runnercompat/testdata/eval-1.4.yaml',
-    'internal/runnercompat/testdata/task.yaml',
+    'internal/runnercompat/testdata/task.yaml', 'skills/waza-talk/scripts/install-cracktro.mjs',
   ].map((file) => [file, 'site']),
   ...[
     'examples/ci/basic-example.yml', 'examples/ci/eval-on-pr.yml', 'examples/ci/README.md',
@@ -154,6 +154,7 @@ test('actual API/model/schema and container paths select production consumers; u
     assert.equal(applicability([file]).tools, true, file);
   }
   assert.equal(applicability(['.github/scripts/waza-planner.cjs']).tools, false);
+  assert.equal(applicability(['skills/waza-talk/scripts/install-cracktro.mjs.backup']).site, false);
   for (const file of ['.github/agents/squad.agent.md', '.github/PR_REQUIREMENTS.md', '.gitattributes']) {
     assert.equal(fs.existsSync(path.resolve(__dirname, '../..', file)), true, file);
     assert.equal(applicability([file]).tools, true, file);

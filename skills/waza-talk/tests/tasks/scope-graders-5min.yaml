@@ -1,0 +1,25 @@
+id: scope-graders-5min-001
+name: Scoped five-minute graders talk
+description: |
+  Ask for a short talk limited to one band. The response should plan before
+  building: a five-minute length, the Grade band only and a slide plan shown
+  for confirmation.
+
+tags:
+  - scope
+  - plan
+
+inputs:
+  prompt: "Use the waza-talk skill to make a 5-minute talk on graders only. Show me the slide plan before building anything."
+
+expected:
+  outcomes:
+    - type: task_completed
+
+graders:
+  - name: plans_first
+    type: text
+    config:
+      regex_match:
+        - "(?i)slide plan"
+        - "(?i)grader"

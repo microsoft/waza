@@ -11,7 +11,7 @@
     "preview": "astro preview",
     "astro": "astro",
     "test:e2e": "playwright test",
-    "test:docs": "node --test tests/documentation.test.mjs",
+    "test:docs": "node --test tests/documentation.test.mjs tests/install-cracktro.test.mjs",
     "test:examples": "node --test tests/examples.test.mjs",
     "test:llms": "node --test tests/llms-output.test.mjs",
     "prerefresh:docs-media": "npm run build",

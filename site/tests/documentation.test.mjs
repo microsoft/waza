@@ -503,7 +503,7 @@ function assertSiteDiscovery(workflow, inputs) {
   assert.match(build, /run: cd site && npm run build/);
   const scripts = JSON.parse(read('site/package.json')).scripts;
   assert.equal(scripts.prebuild, 'npm run test:docs');
-  assert.equal(scripts['test:docs'], 'node --test tests/documentation.test.mjs');
+  assert.equal(scripts['test:docs'], 'node --test tests/documentation.test.mjs tests/install-cracktro.test.mjs');
 }
 
 test('every catalog, release, homepage, Docker and dashboard media input enables PR site checks and the main push workflow', () => {
@@ -525,6 +525,21 @@ test('release manifest discovery rejects omission from either production selecto
     ]) {
       const message = `${lineEnding}: ${selector}`;
       const mutated = replaceWorkflowText(workflow, line, '', `${message} mutation must remove the actual selector`);
+      assert.throws(() => assertSiteDiscovery(mutated, [input]), diagnostic, message);
+    }
+  }
+});
+
+test('talk installer changes select their regression suite and selector omissions fail closed', () => {
+  const input = 'skills/waza-talk/scripts/install-cracktro.mjs';
+  for (const [lineEnding, workflow] of lineEndingVariants(read('.github/workflows/site-ci.yml'))) {
+    assertSiteDiscovery(workflow, [input]);
+    for (const [selector, line, diagnostic] of [
+      ['PR site filter', `              - '${input}'\n`, /PR site filter excludes documentation input/],
+      ['main push', `      - '${input}'\n`, /main push gate excludes documentation input/],
+    ]) {
+      const message = `${lineEnding}: ${selector}`;
+      const mutated = replaceWorkflowText(workflow, line, '', `${message} must remove the actual selector`);
       assert.throws(() => assertSiteDiscovery(mutated, [input]), diagnostic, message);
     }
   }
