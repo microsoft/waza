@@ -15,7 +15,7 @@ The mock config below checks harness wiring only, not agent quality.
 ## Prerequisites
 
 - **waza** installed (see [Installation](../README.md#installation))
-- **Go 1.26+** (if building from source)
+- **Go 1.27.4+** (if building from source)
 - A text editor for SKILL.md and eval configuration
 
 ## Two Workflows: Project vs Standalone

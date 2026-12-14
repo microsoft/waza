@@ -69,8 +69,9 @@ This is an ordinary `pull_request` workflow with `contents: read` (the carry-for
 jobs add only `actions: read` and `pull-requests: read`), not
 `pull_request_target` or release/dispatch workflows. The existing `Lint`,
 `ubuntu-latest`, and `windows-latest` jobs, five native Linux shards, exhaustive
-test-selection/coverage verification, and pinned lint-schema checks remain
-required; enabling triggers is not evidence that native tests passed.
+test-selection/coverage verification, and exact-version-gated embedded-schema
+lint checks remain required; enabling triggers is not evidence that native tests
+passed.
 
 After integrating a trigger fix into a stack, inspect actual runs on each final
 PR head following a qualifying PR event. Existing runs are not retroactively
@@ -96,12 +97,14 @@ contract; workflow behavior, schema, and artifact details are documented in
 
 ### Full-tree lint and shrinking complexity debt
 
-`bash .github/scripts/lint.sh` validates the checksum-pinned v2.10.1 schema,
-checks the complexity ratchet, and runs every enabled linter without revision
-filters or diagnostic caps on the Linux/amd64 and Windows/amd64 build targets.
-This is cross-target analysis, not native runtime testing. Set `RUNNER_TEMP` to
-an existing scratch directory before invoking it locally. Other linter findings
-are never admitted by the complexity baseline.
+`bash .github/scripts/lint.sh` requires the exact v2.16.0 binary to validate
+the configuration with its embedded schema, checks the complexity ratchet, and
+runs every enabled linter without revision filters or diagnostic caps on the
+Linux/amd64 and Windows/amd64 build targets. This is cross-target analysis, not
+native runtime testing. Set `RUNNER_TEMP` to an existing scratch directory
+before invoking it locally. Other linter findings are never admitted by the
+complexity baseline. golangci-lint upgrades update the workflow version and the
+script version check together; there is no separate schema pin.
 
 Before measurement or lint execution, configuration admission requires the
 exact approved enabled-linter and formatter sets, linter settings, test scope,
@@ -109,8 +112,8 @@ and uncapped reporting settings. Ordering within these sets is immaterial.
 Missing, extra, or duplicate members, exclusions, alternate defaults/disable
 fields, unknown fields, YAML aliases/merges, and multiple documents fail closed.
 Changing `.golangci.yml` therefore also requires reviewing its independent
-coverage contract in `internal/lintbaseline/config.go`; schema validity alone
-does not prove full-tree coverage.
+coverage contract in `internal/lintbaseline/config.go`; embedded-schema
+validity alone does not prove full-tree coverage.
 
 The native package receipt reader preserves GitHub's canonical `cancelled`
 conclusion; its one literal-scoped spelling exception does not admit other
@@ -121,7 +124,7 @@ after reporting and workspace cleanup succeed.
 the raw backlog and is not a substitute for exact baseline admission.
 
 The baseline at `.github/complexity-baseline.json` uses the exact
-`github.com/fzipp/gocyclo` v0.6.0 algorithm embedded in golangci-lint v2.10.1.
+`github.com/fzipp/gocyclo` v0.6.0 algorithm embedded in golangci-lint v2.16.0.
 The existing `min-complexity: 15` setting reports **strictly greater than 15**,
 not 15 itself. Identities are repository-relative file plus the upstream
 receiver/function name, never line numbers. Generic receiver type arguments

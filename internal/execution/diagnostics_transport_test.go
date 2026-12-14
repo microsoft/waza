@@ -369,8 +369,8 @@ func TestDiagnosticNativeTransportConcurrentLifetimeDrain(t *testing.T) {
 	}
 	require.Zero(t, server.count("session.delete", ids["A"]))
 	select {
-	case <-shutdown:
-		t.Fatal("shutdown completed before native deferred disconnect")
+	case err := <-shutdown:
+		t.Fatalf("shutdown completed before native deferred disconnect: %v", err)
 	case <-time.After(30 * time.Millisecond):
 	}
 	unblock()
