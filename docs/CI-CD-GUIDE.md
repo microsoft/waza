@@ -14,6 +14,11 @@ Running waza evaluations in CI/CD allows you to:
 
 ## Waza repository native checks and stacked PRs
 
+Changes larger than the 400-line default PR size ship as stacked layers; see
+[PR size and stacking](../AGENTS.md#pr-size-and-stacking). The non-required
+`pr-size.yml` workflow reports each PR's counted size and its `stack: N/M` or
+`size:large` marker.
+
 Waza's single `go-ci.yml` workflow runs on pull requests targeting any base
 branch, including feature branches used by stacked PRs. It retains the
 `opened`, `synchronize`, and `reopened` activity types plus `edited`, without PR

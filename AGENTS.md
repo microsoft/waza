@@ -361,6 +361,27 @@ admission and shrink-only baseline maintenance are documented in
 When upgrading golangci-lint, update the workflow version and the script's
 version check together; there is no separate schema pin.
 
+### PR size and stacking
+
+The default PR size is **400 changed lines or fewer** (additions plus
+deletions). Generated files (gh-aw `*.lock.yml`, `web/dist/`), dependency
+lockfiles (`package-lock.json`, `go.sum` and similar) and golden/fixture data
+(`testdata/`, `fixtures/`, `golden/`, `*.golden`) are excluded; a rename counts
+unless both paths are excluded. Larger work ships as a stack of layers, each
+independently reviewable and passing CI:
+
+1. Branch layer N from layer N-1's pushed branch and target that parent branch
+   (layer 1 targets `main`). Add a `stack: N/M` line to each PR body and link
+   the other layers.
+2. Land bottom-up. After a lower layer merges, retarget the next layer to the
+   new base and refresh it by merging that base normally; never rebase or
+   force-push pushed history.
+
+Work that genuinely cannot be split instead carries a `size:large: <reason>`
+line. The non-required `PR size` workflow (`.github/scripts/pr-size.cjs`)
+applies these rules and fails, with guidance, above the limit when neither
+marker is present; markers inside HTML comments or code fences do not count.
+
 ## Releasing
 
 [docs/RELEASE.md](docs/RELEASE.md) is the authoritative release procedure.
