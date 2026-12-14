@@ -17,7 +17,13 @@ on:
 permissions: {}
 
 concurrency:
-  group: waza-decide-${{ inputs.issue_number || github.event.issue.number }}
+  # Only candidate commands share the per-issue lane; other comments get their own run group so
+  # ordinary conversation can never replace a pending attestation.
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch' ||
+         (github.event.comment.user.login == 'spboyer' && startsWith(github.event.comment.body, '/decide ')))
+        && format('waza-decide-{0}', inputs.issue_number || github.event.issue.number)
+        || format('waza-decide-run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:

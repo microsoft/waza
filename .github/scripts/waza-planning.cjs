@@ -253,15 +253,20 @@ async function decide(github, context, enabled, expectedHash) {
   if (brief.comment.user?.login !== 'github-actions[bot]') throw new Error('The Actions token cannot append to a legacy human-owned brief.');
   if (!enabled) return `Cutover disabled: would record ${commandKind(parsed)} for ${brief.id} revision ${brief.rev}.`;
   const choice = parsed[1] || `${parsed[2]}: ${bodyText(parsed[3], 500)}`;
-  await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id,
-    body: `${brief.comment.body}\n\n**Decision record:** ${choice}\n\nSource: Human-attested [command](${comment.html_url}) at ${comment.created_at} (UTC).\n\n${marker}` });
-  const updated = (await commentsFor(github, issue.number)).find(entry => entry.id === brief.comment.id);
-  if (!updated?.body?.includes(marker)) throw new Error('Decision record write could not be verified.');
-  // GitHub has no conditional comment write, so stop before clearing or dispatching if anything moved during the write.
+  const original = brief.comment.body;
+  const recorded = `${original}\n\n**Decision record:** ${choice}\n\nSource: Human-attested [command](${comment.html_url}) at ${comment.created_at} (UTC).\n\n${marker}`;
+  await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id, body: recorded });
+  // GitHub has no conditional comment write, so verify the exact final state before any side effect.
   const after = await commentsFor(github, issue.number);
   const still = after.find(entry => entry.id === comment.id);
-  if (still?.body !== comment.body || still.updated_at !== comment.created_at || currentBrief(after, issue.number)?.comment.id !== brief.comment.id) {
-    throw new Error('Command or brief changed during recording; labels and planner were left untouched for review.');
+  const final = currentBrief(after, issue.number);
+  if (still?.body !== comment.body || still.updated_at !== comment.created_at ||
+      final?.comment.id !== brief.comment.id || final.rev !== brief.rev || final.comment.body !== recorded) {
+    // Withdraw only the record this run wrote, so planners never trust a decision this run rejected.
+    const ours = after.find(entry => entry.id === brief.comment.id)?.body === recorded;
+    if (ours) await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id, body: original });
+    throw new Error(`Command or brief changed during recording; ${ours ? 'the record was withdrawn' :
+      'the brief was edited concurrently and needs manual review'}. Labels and planner were left untouched.`);
   }
   if (parsed[1]) await clearDecisionLabels(github, issue, brief);
   await dispatchPlanner(github, issue.number, 'main');
@@ -318,7 +323,9 @@ async function reviewDecision(github, context, proposal, enabled) {
   if (prior) await github.rest.issues.updateComment({ ...REPO, comment_id: prior.id, body });
   else await github.rest.issues.createComment({ ...REPO, issue_number, body });
   const latest = currentBrief(await commentsFor(github, issue_number), issue_number);
-  if (latest?.id !== brief.id || latest.rev !== brief.rev) throw new Error(`Brief moved to revision ${latest?.rev} during review; the posted review names revision ${brief.rev}.`);
+  if (latest?.comment.id !== brief.comment.id || latest.rev !== brief.rev || latest.comment.body !== brief.comment.body) {
+    throw new Error(`Brief changed during review; the posted review describes revision ${brief.rev} as read before the change.`);
+  }
   return `Advisory review ${prior ? 'replaced' : 'posted'} for ${brief.id} revision ${brief.rev}.`;
 }
 

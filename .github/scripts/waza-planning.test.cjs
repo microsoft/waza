@@ -285,7 +285,17 @@ test('advisory review posts one replaceable comment for the exact brief and neve
     await create({ issue_number: 42, body: brief.body.replace('rev=2', 'rev=3') });
     return result;
   };
-  await assert.rejects(reviewDecision(raced.github, run, proposal, true), /moved to revision 3/);
+  await assert.rejects(reviewDecision(raced.github, run, proposal, true), /Brief changed during review/);
+
+  // A decision appended in place keeps the comment id and revision but must still be reported.
+  const appended = fake({ issues: [issue(42, ['agent:needs-decision'])], history: [structuredClone(brief)] });
+  const post = appended.github.rest.issues.createComment;
+  appended.github.rest.issues.createComment = async data => {
+    const result = await post(data);
+    appended.github.rest.issues.listComments = async () => [{ ...structuredClone(brief), body: `${brief.body}\n\n**Decision record:** A` }];
+    return result;
+  };
+  await assert.rejects(reviewDecision(appended.github, run, proposal, true), /Brief changed during review/);
 });
 
 test('a command edited while the record is written stops before labels or planner dispatch', async () => {
@@ -299,13 +309,31 @@ test('a command edited while the record is written stops before labels or planne
   const f = fake({ issues: [issue(42, ['agent:needs-decision'])], history, approvals: [approval] });
   const run = context('workflow_dispatch', { inputs: { issue_number: 42, comment_id: 11 } });
   const hash = await snapshotOf(f.github, run);
+  const original = history[0].body;
   const update = f.github.rest.issues.updateComment;
   f.github.rest.issues.updateComment = async data => {
     await update(data);
+    f.github.rest.issues.updateComment = update;
     Object.assign(history[1], { body: '/decide B', updated_at: '2026-01-01T12:00:00Z' });
   };
-  await assert.rejects(decide(f.github, run, true, hash), /changed during recording/);
-  assert.deepEqual(f.writes.map(([verb]) => verb), ['update-comment']);
+  await assert.rejects(decide(f.github, run, true, hash), /changed during recording; the record was withdrawn/);
+  // The run's own record is withdrawn, so no later reader can treat A as decided.
+  assert.equal(history[0].body, original);
+  assert.deepEqual(f.writes.map(([verb]) => verb), ['update-comment', 'update-comment']);
+
+  // An in-place brief edit during the write is never overwritten, and nothing is cleared or dispatched.
+  Object.assign(history[1], { body: '/decide A', updated_at: '2026-01-01T11:00:00Z' });
+  const edited = fake({ issues: [issue(42, ['agent:needs-decision'])], history: structuredClone(history), approvals: [approval] });
+  const editedHash = await snapshotOf(edited.github, run);
+  const write = edited.github.rest.issues.updateComment;
+  edited.github.rest.issues.updateComment = async data => {
+    await write(data);
+    edited.github.rest.issues.updateComment = write;
+    const target = (await edited.github.rest.issues.listComments({ issue_number: 42 })).find(c => c.id === 10);
+    target.body = target.body.replace('B. Second', 'B. Second, revised');
+  };
+  await assert.rejects(decide(edited.github, run, true, editedHash), /needs manual review/);
+  assert.deepEqual(edited.writes.map(([verb]) => verb), ['update-comment']);
 });
 
 const readyTags = ['squad:linus', 'type:bug', 'area:cli', 'priority:p1'];
