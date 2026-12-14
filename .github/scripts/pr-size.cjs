@@ -34,47 +34,39 @@ function countChangedLines(files) {
   return { counted, skipped };
 }
 
-// Markers inside HTML comments or fenced code (such as the PR template's examples) do not count.
-// Comments and fences are scanned together, so comment delimiters inside a fence stay literal.
-function visibleBody(body) {
+// A marker is a whole line outside fenced code blocks and outside HTML comments that begin a line
+// (such as the PR template's examples). Inline code and mid-line comments never span a marker line.
+function visibleLines(body) {
   let fence = null;
   let comment = false;
   const visible = [];
   for (const line of String(body ?? '').replace(/\r\n?/g, '\n').split('\n')) {
+    if (comment) {
+      comment = !line.includes('-->');
+      continue;
+    }
     const opener = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       if (opener && opener[1][0] === fence[0] && opener[1].length >= fence.length && !opener[2].trim()) fence = null;
       continue;
     }
     // A backtick fence's info string cannot contain backticks; such a line is inline code instead.
-    if (!comment && opener && !(opener[1][0] === '`' && opener[2].includes('`'))) {
+    if (opener && !(opener[1][0] === '`' && opener[2].includes('`'))) {
       fence = opener[1];
       continue;
     }
-    // Comment delimiters inside indented code or inline code spans are literal text.
-    if (!comment && /^(?: {4}|\t)/.test(line)) {
-      visible.push(line);
+    const start = /^ {0,3}<!--/.exec(line);
+    if (start) {
+      comment = !line.slice(start[0].length).includes('-->');
       continue;
     }
-    let text = '';
-    let rest = comment ? line : line.replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, '');
-    while (rest) {
-      const at = rest.indexOf(comment ? '-->' : '<!--');
-      if (at < 0) {
-        if (!comment) text += rest;
-        break;
-      }
-      if (!comment) text += rest.slice(0, at);
-      rest = rest.slice(at + (comment ? 3 : 4));
-      comment = !comment;
-    }
-    visible.push(text);
+    visible.push(line);
   }
-  return visible.join('\n');
+  return visible;
 }
 
 function bodyMarker(body) {
-  const text = visibleBody(body);
+  const text = visibleLines(body).join('\n');
   // Up to three leading spaces, as in Markdown; deeper indentation is an indented code block.
   for (const [, n, m] of text.matchAll(/^ {0,3}stack:[ \t]*(\d+)[ \t]*\/[ \t]*(\d+)[ \t]*$/gim)) {
     const [layer, total] = [Number(n), Number(m)];

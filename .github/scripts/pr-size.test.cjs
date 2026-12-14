@@ -46,14 +46,18 @@ test('stack and size:large markers admit larger PRs; near misses and hidden mark
   assert.equal(evaluate({ files, body: '```html\n<!--\n```\nstack: 1/2' }).ok, true);
   assert.equal(evaluate({ files, body: '<!--\n```\n-->\nstack: 1/2' }).ok, true);
   assert.equal(evaluate({ files, body: '<!--\n```\nstack: 1/2\n-->' }).ok, false);
-  assert.equal(evaluate({ files, body: 'a <!-- x --> b\nstack: 1/2 <!-- note -->' }).ok, true);
+  assert.equal(evaluate({ files, body: 'a <!-- x --> b\nstack: 1/2' }).ok, true);
+  assert.equal(evaluate({ files, body: 'stack: 1/2 <!-- trailing text is not a whole-line marker -->' }).ok, false);
+  assert.equal(evaluate({ files, body: '`example`stack: 1/2' }).ok, false);
+  assert.equal(bodyMarker('size:large: regenerates `schema.graphql` consumers')?.reason, 'regenerates `schema.graphql` consumers');
   assert.deepEqual(bodyMarker('stack: 3/2\nstack: 1/2'), { kind: 'stack', layer: 1, total: 2 });
   assert.equal(bodyMarker('size:large too short\nsize:large: long enough reason here')?.reason, 'long enough reason here');
   assert.equal(bodyMarker('    stack: 1/2'), null);
   assert.deepEqual(bodyMarker('   stack: 1/2'), { kind: 'stack', layer: 1, total: 2 });
   assert.match(evaluate({ files: [file('a.go', 1)], body: 'stack: 1/2' }).message, /Marker: stack 1\/2\./);
   for (const body of ['Markers inside `<!--` comments are ignored.\nstack: 1/2', 'Use ``a `<!--` b`` here.\nstack: 1/2',
-    '    <!-- indented code\nstack: 1/2', '```go``` inline\nstack: 1/2']) {
+    '    <!-- indented code\nstack: 1/2', '```go``` inline\nstack: 1/2', '<!-- ` --> `\nstack: 1/2',
+    '<!-- a\nb --> see `<!--` here\nstack: 1/2', '  <!-- one line -->\nstack: 1/2']) {
     assert.deepEqual(bodyMarker(body), { kind: 'stack', layer: 1, total: 2 }, body);
   }
   assert.equal(bodyMarker('`stack: 1/2`'), null);

@@ -381,7 +381,9 @@ independently reviewable and passing CI:
 Work that genuinely cannot be split instead carries a `size:large: <reason>`
 line. The non-required `PR size` workflow (`.github/scripts/pr-size.cjs`)
 applies these rules and fails, with guidance, above the limit when neither
-marker is present; markers inside HTML comments or code fences do not count.
+marker is present. A marker must be a whole line (up to three leading spaces)
+outside fenced code blocks and outside HTML comments that begin a line, such as
+the PR template's examples; inline code and mid-line comments are not parsed.
 It also fails, regardless of markers, when GitHub cannot list every changed
 file (over 3,000 files). The check runs the PR's own copy of the script, so it
 is self-attested guidance; run the checker from the base commit before ever
