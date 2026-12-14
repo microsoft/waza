@@ -364,7 +364,9 @@ func classifyFailure(err error) usagetelemetry.ErrorCode {
 		if err == nil || ambiguous {
 			return
 		}
-		if diagnostic, ok := err.(*execution.DiagnosticError); ok && diagnostic != nil {
+		// This walk visits every node itself, so each node is inspected exactly;
+		// errors.As would stop at the first match and hide joined siblings.
+		if diagnostic, ok := err.(*execution.DiagnosticError); ok && diagnostic != nil { //nolint:errorlint // Exact per-node inspection; see above.
 			key := execution.ExecutionDiagnostic{Stage: diagnostic.Diagnostic.Stage, Code: diagnostic.Diagnostic.Code}
 			if code, admitted := diagnosticCodes[key]; admitted {
 				if found != usagetelemetry.NoErrorCode && found != code {
@@ -374,7 +376,7 @@ func classifyFailure(err error) usagetelemetry.ErrorCode {
 				found = code
 			}
 		}
-		switch wrapped := err.(type) {
+		switch wrapped := err.(type) { //nolint:errorlint // Explicit tree walk over Unwrap methods.
 		case interface{ Unwrap() []error }:
 			for _, child := range wrapped.Unwrap() {
 				walk(child)
