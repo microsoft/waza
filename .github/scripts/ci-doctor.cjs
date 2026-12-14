@@ -367,7 +367,7 @@ function hasSummaryOnlyEvidence(failedJobs) {
 }
 
 function hasInfrastructureEvidence(failedJobs) {
-  const pattern = /\b(?:infrastructure failure|runner lost|no space left on device|disk quota|cancelled|canceled)\b/i;
+  const pattern = /\b(?:infrastructure failure|runner lost|no space left on device|disk quota)\b/i;
   return failedJobs.some(job => pattern.test(String(job.log ?? '')));
 }
 
@@ -600,6 +600,10 @@ function truncateUTF8(value, byteLimit) {
 }
 
 function patchAddedLines(patchValue) {
+  return patchAddedEntries(patchValue).map(entry => entry.line);
+}
+
+function patchAddedEntries(patchValue) {
   const lines = String(patchValue ?? '').split('\n');
   const added = [];
   let newLine = 0;
@@ -610,8 +614,8 @@ function patchAddedLines(patchValue) {
       continue;
     }
     if (!newLine || line.startsWith('\\')) continue;
-    if (line.startsWith('+') && !line.startsWith('+++')) {
-      added.push(newLine);
+    if (line.startsWith('+')) {
+      added.push({ line: newLine, text: line.slice(1).replace(/\r$/, '') });
       newLine++;
     } else if (!line.startsWith('-')) {
       newLine++;
@@ -640,10 +644,16 @@ async function readDiffEvidence(github, admission) {
       return { files: [], complete: false, unavailable: null };
     }
     if (admission.source.event === 'pull_request') {
-      const files = await github.paginate(
-        github.rest.pulls.listFiles,
-        { owner: 'microsoft', repo: 'waza', pull_number: admission.association.pullRequest, per_page: 100 },
-      );
+      const baseSha = String(admission.association.currentBaseSha ?? '');
+      const headSha = admission.source.headSha;
+      requireCondition(/^[0-9a-f]{40}$/.test(baseSha) && admission.association.headSha === headSha,
+        'pull request diff requires immutable admitted base and head SHAs');
+      const response = await github.rest.repos.compareCommitsWithBasehead({
+        owner: 'microsoft',
+        repo: 'waza',
+        basehead: `${baseSha}...${headSha}`,
+      });
+      const files = response.data.files ?? [];
       const truncated = files.slice(0, MAX_DIFF_FILES)
         .filter(file => Buffer.byteLength(String(file?.patch ?? ''), 'utf8') > MAX_DIFF_BYTES_PER_FILE).length;
       return {
@@ -778,7 +788,7 @@ async function prepareEvidence(
     const workflowResponse = await github.rest.actions.getWorkflow({
       owner: 'microsoft',
       repo: 'waza',
-      workflow_id: workflowPath,
+      workflow_id: run.workflow_id,
     });
 
     if (run.event === 'pull_request') {
@@ -841,15 +851,27 @@ async function prepareEvidence(
       summary_only: true,
       evidence_complete: false,
       known_flake_reference_unavailable: null,
-      evidence_notice: 'Admission failed; only the bounded rejection is available. Never attempt publication.',
+      evidence_notice: raceAssociation
+        ? 'Admission failed on a verified stale-base race for the current same-repository PR head. ' +
+          'Emit exactly one verify-evidence request and no regression candidates; the trusted job revalidates the race.'
+        : 'Admission failed; only the bounded rejection is available. Never attempt publication.',
     }, outputDirectory);
   }
 
   try {
     const jobsResponse = await github.paginate(
-      github.rest.actions.listJobsForWorkflowRun,
-      { owner: 'microsoft', repo: 'waza', run_id: runId, per_page: 100 },
+      github.rest.actions.listJobsForWorkflowRunAttempt,
+      {
+        owner: 'microsoft',
+        repo: 'waza',
+        run_id: runId,
+        attempt_number: admission.source.attempt,
+        per_page: 100,
+      },
     );
+    requireCondition(jobsResponse.every(job =>
+      job.run_attempt === undefined || Number(job.run_attempt) === admission.source.attempt),
+    'job inventory differs from the admitted source attempt');
     const cancelled = jobsResponse.filter(job =>
       ['cancelled', 'timed_out', 'action_required'].includes(String(job.conclusion ?? '')));
     const allFailed = jobsResponse.filter(job => job.conclusion === 'failure');
@@ -1036,6 +1058,22 @@ async function listIssueBodies(github) {
     .map(item => String(item.body ?? ''));
 }
 
+async function verifyPullRequestHeadAtWriteBoundary(github, evidence) {
+  const association = evidence.association;
+  const response = await github.rest.pulls.get({
+    owner: 'microsoft',
+    repo: 'waza',
+    pull_number: association.pullRequest,
+  });
+  const pullRequest = response.data;
+  requireCondition(pullRequest?.state === 'open' &&
+      pullRequest?.head?.repo?.full_name === REPOSITORY &&
+      pullRequest?.head?.sha === evidence.source.headSha &&
+      pullRequest?.head?.sha === association.headSha &&
+      pullRequest?.base?.sha === association.currentBaseSha,
+  'regression pull request head or base changed after deterministic admission');
+}
+
 async function verifyRaceAssociationAtWriteBoundary(github, evidence) {
   const association = evidence.association;
   requireCondition(hasVerifiedRaceNote(association), 'PR race association is not verified');
@@ -1132,8 +1170,8 @@ function validateRegressionCandidate(evidence, candidate) {
     'diagnostic candidate failure key is absent from bounded log evidence');
   requireCondition(!evidence.known_flakes.some(match =>
     String(match.jobId) === String(job.id) &&
-      match.logTokens.some(token =>
-        token === failureKey || token.startsWith('--- FAIL:') && failureKey.includes(match.test))),
+      (failureKey.includes(match.test) ||
+        match.logTokens.some(token => failureKey.includes(token) || token.includes(failureKey)))),
   'diagnostic candidate duplicates a verified known-flake signature');
   requireCondition(evidence.diff_evidence_complete === true && Array.isArray(evidence.diff_files),
     'diff evidence is incomplete for a regression candidate');
@@ -1143,12 +1181,15 @@ function validateRegressionCandidate(evidence, candidate) {
       Number.isSafeInteger(link?.line) && link.line > 0 &&
       diffFile.added_lines.includes(link.line),
   'diagnostic candidate does not identify an exact changed line');
+  const changedLine = patchAddedEntries(diffFile.patch).find(entry => entry.line === link.line);
+  requireCondition(Boolean(changedLine), 'diagnostic candidate changed line is absent from the bounded patch');
   const fingerprintValue = fingerprint(JSON.stringify({
     workflow: evidence.route.path,
     job: job.name,
     step: step.name,
     failure: failureKey,
     path: link.path,
+    changed_line: fingerprint(changedLine.text.trim()),
   }));
   return { candidate, job, step, link, failureKey, fingerprint: fingerprintValue };
 }
@@ -1326,6 +1367,9 @@ async function finalizeEffects(
       }
     }
     if (candidates.length > 0) {
+      if (evidence.source.event === 'pull_request') {
+        await verifyPullRequestHeadAtWriteBoundary(github, evidence);
+      }
       const existingBodies = await listIssueBodies(github);
       const seenFingerprints = new Set();
       for (const candidate of candidates) {

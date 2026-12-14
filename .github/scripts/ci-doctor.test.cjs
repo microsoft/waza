@@ -27,6 +27,7 @@ const {
   prepareEvidence,
   publicationDecision,
   resolveSourceRequest,
+  validateRegressionCandidate,
   verifiedCurrentHeadRaceAssociation,
 } = require('./ci-doctor.cjs');
 
@@ -402,7 +403,7 @@ test('bounded evidence preparation verifies the supplied manual candidate withou
       actions: {
         getWorkflowRun: async () => ({ data: run }),
         getWorkflow: async () => ({ data: workflow() }),
-        listJobsForWorkflowRun: async () => { throw new Error('paginate should own listing'); },
+        listJobsForWorkflowRunAttempt: async () => { throw new Error('paginate should own listing'); },
         downloadJobLogsForWorkflowRun: async () => ({ data: Buffer.from([
           '--- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
           'FAIL github.com/microsoft/waza/internal/executioncheckpoint',
@@ -468,7 +469,7 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
       actions: {
         getWorkflowRun: async () => ({ data: run }),
         getWorkflow: async () => ({ data: workflow() }),
-        listJobsForWorkflowRun: async () => { throw new Error('paginate should own listing'); },
+        listJobsForWorkflowRunAttempt: async () => { throw new Error('paginate should own listing'); },
         downloadJobLogsForWorkflowRun: async ({ job_id }) => ({
           data: `--- FAIL: Novel${job_id}`,
         }),
@@ -1256,16 +1257,22 @@ test('compiler-emitted custom safe-output path reruns validation before performi
   const listJobs = async () => {};
   const listIssues = async () => {};
   const github = {
-    paginate: async endpoint => {
-      if (endpoint === listJobs) return [job];
+    paginate: async (endpoint, parameters) => {
+      if (endpoint === listJobs) {
+        assert.equal(parameters.attempt_number, 1);
+        return [{ ...job, run_attempt: 1 }];
+      }
       if (endpoint === listIssues) return [];
       throw new Error('unexpected pagination endpoint');
     },
     rest: {
       actions: {
         getWorkflowRun: async () => ({ data: run }),
-        getWorkflow: async () => ({ data: workflow() }),
-        listJobsForWorkflowRun: listJobs,
+        getWorkflow: async ({ workflow_id }) => {
+          assert.equal(workflow_id, run.workflow_id);
+          return { data: workflow() };
+        },
+        listJobsForWorkflowRunAttempt: listJobs,
         downloadJobLogsForWorkflowRun: async () => ({ data: 'RegressionOne failed' }),
       },
       issues: {
@@ -1312,6 +1319,149 @@ test('compiler-emitted custom safe-output path reruns validation before performi
   assert.equal(writes.length, 1);
   assert.equal(writes[0].title.startsWith('[ci-doctor]'), true);
   assert.equal(writes[0].labels, undefined);
+});
+
+test('review regressions: diff, flake, fingerprint, infrastructure and admission bindings', async t => {
+  assert.deepEqual(patchAddedLines('@@ -1,1 +1,3 @@\n old\n+++count;\n+next'), [2, 3]);
+
+  const passingCancelSubtest = '--- PASS: TestRunnerTerminalUnsupportedDeadlinePreservesCallerFile/canceled (0.01s)';
+  assert.equal(hasInfrastructureEvidence([{ log: `${passingCancelSubtest}\n--- FAIL: TestReal` }]), false);
+  assert.equal(hasInfrastructureEvidence([{ log: 'No space left on device' }]), true);
+
+  const flakeRule = KNOWN_FLAKE_RULES.find(rule => rule.id === 'checkpoint-creator-dispatch');
+  const job = {
+    id: 901,
+    name: 'Execute Tests (windows-latest)',
+    failed_steps: [{ number: 4, name: 'Execute Tests', conclusion: 'failure' }],
+    log: [
+      'before_concurrency_test.go:102: creator Distinct contender never reached the blocked mutation gate',
+      'value_test.go:9: NovelFailure happened',
+    ].join('\n'),
+  };
+  const evidence = admittedEvidence({
+    failed_jobs: [job],
+    known_flakes: [{ ...flakeRule, jobId: job.id, job: job.name }],
+    diff_files: [{
+      path: 'internal/value.go',
+      added_lines: [2, 3],
+      patch: '@@ -1,1 +1,3 @@\n old\n+first change\n+second change',
+    }],
+  });
+  const candidate = (failureKey, line) => ({
+    schema: 1,
+    kind: 'waza.ci-doctor-diagnostic-candidate',
+    classification: 'novel-regression',
+    source: { run_id: evidence.source.runId, run_attempt: 1, head_sha: headSha, workflow_path: workflowPath },
+    job_id: job.id,
+    step_number: 4,
+    step: 'Execute Tests',
+    failure_key: failureKey,
+    diff: { path: 'internal/value.go', line },
+  });
+  assert.throws(() => validateRegressionCandidate(evidence,
+    candidate('before_concurrency_test.go:102: creator Distinct contender never reached the blocked mutation gate', 2)),
+  /known-flake signature/);
+  const first = validateRegressionCandidate(evidence, candidate('value_test.go:9: NovelFailure happened', 2));
+  const second = validateRegressionCandidate(evidence, candidate('value_test.go:9: NovelFailure happened', 3));
+  assert.notEqual(first.fingerprint, second.fingerprint);
+  assert.equal(first.fingerprint,
+    validateRegressionCandidate(evidence, candidate('value_test.go:9: NovelFailure happened', 2)).fingerprint);
+
+  const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-pr-diff-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const baseSha = 'b'.repeat(40);
+  const run = defaultRun({
+    event: 'pull_request',
+    head_branch: 'feature',
+    pull_requests: [{ number: 77, base: { sha: baseSha } }],
+  });
+  const pullRequest = {
+    number: 77,
+    state: 'open',
+    base: { sha: baseSha, repo: { full_name: repository } },
+    head: { sha: headSha, repo: { full_name: repository } },
+  };
+  const comparisons = [];
+  const github = {
+    paginate: async (_endpoint, parameters) => {
+      if (parameters.attempt_number !== undefined) {
+        return [{ id: 1, name: 'Execute Tests (ubuntu-latest)', conclusion: 'failure', run_attempt: 2, steps: [] }];
+      }
+      return [];
+    },
+    rest: {
+      actions: {
+        getWorkflowRun: async () => ({ data: run }),
+        getWorkflow: async ({ workflow_id }) => {
+          assert.equal(workflow_id, 42);
+          return { data: workflow() };
+        },
+        downloadJobLogsForWorkflowRun: async () => ({ data: 'failure' }),
+      },
+      pulls: {
+        get: async () => ({ data: pullRequest }),
+        listFiles: async () => { throw new Error('PR diff must use immutable SHAs'); },
+      },
+      repos: {
+        compareCommitsWithBasehead: async ({ basehead }) => {
+          comparisons.push(basehead);
+          return { data: { files: [] } };
+        },
+      },
+      issues: {
+        get: async () => ({ data: { body: references.issueBody } }),
+        getComment: async ({ comment_id }) => ({
+          data: { body: references.comments[`issuecomment-${comment_id}`] },
+        }),
+      },
+    },
+  };
+  const prContext = { ...automaticContext, payload: { workflow_run: eventRun(run) } };
+  const rerunAttempt = await prepareEvidence(github, prContext, {}, { outputDirectory: directory, workflowSha });
+  assert.equal(rerunAttempt.summary_only, true);
+  assert.match(rerunAttempt.rejection, /admitted source attempt/);
+
+  github.paginate = async () => [];
+  const admitted = await prepareEvidence(github, prContext, {}, { outputDirectory: directory, workflowSha });
+  assert.equal(admitted.admitted, true);
+  assert.deepEqual(comparisons, [`${baseSha}...${headSha}`]);
+});
+
+test('verified stale-base race rejection asks for exactly one evidence request', async t => {
+  const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-race-notice-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const run = defaultRun({
+    event: 'pull_request',
+    head_branch: 'feature',
+    pull_requests: [{ number: 78, base: { sha: 'c'.repeat(40) } }],
+  });
+  const github = {
+    rest: {
+      actions: {
+        getWorkflowRun: async () => ({ data: run }),
+        getWorkflow: async () => ({ data: workflow() }),
+      },
+      pulls: {
+        get: async () => ({
+          data: {
+            number: 78,
+            state: 'open',
+            base: { sha: 'd'.repeat(40), repo: { full_name: repository } },
+            head: { sha: headSha, repo: { full_name: repository } },
+          },
+        }),
+      },
+    },
+  };
+  const evidence = await prepareEvidence(github, {
+    ...automaticContext,
+    payload: { workflow_run: eventRun(run) },
+  }, {}, { outputDirectory: directory, workflowSha });
+  assert.equal(evidence.admitted, false);
+  assert.equal(evidence.association.noteEligible, true);
+  assert.match(evidence.evidence_notice, /exactly one verify-evidence request/);
+  const prompt = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'ci-doctor.md'), 'utf8');
+  assert.match(prompt, /`association\.noteEligible` is true,\s+emit exactly one `verify-evidence` request/);
 });
 
 test('manual and summary-only evidence independently produce no persistent output', async t => {
@@ -1394,7 +1544,7 @@ test('workflow stays discoverable and exposes only the intended safe output and 
   assert.match(text, /global workflow concurrency group serializes source heads/);
 
   assert(fs.existsSync(lockFile), 'the strict compiled lock must be tracked beside the Markdown source');
-  const lock = fs.readFileSync(lockFile, 'utf8');
+  const lock = fs.readFileSync(lockFile, 'utf8').replace(/\r\n/g, '\n');
   assert.match(lock, /compiler_version":"v1\.4\.8"/);
   assert.match(lock, /name: "Waza CI Doctor"/);
   assert.match(lock, /group: ci-doctor-effects-v3/);
