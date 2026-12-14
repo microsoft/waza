@@ -179,9 +179,9 @@ SDK after changing the roster, without rerunning the destructive workflow refres
 
 The installed standalone triage script includes Waza-local routing and GitHub API
 fixes. Preserve them when refreshing managed assets unless the upstream release
-already contains them. The regression command above runs in Squad Tools CI and
-checks all specialist routes, ambiguous/duplicate matches, and public/Enterprise API defaults.
-The active `issues:labeled` handler in `.github/workflows/squad-triage.yml` now
+already contains them. The regression command above no longer runs in CI (Squad automation is
+retired pending removal; run it manually). It checks all specialist routes, ambiguous/duplicate matches, and public/Enterprise API defaults.
+The `.github/workflows/squad-triage.yml` handler, now dispatch-only and retired,
 calls `.github/scripts/squad-triage.cjs`, which uses that same shared router.
 This is the deliberate exception to preserving the eleven existing customized
 workflows unchanged. The coding-agent removal also edited the heartbeat,
