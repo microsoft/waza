@@ -1,7 +1,7 @@
 name: Squad Preview Validation
 # go project — configure build, test, and validation commands below
 
-# Disabled: Squad automation is retired pending removal. workflow_dispatch only keeps the file valid; event-driven jobs no-op or fail without their event payload.
+# Disabled: Squad automation is retired pending removal. Only workflow_dispatch remains; do not dispatch it. Jobs gated on event payloads skip, but jobs that do not need one still perform their original label, comment or publishing writes.
 on:
   workflow_dispatch:
 

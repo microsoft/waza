@@ -181,8 +181,9 @@ The installed standalone triage script includes Waza-local routing and GitHub AP
 fixes. Preserve them when refreshing managed assets unless the upstream release
 already contains them. The regression command above no longer runs in CI (Squad automation is
 retired pending removal; run it manually). It checks all specialist routes, ambiguous/duplicate matches, and public/Enterprise API defaults.
-The `.github/workflows/squad-triage.yml` handler, now dispatch-only and retired,
-calls `.github/scripts/squad-triage.cjs`, which uses that same shared router.
+The `.github/workflows/squad-triage.yml` handler is now dispatch-only and retired;
+its job is gated on a `squad` label event, so it no longer runs. Run
+`.github/scripts/squad-triage.cjs` directly for manual triage; it uses that same shared router.
 This is the deliberate exception to preserving the eleven existing customized
 workflows unchanged. The coding-agent removal also edited the heartbeat,
 issue-assignment and label-sync workflows; the other seven remain unchanged. It fixes substring routing
@@ -198,17 +199,17 @@ This remains keyword routing, not proof of semantic eligibility.
 The generic router can still parse human roster rows, but Waza's active roster
 and policy configure AI targets only; do not add human fallback rows.
 Existing human assignees are left untouched.
-On Ubuntu and native Windows it also checks role-model agreement and a real Git
+When run manually on Ubuntu or native Windows it also checks role-model agreement and a real Git
 `core.autocrlf=true` checkout: the hash-bound casting files must stay LF while a
-control file converts to CRLF. CI fetches the integrity-pinned SDK 2.0.0 tarball
-without installing dependencies or executing package scripts, then uses its real
+control file converts to CRLF. For these checks, fetch the integrity-pinned SDK 2.0.0 tarball
+without installing dependencies or executing package scripts, then use its real
 `readCastingRegistryPair` reader to accept the checkout and reject content
 corruption. Squad 2.0's reader treats Git's CRLF conversion of casting JSON as
 equivalent to LF, but Waza keeps the LF rules so raw-byte hashes stay stable.
 For the same SDK check locally, set `SQUAD_SDK_READER` to that package's
 `dist/casting/durable-registry.js`; without it the SDK-dependent checks report
-skips. CI configures the real reader and requires zero skips, including in the
-linked-worktree child suite.
+skips. CI no longer runs these checks; when running them manually, configure the
+real reader and require zero skips, including in the linked-worktree child suite.
 Preserve the casting LF rules in `.gitattributes` and do not regenerate the commit
 manifest merely to accommodate checkout line-ending conversion.
 The worktree regression creates an isolated repository and a genuine linked Git

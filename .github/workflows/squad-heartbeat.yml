@@ -6,7 +6,7 @@ name: Squad Heartbeat (Ralph)
 #   - .github/workflows/squad-heartbeat.yml (active workflow)
 # Run 'squad upgrade' to sync installed copies from source templates.
 
-# Disabled: Squad automation is retired pending removal. workflow_dispatch only keeps the file valid; event-driven jobs no-op or fail without their event payload.
+# Disabled: Squad automation is retired pending removal. Only workflow_dispatch remains; do not dispatch it. Jobs gated on event payloads skip, but jobs that do not need one still perform their original label, comment or publishing writes.
 on:
   workflow_dispatch:
 

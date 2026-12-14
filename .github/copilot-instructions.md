@@ -32,7 +32,7 @@ independent agent-run code review from a different model family than the author,
 in addition to any reviews the repository ruleset requires (Copilot pull request
 review does not count as that review): a MAI-authored PR gets a `gpt-6*`
 reviewer, a Fusion-authored PR gets `mai-code-2`, and any other author gets
-Fusion (`hydrafusion`), then `mai-code-2`. Never use the author's model, and record the author and reviewer models in the PR. Do not
+Fusion (`hydrafusion`), then `mai-code-2`. If Fusion's routed family cannot be confirmed to differ from the author's, use `mai-code-2`. Never use the author's model, and record the author and reviewer models in the PR. Do not
 retry unrelated task, tool, permission, test, or execution errors. Hosts without
 model control must report that limitation rather than claiming these
 preferences were enforced.
