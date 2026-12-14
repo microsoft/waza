@@ -311,6 +311,11 @@
           "name": "non_secret_literals",
           "type": "ptr:slice:string",
           "omitempty": true
+        },
+        {
+          "name": "truncate_tool_results",
+          "type": "bool",
+          "omitempty": true
         }
       ]
     },
@@ -773,6 +778,11 @@
         {
           "name": "sequence",
           "type": "int64"
+        },
+        {
+          "name": "result_sequence",
+          "type": "int64",
+          "omitempty": true
         },
         {
           "name": "tool_call_id",

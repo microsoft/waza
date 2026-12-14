@@ -631,6 +631,10 @@ test('a compact keep list covers unchanged issues and rejects duplicates or inva
   await assert.rejects(planRelease(f.github, run, fullPlan([], { keep: [41] }), true), /omits open issues: #42/);
   await assert.rejects(planRelease(f.github, run, fullPlan([keep(41)], { keep: [41, 42] }), true), /#41: duplicate issue/);
   await assert.rejects(planRelease(f.github, run, fullPlan([], { keep: [41, '42'] }), true), /keep must list issue numbers/);
+  const closure = fake({ repoLabels: plannerLabels(), issues: [issue(41, readyTags), issue(42, readyTags, { created_at: '2026-12-01T00:00:00Z' })] });
+  const summary = await planRelease(closure.github, run, fullPlan([], { keep: [41], closures: [{ number: 42, evidence: 'Retired.' }] }), true);
+  assert.match(summary, /#42: Retired\./);
+  assert.equal(closure.issues.find(i => i.number === 42).state, 'open');
 });
 
 test('a member that closed as completed is not a scope change for release readiness', async () => {

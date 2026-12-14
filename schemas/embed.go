@@ -32,6 +32,12 @@ var JudgeEvidenceSchemaJSON string
 //go:embed judge-evidence-1.1.schema.json
 var JudgeFixtureEvidenceSchemaJSON string
 
+//go:embed judge-evidence-1.2.schema.json
+var JudgeOrderedEvidenceSchemaJSON string
+
+//go:embed judge-evidence-1.3.schema.json
+var JudgeOrderedFixtureEvidenceSchemaJSON string
+
 //go:embed evidence-manifest-1.1.schema.json
 var ReferenceInputEvidenceManifestSchemaJSON string
 

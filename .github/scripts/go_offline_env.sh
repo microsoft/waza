@@ -49,4 +49,6 @@ rm "$guard.invoked"
 if [ "${RUNNER_OS:-}" = Windows ]; then
   guard="$(cygpath -m "$guard")"
 fi
-printf 'ENABLE_COPILOT_TESTS=false\nWAZA_MCP_RUNTIME_TEST=false\nWAZA_EVIDENCE_JUDGE_RUNTIME_TEST=false\nWAZA_RESPONDER_RUNTIME_TEST=false\nNO_COLOR=1\nCOPILOT_CLI_PATH=%s\n' "$guard"
+# An empty WAZA_EVIDENCE_JUDGE_CLI keeps an inherited opt-in from selecting the
+# real embedded judge runtime instead of the rejecting guard.
+printf 'ENABLE_COPILOT_TESTS=false\nWAZA_MCP_RUNTIME_TEST=false\nWAZA_EVIDENCE_JUDGE_RUNTIME_TEST=false\nWAZA_RESPONDER_RUNTIME_TEST=false\nWAZA_EVIDENCE_JUDGE_CLI=\nNO_COLOR=1\nCOPILOT_CLI_PATH=%s\n' "$guard"
