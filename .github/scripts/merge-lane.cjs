@@ -287,6 +287,39 @@ function modeMismatches(files, before, after) {
   }).map(([file]) => file).sort();
 }
 
+// The same check on the merge-base side: a file's starting mode is part of the change set, so a base
+// that changed an edited file's mode turns a head-side match into a different mode transition.
+// The base-side path of a rename is its previous filename; an added file must be absent from both bases.
+function baseModeMismatches(files, before, after) {
+  return [...files].filter(([file, change]) => {
+    const [status, previous] = change.split('\n', 2);
+    const basePath = previous || file;
+    if (status === 'added') return before.has(basePath) || after.has(basePath);
+    return !before.has(basePath) || !after.has(basePath) || before.get(basePath) !== after.get(basePath);
+  }).map(([file]) => file).sort();
+}
+
+// Modes on both sides of two change sets; any unreadable merge base or tree is an incomplete comparison.
+function changeSetModes(runGh, repo, sides) {
+  const modes = {};
+  for (const [label, comparison, head] of sides) {
+    const mergeBase = comparison?.merge_base_commit?.sha;
+    if (typeof mergeBase !== 'string' || !/^[0-9a-f]{40}$/i.test(mergeBase)) {
+      return { issue: `merge base for ${label} is unreadable`, modes: null };
+    }
+    const baseTree = treeModes(runGh, repo, mergeBase.toLowerCase());
+    const headTree = treeModes(runGh, repo, head);
+    if (baseTree.issue || headTree.issue) return { issue: baseTree.issue || headTree.issue, modes: null };
+    modes[label] = { base: baseTree.modes, head: headTree.modes };
+  }
+  return { issue: null, modes };
+}
+
+function changeSetModeMismatches(files, before, after) {
+  return [...new Set([...modeMismatches(files, before.head, after.head),
+    ...baseModeMismatches(files, before.base, after.base)])].sort();
+}
+
 // Extra entries in `current` that are absent from, or differ from, `reference`.
 function diffExtras(current, reference) {
   return [...current].filter(([file, change]) => reference.get(file) !== change).map(([file]) => file).sort();
@@ -298,14 +331,17 @@ function diffExtras(current, reference) {
 function reviewCover(reviewedHead, head, comparisons = {}) {
   if (!reviewedHead) return false;
   if (reviewedHead === head) return true;
-  const { ancestry, reviewed, current, reviewedModes, currentModes } = comparisons;
+  const { ancestry, reviewed, current, reviewedModes, currentModes, reviewedBaseModes, currentBaseModes } = comparisons;
   if (!['ahead'].includes(ancestry?.status)) return false;
   const before = normalizedDiff(reviewed);
   const after = normalizedDiff(current);
   if (before.issue || after.issue || before.files.size !== after.files.size) return false;
   if (diffExtras(after.files, before.files).length !== 0) return false;
-  if (!(reviewedModes instanceof Map) || !(currentModes instanceof Map)) return false;
-  return modeMismatches(after.files, reviewedModes, currentModes).length === 0;
+  if (![reviewedModes, currentModes, reviewedBaseModes, currentBaseModes].every((value) => value instanceof Map)) {
+    return false;
+  }
+  return changeSetModeMismatches(after.files, { head: reviewedModes, base: reviewedBaseModes },
+    { head: currentModes, base: currentBaseModes }).length === 0;
 }
 
 // Every other gate already passed. GitHub must agree: clean states merge as-is, and "blocked" is accepted
@@ -711,13 +747,13 @@ async function stackWalk(runGh, requested) {
     if (extras.length || missing.length) return {
       kind: 'native-stack', ok: false, reason: 'retarget-diff-mismatch', extras, missing, chain,
     };
-    const priorTree = treeModes(runGh, opts.repo, opts.retargetHead);
-    const currentTree = treeModes(runGh, opts.repo, rootHead);
-    if (priorTree.issue || currentTree.issue) {
+    const trees = changeSetModes(runGh, opts.repo, [['prior', priorComparison, opts.retargetHead],
+      ['current', currentComparison, rootHead]]);
+    if (trees.issue) {
       return { kind: 'native-stack', ok: false, reason: 'retarget-compare-incomplete',
-        comparisonIssue: { current: currentTree.issue, prior: priorTree.issue }, chain };
+        comparisonIssue: { modes: trees.issue }, chain };
     }
-    const modeChanged = modeMismatches(currentDiff.files, priorTree.modes, currentTree.modes);
+    const modeChanged = changeSetModeMismatches(currentDiff.files, trees.modes.prior, trees.modes.current);
     if (modeChanged.length) return {
       kind: 'native-stack', ok: false, reason: 'retarget-diff-mismatch', extras: [], missing: [], modeChanged, chain,
     };
@@ -828,11 +864,15 @@ async function evaluate(runGh, requested) {
     const patchesMatch = !reviewComparisonIssue && reviewedDiff.files.size === currentDiff.files.size &&
       diffExtras(currentDiff.files, reviewedDiff.files).length === 0;
     if (patchesMatch) {
-      const reviewedTree = treeModes(runGh, opts.repo, opts.reviewedHead);
-      const currentTree = treeModes(runGh, opts.repo, head);
-      reviewComparisonIssue = reviewedTree.issue || currentTree.issue;
-      reviewComparisons.reviewedModes = reviewedTree.modes;
-      reviewComparisons.currentModes = currentTree.modes;
+      const trees = changeSetModes(runGh, opts.repo, [['reviewed', reviewComparisons.reviewed, opts.reviewedHead],
+        ['current', comparison, head]]);
+      reviewComparisonIssue = trees.issue;
+      if (!trees.issue) {
+        reviewComparisons.reviewedModes = trees.modes.reviewed.head;
+        reviewComparisons.reviewedBaseModes = trees.modes.reviewed.base;
+        reviewComparisons.currentModes = trees.modes.current.head;
+        reviewComparisons.currentBaseModes = trees.modes.current.base;
+      }
     }
   }
   let stack = [];

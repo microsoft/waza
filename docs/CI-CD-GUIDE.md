@@ -380,9 +380,11 @@ without readable `pageInfo` are unreadable evidence.
 An independent review of an older head (`--reviewed-head`) still covers the
 current head only when the current head descends from it and the pull request's
 own change set is identical: per file, the status and the exact patch, including
-hunk positions, must match, and each changed file's mode (read from both heads'
-trees, because GitHub patches omit mode headers) must be identical, so an
-executable-bit or symlink change needs a new review. A lane refresh that only merges base history into
+hunk positions, must match, and each changed file's mode must be identical on
+both sides of the change: in both heads' trees and in both merge bases' trees
+(the previous path for a rename), because GitHub patches omit mode headers. An
+executable-bit or symlink change, including one the base introduced under an
+unchanged head, therefore needs a new review. A lane refresh that only merges base history into
 files the pull request does not touch therefore keeps the review valid. Any
 other difference needs a new review, including conflict resolution, base
 changes to a file the pull request edits, or a patch GitHub cannot show (such
@@ -414,7 +416,8 @@ native retarget). It then confirms that the parent landed on the
 default branch, and that
 the new default-base diff of the current child head matches the pinned
 pre-retarget change set (old parent head to recorded child head) patch for patch,
-in both directions, with identical file modes for every changed file.
+in both directions, with identical file modes for every changed file on both the
+head side and the merge-base side.
 Any difference, such as reintroduced parent hunks, child changes that
 disappeared, or upstream edits to a file
 the child also changes, is reported as `retarget-diff-mismatch` (listing

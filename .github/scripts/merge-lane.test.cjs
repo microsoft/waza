@@ -40,6 +40,11 @@ function readOnlyGh(routes) {
       .toLowerCase();
     let value = routes[key];
     if (typeof value === 'function') value = value(args);
+    // An ahead comparison's merge base is its base side, as GitHub reports it.
+    const compared = key?.match(/\/compare\/([0-9a-f]{40})\.\.\./);
+    if (compared && value && typeof value === 'object' && !value.merge_base_commit) {
+      value = { ...value, merge_base_commit: { sha: compared[1] } };
+    }
     // Like GitHub, every check-runs page reports the total across all pages.
     if (key?.endsWith('/check-runs') && Array.isArray(value)) {
       const total = value.reduce((sum, page) => sum + page.check_runs.length, 0);
@@ -232,10 +237,11 @@ test('review coverage accepts base-only refreshes and rejects changed PR content
   const reviewed = { files: [change('a.go', '@@ -1,2 +1,3 @@\n x\n+y')] };
   const same = { files: [change('a.go', '@@ -1,2 +1,3 @@\n x\n+y')] };
   const shifted = { files: [change('a.go', '@@ -10,2 +10,3 @@\n x\n+y')] };
-  const plain = { reviewedModes: modes({ 'a.go': '100644' }), currentModes: modes({ 'a.go': '100644' }) };
+  const bases = { reviewedBaseModes: modes({ 'a.go': '100644' }), currentBaseModes: modes({ 'a.go': '100644' }) };
+  const plain = { reviewedModes: modes({ 'a.go': '100644' }), currentModes: modes({ 'a.go': '100644' }), ...bases };
   assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: same, ...plain }), true);
   assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: same,
-    reviewedModes: modes({ 'a.go': '100644' }), currentModes: modes({ 'a.go': '100755' }) }), false);
+    reviewedModes: modes({ 'a.go': '100644' }), currentModes: modes({ 'a.go': '100755' }), ...bases }), false);
   assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: same }), false);
   assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: shifted }), false);
   assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed,
@@ -549,7 +555,8 @@ test('retarget validation compares content and reports parent changes', async ()
     { files: [change('shared.txt', '@@ -3,2 +3,3 @@\n a\n+child')] };
   const args = ['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1', '--retarget-from', SHA.c,
     '--retarget-head', SHA.b];
-  Object.assign(routes, treeRoute(SHA.b, { 'shared.txt': '100644' }));
+  Object.assign(routes, treeRoute(SHA.b, { 'shared.txt': '100644' }), treeRoute(SHA.a, { 'shared.txt': '100644' }),
+    treeRoute(SHA.c, { 'shared.txt': '100644' }));
   let output = (await main(args, { runGh: readOnlyGh(routes).runGh })).output;
   assert.equal(output.ok, true);
   assert.equal(output.reason, 'parent-landed');
@@ -669,6 +676,7 @@ test('evaluate rejects unreadable protection and accepts review across a base-on
     [`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`]: { behind_by: 0, status: 'ahead', files: [current] },
     ...treeRoute(SHA.d, { 'a.go': '100644' }),
     ...treeRoute(SHA.b, { 'a.go': '100644' }),
+    ...treeRoute(SHA.a, { 'a.go': '100644' }),
   } });
   const args = [
     'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2',
@@ -697,6 +705,7 @@ test('mode-only changes invalidate review coverage and retarget validation', asy
     [`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`]: { behind_by: 0, status: 'ahead', files: set.files },
     ...treeRoute(SHA.d, { 'run.sh': '100644' }),
     ...treeRoute(SHA.b, { 'run.sh': currentMode }, truncated),
+    ...treeRoute(SHA.a, {}),
   } });
   const args = ['evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2', '--lane-pr', '1328',
     '--expected-head', SHA.b, '--expected-base', SHA.a, '--reviewed-head', SHA.d];
@@ -712,7 +721,8 @@ test('mode-only changes invalidate review coverage and retarget validation', asy
   routes['repos/microsoft/waza/git/ref/heads/main'] = { object: { sha: SHA.a } };
   routes[`repos/microsoft/waza/compare/${SHA.c}...${SHA.d}`] = set;
   routes[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] = set;
-  Object.assign(routes, treeRoute(SHA.d, { 'run.sh': '100644' }), treeRoute(SHA.b, { 'run.sh': '120000' }));
+  Object.assign(routes, treeRoute(SHA.d, { 'run.sh': '100644' }), treeRoute(SHA.b, { 'run.sh': '120000' }),
+    treeRoute(SHA.a, {}), treeRoute(SHA.c, {}));
   const retarget = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
     '--retarget-from', SHA.c, '--retarget-head', SHA.d], { runGh: readOnlyGh(routes).runGh });
   assert.equal(retarget.output.reason, 'retarget-diff-mismatch');
@@ -723,13 +733,17 @@ test('mode-only changes invalidate review coverage and retarget validation', asy
 test('mode checks fail closed on tree gaps and skip trees for conclusive patch changes', async () => {
   const ahead = { status: 'ahead' };
   const added = { files: [change('run.sh', '@@ -0,0 +1 @@\n+echo', 'added')] };
+  const noBase = { reviewedBaseModes: modes({}), currentBaseModes: modes({}) };
+  const oldBase = { reviewedBaseModes: modes({ 'old.sh': '100644' }), currentBaseModes: modes({ 'old.sh': '100644' }) };
   assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed: added, current: added,
-    reviewedModes: modes({}), currentModes: modes({}) }), false);
+    reviewedModes: modes({}), currentModes: modes({}), ...noBase }), false);
   const removed = { files: [change('old.sh', '@@ -1 +0,0 @@\n-echo', 'removed')] };
   assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed: removed, current: removed,
-    reviewedModes: modes({}), currentModes: modes({}) }), true);
+    reviewedModes: modes({}), currentModes: modes({}), ...oldBase }), true);
   assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed: removed, current: removed,
-    reviewedModes: modes({}), currentModes: modes({ 'old.sh': '100644' }) }), false);
+    reviewedModes: modes({}), currentModes: modes({ 'old.sh': '100644' }), ...oldBase }), false);
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed: removed, current: removed,
+    reviewedModes: modes({}), currentModes: modes({}), ...noBase }), false);
   const routes = evaluationRoutes({ routes: {
     [`repos/microsoft/waza/compare/${SHA.d}...${SHA.b}`]: { status: 'ahead' },
     [`repos/microsoft/waza/compare/${SHA.a}...${SHA.d}`]: added,
@@ -971,4 +985,60 @@ test('evaluate canonicalizes API SHA case and a trailing repository slash', asyn
   { runGh: readOnlyGh(routes).runGh })).output;
   assert.equal(output.decision, 'merge-ready');
   assert.equal(output.matchHeadCommit, SHA.b);
+});
+
+test('base-side mode changes invalidate review coverage and retarget validation', async () => {
+  const edit = { files: [change('run.sh', '@@ -1,2 +1,3 @@\n x\n+y')] };
+  const renamed = { files: [{ ...change('new.sh', '@@ -1,2 +1,3 @@\n x\n+y', 'renamed'), previous_filename: 'old.sh' }] };
+  const ahead = { status: 'ahead' };
+  const heads = { reviewedModes: modes({ 'new.sh': '100644' }), currentModes: modes({ 'new.sh': '100644' }) };
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed: renamed, current: renamed, ...heads,
+    reviewedBaseModes: modes({ 'old.sh': '100644' }), currentBaseModes: modes({ 'old.sh': '100644' }) }), true);
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed: renamed, current: renamed, ...heads,
+    reviewedBaseModes: modes({ 'old.sh': '100644' }), currentBaseModes: modes({ 'old.sh': '100755' }) }), false);
+  // The refreshed base made run.sh executable while both heads keep 100644: the PR now removes the bit.
+  const routes = evaluationRoutes({ routes: {
+    [`repos/microsoft/waza/compare/${SHA.d}...${SHA.b}`]: { status: 'ahead' },
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.d}`]: { ...edit, merge_base_commit: { sha: SHA.c } },
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`]: { behind_by: 0, status: 'ahead', files: edit.files },
+    ...treeRoute(SHA.d, { 'run.sh': '100644' }),
+    ...treeRoute(SHA.b, { 'run.sh': '100644' }),
+    ...treeRoute(SHA.c, { 'run.sh': '100644' }),
+    ...treeRoute(SHA.a, { 'run.sh': '100755' }),
+  } });
+  const args = evaluateArgs();
+  args[args.indexOf('--reviewed-head') + 1] = SHA.d;
+  let output = (await main(args, { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.reason, 'review-stale');
+  Object.assign(routes, treeRoute(SHA.a, { 'run.sh': '100644' }));
+  output = (await main(args, { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.decision, 'merge-ready');
+
+  const root = pull(2, 'child', SHA.b, 'main');
+  const stack = landedParentRoutes(stackRoutes(root));
+  stack['repos/microsoft/waza/git/ref/heads/main'] = { object: { sha: SHA.a } };
+  stack[`repos/microsoft/waza/compare/${SHA.c}...${SHA.d}`] = edit;
+  stack[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] = edit;
+  Object.assign(stack, treeRoute(SHA.d, { 'run.sh': '100644' }), treeRoute(SHA.b, { 'run.sh': '100644' }),
+    treeRoute(SHA.c, { 'run.sh': '100644' }), treeRoute(SHA.a, { 'run.sh': '100755' }));
+  const retarget = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
+    '--retarget-from', SHA.c, '--retarget-head', SHA.d], { runGh: readOnlyGh(stack).runGh });
+  assert.equal(retarget.output.reason, 'retarget-diff-mismatch');
+  assert.deepEqual(retarget.output.modeChanged, ['run.sh']);
+});
+
+test('a newer run of the same workflow that renames a job does not erase the required result', () => {
+  // Live shape on microsoft/waza: an "edited" run of the same workflow renames and skips Lint so it
+  // does not supersede the required result; GitHub resolves required checks by latest run of the name.
+  const runs = [
+    { id: 1, name: 'Lint', app: { id: 15368 }, status: 'completed', conclusion: 'success', check_suite: { id: 10 } },
+    { id: 2, name: 'PR metadata (Lint not selected)', app: { id: 15368 }, status: 'completed',
+      conclusion: 'skipped', check_suite: { id: 20 } },
+  ];
+  assert.deepEqual(summarizeChecks([{ context: 'Lint', integration_id: 15368 }], runs, []),
+    [{ context: 'Lint', state: 'success' }]);
+  const pendingRerun = { id: 3, name: 'Lint', app: { id: 15368 }, status: 'queued', conclusion: null,
+    check_suite: { id: 20 } };
+  assert.deepEqual(summarizeChecks([{ context: 'Lint', integration_id: 15368 }], [...runs, pendingRerun], []),
+    [{ context: 'Lint', state: 'pending' }]);
 });
