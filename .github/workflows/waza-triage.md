@@ -25,6 +25,8 @@ network:
   allowed: [github]
 tools:
   edit: false
+  bash:
+    - echo
   github:
     github-token: ${{ secrets.GITHUB_TOKEN }}
     mode: gh-proxy
