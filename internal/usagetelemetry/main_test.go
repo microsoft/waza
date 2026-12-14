@@ -7,6 +7,8 @@ import (
 
 var shippedEndpoint, shippedDefaultOn, shippedCIOn, shippedDevOn = endpoint, defaultCollectionOn, ciCollectionOn, devBuildCollectionOn
 
+var shippedErrorCollectionOn = errorCollectionOn
+
 // TestMain makes the package inert so no test can reach the real collector;
 // tests opt in to a local fake collector with activate.
 func TestMain(m *testing.M) {
