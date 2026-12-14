@@ -355,9 +355,27 @@ replaces no worker state, never mutates GitHub, and treats missing required
 status rules, checks, reviews, ancestry, or branch data as unavailable.
 Required contexts are the union, across every page of the branch-rules response, of each applicable ruleset's
 `required_status_checks` rule, and the base must be up to date when any of them
-is strict. For each required context, the latest evidence is the check run or
-commit status with the highest GitHub id, so a newly queued rerun counts as
-pending even when it has no timestamp yet.
+is strict. Check runs are read with `filter=all`, and every page must add up to GitHub's
+`total_count`. Each producer of a required context is resolved independently:
+check runs by app and check suite (one workflow run), commit statuses by exact
+context. Within a producer the highest GitHub id wins, so a rerun replaces only
+the run it reran, and a newly queued rerun counts as pending even when it has no
+timestamp yet. A failure from any producer blocks; a run without a readable
+check suite is its own producer, so an indistinguishable earlier failure is never
+hidden. Case variants of a context can block but never satisfy it.
+
+GitHub must agree before `merge-ready`. The evaluator reads
+`statusCheckRollup` on the exact head and fails closed on any context that
+GitHub marks `isRequired` and has not passed (`github-required-check-failed`
+or pending). GitHub's `mergeable_state` must be `clean`, `has_hooks` or
+`unstable`, or `blocked` only when a ruleset approval requirement explains it
+(no `APPROVED` decision yet and no merge rule the evaluator cannot verify, such
+as deployments, signatures or a merge queue); the output then reports
+`githubBlockedBy: review-approval`. Any other state returns
+`github-merge-state-disagrees`. SHAs and repository names are compared
+case-insensitively against GitHub's canonical `full_name`; a repository that
+redirects to a different name, partial pull request objects, and GraphQL pages
+without readable `pageInfo` are unreadable evidence.
 
 An independent review of an older head (`--reviewed-head`) still covers the
 current head only when the current head descends from it and the pull request's

@@ -30,11 +30,21 @@ function readOnlyGh(routes) {
       assert.equal(args.includes('-f') || args.includes('-F'), false, args.join(' '));
     }
     const endpoint = args.find((arg) => typeof arg === 'string' && arg.startsWith('repos/'));
-    const key = args[1] === 'graphql' ? 'graphql' : endpoint
+    const query = args.find((arg) => typeof arg === 'string' && arg.startsWith('query=')) || '';
+    const graphqlKey = query.includes('statusCheckRollup') ? 'rollup' : 'graphql';
+    // GitHub resolves repository paths case-insensitively.
+    const key = args[1] === 'graphql' ? graphqlKey : endpoint
       ?.replace(/&per_page=100$/, '')
-      .replace(/\?per_page=100$/, '');
+      .replace(/\?per_page=100$/, '')
+      .replace(/\?filter=all$/, '')
+      .toLowerCase();
     let value = routes[key];
     if (typeof value === 'function') value = value(args);
+    // Like GitHub, every check-runs page reports the total across all pages.
+    if (key?.endsWith('/check-runs') && Array.isArray(value)) {
+      const total = value.reduce((sum, page) => sum + page.check_runs.length, 0);
+      value = value.map((page) => ({ total_count: total, ...page }));
+    }
     if (value === undefined) throw new Error(`unhandled gh call: ${args.join(' ')}`);
     return { status: 0, stdout: JSON.stringify(value), stderr: '' };
   };
@@ -117,13 +127,15 @@ test('required contexts and strictness aggregate every applicable ruleset', () =
 });
 
 test('summarizeChecks orders by id so a timestamp-less queued rerun is pending', () => {
+  const suite = { id: 500 };
   const runs = [
-    { id: 10, name: 'build', status: 'completed', conclusion: 'success', completed_at: '2026-01-01T00:00:00Z' },
-    { id: 11, name: 'build', status: 'queued', conclusion: null },
+    { id: 10, name: 'build', status: 'completed', conclusion: 'success', completed_at: '2026-01-01T00:00:00Z',
+      check_suite: suite },
+    { id: 11, name: 'build', status: 'queued', conclusion: null, check_suite: suite },
   ];
   assert.deepEqual(summarizeChecks(['build'], runs, []), [{ context: 'build', state: 'pending' }]);
   assert.deepEqual(summarizeChecks(['build'], [runs[1], runs[0]], []), [{ context: 'build', state: 'pending' }]);
-  const nine = { id: 9, name: 'build', status: 'completed', conclusion: 'failure' };
+  const nine = { id: 9, name: 'build', status: 'completed', conclusion: 'failure', check_suite: suite };
   assert.deepEqual(summarizeChecks(['build'], [nine, runs[0]], []), [{ context: 'build', state: 'success' }]);
   assert.throws(() => summarizeChecks(['build'], [{ name: 'build', status: 'queued' }], []), /id is unreadable/);
 });
@@ -286,6 +298,14 @@ test('pending checks wait and satisfied checks become merge ready', () => {
   assert.equal(ready.baseMoved, true);
 });
 
+function rollup(entries, head = SHA.b) {
+  return { data: { repository: { object: { oid: head, statusCheckRollup: { contexts: {
+    pageInfo: { hasNextPage: false, endCursor: null },
+    nodes: entries.map(({ context, state, isRequired = true }) => ({
+      __typename: 'StatusContext', context, state, isRequired })),
+  } } } } } };
+}
+
 function evaluationRoutes(overrides = {}) {
   const pr = {
     number: 1328,
@@ -300,7 +320,7 @@ function evaluationRoutes(overrides = {}) {
     ...overrides.pr,
   };
   return {
-    'repos/microsoft/waza': { default_branch: 'main' },
+    'repos/microsoft/waza': { full_name: 'microsoft/waza', default_branch: 'main' },
     'repos/microsoft/waza/pulls/1328': pr,
     'repos/microsoft/waza/rules/branches/main': [{
       type: 'required_status_checks',
@@ -317,8 +337,8 @@ function evaluationRoutes(overrides = {}) {
     'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs': [{
       check_runs: [{ id: 1, name: 'build', status: 'completed', conclusion: 'success' }],
     }],
-    'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/status': { statuses: [] },
     'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/statuses': [[]],
+    rollup: rollup([{ context: 'build', state: 'SUCCESS' }]),
     graphql: {
       data: { repository: { pullRequest: {
         reviewDecision: 'APPROVED',
@@ -365,9 +385,7 @@ test('evaluate enforces required app identity through main', async () => {
           },
         ],
       }],
-      'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/status': {
-        statuses: [{ id: 3, context: 'build', state: 'success', updated_at: '2026-01-03T00:00:00Z' }],
-      },
+      'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/statuses': [[{ id: 3, context: 'build', state: 'success', updated_at: '2026-01-03T00:00:00Z' }]],
     },
   });
   const failed = await main([
@@ -421,11 +439,9 @@ test('evaluate does not let commit-status success mask a failed check run throug
           completed_at: '2026-01-01T00:00:00Z',
         }],
       }],
-      'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/status': {
-        statuses: [{
+      'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/statuses': [[{
           id: 2, context: 'build', state: 'success', updated_at: '2026-01-02T00:00:00Z',
-        }],
-      },
+        }]],
     },
   });
   const output = await main([
@@ -442,7 +458,7 @@ function pull(number, headRef, headSha, baseRef, repo = 'microsoft/waza') {
 
 function stackRoutes(root, open = []) {
   return {
-    'repos/microsoft/waza': { default_branch: 'main' },
+    'repos/microsoft/waza': { full_name: 'microsoft/waza', default_branch: 'main' },
     [`repos/microsoft/waza/pulls/${root.number}`]: root,
     'repos/microsoft/waza/pulls?state=open': [open],
   };
@@ -494,7 +510,7 @@ test('evaluate blocks stacked PRs before reading unprotected-base rules', async 
   child.mergeable = true;
   child.mergeable_state = 'clean';
   const routes = {
-    'repos/microsoft/waza': { default_branch: 'main' },
+    'repos/microsoft/waza': { full_name: 'microsoft/waza', default_branch: 'main' },
     'repos/microsoft/waza/pulls/2': child,
   };
   const fake = readOnlyGh(routes);
@@ -775,4 +791,184 @@ test('CLI emits one JSON error object and exits 1 for unreadable input', () => {
   assert.equal(result.stderr, '');
   assert.equal(result.stdout.trim().split('\n').length, 1);
   assert.deepEqual(JSON.parse(result.stdout).decision, 'error');
+});
+
+test('summarizeChecks resolves each producer independently and fails closed on indistinguishable ones', () => {
+  const failedA = { id: 1, name: 'build', app: { id: 7 }, status: 'completed', conclusion: 'failure',
+    check_suite: { id: 100 } };
+  const passedB = { id: 2, name: 'build', app: { id: 7 }, status: 'completed', conclusion: 'success',
+    check_suite: { id: 200 } };
+  const rerunA = { ...failedA, id: 3, conclusion: 'success' };
+  // A newer success from another workflow (check suite) does not hide this workflow's failure.
+  assert.deepEqual(summarizeChecks(['build'], [failedA, passedB], []), [{ context: 'build', state: 'failed' }]);
+  assert.deepEqual(summarizeChecks([{ context: 'build', integration_id: 7 }], [failedA, passedB], []),
+    [{ context: 'build', state: 'failed' }]);
+  // A rerun within the same suite does replace the failure.
+  assert.deepEqual(summarizeChecks(['build'], [failedA, passedB, rerunA], []), [{ context: 'build', state: 'success' }]);
+  // Without a readable suite the producers cannot be told apart, so the earlier failure still counts.
+  const noSuite = [{ ...failedA, check_suite: undefined }, { ...rerunA, check_suite: undefined }];
+  assert.deepEqual(summarizeChecks(['build'], noSuite, []), [{ context: 'build', state: 'failed' }]);
+});
+
+test('summarizeChecks treats check context case variants as blockers, never as satisfaction', () => {
+  const run = (id, name, conclusion) => ({ id, name, status: 'completed', conclusion, check_suite: { id } });
+  assert.deepEqual(summarizeChecks(['Lint'], [run(1, 'lint', 'success')], []), [{ context: 'Lint', state: 'missing' }]);
+  assert.deepEqual(summarizeChecks(['Lint'], [run(1, 'LINT', 'failure'), run(2, 'Lint', 'success')], []),
+    [{ context: 'Lint', state: 'failed' }]);
+  assert.deepEqual(summarizeChecks(['Lint'], [], [{ id: 1, context: 'lint', state: 'failure' },
+    { id: 2, context: 'Lint', state: 'success' }]), [{ context: 'Lint', state: 'failed' }]);
+});
+
+test('merge-ready requires GitHub mergeable_state to agree or be explained by the approval rule', () => {
+  const blocked = { mergeableState: 'blocked', approvalRequired: true, reviewDecision: null, unverifiedRules: [] };
+  const lane = ownLane({ reviewEvidence: 'https://example.test/review' });
+  const ready = decide(baseEvidence(blocked), lane);
+  assert.equal(ready.decision, 'merge-ready');
+  assert.equal(ready.githubBlockedBy, 'review-approval');
+  assert.equal(decide(baseEvidence({ mergeableState: 'unstable' }), ownLane()).githubBlockedBy, 'none');
+  for (const overrides of [
+    { approvalRequired: false },
+    { reviewDecision: 'APPROVED' },
+    { unverifiedRules: ['required_deployments'] },
+    { mergeableState: 'behind' },
+    { mergeableState: 'draft' },
+  ]) {
+    const output = decide(baseEvidence({ ...blocked, ...overrides }), lane);
+    assert.equal(output.decision, 'blocked', JSON.stringify(overrides));
+    assert.equal(output.reason, 'github-merge-state-disagrees', JSON.stringify(overrides));
+  }
+});
+
+test('GitHub required-check rollup must agree with the evaluator', () => {
+  const lane = ownLane();
+  assert.equal(decide(baseEvidence({ githubRequired: [{ context: 'Build', state: 'failed' }] }), lane).reason,
+    'github-required-check-failed');
+  assert.equal(decide(baseEvidence({ githubRequired: [{ context: 'Build', state: 'failed' }] }),
+    { epoch: 2, lanePr: null }).reason, 'github-required-check-failed');
+  const pending = decide(baseEvidence({ githubRequired: [{ context: 'other', state: 'pending' }] }), lane);
+  assert.equal(pending.decision, 'wait');
+  assert.deepEqual(pending.pending, ['other']);
+});
+
+const evaluateArgs = (extra = []) => ['evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2',
+  '--lane-pr', '1328', '--expected-head', SHA.b, '--expected-base', SHA.a, '--reviewed-head', SHA.b, ...extra];
+
+test('evaluate reads every producer and GitHub blocked state through main', async () => {
+  const rules = [
+    { type: 'required_status_checks', parameters: { strict_required_status_checks_policy: true,
+      required_status_checks: [{ context: 'build', integration_id: 7 }] } },
+    { type: 'pull_request', parameters: { required_approving_review_count: 1 } },
+  ];
+  const routes = evaluationRoutes({ pr: { mergeable_state: 'blocked' }, routes: {
+    'repos/microsoft/waza/rules/branches/main': rules,
+    [`repos/microsoft/waza/commits/${SHA.b}/check-runs`]: [{ check_runs: [
+      { id: 1, name: 'build', app: { id: 7 }, status: 'completed', conclusion: 'failure', check_suite: { id: 10 } },
+      { id: 2, name: 'build', app: { id: 7 }, status: 'completed', conclusion: 'success', check_suite: { id: 20 } },
+    ] }],
+  } });
+  routes.graphql.data.repository.pullRequest.reviewDecision = 'REVIEW_REQUIRED';
+  const fake = readOnlyGh(routes);
+  let output = (await main(evaluateArgs(), { runGh: fake.runGh })).output;
+  assert.equal(output.reason, 'required-check-failed');
+  assert.equal(fake.calls.some((args) => args.some((arg) => String(arg).endsWith('check-runs?filter=all&per_page=100'))), true);
+  routes[`repos/microsoft/waza/commits/${SHA.b}/check-runs`][0].check_runs[0].id = 3;
+  routes[`repos/microsoft/waza/commits/${SHA.b}/check-runs`][0].check_runs[0].check_suite.id = 20;
+  routes[`repos/microsoft/waza/commits/${SHA.b}/check-runs`][0].check_runs[0].conclusion = 'success';
+  output = (await main(evaluateArgs(['--review-evidence', 'https://example.test/r']),
+    { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.decision, 'merge-ready');
+  assert.equal(output.githubBlockedBy, 'review-approval');
+  routes.rollup = rollup([{ context: 'build', state: 'FAILURE' }]);
+  output = (await main(evaluateArgs(['--review-evidence', 'https://example.test/r']),
+    { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.reason, 'github-required-check-failed');
+  routes.rollup = rollup([{ context: 'build', state: 'SUCCESS' }]);
+  routes['repos/microsoft/waza/rules/branches/main'] = [rules[0]];
+  output = (await main(evaluateArgs(['--review-evidence', 'https://example.test/r']),
+    { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.reason, 'github-merge-state-disagrees');
+});
+
+test('evaluate fails closed on partial check-run reads and an unpinned rollup head', async () => {
+  let routes = evaluationRoutes();
+  routes[`repos/microsoft/waza/commits/${SHA.b}/check-runs`] = [{ total_count: 2,
+    check_runs: [{ id: 1, name: 'build', status: 'completed', conclusion: 'success', check_suite: { id: 1 } }] }];
+  let result = await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh }).catch((error) => error);
+  assert.match(result.message, /check-runs read is partial/);
+  routes = evaluationRoutes();
+  routes.rollup = rollup([{ context: 'build', state: 'SUCCESS' }], SHA.c);
+  result = await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh }).catch((error) => error);
+  assert.match(result.message, /rollup head is unreadable/);
+});
+
+test('evaluate canonicalizes SHA, repository and label case', async () => {
+  const routes = evaluationRoutes({ pr: { head: { ref: 'lane', sha: SHA.b, repo: { full_name: 'microsoft/waza' } },
+    labels: [{ name: 'HOLD' }] } });
+  let output = (await main(['evaluate', '--repo', 'Microsoft/Waza', '--pr', '1328', '--epoch', '2',
+    '--lane-pr', '1328', '--expected-head', SHA.b.toUpperCase(), '--expected-base', SHA.a.toUpperCase(),
+    '--reviewed-head', SHA.b.toUpperCase()], { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.reason, 'hold-label');
+  routes['repos/microsoft/waza/pulls/1328'].labels = [];
+  output = (await main(['evaluate', '--repo', 'Microsoft/Waza', '--pr', '1328', '--epoch', '2',
+    '--lane-pr', '1328', '--expected-head', SHA.b.toUpperCase(), '--expected-base', SHA.a.toUpperCase(),
+    '--reviewed-head', SHA.b.toUpperCase()], { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.decision, 'merge-ready');
+  assert.equal(output.crossRepoHead, undefined);
+  const merged = decide(baseEvidence({ merged: true, mergeCommit: SHA.c, parent0: SHA.a }),
+    ownLane({ expectedHead: SHA.b, expectedBase: SHA.a }));
+  assert.equal(merged.decision, 'merged');
+  routes['repos/microsoft/waza'] = { full_name: 'other/waza', default_branch: 'main' };
+  const error = await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh }).catch((caught) => caught);
+  assert.match(error.message, /does not match --repo/);
+});
+
+test('stack compares repository and parent head identity case-insensitively', async () => {
+  const child = pull(2, 'child', SHA.b, 'parent');
+  const parent = pull(1, 'parent', SHA.a, 'main');
+  const fake = readOnlyGh(stackRoutes(child, [child, parent]));
+  const good = await main(['stack', '--repo', 'Microsoft/Waza', '--pr', '2', '--parent-head', SHA.a.toUpperCase()],
+    { runGh: fake.runGh });
+  assert.equal(good.output.kind, 'native-stack');
+  assert.equal(good.output.ok, true);
+  const moved = await main(['stack', '--repo', 'MICROSOFT/waza', '--pr', '2', '--parent-head', SHA.c],
+    { runGh: fake.runGh });
+  assert.equal(moved.output.reason, 'parent-moved');
+});
+
+test('evaluate fails closed on partial GraphQL pages and partial pull request objects', async () => {
+  let routes = evaluationRoutes();
+  delete routes.graphql.data.repository.pullRequest.reviewThreads.pageInfo;
+  let error = await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh }).catch((caught) => caught);
+  assert.match(error.message, /reviewThreads pageInfo is unreadable/);
+  routes = evaluationRoutes();
+  delete routes.rollup.data.repository.object.statusCheckRollup.contexts.pageInfo;
+  error = await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh }).catch((caught) => caught);
+  assert.match(error.message, /required check rollup pageInfo is unreadable/);
+  routes = evaluationRoutes();
+  let page = 0;
+  routes.graphql = () => {
+    page += 1;
+    return { data: { repository: { pullRequest: {
+      reviewDecision: page === 1 ? 'CHANGES_REQUESTED' : null,
+      reviewThreads: { pageInfo: { hasNextPage: page === 1, endCursor: page === 1 ? 'c1' : null }, nodes: [] },
+    } } } };
+  };
+  error = await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh }).catch((caught) => caught);
+  assert.match(error.message, /reviewDecision is unreadable or changed between pages/);
+  for (const field of ['labels', 'draft', 'merged', 'state']) {
+    routes = evaluationRoutes();
+    delete routes['repos/microsoft/waza/pulls/1328'][field];
+    error = await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh }).catch((caught) => caught);
+    assert.match(error.message, /pull request (labels|draft\/merged|state) (are|is) unreadable/, field);
+  }
+});
+
+test('evaluate canonicalizes API SHA case and a trailing repository slash', async () => {
+  const routes = evaluationRoutes({ baseSha: SHA.a.toUpperCase(),
+    pr: { head: { ref: 'lane', sha: SHA.b.toUpperCase(), repo: { full_name: 'microsoft/waza' } } } });
+  const output = (await main(['evaluate', '--repo', 'microsoft/waza/', '--pr', '1328', '--epoch', '2',
+    '--lane-pr', '1328', '--expected-head', SHA.b, '--expected-base', SHA.a, '--reviewed-head', SHA.b],
+  { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.decision, 'merge-ready');
+  assert.equal(output.matchHeadCommit, SHA.b);
 });

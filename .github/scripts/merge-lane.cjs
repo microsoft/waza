@@ -34,7 +34,40 @@ function integer(value, label, minimum = 0) {
 
 function sha(value, label) {
   if (typeof value !== 'string' || !/^[0-9a-f]{40}$/i.test(value)) fail(`${label} must be a 40-character SHA`);
-  return value;
+  return value.toLowerCase();
+}
+
+function sameRepo(first, second) {
+  return typeof first === 'string' && typeof second === 'string' && first.toLowerCase() === second.toLowerCase();
+}
+
+// GitHub resolves owner/name case-insensitively and may redirect a renamed repository; all later
+// identity comparisons use the canonical full_name, and a redirect to another name fails closed.
+function canonicalRepo(repository, requested) {
+  const name = repository?.full_name;
+  if (typeof name !== 'string' || !sameRepo(name, requested)) {
+    fail(`repository full_name ${JSON.stringify(name)} does not match --repo ${requested}`);
+  }
+  repoParts(name);
+  return name;
+}
+
+const APPROVAL_PARAMETERS = ['required_approving_review_count', 'require_code_owner_review', 'require_last_push_approval'];
+// Rule types whose merge-time effect the evaluator cannot verify; GitHub's "blocked" is unexplained when present.
+const UNVERIFIED_MERGE_RULES = new Set(['merge_queue', 'required_deployments', 'required_signatures',
+  'code_scanning', 'code_quality', 'workflows', 'update']);
+
+function approvalRequired(rules) {
+  if (!Array.isArray(rules)) return false;
+  return rules.some((rule) => rule?.type === 'pull_request' && APPROVAL_PARAMETERS.some((key) => {
+    const value = rule.parameters?.[key];
+    return value === true || (typeof value === 'number' && value > 0);
+  }));
+}
+
+function unverifiedMergeRules(rules) {
+  if (!Array.isArray(rules)) return [];
+  return [...new Set(rules.map((rule) => rule?.type).filter((type) => UNVERIFIED_MERGE_RULES.has(type)))].sort();
 }
 
 function repoParts(repo) {
@@ -146,12 +179,14 @@ function normalizedCheck(item) {
     appId = Number(item.app.id);
     if (!Number.isSafeInteger(appId) || appId < 1) fail('check app identity is invalid');
   }
+  const suiteId = item.check_suite?.id;
   return {
     context: item.name,
     state,
     id: evidenceId(item.id, 'check run'),
     source: 'check-run',
     appId,
+    suiteId: Number.isSafeInteger(suiteId) && suiteId > 0 ? suiteId : null,
   };
 }
 
@@ -185,21 +220,30 @@ function summarizeChecks(requirements, checkRuns, statuses) {
   const stateByContext = new Map();
   for (const requirement of required) {
     const latest = new Map();
+    const wanted = requirement.context.toLowerCase();
     for (const item of evidence) {
-      if (item.context !== requirement.context) continue;
+      // Case variants are collected so their failures block, but only an exact-case producer satisfies.
+      if (typeof item.context !== 'string' || item.context.toLowerCase() !== wanted) continue;
       if (requirement.appId !== null &&
           (item.source !== 'check-run' || item.appId !== requirement.appId)) continue;
-      const identity = requirement.appId === null ? item.source : `check-run:${item.appId}`;
+      // Each producer is resolved independently: a rerun replaces only the run it reran. Check runs are
+      // keyed by app and check suite (one workflow run); a run without a readable suite is its own producer,
+      // so an indistinguishable earlier failure is never hidden. Commit statuses are latest-per-context.
+      const identity = item.source === 'commit-status'
+        ? `commit-status:${item.context}`
+        : `check-run:${item.appId ?? 'none'}:${item.suiteId ?? `run-${item.id}`}:${item.context}`;
       const previous = latest.get(identity);
       if (!previous || item.id > previous.id) {
         latest.set(identity, item);
       }
     }
-    const states = [...latest.values()].map((item) => item.state);
+    const producers = [...latest.values()];
+    const states = producers.map((item) => item.state);
     let state = 'missing';
     if (states.includes('failed')) state = 'failed';
     else if (states.includes('pending')) state = 'pending';
-    else if (states.length > 0 && states.every((value) => value === 'success')) state = 'success';
+    else if (states.length > 0 && states.every((value) => value === 'success') &&
+      producers.some((item) => item.context === requirement.context)) state = 'success';
     const previous = stateByContext.get(requirement.context);
     const rank = { success: 0, missing: 1, pending: 2, failed: 3 };
     if (!previous || rank[state] > rank[previous]) stateByContext.set(requirement.context, state);
@@ -264,6 +308,19 @@ function reviewCover(reviewedHead, head, comparisons = {}) {
   return modeMismatches(after.files, reviewedModes, currentModes).length === 0;
 }
 
+// Every other gate already passed. GitHub must agree: clean states merge as-is, and "blocked" is accepted
+// only when it is explained by a ruleset approval requirement that external review evidence stands in for,
+// with no unverifiable merge rule and no approval already recorded. Anything else fails closed.
+function mergeStateExplanation(e) {
+  const state = String(e.mergeableState || '').toLowerCase();
+  if (['clean', 'has_hooks', 'unstable'].includes(state)) return 'none';
+  if (state === 'blocked' && e.approvalRequired === true && e.reviewDecision !== 'APPROVED' &&
+      (e.unverifiedRules || []).length === 0) {
+    return 'review-approval';
+  }
+  return null;
+}
+
 function decide(evidence, opts = {}) {
   object(evidence, 'evidence');
   const e = evidence;
@@ -277,6 +334,7 @@ function decide(evidence, opts = {}) {
     behindBy: e.behindBy,
     strict: e.strict,
     required: e.required,
+    githubRequired: e.githubRequired || [],
     unresolvedThreads: e.unresolvedThreads,
     reviewCoversHead: Boolean(e.reviewCoversHead),
     baseMoved: Boolean(e.baseMoved),
@@ -304,11 +362,18 @@ function decide(evidence, opts = {}) {
   if (opts.lanePr !== null && opts.lanePr !== undefined && opts.lanePr !== e.pr) {
     return result('wait-for-lane', 'lane-occupied', fields);
   }
-  const held = (e.labels || []).filter((label) => (opts.holdLabels || DEFAULT_HOLD_LABELS).includes(label));
+  const holdLabels = new Set((opts.holdLabels || DEFAULT_HOLD_LABELS).map((label) => String(label).toLowerCase()));
+  const held = (e.labels || []).filter((label) => holdLabels.has(String(label).toLowerCase()));
   if (held.length) return result('blocked', 'hold-label', { ...fields, holdLabels: held });
   const failed = (e.required || []).filter((check) => check.state === 'failed')
     .map((check) => check.context);
   if (failed.length) return result('blocked', 'required-check-failed', { ...fields, failed });
+  // GitHub's own required-check verdict on the exact head (statusCheckRollup.isRequired) must agree.
+  const githubFailed = (e.githubRequired || []).filter((check) => check.state === 'failed')
+    .map((check) => check.context);
+  if (githubFailed.length) {
+    return result('blocked', 'github-required-check-failed', { ...fields, githubFailed });
+  }
   if (e.mergeable === false || e.mergeableState === 'dirty') {
     return result('blocked', 'merge-conflict', { ...fields, mergeable: e.mergeable, mergeableState: e.mergeableState });
   }
@@ -353,11 +418,18 @@ function decide(evidence, opts = {}) {
   if (e.baseSha !== opts.expectedBase) {
     return result('stale', 'base-moved', { ...fields, expectedBase: opts.expectedBase });
   }
-  const pending = (e.required || []).filter((check) => check.state !== 'success')
+  const pending = [...(e.required || []), ...(e.githubRequired || [])].filter((check) => check.state !== 'success')
     .map((check) => check.context);
-  if (pending.length) return result('wait', 'required-check-pending', { ...fields, pending });
+  if (pending.length) return result('wait', 'required-check-pending', { ...fields, pending: [...new Set(pending)] });
+  const githubBlockedBy = mergeStateExplanation(e);
+  if (githubBlockedBy === null) {
+    return result('blocked', 'github-merge-state-disagrees', {
+      ...fields, mergeableState: e.mergeableState, unverifiedRules: e.unverifiedRules || [],
+    });
+  }
   return result('merge-ready', 'all-gates-satisfied', {
     ...fields, matchHeadCommit: e.head, reviewEvidence: opts.reviewEvidence || null,
+    mergeableState: e.mergeableState, githubBlockedBy,
   });
 }
 
@@ -407,6 +479,16 @@ function fileComparisonIssue(comparison) {
   return null;
 }
 
+// A GraphQL page without readable pageInfo is a partial read, never the last page.
+function nextCursor(pageInfo, label) {
+  if (typeof pageInfo?.hasNextPage !== 'boolean') fail(`${label} pageInfo is unreadable`);
+  if (!pageInfo.hasNextPage) return null;
+  if (typeof pageInfo.endCursor !== 'string' || pageInfo.endCursor.length === 0) {
+    fail(`${label} pagination cursor is missing`);
+  }
+  return pageInfo.endCursor;
+}
+
 async function reviewEvidence(runGh, repo, number) {
   const [owner, name] = repoParts(repo);
   const query = `query($owner:String!,$name:String!,$number:Int!,$cursor:String) {
@@ -434,14 +516,76 @@ async function reviewEvidence(runGh, repo, number) {
         !pr.reviewThreads.nodes.every((thread) => typeof thread?.isResolved === 'boolean')) {
       fail('reviewThreads response is unreadable');
     }
+    if (!('reviewDecision' in pr) || (pageCount > 0 && pr.reviewDecision !== decision)) {
+      fail('reviewDecision is unreadable or changed between pages');
+    }
     decision = pr.reviewDecision;
     unresolved += pr.reviewThreads.nodes.filter((thread) => thread?.isResolved === false).length;
-    cursor = pr.reviewThreads.pageInfo?.hasNextPage ? pr.reviewThreads.pageInfo.endCursor : null;
-    if (pr.reviewThreads.pageInfo?.hasNextPage && !cursor) fail('reviewThreads pagination cursor is missing');
+    cursor = nextCursor(pr.reviewThreads.pageInfo, 'reviewThreads');
     pageCount += 1;
     if (pageCount > 1000) fail('reviewThreads pagination did not terminate');
   } while (cursor);
   return { reviewDecision: decision, unresolvedThreads: unresolved };
+}
+
+const ROLLUP_SUCCESS = new Set(['SUCCESS', 'NEUTRAL']);
+const ROLLUP_PENDING = new Set(['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED', 'EXPECTED']);
+
+function rollupState(node) {
+  if (node.__typename === 'CheckRun') {
+    if (node.status !== 'COMPLETED') return ROLLUP_PENDING.has(node.status) ? 'pending' : 'failed';
+    return ROLLUP_SUCCESS.has(node.conclusion) ? 'success' : 'failed';
+  }
+  if (node.state === 'SUCCESS') return 'success';
+  return ROLLUP_PENDING.has(node.state) ? 'pending' : 'failed';
+}
+
+// GitHub's own view of which contexts on the exact head are required for this PR, read completely.
+async function requiredRollup(runGh, repo, number, head) {
+  const [owner, name] = repoParts(repo);
+  const query = `query($owner:String!,$name:String!,$number:Int!,$head:GitObjectID!,$cursor:String) {
+    repository(owner:$owner,name:$name) {
+      object(oid:$head) {
+        ... on Commit {
+          oid
+          statusCheckRollup {
+            contexts(first:100,after:$cursor) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                __typename
+                ... on CheckRun { name status conclusion isRequired(pullRequestNumber:$number) }
+                ... on StatusContext { context state isRequired(pullRequestNumber:$number) }
+              }
+            }
+          }
+        }
+      }
+    }
+  }`;
+  const required = [];
+  let cursor = null;
+  let pageCount = 0;
+  do {
+    const args = ['api', 'graphql', '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`,
+      '-F', `number=${number}`, '-f', `head=${head}`];
+    if (cursor !== null) args.push('-f', `cursor=${cursor}`);
+    const commit = ghJson(runGh, args, 'required check rollup')?.data?.repository?.object;
+    if (!commit || String(commit.oid || '').toLowerCase() !== head) fail('required check rollup head is unreadable');
+    if (commit.statusCheckRollup === null) return required;
+    const contexts = commit.statusCheckRollup?.contexts;
+    if (!Array.isArray(contexts?.nodes)) fail('required check rollup is unreadable');
+    for (const node of contexts.nodes) {
+      if (typeof node?.isRequired !== 'boolean') fail('required check rollup entry is unreadable');
+      if (!node.isRequired) continue;
+      const context = node.__typename === 'CheckRun' ? node.name : node.context;
+      if (typeof context !== 'string') fail('required check rollup entry is unreadable');
+      required.push({ context, state: rollupState(node) });
+    }
+    cursor = nextCursor(contexts.pageInfo, 'required check rollup');
+    pageCount += 1;
+    if (pageCount > 1000) fail('required check rollup pagination did not terminate');
+  } while (cursor);
+  return required;
 }
 
 function parseOptions(args, command) {
@@ -452,7 +596,7 @@ function parseOptions(args, command) {
     const next = args[index + 1];
     if (!key.startsWith('--') || next === undefined || next.startsWith('--')) fail(`missing value after ${key}`);
     index += 1;
-    if (key === '--repo') opts.repo = next;
+    if (key === '--repo') opts.repo = next.replace(/\/$/, '');
     else if (key === '--pr') opts.pr = integer(next, '--pr', 1);
     else if (key === '--epoch') opts.epoch = integer(next, '--epoch');
     else if (key === '--lane-pr') opts.lanePr = next === 'none' ? null : integer(next, '--lane-pr', 1);
@@ -479,12 +623,24 @@ function parseOptions(args, command) {
   return opts;
 }
 
+// Fields that gate merging must be present: a missing draft, merged, state or label list is a partial read.
+function readablePullRequest(pr) {
+  object(pr, 'pull request');
+  if (!['open', 'closed'].includes(pr.state)) fail('pull request state is unreadable');
+  if (typeof pr.draft !== 'boolean' || typeof pr.merged !== 'boolean') fail('pull request draft/merged is unreadable');
+  if (!Array.isArray(pr.labels) || !pr.labels.every((label) => typeof label?.name === 'string')) {
+    fail('pull request labels are unreadable');
+  }
+  return pr;
+}
+
 async function pullRequest(runGh, repo, number, label = 'pull request') {
   return ghJson(runGh, ['api', `repos/${repo}/pulls/${number}`], label);
 }
 
-async function stackWalk(runGh, opts) {
-  const repository = ghJson(runGh, ['api', `repos/${opts.repo}`], 'repository');
+async function stackWalk(runGh, requested) {
+  const repository = ghJson(runGh, ['api', `repos/${requested.repo}`], 'repository');
+  const opts = { ...requested, repo: canonicalRepo(repository, requested.repo) };
   const defaultBranch = repository.default_branch;
   if (typeof defaultBranch !== 'string' || !defaultBranch) fail('repository default_branch is unreadable');
   const root = await pullRequest(runGh, opts.repo, opts.pr);
@@ -493,7 +649,7 @@ async function stackWalk(runGh, opts) {
     // Post-retarget validation applies only to a same-repo child that now targets the default branch;
     // a fork head is dependency-only and is never validated as a native retarget.
     const rootEntry = [{ pr: root.number, headRef: root.head?.ref, headSha: root.head?.sha, baseRef: root.base?.ref }];
-    if (root.head?.repo?.full_name !== opts.repo) {
+    if (!sameRepo(root.head?.repo?.full_name, opts.repo)) {
       return { kind: 'dependency-only', ok: false, reason: 'retarget-not-native', chain: rootEntry };
     }
     if (root.base?.ref !== defaultBranch) {
@@ -516,17 +672,17 @@ async function stackWalk(runGh, opts) {
     const baseRef = current.base?.ref;
     if (!headRepo || !headRef || !headSha || !baseRef) fail('pull request head/base is unreadable');
     chain.push({ pr: currentNumber, headRef, headSha, baseRef });
-    if (headRepo !== opts.repo) return result('dependency-only', 'fork-head', {
+    if (!sameRepo(headRepo, opts.repo)) return result('dependency-only', 'fork-head', {
       kind: 'dependency-only', ok: true, reason: 'fork-head', chain,
     });
     if (baseRef === defaultBranch) break;
     const candidates = pages(runGh, `repos/${opts.repo}/pulls?state=open`, 'open pull requests')
-      .filter((pr) => pr.head?.repo?.full_name === opts.repo && pr.head?.ref === baseRef);
+      .filter((pr) => sameRepo(pr.head?.repo?.full_name, opts.repo) && pr.head?.ref === baseRef);
     if (candidates.length === 0) return { kind: 'native-stack', ok: false, reason: 'orphan', chain };
     if (candidates.length !== 1) return {
       kind: 'native-stack', ok: false, reason: 'ambiguous-parent', candidates: candidates.map((pr) => pr.number), chain,
     };
-    if (immediate && opts.parentHead && candidates[0].head?.sha !== opts.parentHead) {
+    if (immediate && opts.parentHead && String(candidates[0].head?.sha || '').toLowerCase() !== opts.parentHead) {
       return { kind: 'native-stack', ok: false, reason: 'parent-moved', chain,
         expectedParentHead: opts.parentHead, parentHead: candidates[0].head?.sha || null };
     }
@@ -537,7 +693,8 @@ async function stackWalk(runGh, opts) {
     const ref = ghJson(runGh, ['api', `repos/${opts.repo}/git/ref/heads/${encodeURIComponent(defaultBranch)}`], 'default branch');
     const defaultSha = ref.object?.sha;
     if (!defaultSha) fail('default branch SHA is unreadable');
-    const currentComparison = compare(runGh, opts.repo, defaultSha, root.head.sha, 'retarget current');
+    const rootHead = sha(root.head.sha, 'pull request head SHA');
+    const currentComparison = compare(runGh, opts.repo, sha(defaultSha, 'default branch SHA'), rootHead, 'retarget current');
     // Pin the reviewed pre-retarget change set (old parent...old child head) so a later push that
     // drops child changes cannot remove them from both sides of the comparison.
     const priorComparison = compare(runGh, opts.repo, opts.retargetFrom, opts.retargetHead, 'retarget source');
@@ -555,7 +712,7 @@ async function stackWalk(runGh, opts) {
       kind: 'native-stack', ok: false, reason: 'retarget-diff-mismatch', extras, missing, chain,
     };
     const priorTree = treeModes(runGh, opts.repo, opts.retargetHead);
-    const currentTree = treeModes(runGh, opts.repo, root.head.sha);
+    const currentTree = treeModes(runGh, opts.repo, rootHead);
     if (priorTree.issue || currentTree.issue) {
       return { kind: 'native-stack', ok: false, reason: 'retarget-compare-incomplete',
         comparisonIssue: { current: currentTree.issue, prior: priorTree.issue }, chain };
@@ -575,7 +732,8 @@ async function stackWalk(runGh, opts) {
     }
     if (parent.merged) {
       const ref = ghJson(runGh, ['api', `repos/${opts.repo}/git/ref/heads/${encodeURIComponent(defaultBranch)}`], 'default branch');
-      const comparison = compare(runGh, opts.repo, parent.merge_commit_sha, ref.object.sha, 'parent ancestry');
+      const comparison = compare(runGh, opts.repo, sha(parent.merge_commit_sha, 'parent merge commit'),
+        sha(ref.object?.sha, 'default branch SHA'), 'parent ancestry');
       if (!['identical', 'ahead'].includes(comparison.status)) {
         return {
           kind: 'native-stack', ok: false, reason: 'parent-not-landed',
@@ -593,26 +751,27 @@ async function stackWalk(runGh, opts) {
     reason: native ? 'stack-ok' : 'independent', chain };
 }
 
-async function evaluate(runGh, opts) {
-  const repository = ghJson(runGh, ['api', `repos/${opts.repo}`], 'repository');
+async function evaluate(runGh, requested) {
+  const repository = ghJson(runGh, ['api', `repos/${requested.repo}`], 'repository');
+  const opts = { ...requested, repo: canonicalRepo(repository, requested.repo) };
   const pr = await pullRequest(runGh, opts.repo, opts.pr);
   const defaultBranch = repository.default_branch;
   const baseRef = pr.base?.ref;
   if (typeof defaultBranch !== 'string' || typeof baseRef !== 'string') fail('repository or PR refs are unreadable');
-  const head = pr.head?.sha;
-  sha(head, 'pull request head SHA');
+  readablePullRequest(pr);
+  const head = sha(pr.head?.sha, 'pull request head SHA');
   const stacked = pr.state === 'open' && baseRef !== defaultBranch;
   if (stacked || pr.draft || (pr.state === 'closed' && !pr.merged)) {
     return decide({
       pr: opts.pr,
       merged: Boolean(pr.merged),
-      mergeCommit: pr.merge_commit_sha || null,
+      mergeCommit: pr.merge_commit_sha ? sha(pr.merge_commit_sha, 'merge commit SHA') : null,
       parent0: null,
       closed: pr.state === 'closed' && !pr.merged,
       draft: Boolean(pr.draft),
       defaultBranch,
       baseRef,
-      baseSha: pr.base?.sha || null,
+      baseSha: pr.base?.sha ? sha(pr.base.sha, 'pull request base SHA') : null,
       head,
       behindBy: 0,
       strict: undefined,
@@ -622,7 +781,7 @@ async function evaluate(runGh, opts) {
       labels: (pr.labels || []).map((label) => label.name),
       mergeable: pr.mergeable,
       mergeableState: pr.mergeable_state,
-      crossRepoHead: pr.head?.repo?.full_name !== opts.repo,
+      crossRepoHead: !sameRepo(pr.head?.repo?.full_name, opts.repo),
       reviewCoversHead: false,
       baseMoved: false,
       stack: [],
@@ -634,22 +793,25 @@ async function evaluate(runGh, opts) {
   const strict = ruleStrict(rules);
   const base = ghJson(runGh,
     ['api', `repos/${opts.repo}/git/ref/heads/${encodeURIComponent(baseRef)}`], 'base branch');
-  const baseSha = base.object?.sha;
-  sha(baseSha, 'base branch SHA');
+  const baseSha = sha(base.object?.sha, 'base branch SHA');
   const comparison = compare(runGh, opts.repo, baseSha, head);
-  const checkRuns = pages(runGh, `repos/${opts.repo}/commits/${head}/check-runs`, 'check runs');
+  // filter=all returns every run, not only the latest per name, so each producer is resolved here.
+  const checkRuns = pages(runGh, `repos/${opts.repo}/commits/${head}/check-runs?filter=all`, 'check runs');
   const checkObjects = [];
+  let checkTotal = null;
   for (const page of checkRuns) {
-    if (!page || !Array.isArray(page.check_runs)) fail('check-runs response is unreadable');
+    if (!page || !Array.isArray(page.check_runs) || !Number.isSafeInteger(page.total_count)) {
+      fail('check-runs response is unreadable');
+    }
+    checkTotal = page.total_count;
     checkObjects.push(...page.check_runs);
   }
-  const combined = ghJson(runGh, ['api', `repos/${opts.repo}/commits/${head}/status`], 'combined status');
-  if (!Array.isArray(combined.statuses)) fail('combined status response is unreadable');
-  const combinedStatuses = combined.statuses;
-  const statuses = [
-    ...combinedStatuses,
-    ...pages(runGh, `repos/${opts.repo}/commits/${head}/statuses`, 'commit statuses'),
-  ];
+  if (checkTotal !== null && checkObjects.length !== checkTotal) {
+    fail(`check-runs read is partial: ${checkObjects.length} of ${checkTotal}`);
+  }
+  // The full status list (not the combined endpoint's first page) carries every status with its id.
+  const statuses = pages(runGh, `repos/${opts.repo}/commits/${head}/statuses`, 'commit statuses');
+  const githubRequired = await requiredRollup(runGh, opts.repo, opts.pr, head);
   const reviews = await reviewEvidence(runGh, opts.repo, opts.pr);
   let reviewComparisons = null;
   let reviewComparisonIssue = null;
@@ -680,7 +842,7 @@ async function evaluate(runGh, opts) {
   const evidence = {
     pr: opts.pr,
     merged: Boolean(pr.merged),
-    mergeCommit: pr.merge_commit_sha || null,
+    mergeCommit: pr.merge_commit_sha ? sha(pr.merge_commit_sha, 'merge commit SHA') : null,
     parent0: null,
     closed: pr.state === 'closed' && !pr.merged,
     draft: Boolean(pr.draft),
@@ -691,12 +853,15 @@ async function evaluate(runGh, opts) {
     behindBy: integer(comparison.behind_by, 'compare behind_by'),
     strict,
     required: summarizeChecks(requirements, checkObjects, statuses),
+    githubRequired,
+    approvalRequired: approvalRequired(rules),
+    unverifiedRules: unverifiedMergeRules(rules),
     unresolvedThreads: reviews.unresolvedThreads,
     reviewDecision: reviews.reviewDecision,
     labels: (pr.labels || []).map((label) => label.name),
     mergeable: pr.mergeable,
     mergeableState: pr.mergeable_state,
-    crossRepoHead: pr.head?.repo?.full_name !== opts.repo,
+    crossRepoHead: !sameRepo(pr.head?.repo?.full_name, opts.repo),
     reviewCoversHead: reviewCover(opts.reviewedHead, head, reviewComparisons || {}),
     reviewComparisonIssue,
     baseMoved: Boolean(opts.expectedBase && opts.expectedBase !== baseSha),
@@ -704,7 +869,7 @@ async function evaluate(runGh, opts) {
   };
   if (pr.merged && pr.merge_commit_sha) {
     const commit = ghJson(runGh, ['api', `repos/${opts.repo}/git/commits/${pr.merge_commit_sha}`], 'merge commit');
-    evidence.parent0 = commit.parents?.[0]?.sha || null;
+    evidence.parent0 = commit.parents?.[0]?.sha ? sha(commit.parents[0].sha, 'merge commit parent') : null;
   }
   return decide(evidence, opts);
 }
