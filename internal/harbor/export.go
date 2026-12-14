@@ -183,9 +183,10 @@ func removeOwnedDirectory(path string, owner fs.FileInfo) error {
 func supportedEval(s *models.EvalSpec) error {
 	if s.TasksFrom != "" || s.Baseline || s.Adversarial != nil || len(s.MCPMocks)+len(s.CommandMocks) > 0 ||
 		len(s.Config.ServerConfigs)+len(s.Config.InstructionFiles)+len(s.Config.DisabledSkills) > 0 ||
+		len(s.Config.AgentPaths) > 0 ||
 		s.Config.NativeUserInput || s.Config.TriggerSkillRouting ||
 		!reflect.DeepEqual(s.Hooks, hooks.HooksConfig{}) {
-		return errors.New("harbor export does not support CSV tasks, baseline, adversarial packs, mocks, hooks, native user input, MCP servers, instruction files, or skill routing overrides")
+		return errors.New("harbor export does not support agent directories, CSV tasks, baseline, adversarial packs, mocks, hooks, native user input, MCP servers, instruction files, or skill routing overrides")
 	}
 	return nil
 }
@@ -195,10 +196,11 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 		return errors.New("task first_event_timeout_seconds is not supported by Harbor")
 	}
 	if len(task.Stimulus.FollowUps)+len(task.Stimulus.Repos)+len(task.Checkpoints)+len(task.Requirements)+len(task.InstructionFiles)+len(task.MCPMocks) > 0 ||
-		task.Stimulus.Responder != nil || task.CommandMocks != nil || task.UserInputResponses != nil ||
+		task.Stimulus.Responder != nil || harborTaskCommandMocksOrAgentDirectories(task) || task.UserInputResponses != nil ||
 		task.Stimulus.WorkDir != "" {
-		return errors.New("multi-turn tasks, repositories, checkpoints, requirements, instruction files, mocks, and workdir overrides are not supported")
+		return errors.New("multi-turn tasks, repositories, checkpoints, requirements, instruction files, mocks, agent_directories, and workdir overrides are not supported")
 	}
+
 	for _, sub := range []string{"environment/fixtures", "environment/skills", "tests/assets"} {
 		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(sub)), 0o755); err != nil {
 			return err
@@ -341,6 +343,12 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 		return err
 	}
 	return writeMetadata(filepath.Join(dir, "tests", MetadataFile), *m)
+}
+
+// harborTaskCommandMocksOrAgentDirectories groups unsupported task-level
+// declarations without changing Harbor's existing admission decision order.
+func harborTaskCommandMocksOrAgentDirectories(task *models.TestCase) bool {
+	return task.CommandMocks != nil || (task.AgentPaths != nil && len(*task.AgentPaths) > 0)
 }
 
 func deferredReason(kind models.GraderKind, outputFile string) string {

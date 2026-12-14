@@ -300,7 +300,7 @@ func validateEvidenceJudgeRequest(req *ExecutionRequest) error {
 	}
 	if req.SessionID != "" || req.WorkspaceDir != "" || req.WorkDir != "" || req.SourceDir != "" ||
 		len(req.Context) != 0 || len(req.Resources) != 0 || len(req.GitResources) != 0 || len(req.Instructions) != 0 ||
-		req.SkillName != "" || len(req.SkillPaths) != 0 || req.SuppressSkillBody || req.TriggerSkillRouting ||
+		req.SkillName != "" || evidenceJudgeUsesDiscoveryPaths(req) || req.SuppressSkillBody || req.TriggerSkillRouting ||
 		len(req.MCPServers) != 0 || len(req.CommandMocks) != 0 || req.CommandMocksBaseDir != "" ||
 		req.MessageMode != "" || req.Streaming || req.CancelOnSkillInvocation ||
 		req.TaskName != "" || req.TaskDescription != "" || req.FirstEventTimeout != 0 || req.CaptureJudgeFiles != nil ||
@@ -326,6 +326,12 @@ func validateEvidenceJudgeRequest(req *ExecutionRequest) error {
 		return errors.New("evidence judge requires both custom grade callbacks")
 	}
 	return nil
+}
+
+// evidenceJudgeUsesDiscoveryPaths rejects both skill and custom-agent roots
+// because the evidence judge cannot consume actor discovery state.
+func evidenceJudgeUsesDiscoveryPaths(req *ExecutionRequest) bool {
+	return len(req.SkillPaths) != 0 || len(req.AgentPaths) != 0
 }
 
 func evidenceJudgeGradeTool(name string) bool {

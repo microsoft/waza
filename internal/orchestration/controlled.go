@@ -61,7 +61,7 @@ func validateSingleTurnTextConfiguration(spec *models.EvalSpec, tc *models.TestC
 		len(tc.Stimulus.FollowUps) != 0 || len(tc.Stimulus.Repos) != 0 {
 		return fmt.Errorf("controlled execution cannot certify selected hooks/cache/parallel/dependency/multiturn/repository modes")
 	}
-	if spec.SkillName != "" || len(spec.Config.SkillPaths) != 0 || len(tc.SkillPaths) != 0 {
+	if spec.SkillName != "" || len(spec.Config.SkillPaths) != 0 || controlledTaskDiscoveryDefinitionsConfigured(spec, tc) {
 		return fmt.Errorf("controlled execution does not yet bind discovered skill/agent definitions")
 	}
 	seen := map[string]bool{}
@@ -94,6 +94,13 @@ func validateSingleTurnTextConfiguration(spec *models.EvalSpec, tc *models.TestC
 		return fmt.Errorf("controlled execution requires at least one observable check")
 	}
 	return nil
+}
+
+// controlledTaskDiscoveryDefinitionsConfigured groups task skill overrides and
+// eval/task custom-agent declarations that controlled execution cannot bind.
+// It keeps them outside the controlled boundary without changing admission.
+func controlledTaskDiscoveryDefinitionsConfigured(spec *models.EvalSpec, tc *models.TestCase) bool {
+	return len(tc.SkillPaths) != 0 || len(spec.Config.AgentPaths) != 0 || tc.AgentPaths != nil
 }
 
 // ExecuteControlledAttempt is sequential and uncached. Engine initialization
@@ -158,7 +165,8 @@ type ControlledInput struct {
 func freezeControlledInput(req *execution.ExecutionRequest) (*ControlledInput, error) {
 	if req == nil || req.SessionID != "" || req.WorkspaceDir != "" || req.PermissionHandler != nil ||
 		len(req.Tools) != 0 || req.ToolPolicy != nil || len(req.GitResources) != 0 ||
-		len(req.MCPServers) != 0 || len(req.CommandMocks) != 0 || len(req.SkillPaths) != 0 {
+		len(req.MCPServers) != 0 || len(req.CommandMocks) != 0 || len(req.SkillPaths) != 0 ||
+		len(req.AgentPaths) != 0 {
 		return nil, fmt.Errorf("controlled request contains unsupported session/dependency capabilities")
 	}
 	data, err := encodeCallbackFreeRequest(req)

@@ -20,6 +20,7 @@ type TestCase struct {
 	Expectation      TaskExpectation `yaml:"expected,omitempty" json:"expectation,omitempty"`
 	InstructionFiles []string        `yaml:"instruction_files,omitempty" json:"instruction_files,omitempty"`
 	SkillPaths       []string        `yaml:"skill_directories,omitempty" json:"skill_paths,omitempty"`
+	AgentPaths       *AgentPathList  `yaml:"agent_directories,omitempty" json:"agent_paths,omitempty"`
 	Stimulus         TaskStimulus    `yaml:"inputs" json:"stimulus"`
 	Summary          string          `yaml:"description,omitempty" json:"summary,omitempty"`
 	Tags             []string        `yaml:"tags,omitempty" json:"labels,omitempty"`
@@ -463,8 +464,8 @@ func (tc *TestCase) ValidateForExecutor(executor string) error {
 
 // Validate checks task-level timeout constraints.
 func (tc *TestCase) Validate() error {
-	if tc.CommandMocks != nil {
-		if err := ValidateCommandMocks(*tc.CommandMocks); err != nil {
+	if tc.CommandMocks != nil || tc.AgentPaths != nil {
+		if err := validateTaskCommandMocksAndAgentPaths(tc); err != nil {
 			return fmt.Errorf("test case %q: %w", tc.TestID, err)
 		}
 	}
@@ -481,11 +482,12 @@ func (tc *TestCase) Validate() error {
 			return fmt.Errorf("test case %q: %w", tc.TestID, err)
 		}
 	}
-	if tc.TimeoutSec != nil && *tc.TimeoutSec < 1 {
+	if taskTimeoutIsInvalid(tc.TimeoutSec) {
 		name := tc.TestID
 		if name == "" {
 			name = tc.DisplayName
 		}
+
 		if name != "" {
 			return fmt.Errorf("test case %q timeout_seconds must be at least 1, got %d", name, *tc.TimeoutSec)
 		}
@@ -560,6 +562,26 @@ func (tc *TestCase) Validate() error {
 	}
 
 	return nil
+}
+
+// validateTaskCommandMocksAndAgentPaths keeps strict task declaration checks
+// independent of each other while preserving the task's familiar error prefix.
+func validateTaskCommandMocksAndAgentPaths(tc *TestCase) error {
+	if tc.AgentPaths != nil {
+		if err := ValidateAgentPaths(*tc.AgentPaths); err != nil {
+			return err
+		}
+	}
+	if tc.CommandMocks != nil {
+		return ValidateCommandMocks(*tc.CommandMocks)
+	}
+	return nil
+}
+
+// taskTimeoutIsInvalid keeps nil as inheritance and rejects explicit
+// non-positive task deadlines.
+func taskTimeoutIsInvalid(timeout *int) bool {
+	return timeout != nil && *timeout < 1
 }
 
 // LoadTestCase loads a test case from YAML
