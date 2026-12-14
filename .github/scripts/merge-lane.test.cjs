@@ -93,6 +93,41 @@ test('required contexts and strict come from branch rules', () => {
     /no required contexts/);
 });
 
+test('required contexts and strictness aggregate every applicable ruleset', () => {
+  const rules = [
+    { type: 'required_status_checks', parameters: {
+      strict_required_status_checks_policy: false, required_status_checks: [{ context: 'build' }] } },
+    { type: 'pull_request', parameters: {} },
+    { type: 'required_status_checks', parameters: {
+      strict_required_status_checks_policy: true, required_status_checks: [{ context: 'test' }] } },
+  ];
+  assert.deepEqual(requiredContexts(rules), ['build', 'test']);
+  const routes = evaluationRoutes({ behindBy: 1, routes: { 'repos/microsoft/waza/rules/branches/main': rules } });
+  routes['repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs'] = [{ check_runs: [
+    { id: 1, name: 'build', status: 'completed', conclusion: 'success' },
+    { id: 2, name: 'test', status: 'completed', conclusion: 'success' },
+  ] }];
+  return main(['evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2', '--lane-pr', '1328',
+    '--expected-head', SHA.b, '--expected-base', SHA.a, '--reviewed-head', SHA.b],
+  { runGh: readOnlyGh(routes).runGh }).then(({ output }) => {
+    assert.equal(output.strict, true);
+    assert.equal(output.decision, 'refresh');
+    assert.deepEqual(output.required.map((check) => check.context), ['build', 'test']);
+  });
+});
+
+test('summarizeChecks orders by id so a timestamp-less queued rerun is pending', () => {
+  const runs = [
+    { id: 10, name: 'build', status: 'completed', conclusion: 'success', completed_at: '2026-01-01T00:00:00Z' },
+    { id: 11, name: 'build', status: 'queued', conclusion: null },
+  ];
+  assert.deepEqual(summarizeChecks(['build'], runs, []), [{ context: 'build', state: 'pending' }]);
+  assert.deepEqual(summarizeChecks(['build'], [runs[1], runs[0]], []), [{ context: 'build', state: 'pending' }]);
+  const nine = { id: 9, name: 'build', status: 'completed', conclusion: 'failure' };
+  assert.deepEqual(summarizeChecks(['build'], [nine, runs[0]], []), [{ context: 'build', state: 'success' }]);
+  assert.throws(() => summarizeChecks(['build'], [{ name: 'build', status: 'queued' }], []), /id is unreadable/);
+});
+
 test('summarizeChecks uses latest results and treats skipped as unsatisfied', () => {
   const runs = [
     { id: 1, name: 'build', status: 'completed', conclusion: 'success', completed_at: '2026-01-01T00:00:00Z' },
@@ -519,6 +554,34 @@ test('retarget blocks when the comparison file list reaches the API cap', async 
     '--retarget-from', SHA.c], { runGh: readOnlyGh(routes).runGh });
   assert.equal(output.output.reason, 'retarget-compare-incomplete');
   assert.equal(output.exitCode, 2);
+});
+
+test('post-retarget validation rejects a child that still targets its open parent', async () => {
+  const child = pull(2, 'child', SHA.b, 'parent');
+  const parent = pull(1, 'parent', SHA.a, 'main');
+  const routes = stackRoutes(child, [child, parent]);
+  routes['repos/microsoft/waza/pulls/1'] = parent;
+  const fake = readOnlyGh(routes);
+  const { output, exitCode } = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
+    '--retarget-from', SHA.a], { runGh: fake.runGh });
+  assert.equal(output.ok, false);
+  assert.equal(output.reason, 'not-retargeted');
+  assert.equal(exitCode, 2);
+  assert.equal(fake.calls.some((args) => args.join(' ').includes('/compare/')), false);
+});
+
+test('post-retarget validation never succeeds for a fork-head dependency', async () => {
+  const fork = pull(3, 'fork', SHA.c, 'parent', 'octo/waza');
+  const fake = readOnlyGh(stackRoutes(fork));
+  const { output, exitCode } = await main(['stack', '--repo', 'microsoft/waza', '--pr', '3', '--parent-pr', '1',
+    '--retarget-from', SHA.a], { runGh: fake.runGh });
+  assert.equal(output.kind, 'dependency-only');
+  assert.equal(output.ok, false);
+  assert.equal(output.reason, 'retarget-not-native');
+  assert.equal(exitCode, 2);
+  const plain = await main(['stack', '--repo', 'microsoft/waza', '--pr', '3'], { runGh: readOnlyGh(stackRoutes(fork)).runGh });
+  assert.equal(plain.output.ok, true);
+  assert.equal(plain.output.kind, 'dependency-only');
 });
 
 test('stack requires an explicit parent to have landed after default retarget', async () => {

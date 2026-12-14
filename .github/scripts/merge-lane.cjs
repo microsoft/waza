@@ -61,18 +61,27 @@ function uniqueRequiredChecks(checks) {
   return [...unique.values()];
 }
 
+// Every applicable ruleset contributes its own required_status_checks rule; all of them apply.
+function requiredStatusRules(rules) {
+  const matches = rules.filter((rule) => rule?.type === 'required_status_checks');
+  if (matches.length === 0) fail('rules endpoint does not contain a required_status_checks rule');
+  return matches;
+}
+
 function requiredCheckRequirements(rules) {
   if (Array.isArray(rules)) {
-    const matches = rules.filter((rule) => rule?.type === 'required_status_checks');
-    if (matches.length !== 1) fail('rules endpoint does not contain one required_status_checks rule');
-    const parameters = object(matches[0].parameters, 'required_status_checks parameters');
-    const values = parameters.required_status_checks;
-    if (!Array.isArray(values) || values.length === 0) fail('required_status_checks contains no required contexts');
-    return uniqueRequiredChecks(values.map((check) => {
-      object(check, 'required status check');
-      if (typeof check.context !== 'string' || check.context.length === 0) fail('required check context is invalid');
-      return { context: check.context, appId: requiredCheckAppId(check) };
-    }));
+    const values = [];
+    for (const rule of requiredStatusRules(rules)) {
+      const parameters = object(rule.parameters, 'required_status_checks parameters');
+      const checks = parameters.required_status_checks;
+      if (!Array.isArray(checks) || checks.length === 0) fail('required_status_checks contains no required contexts');
+      for (const check of checks) {
+        object(check, 'required status check');
+        if (typeof check.context !== 'string' || check.context.length === 0) fail('required check context is invalid');
+        values.push({ context: check.context, appId: requiredCheckAppId(check) });
+      }
+    }
+    return uniqueRequiredChecks(values);
   }
   object(rules, 'branch rules');
   const checks = object(rules.required_status_checks, 'required_status_checks');
@@ -103,10 +112,12 @@ function requiredContexts(rules) {
 
 function ruleStrict(rules) {
   if (Array.isArray(rules)) {
-    const matches = rules.filter((rule) => rule?.type === 'required_status_checks');
-    if (matches.length !== 1) fail('rules endpoint does not contain one required_status_checks rule');
-    const strict = matches[0].parameters?.strict_required_status_checks_policy;
-    if (typeof strict !== 'boolean') fail('required status rule strictness must be boolean');
+    let strict = false;
+    for (const rule of requiredStatusRules(rules)) {
+      const value = rule.parameters?.strict_required_status_checks_policy;
+      if (typeof value !== 'boolean') fail('required status rule strictness must be boolean');
+      strict = strict || value;
+    }
     return strict;
   }
   const checks = object(object(rules, 'branch rules').required_status_checks, 'required_status_checks');
@@ -114,9 +125,12 @@ function ruleStrict(rules) {
   return checks.strict;
 }
 
-function dateValue(value) {
-  const time = value ? Date.parse(value) : 0;
-  return Number.isFinite(time) ? time : 0;
+// GitHub assigns increasing ids, so a rerun or newly queued run always has a higher id.
+// Timestamps are optional on queued runs and cannot order evidence safely.
+function evidenceId(value, label) {
+  const id = Number(value);
+  if (!Number.isSafeInteger(id) || id < 1) fail(`${label} id is unreadable`);
+  return id;
 }
 
 function normalizedCheck(item) {
@@ -135,8 +149,7 @@ function normalizedCheck(item) {
   return {
     context: item.name,
     state,
-    timestamp: dateValue(item.completed_at || item.started_at),
-    id: String(item.id || ''),
+    id: evidenceId(item.id, 'check run'),
     source: 'check-run',
     appId,
   };
@@ -151,8 +164,7 @@ function normalizedStatus(item) {
   return {
     context: item.context,
     state,
-    timestamp: dateValue(item.updated_at || item.created_at),
-    id: String(item.id || ''),
+    id: evidenceId(item.id, 'commit status'),
     source: 'commit-status',
     appId: null,
   };
@@ -179,8 +191,7 @@ function summarizeChecks(requirements, checkRuns, statuses) {
           (item.source !== 'check-run' || item.appId !== requirement.appId)) continue;
       const identity = requirement.appId === null ? item.source : `check-run:${item.appId}`;
       const previous = latest.get(identity);
-      if (!previous || item.timestamp > previous.timestamp ||
-          (item.timestamp === previous.timestamp && item.id > previous.id)) {
+      if (!previous || item.id > previous.id) {
         latest.set(identity, item);
       }
     }
@@ -449,6 +460,17 @@ async function stackWalk(runGh, opts) {
   if (typeof defaultBranch !== 'string' || !defaultBranch) fail('repository default_branch is unreadable');
   const root = await pullRequest(runGh, opts.repo, opts.pr);
   const chain = [];
+  if (opts.retargetFrom) {
+    // Post-retarget validation applies only to a same-repo child that now targets the default branch;
+    // a fork head is dependency-only and is never validated as a native retarget.
+    const rootEntry = [{ pr: root.number, headRef: root.head?.ref, headSha: root.head?.sha, baseRef: root.base?.ref }];
+    if (root.head?.repo?.full_name !== opts.repo) {
+      return { kind: 'dependency-only', ok: false, reason: 'retarget-not-native', chain: rootEntry };
+    }
+    if (root.base?.ref !== defaultBranch) {
+      return { kind: 'native-stack', ok: false, reason: 'not-retargeted', chain: rootEntry };
+    }
+  }
   const visited = new Set();
   let current = root;
   let immediate = true;

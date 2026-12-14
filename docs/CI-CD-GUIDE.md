@@ -343,6 +343,11 @@ worker must not refresh another pull request's work. Decisions are reconciled
 by rereading GitHub state, not by trusting a cached command result. The command
 replaces no worker state, never mutates GitHub, and treats missing required
 status rules, checks, reviews, ancestry, or branch data as unavailable.
+Required contexts are the union across every applicable ruleset's
+`required_status_checks` rule, and the base must be up to date when any of them
+is strict. For each required context, the latest evidence is the check run or
+commit status with the highest GitHub id, so a newly queued rerun counts as
+pending even when it has no timestamp yet.
 
 An independent review of an older head (`--reviewed-head`) still covers the
 current head only when the current head descends from it and the pull request's
@@ -371,7 +376,11 @@ Only a verified native stack may target pushed parent branches. The
 matches the child's base, requires a unique parent, and rejects orphaned,
 ambiguous, moved, cyclic, or excessive chains. Parent PRs land bottom-up.
 After landing, post-retarget validation (`--retarget-from` with the required
-`--parent-pr`) confirms that the parent landed on the default branch, and that
+`--parent-pr`) first requires that the child now targets the default branch
+(otherwise `not-retargeted`) and is a same-repository head (a fork head returns
+`retarget-not-native`, because a dependency-only chain is never validated as a
+native retarget). It then confirms that the parent landed on the
+default branch, and that
 the new default-base diff matches the pre-retarget child diff patch for patch,
 in both directions.
 Any difference, such as reintroduced parent hunks, child changes that
