@@ -7,6 +7,12 @@ layout (paths, preview, publishing and the pinned `release`) is in
 are replaced on every scaffold run; edit `deck.js`, `deck/<id>.js` and the slide
 list instead.
 
+The engine comes from `githubnext/cracktro` v0.2.0, commit
+`d9b2c4ea151978a4ae0d4c1cf69ee0a9e94769cf`. Its files match that source;
+`runtime.js` differs only by the scaffold-generated release identity stamp.
+The upstream MIT notice is retained in `Cracktro-LICENSE.txt`; MSAGL and font
+notices remain beside their bundled assets.
+
 ## Present the deck
 
 Use the dock's Previous step and Next step buttons to reveal or rewind builds
