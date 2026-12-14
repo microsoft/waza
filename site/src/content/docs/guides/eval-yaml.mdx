@@ -436,6 +436,8 @@ config:
   judge_model: gpt-4o # Model for LLM-as-judge graders (optional)
   judge_reasoning_effort: low # Optional: default effort for prompt graders
   executor: copilot-sdk # mock (local) or copilot-sdk (real API)
+  agent_directories:
+    - ./.github/agents
   inject_skill_body: true # Inject target SKILL.md/.agent.md body into the prompt
   instruction_files:
     - .github/instructions/project.instructions.md
@@ -457,6 +459,7 @@ config:
 | `group_by`          | string    | —                 | Group results by `model` or each task's complete ordered `tags` set; commas/backslashes are escaped and an empty tag is shown as `\0` |
 | `fail_fast`         | bool      | false             | Stop the entire run on first task failure                   |
 | `skill_directories` | list[str] | `[]`              | Direct skill directories or collections to search           |
+| `agent_directories` | list[str] | `[]`              | Direct custom-agent roots exposed to Copilot SDK sessions; relative paths resolve from the eval directory |
 | `instruction_files` | list[str] | `[]`              | Instruction files to apply to every task                    |
 | `inject_skill_body` | bool      | true              | Inject the target `SKILL.md` or `.agent.md` body, prefixed with its absolute base directory, into the system prompt |
 | `trigger_skill_routing` | bool  | false             | With `inject_skill_body: false`, add an eval-only routing instruction for trigger-precision runs |
@@ -925,10 +928,15 @@ expected:
 | `inputs`      | object | Test inputs (prompt, files)                         |
 | `expected`    | object | Validation rules and expected behavior              |
 | `skill_directories` | string[] | Nonempty task paths replace eval-level paths; scenario `[]` disables discovery |
+| `agent_directories` | string[] or null | Override `config.agent_directories`; omit or use `null` to inherit, and use `[]` to clear |
 | `instruction_files` | string[] | Instruction files for this task (adds to eval-level files) |
 | `golden`      | bool   | Mark as a critical "golden" task — enforced by [`waza gate`](../../reference/cli/#waza-gate) (must always pass) |
 | `requirements` | array | Descriptive intent linked to explicitly scoped existing graders; does not add assertions or change pass/fail |
 | `user_input_responses` | array | Ordered scripted answers (`answer`, optional `question` regex) to native Copilot SDK `ask_user` questions; requires eval `config.native_user_input: true`. See [schema reference](/waza/reference/schema/#user_input_responses-optional) |
+
+Task `agent_directories` has presence-aware override behavior: omission and
+`null` inherit the eval-level list, a populated list replaces it, and `[]`
+clears it. Waza resolves all relative entries from the eval YAML directory.
 
 ### Answer native agent questions
 

@@ -458,3 +458,15 @@ func TestPinSuiteRejectsIndependentJudgeUnderMock(t *testing.T) {
 	require.ErrorContains(t, err, "evidence_context requires executor copilot-sdk")
 	require.Equal(t, CategoryInvalidSuite, CategoryOf(err))
 }
+
+func TestPinSuiteRejectsAgentDirectories(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{AgentPaths: models.AgentPathList{"agents"}}}
+	err := admitSpec(spec, TargetSkillDirectory)
+	require.Equal(t, CategoryInvalidSuite, CategoryOf(err))
+	require.ErrorContains(t, err, "agent_directories is not supported")
+
+	paths := models.AgentPathList{"agents"}
+	err = admitTask(&models.TestCase{AgentPaths: &paths}, TargetSkillDirectory)
+	require.Equal(t, CategoryInvalidSuite, CategoryOf(err))
+	require.ErrorContains(t, err, "agent_directories is not supported")
+}
