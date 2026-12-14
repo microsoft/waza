@@ -11,7 +11,28 @@ const VERSION = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const BRIEF = /<!-- decision-brief:v1 id=([1-9]\d*-[a-z0-9-]+) rev=([1-9]\d*) blocks=(#[1-9]\d*(?:,#[1-9]\d*)*)? -->/;
 const FEEDBACK = '<!-- waza-author-feedback:v1 -->';
 const PLAN_TITLE = 'Release plan (maintained by release planner)';
-const labels = issue => issue.labels.map(label => label.name);
+const GATING_HEADING = '### Workflow gating issues';
+const GATING_MARKER = /gh-aw-workflow-id:\s*([a-z0-9][a-z0-9-]*)/gi;
+
+// Review workflows that skip while an issue carrying their marker is open, read from their skip-if-match.
+function gatingWorkflowIds(dir = require('node:path').join(__dirname, '..', 'workflows')) {
+  const ids = new Set();
+  for (const name of fs.readdirSync(dir).filter(file => file.endsWith('.md'))) {
+    const match = /^\s*skip-if-match:.*gh-aw-workflow-id:\s*([a-z0-9][a-z0-9-]*)/im.exec(fs.readFileSync(require('node:path').join(dir, name), 'utf8'));
+    if (match) ids.add(match[1]);
+  }
+  return ids;
+}
+
+function gatingWorkflow(issue, ids) {
+  if (!trustedAuthor(issue)) return null;
+  return [...(issue.body ?? '').matchAll(GATING_MARKER)].map(match => match[1]).find(id => ids.has(id)) ?? null;
+}
+
+const versionOrder = (a, b) => {
+  const [x, y] = [a, b].map(v => v.slice(1).split('.').map(Number));
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+};const labels = issue => issue.labels.map(label => label.name);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const editable = issue => issue.state === 'open' && !issue.pull_request && !labels(issue).includes('agent:tracking') && !labels(issue).includes('type:roadmap');
 const trusted = comment => ['spboyer', 'github-actions[bot]'].includes(comment.user?.login);
@@ -112,7 +133,8 @@ async function triage(github, context, proposal, enabled) {
   const issue_number = context.eventName === 'issues' ? context.payload.issue?.number : Number(context.payload.inputs?.issue_number);
   if (!positive(issue_number) || proposal.issue !== issue_number) throw new Error('Triage must target its triggering issue.');
   const { data: issue } = await github.rest.issues.get({ ...REPO, issue_number });
-  if (!editable(issue) || /^\[(go-fan|typist|functional-pragmatist|repository-quality)\]/i.test(issue.title)) return 'Issue is outside live intake scope.';
+  const workflow = editable(issue) ? gatingWorkflow(issue, gatingWorkflowIds()) : null;
+  if (!editable(issue) || (!workflow && /^\[(go-fan|typist|functional-pragmatist|repository-quality)\]/i.test(issue.title))) return 'Issue is outside live intake scope.';
   if (!Array.isArray(proposal.labels) || proposal.labels.length > 5 ||
       proposal.labels.some(label => ![...OWNERS, ...TYPES, ...AREAS, ...FLAGS].includes(label)) ||
       [OWNERS, TYPES].some(group => proposal.labels.filter(label => group.includes(label)).length > 1)) {
@@ -121,12 +143,18 @@ async function triage(github, context, proposal, enabled) {
   const existing = labels(issue);
   const additions = [...new Set(proposal.labels)].filter(label => !existing.includes(label) &&
     !['squad:', 'type:'].some(prefix => label.startsWith(prefix) && existing.some(value => value.startsWith(prefix))));
+  // A workflow gating issue needs at least p1 now; the dispatched planner schedules it and marks it ready.
+  if (workflow && !existing.some(label => ['priority:p0', 'priority:p1'].includes(label))) {
+    additions.push('priority:p1');
+  }
+  const removals = workflow ? existing.filter(label => label === 'release:backlog' || label === 'priority:p2') : [];
   const question = proposal.question ? bodyText(proposal.question, 500) : '';
   if (question && !proposal.labels.includes('needs-author-feedback')) throw new Error('Questions require needs-author-feedback.');
   const history = question ? await commentsFor(github, issue_number) : [];
   const ask = question && !existing.includes('needs-author-feedback') &&
     !history.some(comment => comment.body?.includes(question));
-  if (!enabled) return `Cutover disabled: would triage #${issue_number} with ${additions.join(', ') || 'no new labels'} and dispatch planner.`;
+  if (!enabled) return `Cutover disabled: would triage #${issue_number} with ${additions.join(', ') || 'no new labels'}` +
+    `${workflow ? ` as a ${workflow} gating issue` : ''} and dispatch planner.`;
   if (additions.length) {
     const repoLabels = await github.paginate(github.rest.issues.listLabelsForRepo, { ...REPO, per_page: 100 });
     if (additions.some(label => !repoLabels.some(item => item.name === label))) throw new Error('Triage cannot create labels.');
@@ -137,9 +165,10 @@ async function triage(github, context, proposal, enabled) {
   if (additions.length) {
     await github.rest.issues.addLabels({ ...REPO, issue_number, labels: additions });
   }
-  if (!ask && !additions.length) return 'No intake changes; the scheduled planner covers unchanged issues.';
+  for (const name of removals) await github.rest.issues.removeLabel({ ...REPO, issue_number, name });
+  if (!ask && !additions.length && !workflow) return 'No intake changes; the scheduled planner covers unchanged issues.';
   await dispatchPlanner(github, issue_number, 'main');
-  return `Triaged #${issue_number}; planner dispatch accepted.`;
+  return `Triaged #${issue_number}${workflow ? ` as a ${workflow} gating issue` : ''}; planner dispatch accepted.`;
 }
 
 async function decide(github, context, enabled) {
@@ -354,6 +383,28 @@ async function planRelease(github, context, proposal, enabled) {
   }
   if (focus && plan.releases.some(({ version }) => byIssue.get(focus)?.milestone?.title !== version &&
       !plan.issues.some(item => item.release === version))) throw new Error('Focused plan proposed an unrelated release.');
+  // An open review-workflow issue blocks that workflow's next run, so it is scheduled now and never backlogged.
+  const gatingIds = gatingWorkflowIds();
+  const gating = new Map([...byIssue.values()].map(issue => [issue.number, gatingWorkflow(issue, gatingIds)]).filter(([, id]) => id));
+  const closing = new Set(plan.closures.map(closure => closure.number));
+  const earliest = [...releases.values()].filter(m => m.state === 'open' && VERSION.test(m.title))
+    .map(m => m.title).sort(versionOrder)[0] ?? null;
+  for (const item of plan.issues) {
+    const workflow = gating.get(item.number);
+    if (!workflow) continue;
+    if (item.release === 'backlog') {
+      throw new Error(`Workflow gating issue #${item.number} (${workflow}) cannot be moved to backlog; schedule it or propose closure.`);
+    }
+    if (closing.has(item.number)) continue;
+    const issue = byIssue.get(item.number);
+    const priority = labels(issue).find(label => /^priority:p[012]$/.test(label))?.slice('priority:'.length);
+    if (earliest) item.release = earliest;
+    if (!['p0', 'p1'].includes(item.priority ?? priority)) item.priority = 'p1';
+    Object.assign(item, { readiness: 'ready', verified: true, gating: workflow, dependencies: item.dependencies ?? [],
+      evidence: item.evidence ?? `Workflow gating issue: blocks ${workflow} while open.` });
+  }
+  const gatingLines = numbers => numbers.map(n => `- #${n} (${gating.get(n)})`);
+  const gatingSection = numbers => numbers.length ? `\n\n${GATING_HEADING}\n${gatingLines(numbers).join('\n')}` : '';
   // Release lesson L21: a patch never waits on blocked work, so an agent:blocked issue keeps its scope
   // until every named blocker has closed; with no named blocker it is held as well.
   const held = [];
@@ -434,7 +485,7 @@ async function planRelease(github, context, proposal, enabled) {
   }
   if (!enabled) {
     return `Cutover disabled: preflight passed for ${plan.issues.length} issue proposals, ${plan.releases.length} release proposals, ` +
-      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}\n\n### Closure candidates (human review)\n` +
+      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}${gatingSection([...gating.keys()])}\n\n### Closure candidates (human review)\n` +
       `${plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.'}`;
   }
   for (const { version } of plan.releases) {
@@ -502,7 +553,8 @@ async function planRelease(github, context, proposal, enabled) {
       next.includes(`release:${version}`) && next.some(l => /^priority:p[012]$/.test(l)) &&
       next.some(l => l.startsWith('type:')) && next.some(l => OWNERS.includes(l)) &&
       next.some(l => AREAS.includes(l) || l.startsWith('epic:')) && !blocked;
-    const ready = item.readiness === 'ready' && item.verified === true && dependenciesCovered && prerequisites;
+    const ready = item.gating ? !next.some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)) :
+      item.readiness === 'ready' && item.verified === true && dependenciesCovered && prerequisites;
     if (ready) next.push('agent:ready');
     else if (item.readiness !== 'keep' || changedScope.has(version) || !prerequisites) {
       readinessFailed.add(item.number);
@@ -588,7 +640,7 @@ async function planRelease(github, context, proposal, enabled) {
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
     const prerequisiteLines = prerequisites.length ?
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
-    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${heldSection(heldFor(old?.body, refreshed, version))}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(heldFor(old?.body, refreshed, version))}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))))}\n\n${scopeMarker}`;
     const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
@@ -598,7 +650,7 @@ async function planRelease(github, context, proposal, enabled) {
   }
   const closureLines = plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.';
   if (!focus) {
-    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
+    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${gatingSection([...gating.keys()])}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
       ['agent:tracking'], undefined);
   } else if (oldPlan) {
     // A focused pass leaves the overall plan alone except for its held section, which must not keep stale entries.
@@ -764,4 +816,4 @@ async function apply(type, github, context) {
   return (type === 'apply_triage' ? triage : planRelease)(github, context, JSON.parse(selected[0].proposal), enabled);
 }
 
-module.exports = { apply, buildDigest, decide, planRelease, triage, writeDigest };
+module.exports = { apply, buildDigest, decide, gatingWorkflowIds, planRelease, triage, writeDigest };

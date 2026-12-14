@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { decide, planRelease, triage } = require('./waza-planning.cjs');
+const { decide, gatingWorkflowIds, planRelease, triage } = require('./waza-planning.cjs');
 
 const inheritedAttempt = process.env.GITHUB_RUN_ATTEMPT;
 test.before(() => { process.env.GITHUB_RUN_ATTEMPT = '1'; });
@@ -698,4 +698,48 @@ test('a full-repo planning batch stays under the 10,240-byte safe-job input cap'
   const prompt = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'workflows', 'waza-planner.md'), 'utf8');
   assert.match(prompt, /`safeoutputs-apply_release_plan` tool/);
   assert.doesNotMatch(prompt, /Call `apply_release_plan`/);
+});
+
+test('workflow gating issues are scheduled, never backlogged, and listed (skip-if-match)', async () => {
+  assert.deepEqual([...gatingWorkflowIds()].sort(), ['functional-pragmatist', 'go-fan', 'repository-quality-reviewer', 'typist']);
+  const milestones = () => [{ number: 1, title: 'v0.42.7', state: 'open' }, { number: 2, title: 'v0.42.6', state: 'open' }];
+  const botIssue = (n, workflow, tags, extra = {}) => issue(n, tags, { user: { login: 'github-actions[bot]', type: 'Bot' },
+    author_association: 'CONTRIBUTOR', body: `Finding.\n\n> gh-aw-workflow-id: ${workflow}`, ...extra });
+  const setup = () => fake({ milestones: milestones(), repoLabels: [...plannerLabels(), ...names(['priority:p2'])], issues: [
+    botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'ci-cd', 'release:backlog', 'priority:p2']),
+    botIssue(1270, 'functional-pragmatist', ['squad:linus', 'type:enhancement', 'release:backlog']),
+    issue(1300, ['release:backlog'], { body: '> gh-aw-workflow-id: go-fan', author_association: 'NONE', user: { login: 'drive-by', type: 'User' } }),
+  ] });
+  const run = context('schedule', {});
+  const rejected = setup();
+  await assert.rejects(planRelease(rejected.github, run, fullPlan([{ ...keep(1270), release: 'backlog', evidence: 'Low value.' }], { keep: [1267, 1300] }), true),
+    /Workflow gating issue #1270 \(functional-pragmatist\) cannot be moved to backlog/);
+  assert.deepEqual(rejected.writes, []);
+  const f = setup();
+  const out = await planRelease(f.github, run, fullPlan([], { keep: [1267, 1270, 1300], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  for (const n of [1267, 1270]) {
+    const target = f.issues.find(i => i.number === n);
+    const tags = target.labels.map(label => label.name);
+    assert.equal(target.milestone?.title, 'v0.42.6', `#${n} earliest open milestone`);
+    assert(tags.includes('agent:ready') && tags.includes('priority:p1') && tags.includes('release:v0.42.6'), `#${n}: ${tags}`);
+    assert(!tags.includes('release:backlog') && !tags.includes('priority:p2'), `#${n}: ${tags}`);
+  }
+  const outsider = f.issues.find(i => i.number === 1300);
+  assert(outsider.labels.some(label => label.name === 'release:backlog') && !outsider.milestone, 'untrusted marker is not gating');
+  const overall = f.issues.find(i => i.title === 'Release plan (maintained by release planner)').body;
+  assert.match(overall, /### Workflow gating issues\n- #1267 \(go-fan\)\n- #1270 \(functional-pragmatist\)/);
+  assert.match(f.issues.find(i => i.title === 'Release v0.42.6').body, /### Workflow gating issues\n- #1267 \(go-fan\)/);
+  assert.match(out, /Applied Waza planning batch/);
+  const disputed = setup();
+  await planRelease(disputed.github, run, fullPlan([], { keep: [1267, 1300], closures: [{ number: 1270, evidence: 'Finding disputed.' }] }), true);
+  const held = disputed.issues.find(i => i.number === 1270);
+  assert(!held.milestone && held.labels.some(label => label.name === 'release:backlog'), 'a disputed gating issue stays a closure candidate');
+
+  const t = fake({ repoLabels: [...plannerLabels(), ...names(['squad:virgil', 'priority:p2'])], issues: [
+    botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'release:backlog', 'priority:p2'], { title: '[go-fan] Go dependency review' })] });
+  const summary = await triage(t.github, context('issues', { issue: { number: 1267 } }), { issue: 1267, labels: [] }, true);
+  assert.match(summary, /as a go-fan gating issue; planner dispatch accepted/);
+  const triaged = t.issues[0].labels.map(label => label.name);
+  assert(triaged.includes('priority:p1') && !triaged.includes('priority:p2') && !triaged.includes('release:backlog'), triaged.join(','));
+  assert(t.writes.some(([verb]) => verb === 'dispatch'));
 });

@@ -168,6 +168,14 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    for the current or next minor or `release:backlog` based on priority,
    dependencies, and roadmap scope. Propose matching `vX.Y.Z` milestones and
    `release:vX.Y.Z` labels; identify shipped milestones needing human closure.
+   A workflow gating issue is an open issue created by a review workflow
+   whose body carries a `gh-aw-workflow-id:` marker named in that workflow's
+   `skip-if-match` (go-fan, typist, functional-pragmatist,
+   repository-quality-reviewer). It blocks the workflow's next run while
+   open, so never propose `backlog` for it. Leave it in `keep`: the safe job
+   moves it to the earliest open release milestone with at least `p1` and
+   `agent:ready`, and lists it under "Workflow gating issues". If its finding
+   is disputed or obsolete, propose it in `closures` instead.
 3. Propose `agent:ready` only with verified scope and acceptance criteria,
    type, area or epic, priority, Squad owner, matching release and milestone,
    and dependencies complete or planned earlier. Exclude tracking issues and
