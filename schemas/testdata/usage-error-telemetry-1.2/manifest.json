@@ -1,0 +1,241 @@
+{
+  "kind": "waza.usage-error-telemetry-conformance",
+  "schema_version": "1.2",
+  "taxonomy_version": "1.0",
+  "canonicalization": "UTF-8 JSON with LF newlines; SHA-256 is computed over exact raw bytes",
+  "artifacts": [
+    {
+      "path": "../../usage-error-telemetry-1.2.schema.json",
+      "sha256": "0ca268aa4d3bee20ace8cfb5061988b17c7fca73f522f70bf78f4b60a2a8cb92"
+    },
+    {
+      "path": "../../usage-error-taxonomy-1.0.json",
+      "sha256": "68ef457439419060c217c5d103dc2f3526c86a7c9baa21e7e85ff484e05e414d"
+    }
+  ],
+  "body_boundary": {
+    "fixture": "valid-command-aggregate-invalid.json",
+    "accepted_fixture": "valid-body-4096.json",
+    "rejected_fixture": "invalid-body-4097.json",
+    "accepted_bytes": 4096,
+    "rejected_bytes": 4097,
+    "padding": "Append LF bytes after the complete JSON value. Whitespace bytes are part of the exact encoded body."
+  },
+  "fixtures": [
+    {
+      "path": "invalid-body-4097.json",
+      "expected": "invalid",
+      "sha256": "faa36e6ae696b0d1e92b425806300c1021b3cbf5940cd16b8f281d92e582c8dc"
+    },
+    {
+      "path": "invalid-broad-code.json",
+      "expected": "invalid",
+      "sha256": "3ab6d688ad2d889a5614caf790f2b642bcf5dccd11c5bc3fbd3853d7b84e94af"
+    },
+    {
+      "path": "invalid-canceled-1.2.json",
+      "expected": "invalid",
+      "sha256": "942b51d0ce97582f38345c28bc94467056b95697d9573f854f1927aa132b4b80"
+    },
+    {
+      "path": "invalid-case-aliased-field.json",
+      "expected": "invalid",
+      "sha256": "fca7e5b58066fee522dcbabd055f1389b9c04d8631da5cb07aefcaf7ddb750cb"
+    },
+    {
+      "path": "invalid-chat.json",
+      "expected": "invalid",
+      "sha256": "0b9b7b80047bfdebea007506400f5a556b84aebd5475c8738702fc9b78024318"
+    },
+    {
+      "path": "invalid-ci.json",
+      "expected": "invalid",
+      "sha256": "1d7b58e17683665f7e8b4b5b26013fe830a2a11dc0ce83c4fee89dfd3e8090d1"
+    },
+    {
+      "path": "invalid-command-run-auth.json",
+      "expected": "invalid",
+      "sha256": "bd205d6b7711ea2ecba96ff1ce6bbbd8c13586b5dc8d5371dca3a435b4fda101"
+    },
+    {
+      "path": "invalid-context.json",
+      "expected": "invalid",
+      "sha256": "1235b98be17597b883b981a7e8c3d5c3f18ec74dbd735924ca3636ecaedb5cbe"
+    },
+    {
+      "path": "invalid-duplicate-field.json",
+      "expected": "invalid",
+      "sha256": "ba605d520ecaff74f193f0c9c05b7731700168261db92350c9ec387d4603f21f"
+    },
+    {
+      "path": "invalid-execution-failed-1.2.json",
+      "expected": "invalid",
+      "sha256": "87391ff862ff143e357e18865b6a489e16e0e3bf96cede6e84afa5dcdc814bca"
+    },
+    {
+      "path": "invalid-execution-run-create.json",
+      "expected": "invalid",
+      "sha256": "e74f0f4362394c39b549ea5b795520c682d81f25d32de5a75c3cabab65527a32"
+    },
+    {
+      "path": "invalid-execution-runner-mock-send.json",
+      "expected": "invalid",
+      "sha256": "3b898fb6794d9cd65ea50cd8521655dec671e6ce13cbf91562a816a0d5a725ff"
+    },
+    {
+      "path": "invalid-execution-runner-resume.json",
+      "expected": "invalid",
+      "sha256": "721ce69b63b48037c788c5c32141cc94b72e48ecc4f8df3bc93b47f3c8edcaf6"
+    },
+    {
+      "path": "invalid-hash.json",
+      "expected": "invalid",
+      "sha256": "ef3e82e98f776efec75dad5a28ffdf009ecedee17823334f248367cf637e71d1"
+    },
+    {
+      "path": "invalid-ip.json",
+      "expected": "invalid",
+      "sha256": "38c7068a55840508a7346a1e76581c6470c9c3759b0a512a705e523c40660922"
+    },
+    {
+      "path": "invalid-missing-installation-id.json",
+      "expected": "invalid",
+      "sha256": "5fb4db62476f2643a79c3af9704fac002a9a31e127fec272a6808452d6a4787b"
+    },
+    {
+      "path": "invalid-missing-pair.json",
+      "expected": "invalid",
+      "sha256": "c4dbfe91f3e12c4a783e9c887c72349807e2ae7e310622aa7c1be9bf97220705"
+    },
+    {
+      "path": "invalid-non-error-1.2.json",
+      "expected": "invalid",
+      "sha256": "ac23b43e2e02eec5cda322c374e998e442aea4e24091d69c2e54ee96e75aa1ce"
+    },
+    {
+      "path": "invalid-pair-mapping.json",
+      "expected": "invalid",
+      "sha256": "26f1ae02246d791ca0dabe4b23a99c99f44641d8e1a6c3dfd6b0a259d3896287"
+    },
+    {
+      "path": "invalid-raw-text.json",
+      "expected": "invalid",
+      "sha256": "2f397058e8088b039e6dada513bd2e04eff4142d09f0d8b8b503e50da057b5ac"
+    },
+    {
+      "path": "invalid-raw-version.json",
+      "expected": "invalid",
+      "sha256": "eb198e992a11147ec0c60f15c2c9b58873324d1c5810c451497843554ffdb335"
+    },
+    {
+      "path": "invalid-source-mapping.json",
+      "expected": "invalid",
+      "sha256": "268d21e9abbd6ea167663d636c8d78ddf349cd6a1768cc154af7b5439105bae1"
+    },
+    {
+      "path": "invalid-success-with-error-fields.json",
+      "expected": "invalid",
+      "sha256": "b671a4a3680eaf4d8a9b18a0cd9671fbd1dd304c08c80dddbdfe84e43404a1d9"
+    },
+    {
+      "path": "invalid-test-failed-1.2.json",
+      "expected": "invalid",
+      "sha256": "80619f53b44f66a56d4f8febed4b007119130f68818484889c10f3ba7cb54677"
+    },
+    {
+      "path": "invalid-unclassified-1.2.json",
+      "expected": "invalid",
+      "sha256": "6e86c2cba2b03f4ebfef25cc76bf965eb32f41744bbdd5824e7b42b503a38fc9"
+    },
+    {
+      "path": "invalid-unknown-command.json",
+      "expected": "invalid",
+      "sha256": "f6b54266a232586e362029bfd230c503931fbe184ebbd24333b152fdce54c71f"
+    },
+    {
+      "path": "invalid-unknown-outcome.json",
+      "expected": "invalid",
+      "sha256": "40b444e352afd5330a79d7ef8e29513e04b171e401b3c29635c8459659662925"
+    },
+    {
+      "path": "invalid-uuid-v1.json",
+      "expected": "invalid",
+      "sha256": "172551063522eeeda6d0deba0172a1c8d330acd5e9b756faa24f26edeec97411"
+    },
+    {
+      "path": "legacy-command-canceled-1.0.json",
+      "expected": "legacy-valid",
+      "sha256": "9fdbdb075614ff04b8a0b38cbbdbd2edfc894041985c8f1390cf374dcd2ac999"
+    },
+    {
+      "path": "legacy-command-non-error-1.0.json",
+      "expected": "legacy-valid",
+      "sha256": "4b6e7ac0fec6aebc2adc4d6e04cfd02b5a5a1fc8b22d617cbd0a888626c60179"
+    },
+    {
+      "path": "legacy-command-test-failed-1.0.json",
+      "expected": "legacy-valid",
+      "sha256": "179965d61204a41c2022bba1cb558eea6d936c246ab9661d8c97f162c682ef0d"
+    },
+    {
+      "path": "legacy-command-unclassified-error-1.0.json",
+      "expected": "legacy-valid",
+      "sha256": "6776a580663c5e6f9a499f468c77663732028a087202cc76b632f44af97e2b70"
+    },
+    {
+      "path": "legacy-execution-failed-1.0.json",
+      "expected": "legacy-valid",
+      "sha256": "de25f014c5fcc502ac77f039f2564fb798f07200b30a735da843e86a944b9dee"
+    },
+    {
+      "path": "legacy-model-non-error-1.1.json",
+      "expected": "legacy-valid",
+      "sha256": "a218edce654566fa99e5395183c6bf9d1eec3156a2128571b620c8d61b570658"
+    },
+    {
+      "path": "valid-body-4096.json",
+      "expected": "valid",
+      "sha256": "d9ecbf356c8ac83b3f112e1ee74208de5b49ba505ade5651f2fcf24170e4029e"
+    },
+    {
+      "path": "valid-command-aggregate-invalid.json",
+      "expected": "valid",
+      "sha256": "6f9ffb795dd52cd5d6c77b5df8555eb5620a770294c405adfdfd64716de3c3e5"
+    },
+    {
+      "path": "valid-command-isolation-invalid.json",
+      "expected": "valid",
+      "sha256": "b2d007305e9e883b4683356f588d6bc735e99c2f9c2050bf34b846a8f9fe7ab5"
+    },
+    {
+      "path": "valid-execution-runner-auth.json",
+      "expected": "valid",
+      "sha256": "d9de9a0858bf1355be8a760568631691e127f01f0c17dcf5372fc285a7b1d90e"
+    },
+    {
+      "path": "valid-execution-runner-create.json",
+      "expected": "valid",
+      "sha256": "ca391d715b6b374a89bbb19e7c662704ecfc7404762fd05bb190a5cb5474ec84"
+    },
+    {
+      "path": "valid-execution-runner-send.json",
+      "expected": "valid",
+      "sha256": "bbb10c3ef7694fa7e0e6bb48dfb33047e2f4cf16c205ace888fcad3c60cae0ae"
+    },
+    {
+      "path": "valid-occurrence-distinct.json",
+      "expected": "valid",
+      "sha256": "ccb9e405a8f9e83ba7277e2e307e8deb051894c2d6cbf5cc95dd509e4b0c5324"
+    },
+    {
+      "path": "valid-occurrence-retry-a.json",
+      "expected": "valid",
+      "sha256": "a365d45b4b6123a29b5dab147107368413ebfe939f341bd102c85a5328e1386d"
+    },
+    {
+      "path": "valid-occurrence-retry-b.json",
+      "expected": "valid",
+      "sha256": "a365d45b4b6123a29b5dab147107368413ebfe939f341bd102c85a5328e1386d"
+    }
+  ]
+}
