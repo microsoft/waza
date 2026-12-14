@@ -1467,7 +1467,8 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 func (r *EvalRunner) taskCacheEligible(spec *models.EvalSpec, tc *models.TestCase) bool {
 	return r.cache != nil && !spec.Config.WorkspaceCapturePrecheck && spec.Scenario == "" &&
 		!cache.HasNonDeterministicGraders(spec) && !cache.HasNonDeterministicTaskGraders(tc) &&
-		!taskRequiresFreshEvidenceOrModel(spec, tc)
+		!taskRequiresFreshEvidenceOrModel(spec, tc) &&
+		r.taskAgentModelsCacheSafe(spec, tc)
 }
 
 func (r *EvalRunner) writeTaskTranscript(tc *models.TestCase, outcome models.TestOutcome, startTime time.Time) {
@@ -2496,6 +2497,10 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 			return judgeevidence.CaptureFiles(root, selection)
 		}
 	}
+	agentPaths, err := r.taskAgentPaths(tc)
+	if err != nil {
+		return nil, err
+	}
 
 	return &execution.ExecutionRequest{
 		Message:           tc.Stimulus.Message,
@@ -2508,6 +2513,7 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 		TaskName:          tc.DisplayName,
 		TaskDescription:   tc.Summary,
 		SkillPaths:        resolvedSkillPaths,
+		AgentPaths:        agentPaths,
 		NoSkills:          noSkills,
 		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
 		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
