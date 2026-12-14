@@ -28,8 +28,8 @@ function sanitizeText(value, limit = 400) {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/<[^>]*>/g, ' ')
     .replace(/\bhttps?:\/\/\S+/gi, '')
-    // Strip host-shaped text, but keep standalone decimal measurements such as 1.99.
-    .replace(/\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/[^\s]*)?/gi, host => (/^\d+\.\d+(?:\/[a-z]+\.?)?$/i.test(host) ? host : ''))
+    // Strip host-shaped text, but keep bare decimal measurements such as 1.99; anything with a path is stripped.
+    .replace(/\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/[^\s]*)?/gi, host => (/^\d+\.\d+$/.test(host) ? host : ''))
     .replace(/@/g, '')
     .replace(/`/g, "'")
     .replace(/#(?=\d)/g, 'no. ')
