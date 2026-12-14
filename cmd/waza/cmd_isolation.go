@@ -180,57 +180,143 @@ func isolationProbeParent(workspaceRoot string) (string, error) {
 	}
 }
 
-// distinctReportPath refuses a report path that names one of the run's
-// inputs or outputs, so writing the report never truncates an input and a
-// later writer never replaces the report. Paths are compared after resolving
-// symlinks in their existing ancestors, so an aliased parent cannot hide a
-// collision with a file that does not exist yet.
-func distinctReportPath(reportPath string, others ...string) error {
-	report, err := canonicalPath(reportPath)
-	if err != nil {
-		return fmt.Errorf("resolving isolation report path: %w", err)
+// distinctDestinationPath refuses a destination that aliases another run path.
+func distinctDestinationPath(destLabel, destPath string, others ...string) error {
+	destInfo, destStatErr := os.Stat(destPath)
+	for _, other := range others {
+		if other == "" {
+			continue
+		}
+		otherInfo, otherStatErr := os.Stat(other)
+		if destStatErr == nil && otherStatErr == nil && os.SameFile(destInfo, otherInfo) {
+			return fmt.Errorf("%s %s must not be the same file as %s", destLabel, destPath, other)
+		}
 	}
-	reportInfo, reportErr := os.Stat(report)
+
+	dest, err := canonicalPath(destPath)
+	if err != nil {
+		return fmt.Errorf("resolving %s: %w", destLabel, err)
+	}
 	for _, other := range others {
 		if other == "" {
 			continue
 		}
 		abs, err := canonicalPath(other)
 		if err != nil {
-			continue
+			return fmt.Errorf("resolving path %s compared with %s: %w", other, destLabel, err)
 		}
-		same := strings.EqualFold(abs, report)
-		if !same && reportErr == nil {
-			if info, err := os.Stat(abs); err == nil {
-				same = os.SameFile(reportInfo, info)
-			}
+		same := abs == dest
+		if !same &&
+			filepath.Dir(abs) == filepath.Dir(dest) &&
+			strings.EqualFold(filepath.Base(abs), filepath.Base(dest)) &&
+			existingAncestorCaseInsensitive(filepath.Dir(dest)) {
+			same = true
 		}
 		if same {
-			return fmt.Errorf("isolation report path %s must not be the same file as %s", reportPath, other)
+			return fmt.Errorf("%s %s must not be the same file as %s", destLabel, destPath, other)
 		}
 	}
 	return nil
 }
 
+// existingAncestorCaseInsensitive reports whether the directory resolves an
+// alternate-case child spelling to the same existing child entry.
+func existingAncestorCaseInsensitive(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		alternate := swapASCIICase(entry.Name())
+		if alternate == entry.Name() {
+			continue
+		}
+		originalInfo, originalErr := os.Stat(filepath.Join(dir, entry.Name()))
+		alternateInfo, alternateErr := os.Stat(filepath.Join(dir, alternate))
+		return originalErr == nil && alternateErr == nil && os.SameFile(originalInfo, alternateInfo)
+	}
+	return false
+}
+
+// swapASCIICase provides an alternate spelling without creating an entry.
+func swapASCIICase(path string) string {
+	bytes := []byte(path)
+	for index, value := range bytes {
+		switch {
+		case value >= 'a' && value <= 'z':
+			bytes[index] = value - ('a' - 'A')
+		case value >= 'A' && value <= 'Z':
+			bytes[index] = value + ('a' - 'A')
+		}
+	}
+	return string(bytes)
+}
+
+// distinctReportPath protects an isolation report from colliding with a run
+// input or output.
+func distinctReportPath(reportPath string, others ...string) error {
+	return distinctDestinationPath("isolation report path", reportPath, others...)
+}
+
 // canonicalPath returns the absolute path with symlinks resolved in its
 // longest existing ancestor; the missing remainder is appended unchanged.
 func canonicalPath(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
+	abs := path
+	if !filepath.IsAbs(abs) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		abs = appendRawPath(cwd, abs)
 	}
 	existing, rest := abs, ""
 	for {
 		if resolved, err := filepath.EvalSymlinks(existing); err == nil {
-			return filepath.Join(resolved, rest), nil
+			return appendRawPath(resolved, rest), nil
 		}
-		parent := filepath.Dir(existing)
+		parent, base := splitRawPath(existing)
 		if parent == existing {
 			return abs, nil
 		}
-		rest = filepath.Join(filepath.Base(existing), rest)
+		rest = appendRawPath(base, rest)
 		existing = parent
 	}
+}
+
+// appendRawPath joins path components without cleaning dot segments whose
+// meaning can change after an earlier symlink is resolved.
+func appendRawPath(parent, child string) string {
+	if child == "" {
+		return parent
+	}
+	if parent == "" {
+		return child
+	}
+	if os.IsPathSeparator(parent[len(parent)-1]) {
+		return parent + child
+	}
+	return parent + string(filepath.Separator) + child
+}
+
+// splitRawPath removes one final component without cleaning earlier dot
+// segments. canonicalPath uses it to preserve symlink traversal semantics.
+func splitRawPath(path string) (string, string) {
+	volumeEnd := len(filepath.VolumeName(path))
+	end := len(path)
+	for end > volumeEnd+1 && os.IsPathSeparator(path[end-1]) {
+		end--
+	}
+	for index := end - 1; index >= volumeEnd; index-- {
+		if !os.IsPathSeparator(path[index]) {
+			continue
+		}
+		parentEnd := index
+		if index == volumeEnd {
+			parentEnd++
+		}
+		return path[:parentEnd], path[index+1 : end]
+	}
+	return path[:end], ""
 }
 
 // isolationProviders discovers the capability providers; tests replace it.
@@ -243,6 +329,16 @@ func telemetryFilePath() string {
 		return otelFile
 	}
 	return ""
+}
+
+// validateTelemetryFileDestination prevents the telemetry exporter from
+// truncating an isolation request or host declaration.
+func validateTelemetryFileDestination() error {
+	spanFile := telemetryFilePath()
+	if spanFile == "" {
+		return nil
+	}
+	return distinctDestinationPath("--otel-file", spanFile, isolationRequestPath, isolationHostPath)
 }
 
 // writeIsolationReport publishes a report by exclusive creation only. An
@@ -460,6 +556,9 @@ func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath str
 // probing can allocate a workspace, then admits every selected spec as one run.
 func admitRunSelection(cmd *cobra.Command, args, specPaths []string) error {
 	resetIsolationState()
+	if err := validateTelemetryFileDestination(); err != nil {
+		return &ExitCodeError{Code: ExitError, Err: err}
+	}
 	if err := validateRunWorkspacePlacements(cmd, specPaths); err != nil {
 		return err
 	}

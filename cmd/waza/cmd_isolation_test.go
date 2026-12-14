@@ -408,22 +408,137 @@ func TestRunWorkspaceAdmissionResetsPriorIsolationReport(t *testing.T) {
 }
 
 func TestRunTelemetryFileCannotTruncateIsolationRequestBeforeAdmission(t *testing.T) {
-	resetRunGlobals()
-	t.Cleanup(resetRunGlobals)
-	dir := t.TempDir()
-	request := writeIsolationFile(t, dir, "request.json",
-		`{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`)
+	const requestJSON = `{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`
+	const hostJSON = `{"kind":"waza.execution-isolation-host","schema_version":"1.0","enforced_by":"fixture host claim","dimensions":{}}`
 
-	cmd := newRootCommand()
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{
-		"run", createTestSpec(t, "mock"),
-		"--isolation-request", request,
-		"--otel-exporter", "file",
-		"--otel-file", request,
+	run := func(t *testing.T, flag, input, span string) error {
+		t.Helper()
+		resetRunGlobals()
+		t.Cleanup(resetRunGlobals)
+		cmd := newRootCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{
+			"run", createTestSpec(t, "mock"),
+			flag, input,
+			"--otel-exporter", "file",
+			"--otel-file", span,
+		})
+		return cmd.Execute()
+	}
+	requireCollision := func(t *testing.T, flag, input string, alias bool) {
+		t.Helper()
+		span := input
+		if alias {
+			span = filepath.Join(t.TempDir(), "telemetry-alias.jsonl")
+			if err := os.Symlink(input, span); err != nil {
+				t.Skipf("file symlinks are unavailable: %v", err)
+			}
+		}
+		before, err := os.ReadFile(input)
+		require.NoError(t, err)
+		err = run(t, flag, input, span)
+		var exitErr *ExitCodeError
+		require.ErrorAs(t, err, &exitErr)
+		require.Equal(t, ExitError, exitErr.Code)
+		require.ErrorContains(t, err, "must not be the same file")
+		after, err := os.ReadFile(input)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	}
+
+	t.Run("request direct", func(t *testing.T) {
+		request := writeIsolationFile(t, t.TempDir(), "request.json", requestJSON)
+		requireCollision(t, "--isolation-request", request, false)
 	})
-	require.NoError(t, cmd.Execute())
+	t.Run("request symlink", func(t *testing.T) {
+		request := writeIsolationFile(t, t.TempDir(), "request.json", requestJSON)
+		requireCollision(t, "--isolation-request", request, true)
+	})
+	t.Run("request hardlink", func(t *testing.T) {
+		dir := t.TempDir()
+		request := writeIsolationFile(t, dir, "request.json", requestJSON)
+		span := filepath.Join(dir, "telemetry.jsonl")
+		if err := os.Link(request, span); err != nil {
+			t.Skipf("hardlinks are unavailable: %v", err)
+		}
+		before, err := os.ReadFile(request)
+		require.NoError(t, err)
+		require.ErrorContains(t, run(t, "--isolation-request", request, span), "must not be the same file")
+		after, err := os.ReadFile(request)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	})
+	t.Run("request symlink parent traversal", func(t *testing.T) {
+		dir := t.TempDir()
+		request := writeIsolationFile(t, dir, "request.json", requestJSON)
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub"), 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "dir"), 0o755))
+		if err := os.Symlink(filepath.Join(dir, "dir"), filepath.Join(dir, "sub", "link")); err != nil {
+			t.Skipf("directory symlinks are unavailable: %v", err)
+		}
+		span := filepath.Join(dir, "sub", "link") +
+			string(filepath.Separator) + ".." + string(filepath.Separator) + "request.json"
+		before, err := os.ReadFile(request)
+		require.NoError(t, err)
+		require.ErrorContains(t, run(t, "--isolation-request", request, span), "must not be the same file")
+		after, err := os.ReadFile(request)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	})
+	t.Run("host direct", func(t *testing.T) {
+		host := writeIsolationFile(t, t.TempDir(), "host.json", hostJSON)
+		requireCollision(t, "--isolation-host", host, false)
+	})
+	t.Run("host symlink", func(t *testing.T) {
+		host := writeIsolationFile(t, t.TempDir(), "host.json", hostJSON)
+		requireCollision(t, "--isolation-host", host, true)
+	})
+	t.Run("non-colliding", func(t *testing.T) {
+		dir := t.TempDir()
+		request := writeIsolationFile(t, dir, "request.json", requestJSON)
+		before, err := os.ReadFile(request)
+		require.NoError(t, err)
+		span := filepath.Join(dir, "spans.jsonl")
+		require.NoError(t, run(t, "--isolation-request", request, span))
+		after, err := os.ReadFile(request)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+		require.FileExists(t, span)
+	})
+}
+
+func TestDistinctDestinationPathUsesFilesystemCaseSensitivity(t *testing.T) {
+	dir := t.TempDir()
+	probe := filepath.Join(dir, "probe.txt")
+	require.NoError(t, os.WriteFile(probe, []byte("probe"), 0o600))
+	first := filepath.Join(dir, "Missing.json")
+	second := filepath.Join(dir, "missing.json")
+
+	probeInfo, err := os.Stat(probe)
+	require.NoError(t, err)
+	alternateProbeInfo, probeErr := os.Stat(filepath.Join(dir, "PROBE.TXT"))
+	err = distinctDestinationPath("--otel-file", first, second)
+	if probeErr == nil && os.SameFile(probeInfo, alternateProbeInfo) {
+		require.ErrorContains(t, err, "must not be the same file")
+		return
+	}
+	require.NoError(t, err)
+}
+
+func TestDistinctDestinationPathResolvesSymlinkTraversalBeforeMissingLeaf(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "target", "nested"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub"), 0o755))
+	if err := os.Symlink(filepath.Join(dir, "target", "nested"), filepath.Join(dir, "sub", "link")); err != nil {
+		t.Skipf("directory symlinks are unavailable: %v", err)
+	}
+	throughSymlink := filepath.Join(dir, "sub", "link") +
+		string(filepath.Separator) + ".." + string(filepath.Separator) + "output.json"
+	other := filepath.Join(dir, "target", "output.json")
+
+	require.ErrorContains(t, distinctDestinationPath("--otel-file", throughSymlink, other),
+		"must not be the same file")
 }
 
 func TestIsolationReportMustNotReplaceRunFiles(t *testing.T) {

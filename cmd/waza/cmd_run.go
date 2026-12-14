@@ -2946,6 +2946,9 @@ func writeOutputDirAt(dir string, results []skillRunResult, now time.Time) error
 // initializeRunTelemetry starts file or network exporters only after all
 // isolation inputs and placement declarations have passed admission.
 func initializeRunTelemetry(cmd *cobra.Command) (*telemetry.Provider, error) {
+	if err := validateTelemetryFileDestination(); err != nil {
+		return nil, &ExitCodeError{Code: ExitError, Err: err}
+	}
 	headers, err := telemetry.ParseHeaders(otelHeaders)
 	if err != nil {
 		return nil, fmt.Errorf("--otel-headers: %w", err)

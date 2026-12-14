@@ -1424,8 +1424,6 @@ func (r *EvalRunner) runConcurrent(ctx context.Context, testCases []*models.Test
 }
 
 func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, totalTests int) (models.TestOutcome, bool) {
-	spec := r.cfg.Spec()
-
 	// Open a per-task span. The span ends with the function via defer so
 	// both the cached and uncached paths report timing to the tracer.
 	taskCtx, taskSpan := telemetry.StartTaskSpan(ctx, r.telemetry, telemetry.TaskInfo{
@@ -1434,10 +1432,21 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 	})
 	defer taskSpan.End()
 
-	// Check cache if enabled
-	if r.cache != nil && spec.Scenario != "" {
-		fmt.Fprintf(os.Stderr, "[WARN] Scenario caching disabled for test %q: external workflow dependencies are not fully fingerprinted\n", tc.DisplayName)
+	if err := r.validateTaskWorkspacePlacement(tc); err != nil {
+		r.recordOperationalCause(err)
+		outcome := r.buildTestOutcome(tc, []models.RunResult{{
+			RunNumber: 1,
+			Prompt:    tc.Stimulus.Message,
+			Status:    models.StatusError,
+			ErrorMsg:  err.Error(),
+		}})
+		r.publishPartialTestOutcome(testNum, outcome)
+		return outcome, false
 	}
+
+	spec := r.cfg.Spec()
+
+	r.warnScenarioCaching(spec, tc)
 	if r.taskCacheEligible(spec, tc) {
 		cacheKey, err := r.taskCacheKey(spec, tc)
 		if err != nil {
@@ -1475,6 +1484,13 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 
 	// No cache or cache key generation failed
 	return r.runTestUncached(taskCtx, tc, testNum, totalTests), false
+}
+
+// warnScenarioCaching explains why scenario outcomes do not use task caching.
+func (r *EvalRunner) warnScenarioCaching(spec *models.EvalSpec, tc *models.TestCase) {
+	if r.cache != nil && spec.Scenario != "" {
+		fmt.Fprintf(os.Stderr, "[WARN] Scenario caching disabled for test %q: external workflow dependencies are not fully fingerprinted\n", tc.DisplayName)
+	}
 }
 
 func (r *EvalRunner) taskCacheEligible(spec *models.EvalSpec, tc *models.TestCase) bool {
@@ -2466,12 +2482,16 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 	if err := models.ValidateWorkspaceCapture(r.cfg.Spec(), []*models.TestCase{tc}); err != nil {
 		return nil, err
 	}
+	if err := r.validateTaskWorkspacePlacement(tc); err != nil {
+		return nil, err
+	}
 	// Load resource files
 	r.setRequestInputRole("context_fixture")
 	resources, err := r.loadContextFixtureResources(tc)
 	if err != nil {
 		return nil, err
 	}
+
 	r.setRequestInputRole("resource")
 	resources = append(resources, r.loadResources(tc)...)
 	r.setRequestInputRole("instruction")
@@ -2537,6 +2557,17 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 		SkipWorkspaceCapture:     spec.Config.WorkspaceCapture == "none",
 		WorkspaceCapturePrecheck: spec.Config.WorkspaceCapturePrecheck,
 	}, nil
+}
+
+// validateTaskWorkspacePlacement rechecks one task after lifecycle hooks have
+// had an opportunity to change fixture paths.
+func (r *EvalRunner) validateTaskWorkspacePlacement(tc *models.TestCase) error {
+	return ValidateTaskWorkspacePlacements(
+		r.cfg.WorkspaceRoot(),
+		r.cfg.FixtureDir(),
+		r.cfg.SpecDir(),
+		[]*models.TestCase{tc},
+	)
 }
 
 func workspaceCapturePaths(configs []models.GraderConfig, tc *models.TestCase) []string {

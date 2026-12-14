@@ -84,7 +84,9 @@ func CacheKeyWithSpecDir(spec *models.EvalSpec, task *models.TestCase, fixtureDi
 // files, the selected skill or agent definition, and skill directory trees.
 type ConsumedInputs struct {
 	// CustomWorkspaceRoot separates custom-root runs from default temp runs
-	// without exposing or fingerprinting the selected absolute path.
+	// without exposing or fingerprinting the selected absolute path. Callers
+	// also populate Files with effective workspace_ancestor_instruction entries
+	// for custom roots.
 	CustomWorkspaceRoot bool
 	// Files are fingerprinted in order, since order can change the request.
 	Files []ConsumedFile

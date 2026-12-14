@@ -125,6 +125,104 @@ func TestConsumedCacheInputsMarksCustomWorkspaceRootMode(t *testing.T) {
 	require.True(t, inputs.CustomWorkspaceRoot)
 }
 
+func TestTaskCacheKey_CustomWorkspaceRootFingerprintsAncestorInstructions(t *testing.T) {
+	rootA, rootB := t.TempDir(), t.TempDir()
+	workspaceA := filepath.Join(rootA, "not-created", "workspaces")
+	workspaceB := filepath.Join(rootB, "not-created", "workspaces")
+	specDir := t.TempDir()
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{
+		TestID: "task", DisplayName: "Task",
+		Stimulus: models.TaskStimulus{Message: "go"},
+	}
+	runner := func(root string, resultCache *cache.Cache) *EvalRunner {
+		return NewEvalRunner(config.NewEvalConfig(
+			spec,
+			config.WithSpecDir(specDir),
+			config.WithFixtureDir(specDir),
+			config.WithWorkspaceRoot(root),
+		), execution.NewMockEngine("mock"), WithCache(resultCache))
+	}
+	key := func(root string) string {
+		t.Helper()
+		value, err := runner(root, nil).taskCacheKey(spec, task)
+		require.NoError(t, err)
+		return value
+	}
+	write := func(root, rel, content string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+
+	require.Equal(t, key(workspaceA), key(workspaceB), "absolute custom roots must not affect cache identity")
+
+	write(rootA, "AGENTS.md", "A instructions")
+	originalA := key(workspaceA)
+	write(rootB, "AGENTS.md", "B instructions")
+	require.NotEqual(t, originalA, key(workspaceB))
+	write(rootA, "AGENTS.md", "edited A instructions")
+	require.NotEqual(t, originalA, key(workspaceA), "editing ancestor instructions must invalidate the key")
+
+	require.NoError(t, os.Remove(filepath.Join(rootA, "AGENTS.md")))
+	require.NoError(t, os.Remove(filepath.Join(rootB, "AGENTS.md")))
+	write(rootA, filepath.Join(".github", "copilot-instructions.md"), "copilot A")
+	write(rootB, filepath.Join(".github", "copilot-instructions.md"), "copilot B")
+	require.NotEqual(t, key(workspaceA), key(workspaceB))
+
+	require.NoError(t, os.RemoveAll(filepath.Join(rootA, ".github")))
+	require.NoError(t, os.RemoveAll(filepath.Join(rootB, ".github")))
+	write(rootA, filepath.Join(".github", "instructions", "style.instructions.md"), "style A")
+	write(rootB, filepath.Join(".github", "instructions", "style.instructions.md"), "style B")
+	require.NotEqual(t, key(workspaceA), key(workspaceB))
+
+	resultCache := cache.New(t.TempDir())
+	runnerA := runner(workspaceA, resultCache)
+	runnerB := runner(workspaceB, resultCache)
+	_, cached := runnerA.runTest(t.Context(), task, 1, 1)
+	require.False(t, cached)
+	_, cached = runnerB.runTest(t.Context(), task, 1, 1)
+	require.False(t, cached, "different effective ancestor instructions must not share a cache entry")
+}
+
+func TestTaskCacheKey_CustomWorkspaceRootIgnoresEmptyAncestorDepth(t *testing.T) {
+	base := t.TempDir()
+	rootA := filepath.Join(base, "rootA")
+	rootB := filepath.Join(base, "rootB")
+	workspaceA := filepath.Join(rootA, "sub", "ws")
+	workspaceB := filepath.Join(rootB, "a", "b", "ws")
+	for _, ancestor := range []string{rootA, rootB} {
+		require.NoError(t, os.MkdirAll(ancestor, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(ancestor, "AGENTS.md"), []byte("same instructions"), 0o644))
+	}
+
+	specDir := t.TempDir()
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+	key := func(root string) string {
+		t.Helper()
+		runner := NewEvalRunner(config.NewEvalConfig(
+			spec,
+			config.WithSpecDir(specDir),
+			config.WithFixtureDir(specDir),
+			config.WithWorkspaceRoot(root),
+		), execution.NewMockEngine("mock"))
+		value, err := runner.taskCacheKey(spec, task)
+		require.NoError(t, err)
+		return value
+	}
+
+	require.Equal(t, key(workspaceA), key(workspaceB),
+		"equal instruction precedence must not depend on the number of empty ancestor directories")
+}
+
 func TestRunBenchmark_BaselineCacheIsolatedFromSkillBytes(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

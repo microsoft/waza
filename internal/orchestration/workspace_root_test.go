@@ -1,13 +1,34 @@
 package orchestration
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/cache"
+	"github.com/microsoft/waza/internal/config"
+	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/hooks"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/require"
 )
+
+func TestWorkspacePlacementHookHelperProcess(t *testing.T) {
+	args := hookHelperArgs()
+	if len(args) == 0 {
+		return
+	}
+	require.Len(t, args, 4)
+	require.Equal(t, "retarget-if-marked", args[0])
+	marker, target, alias := args[1], args[2], args[3]
+	if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	require.NoError(t, os.Remove(alias))
+	require.NoError(t, os.Symlink(target, alias))
+}
 
 func TestValidateTaskWorkspacePlacementRejectsMissingFixtureOverlap(t *testing.T) {
 	specDir := t.TempDir()
@@ -54,6 +75,120 @@ func TestValidateTaskWorkspacePlacementUsesFixturePathValidation(t *testing.T) {
 			}
 
 			require.Error(t, validateTaskWorkspacePlacement(t.TempDir(), specDir, task))
+		})
+	}
+}
+
+func TestRunBenchmark_RevalidatesWorkspacePlacementAfterBeforeTaskSymlinkRetarget(t *testing.T) {
+	for _, concurrent := range []bool{false, true} {
+		name := "sequential"
+		if concurrent {
+			name = "concurrent"
+		}
+		t.Run(name, func(t *testing.T) {
+			specDir := t.TempDir()
+			safe := filepath.Join(specDir, "safe")
+			shared := filepath.Join(specDir, "shared")
+			workspaceRoot := filepath.Join(shared, "data", "workspaces")
+			require.NoError(t, os.MkdirAll(filepath.Join(safe, "data"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(safe, "data", "ok.txt"), []byte("ok"), 0o600))
+			require.NoError(t, os.MkdirAll(filepath.Join(shared, "data"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(shared, "data", "ok.txt"), []byte("ok"), 0o600))
+			require.NoError(t, os.MkdirAll(filepath.Join(safe, "data", "workspaces", "waza-1"), 0o755))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(safe, "data", "workspaces", "waza-1", "secret.txt"),
+				[]byte("do not copy"),
+				0o600,
+			))
+			require.NoError(t, os.MkdirAll(filepath.Join(workspaceRoot, "waza-1"), 0o755))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(workspaceRoot, "waza-1", "secret.txt"),
+				[]byte("do not copy"),
+				0o600,
+			))
+			alias := filepath.Join(specDir, "alias")
+			if err := os.Symlink(safe, alias); err != nil {
+				t.Skipf("directory symlinks are unavailable: %v", err)
+			}
+			marker := filepath.Join(specDir, "retarget-marker")
+			hookParts := []string{
+				os.Args[0],
+				"-test.run=^TestWorkspacePlacementHookHelperProcess$",
+				"--",
+				"retarget-if-marked",
+				marker,
+				shared,
+				alias,
+			}
+			for _, part := range hookParts {
+				if strings.ContainsAny(part, " \t") {
+					t.Skipf("hook command argument %q contains whitespace", part)
+				}
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(specDir, "task.yaml"), []byte(`id: placement
+name: Placement
+inputs:
+  prompt: Read the fixture.
+  context:
+    fixture: alias/data
+`), 0o600))
+
+			spec := &models.EvalSpec{
+				SpecIdentity: models.SpecIdentity{Name: "placement"},
+				SkillName:    "example",
+				Tasks:        []string{"task.yaml"},
+				Config: models.Config{
+					EngineType: "mock", ModelID: "offline", TrialsPerTask: 1, TimeoutSec: 30,
+					Concurrent: concurrent,
+				},
+				Hooks: hooks.HooksConfig{
+					BeforeTask: []hooks.HookConfig{{
+						Command:     strings.Join(hookParts, " "),
+						ErrorOnFail: true,
+					}},
+				},
+			}
+			resultCache := cache.New(t.TempDir())
+			prewarm := NewEvalRunner(config.NewEvalConfig(
+				spec,
+				config.WithSpecDir(specDir),
+				config.WithFixtureDir(safe),
+				config.WithWorkspaceRoot(workspaceRoot),
+			), execution.NewMockEngine("offline"), WithCache(resultCache), WithSkipGraders())
+			prewarmed, err := prewarm.RunBenchmark(t.Context())
+			require.NoError(t, err)
+			require.False(t, prewarmed.TestOutcomes[0].Cached)
+
+			positiveEngine := &hookCacheEngine{AgentEngine: execution.NewMockEngine("offline")}
+			positive := NewEvalRunner(config.NewEvalConfig(
+				spec,
+				config.WithSpecDir(specDir),
+				config.WithFixtureDir(safe),
+				config.WithWorkspaceRoot(workspaceRoot),
+			), positiveEngine, WithCache(resultCache), WithSkipGraders())
+			positiveOutcome, err := positive.RunBenchmark(t.Context())
+			require.NoError(t, err)
+			require.True(t, positiveOutcome.TestOutcomes[0].Cached)
+			require.Zero(t, positiveEngine.calls)
+
+			require.NoError(t, os.WriteFile(marker, []byte("retarget"), 0o600))
+			engine := &hookCacheEngine{AgentEngine: execution.NewMockEngine("offline")}
+			runner := NewEvalRunner(config.NewEvalConfig(
+				spec,
+				config.WithSpecDir(specDir),
+				config.WithFixtureDir(safe),
+				config.WithWorkspaceRoot(workspaceRoot),
+			), engine, WithCache(resultCache), WithSkipGraders())
+
+			outcome, err := runner.RunBenchmark(t.Context())
+			require.NoError(t, err)
+			require.Len(t, outcome.TestOutcomes, 1)
+			require.Equal(t, models.StatusError, outcome.TestOutcomes[0].Status)
+			require.Len(t, outcome.TestOutcomes[0].Runs, 1)
+			require.Contains(t, outcome.TestOutcomes[0].Runs[0].ErrorMsg, "cannot be inside fixture directory")
+			require.ErrorContains(t, runner.OperationalCause(), "cannot be inside fixture directory")
+			require.Zero(t, engine.calls)
+			require.False(t, outcome.TestOutcomes[0].Cached)
 		})
 	}
 }
