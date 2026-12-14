@@ -235,6 +235,14 @@ function normalizePlan(plan) {
     throw new Error('Invalid planning batch: keep must list issue numbers.');
   }
   const kept = (plan.keep ?? []).map(number => ({ number, release: null, priority: null, readiness: 'keep', verified: true }));
+  // A closure candidate is reviewed but left unchanged for a human, so it counts as kept when not listed elsewhere.
+  const listed = new Set([...plan.issues.map(item => item?.number), ...(plan.keep ?? [])]);
+  for (const closure of Array.isArray(plan.closures) ? plan.closures : []) {
+    if (positive(closure?.number) && !listed.has(closure.number)) {
+      kept.push({ number: closure.number, release: null, priority: null, readiness: 'keep', verified: true });
+      listed.add(closure.number);
+    }
+  }
   return { ...plan, issues: [...plan.issues.map(item => item && typeof item === 'object' ? {
     ...item,
     release: Object.hasOwn(item, 'release') ? item.release : null,

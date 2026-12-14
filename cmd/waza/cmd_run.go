@@ -1374,6 +1374,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 			fmt.Printf("  - %s\n", path)
 		}
 	}
+	printAgentDirectories(verbose, spec, specDir)
 
 	fmt.Println()
 
@@ -1476,6 +1477,16 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	return finishRunOutcome(cmd, spec, outcome, runnerOperationalCause(runner))
 }
 
+func printAgentDirectories(verbose bool, spec *models.EvalSpec, specDir string) {
+	if !verbose || len(spec.Config.AgentPaths) == 0 {
+		return
+	}
+	fmt.Printf("Agent Directories:\n")
+	for _, path := range utils.ResolvePaths(spec.Config.AgentPaths, specDir) {
+		fmt.Printf("  - %s\n", path)
+	}
+}
+
 func composeBaselineRunError(ctx context.Context, outcome *models.EvaluationOutcome, runErr, shutdownErr, operationalCause error, modelID string) error {
 	_, completedBaseline := errors.AsType[*orchestration.BaselineExecutionError](runErr)
 	baselineCompleted := completedBaseline && ctx.Err() == nil && shutdownErr == nil
@@ -1576,6 +1587,7 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 			}
 			return outcome, nil
 		}
+
 		withPassRate := outcome.Digest.SuccessRate
 		withoutPassRate := outcome.BaselineOutcome.Digest.SuccessRate
 

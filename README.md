@@ -1953,6 +1953,13 @@ task/conversation/tool/output evidence in a fresh isolated session, without acto
 continuation or live workspace access. Add `files: [report.json]` inside that
 object for explicit selected-file evidence. Required evidence fails closed;
 checkpoint, pairwise, and continued-session evidence judging are unsupported.
+Messages, tool starts (`sequence`) and tool results (`result_sequence`) share one
+counter in the frozen bundle (version `1.2`,
+or `1.3` with fixture declarations; saved `1.0`/`1.1` bundles stay readable).
+`truncate_tool_results: true` lets a grader judge a run whose largest tool results
+had to be shortened, with markers, to fit the 256 KiB bundle. `waza run --skip-graders`
+still records the bundle for a later `waza grade`. `WAZA_EVIDENCE_JUDGE_CLI=embedded`
+keeps the judge on the embedded runtime when the actor pins `COPILOT_CLI_PATH`.
 Pairwise prompt graders require an in-process `waza run --baseline` comparison;
 saved-result `waza grade` rejects them rather than substituting independent grading.
 All selected task IDs must be unique for pairwise comparisons. Only the final
@@ -2206,6 +2213,8 @@ config:
   judge_model: gpt-5-mini
   judge_reasoning_effort: low # Optional default for prompt graders
   group_by: model          # Group results by model (or other dimension)
+  agent_directories:
+    - ./.github/agents     # Expose helper .agent.md profiles to Copilot SDK sessions
   instruction_files:
     - .github/instructions/project.instructions.md
 
@@ -2292,6 +2301,14 @@ tasks:
 # tasks_from: ./test-cases.csv
 # range: [1, 10]  # Include 1-based data rows 1-10 (header excluded)
 ```
+
+`config.agent_directories` exposes explicitly configured custom-agent profiles
+to `copilot-sdk` sessions through `Agents.Directories`. Relative paths resolve
+from the eval YAML directory and remain active with `--baseline` and
+`--no-skills`. At task level, omit `agent_directories` or set it to `null` to
+inherit the eval list, use a populated list to override it, or use `[]` to
+clear it. This setting discovers helper/subagent profiles; the separate `skill:`
+field still selects the definition under test.
 
 **Required-skill admission:** When enabled, `config.required_skills` is checked
 against effective eval-level `skill_directories` by `waza run`, offline

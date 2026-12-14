@@ -243,6 +243,9 @@ func TestEvidenceJudgePinnedRuntimeIsolation(t *testing.T) {
 			require.True(t, parsed.Hostname() == "127.0.0.1" || parsed.Hostname() == "::1")
 		})
 	}
+	t.Run("responses_provider_tag", func(t *testing.T) { testRuntimeResponsesProviderTag(t, cache) })
+	t.Run("embedded_selection_with_actor_cli", func(t *testing.T) { testRuntimeEmbeddedSelection(t, cache) })
+	t.Run("forwarded_github_host", func(t *testing.T) { testRuntimeReceivesGitHubHost(t, cache) })
 	t.Run("engine_shared_client_wire_models", func(t *testing.T) {
 		testCustomProviderSharedClientWireModels(t)
 	})

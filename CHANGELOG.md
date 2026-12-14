@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Run replay events now send `totalTasks: 0` for a run with no stored tasks, so
+  Dashboard Lab shows `0 / 0` instead of `Unavailable` (#1266).
 - The dashboard rate table now prices Claude Opus 4.5 through 4.8 at $5/$25 per
   million input/output tokens (cache read $0.50, cache write $6.25) instead of
   the Opus 4.0/4.1 rates.

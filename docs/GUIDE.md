@@ -254,6 +254,15 @@ SDK exclusion: Waza can pass its enabled parent without a named
 entries and skips the check when all skills are disabled. Task overrides can
 change availability after admission; a passing check does not guarantee invocation.
 
+Use `config.agent_directories` to expose helper `.agent.md` profiles to
+`copilot-sdk` sessions. Relative paths resolve from the eval YAML directory;
+Waza passes only explicitly configured roots, including during `--baseline`
+and `--no-skills`. A task-level `agent_directories` list overrides the eval
+list. Omit it or use `null` to inherit, and use `[]` to clear all eval-level
+agent roots for that task. These directories support profiles dispatched by the
+SDK `task` tool; they do not replace `skill:`, which selects the definition Waza
+evaluates.
+
 For required-skill admission, a configured directory can hold a direct
 definition or a collection of immediate child skill directories. A direct
 `SKILL.md` takes precedence even when its name does not match; otherwise matching
@@ -1640,7 +1649,14 @@ optional exact `files` and reviewed `evaluator_only` exclusions. The fresh judge
 has neither the actor session nor its live workspace. Omission preserves legacy
 behavior; checkpoint, pairwise, continuation and `--evidence-snapshot` combinations
 are rejected. This requires the current implementation, not an older CLI that
-does not implement evidence context.
+does not implement evidence context. Messages, tool starts (`sequence`) and tool
+results (`result_sequence`) share one counter in the frozen bundle. Set
+`truncate_tool_results: true` to judge runs
+whose largest tool results must be shortened to fit the 256 KiB bundle limit.
+`waza run --skip-graders` still records the bundle for a later `waza grade`.
+Set `WAZA_EVIDENCE_JUDGE_CLI=embedded` to keep an actor on a pinned
+`COPILOT_CLI_PATH` while the judge uses the embedded runtime; `COPILOT_GH_HOST`
+and `GH_HOST` reach the judge with a hosted token.
 Pairwise prompt grading runs the skills-disabled baseline first and compares the
 final attempt for each matching task/trial. All selected task IDs must
 be unique when pairwise grading is enabled. A final baseline attempt that fails
