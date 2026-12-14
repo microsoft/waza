@@ -122,7 +122,10 @@ has one JSON object per line: labels, milestone, assignees, the body
 `body_truncated` show what was cut), marker comments, the two most recent
 trusted comments and the author's latest reply. Marker comments carry parsed
 `metadata` (brief id, revision and blocks, and the canonical recorded choice),
-so a truncated `text` never hides the decision state. `linked_prs` lists pull
+so a truncated `text` never hides the decision state. `gating_workflow` is
+present only when the full, trusted issue body identifies a gating workflow,
+even if its marker is outside the excerpt. Use this field for gating intake,
+not the excerpted body. `linked_prs` lists pull
 requests GitHub links as closing the issue; `null` means unknown, not absent.
 Text from authors without write access, including issue and pull request
 titles and branch names, is withheld (`body_withheld`, `title_withheld`,

@@ -758,9 +758,11 @@ async function buildDigest(github, now = new Date()) {
   const since = new Date(now.getTime() - 14 * 24 * 3600 * 1000).toISOString();
   const open = await pages(github, 'GET /repos/{owner}/{repo}/issues', { state: 'open' });
   const linked = await linkedPullRequests(github);
+  const gatingIds = gatingWorkflowIds();
   const issues = [];
   for (const issue of open.filter(item => !item.pull_request)) {
     const trusted = trustedAuthor(issue);
+    const workflow = editable(issue) ? gatingWorkflow(issue, gatingIds) : null;
     const comments = issue.comments ? await pages(github, 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments',
       { issue_number: issue.number }) : [];
     const markers = comments.filter(c => trustedAuthor(c) && DIGEST_MARKERS.test(c.body ?? ''));
@@ -773,6 +775,7 @@ async function buildDigest(github, now = new Date()) {
       created_at: issue.created_at, updated_at: issue.updated_at,
       labels: labels(issue), milestone: issue.milestone ? { title: issue.milestone.title, state: issue.milestone.state } : null,
       assignees: (issue.assignees ?? []).map(a => a.login), linked_prs: linked.get(issue.number) ?? null,
+      ...(workflow ? { gating_workflow: workflow } : {}),
       body: trusted ? body.text : null, body_length: body.length, body_truncated: trusted && body.truncated,
       body_withheld: !trusted, comment_count: comments.length,
       comments: [...markers, ...recent, ...authorReplies.slice(-1)].map(c => {
