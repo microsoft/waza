@@ -109,6 +109,10 @@ test('scaffolding and finale recipes use the generated project paths in both vie
   await expect(commands.nth(1)).toContainText('config.executor: mock in evals/my-skill/eval.yaml');
   await expect(commands.nth(2)).toContainText('waza run evals/my-skill/eval.yaml --engine mock');
   await expect(commands.nth(3)).toContainText('waza preflight evals/my-skill/eval.yaml --strict');
+  await openDeck(page, '#spec-verify');
+  await expect(page.locator('section.slide.active .wz-cmd')).toHaveText(
+    'waza spec verify skills/my-skill evals/my-skill/eval.yaml --fail --format github-actions',
+  );
 
   const reading = page.getByRole('main', { name: 'Low vision reading view' });
   await page.goto(`${DECK}?view=reading&slide=scaffold`);
@@ -118,6 +122,10 @@ test('scaffolding and finale recipes use the generated project paths in both vie
   await expect(reading).toContainText('set config.executor: mock in evals/my-skill/eval.yaml');
   await expect(reading).toContainText('waza run evals/my-skill/eval.yaml --engine mock');
   await expect(reading).toContainText('waza preflight evals/my-skill/eval.yaml --strict');
+  await page.goto(`${DECK}?view=reading&slide=spec-verify`);
+  await expect(reading).toContainText(
+    'waza spec verify skills/my-skill evals/my-skill/eval.yaml --fail --format github-actions',
+  );
 });
 
 test('keyboard steps run each scene before Alt+Right skips to the next slide', async ({ page }) => {

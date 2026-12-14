@@ -1403,7 +1403,7 @@
       h("div", {}, svg),
       foot(
         h,
-        cmd(h, "waza spec verify", " --fail --format github-actions"),
+        cmd(h, "waza spec verify", " skills/my-skill evals/my-skill/eval.yaml --fail --format github-actions"),
         illustrative(h),
         evs(
           h,
@@ -1452,7 +1452,7 @@
             columns: ["Requirement", "Promise", "Covering task"],
             rows: REQS.map(([id, text, task]) => [id, text, task || "uncovered"]),
           },
-          { type: "code", text: "waza spec verify --fail --format github-actions" },
+          { type: "code", text: "waza spec verify skills/my-skill evals/my-skill/eval.yaml --fail --format github-actions" },
         ],
       },
       el,
