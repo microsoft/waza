@@ -177,18 +177,27 @@ async function triage(github, context, proposal, enabled) {
   return `Triaged #${issue_number}${workflow ? ` as a ${workflow} gating issue` : ''}; planner dispatch accepted.`;
 }
 
-async function decide(github, context, enabled) {
+// Relayed receipts from the local producer; any attribute order or spacing still marks a relay, never a direct command.
+const RELAYED = /<!--[^>]*?\b(?:squad|human)-decision:v1\b/i;
+
+// Both events resolve to the same exact issue and comment. Comment intake is limited to issue comments by spboyer.
+function decisionTarget(context) {
   scope(context);
-  const issue_number = Number(context.payload.inputs?.issue_number);
-  const commentID = Number(context.payload.inputs?.comment_id);
-  if (context.eventName !== 'workflow_dispatch' || context.actor !== 'spboyer' || (process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1' ||
-      !positive(issue_number) || !positive(commentID)) throw new Error('Invalid decision attestation dispatch.');
-  const approvals = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals',
-    { ...REPO, run_id: context.runId });
-  if (!approvals.data.some(review => review.state.toLowerCase() === 'approved' && review.user?.login === 'spboyer' &&
-      review.environments.some(environment => environment.name === 'waza-decision-attestation'))) {
-    throw new Error('No independent human approval for this run.');
+  if (context.actor !== 'spboyer' || (process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1') throw new Error('Invalid decision attestation run.');
+  if (context.eventName === 'workflow_dispatch') {
+    const target = { issue_number: Number(context.payload.inputs?.issue_number), commentID: Number(context.payload.inputs?.comment_id) };
+    if (positive(target.issue_number) && positive(target.commentID)) return target;
+  } else if (context.eventName === 'issue_comment' && context.payload.action === 'created' &&
+      !context.payload.issue?.pull_request && context.payload.comment?.user?.login === 'spboyer') {
+    const target = { issue_number: Number(context.payload.issue?.number), commentID: Number(context.payload.comment?.id) };
+    if (positive(target.issue_number) && positive(target.commentID)) return target;
   }
+  throw new Error('Invalid decision attestation event.');
+}
+
+// Reads live state and returns the exact command, brief revision and a hash binding both, without writing.
+async function decisionSnapshot(github, context) {
+  const { issue_number, commentID } = decisionTarget(context);
   const { data: issue } = await github.rest.issues.get({ ...REPO, issue_number });
   if (!editable(issue) || !labels(issue).some(label => ['agent:blocked', 'agent:needs-decision'].includes(label))) {
     throw new Error('Issue does not have a pending decision.');
@@ -211,17 +220,57 @@ async function decide(github, context, enabled) {
     const candidate = parse(entry);
     return candidate && (!candidate[1] || offered(brief.comment.body, candidate[1]));
   })) throw new Error('An earlier eligible command needs to be resolved first.');
+  if (RELAYED.test(comment.body ?? '')) throw new Error('Relayed decision receipts are not direct commands; the trusted producer must record them.');
+  const hash = require('node:crypto').createHash('sha256').update(JSON.stringify([issue_number, comment.id, comment.body,
+    comment.created_at, brief.id, brief.rev, brief.comment.id, brief.comment.body])).digest('hex');
+  return { issue, brief, comment, parsed, hash };
+}
+
+const commandKind = parsed => parsed[1] || parsed[2];
+
+// Read-only: reports what an approved run would bind to. Raw reasons and comment text stay out of the summary.
+async function decisionPreflight(github, context) {
+  const { issue, brief, comment, parsed, hash } = await decisionSnapshot(github, context);
+  const state = recordedDecision(brief) ? 'already recorded' :
+    brief.comment.user?.login !== 'github-actions[bot]' ? 'legacy human-owned brief (not recordable here)' : 'pending approval';
+  return { hash, summary: `Decision preflight for #${issue.number}: comment ${comment.id}, brief ${brief.id} revision ${brief.rev}, ` +
+    `command ${commandKind(parsed)}, snapshot sha256 ${hash}, ${state}.` };
+}
+
+async function decide(github, context, enabled, expectedHash) {
+  const approvals = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals',
+    { ...REPO, run_id: context.runId });
+  if (!approvals.data.some(review => review.state.toLowerCase() === 'approved' && review.user?.login === 'spboyer' &&
+      review.environments.some(environment => environment.name === 'waza-decision-attestation'))) {
+    throw new Error('No independent human approval for this run.');
+  }
+  const { issue, brief, comment, parsed, hash } = await decisionSnapshot(github, context);
+  if (!/^[0-9a-f]{64}$/.test(expectedHash ?? '') || hash !== expectedHash) {
+    throw new Error('Command or brief changed after preflight; the approval does not cover this state.');
+  }
   const marker = decisionRecord(brief);
   if (recordedDecision(brief)) return 'Decision already recorded for this revision.';
   if (brief.comment.user?.login !== 'github-actions[bot]') throw new Error('The Actions token cannot append to a legacy human-owned brief.');
-  if (!enabled) return `Cutover disabled: would record ${parsed[1] || parsed[2]} for ${brief.id} revision ${brief.rev}.`;
+  if (!enabled) return `Cutover disabled: would record ${commandKind(parsed)} for ${brief.id} revision ${brief.rev}.`;
   const choice = parsed[1] || `${parsed[2]}: ${bodyText(parsed[3], 500)}`;
-  await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id,
-    body: `${brief.comment.body}\n\n**Decision record:** ${choice}\n\nSource: Human-attested [command](${comment.html_url}) at ${comment.created_at} (UTC).\n\n${marker}` });
-  const updated = (await commentsFor(github, issue_number)).find(entry => entry.id === brief.comment.id);
-  if (!updated?.body?.includes(marker)) throw new Error('Decision record write could not be verified.');
+  const original = brief.comment.body;
+  const recorded = `${original}\n\n**Decision record:** ${choice}\n\nSource: Human-attested [command](${comment.html_url}) at ${comment.created_at} (UTC).\n\n${marker}`;
+  await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id, body: recorded });
+  // GitHub has no conditional comment write, so verify the exact final state before any side effect.
+  const after = await commentsFor(github, issue.number);
+  const still = after.find(entry => entry.id === comment.id);
+  const final = currentBrief(after, issue.number);
+  if (still?.body !== comment.body || still.updated_at !== comment.created_at ||
+      final?.comment.id !== brief.comment.id || final.rev !== brief.rev || final.comment.body !== recorded) {
+    // Withdraw only the record this run wrote, re-read immediately so a newer edit is not overwritten.
+    const latest = (await commentsFor(github, issue.number)).find(entry => entry.id === brief.comment.id)?.body;
+    const ours = latest === recorded;
+    if (ours) await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id, body: original });
+    throw new Error(`Command or brief changed during recording; ${ours ? 'the record was withdrawn' :
+      'the brief was edited concurrently and needs manual review'}. Labels and planner were left untouched.`);
+  }
   if (parsed[1]) await clearDecisionLabels(github, issue, brief);
-  await dispatchPlanner(github, issue_number, 'main');
+  await dispatchPlanner(github, issue.number, 'main');
   return `Decision recorded for ${brief.id} revision ${brief.rev}; planner dispatch accepted.`;
 }
 
@@ -245,6 +294,47 @@ async function clearDecisionLabels(github, issue, brief) {
       if (labels(updated).includes(name)) throw new Error(`Decision label still present on #${number} after clearing.`);
     }
   }
+}
+
+const REVIEW_ASSESSMENTS = ['ready-for-decision', 'needs-clarification'];
+
+// Advisory only: one replaceable bot comment per brief. It never records a choice, changes labels or dispatches.
+async function reviewDecision(github, context, proposal, enabled) {
+  scope(context);
+  const issue_number = context.eventName === 'issues' ? context.payload.issue?.number : Number(context.payload.inputs?.issue_number);
+  if (!positive(issue_number) || proposal?.issue !== issue_number) throw new Error('Review must target its triggering issue.');
+  if (!REVIEW_ASSESSMENTS.includes(proposal.assessment) || !Array.isArray(proposal.findings) ||
+      proposal.findings.length < 1 || proposal.findings.length > 5) throw new Error('Invalid decision review proposal.');
+  const findings = proposal.findings.map(text => bodyText(text, 400));
+  if (findings.some(text => /@[a-z\d]/i.test(text))) throw new Error('Advisory review findings cannot mention users.');
+  if (findings.some(text => /\/decide\b|decision record/i.test(text))) throw new Error('Advisory review cannot issue or record a decision.');
+  const { data: issue } = await github.rest.issues.get({ ...REPO, issue_number });
+  if (!editable(issue) || !labels(issue).includes('agent:needs-decision')) return 'Issue has no pending decision to review.';
+  const history = await commentsFor(github, issue_number);
+  const brief = currentBrief(history, issue_number);
+  if (!brief || brief.id !== proposal.brief || brief.rev !== proposal.rev) throw new Error('Review does not match the current brief revision.');
+  if (recordedDecision(brief)) return 'Decision already recorded; no review needed.';
+  // Findings were formed from the brief as it stood when the run started; an in-place edit since then makes them obsolete.
+  // A rerun reuses the original proposal but advances run_started_at, so only the first attempt may write.
+  if ((process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1') throw new Error('Advisory review reruns reuse a stale proposal; dispatch a fresh review.');
+  const { data: run } = await github.rest.actions.getWorkflowRun({ ...REPO, run_id: context.runId });
+  if (Date.parse(brief.comment.updated_at ?? brief.comment.created_at) > Date.parse(run.run_started_at)) {
+    throw new Error('Brief was edited after this review started; dispatch a fresh review.');
+  }
+  const marker = `<!-- waza-decision-review:v1 id=${brief.id} rev=${brief.rev} -->`;
+  const body = `**Advisory brief review** for [revision ${brief.rev}](${brief.comment.html_url}): ${proposal.assessment}.\n\n` +
+    `${findings.map(text => `- ${text}`).join('\n')}\n\nThis review is not a decision and cannot record one.\n\n${marker}${notes(context)}`;
+  const prior = history.find(c => c.user?.login === 'github-actions[bot]' && /<!-- waza-decision-review:v1 /.test(c.body ?? ''));
+  const content = body.slice(0, body.indexOf(marker) + marker.length);
+  if (prior?.body?.startsWith(content)) return 'Advisory review unchanged.';
+  if (!enabled) return `Review writes disabled: would ${prior ? 'replace' : 'post'} the advisory review for ${brief.id} revision ${brief.rev}.`;
+  if (prior) await github.rest.issues.updateComment({ ...REPO, comment_id: prior.id, body });
+  else await github.rest.issues.createComment({ ...REPO, issue_number, body });
+  const latest = currentBrief(await commentsFor(github, issue_number), issue_number);
+  if (latest?.comment.id !== brief.comment.id || latest.rev !== brief.rev || latest.comment.body !== brief.comment.body) {
+    throw new Error(`Brief changed during review; the posted review describes revision ${brief.rev} as read before the change.`);
+  }
+  return `Advisory review ${prior ? 'replaced' : 'posted'} for ${brief.id} revision ${brief.rev}.`;
 }
 
 function issueProblem(item, focus, seen) {
@@ -840,8 +930,13 @@ async function apply(type, github, context) {
   const { items } = JSON.parse(fs.readFileSync(process.env.GH_AW_AGENT_OUTPUT, 'utf8'));
   const selected = items.filter(item => item.type === type);
   if (selected.length !== 1 || typeof selected[0].proposal !== 'string') throw new Error('Exactly one structured planning request is required.');
-  const enabled = process.env.WAZA_PLANNING_WRITES === 'true' && process.env.GH_AW_SAFE_OUTPUTS_STAGED !== 'true';
+  const staged = process.env.GH_AW_SAFE_OUTPUTS_STAGED === 'true';
+  // Decision review has its own gate, so enabling planning writes never enables it.
+  if (type === 'apply_decision_review') {
+    return reviewDecision(github, context, JSON.parse(selected[0].proposal), process.env.WAZA_DECISION_REVIEW_WRITES === 'true' && !staged);
+  }
+  const enabled = process.env.WAZA_PLANNING_WRITES === 'true' && !staged;
   return (type === 'apply_triage' ? triage : planRelease)(github, context, JSON.parse(selected[0].proposal), enabled);
 }
 
-module.exports = { apply, buildDigest, decide, gatingWorkflowIds, planRelease, triage, writeDigest };
+module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, reviewDecision, triage, writeDigest };
