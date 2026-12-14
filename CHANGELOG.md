@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Go Fan now specifies serial, read-only REST evidence reads instead of
+  GraphQL or concurrent fan-out while retaining guarded access and
+  incomplete-run failures (#1324).
 - Update `github.com/Azure/azure-sdk-for-go/sdk/azcore` to v1.24.1 so Azure
   provider errors with deeply nested JSON bodies no longer allocate
   quadratically when Waza formats them (#1267). The update also selects
