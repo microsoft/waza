@@ -2,6 +2,7 @@ package scripts
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -93,7 +94,7 @@ func decodeDependabotConfig(source []byte) (dependabotConfig, error) {
 		return config, fmt.Errorf("decode Dependabot config: %w", err)
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return config, fmt.Errorf("Dependabot config must contain exactly one YAML document")
 		}
