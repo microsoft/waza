@@ -16,6 +16,7 @@ import (
 	"github.com/microsoft/waza/internal/runnercontract"
 	"github.com/microsoft/waza/internal/runnerterminal"
 	"github.com/microsoft/waza/internal/runnerunit"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/spf13/cobra"
 )
 
@@ -107,7 +108,7 @@ func newRunnerCommandWithService(service *runnerunit.Service) *cobra.Command {
 					return &ExitCodeError{Code: 2, Err: err}
 				}
 				if action == "run" {
-					envelope, binding := service.RunTerminal(ctx, data)
+					envelope, binding := service.RunTerminal(usagetelemetry.WithErrorSource(ctx, usagetelemetry.SourceRunnerRun), data)
 					return emitTerminal(cmd, envelope, binding)
 				}
 				report := runnerunit.Validate(data)
