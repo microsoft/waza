@@ -175,10 +175,12 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    open, so never propose `backlog` for it. Every sweep applies this to all
    open gating issues; it is their reliable intake, because the review
    workflows open them with `GITHUB_TOKEN` and that does not start triage.
-   Leave it in `keep`: the safe job moves it to the earliest open release
-   milestone without a published release, with at least `p1` and
-   `agent:ready`, and lists it under "Workflow gating issues". If its finding
-   is disputed or obsolete, propose it in `closures` instead.
+   Leave it in `keep`: the safe job schedules it in the earliest unpublished
+   open release (including planned releases), with at least `p1` and
+   `agent:ready` unless a blocker holds it, and lists it under "Workflow
+   gating issues". Include the destination in `releases` if it needs a
+   release label or tracker. If the finding is disputed or obsolete, propose
+   it in `closures` instead.
 3. Propose `agent:ready` only with verified scope and acceptance criteria,
    type, area or epic, priority, Squad owner, matching release and milestone,
    and dependencies complete or planned earlier. Exclude tracking issues and
@@ -255,8 +257,12 @@ JSON string in its `proposal` argument (the input is capped at 10,240 bytes):
   deciding issue itself). Only propose a brief for a human decision.
 - `closures`: objects with `number` and `evidence` for issues a human could
   close (duplicates, obsolete or shipped work). Use an empty array when there
-  are none. An issue in an open or unpublished release is never a closure
-  candidate, and the safe job rejects the batch if one is listed.
+  are none. For a trusted workflow gating finding that is disputed or
+  obsolete, also set `gating_disposition` to `disputed` or `obsolete` and
+  provide the evidence. That finding may be sent for human review even after
+  scheduling. Otherwise the safe job rejects closure candidates in an open
+  or unpublished release. A merged-but-unpublished fix is not an obsolete
+  finding and must not be listed for closure.
 - `summary`: release scope, hotfix candidates, deferrals, author feedback,
   potential duplicates, option consequences and readiness regressions. Do not
   describe unreleased fixes as closure candidates or already fixed.

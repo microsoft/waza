@@ -731,6 +731,7 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   assert.match(overall, /### Workflow gating issues\n- #1267 \(go-fan\)\n- #1270 \(functional-pragmatist\)/);
   assert.match(f.issues.find(i => i.title === 'Release v0.42.6').body, /### Workflow gating issues\n- #1267 \(go-fan\)/);
   assert.match(out, /Applied Waza planning batch/);
+  assert.match(out, /### Workflow gating issues\n- #1267 \(go-fan\)\n- #1270 \(functional-pragmatist\)/);
   const disputed = setup();
   await planRelease(disputed.github, run, fullPlan([], { keep: [1267, 1300], releases: [{ version: 'v0.42.6', summary: 'Patch.' }], closures: [{ number: 1270, evidence: 'Finding disputed.' }] }), true);
   const held = disputed.issues.find(i => i.number === 1270);
@@ -780,14 +781,34 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   const scheduled = lone({ milestones: [{ number: 1, title: 'v0.42.6', state: 'open' }] });
   Object.assign(scheduled.issues[0], { milestone: { number: 1, title: 'v0.42.6', state: 'open' },
     labels: names(['squad:virgil', 'type:infrastructure', 'ci-cd', 'release:v0.42.6', 'priority:p1', 'agent:ready']) });
-  await planRelease(scheduled.github, run, fullPlan([], { releases: [{ version: 'v0.42.6', summary: 'Patch.' }],
-    closures: [{ number: 1267, evidence: 'Finding is obsolete.' }] }), true);
+  const patch = [{ version: 'v0.42.6', summary: 'Patch.' }];
+  await assert.rejects(planRelease(scheduled.github, run, fullPlan([], { releases: patch,
+    closures: [{ number: 1267, evidence: 'Fix merged, but not released.' }] }), true), /#1267 is scoped to unpublished v0\.42\.6/);
+  assert.deepEqual(scheduled.writes, []);
+  const scheduledSummary = await planRelease(scheduled.github, run, fullPlan([], { releases: patch,
+    closures: [{ number: 1267, evidence: 'Finding is obsolete.', gating_disposition: 'obsolete' }] }), true);
   assert.equal(scheduled.issues[0].state, 'open', 'a scheduled gating issue can still be proposed for human closure');
+  assert.match(scheduledSummary, /### Closure candidates \(human review\)\n- #1267: Finding is obsolete\./);
   const classified = fake({ repoLabels: [...plannerLabels(), ...names(['squad:virgil', 'type:infrastructure', 'priority:p2'])], issues: [
     botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'release:backlog', 'priority:p2'])] });
   await triage(classified.github, context('workflow_dispatch', { inputs: { issue_number: '1267' } }), { issue: 1267, labels: [] }, true);
   const cleaned = classified.issues[0].labels.map(label => label.name);
   assert(cleaned.includes('priority:p1') && !cleaned.includes('release:backlog'), cleaned.join(','));
+  for (const { label, proposed, history } of [
+    { label: 'agent:blocked' },
+    { label: 'agent:needs-decision' },
+    { proposed: 'agent:needs-decision' },
+    { history: [{ issue: 1267, user: bot, body: briefBody('Which path?').replace('42-planning', '1267-planning') }] },
+  ]) {
+    const scope = ['release:backlog', 'priority:p2'];
+    const tags = label ? [...scope, label] : scope;
+    const gated = fake({ issues: [botIssue(1267, 'go-fan', tags)], history,
+      repoLabels: [...plannerLabels(), ...names(['agent:needs-decision', 'priority:p2'])] });
+    await triage(gated.github, focusedRun, { issue: 1267, labels: proposed ? [proposed] : [] }, true);
+    assert.deepEqual(gated.issues[0].labels, names(proposed ? [...tags, proposed] : tags),
+      `triage preserves scope and priority with ${label ?? proposed ?? 'a pending brief'}`);
+    assert(gated.writes.some(([verb]) => verb === 'dispatch'));
+  }
   const triagePrompt = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'workflows', 'waza-triage.md'), 'utf8');
   assert.match(triagePrompt, /already adequately\nclassified and is not a workflow gating issue/);
   assert.match(triagePrompt, /use `labels: \[\]` when nothing is\nmissing/);
