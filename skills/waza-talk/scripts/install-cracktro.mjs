@@ -60,6 +60,12 @@ function install(force) {
     mkdirSync(dest);
     const source = join(checkout, ...PIN.path.split("/"));
     for (const entry of readdirSync(source)) {
+      if (entry === "SKILL.md") {
+        const file = join(source, entry);
+        if (lstatSync(file).isSymbolicLink()) throw new Error(`Refusing symbolic link in upstream skill: ${file}`);
+        writeFileSync(join(dest, entry), withMetadata(readFileSync(file, "utf8"), treeSha), { flag: "wx" });
+        continue;
+      }
       cpSync(join(source, entry), join(dest, entry), {
         recursive: true,
         force: false,
@@ -70,8 +76,6 @@ function install(force) {
         },
       });
     }
-    const skillFile = join(dest, "SKILL.md");
-    writeFileSync(skillFile, withMetadata(readFileSync(skillFile, "utf8"), treeSha));
     const version = execFileSync(process.execPath, [join(dest, "scaffold.mjs"), "--version"], { encoding: "utf8" }).trim();
     console.log(`Installed ${PIN.repo}@${PIN.tag} (${PIN.commit}) into ${DEST}: ${version}`);
   } finally {

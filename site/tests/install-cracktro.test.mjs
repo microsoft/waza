@@ -7,16 +7,26 @@ import assert from 'node:assert/strict';
 
 const installer = new URL('../../skills/waza-talk/scripts/install-cracktro.mjs', import.meta.url).href;
 
-for (const scenario of ['normal', 'concurrent', 'force']) {
+for (const scenario of ['normal', 'concurrent', 'metadata', 'force']) {
   test(`Cracktro installer: ${scenario}`, (t) => {
     const cwd = mkdtempSync(join(tmpdir(), 'waza-installer-test-'));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
     const script = `
       import childProcess from 'node:child_process';
+      import fs from 'node:fs';
       import { mkdirSync, writeFileSync } from 'node:fs';
-      import { join } from 'node:path';
+      import { join, resolve } from 'node:path';
       import { syncBuiltinESMExports } from 'node:module';
       const dest = join('.agents', 'skills', 'cracktro');
+      const originalWrite = fs.writeFileSync;
+      let competed = false;
+      fs.writeFileSync = (file, data, ...options) => {
+        if (${JSON.stringify(scenario)} === 'metadata' && !competed && resolve(file) === resolve(dest, 'SKILL.md')) {
+          competed = true;
+          originalWrite(file, 'keep competing metadata edits');
+        }
+        return originalWrite(file, data, ...options);
+      };
       childProcess.execFileSync = (command, args) => {
         if (command === process.execPath) return 'v0.2.0';
         if (command !== 'git') throw new Error('Unexpected process: ' + command);
@@ -24,7 +34,7 @@ for (const scenario of ['normal', 'concurrent', 'force']) {
           const source = join(args.at(-1), 'skills', 'cracktro');
           mkdirSync(source, { recursive: true });
           writeFileSync(join(source, 'SKILL.md'), '---\\nname: cracktro\\n---\\n');
-          if (${JSON.stringify(scenario)} !== 'normal') {
+          if (['concurrent', 'force'].includes(${JSON.stringify(scenario)})) {
             mkdirSync(dest, { recursive: true });
             writeFileSync(join(dest, 'local.txt'), 'keep my edits');
           }
@@ -44,7 +54,11 @@ for (const scenario of ['normal', 'concurrent', 'force']) {
     });
     assert.ifError(result.error);
     const dest = join(cwd, '.agents', 'skills', 'cracktro');
-    if (scenario === 'concurrent') {
+    if (scenario === 'metadata') {
+      assert.notEqual(result.status, 0, 'must reject competing metadata publication');
+      assert.match(result.stderr, /EEXIST/);
+      assert.equal(readFileSync(join(dest, 'SKILL.md'), 'utf8'), 'keep competing metadata edits');
+    } else if (scenario === 'concurrent') {
       assert.notEqual(result.status, 0, 'must reject a destination created during clone');
       assert.match(result.stderr, /EEXIST/);
       assert.equal(readFileSync(join(dest, 'local.txt'), 'utf8'), 'keep my edits');

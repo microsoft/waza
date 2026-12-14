@@ -38,6 +38,8 @@ input, build from an LF `git archive` export as described in `AGENTS.md`.
 
 The installer reserves its destination exclusively after verifying the clone.
 Without `--force`, a destination created during cloning is left unchanged.
+`SKILL.md` metadata is generated from the verified source and published once
+with exclusive creation, so a competing file or symlink is not rewritten.
 Copy failures can leave a partial installation at `.agents/skills/cracktro`;
 inspect it before retrying with `--force`, which discards local edits.
 
