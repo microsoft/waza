@@ -499,7 +499,7 @@ function selectLogEvidence(raw) {
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\r/g, '');
   const lines = normalized.split('\n');
-  const criticalFailure = /--- FAIL:|FAIL\tgithub\.com\/microsoft\/waza\/|panic:|never reached|metadata awaits|Re-report|Merge parents/i;
+  const criticalFailure = /--- FAIL:|FAIL\tgithub\.com\/microsoft\/waza\/|panic:|never reached|metadata awaits|Re-report|Merge parents|infrastructure failure|runner lost|no space left on device|disk quota/i;
   const supportingFailure = /FAIL|Error|error:|failed\b|timed out|timeout/i;
   const criticalMatches = [];
   const supportingMatches = [];
@@ -591,6 +591,8 @@ function extractLogEvidence(raw) {
 function redactLine(line) {
   return String(line)
     .replace(/https?:\/\/(?!github\.com\/microsoft\/waza(?:\/|\s|$))[^\s"'<>]+/gi, '[external-url-redacted]')
+    .replace(/\b(authorization\s*[=:]\s*)(?:bearer|basic|token|digest)\s+[^\s,;]+/gi, '$1[redacted]')
+    .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '$1 [redacted]')
     .replace(/((?:token|secret|password|authorization|bearer)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
     .replace(/(gh[pousr]_[A-Za-z0-9_]+)/g, '[credential-redacted]');
 }
@@ -1486,7 +1488,7 @@ async function finalizeEffects(
   }
 }
 
-async function executeApprovedEffects(github, decision, suppliedItems) {
+async function executeApprovedEffects(github, decision, suppliedItems, { beforeWrite = async () => {} } = {}) {
   const items = Array.isArray(suppliedItems) ? suppliedItems : [suppliedItems];
   requireCondition(Array.isArray(decision?.approvedItems) &&
       decision.approvedItems.length === items.length &&
@@ -1503,6 +1505,7 @@ async function executeApprovedEffects(github, decision, suppliedItems) {
             value.type === 'add_comment' && Number(value.item_number) === Number(item.item_number)),
         'trusted comment target is invalid',
       );
+      await beforeWrite(item);
       await github.rest.issues.createComment({
         owner: 'microsoft',
         repo: 'waza',
@@ -1512,6 +1515,7 @@ async function executeApprovedEffects(github, decision, suppliedItems) {
       continue;
     }
     requireCondition(item.type === 'create_issue', 'trusted output effect type is invalid');
+    await beforeWrite(item);
     await github.rest.issues.create({
       owner: 'microsoft',
       repo: 'waza',
@@ -1551,7 +1555,13 @@ async function applyEffects(
   requireCondition(Array.isArray(items) &&
       items.length >= 1 && items.length <= MAX_REGRESSION_ISSUES + 1,
   'trusted output validation produced an invalid item count');
-  return executeApprovedEffects(github, decision, items);
+  const evidence = readJsonFile(evidencePath);
+  const beforeWrite = evidence.source?.event !== 'pull_request'
+    ? async () => {}
+    : hasVerifiedRaceNote(evidence.association)
+      ? () => verifyRaceAssociationAtWriteBoundary(github, evidence)
+      : () => verifyPullRequestHeadAtWriteBoundary(github, evidence);
+  return executeApprovedEffects(github, decision, items, { beforeWrite });
 }
 
 module.exports = {

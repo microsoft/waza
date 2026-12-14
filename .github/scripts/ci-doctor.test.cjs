@@ -26,6 +26,7 @@ const {
   patchAddedLines,
   prepareEvidence,
   publicationDecision,
+  redactLine,
   resolveSourceRequest,
   validateRegressionCandidate,
   verifiedCurrentHeadRaceAssociation,
@@ -1575,6 +1576,37 @@ test('known-flake reports recheck the PR head and escape untrusted display text'
   const [comment] = readFinalizerOutput(fixture.outputPath);
   assert.match(comment.body, /job: `Execute Tests \(windows-latest\) @octocat \[click\]\(https:\/\/example\.com\)`/);
   assert.doesNotMatch(comment.body, /\n\[click\]/);
+});
+
+test('final review: credentials, omitted log windows and per-write PR rechecks fail closed', async () => {
+  const header = redactLine('curl -H "Authorization: Bearer abcdefghijklmnop123" -H "authorization: Basic dXNlcjpwYXNzd29yZA=="');
+  assert.doesNotMatch(header, /abcdefghijklmnop123|dXNlcjpwYXNzd29yZA/);
+  assert.doesNotMatch(redactLine('sent Bearer zyxwvutsrqponm987 upstream'), /zyxwvutsrqponm987/);
+  assert.doesNotMatch(redactLine('Bearer abc123 and Basic xy9'), /abc123|xy9/);
+
+  const crowded = [
+    'No space left on device',
+    ...Array.from({ length: 80 }, (_, index) => `Error: supporting record ${index} ${'x'.repeat(40)}`),
+  ].join('\n');
+  const extraction = extractLogEvidence(crowded);
+  assert.match(extraction.log, /No space left on device/, 'infrastructure markers are retained as critical');
+  assert.equal(hasInfrastructureEvidence([{ log: extraction.log }]), true);
+
+  const writes = [];
+  let checks = 0;
+  const items = [
+    { type: 'create_issue', repo: repository, title: 'one', body: 'one' },
+    { type: 'create_issue', repo: repository, title: 'two', body: 'two' },
+  ];
+  await assert.rejects(executeApprovedEffects({
+    rest: { issues: { create: async request => { writes.push(request); } } },
+  }, { approvedItems: items }, items, {
+    beforeWrite: async () => {
+      checks++;
+      if (checks > 1) throw new Error('CI Doctor admission rejected: regression pull request head or base changed');
+    },
+  }), /head or base changed/);
+  assert.equal(writes.length, 1, 'a head change between writes aborts the remaining batch');
 });
 
 test('manual and summary-only evidence independently produce no persistent output', async t => {
