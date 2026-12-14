@@ -74,7 +74,7 @@
           "cached": false,
           "assessment": "recorded",
           "executionMode": "live",
-          "bundleSHA256": "ca2dc1f2ee647baaa4e40b4910fb67cb8a1a48a2326a82cde322faffde0c6a69",
+          "bundleSHA256": "fd786e5316c5efbffc3c970410af55eb2d97f912015ef88c3aa8dfce45a8b4e8",
           "coverage": [
             {
               "section": "task",
@@ -117,7 +117,7 @@
               "purpose": "run",
               "submissionObserved": true,
               "inspection": "not_observable",
-              "deliverySHA256": "4c84dc9e33a0526895b85841565315c9608b8e5a9647e2bf0c654c7272d5bb35",
+              "deliverySHA256": "dd0d778bf5da6bc04ffe0903adc5da416d9b56c9ee5bdad124ec0a057a31928c",
               "fileCount": 1,
               "model": "judge-model",
               "sessionID": "judge-1",
@@ -134,7 +134,7 @@
               "purpose": "run",
               "submissionObserved": true,
               "inspection": "not_observable",
-              "deliverySHA256": "f4e829ac9dfb167dd82ed4a5d297134e9ded3a521eba1a6592d6451e6e64bc21",
+              "deliverySHA256": "5364a2ad4290f7e47906c561dfc7d8d93a8013a1339ff502031a6434fd0e0ba4",
               "fileCount": 1,
               "model": "judge-model",
               "sessionID": "judge-2",
@@ -153,7 +153,7 @@
           "cached": false,
           "assessment": "unavailable",
           "executionMode": "live",
-          "bundleSHA256": "81436d1bd2a825050b93e88ba58d43ff326e786e26e1a871f315ed30f94f0620",
+          "bundleSHA256": "7d5b41d36e0b558838d1460e8fa6ee5976d0fcd3d8c39853e007b25ebe2c0210",
           "coverage": [
             {
               "section": "task",

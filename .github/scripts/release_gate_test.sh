@@ -5,7 +5,8 @@ scripts="$(cd "$(dirname "$0")" && pwd)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/waza-release-test.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/runner temp"
-RUNNER_TEMP="$scratch/runner temp" bash "$scripts/go_offline_env.sh" > "$scratch/environment"
+WAZA_EVIDENCE_JUDGE_CLI=embedded RUNNER_TEMP="$scratch/runner temp" bash "$scripts/go_offline_env.sh" > "$scratch/environment"
+export WAZA_EVIDENCE_JUDGE_CLI=embedded
 while IFS='=' read -r name value; do
   export "$name=$value"
 done < "$scratch/environment"
@@ -13,6 +14,7 @@ test "$ENABLE_COPILOT_TESTS" = false
 test "$WAZA_MCP_RUNTIME_TEST" = false
 test "$WAZA_EVIDENCE_JUDGE_RUNTIME_TEST" = false
 test "$WAZA_RESPONDER_RUNTIME_TEST" = false
+test -z "$WAZA_EVIDENCE_JUDGE_CLI"
 test "$NO_COLOR" = 1
 [[ "$COPILOT_CLI_PATH" = /* ]]
 test -x "$COPILOT_CLI_PATH"

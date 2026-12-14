@@ -77,7 +77,8 @@ func selectionUnion(configs []models.GraderConfig, task *models.TestCase) (model
 			}
 		}
 	}
-	selection := models.PromptEvidenceContext{Files: []string{}, EvaluatorOnly: []string{}}
+	selection := models.PromptEvidenceContext{Files: []string{}, EvaluatorOnly: []string{},
+		TruncateToolResults: selectionTruncates(parameters)}
 	if len(files) > models.JudgeEvidenceMaxFiles || len(excluded) > models.JudgeEvidenceMaxFiles {
 		return selection, errors.New("evidence_context: run union exceeds 64 files or exclusions")
 	}
@@ -106,6 +107,18 @@ func selectionUnion(configs []models.GraderConfig, task *models.TestCase) (model
 		selection.NonSecretLiterals = &values
 	}
 	return selection, nil
+}
+
+// selectionTruncates reports whether any grader accepts shortened tool
+// results. Capture may then shorten them; Delivery still withholds a
+// shortened bundle from graders that did not opt in.
+func selectionTruncates(parameters []models.GraderParameters) bool {
+	for _, parameter := range parameters {
+		if p, ok := parameter.(models.PromptGraderParameters); ok && p.EvidenceContext != nil && p.EvidenceContext.TruncateToolResults {
+			return true
+		}
+	}
+	return false
 }
 
 func CaptureFiles(root string, selection models.PromptEvidenceContext) *models.JudgeFileCapture {
@@ -181,7 +194,7 @@ func unavailable[T any](reason string) models.JudgeEvidenceSection[T] {
 // Capture never returns rejected source content in an error or diagnostic.
 func Capture(input CaptureInput) *models.JudgeEvidence {
 	bundle := &models.JudgeEvidence{
-		Version: models.JudgeEvidenceVersion, Origin: input.Origin, Boundary: "final",
+		Version: models.JudgeEvidenceOrderedVersion, Origin: input.Origin, Boundary: "final",
 		ExecutionMode: input.ExecutionMode,
 		Task:          unavailable[string]("unobserved"), Output: unavailable[string]("unobserved"),
 		Messages:   unavailable[[]models.JudgeEvidenceMessage]("unobserved"),
@@ -201,7 +214,7 @@ func Capture(input CaptureInput) *models.JudgeEvidence {
 		return bundle
 	}
 	if input.Selection.NonSecretLiterals != nil {
-		bundle.Version = models.JudgeEvidenceFixtureVersion
+		bundle.Version = models.JudgeEvidenceOrderedFixtureVersion
 		bundle.FixtureLiterals = &models.JudgeFixtureLiterals{DeclaredCount: len(*input.Selection.NonSecretLiterals)}
 	}
 	budget := projectionBudget{bytes: models.JudgeEvidenceMaxBytes, nodes: 16384}
@@ -280,32 +293,7 @@ func Capture(input CaptureInput) *models.JudgeEvidence {
 			*section.target = complete(text)
 		}
 	}
-	if len(input.Events) > maxEvents {
-		bundle.Diagnostics = append(bundle.Diagnostics, diagnostic("limit_exceeded"))
-	} else if len(input.Events) > 0 {
-		messages, tools, err := projectEvents(input.Events)
-		if err == nil {
-			var copiedMessages []models.JudgeEvidenceMessage
-			var copiedTools []models.ToolEvent
-			err = copyValue(messages, &copiedMessages)
-			if err == nil {
-				bundle.Messages = complete(copiedMessages)
-				err = copyValue(tools, &copiedTools)
-			}
-			if err == nil {
-				bundle.ToolEvents = complete(copiedTools)
-			}
-		}
-		if err != nil {
-			bundle.ToolEvents = unavailable[[]models.ToolEvent](err.Error())
-			if bundle.Messages.Items == nil {
-				bundle.Messages = unavailable[[]models.JudgeEvidenceMessage](err.Error())
-			}
-			bundle.Diagnostics = append(bundle.Diagnostics, diagnostic(err.Error()))
-		}
-	} else {
-		bundle.Diagnostics = append(bundle.Diagnostics, diagnostic("unobserved"))
-	}
+	conversation := captureConversation(bundle, input.Events, input.Selection.TruncateToolResults, &budget, copyValue, policy.PreservedCount)
 	if len(input.Selection.Files) == 0 {
 		bundle.Files = complete([]models.JudgeEvidenceFile{})
 	} else if input.Files != nil {
@@ -369,15 +357,18 @@ func Capture(input CaptureInput) *models.JudgeEvidence {
 	} else {
 		bundle.Diagnostics = append(bundle.Diagnostics, diagnostic("unobserved_file_capture"))
 	}
+	bundle.Selection.Files = slices.Clone(input.Selection.Files)
+	bundle.Selection.EvaluatorOnly = slices.Clone(input.Selection.EvaluatorOnly)
+	// Shorten before accounting, so the counts describe only saved evidence.
+	discardedPreserved := conversation.truncate(bundle, budget, copyValue, input.Selection,
+		accounting{matches: policy.MatchCount(), preserved: policy.PreservedCount(), rules: policy.MatchedRules()})
 	bundle.Redaction.MatchCount += policy.MatchCount()
 	if bundle.FixtureLiterals != nil {
-		bundle.FixtureLiterals.PreservedMatches += policy.PreservedCount()
+		bundle.FixtureLiterals.PreservedMatches += policy.PreservedCount() - discardedPreserved
 	}
 	bundle.Redaction.AppliedRules = append(bundle.Redaction.AppliedRules, policy.MatchedRules()...)
 	slices.Sort(bundle.Redaction.AppliedRules)
 	bundle.Redaction.AppliedRules = slices.Compact(bundle.Redaction.AppliedRules)
-	bundle.Selection.Files = slices.Clone(input.Selection.Files)
-	bundle.Selection.EvaluatorOnly = slices.Clone(input.Selection.EvaluatorOnly)
 	if err := seal(bundle); err != nil {
 		bundle.Task = unavailable[string]("limit_exceeded")
 		bundle.Output = unavailable[string]("limit_exceeded")
@@ -397,12 +388,65 @@ func Capture(input CaptureInput) *models.JudgeEvidence {
 	return bundle
 }
 
+// heldTools are tool events that opted-in capture may still shorten.
+// preservedBefore and preservedAfter bracket the first, possibly discarded,
+// projection so fixture-literal counts can exclude it.
+type heldTools struct {
+	tools                           []models.ToolEvent
+	preservedBefore, preservedAfter int
+}
+
+// captureConversation projects messages and tool events into the bundle. When
+// the selection accepts truncation, it holds the tool events and restores their
+// budget, so Capture can shorten them if the finished bundle does not fit.
+func captureConversation(bundle *models.JudgeEvidence, events []copilot.SessionEvent, truncate bool,
+	budget *projectionBudget, copyValue func(any, any) error, preserved func() int) heldTools {
+	if len(events) > maxEvents {
+		bundle.Diagnostics = append(bundle.Diagnostics, diagnostic("limit_exceeded"))
+		return heldTools{}
+	}
+	if len(events) == 0 {
+		bundle.Diagnostics = append(bundle.Diagnostics, diagnostic("unobserved"))
+		return heldTools{}
+	}
+	messages, tools, err := projectEvents(events)
+	var copiedMessages []models.JudgeEvidenceMessage
+	if err == nil {
+		err = copyValue(messages, &copiedMessages)
+	}
+	if err == nil {
+		bundle.Messages = complete(copiedMessages)
+		var copiedTools []models.ToolEvent
+		saved, before := *budget, preserved()
+		err = copyValue(tools, &copiedTools)
+		if err == nil {
+			bundle.ToolEvents = complete(copiedTools)
+		}
+		if truncate && (err == nil || err.Error() == "limit_exceeded") {
+			*budget = saved
+			return heldTools{tools: tools, preservedBefore: before, preservedAfter: preserved()}
+		}
+		if err == nil {
+			return heldTools{}
+		}
+	}
+	bundle.ToolEvents = unavailable[[]models.ToolEvent](err.Error())
+	if bundle.Messages.Items == nil {
+		bundle.Messages = unavailable[[]models.JudgeEvidenceMessage](err.Error())
+	}
+	bundle.Diagnostics = append(bundle.Diagnostics, diagnostic(err.Error()))
+	return heldTools{}
+}
+
 func projectEvents(events []copilot.SessionEvent) ([]models.JudgeEvidenceMessage, []models.ToolEvent, error) {
 	messages := []models.JudgeEvidenceMessage{}
 	tools := []models.ToolEvent{}
 	byID := map[string]int{}
 	completed := map[string]bool{}
 	turn, sawUser, sawAssistant := 1, false, false
+	// Messages, tool starts and tool results share one sequence, so a judge
+	// can tell whether a message or result came before or after a tool call.
+	sequence := 0
 	for _, event := range events {
 		switch event.Type() {
 		case copilot.SessionEventTypeUserMessage, copilot.SessionEventTypeAssistantMessage:
@@ -419,7 +463,8 @@ func projectEvents(events []copilot.SessionEvent) ([]models.JudgeEvidenceMessage
 				}
 				sawUser = true
 			}
-			messages = append(messages, models.JudgeEvidenceMessage{Role: role, Content: text})
+			sequence++
+			messages = append(messages, models.JudgeEvidenceMessage{Role: role, Content: text, Sequence: sequence})
 		case copilot.SessionEventTypeToolExecutionStart:
 			start, ok := copilotevents.ToolStart(event)
 			if !ok || start.ToolCallID == "" || start.ToolName == "" {
@@ -429,8 +474,9 @@ func projectEvents(events []copilot.SessionEvent) ([]models.JudgeEvidenceMessage
 				return nil, nil, errors.New("missing_tool_result")
 			}
 			byID[start.ToolCallID] = len(tools)
+			sequence++
 			tools = append(tools, models.ToolEvent{ToolCallID: start.ToolCallID, ToolName: start.ToolName,
-				Turn: turn, Sequence: len(tools) + 1, Args: start.Arguments})
+				Turn: turn, Sequence: sequence, Args: start.Arguments})
 		case copilot.SessionEventTypeToolExecutionComplete:
 			result, ok := copilotevents.ToolComplete(event)
 			if !ok {
@@ -448,6 +494,8 @@ func projectEvents(events []copilot.SessionEvent) ([]models.JudgeEvidenceMessage
 				return nil, nil, errors.New("missing_tool_result")
 			}
 			completed[result.ToolCallID] = true
+			sequence++
+			tools[index].ResultSequence = sequence
 			if result.Result != nil {
 				projectedResult := *result.Result
 				projectedResult.MCPResultMeta = nil
@@ -578,7 +626,9 @@ func VerifyIntegrity(bundle *models.JudgeEvidence, origin models.EvidenceOrigin)
 	if bundle == nil {
 		return errors.New("judge evidence is missing; record a new run with evidence_context enabled")
 	}
-	if (bundle.Version != models.JudgeEvidenceVersion && bundle.Version != models.JudgeEvidenceFixtureVersion) || bundle.Origin != origin || origin.EvalID == "" ||
+	if !slices.Contains([]string{models.JudgeEvidenceVersion, models.JudgeEvidenceFixtureVersion,
+		models.JudgeEvidenceOrderedVersion, models.JudgeEvidenceOrderedFixtureVersion}, bundle.Version) ||
+		bundle.Origin != origin || origin.EvalID == "" ||
 		origin.TaskID == "" || origin.RunNumber < 1 || origin.AttemptCount < 1 || bundle.Boundary != "final" {
 		return errors.New("judge evidence: invalid_binding")
 	}
@@ -622,7 +672,7 @@ func Verify(bundle *models.JudgeEvidence, origin models.EvidenceOrigin) error {
 		{bundle.Task.Availability, bundle.Task.Completeness, bundle.Task.Items != nil},
 		{bundle.Output.Availability, bundle.Output.Completeness, bundle.Output.Items != nil},
 		{bundle.Messages.Availability, bundle.Messages.Completeness, bundle.Messages.Items != nil},
-		{bundle.ToolEvents.Availability, bundle.ToolEvents.Completeness, bundle.ToolEvents.Items != nil},
+		{bundle.ToolEvents.Availability, toolEventsCompleteness(bundle), bundle.ToolEvents.Items != nil},
 		{bundle.Files.Availability, bundle.Files.Completeness, bundle.Files.Items != nil},
 	}
 	for _, section := range sections {
@@ -649,14 +699,8 @@ func Verify(bundle *models.JudgeEvidence, origin models.EvidenceOrigin) error {
 	if err := (models.PromptGraderParameters{EvidenceContext: &bundle.Selection}).ValidateEvidenceContext(); err != nil {
 		return errors.New("judge evidence: invalid selection")
 	}
-	calls := map[string]bool{}
-	for i, tool := range *bundle.ToolEvents.Items {
-		if tool.Result == nil && (tool.Success || tool.Error == "") ||
-			tool.ToolCallID == "" || calls[tool.ToolCallID] || tool.ToolName == "" ||
-			tool.Sequence != i+1 || tool.Turn < 1 || tool.Turn > users {
-			return errors.New("judge evidence: missing_tool_result")
-		}
-		calls[tool.ToolCallID] = true
+	if err := verifyToolEvents(bundle, users); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, file := range *bundle.Files.Items {
@@ -678,11 +722,85 @@ func Verify(bundle *models.JudgeEvidence, origin models.EvidenceOrigin) error {
 	return nil
 }
 
+// toolEventsCompleteness treats a section shortened by opted-in capture as
+// structurally complete. Delivery withholds it from graders that did not opt
+// in. Only ordered bundle versions can carry shortened tool events.
+func toolEventsCompleteness(bundle *models.JudgeEvidence) string {
+	if models.JudgeEvidenceOrdered(bundle.Version) && bundle.ToolEvents.Completeness == "incomplete" &&
+		bundle.ToolEvents.Reason == TruncatedReason {
+		return "complete"
+	}
+	return bundle.ToolEvents.Completeness
+}
+
+// verifyToolEvents checks each tool event and its order. Legacy bundles number
+// tool events 1..N on their own and have no result sequence. Ordered bundles
+// number messages, tool starts and tool results together, 1..N without gaps.
+// Messages and tool starts are listed in increasing order, and each result
+// follows its own start but may follow later starts.
+func verifyToolEvents(bundle *models.JudgeEvidence, users int) error {
+	ordered := models.JudgeEvidenceOrdered(bundle.Version)
+	messages := *bundle.Messages.Items
+	tools := *bundle.ToolEvents.Items
+	calls := map[string]bool{}
+	for i, tool := range tools {
+		if !validToolEvent(tool, users, calls) {
+			return errors.New("judge evidence: missing_tool_result")
+		}
+		calls[tool.ToolCallID] = true
+		if !ordered && (tool.Sequence != i+1 || tool.ResultSequence != 0) {
+			return errors.New("judge evidence: missing_tool_result")
+		}
+	}
+	if !ordered {
+		return nil
+	}
+	return verifySharedOrder(messages, tools)
+}
+
+func verifySharedOrder(messages []models.JudgeEvidenceMessage, tools []models.ToolEvent) error {
+	invalid := errors.New("judge evidence: invalid_order")
+	seen := make([]bool, len(messages)+2*len(tools)+1)
+	claim := func(position int) bool {
+		if position < 1 || position >= len(seen) || seen[position] {
+			return false
+		}
+		seen[position] = true
+		return true
+	}
+	previous := 0
+	for _, message := range messages {
+		if message.Sequence <= previous || !claim(message.Sequence) {
+			return invalid
+		}
+		previous = message.Sequence
+	}
+	previous = 0
+	for _, tool := range tools {
+		if tool.Sequence <= previous || tool.ResultSequence <= tool.Sequence ||
+			!claim(tool.Sequence) || !claim(tool.ResultSequence) {
+			return invalid
+		}
+		previous = tool.Sequence
+	}
+	// Every position is claimed at most once, so the claims cover 1..N.
+	return nil
+}
+
+func validToolEvent(tool models.ToolEvent, users int, calls map[string]bool) bool {
+	return (tool.Result != nil || !tool.Success && tool.Error != "") &&
+		tool.ToolCallID != "" && !calls[tool.ToolCallID] && tool.ToolName != "" &&
+		tool.Turn >= 1 && tool.Turn <= users
+}
+
 // Delivery returns a detached subset. It never exposes other graders' files or
 // their evaluator-only declarations, even though the stored bundle is a union.
 func Delivery(bundle *models.JudgeEvidence, origin models.EvidenceOrigin, selection models.PromptEvidenceContext) (*models.JudgeEvidence, error) {
 	if err := Verify(bundle, origin); err != nil {
 		return nil, err
+	}
+	if bundle.ToolEvents.Reason == TruncatedReason && !selection.TruncateToolResults {
+		return nil, errors.New("judge evidence: tool results were truncated to fit the evidence limit; set evidence_context.truncate_tool_results to judge them")
 	}
 	if err := (models.PromptGraderParameters{EvidenceContext: &selection}).ValidateEvidenceContext(); err != nil {
 		return nil, err

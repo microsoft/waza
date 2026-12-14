@@ -27,6 +27,11 @@ type ToolEvent struct {
 	// order the engine emitted them. Stable across replays.
 	Sequence int `json:"sequence"`
 
+	// ResultSequence is set only in ordered judge evidence bundles, where
+	// messages, tool starts and tool results share one counter. It records
+	// when the result arrived, which can be after later tool starts.
+	ResultSequence int `json:"result_sequence,omitempty"`
+
 	// ToolCallID is the engine's unique identifier for this call. May be
 	// empty for engines that do not assign IDs.
 	ToolCallID string `json:"tool_call_id,omitempty"`
