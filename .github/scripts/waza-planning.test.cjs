@@ -2,7 +2,10 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { decide, gatingWorkflowIds, planRelease, triage } = require('./waza-planning.cjs');
+const { decide, decisionPreflight, gatingWorkflowIds, planRelease, reviewDecision, triage } = require('./waza-planning.cjs');
+
+// The hash a read-only preflight binds; a state the preflight rejects gets a hash that can never match.
+const snapshotOf = async (github, run) => (await decisionPreflight(github, run).catch(() => ({ hash: '0'.repeat(64) }))).hash;
 
 const inheritedAttempt = process.env.GITHUB_RUN_ATTEMPT;
 test.before(() => { process.env.GITHUB_RUN_ATTEMPT = '1'; });
@@ -139,16 +142,20 @@ test('decision requires protected approval, appends once, and preserves unattrib
   const f = fake({ issues: [issue(42, ['agent:needs-decision']), issue(43, ['agent:blocked'])],
     history, approvals, events: [{ id: 8, issue: 43, event: 'labeled', label: { name: 'agent:blocked' } }] });
   const run = context('workflow_dispatch', { inputs: { issue_number: 42, comment_id: 11 } });
-  await assert.rejects(decide(f.github, run, true), /independent human approval/);
+  const hash = await snapshotOf(f.github, run);
+  assert.deepEqual(f.writes, []);
+  await assert.rejects(decide(f.github, run, true, hash), /independent human approval/);
   assert.deepEqual(f.writes, []);
   approvals.push(approval);
-  await decide(f.github, run, true);
+  await assert.rejects(decide(f.github, run, true), /changed after preflight/);
+  await decide(f.github, run, true, hash);
   assert.deepEqual(f.writes.map(([verb]) => verb), ['update-comment', 'remove', 'dispatch']);
   assert(history[0].body.startsWith(body));
   assert(history[0].body.includes('**Decision record:** A'));
   assert(f.issues[0].labels.some(label => label.name === 'agent:needs-decision'));
   assert(!f.issues[1].labels.some(label => label.name === 'agent:blocked'));
-  await decide(f.github, run, true);
+  await assert.rejects(decide(f.github, run, true, hash), /changed after preflight/);
+  await decide(f.github, run, true, await snapshotOf(f.github, run));
   assert.equal(f.writes.length, 3);
 });
 
@@ -173,13 +180,132 @@ test('decision fails closed on unverifiable, stale, edited, unoffered, out-of-or
   for (const [name, history, review, comment_id, pattern] of cases) {
     const f = fake({ issues: [issue(42, ['agent:needs-decision'])], history: structuredClone(history), approvals: [review] });
     const run = context('workflow_dispatch', { inputs: { issue_number: 42, comment_id } });
-    await assert.rejects(decide(f.github, run, true), pattern, name);
+    await assert.rejects(decide(f.github, run, true, await snapshotOf(f.github, run)), pattern, name);
     assert.deepEqual(f.writes, [], name);
   }
   const disabled = fake({ issues: [issue(42, ['agent:needs-decision'])], history: [brief, valid], approvals: [approval] });
-  const summary = await decide(disabled.github, context('workflow_dispatch', { inputs: { issue_number: 42, comment_id: 11 } }), false);
+  const disabledRun = context('workflow_dispatch', { inputs: { issue_number: 42, comment_id: 11 } });
+  const summary = await decide(disabled.github, disabledRun, false, await snapshotOf(disabled.github, disabledRun));
   assert.match(summary, /Cutover disabled/);
   assert.deepEqual(disabled.writes, []);
+});
+
+test('comment intake binds the exact command, keeps needs-info labels and rejects drift or non-command events', async () => {
+  const approval = { state: 'approved', user: { login: 'spboyer' }, environments: [{ name: 'waza-decision-attestation' }] };
+  const brief = { id: 10, issue: 42, user: bot, created_at: '2026-01-01T10:00:00Z', html_url: 'https://github.com/microsoft/waza/issues/42#issuecomment-10',
+    body: '**Decision needed:** Which path?\n\n**Options:**\nA. First\nB. Second\n\n<!-- decision-brief:v1 id=42-planning rev=1 blocks= -->' };
+  const reason = 'private detail about the rollout';
+  const command = { id: 11, issue: 42, user: { login: 'spboyer' }, body: `/decide needs-info: ${reason}`,
+    created_at: '2026-01-01T11:00:00Z', updated_at: '2026-01-01T11:00:00Z', html_url: 'https://github.com/microsoft/waza/issues/42#issuecomment-11' };
+  const payload = extra => ({ action: 'created', issue: { number: 42 }, comment: { id: 11, user: { login: 'spboyer' } }, ...extra });
+  for (const [name, event] of [
+    ['pull request comment', payload({ issue: { number: 42, pull_request: {} } })],
+    ['other commenter', payload({ comment: { id: 11, user: { login: 'someone' } } })],
+    ['edited event', payload({ action: 'edited' })],
+  ]) {
+    const f = fake({ issues: [issue(42, ['agent:needs-decision'])], history: structuredClone([brief, command]), approvals: [approval] });
+    await assert.rejects(decisionPreflight(f.github, context('issue_comment', event)), /Invalid decision attestation event/, name);
+    assert.deepEqual(f.writes, [], name);
+  }
+
+  const history = structuredClone([brief, command]);
+  const f = fake({ issues: [issue(42, ['agent:needs-decision'])], history, approvals: [approval] });
+  const run = context('issue_comment', payload({}));
+  const { hash, summary } = await decisionPreflight(f.github, run);
+  assert.match(summary, /^Decision preflight for #42: comment 11, brief 42-planning revision 1, command needs-info, snapshot sha256 [0-9a-f]{64}, pending approval\.$/);
+  assert(!summary.includes(reason));
+  assert.deepEqual(f.writes, []);
+  // A brief revised between preflight and approval is a different decision.
+  history[0].body = history[0].body.replace('B. Second', 'B. Second, revised');
+  await assert.rejects(decide(f.github, run, true, hash), /changed after preflight/);
+  assert.deepEqual(f.writes, []);
+  history[0].body = brief.body;
+  await decide(f.github, run, true, hash);
+  assert.deepEqual(f.writes.map(([verb]) => verb), ['update-comment', 'dispatch']);
+  assert.match(history[0].body, new RegExp(`\\*\\*Decision record:\\*\\* needs-info: ${reason}`));
+  assert(f.issues[0].labels.some(label => label.name === 'agent:needs-decision'));
+});
+
+test('relayed Squad and ask_user receipts are never direct commands and hold later commands', async () => {
+  const approval = { state: 'approved', user: { login: 'spboyer' }, environments: [{ name: 'waza-decision-attestation' }] };
+  const brief = { id: 10, issue: 42, user: bot, created_at: '2026-01-01T10:00:00Z',
+    body: '**Options:**\nA. First\nB. Second\n\n<!-- decision-brief:v1 id=42-planning rev=1 blocks= -->' };
+  const command = (id, body, created) => ({ id, issue: 42, user: { login: 'spboyer' }, body, created_at: created, updated_at: created,
+    html_url: `https://github.com/microsoft/waza/issues/42#issuecomment-${id}` });
+  for (const marker of ['<!-- squad-decision:v1 brief=42-planning rev=1 -->', '<!-- human-decision:v1 brief=42-planning rev=1 via=ask_user -->',
+    '<!--  human-decision:v1 via=ask_user brief=42-planning rev=1 source=12 -->', '<!--\nSQUAD-DECISION:v1 rev=1 brief=42-planning -->']) {
+    const relayed = command(11, `/decide A\n\n${marker}`, '2026-01-01T11:00:00Z');
+    const direct = fake({ issues: [issue(42, ['agent:needs-decision'])], history: [brief, relayed], approvals: [approval] });
+    const run = context('workflow_dispatch', { inputs: { issue_number: 42, comment_id: 11 } });
+    await assert.rejects(decisionPreflight(direct.github, run), /Relayed decision receipts/, marker);
+    await assert.rejects(decide(direct.github, run, true, '0'.repeat(64)), /Relayed decision receipts/, marker);
+    const later = fake({ issues: [issue(42, ['agent:needs-decision'])], approvals: [approval],
+      history: [brief, relayed, command(12, '/decide B', '2026-01-01T12:00:00Z')] });
+    await assert.rejects(decisionPreflight(later.github, context('workflow_dispatch', { inputs: { issue_number: 42, comment_id: 12 } })),
+      /earlier eligible/, marker);
+    assert.deepEqual([...direct.writes, ...later.writes], [], marker);
+  }
+});
+
+test('advisory review posts one replaceable comment for the exact brief and never decides or relabels', async () => {
+  const brief = { id: 10, issue: 42, user: bot, created_at: '2026-01-01T10:00:00Z', html_url: 'https://github.com/microsoft/waza/issues/42#issuecomment-10',
+    body: '**Options:**\nA. First\nB. Second\n\n<!-- decision-brief:v1 id=42-planning rev=2 blocks= -->' };
+  const proposal = { issue: 42, brief: '42-planning', rev: 2, assessment: 'needs-clarification', findings: ['Option B lacks a cost estimate.'] };
+  const history = [structuredClone(brief)];
+  const f = fake({ issues: [issue(42, ['agent:needs-decision'])], history });
+  const run = context('issues', { issue: { number: 42 } });
+  for (const [name, bad, pattern] of [
+    ['decision text', { ...proposal, findings: ['Recommend /decide A now.'] }, /cannot issue or record/],
+    ['stale revision', { ...proposal, rev: 1 }, /current brief revision/],
+    ['other issue', { ...proposal, issue: 43 }, /triggering issue/],
+    ['unknown assessment', { ...proposal, assessment: 'approve' }, /Invalid decision review/],
+    ['mention', { ...proposal, findings: ['Ask @someone.'] }, /mention/],
+    ['punctuated mention', { ...proposal, findings: ['Escalate (@someone) first.'] }, /mention/],
+  ]) {
+    await assert.rejects(reviewDecision(f.github, run, bad, true), pattern, name);
+  }
+  assert.match(await reviewDecision(f.github, run, proposal, false), /Review writes disabled/);
+  assert.deepEqual(f.writes, []);
+  await reviewDecision(f.github, run, proposal, true);
+  assert.match(await reviewDecision(f.github, { ...run, runId: 8 }, proposal, true), /unchanged/);
+  await reviewDecision(f.github, run, { ...proposal, assessment: 'ready-for-decision' }, true);
+  assert.deepEqual(f.writes.map(([verb]) => verb), ['comment', 'update-comment']);
+  const reviews = history.filter(c => /waza-decision-review:v1 id=42-planning rev=2/.test(c.body ?? ''));
+  assert.equal(reviews.length, 1);
+  assert.match(reviews[0].body, /^\*\*Advisory brief review\*\* for \[revision 2\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/42#issuecomment-10\): ready-for-decision\./);
+  assert(!/^\/decide/m.test(reviews[0].body));
+  assert(f.issues[0].labels.some(label => label.name === 'agent:needs-decision'));
+
+  // A planner revision landing during the write is reported rather than presented as current.
+  const raced = fake({ issues: [issue(42, ['agent:needs-decision'])], history: [structuredClone(brief)] });
+  const create = raced.github.rest.issues.createComment;
+  raced.github.rest.issues.createComment = async data => {
+    const result = await create(data);
+    raced.github.rest.issues.createComment = create;
+    await create({ issue_number: 42, body: brief.body.replace('rev=2', 'rev=3') });
+    return result;
+  };
+  await assert.rejects(reviewDecision(raced.github, run, proposal, true), /moved to revision 3/);
+});
+
+test('a command edited while the record is written stops before labels or planner dispatch', async () => {
+  const approval = { state: 'approved', user: { login: 'spboyer' }, environments: [{ name: 'waza-decision-attestation' }] };
+  const history = [
+    { id: 10, issue: 42, user: bot, created_at: '2026-01-01T10:00:00Z',
+      body: '**Options:**\nA. First\nB. Second\n\n<!-- decision-brief:v1 id=42-planning rev=1 blocks= -->' },
+    { id: 11, issue: 42, user: { login: 'spboyer' }, body: '/decide A', created_at: '2026-01-01T11:00:00Z',
+      updated_at: '2026-01-01T11:00:00Z', html_url: 'https://github.com/microsoft/waza/issues/42#issuecomment-11' },
+  ];
+  const f = fake({ issues: [issue(42, ['agent:needs-decision'])], history, approvals: [approval] });
+  const run = context('workflow_dispatch', { inputs: { issue_number: 42, comment_id: 11 } });
+  const hash = await snapshotOf(f.github, run);
+  const update = f.github.rest.issues.updateComment;
+  f.github.rest.issues.updateComment = async data => {
+    await update(data);
+    Object.assign(history[1], { body: '/decide B', updated_at: '2026-01-01T12:00:00Z' });
+  };
+  await assert.rejects(decide(f.github, run, true, hash), /changed during recording/);
+  assert.deepEqual(f.writes.map(([verb]) => verb), ['update-comment']);
 });
 
 const readyTags = ['squad:linus', 'type:bug', 'area:cli', 'priority:p1'];
