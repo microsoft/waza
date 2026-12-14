@@ -169,6 +169,11 @@ test('shard imbalance threshold is 1.5 and cites evidence without diagnosing fai
     { name: 'Native shard 0', minutes: 604 / 60 }, { name: 'Native shard 1', minutes: 906 / 60 },
   ] }])[0];
   assert.equal(exact.flagged, true, '604s vs 906s is exactly 1.5 before rounding');
+  const floatExact = shardGroups([...Array(5)].map(() => ({ jobs: [
+    { name: 'Native shard 0', minutes: 618 / 60 }, { name: 'Native shard 1', minutes: 927 / 60 },
+  ] })))[0];
+  assert.equal(floatExact.flagged, true, '618s vs 927s is exactly 1.5 despite float error');
+  assert.equal(shardGroups([{ jobs: [{ name: 'Native shard 0', minutes: 600 / 60 }, { name: 'Native shard 1', minutes: 899 / 60 }] }])[0].flagged, false, '1.4983 stays below');
   const balanced = (count, minutes) => ({ jobs: Array.from({ length: count }, (_, shard) => ({ name: `Native shard ${shard}`, minutes })) });
   const topology = shardGroups([...Array(6)].map(() => balanced(2, 100)).concat([...Array(5)].map(() => balanced(3, 10))))[0];
   assert.equal(topology.imbalance, 1, 'shard-count change across runs is not an imbalance');

@@ -25,6 +25,8 @@ const FAILED = new Set(['failure', 'timed_out', 'startup_failure', 'action_requi
 const link = suffix => `https://github.com/${REPO.owner}/${REPO.repo}/${suffix}`;
 const elapsed = (start, end) => Math.max(0, (Date.parse(end) - Date.parse(start)) / MINUTE);
 const round = value => Number(value.toFixed(2));
+// Durations are whole seconds, so real ratios below the threshold differ by far more than this.
+const RATIO_EPSILON = 1e-9;
 
 function percentile(values, fraction) {
   if (!values.length) return null;
@@ -116,7 +118,7 @@ function shardGroups(measurements) {
     return {
       group: prefix, shards: items,
       imbalance: imbalance === null ? null : round(imbalance),
-      flagged: imbalance !== null && imbalance >= 1.5,
+      flagged: imbalance !== null && imbalance >= 1.5 - RATIO_EPSILON,
     };
   }).filter(group => group.shards.length >= 2).sort((a, b) => a.group.localeCompare(b.group));
 }

@@ -668,6 +668,7 @@ test('agent notes cannot autolink issues, users or commits, and digests carry no
   assert.equal(sanitizeText('Linux shard imbalance is 1.99 and windows-latest p50 is 29.75 minutes.'),
     'Linux shard imbalance is 1.99 and windows-latest p50 is 29.75 minutes.', 'decimal measurements survive');
   assert.equal(sanitizeText('see evil.example.com/path, sub.evil.io:8080 and 10.0.0.1:22/x now'), 'see and now');
+  assert.equal(sanitizeText('see www.123.3com/path 1.2.3 now'), 'see now', 'digit-led hosts and versions are still stripped');
   const text = sanitizeText('See #906, GH-12, owner@x, `code` and deadbeefcafe1234 now');
   assert(!/#\d|GH-\d|@|`|deadbeefcafe1234/.test(text), text);
   const scheduled = run(30, { event: 'schedule', created_at: iso(10), display_title: 'UNTRUSTED title',
