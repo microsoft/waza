@@ -351,6 +351,44 @@ Compile changes to the Markdown sources with
 `gh aw compile waza-triage waza-planner --strict` using gh-aw v1.4.8, and keep
 the generated locks with their sources.
 
+### Machine watchdog and CI coach
+
+The report-only **Waza Machine Watchdog** and **Waza CI Coach** workflows add
+bounded, deterministic evidence to agentic and CI operations. The watchdog
+monitors only registered gh-aw `*.lock.yml` workflows plus
+`waza-decide.yml` and `pr-feedback-reflection.yml`; it does not inspect or
+diagnose ordinary CI failures. It reports stalled, failed, disabled, orphaned,
+release, registry, review and idle-branch evidence, with links, fingerprint
+dedupe, per-kind and total caps, and no issue titles, bodies, comments, logs or
+commit messages in the digest. The CI coach instead uses successful
+`go-ci.yml` push runs on `main` from the last 14 days, reports p50/p90/max
+wall/job timing and runner-minutes, counts failures and reruns without
+diagnosing them, and requires at least five complete successful runs. CI Doctor
+retains ownership of CI failure classification.
+
+Both agents are read-only. A separate code-rendered safe job recomputes the
+digest, verifies prior markers against the originating workflow run and may
+make only one `issues.create` call. `WAZA_WATCHDOG_WRITES` and
+`WAZA_CI_COACH_WRITES` must each be exactly `true` to write; leave both unset
+during cutover review. Reports never close, label, rerun or merge anything.
+Watchdog fingerprints deduplicate within the verified 90-day memory, while the
+coach emits at most one report per ISO week. Release observation is limited to
+a `release:ready` tracker that has not produced a GitHub release; hosted release
+closeout still owns post-publication verification. API caps, missing evidence
+and unresolved workflow state fail closed; markers beyond the newest 50
+verified reports are forgotten, which can only re-report, never suppress.
+
+Limitations: local child sessions are invisible unless they push a branch or
+open a pull request; idle `squad/` branches are listed but idle `copilot/`
+task branches are only counted; and the agent must call the publish job. A
+skipped or failed publish job is itself reported by the next watchdog run.
+CI Doctor's per-failure `workflow_run` reports also cover the flake ledger
+proposed as C6, so no separate flake workflow is added.
+
+Compile these sources with
+`gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`
+using gh-aw v1.4.8, and keep both new generated locks with their sources.
+
 ## Proposed PR completeness gate
 
 Issue #900 adds an **additive gate, not a replacement for native Go checks**.

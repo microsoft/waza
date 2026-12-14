@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- Add report-only machine watchdog and CI coach gh-aw workflows for bounded
+  automation health evidence and successful-main-CI runner-minute trends.
+  Deterministic custom safe jobs sanitize agent annotations, verify 90-day
+  report markers and never write unless the workflow's cutover variable is
+  exactly `true`; the only permitted repository side effect is one issue
+  creation.
 - Add the `waza-talk` skill for interactive talk decks on the pinned
   `githubnext/cracktro` v0.2.0 engine, with a pinned installer and a scope
   intake that turns audience, length, goal and bands into a slide plan before
