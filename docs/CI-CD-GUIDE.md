@@ -375,7 +375,7 @@ Watchdog fingerprints deduplicate within the verified 90-day memory, while the
 coach emits at most one report per ISO week. Release observation is limited to
 a `release:ready` tracker that has not produced a GitHub release; hosted release
 closeout still owns post-publication verification. API caps, missing evidence
-and unresolved workflow state fail closed; markers beyond the newest 50
+and unresolved workflow state fail closed, including the 800-request budget per run (about 70 requests on the current repository); markers beyond the newest 50
 verified reports are forgotten, which can only re-report, never suppress.
 
 Limitations: local child sessions are invisible unless they push a branch or
