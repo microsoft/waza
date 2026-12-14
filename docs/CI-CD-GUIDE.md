@@ -96,6 +96,13 @@ auto-merge, so failed bumps are repaired, independently reviewed, and merged
 only under branch protection. The `.github/scripts/dependabot_config_test.go`
 contract test enforces the configuration shape and manifest coverage.
 
+npm lockfiles must record tarballs from `https://registry.npmjs.org/`. If you
+regenerate a lockfile through an authenticated mirror, rewrite any mirror
+`resolved` URLs to the public registry before committing (the `integrity` hashes
+are unchanged, and `npm ci` in CI verifies them). Dependabot cannot authenticate
+to a private mirror and fails every npm update that resolves to one;
+`TestDependabotLockfilesUsePublicRegistry` rejects such lockfiles.
+
 Step B, a hosted repair/rollup agent, would require a GitHub App token. It is not
 configured by this change.
 
