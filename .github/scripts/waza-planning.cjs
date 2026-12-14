@@ -496,7 +496,8 @@ async function planRelease(github, context, proposal, enabled) {
   for (const closure of plan.closures) {
     const target = byIssue.get(closure.number);
     if (!target) throw new Error(`Closure candidate #${closure.number} is not an open implementation issue.`);
-    const unreleased = unreleasedScope(target, releases) ?? [proposedRelease.get(closure.number)]
+    // A gating closure means a disputed or obsolete finding, not a shipped fix, so its scheduled milestone does not hold it.
+    const unreleased = gating.has(closure.number) ? null : unreleasedScope(target, releases) ?? [proposedRelease.get(closure.number)]
       .find(version => VERSION.test(version) && releases.get(version)?.state !== 'closed');
     if (unreleased) throw new Error(`#${closure.number} is scoped to unpublished ${unreleased}; it stays open until that release publishes.`);
   }

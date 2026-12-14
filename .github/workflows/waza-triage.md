@@ -95,7 +95,7 @@ safe-outputs:
 Only read `microsoft/waza`. Inspect issue `${{ github.event.issue.number || inputs.issue_number }}` and its
 comments. Stop if the number is invalid, the issue cannot be read, it is a pull
 request or tracker, or it is an open issue that is already adequately
-classified. Support closed issues for backtesting only: treat their current
+classified and is not a workflow gating issue (described below). Support closed issues for backtesting only: treat their current
 routing labels as reference answers, not as evidence for the recommendation.
 
 Use the issue's evidence and current Squad routing to recommend one active
@@ -114,8 +114,9 @@ intake scope, but these issues are created with the workflow's
 `GITHUB_TOKEN`, so their `opened` events do not start this workflow. The
 scheduled planner sweep is the reliable intake for them, including issues
 that are already open; this path applies only when triage is dispatched
-manually or a person opens such an issue. Classify it as usual and do not
-recommend `release:backlog`.
+manually or a person opens such an issue. Never skip it with `noop` because it
+is already classified; classify it as usual (use `labels: []` when nothing is
+missing) and do not recommend `release:backlog`.
 The safe job raises it to at least `priority:p1`, removes `release:backlog`
 and `priority:p2`, and dispatches a focused planner run, which schedules it
 in the earliest open release milestone with `agent:ready`.

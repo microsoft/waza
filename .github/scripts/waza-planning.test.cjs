@@ -777,6 +777,20 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   await assert.rejects(planRelease(unrelated.github, focusedRun, fullPlan([], { keep: [1267],
     releases: [{ version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true), /Focused plan proposed an unrelated release/);
   assert.deepEqual(unrelated.writes, []);
+  const scheduled = lone({ milestones: [{ number: 1, title: 'v0.42.6', state: 'open' }] });
+  Object.assign(scheduled.issues[0], { milestone: { number: 1, title: 'v0.42.6', state: 'open' },
+    labels: names(['squad:virgil', 'type:infrastructure', 'ci-cd', 'release:v0.42.6', 'priority:p1', 'agent:ready']) });
+  await planRelease(scheduled.github, run, fullPlan([], { releases: [{ version: 'v0.42.6', summary: 'Patch.' }],
+    closures: [{ number: 1267, evidence: 'Finding is obsolete.' }] }), true);
+  assert.equal(scheduled.issues[0].state, 'open', 'a scheduled gating issue can still be proposed for human closure');
+  const classified = fake({ repoLabels: [...plannerLabels(), ...names(['squad:virgil', 'type:infrastructure', 'priority:p2'])], issues: [
+    botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'release:backlog', 'priority:p2'])] });
+  await triage(classified.github, context('workflow_dispatch', { inputs: { issue_number: '1267' } }), { issue: 1267, labels: [] }, true);
+  const cleaned = classified.issues[0].labels.map(label => label.name);
+  assert(cleaned.includes('priority:p1') && !cleaned.includes('release:backlog'), cleaned.join(','));
+  const triagePrompt = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'workflows', 'waza-triage.md'), 'utf8');
+  assert.match(triagePrompt, /already adequately\nclassified and is not a workflow gating issue/);
+  assert.match(triagePrompt, /use `labels: \[\]` when nothing is\nmissing/);
 
   const t = fake({ repoLabels: [...plannerLabels(), ...names(['squad:virgil', 'priority:p2'])], issues: [
     botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'release:backlog', 'priority:p2'], { title: '[go-fan] Go dependency review' })] });
