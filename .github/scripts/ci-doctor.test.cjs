@@ -1596,6 +1596,10 @@ test('final review: credentials, omitted log windows and per-write PR rechecks f
   assert.equal(truncatedMarker.complete, false, 'a critical marker past the line limit marks extraction incomplete');
   assert.equal(extractLogEvidence(`--- FAIL: TestX ${'y'.repeat(1_100)}`).complete, true,
     'a critical marker inside the line limit stays complete');
+  assert.equal(extractLogEvidence(`panic: ${'x'.repeat(1_100)} no space left on device`).complete, false,
+    'a second critical marker past the line limit marks extraction incomplete');
+  assert.equal(extractLogEvidence('token=no space left on device').complete, false,
+    'a critical marker removed by redaction marks extraction incomplete');
 
   const writes = [];
   let checks = 0;

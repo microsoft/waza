@@ -515,8 +515,10 @@ function selectLogEvidence(raw) {
     allMatches.unshift(supportingMatches[index]);
   }
   allMatches.sort((left, right) => left - right);
+  const criticalMarkers = new RegExp(criticalFailure.source, 'gi');
+  const markerCount = text => (text.match(criticalMarkers) ?? []).length;
   const criticalTruncated = criticalMatches.some(index =>
-    !criticalFailure.test(lines[index].slice(0, MAX_LOG_LINE_CHARS)));
+    markerCount(redactLine(lines[index].slice(0, MAX_LOG_LINE_CHARS))) < markerCount(lines[index]));
   const complete = criticalMatches.length <= MAX_LOG_WINDOWS && !criticalTruncated;
   const admittedMatches = criticalMatches.length > MAX_LOG_WINDOWS
     ? criticalMatches.slice(-MAX_LOG_WINDOWS)
