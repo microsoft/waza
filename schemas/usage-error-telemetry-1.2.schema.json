@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.2.schema.json",
+  "title": "Waza product usage telemetry event 1.2 (typed error classification)",
+  "description": "Closed CLI-only extension of the usage-telemetry 1.0 command_completed and execution_completed events. A 1.2 event is the same single usage event with the same event_id and installation_id rules, plus a required typed error classification. It is emitted only for aggregate/isolation input sentinels and typed runner run Copilot diagnostics. Unknown, canceled, assertion-failure and successful outcomes stay schema 1.0 or 1.1 and never carry error fields. Events never carry raw errors, messages, paths, arguments, prompts, outputs, URLs, hashes, IPs, chat data or arbitrary properties.",
+  "$comment": "The exact UTF-8 JSON body supplied to prequeue or the collector must not exceed 4096 bytes. Whitespace counts. JSON Schema cannot enforce this limit; contract validation checks it before lossy object decoding.",
+  "x-waza-contract": {
+    "body_encoding": "utf-8-json",
+    "max_body_bytes": 4096,
+    "canonical_schema_newlines": "lf",
+    "taxonomy_version": "1.0",
+    "extends": "usage-telemetry-1.0",
+    "ci_enabled": false,
+    "eligibility": "known_typed_or_sentinel_cause_only"
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "event",
+    "waza_version",
+    "os",
+    "arch",
+    "distribution",
+    "ci",
+    "installation_id",
+    "command",
+    "outcome",
+    "duration_bucket",
+    "taxonomy_version",
+    "error_code",
+    "error_stage"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.2"},
+    "event_id": {"$ref": "#/$defs/uuid_v4"},
+    "event": {"enum": ["command_completed", "execution_completed"]},
+    "waza_version": {
+      "type": "string",
+      "maxLength": 14,
+      "pattern": "^(?:(?:0|[1-9][0-9]{0,3})\\.(?:0|[1-9][0-9]{0,3})\\.(?:0|[1-9][0-9]{0,3})|dev|other)$"
+    },
+    "os": {"enum": ["windows", "linux", "darwin", "other"]},
+    "arch": {"enum": ["amd64", "arm64", "other"]},
+    "distribution": {"enum": ["standalone", "azd_extension", "dev"]},
+    "ci": {"const": false},
+    "installation_id": {"$ref": "#/$defs/uuid_v4"},
+    "command": {"$ref": "#/$defs/command"},
+    "outcome": {"enum": ["runtime_error", "error"]},
+    "duration_bucket": {"$ref": "#/$defs/duration_bucket"},
+    "surface": {"const": "runner_unit"},
+    "execution_mode": {"const": "live"},
+    "task_count_bucket": {"$ref": "#/$defs/count_bucket"},
+    "taxonomy_version": {"const": "1.0"},
+    "error_code": {
+      "enum": [
+        "aggregate_invalid_input",
+        "isolation_invalid_input",
+        "copilot_provider_failed",
+        "copilot_start_failed",
+        "copilot_auth_failed",
+        "copilot_session_create_failed",
+        "copilot_session_send_failed"
+      ]
+    },
+    "error_stage": {"enum": ["input", "initialize", "execute"]}
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "event": {"const": "command_completed"},
+        "command": {"const": "aggregate"},
+        "outcome": {"const": "runtime_error"},
+        "error_code": {"const": "aggregate_invalid_input"},
+        "error_stage": {"const": "input"}
+      },
+      "required": [
+        "event",
+        "command",
+        "outcome",
+        "error_code",
+        "error_stage"
+      ],
+      "not": {
+        "anyOf": [
+          {"required": ["surface"]},
+          {"required": ["execution_mode"]},
+          {"required": ["task_count_bucket"]}
+        ]
+      }
+    },
+    {
+      "properties": {
+        "event": {"const": "command_completed"},
+        "command": {"const": "isolation preflight"},
+        "outcome": {"const": "runtime_error"},
+        "error_code": {"const": "isolation_invalid_input"},
+        "error_stage": {"const": "input"}
+      },
+      "required": [
+        "event",
+        "command",
+        "outcome",
+        "error_code",
+        "error_stage"
+      ],
+      "not": {
+        "anyOf": [
+          {"required": ["surface"]},
+          {"required": ["execution_mode"]},
+          {"required": ["task_count_bucket"]}
+        ]
+      }
+    },
+    {
+      "properties": {
+        "event": {"const": "execution_completed"},
+        "command": {"const": "runner run"},
+        "surface": {"const": "runner_unit"},
+        "execution_mode": {"const": "live"},
+        "outcome": {"const": "error"}
+      },
+      "required": [
+        "event",
+        "command",
+        "surface",
+        "execution_mode",
+        "outcome",
+        "task_count_bucket"
+      ],
+      "allOf": [
+        {
+          "oneOf": [
+            {"$ref": "#/$defs/initialization_pair"},
+            {"$ref": "#/$defs/session_pair"}
+          ]
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "uuid_v4": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "duration_bucket": {
+      "enum": ["lt_1s", "1s_10s", "10s_1m", "1m_10m", "10m_1h", "ge_1h"]
+    },
+    "count_bucket": {
+      "enum": ["0", "1", "2_5", "6_20", "21_100", "gt_100"]
+    },
+    "initialization_pair": {
+      "oneOf": [
+        {
+          "properties": {
+            "error_code": {"const": "copilot_provider_failed"},
+            "error_stage": {"const": "initialize"}
+          },
+          "required": ["error_code", "error_stage"]
+        },
+        {
+          "properties": {
+            "error_code": {"const": "copilot_start_failed"},
+            "error_stage": {"const": "initialize"}
+          },
+          "required": ["error_code", "error_stage"]
+        },
+        {
+          "properties": {
+            "error_code": {"const": "copilot_auth_failed"},
+            "error_stage": {"const": "initialize"}
+          },
+          "required": ["error_code", "error_stage"]
+        }
+      ]
+    },
+    "session_pair": {
+      "oneOf": [
+        {
+          "properties": {
+            "error_code": {"const": "copilot_session_create_failed"},
+            "error_stage": {"const": "execute"}
+          },
+          "required": ["error_code", "error_stage"]
+        },
+        {
+          "properties": {
+            "error_code": {"const": "copilot_session_send_failed"},
+            "error_stage": {"const": "execute"}
+          },
+          "required": ["error_code", "error_stage"]
+        }
+      ]
+    },
+    "command": {
+      "enum": [
+        "aggregate",
+        "isolation preflight",
+        "runner run"
+      ]
+    }
+  }
+}

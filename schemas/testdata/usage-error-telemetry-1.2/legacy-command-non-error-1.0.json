@@ -1,0 +1,1 @@
+{"schema_version":"1.0","event_id":"99999999-9999-4999-8999-999999999999","event":"command_completed","waza_version":"0.43.0","os":"linux","arch":"amd64","distribution":"standalone","ci":false,"installation_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","command":"aggregate","outcome":"success","duration_bucket":"lt_1s"}

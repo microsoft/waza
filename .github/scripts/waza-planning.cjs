@@ -11,6 +11,28 @@ const VERSION = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const BRIEF = /<!-- decision-brief:v1 id=([1-9]\d*-[a-z0-9-]+) rev=([1-9]\d*) blocks=(#[1-9]\d*(?:,#[1-9]\d*)*)? -->/;
 const FEEDBACK = '<!-- waza-author-feedback:v1 -->';
 const PLAN_TITLE = 'Release plan (maintained by release planner)';
+const GATING_HEADING = '### Workflow gating issues';
+const GATING_MARKER = /gh-aw-workflow-id:\s*([a-z0-9][a-z0-9-]*)/gi;
+
+// Review workflows that skip while an issue carrying their marker is open, read from their skip-if-match.
+function gatingWorkflowIds(dir = require('node:path').join(__dirname, '..', 'workflows')) {
+  const ids = new Set();
+  for (const name of fs.readdirSync(dir).filter(file => file.endsWith('.md'))) {
+    const match = /^\s*skip-if-match:.*gh-aw-workflow-id:\s*([a-z0-9][a-z0-9-]*)/im.exec(fs.readFileSync(require('node:path').join(dir, name), 'utf8'));
+    if (match) ids.add(match[1]);
+  }
+  return ids;
+}
+
+function gatingWorkflow(issue, ids) {
+  if (!trustedAuthor(issue)) return null;
+  return [...(issue.body ?? '').matchAll(GATING_MARKER)].map(match => match[1]).find(id => ids.has(id)) ?? null;
+}
+
+const versionOrder = (a, b) => {
+  const [x, y] = [a, b].map(v => v.slice(1).split('.').map(Number));
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+};
 const labels = issue => issue.labels.map(label => label.name);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const editable = issue => issue.state === 'open' && !issue.pull_request && !labels(issue).includes('agent:tracking') && !labels(issue).includes('type:roadmap');
@@ -86,6 +108,11 @@ async function pendingDecision(github, number, issueLabels) {
   return false;
 }
 
+async function gatingScopeHeld(github, number, issueLabels) {
+  return issueLabels.includes('agent:needs-decision') || issueLabels.includes('agent:blocked') ||
+    pendingDecision(github, number, issueLabels);
+}
+
 function bodyText(text, max) {
   if (typeof text !== 'string' || !text.trim() || text.length > max || /<!--|(?:^|\s)@[a-z\d-]+|<\s*\/?\s*[a-z]/i.test(text)) {
     throw new Error('Invalid generated text (empty, oversized, mention, or HTML).');
@@ -112,7 +139,8 @@ async function triage(github, context, proposal, enabled) {
   const issue_number = context.eventName === 'issues' ? context.payload.issue?.number : Number(context.payload.inputs?.issue_number);
   if (!positive(issue_number) || proposal.issue !== issue_number) throw new Error('Triage must target its triggering issue.');
   const { data: issue } = await github.rest.issues.get({ ...REPO, issue_number });
-  if (!editable(issue) || /^\[(go-fan|typist|functional-pragmatist|repository-quality)\]/i.test(issue.title)) return 'Issue is outside live intake scope.';
+  const workflow = editable(issue) ? gatingWorkflow(issue, gatingWorkflowIds()) : null;
+  if (!editable(issue) || (!workflow && /^\[(go-fan|typist|functional-pragmatist|repository-quality)\]/i.test(issue.title))) return 'Issue is outside live intake scope.';
   if (!Array.isArray(proposal.labels) || proposal.labels.length > 5 ||
       proposal.labels.some(label => ![...OWNERS, ...TYPES, ...AREAS, ...FLAGS].includes(label)) ||
       [OWNERS, TYPES].some(group => proposal.labels.filter(label => group.includes(label)).length > 1)) {
@@ -121,12 +149,18 @@ async function triage(github, context, proposal, enabled) {
   const existing = labels(issue);
   const additions = [...new Set(proposal.labels)].filter(label => !existing.includes(label) &&
     !['squad:', 'type:'].some(prefix => label.startsWith(prefix) && existing.some(value => value.startsWith(prefix))));
+  const canAdvance = workflow && !(await gatingScopeHeld(github, issue_number, [...existing, ...additions]));
+  if (canAdvance && !existing.some(label => ['priority:p0', 'priority:p1'].includes(label))) {
+    additions.push('priority:p1');
+  }
+  const removals = canAdvance ? existing.filter(label => label === 'release:backlog' || label === 'priority:p2') : [];
   const question = proposal.question ? bodyText(proposal.question, 500) : '';
   if (question && !proposal.labels.includes('needs-author-feedback')) throw new Error('Questions require needs-author-feedback.');
   const history = question ? await commentsFor(github, issue_number) : [];
   const ask = question && !existing.includes('needs-author-feedback') &&
     !history.some(comment => comment.body?.includes(question));
-  if (!enabled) return `Cutover disabled: would triage #${issue_number} with ${additions.join(', ') || 'no new labels'} and dispatch planner.`;
+  if (!enabled) return `Cutover disabled: would triage #${issue_number} with ${additions.join(', ') || 'no new labels'}` +
+    `${workflow ? ` as a ${workflow} gating issue` : ''} and dispatch planner.`;
   if (additions.length) {
     const repoLabels = await github.paginate(github.rest.issues.listLabelsForRepo, { ...REPO, per_page: 100 });
     if (additions.some(label => !repoLabels.some(item => item.name === label))) throw new Error('Triage cannot create labels.');
@@ -137,23 +171,33 @@ async function triage(github, context, proposal, enabled) {
   if (additions.length) {
     await github.rest.issues.addLabels({ ...REPO, issue_number, labels: additions });
   }
-  if (!ask && !additions.length) return 'No intake changes; the scheduled planner covers unchanged issues.';
+  for (const name of removals) await github.rest.issues.removeLabel({ ...REPO, issue_number, name });
+  if (!ask && !additions.length && !workflow) return 'No intake changes; the scheduled planner covers unchanged issues.';
   await dispatchPlanner(github, issue_number, 'main');
-  return `Triaged #${issue_number}; planner dispatch accepted.`;
+  return `Triaged #${issue_number}${workflow ? ` as a ${workflow} gating issue` : ''}; planner dispatch accepted.`;
 }
 
-async function decide(github, context, enabled) {
+// Relayed receipts from the local producer; any attribute order or spacing still marks a relay, never a direct command.
+const RELAYED = /<!--[^>]*?\b(?:squad|human)-decision:v1\b/i;
+
+// Both events resolve to the same exact issue and comment. Comment intake is limited to issue comments by spboyer.
+function decisionTarget(context) {
   scope(context);
-  const issue_number = Number(context.payload.inputs?.issue_number);
-  const commentID = Number(context.payload.inputs?.comment_id);
-  if (context.eventName !== 'workflow_dispatch' || context.actor !== 'spboyer' || (process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1' ||
-      !positive(issue_number) || !positive(commentID)) throw new Error('Invalid decision attestation dispatch.');
-  const approvals = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals',
-    { ...REPO, run_id: context.runId });
-  if (!approvals.data.some(review => review.state.toLowerCase() === 'approved' && review.user?.login === 'spboyer' &&
-      review.environments.some(environment => environment.name === 'waza-decision-attestation'))) {
-    throw new Error('No independent human approval for this run.');
+  if (context.actor !== 'spboyer' || (process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1') throw new Error('Invalid decision attestation run.');
+  if (context.eventName === 'workflow_dispatch') {
+    const target = { issue_number: Number(context.payload.inputs?.issue_number), commentID: Number(context.payload.inputs?.comment_id) };
+    if (positive(target.issue_number) && positive(target.commentID)) return target;
+  } else if (context.eventName === 'issue_comment' && context.payload.action === 'created' &&
+      !context.payload.issue?.pull_request && context.payload.comment?.user?.login === 'spboyer') {
+    const target = { issue_number: Number(context.payload.issue?.number), commentID: Number(context.payload.comment?.id) };
+    if (positive(target.issue_number) && positive(target.commentID)) return target;
   }
+  throw new Error('Invalid decision attestation event.');
+}
+
+// Reads live state and returns the exact command, brief revision and a hash binding both, without writing.
+async function decisionSnapshot(github, context) {
+  const { issue_number, commentID } = decisionTarget(context);
   const { data: issue } = await github.rest.issues.get({ ...REPO, issue_number });
   if (!editable(issue) || !labels(issue).some(label => ['agent:blocked', 'agent:needs-decision'].includes(label))) {
     throw new Error('Issue does not have a pending decision.');
@@ -176,17 +220,57 @@ async function decide(github, context, enabled) {
     const candidate = parse(entry);
     return candidate && (!candidate[1] || offered(brief.comment.body, candidate[1]));
   })) throw new Error('An earlier eligible command needs to be resolved first.');
+  if (RELAYED.test(comment.body ?? '')) throw new Error('Relayed decision receipts are not direct commands; the trusted producer must record them.');
+  const hash = require('node:crypto').createHash('sha256').update(JSON.stringify([issue_number, comment.id, comment.body,
+    comment.created_at, brief.id, brief.rev, brief.comment.id, brief.comment.body])).digest('hex');
+  return { issue, brief, comment, parsed, hash };
+}
+
+const commandKind = parsed => parsed[1] || parsed[2];
+
+// Read-only: reports what an approved run would bind to. Raw reasons and comment text stay out of the summary.
+async function decisionPreflight(github, context) {
+  const { issue, brief, comment, parsed, hash } = await decisionSnapshot(github, context);
+  const state = recordedDecision(brief) ? 'already recorded' :
+    brief.comment.user?.login !== 'github-actions[bot]' ? 'legacy human-owned brief (not recordable here)' : 'pending approval';
+  return { hash, summary: `Decision preflight for #${issue.number}: comment ${comment.id}, brief ${brief.id} revision ${brief.rev}, ` +
+    `command ${commandKind(parsed)}, snapshot sha256 ${hash}, ${state}.` };
+}
+
+async function decide(github, context, enabled, expectedHash) {
+  const approvals = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals',
+    { ...REPO, run_id: context.runId });
+  if (!approvals.data.some(review => review.state.toLowerCase() === 'approved' && review.user?.login === 'spboyer' &&
+      review.environments.some(environment => environment.name === 'waza-decision-attestation'))) {
+    throw new Error('No independent human approval for this run.');
+  }
+  const { issue, brief, comment, parsed, hash } = await decisionSnapshot(github, context);
+  if (!/^[0-9a-f]{64}$/.test(expectedHash ?? '') || hash !== expectedHash) {
+    throw new Error('Command or brief changed after preflight; the approval does not cover this state.');
+  }
   const marker = decisionRecord(brief);
   if (recordedDecision(brief)) return 'Decision already recorded for this revision.';
   if (brief.comment.user?.login !== 'github-actions[bot]') throw new Error('The Actions token cannot append to a legacy human-owned brief.');
-  if (!enabled) return `Cutover disabled: would record ${parsed[1] || parsed[2]} for ${brief.id} revision ${brief.rev}.`;
+  if (!enabled) return `Cutover disabled: would record ${commandKind(parsed)} for ${brief.id} revision ${brief.rev}.`;
   const choice = parsed[1] || `${parsed[2]}: ${bodyText(parsed[3], 500)}`;
-  await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id,
-    body: `${brief.comment.body}\n\n**Decision record:** ${choice}\n\nSource: Human-attested [command](${comment.html_url}) at ${comment.created_at} (UTC).\n\n${marker}` });
-  const updated = (await commentsFor(github, issue_number)).find(entry => entry.id === brief.comment.id);
-  if (!updated?.body?.includes(marker)) throw new Error('Decision record write could not be verified.');
+  const original = brief.comment.body;
+  const recorded = `${original}\n\n**Decision record:** ${choice}\n\nSource: Human-attested [command](${comment.html_url}) at ${comment.created_at} (UTC).\n\n${marker}`;
+  await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id, body: recorded });
+  // GitHub has no conditional comment write, so verify the exact final state before any side effect.
+  const after = await commentsFor(github, issue.number);
+  const still = after.find(entry => entry.id === comment.id);
+  const final = currentBrief(after, issue.number);
+  if (still?.body !== comment.body || still.updated_at !== comment.created_at ||
+      final?.comment.id !== brief.comment.id || final.rev !== brief.rev || final.comment.body !== recorded) {
+    // Withdraw only the record this run wrote, re-read immediately so a newer edit is not overwritten.
+    const latest = (await commentsFor(github, issue.number)).find(entry => entry.id === brief.comment.id)?.body;
+    const ours = latest === recorded;
+    if (ours) await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id, body: original });
+    throw new Error(`Command or brief changed during recording; ${ours ? 'the record was withdrawn' :
+      'the brief was edited concurrently and needs manual review'}. Labels and planner were left untouched.`);
+  }
   if (parsed[1]) await clearDecisionLabels(github, issue, brief);
-  await dispatchPlanner(github, issue_number, 'main');
+  await dispatchPlanner(github, issue.number, 'main');
   return `Decision recorded for ${brief.id} revision ${brief.rev}; planner dispatch accepted.`;
 }
 
@@ -210,6 +294,47 @@ async function clearDecisionLabels(github, issue, brief) {
       if (labels(updated).includes(name)) throw new Error(`Decision label still present on #${number} after clearing.`);
     }
   }
+}
+
+const REVIEW_ASSESSMENTS = ['ready-for-decision', 'needs-clarification'];
+
+// Advisory only: one replaceable bot comment per brief. It never records a choice, changes labels or dispatches.
+async function reviewDecision(github, context, proposal, enabled) {
+  scope(context);
+  const issue_number = context.eventName === 'issues' ? context.payload.issue?.number : Number(context.payload.inputs?.issue_number);
+  if (!positive(issue_number) || proposal?.issue !== issue_number) throw new Error('Review must target its triggering issue.');
+  if (!REVIEW_ASSESSMENTS.includes(proposal.assessment) || !Array.isArray(proposal.findings) ||
+      proposal.findings.length < 1 || proposal.findings.length > 5) throw new Error('Invalid decision review proposal.');
+  const findings = proposal.findings.map(text => bodyText(text, 400));
+  if (findings.some(text => /@[a-z\d]/i.test(text))) throw new Error('Advisory review findings cannot mention users.');
+  if (findings.some(text => /\/decide\b|decision record/i.test(text))) throw new Error('Advisory review cannot issue or record a decision.');
+  const { data: issue } = await github.rest.issues.get({ ...REPO, issue_number });
+  if (!editable(issue) || !labels(issue).includes('agent:needs-decision')) return 'Issue has no pending decision to review.';
+  const history = await commentsFor(github, issue_number);
+  const brief = currentBrief(history, issue_number);
+  if (!brief || brief.id !== proposal.brief || brief.rev !== proposal.rev) throw new Error('Review does not match the current brief revision.');
+  if (recordedDecision(brief)) return 'Decision already recorded; no review needed.';
+  // Findings were formed from the brief as it stood when the run started; an in-place edit since then makes them obsolete.
+  // A rerun reuses the original proposal but advances run_started_at, so only the first attempt may write.
+  if ((process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1') throw new Error('Advisory review reruns reuse a stale proposal; dispatch a fresh review.');
+  const { data: run } = await github.rest.actions.getWorkflowRun({ ...REPO, run_id: context.runId });
+  if (Date.parse(brief.comment.updated_at ?? brief.comment.created_at) > Date.parse(run.run_started_at)) {
+    throw new Error('Brief was edited after this review started; dispatch a fresh review.');
+  }
+  const marker = `<!-- waza-decision-review:v1 id=${brief.id} rev=${brief.rev} -->`;
+  const body = `**Advisory brief review** for [revision ${brief.rev}](${brief.comment.html_url}): ${proposal.assessment}.\n\n` +
+    `${findings.map(text => `- ${text}`).join('\n')}\n\nThis review is not a decision and cannot record one.\n\n${marker}${notes(context)}`;
+  const prior = history.find(c => c.user?.login === 'github-actions[bot]' && /<!-- waza-decision-review:v1 /.test(c.body ?? ''));
+  const content = body.slice(0, body.indexOf(marker) + marker.length);
+  if (prior?.body?.startsWith(content)) return 'Advisory review unchanged.';
+  if (!enabled) return `Review writes disabled: would ${prior ? 'replace' : 'post'} the advisory review for ${brief.id} revision ${brief.rev}.`;
+  if (prior) await github.rest.issues.updateComment({ ...REPO, comment_id: prior.id, body });
+  else await github.rest.issues.createComment({ ...REPO, issue_number, body });
+  const latest = currentBrief(await commentsFor(github, issue_number), issue_number);
+  if (latest?.comment.id !== brief.comment.id || latest.rev !== brief.rev || latest.comment.body !== brief.comment.body) {
+    throw new Error(`Brief changed during review; the posted review describes revision ${brief.rev} as read before the change.`);
+  }
+  return `Advisory review ${prior ? 'replaced' : 'posted'} for ${brief.id} revision ${brief.rev}.`;
 }
 
 function issueProblem(item, focus, seen) {
@@ -293,7 +418,8 @@ function validatePlan(plan, focus) {
   const closures = new Set();
   if (!Array.isArray(plan.closures) || plan.closures.length > 30) throw new Error('Invalid closure candidates.');
   for (const closure of plan.closures) {
-    if (!positive(closure.number) || closures.has(closure.number) || (focus && closure.number !== focus)) {
+    if (!positive(closure.number) || closures.has(closure.number) || (focus && closure.number !== focus) ||
+        (closure.gating_disposition !== undefined && !['disputed', 'obsolete'].includes(closure.gating_disposition))) {
       throw new Error('Invalid closure candidates.');
     }
     bodyText(closure.evidence, 1000);
@@ -352,8 +478,46 @@ async function planRelease(github, context, proposal, enabled) {
     trackerFor(open, `Release ${version}`);
     if (releases.get(version)?.state === 'closed') throw new Error(`Cannot plan work into closed milestone ${version}.`);
   }
+  // An open review-workflow issue blocks that workflow's next run, so it is scheduled now and never backlogged.
+  const gatingIds = gatingWorkflowIds();
+  const gating = new Map([...byIssue.values()].map(issue => [issue.number, gatingWorkflow(issue, gatingIds)]).filter(([, id]) => id));
+  const closing = new Set(plan.closures.map(closure => closure.number));
+  // A milestone left open after its release was published is not a scheduling target.
+  const published = new Set((await github.paginate(github.rest.repos.listReleases, { ...REPO, per_page: 100 }))
+    .filter(release => !release.draft).map(release => release.tag_name));
+  const planned = new Set(plan.releases.map(({ version }) => version));
+  const earliest = [...new Set([...[...releases.values()].filter(m => m.state === 'open').map(m => m.title), ...planned])]
+    .filter(title => VERSION.test(title) && !published.has(title)).sort(versionOrder)[0] ?? null;
+  // Issues whose gating schedule is enforced here; readiness is derived from this set, never from proposal fields.
+  const enforced = new Set();
+  for (const item of plan.issues) {
+    const workflow = gating.get(item.number);
+    if (!workflow) continue;
+    if (item.release === 'backlog') {
+      throw new Error(`Workflow gating issue #${item.number} (${workflow}) cannot be moved to backlog; schedule it or propose closure.`);
+    }
+    if (closing.has(item.number)) continue;
+    const issue = byIssue.get(item.number);
+    // An unresolved decision keeps its scope and priority; the brief and the rest of the batch still proceed.
+    if (plan.briefs.some(brief => brief.number === item.number || brief.blocks?.includes(item.number)) ||
+        await gatingScopeHeld(github, item.number, labels(issue))) continue;
+    if (!earliest) throw new Error(`Workflow gating issue #${item.number} (${workflow}) has no unpublished open release to schedule into.`);
+    if (!planned.has(earliest) && (!known.has(`release:${earliest}`) || !trackerFor(open, `Release ${earliest}`))) {
+      throw new Error(`Workflow gating issue #${item.number} (${workflow}) targets ${earliest}, which lacks its release label or tracker.`);
+    }
+    const priority = labels(issue).find(label => /^priority:p[012]$/.test(label))?.slice('priority:'.length);
+    item.release = earliest;
+    proposedRelease.set(item.number, earliest);
+    if (!['p0', 'p1'].includes(item.priority ?? priority)) item.priority = 'p1';
+    Object.assign(item, { readiness: 'ready', verified: true, dependencies: item.dependencies ?? [],
+      evidence: item.evidence ?? `Workflow gating issue: blocks ${workflow} while open.` });
+    enforced.add(item.number);
+  }
+  // Checked after gating assignment, so a focused pass may plan the gating issue's automatic destination.
   if (focus && plan.releases.some(({ version }) => byIssue.get(focus)?.milestone?.title !== version &&
       !plan.issues.some(item => item.release === version))) throw new Error('Focused plan proposed an unrelated release.');
+  const gatingLines = numbers => numbers.map(n => `- #${n} (${gating.get(n)})`);
+  const gatingSection = numbers => numbers.length ? `\n\n${GATING_HEADING}\n${gatingLines(numbers).join('\n')}` : '';
   // Release lesson L21: a patch never waits on blocked work, so an agent:blocked issue keeps its scope
   // until every named blocker has closed; with no named blocker it is held as well.
   const held = [];
@@ -428,13 +592,14 @@ async function planRelease(github, context, proposal, enabled) {
   for (const closure of plan.closures) {
     const target = byIssue.get(closure.number);
     if (!target) throw new Error(`Closure candidate #${closure.number} is not an open implementation issue.`);
-    const unreleased = unreleasedScope(target, releases) ?? [proposedRelease.get(closure.number)]
+    const disputedFinding = gating.has(closure.number) && closure.gating_disposition !== undefined;
+    const unreleased = disputedFinding ? null : unreleasedScope(target, releases) ?? [proposedRelease.get(closure.number)]
       .find(version => VERSION.test(version) && releases.get(version)?.state !== 'closed');
     if (unreleased) throw new Error(`#${closure.number} is scoped to unpublished ${unreleased}; it stays open until that release publishes.`);
   }
   if (!enabled) {
     return `Cutover disabled: preflight passed for ${plan.issues.length} issue proposals, ${plan.releases.length} release proposals, ` +
-      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}\n\n### Closure candidates (human review)\n` +
+      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}${gatingSection([...gating.keys()])}\n\n### Closure candidates (human review)\n` +
       `${plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.'}`;
   }
   for (const { version } of plan.releases) {
@@ -502,7 +667,8 @@ async function planRelease(github, context, proposal, enabled) {
       next.includes(`release:${version}`) && next.some(l => /^priority:p[012]$/.test(l)) &&
       next.some(l => l.startsWith('type:')) && next.some(l => OWNERS.includes(l)) &&
       next.some(l => AREAS.includes(l) || l.startsWith('epic:')) && !blocked;
-    const ready = item.readiness === 'ready' && item.verified === true && dependenciesCovered && prerequisites;
+    const ready = item.readiness === 'ready' && item.verified === true && dependenciesCovered &&
+      (enforced.has(item.number) ? !blocked : prerequisites);
     if (ready) next.push('agent:ready');
     else if (item.readiness !== 'keep' || changedScope.has(version) || !prerequisites) {
       readinessFailed.add(item.number);
@@ -588,7 +754,7 @@ async function planRelease(github, context, proposal, enabled) {
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
     const prerequisiteLines = prerequisites.length ?
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
-    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${heldSection(heldFor(old?.body, refreshed, version))}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(heldFor(old?.body, refreshed, version))}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))))}\n\n${scopeMarker}`;
     const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
@@ -597,8 +763,9 @@ async function planRelease(github, context, proposal, enabled) {
     summaries.push(`- ${version}: #${tracker.number} (${eligible.length}/${members.length} ready)`);
   }
   const closureLines = plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.';
+  const gatingSummary = gatingSection(refreshed.filter(issue => gating.has(issue.number)).map(issue => issue.number));
   if (!focus) {
-    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
+    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${gatingSummary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
       ['agent:tracking'], undefined);
   } else if (oldPlan) {
     // A focused pass leaves the overall plan alone except for its held section, which must not keep stale entries.
@@ -609,7 +776,7 @@ async function planRelease(github, context, proposal, enabled) {
     const body = `${head.replace(/\n+$/, '')}${heldSection(heldFor(text, refreshed))}${rest.length ? `\n\n### Release trackers${rest.join('\n\n### Release trackers')}` : ''}`;
     if (body !== text) await updateTracker(plan0, PLAN_TITLE, body, labels(plan0), undefined);
   }
-  return `Applied Waza planning batch for ${plan.issues.length} issues.\n\n### Closure candidates (human review)\n${closureLines}`;
+  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}\n\n### Closure candidates (human review)\n${closureLines}`;
 }
 
 const DIGEST_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
@@ -681,9 +848,11 @@ async function buildDigest(github, now = new Date()) {
   const since = new Date(now.getTime() - 14 * 24 * 3600 * 1000).toISOString();
   const open = await pages(github, 'GET /repos/{owner}/{repo}/issues', { state: 'open' });
   const linked = await linkedPullRequests(github);
+  const gatingIds = gatingWorkflowIds();
   const issues = [];
   for (const issue of open.filter(item => !item.pull_request)) {
     const trusted = trustedAuthor(issue);
+    const workflow = editable(issue) ? gatingWorkflow(issue, gatingIds) : null;
     const comments = issue.comments ? await pages(github, 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments',
       { issue_number: issue.number }) : [];
     const markers = comments.filter(c => trustedAuthor(c) && DIGEST_MARKERS.test(c.body ?? ''));
@@ -696,6 +865,7 @@ async function buildDigest(github, now = new Date()) {
       created_at: issue.created_at, updated_at: issue.updated_at,
       labels: labels(issue), milestone: issue.milestone ? { title: issue.milestone.title, state: issue.milestone.state } : null,
       assignees: (issue.assignees ?? []).map(a => a.login), linked_prs: linked.get(issue.number) ?? null,
+      ...(workflow ? { gating_workflow: workflow } : {}),
       body: trusted ? body.text : null, body_length: body.length, body_truncated: trusted && body.truncated,
       body_withheld: !trusted, comment_count: comments.length,
       comments: [...markers, ...recent, ...authorReplies.slice(-1)].map(c => {
@@ -760,8 +930,13 @@ async function apply(type, github, context) {
   const { items } = JSON.parse(fs.readFileSync(process.env.GH_AW_AGENT_OUTPUT, 'utf8'));
   const selected = items.filter(item => item.type === type);
   if (selected.length !== 1 || typeof selected[0].proposal !== 'string') throw new Error('Exactly one structured planning request is required.');
-  const enabled = process.env.WAZA_PLANNING_WRITES === 'true' && process.env.GH_AW_SAFE_OUTPUTS_STAGED !== 'true';
+  const staged = process.env.GH_AW_SAFE_OUTPUTS_STAGED === 'true';
+  // Decision review has its own gate, so enabling planning writes never enables it.
+  if (type === 'apply_decision_review') {
+    return reviewDecision(github, context, JSON.parse(selected[0].proposal), process.env.WAZA_DECISION_REVIEW_WRITES === 'true' && !staged);
+  }
+  const enabled = process.env.WAZA_PLANNING_WRITES === 'true' && !staged;
   return (type === 'apply_triage' ? triage : planRelease)(github, context, JSON.parse(selected[0].proposal), enabled);
 }
 
-module.exports = { apply, buildDigest, decide, planRelease, triage, writeDigest };
+module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, reviewDecision, triage, writeDigest };
