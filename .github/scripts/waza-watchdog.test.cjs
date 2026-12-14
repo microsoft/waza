@@ -43,7 +43,7 @@ const job = (name, conclusion = 'success') => ({
 });
 
 function compiledPublisher(name) {
-  const lock = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'waza-watchdog.lock.yml'), 'utf8');
+  const lock = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'waza-watchdog.lock.yml'), 'utf8').replace(/\r\n/g, '\n');
   const section = lock.slice(lock.indexOf(`\n  ${name}:`));
   const permissionBlock = /^    permissions:\n((?:      [^\n]+\n)+)/m.exec(section);
   assert(permissionBlock, `${name} has a permission block`);
@@ -575,7 +575,7 @@ test('publish creates nothing when writes are unset, TRUE or 1, no new fingerpri
 });
 
 test('compiled watchdog lock keeps the agent read-only, custom publisher scoped, and digest before agent', () => {
-  const lock = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'waza-watchdog.lock.yml'), 'utf8');
+  const lock = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'waza-watchdog.lock.yml'), 'utf8').replace(/\r\n/g, '\n');
   assert(!/create_issue|add_comment|close_issue|add_labels/.test(lock));
   const agent = lock.slice(lock.indexOf('\n  agent:'), lock.indexOf('\n  conclusion:'));
   assert(!/\n\s{6}issues:\s*write/.test(agent));
@@ -587,7 +587,7 @@ test('compiled watchdog lock keeps the agent read-only, custom publisher scoped,
   assert.match(publisher, /\n {6}pull-requests: read/);
   assert.match(publisher, /GH_AW_AGENT_OUTPUT: \$\{\{ runner\.temp \}\}\/gh-aw\/safe-jobs\/agent_output\.json/);
   assert.match(publisher, /name: publish_watchdog_report/);
-  const planner = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'waza-planner.lock.yml'), 'utf8');
+  const planner = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'waza-planner.lock.yml'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(planner, /\r?\n  apply_release_plan:\r?\n\s+name: apply_release_plan/);
 });
 

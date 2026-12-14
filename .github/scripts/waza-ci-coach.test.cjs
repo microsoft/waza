@@ -73,7 +73,7 @@ function coachJobs(id, shard0 = 10, shard1 = 20) {
 }
 
 function compiledPublisher(name) {
-  const lock = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'waza-ci-coach.lock.yml'), 'utf8');
+  const lock = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'waza-ci-coach.lock.yml'), 'utf8').replace(/\r\n/g, '\n');
   const section = lock.slice(lock.indexOf(`\n  ${name}:`));
   const permissionBlock = /^    permissions:\n((?:      [^\n]+\n)+)/m.exec(section);
   assert(permissionBlock, `${name} has a permission block`);
@@ -251,7 +251,7 @@ test('forged coach markers are ignored while verified bot markers dedupe', async
 });
 
 test('compiled CI coach lock keeps the agent read-only, custom publisher scoped, and digest before agent', () => {
-  const lock = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'waza-ci-coach.lock.yml'), 'utf8');
+  const lock = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'waza-ci-coach.lock.yml'), 'utf8').replace(/\r\n/g, '\n');
   assert(!/create_issue|add_comment|close_issue|add_labels/.test(lock));
   const agent = lock.slice(lock.indexOf('\n  agent:'), lock.indexOf('\n  conclusion:'));
   assert(!/\n\s{6}issues:\s*write/.test(agent));
