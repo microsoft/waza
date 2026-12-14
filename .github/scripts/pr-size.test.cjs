@@ -13,7 +13,7 @@ test('excludes generated, lockfile and fixture data but not ordinary sources', (
     assert.equal(excludedPath(path), true, path);
   }
   for (const path of ['.github/workflows/waza-planner.md', 'cmd/waza/main.go', 'web/src/dist.ts', 'internal/testdata.go',
-    'docs/fixtures.md', 'go.mod', 'web/package.json']) {
+    'docs/fixtures.md', 'go.mod', 'web/package.json', 'web/e2e/fixtures/mock-data.ts', '.github/scripts/testdata/probe/main.go']) {
     assert.equal(excludedPath(path), false, path);
   }
 });
@@ -43,6 +43,15 @@ test('stack and size:large markers admit larger PRs; near misses and hidden mark
     assert.equal(evaluate({ files, body }).ok, false, body);
   }
   assert.equal(evaluate({ files, body: '```\nexample\n```\nstack: 1/2' }).ok, true);
+  assert.equal(evaluate({ files, body: '```html\n<!--\n```\nstack: 1/2' }).ok, true);
+  assert.equal(evaluate({ files, body: '<!--\n```\n-->\nstack: 1/2' }).ok, true);
+  assert.equal(evaluate({ files, body: '<!--\n```\nstack: 1/2\n-->' }).ok, false);
+  assert.equal(evaluate({ files, body: 'a <!-- x --> b\nstack: 1/2 <!-- note -->' }).ok, true);
+  assert.deepEqual(bodyMarker('stack: 3/2\nstack: 1/2'), { kind: 'stack', layer: 1, total: 2 });
+  assert.equal(bodyMarker('size:large too short\nsize:large: long enough reason here')?.reason, 'long enough reason here');
+  assert.equal(bodyMarker('    stack: 1/2'), null);
+  assert.deepEqual(bodyMarker('   stack: 1/2'), { kind: 'stack', layer: 1, total: 2 });
+  assert.match(evaluate({ files: [file('a.go', 1)], body: 'stack: 1/2' }).message, /Marker: stack 1\/2\./);
   const template = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'PULL_REQUEST_TEMPLATE.md'), 'utf8');
   assert.match(template, /stack: N\/M/);
   assert.equal(bodyMarker(template.replace('stack: N/M', 'stack: 1/2')), null);

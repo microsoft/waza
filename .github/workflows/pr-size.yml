@@ -1,6 +1,7 @@
 name: PR size
 
 # Report-first, non-required check for the 400-line default PR size (AGENTS.md "PR size and stacking").
+# It runs the PR's own copy of the checker; check out the base commit's script before making it required.
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]

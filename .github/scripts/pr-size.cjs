@@ -6,6 +6,8 @@ const GITHUB_FILE_LIST_CAP = 3000;
 const MIN_JUSTIFICATION = 10;
 const LOCKFILES = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'go.sum', 'go.work.sum']);
 const FIXTURE_SEGMENTS = new Set(['testdata', 'fixtures', 'golden']);
+// Helper code in a fixture directory is reviewable source, so it still counts.
+const CODE_EXTENSION = /\.(?:go|[cm]?[jt]sx?|sh|py|ps1|cs)$/;
 
 // Excluded: gh-aw lock files, dependency lockfiles, built dashboard assets, and golden/fixture data.
 function excludedPath(file) {
@@ -13,7 +15,7 @@ function excludedPath(file) {
   const name = parts.at(-1);
   if (name.endsWith('.lock.yml') || LOCKFILES.has(name) || name.endsWith('.golden')) return true;
   if (file.startsWith('web/dist/')) return true;
-  return parts.slice(0, -1).some(segment => FIXTURE_SEGMENTS.has(segment));
+  return !CODE_EXTENSION.test(name) && parts.slice(0, -1).some(segment => FIXTURE_SEGMENTS.has(segment));
 }
 
 // A rename is excluded only when both sides are, so moving code into testdata/ cannot hide it.
@@ -33,32 +35,48 @@ function countChangedLines(files) {
 }
 
 // Markers inside HTML comments or fenced code (such as the PR template's examples) do not count.
+// Comments and fences are scanned together, so comment delimiters inside a fence stay literal.
 function visibleBody(body) {
-  const text = String(body ?? '').replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?(?:-->|$)/g, '');
   let fence = null;
+  let comment = false;
   const visible = [];
-  for (const line of text.split('\n')) {
-    const opener = /^[ \t]*(`{3,}|~{3,})/.exec(line)?.[1];
+  for (const line of String(body ?? '').replace(/\r\n?/g, '\n').split('\n')) {
+    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
       if (opener && opener[0] === fence[0] && opener.length >= fence.length && !line.trim().slice(opener.length)) fence = null;
-    } else if (opener) {
-      fence = opener;
-    } else {
-      visible.push(line);
+      continue;
     }
+    if (!comment && opener) {
+      fence = opener;
+      continue;
+    }
+    let text = '';
+    let rest = line;
+    while (rest) {
+      const at = rest.indexOf(comment ? '-->' : '<!--');
+      if (at < 0) {
+        if (!comment) text += rest;
+        break;
+      }
+      if (!comment) text += rest.slice(0, at);
+      rest = rest.slice(at + (comment ? 3 : 4));
+      comment = !comment;
+    }
+    visible.push(text);
   }
   return visible.join('\n');
 }
 
 function bodyMarker(body) {
   const text = visibleBody(body);
-  const stack = /^[ \t]*stack:[ \t]*(\d+)[ \t]*\/[ \t]*(\d+)[ \t]*$/im.exec(text);
-  if (stack) {
-    const [layer, total] = [Number(stack[1]), Number(stack[2])];
+  // Up to three leading spaces, as in Markdown; deeper indentation is an indented code block.
+  for (const [, n, m] of text.matchAll(/^ {0,3}stack:[ \t]*(\d+)[ \t]*\/[ \t]*(\d+)[ \t]*$/gim)) {
+    const [layer, total] = [Number(n), Number(m)];
     if (layer >= 1 && total >= 2 && layer <= total) return { kind: 'stack', layer, total };
   }
-  const large = /^[ \t]*size:large\b[ \t]*[:\-\u2013\u2014]?[ \t]*(.*)$/im.exec(text);
-  if (large && large[1].trim().length >= MIN_JUSTIFICATION) return { kind: 'size:large', reason: large[1].trim() };
+  for (const [, reason] of text.matchAll(/^ {0,3}size:large\b[ \t]*[:\-\u2013\u2014]?[ \t]*(.*)$/gim)) {
+    if (reason.trim().length >= MIN_JUSTIFICATION) return { kind: 'size:large', reason: reason.trim() };
+  }
   return null;
 }
 
@@ -70,7 +88,10 @@ function evaluate({ files, body, expectedFiles }) {
   const { counted, skipped } = countChangedLines(files);
   const marker = bodyMarker(body);
   const counts = `${counted} changed lines counted (${skipped} excluded as generated, lockfile or fixture data); default limit ${LIMIT}.`;
-  if (counted <= LIMIT) return { ok: true, counted, skipped, marker, message: `Within the default PR size: ${counts}` };
+  if (counted <= LIMIT) {
+    const declared = marker ? ` Marker: ${marker.kind === 'stack' ? `stack ${marker.layer}/${marker.total}` : 'size:large'}.` : '';
+    return { ok: true, counted, skipped, marker, message: `Within the default PR size: ${counts}${declared}` };
+  }
   if (marker?.kind === 'stack') {
     return { ok: true, counted, skipped, marker, message: `Stack layer ${marker.layer}/${marker.total} declared: ${counts} ` +
       'Each layer should still stay within the limit where possible.' };
