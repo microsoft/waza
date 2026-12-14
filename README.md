@@ -147,7 +147,7 @@ Or browse the [GitHub Releases](https://github.com/microsoft/waza/releases) page
 
 ### Install from Source
 
-Requires Go 1.26+, Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 24+ (recommended), and npm 9.6.5+. This shared development baseline also supports the docs site; the dashboard alone supports Node.js 20.19+ on 20.x or 22.13+ on 22.x, or 24+. Engine compatibility does not replace running the relevant checks. The source build generates the dashboard assets before embedding them in the binary.
+Prerequisites depend on the revision: current source/HEAD requires Go 1.27.4+, while the `v0.42.5` tag checked out below declares Go 1.26.4 and requires Go 1.26.4+. Both revisions require Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 24+ (recommended), and npm 9.6.5+. This shared development baseline also supports the docs site; the dashboard alone supports Node.js 20.19+ on 20.x or 22.13+ on 22.x, or 24+. Engine compatibility does not replace running the relevant checks. The source build generates the dashboard assets before embedding them in the binary.
 
 Note: due to the use of LFS artifacts you cannot install waza using `go install`. To install waza outside of a normal release, clone the repository:
 
@@ -1183,7 +1183,12 @@ Compare results from multiple evaluation runs side by side — per-task score de
 | `--collection-dir <dir>` | | New paired collection sidecars; missing/invalid/inconclusive selected evidence exits `1` |
 
 `gate` accepts the same explicit policy selection. Its ordinary regression,
-golden, task-set defaults and `0/1/2/3` exits remain unchanged. Policy metadata in
+golden, task-set defaults and `0/1/2/3` exits remain unchanged. Without a
+release policy, `gate` also lists tasks that regressed from passed in every
+output format (`--on-task-regression allow|warn|fail`, default `allow`) and
+reports when the baseline and current results differ in eval name, skill,
+model or trials per task (`--on-incomparable allow|warn|fail`, default `warn`).
+Policy metadata in
 an ordinary results file is **not** enforcement; older executables reject the
 new flags. Use `waza compare-plan` to bind an explicit design to inspected
 sources and `waza compare-collect` for fresh paired attempts. The default mock
@@ -1951,6 +1956,13 @@ task/conversation/tool/output evidence in a fresh isolated session, without acto
 continuation or live workspace access. Add `files: [report.json]` inside that
 object for explicit selected-file evidence. Required evidence fails closed;
 checkpoint, pairwise, and continued-session evidence judging are unsupported.
+Messages, tool starts (`sequence`) and tool results (`result_sequence`) share one
+counter in the frozen bundle (version `1.2`,
+or `1.3` with fixture declarations; saved `1.0`/`1.1` bundles stay readable).
+`truncate_tool_results: true` lets a grader judge a run whose largest tool results
+had to be shortened, with markers, to fit the 256 KiB bundle. `waza run --skip-graders`
+still records the bundle for a later `waza grade`. `WAZA_EVIDENCE_JUDGE_CLI=embedded`
+keeps the judge on the embedded runtime when the actor pins `COPILOT_CLI_PATH`.
 Pairwise prompt graders require an in-process `waza run --baseline` comparison;
 saved-result `waza grade` rejects them rather than substituting independent grading.
 All selected task IDs must be unique for pairwise comparisons. Only the final
@@ -2204,6 +2216,8 @@ config:
   judge_model: gpt-5-mini
   judge_reasoning_effort: low # Optional default for prompt graders
   group_by: model          # Group results by model (or other dimension)
+  agent_directories:
+    - ./.github/agents     # Expose helper .agent.md profiles to Copilot SDK sessions
   instruction_files:
     - .github/instructions/project.instructions.md
 
@@ -2290,6 +2304,14 @@ tasks:
 # tasks_from: ./test-cases.csv
 # range: [1, 10]  # Include 1-based data rows 1-10 (header excluded)
 ```
+
+`config.agent_directories` exposes explicitly configured custom-agent profiles
+to `copilot-sdk` sessions through `Agents.Directories`. Relative paths resolve
+from the eval YAML directory and remain active with `--baseline` and
+`--no-skills`. At task level, omit `agent_directories` or set it to `null` to
+inherit the eval list, use a populated list to override it, or use `[]` to
+clear it. This setting discovers helper/subagent profiles; the separate `skill:`
+field still selects the definition under test.
 
 **Required-skill admission:** When enabled, `config.required_skills` is checked
 against effective eval-level `skill_directories` by `waza run`, offline
@@ -2929,7 +2951,7 @@ curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | ba
 
 **Option 2: Install from source**
 ```bash
-# Requires Go 1.26+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+, npm 9.6.5+
+# Requires Go 1.27.4+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+, npm 9.6.5+
 git clone https://github.com/microsoft/waza.git
 cd waza
 git lfs install
@@ -2966,7 +2988,7 @@ jobs:
 
 | Requirement | Details |
 |-------------|---------|
-| **Go Version** | 1.26 or higher |
+| **Go Version** | 1.27.4 or higher |
 | **Executor** | Use `mock` with local graders for a harness check; inspect hooks and dependencies separately |
 | **Copilot Auth** | Required for the default `copilot-sdk` route; set `GITHUB_TOKEN` in CI. Custom providers can be configured with `COPILOT_BASE_URL` or `COPILOT_PROVIDER_BASE_URL` instead. |
 | **Exit Codes** | 0=success, 1=test failure, 2=config error |

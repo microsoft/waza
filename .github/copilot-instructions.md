@@ -11,6 +11,9 @@ Use the [guarded offline Go setup](../AGENTS.md#offline-go-checks) for Go tests,
 the [build guidance](../AGENTS.md#building-and-testing) for embedded assets and
 worktree hygiene, and [Releasing](../AGENTS.md#releasing) plus
 [docs/RELEASE.md](../docs/RELEASE.md) for release work.
+Lint configuration verification uses the exact-version-gated binary's embedded
+schema. Upgrade the workflow version and `.github/scripts/lint.sh` version check
+together; there is no separate schema pin.
 
 ## Squad-specific Instructions
 

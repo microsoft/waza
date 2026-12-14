@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -113,6 +114,99 @@ func TestInspectValidDeterministicAndDescriptive(t *testing.T) {
 	require.Equal(t, "1.0", first.SchemaVersion)
 	require.Contains(t, first.Tasks[0].Requirements[0].Meaning, "not enforced or assessed")
 	require.Equal(t, first, Inspect(path, Options{}))
+}
+
+func TestInspectAgentDirectories(t *testing.T) {
+	evalWithAgents := strings.Replace(validEval, "  model: harness", "  model: harness\n  agent_directories: [agents]", 1)
+	path, dir := writeSuite(t, evalWithAgents, validTask)
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "agents"), 0o755))
+	report := Inspect(path, Options{})
+	require.False(t, hasDiagnostic(report, "agent.directory", Invalid), "%+v", report.Diagnostics)
+
+	missingPath, _ := writeSuite(t, evalWithAgents, validTask)
+	require.True(t, hasDiagnostic(Inspect(missingPath, Options{}), "agent.directory", Invalid))
+	filePath, fileDir := writeSuite(t, evalWithAgents, validTask)
+	require.NoError(t, os.WriteFile(filepath.Join(fileDir, "agents"), []byte("not a directory"), 0o600))
+	require.True(t, hasDiagnostic(Inspect(filePath, Options{}), "agent.directory", Invalid))
+}
+
+func TestInspectRejectsResolvedAgentDirectoryWhitespace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows path handling does not preserve trailing directory spaces")
+	}
+
+	root := t.TempDir()
+	plain := filepath.Join(root, "agents")
+	space := plain + " "
+	require.NoError(t, os.Mkdir(plain, 0o755))
+	require.NoError(t, os.Mkdir(space, 0o755))
+	absoluteWithDot := space + string(filepath.Separator) + "."
+	eval := strings.Replace(validEval, "  model: harness",
+		"  model: harness\n  agent_directories: ["+fmt.Sprintf("%q", absoluteWithDot)+"]", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(space, "eval.yaml"), []byte(eval), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(space, "task.yaml"), []byte(validTask), 0o600))
+
+	report := Inspect(filepath.Join(space, "eval.yaml"), Options{})
+	require.True(t, hasDiagnostic(report, "agent.directory", Invalid), "%+v", report.Diagnostics)
+}
+
+func TestInspectDoesNotResolveUnusedEvalAgentDirectories(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows path handling does not preserve trailing directory spaces")
+	}
+
+	root := t.TempDir()
+	space := filepath.Join(root, "suite") + " "
+	require.NoError(t, os.Mkdir(space, 0o755))
+	eval := strings.Replace(validEval, "  model: harness",
+		"  model: harness\n  agent_directories: [.]", 1)
+	path := filepath.Join(space, "eval.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(eval), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(space, "task.yaml"),
+		[]byte(validTask+"\nagent_directories: []\n"), 0o600))
+
+	report := Inspect(path, Options{})
+	require.False(t, report.Failed(false), "%+v", report.Diagnostics)
+	require.False(t, hasDiagnostic(report, "agent.directory", Invalid), "%+v", report.Diagnostics)
+}
+
+func TestInspectTaskAgentDirectoriesCanClearEvalUnlessTriggerUsesEval(t *testing.T) {
+	eval := strings.Replace(validEval, "  model: harness", "  model: harness\n  agent_directories: [missing-agents]", 1)
+	path, dir := writeSuite(t, eval, validTask+"\nagent_directories: []\n")
+	report := Inspect(path, Options{})
+	require.False(t, hasDiagnostic(report, "agent.directory", Invalid), "%+v", report.Diagnostics)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "trigger_tests.yaml"), []byte(
+		"skill: example\nshould_trigger_prompts:\n  - prompt: hello\n"), 0o600))
+	report = Inspect(path, Options{})
+	require.False(t, hasDiagnostic(report, "agent.directory", Invalid), "%+v", report.Diagnostics)
+
+	sdkEval := strings.Replace(eval, "executor: mock", "executor: copilot-sdk", 1)
+	path, _ = writeSuite(t, sdkEval, validTask+"\nagent_directories: []\n")
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "trigger_tests.yaml"), []byte(
+		"skill: example\nshould_trigger_prompts:\n  - prompt: hello\n"), 0o600))
+	report = Inspect(path, Options{})
+	require.True(t, hasDiagnostic(report, "agent.directory", Invalid), "%+v", report.Diagnostics)
+
+	path, dir = writeSuite(t, eval, validTask+"\nagent_directories: []\n")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "trigger_tests.yaml"), []byte("broken: ["), 0o600))
+	report = Inspect(path, Options{})
+	require.True(t, hasDiagnostic(report, "agent.directory", Invalid), "%+v", report.Diagnostics)
+}
+
+func TestInspectHarborRejectsAgentDirectories(t *testing.T) {
+	eval := strings.Replace(validEval, "executor: mock", "executor: harbor", 1)
+	eval = strings.Replace(eval, "  model: harness", "  model: harness\n  agent_directories: [agents]", 1)
+	path, dir := writeSuite(t, eval, validTask)
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "agents"), 0o755))
+	report := Inspect(path, Options{})
+	require.True(t, hasDiagnostic(report, "runtime.agent_directories", Unsupported), "%+v", report.Diagnostics)
+
+	taskEval := strings.Replace(validEval, "executor: mock", "executor: harbor", 1)
+	path, dir = writeSuite(t, taskEval, validTask+"\nagent_directories: [task-agents]\n")
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "task-agents"), 0o755))
+	report = Inspect(path, Options{})
+	require.True(t, hasDiagnostic(report, "runtime.agent_directories", Unsupported), "%+v", report.Diagnostics)
 }
 
 func TestInspectExpectationResultNameCollisions(t *testing.T) {

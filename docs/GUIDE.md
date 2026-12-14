@@ -29,6 +29,11 @@ Waza helps you:
 - **Run evaluations** against different AI models to measure skill effectiveness
 - **Reuse remote grader presets** with Go-module-style `ref` entries pinned by `waza.lock`
 - **Compare results** across models and versions to track improvement
+- **Gate CI on regressions** with `waza gate`: it reports the aggregate pass
+  rate, golden tasks, and each task that went from passed to not passed
+  (`--on-task-regression`), and warns when the two results files come from a
+  different eval, skill, model or trial count (`--on-incomparable`). See
+  [the CLI reference](https://microsoft.github.io/waza/reference/cli/#waza-gate).
 - **Select fixed-design release assessment explicitly** with `compare` or `gate`
   using `--release-policy` and `--collection-dir`; historical results do not
   become fresh paired evidence. Use `compare-plan` with explicit design/
@@ -119,7 +124,7 @@ export PATH="$HOME/bin:$PATH"
 
 ### 2. Install from Source
 
-Requires **Go 1.26+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**. `make build` installs
+Prerequisites depend on the revision: current source/HEAD requires **Go 1.27.4+**, while the `v0.42.5` tag checked out below declares **Go 1.26.4** and therefore requires **Go 1.26.4+**. Both revisions require **Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**. `make build` installs
 locked dashboard dependencies and generates embedded assets before Go compilation:
 
 ```bash
@@ -248,6 +253,15 @@ SDK exclusion: Waza can pass its enabled parent without a named
 `DisabledSkills` filter. Legacy admission does not filter named disabled
 entries and skips the check when all skills are disabled. Task overrides can
 change availability after admission; a passing check does not guarantee invocation.
+
+Use `config.agent_directories` to expose helper `.agent.md` profiles to
+`copilot-sdk` sessions. Relative paths resolve from the eval YAML directory;
+Waza passes only explicitly configured roots, including during `--baseline`
+and `--no-skills`. A task-level `agent_directories` list overrides the eval
+list. Omit it or use `null` to inherit, and use `[]` to clear all eval-level
+agent roots for that task. These directories support profiles dispatched by the
+SDK `task` tool; they do not replace `skill:`, which selects the definition Waza
+evaluates.
 
 For required-skill admission, a configured directory can hold a direct
 definition or a collection of immediate child skill directories. A direct
@@ -1560,7 +1574,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v4
         with:
-          go-version: '1.26'
+          go-version: '1.27'
       - name: Install waza
         run: |
           curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | bash
@@ -1636,7 +1650,14 @@ optional exact `files` and reviewed `evaluator_only` exclusions. The fresh judge
 has neither the actor session nor its live workspace. Omission preserves legacy
 behavior; checkpoint, pairwise, continuation and `--evidence-snapshot` combinations
 are rejected. This requires the current implementation, not an older CLI that
-does not implement evidence context.
+does not implement evidence context. Messages, tool starts (`sequence`) and tool
+results (`result_sequence`) share one counter in the frozen bundle. Set
+`truncate_tool_results: true` to judge runs
+whose largest tool results must be shortened to fit the 256 KiB bundle limit.
+`waza run --skip-graders` still records the bundle for a later `waza grade`.
+Set `WAZA_EVIDENCE_JUDGE_CLI=embedded` to keep an actor on a pinned
+`COPILOT_CLI_PATH` while the judge uses the embedded runtime; `COPILOT_GH_HOST`
+and `GH_HOST` reach the judge with a hosted token.
 Pairwise prompt grading runs the skills-disabled baseline first and compares the
 final attempt for each matching task/trial. All selected task IDs must
 be unique when pairwise grading is enabled. A final baseline attempt that fails

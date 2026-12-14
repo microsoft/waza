@@ -95,6 +95,7 @@ func TestPromptGraderUsesExecutorTools(t *testing.T) {
 			require.True(t, req.EphemeralSession)
 			require.True(t, req.SkipWorkspaceCapture)
 			require.True(t, req.NoSkills)
+			require.Nil(t, req.AgentPaths)
 			require.Len(t, req.Tools, 2)
 			_, err := req.Tools[0].Handler(copilot.ToolInvocation{
 				Arguments: map[string]any{"description": "criterion", "reason": "ok"},
@@ -147,6 +148,8 @@ func TestPromptGraderContinueSessionPassesSessionID(t *testing.T) {
 	executor := &fakePromptExecutor{
 		execute: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
 			require.Equal(t, "session-123", req.SessionID)
+			require.NotNil(t, req.AgentPaths)
+			require.Empty(t, req.AgentPaths)
 			require.Equal(t, "high", req.ReasoningEffort)
 			_, err := req.Tools[0].Handler(copilot.ToolInvocation{
 				Arguments: map[string]any{"description": "criterion", "reason": "ok"},

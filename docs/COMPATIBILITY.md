@@ -107,7 +107,7 @@ npm run build
 npx playwright test e2e/compatibility.spec.ts --project=chromium
 ```
 
-These commands need Go 1.26+, Git, the existing script-grader runtimes
+These commands need Go 1.27.4+, Git, the existing script-grader runtimes
 (a working `python3`, or `python` as fallback, and Node), and, for the browser gate, installed web dependencies and
 Chromium. A fresh worktree must have `web/dist/index.html` and
 `web/dist/favicon.svg` for Go embedding; create missing stubs only, never
@@ -223,7 +223,7 @@ regression test, not a new organizational assignment.
 | CLI mock inheritance, populated/empty task replacement | `internal/orchestration`: `TestCompatibilityMockRequestOverrides` checks the actual execution request and eval-relative fixture base |
 | Configured unmatched CLI calls, response exit codes, counts, isolation | `internal/commandmock/session_test.go`, `command_test.go`; `internal/execution` mock hook/session suites; `internal/orchestration`: `TestCommandMockFinalizationErrorFailsRun` |
 | MCP mocks, exact/schema/regex arguments, unmatched/unknown calls | `internal/mcpmock`: `TestServerToolsCallMatchesExactSchemaAndRegex`, `TestServerUnknownAndUnmatchedCallsReturnMCPErrorResult`; MCP example asserts recorded argument correctness |
-| Golden failures and default gate policy | `cmd/waza`: process exit 2 takes precedence over regression exit 1; `cmd_gate_test.go` covers once-golden handling, new/removed task policy and opt-out |
+| Golden failures and default gate policy | `cmd/waza`: process exit 2 takes precedence over regression exit 1; `cmd_gate_test.go` covers once-golden handling, new/removed task policy and opt-out, per-task regressions and comparability policies, and frozen pre-change output for no-regression and `--on-incomparable allow` inputs |
 | Cache versus current execution billing, retries, auxiliary sessions | `internal/orchestration/session_accounting_test.go`: `TestBenchmarkCacheExcludesHistoricalUsageOnReusedEngine`, `TestRetryAccountingIncludesDiscardedAttemptAndItsGraders`, responder and cumulative multi-turn tests |
 | Missing usage/credit attribution, reported zero, RPC/shutdown fallback | `internal/models` credit aggregation; `internal/execution` usage collector/scope/RPC suites; `internal/webapi`: historical fallback versus current ledger, omission versus zero |
 | Remote grader locks and trust | `internal/models`: `TestCompatibilityLockIntegrity`; `internal/registry`: `TestCompatibilityRemoteLockTampering` resolves a local Git module, rejects content changes and missing pinned commit offline; existing program-grader trust and missing-lock tests |
@@ -272,7 +272,7 @@ summary error counters retain the operational classification, including exports.
 | Command | Existing contract |
 |---|---|
 | `run` | 0 success, 1 failed task validation, 2 configuration/runtime error |
-| `gate` | 0 pass, 1 regression/task-set policy, 2 golden failure, 3 configuration error |
+| `gate` | 0 pass, 1 regression/task-set policy (or opt-in `--on-task-regression fail` / `--on-incomparable fail`), 2 golden failure, 3 configuration error. The new policies default to `allow`/`warn` and do not change the exit code for existing inputs. |
 | `grade` | Emits JSON `passed: false` for a completed failed verdict but exits 0; consumers must inspect the verdict. Operational grading or retained execution errors use exit 2. Frozen-evidence task-grading failures and retained execution errors emit `status: error` without `overall_score` and preserve requested regraded output. Other non-evidence grader errors can return before publishing JSON or regraded output. When regraded output is published for a grader error, graders that completed first appear only in `partial_validations` as unscored evidence; source-run partial evidence is never carried over. |
 | `replay` | 0 consistency pass, 1 inconsistency/divergence; configuration errors use the normal error exit |
 

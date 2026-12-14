@@ -604,7 +604,7 @@
     {
       "file": "cmd/waza/cmd_gate.go",
       "function": "buildGateReport",
-      "complexity": 24
+      "complexity": 21
     },
     {
       "file": "cmd/waza/cmd_grade.go",
@@ -759,7 +759,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runSingleModelWithPartialPath",
-      "complexity": 86
+      "complexity": 82
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -2414,7 +2414,7 @@
     {
       "file": "internal/graders/evidence_prompt_grader.go",
       "function": "(*promptGrader).gradeEvidence",
-      "complexity": 47
+      "complexity": 40
     },
     {
       "file": "internal/graders/grader.go",
@@ -2574,17 +2574,17 @@
     {
       "file": "internal/judgeevidence/evidence.go",
       "function": "Capture",
-      "complexity": 58
+      "complexity": 51
     },
     {
       "file": "internal/judgeevidence/evidence.go",
       "function": "Verify",
-      "complexity": 41
+      "complexity": 32
     },
     {
       "file": "internal/judgeevidence/evidence.go",
       "function": "VerifyIntegrity",
-      "complexity": 20
+      "complexity": 19
     },
     {
       "file": "internal/judgeevidence/evidence.go",
@@ -2734,12 +2734,7 @@
     {
       "file": "internal/models/judge_evidence.go",
       "function": "(*JudgeEvidence).UnmarshalJSON",
-      "complexity": 20
-    },
-    {
-      "file": "internal/models/judge_evidence.go",
-      "function": "validatePromptEvidenceNode",
-      "complexity": 20
+      "complexity": 18
     },
     {
       "file": "internal/models/native_evidence.go",
@@ -3980,11 +3975,6 @@
       "file": "internal/trigger/runner.go",
       "function": "(*Runner).RunDetailed",
       "complexity": 25
-    },
-    {
-      "file": "internal/trigger/runner.go",
-      "function": "(*Runner).testTrigger",
-      "complexity": 16
     },
     {
       "file": "internal/usagetelemetry/policy.go",

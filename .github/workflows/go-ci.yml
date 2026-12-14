@@ -76,7 +76,7 @@ jobs:
         id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache: ${{ env.CI_EVIDENCE_COLD_REQUESTED != 'true' }}
           cache-dependency-path: go.sum
 
@@ -292,7 +292,7 @@ jobs:
         id: setup_go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache: false
       - name: Setup Node for coverage verification and PR completeness receipt
         if: github.event_name == 'pull_request'
@@ -484,7 +484,7 @@ jobs:
       - name: Setup Go Environment
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
 
       # Required because golangci-lint might try to compile code that uses embed
       - name: Ensure web/dist exists (stub for go:embed)
@@ -498,7 +498,7 @@ jobs:
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.10.1
+          version: v2.16.0
           working-directory: ./
           install-only: true
 

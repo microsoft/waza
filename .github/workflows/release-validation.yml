@@ -58,7 +58,7 @@ jobs:
         id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache-dependency-path: go.sum
 
       - name: Verify Module Dependencies
@@ -178,7 +178,7 @@ jobs:
         id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache-dependency-path: go.sum
 
       - name: Setup Node.js (offline assertion oracle)
@@ -246,7 +246,7 @@ jobs:
       - name: Setup Go Environment
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
 
       - name: Ensure web/dist exists (stub for go:embed)
         run: |
@@ -259,7 +259,7 @@ jobs:
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.10.1
+          version: v2.16.0
           working-directory: ./
           install-only: true
 

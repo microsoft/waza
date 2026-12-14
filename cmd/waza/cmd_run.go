@@ -1346,6 +1346,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 			fmt.Printf("  - %s\n", path)
 		}
 	}
+	printAgentDirectories(verbose, spec, specDir)
 
 	fmt.Println()
 
@@ -1373,35 +1374,10 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	// Run the trigger spec admitted before engine startup, outside task caching.
 	if triggerSpec != nil {
 		var tm *models.TriggerMetrics
-		if spec.Config.EngineType == "mock" {
-			// return perfect results
-			var results []models.TriggerResult
-			for _, p := range triggerSpec.ShouldTriggerPrompts {
-				results = append(results, models.TriggerResult{
-					Prompt:        p.Prompt,
-					Confidence:    p.Confidence,
-					ShouldTrigger: true,
-					DidTrigger:    true,
-				})
-			}
-			for _, p := range triggerSpec.ShouldNotTriggerPrompts {
-				results = append(results, models.TriggerResult{
-					Prompt:        p.Prompt,
-					Confidence:    p.Confidence,
-					ShouldTrigger: false,
-					DidTrigger:    false,
-				})
-			}
-			triggerResults = results
-			tm = models.ComputeTriggerMetrics(results)
-		} else {
-			tr := trigger.NewRunner(triggerSpec, engine, cfg, os.Stdout)
-			if verbose {
-				fmt.Println("Running trigger tests...")
-			}
-			if triggerResults, tm, err = tr.RunDetailed(ctx); err != nil {
-				return outcome, fmt.Errorf("trigger tests failed: %w", err)
-			}
+		if triggerResults, tm, err = runTriggerPhase(
+			ctx, triggerSpec, spec.Config.EngineType, engine, cfg, fixtureDir, verbose,
+		); err != nil {
+			return outcome, fmt.Errorf("trigger tests failed: %w", err)
 		}
 		if tm != nil {
 			outcome.TriggerMetrics = tm
@@ -1446,6 +1422,58 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	execution.UpdateOutcomeUsage(outcome, engine)
 
 	return finishRunOutcome(cmd, spec, outcome, runnerOperationalCause(runner))
+}
+
+func printAgentDirectories(verbose bool, spec *models.EvalSpec, specDir string) {
+	if !verbose || len(spec.Config.AgentPaths) == 0 {
+		return
+	}
+	fmt.Printf("Agent Directories:\n")
+	for _, path := range utils.ResolvePaths(spec.Config.AgentPaths, specDir) {
+		fmt.Printf("  - %s\n", path)
+	}
+}
+
+// runTriggerPhase executes supplemental trigger prompts after task completion.
+// Real-engine execution first rechecks fixture placement because after_run hooks
+// may have retargeted paths used to materialize retained task workspaces.
+func runTriggerPhase(
+	ctx context.Context,
+	spec *trigger.TestSpec,
+	engineType string,
+	engine execution.AgentEngine,
+	cfg *config.EvalConfig,
+	fixtureDir string,
+	verbose bool,
+) ([]models.TriggerResult, *models.TriggerMetrics, error) {
+	if engineType == "mock" {
+		results := make([]models.TriggerResult, 0, len(spec.ShouldTriggerPrompts)+len(spec.ShouldNotTriggerPrompts))
+		for _, prompt := range spec.ShouldTriggerPrompts {
+			results = append(results, models.TriggerResult{
+				Prompt:        prompt.Prompt,
+				Confidence:    prompt.Confidence,
+				ShouldTrigger: true,
+				DidTrigger:    true,
+			})
+		}
+		for _, prompt := range spec.ShouldNotTriggerPrompts {
+			results = append(results, models.TriggerResult{
+				Prompt:        prompt.Prompt,
+				Confidence:    prompt.Confidence,
+				ShouldTrigger: false,
+				DidTrigger:    false,
+			})
+		}
+		return results, models.ComputeTriggerMetrics(results), nil
+	}
+	if err := workspaceRootOverlapsFixture(resolvedWorkspaceRoot, fixtureDir); err != nil {
+		return nil, nil, err
+	}
+	runner := trigger.NewRunner(spec, engine, cfg, os.Stdout)
+	if verbose {
+		fmt.Println("Running trigger tests...")
+	}
+	return runner.RunDetailed(ctx)
 }
 
 func composeBaselineRunError(ctx context.Context, outcome *models.EvaluationOutcome, runErr, shutdownErr, operationalCause error, modelID string) error {
@@ -1548,6 +1576,7 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 			}
 			return outcome, nil
 		}
+
 		withPassRate := outcome.Digest.SuccessRate
 		withoutPassRate := outcome.BaselineOutcome.Digest.SuccessRate
 

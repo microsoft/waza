@@ -15,7 +15,8 @@ import (
 )
 
 var siteFilterPaths = []string{
-	"site/**", "docs/**", "README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json", "go.mod",
+	"site/**", "skills/waza-talk/scripts/install-cracktro.mjs",
+	"docs/**", "README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json", "go.mod",
 	"cmd/waza/cmd_serve.go",
 	"cmd/waza/cmd_run_harbor.go", "cmd/waza/cmd_run.go", "cmd/waza/cmd_export.go", "cmd/waza/cmd_results_import.go",
 	"examples/harbor-run/**", "examples/harbor-export/**",
@@ -35,7 +36,8 @@ var exampleFilterPaths = []string{
 }
 
 var sitePushPaths = []string{
-	"site/**", "docs/**", "examples/interop/**", "examples/harbor-run/**", "examples/harbor-export/**",
+	"site/**", "skills/waza-talk/scripts/install-cracktro.mjs",
+	"docs/**", "examples/interop/**", "examples/harbor-run/**", "examples/harbor-export/**",
 	"README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json",
 	"cmd/waza/**", "internal/**", "schemas/**", "go.mod", "go.sum", "Makefile",
 	"web/**",
@@ -138,7 +140,7 @@ func validateSiteWorkflow(source []byte) error {
 	receipt := steps["Capture PR completeness receipt"]
 	exampleSteps := releaseSteps(examples)
 	if len(examples.Steps) != 9 || exampleSteps["Checkout source and embedded runtime assets"].With["lfs"] != "true" ||
-		exampleSteps["Setup Go"].With["go-version"] != "1.26" || exampleSteps["Setup Node"].With["node-version"] != "24" ||
+		exampleSteps["Setup Go"].With["go-version"] != "1.27" || exampleSteps["Setup Node"].With["node-version"] != "24" ||
 		exampleSteps["Build current CLI with genuine dashboard assets"].Run != "make build" ||
 		exampleSteps["Run extracted examples and fail-closed isolation regressions"].Run != `WAZA_BIN="$GITHUB_WORKSPACE/waza" npm --prefix site run test:examples` ||
 		!reflect.DeepEqual(examples.Env, map[string]string{

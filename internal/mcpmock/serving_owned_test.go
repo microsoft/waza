@@ -150,7 +150,10 @@ func startOwnedPipeSession(t *testing.T, prepare ToolCallPrepare, capacity int) 
 		require.NoError(t, inWriter.Close())
 		require.NoError(t, outReader.Close())
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil {
+				t.Logf("owned serving cleanup returned an error: %v", err)
+			}
 		case <-time.After(ownedTestTimeout):
 			t.Error("owned serving failed to join its reader and workers")
 		}
@@ -171,7 +174,9 @@ func writeOwnedInput(t *testing.T, session *ownedPipeSession, wire string) {
 	case <-time.After(ownedTestTimeout):
 		session.cancel()
 		require.NoError(t, session.input.Close())
-		<-done
+		if err := <-done; err != nil {
+			t.Logf("unblocked input write returned an error: %v", err)
+		}
 		t.Fatal("native input reader blocked on response output")
 	}
 }

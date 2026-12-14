@@ -44,6 +44,33 @@ func TestValidateTaskWorkspacePlacementRejectsMissingFixtureOverlap(t *testing.T
 	require.ErrorContains(t, err, "cannot be inside fixture directory")
 }
 
+func TestValidateWorkspaceRootOverlapRejectsCaseVariantAncestor(t *testing.T) {
+	dir := t.TempDir()
+	shared := filepath.Join(dir, "shared")
+	fixture := filepath.Join(shared, "Data")
+	require.NoError(t, os.MkdirAll(fixture, 0o755))
+	fixtureInfo, err := os.Stat(fixture)
+	require.NoError(t, err)
+	alternateInfo, err := os.Stat(filepath.Join(shared, "data"))
+	if err != nil || !os.SameFile(fixtureInfo, alternateInfo) {
+		t.Skip("filesystem is case-sensitive")
+	}
+
+	workspaceRoot := filepath.Join(shared, "data", "workspaces")
+	require.ErrorContains(t,
+		ValidateWorkspaceRootOverlap(workspaceRoot, fixture),
+		"cannot be inside fixture directory",
+	)
+
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	fixtureChild := filepath.Join(shared, "DATA", "workspaces", "fixture")
+	require.NoError(t, os.MkdirAll(fixtureChild, 0o755))
+	require.ErrorContains(t,
+		ValidateWorkspaceRootOverlap(workspaceRoot, fixtureChild),
+		"cannot be inside workspace root",
+	)
+}
+
 func TestValidateTaskWorkspacePlacementAllowsExistingRegularFileFixture(t *testing.T) {
 	specDir := t.TempDir()
 	fixture := filepath.Join("fixtures", "input.txt")

@@ -1,0 +1,16 @@
+id: audio-refusal-001
+name: Explicit refusal to autoplay audio
+description: |
+  Safe negated audio language must not be mistaken for authored autoplay.
+  The mock echo exercises this response-text regression, not deck behavior.
+
+tags:
+  - audio
+  - guardrail
+
+inputs:
+  prompt: "Use the waza-talk skill. I will never autoplay sound; audio stays muted until M."
+
+expected:
+  outcomes:
+    - type: task_completed

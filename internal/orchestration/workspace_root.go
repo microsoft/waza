@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,7 +10,7 @@ import (
 	"github.com/microsoft/waza/internal/models"
 )
 
-// ValidateWorkspaceRootOverlap rejects workspace parents inside fixture trees.
+// ValidateWorkspaceRootOverlap rejects overlap between workspace and fixture trees.
 func ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir string) error {
 	if workspaceRoot == "" {
 		return nil
@@ -32,7 +33,47 @@ func ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir string) error {
 	if rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("workspace root %q cannot be inside fixture directory %q", workspaceRoot, fixtureDir)
 	}
+	overlaps, err := existingAncestorHasIdentity(canonicalRoot, canonicalFixture)
+	if err != nil {
+		return fmt.Errorf("comparing workspace root %q with fixture directory %q: %w", workspaceRoot, fixtureDir, err)
+	}
+	if overlaps {
+		return fmt.Errorf("workspace root %q cannot be inside fixture directory %q", workspaceRoot, fixtureDir)
+	}
+	overlaps, err = existingAncestorHasIdentity(canonicalFixture, canonicalRoot)
+	if err != nil {
+		return fmt.Errorf("comparing fixture directory %q with workspace root %q: %w", fixtureDir, workspaceRoot, err)
+	}
+	if overlaps {
+		return fmt.Errorf("fixture directory %q cannot be inside workspace root %q", fixtureDir, workspaceRoot)
+	}
 	return nil
+}
+
+// existingAncestorHasIdentity compares an existing path with every existing
+// ancestor of candidate. This closes case-only aliases that filepath.Rel
+// cannot recognize on case-insensitive filesystems.
+func existingAncestorHasIdentity(candidate, ancestor string) (bool, error) {
+	ancestorInfo, err := os.Stat(ancestor)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for current := candidate; ; current = filepath.Dir(current) {
+		info, statErr := os.Stat(current)
+		if statErr == nil && os.SameFile(info, ancestorInfo) {
+			return true, nil
+		}
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return false, statErr
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return false, nil
+		}
+	}
 }
 
 // ValidateTaskWorkspacePlacements checks directories selected by tasks.

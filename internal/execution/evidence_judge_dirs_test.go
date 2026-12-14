@@ -180,3 +180,31 @@ func TestEvidenceJudgeExplicitRuntimeOverridesFailClosedWithoutLaunch(t *testing
 		})
 	}
 }
+
+func TestEvidenceJudgeEmbeddedSelectionIgnoresActorRuntimeOverride(t *testing.T) {
+	fixture := evidenceJudgeLocalFixture(t)
+	pinned := filepath.Join(fixture, "pinned-runtime")
+	actor := filepath.Join(fixture, "actor-runtime")
+	for _, path := range []string{pinned, actor} {
+		require.NoError(t, os.WriteFile(path, []byte("runtime"), 0o700))
+	}
+	original := evidenceJudgeEmbedded
+	t.Cleanup(func() { evidenceJudgeEmbedded = original })
+	evidenceJudgeEmbedded = func() (string, error) { return pinned, nil }
+	t.Setenv("COPILOT_CLI_PATH", actor)
+
+	t.Setenv(evidenceJudgeCLIEnv, "")
+	_, err := evidenceJudgeCLIPath(t.Context(), nil)
+	require.ErrorContains(t, err, "override is unsupported", "without the opt-in, a different actor runtime is still refused")
+
+	t.Setenv(evidenceJudgeCLIEnv, "embedded")
+	path, err := evidenceJudgeCLIPath(t.Context(), nil)
+	require.NoError(t, err)
+	require.Equal(t, pinned, path)
+
+	for _, value := range []string{"Embedded", "embedded ", "path", actor} {
+		t.Setenv(evidenceJudgeCLIEnv, value)
+		_, err = evidenceJudgeCLIPath(t.Context(), nil)
+		require.ErrorContains(t, err, `supports only "embedded"`, value)
+	}
+}

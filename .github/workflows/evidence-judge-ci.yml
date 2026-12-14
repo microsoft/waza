@@ -61,7 +61,7 @@ jobs:
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache-dependency-path: go.sum
       - name: Exercise synthetic-auth loopback inference and adversarial tool controls
         id: tests

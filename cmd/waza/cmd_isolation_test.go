@@ -508,6 +508,148 @@ func TestRunTelemetryFileCannotTruncateIsolationRequestBeforeAdmission(t *testin
 	})
 }
 
+func TestRunTelemetryFileCannotTruncateIsolationReportAfterAdmission(t *testing.T) {
+	const requestJSON = `{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	request := writeIsolationFile(t, t.TempDir(), "request.json", requestJSON)
+	spec := createTestSpec(t, "mock")
+	caseProbeRoot := t.TempDir()
+	caseProbe := filepath.Join(caseProbeRoot, "probe.txt")
+	require.NoError(t, os.WriteFile(caseProbe, []byte("probe"), 0o600))
+	probeInfo, err := os.Stat(caseProbe)
+	require.NoError(t, err)
+	alternateInfo, alternateErr := os.Stat(filepath.Join(caseProbeRoot, "PROBE.TXT"))
+	caseInsensitive := alternateErr == nil && os.SameFile(probeInfo, alternateInfo)
+
+	destination := t.TempDir()
+	reportPath := filepath.Join(destination, "Report.json")
+	spanPath := filepath.Join(destination, "report.json")
+	output := filepath.Join(t.TempDir(), "results.json")
+
+	run := func(report, span string) error {
+		resetRunGlobals()
+		cmd := newRootCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{
+			"run", spec,
+			"--isolation-request", request,
+			"--isolation-report", report,
+			"--output", output,
+			"--otel-exporter", "file",
+			"--otel-file", span,
+		})
+		return cmd.Execute()
+	}
+
+	err = run(reportPath, spanPath)
+	if caseInsensitive {
+		require.ErrorContains(t, err, "must not be the same file")
+	} else {
+		require.NoError(t, err)
+		require.FileExists(t, spanPath)
+		reportInfo, reportErr := os.Stat(reportPath)
+		require.NoError(t, reportErr)
+		spanInfo, spanErr := os.Stat(spanPath)
+		require.NoError(t, spanErr)
+		require.False(t, os.SameFile(reportInfo, spanInfo))
+	}
+	reportData, readErr := os.ReadFile(reportPath)
+	require.NoError(t, readErr)
+	var report map[string]any
+	require.NoError(t, json.Unmarshal(reportData, &report))
+	require.Equal(t, "waza.execution-isolation-preflight", report["kind"])
+	require.Equal(t, "1.0", report["schema_version"])
+}
+
+func TestRunOutputCannotReplaceIsolationReportAfterAdmission(t *testing.T) {
+	const requestJSON = `{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+
+	caseProbeRoot := t.TempDir()
+	probe := filepath.Join(caseProbeRoot, "Probe.json")
+	require.NoError(t, os.WriteFile(probe, []byte("probe"), 0o600))
+	probeInfo, err := os.Stat(probe)
+	require.NoError(t, err)
+	alternateInfo, err := os.Stat(filepath.Join(caseProbeRoot, "pROBE.JSON"))
+	if err != nil || !os.SameFile(probeInfo, alternateInfo) {
+		t.Skip("filesystem is case-sensitive")
+	}
+
+	request := writeIsolationFile(t, t.TempDir(), "request.json", requestJSON)
+	destination := t.TempDir()
+	reportPath := filepath.Join(destination, "Report.json")
+	outputPath := filepath.Join(destination, "report.json")
+	cmd := newRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{
+		"run", createTestSpec(t, "mock"),
+		"--isolation-request", request,
+		"--isolation-report", reportPath,
+		"--output", outputPath,
+	})
+
+	require.ErrorContains(t, cmd.Execute(), "must not be the same file")
+	reportData, err := os.ReadFile(reportPath)
+	require.NoError(t, err)
+	var report map[string]any
+	require.NoError(t, json.Unmarshal(reportData, &report))
+	require.Equal(t, "waza.execution-isolation-preflight", report["kind"])
+	require.Equal(t, "1.0", report["schema_version"])
+	require.Nil(t, publishedIsolationReport)
+}
+
+func TestRunTelemetryFileAliasesIsolationReport(t *testing.T) {
+	const requestJSON = `{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`
+	request := writeIsolationFile(t, t.TempDir(), "request.json", requestJSON)
+	spec := createTestSpec(t, "mock")
+
+	run := func(t *testing.T, reportPath, spanPath string) error {
+		t.Helper()
+		resetRunGlobals()
+		t.Cleanup(resetRunGlobals)
+		cmd := newRootCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{
+			"run", spec,
+			"--isolation-request", request,
+			"--isolation-report", reportPath,
+			"--output", filepath.Join(t.TempDir(), "results.json"),
+			"--otel-exporter", "file",
+			"--otel-file", spanPath,
+		})
+		return cmd.Execute()
+	}
+	requireValidReport := func(t *testing.T, path string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		var report map[string]any
+		require.NoError(t, json.Unmarshal(data, &report))
+		require.Equal(t, "waza.execution-isolation-preflight", report["kind"])
+	}
+
+	t.Run("direct", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "report.json")
+		require.ErrorContains(t, run(t, path, path), "must not be the same file")
+		require.NoFileExists(t, path)
+	})
+	t.Run("symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		reportPath := filepath.Join(dir, "report.json")
+		spanPath := filepath.Join(dir, "spans.jsonl")
+		if err := os.Symlink(reportPath, spanPath); err != nil {
+			t.Skipf("file symlinks are unavailable: %v", err)
+		}
+		require.ErrorContains(t, run(t, reportPath, spanPath), "must not be the same file")
+		requireValidReport(t, reportPath)
+	})
+}
+
 func TestDistinctDestinationPathUsesFilesystemCaseSensitivity(t *testing.T) {
 	dir := t.TempDir()
 	probe := filepath.Join(dir, "probe.txt")

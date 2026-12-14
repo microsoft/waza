@@ -111,16 +111,18 @@ func checkDashboard(ctx context.Context, binary string) (assetsCount int, result
 	exited := make(chan error, 1)
 	// Closing after the send lets cleanup finish even when waitHealthy took the result.
 	go func() { exited <- cmd.Wait(); close(exited) }()
-	defer func() {
+	// Drain until close: waitHealthy may already have taken the result.
+	stop := func() {
 		_ = cmd.Process.Kill()
-		<-exited
-	}()
+		for range exited {
+		}
+	}
+	defer stop()
 	base := "http://127.0.0.1:" + strconv.Itoa(port)
 	client := &http.Client{Timeout: 10 * time.Second}
 	if err := waitHealthy(ctx, client, base, exited); err != nil {
 		// Stop the output copiers before reading the shared buffer.
-		_ = cmd.Process.Kill()
-		<-exited
+		stop()
 		return 0, fmt.Errorf("%w\n%s", err, log.String())
 	}
 	index, err := fetch(ctx, client, base+"/", "text/html")

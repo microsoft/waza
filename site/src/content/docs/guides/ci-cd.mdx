@@ -39,7 +39,7 @@ For Windows, download `waza.exe` from the latest GitHub release assets and add i
 
 ### Via Source
 
-Requires Go 1.26.4+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+. Generate the real dashboard
+Requires Go 1.27.4+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+. Generate the real dashboard
 assets before Go embedding; `go build` alone is not a fresh-checkout setup:
 
 ```bash
@@ -757,10 +757,14 @@ tasks:
       --max-regression-pct 5 \
       --on-new-tasks allow \
       --on-removed-tasks warn \
+      --on-task-regression fail \
+      --on-incomparable warn \
       --format github-actions
 ```
 
 The `github-actions` format emits `::error::` / `::warning::` / `::notice::` annotations and appends a markdown summary to `$GITHUB_STEP_SUMMARY`. Non-zero exit fails the step automatically.
+
+The aggregate pass rate can stay the same while individual tasks change, for example when one task starts failing and another starts passing. `waza gate` lists every task that went from `passed` to any other status in all output formats. `--on-task-regression fail` makes those regressions fail the gate; the default `allow` only reports them. The gate also compares `eval_name`, `skill`, model and trials per task between the two files and, under the default `--on-incomparable warn`, warns when they differ. A baseline from a different eval or model is otherwise compared silently. See [Per-task regressions](../../reference/cli/#per-task-regressions) and [Comparability](../../reference/cli/#comparability).
 
 **Azure DevOps** — exit codes drive task status; `task.logissue` surfaces inline warnings/errors:
 
@@ -776,7 +780,7 @@ The `github-actions` format emits `::error::` / `::warning::` / `::notice::` ann
     if [ $code -eq 2 ]; then
       echo "##vso[task.logissue type=error]Golden task failure"
     elif [ $code -eq 1 ]; then
-      echo "##vso[task.logissue type=error]Regression exceeded threshold"
+      echo "##vso[task.logissue type=error]Regression gate failed (see gate-report.md for the outcome)"
     elif [ $code -eq 3 ]; then
       echo "##vso[task.logissue type=error]waza gate configuration error"
     fi

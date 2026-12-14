@@ -8,6 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- Add the `waza-talk` skill for interactive talk decks on the pinned
+  `githubnext/cracktro` v0.2.0 engine, with a pinned installer and a scope
+  intake that turns audience, length, goal and bands into a slide plan before
+  any slide is written. Dogfooded as a 15-20 minute technical talk at
+  `/waza/talk/` in seven bands, from why evals through the v0.42.5 release,
+  with every claim linked to pinned source lines. Example values are labelled
+  illustrative. Sound is muted until the viewer enables it, and reduced motion
+  and keyboard navigation are covered by browser tests.
+- **`waza gate` per-task regressions** — Every gate format now lists tasks that
+  passed in the baseline and did not pass in the current run, even when the
+  aggregate pass rate is unchanged (#1308). JSON adds `task_regressions`, and
+  github-actions emits one annotation per task. The new
+  `--on-task-regression allow|warn|fail` policy defaults to `allow`, so exit
+  codes are unchanged; `fail` exits 1 with outcome `task_regression`.
+- **`waza gate` comparability check** — The gate compares `eval_name`, `skill`,
+  `config.model_id` and `config.runs_per_test` between baseline and current
+  (#1309). Values missing from older results are reported as unavailable,
+  never as a match or mismatch. `--on-incomparable allow|warn|fail` defaults
+  to `warn`: mismatches are reported without changing the exit code, `fail`
+  exits 1 with outcome `incomparable`, and `allow` skips the check and keeps
+  the previous output exactly. JSON adds `comparability` and `on_incomparable`.
 - Publish build-time `llms.txt` and `llms-full.txt` documentation feeds for AI
   agents at the configured site base, with output and browser regression tests.
 
@@ -25,10 +46,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `1.48.0`; `go-runewidth` to `0.0.32`; dashboard `vite` 8.4.2, `eslint`
   10.16.0, `typescript-eslint` 8.75.0, `globals` 17.15.0, and `lucide-react`
   1.89.0; `actions/setup-node` to v7.2.0.
+- **Go and developer infrastructure** — Raise the minimum Go toolchain to
+  `1.27.4`, include the `rekor` 1.6.5 update (#1305), align
+  `otlptracehttp` at `1.48.0`, and upgrade golangci-lint to `v2.16.0` (#1315).
 - **OpenTelemetry stdout/file span output** — With OpenTelemetry Go 1.48, `--otel-exporter stdout` and `--otel-exporter file` write each span and event attribute as a single-entry object in the OpenTelemetry non-OTLP representation (for example `{"waza.turn.trial":3}`) instead of `{"Key":...,"Value":{"Type":...,"Value":...}}` (#1311). The upstream exporter's format has no stability guarantee; OTLP export is unchanged.
 
 ### Fixed
 
+- Run replay events now send `totalTasks: 0` for a run with no stored tasks, so
+  Dashboard Lab shows `0 / 0` instead of `Unavailable` (#1266).
+- The dashboard rate table now prices Claude Opus 4.5 through 4.8 at $5/$25 per
+  million input/output tokens (cache read $0.50, cache write $6.25) instead of
+  the Opus 4.0/4.1 rates.
 - `waza replay` and `waza replay --bisect` no longer start the automatic update
   check, so both stay offline as documented. (#1269)
 

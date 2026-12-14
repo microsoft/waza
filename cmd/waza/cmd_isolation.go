@@ -338,7 +338,7 @@ func validateTelemetryFileDestination() error {
 	if spanFile == "" {
 		return nil
 	}
-	return distinctDestinationPath("--otel-file", spanFile, isolationRequestPath, isolationHostPath)
+	return distinctDestinationPath("--otel-file", spanFile, isolationRequestPath, isolationHostPath, isolationReportPath)
 }
 
 // writeIsolationReport publishes a report by exclusive creation only. An
@@ -614,6 +614,9 @@ func admitIsolationSpecs(specPaths []string) error {
 			return &ExitCodeError{Code: ExitError, Err: err}
 		}
 		if err := writeIsolationReport(pending.path, pending.data); err != nil {
+			return &ExitCodeError{Code: ExitError, Err: err}
+		}
+		if err := reportClearOfRunOutputs(pending.path); err != nil {
 			return &ExitCodeError{Code: ExitError, Err: err}
 		}
 		publishedIsolationReport = pending

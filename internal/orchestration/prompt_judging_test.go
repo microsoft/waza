@@ -530,3 +530,58 @@ func TestEvidenceRunnerCacheBypassCoversTaskAndEvalGraders(t *testing.T) {
 		})
 	}
 }
+
+func TestEvidenceRunnerRecordsBundleWhenGradersAreSkipped(t *testing.T) {
+	for _, withFiles := range []bool{false, true} {
+		t.Run(fmt.Sprintf("files=%t", withFiles), func(t *testing.T) {
+			if withFiles && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+				t.Skip("secure selected-file capture requires Linux/macOS")
+			}
+			runner, _ := evidenceRunner(t)
+			if !withFiles {
+				runner.cfg.Spec().Graders = []models.GraderConfig{evidenceConfig("judge")}
+			}
+			WithSkipGraders()(runner)
+			runner.evidenceExecutor = scriptedEvidenceJudge(func(*execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+				t.Fatal("skipped grading must not start a judge")
+				return nil, nil
+			})
+			task := &models.TestCase{TestID: "task", DisplayName: "Skipped", Stimulus: models.TaskStimulus{Message: "Write the files"}}
+			run := runner.executeAttempt(t.Context(), task, 1, 1)
+			require.Equal(t, models.StatusSkipped, run.Status, run.ErrorMsg)
+			require.Empty(t, run.Validations)
+			require.Empty(t, run.PromptJudging)
+			require.NotNil(t, run.JudgeEvidence, "a later waza grade needs the frozen bundle")
+			require.NoError(t, judgeevidence.Verify(run.JudgeEvidence, run.JudgeEvidence.Origin))
+			files := *run.JudgeEvidence.Files.Items
+			if !withFiles {
+				require.Empty(t, files)
+				return
+			}
+			require.Len(t, files, 2)
+			require.Equal(t, "a.txt ACTOR_FILE_CANARY", files[0].Content)
+		})
+	}
+}
+
+func TestEvidenceRunnerGraderErrorKeepsSkillInvocations(t *testing.T) {
+	runner, client := evidenceRunner(t)
+	runner.cfg.Spec().Graders = []models.GraderConfig{evidenceConfig("judge")}
+	client.Send = func(_ *copilot.CreateSessionOptions, options copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+		return []copilot.SessionEvent{
+			{Data: &copilot.UserMessageData{Content: options.Prompt}},
+			{Data: &copilot.SkillInvokedData{Name: "recorded-skill", Path: "/skills/recorded-skill/SKILL.md"}},
+			{Data: &copilot.AssistantMessageData{Content: "Done"}},
+		}, nil
+	}
+	runner.evidenceExecutor = scriptedEvidenceJudge(func(*execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+		return nil, errors.New("judge unavailable")
+	})
+	task := &models.TestCase{TestID: "task", DisplayName: "Grader error", Stimulus: models.TaskStimulus{Message: "Use the skill"}}
+	run := runner.executeAttempt(t.Context(), task, 1, 1)
+	require.Equal(t, models.StatusError, run.Status)
+	require.Contains(t, run.ErrorMsg, "running graders")
+	require.Empty(t, run.Validations)
+	require.Equal(t, []models.SkillInvocation{{Name: "recorded-skill", Path: "/skills/recorded-skill/SKILL.md"}}, run.SkillInvocations,
+		"regrading needs the execution facts of a run whose grader errored")
+}

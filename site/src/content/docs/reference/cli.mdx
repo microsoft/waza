@@ -1084,6 +1084,8 @@ waza gate --baseline baseline.json --current results.json [flags]
 | `--golden-must-pass` | `true` | If `true`, any failing task marked `golden: true` causes a golden failure (exit 2). |
 | `--on-new-tasks` | `allow` | Policy when current has tasks not in baseline: `allow`, `warn`, `fail`. |
 | `--on-removed-tasks` | `warn` | Policy when baseline has tasks not in current: `allow`, `warn`, `fail`. |
+| `--on-task-regression` | `allow` | Policy when a task passed in the baseline and did not pass in current: `allow`, `warn`, `fail`. Regressed tasks are listed under every policy. |
+| `--on-incomparable` | `warn` | Policy when `eval_name`, `skill`, `model_id` or `runs_per_test` differ between the two files: `allow` (skip the check), `warn`, `fail`. |
 | `--format` | `human` | Output format: `human`, `json`, `markdown`, `github-actions`. |
 | `--release-policy` | _(off)_ | Explicit independently versioned fixed-design policy assessment; selected nonpass exits `1`. |
 | `--collection-dir` | _(unset)_ | New paired collection, required with `--release-policy`; no historical adoption or resume. |
@@ -1117,9 +1119,68 @@ paid validation is selected; old executables reject new command/unknown flags.
 | Code | Meaning |
 |------|---------|
 | `0` | Pass — within thresholds and policies. |
-| `1` | Regression — success rate dropped beyond `--max-regression-pct`, or a task-set policy with `fail` triggered. |
+| `1` | Regression — success rate dropped beyond `--max-regression-pct`, or a task-set, `--on-task-regression` or `--on-incomparable` policy set to `fail` triggered. The JSON `outcome` is `regression`, `task_regression` or `incomparable`. |
 | `2` | Golden failure — at least one task marked `golden: true` did not pass in `--current`. Takes precedence over regression. |
 | `3` | Config error — invalid flags, missing files, or unparseable JSON. |
+
+When several conditions apply, the outcome follows this order: golden failure,
+incomparable (with `--on-incomparable fail`), aggregate regression, task
+regression (with `--on-task-regression fail`), then task-set `fail` policies.
+
+### Per-task regressions
+
+A task regresses when it is present in both files, its baseline status is
+`passed`, and its current status is anything else (`failed`, `error` or
+`skipped`). The gate uses task status, including when `trials_per_task` is
+greater than 1; score changes on a task that still passes are not reported.
+Tasks present in only one file follow `--on-new-tasks` and
+`--on-removed-tasks` and are not reported as regressions.
+
+Regressed tasks appear in every format, even under the default `allow` policy,
+so a pass/fail swap that leaves the aggregate pass rate unchanged is still
+visible:
+
+- **human** and **markdown** list each task with both statuses.
+- **json** adds `task_regressions`, an array of `test_id`, `display_name`,
+  `golden` (when set), `baseline_status` and `current_status`. The field is
+  omitted when there are no regressions. `on_task_regression` is included only
+  when the policy is `warn` or `fail`.
+- **github-actions** emits one annotation per task: `::notice` under `allow`,
+  `::warning` under `warn` and `::error` under `fail`.
+
+With `--on-task-regression fail`, any regression exits `1` with outcome
+`task_regression`. A golden task that regresses is listed here as well, and the
+golden failure (exit `2`) still takes precedence.
+
+### Comparability
+
+The gate checks that the two files describe the same evaluation by comparing
+`eval_name`, `skill`, `config.model_id` and `config.runs_per_test`. Each field
+is a `match`, a `mismatch`, or `unavailable` when either file did not record
+it. Older results may lack a value, or record an empty name or model, or zero
+trials; these are unavailable, never treated as a match or a mismatch. A
+recorded empty `skill` is a real value. The model is compared as recorded in
+the results. If both runs used a dynamic selection such as `auto`, the gate
+cannot tell whether the resolved models were the same.
+
+| `--on-incomparable` | Behavior |
+|---|---|
+| `allow` | Skip the check. Output is the same as before the check existed. |
+| `warn` (default) | Report each mismatched field as a warning; the exit code is unchanged. |
+| `fail` | Report each mismatched field as an error and exit `1` with outcome `incomparable`. |
+
+Under `warn` and `fail`, JSON adds `on_incomparable` and a `comparability`
+object. Its `status` is `comparable` when every field matches, `incomparable`
+when any field differs, and `unverified` when nothing differs but at least one
+field is unavailable. Each entry in `fields` holds `field`, `baseline`,
+`current` and `status`; an unavailable side is omitted. Human and markdown
+output list the fields that do not match, and github-actions adds a
+`::notice` for each unavailable field. When every field matches, only the JSON
+output changes.
+
+Renaming an eval or switching models between baseline and candidate can be
+intentional. Keep the default `warn`, or pass `--on-incomparable allow` for
+that comparison.
 
 ### Golden tasks
 
@@ -1146,6 +1207,11 @@ waza gate --baseline baseline.json --current results.json
 # Allow up to 5 percentage-point drop, fail on new tasks
 waza gate --baseline baseline.json --current results.json \
   --max-regression-pct 5 --on-new-tasks fail
+
+# Fail on any task that regressed from passed, and on mismatched eval,
+# skill, model or trial count
+waza gate --baseline baseline.json --current results.json \
+  --on-task-regression fail --on-incomparable fail
 
 # Emit GitHub Actions annotations + step summary
 waza gate --baseline baseline.json --current results.json \
@@ -2887,6 +2953,8 @@ A newer version of waza is available: v0.24.0 → v0.28.0. Run: curl -fsSL ... |
 | `WAZA_CACHE` | Cache directory (default: `.waza-cache`) |
 | `WAZA_NO_UPDATE_CHECK` | Set to `1` to disable automatic version check |
 | `WAZA_TELEMETRY_OPTOUT` | Set to `1` or `true` to disable product usage telemetry |
+| `WAZA_EVIDENCE_JUDGE_CLI` | Set to `embedded` so `evidence_context` judges use Waza's embedded runtime and ignore `COPILOT_CLI_PATH`, letting the actor keep a pinned CLI. `embedded` is the only accepted value. |
+| `COPILOT_GH_HOST` / `GH_HOST` | GitHub host for a hosted token. Also passed to `evidence_context` judges, so GitHub Enterprise Cloud tokens work. |
 
 OpenTelemetry export is configured with the `waza run --otel-*` flags. v0.38.0 does not read `WAZA_OTEL_*` environment variables.
 

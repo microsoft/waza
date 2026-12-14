@@ -148,7 +148,7 @@ function applicability(paths) {
       'web/e2e/screenshots.spec.ts', 'web/e2e/release-screenshots.spec.ts', 'web/e2e/release-media.spec.ts',
       '.squad/model-policy.md', 'DEMO-SCRIPT.md', 'LICENSE', 'meet-the-squad.md',
       'internal/interop/testdata/agentv/PROVENANCE.md', 'internal/runnercompat/testdata/eval-1.4.yaml',
-      'internal/runnercompat/testdata/task.yaml'),
+      'internal/runnercompat/testdata/task.yaml', 'skills/waza-talk/scripts/install-cracktro.mjs'),
     examples: all || backend || modules || matches('site', 'docs', 'examples/interop', 'examples/runner/unit.json', 'README.md', 'registry.json', 'Makefile', 'web'),
     assurance: all || backend || modules || matches('web', 'scripts', 'docs/graders', 'examples', 'testdata/frozen-assurance-readers', '.gitattributes'),
     container: all || backend || modules || paths.some((file) => /^[^/]+\.go$/.test(file)) ||

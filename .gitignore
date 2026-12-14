@@ -116,6 +116,9 @@ actionlint
 # Web UI build artifacts (hashed bundles only; stub index.html is tracked)
 web/dist/assets/
 
+# Cracktro talk engine installed by skills/waza-talk/scripts/install-cracktro.mjs
+.agents/skills/cracktro/
+
 # Playwright test artifacts
 web/playwright-report/
 web/test-results/
