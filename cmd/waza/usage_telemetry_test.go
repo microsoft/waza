@@ -293,6 +293,37 @@ func TestUsageTelemetry_ClassifiedCommandErrorKeepsOutputAndExit(t *testing.T) {
 	assert.NotContains(t, string(body), "secret")
 }
 
+// With the shipped error gate, classification appears only on a typed failure
+// that usage telemetry would already send: never on success, and nothing at
+// all when the user opts out.
+func TestUsageTelemetry_ShippedErrorFieldsOnlyOnConsentedFailure(t *testing.T) {
+	isolateUsageTelemetry(t)
+	collector := newUsageCollector(t)
+	passing := createTestSpec(t, "mock")
+	failing := []string{"--no-update-check", "aggregate", "--store", filepath.Join(t.TempDir(), "store"), "digest"}
+	t.Cleanup(usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false))
+
+	invokeCLI(t, append([]string{"--no-telemetry"}, failing...)...)
+	assert.Empty(t, collector.take(), "opt-out sends nothing, including error fields")
+	t.Setenv(usagetelemetry.OptOutEnv, "")
+
+	invokeCLI(t, "--no-update-check", "run", passing)
+	success := collector.take()
+	require.NotEmpty(t, success)
+	for _, event := range success {
+		assert.Equal(t, "1.0", event["schema_version"])
+		for _, field := range []string{"taxonomy_version", "error_code", "error_stage"} {
+			assert.NotContains(t, event, field)
+		}
+	}
+
+	invokeCLI(t, failing...)
+	failed := collector.take()
+	require.Len(t, failed, 1)
+	assert.Equal(t, "1.2", failed[0]["schema_version"])
+	assert.Equal(t, "aggregate_invalid_input", failed[0]["error_code"])
+}
+
 func TestUsageTelemetry_CommandOutcome(t *testing.T) {
 	assert.Equal(t, usagetelemetry.CommandSuccess, commandOutcome(nil, ExitSuccess, true))
 	assert.Equal(t, usagetelemetry.CommandCancelled, commandOutcome(context.Canceled, ExitError, true))

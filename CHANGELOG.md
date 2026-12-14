@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   report markers and never write unless the workflow's cutover variable is
   exactly `true`; the only permitted repository side effect is one issue
   creation.
+- **Usage error classification** - Failed `waza aggregate`, `waza isolation
+  preflight` and live `waza runner run` events now carry a typed
+  `error_code` and `error_stage` from the closed taxonomy 1.0, as usage
+  schema 1.2 (#1256). Only typed errors are classified; no error text, paths,
+  arguments or identifiers are sent, and unknown causes keep the 1.0 event.
+  Consent, opt-out, offline and CI behavior are unchanged, and successful,
+  canceled, mock and CI events never carry error fields.
 - Add the `waza-talk` skill for interactive talk decks on the pinned
   `githubnext/cracktro` v0.2.0 engine, with a pinned installer and a scope
   intake that turns audience, length, goal and bands into a slide plan before
