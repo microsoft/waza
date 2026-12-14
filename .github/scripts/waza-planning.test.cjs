@@ -16,7 +16,7 @@ const issue = (number, tags = [], extra = {}) => ({ number, title: `Issue ${numb
 const bot = { login: 'github-actions[bot]' };
 const context = (eventName, payload) => ({ repo: { owner: 'microsoft', repo: 'waza' }, actor: 'spboyer', runId: 7, eventName, payload });
 
-function fake({ issues, history = [], approvals = [], repoLabels = [], events = [], milestones = [] }) {
+function fake({ issues, history = [], approvals = [], repoLabels = [], events = [], milestones = [], published = [] }) {
   const writes = [];
   const get = n => issues.find(item => item.number === n);
   const log = (verb, data) => writes.push([verb, data]);
@@ -24,6 +24,7 @@ function fake({ issues, history = [], approvals = [], repoLabels = [], events = 
     paginate: (fn, input) => fn(input),
     request: async () => ({ data: approvals }),
     rest: {
+      repos: { listReleases: async () => published },
       actions: {
         createWorkflowDispatch: async data => log('dispatch', data),
         getWorkflowRun: async () => ({ data: { run_started_at: '2026-12-10T23:00:00Z' } }),
@@ -734,6 +735,10 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   await planRelease(disputed.github, run, fullPlan([], { keep: [1267, 1300], closures: [{ number: 1270, evidence: 'Finding disputed.' }] }), true);
   const held = disputed.issues.find(i => i.number === 1270);
   assert(!held.milestone && held.labels.some(label => label.name === 'release:backlog'), 'a disputed gating issue stays a closure candidate');
+  const shipped = fake({ milestones: milestones(), published: [{ tag_name: 'v0.42.6', draft: false }, { tag_name: 'v0.42.7', draft: true }],
+    repoLabels: [...plannerLabels(), ...names(['priority:p2'])], issues: [botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'ci-cd', 'release:backlog'])] });
+  await planRelease(shipped.github, run, fullPlan([], { keep: [1267], releases: [{ version: 'v0.42.7', summary: 'Next.' }] }), true);
+  assert.equal(shipped.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.7', 'published v0.42.6 is not a target; a draft does not count');
 
   const t = fake({ repoLabels: [...plannerLabels(), ...names(['squad:virgil', 'priority:p2'])], issues: [
     botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'release:backlog', 'priority:p2'], { title: '[go-fan] Go dependency review' })] });

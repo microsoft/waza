@@ -110,7 +110,12 @@ evidence; do not mark duplicates or declare reports already fixed.
 Do not propose priority, release, milestones, readiness, or assignments.
 A workflow gating issue (created by a review workflow, with a
 `gh-aw-workflow-id:` marker that the workflow's `skip-if-match` names) is in
-intake scope. Classify it as usual and do not recommend `release:backlog`.
+intake scope, but these issues are created with the workflow's
+`GITHUB_TOKEN`, so their `opened` events do not start this workflow. The
+scheduled planner sweep is the reliable intake for them, including issues
+that are already open; this path applies only when triage is dispatched
+manually or a person opens such an issue. Classify it as usual and do not
+recommend `release:backlog`.
 The safe job raises it to at least `priority:p1`, removes `release:backlog`
 and `priority:p2`, and dispatches a focused planner run, which schedules it
 in the earliest open release milestone with `agent:ready`.

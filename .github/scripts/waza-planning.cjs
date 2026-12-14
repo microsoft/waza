@@ -387,7 +387,10 @@ async function planRelease(github, context, proposal, enabled) {
   const gatingIds = gatingWorkflowIds();
   const gating = new Map([...byIssue.values()].map(issue => [issue.number, gatingWorkflow(issue, gatingIds)]).filter(([, id]) => id));
   const closing = new Set(plan.closures.map(closure => closure.number));
-  const earliest = [...releases.values()].filter(m => m.state === 'open' && VERSION.test(m.title))
+  // A milestone left open after its release was published is not a scheduling target.
+  const published = new Set((await github.paginate(github.rest.repos.listReleases, { ...REPO, per_page: 100 }))
+    .filter(release => !release.draft).map(release => release.tag_name));
+  const earliest = [...releases.values()].filter(m => m.state === 'open' && VERSION.test(m.title) && !published.has(m.title))
     .map(m => m.title).sort(versionOrder)[0] ?? null;
   for (const item of plan.issues) {
     const workflow = gating.get(item.number);

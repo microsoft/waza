@@ -172,8 +172,11 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    whose body carries a `gh-aw-workflow-id:` marker named in that workflow's
    `skip-if-match` (go-fan, typist, functional-pragmatist,
    repository-quality-reviewer). It blocks the workflow's next run while
-   open, so never propose `backlog` for it. Leave it in `keep`: the safe job
-   moves it to the earliest open release milestone with at least `p1` and
+   open, so never propose `backlog` for it. Every sweep applies this to all
+   open gating issues; it is their reliable intake, because the review
+   workflows open them with `GITHUB_TOKEN` and that does not start triage.
+   Leave it in `keep`: the safe job moves it to the earliest open release
+   milestone without a published release, with at least `p1` and
    `agent:ready`, and lists it under "Workflow gating issues". If its finding
    is disputed or obsolete, propose it in `closures` instead.
 3. Propose `agent:ready` only with verified scope and acceptance criteria,
