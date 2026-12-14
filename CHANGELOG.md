@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generate matching README and site registry guidance with the published
   extension registry entry, so release sync commits pass documentation checks
   without a manual follow-up.
+- Configure one weekly Dependabot `waza-dependencies` rollup across Go, npm, and
+  GitHub Actions while retaining separate security updates and the GitHub
+  Actions cooldown.
 - Remove the retired documentation chat assistant, its public/private transport,
   knowledge fingerprinting, tests, workflow wiring, and release configuration.
   The existing documentation-assistant URL now explains how agents consume the
@@ -53,6 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Update `github.com/Azure/azure-sdk-for-go/sdk/azcore` to v1.24.1 so Azure
+  provider errors with deeply nested JSON bodies no longer allocate
+  quadratically when Waza formats them (#1267). The update also selects
+  `sdk/internal` v1.13.1, `golang-jwt/jwt/v5` v5.4.0 and `golang.org/x/crypto`
+  v0.60.0.
 - Run replay events now send `totalTasks: 0` for a run with no stored tasks, so
   Dashboard Lab shows `0 / 0` instead of `Unavailable` (#1266).
 - The dashboard rate table now prices Claude Opus 4.5 through 4.8 at $5/$25 per
@@ -60,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Opus 4.0/4.1 rates.
 - `waza replay` and `waza replay --bisect` no longer start the automatic update
   check, so both stay offline as documented. (#1269)
+- Recommendation reasons now report the winning outcome's aggregate score and
+  pass rate when several outcomes share a model ID; previously the first outcome
+  with that ID was quoted (#1270).
 
 ## [0.42.5] - 2026-12-10
 

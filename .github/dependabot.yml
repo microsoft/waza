@@ -1,38 +1,41 @@
+# See docs/CI-CD-GUIDE.md. One weekly rollup is shared; security PRs remain separate.
 version: 2
+
+multi-ecosystem-groups:
+  waza-dependencies:
+    schedule:
+      interval: "weekly"
+      day: "monday"
+
 updates:
   - package-ecosystem: "gomod"
     directory: "/"
-    schedule:
-      interval: "weekly"
-    labels:
-      - "dependencies"
+    labels: ["dependencies"]
+    patterns: ["*"]
+    multi-ecosystem-group: "waza-dependencies"
 
   - package-ecosystem: "gomod"
     directory: "/.adc-sdk"
-    schedule:
-      interval: "weekly"
-    labels:
-      - "dependencies"
+    labels: ["dependencies"]
+    patterns: ["*"]
+    multi-ecosystem-group: "waza-dependencies"
 
   - package-ecosystem: "npm"
     directory: "/site"
-    schedule:
-      interval: "weekly"
-    labels:
-      - "dependencies"
+    labels: ["dependencies"]
+    patterns: ["*"]
+    multi-ecosystem-group: "waza-dependencies"
 
   - package-ecosystem: "npm"
     directory: "/web"
-    schedule:
-      interval: "weekly"
-    labels:
-      - "dependencies"
+    labels: ["dependencies"]
+    patterns: ["*"]
+    multi-ecosystem-group: "waza-dependencies"
 
   - package-ecosystem: "github-actions"
     directory: "/"
-    schedule:
-      interval: "weekly"
-    labels:
-      - "dependencies"
+    labels: ["dependencies"]
+    patterns: ["*"]
+    multi-ecosystem-group: "waza-dependencies"
     cooldown:
       default-days: 7
