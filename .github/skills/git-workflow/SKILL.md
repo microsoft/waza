@@ -24,6 +24,8 @@ another branch inside an app-managed session, or assume an upstream Squad
   references from tracking-only links.
 - Waza main is squash-only. Refresh pushed history by merging the current base,
   never rebasing or force-pushing it. Preserve required checks and approvals.
+- [Stack only real dependencies on verified pushed parents.](../../../docs/CI-CD-GUIDE.md#merge-lane-and-stacked-prs)
+  Independent PRs remain independent; refresh and merge only through an admitted merge lane.
 - For `.squad/` writes, use the `coordinator-source-of-truth` skill's per-file
   ownership rules; not all state is append-only, and merge drivers do not prove
   semantic consistency.

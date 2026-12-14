@@ -148,6 +148,8 @@ test('actual API/model/schema and container paths select production consumers; u
     '.github/pr-feedback-taxonomy.json',
     '.github/scripts/pr-feedback-reflection.cjs',
     '.github/scripts/pr-feedback-reflection.test.cjs',
+    '.github/scripts/merge-lane.cjs',
+    '.github/scripts/merge-lane.test.cjs',
     '.github/scripts/regression_proof.sh',
     '.github/scripts/regression_proof_test.sh',
   ]) {

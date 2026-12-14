@@ -305,6 +305,87 @@ not in exported layers, so the Docker build verifies that `/go/pkg/mod`,
 `TestDockerRuntimeCacheProbe` check these inputs. The one-off #836 cache measurement harness was removed once #836
 merged; its evidence stays on that PR (run 43475352771).
 
+## Merge lane and stacked PRs
+
+The read-only merge-lane gate stops repeated rebase and retest loops when strict
+required checks make `BEHIND` branches ineligible. A worker may own one admitted
+pull request per repository. Persist the immutable attempt in the SQL
+`merge_lane` table with `repo` as the primary key and columns `repo`, `pr`,
+`head_sha`, `base_sha`, `epoch`, and `owner_session_id`. An `epoch` identifies
+the current lane claim; a newer worker must not infer ownership from a previous
+claim. Refresh is bounded to two cycles. If release work intervenes or the
+owner stops reporting progress, release or report the stall instead of taking
+the lane implicitly. Do not eagerly synchronize a `BEHIND` branch: first read
+the lane and decide whether that repository is unoccupied, owned by the worker,
+or occupied by another pull request.
+
+The worker uses:
+
+```text
+node .github/scripts/merge-lane.cjs evaluate --repo OWNER/NAME --pr N --epoch E \
+  [--lane-pr P|none] [--expected-head SHA] [--expected-base SHA] \
+  [--reviewed-head SHA] [--review-evidence URL] \
+  [--refreshes-used K] [--max-refreshes 2] [--hold-label LABEL]...
+node .github/scripts/merge-lane.cjs stack --repo OWNER/NAME --pr N \
+  [--parent-head SHA] [--parent-pr P] [--retarget-from SHA]
+```
+
+`admit`, `refresh`, `merge-ready`, `merged` (when the base parent matches), and
+`stack ok` are actionable with exit 0. `wait`, `wait-for-lane`, `blocked`,
+`stale`, `merged-base-moved`, and stack violations exit 2. Unreadable evidence
+exits 1. A wait for an occupied lane takes precedence over `BEHIND`; the
+worker must not refresh another pull request's work. Decisions are reconciled
+by rereading GitHub state, not by trusting a cached command result. The command
+replaces no worker state, never mutates GitHub, and treats missing required
+status rules, checks, reviews, ancestry, or branch data as unavailable.
+
+An independent review of an older head (`--reviewed-head`) still covers the
+current head only when the current head descends from it and the pull request's
+own change set is identical: per file, the status and the exact patch, including
+hunk positions, must match. A lane refresh that only merges base history into
+files the pull request does not touch therefore keeps the review valid. Any
+other difference needs a new review, including conflict resolution, base
+changes to a file the pull request edits, or a patch GitHub cannot show (such
+as a binary file).
+
+```mermaid
+flowchart TD
+  Read[Read PR, rules and lane] --> Owned{Lane owner?}
+  Owned -->|other PR| Wait[Wait for lane]
+  Owned -->|none| Admit[Admit]
+  Owned -->|this worker| Gates{Gates satisfied?}
+  Gates -->|blocked or pending| Stop[Block, wait or report stall]
+  Gates -->|strict and behind| Budget{Refresh budget left?}
+  Budget -->|yes| Refresh[Merge current base]
+  Budget -->|no| Stale[Stale and release lane]
+  Gates -->|ready| Merge[Merge ready]
+```
+
+Only a verified native stack may target pushed parent branches. The
+`stack` command walks same-repository open pull requests whose `head.ref`
+matches the child's base, requires a unique parent, and rejects orphaned,
+ambiguous, moved, cyclic, or excessive chains. Parent PRs land bottom-up.
+After landing, post-retarget validation (`--retarget-from` with the required
+`--parent-pr`) confirms that the parent landed on the default branch, and that
+the new default-base diff matches the pre-retarget child diff patch for patch.
+Any difference, such as reintroduced parent hunks or upstream edits to a file
+the child also changes, is reported as `retarget-diff-mismatch` and fails
+closed until someone re-reviews it. A fork or cross-repo
+dependency is dependency-only evidence, not a permission to merge or retarget
+that repository's parent. Independent pull requests stay independent.
+
+These controls add no bypass: branch protections, required checks, approvals,
+and conflict checks remain unchanged. Workers never force push, mutate
+protections, or land unreviewed parent commits. A standing-authorized admin
+squash merge is permitted only after `merge-ready`, which has already verified
+the strict up-to-date base, every rules-derived required check on the exact
+head, resolved threads and independent review evidence. It must pass
+`--match-head-commit <matchHeadCommit>`, so it never substitutes for a gate the
+evaluator reports. A post-merge `evaluate` with `--expected-base` reports
+`merged-base-moved` if the base advanced during the merge. Retargeted stacked
+children revalidate their final head through the native workflow before any
+landing decision.
+
 ## Waza agentic planning
 
 Waza Issue Intake Triage and Waza Release Planner use Copilot with

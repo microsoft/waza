@@ -1,0 +1,566 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const path = require('node:path');
+const test = require('node:test');
+const {
+  decide,
+  main,
+  requiredContexts,
+  reviewCover,
+  summarizeChecks,
+} = require('./merge-lane.cjs');
+
+const SHA = {
+  a: 'a'.repeat(40),
+  b: 'b'.repeat(40),
+  c: 'c'.repeat(40),
+  d: 'd'.repeat(40),
+  e: 'e'.repeat(40),
+};
+
+function readOnlyGh(routes) {
+  const calls = [];
+  const runGh = (args) => {
+    calls.push([...args]);
+    assert.equal(args.includes('-X') || args.includes('--method'), false, args.join(' '));
+    assert.equal(args.some((arg) => arg === 'merge'), false, args.join(' '));
+    if (args[1] !== 'graphql') {
+      assert.equal(args.includes('-f') || args.includes('-F'), false, args.join(' '));
+    }
+    const endpoint = args.find((arg) => typeof arg === 'string' && arg.startsWith('repos/'));
+    const key = args[1] === 'graphql' ? 'graphql' : endpoint
+      ?.replace(/&per_page=100$/, '')
+      .replace(/\?per_page=100$/, '');
+    let value = routes[key];
+    if (typeof value === 'function') value = value(args);
+    if (value === undefined) throw new Error(`unhandled gh call: ${args.join(' ')}`);
+    return { status: 0, stdout: JSON.stringify(value), stderr: '' };
+  };
+  return { calls, runGh };
+}
+
+function baseEvidence(overrides = {}) {
+  return {
+    pr: 1328,
+    merged: false,
+    closed: false,
+    draft: false,
+    defaultBranch: 'main',
+    baseRef: 'main',
+    baseSha: SHA.a,
+    head: SHA.b,
+    behindBy: 0,
+    strict: true,
+    required: [{ context: 'build', state: 'success' }],
+    unresolvedThreads: 0,
+    reviewDecision: 'APPROVED',
+    labels: [],
+    mergeable: true,
+    mergeableState: 'clean',
+    crossRepoHead: false,
+    reviewCoversHead: true,
+    baseMoved: false,
+    ...overrides,
+  };
+}
+
+function ownLane(overrides = {}) {
+  return {
+    epoch: 2,
+    lanePr: 1328,
+    expectedHead: SHA.b,
+    expectedBase: SHA.a,
+    reviewedHead: SHA.b,
+    refreshesUsed: 0,
+    maxRefreshes: 2,
+    ...overrides,
+  };
+}
+
+test('required contexts and strict come from branch rules', () => {
+  const rules = [{
+    type: 'required_status_checks',
+    parameters: {
+      strict_required_status_checks_policy: true,
+      required_status_checks: [{ context: 'build' }, { context: 'test' }],
+    },
+  }];
+  assert.deepEqual(requiredContexts(rules), ['build', 'test']);
+  assert.throws(() => requiredContexts({}), /required_status_checks/);
+  assert.throws(() => requiredContexts({ required_status_checks: { strict: true, contexts: [] } }),
+    /no required contexts/);
+});
+
+test('summarizeChecks uses latest results and treats skipped as unsatisfied', () => {
+  const runs = [
+    { id: 1, name: 'build', status: 'completed', conclusion: 'success', completed_at: '2026-01-01T00:00:00Z' },
+    { id: 2, name: 'build', status: 'completed', conclusion: 'skipped', completed_at: '2026-01-02T00:00:00Z' },
+    { id: 3, name: 'check', status: 'queued', conclusion: null, started_at: '2026-01-03T00:00:00Z' },
+  ];
+  assert.deepEqual(summarizeChecks(['build', 'check', 'missing'], runs, []), [
+    { context: 'build', state: 'failed' },
+    { context: 'check', state: 'pending' },
+    { context: 'missing', state: 'missing' },
+  ]);
+});
+
+test('summarizeChecks does not let a status mask a failed check run', () => {
+  const runs = [{
+    id: 1,
+    name: 'build',
+    status: 'completed',
+    conclusion: 'failure',
+    completed_at: '2026-01-01T00:00:00Z',
+  }];
+  const statuses = [{
+    id: 2,
+    context: 'build',
+    state: 'success',
+    updated_at: '2026-01-02T00:00:00Z',
+  }];
+  assert.deepEqual(summarizeChecks(['build'], runs, statuses), [
+    { context: 'build', state: 'failed' },
+  ]);
+});
+
+test('decide reconciles merged parents and closed/draft PRs', () => {
+  const merged = baseEvidence({ merged: true, mergeCommit: SHA.c, parent0: SHA.a });
+  assert.equal(decide(merged, ownLane()).decision, 'merged');
+  assert.equal(decide({ ...merged, parent0: SHA.d }, ownLane()).decision, 'merged-base-moved');
+  assert.equal(decide(baseEvidence({ closed: true }), ownLane()).reason, 'closed-unmerged');
+  assert.equal(decide(baseEvidence({ draft: true }), ownLane()).reason, 'draft');
+});
+
+test('decide blocks stacked and fork heads before lane contention', () => {
+  assert.equal(decide(baseEvidence({ baseRef: 'feature' }), ownLane()).reason, 'stacked-not-root');
+  assert.equal(decide(baseEvidence({ crossRepoHead: true }), ownLane()).reason, 'fork-head');
+});
+
+test('occupied lane waits even when behind', () => {
+  const output = decide(baseEvidence({ behindBy: 8 }), ownLane({ lanePr: 999 }));
+  assert.equal(output.decision, 'wait-for-lane');
+  assert.equal(output.reason, 'lane-occupied');
+});
+
+test('common blockers precede admission and lane ownership', () => {
+  assert.equal(decide(baseEvidence({ labels: ['hold'] }), { lanePr: null, epoch: 2 }).reason, 'hold-label');
+  assert.equal(decide(baseEvidence({ required: [{ context: 'build', state: 'failed' }] }),
+    { lanePr: null, epoch: 2 }).reason, 'required-check-failed');
+  assert.equal(decide(baseEvidence({ mergeable: false, mergeableState: 'dirty' }),
+    { lanePr: null, epoch: 2 }).reason, 'merge-conflict');
+  assert.equal(decide(baseEvidence({ mergeable: null, mergeableState: 'unknown' }),
+    { lanePr: null, epoch: 2 }).reason, 'mergeability-unknown');
+  assert.equal(decide(baseEvidence({ unresolvedThreads: 1 }), { lanePr: null, epoch: 2 })
+    .reason, 'unresolved-review-threads');
+  assert.equal(decide(baseEvidence(), { lanePr: null, epoch: 2 }).decision, 'admit');
+});
+
+test('own lane requires stable expected head and base', () => {
+  assert.throws(() => decide(baseEvidence(), { lanePr: 1328, epoch: 2 }), /expected-head and --expected-base/);
+  const output = decide(baseEvidence(), ownLane({ expectedHead: SHA.c }));
+  assert.equal(output.decision, 'stale');
+  assert.equal(output.reason, 'head-moved');
+});
+
+function change(filename, patch, status = 'modified') {
+  return { filename, status, patch };
+}
+
+test('review coverage accepts base-only refreshes and rejects changed PR content', () => {
+  const ahead = { status: 'ahead' };
+  const reviewed = { files: [change('a.go', '@@ -1,2 +1,3 @@\n x\n+y')] };
+  const same = { files: [change('a.go', '@@ -1,2 +1,3 @@\n x\n+y')] };
+  const shifted = { files: [change('a.go', '@@ -10,2 +10,3 @@\n x\n+y')] };
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: same }), true);
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: shifted }), false);
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed,
+    current: { files: [change('a.go', '@@ -1,2 +1,3 @@\n x\n+z')] } }), false);
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed,
+    current: { files: [...same.files, change('b.go', '@@ -0,0 +1 @@\n+n', 'added')] } }), false);
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: { status: 'diverged' }, reviewed, current: same }), false);
+  const binary = { files: [{ filename: 'bin', status: 'modified' }] };
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed: binary, current: binary }), false);
+  assert.equal(reviewCover(SHA.b, SHA.b, {}), true);
+  assert.equal(decide(baseEvidence(), ownLane()).decision, 'merge-ready');
+  const covered = { ...baseEvidence(), reviewCoversHead: true };
+  assert.equal(decide(covered, ownLane({ reviewedHead: SHA.d })).decision, 'merge-ready');
+  assert.equal(decide(baseEvidence({ reviewCoversHead: false }), ownLane()).reason, 'review-stale');
+});
+
+test('review evidence is required unless reviewDecision is APPROVED', () => {
+  const evidence = baseEvidence({ reviewDecision: 'COMMENTED' });
+  assert.equal(decide(evidence, ownLane()).reason, 'review-evidence-missing');
+  assert.equal(decide(evidence, ownLane({ reviewEvidence: 'https://example.test/review' }))
+    .decision, 'merge-ready');
+});
+
+test('strict base lag refreshes through budget then becomes stale', () => {
+  const evidence = baseEvidence({ behindBy: 3, baseMoved: true });
+  const refresh = decide(evidence, ownLane({ refreshesUsed: 1 }));
+  assert.equal(refresh.decision, 'refresh');
+  assert.equal(refresh.expectedHeadSha, SHA.b);
+  const stale = decide(evidence, ownLane({ refreshesUsed: 2 }));
+  assert.equal(stale.decision, 'stale');
+  assert.equal(stale.reason, 'refresh-budget-exhausted');
+});
+
+test('pending checks wait and satisfied checks become merge ready', () => {
+  const waiting = decide(baseEvidence({ required: [{ context: 'build', state: 'pending' }] }), ownLane());
+  assert.equal(waiting.decision, 'wait');
+  const ready = decide(baseEvidence({ baseMoved: true }), ownLane());
+  assert.equal(ready.decision, 'merge-ready');
+  assert.equal(ready.matchHeadCommit, SHA.b);
+  assert.equal(ready.baseMoved, true);
+});
+
+function evaluationRoutes(overrides = {}) {
+  const pr = {
+    number: 1328,
+    state: 'open',
+    draft: false,
+    merged: false,
+    head: { ref: 'lane', sha: SHA.b, repo: { full_name: 'microsoft/waza' } },
+    base: { ref: 'main', sha: SHA.a },
+    labels: [],
+    mergeable: true,
+    mergeable_state: 'clean',
+    ...overrides.pr,
+  };
+  return {
+    'repos/microsoft/waza': { default_branch: 'main' },
+    'repos/microsoft/waza/pulls/1328': pr,
+    'repos/microsoft/waza/rules/branches/main': [{
+      type: 'required_status_checks',
+      parameters: {
+        strict_required_status_checks_policy: true,
+        required_status_checks: [{ context: 'build' }],
+      },
+    }],
+    'repos/microsoft/waza/git/ref/heads/main': { object: { sha: overrides.baseSha || SHA.a } },
+    'repos/microsoft/waza/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb': {
+      behind_by: overrides.behindBy ?? 0, ahead_by: 2, status: 'ahead', commits: [],
+      files: [],
+    },
+    'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs': [{
+      check_runs: [{ id: 1, name: 'build', status: 'completed', conclusion: 'success' }],
+    }],
+    'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/status': { statuses: [] },
+    'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/statuses': [[]],
+    graphql: {
+      data: { repository: { pullRequest: {
+        reviewDecision: 'APPROVED',
+        reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+      } } },
+    },
+    ...overrides.routes,
+  };
+}
+
+test('evaluate derives required state, reads reviews, and returns refresh', async () => {
+  const fake = readOnlyGh(evaluationRoutes({ behindBy: 1 }));
+  const { output, exitCode } = await main([
+    'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2',
+    '--lane-pr', '1328', '--expected-head', SHA.b, '--expected-base', SHA.a,
+    '--reviewed-head', SHA.b, '--refreshes-used', '0',
+  ], { runGh: fake.runGh });
+  assert.equal(output.decision, 'refresh');
+  assert.equal(exitCode, 0);
+  assert.deepEqual(output.required, [{ context: 'build', state: 'success' }]);
+  assert.equal(fake.calls.some((args) => args[1] === 'graphql'), true);
+});
+
+test('evaluate enforces required app identity through main', async () => {
+  const rules = [{
+    type: 'required_status_checks',
+    parameters: {
+      strict_required_status_checks_policy: true,
+      required_status_checks: [{ context: 'build', integration_id: 7 }],
+    },
+  }];
+  const routes = evaluationRoutes({
+    routes: {
+      'repos/microsoft/waza/rules/branches/main': rules,
+      'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs': [{
+        check_runs: [
+          {
+            id: 1, name: 'build', app: { id: 7 }, status: 'completed',
+            conclusion: 'failure', completed_at: '2026-01-01T00:00:00Z',
+          },
+          {
+            id: 2, name: 'build', app: { id: 8 }, status: 'completed',
+            conclusion: 'success', completed_at: '2026-01-02T00:00:00Z',
+          },
+        ],
+      }],
+      'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/status': {
+        statuses: [{ id: 3, context: 'build', state: 'success', updated_at: '2026-01-03T00:00:00Z' }],
+      },
+    },
+  });
+  const failed = await main([
+    'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2', '--lane-pr', 'none',
+  ], { runGh: readOnlyGh(routes).runGh });
+  assert.equal(failed.output.reason, 'required-check-failed');
+  assert.deepEqual(failed.output.required, [{ context: 'build', state: 'failed' }]);
+  assert.equal(failed.exitCode, 2);
+
+  routes['repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs'] = [{
+    check_runs: [
+      {
+        id: 4, name: 'build', app: { id: 7 }, status: 'completed',
+        conclusion: 'success', completed_at: '2026-01-04T00:00:00Z',
+      },
+      {
+        id: 5, name: 'build', app: { id: 8 }, status: 'completed',
+        conclusion: 'failure', completed_at: '2026-01-05T00:00:00Z',
+      },
+    ],
+  }];
+  const satisfied = await main([
+    'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2', '--lane-pr', 'none',
+  ], { runGh: readOnlyGh(routes).runGh });
+  assert.equal(satisfied.output.decision, 'admit');
+  assert.deepEqual(satisfied.output.required, [{ context: 'build', state: 'success' }]);
+
+  routes['repos/microsoft/waza/rules/branches/main'] = [{
+    type: 'required_status_checks',
+    parameters: {
+      strict_required_status_checks_policy: true,
+      required_status_checks: [
+        { context: 'build', integration_id: 7 },
+        { context: 'build', integration_id: 8 },
+      ],
+    },
+  }];
+  const everyIdentity = await main([
+    'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2', '--lane-pr', 'none',
+  ], { runGh: readOnlyGh(routes).runGh });
+  assert.equal(everyIdentity.output.reason, 'required-check-failed');
+  assert.deepEqual(everyIdentity.output.required, [{ context: 'build', state: 'failed' }]);
+});
+
+test('evaluate does not let commit-status success mask a failed check run through main', async () => {
+  const routes = evaluationRoutes({
+    routes: {
+      'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs': [{
+        check_runs: [{
+          id: 1, name: 'build', status: 'completed', conclusion: 'failure',
+          completed_at: '2026-01-01T00:00:00Z',
+        }],
+      }],
+      'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/status': {
+        statuses: [{
+          id: 2, context: 'build', state: 'success', updated_at: '2026-01-02T00:00:00Z',
+        }],
+      },
+    },
+  });
+  const output = await main([
+    'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2', '--lane-pr', 'none',
+  ], { runGh: readOnlyGh(routes).runGh });
+  assert.equal(output.output.reason, 'required-check-failed');
+  assert.equal(output.exitCode, 2);
+});
+
+function pull(number, headRef, headSha, baseRef, repo = 'microsoft/waza') {
+  return { number, state: 'open', merged: false, head: { ref: headRef, sha: headSha, repo: { full_name: repo } },
+    base: { ref: baseRef } };
+}
+
+function stackRoutes(root, open = []) {
+  return {
+    'repos/microsoft/waza': { default_branch: 'main' },
+    [`repos/microsoft/waza/pulls/${root.number}`]: root,
+    'repos/microsoft/waza/pulls?state=open': [open],
+  };
+}
+
+test('stack walks a native chain and rejects moved parent heads', async () => {
+  const child = pull(2, 'child', SHA.b, 'parent');
+  const parent = pull(1, 'parent', SHA.a, 'main');
+  const fake = readOnlyGh(stackRoutes(child, [child, parent]));
+  const good = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-head', SHA.a],
+    { runGh: fake.runGh });
+  assert.equal(good.output.kind, 'native-stack');
+  assert.equal(good.output.ok, true);
+  const moved = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-head', SHA.c],
+    { runGh: fake.runGh });
+  assert.equal(moved.output.reason, 'parent-moved');
+  assert.equal(moved.exitCode, 2);
+});
+
+test('stack distinguishes orphan and ambiguous parents', async () => {
+  const child = pull(2, 'child', SHA.b, 'parent');
+  let fake = readOnlyGh(stackRoutes(child));
+  assert.equal((await main(['stack', '--repo', 'microsoft/waza', '--pr', '2'],
+    { runGh: fake.runGh })).output.reason, 'orphan');
+  fake = readOnlyGh(stackRoutes(child, [pull(1, 'parent', SHA.a, 'main'), pull(3, 'parent', SHA.c, 'main')]));
+  assert.equal((await main(['stack', '--repo', 'microsoft/waza', '--pr', '2'],
+    { runGh: fake.runGh })).output.reason, 'ambiguous-parent');
+});
+
+test('stack reports independent and fork dependency-only PRs', async () => {
+  const independent = pull(2, 'child', SHA.b, 'main');
+  let fake = readOnlyGh(stackRoutes(independent));
+  assert.equal((await main(['stack', '--repo', 'microsoft/waza', '--pr', '2'],
+    { runGh: fake.runGh })).output.kind, 'independent');
+  const fork = pull(3, 'fork', SHA.c, 'feature', 'octo/waza');
+  fake = readOnlyGh(stackRoutes(fork));
+  const output = (await main(['stack', '--repo', 'microsoft/waza', '--pr', '3'],
+    { runGh: fake.runGh })).output;
+  assert.equal(output.kind, 'dependency-only');
+  assert.equal(output.ok, true);
+});
+
+test('evaluate blocks stacked PRs before reading unprotected-base rules', async () => {
+  const child = pull(2, 'child', SHA.b, 'parent');
+  child.state = 'open';
+  child.base.sha = SHA.c;
+  child.draft = false;
+  child.labels = [];
+  child.mergeable = true;
+  child.mergeable_state = 'clean';
+  const routes = {
+    'repos/microsoft/waza': { default_branch: 'main' },
+    'repos/microsoft/waza/pulls/2': child,
+  };
+  const fake = readOnlyGh(routes);
+  const output = await main([
+    'evaluate', '--repo', 'microsoft/waza', '--pr', '2', '--epoch', '2',
+  ], { runGh: fake.runGh });
+  assert.equal(output.output.reason, 'stacked-not-root');
+  assert.equal(output.exitCode, 2);
+  assert.equal(fake.calls.some((args) => args.join(' ').includes('rules/branches')), false);
+  assert.equal(fake.calls.some((args) => args.join(' ').includes('pulls?state=open')), false);
+});
+
+test('stack cycle guard terminates native walks', async () => {
+  const a = pull(1, 'a', SHA.a, 'b');
+  const b = pull(2, 'b', SHA.b, 'a');
+  const fake = readOnlyGh(stackRoutes(a, [a, b]));
+  const output = (await main(['stack', '--repo', 'microsoft/waza', '--pr', '1'],
+    { runGh: fake.runGh })).output;
+  assert.equal(output.reason, 'cycle');
+  assert.equal(output.ok, false);
+});
+
+function landedParentRoutes(routes) {
+  routes['repos/microsoft/waza/pulls/1'] = { number: 1, merged: true, merge_commit_sha: SHA.e };
+  routes[`repos/microsoft/waza/compare/${SHA.e}...${SHA.a}`] = { status: 'ahead' };
+  return routes;
+}
+
+test('retarget validation compares content and reports parent changes', async () => {
+  const root = pull(2, 'child', SHA.b, 'main');
+  const routes = landedParentRoutes(stackRoutes(root));
+  routes['repos/microsoft/waza/git/ref/heads/main'] = { object: { sha: SHA.a } };
+  const childOnly = change('shared.txt', '@@ -3,2 +3,3 @@\n a\n+child');
+  routes[`repos/microsoft/waza/compare/${SHA.c}...${SHA.b}`] = { files: [childOnly] };
+  routes[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] =
+    { files: [change('shared.txt', '@@ -3,2 +3,3 @@\n a\n+child')] };
+  const args = ['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1', '--retarget-from', SHA.c];
+  let output = (await main(args, { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.ok, true);
+  assert.equal(output.reason, 'parent-landed');
+  routes[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] =
+    { files: [change('shared.txt', '@@ -3,2 +3,4 @@\n a\n+parent\n+child')] };
+  output = (await main(args, { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.reason, 'retarget-diff-mismatch');
+  assert.deepEqual(output.extras, ['shared.txt']);
+  routes[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] =
+    { files: [childOnly, change('parent.txt', '@@ -0,0 +1 @@\n+p', 'added')] };
+  output = (await main(args, { runGh: readOnlyGh(routes).runGh })).output;
+  assert.deepEqual(output.extras, ['parent.txt']);
+  await assert.rejects(main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--retarget-from', SHA.c],
+    { runGh: readOnlyGh(routes).runGh }), /--retarget-from requires --parent-pr/);
+});
+
+test('retarget blocks when the comparison file list reaches the API cap', async () => {
+  const root = pull(2, 'child', SHA.b, 'main');
+  const routes = stackRoutes(root);
+  routes['repos/microsoft/waza/git/ref/heads/main'] = { object: { sha: SHA.a } };
+  routes[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] = {
+    files: Array.from({ length: 300 }, (_, index) => ({ filename: `file-${index}.txt` })),
+  };
+  routes[`repos/microsoft/waza/compare/${SHA.c}...${SHA.b}`] = { files: [] };
+  const output = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
+    '--retarget-from', SHA.c], { runGh: readOnlyGh(routes).runGh });
+  assert.equal(output.output.reason, 'retarget-compare-incomplete');
+  assert.equal(output.exitCode, 2);
+});
+
+test('stack requires an explicit parent to have landed after default retarget', async () => {
+  const child = pull(2, 'child', SHA.b, 'main');
+  const routes = stackRoutes(child);
+  routes['repos/microsoft/waza/pulls/1'] = { number: 1, merged: false };
+  const fake = readOnlyGh(routes);
+  const output = (await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1'],
+    { runGh: fake.runGh })).output;
+  assert.equal(output.reason, 'parent-not-landed');
+  assert.equal(output.ok, false);
+});
+
+test('evaluate rejects unreadable protection and accepts review across a base-only refresh', async () => {
+  const reviewedSet = { files: [change('a.go', '@@ -1,2 +1,3 @@\n x\n+y')] };
+  const routes = (current) => evaluationRoutes({ routes: {
+    [`repos/microsoft/waza/compare/${SHA.d}...${SHA.b}`]: { status: 'ahead' },
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.d}`]: reviewedSet,
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`]: { behind_by: 0, status: 'ahead', files: [current] },
+  } });
+  const args = [
+    'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2',
+    '--lane-pr', '1328', '--expected-head', SHA.b, '--expected-base', SHA.a,
+    '--reviewed-head', SHA.d,
+  ];
+  const covered = await main(args, { runGh: readOnlyGh(routes(change('a.go', '@@ -1,2 +1,3 @@\n x\n+y'))).runGh });
+  assert.equal(covered.output.decision, 'merge-ready');
+  const changed = await main(args, { runGh: readOnlyGh(routes(change('a.go', '@@ -7,2 +7,3 @@\n x\n+y'))).runGh });
+  assert.equal(changed.output.reason, 'review-stale');
+  assert.equal(changed.exitCode, 2);
+  await assert.rejects(main([
+    'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2',
+    '--lane-pr', 'none',
+  ], { runGh: readOnlyGh({
+    ...evaluationRoutes(),
+    'repos/microsoft/waza/rules/branches/main': [{ type: 'required_pull_request_reviews' }],
+  }).runGh }), /required_status_checks/);
+});
+
+test('evaluate blocks review coverage it cannot verify through main', async () => {
+  const binary = { filename: 'bin', status: 'modified' };
+  const routes = evaluationRoutes({ routes: {
+    [`repos/microsoft/waza/compare/${SHA.d}...${SHA.b}`]: { status: 'ahead' },
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.d}`]: { files: [binary] },
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`]: { behind_by: 0, status: 'ahead', files: [binary] },
+  } });
+  const output = await main([
+    'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2',
+    '--lane-pr', '1328', '--expected-head', SHA.b, '--expected-base', SHA.a,
+    '--reviewed-head', SHA.d,
+  ], { runGh: readOnlyGh(routes).runGh });
+  assert.equal(output.output.reason, 'review-compare-incomplete');
+  assert.equal(output.output.reviewComparisonIssue, 'patch unavailable for bin');
+  assert.equal(output.exitCode, 2);
+});
+
+test('evaluate waits on unknown mergeability through main', async () => {
+  const routes = evaluationRoutes({ pr: { mergeable: null, mergeable_state: 'unknown' } });
+  const output = await main([
+    'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2', '--lane-pr', 'none',
+  ], { runGh: readOnlyGh(routes).runGh });
+  assert.equal(output.output.decision, 'wait');
+  assert.equal(output.output.reason, 'mergeability-unknown');
+  assert.equal(output.exitCode, 2);
+});
+
+test('CLI emits one JSON error object and exits 1 for unreadable input', () => {
+  const result = spawnSync(process.execPath, [path.join(__dirname, 'merge-lane.cjs'), 'unknown'], {
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, '');
+  assert.equal(result.stdout.trim().split('\n').length, 1);
+  assert.deepEqual(JSON.parse(result.stdout).decision, 'error');
+});
