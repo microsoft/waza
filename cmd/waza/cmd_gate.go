@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/microsoft/waza/internal/models"
@@ -19,7 +20,8 @@ const (
 	// GateExitPass means the candidate met every configured gate.
 	GateExitPass = 0
 	// GateExitRegression means the aggregate pass rate dropped more than the
-	// configured threshold, or a task-set policy was set to fail and tripped.
+	// configured threshold, or a task-set, task-regression or comparability
+	// policy was set to fail and tripped.
 	GateExitRegression = 1
 	// GateExitGoldenFailure means one or more golden tasks did not pass in
 	// the current run. Takes precedence over a plain regression.
@@ -33,6 +35,26 @@ const (
 	gatePolicyAllow = "allow"
 	gatePolicyWarn  = "warn"
 	gatePolicyFail  = "fail"
+)
+
+// Gate outcomes reported in GateReport.Outcome.
+const (
+	gateOutcomePass           = "pass"
+	gateOutcomeRegression     = "regression"
+	gateOutcomeGoldenFailure  = "golden_failure"
+	gateOutcomeTaskRegression = "task_regression"
+	gateOutcomeIncomparable   = "incomparable"
+)
+
+// Comparability states for GateComparability.Status and its fields.
+const (
+	gateComparable   = "comparable"
+	gateIncomparable = "incomparable"
+	gateUnverified   = "unverified"
+
+	gateFieldMatch       = "match"
+	gateFieldMismatch    = "mismatch"
+	gateFieldUnavailable = "unavailable"
 )
 
 // Output formats.
@@ -53,6 +75,8 @@ type gateOptions struct {
 	goldenMustPass   bool
 	onNewTasks       string
 	onRemovedTasks   string
+	onTaskRegression string
+	onIncomparable   string
 	format           string
 }
 
@@ -75,10 +99,50 @@ type GateReport struct {
 	RemovedTasks      []string       `json:"removed_tasks,omitempty"`
 	OnNewTasks        string         `json:"on_new_tasks"`
 	OnRemovedTasks    string         `json:"on_removed_tasks"`
-	Warnings          []string       `json:"warnings,omitempty"`
-	Errors            []string       `json:"errors,omitempty"`
-	ExitCode          int            `json:"exit_code"`
-	Outcome           string         `json:"outcome"`
+	// TaskRegressions lists tasks present on both sides that passed in the
+	// baseline and did not pass in the current run. It is reported under every
+	// --on-task-regression policy.
+	TaskRegressions []TaskRegression `json:"task_regressions,omitempty"`
+	// OnTaskRegression is omitted under the default "allow" policy so the
+	// report for inputs without regressions is unchanged.
+	OnTaskRegression string `json:"on_task_regression,omitempty"`
+	// Comparability and OnIncomparable are omitted under --on-incomparable
+	// allow, which skips the check entirely.
+	Comparability  *GateComparability `json:"comparability,omitempty"`
+	OnIncomparable string             `json:"on_incomparable,omitempty"`
+	Warnings       []string           `json:"warnings,omitempty"`
+	Errors         []string           `json:"errors,omitempty"`
+	ExitCode       int                `json:"exit_code"`
+	Outcome        string             `json:"outcome"`
+}
+
+// TaskRegression is a task whose status went from passed in the baseline to
+// any non-passed status in the current run.
+type TaskRegression struct {
+	TestID         string        `json:"test_id"`
+	DisplayName    string        `json:"display_name"`
+	Golden         bool          `json:"golden,omitempty"`
+	BaselineStatus models.Status `json:"baseline_status"`
+	CurrentStatus  models.Status `json:"current_status"`
+}
+
+// GateComparability records whether the baseline and current results describe
+// the same evaluation. Status is "comparable" when every field matches,
+// "incomparable" when any field differs, and "unverified" when nothing differs
+// but at least one field is unavailable on either side.
+type GateComparability struct {
+	Status string               `json:"status"`
+	Fields []ComparabilityField `json:"fields"`
+}
+
+// ComparabilityField compares one identity field. A side whose value was not
+// recorded is omitted and makes the field "unavailable", never a match or
+// mismatch.
+type ComparabilityField struct {
+	Field    string `json:"field"`
+	Baseline any    `json:"baseline,omitempty"`
+	Current  any    `json:"current,omitempty"`
+	Status   string `json:"status"`
 }
 
 // GoldenStatus is a single golden-task summary line for the report.
@@ -96,6 +160,8 @@ func newGateCommand() *cobra.Command {
 		goldenMustPass:   true,
 		onNewTasks:       gatePolicyAllow,
 		onRemovedTasks:   gatePolicyWarn,
+		onTaskRegression: gatePolicyAllow,
+		onIncomparable:   gatePolicyWarn,
 		format:           gateFormatHuman,
 	}
 
@@ -111,13 +177,23 @@ produces stable exit codes, and supports CI-native output formats.
 Exit codes (stable):
   0  pass — all gates satisfied
   1  regression — aggregate pass rate dropped beyond --max-regression-pct,
-     or a task-set policy was set to "fail" and tripped
+     or a task-set, --on-task-regression or --on-incomparable policy was set
+     to "fail" and tripped
   2  golden failure — one or more "golden: true" tasks did not pass
   3  configuration error — bad flags or unreadable input files
 
 Golden failures take precedence over plain regressions. Tasks are marked
 golden by adding 'golden: true' to the task YAML; the flag is persisted to
 results.json so the gate can read it without re-loading YAML.
+
+Every output format lists tasks that passed in the baseline and did not pass
+in the current run. --on-task-regression (default "allow") decides whether
+they warn or fail the gate.
+
+The gate also compares eval_name, skill, config.model_id and
+config.runs_per_test. A value missing from either file is reported as
+unavailable, never as a match or mismatch. --on-incomparable (default "warn")
+decides whether a mismatch warns or fails; "allow" skips the check.
 
 Explicit --release-policy and --collection-dir select a separate fixed-design
 paired-collection assessment. Rejected, invalid, incomplete or inconclusive
@@ -136,13 +212,18 @@ Without explicit policy selection all default gate behavior/exits above remain.`
 
   # Forbid new tasks (e.g. a frozen suite), tolerate removed ones silently.
   waza gate --baseline baseline.json --current results.json \
-    --on-new-tasks fail --on-removed-tasks allow`,
+    --on-new-tasks fail --on-removed-tasks allow
+
+  # Fail when any task regresses from passed, or when the two results come
+  # from different evals, skills, models or trial counts.
+  waza gate --baseline baseline.json --current results.json \
+    --on-task-regression fail --on-incomparable fail`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opts.releaseSelected = cmd.Flags().Changed("release-policy") || cmd.Flags().Changed("collection-dir") || assurance.assessmentSelected(cmd)
 			if opts.releaseSelected || opts.releasePolicy != "" || opts.collectionDir != "" {
-				for _, flag := range []string{"baseline", "current", "max-regression-pct", "golden-must-pass", "on-new-tasks", "on-removed-tasks"} {
+				for _, flag := range []string{"baseline", "current", "max-regression-pct", "golden-must-pass", "on-new-tasks", "on-removed-tasks", "on-task-regression", "on-incomparable"} {
 					if cmd.Flags().Changed(flag) {
 						return &ExitCodeError{Code: 1, Err: fmt.Errorf("selected release policy cannot be combined with legacy --%s", flag)}
 					}
@@ -169,6 +250,10 @@ Without explicit policy selection all default gate behavior/exits above remain.`
 		"Policy when current adds tasks not in baseline: allow|warn|fail.")
 	f.StringVar(&opts.onRemovedTasks, "on-removed-tasks", opts.onRemovedTasks,
 		"Policy when current is missing tasks present in baseline: allow|warn|fail.")
+	f.StringVar(&opts.onTaskRegression, "on-task-regression", opts.onTaskRegression,
+		"Policy when a task passed in baseline and did not pass in current: allow|warn|fail.")
+	f.StringVar(&opts.onIncomparable, "on-incomparable", opts.onIncomparable,
+		"Policy when eval_name, skill, model_id or runs_per_test differ: allow|warn|fail (allow skips the check).")
 	f.StringVarP(&opts.format, "format", "f", opts.format,
 		"Output format: human|json|markdown|github-actions.")
 
@@ -230,6 +315,12 @@ func validateGateOptions(opts *gateOptions) error {
 	}
 	if !isValidPolicy(opts.onRemovedTasks) {
 		return fmt.Errorf("--on-removed-tasks must be one of allow|warn|fail, got %q", opts.onRemovedTasks)
+	}
+	if !isValidPolicy(opts.onTaskRegression) {
+		return fmt.Errorf("--on-task-regression must be one of allow|warn|fail, got %q", opts.onTaskRegression)
+	}
+	if !isValidPolicy(opts.onIncomparable) {
+		return fmt.Errorf("--on-incomparable must be one of allow|warn|fail, got %q", opts.onIncomparable)
 	}
 	switch opts.format {
 	case gateFormatHuman, gateFormatJSON, gateFormatMarkdown, gateFormatGitHubActions:
@@ -351,22 +442,162 @@ func buildGateReport(opts *gateOptions, baseline, current *models.EvaluationOutc
 		}
 	}
 
-	// Decide exit code. Order matters: golden > regression > task-set-fail.
+	r.TaskRegressions = computeTaskRegressions(baseByID, currByID)
+	if opts.onTaskRegression != gatePolicyAllow {
+		r.OnTaskRegression = opts.onTaskRegression
+	}
+	applyComparabilityPolicy(r, opts, baseline, current)
+	decideGateOutcome(r, opts)
+	return r
+}
+
+// decideGateOutcome sets the exit code and outcome. Order matters:
+// golden > incomparable > aggregate regression > task regression > task-set.
+func decideGateOutcome(r *GateReport, opts *gateOptions) {
 	switch {
 	case opts.goldenMustPass && len(r.GoldenFailures) > 0:
-		r.ExitCode = GateExitGoldenFailure
-		r.Outcome = "golden_failure"
+		r.ExitCode, r.Outcome = GateExitGoldenFailure, gateOutcomeGoldenFailure
+	case opts.onIncomparable == gatePolicyFail && r.Comparability != nil && r.Comparability.Status == gateIncomparable:
+		r.ExitCode, r.Outcome = GateExitRegression, gateOutcomeIncomparable
 	case r.RegressionExceeds:
-		r.ExitCode = GateExitRegression
-		r.Outcome = "regression"
+		r.ExitCode, r.Outcome = GateExitRegression, gateOutcomeRegression
+	case opts.onTaskRegression == gatePolicyFail && len(r.TaskRegressions) > 0:
+		r.ExitCode, r.Outcome = GateExitRegression, gateOutcomeTaskRegression
 	case len(r.Errors) > 0:
-		r.ExitCode = GateExitRegression
-		r.Outcome = "regression"
+		r.ExitCode, r.Outcome = GateExitRegression, gateOutcomeRegression
 	default:
-		r.ExitCode = GateExitPass
-		r.Outcome = "pass"
+		r.ExitCode, r.Outcome = GateExitPass, gateOutcomePass
 	}
-	return r
+}
+
+// computeTaskRegressions returns tasks present on both sides whose baseline
+// status was passed and whose current status is anything else. Tasks present
+// on only one side are left to the new/removed task-set policies.
+func computeTaskRegressions(baseByID, currByID map[string]models.TestOutcome) []TaskRegression {
+	var out []TaskRegression
+	for id, base := range baseByID {
+		cur, ok := currByID[id]
+		if !ok || base.Status != models.StatusPassed || cur.Status == models.StatusPassed {
+			continue
+		}
+		name := cur.DisplayName
+		if name == "" {
+			name = baseDisplayName(baseByID, id)
+		}
+		out = append(out, TaskRegression{
+			TestID:         id,
+			DisplayName:    name,
+			Golden:         base.Golden || cur.Golden,
+			BaselineStatus: base.Status,
+			CurrentStatus:  cur.Status,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TestID < out[j].TestID })
+	return out
+}
+
+// applyComparabilityPolicy records the comparability check and, for each
+// mismatched field, a warning or error according to --on-incomparable.
+func applyComparabilityPolicy(r *GateReport, opts *gateOptions, baseline, current *models.EvaluationOutcome) {
+	if opts.onIncomparable == gatePolicyAllow {
+		return
+	}
+	r.OnIncomparable = opts.onIncomparable
+	r.Comparability = computeComparability(baseline, current)
+	for _, f := range r.Comparability.Fields {
+		if f.Status != gateFieldMismatch {
+			continue
+		}
+		msg := fmt.Sprintf("baseline and current are not comparable: %s differs (%s vs %s)",
+			f.Field, formatIdentityValue(f.Baseline), formatIdentityValue(f.Current))
+		if opts.onIncomparable == gatePolicyFail {
+			r.Errors = append(r.Errors, msg)
+		} else {
+			r.Warnings = append(r.Warnings, msg)
+		}
+	}
+}
+
+// computeComparability compares the identity fields the weekly regression loop
+// uses (eval name, model, trials per task) plus the skill under test.
+// Values that older or incomplete results did not record are unavailable.
+func computeComparability(baseline, current *models.EvaluationOutcome) *GateComparability {
+	c := &GateComparability{Fields: []ComparabilityField{
+		compareIdentity("eval_name", recordedString(baseline.BenchName), recordedString(current.BenchName)),
+		compareIdentity("skill", recordedSkill(baseline), recordedSkill(current)),
+		compareIdentity("model_id", recordedString(baseline.Setup.ModelID), recordedString(current.Setup.ModelID)),
+		compareIdentity("runs_per_test", recordedRuns(baseline.Setup.RunsPerTest), recordedRuns(current.Setup.RunsPerTest)),
+	}}
+	c.Status = gateComparable
+	for _, f := range c.Fields {
+		switch f.Status {
+		case gateFieldMismatch:
+			c.Status = gateIncomparable
+		case gateFieldUnavailable:
+			if c.Status == gateComparable {
+				c.Status = gateUnverified
+			}
+		}
+	}
+	return c
+}
+
+func compareIdentity(field string, baseline, current any) ComparabilityField {
+	f := ComparabilityField{Field: field, Baseline: baseline, Current: current}
+	switch {
+	case baseline == nil || current == nil:
+		f.Status = gateFieldUnavailable
+	case baseline == current:
+		f.Status = gateFieldMatch
+	default:
+		f.Status = gateFieldMismatch
+	}
+	return f
+}
+
+// recordedString treats an empty string as not recorded: results writers emit
+// these fields without omitempty, so legacy files carry "" when unset.
+func recordedString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// recordedSkill preserves the loader's presence tracking: an absent skill is
+// unavailable, while a recorded blank skill is a real value.
+func recordedSkill(o *models.EvaluationOutcome) any {
+	if !o.HasSkillTested() {
+		return nil
+	}
+	return o.SkillTested
+}
+
+func recordedRuns(n int) any {
+	if n < 1 {
+		return nil
+	}
+	return n
+}
+
+func formatIdentityValue(v any) string {
+	switch val := v.(type) {
+	case nil:
+		return "unavailable"
+	case string:
+		return strconv.Quote(val)
+	default:
+		return fmt.Sprint(val)
+	}
+}
+
+// taskRegressionPolicy returns the effective --on-task-regression policy; the
+// default is omitted from the report.
+func taskRegressionPolicy(r *GateReport) string {
+	if r.OnTaskRegression == "" {
+		return gatePolicyAllow
+	}
+	return r.OnTaskRegression
 }
 
 func indexOutcomes(o *models.EvaluationOutcome) map[string]models.TestOutcome {
@@ -450,6 +681,8 @@ func renderGateHuman(out io.Writer, r *GateReport) {
 		fprintln(out, ", all passing")
 	}
 	fprintln(out)
+	renderTaskRegressionsHuman(out, r)
+	renderComparabilityHuman(out, r)
 
 	if len(r.NewTasks) > 0 {
 		fprintf(out, "  new tasks (%s): %s\n", r.OnNewTasks, strings.Join(r.NewTasks, ", "))
@@ -477,6 +710,39 @@ func renderGateHuman(out io.Writer, r *GateReport) {
 	fprintln(out, strings.Repeat("=", 70))
 }
 
+func renderTaskRegressionsHuman(out io.Writer, r *GateReport) {
+	if len(r.TaskRegressions) == 0 {
+		return
+	}
+	fprintf(out, "  task regressions (%s): %d\n", taskRegressionPolicy(r), len(r.TaskRegressions))
+	for _, t := range r.TaskRegressions {
+		fprintf(out, "    ✗ %s (%s): %s -> %s\n", t.TestID, t.DisplayName, t.BaselineStatus, t.CurrentStatus)
+	}
+	fprintln(out)
+}
+
+// renderComparabilityHuman prints nothing when every field matches, so
+// comparable inputs keep today's human output.
+func renderComparabilityHuman(out io.Writer, r *GateReport) {
+	c := r.Comparability
+	if c == nil || c.Status == gateComparable {
+		return
+	}
+	fprintf(out, "  comparability (%s): %s\n", r.OnIncomparable, c.Status)
+	for _, f := range c.Fields {
+		if f.Status == gateFieldMatch {
+			continue
+		}
+		icon := "?"
+		if f.Status == gateFieldMismatch {
+			icon = "✗"
+		}
+		fprintf(out, "    %s %s: %s -> %s (%s)\n", icon, f.Field,
+			formatIdentityValue(f.Baseline), formatIdentityValue(f.Current), f.Status)
+	}
+	fprintln(out)
+}
+
 func renderGateMarkdown(out io.Writer, r *GateReport) {
 	icon := "✅"
 	if r.ExitCode != GateExitPass {
@@ -502,6 +768,8 @@ func renderGateMarkdown(out io.Writer, r *GateReport) {
 			fprintf(out, "| `%s` — %s | `%s` |\n", g.TestID, g.DisplayName, g.CurrentStatus)
 		}
 	}
+	renderTaskRegressionsMarkdown(out, r)
+	renderComparabilityMarkdown(out, r)
 
 	if len(r.NewTasks) > 0 {
 		fprintf(out, "\n- New tasks (policy `%s`): %s\n", r.OnNewTasks, mdCodeList(r.NewTasks))
@@ -522,6 +790,42 @@ func renderGateMarkdown(out io.Writer, r *GateReport) {
 		}
 	}
 	fprintf(out, "\n_Exit code: %d_\n", r.ExitCode)
+}
+
+func renderTaskRegressionsMarkdown(out io.Writer, r *GateReport) {
+	if len(r.TaskRegressions) == 0 {
+		return
+	}
+	fprintf(out, "\n### Task regressions (policy `%s`)\n\n", taskRegressionPolicy(r))
+	fprintln(out, "| Task | Baseline | Current |")
+	fprintln(out, "|---|---|---|")
+	for _, t := range r.TaskRegressions {
+		fprintf(out, "| `%s` — %s | `%s` | `%s` |\n", mdTableCell(t.TestID), mdTableCell(t.DisplayName),
+			mdTableCell(string(t.BaselineStatus)), mdTableCell(string(t.CurrentStatus)))
+	}
+}
+
+// mdTableCell keeps a value inside one Markdown table cell: line breaks would
+// end the row and unescaped pipes would add columns (GFM requires `\|` even
+// inside code spans).
+func mdTableCell(s string) string {
+	s = sanitizeGHA(s)
+	return strings.ReplaceAll(s, "|", `\|`)
+}
+
+// renderComparabilityMarkdown prints nothing when every field matches.
+func renderComparabilityMarkdown(out io.Writer, r *GateReport) {
+	c := r.Comparability
+	if c == nil || c.Status == gateComparable {
+		return
+	}
+	fprintf(out, "\n### Comparability (policy `%s`) — `%s`\n\n", r.OnIncomparable, c.Status)
+	fprintln(out, "| Field | Baseline | Current | Status |")
+	fprintln(out, "|---|---|---|---|")
+	for _, f := range c.Fields {
+		fprintf(out, "| `%s` | %s | %s | `%s` |\n", f.Field,
+			mdTableCell(formatIdentityValue(f.Baseline)), mdTableCell(formatIdentityValue(f.Current)), f.Status)
+	}
 }
 
 func mdCheck(ok bool) string {
@@ -563,6 +867,8 @@ func renderGateGitHubActions(out io.Writer, r *GateReport) {
 		fprintf(out, "::%s title=%s::%s (%s) — current status %s\n",
 			goldenLevel, goldenTitle, g.TestID, g.DisplayName, g.CurrentStatus)
 	}
+	renderTaskRegressionsGitHubActions(out, r)
+	renderComparabilityGitHubActions(out, r)
 	for _, w := range r.Warnings {
 		fprintf(out, "::warning title=Waza gate::%s\n", sanitizeGHA(w))
 	}
@@ -585,4 +891,36 @@ func sanitizeGHA(s string) string {
 	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
 	return s
+}
+
+// renderTaskRegressionsGitHubActions emits one annotation per regressed task:
+// ::notice under allow, ::warning under warn, ::error under fail.
+func renderTaskRegressionsGitHubActions(out io.Writer, r *GateReport) {
+	level := "notice"
+	switch taskRegressionPolicy(r) {
+	case gatePolicyWarn:
+		level = "warning"
+	case gatePolicyFail:
+		level = "error"
+	}
+	for _, t := range r.TaskRegressions {
+		fprintf(out, "::%s title=Waza task regression::%s (%s) regressed: %s -> %s\n",
+			level, sanitizeGHA(t.TestID), sanitizeGHA(t.DisplayName),
+			sanitizeGHA(string(t.BaselineStatus)), sanitizeGHA(string(t.CurrentStatus)))
+	}
+}
+
+// renderComparabilityGitHubActions emits a notice for each unavailable field.
+// Mismatches are already reported through the warning or error list.
+func renderComparabilityGitHubActions(out io.Writer, r *GateReport) {
+	if r.Comparability == nil {
+		return
+	}
+	for _, f := range r.Comparability.Fields {
+		if f.Status != gateFieldUnavailable {
+			continue
+		}
+		fprintf(out, "::notice title=Waza gate comparability::%s unavailable (baseline %s, current %s); comparability not verified\n",
+			f.Field, sanitizeGHA(formatIdentityValue(f.Baseline)), sanitizeGHA(formatIdentityValue(f.Current)))
+	}
 }

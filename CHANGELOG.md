@@ -16,6 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with every claim linked to pinned source lines. Example values are labelled
   illustrative. Sound is muted until the viewer enables it, and reduced motion
   and keyboard navigation are covered by browser tests.
+- **`waza gate` per-task regressions** — Every gate format now lists tasks that
+  passed in the baseline and did not pass in the current run, even when the
+  aggregate pass rate is unchanged (#1308). JSON adds `task_regressions`, and
+  github-actions emits one annotation per task. The new
+  `--on-task-regression allow|warn|fail` policy defaults to `allow`, so exit
+  codes are unchanged; `fail` exits 1 with outcome `task_regression`.
+- **`waza gate` comparability check** — The gate compares `eval_name`, `skill`,
+  `config.model_id` and `config.runs_per_test` between baseline and current
+  (#1309). Values missing from older results are reported as unavailable,
+  never as a match or mismatch. `--on-incomparable allow|warn|fail` defaults
+  to `warn`: mismatches are reported without changing the exit code, `fail`
+  exits 1 with outcome `incomparable`, and `allow` skips the check and keeps
+  the previous output exactly. JSON adds `comparability` and `on_incomparable`.
 - Publish build-time `llms.txt` and `llms-full.txt` documentation feeds for AI
   agents at the configured site base, with output and browser regression tests.
 
