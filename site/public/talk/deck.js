@@ -262,6 +262,7 @@
       },
     });
     return {
+      stepNav: true,
       enter: dir => r.enter(dir),
       onNext: () => r.onNext(),
       onPrev: () => r.onPrev(),
@@ -729,6 +730,7 @@
         blocks: [{ type: "table", caption: "Pipeline stages", columns: ["Stage", "What happens"], rows: STAGES.map(([t, , d]) => [t, d]) }],
       },
       el,
+      stepNav: true,
       enter: dir => r.enter(dir),
       onNext: () => r.onNext(),
       onPrev: () => r.onPrev(),

@@ -7,6 +7,12 @@ layout (paths, preview, publishing and the pinned `release`) is in
 are replaced on every scaffold run; edit `deck.js`, `deck/<id>.js` and the slide
 list instead.
 
+## Present the deck
+
+Use the dock's Previous step and Next step buttons to reveal or rewind builds
+with a pointer or touchscreen. Left/Right also step through builds; the separate
+Previous slide and Next slide buttons skip builds.
+
 ## Update Cracktro
 
 The Cracktro skill is local tooling and is not committed. To update this deck,

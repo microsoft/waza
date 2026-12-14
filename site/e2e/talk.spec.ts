@@ -151,6 +151,31 @@ test('keyboard steps run each scene before Alt+Right skips to the next slide', a
   await expect(gate).toContainText('Task failed');
 });
 
+test('pointer controls reveal and rewind builds on every stepped slide', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openDeck(page);
+  const next = page.getByRole('button', { name: 'Next step', exact: true });
+  const previous = page.getByRole('button', { name: 'Previous step', exact: true });
+  await expect(next).toBeHidden();
+  for (const id of SLIDE_IDS.filter((id) => id !== 'title')) {
+    await page.evaluate((id) => {
+      const deck = (window as unknown as DeckWindow).CracktroDeck.deck();
+      deck.go(deck.list().findIndex((slide) => slide.id === id), { restart: true });
+    }, id);
+    await settle(page);
+    const { steps: [, total] } = await state(page);
+    expect(total).toBeGreaterThan(0);
+    await expect(previous).toBeDisabled();
+    await expect(next).toBeVisible();
+    await next.click();
+    await settle(page);
+    expect(await state(page)).toMatchObject({ id, steps: [1, total] });
+    await previous.click();
+    await settle(page);
+    expect(await state(page)).toMatchObject({ id, steps: [0, total] });
+  }
+});
+
 test('sound stays off until the viewer turns it on', async ({ page }) => {
   await openDeck(page, '#grader');
   for (let step = 1; step <= 5; step += 1) {

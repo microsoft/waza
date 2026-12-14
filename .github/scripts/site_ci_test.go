@@ -15,7 +15,8 @@ import (
 )
 
 var siteFilterPaths = []string{
-	"site/**", "docs/**", "README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json", "go.mod",
+	"site/**", "skills/waza-talk/scripts/install-cracktro.mjs",
+	"docs/**", "README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json", "go.mod",
 	"cmd/waza/cmd_serve.go",
 	"cmd/waza/cmd_run_harbor.go", "cmd/waza/cmd_run.go", "cmd/waza/cmd_export.go", "cmd/waza/cmd_results_import.go",
 	"examples/harbor-run/**", "examples/harbor-export/**",
@@ -35,7 +36,8 @@ var exampleFilterPaths = []string{
 }
 
 var sitePushPaths = []string{
-	"site/**", "docs/**", "examples/interop/**", "examples/harbor-run/**", "examples/harbor-export/**",
+	"site/**", "skills/waza-talk/scripts/install-cracktro.mjs",
+	"docs/**", "examples/interop/**", "examples/harbor-run/**", "examples/harbor-export/**",
 	"README.md", "CHANGELOG.md", "version.txt", "extension.yaml", "registry.json",
 	"cmd/waza/**", "internal/**", "schemas/**", "go.mod", "go.sum", "Makefile",
 	"web/**",
