@@ -232,9 +232,15 @@ function treeModes(runGh, repo, sha) {
   return { issue: null, modes: new Map(tree.tree.map((entry) => [entry.path, entry.mode])) };
 }
 
-// Changed files whose head-side mode differs between two heads.
+// Changed files whose head-side mode differs between two heads. A removed file must be absent
+// from both trees; any other changed file must be present in both with the same mode, so a
+// tree that omits a changed file is treated as a mismatch rather than as equal absence.
 function modeMismatches(files, before, after) {
-  return [...files.keys()].filter((file) => before.get(file) !== after.get(file)).sort();
+  return [...files].filter(([file, change]) => {
+    const removed = change.split('\n', 1)[0] === 'removed';
+    if (removed) return before.has(file) || after.has(file);
+    return !before.has(file) || !after.has(file) || before.get(file) !== after.get(file);
+  }).map(([file]) => file).sort();
 }
 
 // Extra entries in `current` that are absent from, or differ from, `reference`.
@@ -653,9 +659,13 @@ async function evaluate(runGh, opts) {
       reviewed: compare(runGh, opts.repo, baseSha, opts.reviewedHead, 'reviewed change set'),
       current: comparison,
     };
-    reviewComparisonIssue = normalizedDiff(reviewComparisons.reviewed).issue ||
-      normalizedDiff(comparison).issue;
-    if (!reviewComparisonIssue) {
+    const reviewedDiff = normalizedDiff(reviewComparisons.reviewed);
+    const currentDiff = normalizedDiff(comparison);
+    reviewComparisonIssue = reviewedDiff.issue || currentDiff.issue;
+    // Modes matter only when the patches already match; a patch difference is conclusive on its own.
+    const patchesMatch = !reviewComparisonIssue && reviewedDiff.files.size === currentDiff.files.size &&
+      diffExtras(currentDiff.files, reviewedDiff.files).length === 0;
+    if (patchesMatch) {
       const reviewedTree = treeModes(runGh, opts.repo, opts.reviewedHead);
       const currentTree = treeModes(runGh, opts.repo, head);
       reviewComparisonIssue = reviewedTree.issue || currentTree.issue;

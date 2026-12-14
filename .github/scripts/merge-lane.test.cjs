@@ -704,6 +704,29 @@ test('mode-only changes invalidate review coverage and retarget validation', asy
   assert.equal(retarget.exitCode, 2);
 });
 
+test('mode checks fail closed on tree gaps and skip trees for conclusive patch changes', async () => {
+  const ahead = { status: 'ahead' };
+  const added = { files: [change('run.sh', '@@ -0,0 +1 @@\n+echo', 'added')] };
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed: added, current: added,
+    reviewedModes: modes({}), currentModes: modes({}) }), false);
+  const removed = { files: [change('old.sh', '@@ -1 +0,0 @@\n-echo', 'removed')] };
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed: removed, current: removed,
+    reviewedModes: modes({}), currentModes: modes({}) }), true);
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed: removed, current: removed,
+    reviewedModes: modes({}), currentModes: modes({ 'old.sh': '100644' }) }), false);
+  const routes = evaluationRoutes({ routes: {
+    [`repos/microsoft/waza/compare/${SHA.d}...${SHA.b}`]: { status: 'ahead' },
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.d}`]: added,
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`]: { behind_by: 0, status: 'ahead',
+      files: [change('run.sh', '@@ -0,0 +1 @@\n+other', 'added')] },
+  } });
+  const fake = readOnlyGh(routes);
+  const output = await main(['evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2', '--lane-pr', '1328',
+    '--expected-head', SHA.b, '--expected-base', SHA.a, '--reviewed-head', SHA.d], { runGh: fake.runGh });
+  assert.equal(output.output.reason, 'review-stale');
+  assert.equal(fake.calls.some((args) => args.join(' ').includes('/git/trees/')), false);
+});
+
 test('merged reconciliation requires the admitted head', async () => {
   const merged = baseEvidence({ merged: true, mergeCommit: SHA.c, parent0: SHA.a });
   const other = decide(merged, ownLane({ expectedHead: SHA.e }));
