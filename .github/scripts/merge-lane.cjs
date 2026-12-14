@@ -250,7 +250,11 @@ function decide(evidence, opts = {}) {
     baseMoved: Boolean(e.baseMoved),
   };
   if (e.merged) {
-    const baseParentMatches = opts.expectedBase ? e.parent0 === opts.expectedBase : true;
+    if (!opts.expectedBase) {
+      return result('merged-unverified', 'expected-base-missing',
+        { ...fields, mergeCommit: e.mergeCommit, parent0: e.parent0 });
+    }
+    const baseParentMatches = e.parent0 === opts.expectedBase;
     const decision = baseParentMatches ? 'merged' : 'merged-base-moved';
     return result(decision, baseParentMatches ? 'merged-on-base-parent' : 'merged-parent-does-not-match',
       { ...fields, mergeCommit: e.mergeCommit, parent0: e.parent0, baseParentMatches });
@@ -280,6 +284,7 @@ function decide(evidence, opts = {}) {
   if (e.unresolvedThreads > 0) {
     return result('blocked', 'unresolved-review-threads', fields);
   }
+  if (e.reviewDecision === 'CHANGES_REQUESTED') return result('blocked', 'changes-requested', fields);
   if (opts.lanePr === null || opts.lanePr === undefined || opts.lanePr === 'none') {
     return result('admit', 'lane-available', fields);
   }
@@ -307,6 +312,10 @@ function decide(evidence, opts = {}) {
       });
     }
     return result('stale', 'refresh-budget-exhausted', { ...fields, refreshesUsed, maxRefreshes });
+  }
+  // Base moved since admission without a pending lane refresh: re-admission is required, never merge.
+  if (e.baseSha !== opts.expectedBase) {
+    return result('stale', 'base-moved', { ...fields, expectedBase: opts.expectedBase });
   }
   const pending = (e.required || []).filter((check) => check.state !== 'success')
     .map((check) => check.context);
@@ -488,8 +497,9 @@ async function stackWalk(runGh, opts) {
       };
     }
     const extras = diffExtras(currentDiff.files, priorDiff.files);
-    if (extras.length) return {
-      kind: 'native-stack', ok: false, reason: 'retarget-diff-mismatch', extras, chain,
+    const missing = diffExtras(priorDiff.files, currentDiff.files);
+    if (extras.length || missing.length) return {
+      kind: 'native-stack', ok: false, reason: 'retarget-diff-mismatch', extras, missing, chain,
     };
   }
   if (opts.parentPr) {
@@ -634,7 +644,7 @@ async function main(argv, deps = {}) {
   const opts = parseOptions(argv.slice(1), command);
   const output = command === 'evaluate' ? await evaluate(runGh, opts) : await stackWalk(runGh, opts);
   const exitCode = output.ok === false || ['wait', 'wait-for-lane', 'blocked', 'stale',
-    'merged-base-moved'].includes(output.decision) ? 2 : 0;
+    'merged-base-moved', 'merged-unverified'].includes(output.decision) ? 2 : 0;
   return { output, exitCode };
 }
 

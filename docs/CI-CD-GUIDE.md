@@ -332,8 +332,13 @@ node .github/scripts/merge-lane.cjs stack --repo OWNER/NAME --pr N \
 
 `admit`, `refresh`, `merge-ready`, `merged` (when the base parent matches), and
 `stack ok` are actionable with exit 0. `wait`, `wait-for-lane`, `blocked`,
-`stale`, `merged-base-moved`, and stack violations exit 2. Unreadable evidence
-exits 1. A wait for an occupied lane takes precedence over `BEHIND`; the
+`stale`, `merged-base-moved`, `merged-unverified` (merged but no
+`--expected-base` to verify against), and stack violations exit 2. Unreadable
+evidence exits 1. An outstanding `CHANGES_REQUESTED` review blocks admission
+and merge regardless of `--review-evidence`. For the lane holder, a base that
+moved since admission yields `refresh` only while the strict rule reports it
+behind and refresh budget remains; otherwise it is `stale` (`base-moved`), and
+`merge-ready` is never returned against an unrecorded base. A wait for an occupied lane takes precedence over `BEHIND`; the
 worker must not refresh another pull request's work. Decisions are reconciled
 by rereading GitHub state, not by trusting a cached command result. The command
 replaces no worker state, never mutates GitHub, and treats missing required
@@ -367,9 +372,12 @@ matches the child's base, requires a unique parent, and rejects orphaned,
 ambiguous, moved, cyclic, or excessive chains. Parent PRs land bottom-up.
 After landing, post-retarget validation (`--retarget-from` with the required
 `--parent-pr`) confirms that the parent landed on the default branch, and that
-the new default-base diff matches the pre-retarget child diff patch for patch.
-Any difference, such as reintroduced parent hunks or upstream edits to a file
-the child also changes, is reported as `retarget-diff-mismatch` and fails
+the new default-base diff matches the pre-retarget child diff patch for patch,
+in both directions.
+Any difference, such as reintroduced parent hunks, child changes that
+disappeared, or upstream edits to a file
+the child also changes, is reported as `retarget-diff-mismatch` (listing
+`extras` and `missing`) and fails
 closed until someone re-reviews it. A fork or cross-repo
 dependency is dependency-only evidence, not a permission to merge or retarget
 that repository's parent. Independent pull requests stay independent.

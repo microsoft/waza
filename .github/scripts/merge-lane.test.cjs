@@ -129,6 +129,9 @@ test('decide reconciles merged parents and closed/draft PRs', () => {
   const merged = baseEvidence({ merged: true, mergeCommit: SHA.c, parent0: SHA.a });
   assert.equal(decide(merged, ownLane()).decision, 'merged');
   assert.equal(decide({ ...merged, parent0: SHA.d }, ownLane()).decision, 'merged-base-moved');
+  const unverified = decide(merged, { epoch: 2, lanePr: 1328 });
+  assert.equal(unverified.decision, 'merged-unverified');
+  assert.equal(unverified.reason, 'expected-base-missing');
   assert.equal(decide(baseEvidence({ closed: true }), ownLane()).reason, 'closed-unmerged');
   assert.equal(decide(baseEvidence({ draft: true }), ownLane()).reason, 'draft');
 });
@@ -187,6 +190,26 @@ test('review coverage accepts base-only refreshes and rejects changed PR content
   const covered = { ...baseEvidence(), reviewCoversHead: true };
   assert.equal(decide(covered, ownLane({ reviewedHead: SHA.d })).decision, 'merge-ready');
   assert.equal(decide(baseEvidence({ reviewCoversHead: false }), ownLane()).reason, 'review-stale');
+});
+
+test('owned lane never merges on a moved base and refreshes only within budget', () => {
+  const moved = baseEvidence({ baseSha: SHA.e, baseMoved: true });
+  const stale = decide(moved, ownLane());
+  assert.equal(stale.decision, 'stale');
+  assert.equal(stale.reason, 'base-moved');
+  const behind = baseEvidence({ baseSha: SHA.e, baseMoved: true, behindBy: 2 });
+  assert.equal(decide(behind, ownLane({ refreshesUsed: 1 })).decision, 'refresh');
+  assert.equal(decide(behind, ownLane({ refreshesUsed: 2 })).reason, 'refresh-budget-exhausted');
+  assert.equal(decide(baseEvidence(), ownLane()).decision, 'merge-ready');
+});
+
+test('changes requested blocks admission and merge despite external review evidence', () => {
+  const evidence = baseEvidence({ reviewDecision: 'CHANGES_REQUESTED' });
+  assert.equal(decide(evidence, { epoch: 2, lanePr: null }).reason, 'changes-requested');
+  assert.equal(decide(evidence, ownLane({ reviewEvidence: 'https://example.test/review' })).reason,
+    'changes-requested');
+  assert.equal(decide(baseEvidence({ reviewDecision: 'REVIEW_REQUIRED' }),
+    ownLane({ reviewEvidence: 'https://example.test/review' })).decision, 'merge-ready');
 });
 
 test('review evidence is required unless reviewDecision is APPROVED', () => {
@@ -473,6 +496,13 @@ test('retarget validation compares content and reports parent changes', async ()
     { files: [childOnly, change('parent.txt', '@@ -0,0 +1 @@\n+p', 'added')] };
   output = (await main(args, { runGh: readOnlyGh(routes).runGh })).output;
   assert.deepEqual(output.extras, ['parent.txt']);
+  routes[`repos/microsoft/waza/compare/${SHA.c}...${SHA.b}`] =
+    { files: [childOnly, change('child2.txt', '@@ -0,0 +1 @@\n+c', 'added')] };
+  routes[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] = { files: [childOnly] };
+  output = (await main(args, { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.reason, 'retarget-diff-mismatch');
+  assert.deepEqual(output.extras, []);
+  assert.deepEqual(output.missing, ['child2.txt']);
   await assert.rejects(main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--retarget-from', SHA.c],
     { runGh: readOnlyGh(routes).runGh }), /--retarget-from requires --parent-pr/);
 });
