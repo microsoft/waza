@@ -29,6 +29,11 @@ Waza helps you:
 - **Run evaluations** against different AI models to measure skill effectiveness
 - **Reuse remote grader presets** with Go-module-style `ref` entries pinned by `waza.lock`
 - **Compare results** across models and versions to track improvement
+- **Gate CI on regressions** with `waza gate`: it reports the aggregate pass
+  rate, golden tasks, and each task that went from passed to not passed
+  (`--on-task-regression`), and warns when the two results files come from a
+  different eval, skill, model or trial count (`--on-incomparable`). See
+  [the CLI reference](https://microsoft.github.io/waza/reference/cli/#waza-gate).
 - **Select fixed-design release assessment explicitly** with `compare` or `gate`
   using `--release-policy` and `--collection-dir`; historical results do not
   become fresh paired evidence. Use `compare-plan` with explicit design/

@@ -1180,7 +1180,12 @@ Compare results from multiple evaluation runs side by side — per-task score de
 | `--collection-dir <dir>` | | New paired collection sidecars; missing/invalid/inconclusive selected evidence exits `1` |
 
 `gate` accepts the same explicit policy selection. Its ordinary regression,
-golden, task-set defaults and `0/1/2/3` exits remain unchanged. Policy metadata in
+golden, task-set defaults and `0/1/2/3` exits remain unchanged. Without a
+release policy, `gate` also lists tasks that regressed from passed in every
+output format (`--on-task-regression allow|warn|fail`, default `allow`) and
+reports when the baseline and current results differ in eval name, skill,
+model or trials per task (`--on-incomparable allow|warn|fail`, default `warn`).
+Policy metadata in
 an ordinary results file is **not** enforcement; older executables reject the
 new flags. Use `waza compare-plan` to bind an explicit design to inspected
 sources and `waza compare-collect` for fresh paired attempts. The default mock
