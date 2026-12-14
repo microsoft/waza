@@ -96,6 +96,13 @@ auto-merge, so failed bumps are repaired, independently reviewed, and merged
 only under branch protection. The `.github/scripts/dependabot_config_test.go`
 contract test enforces the configuration shape and manifest coverage.
 
+npm lockfiles must record tarballs from `https://registry.npmjs.org/`. If you
+regenerate a lockfile through an authenticated mirror, rewrite any mirror
+`resolved` URLs to the public registry before committing (the `integrity` hashes
+are unchanged, and `npm ci` in CI verifies them). Dependabot cannot authenticate
+to a private mirror and fails every npm update that resolves to one;
+`TestDependabotLockfilesUsePublicRegistry` rejects such lockfiles.
+
 Step B, a hosted repair/rollup agent, would require a GitHub App token. It is not
 configured by this change.
 
@@ -339,6 +346,36 @@ history before appending the record. An absent approval is not authorization.
 The recorder rejects stale, edited, unoffered, out-of-order, and legacy
 commands without writing.
 
+A new `/decide` issue comment by `spboyer` also starts the workflow, so the
+command no longer has to be dispatched by hand. Pull request comments, other
+authors, and comments that do not start with `/decide ` are filtered before a
+runner starts. Every run first executes a read-only **preflight** job that
+re-reads the issue and reports the comment ID, brief revision, command kind
+and a SHA-256 snapshot of the command and brief, without the comment's reason
+text. The protected **record** job runs only after approval, re-reads live
+state and refuses to write unless the snapshot still matches. A brief revised
+or a command edited after preflight therefore needs a new command.
+`needs-info` and `reject` are recorded but keep the decision labels.
+Comments carrying a `squad-decision:v1` or `human-decision:v1` relay marker
+are not direct commands: the recorder refuses them and holds later commands
+on that revision, because no trusted receipt proves their origin.
+
+Comment-triggered recording is off unless the repository variable
+`WAZA_DECISION_COMMENT_WRITES` is exactly `true`. Without it, a comment runs
+only the preflight and no approval is requested. `WAZA_PLANNING_WRITES` does
+not turn it on, and manual dispatch behaves as before.
+
+**Waza Decision Brief Review** gives advisory feedback on a brief. It runs
+when `agent:needs-decision` is added to an issue, or by dispatch with an issue
+number; it has no schedule. Labels added by the Actions token do not start
+other workflows, so briefs the planner labels need a manual dispatch. The
+agent proposes an assessment and up to five findings, and a separate job
+validates them against the current brief revision before posting. That job
+keeps a single replaceable comment per issue and rejects findings that
+contain `/decide` or a decision record. It cannot record a decision, change
+labels or dispatch the planner. It writes only when the repository variable
+`WAZA_DECISION_REVIEW_WRITES` is exactly `true`.
+
 ### Cutover gates
 
 Keep `WAZA_PLANNING_WRITES` unset until every gate is closed:
@@ -351,18 +388,24 @@ Keep `WAZA_PLANNING_WRITES` unset until every gate is closed:
   must keep handling them.
 - **Producer receipts:** human or Squad choices acquired by the existing
   Decision Review producer are not ingested. That producer stays
-  authoritative until a trusted receipt contract is integrated.
+  authoritative until a trusted receipt contract is integrated. The hosted
+  recorder refuses relay-marked commands rather than treating them as direct.
 - **Label attribution:** the recorder clears `agent:needs-decision` or
   `agent:blocked` only when a trusted marker binds the current label event to
   the brief. No producer emits that marker yet, so labels stay in place.
+  Blockers that clear because another issue closed are not handled by the
+  recorder at all.
+- **Comment intake parity:** before setting `WAZA_DECISION_COMMENT_WRITES`,
+  confirm a fixture comment's preflight run, its approval, and the recorded
+  footer and labels on a disposable issue.
 - **Planner parity:** compare planner proposals with current release
   planning, including version and milestone scope and readiness regression,
   before enabling writes.
 - **Ownership:** Release Delivery and Decision Review remain enabled.
 
 Compile changes to the Markdown sources with
-`gh aw compile waza-triage waza-planner --strict` using gh-aw v1.4.8, and keep
-the generated locks with their sources.
+`gh aw compile waza-triage waza-planner waza-decision-review --strict` using
+gh-aw v1.4.8, and keep the generated locks with their sources.
 
 ## Proposed PR completeness gate
 
