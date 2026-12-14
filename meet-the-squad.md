@@ -44,8 +44,9 @@ issues nor authorizes publication.
 
 ## Verify the installation
 
-Squad automation is retired pending removal. The Squad workflows are
-dispatch-only, and no Squad regression, SDK, CRLF or linked-worktree check in
+Squad automation is retired pending removal. The retired Squad workflows are
+dispatch-only (`squad-release.yml` and `squad-insider-release.yml` remain active
+release publishers, and `squad-tools-ci.yml` now runs only non-Squad repository tools CI), and no Squad regression, SDK, CRLF or linked-worktree check in
 this file runs in CI. The checks below are manual reference only.
 
 Use the pinned CLI rather than assuming a shared/global `squad` installation is
@@ -204,9 +205,9 @@ and policy configure AI targets only; do not add human fallback rows.
 Existing human assignees are left untouched.
 On Ubuntu and native Windows it also checks role-model agreement and a real Git
 `core.autocrlf=true` checkout: the hash-bound casting files must stay LF while a
-control file converts to CRLF. The check fetches the SDK 2.0.0 tarball, verifies
-its SHA-512 integrity `xdglMuJldvW5iIKmT06WMOSUvcMe5JCXg8IL3ncCP2bsMbyv/fDc8A25d0STJQOKvhskMBCA5032vJ+PvNJg+g==`
-without installing dependencies or executing package scripts, then uses its real
+control file converts to CRLF. Before running it, fetch the SDK 2.0.0 tarball yourself,
+verify its SHA-512 integrity `xdglMuJldvW5iIKmT06WMOSUvcMe5JCXg8IL3ncCP2bsMbyv/fDc8A25d0STJQOKvhskMBCA5032vJ+PvNJg+g==`,
+and extract it without installing dependencies or executing package scripts; the check then uses its real
 `readCastingRegistryPair` reader to accept the checkout and reject content
 corruption. Squad 2.0's reader treats Git's CRLF conversion of casting JSON as
 equivalent to LF, but Waza keeps the LF rules so raw-byte hashes stay stable.
