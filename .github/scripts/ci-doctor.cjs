@@ -111,6 +111,8 @@ const KNOWN_FLAKE_RULES = Object.freeze([
   },
 ]);
 
+const MERGE_RACE_MARKER = 'Merge parents do not match event base and head';
+
 const SUMMARY_ONLY_MARKERS = Object.freeze([
   'PR metadata awaits validation',
   'Re-report the required check from current-head validation',
@@ -377,11 +379,12 @@ function hasVerifiedRaceNote(association) {
     positiveInteger(association?.pullRequest);
 }
 
-function verifiedCurrentHeadRaceAssociation({ run, pullRequest, rejection }) {
+function verifiedCurrentHeadRaceAssociation({ run, pullRequest, rejection, logMarkerVerified = false }) {
   if (String(rejection ?? '') !==
       'CI Doctor admission rejected: pull request base/merge-base admission is stale or unavailable') {
     return null;
   }
+  if (logMarkerVerified !== true) return null;
   if (run?.event !== 'pull_request' || !pullRequest) return null;
   const sourcePullRequest = run.pull_requests?.[0];
   if (String(pullRequest.number) !== String(sourcePullRequest?.number ?? '')) return null;
@@ -395,6 +398,7 @@ function verifiedCurrentHeadRaceAssociation({ run, pullRequest, rejection }) {
     pullRequest: pullRequest.number,
     noteEligible: true,
     reason: 'base-mismatch',
+    logMarkerVerified: true,
     sourceBaseSha: sourcePullRequest.base.sha,
     currentBaseSha: pullRequest.base.sha,
     headSha: pullRequest.head.sha,
@@ -760,6 +764,34 @@ async function readKnownFlakeReferences(github, owner, repo) {
   }
 }
 
+async function sourceLogsProveMergeRace(github, run) {
+  const attempt = Number(run?.run_attempt);
+  if (!positiveInteger(String(run?.id ?? '')) || !Number.isSafeInteger(attempt) || attempt < 1) return false;
+  try {
+    const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+      owner: 'microsoft',
+      repo: 'waza',
+      run_id: run.id,
+      attempt_number: attempt,
+      per_page: 100,
+    });
+    const failed = jobs.filter(job => job.conclusion === 'failure' &&
+      (job.run_attempt === undefined || Number(job.run_attempt) === attempt)).slice(0, MAX_FAILED_JOBS);
+    for (const job of failed) {
+      const response = await github.rest.actions.downloadJobLogsForWorkflowRun({
+        owner: 'microsoft',
+        repo: 'waza',
+        job_id: job.id,
+      });
+      if (responseText(response.data).includes(MERGE_RACE_MARKER)) return true;
+    }
+    return false;
+  } catch (error) {
+    // Fail closed: without readable source-log evidence, base drift stays summary-only.
+    return false;
+  }
+}
+
 async function prepareEvidence(
   github,
   context,
@@ -815,7 +847,14 @@ async function prepareEvidence(
     });
   } catch (error) {
     const rejection = redactLine(error?.message ?? 'source admission could not be verified');
-    const raceAssociation = verifiedCurrentHeadRaceAssociation({ run, pullRequest, rejection });
+    const raceAssociation = verifiedCurrentHeadRaceAssociation({
+      run,
+      pullRequest,
+      rejection,
+      logMarkerVerified: verifiedCurrentHeadRaceAssociation({ run, pullRequest, rejection, logMarkerVerified: true })
+        ? await sourceLogsProveMergeRace(github, run)
+        : false,
+    });
     return writeEvidence(context, {
       kind: 'waza.ci-doctor-evidence',
       schema: EVIDENCE_SCHEMA,
@@ -1095,8 +1134,9 @@ async function verifyRaceAssociationAtWriteBoundary(github, evidence) {
   requireCondition(pullRequest?.base?.sha === association.currentBaseSha,
     'race-note pull request base changed after deterministic admission');
   if (association.reason === 'base-mismatch') {
-    requireCondition(association.sourceBaseSha !== association.currentBaseSha,
-      'base mismatch no longer exists');
+    requireCondition(association.sourceBaseSha !== association.currentBaseSha &&
+        association.logMarkerVerified === true,
+    'base mismatch without source-log merge-parent evidence');
   } else {
     requireCondition(evidence.evidence_complete === true && evidence.failed_jobs_omitted === 0,
       'source-log race evidence is incomplete');
@@ -1194,6 +1234,20 @@ function validateRegressionCandidate(evidence, candidate) {
   return { candidate, job, step, link, failureKey, fingerprint: fingerprintValue };
 }
 
+function singleLine(value, maximumLength) {
+  const text = String(value ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return text.length > maximumLength ? `${text.slice(0, maximumLength - 1)}…` : text;
+}
+
+function codeSpan(value, maximumLength = 200) {
+  const text = singleLine(value, maximumLength).replace(/`/g, '\'');
+  return `\`${text || '(none)'}\``;
+}
+
+function titleText(value, maximumLength = 120) {
+  return singleLine(value, maximumLength).replace(/[@#<>[\]`]/g, '') || 'unnamed';
+}
+
 function regressionBody(evidence, validated) {
   const source = evidence.source;
   const { job, step, link, failureKey, fingerprint: fingerprintValue } = validated;
@@ -1203,16 +1257,16 @@ function regressionBody(evidence, validated) {
   const runMarker = marker(source.runId, source.attempt, source.headSha, fingerprintValue);
   return {
     marker: runMarker,
-    title: `${evidence.route.name}: ${step.name} regression`,
+    title: `${titleText(evidence.route.name)}: ${titleText(step.name)} regression`,
     body: [
       '## Verified regression candidate',
       '',
       `- Source: [run ${source.runId}](${source.runUrl}), attempt ${source.attempt}`,
-      `- Workflow: \`${evidence.route.path}\` via \`${source.event}\` on \`${source.branch}\``,
+      `- Workflow: ${codeSpan(evidence.route.path)} via ${codeSpan(source.event)} on ${codeSpan(source.branch)}`,
       `- Head SHA: \`${source.headSha}\``,
-      `- Failed job/step: ${job.name} / ${step.name}`,
-      `- Failure key: \`${failureKey}\``,
-      `- Diff: [${link.path}#L${link.line}](${diffUrl})`,
+      `- Failed job/step: ${codeSpan(job.name)} / ${codeSpan(step.name)}`,
+      `- Failure key: ${codeSpan(failureKey)}`,
+      `- Diff: [${codeSpan(`${link.path}#L${link.line}`)}](${diffUrl})`,
       '',
       'The failed step and exact changed line were independently rebound at the trusted output boundary.',
       '',
@@ -1227,8 +1281,8 @@ function knownFlakeBody(evidence, matches) {
   const source = evidence.source;
   const runMarker = marker(source.runId, source.attempt, source.headSha, 'known-flake-batch');
   const details = matches.map(match =>
-    `- ${match.package} / \`${match.test}\` on ${match.os}; job: ${match.job}; ` +
-    `reference: ${match.issueReference}; signature: \`${match.logTokens.join('; ')}\``);
+    `- ${codeSpan(match.package)} / ${codeSpan(match.test)} on ${match.os}; job: ${codeSpan(match.job)}; ` +
+    `reference: ${codeSpan(match.issueReference)}; signature: ${codeSpan(match.logTokens.join('; '), 400)}`);
   return {
     marker: runMarker,
     body: [
@@ -1303,6 +1357,10 @@ async function finalizeEffects(
     const candidates = candidatesFromProposals(proposals);
     const approvedItems = [];
     let deduplicated = false;
+    if (!hasVerifiedRaceNote(evidence.association) && evidence.source.event === 'pull_request' &&
+        (evidence.known_flakes.length > 0 || candidates.length > 0)) {
+      await verifyPullRequestHeadAtWriteBoundary(github, evidence);
+    }
     if (hasVerifiedRaceNote(evidence.association)) {
       await verifyRaceAssociationAtWriteBoundary(github, evidence);
       const commentBodies = (await listComments(github, evidence.association.pullRequest))
@@ -1367,9 +1425,6 @@ async function finalizeEffects(
       }
     }
     if (candidates.length > 0) {
-      if (evidence.source.event === 'pull_request') {
-        await verifyPullRequestHeadAtWriteBoundary(github, evidence);
-      }
       const existingBodies = await listIssueBodies(github);
       const seenFingerprints = new Set();
       for (const candidate of candidates) {

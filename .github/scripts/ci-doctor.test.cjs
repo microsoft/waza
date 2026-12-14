@@ -553,11 +553,17 @@ test('admission rejection becomes persisted summary evidence instead of opening 
     pull_requests: [{ number: 88, base: { sha: 'c'.repeat(40) }, head: { sha: headSha } }],
   });
   const staleSummaries = [];
-  const staleEvidence = await prepareEvidence({
+  let staleLog = 'Error: Merge parents do not match event base and head';
+  const staleGithub = {
+    paginate: async (_endpoint, parameters) => {
+      assert.equal(parameters.attempt_number, 1);
+      return [{ id: 7001, conclusion: 'failure', run_attempt: 1 }];
+    },
     rest: {
       actions: {
         getWorkflowRun: async () => ({ data: staleRun }),
         getWorkflow: async () => ({ data: workflow() }),
+        downloadJobLogsForWorkflowRun: async () => ({ data: staleLog }),
       },
       pulls: {
         get: async () => ({ data: {
@@ -567,7 +573,18 @@ test('admission rejection becomes persisted summary evidence instead of opening 
         } }),
       },
     },
-  }, {
+  };
+  const unrelatedLog = 'value_test.go:9: unrelated assertion failed';
+  staleLog = unrelatedLog;
+  const driftOnly = await prepareEvidence(staleGithub, {
+    eventName: 'workflow_run',
+    payload: { workflow_run: eventRun(staleRun) },
+    repo: { owner: 'microsoft', repo: 'waza' },
+  }, {}, { outputDirectory, workflowSha });
+  assert.equal(driftOnly.association.kind, 'none');
+  assert.equal(driftOnly.next_action, null);
+  staleLog = 'Error: Merge parents do not match event base and head';
+  const staleEvidence = await prepareEvidence(staleGithub, {
     eventName: 'workflow_run',
     payload: { workflow_run: eventRun(staleRun) },
     repo: { owner: 'microsoft', repo: 'waza' },
@@ -866,11 +883,18 @@ test('race-note classification requires a verified same-repository current head'
     run,
     pullRequest: currentPull,
     rejection: race,
+  }), null, 'base drift without merge-parent log evidence must stay summary-only');
+  assert.equal(verifiedCurrentHeadRaceAssociation({
+    run,
+    pullRequest: currentPull,
+    rejection: race,
+    logMarkerVerified: true,
   }).pullRequest, 88);
   assert.equal(verifiedCurrentHeadRaceAssociation({
     run,
     pullRequest: { ...currentPull, head: { ...currentPull.head, sha: 'b'.repeat(40) } },
     rejection: race,
+    logMarkerVerified: true,
   }), null);
   assert.equal(verifiedCurrentHeadRaceAssociation({
     run,
@@ -879,6 +903,7 @@ test('race-note classification requires a verified same-repository current head'
       head: { ...currentPull.head, repo: { full_name: 'contributor/waza' } },
     },
     rejection: race,
+    logMarkerVerified: true,
   }), null);
 });
 
@@ -1001,6 +1026,7 @@ test('trusted output boundary routes only a verified current-head stale-base rac
       pullRequest: 88,
       noteEligible: true,
       reason: 'base-mismatch',
+      logMarkerVerified: true,
       sourceBaseSha: 'c'.repeat(40),
       currentBaseSha: 'd'.repeat(40),
       headSha,
@@ -1436,10 +1462,12 @@ test('verified stale-base race rejection asks for exactly one evidence request',
     pull_requests: [{ number: 78, base: { sha: 'c'.repeat(40) } }],
   });
   const github = {
+    paginate: async () => [{ id: 7002, conclusion: 'failure', run_attempt: 1 }],
     rest: {
       actions: {
         getWorkflowRun: async () => ({ data: run }),
         getWorkflow: async () => ({ data: workflow() }),
+        downloadJobLogsForWorkflowRun: async () => ({ data: 'Merge parents do not match event base and head' }),
       },
       pulls: {
         get: async () => ({
@@ -1462,6 +1490,73 @@ test('verified stale-base race rejection asks for exactly one evidence request',
   assert.match(evidence.evidence_notice, /exactly one verify-evidence request/);
   const prompt = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'ci-doctor.md'), 'utf8');
   assert.match(prompt, /`association\.noteEligible` is true,\s+emit exactly one `verify-evidence` request/);
+});
+
+test('known-flake reports recheck the PR head and escape untrusted display text', async t => {
+  const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-flake-head-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const job = {
+    id: 601,
+    name: 'Execute Tests (windows-latest) @octocat\n[click](https://example.com)',
+    labels: ['windows-latest'],
+    conclusion: 'failure',
+    failed_steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure' }],
+    log: [
+      '--- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
+      'FAIL github.com/microsoft/waza/internal/executioncheckpoint',
+      'creator Distinct contender never reached the blocked mutation gate',
+    ].join('\n'),
+  };
+  const baseSha = 'e'.repeat(40);
+  const evidence = admittedEvidence({
+    source: { ...admittedEvidence().source, event: 'pull_request', branch: 'feature/flake' },
+    association: {
+      kind: 'same-repository-pr',
+      publishable: true,
+      pullRequest: 90,
+      sourceBaseSha: baseSha,
+      currentBaseSha: baseSha,
+      headSha,
+      headRepository: repository,
+    },
+    failed_jobs: [job],
+    known_flakes: classifyKnownFlakes([job], references),
+    known_flake_reference_evidence: knownReferenceEvidence(references),
+    known_flakes_complete: true,
+  });
+  assert.equal(evidence.known_flakes.length, 1);
+  const fixture = writeFinalizerFixture(directory, evidence, {
+    items: [{
+      type: 'ci_doctor_effect',
+      proposal: JSON.stringify({ schema: 1, kind: 'waza.ci-doctor-evidence-request', classification: 'verify-evidence' }),
+    }],
+  });
+  let pullHead = 'b'.repeat(40);
+  const github = {
+    paginate: async () => [],
+    rest: {
+      pulls: {
+        get: async () => ({ data: {
+          number: 90,
+          state: 'open',
+          base: { sha: baseSha, repo: { full_name: repository } },
+          head: { sha: pullHead, repo: { full_name: repository } },
+        } }),
+      },
+      issues: { listComments: async () => { throw new Error('paginate should own listing'); } },
+    },
+  };
+  const stale = await finalizeEffects(github, automaticContext, null, { ...fixture, workflowSha });
+  assert.equal(stale.action, 'summary');
+  assert.match(stale.reason, /head or base changed/);
+  assert.deepEqual(readFinalizerOutput(fixture.outputPath), []);
+
+  pullHead = headSha;
+  const current = await finalizeEffects(github, automaticContext, null, { ...fixture, workflowSha });
+  assert.equal(current.action, 'comment');
+  const [comment] = readFinalizerOutput(fixture.outputPath);
+  assert.match(comment.body, /job: `Execute Tests \(windows-latest\) @octocat \[click\]\(https:\/\/example\.com\)`/);
+  assert.doesNotMatch(comment.body, /\n\[click\]/);
 });
 
 test('manual and summary-only evidence independently produce no persistent output', async t => {
