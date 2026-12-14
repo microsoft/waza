@@ -3674,3 +3674,18 @@ func TestPrintSummary_OmitsIntervalMissingFromOlderResults(t *testing.T) {
 	assert.NotContains(t, out, "Success CI95")
 	assert.NotContains(t, out, "Reliability")
 }
+
+func TestRunCommand_UnknownFormatRejectedBeforeExecution(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+
+	outputFile := filepath.Join(t.TempDir(), "results.json")
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{createTestSpec(t, "mock"), "--format", "json", "--output", outputFile})
+
+	var runErr error
+	stdout := captureStdout(t, func() { runErr = cmd.Execute() })
+
+	require.EqualError(t, runErr, "unknown output format: json (supported: default, github-comment)")
+	assert.Empty(t, stdout, "no task should run when --format is invalid")
+}

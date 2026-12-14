@@ -348,6 +348,9 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	if err := validateReporters(); err != nil {
 		return err
 	}
+	if err := validateOutputFormat(); err != nil {
+		return err
+	}
 	if err := runIsolationGate(cmd.Context(), isolationRequestPath, isolationHostPath, isolationReportPath, cmd.ErrOrStderr(), append(slices.Clone(args), outputPath, telemetryFilePath())...); err != nil {
 		return err
 	}
@@ -1554,7 +1557,7 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 			displaySuggestionReport(cmd.OutOrStdout(), spec.Config.ModelID, report)
 		}
 	default:
-		return nil, fmt.Errorf("unknown output format: %s (supported: default, github-comment)", format)
+		return nil, validateOutputFormat()
 	}
 
 	// Save output for single-model runs (multi-model saves are handled by the caller)
@@ -2661,6 +2664,15 @@ func writeInvocationReports(stdout, stderr io.Writer, paths []string, report *re
 		_, _ = fmt.Fprintf(stdout, "JUnit XML saved to: %s\n", path)
 	}
 	return writeErr
+}
+
+func validateOutputFormat() error {
+	switch format {
+	case "default", "github-comment":
+		return nil
+	default:
+		return fmt.Errorf("unknown output format: %s (supported: default, github-comment)", format)
+	}
 }
 
 func validateReporters() error {

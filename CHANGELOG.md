@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`waza run --format` validation** — An unsupported value such as `json` is
+  now rejected before any task executes, instead of after the whole evaluation
+  has run, which also discarded the `--output` results.
 - Go Fan now specifies serial, read-only REST evidence reads instead of
   GraphQL or concurrent fan-out while retaining guarded access and
   incomplete-run failures (#1324).
