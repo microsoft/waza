@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -699,7 +700,7 @@ func TestGate_TaskRegressionStatusesAndTaskSets(t *testing.T) {
 	_, r := renderGateFiles(t, opts, bp, cp, gateFormatJSON)
 	var ids []string
 	for _, reg := range r.TaskRegressions {
-		ids = append(ids, string(reg.TestID)+":"+string(reg.CurrentStatus))
+		ids = append(ids, reg.TestID+":"+string(reg.CurrentStatus))
 	}
 	if want := []string{"to-error:error", "to-skipped:skipped"}; !reflect.DeepEqual(ids, want) {
 		t.Fatalf("regressions = %v, want %v", ids, want)
@@ -888,7 +889,7 @@ func writeRawGateFile(t *testing.T, dir, name string, edit func(wire map[string]
 }
 
 func TestGate_ComparabilityFieldPresence(t *testing.T) {
-	config := func(w map[string]any) map[string]any { return w["config"].(map[string]any) }
+	config := gateFixtureConfig
 	cases := []struct {
 		name, field, status string
 		edit                func(map[string]any)
@@ -951,7 +952,7 @@ func assertBaselineFieldPresence(t *testing.T, bp, cp, field, status string) {
 }
 
 func TestGate_ComparabilityUnavailableOnBothSidesAndWrongType(t *testing.T) {
-	config := func(w map[string]any) map[string]any { return w["config"].(map[string]any) }
+	config := gateFixtureConfig
 	t.Run("both sides unavailable", func(t *testing.T) {
 		dir := t.TempDir()
 		drop := func(w map[string]any) { delete(config(w), "model_id") }
@@ -1001,4 +1002,12 @@ func TestGate_CommandFlagsForNewPolicies(t *testing.T) {
 			t.Fatalf("%s with --release-policy: %v", flag, err)
 		}
 	}
+}
+
+func gateFixtureConfig(w map[string]any) map[string]any {
+	c, ok := w["config"].(map[string]any)
+	if !ok {
+		panic(fmt.Sprintf("gate fixture config is %T, want object", w["config"]))
+	}
+	return c
 }
