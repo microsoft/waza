@@ -104,17 +104,13 @@ func checkGoReceiptStepInspection(run, label, unit string) error {
 
 func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 	var workflow, shards, remainingShards, windowsShards releaseWorkflow
-	if err := yaml.Unmarshal(windows, &windowsShards); err != nil {
-		return err
-	}
-	if err := yaml.Unmarshal(goCI, &workflow); err != nil {
-		return err
-	}
-	if err := yaml.Unmarshal(native, &shards); err != nil {
-		return err
-	}
-	if err := yaml.Unmarshal(remaining, &remainingShards); err != nil {
-		return err
+	for _, document := range []struct {
+		source []byte
+		target *releaseWorkflow
+	}{{goCI, &workflow}, {native, &shards}, {remaining, &remainingShards}, {windows, &windowsShards}} {
+		if err := yaml.Unmarshal(document.source, document.target); err != nil {
+			return err
+		}
 	}
 	pr := "github.event_name == 'pull_request'"
 	matrixUnit := "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}"
@@ -136,14 +132,10 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 			return check
 		}
 	}
-	if jobs["native-test-shards"].With["pr_completeness"] != "${{ github.event_name == 'pull_request' }}" {
-		return fmt.Errorf("native shards must capture receipts for pull requests")
-	}
-	if jobs["linux-remaining-shards"].With["pr_completeness"] != "${{ github.event_name == 'pull_request' }}" {
-		return fmt.Errorf("remaining Linux shards must capture receipts for pull requests")
-	}
-	if jobs["windows-test-shards"].With["pr_completeness"] != "${{ github.event_name == 'pull_request' }}" {
-		return fmt.Errorf("Windows shards must capture receipts for pull requests")
+	for _, caller := range []string{"native-test-shards", "linux-remaining-shards", "windows-test-shards"} {
+		if jobs[caller].With["pr_completeness"] != "${{ github.event_name == 'pull_request' }}" {
+			return fmt.Errorf("%s must capture receipts for pull requests", caller)
+		}
 	}
 	if jobs["pr-scope"].If != pr+" && "+goValidationIf || jobs["pr-scope"].Uses != "./.github/workflows/pr-completeness-plan.yml" {
 		return fmt.Errorf("pull requests must determine a source-bound plan")

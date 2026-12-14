@@ -939,6 +939,12 @@ func checkOrdinaryRuntimeMarker(t *testing.T, command string, shellArguments []s
 	return nil
 }
 
+// duplicatesShardedExecution reports broad Go execution in a go-ci build job.
+func duplicatesShardedExecution(steps []ordinaryExecutionStep) bool {
+	return slices.ContainsFunc(steps, func(step ordinaryExecutionStep) bool {
+		return step.Name == "Execute Tests" || strings.Contains(step.Run, "ci_go_test_capture.sh")
+	})
+}
 func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName string, packages []string) error {
 	t.Helper()
 	var workflow struct {
@@ -983,10 +989,8 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 			// Broad Go execution moved to the native, remaining and Windows shard
 			// workflows, whose own contracts verify selection and offline guards.
 			required = []string{guardStep, inventoryStep, rejectStep, integrationStep}
-			for _, step := range steps {
-				if _, ok := positions[executeStep]; ok || strings.Contains(step.Run, "ci_go_test_capture.sh") {
-					return fmt.Errorf("%s: build jobs must not duplicate sharded Go test execution", jobName)
-				}
+			if duplicatesShardedExecution(steps) {
+				return fmt.Errorf("%s: build jobs must not duplicate sharded Go test execution", jobName)
 			}
 		}
 		for _, name := range required {
@@ -1064,6 +1068,18 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 	return nil
 }
 
+// ordinarySelectedSteps lists the guarded steps each ordinary workflow must
+// retain; go-ci build jobs leave broad test execution to the shard workflows.
+func ordinarySelectedSteps(workflowName string) []string {
+	steps := []string{
+		"Install and prove rejecting runtime guard", "Verify uncached compatibility inventory",
+		"Execute Tests", "Reject tolerated runtime launches", "Integration Test",
+	}
+	if workflowName == "go-ci.yml" {
+		return slices.DeleteFunc(steps, func(step string) bool { return step == "Execute Tests" })
+	}
+	return steps
+}
 func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 	list := exec.Command("go", "list", "./...")
 	list.Dir = filepath.Join("..", "..")
@@ -1085,13 +1101,8 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 			if err := checkOrdinaryOfflineValidation(t, source, name, packages); err != nil {
 				t.Fatal(err)
 			}
-			selectedSteps := []string{
-				"Install and prove rejecting runtime guard", "Verify uncached compatibility inventory",
-				"Execute Tests", "Reject tolerated runtime launches", "Integration Test",
-			}
-			if name == "go-ci.yml" {
-				selectedSteps = slices.DeleteFunc(slices.Clone(selectedSteps), func(step string) bool { return step == "Execute Tests" })
-			}
+			selectedSteps := ordinarySelectedSteps(name)
+
 			for _, step := range selectedSteps {
 				anchor := "      - name: " + step + "\n"
 				mutated := strings.Replace(string(source), anchor, anchor+"        shell: bash -c true {0}\n", 1)
@@ -1427,6 +1438,47 @@ func selects(triggers workflowTriggers, event, branch, action string) bool {
 	return event == "push" || event == "workflow_dispatch"
 }
 
+// checkWindowsGate requires the windows-latest check to inspect the support
+// job and every Windows shard and to verify exhaustive Windows selection.
+func checkWindowsGate(source []byte) error {
+	var workflow struct {
+		Jobs map[string]struct {
+			Name  string   `yaml:"name"`
+			Needs []string `yaml:"needs"`
+			If    string   `yaml:"if"`
+			Uses  string   `yaml:"uses"`
+			Steps []struct {
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(source, &workflow); err != nil {
+		return err
+	}
+	if workflow.Jobs["windows-test-shards"].Uses != "./.github/workflows/go-windows-shards.yml" {
+		return fmt.Errorf("required Windows test shards must be retained")
+	}
+	windowsGate := workflow.Jobs["windows-gate"]
+	if windowsGate.Name != goRequiredName("windows-latest", "'windows-latest'") ||
+		windowsGate.If != "${{ always() && "+goValidationIf+" }}" ||
+		!reflect.DeepEqual(windowsGate.Needs, []string{"build-and-test-windows", "windows-test-shards"}) {
+		return fmt.Errorf("required Windows gate must inspect support checks and every Windows shard even after failure")
+	}
+	commands := ""
+	for _, step := range windowsGate.Steps {
+		commands += step.Run
+	}
+	for _, required := range []string{
+		`test "$SUPPORT_RESULT" = success`,
+		`test "$SHARDS_RESULT" = success`,
+		"go_remaining_shard_verify.py --platform windows",
+	} {
+		if !strings.Contains(commands, required) {
+			return fmt.Errorf("Windows gate missing %s", required)
+		}
+	}
+	return nil
+}
 func checkCanonicalGoWorkflow(source []byte) error {
 	var workflow struct {
 		Permissions map[string]string `yaml:"permissions"`
@@ -1518,8 +1570,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 	if workflow.Jobs["lint"].Name != goRequiredName("Lint", "'Lint'") ||
 		workflow.Jobs["build-and-test-windows"].Name != "Windows build and support checks" ||
 		workflow.Jobs["native-test-shards"].Uses != "./.github/workflows/go-native-shards.yml" ||
-		workflow.Jobs["linux-remaining-shards"].Uses != "./.github/workflows/go-remaining-shards.yml" ||
-		workflow.Jobs["windows-test-shards"].Uses != "./.github/workflows/go-windows-shards.yml" {
+		workflow.Jobs["linux-remaining-shards"].Uses != "./.github/workflows/go-remaining-shards.yml" {
 		return fmt.Errorf("required native and lint jobs must be retained")
 	}
 	for _, job := range []string{"lint", "build-and-test", "build-and-test-windows",
@@ -1609,26 +1660,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 			return fmt.Errorf("Linux gate missing %s", required)
 		}
 	}
-	windowsGate := workflow.Jobs["windows-gate"]
-	if windowsGate.Name != goRequiredName("windows-latest", "'windows-latest'") ||
-		windowsGate.If != "${{ always() && "+goValidationIf+" }}" ||
-		!reflect.DeepEqual(windowsGate.Needs, []string{"build-and-test-windows", "windows-test-shards"}) {
-		return fmt.Errorf("required Windows gate must inspect support checks and every Windows shard even after failure")
-	}
-	commands = ""
-	for _, step := range windowsGate.Steps {
-		commands += step.Run
-	}
-	for _, required := range []string{
-		`test "$SUPPORT_RESULT" = success`,
-		`test "$SHARDS_RESULT" = success`,
-		"go_remaining_shard_verify.py --platform windows",
-	} {
-		if !strings.Contains(commands, required) {
-			return fmt.Errorf("Windows gate missing %s", required)
-		}
-	}
-	return nil
+	return checkWindowsGate(source)
 }
 
 func TestCanonicalGoWorkflow(t *testing.T) {
@@ -2078,9 +2110,7 @@ done
 				return fmt.Errorf("dashboard checker must follow %s", prerequisite)
 			}
 		}
-		if _, present := positions["Execute Tests"]; present {
-			return fmt.Errorf("Windows Go tests run in the Windows shards, not the support job")
-		}
+
 		marker, present := positions["Reject tolerated runtime launches"]
 		if !present || marker <= positions[stepName] {
 			return fmt.Errorf("runtime marker must be checked after dashboard checker tests")
@@ -2208,15 +2238,12 @@ func checkDashboardWorkflow(source []byte, jobNames ...string) error {
 		if err := validateDashboardAdmissionStep(job.Steps[verifyPosition], verifyFound); err != nil {
 			return fmt.Errorf("%s: %w", jobName, err)
 		}
-		if positions["Build Web UI"] >= verifyPosition {
-			return fmt.Errorf("%s: genuine dashboard build must precede dashboard admission", jobName)
-		}
+		// go-ci build jobs leave Go execution to the shard workflows; the
+		// preview job still executes tests after dashboard admission.
 		execute, executeFound := positions["Execute Tests"]
-		if jobName == "validate" && (!executeFound || verifyPosition >= execute) {
-			return fmt.Errorf("%s: genuine dashboard build and admission must precede Go test execution", jobName)
-		}
-		if jobName != "validate" && executeFound {
-			return fmt.Errorf("%s: Go tests run in shard workflows, not the build job", jobName)
+		if positions["Build Web UI"] >= verifyPosition || executeFound != (jobName == "validate") ||
+			(executeFound && verifyPosition >= execute) {
+			return fmt.Errorf("%s: genuine dashboard build and admission must precede Go test execution, which only the preview job runs", jobName)
 		}
 	}
 	return nil
