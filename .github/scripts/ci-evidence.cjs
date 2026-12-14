@@ -733,6 +733,12 @@ function artifactJSON(archive, expectedName, digest, budget = { expanded: 0 }) {
   if (content.length !== expanded) throw new Error("artifact-zip-size");
   return { report: JSON.parse(content.toString("utf8")), content_sha256: createHash("sha256").update(content).digest("hex"), content_bytes: content.length };
 }
+// Four-shard Go families whose reports bind a job and shard identity.
+const SHARDED_FAMILIES = Object.freeze({
+  "go-remaining": Object.freeze({ job: "remaining", prefix: "coverage-remaining" }),
+  "go-windows": Object.freeze({ job: "windows", prefix: "coverage-windows" }),
+});
+const SHARDED_JOBS = new Set(Object.values(SHARDED_FAMILIES).map((family) => family.job));
 function collectObservations(runID, api, download = (id) => {
   const result = spawnSync("gh", ["api", `repos/microsoft/waza/actions/artifacts/${id}/zip`], { maxBuffer: LIMITS.bytes, timeout: 60000 });
   if (result.error || result.status !== 0) throw new Error("artifact-download-failed");
@@ -741,7 +747,7 @@ function collectObservations(runID, api, download = (id) => {
   const metadata = collectActions(runID, api), reports = [], diagnostics = [...metadata.diagnostics];
   const remainingAttempts = new Map();
   for (const artifact of metadata.artifacts) {
-    const match = /^ci-evidence-(go-native|go-run|go-remaining|browser)-([1-9][0-9]*)-([1-9][0-9]*)(?:-([A-Za-z0-9_-]+))?$/.exec(artifact.name || "");
+    const match = /^ci-evidence-(go-native|go-run|go-remaining|go-windows|browser)-([1-9][0-9]*)-([1-9][0-9]*)(?:-([A-Za-z0-9_-]+))?$/.exec(artifact.name || "");
     if (!match) continue;
     if (!artifact.source_bound || match[2] !== String(runID) || !Number.isSafeInteger(artifact.id) || artifact.expired !== false) {
       diagnostics.push("evidence-artifact-unavailable"); continue;
@@ -750,13 +756,14 @@ function collectObservations(runID, api, download = (id) => {
     if (budget.compressed > LIMITS.aggregateBytes || budget.reports >= LIMITS.reports) { diagnostics.push("evidence-artifact-cap"); break; }
     budget.reports++;
     try {
-      if ((match[1] === "go-native" && !/^[0-4]$/.test(match[4] || "")) ||
-          (match[1] === "go-remaining" && !/^[0-3]$/.test(match[4] || "")) ||
+      const sharded = SHARDED_FAMILIES[match[1]];
+      if ((match[1] === "go-native" && !/^[0-8]$/.test(match[4] || "")) ||
+          (sharded && !/^[0-3]$/.test(match[4] || "")) ||
           (match[1] === "browser" && match[4] !== undefined) ||
           (match[1] === "go-run" && !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(match[4] || ""))) throw new Error("artifact-name-binding");
       const expectedName = match[1] === "browser" ? "ci-evidence-browser.json" :
         match[1] === "go-run" ? "coverage.txt.evidence.json" :
-          match[1] === "go-remaining" ? `coverage-remaining-${match[4]}.txt.evidence.json` :
+          sharded ? `${sharded.prefix}-${match[4]}.txt.evidence.json` :
             `coverage-native-${match[4]}.txt.evidence.json`;
       const { report, content_sha256 } = artifactJSON(download(artifact.id), expectedName, artifact.digest, budget);
       const partial = report.complete === false && Array.isArray(report.diagnostics) && report.diagnostics.length > 0 &&
@@ -777,8 +784,8 @@ function collectObservations(runID, api, download = (id) => {
           Number(match[3]) > metadata.run_attempt || metadata.run_attempt === null ||
           !selectedValid || !policyValid || !targetsValid || !cacheObservationValid || !cacheScopeValid || !report.cache || typeof report.cache !== "object" || Array.isArray(report.cache) ||
           (match[1] === "go-run" && report.identity.job !== match[4]) ||
-          (match[1] === "go-remaining" &&
-            (report.identity.job !== "remaining" || report.identity.shard !== match[4]))) throw new Error("artifact-report-binding");
+          (sharded &&
+            (report.identity.job !== sharded.job || report.identity.shard !== match[4]))) throw new Error("artifact-report-binding");
       const checkoutVerified = /^[0-9a-f]{40}$/.test(metadata.source_sha || "") && report.identity.source_sha === metadata.source_sha && report.identity.workflow_sha === metadata.source_sha;
       if (!checkoutVerified && metadata.event !== "pull_request") throw new Error("artifact-checkout-binding");
       if (!checkoutVerified) diagnostics.push("pull-request-merge-checkout-binding-unavailable");
@@ -793,12 +800,13 @@ function collectObservations(runID, api, download = (id) => {
         sample_eligible: sampleEligible,
         attempt_binding: metadata.run_attempt === 1 ? "single-api-attempt" : "name-and-report-only",
         family: match[1],
-        ...(match[1] === "go-remaining" ? { shard: match[4] } : {}),
+        ...(sharded ? { shard: match[4] } : {}),
       };
       verifiedReports.set(report, binding);
-      if (match[1] === "go-remaining") {
-        if (!remainingAttempts.has(match[3])) remainingAttempts.set(match[3], { shards: new Set(), reports: [], duplicate: false });
-        const remaining = remainingAttempts.get(match[3]);
+      if (sharded) {
+        const attemptKey = `${match[1]}:${match[3]}`;
+        if (!remainingAttempts.has(attemptKey)) remainingAttempts.set(attemptKey, { family: match[1], shards: new Set(), reports: [], duplicate: false });
+        const remaining = remainingAttempts.get(attemptKey);
         if (remaining.shards.has(match[4])) remaining.duplicate = true;
         remaining.shards.add(match[4]);
         remaining.reports.push(report);
@@ -817,7 +825,7 @@ function collectObservations(runID, api, download = (id) => {
       report.collector_exit !== 0);
     if (remaining.duplicate || remaining.shards.size !== 4 ||
         remaining.reports.length !== 4 || hasIncompleteWorker) {
-      diagnostics.push("go-remaining-shards-incomplete");
+      diagnostics.push(`${remaining.family}-shards-incomplete`);
       for (const report of remaining.reports) verifiedReports.get(report).sample_eligible = false;
     }
   }
@@ -911,14 +919,14 @@ function knownIdentity(report) {
   return required.every((field) => text(report.identity[field]) !== null && report.identity[field].length > 0) &&
     /^[0-9a-f]{40}$/.test(report.identity.source_sha) &&
     knownGoVersion(report.identity.go) &&
-    (report.identity.job !== "remaining" || /^[0-3]$/.test(report.identity.shard || ""));
+    (!SHARDED_JOBS.has(report.identity.job) || /^[0-3]$/.test(report.identity.shard || ""));
 }
 function eligibleSample(report) {
   if (Object.hasOwn(report, "cache_observation") &&
       !cacheObservation.validObservation(report.cache_observation, report.identity, report.cache)) return false;
   const binding = verifiedReports.get(report);
-  if (!binding?.sample_eligible || (report.identity.job === "remaining" &&
-      (binding.family !== "go-remaining" || binding.shard !== report.identity.shard)) || !knownIdentity(report) ||
+  if (!binding?.sample_eligible || (SHARDED_JOBS.has(report.identity.job) &&
+      (SHARDED_FAMILIES[binding.family]?.job !== report.identity.job || binding.shard !== report.identity.shard)) || !knownIdentity(report) ||
       report.complete !== true || report.identity.attempt !== "1" || report.policy?.retries !== 0 ||
       report.cache.test_results !== "disabled") return false;
   if (report.cache.go_dependencies !== false ||
