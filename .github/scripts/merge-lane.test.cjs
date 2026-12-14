@@ -206,12 +206,25 @@ function change(filename, patch, status = 'modified') {
   return { filename, status, patch };
 }
 
+function modes(entries) {
+  return new Map(Object.entries(entries));
+}
+
+function treeRoute(sha, entries, truncated = false) {
+  return { [`repos/microsoft/waza/git/trees/${sha}?recursive=1`]: {
+    truncated, tree: Object.entries(entries).map(([path, mode]) => ({ path, mode })) } };
+}
+
 test('review coverage accepts base-only refreshes and rejects changed PR content', () => {
   const ahead = { status: 'ahead' };
   const reviewed = { files: [change('a.go', '@@ -1,2 +1,3 @@\n x\n+y')] };
   const same = { files: [change('a.go', '@@ -1,2 +1,3 @@\n x\n+y')] };
   const shifted = { files: [change('a.go', '@@ -10,2 +10,3 @@\n x\n+y')] };
-  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: same }), true);
+  const plain = { reviewedModes: modes({ 'a.go': '100644' }), currentModes: modes({ 'a.go': '100644' }) };
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: same, ...plain }), true);
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: same,
+    reviewedModes: modes({ 'a.go': '100644' }), currentModes: modes({ 'a.go': '100755' }) }), false);
+  assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: same }), false);
   assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed, current: shifted }), false);
   assert.equal(reviewCover(SHA.d, SHA.b, { ancestry: ahead, reviewed,
     current: { files: [change('a.go', '@@ -1,2 +1,3 @@\n x\n+z')] } }), false);
@@ -520,6 +533,7 @@ test('retarget validation compares content and reports parent changes', async ()
     { files: [change('shared.txt', '@@ -3,2 +3,3 @@\n a\n+child')] };
   const args = ['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1', '--retarget-from', SHA.c,
     '--retarget-head', SHA.b];
+  Object.assign(routes, treeRoute(SHA.b, { 'shared.txt': '100644' }));
   let output = (await main(args, { runGh: readOnlyGh(routes).runGh })).output;
   assert.equal(output.ok, true);
   assert.equal(output.reason, 'parent-landed');
@@ -637,6 +651,8 @@ test('evaluate rejects unreadable protection and accepts review across a base-on
     [`repos/microsoft/waza/compare/${SHA.d}...${SHA.b}`]: { status: 'ahead' },
     [`repos/microsoft/waza/compare/${SHA.a}...${SHA.d}`]: reviewedSet,
     [`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`]: { behind_by: 0, status: 'ahead', files: [current] },
+    ...treeRoute(SHA.d, { 'a.go': '100644' }),
+    ...treeRoute(SHA.b, { 'a.go': '100644' }),
   } });
   const args = [
     'evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2',
@@ -655,6 +671,50 @@ test('evaluate rejects unreadable protection and accepts review across a base-on
     ...evaluationRoutes(),
     'repos/microsoft/waza/rules/branches/main': [{ type: 'required_pull_request_reviews' }],
   }).runGh }), /required_status_checks/);
+});
+
+test('mode-only changes invalidate review coverage and retarget validation', async () => {
+  const set = { files: [change('run.sh', '@@ -0,0 +1 @@\n+echo', 'added')] };
+  const evaluateRoutes = (currentMode, truncated = false) => evaluationRoutes({ routes: {
+    [`repos/microsoft/waza/compare/${SHA.d}...${SHA.b}`]: { status: 'ahead' },
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.d}`]: set,
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`]: { behind_by: 0, status: 'ahead', files: set.files },
+    ...treeRoute(SHA.d, { 'run.sh': '100644' }),
+    ...treeRoute(SHA.b, { 'run.sh': currentMode }, truncated),
+  } });
+  const args = ['evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2', '--lane-pr', '1328',
+    '--expected-head', SHA.b, '--expected-base', SHA.a, '--reviewed-head', SHA.d];
+  assert.equal((await main(args, { runGh: readOnlyGh(evaluateRoutes('100644')).runGh })).output.decision, 'merge-ready');
+  const executable = await main(args, { runGh: readOnlyGh(evaluateRoutes('100755')).runGh });
+  assert.equal(executable.output.reason, 'review-stale');
+  assert.equal(executable.exitCode, 2);
+  const truncated = await main(args, { runGh: readOnlyGh(evaluateRoutes('100644', true)).runGh });
+  assert.equal(truncated.output.reason, 'review-compare-incomplete');
+
+  const root = pull(2, 'child', SHA.b, 'main');
+  const routes = landedParentRoutes(stackRoutes(root));
+  routes['repos/microsoft/waza/git/ref/heads/main'] = { object: { sha: SHA.a } };
+  routes[`repos/microsoft/waza/compare/${SHA.c}...${SHA.d}`] = set;
+  routes[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] = set;
+  Object.assign(routes, treeRoute(SHA.d, { 'run.sh': '100644' }), treeRoute(SHA.b, { 'run.sh': '120000' }));
+  const retarget = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
+    '--retarget-from', SHA.c, '--retarget-head', SHA.d], { runGh: readOnlyGh(routes).runGh });
+  assert.equal(retarget.output.reason, 'retarget-diff-mismatch');
+  assert.deepEqual(retarget.output.modeChanged, ['run.sh']);
+  assert.equal(retarget.exitCode, 2);
+});
+
+test('merged reconciliation requires the admitted head', async () => {
+  const merged = baseEvidence({ merged: true, mergeCommit: SHA.c, parent0: SHA.a });
+  const other = decide(merged, ownLane({ expectedHead: SHA.e }));
+  assert.equal(other.decision, 'merged-head-mismatch');
+  assert.equal(decide(merged, { epoch: 2, lanePr: 1328, expectedBase: SHA.a }).reason, 'expected-head-missing');
+  const routes = evaluationRoutes({ pr: { state: 'closed', merged: true, merge_commit_sha: SHA.c } });
+  routes[`repos/microsoft/waza/git/commits/${SHA.c}`] = { parents: [{ sha: SHA.a }] };
+  const result = await main(['evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2',
+    '--lane-pr', '1328', '--expected-head', SHA.e, '--expected-base', SHA.a], { runGh: readOnlyGh(routes).runGh });
+  assert.equal(result.output.decision, 'merged-head-mismatch');
+  assert.equal(result.exitCode, 2);
 });
 
 test('evaluate blocks review coverage it cannot verify through main', async () => {

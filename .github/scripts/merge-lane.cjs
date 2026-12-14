@@ -224,6 +224,19 @@ function normalizedDiff(comparison) {
   return { issue: null, files };
 }
 
+// GitHub's per-file patch omits Git mode headers, so file modes (executable bit, symlink) are
+// read from each head's tree. A truncated or unreadable tree is unverifiable evidence.
+function treeModes(runGh, repo, sha) {
+  const tree = ghJson(runGh, ['api', `repos/${repo}/git/trees/${sha}?recursive=1`], 'tree modes');
+  if (!Array.isArray(tree?.tree) || tree.truncated !== false) return { issue: `tree for ${sha} is unreadable or truncated`, modes: null };
+  return { issue: null, modes: new Map(tree.tree.map((entry) => [entry.path, entry.mode])) };
+}
+
+// Changed files whose head-side mode differs between two heads.
+function modeMismatches(files, before, after) {
+  return [...files.keys()].filter((file) => before.get(file) !== after.get(file)).sort();
+}
+
 // Extra entries in `current` that are absent from, or differ from, `reference`.
 function diffExtras(current, reference) {
   return [...current].filter(([file, change]) => reference.get(file) !== change).map(([file]) => file).sort();
@@ -235,12 +248,14 @@ function diffExtras(current, reference) {
 function reviewCover(reviewedHead, head, comparisons = {}) {
   if (!reviewedHead) return false;
   if (reviewedHead === head) return true;
-  const { ancestry, reviewed, current } = comparisons;
+  const { ancestry, reviewed, current, reviewedModes, currentModes } = comparisons;
   if (!['ahead'].includes(ancestry?.status)) return false;
   const before = normalizedDiff(reviewed);
   const after = normalizedDiff(current);
   if (before.issue || after.issue || before.files.size !== after.files.size) return false;
-  return diffExtras(after.files, before.files).length === 0;
+  if (diffExtras(after.files, before.files).length !== 0) return false;
+  if (!(reviewedModes instanceof Map) || !(currentModes instanceof Map)) return false;
+  return modeMismatches(after.files, reviewedModes, currentModes).length === 0;
 }
 
 function decide(evidence, opts = {}) {
@@ -261,9 +276,13 @@ function decide(evidence, opts = {}) {
     baseMoved: Boolean(e.baseMoved),
   };
   if (e.merged) {
-    if (!opts.expectedBase) {
-      return result('merged-unverified', 'expected-base-missing',
+    if (!opts.expectedBase || !opts.expectedHead) {
+      return result('merged-unverified', opts.expectedBase ? 'expected-head-missing' : 'expected-base-missing',
         { ...fields, mergeCommit: e.mergeCommit, parent0: e.parent0 });
+    }
+    if (e.head !== opts.expectedHead) {
+      return result('merged-head-mismatch', 'merged-head-differs-from-admitted',
+        { ...fields, expectedHead: opts.expectedHead, mergeCommit: e.mergeCommit, parent0: e.parent0 });
     }
     const baseParentMatches = e.parent0 === opts.expectedBase;
     const decision = baseParentMatches ? 'merged' : 'merged-base-moved';
@@ -529,6 +548,16 @@ async function stackWalk(runGh, opts) {
     if (extras.length || missing.length) return {
       kind: 'native-stack', ok: false, reason: 'retarget-diff-mismatch', extras, missing, chain,
     };
+    const priorTree = treeModes(runGh, opts.repo, opts.retargetHead);
+    const currentTree = treeModes(runGh, opts.repo, root.head.sha);
+    if (priorTree.issue || currentTree.issue) {
+      return { kind: 'native-stack', ok: false, reason: 'retarget-compare-incomplete',
+        comparisonIssue: { current: currentTree.issue, prior: priorTree.issue }, chain };
+    }
+    const modeChanged = modeMismatches(currentDiff.files, priorTree.modes, currentTree.modes);
+    if (modeChanged.length) return {
+      kind: 'native-stack', ok: false, reason: 'retarget-diff-mismatch', extras: [], missing: [], modeChanged, chain,
+    };
   }
   if (opts.parentPr) {
     const parent = await pullRequest(runGh, opts.repo, opts.parentPr, 'parent pull request');
@@ -626,6 +655,13 @@ async function evaluate(runGh, opts) {
     };
     reviewComparisonIssue = normalizedDiff(reviewComparisons.reviewed).issue ||
       normalizedDiff(comparison).issue;
+    if (!reviewComparisonIssue) {
+      const reviewedTree = treeModes(runGh, opts.repo, opts.reviewedHead);
+      const currentTree = treeModes(runGh, opts.repo, head);
+      reviewComparisonIssue = reviewedTree.issue || currentTree.issue;
+      reviewComparisons.reviewedModes = reviewedTree.modes;
+      reviewComparisons.currentModes = currentTree.modes;
+    }
   }
   let stack = [];
   if (pr.base?.ref !== defaultBranch && pr.state === 'open') {
@@ -672,7 +708,7 @@ async function main(argv, deps = {}) {
   const opts = parseOptions(argv.slice(1), command);
   const output = command === 'evaluate' ? await evaluate(runGh, opts) : await stackWalk(runGh, opts);
   const exitCode = output.ok === false || ['wait', 'wait-for-lane', 'blocked', 'stale',
-    'merged-base-moved', 'merged-unverified'].includes(output.decision) ? 2 : 0;
+    'merged-base-moved', 'merged-unverified', 'merged-head-mismatch'].includes(output.decision) ? 2 : 0;
   return { output, exitCode };
 }
 

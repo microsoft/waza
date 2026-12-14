@@ -337,10 +337,13 @@ node .github/scripts/merge-lane.cjs stack --repo OWNER/NAME --pr N \
   [--parent-head SHA] [--parent-pr P] [--retarget-from SHA --retarget-head SHA]
 ```
 
-`admit`, `refresh`, `merge-ready`, `merged` (when the base parent matches), and
+`admit`, `refresh`, `merge-ready`, `merged` (when the merged head equals
+`--expected-head` and the base parent equals `--expected-base`), and
 `stack ok` are actionable with exit 0. `wait`, `wait-for-lane`, `blocked`,
-`stale`, `merged-base-moved`, `merged-unverified` (merged but no
-`--expected-base` to verify against), and stack violations exit 2. Unreadable
+`stale`, `merged-base-moved`, `merged-head-mismatch` (a different head
+merged than the admitted one), `merged-unverified` (merged but no
+`--expected-head` or `--expected-base` to verify against), and stack violations
+exit 2. Unreadable
 evidence exits 1. An outstanding `CHANGES_REQUESTED` review blocks admission
 and merge regardless of `--review-evidence`. For the lane holder, a base that
 moved since admission yields `refresh` only while the strict rule reports it
@@ -359,7 +362,9 @@ pending even when it has no timestamp yet.
 An independent review of an older head (`--reviewed-head`) still covers the
 current head only when the current head descends from it and the pull request's
 own change set is identical: per file, the status and the exact patch, including
-hunk positions, must match. A lane refresh that only merges base history into
+hunk positions, must match, and each changed file's mode (read from both heads'
+trees, because GitHub patches omit mode headers) must be identical, so an
+executable-bit or symlink change needs a new review. A lane refresh that only merges base history into
 files the pull request does not touch therefore keeps the review valid. Any
 other difference needs a new review, including conflict resolution, base
 changes to a file the pull request edits, or a patch GitHub cannot show (such
@@ -391,7 +396,7 @@ native retarget). It then confirms that the parent landed on the
 default branch, and that
 the new default-base diff of the current child head matches the pinned
 pre-retarget change set (old parent head to recorded child head) patch for patch,
-in both directions.
+in both directions, with identical file modes for every changed file.
 Any difference, such as reintroduced parent hunks, child changes that
 disappeared, or upstream edits to a file
 the child also changes, is reported as `retarget-diff-mismatch` (listing
