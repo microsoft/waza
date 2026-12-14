@@ -54,18 +54,18 @@ function finding(kind, fingerprint, subject, evidence, age, extra = {}) {
 function cronValues(field, min, max, namesMap = {}) {
   const values = new Set();
   for (const part of field.split(',')) {
-    // Names may appear alone or inside ranges (MON-FRI), so map each name to its number first.
-    const normalized = part.toUpperCase().replace(/[A-Z]{3}/g, name => name in namesMap ? String(namesMap[name]) : name);
-    const [base, stepText] = normalized.split('/');
-    const step = stepText === undefined ? 1 : Number(stepText);
+    const match = /^(\*|(\d+|[A-Z]{3})(?:-(\d+|[A-Z]{3}))?)(?:\/(\d+))?$/.exec(part.toUpperCase());
+    if (!match) throw new Error(`Invalid cron field: ${field}`);
+    const step = match[4] === undefined ? 1 : Number(match[4]);
     if (!Number.isSafeInteger(step) || step < 1) throw new Error(`Invalid cron step: ${field}`);
-    if (base === '*') {
+    if (match[1] === '*') {
       for (let value = min; value <= max; value += step) values.add(value);
       continue;
     }
-    const range = base.split('-').map(value => Number(value));
-    const start = range[0];
-    const end = range.length === 2 ? range[1] : start;
+    const resolve = token => (/^\d+$/.test(token) ? Number(token) : namesMap[token]);
+    const start = resolve(match[2]);
+    // A stepped single value (20/15) runs from that value through the end of the field.
+    const end = match[3] !== undefined ? resolve(match[3]) : match[4] !== undefined ? max : start;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < min || end > max || start > end) {
       throw new Error(`Invalid cron field: ${field}`);
     }

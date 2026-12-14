@@ -227,6 +227,9 @@ test('cron grace uses the actual maximum gap and misses only beyond gap plus 24h
   assert.equal(maxCronGap('0 7 * * mon-fri'), 72, 'named weekday range');
   assert.equal(maxCronGap('0 7 1 JAN *'), maxCronGap('0 7 1 1 *'), 'named month');
   assert.throws(() => maxCronGap('0 7 * * FOO'), /Invalid cron field/);
+  for (const bad of ['0 7 1 JAN0 *', '0 7 * * MON--FOO', '0 7 * * MON-FRI/TUE', '0 7 * * 1-2-3']) assert.throws(() => maxCronGap(bad), /Invalid cron (field|step)/, bad);
+  assert.equal(maxCronGap('0 7 1 JAN/2 *'), maxCronGap('0 7 1 JAN-DEC/2 *'), 'stepped single month');
+  assert.equal(maxCronGap('20/15 * * * *'), maxCronGap('20,35,50 * * * *'), 'stepped single minute');
   assert(maxCronGap('0 7 * * 1') > 160);
   const within = fakeWatchdog({
     workflows: [workflow(1, 'waza-planner.lock.yml')],
