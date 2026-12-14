@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Opus 4.0/4.1 rates.
 - `waza replay` and `waza replay --bisect` no longer start the automatic update
   check, so both stay offline as documented. (#1269)
+- Recommendation reasons now report the winning outcome's aggregate score and
+  pass rate when several outcomes share a model ID; previously the first outcome
+  with that ID was quoted (#1270).
 
 ## [0.42.5] - 2026-12-10
 

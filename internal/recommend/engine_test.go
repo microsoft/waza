@@ -347,3 +347,21 @@ func TestRecommend_DuplicateModelIDs(t *testing.T) {
 		t.Errorf("expected loser score 0.0 (worst across all axes), got %.1f", rec.ModelScores[1].HeuristicScore)
 	}
 }
+
+func TestRecommend_DuplicateModelIDs_ReasonUsesWinnerInput(t *testing.T) {
+	engine := NewEngine()
+	results := []ModelInput{
+		{ModelID: "gpt-4o", Outcome: makeOutcome(3.0, 0.40, 2.5, 5000)},
+		{ModelID: "gpt-4o", Outcome: makeOutcome(9.0, 0.95, 0.5, 1000)},
+	}
+
+	rec := engine.Recommend(results)
+	require.NotNil(t, rec)
+	require.Len(t, rec.ModelScores, 2)
+	require.Equal(t, 10.0, rec.ModelScores[0].HeuristicScore)
+	require.Equal(t, 0.0, rec.ModelScores[1].HeuristicScore)
+	require.Contains(t, rec.Reason, "Highest aggregate score: 9.00")
+	require.Contains(t, rec.Reason, "Pass rate: 95%")
+	require.NotContains(t, rec.Reason, "3.00")
+	require.NotContains(t, rec.Reason, "40%")
+}
