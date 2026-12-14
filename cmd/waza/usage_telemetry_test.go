@@ -258,7 +258,7 @@ func TestUsageTelemetry_CommandErrorCodeUsesOnlyTypedSentinels(t *testing.T) {
 	}{
 		"success":           {"aggregate", nil, true},
 		"not entered":       {"aggregate", aggregate, false},
-		"cancelled":         {"aggregate", errors.Join(aggregate, context.Canceled), true},
+		"canceled":          {"aggregate", errors.Join(aggregate, context.Canceled), true},
 		"other command":     {"run", aggregate, true},
 		"crossed sentinel":  {"aggregate", isolation, true},
 		"text not sentinel": {"aggregate", errors.New(manifestaggregate.ErrInvalid.Error()), true},
