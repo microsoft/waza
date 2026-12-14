@@ -302,6 +302,16 @@ test('advisory review posts one replaceable comment for the exact brief and neve
     history: [{ ...structuredClone(brief), updated_at: '2026-12-11T00:00:00Z' }] });
   await assert.rejects(reviewDecision(stale.github, run, proposal, true), /edited after this review started/);
   assert.deepEqual(stale.writes, []);
+
+  // A rerun of only the failed apply job reuses the original proposal, so it never writes.
+  process.env.GITHUB_RUN_ATTEMPT = '2';
+  try {
+    const rerun = fake({ issues: [issue(42, ['agent:needs-decision'])], history: [structuredClone(brief)] });
+    await assert.rejects(reviewDecision(rerun.github, run, proposal, true), /reruns reuse a stale proposal/);
+    assert.deepEqual(rerun.writes, []);
+  } finally {
+    process.env.GITHUB_RUN_ATTEMPT = '1';
+  }
 });
 
 test('a command edited while the record is written stops before labels or planner dispatch', async () => {

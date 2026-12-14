@@ -315,6 +315,8 @@ async function reviewDecision(github, context, proposal, enabled) {
   if (!brief || brief.id !== proposal.brief || brief.rev !== proposal.rev) throw new Error('Review does not match the current brief revision.');
   if (recordedDecision(brief)) return 'Decision already recorded; no review needed.';
   // Findings were formed from the brief as it stood when the run started; an in-place edit since then makes them obsolete.
+  // A rerun reuses the original proposal but advances run_started_at, so only the first attempt may write.
+  if ((process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1') throw new Error('Advisory review reruns reuse a stale proposal; dispatch a fresh review.');
   const { data: run } = await github.rest.actions.getWorkflowRun({ ...REPO, run_id: context.runId });
   if (Date.parse(brief.comment.updated_at ?? brief.comment.created_at) > Date.parse(run.run_started_at)) {
     throw new Error('Brief was edited after this review started; dispatch a fresh review.');
