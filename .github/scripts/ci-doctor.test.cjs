@@ -583,6 +583,24 @@ test('admission rejection becomes persisted summary evidence instead of opening 
   }, {}, { outputDirectory, workflowSha });
   assert.equal(driftOnly.association.kind, 'none');
   assert.equal(driftOnly.next_action, null);
+  staleLog = `Merge parents do not match event base and head\n${'x'.repeat(MAX_LOG_DOWNLOAD_BYTES + 1)}`;
+  const oversized = await prepareEvidence(staleGithub, {
+    eventName: 'workflow_run',
+    payload: { workflow_run: eventRun(staleRun) },
+    repo: { owner: 'microsoft', repo: 'waza' },
+  }, {}, { outputDirectory, workflowSha });
+  assert.equal(oversized.association.kind, 'none', 'an incomplete log must not enable the race note');
+  const realPaginate = staleGithub.paginate;
+  staleGithub.paginate = async () => Array.from({ length: MAX_FAILED_JOBS + 1 },
+    (_, index) => ({ id: 7100 + index, conclusion: 'failure', run_attempt: 1 }));
+  staleLog = 'Error: Merge parents do not match event base and head';
+  const overflowing = await prepareEvidence(staleGithub, {
+    eventName: 'workflow_run',
+    payload: { workflow_run: eventRun(staleRun) },
+    repo: { owner: 'microsoft', repo: 'waza' },
+  }, {}, { outputDirectory, workflowSha });
+  assert.equal(overflowing.association.kind, 'none', 'an overflowing inventory must not enable the race note');
+  staleGithub.paginate = realPaginate;
   staleLog = 'Error: Merge parents do not match event base and head';
   const staleEvidence = await prepareEvidence(staleGithub, {
     eventName: 'workflow_run',

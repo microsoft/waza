@@ -776,16 +776,20 @@ async function sourceLogsProveMergeRace(github, run) {
       per_page: 100,
     });
     const failed = jobs.filter(job => job.conclusion === 'failure' &&
-      (job.run_attempt === undefined || Number(job.run_attempt) === attempt)).slice(0, MAX_FAILED_JOBS);
+      (job.run_attempt === undefined || Number(job.run_attempt) === attempt));
+    if (failed.length === 0 || failed.length > MAX_FAILED_JOBS) return false;
+    let markerFound = false;
     for (const job of failed) {
       const response = await github.rest.actions.downloadJobLogsForWorkflowRun({
         owner: 'microsoft',
         repo: 'waza',
         job_id: job.id,
       });
-      if (responseText(response.data).includes(MERGE_RACE_MARKER)) return true;
+      const extraction = extractLogEvidence(responseText(response.data));
+      if (extraction.complete !== true) return false;
+      if (extraction.log.includes(MERGE_RACE_MARKER)) markerFound = true;
     }
-    return false;
+    return markerFound;
   } catch (error) {
     // Fail closed: without readable source-log evidence, base drift stays summary-only.
     return false;
