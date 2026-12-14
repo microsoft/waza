@@ -1,10 +1,7 @@
 name: Sync Squad Labels
 
+# Disabled: Squad automation is retired pending removal. workflow_dispatch only keeps the file valid; event-driven jobs no-op or fail without their event payload.
 on:
-  push:
-    paths:
-      - '.squad/team.md'
-      - '.ai-team/team.md'
   workflow_dispatch:
 
 permissions:
