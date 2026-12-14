@@ -47,6 +47,13 @@ func evidenceJudgeTestRequest() *ExecutionRequest {
 	}
 }
 
+func TestEvidenceJudgeRejectsAgentDirectories(t *testing.T) {
+	req := evidenceJudgeTestRequest()
+	require.NoError(t, validateEvidenceJudgeRequest(req))
+	req.AgentPaths = []string{"agents"}
+	require.ErrorContains(t, validateEvidenceJudgeRequest(req), "actor state, discovery")
+}
+
 func evidenceJudgeTestProvider(t *testing.T) {
 	t.Helper()
 	clearCustomProviderEnv(t)

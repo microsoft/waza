@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/stretchr/testify/assert"
 )
@@ -45,6 +47,15 @@ func TestVerbose_AgentPrompt(t *testing.T) {
 	})
 	assert.Contains(t, out, "[PROMPT]")
 	assert.Contains(t, out, "Explain this code")
+}
+
+func TestVerboseAgentDirectories(t *testing.T) {
+	specDir := t.TempDir()
+	spec := &models.EvalSpec{Config: models.Config{AgentPaths: models.AgentPathList{"agents"}}}
+	out := captureStdout(t, func() { printAgentDirectories(true, spec, specDir) })
+	assert.Contains(t, out, "Agent Directories:")
+	assert.Contains(t, out, filepath.Join(specDir, "agents"))
+	assert.Empty(t, captureStdout(t, func() { printAgentDirectories(false, spec, specDir) }))
 }
 
 func TestVerbose_AgentResponse(t *testing.T) {

@@ -2201,6 +2201,8 @@ config:
   judge_model: gpt-5-mini
   judge_reasoning_effort: low # Optional default for prompt graders
   group_by: model          # Group results by model (or other dimension)
+  agent_directories:
+    - ./.github/agents     # Expose helper .agent.md profiles to Copilot SDK sessions
   instruction_files:
     - .github/instructions/project.instructions.md
 
@@ -2287,6 +2289,14 @@ tasks:
 # tasks_from: ./test-cases.csv
 # range: [1, 10]  # Include 1-based data rows 1-10 (header excluded)
 ```
+
+`config.agent_directories` exposes explicitly configured custom-agent profiles
+to `copilot-sdk` sessions through `Agents.Directories`. Relative paths resolve
+from the eval YAML directory and remain active with `--baseline` and
+`--no-skills`. At task level, omit `agent_directories` or set it to `null` to
+inherit the eval list, use a populated list to override it, or use `[]` to
+clear it. This setting discovers helper/subagent profiles; the separate `skill:`
+field still selects the definition under test.
 
 **Required-skill admission:** When enabled, `config.required_skills` is checked
 against effective eval-level `skill_directories` by `waza run`, offline

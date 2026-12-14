@@ -186,6 +186,9 @@ func admitSpec(spec *models.EvalSpec, target Target) error {
 	if spec.Scenario != "" {
 		return newError(CategoryInvalidSuite, "scenario suites are not supported by the optimizer")
 	}
+	if len(spec.Config.AgentPaths) > 0 {
+		return newError(CategoryInvalidSuite, "agent_directories is not supported by the optimizer (pin coverage does not yet hash resolved agent directories)")
+	}
 	if spec.Config.MaxAttempts > 1 {
 		return newError(CategoryInvalidSuite, "max_attempts %d is not supported by the optimizer: the runner keeps only the final attempt, so an operational error followed by a passing retry would be lost; set max_attempts to 1", spec.Config.MaxAttempts)
 	}
@@ -367,6 +370,9 @@ func admitNoAmbientSkill(skillName string) error {
 }
 
 func admitTask(tc *models.TestCase, target Target) error {
+	if tc.AgentPaths != nil && len(*tc.AgentPaths) > 0 {
+		return newError(CategoryInvalidSuite, "agent_directories is not supported by the optimizer (pin coverage does not yet hash resolved agent directories)")
+	}
 	graders := slices.Clone(tc.Validators)
 	for _, cp := range tc.Checkpoints {
 		graders = append(graders, cp.Graders...)

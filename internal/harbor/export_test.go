@@ -119,6 +119,16 @@ func TestExportRejectsUnsupportedAndDuplicateTaskIDs(t *testing.T) {
 			require.NoDirExists(t, out)
 		})
 	}
+
+}
+
+func TestHarborExportRejectsAgentDirectories(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{AgentPaths: models.AgentPathList{"agents"}}}
+	require.ErrorContains(t, supportedEval(spec), "agent directories")
+
+	paths := models.AgentPathList{"agents"}
+	err := exportTask("", "", "", spec, &models.TestCase{AgentPaths: &paths}, nil, Options{}, "")
+	require.ErrorContains(t, err, "agent_directories")
 }
 
 func TestExportRequiredSkillsMatchStagedSkillDirectories(t *testing.T) {
