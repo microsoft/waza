@@ -2,10 +2,12 @@ package scripts
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -332,4 +334,66 @@ func dependabotNewlineBytes(source []byte, text string) []byte {
 		return []byte(strings.ReplaceAll(normalized, "\n", "\r\n"))
 	}
 	return []byte(normalized)
+}
+
+// npmPublicRegistryHost is the only tarball host Dependabot and CI can reach
+// without credentials. Lockfiles regenerated through an authenticated mirror
+// otherwise record mirror URLs that Dependabot cannot resolve.
+const npmPublicRegistryHost = "registry.npmjs.org"
+
+func validateLockfileRegistry(source []byte) error {
+	var lockfile struct {
+		Packages map[string]struct {
+			Resolved string `json:"resolved"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal(source, &lockfile); err != nil {
+		return fmt.Errorf("decode package-lock.json: %w", err)
+	}
+	if len(lockfile.Packages) == 0 {
+		return fmt.Errorf("package-lock.json has no packages")
+	}
+	for name, entry := range lockfile.Packages {
+		if entry.Resolved == "" {
+			continue
+		}
+		resolved, err := url.Parse(entry.Resolved)
+		if err != nil {
+			return fmt.Errorf("%s: invalid resolved URL: %w", name, err)
+		}
+		if resolved.Scheme != "https" || resolved.Host != npmPublicRegistryHost {
+			return fmt.Errorf("%s resolves to %s://%s, want https://%s", name, resolved.Scheme, resolved.Host, npmPublicRegistryHost)
+		}
+	}
+	return nil
+}
+
+func TestDependabotLockfilesUsePublicRegistry(t *testing.T) {
+	repoRoot := filepath.Clean(filepath.Join("..", ".."))
+	manifests, err := discoverDependabotManifests(repoRoot)
+	require.NoError(t, err)
+	checked := 0
+	for _, manifest := range manifests {
+		if filepath.Base(manifest) != "package-lock.json" {
+			continue
+		}
+		source, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(manifest)))
+		require.NoError(t, err)
+		require.NoError(t, validateLockfileRegistry(source), manifest)
+		checked++
+	}
+	require.Equal(t, 2, checked, "expected the site and web lockfiles")
+
+	const good = `{"packages":{"":{},"node_modules/a":{"resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"},"node_modules/b":{"link":true}}}`
+	require.NoError(t, validateLockfileRegistry([]byte(good)))
+	for name, bad := range map[string]string{
+		"private-mirror": strings.Replace(good, "https://registry.npmjs.org/", "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/", 1),
+		"insecure":       strings.Replace(good, "https://", "http://", 1),
+		"no-packages":    `{"packages":{}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NotEqual(t, good, bad)
+			require.Error(t, validateLockfileRegistry([]byte(bad)))
+		})
+	}
 }
