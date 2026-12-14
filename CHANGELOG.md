@@ -40,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configure one weekly Dependabot `waza-dependencies` rollup across Go, npm, and
   GitHub Actions while retaining separate security updates and the GitHub
   Actions cooldown.
+- Restore public `registry.npmjs.org` tarball URLs in the site and web
+  lockfiles, which had recorded an authenticated mirror that Dependabot cannot
+  reach, so Dependabot npm updates no longer fail; a test now rejects
+  non-public lockfile URLs.
 - Remove the retired documentation chat assistant, its public/private transport,
   knowledge fingerprinting, tests, workflow wiring, and release configuration.
   The existing documentation-assistant URL now explains how agents consume the
