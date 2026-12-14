@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  windows:
+  windows-shard:
     name: Windows tests shard ${{ matrix.shard }}
     runs-on: windows-latest
     timeout-minutes: 40

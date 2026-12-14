@@ -128,7 +128,7 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 		checkGoReceiptJob(shards.Jobs["native"], "native", "inputs.pr_completeness", "native-${{ matrix.shard }}", "native"),
 		checkGoReceiptJob(remainingShards.Jobs["remaining"], "linux-remaining", "inputs.pr_completeness",
 			"linux-remaining-${{ matrix.shard }}", "linux-remaining"),
-		checkGoReceiptJob(windowsShards.Jobs["windows"], "windows-shard", "inputs.pr_completeness",
+		checkGoReceiptJob(windowsShards.Jobs["windows-shard"], "windows-shard", "inputs.pr_completeness",
 			"windows-${{ matrix.shard }}", "windows-shard"),
 		checkGoReceiptJob(jobs["windows-gate"], "windows-gate", pr, "windows-gate", "windows-gate"),
 	} {

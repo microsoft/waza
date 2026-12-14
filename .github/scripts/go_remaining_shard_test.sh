@@ -124,7 +124,7 @@ export RUNNER_ARCH=X64
 
 for platform in linux windows; do
   if [ "$platform" = windows ]; then
-    export GITHUB_JOB=windows RUNNER_OS=Windows prefix=coverage-windows
+    export GITHUB_JOB=windows-shard RUNNER_OS=Windows prefix=coverage-windows
   else
     export GITHUB_JOB=remaining RUNNER_OS=Linux prefix=coverage-remaining
   fi

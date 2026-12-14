@@ -267,7 +267,7 @@ class RemainingShardVerifyTests(unittest.TestCase):
                 "identity": {
                     "source_sha": "a" * 40, "workflow_sha": "a" * 40,
                     "repository": "microsoft/waza", "workflow": "Go Build and Test",
-                    "job": "windows" if platform == "windows" else "remaining",
+                    "job": "windows-shard" if platform == "windows" else "remaining",
                     "shard": str(shard), "os": "Windows" if platform == "windows" else "Linux",
                     "run_id": "12345", "attempt": "1", "event": "push",
                 },

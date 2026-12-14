@@ -665,7 +665,7 @@ var remainingShardEvidence = shardEvidenceContract{
 }
 
 var windowsShardEvidence = shardEvidenceContract{
-	job: "windows", execute: "Execute exhaustive Windows test shard", executeID: "windows_tests",
+	job: "windows-shard", execute: "Execute exhaustive Windows test shard", executeID: "windows_tests",
 	upload: "Retain Windows-shard coverage and selection evidence", observation: "Retain sanitized Windows-shard timing observation",
 	prefix: "coverage-windows", artifact: "go-windows-shard", evidence: "ci-evidence-go-windows",
 }

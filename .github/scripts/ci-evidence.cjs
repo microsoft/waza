@@ -736,7 +736,7 @@ function artifactJSON(archive, expectedName, digest, budget = { expanded: 0 }) {
 // Four-shard Go families whose reports bind a job and shard identity.
 const SHARDED_FAMILIES = Object.freeze({
   "go-remaining": Object.freeze({ job: "remaining", prefix: "coverage-remaining" }),
-  "go-windows": Object.freeze({ job: "windows", prefix: "coverage-windows" }),
+  "go-windows": Object.freeze({ job: "windows-shard", prefix: "coverage-windows" }),
 });
 const SHARDED_JOBS = new Set(Object.values(SHARDED_FAMILIES).map((family) => family.job));
 function collectObservations(runID, api, download = (id) => {

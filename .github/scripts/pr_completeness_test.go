@@ -664,7 +664,7 @@ rm "$log"
 			return fmt.Errorf("native Windows shell-control step count=%d; require one", selected)
 		}
 		for _, prerequisite := range []string{
-			"Setup Node.js (web build and offline assertion oracle)", "Install and prove rejecting runtime guard", "Execute Tests",
+			"Setup Node.js (web build and offline assertion oracle)", "Install and prove rejecting runtime guard",
 		} {
 			position, present := positions[prerequisite]
 			if !present || position >= positions["Test native Windows shell controls"] {

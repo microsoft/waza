@@ -20,7 +20,7 @@ NATIVE_PACKAGE = PLAN["NATIVE_PACKAGE"]
 PLATFORMS = {
     "linux": {"artifact": "go-remaining-shard", "prefix": "coverage-remaining", "job": "remaining",
               "os": "Linux", "kind": "waza.go-remaining-shards"},
-    "windows": {"artifact": "go-windows-shard", "prefix": "coverage-windows", "job": "windows",
+    "windows": {"artifact": "go-windows-shard", "prefix": "coverage-windows", "job": "windows-shard",
                 "os": "Windows", "kind": "waza.go-windows-shards"},
 }
 MAX_EVIDENCE_BYTES = 64 * 1024 * 1024
