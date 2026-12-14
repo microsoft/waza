@@ -665,6 +665,9 @@ test('a different blocking review on the same head gets its own fingerprint', as
 });
 
 test('agent notes cannot autolink issues, users or commits, and digests carry no run prose', async () => {
+  assert.equal(sanitizeText('Linux shard imbalance is 1.99 and windows-latest p50 is 29.75 minutes.'),
+    'Linux shard imbalance is 1.99 and windows-latest p50 is 29.75 minutes.', 'decimal measurements survive');
+  assert.equal(sanitizeText('see evil.example.com/path, sub.evil.io:8080 and 10.0.0.1:22/x now'), 'see and now');
   const text = sanitizeText('See #906, GH-12, owner@x, `code` and deadbeefcafe1234 now');
   assert(!/#\d|GH-\d|@|`|deadbeefcafe1234/.test(text), text);
   const scheduled = run(30, { event: 'schedule', created_at: iso(10), display_title: 'UNTRUSTED title',

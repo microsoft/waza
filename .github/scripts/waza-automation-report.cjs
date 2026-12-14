@@ -28,7 +28,9 @@ function sanitizeText(value, limit = 400) {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/<[^>]*>/g, ' ')
     .replace(/\bhttps?:\/\/\S+/gi, '')
-    .replace(/\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s]*)?/gi, '')
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/[^\s]*)?/g, '')
+    // A domain's last label starts with a letter, so decimal measurements such as 1.99 survive.
+    .replace(/\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*(?::\d+)?(?:\/[^\s]*)?/gi, '')
     .replace(/@/g, '')
     .replace(/`/g, "'")
     .replace(/#(?=\d)/g, 'no. ')

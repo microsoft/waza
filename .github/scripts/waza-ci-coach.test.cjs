@@ -165,6 +165,14 @@ test('shard imbalance threshold is 1.5 and cites evidence without diagnosing fai
   assert.equal(low.imbalance, 1.49);
   assert.equal(high.flagged, true);
   assert.equal(high.imbalance, 1.5);
+  const exact = shardGroups([{ jobs: [
+    { name: 'Native shard 0', minutes: 604 / 60 }, { name: 'Native shard 1', minutes: 906 / 60 },
+  ] }])[0];
+  assert.equal(exact.flagged, true, '604s vs 906s is exactly 1.5 before rounding');
+  const balanced = (count, minutes) => ({ jobs: Array.from({ length: count }, (_, shard) => ({ name: `Native shard ${shard}`, minutes })) });
+  const topology = shardGroups([...Array(6)].map(() => balanced(2, 100)).concat([...Array(5)].map(() => balanced(3, 10))))[0];
+  assert.equal(topology.imbalance, 1, 'shard-count change across runs is not an imbalance');
+  assert.equal(topology.flagged, false);
   assert.match(isoWeek(new Date('2025-12-29T00:00:00Z')), /^2026-W01$/);
 });
 

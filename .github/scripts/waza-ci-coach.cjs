@@ -73,7 +73,8 @@ function measureRun(run, jobs) {
     runner_minutes: round(successful.reduce((sum, job) => sum + elapsed(job.started_at, job.completed_at), 0)),
     jobs: successful.map(job => ({
       name: sanitizeText(job.name, 120),
-      minutes: round(elapsed(job.started_at, job.completed_at)),
+      // Unrounded so threshold decisions are exact; reported statistics round.
+      minutes: elapsed(job.started_at, job.completed_at),
     })),
   };
 }
@@ -91,26 +92,31 @@ function isoWeek(date) {
 function shardGroups(measurements) {
   const groups = new Map();
   for (const run of measurements) {
+    const perRun = new Map();
     for (const job of run.jobs) {
       const match = /^(.*?)(?:\s+|-|\/)shard\s+(\d+)$/i.exec(job.name);
       if (!match) continue;
       const prefix = match[1].trim();
-      if (!groups.has(prefix)) groups.set(prefix, new Map());
-      const values = groups.get(prefix).get(match[2]) ?? [];
+      if (!groups.has(prefix)) groups.set(prefix, { shards: new Map(), ratios: [] });
+      const values = groups.get(prefix).shards.get(match[2]) ?? [];
       values.push(job.minutes);
-      groups.get(prefix).set(match[2], values);
+      groups.get(prefix).shards.set(match[2], values);
+      perRun.set(prefix, [...(perRun.get(prefix) ?? []), job.minutes]);
+    }
+    // Compare shards within the same run so a shard-count change across runs cannot fake an imbalance.
+    for (const [prefix, minutes] of perRun) {
+      const min = Math.min(...minutes);
+      if (minutes.length >= 2 && min > 0) groups.get(prefix).ratios.push(Math.max(...minutes) / min);
     }
   }
-  return [...groups.entries()].map(([prefix, shards]) => {
+  return [...groups.entries()].map(([prefix, { shards, ratios }]) => {
     const items = [...shards.entries()].sort((a, b) => Number(a[0]) - Number(b[0]))
       .map(([shard, values]) => ({ shard: Number(shard), stats: statistics(values) }));
-    const medians = items.map(item => item.stats.p50).filter(value => value !== null);
-    const min = Math.min(...medians);
-    const max = Math.max(...medians);
+    const imbalance = percentile(ratios, 0.5);
     return {
       group: prefix, shards: items,
-      imbalance: medians.length >= 2 && min > 0 ? round(max / min) : null,
-      flagged: medians.length >= 2 && min > 0 && max / min >= 1.5,
+      imbalance: imbalance === null ? null : round(imbalance),
+      flagged: imbalance !== null && imbalance >= 1.5,
     };
   }).filter(group => group.shards.length >= 2).sort((a, b) => a.group.localeCompare(b.group));
 }
