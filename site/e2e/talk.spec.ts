@@ -113,6 +113,9 @@ test('scaffolding and finale recipes use the generated project paths in both vie
   await expect(page.locator('section.slide.active .wz-cmd')).toHaveText(
     'waza spec verify skills/my-skill evals/my-skill/eval.yaml --fail --format github-actions',
   );
+  expect(await page.locator('section.slide.active .wz-foot').evaluate((el) =>
+    el.getBoundingClientRect().right <= el.closest('section')!.getBoundingClientRect().right,
+  )).toBe(true);
 
   const reading = page.getByRole('main', { name: 'Low vision reading view' });
   await page.goto(`${DECK}?view=reading&slide=scaffold`);

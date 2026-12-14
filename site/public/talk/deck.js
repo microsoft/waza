@@ -22,6 +22,7 @@
     .wz-cmd { margin: 0; padding: 14px 24px; border-radius: 14px; border: 1px solid var(--line); background: #0d1117;
       font: 400 26px/1.4 var(--mono); color: #c9d1d9; white-space: nowrap; }
     .wz-cmd b { color: var(--ac); font-weight: 500; }
+    .wz-map .wz-cmd { white-space: normal; }
     .wz-tag { display: inline-flex; align-items: center; gap: 10px; padding: 6px 16px; border-radius: 999px;
       border: 2px dashed var(--fail); color: var(--fail); font: 600 22px/1.3 var(--mono); letter-spacing: .06em; text-transform: uppercase; }
     .wz-src { color: var(--muted); font: 400 21px/1.4 var(--mono); }
