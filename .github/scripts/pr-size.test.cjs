@@ -52,6 +52,11 @@ test('stack and size:large markers admit larger PRs; near misses and hidden mark
   assert.equal(bodyMarker('    stack: 1/2'), null);
   assert.deepEqual(bodyMarker('   stack: 1/2'), { kind: 'stack', layer: 1, total: 2 });
   assert.match(evaluate({ files: [file('a.go', 1)], body: 'stack: 1/2' }).message, /Marker: stack 1\/2\./);
+  for (const body of ['Markers inside `<!--` comments are ignored.\nstack: 1/2', 'Use ``a `<!--` b`` here.\nstack: 1/2',
+    '    <!-- indented code\nstack: 1/2', '```go``` inline\nstack: 1/2']) {
+    assert.deepEqual(bodyMarker(body), { kind: 'stack', layer: 1, total: 2 }, body);
+  }
+  assert.equal(bodyMarker('`stack: 1/2`'), null);
   const template = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'PULL_REQUEST_TEMPLATE.md'), 'utf8');
   assert.match(template, /stack: N\/M/);
   assert.equal(bodyMarker(template.replace('stack: N/M', 'stack: 1/2')), null);

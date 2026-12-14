@@ -41,17 +41,23 @@ function visibleBody(body) {
   let comment = false;
   const visible = [];
   for (const line of String(body ?? '').replace(/\r\n?/g, '\n').split('\n')) {
-    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    const opener = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
-      if (opener && opener[0] === fence[0] && opener.length >= fence.length && !line.trim().slice(opener.length)) fence = null;
+      if (opener && opener[1][0] === fence[0] && opener[1].length >= fence.length && !opener[2].trim()) fence = null;
       continue;
     }
-    if (!comment && opener) {
-      fence = opener;
+    // A backtick fence's info string cannot contain backticks; such a line is inline code instead.
+    if (!comment && opener && !(opener[1][0] === '`' && opener[2].includes('`'))) {
+      fence = opener[1];
+      continue;
+    }
+    // Comment delimiters inside indented code or inline code spans are literal text.
+    if (!comment && /^(?: {4}|\t)/.test(line)) {
+      visible.push(line);
       continue;
     }
     let text = '';
-    let rest = line;
+    let rest = comment ? line : line.replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, '');
     while (rest) {
       const at = rest.indexOf(comment ? '-->' : '<!--');
       if (at < 0) {
