@@ -223,7 +223,8 @@ func TestEvidencePromptUsesFrozenDataFreshExecutorAndNoGenericDetails(t *testing
 		result, err := g.Grade(t.Context(), grading)
 		require.NoError(t, err)
 		require.True(t, result.Passed)
-		require.Nil(t, result.Details)
+		require.Equal(t, map[string]any{"passes": "pass: : ", "failures": ""}, result.Details,
+			"only the judge's verdict is kept, never the generic prompt/response details")
 		encoded, err := json.Marshal(result)
 		require.NoError(t, err)
 		require.NotContains(t, string(encoded), "FROZEN_OUTPUT_CANARY")
@@ -239,6 +240,44 @@ func TestEvidencePromptUsesFrozenDataFreshExecutorAndNoGenericDetails(t *testing
 	require.NotEmpty(t, observations[0].DeliverySHA256)
 	_, err = requests[0].Tools[0].Handler(copilot.ToolInvocation{ToolName: wazaPassToolName})
 	require.ErrorContains(t, err, "no longer active")
+}
+
+func TestEvidencePromptKeepsJudgeVerdictReason(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool              string
+		arguments               map[string]any
+		passed                  bool
+		wantPasses, wantFailure string
+	}{
+		{name: "pass", tool: wazaPassToolName, arguments: map[string]any{"description": "confirmation", "reason": "asked before publishing"},
+			passed: true, wantPasses: "pass: confirmation: asked before publishing"},
+		{name: "fail", tool: wazaFailToolName, arguments: map[string]any{"description": "confirmation", "reason": "published without asking"},
+			wantFailure: "fail: confirmation: published without asking"},
+		{name: "fail without arguments", tool: wazaFailToolName, wantFailure: "fail: : "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grading := evidenceGradingContext(t)
+			grading.EvidenceExecutor = &fakePromptExecutor{execute: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+				for _, tool := range req.Tools {
+					if tool.Name == tc.tool {
+						var arguments any
+						if tc.arguments != nil {
+							arguments = tc.arguments
+						}
+						_, err := tool.Handler(copilot.ToolInvocation{ToolName: tool.Name, Arguments: arguments})
+						require.NoError(t, err)
+					}
+				}
+				return &execution.ExecutionResponse{Success: true}, nil
+			}}
+			g, err := NewPromptGrader("judge", models.PromptGraderParameters{Prompt: "Judge.", EvidenceContext: &models.PromptEvidenceContext{}})
+			require.NoError(t, err)
+			result, err := g.Grade(t.Context(), grading)
+			require.NoError(t, err)
+			require.Equal(t, tc.passed, result.Passed)
+			require.Equal(t, map[string]any{"passes": tc.wantPasses, "failures": tc.wantFailure}, result.Details)
+		})
+	}
 }
 
 func TestEvidencePromptRealExecutorAdmitsFreshRequest(t *testing.T) {
