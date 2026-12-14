@@ -138,7 +138,7 @@ func validateSiteWorkflow(source []byte) error {
 	receipt := steps["Capture PR completeness receipt"]
 	exampleSteps := releaseSteps(examples)
 	if len(examples.Steps) != 9 || exampleSteps["Checkout source and embedded runtime assets"].With["lfs"] != "true" ||
-		exampleSteps["Setup Go"].With["go-version"] != "1.26" || exampleSteps["Setup Node"].With["node-version"] != "24" ||
+		exampleSteps["Setup Go"].With["go-version"] != "1.27" || exampleSteps["Setup Node"].With["node-version"] != "24" ||
 		exampleSteps["Build current CLI with genuine dashboard assets"].Run != "make build" ||
 		exampleSteps["Run extracted examples and fail-closed isolation regressions"].Run != `WAZA_BIN="$GITHUB_WORKSPACE/waza" npm --prefix site run test:examples` ||
 		!reflect.DeepEqual(examples.Env, map[string]string{

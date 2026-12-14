@@ -22,8 +22,8 @@
 
 - Preserve Waza-specific build/test/release steps and checksum-pinned actions during scaffold upgrades
 - Require explicit workflow permissions, bounded job timeouts, and actual commands rather than no-op stubs
-- Keep Go 1.26, embedded web assets, Git LFS runtime artifacts, and all supported OS paths consistent
-- Update lint workflow versions, `.github/scripts/lint.sh` version/schema pins, and checksums together
+- Keep Go 1.27.4, embedded web assets, Git LFS runtime artifacts, and all supported OS paths consistent
+- Update the lint workflow version and `.github/scripts/lint.sh` version check together; the exact-version-gated binary verifies its embedded schema
 - Treat test skipping, swallowed installer errors, and fallback to an unexpected runtime as failures
 - Use the repository `azd-publish` skill for a requested release; an infrastructure edit is not a release request
 - Never globally upgrade shared tools, publish packages, tag, push, or merge as a side effect of a local configuration change

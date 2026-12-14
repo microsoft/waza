@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `1.48.0`; `go-runewidth` to `0.0.32`; dashboard `vite` 8.4.2, `eslint`
   10.16.0, `typescript-eslint` 8.75.0, `globals` 17.15.0, and `lucide-react`
   1.89.0; `actions/setup-node` to v7.2.0.
+- **Go and developer infrastructure** — Raise the minimum Go toolchain to
+  `1.27.4`, include the `rekor` 1.6.5 update (#1305), align
+  `otlptracehttp` at `1.48.0`, and upgrade golangci-lint to `v2.16.0` (#1315).
 - **OpenTelemetry stdout/file span output** — With OpenTelemetry Go 1.48, `--otel-exporter stdout` and `--otel-exporter file` write each span and event attribute as a single-entry object in the OpenTelemetry non-OTLP representation (for example `{"waza.turn.trial":3}`) instead of `{"Key":...,"Value":{"Type":...,"Value":...}}` (#1311). The upstream exporter's format has no stability guarantee; OTLP export is unchanged.
 
 ### Fixed

@@ -8,7 +8,7 @@ COPY schemas/ /build/schemas/
 COPY examples/runner/unit.json /build/examples/runner/unit.json
 RUN npm run build
 
-FROM golang:1.26.4-alpine@sha256:3ad57304ad93bbec8548a0437ad9e06a455660655d9af011d58b993f6f615648 AS build
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 WORKDIR /build
 ARG WAZA_VERSION=dev
 COPY go.mod go.sum ./

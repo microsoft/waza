@@ -107,7 +107,7 @@ npm run build
 npx playwright test e2e/compatibility.spec.ts --project=chromium
 ```
 
-These commands need Go 1.26+, Git, the existing script-grader runtimes
+These commands need Go 1.27.4+, Git, the existing script-grader runtimes
 (a working `python3`, or `python` as fallback, and Node), and, for the browser gate, installed web dependencies and
 Chromium. A fresh worktree must have `web/dist/index.html` and
 `web/dist/favicon.svg` for Go embedding; create missing stubs only, never

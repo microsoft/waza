@@ -17,7 +17,7 @@ COPY examples/runner/unit.json /build/examples/runner/unit.json
 RUN npm run build
 
 # Stage 2: Build Go binary
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 WORKDIR /build
 
