@@ -66,11 +66,25 @@ Never mutate repository state or run repository tests.
    issues as the round-robin history and select the first eligible module not
    covered by an open or recent report. A human rejection remains negative
    evidence; do not retry the same finding without new counter-evidence.
-3. Through the declared GitHub tool, gather each direct GitHub-hosted
-   dependency's `pushed_at`, exact latest release or tag, changelog, and matching
-   API/source documentation. Sort by `pushed_at` descending and module path
-   ascending when metadata is unavailable.
-4. From that stable order, select the first module not reported during the
+3. Resolve the upstream repository for each direct GitHub-hosted dependency.
+   Keep every direct module as a separate rotation candidate, including modules
+   in a Go monorepo. Deduplicate only repository metadata REST reads, so a
+   shared upstream repository is read once. Through the declared guarded GitHub
+   tool, issue exactly one read at a time:
+   `gh api --method GET repos/OWNER/REPO --jq '{full_name,pushed_at}'`.
+   Multiple serial read-only `gh api --method GET ...` commands may be chained
+   with `&&` in the same ordinary tool call or command; the next GET starts only
+   after the prior command succeeds, and the first failure stops the chain.
+   This remains one read at a time, not parallel or concurrent `gh` fan-out. Do
+   not use GraphQL. The declared guard and tool still decide permissions. Never
+   use a failed call as unavailable metadata: stop the chain and report the
+   failure as described below.
+4. Assign the shared repository's successful `pushed_at` to each mapped module.
+   Sort `MODULES` by `pushed_at` descending, then module path ascending. If a
+   successful REST response genuinely omits `pushed_at`, preserve the existing
+   module-path fallback ordering only for modules mapped to that response. Do
+   not collapse modules that share a repository.
+5. From that stable order, select the first module not reported during the
    preceding 30 days. If none is eligible, emit `noop`.
 
 ## Analyze actual Waza use
@@ -81,9 +95,20 @@ For the selected module:
 2. Find every production import and material call site under `cmd/waza/` and
    `internal/`. Cite each one as `path:line`; count observed sites rather than
    estimating.
-3. Compare the exact version Waza uses with version-specific upstream API,
-   release, migration, Go-version, and peer-dependency evidence.
-4. Apply the imported Waza Go evidence contract and inspect the routed
+3. Through the declared guarded GitHub tool, use sequential read-only REST GETs
+   for version-specific release, tag, and content evidence. Bind source and
+   documentation citations to an immutable tag or commit revision. Match the
+   exact Go module tag, prefix, and version, and retain prerelease filtering;
+   a Go monorepo's root `releases/latest` may belong to a different module.
+4. Compare the exact version Waza uses with version-specific upstream API,
+   release, migration, Go-version, peer-dependency, and changelog evidence.
+5. On an actual permission denial, transport failure, or unavailable required
+   verification, stop and call `report_incomplete` with concrete evidence:
+   the attempted command or endpoint, repository, and observed error. Do not
+   retry a denied call, bypass the proxy, invent a successful noop, or silently
+   skip required evidence. This includes the first failure in an `&&` chain;
+   identify the failed GET and do not continue with later reads.
+6. Apply the imported Waza Go evidence contract and inspect the routed
    `.squad/` owner as read-only data.
 
 Reject claims about vulnerabilities, breakage, deprecations, performance,
