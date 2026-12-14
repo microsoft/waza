@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 const installer = new URL('../../skills/waza-talk/scripts/install-cracktro.mjs', import.meta.url).href;
 
-for (const scenario of ['normal', 'concurrent', 'metadata', 'force']) {
+for (const scenario of ['normal', 'concurrent', 'metadata', 'copy', 'force']) {
   test(`Cracktro installer: ${scenario}`, (t) => {
     const cwd = mkdtempSync(join(tmpdir(), 'waza-installer-test-'));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -19,7 +19,15 @@ for (const scenario of ['normal', 'concurrent', 'metadata', 'force']) {
       import { syncBuiltinESMExports } from 'node:module';
       const dest = join('.agents', 'skills', 'cracktro');
       const originalWrite = fs.writeFileSync;
+      const originalCopy = fs.copyFileSync;
       let competed = false;
+      fs.copyFileSync = (source, target, ...options) => {
+        if (${JSON.stringify(scenario)} === 'copy' && !competed && resolve(target) === resolve(dest, 'asset.txt')) {
+          competed = true;
+          originalWrite(target, 'keep competing asset edits');
+        }
+        return originalCopy(source, target, ...options);
+      };
       fs.writeFileSync = (file, data, ...options) => {
         if (${JSON.stringify(scenario)} === 'metadata' && !competed && resolve(file) === resolve(dest, 'SKILL.md')) {
           competed = true;
@@ -34,6 +42,7 @@ for (const scenario of ['normal', 'concurrent', 'metadata', 'force']) {
           const source = join(args.at(-1), 'skills', 'cracktro');
           mkdirSync(source, { recursive: true });
           writeFileSync(join(source, 'SKILL.md'), '---\\nname: cracktro\\n---\\n');
+          writeFileSync(join(source, 'asset.txt'), 'upstream asset');
           if (['concurrent', 'force'].includes(${JSON.stringify(scenario)})) {
             mkdirSync(dest, { recursive: true });
             writeFileSync(join(dest, 'local.txt'), 'keep my edits');
@@ -54,7 +63,11 @@ for (const scenario of ['normal', 'concurrent', 'metadata', 'force']) {
     });
     assert.ifError(result.error);
     const dest = join(cwd, '.agents', 'skills', 'cracktro');
-    if (scenario === 'metadata') {
+    if (scenario === 'copy') {
+      assert.notEqual(result.status, 0, 'must reject a leaf created immediately before copy');
+      assert.match(result.stderr, /EEXIST/);
+      assert.equal(readFileSync(join(dest, 'asset.txt'), 'utf8'), 'keep competing asset edits');
+    } else if (scenario === 'metadata') {
       assert.notEqual(result.status, 0, 'must reject competing metadata publication');
       assert.match(result.stderr, /EEXIST/);
       assert.equal(readFileSync(join(dest, 'SKILL.md'), 'utf8'), 'keep competing metadata edits');
@@ -67,6 +80,7 @@ for (const scenario of ['normal', 'concurrent', 'metadata', 'force']) {
       assert.equal(result.status, 0, result.stderr);
       assert.match(readFileSync(join(dest, 'SKILL.md'), 'utf8'), /github-tree-sha: verified-tree/);
       assert.match(result.stdout, /Installed githubnext\/cracktro@v0\.2\.0/);
+      assert.equal(readFileSync(join(dest, 'asset.txt'), 'utf8'), 'upstream asset');
       assert.throws(() => readFileSync(join(dest, 'local.txt')), { code: 'ENOENT' });
     }
   });

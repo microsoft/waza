@@ -40,6 +40,8 @@ The installer reserves its destination exclusively after verifying the clone.
 Without `--force`, a destination created during cloning is left unchanged.
 `SKILL.md` metadata is generated from the verified source and published once
 with exclusive creation, so a competing file or symlink is not rewritten.
+Copied files also use exclusive leaf creation, preserving files created
+between the initial existence check and the copy itself.
 Copy failures can leave a partial installation at `.agents/skills/cracktro`;
 inspect it before retrying with `--force`, which discards local edits.
 

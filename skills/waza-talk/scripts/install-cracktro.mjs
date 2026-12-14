@@ -7,7 +7,7 @@
 //
 // Usage (from the repository root): node skills/waza-talk/scripts/install-cracktro.mjs [--force]
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -70,6 +70,7 @@ function install(force) {
         recursive: true,
         force: false,
         errorOnExist: true,
+        mode: constants.COPYFILE_EXCL,
         filter: file => {
           if (lstatSync(file).isSymbolicLink()) throw new Error(`Refusing symbolic link in upstream skill: ${file}`);
           return true;
