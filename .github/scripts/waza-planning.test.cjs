@@ -296,6 +296,12 @@ test('advisory review posts one replaceable comment for the exact brief and neve
     return result;
   };
   await assert.rejects(reviewDecision(appended.github, run, proposal, true), /Brief changed during review/);
+
+  // A brief edited in place after the run started (during inference) is rejected before any write.
+  const stale = fake({ issues: [issue(42, ['agent:needs-decision'])],
+    history: [{ ...structuredClone(brief), updated_at: '2026-12-11T00:00:00Z' }] });
+  await assert.rejects(reviewDecision(stale.github, run, proposal, true), /edited after this review started/);
+  assert.deepEqual(stale.writes, []);
 });
 
 test('a command edited while the record is written stops before labels or planner dispatch', async () => {

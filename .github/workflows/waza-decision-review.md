@@ -14,7 +14,8 @@ on:
         type: number
         required: true
 concurrency:
-  group: waza-decision-review-${{ github.event.issue.number || inputs.issue_number }}
+  # Unrelated label events get their own group so they can't replace a queued review.
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event.label.name == 'agent:needs-decision') && format('waza-decision-review-{0}', github.event.issue.number || inputs.issue_number) || format('waza-decision-review-run-{0}', github.run_id) }}
   cancel-in-progress: false
   job-discriminator: ${{ github.run_id }}
 permissions:

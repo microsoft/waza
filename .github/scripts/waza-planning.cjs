@@ -262,8 +262,9 @@ async function decide(github, context, enabled, expectedHash) {
   const final = currentBrief(after, issue.number);
   if (still?.body !== comment.body || still.updated_at !== comment.created_at ||
       final?.comment.id !== brief.comment.id || final.rev !== brief.rev || final.comment.body !== recorded) {
-    // Withdraw only the record this run wrote, so planners never trust a decision this run rejected.
-    const ours = after.find(entry => entry.id === brief.comment.id)?.body === recorded;
+    // Withdraw only the record this run wrote, re-read immediately so a newer edit is not overwritten.
+    const latest = (await commentsFor(github, issue.number)).find(entry => entry.id === brief.comment.id)?.body;
+    const ours = latest === recorded;
     if (ours) await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id, body: original });
     throw new Error(`Command or brief changed during recording; ${ours ? 'the record was withdrawn' :
       'the brief was edited concurrently and needs manual review'}. Labels and planner were left untouched.`);
@@ -313,6 +314,11 @@ async function reviewDecision(github, context, proposal, enabled) {
   const brief = currentBrief(history, issue_number);
   if (!brief || brief.id !== proposal.brief || brief.rev !== proposal.rev) throw new Error('Review does not match the current brief revision.');
   if (recordedDecision(brief)) return 'Decision already recorded; no review needed.';
+  // Findings were formed from the brief as it stood when the run started; an in-place edit since then makes them obsolete.
+  const { data: run } = await github.rest.actions.getWorkflowRun({ ...REPO, run_id: context.runId });
+  if (Date.parse(brief.comment.updated_at ?? brief.comment.created_at) > Date.parse(run.run_started_at)) {
+    throw new Error('Brief was edited after this review started; dispatch a fresh review.');
+  }
   const marker = `<!-- waza-decision-review:v1 id=${brief.id} rev=${brief.rev} -->`;
   const body = `**Advisory brief review** for [revision ${brief.rev}](${brief.comment.html_url}): ${proposal.assessment}.\n\n` +
     `${findings.map(text => `- ${text}`).join('\n')}\n\nThis review is not a decision and cannot record one.\n\n${marker}${notes(context)}`;
