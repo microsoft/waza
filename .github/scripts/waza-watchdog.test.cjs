@@ -20,7 +20,8 @@ const {
   scheduleFromYaml,
 } = require('./waza-watchdog.cjs');
 
-const NOW = new Date('2026-12-14T15:00:00Z');
+// Publishers read the real clock, so fixtures are anchored to the current minute rather than a fixed date.
+const NOW = new Date(Math.floor(Date.now() / 60000) * 60000);
 const agentOutputPath = path.join(__dirname, `.waza-watchdog-agent-output-${process.pid}.json`);
 const setAgentOutput = value => {
   fs.writeFileSync(agentOutputPath, JSON.stringify(value));
@@ -732,4 +733,20 @@ test('a label change between paginated reads fails closed', async () => {
     return original(route, params);
   };
   await assert.rejects(buildWatchdogDigest(f.github, NOW), /changed during pagination/);
+});
+test('a pending or failing commit status keeps a check-green PR out of pr-unreviewed', async () => {
+  const candidate = pull(407, 'squad/status-pending', { created_at: iso(80) });
+  candidate.head.sha = '407'.padStart(40, '0');
+  const kindsFor = async state => {
+    const f = fakeWatchdog({
+      workflows: [], issues: [{ ...candidate, pull_request: {} }], pulls: [candidate],
+      checks: new Map([[candidate.head.sha, [{ status: 'completed', conclusion: 'success' }]]]),
+      statuses: new Map([[candidate.head.sha, state ? [{ state, context: 'external' }] : []]]),
+    });
+    return (await buildWatchdogDigest(f.github, NOW)).findings.map(item => item.kind);
+  };
+  assert.deepEqual(await kindsFor('pending'), []);
+  assert.deepEqual(await kindsFor('failure'), []);
+  assert.deepEqual(await kindsFor('success'), ['pr-unreviewed']);
+  assert.deepEqual(await kindsFor(null), ['pr-unreviewed']);
 });

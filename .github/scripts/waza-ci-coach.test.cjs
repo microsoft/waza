@@ -13,7 +13,8 @@ const {
   shardGroups,
 } = require('./waza-ci-coach.cjs');
 
-const NOW = new Date('2026-12-14T15:00:00Z');
+// Publishers read the real clock, so fixtures are anchored to the current minute rather than a fixed date.
+const NOW = new Date(Math.floor(Date.now() / 60000) * 60000);
 const agentOutputPath = path.join(__dirname, `.waza-ci-coach-agent-output-${process.pid}.json`);
 const setAgentOutput = value => {
   fs.writeFileSync(agentOutputPath, JSON.stringify(value));
@@ -57,7 +58,7 @@ function coachRun(id, extra = {}) {
   return {
     id, name: 'Go Build and Test', status: 'completed', conclusion: 'success',
     event: 'push', head_branch: 'main', head_sha: sha(id), run_attempt: 1,
-    created_at: timestamp(id * 60), run_started_at: timestamp(id * 60),
+    created_at: timestamp(id * 60 + 3), run_started_at: timestamp(id * 60),
     updated_at: timestamp(id * 60 - 30), ...extra,
   };
 }
@@ -105,7 +106,7 @@ test('successful exact-attempt main push runs produce bounded timing evidence an
   assert.equal(digest.failed_runs, 1);
   assert.equal(digest.rerun_count, 1);
   assert.equal(digest.wall_minutes.p50, 14);
-  assert.equal(digest.queue_minutes.p50, 2);
+  assert.equal(digest.queue_minutes.p50, 3);
   assert.equal(digest.runner_minutes.p50, 27);
   assert.equal(digest.refresh_evidence.run_id, 1);
   assert.equal(digest.refresh_evidence.attempt, 1);
@@ -121,7 +122,13 @@ test('run measurement uses successful jobs, exact attempt, wall, queue and runne
   jobs.push({ name: 'Failed setup', conclusion: 'failure', started_at: timestamp(200), completed_at: timestamp(1) });
   const measured = measureRun(run, jobs);
   assert.equal(measured.wall_minutes, 22);
-  assert.equal(measured.queue_minutes, 2);
+  assert.equal(measured.queue_minutes, 3);
+  const delayed = measureRun({ ...run, created_at: '2026-01-05T10:00:00Z', run_started_at: '2026-01-05T10:05:00Z' }, [
+    { name: 'Lint', conclusion: 'success', started_at: '2026-01-05T10:05:00Z', completed_at: '2026-01-05T10:15:00Z' }]);
+  assert.equal(delayed.queue_minutes, 5, 'queue is run creation to run start');
+  assert.throws(() => measureRun({ ...run, created_at: '2026-01-05T10:06:00Z', run_started_at: '2026-01-05T10:05:00Z' },
+    jobs), /incomplete job timing/);
+  assert.throws(() => measureRun({ ...run, created_at: null }, jobs), /incomplete job timing/);
   assert.equal(measured.runner_minutes, 35);
   assert.equal(measured.attempt, 1);
   assert.throws(() => measureRun(run, [{ name: 'missing timing', conclusion: 'success' }]), /incomplete job timing/);

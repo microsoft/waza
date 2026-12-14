@@ -56,9 +56,10 @@ function measureRun(run, jobs) {
       throw new Error(`Successful run ${run.id} has incomplete job timing evidence for ${job.name ?? 'an unnamed job'}.`);
     }
   }
-  const starts = successful.map(job => Date.parse(job.started_at));
   const ends = successful.map(job => Date.parse(job.completed_at));
-  if (!successful.length || Number.isNaN(Date.parse(run.run_started_at))) {
+  const created = Date.parse(run.created_at);
+  const started = Date.parse(run.run_started_at);
+  if (!successful.length || Number.isNaN(created) || Number.isNaN(started) || started < created) {
     throw new Error(`Successful run ${run.id} has incomplete job timing evidence.`);
   }
   return {
@@ -67,7 +68,8 @@ function measureRun(run, jobs) {
     head_sha: run.head_sha,
     run_url: link(`actions/runs/${run.id}/attempts/${run.run_attempt}`),
     wall_minutes: round(elapsed(run.run_started_at, new Date(Math.max(...ends)).toISOString())),
-    queue_minutes: round(Math.max(0, (Math.min(...starts) - Date.parse(run.run_started_at)) / MINUTE)),
+    // Queue delay is run creation to run start, matching ci-evidence.cjs.
+    queue_minutes: round((started - created) / MINUTE),
     runner_minutes: round(successful.reduce((sum, job) => sum + elapsed(job.started_at, job.completed_at), 0)),
     jobs: successful.map(job => ({
       name: sanitizeText(job.name, 120),

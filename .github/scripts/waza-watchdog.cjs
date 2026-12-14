@@ -370,10 +370,8 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
       findings.push(finding('registry-pr-stalled', `registry-pr:#${pull.number}:${sha}:${state}`,
         link(`pull/${pull.number}`), link(`pull/${pull.number}/checks`), age, { ci_state: state }));
     } else if (!registry && !pull.draft && base === 'main' && age >= 48 && /^[0-9a-f]{40}$/.test(sha ?? '')) {
-      const checks = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
-        { ...REPO, ref: sha }, 100, response => response.data.check_runs);
-      const allPassed = checks.length > 0 && checks.every(check =>
-        check.status === 'completed' && ['success', 'neutral', 'skipped'].includes(check.conclusion));
+      // Checks and commit statuses must both be green before a PR counts as waiting only on review.
+      const allPassed = await combinedCIState(github, budget, sha) === 'passing';
       const reviews = await reviewsFor(github, budget, pull.number);
       if (allPassed) {
         const reviewed = reviews.some(review => review.user?.login && review.user.type !== 'Bot' &&
