@@ -212,7 +212,7 @@ deck
 
 #### Summary
 
-The mock executor proves the eval harness works offline; only the real executor measures agent behaviour, and it may incur model charges.
+The mock agent makes no model calls, but hooks and graders still execute. A whole run is offline only with local-only hooks, graders and dependencies. Only the real executor measures agent behaviour.
 
 #### Keywords
 
@@ -222,12 +222,13 @@ executor, mock, copilot-sdk, harbor, --engine, harness check, agent quality, mod
 
 - My mock run is all green. Is the skill good?
 - That only shows the harness works. The mock never calls a model.
+- Hooks and graders still execute; offline runs need local-only hooks, graders and dependencies.
 - And the real executor?
 - It runs the actual agent, which tells you about quality, and it can cost money.
 
 #### Steps
 
-- mock: offline, no model call, checks the harness only.
+- mock: no agent model calls, checks the harness only; offline needs local-only hooks, graders and dependencies.
 - copilot-sdk: runs the real agent with your credential.
 - Cost: the real executor may incur model charges.
 
@@ -602,7 +603,8 @@ get started, waza init, waza new skill, mock run, preflight, strict, documentati
 #### Captions
 
 - Where should I begin tomorrow?
-- Four commands get you to a checked eval without spending anything.
+- Scaffold, check the harness with mock, then run strict preflight.
+- The mock agent makes no model calls; offline runs need local-only hooks, graders and dependencies.
 - And the real agent?
 - Once the harness is proven, switch executors deliberately, knowing it may cost money.
 
@@ -610,7 +612,7 @@ get started, waza init, waza new skill, mock run, preflight, strict, documentati
 
 - waza init lays out the project.
 - waza new skill writes the skill and its eval suite.
-- A mock run proves the harness offline.
+- A mock run checks the harness; offline requires local-only hooks, graders and dependencies.
 - Strict preflight gates the setup before any paid run.
 
 #### Reading

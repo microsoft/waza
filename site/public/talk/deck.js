@@ -565,7 +565,7 @@
   ];
   const YAML_NOTES = [
     ["skill", "names the target whose SKILL.md is injected into the agent's context."],
-    ["config", "sets trials per task, the executor and the model; mock runs offline."],
+    ["config", "sets trials per task, the executor and the model; mock replaces the agent."],
     ["graders", "apply to every task and score each trial independently."],
     ["tasks", "is a glob, so each task lives in its own file."],
   ];
@@ -748,8 +748,8 @@
       h(
         "div",
         { class: "wz-cards", style: "--cols: 3" },
-        card(h, 1, "mock", "Offline and free. Proves the spec, graders and paths work.",
-          h("ul", { class: "wz-list" }, h("li", {}, "no model call"), h("li", {}, "not agent quality"))),
+        card(h, 1, "mock", "No agent model calls. Checks the harness; hooks and graders still run.",
+          h("ul", { class: "wz-list" }, h("li", {}, "offline needs local-only dependencies"), h("li", {}, "not agent quality"))),
         card(h, 2, "copilot-sdk", "Runs the real agent with your Copilot credential.",
           h("ul", { class: "wz-list" }, h("li", {}, "measures agent behaviour"), h("li", {}, "used by scenario templates"))),
         card(h, 3, "Cost", "Running with the real executor may incur model charges. Start with mock; go live deliberately.", null, "warn")
@@ -799,14 +799,14 @@
       notes:
         "What: The mock executor checks the harness; copilot-sdk runs the real agent.\nWhy: A green mock run is not evidence of agent quality, and a live run may incur model charges.\nWhen: Mock, then copilot-sdk, then the cost warning. This talk never runs a paid evaluation.",
       reading: {
-        summary: "The mock executor checks the eval harness offline; the copilot-sdk executor runs the real agent and may incur model charges.",
+        summary: "Mock replaces the agent, not hooks or graders. A whole run is offline only with local-only hooks, graders and dependencies; the real executor may incur model charges.",
         blocks: [
           {
             type: "table",
             caption: "Executors",
             columns: ["Executor", "What it proves", "Cost"],
             rows: [
-              ["mock", "The spec, graders and paths work; not agent quality", "None"],
+              ["mock", "The spec, graders and paths work; not agent quality", "No agent model calls; hooks and graders may cost"],
               ["copilot-sdk", "How the real agent behaves on the tasks", "May incur model charges"],
             ],
           },
@@ -1618,7 +1618,7 @@
   const START = [
     ["waza init", " my-project --no-skill && cd my-project", "Lay out the project, then enter it."],
     ["waza new skill", " my-skill", "Write the suite; set config.executor: mock in evals/my-skill/eval.yaml."],
-    ["waza run", " evals/my-skill/eval.yaml --engine mock", "Prove the harness offline."],
+    ["waza run", " evals/my-skill/eval.yaml --engine mock", "Check the harness; keep hooks, graders and dependencies local-only."],
     ["waza preflight", " evals/my-skill/eval.yaml --strict", "Gate the setup before any paid run."],
   ];
   const getStartedSlide = ({ h, reveal }) => {
@@ -1647,7 +1647,7 @@
             "Mock success checks the harness, not agent quality or live service safety.",
           ],
           mark: [14, 17],
-          note: "The documented path starts offline and treats mock success as a harness check.",
+          note: "Mock success checks the harness; offline runs require local-only hooks, graders and dependencies.",
           href: "https://github.com/microsoft/waza/blob/4a671c675db6a047a36e34450cc59e44e6756899/README.md?plain=1#L13-L17",
         })
       )
@@ -1656,12 +1656,13 @@
       id: "get-started",
       group: "finale",
       notes:
-        "What: Four commands from an empty folder to a gated eval.\nWhy: Every step up to here is offline and free; a live run is a deliberate next step.\nWhen: One command per step, then point to the docs.",
+        "What: Four commands from an empty folder to a gated eval.\nWhy: The mock agent makes no model calls. A whole run is offline only with local-only hooks, graders and dependencies.\nWhen: One command per step, then point to the docs.",
       reading: {
         summary: "Start with offline scaffolding, a mock run and strict preflight, then move to live agent runs deliberately.",
         blocks: [
           { type: "code", text: START.slice(0, 2).map(([verb, rest]) => verb + rest).join("\n") },
           { type: "text", text: "Before running either check, set config.executor: mock in evals/my-skill/eval.yaml. The --engine mock flag affects only that run; it does not change the saved executor used by strict preflight." },
+          { type: "text", text: "The mocked agent makes no model calls, but hooks and graders still execute. A whole run is offline only when its hooks, graders and dependencies are local-only." },
           { type: "code", text: START.slice(2).map(([verb, rest]) => verb + rest).join("\n") },
         ],
       },
