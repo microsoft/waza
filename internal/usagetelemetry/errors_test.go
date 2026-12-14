@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestErrorCollectionShipsInert(t *testing.T) {
-	assert.False(t, shippedErrorCollectionOn, "schema 1.2 stays off until the collector accepts it (#1256)")
+func TestErrorCollectionShipsEnabled(t *testing.T) {
+	assert.True(t, shippedErrorCollectionOn, "the deployed collector accepts schema 1.2 (#1256)")
 }
 
 func errorFieldsOf(event map[string]any) []any {
