@@ -599,7 +599,7 @@ function redactLine(line) {
     .replace(/\b(authorization\s*[=:]\s*)(?:bearer|basic|token|digest)\s+[^\s,;]+/gi, '$1[redacted]')
     .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '$1 [redacted]')
     .replace(/((?:token|secret|password|authorization|bearer)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
-    .replace(/(gh[pousr]_[A-Za-z0-9_]+)/g, '[credential-redacted]');
+    .replace(/(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, '[credential-redacted]');
 }
 
 function truncateUTF8(value, byteLimit) {

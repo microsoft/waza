@@ -1583,6 +1583,10 @@ test('final review: credentials, omitted log windows and per-write PR rechecks f
   assert.doesNotMatch(header, /abcdefghijklmnop123|dXNlcjpwYXNzd29yZA/);
   assert.doesNotMatch(redactLine('sent Bearer zyxwvutsrqponm987 upstream'), /zyxwvutsrqponm987/);
   assert.doesNotMatch(redactLine('Bearer abc123 and Basic xy9'), /abc123|xy9/);
+  const finePat = `github_pat_11ABCDEFG0${'a1B2'.repeat(20)}`;
+  assert.equal(extractLogEvidence(`Error: rejected credential ${finePat}`).log.includes(finePat), false,
+    'fine-grained PATs are redacted');
+  assert.doesNotMatch(redactLine(`legacy ghp_${'Z9'.repeat(18)}`), /ghp_/);
 
   const crowded = [
     'No space left on device',
