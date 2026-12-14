@@ -670,6 +670,7 @@ test('agent notes cannot autolink issues, users or commits, and digests carry no
   assert.equal(sanitizeText('see evil.example.com/path, sub.evil.io:8080 and 10.0.0.1:22/x now'), 'see and now');
   assert.equal(sanitizeText('see www.123.3com/path 1.2.3 now'), 'see now', 'digit-led hosts and versions are still stripped');
   assert.equal(sanitizeText('Throughput was 29.75/min.'), 'Throughput was 29.75/min.', 'decimal with slash unit survives');
+  assert.equal(sanitizeText('a 29.75/(www.example.com) b'), 'a b', 'host after a decimal slash is stripped');
   const text = sanitizeText('See #906, GH-12, owner@x, `code` and deadbeefcafe1234 now');
   assert(!/#\d|GH-\d|@|`|deadbeefcafe1234/.test(text), text);
   const scheduled = run(30, { event: 'schedule', created_at: iso(10), display_title: 'UNTRUSTED title',
