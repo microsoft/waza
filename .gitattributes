@@ -26,6 +26,9 @@ schemas/evidence-manifest-1.0.schema.json text eol=lf
 schemas/usage-error-telemetry-1.2.schema.json text eol=lf
 schemas/usage-error-taxonomy-1.0.json text eol=lf
 schemas/testdata/usage-error-telemetry-1.2/** text eol=lf
+# Size-boundary fixtures are deliberately padded with trailing newlines.
+schemas/testdata/usage-error-telemetry-1.2/valid-body-4096.json -whitespace
+schemas/testdata/usage-error-telemetry-1.2/invalid-body-4097.json -whitespace
 examples/grader-challenges/authored-output/eval.yaml text eol=lf
 *.zst filter=lfs diff=lfs merge=lfs -text
 internal/embedded/zcopilotruntimeassets_*.tgz filter=lfs diff=lfs merge=lfs -text
