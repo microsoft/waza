@@ -254,6 +254,71 @@ func TestRunHelpMatchesWorkflowFlags(t *testing.T) {
 	}
 }
 
+func TestGoFanUsesGuardedSerialRESTEvidence(t *testing.T) {
+	t.Parallel()
+
+	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-fan.md"))
+	require.NoError(t, err)
+	lock, err := os.ReadFile(filepath.Join("..", "workflows", "go-fan.lock.yml"))
+	require.NoError(t, err)
+	text := string(source)
+	compiled := string(lock)
+
+	for _, required := range []string{
+		"gh api --method GET repos/OWNER/REPO --jq '{full_name,pushed_at}'",
+		"Multiple serial read-only `gh api --method GET ...` commands may be chained\n   with `&&` in the same ordinary tool call or command",
+		"the next GET starts only\n   after the prior command succeeds, and the first failure stops the chain.",
+		"Keep every direct module as a separate rotation candidate",
+		"Deduplicate only repository metadata REST reads",
+		"Assign the shared repository's successful `pushed_at` to each mapped module.",
+		"Sort `MODULES` by `pushed_at` descending, then module path ascending.",
+		"successful REST response genuinely omits `pushed_at`",
+		"Never\n   use a failed call as unavailable metadata: stop the chain and report the",
+		"This remains one read at a time, not parallel or concurrent `gh` fan-out.",
+		"Do\n   not use GraphQL.",
+		"declared guard and tool still decide permissions",
+		"Bind source and\n   documentation citations to an immutable tag or commit revision.",
+		"exact Go module tag, prefix, and version, and retain prerelease filtering",
+		"a Go monorepo's root `releases/latest` may belong to a different module",
+		"stop and call `report_incomplete` with concrete evidence",
+		"the attempted command or endpoint, repository, and observed error",
+		"This includes the first failure in an `&&` chain",
+		"identify the failed GET and do not continue with later reads",
+	} {
+		require.Contains(t, text, required)
+	}
+	for _, forbidden := range []string{
+		"gh api graphql",
+		"gh api --method GET --graphql",
+		"gh api --graphql",
+		"githubv4",
+		"gh api --method POST",
+		"gh api --method PATCH",
+		"gh api --method PUT",
+	} {
+		require.NotContains(t, text, forbidden)
+		require.NotContains(t, compiled, forbidden)
+	}
+	for _, boundary := range []string{
+		"permissions:\n  contents: read\n  issues: read\n  pull-requests: read\n  copilot-requests: write",
+		"network:\n  allowed:\n    - github",
+		"  - uses: shared/issue-report-only.md",
+		"  - shared/reporting.md",
+		"  - shared/waza-continuous-improvement.md",
+		"  - shared/waza-go-source-analysis.md",
+	} {
+		require.Contains(t, text, boundary)
+	}
+	require.Contains(t, compiled, `CLI_PROXY_POLICY: '{"allow-only":{"min-integrity":"approved","repos":"public"}}'`)
+	require.Contains(t, compiled, `# gh-aw-metadata: {"schema_version":"v4"`)
+	require.Contains(t, compiled, `"compiler_version":"v1.4.8"`)
+	require.Contains(t, compiled, `author_file`)
+	require.Contains(t, compiled, `.github/workflows/go-fan.md`)
+	require.Contains(t, compiled, `"report_incomplete"`)
+	require.Contains(t, compiled, "github/gh-aw/actions/setup@8320375318b28229673a6b518c5208d774f7f30c")
+	require.NotContains(t, compiled, "github/gh-aw-actions/setup@77d9990c6365a3aec005be071518ac236abafce5")
+}
+
 func TestWorkflowContractAgainstActualCLIArtifacts(t *testing.T) {
 	dir := t.TempDir()
 	guard := exec.Command("bash", "go_offline_env.sh")
