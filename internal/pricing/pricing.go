@@ -66,6 +66,10 @@ func (r Rates) Cost(u models.ModelUsage) float64 {
 		float64(u.CacheWriteTokens)/million*r.CacheWritePer1M
 }
 
+// claudeOpus45Rates applies to Claude Opus 4.5 through 4.8, which are priced
+// below Opus 4.0 and 4.1.
+var claudeOpus45Rates = Rates{InputPer1M: 5.00, OutputPer1M: 25.00, CacheReadPer1M: 0.50, CacheWritePer1M: 6.25, EffectiveDate: RateTableEffectiveDate}
+
 // modelRates maps a normalized model-family prefix to its rates. Lookups try
 // an exact normalized match first, then fall back to the longest prefix match
 // so date-stamped IDs like "claude-opus-4-20250514" resolve to "claude-opus-4".
@@ -75,6 +79,14 @@ func (r Rates) Cost(u models.ModelUsage) float64 {
 var modelRates = map[string]Rates{
 	// Anthropic Claude (Bedrock / Anthropic API list prices).
 	"claude-opus-4":     {InputPer1M: 15.00, OutputPer1M: 75.00, CacheReadPer1M: 1.50, CacheWritePer1M: 18.75, EffectiveDate: RateTableEffectiveDate},
+	"claude-opus-4.5":   claudeOpus45Rates,
+	"claude-opus-4-5":   claudeOpus45Rates,
+	"claude-opus-4.6":   claudeOpus45Rates,
+	"claude-opus-4-6":   claudeOpus45Rates,
+	"claude-opus-4.7":   claudeOpus45Rates,
+	"claude-opus-4-7":   claudeOpus45Rates,
+	"claude-opus-4.8":   claudeOpus45Rates,
+	"claude-opus-4-8":   claudeOpus45Rates,
 	"claude-sonnet-4":   {InputPer1M: 3.00, OutputPer1M: 15.00, CacheReadPer1M: 0.30, CacheWritePer1M: 3.75, EffectiveDate: RateTableEffectiveDate},
 	"claude-haiku-4":    {InputPer1M: 1.00, OutputPer1M: 5.00, CacheReadPer1M: 0.10, CacheWritePer1M: 1.25, EffectiveDate: RateTableEffectiveDate},
 	"claude-3-5-sonnet": {InputPer1M: 3.00, OutputPer1M: 15.00, CacheReadPer1M: 0.30, CacheWritePer1M: 3.75, EffectiveDate: RateTableEffectiveDate},
@@ -111,7 +123,7 @@ func normalizeModelID(id string) string {
 // known family. The second return value is false if no match is found.
 //
 // Examples:
-//   - "claude-opus-4.6"          -> "claude-opus-4"
+//   - "claude-opus-4-1-20250805" -> "claude-opus-4"
 //   - "claude-opus-4-20250514"   -> "claude-opus-4"
 //   - "claude-sonnet-4.6-fast"   -> "claude-sonnet-4"
 //   - "gpt-5-codex-max"          -> "gpt-5-codex"
