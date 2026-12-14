@@ -1,0 +1,122 @@
+package usagetelemetry
+
+import (
+	"context"
+	"maps"
+	"time"
+)
+
+// ErrorTaxonomyVersion is the closed error taxonomy carried by schema 1.2
+// usage events (schemas/usage-error-taxonomy-1.0.json).
+const ErrorTaxonomyVersion = "1.0"
+
+// ErrorCode is one typed cause from the closed 1.0 error taxonomy. Callers
+// select a code only from an errors.Is sentinel or exact typed diagnostic;
+// unknown causes use NoErrorCode and keep the unchanged 1.0 event.
+type ErrorCode string
+
+// Approved error codes. Their stages are fixed by the taxonomy.
+const (
+	NoErrorCode                     ErrorCode = ""
+	ErrorAggregateInvalidInput      ErrorCode = "aggregate_invalid_input"
+	ErrorIsolationInvalidInput      ErrorCode = "isolation_invalid_input"
+	ErrorCopilotProviderFailed      ErrorCode = "copilot_provider_failed"
+	ErrorCopilotStartFailed         ErrorCode = "copilot_start_failed"
+	ErrorCopilotAuthFailed          ErrorCode = "copilot_auth_failed"
+	ErrorCopilotSessionCreateFailed ErrorCode = "copilot_session_create_failed"
+	ErrorCopilotSessionSendFailed   ErrorCode = "copilot_session_send_failed"
+)
+
+var errorStages = map[ErrorCode]string{
+	ErrorAggregateInvalidInput:      "input",
+	ErrorIsolationInvalidInput:      "input",
+	ErrorCopilotProviderFailed:      "initialize",
+	ErrorCopilotStartFailed:         "initialize",
+	ErrorCopilotAuthFailed:          "initialize",
+	ErrorCopilotSessionCreateFailed: "execute",
+	ErrorCopilotSessionSendFailed:   "execute",
+}
+
+// ErrorSource is the typed CLI provenance of an execution. Only explicit CLI
+// boundaries attach it; shared services never infer it from caller data.
+type ErrorSource string
+
+// SourceRunnerRun marks executions started by `waza runner run`.
+const SourceRunnerRun ErrorSource = "runner run"
+
+// errorCollectionOn gates schema 1.2 emission. It stays off until the
+// collector accepts schema 1.2 (#1256); while off, every event is the
+// existing 1.0 event.
+var errorCollectionOn = false
+
+type errorSourceKey struct{}
+
+// WithErrorSource attaches typed CLI provenance to an execution context.
+func WithErrorSource(ctx context.Context, source ErrorSource) context.Context {
+	return context.WithValue(ctx, errorSourceKey{}, source)
+}
+
+// ErrorSourceFrom returns the typed CLI provenance, if any.
+func ErrorSourceFrom(ctx context.Context) ErrorSource {
+	source, _ := ctx.Value(errorSourceKey{}).(ErrorSource)
+	return source
+}
+
+// RecordCommandError records one outer CLI invocation like RecordCommand,
+// adding a typed error classification when error collection is enabled.
+func RecordCommandError(command, outcome string, elapsed time.Duration, code ErrorCode) {
+	c := current()
+	if c == nil || c.policy.Nested {
+		return
+	}
+	fields := map[string]any{"event": "command_completed", "command": canonicalCommand(command),
+		"outcome": outcome, "duration_bucket": DurationBucket(elapsed)}
+	c.enqueueClassified(fields, errorFields(code, ""))
+}
+
+// RecordExecutionError records one logical execution like RecordExecution,
+// adding a typed error classification and its CLI provenance when error
+// collection is enabled. Without a source no classification is sent.
+func RecordExecutionError(surface, mode, outcome string, tasks int, elapsed time.Duration, source ErrorSource, code ErrorCode) {
+	c := current()
+	if c == nil {
+		return
+	}
+	fields := map[string]any{"event": "execution_completed", "surface": surface, "execution_mode": mode,
+		"outcome": outcome, "task_count_bucket": CountBucket(tasks), "duration_bucket": DurationBucket(elapsed)}
+	var extra map[string]any
+	if source != "" {
+		extra = errorFields(code, source)
+	}
+	c.enqueueClassified(fields, extra)
+}
+
+func errorFields(code ErrorCode, source ErrorSource) map[string]any {
+	stage, ok := errorStages[code]
+	if !ok {
+		return nil
+	}
+	extra := map[string]any{"taxonomy_version": ErrorTaxonomyVersion, "error_code": string(code), "error_stage": stage}
+	if source != "" {
+		extra["command"] = string(source)
+	}
+	return extra
+}
+
+// enqueueClassified enqueues the schema 1.2 event when a typed classification
+// is permitted and satisfies the contract. Otherwise, including any contract
+// rejection, it enqueues the unchanged 1.0 event so usage evidence is kept.
+func (c *client) enqueueClassified(fields, extra map[string]any) {
+	observedAt := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if extra != nil && errorCollectionOn && !c.policy.CI {
+		classified := maps.Clone(fields)
+		maps.Copy(classified, extra)
+		classified["schema_version"] = "1.2"
+		if c.enqueueLocked(classified, observedAt) {
+			return
+		}
+	}
+	c.enqueueLocked(fields, observedAt)
+}

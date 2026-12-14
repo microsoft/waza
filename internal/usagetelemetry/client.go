@@ -436,8 +436,13 @@ func ValidateEvent(body []byte) error {
 		return err
 	}
 	schema, err := compiledSchema()
-	if fields, ok := doc.(map[string]any); ok && fields["schema_version"] == "1.1" {
-		schema, err = compiledModelSchema()
+	if fields, ok := doc.(map[string]any); ok {
+		switch fields["schema_version"] {
+		case "1.1":
+			schema, err = compiledModelSchema()
+		case "1.2":
+			return schemas.ValidateUsageErrorTelemetryEvent(body)
+		}
 	}
 	if err != nil {
 		return err
