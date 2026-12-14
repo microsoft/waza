@@ -294,6 +294,52 @@ merged; its evidence stays on that PR (run 43475352771).
 
 ## Waza agentic planning
 
+### CI Doctor
+
+Waza CI Doctor follows completed failures from seven named Waza CI workflows.
+The [native trigger](../.github/workflows/ci-doctor-trigger.yml) accepts any PR
+head branch and pushes on `main`, and its only job calls the strict gh-aw
+workflow. Deterministic admission then validates the authoritative source run
+and limits publication to verified same-repository PR runs or pushes on `main`.
+The routes are `Go Build and Test`, `Site Build`,
+`Dashboard Build and Test`, `Docker Build and Verify`, `Evidence judge runtime
+isolation`, `Offline Grader Assurance`, and `Squad Tools CI`.
+
+Trusted tooling checks out the immutable `github.workflow_sha`. The model can
+submit at most eight structured proposals to the compiler-supported
+`ci_doctor_effect` safe job; the job reruns deterministic admission, fixed
+target/routing validation, exact known-flake checks, candidate/diff validation,
+and deduplication. Agent prose never selects an effect, target, label or body.
+The handler can create one aggregate #1295 comment and up to eight unlabeled,
+distinct-fingerprint issues, or one verified current-head PR refresh note.
+
+The custom job retains up to 20 failed jobs, scans each downloaded log for late
+failure windows before truncating its 96 KiB retained excerpt, and rejects
+downloads over 8 MiB. Mixed cancelled/real-failure runs preserve real
+candidates; cancelled-only runs and omitted failed jobs are summary-only.
+Known flakes require a tracker entry and evidence matching the historical
+test, runner OS, and failure symptom; a test-name match alone cannot post.
+
+GitHub `queue: max` queues runs per head SHA at the trigger; the reusable
+workflow serializes across heads for deduplication. Each group can hold up to
+100 pending runs without replacement. At full capacity additional runs are
+cancelled by the platform. The custom
+job persists a visible, attempt-independent `CI-Doctor-Key` field because safe
+outputs strip HTML comments. It lists bounded comment/issue inventories before
+each approved batch. This serializes the CI Doctor cross-head check/write path,
+but is not a GitHub-global transactional uniqueness primitive.
+
+gh-aw cannot validate/rewrite the normal agent output from a strict post-step,
+so the custom safe job is the effect boundary. Manual, rejected, stale, fork,
+cancelled-only, inconclusive, infrastructure, missing-dedup and incomplete
+routes produce no write.
+
+See [`.github/workflows/ci-doctor.md`](../.github/workflows/ci-doctor.md) for
+the exact schema, fixed targets, queue bound and residual platform limits.
+
+Compile source and lock together with
+`gh aw compile ci-doctor --strict --no-check-update` using gh-aw v1.4.8.
+
 Waza Issue Intake Triage and Waza Release Planner use Copilot with
 `model: router`. Triage handles new and reopened issues and supports manual
 review by issue number. It adds only allowed intake labels and hands changed
