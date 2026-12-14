@@ -62,6 +62,7 @@ safe-outputs:
       description: Post or replace one advisory review of the current decision brief; never records a decision or changes labels
       runs-on: ubuntu-latest
       permissions:
+        actions: read
         contents: read
         issues: write
       inputs:
