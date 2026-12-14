@@ -122,7 +122,10 @@ has one JSON object per line: labels, milestone, assignees, the body
 `body_truncated` show what was cut), marker comments, the two most recent
 trusted comments and the author's latest reply. Marker comments carry parsed
 `metadata` (brief id, revision and blocks, and the canonical recorded choice),
-so a truncated `text` never hides the decision state. `linked_prs` lists pull
+so a truncated `text` never hides the decision state. `gating_workflow` is
+present only when the full, trusted issue body identifies a gating workflow,
+even if its marker is outside the excerpt. Use this field for gating intake,
+not the excerpted body. `linked_prs` lists pull
 requests GitHub links as closing the issue; `null` means unknown, not absent.
 Text from authors without write access, including issue and pull request
 titles and branch names, is withheld (`body_withheld`, `title_withheld`,
@@ -168,6 +171,21 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    for the current or next minor or `release:backlog` based on priority,
    dependencies, and roadmap scope. Propose matching `vX.Y.Z` milestones and
    `release:vX.Y.Z` labels; identify shipped milestones needing human closure.
+   A workflow gating issue is an open issue created by a review workflow
+   whose body carries a `gh-aw-workflow-id:` marker named in that workflow's
+   `skip-if-match` (go-fan, typist, functional-pragmatist,
+   repository-quality-reviewer). It blocks the workflow's next run while
+   open, so never propose `backlog` for it. Every sweep applies this to all
+   open gating issues; it is their reliable intake, because the review
+   workflows open them with `GITHUB_TOKEN` and that does not start triage.
+   The safe job schedules it in the earliest unpublished open release
+   (including planned releases) with at least `p1`, and lists it under
+   "Workflow gating issues". `agent:ready` still requires dependencies to
+   be complete or planned earlier and no blocker. If it has known
+   dependencies, include it in `issues` with `dependencies` and
+   `readiness: "keep"`; otherwise leave it in `keep`. Include the destination
+   in `releases` if it needs a release label or tracker. If the finding is
+   disputed or obsolete, propose it in `closures` instead.
 3. Propose `agent:ready` only with verified scope and acceptance criteria,
    type, area or epic, priority, Squad owner, matching release and milestone,
    and dependencies complete or planned earlier. Exclude tracking issues and
@@ -244,8 +262,12 @@ JSON string in its `proposal` argument (the input is capped at 10,240 bytes):
   deciding issue itself). Only propose a brief for a human decision.
 - `closures`: objects with `number` and `evidence` for issues a human could
   close (duplicates, obsolete or shipped work). Use an empty array when there
-  are none. An issue in an open or unpublished release is never a closure
-  candidate, and the safe job rejects the batch if one is listed.
+  are none. For a trusted workflow gating finding that is disputed or
+  obsolete, also set `gating_disposition` to `disputed` or `obsolete` and
+  provide the evidence. That finding may be sent for human review even after
+  scheduling. Otherwise the safe job rejects closure candidates in an open
+  or unpublished release. A merged-but-unpublished fix is not an obsolete
+  finding and must not be listed for closure.
 - `summary`: release scope, hotfix candidates, deferrals, author feedback,
   potential duplicates, option consequences and readiness regressions. Do not
   describe unreleased fixes as closure candidates or already fixed.
