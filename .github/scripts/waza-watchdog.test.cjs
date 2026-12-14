@@ -223,6 +223,10 @@ test('a bot review alone does not count as review for an unreviewed green PR', a
 
 test('cron grace uses the actual maximum gap and misses only beyond gap plus 24h', async () => {
   assert.equal(maxCronGap('0 7 * * 1-5'), 72);
+  assert.equal(maxCronGap('0 7 * * MON'), 168, 'named weekday');
+  assert.equal(maxCronGap('0 7 * * mon-fri'), 72, 'named weekday range');
+  assert.equal(maxCronGap('0 7 1 JAN *'), maxCronGap('0 7 1 1 *'), 'named month');
+  assert.throws(() => maxCronGap('0 7 * * FOO'), /Invalid cron field/);
   assert(maxCronGap('0 7 * * 1') > 160);
   const within = fakeWatchdog({
     workflows: [workflow(1, 'waza-planner.lock.yml')],

@@ -54,8 +54,9 @@ function finding(kind, fingerprint, subject, evidence, age, extra = {}) {
 function cronValues(field, min, max, namesMap = {}) {
   const values = new Set();
   for (const part of field.split(',')) {
-    const alias = namesMap[part.toUpperCase()];
-    const [base, stepText] = (alias ?? part).split('/');
+    // Names may appear alone or inside ranges (MON-FRI), so map each name to its number first.
+    const normalized = part.toUpperCase().replace(/[A-Z]{3}/g, name => name in namesMap ? String(namesMap[name]) : name);
+    const [base, stepText] = normalized.split('/');
     const step = stepText === undefined ? 1 : Number(stepText);
     if (!Number.isSafeInteger(step) || step < 1) throw new Error(`Invalid cron step: ${field}`);
     if (base === '*') {
