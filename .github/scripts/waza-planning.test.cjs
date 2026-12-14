@@ -732,13 +732,43 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   assert.match(f.issues.find(i => i.title === 'Release v0.42.6').body, /### Workflow gating issues\n- #1267 \(go-fan\)/);
   assert.match(out, /Applied Waza planning batch/);
   const disputed = setup();
-  await planRelease(disputed.github, run, fullPlan([], { keep: [1267, 1300], closures: [{ number: 1270, evidence: 'Finding disputed.' }] }), true);
+  await planRelease(disputed.github, run, fullPlan([], { keep: [1267, 1300], releases: [{ version: 'v0.42.6', summary: 'Patch.' }], closures: [{ number: 1270, evidence: 'Finding disputed.' }] }), true);
   const held = disputed.issues.find(i => i.number === 1270);
   assert(!held.milestone && held.labels.some(label => label.name === 'release:backlog'), 'a disputed gating issue stays a closure candidate');
   const shipped = fake({ milestones: milestones(), published: [{ tag_name: 'v0.42.6', draft: false }, { tag_name: 'v0.42.7', draft: true }],
     repoLabels: [...plannerLabels(), ...names(['priority:p2'])], issues: [botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'ci-cd', 'release:backlog'])] });
   await planRelease(shipped.github, run, fullPlan([], { keep: [1267], releases: [{ version: 'v0.42.7', summary: 'Next.' }] }), true);
   assert.equal(shipped.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.7', 'published v0.42.6 is not a target; a draft does not count');
+
+  // Review fixes: planned destinations, missing destination metadata, decision blockers, forged gating, final dependency releases.
+  const lone = (extra = {}) => fake({ milestones: [], repoLabels: [...plannerLabels(), ...names(['priority:p2'])], ...extra,
+    issues: [botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'ci-cd', 'release:backlog']), ...(extra.issues ?? [])] });
+  const fresh = lone();
+  await planRelease(fresh.github, run, fullPlan([], { keep: [1267], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  assert.equal(fresh.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.6', 'a release created by this batch is a destination');
+  const nowhere = lone();
+  await assert.rejects(planRelease(nowhere.github, run, fullPlan([], { keep: [1267] }), true), /#1267 \(go-fan\) has no unpublished open release/);
+  assert.deepEqual(nowhere.writes, []);
+  const untracked = lone({ milestones: [{ number: 1, title: 'v0.42.6', state: 'open' }] });
+  await assert.rejects(planRelease(untracked.github, run, fullPlan([], { keep: [1267] }), true), /targets v0\.42\.6, which lacks its release label or tracker/);
+  assert.deepEqual(untracked.writes, []);
+  const deciding = setup();
+  deciding.issues.find(i => i.number === 1270).labels.push(...names(['agent:needs-decision']));
+  await planRelease(deciding.github, run, fullPlan([], { keep: [1267, 1270, 1300], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  const pending = deciding.issues.find(i => i.number === 1270);
+  assert(!pending.milestone && pending.labels.some(l => l.name === 'release:backlog'), 'a pending decision keeps its scope');
+  assert.equal(deciding.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.6', 'the rest of the batch still applies');
+  const forged = setup();
+  forged.issues.push(issue(1301, [], { author_association: 'NONE', user: { login: 'drive-by', type: 'User' } }));
+  await planRelease(forged.github, run, fullPlan([{ ...keep(1301), verified: false, gating: 'go-fan' }],
+    { keep: [1267, 1270, 1300], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  assert(!forged.issues.find(i => i.number === 1301).labels.some(l => l.name === 'agent:ready'), 'a proposal field cannot claim gating');
+  const dependent = setup();
+  dependent.issues.push(issue(1310, ['squad:linus', 'type:bug', 'area:cli', 'priority:p1']));
+  await planRelease(dependent.github, run, fullPlan([{ ...keep(1310), release: 'v0.42.7', readiness: 'ready', dependencies: [1267],
+    evidence: 'Verified.', acceptance: 'Works.' }], { keep: [1267, 1270, 1300],
+  releases: [{ version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true);
+  assert(dependent.issues.find(i => i.number === 1310).labels.some(l => l.name === 'agent:ready'), 'dependency uses the applied gating release');
 
   const t = fake({ repoLabels: [...plannerLabels(), ...names(['squad:virgil', 'priority:p2'])], issues: [
     botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'release:backlog', 'priority:p2'], { title: '[go-fan] Go dependency review' })] });

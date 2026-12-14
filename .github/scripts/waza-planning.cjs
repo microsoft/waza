@@ -390,8 +390,11 @@ async function planRelease(github, context, proposal, enabled) {
   // A milestone left open after its release was published is not a scheduling target.
   const published = new Set((await github.paginate(github.rest.repos.listReleases, { ...REPO, per_page: 100 }))
     .filter(release => !release.draft).map(release => release.tag_name));
-  const earliest = [...releases.values()].filter(m => m.state === 'open' && VERSION.test(m.title) && !published.has(m.title))
-    .map(m => m.title).sort(versionOrder)[0] ?? null;
+  const planned = new Set(plan.releases.map(({ version }) => version));
+  const earliest = [...new Set([...[...releases.values()].filter(m => m.state === 'open').map(m => m.title), ...planned])]
+    .filter(title => VERSION.test(title) && !published.has(title)).sort(versionOrder)[0] ?? null;
+  // Issues whose gating schedule is enforced here; readiness is derived from this set, never from proposal fields.
+  const enforced = new Set();
   for (const item of plan.issues) {
     const workflow = gating.get(item.number);
     if (!workflow) continue;
@@ -400,11 +403,21 @@ async function planRelease(github, context, proposal, enabled) {
     }
     if (closing.has(item.number)) continue;
     const issue = byIssue.get(item.number);
+    // An unresolved decision keeps its scope and priority; the brief and the rest of the batch still proceed.
+    if (labels(issue).some(l => ['agent:needs-decision', 'agent:blocked'].includes(l)) ||
+        plan.briefs.some(brief => brief.number === item.number || brief.blocks?.includes(item.number)) ||
+        await pendingDecision(github, item.number, labels(issue))) continue;
+    if (!earliest) throw new Error(`Workflow gating issue #${item.number} (${workflow}) has no unpublished open release to schedule into.`);
+    if (!planned.has(earliest) && (!known.has(`release:${earliest}`) || !trackerFor(open, `Release ${earliest}`))) {
+      throw new Error(`Workflow gating issue #${item.number} (${workflow}) targets ${earliest}, which lacks its release label or tracker.`);
+    }
     const priority = labels(issue).find(label => /^priority:p[012]$/.test(label))?.slice('priority:'.length);
-    if (earliest) item.release = earliest;
+    item.release = earliest;
+    proposedRelease.set(item.number, earliest);
     if (!['p0', 'p1'].includes(item.priority ?? priority)) item.priority = 'p1';
-    Object.assign(item, { readiness: 'ready', verified: true, gating: workflow, dependencies: item.dependencies ?? [],
+    Object.assign(item, { readiness: 'ready', verified: true, dependencies: item.dependencies ?? [],
       evidence: item.evidence ?? `Workflow gating issue: blocks ${workflow} while open.` });
+    enforced.add(item.number);
   }
   const gatingLines = numbers => numbers.map(n => `- #${n} (${gating.get(n)})`);
   const gatingSection = numbers => numbers.length ? `\n\n${GATING_HEADING}\n${gatingLines(numbers).join('\n')}` : '';
@@ -556,7 +569,7 @@ async function planRelease(github, context, proposal, enabled) {
       next.includes(`release:${version}`) && next.some(l => /^priority:p[012]$/.test(l)) &&
       next.some(l => l.startsWith('type:')) && next.some(l => OWNERS.includes(l)) &&
       next.some(l => AREAS.includes(l) || l.startsWith('epic:')) && !blocked;
-    const ready = item.gating ? !next.some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)) :
+    const ready = enforced.has(item.number) ? !next.some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)) :
       item.readiness === 'ready' && item.verified === true && dependenciesCovered && prerequisites;
     if (ready) next.push('agent:ready');
     else if (item.readiness !== 'keep' || changedScope.has(version) || !prerequisites) {
