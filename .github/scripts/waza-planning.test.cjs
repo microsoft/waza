@@ -769,6 +769,14 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
     evidence: 'Verified.', acceptance: 'Works.' }], { keep: [1267, 1270, 1300],
   releases: [{ version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true);
   assert(dependent.issues.find(i => i.number === 1310).labels.some(l => l.name === 'agent:ready'), 'dependency uses the applied gating release');
+  const focusedRun = context('workflow_dispatch', { inputs: { issue_number: '1267' } });
+  const focused = lone();
+  await planRelease(focused.github, focusedRun, fullPlan([], { keep: [1267], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  assert.equal(focused.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.6', 'a focused pass may create the gating destination');
+  const unrelated = lone({ milestones: [{ number: 1, title: 'v0.42.6', state: 'open' }] });
+  await assert.rejects(planRelease(unrelated.github, focusedRun, fullPlan([], { keep: [1267],
+    releases: [{ version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true), /Focused plan proposed an unrelated release/);
+  assert.deepEqual(unrelated.writes, []);
 
   const t = fake({ repoLabels: [...plannerLabels(), ...names(['squad:virgil', 'priority:p2'])], issues: [
     botIssue(1267, 'go-fan', ['squad:virgil', 'type:infrastructure', 'release:backlog', 'priority:p2'], { title: '[go-fan] Go dependency review' })] });

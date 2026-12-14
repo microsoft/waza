@@ -381,8 +381,6 @@ async function planRelease(github, context, proposal, enabled) {
     trackerFor(open, `Release ${version}`);
     if (releases.get(version)?.state === 'closed') throw new Error(`Cannot plan work into closed milestone ${version}.`);
   }
-  if (focus && plan.releases.some(({ version }) => byIssue.get(focus)?.milestone?.title !== version &&
-      !plan.issues.some(item => item.release === version))) throw new Error('Focused plan proposed an unrelated release.');
   // An open review-workflow issue blocks that workflow's next run, so it is scheduled now and never backlogged.
   const gatingIds = gatingWorkflowIds();
   const gating = new Map([...byIssue.values()].map(issue => [issue.number, gatingWorkflow(issue, gatingIds)]).filter(([, id]) => id));
@@ -419,6 +417,9 @@ async function planRelease(github, context, proposal, enabled) {
       evidence: item.evidence ?? `Workflow gating issue: blocks ${workflow} while open.` });
     enforced.add(item.number);
   }
+  // Checked after gating assignment, so a focused pass may plan the gating issue's automatic destination.
+  if (focus && plan.releases.some(({ version }) => byIssue.get(focus)?.milestone?.title !== version &&
+      !plan.issues.some(item => item.release === version))) throw new Error('Focused plan proposed an unrelated release.');
   const gatingLines = numbers => numbers.map(n => `- #${n} (${gating.get(n)})`);
   const gatingSection = numbers => numbers.length ? `\n\n${GATING_HEADING}\n${gatingLines(numbers).join('\n')}` : '';
   // Release lesson L21: a patch never waits on blocked work, so an agent:blocked issue keeps its scope
