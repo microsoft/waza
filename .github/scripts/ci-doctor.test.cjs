@@ -29,6 +29,7 @@ const {
   redactLine,
   resolveSourceRequest,
   validateRegressionCandidate,
+  stepLogLineRange,
   verifiedCurrentHeadRaceAssociation,
 } = require('./ci-doctor.cjs');
 
@@ -546,7 +547,7 @@ test('admission rejection becomes persisted summary evidence instead of opening 
   assert.match(evidence.rejection, /attempt differs/);
   assert.equal(evidence.failed_jobs.length, 0);
   assert.match(summaries[0], /rejected as summary-only evidence/);
-  assert.doesNotMatch(summaries[0], /merge `main`/);
+  assert.doesNotMatch(summaries[0], /merge the PR base branch/);
 
   const staleRun = defaultRun({
     event: 'pull_request',
@@ -616,8 +617,8 @@ test('admission rejection becomes persisted summary evidence instead of opening 
   assert.equal(staleEvidence.association.kind, 'same-repository-pr-current-head');
   assert.equal(staleEvidence.association.pullRequest, 88);
   assert.equal(staleEvidence.association.noteEligible, true);
-  assert.match(staleEvidence.next_action, /merge main/);
-  assert.match(staleSummaries[0], /merge `main`/);
+  assert.match(staleEvidence.next_action, /merge the PR base branch/);
+  assert.match(staleSummaries[0], /merge the PR base branch/);
   assert.match(staleSummaries[0], /trusted output validation can target current same-repository PR #88/);
   const note = publicationDecision({
     admission: staleEvidence,
@@ -1085,7 +1086,7 @@ test('trusted output boundary routes only a verified current-head stale-base rac
   assert.equal(result.action, 'comment');
   assert.equal(output[0].type, 'add_comment');
   assert.equal(output[0].item_number, 88);
-  assert.match(output[0].body, /refresh `main`/);
+  assert.match(output[0].body, /refresh the PR base branch/);
   assert.match(output[0].body, /CI-Doctor-Key: `ci-doctor:v3:merge-base-race:49169003316`/);
 
   github.rest.pulls.get = async () => ({ data: { ...pull, head: { ...pull.head, sha: 'b'.repeat(40) } } });
@@ -1106,8 +1107,8 @@ test('trusted output boundary validates exact candidate line and source binding'
     name: 'Execute Tests (ubuntu-latest)',
     labels: ['ubuntu-latest'],
     conclusion: 'failure',
-    failed_steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure' }],
-    log: 'TestSomething failed for Value',
+    failed_steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure', log_lines: { first: 1, last: 1 } }],
+    log: '[1] TestSomething failed for Value',
   };
   const candidate = {
     schema: 1,
@@ -1179,8 +1180,8 @@ test('trusted output boundary publishes a bounded set of distinct fingerprints a
       name: `Execute Tests ${id}`,
       labels: ['ubuntu-latest'],
       conclusion: 'failure',
-      failed_steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure' }],
-      log: `Regression ${id} failed`,
+      failed_steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure', log_lines: { first: 1, last: 1 } }],
+      log: `[1] Regression ${id} failed`,
     })),
     diff_files: [1, 2].map(line => ({
       path: `internal/value${line}.go`,
@@ -1276,7 +1277,13 @@ test('compiler-emitted custom safe-output path reruns validation before performi
     labels: ['ubuntu-latest'],
     conclusion: 'failure',
     html_url: `https://github.com/microsoft/waza/actions/runs/${run.id}/job/801`,
-    steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure' }],
+    steps: [{
+      number: 3,
+      name: 'Execute Tests',
+      conclusion: 'failure',
+      started_at: '2026-12-14T10:00:05Z',
+      completed_at: '2026-12-14T10:00:06Z',
+    }],
   };
   const candidate = {
     schema: 1,
@@ -1318,7 +1325,9 @@ test('compiler-emitted custom safe-output path reruns validation before performi
           return { data: workflow() };
         },
         listJobsForWorkflowRunAttempt: listJobs,
-        downloadJobLogsForWorkflowRun: async () => ({ data: 'RegressionOne failed' }),
+        downloadJobLogsForWorkflowRun: async () => ({
+          data: '2026-12-14T10:00:01.0000000Z setup\n2026-12-14T10:00:05.5000000Z RegressionOne failed',
+        }),
       },
       issues: {
         get: async () => ({ data: { body: references.issueBody } }),
@@ -1377,10 +1386,11 @@ test('review regressions: diff, flake, fingerprint, infrastructure and admission
   const job = {
     id: 901,
     name: 'Execute Tests (windows-latest)',
-    failed_steps: [{ number: 4, name: 'Execute Tests', conclusion: 'failure' }],
+    failed_steps: [{ number: 4, name: 'Execute Tests', conclusion: 'failure', log_lines: { first: 2, last: 3 } }],
     log: [
-      'before_concurrency_test.go:102: creator Distinct contender never reached the blocked mutation gate',
-      'value_test.go:9: NovelFailure happened',
+      '[1] setup_test.go:4: earlier step printed value_test.go:9: EarlierStepOnly',
+      '[2] before_concurrency_test.go:102: creator Distinct contender never reached the blocked mutation gate',
+      '[3] value_test.go:9: NovelFailure happened',
     ].join('\n'),
   };
   const evidence = admittedEvidence({
@@ -1411,6 +1421,23 @@ test('review regressions: diff, flake, fingerprint, infrastructure and admission
   assert.notEqual(first.fingerprint, second.fingerprint);
   assert.equal(first.fingerprint,
     validateRegressionCandidate(evidence, candidate('value_test.go:9: NovelFailure happened', 2)).fingerprint);
+  assert.throws(() => validateRegressionCandidate(evidence,
+    candidate('value_test.go:9: EarlierStepOnly', 2)), /failed step log evidence/);
+  const unscoped = structuredClone(evidence);
+  delete unscoped.failed_jobs[0].failed_steps[0].log_lines;
+  assert.throws(() => validateRegressionCandidate(unscoped,
+    candidate('value_test.go:9: NovelFailure happened', 2)), /no verified log line range/);
+  const stepLog = [
+    '2026-12-14T10:00:00.1000000Z setup output',
+    '2026-12-14T10:00:05.2000000Z test output',
+    '2026-12-14T10:00:06.9000000Z --- FAIL: TestX',
+    '2026-12-14T10:00:08.0000000Z post step',
+  ].join('\r\n');
+  assert.deepEqual(stepLogLineRange(stepLog,
+    { started_at: '2026-12-14T10:00:05Z', completed_at: '2026-12-14T10:00:06Z' }), { first: 2, last: 3 });
+  assert.equal(stepLogLineRange(stepLog, { started_at: null, completed_at: null }), null);
+  assert.equal(stepLogLineRange('untimestamped', {
+    started_at: '2026-12-14T10:00:05Z', completed_at: '2026-12-14T10:00:06Z' }), null);
 
   const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-pr-diff-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));

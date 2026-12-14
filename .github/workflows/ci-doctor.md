@@ -233,7 +233,8 @@ The custom job runs once and processes all matching `.items[]`; the model must
 not put routing prose, targets, labels or API choices into a proposal.
 
 For a novel regression, require an exact failed job, failed step, bounded
-failure key, and added line from `diff_files`:
+failure key copied from a numbered log line inside that step's `log_lines`
+range, and added line from `diff_files`:
 
 ```json
 {

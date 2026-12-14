@@ -560,6 +560,27 @@ function selectLogEvidence(raw) {
   return { log: output, complete: retainedComplete };
 }
 
+function stepLogLineRange(raw, step) {
+  const started = Date.parse(step?.started_at ?? '');
+  const completed = Date.parse(step?.completed_at ?? '');
+  if (!Number.isFinite(started) || !Number.isFinite(completed) || completed < started) return null;
+  const windowStart = Math.floor(started / 1_000) * 1_000;
+  const windowEnd = Math.floor(completed / 1_000) * 1_000 + 999;
+  const lines = String(raw ?? '').replace(/\r/g, '').split('\n');
+  let first = null;
+  let last = null;
+  for (let index = 0; index < lines.length; index++) {
+    const stamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s/.exec(lines[index]);
+    if (!stamp) continue;
+    const at = Date.parse(stamp[1]);
+    if (at < windowStart) continue;
+    if (at > windowEnd) break;
+    if (first === null) first = index + 1;
+    last = index + 1;
+  }
+  return first === null ? null : { first, last };
+}
+
 function selectEvidenceLines(raw) {
   return selectLogEvidence(raw).log;
 }
@@ -730,7 +751,7 @@ async function writeEvidence(context, evidence, outputDirectory) {
     `- Exact known flakes: ${evidence.known_flakes?.length ?? 0}`,
     evidence.rejection ? `- Admission: rejected as summary-only evidence (${evidence.rejection})` : '',
     staleAssociation
-      ? '- Next action: refresh or merge `main` into the current PR head, then rerun the required validation.'
+      ? '- Next action: refresh or merge the PR base branch into the current PR head, then rerun the required validation.'
       : '',
     hasVerifiedRaceNote(association)
       ? `- Race note: trusted output validation can target current same-repository PR #${association.pullRequest}.`
@@ -878,7 +899,7 @@ async function prepareEvidence(
       manual: request.manual,
       rejection,
       next_action: raceAssociation
-        ? 'Refresh or merge main into the current PR head, then rerun the required validation.'
+        ? 'Refresh or merge the PR base branch into the current PR head, then rerun the required validation.'
         : null,
       route: workflowPath && SOURCE_ROUTES[workflowPath] ? {
         path: workflowPath,
@@ -935,7 +956,13 @@ async function prepareEvidence(
         labels: job.labels ?? [],
         failed_steps: (job.steps ?? [])
           .filter(step => step.conclusion === 'failure')
-          .map(step => ({ number: step.number, name: step.name, conclusion: step.conclusion })),
+          .map(step => ({
+            number: step.number,
+            name: step.name,
+            conclusion: step.conclusion,
+            started_at: step.started_at ?? null,
+            completed_at: step.completed_at ?? null,
+          })),
       }));
 
     for (const job of failed) {
@@ -944,7 +971,13 @@ async function prepareEvidence(
         repo: 'waza',
         job_id: job.id,
       });
-      const extraction = extractLogEvidence(responseText(logResponse.data));
+      const rawLog = responseText(logResponse.data);
+      const extraction = extractLogEvidence(rawLog);
+      for (const step of job.failed_steps) {
+        step.log_lines = stepLogLineRange(rawLog, step);
+        delete step.started_at;
+        delete step.completed_at;
+      }
       job.log = extraction.log;
       job.log_evidence_complete = extraction.complete;
       job.log_source_bytes = extraction.source_bytes;
@@ -1217,8 +1250,15 @@ function validateRegressionCandidate(evidence, candidate) {
     Number(value.number) === Number(candidate.step_number) && value.name === candidate.step);
   requireCondition(Boolean(step), 'diagnostic candidate step is not an observed failed step');
   const failureKey = boundedCandidateText(candidate.failure_key, 160);
-  requireCondition(String(job.log ?? '').includes(failureKey),
-    'diagnostic candidate failure key is absent from bounded log evidence');
+  const range = step.log_lines;
+  requireCondition(Number.isSafeInteger(range?.first) && Number.isSafeInteger(range?.last) &&
+      range.first > 0 && range.last >= range.first,
+  'diagnostic candidate step has no verified log line range');
+  requireCondition(String(job.log ?? '').split('\n').some(entry => {
+    const numbered = /^\[(\d+)\] (.*)$/.exec(entry);
+    return Boolean(numbered) && Number(numbered[1]) >= range.first &&
+      Number(numbered[1]) <= range.last && numbered[2].includes(failureKey);
+  }), 'diagnostic candidate failure key is absent from the failed step log evidence');
   requireCondition(!evidence.known_flakes.some(match =>
     String(match.jobId) === String(job.id) &&
       (failureKey.includes(match.test) ||
@@ -1316,7 +1356,7 @@ function raceNoteBody(evidence) {
     body: [
       'CI Doctor verified that the source admission used a stale base for this current ' +
         `same-repository PR head \`${source.headSha}\`.`,
-      'Merge or refresh `main` into the PR head, then rerun the required validation.',
+      'Merge or refresh the PR base branch into the PR head, then rerun the required validation.',
       '',
       runMarker,
     ].join('\n'),
@@ -1603,6 +1643,7 @@ module.exports = {
   resolveSourceRequest,
   runnerOS,
   selectEvidenceLines,
+  stepLogLineRange,
   sourceId,
   validateRegressionCandidate,
   verifiedCurrentHeadRaceAssociation,
