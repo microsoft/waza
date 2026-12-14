@@ -776,6 +776,19 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
     evidence: 'Verified.', acceptance: 'Works.' }], { keep: [1267, 1270, 1300],
   releases: [{ version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true);
   assert(dependent.issues.find(i => i.number === 1310).labels.some(l => l.name === 'agent:ready'), 'dependency uses the applied gating release');
+  const withDependency = setup();
+  const prerequisite = withDependency.issues.find(i => i.number === 1300);
+  prerequisite.milestone = milestones()[0];
+  const gatedPlan = () => fullPlan([{ ...keep(1267), dependencies: [1300] }], {
+    keep: prerequisite.state === 'open' ? [1270, 1300] : [1270], releases: [{ version: 'v0.42.6', summary: 'Patch.' }],
+  });
+  await planRelease(withDependency.github, run, gatedPlan(), true);
+  const gatedIssue = withDependency.issues.find(i => i.number === 1267);
+  assert.equal(gatedIssue.milestone?.title, 'v0.42.6', 'dependency does not prevent scheduling');
+  assert(!gatedIssue.labels.some(l => l.name === 'agent:ready'), 'an open dependency in a later release prevents readiness');
+  Object.assign(prerequisite, { state: 'closed', state_reason: 'completed' });
+  await planRelease(withDependency.github, run, gatedPlan(), true);
+  assert(gatedIssue.labels.some(l => l.name === 'agent:ready'), 'a completed dependency allows readiness');
   const focusedRun = context('workflow_dispatch', { inputs: { issue_number: '1267' } });
   const focused = lone();
   await planRelease(focused.github, focusedRun, fullPlan([], { keep: [1267], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);

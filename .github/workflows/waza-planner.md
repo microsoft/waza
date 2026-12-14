@@ -178,12 +178,14 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    open, so never propose `backlog` for it. Every sweep applies this to all
    open gating issues; it is their reliable intake, because the review
    workflows open them with `GITHUB_TOKEN` and that does not start triage.
-   Leave it in `keep`: the safe job schedules it in the earliest unpublished
-   open release (including planned releases), with at least `p1` and
-   `agent:ready` unless a blocker holds it, and lists it under "Workflow
-   gating issues". Include the destination in `releases` if it needs a
-   release label or tracker. If the finding is disputed or obsolete, propose
-   it in `closures` instead.
+   The safe job schedules it in the earliest unpublished open release
+   (including planned releases) with at least `p1`, and lists it under
+   "Workflow gating issues". `agent:ready` still requires dependencies to
+   be complete or planned earlier and no blocker. If it has known
+   dependencies, include it in `issues` with `dependencies` and
+   `readiness: "keep"`; otherwise leave it in `keep`. Include the destination
+   in `releases` if it needs a release label or tracker. If the finding is
+   disputed or obsolete, propose it in `closures` instead.
 3. Propose `agent:ready` only with verified scope and acceptance criteria,
    type, area or epic, priority, Squad owner, matching release and milestone,
    and dependencies complete or planned earlier. Exclude tracking issues and

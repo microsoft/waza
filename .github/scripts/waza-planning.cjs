@@ -577,8 +577,8 @@ async function planRelease(github, context, proposal, enabled) {
       next.includes(`release:${version}`) && next.some(l => /^priority:p[012]$/.test(l)) &&
       next.some(l => l.startsWith('type:')) && next.some(l => OWNERS.includes(l)) &&
       next.some(l => AREAS.includes(l) || l.startsWith('epic:')) && !blocked;
-    const ready = enforced.has(item.number) ? !next.some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)) :
-      item.readiness === 'ready' && item.verified === true && dependenciesCovered && prerequisites;
+    const ready = item.readiness === 'ready' && item.verified === true && dependenciesCovered &&
+      (enforced.has(item.number) ? !blocked : prerequisites);
     if (ready) next.push('agent:ready');
     else if (item.readiness !== 'keep' || changedScope.has(version) || !prerequisites) {
       readinessFailed.add(item.number);
