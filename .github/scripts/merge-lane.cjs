@@ -268,12 +268,17 @@ function normalizedDiff(comparison) {
   return { issue: null, files };
 }
 
-// GitHub's per-file patch omits Git mode headers, so file modes (executable bit, symlink) are
-// read from each head's tree. A truncated or unreadable tree is unverifiable evidence.
+// GitHub's per-file patch omits Git mode headers and cannot show edits outside its hunks, so each
+// changed file's tree entry (mode and blob SHA) is read from each tree. A truncated or unreadable tree
+// is unverifiable evidence.
 function treeModes(runGh, repo, sha) {
   const tree = ghJson(runGh, ['api', `repos/${repo}/git/trees/${sha}?recursive=1`], 'tree modes');
   if (!Array.isArray(tree?.tree) || tree.truncated !== false) return { issue: `tree for ${sha} is unreadable or truncated`, modes: null };
-  return { issue: null, modes: new Map(tree.tree.map((entry) => [entry.path, entry.mode])) };
+  if (!tree.tree.every((entry) => typeof entry?.path === 'string' && typeof entry.mode === 'string' &&
+    typeof entry.sha === 'string')) {
+    return { issue: `tree for ${sha} has unreadable entries`, modes: null };
+  }
+  return { issue: null, modes: new Map(tree.tree.map((entry) => [entry.path, `${entry.mode} ${entry.sha.toLowerCase()}`])) };
 }
 
 // Changed files whose head-side mode differs between two heads. A removed file must be absent
@@ -371,6 +376,7 @@ function decide(evidence, opts = {}) {
     strict: e.strict,
     required: e.required,
     githubRequired: e.githubRequired || [],
+    testMerge: e.testMerge || [],
     unresolvedThreads: e.unresolvedThreads,
     reviewCoversHead: Boolean(e.reviewCoversHead),
     baseMoved: Boolean(e.baseMoved),
@@ -410,6 +416,8 @@ function decide(evidence, opts = {}) {
   if (githubFailed.length) {
     return result('blocked', 'github-required-check-failed', { ...fields, githubFailed });
   }
+  const testMergeFailed = (e.testMerge || []).filter((check) => check.state === 'failed').map((check) => check.context);
+  if (testMergeFailed.length) return result('blocked', 'test-merge-check-failed', { ...fields, testMergeFailed });
   if (e.mergeable === false || e.mergeableState === 'dirty') {
     return result('blocked', 'merge-conflict', { ...fields, mergeable: e.mergeable, mergeableState: e.mergeableState });
   }
@@ -454,7 +462,8 @@ function decide(evidence, opts = {}) {
   if (e.baseSha !== opts.expectedBase) {
     return result('stale', 'base-moved', { ...fields, expectedBase: opts.expectedBase });
   }
-  const pending = [...(e.required || []), ...(e.githubRequired || [])].filter((check) => check.state !== 'success')
+  const pending = [...(e.required || []), ...(e.githubRequired || []), ...(e.testMerge || [])]
+    .filter((check) => check.state !== 'success')
     .map((check) => check.context);
   if (pending.length) return result('wait', 'required-check-pending', { ...fields, pending: [...new Set(pending)] });
   const githubBlockedBy = mergeStateExplanation(e);
@@ -523,6 +532,24 @@ function nextCursor(pageInfo, label) {
     fail(`${label} pagination cursor is missing`);
   }
   return pageInfo.endCursor;
+}
+
+// filter=all returns every run, not only the latest per name, so each producer is resolved by the caller.
+function checkRunsFor(runGh, repo, commit) {
+  const checkRuns = pages(runGh, `repos/${repo}/commits/${commit}/check-runs?filter=all`, 'check runs');
+  const checkObjects = [];
+  let checkTotal = null;
+  for (const page of checkRuns) {
+    if (!page || !Array.isArray(page.check_runs) || !Number.isSafeInteger(page.total_count)) {
+      fail('check-runs response is unreadable');
+    }
+    checkTotal = page.total_count;
+    checkObjects.push(...page.check_runs);
+  }
+  if (checkTotal !== null && checkObjects.length !== checkTotal) {
+    fail(`check-runs read is partial: ${checkObjects.length} of ${checkTotal}`);
+  }
+  return checkObjects;
 }
 
 async function reviewEvidence(runGh, repo, number) {
@@ -753,9 +780,10 @@ async function stackWalk(runGh, requested) {
       return { kind: 'native-stack', ok: false, reason: 'retarget-compare-incomplete',
         comparisonIssue: { modes: trees.issue }, chain };
     }
-    const modeChanged = changeSetModeMismatches(currentDiff.files, trees.modes.prior, trees.modes.current);
-    if (modeChanged.length) return {
-      kind: 'native-stack', ok: false, reason: 'retarget-diff-mismatch', extras: [], missing: [], modeChanged, chain,
+    // Mode or content (blob) of a changed file differs on either side, e.g. an upstream edit outside the hunks.
+    const entryChanged = changeSetModeMismatches(currentDiff.files, trees.modes.prior, trees.modes.current);
+    if (entryChanged.length) return {
+      kind: 'native-stack', ok: false, reason: 'retarget-diff-mismatch', extras: [], missing: [], entryChanged, chain,
     };
   }
   if (opts.parentPr) {
@@ -831,23 +859,18 @@ async function evaluate(runGh, requested) {
     ['api', `repos/${opts.repo}/git/ref/heads/${encodeURIComponent(baseRef)}`], 'base branch');
   const baseSha = sha(base.object?.sha, 'base branch SHA');
   const comparison = compare(runGh, opts.repo, baseSha, head);
-  // filter=all returns every run, not only the latest per name, so each producer is resolved here.
-  const checkRuns = pages(runGh, `repos/${opts.repo}/commits/${head}/check-runs?filter=all`, 'check runs');
-  const checkObjects = [];
-  let checkTotal = null;
-  for (const page of checkRuns) {
-    if (!page || !Array.isArray(page.check_runs) || !Number.isSafeInteger(page.total_count)) {
-      fail('check-runs response is unreadable');
-    }
-    checkTotal = page.total_count;
-    checkObjects.push(...page.check_runs);
-  }
-  if (checkTotal !== null && checkObjects.length !== checkTotal) {
-    fail(`check-runs read is partial: ${checkObjects.length} of ${checkTotal}`);
-  }
+  const checkObjects = checkRunsFor(runGh, opts.repo, head);
   // The full status list (not the combined endpoint's first page) carries every status with its id.
   const statuses = pages(runGh, `repos/${opts.repo}/commits/${head}/statuses`, 'commit statuses');
   const githubRequired = await requiredRollup(runGh, opts.repo, opts.pr, head);
+  // GitHub also requires a required context reported on the test merge commit to pass.
+  let testMerge = [];
+  if (pr.state === 'open' && pr.mergeable === true) {
+    const mergeSha = sha(pr.merge_commit_sha, 'test merge commit SHA');
+    const mergeChecks = checkRunsFor(runGh, opts.repo, mergeSha);
+    const mergeStatuses = pages(runGh, `repos/${opts.repo}/commits/${mergeSha}/statuses`, 'test merge statuses');
+    testMerge = summarizeChecks(requirements, mergeChecks, mergeStatuses).filter((check) => check.state !== 'missing');
+  }
   const reviews = await reviewEvidence(runGh, opts.repo, opts.pr);
   let reviewComparisons = null;
   let reviewComparisonIssue = null;
@@ -894,6 +917,7 @@ async function evaluate(runGh, requested) {
     strict,
     required: summarizeChecks(requirements, checkObjects, statuses),
     githubRequired,
+    testMerge,
     approvalRequired: approvalRequired(rules),
     unverifiedRules: unverifiedMergeRules(rules),
     unresolvedThreads: reviews.unresolvedThreads,

@@ -18,6 +18,7 @@ const SHA = {
   c: 'c'.repeat(40),
   d: 'd'.repeat(40),
   e: 'e'.repeat(40),
+  f: 'f'.repeat(40),
 };
 
 function readOnlyGh(routes) {
@@ -229,7 +230,10 @@ function modes(entries) {
 
 function treeRoute(sha, entries, truncated = false) {
   return { [`repos/microsoft/waza/git/trees/${sha}?recursive=1`]: {
-    truncated, tree: Object.entries(entries).map(([path, mode]) => ({ path, mode })) } };
+    truncated, tree: Object.entries(entries).map(([path, value]) => {
+      const { mode, blob } = typeof value === 'string' ? { mode: value, blob: `b-${path}` } : value;
+      return { path, mode, sha: blob };
+    }) } };
 }
 
 test('review coverage accepts base-only refreshes and rejects changed PR content', () => {
@@ -323,6 +327,7 @@ function evaluationRoutes(overrides = {}) {
     labels: [],
     mergeable: true,
     mergeable_state: 'clean',
+    merge_commit_sha: SHA.f,
     ...overrides.pr,
   };
   return {
@@ -345,6 +350,8 @@ function evaluationRoutes(overrides = {}) {
     }],
     'repos/microsoft/waza/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/statuses': [[]],
     rollup: rollup([{ context: 'build', state: 'SUCCESS' }]),
+    [`repos/microsoft/waza/commits/${SHA.f}/check-runs`]: [{ check_runs: [] }],
+    [`repos/microsoft/waza/commits/${SHA.f}/statuses`]: [[]],
     graphql: {
       data: { repository: { pullRequest: {
         reviewDecision: 'APPROVED',
@@ -726,7 +733,7 @@ test('mode-only changes invalidate review coverage and retarget validation', asy
   const retarget = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
     '--retarget-from', SHA.c, '--retarget-head', SHA.d], { runGh: readOnlyGh(routes).runGh });
   assert.equal(retarget.output.reason, 'retarget-diff-mismatch');
-  assert.deepEqual(retarget.output.modeChanged, ['run.sh']);
+  assert.deepEqual(retarget.output.entryChanged, ['run.sh']);
   assert.equal(retarget.exitCode, 2);
 });
 
@@ -1024,7 +1031,7 @@ test('base-side mode changes invalidate review coverage and retarget validation'
   const retarget = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
     '--retarget-from', SHA.c, '--retarget-head', SHA.d], { runGh: readOnlyGh(stack).runGh });
   assert.equal(retarget.output.reason, 'retarget-diff-mismatch');
-  assert.deepEqual(retarget.output.modeChanged, ['run.sh']);
+  assert.deepEqual(retarget.output.entryChanged, ['run.sh']);
 });
 
 test('a newer run of the same workflow that renames a job does not erase the required result', () => {
@@ -1041,4 +1048,56 @@ test('a newer run of the same workflow that renames a job does not erase the req
     check_suite: { id: 20 } };
   assert.deepEqual(summarizeChecks([{ context: 'Lint', integration_id: 15368 }], [...runs, pendingRerun], []),
     [{ context: 'Lint', state: 'pending' }]);
+});
+
+test('upstream edits outside the PR hunks invalidate review coverage and retarget validation', async () => {
+  const edit = { files: [change('shared.go', '@@ -1,2 +1,3 @@\n x\n+y')] };
+  const routes = evaluationRoutes({ routes: {
+    [`repos/microsoft/waza/compare/${SHA.d}...${SHA.b}`]: { status: 'ahead' },
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.d}`]: { ...edit, merge_base_commit: { sha: SHA.c } },
+    [`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`]: { behind_by: 0, status: 'ahead', files: edit.files },
+    ...treeRoute(SHA.d, { 'shared.go': { mode: '100644', blob: 'reviewed' } }),
+    ...treeRoute(SHA.b, { 'shared.go': { mode: '100644', blob: 'upstream-edit' } }),
+    ...treeRoute(SHA.c, { 'shared.go': { mode: '100644', blob: 'base-1' } }),
+    ...treeRoute(SHA.a, { 'shared.go': { mode: '100644', blob: 'base-2' } }),
+  } });
+  const args = evaluateArgs();
+  args[args.indexOf('--reviewed-head') + 1] = SHA.d;
+  assert.equal((await main(args, { runGh: readOnlyGh(routes).runGh })).output.reason, 'review-stale');
+  Object.assign(routes, treeRoute(SHA.b, { 'shared.go': { mode: '100644', blob: 'reviewed' } }),
+    treeRoute(SHA.a, { 'shared.go': { mode: '100644', blob: 'base-1' } }));
+  assert.equal((await main(args, { runGh: readOnlyGh(routes).runGh })).output.decision, 'merge-ready');
+
+  const root = pull(2, 'child', SHA.b, 'main');
+  const stack = landedParentRoutes(stackRoutes(root));
+  stack['repos/microsoft/waza/git/ref/heads/main'] = { object: { sha: SHA.a } };
+  stack[`repos/microsoft/waza/compare/${SHA.c}...${SHA.d}`] = edit;
+  stack[`repos/microsoft/waza/compare/${SHA.a}...${SHA.b}`] = edit;
+  Object.assign(stack, treeRoute(SHA.d, { 'shared.go': { mode: '100644', blob: 'child' } }),
+    treeRoute(SHA.b, { 'shared.go': { mode: '100644', blob: 'child+upstream' } }),
+    treeRoute(SHA.c, { 'shared.go': '100644' }), treeRoute(SHA.a, { 'shared.go': '100644' }));
+  const retarget = await main(['stack', '--repo', 'microsoft/waza', '--pr', '2', '--parent-pr', '1',
+    '--retarget-from', SHA.c, '--retarget-head', SHA.d], { runGh: readOnlyGh(stack).runGh });
+  assert.equal(retarget.output.reason, 'retarget-diff-mismatch');
+  assert.deepEqual(retarget.output.entryChanged, ['shared.go']);
+});
+
+test('required contexts reported on the test merge commit must pass', async () => {
+  const merge = `repos/microsoft/waza/commits/${SHA.f}`;
+  let routes = evaluationRoutes({ routes: { [`${merge}/statuses`]: [[{ id: 9, context: 'build', state: 'failure' }]] } });
+  let output = (await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.reason, 'test-merge-check-failed');
+  assert.deepEqual(output.testMergeFailed, ['build']);
+  assert.equal((await main(['evaluate', '--repo', 'microsoft/waza', '--pr', '1328', '--epoch', '2', '--lane-pr', 'none'],
+    { runGh: readOnlyGh(routes).runGh })).output.reason, 'test-merge-check-failed');
+  routes = evaluationRoutes({ routes: { [`${merge}/check-runs`]: [{ check_runs: [
+    { id: 9, name: 'build', status: 'in_progress', conclusion: null, check_suite: { id: 1 } }] }] } });
+  output = (await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh })).output;
+  assert.equal(output.decision, 'wait');
+  assert.deepEqual(output.pending, ['build']);
+  routes = evaluationRoutes({ pr: { merge_commit_sha: null } });
+  const error = await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh }).catch((caught) => caught);
+  assert.match(error.message, /test merge commit SHA must be a 40-character SHA/);
+  routes = evaluationRoutes();
+  assert.equal((await main(evaluateArgs(), { runGh: readOnlyGh(routes).runGh })).output.decision, 'merge-ready');
 });

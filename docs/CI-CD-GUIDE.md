@@ -367,7 +367,9 @@ hidden. Case variants of a context can block but never satisfy it.
 GitHub must agree before `merge-ready`. The evaluator reads
 `statusCheckRollup` on the exact head and fails closed on any context that
 GitHub marks `isRequired` and has not passed (`github-required-check-failed`
-or pending). GitHub's `mergeable_state` must be `clean`, `has_hooks` or
+or pending). A required context reported on the open pull request's test merge
+commit (`merge_commit_sha`) must also pass (`test-merge-check-failed` or
+pending). GitHub's `mergeable_state` must be `clean`, `has_hooks` or
 `unstable`, or `blocked` only when a ruleset approval requirement explains it
 (no `APPROVED` decision yet and no merge rule the evaluator cannot verify, such
 as deployments, signatures or a merge queue); the output then reports
@@ -380,11 +382,13 @@ without readable `pageInfo` are unreadable evidence.
 An independent review of an older head (`--reviewed-head`) still covers the
 current head only when the current head descends from it and the pull request's
 own change set is identical: per file, the status and the exact patch, including
-hunk positions, must match, and each changed file's mode must be identical on
-both sides of the change: in both heads' trees and in both merge bases' trees
-(the previous path for a rename), because GitHub patches omit mode headers. An
-executable-bit or symlink change, including one the base introduced under an
-unchanged head, therefore needs a new review. A lane refresh that only merges base history into
+hunk positions, must match, and each changed file's tree entry (mode and blob
+SHA) must be identical on both sides of the change: in both heads' trees and in
+both merge bases' trees (the previous path for a rename), because GitHub patches
+omit mode headers and cannot show edits outside their hunks. An executable-bit or
+symlink change, including one the base introduced under an unchanged head, and an
+upstream edit anywhere in a file the pull request changes therefore need a new
+review. A lane refresh that only merges base history into
 files the pull request does not touch therefore keeps the review valid. Any
 other difference needs a new review, including conflict resolution, base
 changes to a file the pull request edits, or a patch GitHub cannot show (such
@@ -416,12 +420,12 @@ native retarget). It then confirms that the parent landed on the
 default branch, and that
 the new default-base diff of the current child head matches the pinned
 pre-retarget change set (old parent head to recorded child head) patch for patch,
-in both directions, with identical file modes for every changed file on both the
-head side and the merge-base side.
+in both directions, with identical tree entries (mode and blob) for every changed
+file on both the head side and the merge-base side.
 Any difference, such as reintroduced parent hunks, child changes that
 disappeared, or upstream edits to a file
 the child also changes, is reported as `retarget-diff-mismatch` (listing
-`extras` and `missing`) and fails
+`extras`, `missing` and `entryChanged`) and fails
 closed until someone re-reviews it. A fork or cross-repo
 dependency is dependency-only evidence, not a permission to merge or retarget
 that repository's parent. Independent pull requests stay independent.
