@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generate matching README and site registry guidance with the published
   extension registry entry, so release sync commits pass documentation checks
   without a manual follow-up.
+- Configure one weekly Dependabot `waza-dependencies` rollup across Go, npm, and
+  GitHub Actions while retaining separate security updates and the GitHub
+  Actions cooldown.
 - Remove the retired documentation chat assistant, its public/private transport,
   knowledge fingerprinting, tests, workflow wiring, and release configuration.
   The existing documentation-assistant URL now explains how agents consume the

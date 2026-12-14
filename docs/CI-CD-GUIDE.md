@@ -86,6 +86,19 @@ actual workflow sources. Shard and lint failure-handling checks use
 `bash .github/scripts/go_remaining_shard_test.sh`, and
 `bash .github/scripts/lint_test.sh`.
 
+### Dependency updates (Dependabot)
+
+Dependabot opens one native Monday `waza-dependencies` multi-ecosystem rollup
+each week for root Go, `.adc-sdk` Go, site npm, web npm, and GitHub Actions.
+GitHub Actions retains a seven-day cooldown. Security updates remain separate
+from that weekly rollup. These PRs use the normal read-only CI token: there is no
+auto-merge, so failed bumps are repaired, independently reviewed, and merged
+only under branch protection. The `.github/scripts/dependabot_config_test.go`
+contract test enforces the configuration shape and manifest coverage.
+
+Step B, a hosted repair/rollup agent, would require a GitHub App token. It is not
+configured by this change.
+
 ### Release-feedback learning loop
 
 The read-only [`pr-feedback-reflection.yml`](../.github/workflows/pr-feedback-reflection.yml)
