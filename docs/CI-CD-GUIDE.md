@@ -418,9 +418,12 @@ release, registry, review and idle-branch evidence, with links, fingerprint
 dedupe, per-kind and total caps, and no issue titles, bodies, comments, logs or
 commit messages in the digest. The CI coach instead uses successful
 `go-ci.yml` push runs on `main` from the last 14 days, reports p50/p90/max
-wall/job timing and runner-minutes, counts failures and reruns without
-diagnosing them, and requires at least five complete successful runs. CI Doctor
-retains ownership of CI failure classification.
+wall/job timing and runner-minutes, and names the job with the longest median
+(dependencies are not measured, so it is not called the critical path). It
+counts runs whose latest attempt failed or is a rerun without diagnosing them,
+and requires at least five complete successful runs overall and five comparable
+runs before flagging a shard group. CI Doctor retains ownership of CI failure
+classification.
 
 Both agents are read-only. A separate code-rendered safe job recomputes the
 digest, verifies prior markers against the originating workflow run and may
@@ -435,11 +438,16 @@ and unresolved workflow state fail closed, including the 800-request budget per 
 verified reports are forgotten, which can only re-report, never suppress.
 
 Limitations: local child sessions are invisible unless they push a branch or
-open a pull request; idle `squad/` branches are listed but idle `copilot/`
+open a pull request; run checks cover runs created in the lookback window, so
+a rerun of an older run is not inspected; a workflow's schedule gap is the
+largest gap across all its cron entries, and a schedule too rare to measure in
+800 days (such as 29 February) is skipped rather than failing the digest;
+only same-repository PR heads hold a branch or count as the registry-sync PR; idle `squad/` branches are listed but idle `copilot/`
 task branches are only counted; and the agent must call the publish job. A
 skipped or failed publish job is itself reported by the next watchdog run.
-CI Doctor's per-failure `workflow_run` reports also cover the flake ledger
-proposed as C6, so no separate flake workflow is added.
+The flake ledger proposed as C6 is left to CI Doctor's per-failure
+`workflow_run` reports (#1331), so no separate flake workflow is added. Until
+CI Doctor is deployed, that coverage does not exist.
 
 Compile these sources with
 `gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`

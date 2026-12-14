@@ -107,8 +107,8 @@ jq . /tmp/gh-aw/ci-coach/summary.json
 ```
 
 Explain only observed p50/p90/max wall, queue and successful-job duration,
-runner-minutes, shard imbalance, refresh evidence, rerun count and failed-run
-count. Never convert runner-minutes to dollars. Cite the newest complete
+runner-minutes, shard imbalance, refresh evidence, and the counts of runs whose
+latest attempt is a rerun or failed. Never convert runner-minutes to dollars. Cite the newest complete
 successful run whenever recommending refresh or rebalancing. Provide at most
 five short factual recommendations; do not copy commit messages, logs, titles,
 comments or bodies. Never claim a recommendation is proven by fewer than five

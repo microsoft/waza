@@ -10,6 +10,7 @@ const {
   parseMarker,
   priorReports,
   sanitizeText,
+  tableCell,
 } = require('./waza-automation-report.cjs');
 const {
   buildWatchdogDigest,
@@ -163,7 +164,7 @@ function issue(number, labels = [], extra = {}) {
 function pull(number, head, extra = {}) {
   const detail = {
     number, state: 'open', draft: false, created_at: iso(72), user: { login: 'author' },
-    head: { ref: head, sha: String(number).repeat(4).slice(0, 40) },
+    head: { ref: head, sha: String(number).repeat(4).slice(0, 40), repo: { full_name: 'microsoft/waza' } },
     base: { ref: 'main' }, ...extra,
   };
   return detail;
@@ -231,6 +232,9 @@ test('cron grace uses the actual maximum gap and misses only beyond gap plus 24h
   assert.equal(maxCronGap('0 7 1 JAN/2 *'), maxCronGap('0 7 1 JAN-DEC/2 *'), 'stepped single month');
   assert.equal(maxCronGap('20/15 * * * *'), maxCronGap('20,35,50 * * * *'), 'stepped single minute');
   assert(maxCronGap('0 7 * * 1') > 160);
+  assert.equal(maxCronGap(['0 7 * * MON', '0 7 * * *']), 24, 'gap is over the union of entries');
+  assert.equal(maxCronGap(['0 7 * * *', '0 7 * * MON']), 24, 'entry order does not matter');
+  assert.equal(maxCronGap('0 0 29 FEB *'), null, 'too rare to measure is unsupported, not fatal');
   const within = fakeWatchdog({
     workflows: [workflow(1, 'waza-planner.lock.yml')],
     runs: new Map([[1, [run(12, { event: 'schedule', created_at: iso(96) })]]]),
@@ -304,7 +308,9 @@ test('watchdog digest detects all operational and ownership findings without rea
       { name: 'squad/old', target: { oid: 'b'.repeat(40), committedDate: iso(31 * 24) } },
     ],
   });
-  assert.equal(scheduleFromYaml(f.state.source), '0 7 * * 1-5');
+  assert.deepEqual(scheduleFromYaml(f.state.source), ['0 7 * * 1-5']);
+  assert.deepEqual(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 7 * * MON"\n    - cron: \'0 7 * * *\'\n  workflow_dispatch:\n'),
+    ['0 7 * * MON', '0 7 * * *'], 'every schedule entry is read');
   const digest = await buildWatchdogDigest(f.github, NOW);
   assert.equal(digest.schedule_runs['.github/workflows/waza-planner.lock.yml'].filter(run => run.event === 'schedule').length, 1);
   const kinds = new Set(digest.findings.map(item => item.kind));
@@ -668,7 +674,10 @@ test('agent notes cannot autolink issues, users or commits, and digests carry no
   assert.equal(sanitizeText('Linux shard imbalance is 1.99 and windows-latest p50 is 29.75 minutes.'),
     'Linux shard imbalance is 1.99 and windows-latest p50 is 29.75 minutes.', 'decimal measurements survive');
   assert.equal(sanitizeText('see evil.example.com/path, sub.evil.io:8080 and 10.0.0.1:22/x now'), 'see and now');
-  assert.equal(sanitizeText('see www.123.3com/path 1.2.3 now'), 'see now', 'digit-led hosts and versions are still stripped');
+  assert.equal(sanitizeText('see www.123.3com/path now'), 'see now', 'digit-led hosts are still stripped');
+  assert.equal(sanitizeText('publish v0.30.0 at 1.27.4; ratio 1.6x for run 49347845683'), 'publish v0.30.0 at 1.27.4; ratio 1.6x for run 49347845683', 'versions, ratios and run IDs survive');
+  assert.equal(sanitizeText('sha deadbeef1 and 1234567abc'), 'sha [sha] and [sha]');
+  assert.equal(tableCell('x \\| y'), 'x \\\\\\| y', 'backslash before a pipe cannot unescape it');
   assert.equal(sanitizeText('At 29.75, then 1.5.'), 'At 29.75, then 1.5.', 'decimals before punctuation survive');
   assert.equal(sanitizeText('a 127.1/status 29.75/min b'), 'a b', 'decimal-led paths are stripped');
   assert.equal(sanitizeText('a 29.75/(www.example.com) b'), 'a b', 'host after a decimal slash is stripped');
@@ -763,4 +772,53 @@ test('a pending or failing commit status keeps a check-green PR out of pr-unrevi
   assert.deepEqual(await kindsFor('failure'), []);
   assert.deepEqual(await kindsFor('success'), ['pr-unreviewed']);
   assert.deepEqual(await kindsFor(null), ['pr-unreviewed']);
+});
+test('PRs closed after the inventory read and fork heads neither stall nor hold upstream branches', async () => {
+  const closed = pull(405, 'squad/closed-late', { created_at: iso(96), state: 'closed' });
+  closed.head.sha = '405'.padStart(40, '0');
+  const fork = pull(406, 'squad/idle', { created_at: iso(10) });
+  fork.head.repo = { full_name: 'contributor/waza' };
+  const forkRegistry = pull(407, 'release/v9.8.7', { created_at: iso(30) });
+  forkRegistry.head.repo = { full_name: 'contributor/waza' };
+  const f = fakeWatchdog({
+    workflows: [],
+    issues: [closed, fork, forkRegistry].map(item => ({ ...item, pull_request: {} })),
+    pulls: [closed, fork, forkRegistry],
+    checks: new Map([[closed.head.sha, [{ status: 'completed', conclusion: 'success' }]]]),
+    branches: [{ name: 'squad/idle', target: { oid: 'a'.repeat(40), committedDate: iso(96) } }],
+  });
+  const digest = await buildWatchdogDigest(f.github, NOW);
+  assert.deepEqual(digest.findings.map(item => item.kind), ['branch-idle'], 'only the upstream branch is reported');
+});
+
+test('a check-green PR reads its check runs once before its commit statuses', async () => {
+  const candidate = pull(408, 'squad/green', { created_at: iso(80) });
+  candidate.head.sha = '408'.padStart(40, '0');
+  const f = fakeWatchdog({
+    workflows: [],
+    issues: [{ ...candidate, pull_request: {} }],
+    pulls: [candidate],
+    checks: new Map([[candidate.head.sha, [{ status: 'completed', conclusion: 'success' }]]]),
+  });
+  const routes = [];
+  const original = f.github.request;
+  f.github.request = async (route, params) => { routes.push(route); return original(route, params); };
+  const digest = await buildWatchdogDigest(f.github, NOW);
+  assert.deepEqual(digest.findings.map(item => item.kind), ['pr-unreviewed']);
+  assert.equal(routes.filter(route => route.includes('/check-runs')).length, 1);
+  assert.equal(routes.filter(route => route.endsWith('/status')).length, 1);
+});
+
+test('issue creation is charged to the request budget and fails closed when it is exhausted', async () => {
+  const { publishIssue: publishWithBudget } = require('./waza-automation-report.cjs');
+  const created = [];
+  const github = { rest: { issues: { create: async input => { created.push(input); } } } };
+  const budget = createRequestBudget(1);
+  budget.consume('last read');
+  await assert.rejects(publishWithBudget(github, { budget, enabled: true, title: 't', body: 'b', labels: [] }), /budget exceeded/);
+  assert.equal(created.length, 0);
+  const room = createRequestBudget(1);
+  await publishWithBudget(github, { budget: room, enabled: true, title: 't', body: 'b', labels: [] });
+  assert.equal(created.length, 1);
+  assert.equal(room.used, 1);
 });

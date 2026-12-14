@@ -110,8 +110,8 @@ test('successful exact-attempt main push runs produce bounded timing evidence an
   assert.equal(digest.runner_minutes.p50, 27);
   assert.equal(digest.refresh_evidence.run_id, 1);
   assert.equal(digest.refresh_evidence.attempt, 1);
-  assert.equal(digest.critical_path_job.name, 'Linux shard 1');
-  assert.equal(digest.critical_path_job.p50, 12);
+  assert.equal(digest.longest_median_job.name, 'Linux shard 1');
+  assert.equal(digest.longest_median_job.p50, 12);
   assert.match(digest.refresh_evidence.evidence, /actions\/runs\/1\/attempts\/1/);
   assert(!JSON.stringify(digest).includes('dollars'));
 });
@@ -151,29 +151,28 @@ test('hostile job names are removed from digest and rendered Markdown', async ()
   assert(!JSON.stringify(digest).includes('\u202E'));
   assert(!rendered.includes('example.com'));
   assert(!rendered.includes('\u202E'));
-  assert.match(rendered, /Critical-path job:/);
+  assert.match(rendered, /Longest median job:/);
 });
 
 test('shard imbalance threshold is 1.5 and cites evidence without diagnosing failures', () => {
-  const low = shardGroups([{ jobs: [
-    { name: 'Native shard 0', minutes: 10 }, { name: 'Native shard 1', minutes: 14.9 },
-  ] }])[0];
-  const high = shardGroups([{ jobs: [
-    { name: 'Native shard 0', minutes: 10 }, { name: 'Native shard 1', minutes: 15 },
-  ] }])[0];
+  const runs = (count, a, b) => [...Array(count)].map(() => ({ jobs: [{ name: 'Native shard 0', minutes: a }, { name: 'Native shard 1', minutes: b }] }));
+  const low = shardGroups(runs(5, 10, 14.9))[0];
+  const high = shardGroups(runs(5, 10, 15))[0];
+  const single = shardGroups([...runs(1, 10, 20), ...[...Array(4)].map(() => ({ jobs: [{ name: 'Lint', minutes: 5 }] }))])[0];
+  assert.equal(single.imbalance, 2);
+  assert.equal(single.comparable_runs, 1);
+  assert.equal(single.flagged, false, 'one comparable run cannot flag a group');
   assert.equal(low.flagged, false);
   assert.equal(low.imbalance, 1.49);
   assert.equal(high.flagged, true);
   assert.equal(high.imbalance, 1.5);
-  const exact = shardGroups([{ jobs: [
-    { name: 'Native shard 0', minutes: 604 / 60 }, { name: 'Native shard 1', minutes: 906 / 60 },
-  ] }])[0];
+  const exact = shardGroups(runs(5, 604 / 60, 906 / 60))[0];
   assert.equal(exact.flagged, true, '604s vs 906s is exactly 1.5 before rounding');
   const floatExact = shardGroups([...Array(5)].map(() => ({ jobs: [
     { name: 'Native shard 0', minutes: 618 / 60 }, { name: 'Native shard 1', minutes: 927 / 60 },
   ] })))[0];
   assert.equal(floatExact.flagged, true, '618s vs 927s is exactly 1.5 despite float error');
-  assert.equal(shardGroups([{ jobs: [{ name: 'Native shard 0', minutes: 600 / 60 }, { name: 'Native shard 1', minutes: 899 / 60 }] }])[0].flagged, false, '1.4983 stays below');
+  assert.equal(shardGroups(runs(5, 600 / 60, 899 / 60))[0].flagged, false, '1.4983 stays below');
   const balanced = (count, minutes) => ({ jobs: Array.from({ length: count }, (_, shard) => ({ name: `Native shard ${shard}`, minutes })) });
   const topology = shardGroups([...Array(6)].map(() => balanced(2, 100)).concat([...Array(5)].map(() => balanced(3, 10))))[0];
   assert.equal(topology.imbalance, 1, 'shard-count change across runs is not an imbalance');
@@ -239,11 +238,11 @@ test('publish does not create for write values other than true or an existing IS
     await publish(f.github, { runId: 703 });
     assert.equal(f.state.created.length, 0, String(value));
   }
-  const week = isoWeek(new Date());
+  const week = isoWeek(NOW);
   const marker = `<!-- waza-ci-coach:v1 workflow=.github/workflows/waza-ci-coach.lock.yml run=99 week=${week} -->`;
-  const deduped = fakeCoach({ runs, jobs, reports: [{ number: 4, user: { login: 'github-actions[bot]' }, body: marker, created_at: new Date().toISOString() }] });
+  const deduped = fakeCoach({ runs, jobs, reports: [{ number: 4, user: { login: 'github-actions[bot]' }, body: marker, created_at: NOW.toISOString() }] });
   process.env.WAZA_CI_COACH_WRITES = 'true';
-  await publish(deduped.github, { runId: 704 });
+  await publish(deduped.github, { runId: 704 }, process.env.GH_AW_AGENT_OUTPUT, undefined, NOW);
   assert.equal(deduped.state.created.length, 0);
   restoreEnv(priorOutput, priorWrites);
 });
@@ -251,21 +250,21 @@ test('publish does not create for write values other than true or an existing IS
 test('forged coach markers are ignored while verified bot markers dedupe', async () => {
   const runs = Array.from({ length: 5 }, (_, index) => coachRun(index + 1));
   const jobs = new Map(runs.map(run => [run.id, coachJobs(run.id)]));
-  const week = isoWeek(new Date());
+  const week = isoWeek(NOW);
   const marker = `<!-- waza-ci-coach:v1 workflow=.github/workflows/waza-ci-coach.lock.yml run=99 week=${week} -->`;
   const priorOutput = process.env.GH_AW_AGENT_OUTPUT;
   const priorWrites = process.env.WAZA_CI_COACH_WRITES;
   setAgentOutput({ items: [{ type: 'publish_ci_coach_report', recommendations: '[]' }] });
   process.env.WAZA_CI_COACH_WRITES = 'true';
   const forged = fakeCoach({ runs, jobs, reports: [
-    { number: 1, user: { login: 'someone' }, body: marker, created_at: new Date().toISOString() },
+    { number: 1, user: { login: 'someone' }, body: marker, created_at: NOW.toISOString() },
   ] });
-  await publish(forged.github, { runId: 705 });
+  await publish(forged.github, { runId: 705 }, process.env.GH_AW_AGENT_OUTPUT, undefined, NOW);
   assert.equal(forged.state.created.length, 1);
   const wrongPath = fakeCoach({ runs, jobs, runPath: '.github/workflows/other.lock.yml', reports: [
-    { number: 2, user: { login: 'github-actions[bot]' }, body: marker, created_at: new Date().toISOString() },
+    { number: 2, user: { login: 'github-actions[bot]' }, body: marker, created_at: NOW.toISOString() },
   ] });
-  await publish(wrongPath.github, { runId: 706 });
+  await publish(wrongPath.github, { runId: 706 }, process.env.GH_AW_AGENT_OUTPUT, undefined, NOW);
   assert.equal(wrongPath.state.created.length, 1);
   restoreEnv(priorOutput, priorWrites);
 });

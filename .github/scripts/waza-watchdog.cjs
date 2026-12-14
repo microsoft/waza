@@ -12,6 +12,7 @@ const {
   safeOutputItems,
   sanitizeBranch,
   sanitizeText,
+  tableCell,
   sha256,
   writesEnabled,
 } = require('./waza-automation-report.cjs');
@@ -74,8 +75,30 @@ function cronValues(field, min, max, namesMap = {}) {
   return values;
 }
 
-function maxCronGap(expression) {
-  if (CRON_GAP_CACHE.has(expression)) return CRON_GAP_CACHE.get(expression);
+// Accepts one cron expression or every entry of a workflow's schedule; the gap is over their union.
+// Returns null when the 800-day horizon holds fewer than two occurrences (for example 29 February).
+function maxCronGap(expressions) {
+  const list = Array.isArray(expressions) ? expressions : [expressions];
+  const key = list.join('\n');
+  if (CRON_GAP_CACHE.has(key)) return CRON_GAP_CACHE.get(key);
+  const matchers = list.map(cronMatcher);
+  const start = Date.UTC(2024, 0, 1);
+  let previous = null;
+  let largest = 0;
+  let occurrences = 0;
+  for (let minute = start; minute < start + 800 * DAYS; minute += 60 * 1000) {
+    const date = new Date(minute);
+    if (!matchers.some(matches => matches(date))) continue;
+    occurrences += 1;
+    if (previous !== null) largest = Math.max(largest, minute - previous);
+    previous = minute;
+  }
+  const gapHours = occurrences < 2 ? null : largest / HOURS;
+  CRON_GAP_CACHE.set(key, gapHours);
+  return gapHours;
+}
+
+function cronMatcher(expression) {
   const fields = expression.trim().split(/\s+/);
   if (fields.length !== 5) throw new Error(`Invalid cron expression: ${expression}`);
   const monthNames = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
@@ -96,26 +119,14 @@ function maxCronGap(expression) {
     return month.has(date.getUTCMonth() + 1) && dayMatch &&
       hours.has(date.getUTCHours()) && minutes.has(date.getUTCMinutes());
   };
-  const start = Date.UTC(2024, 0, 1);
-  let previous = null;
-  let largest = 0;
-  let occurrences = 0;
-  for (let minute = start; minute < start + 800 * DAYS; minute += 60 * 1000) {
-    const date = new Date(minute);
-    if (!matches(date)) continue;
-    occurrences += 1;
-    if (previous !== null) largest = Math.max(largest, minute - previous);
-    previous = minute;
-  }
-  if (occurrences < 2) throw new Error(`Cron has insufficient occurrences: ${expression}`);
-  const gapHours = largest / HOURS;
-  CRON_GAP_CACHE.set(expression, gapHours);
-  return gapHours;
+  return matches;
 }
 
 function scheduleFromYaml(text) {
-  const match = /(?:^|\n)\s+schedule:\s*\n(?:\s*-\s*cron:\s*["']?([^"'\n#]+))/.exec(text);
-  return match ? match[1].trim() : null;
+  const block = /(?:^|\n)\s+schedule:[ \t]*\r?\n((?:[ \t]*-[ \t]*cron:[^\n]*(?:\n|$))+)/.exec(text);
+  if (!block) return null;
+  const crons = [...block[1].matchAll(/-[ \t]*cron:[ \t]*["']?([^"'\r\n#]+)/g)].map(match => match[1].trim());
+  return crons.length ? crons : null;
 }
 
 async function listWorkflowFile(github, budget, workflowPath) {
@@ -232,7 +243,8 @@ async function issueAndPullInventory(github, budget) {
   for (const number of pulls) {
     const { data } = await request(github, budget, 'GET /repos/{owner}/{repo}/pulls/{pull_number}',
       { ...REPO, pull_number: number });
-    pullDetails.push(data);
+    // A PR closed after the inventory read is no longer stalled and no longer holds its branch.
+    if (data?.state === 'open') pullDetails.push(data);
   }
   return { issues: issues.filter(item => !item.pull_request), pulls: pullDetails };
 }
@@ -248,6 +260,13 @@ async function combinedCIState(github, budget, sha) {
   if (states.some(state => ['failure', 'timed_out', 'cancelled', 'action_required', 'error'].includes(state))) return 'failing';
   if (states.some(state => ['queued', 'in_progress', 'pending', 'waiting', 'requested'].includes(state))) return 'pending';
   return states.every(state => ['success', 'neutral', 'skipped'].includes(state)) ? 'passing' : 'pending';
+}
+
+async function commitStatusState(github, budget, sha) {
+  const statuses = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/commits/{ref}/status',
+    { ...REPO, ref: sha }, 100, response => response.data.statuses);
+  if (statuses.some(status => ['failure', 'error'].includes(status.state))) return 'failing';
+  return statuses.every(status => status.state === 'success') ? 'passing' : 'pending';
 }
 
 async function reviewsFor(github, budget, number) {
@@ -296,7 +315,8 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
         link(`actions/workflows`), link(`actions/workflows`), ageHours(now, workflow.updated_at), { workflow: workflow.path }));
     }
     if (workflow.state !== 'active') continue;
-    const scheduleThreshold = workflow.cron ? maxCronGap(workflow.cron) + 24 : 0;
+    const gap = workflow.cron ? maxCronGap(workflow.cron) : null;
+    const scheduleThreshold = gap === null ? 0 : gap + 24;
     const runs = await runsForWorkflow(github, budget, workflow, runCutoff);
     const recentRuns = runs.filter(run => Date.parse(run.created_at) >= runCutoff.getTime());
     const latestSchedule = workflow.cron ? await latestScheduledRun(github, budget, workflow) : null;
@@ -307,7 +327,7 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
       const jobs = await jobsForAttempt(github, budget, run);
       findings.push(...effectFindings(workflow, run, jobs, now));
     }
-    if (workflow.cron) {
+    if (gap !== null) {
       const latest = latestSchedule;
       const threshold = scheduleThreshold;
       const last = latest ? Date.parse(latest.created_at) : null;
@@ -360,12 +380,14 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
     }
   }
 
-  const openByHead = new Set(pulls.map(pull => sanitizeBranch(pull.head?.ref)).filter(Boolean));
+  // Only same-repository heads hold an upstream branch or can be the registry-sync PR.
+  const sameRepo = pull => pull.head?.repo?.full_name === `${REPO.owner}/${REPO.repo}`;
+  const openByHead = new Set(pulls.filter(sameRepo).map(pull => sanitizeBranch(pull.head?.ref)).filter(Boolean));
   for (const pull of pulls) {
     const age = ageHours(now, pull.created_at);
     const sha = pull.head?.sha;
     const base = pull.base?.ref;
-    const registry = /^release\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(pull.head?.ref ?? '');
+    const registry = sameRepo(pull) && /^release\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(pull.head?.ref ?? '');
     if (registry && base === 'main' && age >= 24 && /^[0-9a-f]{40}$/.test(sha ?? '')) {
       const state = await combinedCIState(github, budget, sha);
       findings.push(finding('registry-pr-stalled', `registry-pr:#${pull.number}:${sha}:${state}`,
@@ -377,7 +399,7 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
         { ...REPO, ref: sha }, 100, response => response.data.check_runs);
       const checksPassed = checks.length > 0 && checks.every(check =>
         check.status === 'completed' && ['success', 'neutral', 'skipped'].includes(check.conclusion));
-      const allPassed = checksPassed && await combinedCIState(github, budget, sha) === 'passing';
+      const allPassed = checksPassed && await commitStatusState(github, budget, sha) === 'passing';
       const reviews = await reviewsFor(github, budget, pull.number);
       if (allPassed) {
         const reviewed = reviews.some(review => review.user?.login && review.user.type !== 'Bot' &&
@@ -487,7 +509,7 @@ function reportBody(digest, findings, annotations, context) {
   const rows = findings.map(entry => {
     const annotation = annotations.get(entry.fingerprint) ?? { owner: 'unassigned', rank: 3, note: '' };
     const evidence = entry.last_run_id ? `[run ${entry.last_run_id}](${entry.evidence})` : `[evidence](${entry.evidence})`;
-    return `| ${entry.kind} | [subject](${entry.subject}) | ${evidence} | ${entry.age_hours.toFixed(1)} | ${entry.new ? 'new' : 'still active'} | ${annotation.rank} | ${annotation.owner} | ${annotation.note.replace(/\|/g, '\\|')} |`;
+    return `| ${entry.kind} | [subject](${entry.subject}) | ${evidence} | ${entry.age_hours.toFixed(1)} | ${entry.new ? 'new' : 'still active'} | ${annotation.rank} | ${annotation.owner} | ${tableCell(annotation.note)} |`;
   });
   const encoded = Buffer.from(JSON.stringify(findings.map(entry => entry.fingerprint).sort())).toString('base64');
   return [
@@ -508,10 +530,9 @@ function reportBody(digest, findings, annotations, context) {
   ].join('\n');
 }
 
-async function publish(github, context, annotationsJson = process.env.GH_AW_AGENT_OUTPUT, core = undefined) {
+async function publish(github, context, annotationsJson = process.env.GH_AW_AGENT_OUTPUT, core = undefined, now = new Date()) {
   if (annotationsJson !== process.env.GH_AW_AGENT_OUTPUT) process.env.GH_AW_AGENT_OUTPUT = annotationsJson;
   const budget = createRequestBudget();
-  const now = new Date();
   const { previous, known } = await knownFingerprints(github, budget, now);
   const digest = await buildWatchdogDigest(github, now, budget, known);
   const annotations = parseAnnotations(digest);
@@ -530,6 +551,7 @@ async function publish(github, context, annotationsJson = process.env.GH_AW_AGEN
   }
   findings = active.map(item => ({ ...item, new: !finalKnown.has(item.fingerprint) }));
   const result = await publishIssue(github, {
+    budget,
     enabled: writesEnabled(WRITE_VAR),
     title: `${TITLE_PREFIX}${new Date(digest.snapshot).toISOString().slice(0, 10)} automation health`,
     body: reportBody(digest, findings, annotations, context),

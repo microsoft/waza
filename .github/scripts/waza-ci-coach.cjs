@@ -10,6 +10,7 @@ const {
   publishIssue,
   safeOutputItems,
   sanitizeText,
+  tableCell,
   writesEnabled,
 } = require('./waza-automation-report.cjs');
 
@@ -27,6 +28,7 @@ const elapsed = (start, end) => Math.max(0, (Date.parse(end) - Date.parse(start)
 const round = value => Number(value.toFixed(2));
 // Durations are whole seconds, so real ratios below the threshold differ by far more than this.
 const RATIO_EPSILON = 1e-9;
+const MIN_RUNS = 5;
 
 function percentile(values, fraction) {
   if (!values.length) return null;
@@ -116,9 +118,10 @@ function shardGroups(measurements) {
       .map(([shard, values]) => ({ shard: Number(shard), stats: statistics(values) }));
     const imbalance = percentile(ratios, 0.5);
     return {
-      group: prefix, shards: items,
+      group: prefix, shards: items, comparable_runs: ratios.length,
       imbalance: imbalance === null ? null : round(imbalance),
-      flagged: imbalance !== null && imbalance >= 1.5 - RATIO_EPSILON,
+      // A group-level recommendation needs as many comparable runs as the report itself.
+      flagged: ratios.length >= MIN_RUNS && imbalance >= 1.5 - RATIO_EPSILON,
     };
   }).filter(group => group.shards.length >= 2).sort((a, b) => a.group.localeCompare(b.group));
 }
@@ -148,7 +151,8 @@ async function buildCiCoachDigest(github, now = new Date(), budget = createReque
   }
   const jobs = [...byJob.entries()].sort(([a], [b]) => a.localeCompare(b))
     .map(([name, values]) => ({ name, ...statistics(values) }));
-  const criticalPath = jobs.slice().sort((a, b) => b.p50 - a.p50 || a.name.localeCompare(b.name))[0] ?? null;
+  // The longest median is not necessarily the critical path; job dependencies are not measured.
+  const longest = jobs.slice().sort((a, b) => b.p50 - a.p50 || a.name.localeCompare(b.name))[0] ?? null;
   const newest = measurements[0] ? {
     run_id: measurements[0].id,
     attempt: measurements[0].attempt,
@@ -158,12 +162,12 @@ async function buildCiCoachDigest(github, now = new Date(), budget = createReque
   return {
     kind: 'waza.ci-coach-digest', schema: 1, snapshot: now.toISOString(), week: isoWeek(now),
     window_since: since.toISOString(), workflow: GO_CI_PATH, sample_runs: measurements.length,
-    insufficient: measurements.length < 5, failed_runs: failed,
+    insufficient: measurements.length < MIN_RUNS, failed_runs: failed,
     rerun_count: completed.filter(run => Number(run.run_attempt) > 1).length,
     wall_minutes: statistics(measurements.map(run => run.wall_minutes)),
     queue_minutes: statistics(measurements.map(run => run.queue_minutes)),
     runner_minutes: statistics(measurements.map(run => run.runner_minutes)),
-    jobs, critical_path_job: criticalPath,
+    jobs, longest_median_job: longest,
     shard_groups: shardGroups(measurements), refresh_evidence: newest,
     request_count: budget.used,
   };
@@ -173,7 +177,7 @@ function renderDigest(digest, recommendations) {
   const lines = [
     '## CI coach evidence',
     '',
-    `Successful main push runs: ${digest.sample_runs} in the 14-day window; reruns: ${digest.rerun_count}; failed, cancelled or blocked runs: ${digest.failed_runs}.`,
+    `Successful main push runs: ${digest.sample_runs} in the 14-day window. Runs whose latest attempt is a rerun: ${digest.rerun_count}; runs whose latest attempt failed, was cancelled or blocked: ${digest.failed_runs}.`,
     `Failures are counted only. CI failure diagnosis belongs to CI Doctor.`,
     '',
     `- Wall minutes: p50 ${digest.wall_minutes.p50}, p90 ${digest.wall_minutes.p90}, max ${digest.wall_minutes.max}`,
@@ -182,15 +186,15 @@ function renderDigest(digest, recommendations) {
     '',
     '| Job | n | p50 min | p90 min | max min |',
     '| --- | ---: | ---: | ---: | ---: |',
-    ...digest.jobs.map(job => `| ${sanitizeText(job.name, 120).replace(/\|/g, '\\|')} | ${job.count} | ${job.p50} | ${job.p90} | ${job.max} |`),
+    ...digest.jobs.map(job => `| ${tableCell(sanitizeText(job.name, 120))} | ${job.count} | ${job.p50} | ${job.p90} | ${job.max} |`),
     '',
   ];
   const flagged = digest.shard_groups.filter(group => group.flagged);
   for (const group of digest.shard_groups) {
-    lines.push(`- ${sanitizeText(group.group, 120)} shard imbalance: ${group.imbalance ?? 'unavailable'}${group.flagged ? ' (>= 1.5)' : ''}`);
+    lines.push(`- ${sanitizeText(group.group, 120)} shard imbalance: ${group.imbalance ?? 'unavailable'} over ${group.comparable_runs} comparable run(s)${group.flagged ? ' (>= 1.5)' : ''}`);
   }
-  if (digest.critical_path_job) {
-    lines.push('', `Critical-path job: ${sanitizeText(digest.critical_path_job.name, 120)} (p50 ${digest.critical_path_job.p50} min).`);
+  if (digest.longest_median_job) {
+    lines.push('', `Longest median job: ${sanitizeText(digest.longest_median_job.name, 120)} (p50 ${digest.longest_median_job.p50} min).`);
   }
   if (digest.refresh_evidence) {
     lines.push('', `[Refresh source](${digest.refresh_evidence.evidence}): run ${digest.refresh_evidence.run_id}, ` +
@@ -224,10 +228,10 @@ async function writeDigest(github, directory) {
   return `CI coach digest: ${digest.sample_runs} successful runs at ${digest.snapshot}; ${digest.request_count} requests.`;
 }
 
-async function publish(github, context, recommendationsJson = process.env.GH_AW_AGENT_OUTPUT, core = undefined) {
+async function publish(github, context, recommendationsJson = process.env.GH_AW_AGENT_OUTPUT, core = undefined, now = new Date()) {
   if (recommendationsJson !== process.env.GH_AW_AGENT_OUTPUT) process.env.GH_AW_AGENT_OUTPUT = recommendationsJson;
   const budget = createRequestBudget();
-  const digest = await buildCiCoachDigest(github, new Date(), budget);
+  const digest = await buildCiCoachDigest(github, now, budget);
   const notes = recommendations();
   if (digest.insufficient) return `Insufficient CI coach evidence: ${digest.sample_runs} successful runs; no report created.`;
   const previous = await priorReports(github, budget, 'ci-coach', WORKFLOW_PATH, new Date(digest.snapshot));
@@ -237,6 +241,7 @@ async function publish(github, context, recommendationsJson = process.env.GH_AW_
   const final = await priorReports(github, budget, 'ci-coach', WORKFLOW_PATH, new Date(digest.snapshot));
   if (final.some(existing => existing.week === digest.week)) return `A concurrent CI coach report already covered ${digest.week}.`;
   const result = await publishIssue(github, {
+    budget,
     enabled: writesEnabled(WRITE_VAR),
     title: `${TITLE_PREFIX}main CI speed evidence ${digest.week}`,
     body,

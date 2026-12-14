@@ -28,17 +28,23 @@ function sanitizeText(value, limit = 400) {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/<[^>]*>/g, ' ')
     .replace(/\bhttps?:\/\/\S+/gi, '')
-    // Strip host-shaped text, but keep bare decimal measurements such as 1.99; anything with a path is stripped.
-    .replace(/\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/[^\s]*)?/gi, host => (/^\d+\.\d+$/.test(host) ? host : ''))
+    // Strip host-shaped text, but keep bare decimals, versions and ratios (1.99, v0.30.0, 1.6x); anything with a path is stripped.
+    .replace(/\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/[^\s]*)?/gi, host => (/^v?\d+(?:\.\d+)+x?$/i.test(host) ? host : ''))
     .replace(/@/g, '')
     .replace(/`/g, "'")
     .replace(/#(?=\d)/g, 'no. ')
     .replace(/\bGH-(?=\d)/gi, 'GH ')
-    .replace(/\b[0-9a-f]{7,40}\b/gi, '[sha]')
+    // A SHA has at least one hex letter; all-digit tokens are run IDs and other evidence.
+    .replace(/\b(?=[0-9]*[a-f])[0-9a-f]{7,40}\b/gi, '[sha]')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return text.slice(0, limit);
+}
+
+// Escapes a sanitized value for a Markdown table cell; backslashes first so an escaped pipe cannot be unescaped.
+function tableCell(value) {
+  return value.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 }
 
 function sanitizeBranch(value) {
@@ -178,12 +184,13 @@ function safeOutputItems() {
   return parsed.items;
 }
 
-async function publishIssue(github, { enabled, title, body, labels, core, reason }) {
+async function publishIssue(github, { budget, enabled, title, body, labels, core, reason }) {
   if (!enabled) {
     const markdown = `## Report preview\n\n${sanitizeText(reason, 500)}\n\nWrites are disabled. No issue was created.\n\n${body}`;
     if (core?.summary?.addRaw) await core.summary.addRaw(markdown).write();
     return { created: false, markdown };
   }
+  budget.consume('POST /repos/{owner}/{repo}/issues');
   await github.rest.issues.create({ ...REPO, title, body, labels });
   const markdown = `## Report published\n\n${sanitizeText(title, 300)}`;
   if (core?.summary?.addRaw) await core.summary.addRaw(markdown).write();
@@ -205,6 +212,7 @@ module.exports = {
   sanitizeBranch,
   sanitizeText,
   sha256,
+  tableCell,
   verifiedMarkers,
   writesEnabled,
 };
