@@ -118,55 +118,68 @@ func validateOriginalJSONValue(decoder *json.Decoder, depth int) error {
 	}
 	switch delim {
 	case '{':
-		seen := map[string]string{}
-		for decoder.More() {
-			keyToken, err := decoder.Token()
-			if err != nil {
-				return err
-			}
-			key, ok := keyToken.(string)
-			if !ok {
-				return errors.New("usage error event object key is not a string")
-			}
-			folded := strings.ToLower(key)
-			if previous, exists := seen[folded]; exists {
-				if previous == key {
-					return errUsageErrorDuplicateField
-				}
-				return errUsageErrorCaseAliasedFields
-			}
-			if depth == 0 {
-				if _, ok := usageErrorTelemetryFields[key]; !ok {
-					return errUsageErrorUnknownField
-				}
-			}
-			seen[folded] = key
-			if err := validateOriginalJSONValue(decoder, depth+1); err != nil {
-				return err
-			}
-		}
-		end, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		if end != json.Delim('}') {
-			return errors.New("usage error event object is not closed")
-		}
+		return validateOriginalJSONObject(decoder, depth)
 	case '[':
-		for decoder.More() {
-			if err := validateOriginalJSONValue(decoder, depth+1); err != nil {
-				return err
-			}
-		}
-		end, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		if end != json.Delim(']') {
-			return errors.New("usage error event array is not closed")
-		}
+		return validateOriginalJSONArray(decoder, depth)
 	default:
 		return errors.New("usage error event contains unexpected delimiter")
+	}
+}
+
+func validateOriginalJSONObject(decoder *json.Decoder, depth int) error {
+	seen := map[string]string{}
+	for decoder.More() {
+		if err := admitOriginalJSONKey(decoder, depth, seen); err != nil {
+			return err
+		}
+		if err := validateOriginalJSONValue(decoder, depth+1); err != nil {
+			return err
+		}
+	}
+	return expectOriginalJSONEnd(decoder, '}', "usage error event object is not closed")
+}
+
+func admitOriginalJSONKey(decoder *json.Decoder, depth int, seen map[string]string) error {
+	keyToken, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	key, ok := keyToken.(string)
+	if !ok {
+		return errors.New("usage error event object key is not a string")
+	}
+	folded := strings.ToLower(key)
+	if previous, exists := seen[folded]; exists {
+		if previous == key {
+			return errUsageErrorDuplicateField
+		}
+		return errUsageErrorCaseAliasedFields
+	}
+	if depth == 0 {
+		if _, ok := usageErrorTelemetryFields[key]; !ok {
+			return errUsageErrorUnknownField
+		}
+	}
+	seen[folded] = key
+	return nil
+}
+
+func validateOriginalJSONArray(decoder *json.Decoder, depth int) error {
+	for decoder.More() {
+		if err := validateOriginalJSONValue(decoder, depth+1); err != nil {
+			return err
+		}
+	}
+	return expectOriginalJSONEnd(decoder, ']', "usage error event array is not closed")
+}
+
+func expectOriginalJSONEnd(decoder *json.Decoder, delim json.Delim, message string) error {
+	end, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if end != delim {
+		return errors.New(message)
 	}
 	return nil
 }
