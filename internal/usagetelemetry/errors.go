@@ -44,10 +44,10 @@ type ErrorSource string
 // SourceRunnerRun marks executions started by `waza runner run`.
 const SourceRunnerRun ErrorSource = "runner run"
 
-// errorCollectionOn gates schema 1.2 emission. It stays off until the
-// collector accepts schema 1.2 (#1256); while off, every event is the
-// existing 1.0 event.
-var errorCollectionOn = false
+// errorCollectionOn gates schema 1.2 emission. The collector accepts and
+// validates schema 1.2 (#1256). Consent, opt-out, offline and CI policy
+// still decide whether any event is sent; this only adds the typed fields.
+var errorCollectionOn = true
 
 type errorSourceKey struct{}
 
