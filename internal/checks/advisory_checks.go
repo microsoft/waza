@@ -63,7 +63,7 @@ func countMDFiles(dir string) int {
 	count := 0
 	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // best-effort walk skips unreadable entries
 		}
 		if !d.IsDir() && strings.EqualFold(filepath.Ext(path), ".md") {
 			count++

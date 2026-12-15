@@ -85,6 +85,7 @@ func DefaultPolicy() *Policy {
 	p := &Policy{
 		Rules: []RedactionRule{
 			{Name: "github_pat", Pattern: `gh[pousr]_[A-Za-z0-9_]{36,}`},
+			{Name: "github_fine_grained_pat", Pattern: `github_pat_[A-Za-z0-9_]{22,}`},
 			{Name: "openai_key", Pattern: `sk-(?:proj-)?[A-Za-z0-9_-]{20,}`},
 			{Name: "azure_openai_key", Pattern: `(?i)\b[a-f0-9]{32,64}\b`},
 			{Name: "aws_access_key", Pattern: `AKIA[0-9A-Z]{16}`},

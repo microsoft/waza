@@ -163,7 +163,7 @@ func detectPaths(root string) detectedPaths {
 
 	_ = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // best-effort walk skips unreadable entries
 		}
 
 		// Skip hidden directories, node_modules, vendor

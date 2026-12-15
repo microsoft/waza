@@ -575,7 +575,7 @@ func responseMatches(response storedResponse, args []string, cwd, workspace stri
 	if response.HasWorkDir {
 		rel, err := filepath.Rel(workspace, cwd)
 		if err != nil || filepath.ToSlash(filepath.Clean(rel)) != response.WorkDir {
-			return false, nil
+			return false, nil //nolint:nilerr // an unrelatable working directory is a non-match, not an error
 		}
 	}
 	return true, nil

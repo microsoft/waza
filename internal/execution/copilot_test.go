@@ -1339,3 +1339,15 @@ func TestCopilotExecute_CancelOnSkillInvocation_NoSkillFired(t *testing.T) {
 	require.True(t, resp.Success, "flag should be safe even when no skill fires")
 	require.Empty(t, resp.ErrorMsg)
 }
+
+func TestLoadSkillDefinitionStrictReaderReportsUnlistableDirectory(t *testing.T) {
+	dir := "invalid\x00directory"
+	absent := func(string) ([]byte, error) { return nil, os.ErrNotExist }
+
+	_, err := loadSkillDefinitionWithReader(dir, false, definitionReader{read: absent, strictSkill: true})
+	require.ErrorContains(t, err, "listing agents in")
+
+	definition, err := loadSkillDefinitionWithReader(dir, false, definitionReader{read: absent})
+	require.NoError(t, err)
+	require.Nil(t, definition)
+}
