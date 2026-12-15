@@ -913,6 +913,15 @@ test('ready proposals are sized, and work over 400 lines is planned as one recor
   await assert.rejects(planRelease(failing.github, run, fullPlan([{ ...ready({ lines: 550, layers }), number: 47 }], { releases }), true),
     /comment write failed/);
   assert(!failing.issues[0].labels.some(label => label.name === 'agent:ready'), 'readiness waits for the recorded stack order');
+  const demoted = fake({ issues: [issue(48, [...readyTags, 'agent:ready'])], repoLabels: plannerLabels() });
+  demoted.github.rest.issues.createComment = async () => { throw new Error('comment write failed'); };
+  await assert.rejects(planRelease(demoted.github, run, fullPlan([{ ...keep(48), readiness: 'not-ready', evidence: 'Regressed.',
+    size: { lines: 550, layers } }]), true), /comment write failed/);
+  assert(!demoted.issues[0].labels.some(label => label.name === 'agent:ready'), 'demotion does not wait for the comment');
+  const mention = fake({ issues: [issue(49, readyTags)], repoLabels: plannerLabels() });
+  await assert.rejects(planRelease(mention.github, run, fullPlan([{ ...ready({ lines: 550, layers: [layers[0],
+    { title: 'Fix (@spboyer)', lines: 250 }] }), number: 49 }], { releases }), true), /without mentions/);
+  assert.deepEqual(mention.writes, []);
 });
 
 test('a full-repo planning batch stays under the 10,240-byte safe-job input cap', () => {
@@ -928,8 +937,9 @@ test('a full-repo planning batch stays under the 10,240-byte safe-job input cap'
   assert(Buffer.byteLength(batch(188)) < CAP, `200-issue batch is ${Buffer.byteLength(batch(188))} bytes`);
   const stacked = Array.from({ length: 2 }, (_, i) => ({ number: 1400 + i, readiness: 'ready', verified: true, linked_pr: false,
     dependencies: [], evidence, acceptance: 'a'.repeat(200), size: { lines: 3200, layers: Array.from({ length: 8 }, () => ({ title: 't'.repeat(60), lines: 400 })) } }));
-  const sized = JSON.stringify({ ...JSON.parse(batch(69)), issues: [...changed, ...stacked] });
-  assert(Buffer.byteLength(sized) < CAP, `84-issue batch with two maximal stacks is ${Buffer.byteLength(sized)} bytes`);
+  const sized = keepCount => JSON.stringify({ ...JSON.parse(batch(keepCount)), issues: [...changed, ...stacked] });
+  assert(Buffer.byteLength(sized(69)) < CAP, `84-issue batch with two maximal stacks is ${Buffer.byteLength(sized(69))} bytes`);
+  assert(Buffer.byteLength(sized(186)) < CAP, `200-issue batch with two maximal stacks is ${Buffer.byteLength(sized(186))} bytes`);
   const prompt = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'workflows', 'waza-planner.md'), 'utf8');
   assert.match(prompt, /`safeoutputs-apply_release_plan` tool/);
   assert.doesNotMatch(prompt, /Call `apply_release_plan`/);

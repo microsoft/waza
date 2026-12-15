@@ -261,13 +261,15 @@ JSON string in its `proposal` argument (the input is capped at 10,240 bytes):
   `acceptance` text, `dependencies` array of issue numbers (empty only
   when none) and a `size` object. `size.lines` is the positive integer
   estimate N. For N over 400, `size.layers` is required: 2 to 8 objects in
-  landing order, each with a one-line `title` of at most 60 characters and
+  landing order, each with a one-line `title` of at most 60 characters (no
+  `@` mentions or HTML) and
   a positive integer `lines` of at most 400, with the layer lines summing to
   at least N. For N of 400 or less, omit `size.layers`. Example:
   `{"lines": 650, "layers": [{"title": "Validator and tests", "lines": 350}, {"title": "Prompt and docs", "lines": 300}]}`.
   Layers count against the byte budget: a full
-  sweep fits at most two 8-layer stacks, so plan further large issues in
-  focused passes. An optional `size` with the same rules on other proposals updates
+  sweep fits at most two 8-layer stacks, so leave any further large ready
+  candidates unchanged in `keep` and name them in `summary` as needing a
+  focused pass (a maintainer dispatches `issue_number`). An optional `size` with the same rules on other proposals updates
   the recorded stack plan. An optional `blocked_on` array names the open issues an
   `agent:blocked` issue waits on. An optional `author_response` is the comment ID of a verified
   answer from the issue author to the intake question. Never claim a closed

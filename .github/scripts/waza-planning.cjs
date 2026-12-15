@@ -365,9 +365,9 @@ function sizeProblem(size, ready) {
   if (!Array.isArray(layers) || layers.length < 2 || layers.length > MAX_STACK_LAYERS) {
     return `changes over ${PR_SIZE_LIMIT} lines need 2 to ${MAX_STACK_LAYERS} stack layers`;
   }
-  if (layers.some(layer => typeof layer?.title !== 'string' || /[\r\n\u2028\u2029]/.test(layer.title) ||
+  if (layers.some(layer => typeof layer?.title !== 'string' || /[\r\n\u2028\u2029]|@[a-z\d]/i.test(layer.title) ||
       !positive(layer.lines) || layer.lines > PR_SIZE_LIMIT)) {
-    return `each stack layer needs a one-line title and at most ${PR_SIZE_LIMIT} lines`;
+    return `each stack layer needs a one-line title without mentions and at most ${PR_SIZE_LIMIT} lines`;
   }
   if (layers.reduce((sum, layer) => sum + layer.lines, 0) < size.lines) return 'stack layers must cover the size estimate';
   return null;
@@ -723,9 +723,11 @@ async function planRelease(github, context, proposal, enabled) {
       readinessFailed.add(item.number);
       if (!started) next = next.filter(l => l !== 'agent:ready');
     }
-    // The layer order is on the issue before it can become agent:ready.
+    // Promotion waits for the recorded layer order; demotions and other label changes never wait on the comment.
+    const promotes = next.includes('agent:ready');
+    if (!promotes) await setLabels(issue, next);
     if (item.size) await recordStackPlan(github, context, item.number, item.size);
-    await setLabels(issue, next);
+    if (promotes) await setLabels(issue, next);
   }
   for (const brief of plan.briefs) {
     const { data: issue } = await api.get({ ...REPO, issue_number: brief.number });
