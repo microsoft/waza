@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { TextDecoder } = require('node:util');
 const { parseStrictJSON } = require('../../web/src/lib/strictJson.ts');
 
@@ -23,6 +23,25 @@ const contracts = {
       ...shardUnits('linux-remaining', 4, ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation']),
       'linux-coverage-merge': ['requirements', 'checkout', 'setup_go', 'node', 'sources', 'download', 'merge', 'coverage'],
       'linux-gate': ['requirements', 'checkout', 'coverage', 'inventory'],
+      ...Object.fromEntries(['linux', 'windows'].map((os) => [`affected-${os}`,
+        ['checkout', 'verify_modules', 'download', 'guard', 'web_build', 'select', 'affected_tests', 'no_launch']])),
+      'linux-fast-gate': ['requirements', 'checkout'],
+      'windows-fast-gate': ['requirements', 'checkout'],
+    },
+    // The fast tier runs on pull requests only while the merge queue is
+    // active; the queue's merge_group run must then pass the full tier.
+    tiers: {
+      fast: {
+        needs: ['lint', 'build-and-test', 'build-and-test-windows', 'affected-tests', 'linux-fast-gate', 'windows-fast-gate'],
+        units: ['lint', 'linux', 'windows', 'affected-linux', 'affected-windows', 'linux-fast-gate', 'windows-fast-gate'],
+      },
+      full: {
+        needs: ['lint', 'build-and-test', 'build-and-test-windows', 'windows-test-shards', 'windows-gate',
+          'native-test-shards', 'linux-remaining-shards', 'linux-coverage-merge', 'linux-gate'],
+        units: ['lint', 'linux', 'windows', 'windows-0', 'windows-1', 'windows-2', 'windows-3', 'windows-gate',
+          ...Array.from({ length: 9 }, (_, shard) => `native-${shard}`),
+          ...Array.from({ length: 4 }, (_, shard) => `linux-remaining-${shard}`), 'linux-coverage-merge', 'linux-gate'],
+      },
     },
   },
   dashboard: { needs: ['dashboard'], units: { dashboard: ['checkout', 'node', 'install', 'go', 'guard', 'lint', 'build', 'chromium', 'tests', 'release-media', 'no_launch'] } },
@@ -59,6 +78,30 @@ function record(value) {
 
 function sha(value) {
   return typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+}
+
+const tiers = Object.freeze(['fast', 'full']);
+
+// Plans written before tiers existed always selected the full suite.
+function planTier(plan) {
+  if (!Object.hasOwn(plan, 'tier')) return 'full';
+  requireValue(tiers.includes(plan.tier), 'Invalid validation tier');
+  return plan.tier;
+}
+
+function tierContract(family, tier) {
+  requireValue(Object.hasOwn(contracts, family) && tiers.includes(tier), 'Unknown validation family or tier');
+  const contract = contracts[family];
+  const selected = contract.tiers?.[tier];
+  return { needs: selected ? selected.needs : contract.needs, units: selected ? selected.units : Object.keys(contract.units) };
+}
+
+function requestedTier(env, event) {
+  const value = env.WAZA_COMPLETENESS_TIER;
+  const tier = value === undefined || value === '' ? 'full' : value;
+  requireValue(tiers.includes(tier), 'Invalid requested validation tier');
+  requireValue(tier === 'full' || event === 'pull_request', 'Only pull requests may use the fast tier');
+  return tier;
 }
 
 function prEventMode(event) {
@@ -106,9 +149,10 @@ function validateSource(source) {
   requireValue(record(source), 'Missing PR source');
   const keys = ['repository', 'event', 'workflow', 'action', 'head_sha', 'base_sha', 'tested_sha', 'pr', 'run_id', 'run_attempt', 'base_ref', 'base_changed'];
   requireValue(Object.keys(source).length === keys.length && keys.every((key) => Object.hasOwn(source, key)), 'Incomplete or noncanonical PR source');
-  requireValue(source.repository === 'microsoft/waza' && source.event === 'pull_request', 'Not ordinary Waza PR evidence');
+  requireValue(source.repository === 'microsoft/waza' && ['pull_request', 'merge_group'].includes(source.event), 'Not ordinary Waza PR evidence');
   requireValue(typeof source.workflow === 'string' && source.workflow.length > 0 && !/[\0\r\n]/.test(source.workflow), 'Missing or invalid caller workflow');
-  requireValue(['opened', 'synchronize', 'reopened', 'edited'].includes(source.action), 'Unsupported PR action');
+  requireValue(source.event === 'merge_group' ? source.action === 'checks_requested' :
+    ['opened', 'synchronize', 'reopened', 'edited'].includes(source.action), 'Unsupported PR action');
   requireValue(typeof source.base_changed === 'boolean' && source.base_changed === (source.action === 'edited'), 'Metadata-only edit cannot supply validation source');
   for (const key of ['head_sha', 'base_sha', 'tested_sha']) requireValue(sha(source[key]), `Invalid source ${key}`);
   requireValue(Number.isSafeInteger(source.pr) && source.pr > 0, 'Invalid PR number');
@@ -154,15 +198,16 @@ function applicability(paths) {
         '.github/scripts/testdata/runner-runtime', '.github/scripts/testdata/native-bundle-probe'),
     tools: all || matches('.squad', '.github/skills', '.github/agents', '.github/PR_REQUIREMENTS.md', '.gitattributes',
       '.github/pr-feedback-taxonomy.json') ||
-      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-planning|pr-feedback-reflection|regression_proof)[^/]*\.(?:cjs|mjs|sh)$/.test(file)),
+      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-(?:planning|watchdog|ci-coach|automation-report)|pr-feedback-reflection|regression_proof)[^/]*\.(?:cjs|mjs|sh)$/.test(file)),
     runtime: all || modules || matches('.gitattributes', ...runtimeInputs),
   };
 }
 
-function createPlan(source, paths) {
+function createPlan(source, paths, tier = 'full') {
   validateSource(source);
+  requireValue(tiers.includes(tier) && (tier === 'full' || source.event === 'pull_request'), 'Invalid validation tier');
   const applicable = applicability(paths);
-  return { kind: 'waza.pr-completeness', schema: 1, source: { ...source }, paths: [...paths], applicable };
+  return { kind: 'waza.pr-completeness', schema: 1, source: { ...source }, tier, paths: [...paths], applicable };
 }
 
 function sameSource(actual, expected) {
@@ -191,6 +236,7 @@ function sameReceiptSource(actual, expected) {
 function validatePlan(plan) {
   requireValue(record(plan) && plan.kind === 'waza.pr-completeness' && plan.schema === 1, 'Invalid completeness plan');
   validateSource(plan.source);
+  requireValue(planTier(plan) === 'full' || plan.source.event === 'pull_request', 'Only pull requests may use the fast tier');
   const selected = applicability(plan.paths);
   requireValue(record(plan.applicable) && Object.keys(plan.applicable).length === Object.keys(selected).length &&
     Object.entries(selected).every(([key, value]) => plan.applicable[key] === value), 'Applicability changed or incomplete');
@@ -333,7 +379,10 @@ function captureReceipt(plan, family, unit, steps, testedSHA, reports, observedS
   return receipt;
 }
 
-function currentPRDiagnostics(currentPR, source) {
+function currentPRDiagnostics(currentPR, source, tier) {
+  // The merge queue owns freshness of a queued group; its tested head is not
+  // the PR head, so no PR snapshot is admitted for merge_group evidence.
+  if (source.event === 'merge_group') return currentPR === null ? [] : ['Merge group evidence must not carry a PR snapshot'];
   if (!record(currentPR)) return ['Current PR API evidence is unavailable'];
   const errors = [];
   for (const [actual, expected, label] of [
@@ -341,7 +390,9 @@ function currentPRDiagnostics(currentPR, source) {
     [currentPR.state, 'open', 'state'],
     [currentPR.base?.repo?.full_name, source.repository, 'repository'],
     [currentPR.head?.sha, source.head_sha, 'head SHA'],
-    [currentPR.base?.sha, source.base_sha, 'base SHA'],
+    // Under the merge queue the fast tier tolerates base advance; the queue
+    // revalidates against the latest base before anything merges.
+    ...(tier === 'fast' ? [] : [[currentPR.base?.sha, source.base_sha, 'base SHA']]),
     [currentPR.base?.ref, source.base_ref, 'base ref'],
   ]) {
     if (actual !== expected) errors.push(`Current PR ${label} differs from the tested event`);
@@ -351,21 +402,23 @@ function currentPRDiagnostics(currentPR, source) {
 
 function evaluate(plan, needs, receipts, currentPR) {
   const selected = validatePlan(plan);
+  const tier = planTier(plan);
   requireValue(record(needs) && Array.isArray(receipts), 'Missing same-run dependency or receipt inventory');
-  const diagnostics = currentPRDiagnostics(currentPR, plan.source);
+  const diagnostics = currentPRDiagnostics(currentPR, plan.source, tier);
   const scopes = {};
   const sourceAvailable = needs['pr-scope']?.result === 'success' && diagnostics.length === 0;
   if (needs['pr-scope']?.result !== 'success') diagnostics.push('Applicability/source job did not succeed');
-  for (const [family, contract] of Object.entries(contracts)) {
+  for (const family of Object.keys(contracts)) {
     if (!selected[family]) {
       scopes[family] = sourceAvailable ? 'not_applicable' : 'unavailable';
       continue;
     }
+    const contract = tierContract(family, tier);
     const errors = [];
     for (const dependency of contract.needs) {
       if (needs[dependency]?.result !== 'success') errors.push(`Dependency ${dependency}: ${needs[dependency]?.result || 'missing'}`);
     }
-    for (const unit of Object.keys(contract.units)) {
+    for (const unit of contract.units) {
       const found = receipts.filter((receipt) => record(receipt) && receipt.family === family && receipt.unit === unit);
       if (found.length === 0) {
         errors.push(`${unit}: expected at least one execution receipt, found none`);
@@ -389,14 +442,38 @@ function evaluate(plan, needs, receipts, currentPR) {
   }
   for (const receipt of receipts) {
     if (!record(receipt) || typeof receipt.family !== 'string' || !Object.hasOwn(contracts, receipt.family) ||
-      typeof receipt.unit !== 'string' || !Object.hasOwn(contracts[receipt.family].units, receipt.unit) || !selected[receipt.family]) {
+      typeof receipt.unit !== 'string' || !tierContract(receipt.family, tier).units.includes(receipt.unit) || !selected[receipt.family]) {
       diagnostics.push('Unexpected or inapplicable execution receipt');
     }
   }
   return { kind: 'waza.pr-completeness-result', schema: 1, source: plan.source, passed: diagnostics.length === 0, scopes, diagnostics };
 }
 
+const mergeQueueRef = /^refs\/heads\/gh-readonly-queue\/(.+)\/pr-([1-9][0-9]*)-[0-9a-f]{40}$/;
+// GitHub caps a merge group at 100 PRs, each squashed onto the base; deeper
+// history is never fetched.
+const mergeGroupFetchDepth = 101;
+
+function mergeGroupSource(event, env) {
+  requireValue(record(event) && record(event.merge_group), 'Missing merge group event payload');
+  const group = event.merge_group;
+  const baseRef = typeof group.base_ref === 'string' && group.base_ref.startsWith('refs/heads/') ?
+    group.base_ref.slice('refs/heads/'.length) : undefined;
+  const queued = typeof group.head_ref === 'string' ? mergeQueueRef.exec(group.head_ref) : null;
+  requireValue(baseRef && queued && queued[1] === baseRef, 'Invalid merge queue head or base ref');
+  const source = {
+    repository: env.GITHUB_REPOSITORY, event: env.GITHUB_EVENT_NAME, workflow: env.GITHUB_WORKFLOW, action: event.action,
+    pr: Number(queued[2]), head_sha: group.head_sha, base_sha: group.base_sha, base_ref: baseRef,
+    tested_sha: env.GITHUB_SHA, run_id: env.GITHUB_RUN_ID, run_attempt: env.GITHUB_RUN_ATTEMPT,
+    base_changed: false,
+  };
+  validateSource(source);
+  requireValue(source.tested_sha === source.head_sha, 'Merge group checks must test the queued head');
+  return source;
+}
+
 function eventSource(event, env) {
+  if (env.GITHUB_EVENT_NAME === 'merge_group') return mergeGroupSource(event, env);
   requireValue(record(event) && record(event.pull_request), 'Missing PR event payload');
   const mode = prEventMode(event);
   requireValue(mode === 'validation', 'Metadata-only edit is not PR validation');
@@ -411,21 +488,38 @@ function eventSource(event, env) {
   return source;
 }
 
+// A queued group stacks one or more squashed PRs on its base, so the base is
+// an ancestor of the tested head rather than a merge parent.
+function requireMergeGroupBase(source, cwd, git) {
+  const ancestor = () => spawnSync('git', ['merge-base', '--is-ancestor', source.base_sha, source.tested_sha], { cwd }).status === 0;
+  if (!ancestor() && git('rev-parse', '--is-shallow-repository').toString().trim() === 'true') {
+    git('fetch', '--no-tags', '--quiet', `--depth=${mergeGroupFetchDepth}`, 'origin', source.tested_sha);
+  }
+  requireValue(ancestor(), 'Merge group base is not an ancestor of the queued head');
+}
+
 function discoverPlan(event, env, cwd) {
   const source = eventSource(event, env);
+  const tier = requestedTier(env, source.event);
   const git = (...args) => execFileSync('git', args, { cwd, maxBuffer: 128 * 1024 * 1024 });
   requireValue(git('rev-parse', 'HEAD').toString().trim() === source.tested_sha, 'Checkout does not match triggering merge SHA');
-  const parents = git('show', '-s', '--format=%P', source.tested_sha).toString().trim().split(' ');
-  requireValue(parents.length === 2 && parents[0] === source.base_sha && parents[1] === source.head_sha, 'Merge parents do not match event base and head; fetch depth must include both parents');
+  if (source.event === 'merge_group') {
+    requireMergeGroupBase(source, cwd, git);
+  } else {
+    const parents = git('show', '-s', '--format=%P', source.tested_sha).toString().trim().split(' ');
+    requireValue(parents.length === 2 && parents[0] === source.base_sha && parents[1] === source.head_sha, 'Merge parents do not match event base and head; fetch depth must include both parents');
+  }
   const bytes = git('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', source.base_sha, source.tested_sha, '--');
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   requireValue(text === '' || text.endsWith('\0'), 'Incomplete changed-path inventory');
-  return createPlan(source, text === '' ? [] : text.slice(0, -1).split('\0'));
+  return createPlan(source, text === '' ? [] : text.slice(0, -1).split('\0'), tier);
 }
 
+// Receipt and admission steps rediscover the source without the requested
+// tier; the stored plan's tier remains authoritative for the run.
 function invocationPlan(plan, event, env, cwd, allowEarlierPlanAttempt = false) {
   validatePlan(plan);
-  const observed = discoverPlan(event, env, cwd);
+  const observed = { ...discoverPlan(event, { ...env, WAZA_COMPLETENESS_TIER: '' }, cwd), tier: planTier(plan) };
   if (allowEarlierPlanAttempt) sameSourceFromEarlierAttempt(observed.source, plan.source);
   else sameSource(observed.source, plan.source);
   const actualPaths = [...observed.paths].sort();
@@ -486,4 +580,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, eventSource, planOutputs, prEventMode, prRouting, producerTitle, receiptArtifactName, releaseMediaFile, releaseMediaTitle, runtimeInputs, validatePlan, validateReceiptSteps, verifyBrowser };
+module.exports = { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, eventSource, planOutputs, planTier, tierContract, prEventMode, prRouting, producerTitle, receiptArtifactName, releaseMediaFile, releaseMediaTitle, runtimeInputs, validatePlan, validateReceiptSteps, verifyBrowser };
