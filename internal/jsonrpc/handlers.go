@@ -82,7 +82,7 @@ func (h *HandlerContext) handleEvalList(_ context.Context, params json.RawMessag
 	var evals []EvalSummary
 	err := filepath.Walk(p.Dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
-			return nil // skip errors
+			return nil //nolint:nilerr // best-effort walk skips unreadable entries
 		}
 		if info.IsDir() {
 			return nil
@@ -102,15 +102,15 @@ func (h *HandlerContext) handleEvalList(_ context.Context, params json.RawMessag
 		} else if ext := filepath.Ext(path); ext == ".yaml" || ext == ".yml" {
 			data, readErr := os.ReadFile(path)
 			if readErr != nil {
-				return nil
+				return nil //nolint:nilerr // unreadable YAML files are not listed
 			}
 			_, scenario, classifyErr := models.ClassifyEvalSpec(data, path)
 			if classifyErr != nil || scenario == "" {
-				return nil
+				return nil //nolint:nilerr // YAML that is not a scenario eval is not listed
 			}
 			spec, loadErr := models.LoadEvalSpec(path)
 			if loadErr != nil || spec.Scenario == "" {
-				return nil
+				return nil //nolint:nilerr // invalid scenario specs are not listed
 			}
 			evals = append(evals, EvalSummary{
 				Path:      path,

@@ -16,6 +16,8 @@ linters:
     - godox
     - gocyclo
     - errorlint
+    - bodyclose
+    - nilerr
   settings:
     errcheck:
       check-type-assertions: true

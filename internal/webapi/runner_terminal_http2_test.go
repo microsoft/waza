@@ -292,7 +292,7 @@ func TestRunnerTerminalExecutionDeadlinePhases(t *testing.T) {
 					httpRequest.Header.Set("Content-Type", "application/json")
 					go func() {
 						defer close(completed)
-						response, err := server.Client().Do(httpRequest)
+						response, err := server.Client().Do(httpRequest) //nolint:bodyclose // the receiver closes the body after reading it
 						replies <- reply{response, err}
 					}()
 					active := <-started
