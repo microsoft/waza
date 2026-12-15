@@ -449,9 +449,11 @@ conditions are documented in [docs/RELEASE.md](docs/RELEASE.md).
 
 Main is squash-only; required checks must pass on the current PR head. When
 main advances, refresh a stale or stacked PR by merging the current base
-normally. Never rebase or force-push pushed history. A PR-scope error saying
-"Merge parents do not match event base and head" indicates stale event-base
-evidence; refresh the head rather than weakening admission.
+normally. Never rebase or force-push pushed history. Forward lag between the
+payload base and the base GitHub merged is accepted automatically. A remaining
+"Merge parents do not match event base and head" error means a wrong head
+parent or a tested base that does not descend from the event base; refresh the
+head rather than weakening admission.
 
 On Windows, if documentation tests fail only on CRLF input, rerun them from an
 LF `git archive` export before attributing the failure to the source. Use

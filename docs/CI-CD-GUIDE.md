@@ -638,12 +638,18 @@ and now covers stacked PRs on any base. Their `push`, `workflow_dispatch` and
 rule: pull requests run container validation once, through the `container`
 caller. Its path-filtered `push` trigger on `main` is unchanged.
 
-Receipt capture stays fail-closed. If GitHub builds the merge commit after
-`main` advanced, the payload `base.sha` is stale and source binding rejects it
-("Merge parents do not match event base and head"). An applicable `Capture PR
-completeness receipt` failure fails its producer job and therefore `PR
-completeness`, including when the same tested SHA has an older receipt. Update
-the PR head to refresh stale event-base evidence; do not mask capture errors.
+Receipt capture stays fail-closed. GitHub may build the merge commit on a newer
+base tip than the lazily updated payload `base.sha`. Discovery accepts that
+forward lag only when the merge has exactly two parents, the second is the PR
+head, and the payload base is an ancestor of the first parent (shallow
+checkouts deepen a bounded 256 commits, otherwise fail). Changed paths come
+from the base the merge actually tested; the recorded source keeps the payload
+base, and admission accepts a live PR base equal to either. A wrong head
+parent, or a tested base that does not descend from the payload base, still
+fails with "Merge parents do not match event base and head". An applicable
+`Capture PR completeness receipt` failure fails its producer job and therefore
+`PR completeness`, including when the same tested SHA has an older receipt.
+Refresh the PR head for those failures; do not mask capture errors.
 The upload step still runs only on `steps.receipt.outcome == 'success'` and
 rejects missing files. Test failures inside the job continue to fail it.
 

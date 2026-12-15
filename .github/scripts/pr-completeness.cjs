@@ -379,7 +379,7 @@ function captureReceipt(plan, family, unit, steps, testedSHA, reports, observedS
   return receipt;
 }
 
-function currentPRDiagnostics(currentPR, source, tier) {
+function currentPRDiagnostics(currentPR, source, tier, testedBase) {
   // The merge queue owns freshness of a queued group; its tested head is not
   // the PR head, so no PR snapshot is admitted for merge_group evidence.
   if (source.event === 'merge_group') return currentPR === null ? [] : ['Merge group evidence must not carry a PR snapshot'];
@@ -390,21 +390,24 @@ function currentPRDiagnostics(currentPR, source, tier) {
     [currentPR.state, 'open', 'state'],
     [currentPR.base?.repo?.full_name, source.repository, 'repository'],
     [currentPR.head?.sha, source.head_sha, 'head SHA'],
-    // Under the merge queue the fast tier tolerates base advance; the queue
-    // revalidates against the latest base before anything merges.
-    ...(tier === 'fast' ? [] : [[currentPR.base?.sha, source.base_sha, 'base SHA']]),
     [currentPR.base?.ref, source.base_ref, 'base ref'],
   ]) {
     if (actual !== expected) errors.push(`Current PR ${label} differs from the tested event`);
   }
+  // Under the merge queue the fast tier tolerates base advance; the queue
+  // revalidates against the latest base before anything merges. The live
+  // base.sha lags like the event's, so either the event base or the base
+  // the merge actually tested is current.
+  const currentBases = [source.base_sha, testedBase].filter((value) => sha(value));
+  if (tier !== 'fast' && !currentBases.includes(currentPR.base?.sha)) errors.push('Current PR base SHA differs from the tested event');
   return errors;
 }
 
-function evaluate(plan, needs, receipts, currentPR) {
+function evaluate(plan, needs, receipts, currentPR, testedBase) {
   const selected = validatePlan(plan);
   const tier = planTier(plan);
   requireValue(record(needs) && Array.isArray(receipts), 'Missing same-run dependency or receipt inventory');
-  const diagnostics = currentPRDiagnostics(currentPR, plan.source, tier);
+  const diagnostics = currentPRDiagnostics(currentPR, plan.source, tier, testedBase);
   const scopes = {};
   const sourceAvailable = needs['pr-scope']?.result === 'success' && diagnostics.length === 0;
   if (needs['pr-scope']?.result !== 'success') diagnostics.push('Applicability/source job did not succeed');
@@ -498,18 +501,42 @@ function requireMergeGroupBase(source, cwd, git) {
   requireValue(ancestor(), 'Merge group base is not an ancestor of the queued head');
 }
 
+// Bounds the history fetched to prove a lagging event base is an ancestor of
+// the base GitHub actually merged; deeper lag fails closed.
+const baseLagFetchDepth = 256;
+
+function mergeParents(git, testedSha) {
+  return git('show', '-s', '--format=%P', testedSha).toString().trim().split(' ');
+}
+
+// GitHub can build the triggering merge on a newer base tip than the lazily
+// updated payload base.sha. Accept only that forward lag and return the base
+// the merge actually tested.
+function requirePullRequestMerge(source, cwd, git) {
+  const parents = mergeParents(git, source.tested_sha);
+  requireValue(parents.length === 2 && parents[1] === source.head_sha, 'Merge parents do not match event base and head; fetch depth must include both parents');
+  const testedBase = parents[0];
+  if (testedBase === source.base_sha) return testedBase;
+  const ancestor = () => spawnSync('git', ['merge-base', '--is-ancestor', source.base_sha, testedBase], { cwd }).status === 0;
+  if (!ancestor() && git('rev-parse', '--is-shallow-repository').toString().trim() === 'true') {
+    git('fetch', '--no-tags', '--quiet', `--depth=${baseLagFetchDepth}`, 'origin', testedBase);
+  }
+  requireValue(ancestor(), 'Merge parents do not match event base and head; the tested base does not descend from the event base');
+  return testedBase;
+}
+
 function discoverPlan(event, env, cwd) {
   const source = eventSource(event, env);
   const tier = requestedTier(env, source.event);
   const git = (...args) => execFileSync('git', args, { cwd, maxBuffer: 128 * 1024 * 1024 });
   requireValue(git('rev-parse', 'HEAD').toString().trim() === source.tested_sha, 'Checkout does not match triggering merge SHA');
+  let diffBase = source.base_sha;
   if (source.event === 'merge_group') {
     requireMergeGroupBase(source, cwd, git);
   } else {
-    const parents = git('show', '-s', '--format=%P', source.tested_sha).toString().trim().split(' ');
-    requireValue(parents.length === 2 && parents[0] === source.base_sha && parents[1] === source.head_sha, 'Merge parents do not match event base and head; fetch depth must include both parents');
+    diffBase = requirePullRequestMerge(source, cwd, git);
   }
-  const bytes = git('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', source.base_sha, source.tested_sha, '--');
+  const bytes = git('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', diffBase, source.tested_sha, '--');
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   requireValue(text === '' || text.endsWith('\0'), 'Incomplete changed-path inventory');
   return createPlan(source, text === '' ? [] : text.slice(0, -1).split('\0'), tier);
@@ -566,7 +593,9 @@ function main(args) {
   requireValue(args[0] === 'evaluate' && args.length === 2, 'Usage: pr-completeness.cjs route | plan | outputs PLAN.json | select PLAN.json FAMILY | check-steps PLAN.json FAMILY UNIT STEPS.json | receipt PLAN.json FAMILY UNIT STEPS.json [BROWSER.json] | verify-browser FAMILY COMMAND REPORT.json | evaluate INPUT.json');
   const input = readJSON(args[1]);
   const observed = invocationPlan(input.plan, readJSON(process.env.GITHUB_EVENT_PATH), process.env, process.cwd(), true);
-  return evaluate(observed, input.needs, input.receipts, input.current_pr);
+  const testedBase = observed.source.event === 'pull_request' ?
+    mergeParents((...gitArgs) => execFileSync('git', gitArgs, { cwd: process.cwd() }), observed.source.tested_sha)[0] : undefined;
+  return evaluate(observed, input.needs, input.receipts, input.current_pr, testedBase);
 }
 
 if (require.main === module) {
