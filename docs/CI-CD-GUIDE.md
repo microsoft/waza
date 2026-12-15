@@ -483,6 +483,64 @@ Compile changes to the Markdown sources with
 `gh aw compile waza-triage waza-planner waza-decision-review --strict` using
 gh-aw v1.4.8, and keep the generated locks with their sources.
 
+### Machine watchdog and CI coach
+
+The report-only **Waza Machine Watchdog** and **Waza CI Coach** workflows add
+bounded, deterministic evidence to agentic and CI operations. The watchdog
+monitors only registered gh-aw `*.lock.yml` workflows plus
+`waza-decide.yml` and `pr-feedback-reflection.yml`; it does not inspect or
+diagnose ordinary CI failures. It reports stalled, failed, disabled, orphaned,
+release, registry, review and idle-branch evidence, with links, fingerprint
+dedupe, per-kind and total caps, and no issue titles, bodies, comments, logs or
+commit messages in the digest. The CI coach instead uses successful
+`go-ci.yml` push runs on `main` from the last 14 days, reports p50/p90/max
+wall/job timing and runner-minutes, and names the job with the longest median
+(dependencies are not measured, so it is not called the critical path). It
+counts runs whose latest attempt failed or is a rerun without diagnosing them,
+and requires at least five complete successful runs overall and five comparable
+runs before flagging a shard group. CI Doctor retains ownership of CI failure
+classification. Coach recommendations carry the digest's `evidence_id`; if a run
+finishes while the agent works, the publisher withholds them rather than
+attaching them to different evidence.
+
+Both agents are read-only. A separate code-rendered safe job recomputes the
+digest, verifies prior markers against the originating workflow run and may
+make only one `issues.create` call. `WAZA_WATCHDOG_WRITES` and
+`WAZA_CI_COACH_WRITES` must each be exactly `true` to write; leave both unset
+during cutover review. Reports never close, label, rerun or merge anything.
+Watchdog fingerprints deduplicate within the verified 90-day memory, while the
+coach emits at most one report per ISO week. Release observation is limited to
+a `release:ready` tracker that has not produced a GitHub release; hosted release
+closeout still owns post-publication verification. API caps, missing evidence
+and unresolved workflow state fail closed, including an 800-request budget for each of the digest and publish phases, so up to 1,600 per run (about 90 for the digest phase on the current repository); markers beyond the newest 50
+verified reports are forgotten, which can only re-report, never suppress.
+
+Limitations: local child sessions are invisible unless they push a branch or
+open a pull request; run checks cover runs created in the lookback window, so
+a rerun of an older run is not inspected; a workflow's schedule gap is the
+largest gap across all its cron entries, and a schedule too rare to measure in
+800 days (such as 29 February) or that sets a `timezone` is skipped rather than
+failing the digest;
+only same-repository PR heads hold a branch or count as the registry-sync PR;
+a green PR counts as reviewed only after a non-dismissed human review of its
+current head, and only a PR whose mergeability has resolved, is not behind or
+conflicted, and has every required status context from the `main` branch rules
+passing is reported as awaiting review; a change request is idle on the author
+only while it targets the current head, since a push hands the PR back to the
+reviewer; idle `squad/` branches are listed but idle `copilot/`
+task branches are only counted; and the agent must call the publish job. A
+skipped or failed publish job is itself reported by the next watchdog run, but a
+digest step that fails the same way on every run (for example a new invalid cron
+or an exceeded cap) is visible only as failed workflow runs, because gh-aw failure
+issues are disabled.
+The flake ledger proposed as C6 is left to [CI Doctor](#ci-doctor), whose
+per-failure reports check known flakes against tracker evidence, so no separate
+flake workflow is added.
+
+Compile these sources with
+`gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`
+using gh-aw v1.4.8, and keep both new generated locks with their sources.
+
 ## Proposed PR completeness gate
 
 Issue #900 adds an **additive gate, not a replacement for native Go checks**.
@@ -599,7 +657,7 @@ full-diff review:
 | Offline documentation examples | Site/docs/examples, backend/schema/module inputs, dashboard inputs, `Makefile`, and `examples/runner/unit.json` consumed by the production-CLI release example. |
 | Offline Grader Assurance | Backend/schema/module inputs, assurance viewer and reader scripts, immutable `testdata/frozen-assurance-readers` custody inputs and their `.gitattributes` checkout-byte rules, grader docs and examples. |
 | Docker image and native runner contracts | Container/context files, `.gitattributes` LFS checkout rules for embedded assets, backend/schema/module/root Go inputs, dashboard, runner examples and admitted native probe fixtures. |
-| Repository tools on Linux and Windows | Squad state, skills/agent definitions, PR requirements, `.gitattributes`, and the planning, PR-feedback and regression-proof tooling scripts. The job runs only the planning, PR-feedback and regression-proof tests; Squad tooling tests are retired with Squad automation. |
+| Repository tools on Linux and Windows | Squad state, skills/agent definitions, PR requirements, `.gitattributes`, and the planning, PR-feedback, regression-proof, machine watchdog, CI coach and automation-report tooling scripts. The job runs only the planning, PR-feedback, regression-proof, machine watchdog and CI coach tests; Squad tooling tests are retired with Squad automation. |
 | Pinned judge runtime on Linux and macOS | Embedded runtime, execution/graders/judge evidence/models, their repository package dependency closure (including filesystem admission, snapshot readers, schema loading, events, config, skills/tokens and compiled test helpers), root schemas, modules and `.gitattributes`. |
 
 Workflow and completeness-interpreter changes select the affected gate families.
