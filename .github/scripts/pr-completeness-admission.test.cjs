@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { captureReceipt, contracts, producerTitle, releaseMediaFile, releaseMediaTitle } = require('./pr-completeness.cjs');
+const { captureReceipt, contracts, planTier, producerTitle, releaseMediaFile, releaseMediaTitle, tierContract } = require('./pr-completeness.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const planWorkflow = fs.readFileSync(path.join(root, '.github/workflows/pr-completeness-plan.yml'), 'utf8');
@@ -121,11 +121,12 @@ func main() {
   const admissionEnvironment = { ...env };
   const needs = { 'pr-scope': { result: 'success' } };
   const receipts = [];
-  for (const [family, contract] of Object.entries(contracts)) {
+  for (const family of Object.keys(contracts)) {
     if (!plan.applicable[family]) continue;
+    const contract = tierContract(family, planTier(plan));
     for (const dependency of contract.needs) needs[dependency] = { result: 'success' };
-    for (const [unit, commands] of Object.entries(contract.units)) {
-      const steps = Object.fromEntries(commands.map((command) => [command, { outcome: 'success', conclusion: 'success' }]));
+    for (const unit of contract.units) {
+      const steps = Object.fromEntries(contracts[family].units[unit].map((command) => [command, { outcome: 'success', conclusion: 'success' }]));
       steps.checkout.outputs = { commit: tested };
       const reports = family === 'assurance' ? { browser: browser(producerTitle, 'assurance.spec.ts') } :
         family === 'site' ? { browser: browser() } :
@@ -200,7 +201,7 @@ test('real plan and admission callers validate a stacked merge and expose legiti
   const result = control.admit();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.result.passed, true);
-  assert.deepEqual(result.input.receipts.map(({ unit }) => unit).sort(), Object.keys(contracts.go.units).sort(),
+  assert.deepEqual(result.input.receipts.map(({ unit }) => unit).sort(), [...tierContract('go', 'full').units].sort(),
     'all required Go workflow units must be exercised');
   assert.deepEqual(result.result.scopes, {
     go: 'validated', dashboard: 'not_applicable', site: 'not_applicable', examples: 'not_applicable',
@@ -245,7 +246,7 @@ test('selection skips broken superseded blobs on a full rerun and retains mixed-
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.result.scopes.go, 'validated');
     assert.equal(result.downloads.includes(900), false, 'broken superseded artifact must never be fetched');
-    assert.equal(result.downloads.length, Object.keys(contracts.go.units).length);
+    assert.equal(result.downloads.length, tierContract('go', 'full').units.length);
     for (const id of result.downloads) {
       assert.match(result.selection.stderr, new RegExp(`Selected receipt artifact ID=${id} name=pr-completeness-receipt-go-.+-123-2 attempt=2`));
     }
@@ -405,7 +406,7 @@ test('all-family caller consumes individual native and actual-producer browser r
   assert.equal(Object.values(result.result.scopes).every((scope) => scope === 'validated'), true);
   for (const family of Object.keys(contracts)) {
     assert.equal(result.input.receipts.filter((receipt) => receipt.family === family).length,
-      Object.keys(contracts[family].units).length, family);
+      tierContract(family, 'full').units.length, family);
   }
   const producer = result.input.receipts.find((receipt) => receipt.family === 'assurance');
   assert.equal(producer.browser_reports.browser.suites[0].specs[0].title, producerTitle);
