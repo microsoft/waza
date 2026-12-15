@@ -11,12 +11,19 @@ var (
 	// Raw routes count as list calls when they end in a literal collection
 	// segment; singletonRoutes names the literal segments that return one object.
 	rawListRoute        = regexp.MustCompile("request\\(\\s*['\"`]GET /repos/[^'\"`?]*/([a-z][a-z_-]*)(?:\\?[^'\"`]*)?['\"`]|rest\\.\\w+\\.list\\w*\\(")
-	singletonRoutes     = []string{"status", "readme", "license", "protection", "merge", "timing", "logs", "zip", "tarball", "zipball", "compare", "pages", "subscription", "vulnerability-alerts", "automated-security-fixes", "community"}
-	paginatedCall       = regexp.MustCompile(`\b(?:paginate|pages|paged)\(`)
+	singletonRoutes     = []string{"status", "readme", "license", "protection", "merge", "timing", "logs", "zip", "tarball", "zipball", "compare", "pages", "subscription", "vulnerability-alerts", "automated-security-fixes", "community", "languages"}
+	singleBranchRoute   = regexp.MustCompile(`/branches/[a-z][a-z_-]*(?:\?[^'"` + "`" + `]*)?['"` + "`" + `]`)
+	paginatedCall       = regexp.MustCompile(`\bgithub\.paginate\(`)
 	comparison          = regexp.MustCompile("([\\w$?.]+(?:\\(\\))?|['\"`][^'\"`]*['\"`])\\s*[!=]=?=\\s*([\\w$?.]+(?:\\(\\))?|['\"`][^'\"`]*['\"`])")
 	repositoryOperand   = regexp.MustCompile(`\b(?:full_name|nameWithOwner)\b`)
 	lowercaseRepository = regexp.MustCompile("^['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]$")
 	repositoryConstant  = regexp.MustCompile("(?m)\\bconst\\s+([A-Z][A-Z0-9_]*)\\s*=\\s*['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]\\s*;?\\s*$")
+	callbackStart       = regexp.MustCompile(`^\s*(?:async\s+)?(?:(function\b|[A-Za-z_$][\w$]*\s*=>)|\()`)
+	arrowAfter          = regexp.MustCompile(`^\s*=>`)
+	propertyKey         = regexp.MustCompile(`[\w$]+\s*:`)
+	colonAfter          = regexp.MustCompile(`^\s*:`)
+	// bindingPattern opens a destructured declaration or catch parameter.
+	bindingPattern      = regexp.MustCompile(`\b(?:(?:const|let|var)\s*|catch\s*\(\s*)[{\[]`)
 	mixedCaseSHAPattern = regexp.MustCompile(`\[[^\]\n]*(?:[A-Z]|\\w)[^\]\n]*\]\{40\}|\\w\{40\}|\[[^\]\n]*\]\{40\}[^/\n]*/[a-z]*i|RegExp\([^)\n]*\{40\}[^)\n]*,\s*['"` + "`" + `][a-z]*i`)
 
 	// waza-planning.cjs: one run's approvals and deliberate 30-release and
@@ -47,17 +54,36 @@ func unpaginatedCalls(source string) []int {
 	code := maskJavaScript(source)
 	var offsets []int
 	for _, match := range rawListRoute.FindAllStringSubmatchIndex(source, -1) {
-		if masked(code, source, match[0]) || match[2] >= 0 && slices.Contains(singletonRoutes, source[match[2]:match[3]]) {
+		if masked(code, source, match[0]) || match[2] >= 0 && (slices.Contains(singletonRoutes, source[match[2]:match[3]]) || singleBranchRoute.MatchString(source[match[0]:match[1]])) {
 			continue
 		}
-		start := strings.LastIndexAny(code[:match[0]], ";{}") + 1
-		if !slices.ContainsFunc(paginatedCall.FindAllStringIndex(code[start:match[0]], -1), func(call []int) bool {
-			return stillOpen(code[start+call[1] : match[0]])
+		if !slices.ContainsFunc(paginatedCall.FindAllStringIndex(code[:match[0]], -1), func(call []int) bool {
+			return paginatedCallback(code[call[1]:match[0]])
 		}) {
 			offsets = append(offsets, match[0])
 		}
 	}
 	return offsets
+}
+
+func paginatedCallback(between string) bool {
+	if !stillOpen(between) {
+		return false
+	}
+	depth := 0
+	for _, char := range between {
+		switch char {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				return false
+			}
+		}
+	}
+	return callbackArgument(between)
 }
 
 // masked reports whether the masker blanked the character at offset, so code
@@ -90,15 +116,17 @@ func repositoryNameFinding(source string) bool {
 // repositoryComparisons inspects each comparison's own operands, so
 // lowercasing elsewhere on the line cannot exempt a case-sensitive comparison.
 func repositoryComparisons(source string) []int {
+	code := maskJavaScript(source)
 	constants := map[string]bool{}
-	for _, match := range repositoryConstant.FindAllStringSubmatch(source, -1) {
-		binding := regexp.MustCompile(`\b(?:const|let|var)\s+` + match[1] + `\b`)
-		constants[match[1]] = len(binding.FindAllStringIndex(source, -1)) == 1
+	for _, match := range repositoryConstant.FindAllStringSubmatchIndex(source, -1) {
+		if !masked(code, source, match[0]) {
+			name := source[match[2]:match[3]]
+			constants[name] = soleBinding(code, name)
+		}
 	}
 	lowercaseLiteral := func(operand string) bool {
 		return lowercaseRepository.MatchString(operand) || constants[operand]
 	}
-	code := maskJavaScript(source)
 	var offsets []int
 	for _, match := range comparison.FindAllStringSubmatchIndex(source, -1) {
 		if masked(code, source, match[0]) {
@@ -118,12 +146,145 @@ func repositoryComparisons(source string) []int {
 	return offsets
 }
 
+// soleBinding reports whether code binds name exactly once with const, let or
+// var and never as a parameter, destructured name or catch binding, so a
+// shadowing binding cannot inherit the constant's lowercase exemption.
+func soleBinding(code, name string) bool {
+	quoted := regexp.QuoteMeta(name)
+	declared := regexp.MustCompile(`\b(?:const|let|var)\s+` + quoted + `\b`)
+	shadowed := regexp.MustCompile(`\b(?:function\*?|class)\s+` + quoted + `\b|\bcatch\s*\(\s*` + quoted + `\b|\b` + quoted + `\s*=>`)
+	parameter := regexp.MustCompile(`(?:[(,{\[:]|\.\.\.)\s*` + quoted + `\s*(?:[,)}\]]|=[^=>]|$)`)
+	if len(declared.FindAllStringIndex(code, -1)) != 1 || shadowed.MatchString(code) {
+		return false
+	}
+	word := regexp.MustCompile(`\b` + quoted + `\b`)
+	for _, pattern := range bindingPattern.FindAllStringIndex(code, -1) {
+		if word.MatchString(bindingNames(code[pattern[1]:matchingClose(code, pattern[1]-1)])) {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(parameterSpans(code), func(span [2]int) bool {
+		return parameter.MatchString(code[span[0]:span[1]])
+	})
+}
+
+func shaFinding(source string) bool {
+	return len(shaPatterns(source)) > 0
+}
+
+// shaPatterns returns mixed-case SHA pattern offsets outside comments. String
+// text still counts because it commonly reaches a RegExp constructor.
+func shaPatterns(source string) []int {
+	code := maskJavaScript(source)
+	var offsets []int
+	for _, match := range mixedCaseSHAPattern.FindAllStringIndex(source, -1) {
+		if !inComment(code, source, match[0]) {
+			offsets = append(offsets, match[0])
+		}
+	}
+	return offsets
+}
+
+// inComment reports whether offset lies in a blanked run that begins with a
+// comment opener and is not closed by a quote or backtick. String and
+// template text is closed by its delimiter, so it stays checked even when it
+// starts with comment syntax; a comment followed by a string fails closed.
+func inComment(code, source string, offset int) bool {
+	if !masked(code, source, offset) {
+		return false
+	}
+	visible := func(char rune) bool { return !strings.ContainsRune(" \t\r\n", char) }
+	start := strings.LastIndexFunc(code[:offset], visible) + 1
+	text := strings.TrimLeft(source[start:offset], " \t\r\n")
+	if !strings.HasPrefix(text, "//") && !strings.HasPrefix(text, "/*") {
+		return false
+	}
+	end := strings.IndexFunc(code[offset:], visible)
+	return end < 0 || !strings.ContainsRune("'\"`", rune(code[offset+end]))
+}
+
+// callbackArgument requires the paginate argument itself to be a function,
+// not a call that merely contains one; parameter lists may hold defaults.
+func callbackArgument(argument string) bool {
+	start := callbackStart.FindStringSubmatchIndex(argument)
+	if start == nil {
+		return false
+	}
+	if start[2] >= 0 {
+		return true
+	}
+	open := start[1] - 1
+	end := matchingClose(argument, open)
+	return end < len(argument) && arrowAfter.MatchString(argument[end+1:])
+}
+
+// bindingNames drops property keys and default initializers from a
+// destructuring pattern so only the names it binds remain.
+func bindingNames(pattern string) string {
+	pattern = propertyKey.ReplaceAllString(stripComputedKeys(pattern), " ")
+	var names strings.Builder
+	depth, skipping := 0, false
+	for i := 0; i < len(pattern); i++ {
+		switch char := pattern[i]; {
+		case strings.IndexByte("([{", char) >= 0:
+			depth++
+		case strings.IndexByte(")]}", char) >= 0:
+			depth--
+		case char == ',' && depth <= 0:
+			skipping = false
+		case char == '=' && !skipping && i+1 < len(pattern) && pattern[i+1] != '=' && pattern[i+1] != '>':
+			skipping, depth = true, 0
+			continue
+		}
+		if !skipping {
+			names.WriteByte(pattern[i])
+		}
+	}
+	return names.String()
+}
+
+// stripComputedKeys blanks balanced [expr]: property keys; array patterns
+// are not followed by a colon and are kept.
+func stripComputedKeys(pattern string) string {
+	keys := []byte(pattern)
+	for i := 0; i < len(keys); i++ {
+		if keys[i] != '[' {
+			continue
+		}
+		end := matchingClose(pattern, i)
+		if end < len(pattern) && colonAfter.MatchString(pattern[end+1:]) {
+			for j := i; j <= end; j++ {
+				keys[j] = ' '
+			}
+			i = end
+		}
+	}
+	return string(keys)
+}
+
+// matchingClose returns the index of the bracket closing the one at open, or
+// the end of code when it is unbalanced.
+func matchingClose(code string, open int) int {
+	depth := 0
+	for i := open; i < len(code); i++ {
+		switch code[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth--; depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(code)
+}
+
 func TestReviewRuleScriptAPIPatterns(t *testing.T) {
 	lists, names := map[string]int{}, map[string]int{}
 	for name, data := range scriptSources(t) {
 		recordFindings(lists, name, string(data), unpaginatedCalls(string(data)))
 		recordFindings(names, name, string(data), repositoryComparisons(string(data)))
-		if mixedCaseSHAPattern.Match(data) {
+		if shaFinding(string(data)) {
 			t.Errorf("%s validates SHAs with a pattern that accepts uppercase hex; lowercase the input with toLowerCase() and validate with a lowercase-only pattern before comparing with GitHub SHAs", name)
 		}
 	}
@@ -139,6 +300,8 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 	}{
 		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/pulls', { state: 'open' });", true},
 		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/branches', params);", true},
+		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/branches/main');", false},
+		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/languages');", false},
 		{unpaginatedFinding, "await github.request(`GET /repos/${repo}/milestones?state=all`);", true},
 		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/commits/{ref}/status');", false},
 		{unpaginatedFinding, "await github.rest.checks.listForRef({ ref });", true},
@@ -148,6 +311,15 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		{unpaginatedFinding, "await github.request(\n  'GET /repos/{owner}/{repo}/pulls',\n  params);", true},
 		{unpaginatedFinding, "Promise.all([github.paginate(github.rest.issues.listForRepo, params), github.rest.pulls.list(params)]);", true},
 		{unpaginatedFinding, "await github.paginate(() => github.rest.pulls.list(params));", false},
+		{unpaginatedFinding, "await github.paginate(() => { return github.rest.pulls.list(params); });", false},
+		{unpaginatedFinding, "github.paginate(() => { return github.rest.issues.list(params); }); github.rest.pulls.list(params);", true},
+		{unpaginatedFinding, "github.paginate(github.rest.issues.listForRepo, {labels: await github.rest.issues.listLabelsOnRepo(params)});", true},
+		{unpaginatedFinding, "pages(() => github.rest.pulls.list(params));", true},
+		{unpaginatedFinding, "github.paginate(wrap(() => github.rest.pulls.list(params)), params);", true},
+		{unpaginatedFinding, "github.paginate(async (page) => github.rest.pulls.list(page));", false},
+		{unpaginatedFinding, "github.paginate((params = defaults()) =>\n  github.rest.pulls.list(params));", false},
+		{unpaginatedFinding, "github.paginate((defaults())(github.rest.pulls.list(params)));", true},
+		{unpaginatedFinding, "github.paginate(github.rest.pulls.list(params));", true},
 		{unpaginatedFinding, "// await github.request('GET /repos/{owner}/{repo}/pulls', params);", false},
 		{unpaginatedFinding, "Promise.all([github.paginate(github.rest.issues.listComments, params), consume(github.rest.pulls.list(params))]);", true},
 		{repositoryNameFinding, "// if (repo.full_name !== opts.repo) throw error;", false},
@@ -166,6 +338,32 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		{repositoryNameFinding, "if (repo.full_name !== opts.repo && foo.full_name.toLowerCase() && bar.toLowerCase()) return;", true},
 		{repositoryNameFinding, "if (repo.full_name.toLowerCase() !== opts.repo.toLowerCase()) throw error;", false},
 		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nfunction f() { const REPOSITORY = opts.repo; return pr.base.repo.full_name === REPOSITORY; }", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nfunction f(REPOSITORY) { return pr.base.repo.full_name === REPOSITORY; }", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nconst f = REPOSITORY => pr.base.repo.full_name === REPOSITORY;", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nfunction f() { const { REPOSITORY } = opts; return pr.base.repo.full_name === REPOSITORY; }", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\ntry {} catch (REPOSITORY) { if (pr.base.repo.full_name === REPOSITORY) return; }", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nfunction f({ repository = REPOSITORY }) { return pr.base.repo.full_name === REPOSITORY; }", false},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nfunction f({ repo: REPOSITORY }) { return pr.base.repo.full_name === REPOSITORY; }", true},
+		{repositoryNameFinding, "// const REPOSITORY = 'microsoft/waza';\nif (pr.base.repo.full_name === REPOSITORY) return;", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nfunction f() { function REPOSITORY() {} return repo.full_name === REPOSITORY; }", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nfunction f() { const { other = 0, REPOSITORY } = opts; return pr.base.repo.full_name === REPOSITORY; }", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\ntry {} catch ({ REPOSITORY }) { if (pr.base.repo.full_name === REPOSITORY) return; }", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nconst { data } = await get(REPOSITORY);\nif (pr.base.repo.full_name === REPOSITORY) return;", false},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nconst { repository = REPOSITORY } = opts;\nif (repo.full_name !== REPOSITORY) throw error;", false},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nconst { [keyFor(REPOSITORY, suffix)]: value } = opts;\nif (repo.full_name !== REPOSITORY) throw error;", false},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nfunction f() { const { items: [REPOSITORY, { [key]: value }] } = opts; return repo.full_name === REPOSITORY; }", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nconst { [key]: value, nested: { REPOSITORY } } = opts;\nif (repo.full_name !== REPOSITORY) throw error;", true},
+		{unpaginatedFinding, "if (ok) /rest.issues.listComments()/.test(text);", false},
+		{shaFinding, "// validate with /^[0-9a-fA-F]{40}$/\nconst ok = /^[0-9a-f]{40}$/.test(sha);", false},
+		{shaFinding, "/* [A-F0-9]{40} */ const ok = /^[0-9a-f]{40}$/.test(sha);", false},
+		{shaFinding, "const ok = /^[0-9a-fA-F]{40}$/.test(sha);", true},
+		{shaFinding, "const ok = new RegExp('^[0-9A-Fa-f]{40}$').test(sha);", true},
+		{shaFinding, "const ok = new RegExp(`^[0-9a-f]{40}$`, 'i').test(sha);", true},
+		{shaFinding, "const pattern = '[0-9A-F]{40}';", true},
+		{shaFinding, "const pattern = new RegExp(`^${prefix}[0-9A-F]{40}$`);", true},
+		{shaFinding, "const label = 'x' // avoid /^[0-9A-F]{40}$/", false},
+		{shaFinding, "const pattern = \"//[A-F]{40}\";", true},
+		{shaFinding, "const other = \"/* [A-F0-9]{40} */\";", true},
 		{unpaginatedFinding, "Promise.all([\n  github.paginate(github.rest.issues.listForRepo, params,\n    response => response.data.filter(item => item.title.includes('('))),\n  github.rest.pulls.list(params),\n]);", true},
 	} {
 		if got := tc.match(tc.line); got != tc.want {
