@@ -526,7 +526,7 @@ test('publish drops unknown annotations, sanitizes owners and only issues.create
   const priorWrites = process.env.WAZA_WATCHDOG_WRITES;
   setAgentOutput({ items: [{ type: 'publish_watchdog_report', annotations: JSON.stringify([
     { fingerprint: 'unknown', rank: 1, owner: 'shayne', note: 'ignore' },
-    { fingerprint: `run:.github/workflows/waza-planner.lock.yml:80:1:publisher-failed`, rank: 1, owner: 'squad:invented', note: '@all <b>safe</b> [text](https://bad) www.example.com \u202E' },
+    { fingerprint: `run:.github/workflows/waza-planner.lock.yml:80:1:publisher-failed`, rank: 1, owner: 'squad:virgil', note: '@all <b>safe</b> [text](https://bad) www.example.com \u202E' },
   ]) }] });
   process.env.WAZA_WATCHDOG_WRITES = 'true';
   await publish(f.github, { runId: 900 });
@@ -534,7 +534,7 @@ test('publish drops unknown annotations, sanitizes owners and only issues.create
   assert.equal(Object.keys(f.state.created[0]).sort().join(','), 'body,labels,owner,repo,title');
   assert(!f.state.created[0].body.includes('@all'));
   assert(f.state.created[0].body.includes('| 1 | unassigned | all safe text |'));
-  assert(!f.state.created[0].body.includes('squad:invented'));
+  assert(!f.state.created[0].body.includes('squad:virgil'));
   assert(!f.state.created[0].body.includes('www.example.com'));
   assert(!f.state.created[0].body.includes('\u202E'));
   assert.match(f.state.created[0].body, /waza-watchdog:v1 workflow=/);
