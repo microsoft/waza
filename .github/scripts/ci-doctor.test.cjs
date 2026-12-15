@@ -32,6 +32,11 @@ const {
   stepLogLineRange,
   listIssueBodies,
   verifiedCurrentHeadRaceAssociation,
+  encodePathSegment,
+  knownFlakesComplete,
+  patchIncomplete,
+  runnerOS,
+  unresolvedKnownFlakeRules,
 } = require('./ci-doctor.cjs');
 
 const repository = 'microsoft/waza';
@@ -463,6 +468,7 @@ test('bounded evidence preparation verifies the supplied manual candidate withou
     /"waza\.ci-doctor-evidence"/);
   assert.equal(summaries.length, 1);
   assert.match(summaries[0], /Publication allowed in mode: no \(summary only\)/);
+  assert.match(summaries[0], /branch: `[^`\n]*`;/, 'the branch renders as one closed code span');
 });
 
 test('failed-job evidence is explicit for mixed cancellation, cancellation-only and >20 failures', async t => {
@@ -521,6 +527,12 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
   assert.equal(mixed.evidence_complete, true);
   assert.equal(mixed.summary_only, false);
 
+  jobs = [failedJob(0), { ...cancelledJob, id: 901, conclusion: 'timed_out' }];
+  const timedOut = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
+  assert.equal(timedOut.unexamined_terminal_job_count, 1);
+  assert.equal(timedOut.evidence_complete, false, 'an uninventoried timed-out job withholds publication');
+  assert.equal(timedOut.summary_only, true);
+
   jobs = [cancelledJob];
   const cancelledOnly = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
   assert.equal(cancelledOnly.failed_job_count, 0);
@@ -570,7 +582,7 @@ test('admission rejection becomes persisted summary evidence instead of opening 
 
   const staleRun = defaultRun({
     event: 'pull_request',
-    head_branch: 'fix-ci',
+    head_branch: 'fix`ci@octocat',
     pull_requests: [{ number: 88, base: { sha: 'c'.repeat(40) }, head: { sha: headSha } }],
   });
   const staleSummaries = [];
@@ -638,6 +650,7 @@ test('admission rejection becomes persisted summary evidence instead of opening 
   assert.equal(staleEvidence.association.noteEligible, true);
   assert.match(staleEvidence.next_action, /merge the PR base branch/);
   assert.match(staleSummaries[0], /merge the PR base branch/);
+  assert.match(staleSummaries[0], /branch: `fix'ci@octocat`;/, 'an untrusted branch renders as one closed code span');
   assert.match(staleSummaries[0], /trusted output validation can target current same-repository PR #88/);
   const note = publicationDecision({
     admission: staleEvidence,
@@ -1450,6 +1463,24 @@ test('review regressions: diff, flake, fingerprint, infrastructure and admission
     validateRegressionCandidate(evidence, candidate('value_test.go:9: NovelFailure happened', 2)).fingerprint);
   assert.throws(() => validateRegressionCandidate(evidence,
     candidate('value_test.go:9: EarlierStepOnly', 2)), /failed step log evidence/);
+  assert.throws(() => validateRegressionCandidate(evidence,
+    candidate('before_concurrency_test.go:102', 2)), /known-flake signature/,
+  'a prefix of a known-flake log entry cannot become a novel failure key');
+  const repeated = structuredClone(evidence);
+  repeated.diff_files[0] = {
+    path: 'internal/value.go',
+    added_lines: [2, 3],
+    patch: '@@ -1,1 +1,3 @@\n old\n+return err\n+return err',
+  };
+  assert.notEqual(
+    validateRegressionCandidate(repeated, candidate('value_test.go:9: NovelFailure happened', 2)).fingerprint,
+    validateRegressionCandidate(repeated, candidate('value_test.go:9: NovelFailure happened', 3)).fingerprint,
+    'identical added lines at different occurrences have distinct fingerprints');
+  const packageOnly = structuredClone(evidence);
+  packageOnly.failed_jobs[0].log += '\n[3] FAIL github.com/microsoft/waza/internal/executioncheckpoint [build failed]';
+  assert.doesNotThrow(() => validateRegressionCandidate(packageOnly,
+    candidate('github.com/microsoft/waza/internal/executioncheckpoint [build failed]', 2)),
+  'sharing only the package with a known flake does not suppress a distinct failure');
   assert.throws(() => validateRegressionCandidate(evidence, candidate('happened', 2)), /too short/);
   assert.throws(() => validateRegressionCandidate({ ...evidence, known_flakes_complete: true },
     candidate('value_test.go:9: NovelFailure happened', 2)), /fully explained by verified known flakes/);
@@ -1741,6 +1772,37 @@ test('final review: credentials, omitted log windows and per-write PR rechecks f
     },
   }), /head or base changed/);
   assert.equal(writes.length, 1, 'a head change between writes aborts the remaining batch');
+});
+
+test('pre-review: flake completeness, candidate binding, redaction and diff evidence fail closed', () => {
+  assert.equal(runnerOS({ name: 'Windows compatibility tests', labels: ['ubuntu-latest'] }), 'linux',
+    'runner OS comes from labels, not the job name');
+
+  assert.doesNotMatch(redactLine('password="horse battery staple"'), /horse|battery|staple/);
+  assert.doesNotMatch(redactLine('see https://github.com/microsoft/waza/actions?auth=credentialsecret'),
+    /credentialsecret/);
+  assert.equal(patchIncomplete({ filename: 'big.go', additions: 10_000, deletions: 0 }), true,
+    'a changed file without a patch is incomplete diff evidence');
+  assert.equal(patchIncomplete({ filename: 'image.png', additions: 0, deletions: 0 }), false);
+  assert.equal(encodePathSegment('fix).go'), 'fix%29.go');
+
+  const dispatch = KNOWN_FLAKE_RULES.find(rule => rule.id === 'checkpoint-creator-dispatch');
+  const flakeLog = dispatch.logTokens.join('\n');
+  const windowsJob = extra => ({
+    id: 1, name: 'Execute Tests', labels: ['windows-latest'], conclusion: 'failure', ...extra,
+  });
+  const match = [{ ...dispatch, jobId: 1 }];
+  assert.equal(knownFlakesComplete([windowsJob({ log: flakeLog })], match), true);
+  assert.equal(knownFlakesComplete([windowsJob({
+    log: `${flakeLog}\nFAIL github.com/microsoft/waza/otherpkg [build failed]`,
+  })], match), false, 'an unrelated package failure is not explained by the flake');
+  assert.equal(knownFlakesComplete([windowsJob({
+    log: flakeLog,
+    failed_steps: [{ number: 3, name: 'Execute Tests' }, { number: 4, name: 'Upload receipts' }],
+  })], match), false, 'every failed step must be explained');
+
+  assert.deepEqual(unresolvedKnownFlakeRules([windowsJob({ log: flakeLog })], {}),
+    ['checkpoint-creator-dispatch'], 'a matching signature with an unverified reference is withheld');
 });
 
 test('manual and summary-only evidence independently produce no persistent output', async t => {

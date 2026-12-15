@@ -55,7 +55,7 @@ const SOURCE_ROUTES = Object.freeze({
     push: true,
   },
   '.github/workflows/squad-tools-ci.yml': {
-    name: 'Squad Tools CI',
+    name: 'Repository Tools CI',
     pr: true,
     push: true,
   },
@@ -265,7 +265,7 @@ function sourceId(eventName, eventRun, inputs) {
 }
 
 function runnerOS(job) {
-  const text = [job?.name, ...(job?.labels ?? [])].filter(Boolean).join(' ').toLowerCase();
+  const text = (job?.labels ?? []).filter(Boolean).join(' ').toLowerCase();
   if (/(^|[^a-z])windows([^a-z]|$)|windows-latest/.test(text)) return 'windows';
   if (/(^|[^a-z])(ubuntu|linux)([^a-z]|$)|ubuntu-latest/.test(text)) return 'linux';
   if (/(^|[^a-z])macos([^a-z]|$)|macos-latest/.test(text)) return 'macos';
@@ -346,14 +346,16 @@ function classifyKnownFlakes(failedJobs, references) {
   return classifyKnownFlakesFromReferences(failedJobs, knownReferenceEvidence(references));
 }
 
-function unresolvedKnownFlakeRules(failedJobs) {
+function unresolvedKnownFlakeRules(failedJobs, verifiedReferences = null) {
   const unresolved = [];
   for (const rule of KNOWN_FLAKE_RULES) {
     for (const job of failedJobs) {
       if (runnerOS(job) !== rule.os || job?.conclusion !== 'failure') continue;
       const [test, packageName, ...symptoms] = rule.logTokens;
-      if (containsToken(job.log, test) && containsToken(job.log, packageName) &&
-          !symptoms.every(token => containsToken(job.log, token)) &&
+      const signatureSeen = containsToken(job.log, test) && containsToken(job.log, packageName);
+      const symptomsSeen = symptoms.every(token => containsToken(job.log, token));
+      const referenceMissing = verifiedReferences !== null && !verifiedReferences[rule.id];
+      if (signatureSeen && (!symptomsSeen || referenceMissing) &&
           !unresolved.includes(rule.id)) {
         unresolved.push(rule.id);
       }
@@ -374,9 +376,21 @@ function knownFlakesComplete(failedJobs, matches) {
   return failedJobs.every(job => {
     const jobMatches = matches.filter(match => String(match.jobId) === String(job.id));
     if (jobMatches.length === 0) return false;
-    return failureSignatures(job.log).every(signature =>
-      jobMatches.some(match => match.test === signature || match.test.startsWith(`${signature}/`)));
+    if (Array.isArray(job.failed_steps) && job.failed_steps.length > 1) return false;
+    const packages = new Set(jobMatches.map(match => `github.com/microsoft/waza/${match.package}`));
+    const log = String(job.log ?? '');
+    return !UNEXPLAINED_FAILURE_MARKER.test(log) &&
+      failedPackages(log).every(packageName => packages.has(packageName)) &&
+      failureSignatures(log).every(signature =>
+        jobMatches.some(match => match.test === signature || match.test.startsWith(`${signature}/`)));
   });
+}
+
+const UNEXPLAINED_FAILURE_MARKER = /\[build failed\]|\[setup failed\]|\bpanic:/;
+
+function failedPackages(log) {
+  return [...String(log ?? '').matchAll(/(?:^|\s)FAIL\s+(github\.com\/microsoft\/waza(?:\/[^\s]*)?)/gm)]
+    .map(match => match[1]);
 }
 
 function hasSummaryOnlyEvidence(failedJobs) {
@@ -659,7 +673,9 @@ function redactLine(line) {
   return String(line)
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[private-key-redacted]')
     .replace(/https?:\/\/(?!github\.com\/microsoft\/waza(?:\/|\s|$))[^\s"'<>]+/gi, '[external-url-redacted]')
+    .replace(/(https?:\/\/github\.com\/microsoft\/waza[^\s?#"'<>]*)[?#][^\s"'<>]*/gi, '$1')
     .replace(/([?&](?:sig|signature|token|access_token|code|se|sv|sp)=)[^&\s"'<>]+/gi, '$1[redacted]')
+    .replace(/((?:token|secret|password|passwd|pwd|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|connection[_-]?string)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*')/gi, '$1"[redacted]"')
     .replace(/\b(authorization\s*["']?\s*[=:]\s*["']?)(?:bearer|basic|token|digest)\s+[^\s,;"']+/gi, '$1[redacted]')
     .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '$1 [redacted]')
     .replace(/((?:token|secret|password|passwd|pwd|authorization|bearer|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|private[_-]?key|accountkey|sharedaccesskey|sharedaccesssignature|connection[_-]?string)["']?\s*[=:]\s*["']?)[^\s,;"']+/gi, '$1[redacted]')
@@ -728,6 +744,12 @@ function boundDiffFiles(files) {
   }).filter(file => file.path);
 }
 
+function patchIncomplete(file) {
+  const changed = Number(file?.additions ?? 0) + Number(file?.deletions ?? 0) > 0;
+  if (changed && typeof file?.patch !== 'string') return true;
+  return Buffer.byteLength(redactPatch(file?.patch ?? ''), 'utf8') > MAX_DIFF_BYTES_PER_FILE;
+}
+
 async function readDiffEvidence(github, admission) {
   try {
     if (!admission?.association?.publishable || admission.manual) {
@@ -744,8 +766,7 @@ async function readDiffEvidence(github, admission) {
         basehead: `${baseSha}...${headSha}`,
       });
       const files = response.data.files ?? [];
-      const truncated = files.slice(0, MAX_DIFF_FILES)
-        .filter(file => Buffer.byteLength(redactPatch(file?.patch ?? ''), 'utf8') > MAX_DIFF_BYTES_PER_FILE).length;
+      const truncated = files.slice(0, MAX_DIFF_FILES).filter(patchIncomplete).length;
       return {
         files: boundDiffFiles(files),
         complete: files.length <= MAX_DIFF_FILES && truncated === 0,
@@ -762,8 +783,7 @@ async function readDiffEvidence(github, admission) {
     requireCondition(response.data.sha === admission.source.headSha,
       'diff commit SHA differs from the admitted source head');
     const files = response.data.files ?? [];
-    const truncated = files.slice(0, MAX_DIFF_FILES)
-      .filter(file => Buffer.byteLength(redactPatch(file?.patch ?? ''), 'utf8') > MAX_DIFF_BYTES_PER_FILE).length;
+    const truncated = files.slice(0, MAX_DIFF_FILES).filter(patchIncomplete).length;
     return {
       files: boundDiffFiles(files),
       complete: files.length <= MAX_DIFF_FILES && truncated === 0,
@@ -798,7 +818,9 @@ async function writeEvidence(context, evidence, outputDirectory) {
     '',
     source.runUrl ? `- Source: [run ${source.runId}](${source.runUrl})` : '- Source: unavailable',
     route.name ? `- Route: ${route.name} via ${route.path}` : '- Route: rejected',
-    source.event ? `- Event: ${source.event}; branch: \`${source.branch ?? ''}\`; attempt: ${source.attempt ?? ''}` : '',
+    source.event
+      ? `- Event: ${codeSpan(source.event)}; branch: ${codeSpan(source.branch)}; attempt: ${source.attempt ?? ''}`
+      : '',
     source.headSha ? `- Head: \`${source.headSha}\`` : '',
     `- Association: ${association.kind ?? 'none'}`,
     `- Failed jobs: ${evidence.failed_job_count ?? 0} observed; ` +
@@ -807,7 +829,7 @@ async function writeEvidence(context, evidence, outputDirectory) {
     `- Cancelled jobs: ${evidence.cancelled_job_count ?? 0}`,
     `- Evidence complete: ${evidence.evidence_complete === true}`,
     `- Exact known flakes: ${evidence.known_flakes?.length ?? 0}`,
-    evidence.rejection ? `- Admission: rejected as summary-only evidence (${evidence.rejection})` : '',
+    evidence.rejection ? `- Admission: rejected as summary-only evidence (${codeSpan(evidence.rejection, 400)})` : '',
     staleAssociation
       ? '- Next action: refresh or merge the PR base branch into the current PR head, then rerun the required validation.'
       : '',
@@ -1001,8 +1023,9 @@ async function prepareEvidence(
     requireCondition(jobsResponse.every(job =>
       job.run_attempt === undefined || Number(job.run_attempt) === admission.source.attempt),
     'job inventory differs from the admitted source attempt');
-    const cancelled = jobsResponse.filter(job =>
-      ['cancelled', 'timed_out', 'action_required'].includes(String(job.conclusion ?? '')));
+    const cancelled = jobsResponse.filter(job => String(job.conclusion ?? '') === 'cancelled');
+    const unexamined = jobsResponse.filter(job =>
+      ['timed_out', 'action_required'].includes(String(job.conclusion ?? '')));
     const allFailed = jobsResponse.filter(job => job.conclusion === 'failure');
     const failed = allFailed
     .slice(0, MAX_FAILED_JOBS)
@@ -1053,10 +1076,9 @@ async function prepareEvidence(
     const verifiedReferences = knownReferenceEvidence(references);
     const knownFlakes = classifyKnownFlakesFromReferences(failed, verifiedReferences);
     const knownFlakeCoverage = knownFlakesComplete(failed, knownFlakes);
-    const unresolvedKnownFlakes = unresolvedKnownFlakeRules(failed);
+    const unresolvedKnownFlakes = unresolvedKnownFlakeRules(failed, verifiedReferences);
     const summaryMarkers = hasSummaryOnlyEvidence(failed);
-    const mergeRace = failed.some(job =>
-      String(job.log ?? '').includes('Merge parents do not match event base and head'));
+    const mergeRace = failed.some(job => failedStepLog(job).includes(MERGE_RACE_MARKER));
     if (mergeRace &&
         admission.association?.kind === 'same-repository-pr' &&
         admission.association.publishable === true) {
@@ -1074,7 +1096,7 @@ async function prepareEvidence(
     const failedJobsOmitted = allFailed.length - failed.length;
     const incompleteLogs = failed.some(job => job.log_evidence_complete !== true);
     const summaryOnly = request.manual || summaryMarkers || hasInfrastructureEvidence(failed) ||
-      failed.length === 0 || failedJobsOmitted > 0 || incompleteLogs ||
+      failed.length === 0 || failedJobsOmitted > 0 || incompleteLogs || unexamined.length > 0 ||
       Boolean(references.unavailable) || unresolvedKnownFlakes.length > 0;
     const diff = await readDiffEvidence(github, admission);
     const source = {
@@ -1092,6 +1114,7 @@ async function prepareEvidence(
       failed_jobs_omitted: failedJobsOmitted,
       failed_job_limit: MAX_FAILED_JOBS,
       cancelled_job_count: cancelled.length,
+      unexamined_terminal_job_count: unexamined.length,
       known_flakes: knownFlakes,
       known_flake_reference_evidence: verifiedReferences,
       known_flakes_complete: knownFlakeCoverage,
@@ -1103,7 +1126,7 @@ async function prepareEvidence(
       diff_evidence_unavailable: diff.unavailable,
       summary_only: summaryOnly,
       evidence_complete: failed.length > 0 && failedJobsOmitted === 0 && !incompleteLogs &&
-        !Boolean(references.unavailable),
+        unexamined.length === 0 && !Boolean(references.unavailable),
       dedup: {
         required: true,
         state: summaryOnly ? 'withheld' : 'trusted-boundary-pending',
@@ -1182,8 +1205,18 @@ function validateEvidenceBinding(evidence, context, workflowSha) {
   }
 }
 
+async function paginateBounded(github, method, parameters) {
+  let count = 0;
+  return github.paginate(method, parameters, (response, done) => {
+    count += response.data.length;
+    if (count > MAX_DEDUP_ITEMS) done();
+    return response.data;
+  });
+}
+
 async function listComments(github, itemNumber) {
-  const comments = await github.paginate(
+  const comments = await paginateBounded(
+    github,
     github.rest.issues.listComments,
     { owner: 'microsoft', repo: 'waza', issue_number: itemNumber, per_page: 100 },
   );
@@ -1193,7 +1226,7 @@ async function listComments(github, itemNumber) {
 }
 
 async function listIssueBodies(github) {
-  const issues = await github.paginate(github.rest.issues.listForRepo, {
+  const issues = await paginateBounded(github, github.rest.issues.listForRepo, {
     owner: 'microsoft',
     repo: 'waza',
     state: 'all',
@@ -1323,16 +1356,24 @@ function validateRegressionCandidate(evidence, candidate) {
   requireCondition(Number.isSafeInteger(range?.first) && Number.isSafeInteger(range?.last) &&
       range.first > 0 && range.last >= range.first,
   'diagnostic candidate step has no verified log line range');
-  requireCondition(String(job.log ?? '').split('\n').some(entry => {
+  const flakeTokens = evidence.known_flakes
+    .filter(match => String(match.jobId) === String(job.id))
+    .flatMap(match => [match.logTokens[0], ...match.logTokens.slice(2)]);
+  const keyLines = String(job.log ?? '').split('\n').filter(entry => {
     const numbered = /^\[(\d+)\] (.*)$/.exec(entry);
     return Boolean(numbered) && Number(numbered[1]) >= range.first &&
       Number(numbered[1]) <= range.last && numbered[2].includes(failureKey);
-  }), 'diagnostic candidate failure key is absent from the failed step log evidence');
-  requireCondition(!evidence.known_flakes.some(match =>
-    String(match.jobId) === String(job.id) &&
-      (failureKey.includes(match.test) ||
-        match.logTokens.some(token => failureKey.includes(token) || token.includes(failureKey)))),
-  'diagnostic candidate duplicates a verified known-flake signature');
+  });
+  requireCondition(keyLines.length > 0,
+    'diagnostic candidate failure key is absent from the failed step log evidence');
+  requireCondition(keyLines.some(entry => !flakeTokens.some(token => entry.includes(token))),
+    'diagnostic candidate duplicates a verified known-flake signature');
+  requireCondition(!evidence.known_flakes.some(match => {
+    if (String(match.jobId) !== String(job.id)) return false;
+    const [testToken, , ...symptoms] = match.logTokens;
+    return failureKey.includes(match.test) ||
+      [testToken, ...symptoms].some(token => failureKey.includes(token) || token.includes(failureKey));
+  }), 'diagnostic candidate duplicates a verified known-flake signature');
   requireCondition(evidence.diff_evidence_complete === true && Array.isArray(evidence.diff_files),
     'diff evidence is incomplete for a regression candidate');
   const link = candidate.diff;
@@ -1341,8 +1382,11 @@ function validateRegressionCandidate(evidence, candidate) {
       Number.isSafeInteger(link?.line) && link.line > 0 &&
       diffFile.added_lines.includes(link.line),
   'diagnostic candidate does not identify an exact changed line');
-  const changedLine = patchAddedEntries(diffFile.patch).find(entry => entry.line === link.line);
+  const addedEntries = patchAddedEntries(diffFile.patch);
+  const changedLine = addedEntries.find(entry => entry.line === link.line);
   requireCondition(Boolean(changedLine), 'diagnostic candidate changed line is absent from the bounded patch');
+  const occurrence = addedEntries.filter(entry =>
+    entry.line < link.line && entry.text.trim() === changedLine.text.trim()).length;
   const fingerprintValue = fingerprint(JSON.stringify({
     workflow: evidence.route.path,
     job: job.name,
@@ -1350,6 +1394,7 @@ function validateRegressionCandidate(evidence, candidate) {
     failure: failureKey,
     path: link.path,
     changed_line: fingerprint(changedLine.text.trim()),
+    occurrence,
   }));
   return { candidate, job, step, link, failureKey, fingerprint: fingerprintValue };
 }
@@ -1357,6 +1402,11 @@ function validateRegressionCandidate(evidence, candidate) {
 function singleLine(value, maximumLength) {
   const text = String(value ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
   return text.length > maximumLength ? `${text.slice(0, maximumLength - 1)}…` : text;
+}
+
+function encodePathSegment(segment) {
+  return encodeURIComponent(segment).replace(/[()]/g, character =>
+    `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
 function codeSpan(value, maximumLength = 200) {
@@ -1372,7 +1422,7 @@ function regressionBody(evidence, validated) {
   const source = evidence.source;
   const { job, step, link, failureKey, fingerprint: fingerprintValue } = validated;
   const diffUrl = `https://github.com/${REPOSITORY}/blob/${source.headSha}/${
-    link.path.split('/').map(encodeURIComponent).join('/')
+    link.path.split('/').map(encodePathSegment).join('/')
   }#L${link.line}`;
   const runMarker = marker(source.runId, source.attempt, source.headSha, fingerprintValue);
   return {
@@ -1704,6 +1754,8 @@ module.exports = {
   hasVerifiedRaceNote,
   knownReferenceEvidence,
   knownFlakesComplete,
+  encodePathSegment,
+  patchIncomplete,
   marker,
   patchAddedLines,
   publicationDecision,

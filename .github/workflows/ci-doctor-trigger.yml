@@ -9,7 +9,7 @@ on:
       - Docker Build and Verify
       - Evidence judge runtime isolation
       - Offline Grader Assurance
-      - Squad Tools CI
+      - Repository Tools CI
     types: [completed]
 
 permissions: {}

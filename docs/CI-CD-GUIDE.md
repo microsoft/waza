@@ -323,7 +323,7 @@ workflow. Deterministic admission then validates the authoritative source run
 and limits publication to verified same-repository PR runs or pushes on `main`.
 The routes are `Go Build and Test`, `Site Build`,
 `Dashboard Build and Test`, `Docker Build and Verify`, `Evidence judge runtime
-isolation`, `Offline Grader Assurance`, and `Squad Tools CI`.
+isolation`, `Offline Grader Assurance`, and `Repository Tools CI`.
 
 Trusted tooling checks out the immutable `github.workflow_sha`. The model can
 submit at most eight structured proposals to the compiler-supported
