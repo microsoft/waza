@@ -200,8 +200,11 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    2 to 8 ordered stack layers of at most 400 lines each, each independently
    reviewable and passing CI; the safe job records the order on the issue.
    Work that needs more than 8 layers or cannot be split is not ready:
-   propose `not-ready` without `size` and say in `evidence` that the issue
-   must be split.
+   propose `not-ready` with `size: {"lines": N, "deferred": true}` and say
+   in `evidence` that the issue must be split. This also applies to a
+   workflow gating issue: it is scheduled, but not marked `agent:ready`
+   until its scope is split. The `size:large` PR marker is for an explicitly
+   justified PR exception, not for admitting unsplittable planner work.
 4. Propose `release:ready` on a release tracker only when its milestone has
    implementation issues, all are ready, and scope was unchanged. Any open
    member without `agent:ready`, including a release prerequisite such as
@@ -267,8 +270,11 @@ JSON string in its `proposal` argument (the input is capped at 10,240 bytes):
   Layers count against the byte budget: a full
   sweep fits at most two 8-layer stacks, so leave any further large ready
   candidates unchanged in `keep` and name them in `summary` as needing a
-  focused pass (a maintainer dispatches `issue_number`). An optional `size` with the same rules on other proposals updates
-  the recorded stack plan. An optional `blocked_on` array names the open issues an
+  focused pass (a maintainer dispatches `issue_number`). On a `not-ready`
+  proposal, `size: {"lines": N, "deferred": true}` is valid only for N over
+  400 without layers; it supersedes any previous stack comment. An optional
+  `size` with the same rules on other proposals updates the recorded stack
+  plan. An optional `blocked_on` array names the open issues an
   `agent:blocked` issue waits on. An optional `author_response` is the comment ID of a verified
   answer from the issue author to the intake question. Never claim a closed
   dependency has been satisfied without

@@ -906,6 +906,17 @@ test('ready proposals are sized, and work over 400 lines is planned as one recor
   const unsplittable = fake({ issues: [issue(45, readyTags)], repoLabels: plannerLabels() });
   await planRelease(unsplittable.github, run, fullPlan([{ ...keep(45), readiness: 'not-ready', evidence: 'Must be split first.' }]), true);
   assert(!unsplittable.writes.some(([verb]) => /comment/.test(verb)));
+  const deferred = { ...keep(45), readiness: 'not-ready', evidence: 'More than eight reviewable layers.', size: { lines: 4000, deferred: true } };
+  await planRelease(unsplittable.github, run, fullPlan([deferred]), true);
+  assert.match(unsplittable.writes.find(([verb]) => verb === 'comment')[1].body, /Stack plan superseded.*about 4000 changed lines/);
+  for (const invalid of [
+    { ...deferred, readiness: 'ready', acceptance: 'Works.', dependencies: [] },
+    { ...deferred, readiness: 'keep' },
+    { ...deferred, size: { lines: 400, deferred: true } },
+    { ...deferred, size: { lines: 4000, deferred: true, layers } },
+  ]) {
+    await assert.rejects(planRelease(unsplittable.github, run, fullPlan([invalid]), true), /defer/);
+  }
   const control = fake({ issues: [issue(46, readyTags)], repoLabels: plannerLabels() });
   await assert.rejects(planRelease(control.github, run, fullPlan([ready({ lines: 550, layers: [layers[0],
     { title: 'Prompt\u2028## Injected heading', lines: 250 }] })].map(item => ({ ...item, number: 46 })), { releases }), true), /one-line title/);
@@ -980,6 +991,25 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   assert.match(f.issues.find(i => i.title === 'Release v0.42.6').body, /### Workflow gating issues\n- #1267 \(go-fan\)/);
   assert.match(out, /Applied Waza planning batch/);
   assert.match(out, /### Workflow gating issues\n- #1267 \(go-fan\)\n- #1270 \(functional-pragmatist\)/);
+  const deferredGating = setup();
+  await planRelease(deferredGating.github, run, fullPlan([
+    { ...keep(1267), readiness: 'not-ready', evidence: 'Over eight layers; split scope first.',
+      size: { lines: 4000, deferred: true } },
+  ], { keep: [1270, 1300], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  const deferredIssue = deferredGating.issues.find(i => i.number === 1267);
+  assert.equal(deferredIssue.milestone?.title, 'v0.42.6', 'gating issue still gets scheduled');
+  assert(!deferredIssue.labels.some(label => label.name === 'agent:ready'), 'unsplittable gating issue is not auto-ready');
+  assert.match(deferredGating.writes.find(([verb, data]) => verb === 'comment' && data.issue_number === 1267)[1].body,
+    /Stack plan superseded.*about 4000 changed lines/);
+  const startedGating = setup();
+  const started = startedGating.issues.find(i => i.number === 1267);
+  started.assignees = [{ login: 'linus' }];
+  started.labels.push({ name: 'agent:ready' });
+  await planRelease(startedGating.github, run, fullPlan([
+    { ...keep(1267), readiness: 'not-ready', evidence: 'Over eight layers; split scope first.',
+      size: { lines: 4000, deferred: true } },
+  ], { keep: [1270, 1300], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  assert(!started.labels.some(label => label.name === 'agent:ready'), 'explicit size deferral removes stale readiness even after work started');
   const disputed = setup();
   await planRelease(disputed.github, run, fullPlan([], { keep: [1267, 1300], releases: [{ version: 'v0.42.6', summary: 'Patch.' }], closures: [{ number: 1270, evidence: 'Finding disputed.' }] }), true);
   const held = disputed.issues.find(i => i.number === 1270);
