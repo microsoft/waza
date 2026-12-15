@@ -365,7 +365,8 @@ function sizeProblem(size, ready) {
   if (!Array.isArray(layers) || layers.length < 2 || layers.length > MAX_STACK_LAYERS) {
     return `changes over ${PR_SIZE_LIMIT} lines need 2 to ${MAX_STACK_LAYERS} stack layers`;
   }
-  if (layers.some(layer => typeof layer?.title !== 'string' || /\n/.test(layer.title) || !positive(layer.lines) || layer.lines > PR_SIZE_LIMIT)) {
+  if (layers.some(layer => typeof layer?.title !== 'string' || /[\r\n\u2028\u2029]/.test(layer.title) ||
+      !positive(layer.lines) || layer.lines > PR_SIZE_LIMIT)) {
     return `each stack layer needs a one-line title and at most ${PR_SIZE_LIMIT} lines`;
   }
   if (layers.reduce((sum, layer) => sum + layer.lines, 0) < size.lines) return 'stack layers must cover the size estimate';
@@ -407,7 +408,7 @@ function validatePlan(plan, focus) {
     if (item.release !== null || item.priority !== null) bodyText(item.evidence, 1500);
     if (item.readiness === 'ready' && !Array.isArray(item.dependencies)) throw new Error('Missing dependency inventory.');
     if (item.readiness === 'ready') bodyText(item.acceptance, 1500);
-    item.size?.layers?.forEach(layer => bodyText(layer.title, 120));
+    item.size?.layers?.forEach(layer => bodyText(layer.title, 60));
     if ((item.release !== null || item.priority !== null) && item.verified !== true) {
       throw new Error(`Scope or priority change for #${item.number} lacks verified evidence.`);
     }
@@ -722,8 +723,9 @@ async function planRelease(github, context, proposal, enabled) {
       readinessFailed.add(item.number);
       if (!started) next = next.filter(l => l !== 'agent:ready');
     }
-    await setLabels(issue, next);
+    // The layer order is on the issue before it can become agent:ready.
     if (item.size) await recordStackPlan(github, context, item.number, item.size);
+    await setLabels(issue, next);
   }
   for (const brief of plan.briefs) {
     const { data: issue } = await api.get({ ...REPO, issue_number: brief.number });

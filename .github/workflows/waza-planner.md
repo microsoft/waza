@@ -194,10 +194,16 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    propose removal only if no assignee or linked PR exists; otherwise flag
    it for review without proposing removal.
    Size each `ready` proposal at design time: estimate its changed lines
-   (additions plus deletions, excluding generated files, lockfiles,
-   golden/fixture data and gh-aw `.lock.yml`). Over 400 lines, split it into
+   (additions plus deletions) as the `PR size` check counts them. It
+   excludes only gh-aw `*.lock.yml`, dependency lockfiles, `web/dist/`,
+   `*.golden`, and non-code files under `testdata/`, `fixtures/` or
+   `golden/`; other generated output and fixture-directory code count.
+   Over 400 lines, split it into
    2 to 8 ordered stack layers of at most 400 lines each, each independently
    reviewable and passing CI; the safe job records the order on the issue.
+   Work that needs more than 8 layers or cannot be split is not ready:
+   propose `not-ready` without `size` and say in `evidence` that the issue
+   must be split.
 4. Propose `release:ready` on a release tracker only when its milestone has
    implementation issues, all are ready, and scope was unchanged. Any open
    member without `agent:ready`, including a release prerequisite such as
@@ -253,10 +259,15 @@ JSON string in its `proposal` argument (the input is capped at 10,240 bytes):
   only if `linked_prs` is an empty list and no pull request references the
   issue), `evidence` (text), and for `ready` an
   `acceptance` text, `dependencies` array of issue numbers (empty only
-  when none) and `size`: `{"lines": N}` with the estimated changed lines,
-  plus for N over 400 a `layers` array in landing order of
-  `{"title", "lines"}` (one-line title up to 120 characters, at most 400
-  lines each, covering N). An optional `size` on other proposals updates
+  when none) and a `size` object. `size.lines` is the positive integer
+  estimate N. For N over 400, `size.layers` is required: 2 to 8 objects in
+  landing order, each with a one-line `title` of at most 60 characters and
+  a positive integer `lines` of at most 400, with the layer lines summing to
+  at least N. For N of 400 or less, omit `size.layers`. Example:
+  `{"lines": 650, "layers": [{"title": "Validator and tests", "lines": 350}, {"title": "Prompt and docs", "lines": 300}]}`.
+  Layers count against the byte budget: a full
+  sweep fits at most two 8-layer stacks, so plan further large issues in
+  focused passes. An optional `size` with the same rules on other proposals updates
   the recorded stack plan. An optional `blocked_on` array names the open issues an
   `agent:blocked` issue waits on. An optional `author_response` is the comment ID of a verified
   answer from the issue author to the intake question. Never claim a closed
