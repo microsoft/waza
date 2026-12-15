@@ -27,7 +27,7 @@ var (
 	colonAfter                = regexp.MustCompile(`^\s*:`)
 	// bindingPattern opens a destructured declaration or catch parameter.
 	bindingPattern      = regexp.MustCompile(`\b(?:(?:const|let|var)\s*|catch\s*\(\s*)[{\[]`)
-	mixedCaseSHAPattern = regexp.MustCompile(`\[[^\]\n]*(?:[A-Z]|\\w)[^\]\n]*\]\{40\}|\\w\{40\}|\[[^\]\n]*\]\{40\}[^/\n]*/[a-z]*i|RegExp\([^)\n]*\{40\}[^)\n]*,\s*['"` + "`" + `][a-z]*i`)
+	mixedCaseSHAPattern = regexp.MustCompile(`\[[^\]\n]*(?:[A-Z]|\\w)[^\]\n]*\]\{40\}|\\w\{40\}|\[[^\]\n]*\]\{40\}[^/\n]*/[a-z]*i|RegExp\(` + shaArgument + `,\s*['"` + "`" + `][a-z]*i`)
 
 	// waza-planning.cjs: one run's approvals and deliberate 30-release and
 	// 60-commit samples. pr-feedback-reflection.cjs fails closed on a case
@@ -203,6 +203,28 @@ func bindings(code, name string, declarations int) bool {
 func shaFinding(source string) bool {
 	return len(shaPatterns(source)) > 0
 }
+
+// quoted matches a string literal delimited by quote, which may span lines and
+// contain parentheses, commas or escapes; with sha set it must contain {40}.
+func quoted(quote string, sha bool) string {
+	text := `(?:[^` + quote + `\\]|\\.)*`
+	if sha {
+		return quote + text + `\{40\}` + text + quote
+	}
+	return quote + text + quote
+}
+
+// shaArgument matches a RegExp pattern argument containing a {40} quantifier,
+// including concatenations and balanced calls, up to the comma that separates
+// the flags; an unbalanced ) ends the constructor, so outer arguments cannot
+// supply flags.
+var shaArgument = func() string {
+	literal := func(sha bool) string {
+		return quoted(`'`, sha) + `|` + quoted(`"`, sha) + `|` + quoted("`", sha)
+	}
+	part := `(?:` + literal(false) + `|\((?:` + literal(false) + "|[^()'\"`])*\\)|[^(),;'\"`])*"
+	return part + `(?:\{40\}|` + literal(true) + `)` + part
+}()
 
 // shaPatterns returns mixed-case SHA pattern offsets outside comments. String
 // text still counts because it commonly reaches a RegExp constructor.
@@ -410,6 +432,10 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		"/^[0-9a-f]{40}$/i": true, "/^[A-Z0-9a-z]{40}$/": true, "/^\\w{40}$/": true,
 		"new RegExp('^[0-9a-f]{40}$', 'i')": true, "new RegExp('^[0-9a-f]{40}$', 'g')": false,
 		"new RegExp('^[0-9a-f]{40}$', 'im')": true, "new RegExp('^[0-9a-f]{40}$', 'gi')": true, "new RegExp('^[0-9a-f]{40}$', 'iu')": true,
+		"new RegExp('^([0-9a-f]{40})$', 'i')": true, "new RegExp(\n  '^([0-9a-f]{40})$',\n  'i',\n)": true, "new RegExp(\"^(?:\\\\(x\\\\))?[0-9a-f]{40}$\", `i`)": true,
+		"new RegExp('^([0-9a-f]{40})$', 'g')": false, "new RegExp('^([0-9a-f]{40})$')": false, "new RegExp('(x)', 'i'); const n = '{40}'": false,
+		"new RegExp('^[0-9a-f]{40}' + '$', 'i')": true, "new RegExp(prefix + '[0-9a-f]{40}', 'i')": true, "new RegExp('(x)' + '{40}'.length, 'g')": false,
+		"assert.match(\n  sha,\n  new RegExp('^[0-9a-f]{40}$'),\n  'invalid SHA'\n);": false, "new RegExp(String(prefix) + '[0-9a-f]{40}', 'i')": true,
 		"/^[0-9a-f]{40}$/": false, "/^[a-f0-9]{40}$/": false,
 	} {
 		if got := mixedCaseSHAPattern.MatchString(pattern); got != want {
