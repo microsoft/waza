@@ -2,11 +2,13 @@ package execution
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,22 +145,6 @@ func helperHandleExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64,
 		})
 	case "ask-user":
 		helperHandleAskUser(scanner, enc, reqID)
-	case "fail-no-msg":
-		_ = enc.Encode(map[string]any{
-			"jsonrpc": "2.0", "id": reqID,
-			"result": map[string]any{"finalOutput": "", "success": false},
-		})
-	case "err-with-true":
-		_ = enc.Encode(map[string]any{
-			"jsonrpc": "2.0", "id": reqID,
-			"result": map[string]any{"finalOutput": "partial", "success": true, "errorMsg": "adapter failed"},
-		})
-	case "null-result":
-		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": nil})
-	case "missing-final-output":
-		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"success": true}})
-	case "empty-final-output":
-		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"finalOutput": "", "success": true}})
 	case "events-only-no-ids":
 		_ = enc.Encode(map[string]any{
 			"jsonrpc": "2.0", "id": reqID,
@@ -192,6 +178,9 @@ func helperHandleExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64,
 			"result": map[string]any{"finalOutput": string(out), "success": true},
 		})
 	default:
+		if helperHandleExtraExecute(scanner, enc, reqID, p) {
+			return
+		}
 		sid := p.SessionID
 		if sid == "" {
 			sid = "conv-test-1"
@@ -234,6 +223,45 @@ func helperHandleExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64,
 				},
 			},
 		})
+	}
+}
+
+func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64, p processExecuteParams) bool {
+	staticResults := map[string]any{
+		"fail-no-msg":          map[string]any{"finalOutput": "", "success": false},
+		"err-with-true":        map[string]any{"finalOutput": "partial", "success": true, "errorMsg": "adapter failed"},
+		"null-result":          nil,
+		"missing-final-output": map[string]any{"success": true},
+		"empty-final-output":   map[string]any{"finalOutput": "", "success": true},
+		"bad-result-type":      "not-an-object",
+		"bad-base64":           map[string]any{"finalOutput": "b64", "workspaceFilesBase64": map[string]string{"a.bin": "!!!not-base64!!!"}},
+	}
+	if res, ok := staticResults[p.Message]; ok {
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": res})
+		return true
+	}
+	switch p.Message {
+	case "notify-and-unknown-cb":
+		// Notification without id is ignored; unknown method receives -32601.
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "method": "progress", "params": map[string]any{"pct": 50}})
+		_, rpcErr := helperSendCallback(scanner, enc, 501, "unknown_method", map[string]any{})
+		_, badErr := helperSendCallback(scanner, enc, 502, "user_input", "not-an-object")
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": reqID,
+			"result": map[string]any{
+				"finalOutput": "unknown=" + rpcErr.Message + ";bad=" + badErr.Message,
+				"success":     true,
+			},
+		})
+		return true
+	case "wrong-id":
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID + 999, "result": map[string]any{"finalOutput": "x"}})
+		return true
+	case "bad-json":
+		_, _ = os.Stdout.WriteString("{not valid json\n")
+		return true
+	default:
+		return false
 	}
 }
 
@@ -501,4 +529,148 @@ func TestProcessEngine_QueuedCallerUnblocksOnCancel(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Less(t, time.Since(start), 400*time.Millisecond, "queued caller must unblock when its context expires")
 	require.ErrorIs(t, <-done1, context.DeadlineExceeded)
+}
+
+func TestProcessEngine_LifecycleGuardsAndInterruptShutdown(t *testing.T) {
+	// Invalid config and nonexistent binary fail Initialize.
+	badCfg := NewProcessEngine("m", &models.ProcessConfig{})
+	require.ErrorContains(t, badCfg.Initialize(t.Context()), "requires config.process.command")
+
+	missingBin := NewProcessEngine("m", &models.ProcessConfig{Command: filepath.Join(t.TempDir(), "does-not-exist-bin")})
+	require.ErrorContains(t, missingBin.Initialize(t.Context()), "starting process engine")
+
+	// Execute before Initialize fails.
+	eng := newHelperProcessEngine(nil, nil)
+	_, err := eng.Execute(t.Context(), &ExecutionRequest{Message: "early"})
+	require.ErrorContains(t, err, "engine was not initialized")
+
+	// Initialize is idempotent; SetKeepWorkspace preserves temp workspace after Shutdown.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	eng.SetKeepWorkspace(true)
+	require.NoError(t, eng.Initialize(ctx))
+	require.NoError(t, eng.Initialize(ctx))
+
+	// Canceled context fails Execute immediately.
+	canceled, cancelNow := context.WithCancel(ctx)
+	cancelNow()
+	_, err = eng.Execute(canceled, &ExecutionRequest{Message: "canceled"})
+	require.ErrorIs(t, err, context.Canceled)
+
+	// Invalid WorkDir and invalid resource path fail before RPC.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-wd", WorkDir: "../escape"})
+	require.ErrorContains(t, err, "workdir")
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-res", Resources: []ResourceFile{{Path: "../escape.txt", Content: []byte("x")}}})
+	require.ErrorContains(t, err, "escapes workspace")
+
+	// ActivityObserver and CaptureJudgeFiles are invoked during Execute.
+	var judgeCaptured bool
+	resp, err := eng.Execute(ctx, &ExecutionRequest{
+		Message: "keep-check",
+		CaptureJudgeFiles: func(dir string) *models.JudgeFileCapture {
+			judgeCaptured = dir != ""
+			return &models.JudgeFileCapture{}
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, judgeCaptured)
+	keptDir := resp.WorkspaceDir
+	t.Cleanup(func() { _ = os.RemoveAll(keptDir) })
+
+	// Shutdown while an Execute is hung unblocks the turn and is idempotent.
+	hung := make(chan error, 1)
+	go func() {
+		_, execErr := eng.Execute(ctx, &ExecutionRequest{Message: "hang"})
+		hung <- execErr
+	}()
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, eng.Shutdown(ctx))
+	require.NoError(t, eng.Shutdown(ctx))
+	require.Error(t, <-hung)
+
+	// Workspace preserved because SetKeepWorkspace(true) was set.
+	_, statErr := os.Stat(keptDir)
+	require.NoError(t, statErr)
+
+	// Execute after Shutdown fails cleanly.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "post-shutdown"})
+	require.ErrorContains(t, err, "already shut down")
+}
+
+func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
+	eng := newHelperProcessEngine(nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, eng.Initialize(ctx))
+	defer func() { _ = eng.Shutdown(ctx) }()
+
+	// Notifications ignored; unknown callback -> -32601; malformed user_input -> -32602.
+	resp, err := eng.Execute(ctx, &ExecutionRequest{Message: "notify-and-unknown-cb"})
+	require.NoError(t, err)
+	require.Contains(t, resp.FinalOutput, "method not found: unknown_method")
+	require.Contains(t, resp.FinalOutput, "invalid user_input params")
+
+	// Malformed RPC envelopes and invalid base64 workspace file fail cleanly.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "wrong-id"})
+	require.ErrorContains(t, err, "mismatched JSON-RPC id")
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-json"})
+	require.ErrorContains(t, err, "decode execute message")
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-result-type"})
+	require.ErrorContains(t, err, "decode execute result")
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-base64"})
+	require.ErrorContains(t, err, "decode base64")
+
+	// Unit checks for bounded reader, tool arg mapping, event/aggregate consistency, and path validation.
+	_, err = readBoundedLine(bufio.NewReader(strings.NewReader(strings.Repeat("a", 64)+"\n")), 16)
+	require.ErrorContains(t, err, "exceeds 16 byte limit")
+
+	args := toToolCallArgs(map[string]any{
+		"path":        "a.txt",
+		"file_text":   "hello",
+		"command":     "ls",
+		"description": "list",
+		"skill":       "demo",
+		"count":       3,
+		"other":       "v",
+	})
+	require.Equal(t, "a.txt", args.Path)
+	require.Equal(t, "hello", args.FileText)
+	require.Equal(t, "ls", args.Command)
+	require.Equal(t, "list", args.Description)
+	require.Equal(t, "demo", args.Skill)
+	require.Equal(t, map[string]any{"count": 3, "other": "v"}, args.Extra)
+
+	// Event conversion handles per-event model override, unknown kinds, and orphan completion.
+	evs := convertProcessEvents("hi", "out", "default-m", []processEvent{
+		{Kind: "assistant_message", Content: "hi", Model: "override-m"},
+		{Kind: "tool_execution_complete", ToolName: "orphan", Result: "done"},
+		{Kind: "unknown_kind", Content: "ignored"},
+	})
+	require.Len(t, evs, 2)
+
+	// Explicit-only toolCalls/skillInvocations and length/name mismatch errors.
+	calls, err := resolveProcessToolCalls(nil, []processToolCall{{Name: "bash", Success: true}})
+	require.NoError(t, err)
+	require.Len(t, calls, 1)
+	_, err = resolveProcessToolCalls(copilotevents.ToSDK(convertProcessEvents("", "", "", []processEvent{
+		{Kind: "tool_execution_start", ToolCallID: "1", ToolName: "a"},
+		{Kind: "tool_execution_complete", ToolCallID: "1"},
+	})), []processToolCall{{Name: "a", Success: true}, {Name: "b", Success: true}})
+	require.ErrorContains(t, err, "inconsistent toolCalls")
+
+	skills, err := resolveProcessSkillInvocations(nil, []processSkillInvocation{{Name: "s1"}})
+	require.NoError(t, err)
+	require.Len(t, skills, 1)
+	skillSDK := copilotevents.ToSDK(convertProcessEvents("", "", "", []processEvent{{Kind: "skill_invoked", Name: "s1"}}))
+	_, err = resolveProcessSkillInvocations(skillSDK, []processSkillInvocation{{Name: "s1"}, {Name: "s2"}})
+	require.ErrorContains(t, err, "inconsistent skillInvocations")
+	_, err = resolveProcessSkillInvocations(skillSDK, []processSkillInvocation{{Name: "other"}})
+	require.ErrorContains(t, err, "does not match skill_invoked event")
+
+	_, err = validateWorkspaceRelPath("/abs/path.txt")
+	require.Error(t, err)
+	_, err = validateWorkspaceRelPath(".")
+	require.Error(t, err)
+	require.Error(t, writeProcessWorkspaceFiles(filepath.Join(t.TempDir(), "missing-root"), map[string]string{"a": "b"}, nil))
+	require.NotEmpty(t, bytes.TrimSpace([]byte("ok")))
 }

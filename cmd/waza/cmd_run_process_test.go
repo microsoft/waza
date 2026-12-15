@@ -14,6 +14,7 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/stretchr/testify/require"
 )
 
@@ -174,7 +175,20 @@ user_input_responses:
 
 type stubDeletableEngine struct {
 	*execution.MockEngine
+	initErr error
 	deleted []string
+	usage   map[string]*models.UsageStats
+}
+
+func (s *stubDeletableEngine) Initialize(ctx context.Context) error {
+	if s.initErr != nil {
+		return s.initErr
+	}
+	return s.MockEngine.Initialize(ctx)
+}
+
+func (s *stubDeletableEngine) SessionUsage(sessionID string) *models.UsageStats {
+	return s.usage[sessionID]
 }
 
 func (s *stubDeletableEngine) DeleteSession(_ context.Context, sessionID string) error {
@@ -183,20 +197,42 @@ func (s *stubDeletableEngine) DeleteSession(_ context.Context, sessionID string)
 }
 
 func TestLazyHelperEngine_ForwardsDeleteSessionAndFinalizePropagatesError(t *testing.T) {
-	stub := &stubDeletableEngine{MockEngine: execution.NewMockEngine("m")}
+	stub := &stubDeletableEngine{
+		MockEngine: execution.NewMockEngine("m"),
+		usage:      map[string]*models.UsageStats{"sess-42": {InputTokens: 7}},
+	}
 	helper := &lazyHelperEngine{factory: func() execution.AgentEngine { return stub }}
 
-	// Before initialization, DeleteSession is a safe no-op.
+	require.NoError(t, helper.Initialize(t.Context()))
+	require.Nil(t, helper.SessionUsage("sess-42"))
 	require.NoError(t, helper.DeleteSession(t.Context(), "unused"))
 	require.Empty(t, stub.deleted)
 
 	_, err := helper.Execute(t.Context(), &execution.ExecutionRequest{Message: "hi"})
 	require.NoError(t, err)
+	require.Equal(t, 7, helper.SessionUsage("sess-42").InputTokens)
 	require.NoError(t, helper.DeleteSession(t.Context(), "sess-42"))
 	require.Equal(t, []string{"sess-42"}, stub.deleted)
 	require.NoError(t, helper.Shutdown(t.Context()))
+	require.NoError(t, helper.Shutdown(t.Context()), "shutdown is idempotent")
 
-	// Helper shutdown failure is propagated by finalizeRunEngines.
+	_, err = helper.Execute(t.Context(), &execution.ExecutionRequest{Message: "after-shutdown"})
+	require.ErrorContains(t, err, "already shut down")
+
+	// Helper init error propagates cleanly.
+	failing := &lazyHelperEngine{factory: func() execution.AgentEngine {
+		return &stubDeletableEngine{MockEngine: execution.NewMockEngine("m"), initErr: errors.New("init boom")}
+	}}
+	_, err = failing.Execute(t.Context(), &execution.ExecutionRequest{Message: "hi"})
+	require.ErrorContains(t, err, "init boom")
+
+	// Non-process spec returns a no-op helper finisher.
+	var opts []orchestration.RunnerOption
+	noopFinish := attachProcessHelperEngine(t.Context(), &models.EvalSpec{Config: models.Config{EngineType: "mock"}}, &opts)
+	require.Empty(t, opts)
+	require.NoError(t, noopFinish(&models.EvaluationOutcome{}))
+
+	// finalizeRunEngines propagates helper shutdown error, actor shutdown error, and canceled context.
 	_, scope := execution.NewUsageScope(t.Context())
 	wantErr := errors.New("helper cleanup timed out")
 	err = finalizeRunEngines(
@@ -208,4 +244,31 @@ func TestLazyHelperEngine_ForwardsDeleteSessionAndFinalizePropagatesError(t *tes
 		scope,
 	)
 	require.ErrorIs(t, err, wantErr)
+
+	actorErr := errors.New("actor shutdown failed")
+	helperCalled := false
+	err = finalizeRunEngines(
+		t.Context(),
+		&models.EvaluationOutcome{},
+		execution.NewMockEngine("m"),
+		func() error { return actorErr },
+		func(*models.EvaluationOutcome) error { helperCalled = true; return nil },
+		scope,
+	)
+	require.ErrorIs(t, err, actorErr)
+	require.True(t, helperCalled)
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	helperCalled = false
+	err = finalizeRunEngines(
+		canceled,
+		&models.EvaluationOutcome{},
+		execution.NewMockEngine("m"),
+		func() error { return nil },
+		func(*models.EvaluationOutcome) error { helperCalled = true; return nil },
+		scope,
+	)
+	require.ErrorIs(t, err, context.Canceled)
+	require.True(t, helperCalled)
 }
