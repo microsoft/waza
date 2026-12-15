@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"bytes"
 	"regexp"
 	"slices"
 	"strings"
@@ -8,13 +9,17 @@ import (
 )
 
 var (
-	rawClockRead   = regexp.MustCompile(`\bDate\s*\.\s*now\s*\(|\bnew\s+(?:(?:globalThis|window)\s*\.\s*)?Date\b(?:\s*\(\s*\))?|\bDate\s*\(`)
-	globalPrefix   = regexp.MustCompile(`(?:^|[^\w$.])(?:globalThis|window)\s*\.\s*$`)
-	clockStamp     = regexp.MustCompile(`new Date\(\)\.toISOString\(\)`)
-	functionPrefix = regexp.MustCompile(`\bfunction\s*\*?\s*[\w$]*\s*$`)
-	methodPrefix   = regexp.MustCompile(`(?:^|[\s{},;])(?:async\s+)?([\w$]+)\s*$`)
-	arrowSuffix    = regexp.MustCompile(`^\s*=>`)
-	blockSuffix    = regexp.MustCompile(`^\s*\{`)
+	rawClockRead = regexp.MustCompile(`\bDate\s*\.\s*now\s*\(|\bnew\s+(?:(?:globalThis|window)\s*\.\s*)?Date\b(?:\s*\(\s*\))?|\bDate\s*\(`)
+	globalPrefix = regexp.MustCompile(`(?:^|[^\w$.])(?:globalThis|window)\s*\.\s*$`)
+	clockStamp   = regexp.MustCompile(`new\s+(?:(?:globalThis|window)\s*\.\s*)?Date\s*\(\s*\)\s*\.\s*toISOString\s*\(\s*\)`)
+	nowBinding   = regexp.MustCompile(`(?:^|[^\w$.])now\s*=`)
+	callbackBody = regexp.MustCompile(`=>|\bfunction\b`)
+	// initializerComparison rejects defaults whose clock read is an operand.
+	initializerComparison = regexp.MustCompile(`^=|[!=]=|[<>]`)
+	functionPrefix        = regexp.MustCompile(`\bfunction\s*\*?\s*[\w$]*\s*$`)
+	methodPrefix          = regexp.MustCompile(`(?:^|[\s{},;])(?:async\s+)?([\w$]+)\s*$`)
+	arrowSuffix           = regexp.MustCompile(`^\s*=>`)
+	blockSuffix           = regexp.MustCompile(`^\s*\{`)
 
 	// Allowlists key each finding by file and trimmed source line, so fixing
 	// one finding cannot make room for a new one elsewhere in the same file.
@@ -66,7 +71,7 @@ func clockFinding(source string) bool {
 }
 
 // clockReads returns clock-read offsets, exempting toISOString stamps and
-// reads inside function parameter lists, where they are injectable defaults.
+// direct now defaults in function parameter lists.
 func clockReads(source string) []int {
 	source = clockStamp.ReplaceAllStringFunc(maskJavaScript(source), func(stamp string) string {
 		return strings.Repeat(" ", len(stamp))
@@ -77,11 +82,100 @@ func clockReads(source string) []int {
 		if !isClockRead(source, read) {
 			continue
 		}
-		if !slices.ContainsFunc(spans, func(span [2]int) bool { return span[0] < read[0] && read[1] <= span[1] }) {
+		if !slices.ContainsFunc(spans, func(span [2]int) bool { return injectableClockDefault(source, span, read) }) {
 			reads = append(reads, read[0])
 		}
 	}
 	return reads
+}
+
+// injectableClockDefault reports whether read is the default initializer of
+// a now parameter, including a destructured { now = ... } binding.
+func injectableClockDefault(source string, span [2]int, read []int) bool {
+	if span[0] >= read[0] || read[1] > span[1] {
+		return false
+	}
+	params := source[span[0]+1 : read[0]]
+	bindings := nowBinding.FindAllStringIndex(params, -1)
+	if len(bindings) == 0 {
+		return false
+	}
+	binding := bindings[len(bindings)-1]
+	name := binding[0] + strings.LastIndex(params[binding[0]:binding[1]], "now")
+	return bindingPosition(params[:name]) && defaultInitializer(params[binding[1]:])
+}
+
+// bindingPosition reports whether a name following prefix declares a
+// parameter or destructured binding rather than an assignment nested in
+// another initializer: no ( is open and the previous token starts an element.
+func bindingPosition(prefix string) bool {
+	depth := 0
+	for _, char := range prefix {
+		switch char {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+	}
+	trimmed := strings.TrimRight(prefix, " \t\r\n")
+	return depth == 0 && (trimmed == "" || strings.ContainsAny(trimmed[len(trimmed)-1:], ",{[:"))
+}
+
+// defaultInitializer reports whether value, the text between a binding's =
+// and a clock read, is still that binding's initializer: not a comparison or
+// arrow, no callback, and no separator or closer at the initializer's level.
+func defaultInitializer(value string) bool {
+	if comparedClock(value) || callbackBody.MatchString(value) {
+		return false
+	}
+	depth := 0
+	for _, char := range value {
+		switch char {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth--; depth < 0 {
+				return false
+			}
+		case ',':
+			if depth == 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// comparedClock reports a comparison that the clock read is an operand of;
+// a comparison followed by ? only selects a conditional branch.
+func comparedClock(value string) bool {
+	comparisons := initializerComparison.FindAllStringIndex(value, -1)
+	if len(comparisons) == 0 {
+		return false
+	}
+	return !ternaryPredicate(value[comparisons[len(comparisons)-1][1]:])
+}
+
+// ternaryPredicate reports a conditional ? outside any group opened after
+// the comparison, excluding the ?? and ?. operators.
+func ternaryPredicate(rest string) bool {
+	depth := 0
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case '?':
+			if i+1 < len(rest) && (rest[i+1] == '?' || rest[i+1] == '.') {
+				i++
+			} else if depth <= 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isClockRead rejects new Date(value), which does not read the clock, and
@@ -162,7 +256,9 @@ func maskCode(source string, start int, masked []byte, closeBrace bool) int {
 			continue
 		case '/':
 			end = skipComment(source, i)
-			if end == i && regexLiteralStart(source[:i]) {
+			if end > i {
+				maskComment(masked, i, end)
+			} else if regexLiteralStart(masked[:i]) {
 				end = skipRegex(source, i)
 			}
 		}
@@ -174,6 +270,14 @@ func maskCode(source string, start int, masked []byte, closeBrace bool) int {
 		i = end
 	}
 	return len(source)
+}
+
+func maskComment(masked []byte, start, end int) {
+	for j := start; j <= end && j < len(masked); j++ {
+		if masked[j] != '\n' && masked[j] != '\r' {
+			masked[j] = ' '
+		}
+	}
 }
 
 // maskTemplate blanks template text and scans ${...} expressions as code,
@@ -206,6 +310,9 @@ func skipLineQuoted(source string, open int) int {
 		switch source[i] {
 		case '\\':
 			i++
+			if i+1 < len(source) && source[i] == '\r' && source[i+1] == '\n' {
+				i++
+			}
 		case '\n':
 			return open
 		case source[open]:
@@ -238,16 +345,57 @@ func skipRegex(source string, start int) int {
 	return start
 }
 
-var regexKeywordPrefix = regexp.MustCompile(`(?:^|[^\w$])(?:return|throw|case|yield|typeof|void|delete|in|of|new|await)$|=>$`)
+var (
+	operatorKeyword = regexp.MustCompile(`(?:^|[^\w$])(?:return|throw|case|yield|typeof|void|delete|in|of|new|await)$`)
+	controlKeyword  = regexp.MustCompile(`(?:^|[^\w$.])(?:if|while|for|with)$`)
+)
 
-// regexLiteralStart reports whether a slash after before begins a regex
-// literal rather than a division.
-func regexLiteralStart(before string) bool {
-	trimmed := strings.TrimRight(before, " \t\r\n")
-	if trimmed == "" || strings.ContainsRune("(,=:[!&|?{};", rune(trimmed[len(trimmed)-1])) {
+// regexLiteralStart reports whether a slash after the already-masked before
+// begins a regex literal rather than a division. After ) or } it inspects the
+// matching opener: a control-statement condition or a block ends a statement,
+// while a call, grouping or object literal ends an expression.
+func regexLiteralStart(before []byte) bool {
+	trimmed := bytes.TrimRight(before, " \t\r\n")
+	if len(trimmed) == 0 {
 		return true
 	}
-	return regexKeywordPrefix.MatchString(trimmed[max(0, len(trimmed)-12):])
+	switch last := trimmed[len(trimmed)-1]; {
+	case last == ')':
+		open := matchingOpen(trimmed, '(', ')')
+		return open >= 0 && controlKeyword.Match(bytes.TrimRight(trimmed[:open], " \t\r\n"))
+	case last == '}':
+		open := matchingOpen(trimmed, '{', '}')
+		return open < 0 || !expressionStart(trimmed[:open])
+	case bytes.IndexByte([]byte("(,=:[!&|?{;"), last) >= 0, bytes.HasSuffix(trimmed, []byte("=>")):
+		return true
+	}
+	return operatorKeyword.Match(trimmed[max(0, len(trimmed)-12):])
+}
+
+// expressionStart reports whether a { after before opens an object literal.
+func expressionStart(before []byte) bool {
+	trimmed := bytes.TrimRight(before, " \t\r\n")
+	if len(trimmed) == 0 || bytes.HasSuffix(trimmed, []byte("=>")) {
+		return false
+	}
+	return bytes.IndexByte([]byte("(,=:[!&|?"), trimmed[len(trimmed)-1]) >= 0 || operatorKeyword.Match(trimmed[max(0, len(trimmed)-12):])
+}
+
+// matchingOpen returns the index of the opener matching the closer that ends
+// text, or -1 when it is unbalanced.
+func matchingOpen(text []byte, open, closer byte) int {
+	depth := 0
+	for i := len(text) - 1; i >= 0; i-- {
+		switch text[i] {
+		case closer:
+			depth++
+		case open:
+			if depth--; depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // skipComment returns the last index of a comment starting at start, or start
@@ -297,6 +445,34 @@ func TestReviewRuleScriptClockControls(t *testing.T) {
 		{clockFinding, "const cutoff = Date.now(), age = cutoff - created;", true},
 		{clockFinding, "const publish = (runs, now = Date.now()) => runs.filter((run) => run.at > Date.now());", true},
 		{clockFinding, "const publish = (runs, now = Date.now()) => runs;", false},
+		{clockFinding, "function f(recent = runs.filter(run => run.at > Date.now() - WINDOW)) {}", true},
+		{clockFinding, "function f(now = (() => Date.now())()) {}", true},
+		{clockFinding, "const stamp = new globalThis.Date ( \n ) . toISOString ( );", false},
+		{clockFinding, "const stamp = new window.Date().toISOString();", false},
+		{clockFinding, "const then = new Date /* timestamp */ (created);", false},
+		{clockFinding, "const now = new Date /* clock */ ();", true},
+		{clockFinding, "const x = 'continued\\\ntext'; const now = Date.now();", true},
+		{clockFinding, "const x = 'continued\\\r\ntext'; const now = Date.now();", true},
+		{clockFinding, "const x = 'continued\\\nDate.now()';", false},
+		{clockFinding, "const x = 'continued\\\r\nDate.now()';", false},
+		{clockFinding, "function f({ now = Date.now() } = {}) { return now; }", false},
+		{clockFinding, "function f({ clock: now = new Date() }) {}", false},
+		{clockFinding, "function f(now = 1, later = Date.now()) {}", true},
+		{clockFinding, "function f({ now = 1, later = Date.now() }) {}", true},
+		{clockFinding, "function f(snow = Date.now()) {}", true},
+		{clockFinding, "function f(now = 0, later = (now = Date.now())) {}", true},
+		{clockFinding, "function f(now = clock === Date.now()) {}", true},
+		{clockFinding, "function f(now = mode === 'live' ? Date.now() : 0) {}", false},
+		{clockFinding, "function f(now = (a ? 1 : 0) === Date.now()) {}", true},
+		{clockFinding, "function f(now = expected === (value ?? Date.now())) {}", true},
+		{clockFinding, "function f(now = expected === (useClock ? Date.now() : 0)) {}", true},
+		{clockFinding, "function f(now = (mode === 'live') ? Date.now() : 0) {}", false},
+		{clockFinding, "function f({ now = Date.now() }) {}", false},
+		{clockFinding, "if (ok) /Date.now()/.test(text);", false},
+		{clockFinding, "if (ok) { run(); } /Date.now()/.test(text);", false},
+		{clockFinding, "const ratio = { valueOf: () => 1 } / Date.now() / scale;", true},
+		{clockFinding, "const ratio = (a + b) / Date.now() / scale;", true},
+		{clockFinding, "const ratio = total(a) / Date.now() / scale;", true},
 		{clockFinding, "function f() { const cutoff = Date.now(), age = cutoff - created; }", true},
 		{clockFinding, "function f(runs = loadRuns(100), now = new Date()) { return runs; }", false},
 		{clockFinding, "function f(now = Number(Date.now())) {}", false},
