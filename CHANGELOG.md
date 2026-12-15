@@ -51,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bounded batch. Global queued concurrency serializes source heads; manual,
   stale, fork, cancelled-only, inconclusive and incomplete routes produce no
   persistent write.
+- Give the CI Doctor agent a fixed, allowlisted `jq` evidence summary and a
+  contract test that fails when the summary or prompt names an evidence field
+  that prepared evidence does not produce (#1344).
 
 ### Changed
 

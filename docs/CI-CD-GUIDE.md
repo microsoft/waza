@@ -363,6 +363,10 @@ test, runner OS, and failure symptom; a test-name match alone cannot post.
 
 The agent has no GitHub tools or `gh` access (`tools.github: false`). It reads
 the redacted `evidence.json` with gh-aw's default read-only shell helpers.
+It first runs one allowlisted summary command whose trusted `jq` filter the
+admission step writes beside the evidence. A contract test in
+`.github/scripts/ci-doctor.test.cjs` fails if that filter or the prompt names
+an evidence field that prepared evidence does not produce.
 gh-aw v1.4.8 accepts job-level `timeout-minutes` only for its generated `agent`
 and `detection` jobs. The `pre_activation`, `activation`, `conclusion` and custom
 `ci_doctor_effect` jobs therefore rely on per-step timeouts where the source
