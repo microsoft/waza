@@ -209,7 +209,8 @@ test('publish sanitizes at most five recommendations and writes only issues.crea
   const f = fakeCoach({ runs, jobs: new Map(runs.map(run => [run.id, coachJobs(run.id, 10, 20)])) });
   const priorOutput = process.env.GH_AW_AGENT_OUTPUT;
   const priorWrites = process.env.WAZA_CI_COACH_WRITES;
-  setAgentOutput({ items: [{ type: 'publish_ci_coach_report',
+  const { evidence_id } = await buildCiCoachDigest(fakeCoach({ runs, jobs: new Map(runs.map(run => [run.id, coachJobs(run.id, 10, 20)])) }).github, NOW);
+  setAgentOutput({ items: [{ type: 'publish_ci_coach_report', evidence_id,
     recommendations: JSON.stringify(['@[u](https://bad) <b>safe</b> www.example.com \u202E', 'two', 'three', 'four', 'five', 'six']) }] });
   process.env.WAZA_CI_COACH_WRITES = 'true';
   await publish(f.github, { runId: 702 });
@@ -329,4 +330,28 @@ test('jobs whose sanitized names collide still form separate shard cohorts', () 
     { key: 'Unit 1.28.x shard 1', name: 'Unit shard 1', minutes: 3 },
   ] }));
   assert.deepEqual(shardGroups(runs).filter(group => group.flagged), [], 'no run holds two shards of one cohort');
+});
+
+test('recommendations written for different evidence are withheld', async () => {
+  const runs = Array.from({ length: 5 }, (_, index) => coachRun(index + 1));
+  const jobs = new Map(runs.map(run => [run.id, coachJobs(run.id)]));
+  const priorOutput = process.env.GH_AW_AGENT_OUTPUT;
+  const priorWrites = process.env.WAZA_CI_COACH_WRITES;
+  setAgentOutput({ items: [{ type: 'publish_ci_coach_report', evidence_id: 'stale', recommendations: JSON.stringify(['refresh from run 30']) }] });
+  process.env.WAZA_CI_COACH_WRITES = 'true';
+  const f = fakeCoach({ runs, jobs });
+  await publish(f.github, { runId: 707 }, process.env.GH_AW_AGENT_OUTPUT, undefined, NOW);
+  assert.equal(f.state.created.length, 1);
+  assert(!f.state.created[0].body.includes('refresh from run 30'));
+  assert.match(f.state.created[0].body, /Withheld: the recommendations were written for different evidence/);
+  restoreEnv(priorOutput, priorWrites);
+});
+
+test('the job table is capped so the report body stays bounded', () => {
+  const jobs = Array.from({ length: 720 }, (_, index) => ({ name: `Job ${'x'.repeat(100)} ${index}`, count: 1, p50: 1, p90: 1, max: 1 }));
+  const digest = { sample_runs: 30, eligible_runs: 30, rerun_count: 0, failed_runs: 0, wall_minutes: { p50: 1, p90: 1, max: 1 },
+    queue_minutes: { p50: 0 }, runner_minutes: { p50: 1 }, jobs, shard_groups: [], longest_median_job: null, refresh_evidence: null };
+  const body = renderDigest(digest, []);
+  assert(body.length < 20000, String(body.length));
+  assert.match(body, /680 more job\(s\) omitted/);
 });

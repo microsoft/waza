@@ -9,6 +9,7 @@ const {
   priorReports,
   publishIssue,
   safeOutputItems,
+  sha256,
   sanitizeText,
   tableCell,
   writesEnabled,
@@ -29,6 +30,7 @@ const round = value => Number(value.toFixed(2));
 // Durations are whole seconds, so real ratios below the threshold differ by far more than this.
 const RATIO_EPSILON = 1e-9;
 const MIN_RUNS = 5;
+const JOB_ROWS = 40;
 
 function percentile(values, fraction) {
   if (!values.length) return null;
@@ -170,6 +172,7 @@ async function buildCiCoachDigest(github, now = new Date(), budget = createReque
     queue_minutes: statistics(measurements.map(run => run.queue_minutes)),
     runner_minutes: statistics(measurements.map(run => run.runner_minutes)),
     jobs, longest_median_job: longest,
+    evidence_id: sha256(measurements.map(run => `${run.id}:${run.attempt}`).sort().join('\n')),
     shard_groups: shardGroups(measurements), refresh_evidence: newest,
     request_count: budget.used,
   };
@@ -188,7 +191,8 @@ function renderDigest(digest, recommendations) {
     '',
     '| Job | n | p50 min | p90 min | max min |',
     '| --- | ---: | ---: | ---: | ---: |',
-    ...digest.jobs.map(job => `| ${tableCell(sanitizeText(job.name, 120))} | ${job.count} | ${job.p50} | ${job.p90} | ${job.max} |`),
+    ...digest.jobs.slice(0, JOB_ROWS).map(job => `| ${tableCell(sanitizeText(job.name, 120))} | ${job.count} | ${job.p50} | ${job.p90} | ${job.max} |`),
+    ...(digest.jobs.length > JOB_ROWS ? [`\n${digest.jobs.length - JOB_ROWS} more job(s) omitted; the table is capped at ${JOB_ROWS} rows.`] : []),
     '',
   ];
   const flagged = digest.shard_groups.filter(group => group.flagged);
@@ -203,16 +207,19 @@ function renderDigest(digest, recommendations) {
       `attempt ${digest.refresh_evidence.attempt}, SHA \`${digest.refresh_evidence.head_sha}\`.`);
   }
   lines.push('', '### Agent recommendations (unverified commentary)');
-  lines.push(...(recommendations.length ? recommendations.map(item => `- ${item}`) : ['- Review the evidence; no bounded recommendation was supplied.']));
+  lines.push(...(recommendations === null ? ['- Withheld: the recommendations were written for different evidence than this report shows.'] :
+    recommendations.length ? recommendations.map(item => `- ${item}`) : ['- Review the evidence; no bounded recommendation was supplied.']));
   lines.push('', `Relates to #906. Reported units are runner-minutes, never dollars. ${flagged.length} shard group(s) reached the 1.5 imbalance threshold.`);
   return lines.join('\n');
 }
 
-function recommendations() {
+function recommendations(digest) {
   const item = safeOutputItems().filter(entry => entry.type === 'publish_ci_coach_report');
   if (item.length !== 1 || typeof item[0].recommendations !== 'string') {
     throw new Error('Exactly one CI coach report request is required.');
   }
+  // Advice written for other evidence (a run finished while the agent worked) is withheld, not re-attached.
+  if (item[0].evidence_id !== digest.evidence_id) return null;
   let parsed;
   try {
     parsed = JSON.parse(item[0].recommendations);
@@ -234,7 +241,7 @@ async function publish(github, context, recommendationsJson = process.env.GH_AW_
   if (recommendationsJson !== process.env.GH_AW_AGENT_OUTPUT) process.env.GH_AW_AGENT_OUTPUT = recommendationsJson;
   const budget = createRequestBudget();
   const digest = await buildCiCoachDigest(github, now, budget);
-  const notes = recommendations();
+  const notes = recommendations(digest);
   if (digest.insufficient) return `Insufficient CI coach evidence: ${digest.sample_runs} successful runs; no report created.`;
   const previous = await priorReports(github, budget, 'ci-coach', WORKFLOW_PATH, new Date(digest.snapshot));
   if (previous.some(marker => marker.week === digest.week)) return `CI coach report for ${digest.week} already exists.`;

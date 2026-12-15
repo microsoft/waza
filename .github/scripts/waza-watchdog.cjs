@@ -132,7 +132,9 @@ function scheduleFromYaml(text) {
   const crons = [];
   for (const line of lines.slice(start + 1)) {
     if (!line.trim() || line.trim().startsWith('#')) continue;
-    if (line.search(/\S/) <= indent) break;
+    // YAML allows sequence entries at the key's own indentation.
+    const depth = line.search(/\S/);
+    if (depth < indent || (depth === indent && !/^\s*-/.test(line))) break;
     if (/^\s*(?:-\s*)?timezone:/.test(line)) return null;
     const cron = /^\s*(?:-\s*)?cron:\s*["']?([^"'#]+)/.exec(line);
     if (cron) crons.push(cron[1].trim());

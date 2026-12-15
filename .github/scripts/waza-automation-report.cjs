@@ -29,7 +29,12 @@ function sanitizeText(value, limit = 400) {
     .replace(/<[^>]*>/g, ' ')
     // GitHub decodes character references before mentions, references and autolinks, so none may survive.
     .replace(/&/g, ' and ')
-    .replace(/\bhttps?:\/\/\S+/gi, '')
+    // No word boundary: a scheme or www. glued to a preceding character still autolinks.
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/www\.\S+/gi, '')
+    .replace(/\/\/\S+/g, '')
+    // Brackets could form a link reference definition across list items.
+    .replace(/\[/g, '(').replace(/\]/g, ')')
     // Strip host-shaped text, but keep bare decimals, versions and ratios (1.99, v0.30.0, 1.6x); anything with a path is stripped.
     .replace(/\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/[^\s]*)?/gi, host => (/^v?\d+(?:\.\d+)+x?$/i.test(host) ? host : ''))
     .replace(/@/g, '')
@@ -59,6 +64,12 @@ async function request(github, budget, route, params) {
   return github.request(route, params);
 }
 
+// A short page ends the list only when GitHub does not advertise another page.
+function hasNextPage(response) {
+  const header = response?.headers?.link;
+  return typeof header === 'string' && /rel="next"/.test(header);
+}
+
 async function paginateWithCap(github, budget, route, params, cap, transform = response => response.data) {
   if (!Number.isSafeInteger(cap) || cap < 1) throw new Error('Invalid pagination cap.');
   const items = [];
@@ -82,7 +93,7 @@ async function paginateWithCap(github, budget, route, params, cap, transform = r
       throw new Error(`Incomplete inventory for ${route}: received more items than total_count ${declaredTotal}.`);
     }
     if (items.length === cap) throw new Error(`Pagination cap ${cap} reached for ${route}.`);
-    if (current.length === 0 || current.length < perPage) {
+    if (current.length === 0 || (current.length < perPage && !hasNextPage(response))) {
       if (declaredTotal !== null && items.length !== declaredTotal) {
         throw new Error(`Incomplete inventory for ${route}: received ${items.length} of ${declaredTotal} items.`);
       }
@@ -164,7 +175,7 @@ async function priorReports(github, budget, kind, workflowPath, now, days = 90, 
       if (!marker || marker.workflow !== workflowPath) continue;
       candidates.push(issue);
     }
-    if (current.length === 0 || current.length < 100) break;
+    if (current.length === 0 || (current.length < 100 && !hasNextPage(response))) break;
   }
   return verifiedMarkers(github, budget, candidates, kind, workflowPath, cap);
 }

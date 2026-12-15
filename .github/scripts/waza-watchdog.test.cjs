@@ -860,3 +860,21 @@ test('every non-terminal run status can stall, and non-terminal runs are not job
     assert.deepEqual(effectFindings(wf, fresh, [{ name: 'agent', conclusion: 'failure' }], NOW), [], status);
   }
 });
+
+test('glued schemes, www hosts and link reference definitions cannot survive sanitizing', () => {
+  for (const hostile of ['see _https://1.2.3.4 now', 'x _www.1.2.3 y', '1https://10.0.0.1 z', '[r]: //10.0.0.1']) {
+    const clean = sanitizeText(hostile);
+    assert(!/https?:|www\.|\/\/|\[|\]/i.test(clean), clean);
+  }
+  assert.equal(sanitizeText('see [r] for details'), 'see (r) for details');
+});
+
+test('schedule entries may sit at the schedule key indentation', () => {
+  assert.deepEqual(scheduleFromYaml('on:\n  schedule:\n  - cron: "0 7 * * MON"\n  workflow_dispatch:\n'), ['0 7 * * MON']);
+});
+
+test('a short page with a next link is followed, not treated as the end', async () => {
+  const pages = { 1: { data: [1], headers: { link: '<https://api.github.com/x?page=2>; rel="next"' } }, 2: { data: [2], headers: {} } };
+  const github = { request: async (_route, params) => pages[params.page] };
+  assert.deepEqual(await paginateWithCap(github, createRequestBudget(), 'route', {}, 10), [1, 2]);
+});

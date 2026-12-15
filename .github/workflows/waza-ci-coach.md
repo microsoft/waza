@@ -76,6 +76,10 @@ safe-outputs:
           description: JSON array of at most five factual recommendations based only on the digest
           required: true
           type: string
+        evidence_id:
+          description: The digest's evidence_id, copied exactly, binding the recommendations to that evidence
+          required: true
+          type: string
       steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
           timeout-minutes: 3
@@ -116,6 +120,7 @@ successful runs.
 
 Always call `safeoutputs-publish_ci_coach_report` exactly once, even when the
 digest is insufficient or recommendations are empty. Pass `recommendations`
-as a JSON string array. Never write directly, call another output, or claim
+as a JSON string array and copy the digest's `evidence_id` exactly into
+`evidence_id`. Never write directly, call another output, or claim
 state outside the digest. The code-rendered publisher recomputes the evidence,
 sanitizes recommendations and deduplicates one verified report per ISO week.

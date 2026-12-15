@@ -423,7 +423,9 @@ wall/job timing and runner-minutes, and names the job with the longest median
 counts runs whose latest attempt failed or is a rerun without diagnosing them,
 and requires at least five complete successful runs overall and five comparable
 runs before flagging a shard group. CI Doctor retains ownership of CI failure
-classification.
+classification. Coach recommendations carry the digest's `evidence_id`; if a run
+finishes while the agent works, the publisher withholds them rather than
+attaching them to different evidence.
 
 Both agents are read-only. A separate code-rendered safe job recomputes the
 digest, verifies prior markers against the originating workflow run and may
