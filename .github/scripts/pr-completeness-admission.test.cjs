@@ -30,7 +30,7 @@ function browser(title = 'selected assertion', file = 'feature.spec.ts') {
   };
 }
 
-function fixture(t, changed = 'AGENTS.md', retarget = false, selectedCommands = commands) {
+function fixture(t, changed = 'AGENTS.md', retarget = false, selectedCommands = commands, queued = false) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'waza-admission-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const write = (file, value) => {
@@ -63,7 +63,13 @@ function fixture(t, changed = 'AGENTS.md', retarget = false, selectedCommands = 
   git('checkout', '-q', 'feature/stack-parent');
   git('merge', '--no-ff', '-qm', 'tested merge', 'feature/child');
   const tested = git('rev-parse', 'HEAD');
-  json('event.json', {
+  json('event.json', queued ? {
+    action: 'checks_requested',
+    merge_group: {
+      head_sha: tested, base_sha: base, base_ref: 'refs/heads/feature/stack-parent',
+      head_ref: `refs/heads/gh-readonly-queue/feature/stack-parent/pr-900-${base}`,
+    },
+  } : {
     action: retarget ? 'edited' : 'synchronize', number: 900,
     ...(retarget ? { changes: { base: { ref: { from: 'feature/old-parent' }, sha: { from: 'a'.repeat(40) } } } } : {}),
     pull_request: { head: { sha: head }, base: { sha: base, ref: 'feature/stack-parent' } },
@@ -102,7 +108,7 @@ func main() {
   const env = {
     ...process.env,
     PATH: `${path.join(directory, 'bin')}${path.delimiter}${process.env.PATH}`,
-    GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: queued ? 'merge_group' : 'pull_request',
     GITHUB_WORKFLOW: 'Go Build and Test', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2',
     GITHUB_SHA: tested, GITHUB_EVENT_PATH: path.join(directory, 'event.json'),
     GITHUB_OUTPUT: path.join(directory, 'output'), GITHUB_STEP_SUMMARY: path.join(directory, 'summary'),
@@ -110,6 +116,10 @@ func main() {
     GH_TOKEN: 'offline-placeholder',
     ADMISSION_API_PR: path.join(directory, 'pr.json'), ADMISSION_API_LOG: path.join(directory, 'api.log'),
   };
+  if (queued) {
+    env.ADMISSION_API_FAIL = '1';
+    env.WAZA_COMPLETENESS_TIER = '';
+  }
   const run = (command) => spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', command], {
     cwd: directory, env, encoding: 'utf8',
   });
@@ -229,6 +239,30 @@ test('real plan and admission callers validate a stacked merge and expose legiti
   const crlfResult = crlf.admit();
   assert.equal(crlfResult.status, 0, crlfResult.stderr);
   assert.equal(crlfResult.result.scopes.go, 'validated');
+});
+
+test('merge-group production callers require full shard evidence without a PR API request', (t) => {
+  const control = fixture(t, 'AGENTS.md', false, commands, true);
+  assert.equal(control.plan.source.event, 'merge_group');
+  assert.equal(control.plan.tier, 'full');
+  assert.equal(control.plan.source.tested_sha, control.plan.source.head_sha);
+  const result = control.admit(() => {}, () => {}, () => {});
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.result.passed, true);
+  assert.equal(result.result.scopes.go, 'validated');
+  assert.deepEqual(result.input.receipts.map(({ unit }) => unit).sort(), [...tierContract('go', 'full').units].sort());
+  const input = JSON.parse(fs.readFileSync(path.join(control.directory, 'attempt-1/pr-completeness-result/input.json')));
+  assert.equal(input.current_pr, null);
+  assert.equal(fs.existsSync(path.join(control.directory, 'api.log')), false, 'merge-group admission must not request the PR API');
+
+  const missing = control.admit(() => {}, () => {}, (artifacts) => {
+    const index = artifacts.findIndex(({ receipt }) => receipt.family === 'go' && receipt.unit === 'native-0');
+    assert.notEqual(index, -1, 'negative control must remove an actual required shard');
+    artifacts.splice(index, 1);
+  });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /Missing required receipt artifact: go\/native-0/);
+  assert.equal(fs.existsSync(path.join(control.directory, 'api.log')), false, 'failure must not query the PR API');
 });
 
 test('selection skips broken superseded blobs on a full rerun and retains mixed-attempt partial evidence', (t) => {
