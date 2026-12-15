@@ -26,9 +26,7 @@ network:
 tools:
   edit: false
   bash:
-    - cat .squad/team.md
-    - cat .squad/routing.md
-    - cat .squad/agents/*/charter.md
+    - echo
   github:
     github-token: ${{ secrets.GITHUB_TOKEN }}
     mode: gh-proxy
@@ -99,8 +97,8 @@ classified and is not a workflow gating issue (described below). Support
 closed issues for backtesting only: treat their current routing labels as
 reference answers, not as evidence for the recommendation.
 
-Use the issue's evidence and current Squad routing to recommend one active
-`squad:*` owner, one `type:*` label, and applicable existing area labels. Do
+Use the issue's evidence to recommend one `type:*` label and applicable
+existing area labels. Do not propose owner or `squad:*` labels. Do
 not propose replacing existing labels on open issues. Recommend
 `needs-author-feedback` only when essential details are missing; read prior
 comments and draft at most one question that has not already been asked.

@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 
 const REPO = { owner: 'microsoft', repo: 'waza' };
-const OWNERS = ['rusty', 'linus', 'basher', 'livingston', 'saul', 'turk', 'yen', 'danny', 'tess', 'virgil', 'reuben', 'frank'].map(s => `squad:${s}`);
 const TYPES = ['bug', 'feature', 'enhancement', 'docs', 'chore', 'spike', 'infrastructure'].map(s => `type:${s}`);
 const AREAS = ['area:cli', 'web', 'dashboard', 'graders', 'mcp', 'observability', 'security', 'ci-cd', 'developer-experience', 'documentation'];
 const FLAGS = ['needs-author-feedback', 'agent:needs-decision'];
@@ -146,13 +145,13 @@ async function triage(github, context, proposal, enabled) {
   const workflow = editable(issue) ? gatingWorkflow(issue, gatingWorkflowIds()) : null;
   if (!editable(issue) || (!workflow && /^\[(go-fan|typist|functional-pragmatist|repository-quality)\]/i.test(issue.title))) return 'Issue is outside live intake scope.';
   if (!Array.isArray(proposal.labels) || proposal.labels.length > 5 ||
-      proposal.labels.some(label => ![...OWNERS, ...TYPES, ...AREAS, ...FLAGS].includes(label)) ||
-      [OWNERS, TYPES].some(group => proposal.labels.filter(label => group.includes(label)).length > 1)) {
+      proposal.labels.some(label => ![...TYPES, ...AREAS, ...FLAGS].includes(label)) ||
+      proposal.labels.filter(label => TYPES.includes(label)).length > 1) {
     throw new Error('Triage proposed labels outside its ownership or limits.');
   }
   const existing = labels(issue);
   const additions = [...new Set(proposal.labels)].filter(label => !existing.includes(label) &&
-    !['squad:', 'type:'].some(prefix => label.startsWith(prefix) && existing.some(value => value.startsWith(prefix))));
+    !(label.startsWith('type:') && existing.some(value => value.startsWith('type:'))));
   const canAdvance = workflow && !(await gatingScopeHeld(github, issue_number, [...existing, ...additions]));
   if (canAdvance && !existing.some(label => ['priority:p0', 'priority:p1'].includes(label))) {
     additions.push('priority:p1');
@@ -714,7 +713,7 @@ async function planRelease(github, context, proposal, enabled) {
     const blocked = next.some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l));
     const prerequisites = VERSION.test(version) && releases.get(version)?.state === 'open' &&
       next.includes(`release:${version}`) && next.some(l => /^priority:p[012]$/.test(l)) &&
-      next.some(l => l.startsWith('type:')) && next.some(l => OWNERS.includes(l)) &&
+      next.some(l => l.startsWith('type:')) &&
       next.some(l => AREAS.includes(l) || l.startsWith('epic:')) && !blocked;
     const ready = item.readiness === 'ready' && item.verified === true && dependenciesCovered &&
       (enforced.has(item.number) ? !blocked : prerequisites);

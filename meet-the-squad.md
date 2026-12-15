@@ -44,6 +44,11 @@ issues nor authorizes publication.
 
 ## Verify the installation
 
+Squad automation is retired pending removal. The retired Squad workflows are
+dispatch-only (`squad-release.yml` and `squad-insider-release.yml` remain active
+release publishers, and `squad-tools-ci.yml` now runs only non-Squad repository tools CI), and no Squad regression, SDK, CRLF or linked-worktree check in
+this file runs in CI. The checks below are manual reference only.
+
 Use the pinned CLI rather than assuming a shared/global `squad` installation is
 current. Node.js 22.5 or newer is required.
 
@@ -179,10 +184,10 @@ SDK after changing the roster, without rerunning the destructive workflow refres
 
 The installed standalone triage script includes Waza-local routing and GitHub API
 fixes. Preserve them when refreshing managed assets unless the upstream release
-already contains them. The regression command above runs in Squad Tools CI and
+already contains them. The regression command above
 checks all specialist routes, ambiguous/duplicate matches, and public/Enterprise API defaults.
-The active `issues:labeled` handler in `.github/workflows/squad-triage.yml` now
-calls `.github/scripts/squad-triage.cjs`, which uses that same shared router.
+The retired `issues:labeled` handler in `.github/workflows/squad-triage.yml`
+called `.github/scripts/squad-triage.cjs`, which uses that same shared router.
 This is the deliberate exception to preserving the eleven existing customized
 workflows unchanged. The coding-agent removal also edited the heartbeat,
 issue-assignment and label-sync workflows; the other seven remain unchanged. It fixes substring routing
@@ -200,21 +205,22 @@ and policy configure AI targets only; do not add human fallback rows.
 Existing human assignees are left untouched.
 On Ubuntu and native Windows it also checks role-model agreement and a real Git
 `core.autocrlf=true` checkout: the hash-bound casting files must stay LF while a
-control file converts to CRLF. CI fetches the integrity-pinned SDK 2.0.0 tarball
-without installing dependencies or executing package scripts, then uses its real
+control file converts to CRLF. Before running it, fetch the SDK 2.0.0 tarball yourself,
+verify its SHA-512 integrity `xdglMuJldvW5iIKmT06WMOSUvcMe5JCXg8IL3ncCP2bsMbyv/fDc8A25d0STJQOKvhskMBCA5032vJ+PvNJg+g==`,
+and extract it without installing dependencies or executing package scripts; the check then uses its real
 `readCastingRegistryPair` reader to accept the checkout and reject content
 corruption. Squad 2.0's reader treats Git's CRLF conversion of casting JSON as
 equivalent to LF, but Waza keeps the LF rules so raw-byte hashes stay stable.
 For the same SDK check locally, set `SQUAD_SDK_READER` to that package's
 `dist/casting/durable-registry.js`; without it the SDK-dependent checks report
-skips. CI configures the real reader and requires zero skips, including in the
+skips. Configure the real reader and require zero skips, including in the
 linked-worktree child suite.
 Preserve the casting LF rules in `.gitattributes` and do not regenerate the commit
 manifest merely to accommodate checkout line-ending conversion.
 The worktree regression creates an isolated repository and a genuine linked Git
 worktree, then runs the triage/state checks plus the paired-mutation
 and actual-workflow-handler regressions there, including the SDK checks when
-configured. Both CI platforms run it. Test scratch directories are bounded
+configured. Test scratch directories are bounded
 under the actual checkout root and cleaned afterward; `.git` may be a file, not
 a directory, in a linked worktree.
 

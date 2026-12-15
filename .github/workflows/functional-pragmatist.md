@@ -22,7 +22,6 @@ imports:
         - type:enhancement
         - type:infrastructure
         - go
-        - squad:linus
       title-prefix: "[functional-pragmatist] "
   - shared/reporting.md
   - shared/waza-continuous-improvement.md
@@ -34,7 +33,7 @@ engine:
   id: copilot
   bare: true
   model-provider: github
-model-routing: false
+model: router
 name: Functional Pragmatist
 strict: true
 timeout-minutes: 30
@@ -93,5 +92,5 @@ most one issue with stable title `Idiomatic Go review: <package>/<concern>` and:
 - Testable acceptance criteria and an explicit non-cosmetic rationale.
 - Stable fingerprint:
   `functional-pragmatist/<package>/<function-or-type>/<evidence-key>`.
-- Routed owner, limitations, and report-only non-goals.
+- Affected area, limitations, and report-only non-goals.
 

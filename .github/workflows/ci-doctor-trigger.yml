@@ -1,0 +1,40 @@
+name: Waza CI Doctor trigger
+
+on:
+  workflow_run:
+    workflows:
+      - Go Build and Test
+      - Site Build
+      - Dashboard Build and Test
+      - Docker Build and Verify
+      - Evidence judge runtime isolation
+      - Offline Grader Assurance
+      - Repository Tools CI
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ci-doctor-head-${{ github.event.workflow_run.head_sha }}
+  queue: max
+
+jobs:
+  investigate:
+    if: >-
+      github.repository == 'microsoft/waza' &&
+      github.event.workflow_run.repository.id == github.repository_id &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.event == 'pull_request' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main'))
+    # This job only calls the local workflow at the same commit; it runs no
+    # steps. These permissions are the ceiling for its separately scoped jobs.
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+      copilot-requests: write
+      id-token: write
+    uses: ./.github/workflows/ci-doctor.lock.yml

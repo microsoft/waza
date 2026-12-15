@@ -22,7 +22,6 @@ imports:
         - quality
         - automated-analysis
         - type:infrastructure
-        - squad:virgil
       title-prefix: "[repository-quality] "
   - shared/reporting.md
   - shared/waza-continuous-improvement.md
@@ -34,7 +33,7 @@ engine:
   id: copilot
   bare: true
   model-provider: github
-model-routing: false
+model: router
 name: Repository Quality Reviewer
 strict: true
 timeout-minutes: 30
@@ -90,5 +89,5 @@ title `Repository quality: <focus>: <bounded-gap>` and:
   repository score or unsupported security/performance/coverage conclusion.
 - Stable fingerprint:
   `repository-quality-reviewer/<focus>/<affected-surface>/<evidence-key>`.
-- Routed owner, limitations, and report-only non-goals.
+- Affected area, limitations, and report-only non-goals.
 
