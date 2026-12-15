@@ -16,16 +16,21 @@ var (
 	callbackBody = regexp.MustCompile(`=>|\bfunction\b`)
 	// initializerComparison rejects defaults whose clock read is an operand.
 	initializerComparison = regexp.MustCompile(`^=|[!=]=|[<>]`)
+	trailingComparison    = regexp.MustCompile(`[!=]=|[<>]`)
 	functionPrefix        = regexp.MustCompile(`\bfunction\s*\*?\s*[\w$]*\s*$`)
 	methodPrefix          = regexp.MustCompile(`(?:^|[\s{},;])(?:async\s+)?([\w$]+)\s*$`)
-	arrowSuffix           = regexp.MustCompile(`^\s*=>`)
+	arrowSuffix           = regexp.MustCompile(`^[ \t]*=>`) // no line break may precede =>
 	blockSuffix           = regexp.MustCompile(`^\s*\{`)
 
 	// Allowlists key each finding by file and trimmed source line, so fixing
 	// one finding cannot make room for a new one elsewhere in the same file.
-	rawClockAllowlist = map[string]int{ // polling deadline, not a fixture window
+	// pr-metadata-carry-forward.cjs: a polling deadline, not a fixture window.
+	// waza-watchdog.cjs (#1332): writeDigest is the entry point that creates the
+	// clock it injects into every helper.
+	rawClockAllowlist = map[string]int{
 		".github/scripts/pr-metadata-carry-forward.cjs: const deadline = Date.now() + Number(env.WAZA_CARRY_FORWARD_WAIT_SECONDS ?? DEFAULT_WAIT_SECONDS) * 1000;":              1,
 		".github/scripts/pr-metadata-carry-forward.cjs: requireValue(Date.now() < deadline, `Validation did not finish: ${pending.map((result) => result.check).join(', ')}`);": 1,
+		".github/scripts/waza-watchdog.cjs: const now = new Date();": 1,
 	}
 )
 
@@ -102,7 +107,9 @@ func injectableClockDefault(source string, span [2]int, read []int) bool {
 	}
 	binding := bindings[len(bindings)-1]
 	name := binding[0] + strings.LastIndex(params[binding[0]:binding[1]], "now")
-	return bindingPosition(params[:name]) && defaultInitializer(params[binding[1]:])
+	initializer := params[binding[1]:]
+	return bindingPosition(params[:name]) && defaultInitializer(initializer) &&
+		!comparedAfter(source[afterCall(source, read):span[1]], nesting(initializer))
 }
 
 // bindingPosition reports whether a name following prefix declares a
@@ -145,6 +152,88 @@ func defaultInitializer(value string) bool {
 		}
 	}
 	return true
+}
+
+// afterCall returns the offset after a clock read, including the argument
+// list when the match ends at its opening parenthesis.
+func afterCall(source string, read []int) int {
+	if source[read[1]-1] != '(' {
+		return read[1]
+	}
+	return min(len(source), matchingClose(source, read[1]-1)+1)
+}
+
+// matchingClose returns the index of the bracket closing the one at open, or
+// the end of code when it is unbalanced.
+func matchingClose(code string, open int) int {
+	depth := 0
+	for i := open; i < len(code); i++ {
+		switch code[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth--; depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(code)
+}
+
+// nesting returns the bracket depth at the end of text.
+func nesting(text string) int {
+	depth := 0
+	for _, char := range text {
+		switch char {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		}
+	}
+	return depth
+}
+
+// comparedAfter reports a comparison operator following the clock read within
+// the initializer, starting at the read's bracket depth inside it. The scan
+// ends where the initializer does, or at a separator or conditional at the
+// initializer's own level; ?? and ?. continue the operand.
+func comparedAfter(rest string, depth int) bool {
+	var kept strings.Builder
+	containing, skip := depth, -1
+	for i := 0; i < len(rest); i++ {
+		char := rest[i]
+		if char == '?' && i+1 < len(rest) && strings.IndexByte("?.", rest[i+1]) >= 0 {
+			i++
+			continue
+		}
+		depth += bracketDelta(char)
+		if containing = min(containing, depth); skip >= 0 && depth < skip {
+			skip = -1
+		}
+		if depth < 0 || depth == 0 && strings.IndexByte(",:?", char) >= 0 {
+			break
+		}
+		// A comma or ternary : in a group containing the read starts a sibling
+		// argument or branch, which is not an operand of the read.
+		if (char == ',' || char == ':') && depth <= containing {
+			skip = depth
+		}
+		if skip < 0 {
+			kept.WriteByte(char)
+		}
+	}
+	return trailingComparison.MatchString(strings.ReplaceAll(kept.String(), "=>", "  "))
+}
+
+func bracketDelta(char byte) int {
+	switch char {
+	case '(', '[', '{':
+		return 1
+	case ')', ']', '}':
+		return -1
+	}
+	return 0
 }
 
 // comparedClock reports a comparison that the clock read is an operand of;
@@ -205,7 +294,7 @@ func parameterSpans(source string) [][2]int {
 			}
 			open := opens[len(opens)-1]
 			opens = opens[:len(opens)-1]
-			if isParameterList(source[max(0, open-80):open], source[i+1:min(len(source), i+8)]) {
+			if isParameterList(source[max(0, open-80):open], source[i+1:]) {
 				spans = append(spans, [2]int{open, i})
 			}
 		}
@@ -421,7 +510,7 @@ func isParameterList(before, after string) bool {
 		return true
 	}
 	method := methodPrefix.FindStringSubmatch(before)
-	return method != nil && blockSuffix.MatchString(after) &&
+	return method != nil && blockSuffix.MatchString(after[:min(len(after), 7)]) &&
 		!slices.Contains([]string{"if", "for", "while", "switch", "catch", "with", "return", "function"}, method[1])
 }
 func TestReviewRuleScriptClockReads(t *testing.T) {
@@ -462,6 +551,22 @@ func TestReviewRuleScriptClockControls(t *testing.T) {
 		{clockFinding, "function f(snow = Date.now()) {}", true},
 		{clockFinding, "function f(now = 0, later = (now = Date.now())) {}", true},
 		{clockFinding, "function f(now = clock === Date.now()) {}", true},
+		{clockFinding, "function f(now = Date.now() === clock) {}", true},
+		{clockFinding, "function f(now = Date.now() > deadline) {}", true},
+		{clockFinding, "function f({ now = Date.now() !== 0 }) {}", true},
+		{clockFinding, "function f(now = (Date.now()) === clock) {}", true},
+		{clockFinding, "function f(now = Number(Date.now()) === clock) {}", true},
+		{clockFinding, "function f(\n  now = Math.max(Date.now(), minimum > 0 ? minimum : 0)\n) {}", false},
+		{clockFinding, "function f(now = Math.max(Date.now(), minimum) > deadline) {}", true},
+		{clockFinding, "function f(now = [Date.now(), a > b][0]) {}", false},
+		{clockFinding, "function f(now = (live ? Date.now() : (cached > 0 ? cached : 0))) {}", false},
+		{clockFinding, "function f(now = (live ? Date.now() : 0)) {}", false},
+		{clockFinding, "function f(now = (live ? Date.now() : 0) === clock) {}", true},
+		{clockFinding, "let now;\nconsume(now = Date.now()) // record the start time\n{ use(now); }", true},
+		{clockFinding, "function f(now = Date.now() ?? fallback) {}", false},
+		{clockFinding, "function f(now = Date.now(), later = now > 1) {}", false},
+		{clockFinding, "function f(now = live ? Date.now() : 0) {}", false},
+		{clockFinding, "const f = (now = Date.now()) /* injected clock */ => now;", false},
 		{clockFinding, "function f(now = mode === 'live' ? Date.now() : 0) {}", false},
 		{clockFinding, "function f(now = (a ? 1 : 0) === Date.now()) {}", true},
 		{clockFinding, "function f(now = expected === (value ?? Date.now())) {}", true},

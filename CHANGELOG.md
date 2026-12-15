@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- Add report-only machine watchdog and CI coach gh-aw workflows for bounded
+  automation health evidence and successful-main-CI runner-minute trends.
+  Deterministic custom safe jobs sanitize agent annotations, verify 90-day
+  report markers and never write unless the workflow's cutover variable is
+  exactly `true`; the only permitted repository side effect is one issue
+  creation.
 - **Usage error classification** - Failed `waza aggregate`, `waza isolation
   preflight` and live `waza runner run` events now carry a typed
   `error_code` and `error_stage` from the closed taxonomy 1.0, as usage
@@ -45,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bounded batch. Global queued concurrency serializes source heads; manual,
   stale, fork, cancelled-only, inconclusive and incomplete routes produce no
   persistent write.
+- Give the CI Doctor agent a fixed, allowlisted `jq` evidence summary and a
+  contract test that fails when the summary or prompt names an evidence field
+  that prepared evidence does not produce (#1344).
 
 ### Changed
 

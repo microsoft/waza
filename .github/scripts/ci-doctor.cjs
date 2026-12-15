@@ -9,6 +9,27 @@ const KNOWN_FLAKE_ISSUE = 1295;
 const EVIDENCE_DIRECTORY = '/tmp/gh-aw/ci-doctor';
 const AGENT_OUTPUT_PATH = '/tmp/gh-aw/agent_output.json';
 const AGENT_PROPOSALS_PATH = '/tmp/gh-aw/ci-doctor/agent-proposals.json';
+// The agent's only sanctioned evidence query; ci-doctor.test.cjs checks every field against real evidence.
+const EVIDENCE_SUMMARY_COMMAND =
+  'jq -c -f /tmp/gh-aw/ci-doctor/evidence-summary.jq /tmp/gh-aw/ci-doctor/evidence.json';
+const EVIDENCE_SUMMARY_JQ = `{
+  kind, schema, admitted, manual, summary_only, evidence_complete, rejection, next_action, route, source,
+  association: {
+    kind: .association.kind,
+    publishable: .association.publishable,
+    noteEligible: .association.noteEligible,
+    pullRequest: .association.pullRequest
+  },
+  failed_job_count, failed_job_inventoried_count, failed_jobs_omitted,
+  cancelled_job_count, unexamined_terminal_job_count,
+  failed_jobs: [.failed_jobs[]? | {id, name, log_evidence_complete,
+    failed_steps: [.failed_steps[]? | {number, name, log_lines}]}],
+  known_flakes: [.known_flakes[]? | {id, jobId, test, os}],
+  known_flakes_complete, unresolved_known_flake_rules,
+  diff_evidence_complete,
+  diff_files: [.diff_files[]? | {path, status, added_lines}]
+}
+`;
 const MAX_FAILED_JOBS = 20;
 const MAX_LOG_DOWNLOAD_BYTES = 8 * 1024 * 1024;
 const MAX_LOG_BYTES_PER_JOB = 96 * 1024;
@@ -805,6 +826,7 @@ async function writeEvidence(context, evidence, outputDirectory) {
   fs.mkdirSync(outputDirectory, { recursive: true });
   const outputPath = path.join(outputDirectory, 'evidence.json');
   fs.writeFileSync(outputPath, JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(outputDirectory, 'evidence-summary.jq'), EVIDENCE_SUMMARY_JQ, { mode: 0o600 });
   const source = evidence.source ?? {};
   const route = evidence.route ?? {};
   const association = evidence.association ?? {};
@@ -1742,6 +1764,8 @@ module.exports = {
   AGENT_OUTPUT_PATH,
   AGENT_PROPOSALS_PATH,
   EVIDENCE_DIRECTORY,
+  EVIDENCE_SUMMARY_COMMAND,
+  EVIDENCE_SUMMARY_JQ,
   MAX_FAILED_JOBS,
   MAX_LOG_DOWNLOAD_BYTES,
   MAX_LOG_BYTES_PER_JOB,
