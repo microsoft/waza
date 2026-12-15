@@ -134,16 +134,44 @@ func scannerErrViolations(name string, src []byte) ([]string, error) {
 		return info.Uses[ident]
 	}
 	var violations []string
-	for _, decl := range file.Decls {
-		function, ok := decl.(*ast.FuncDecl)
-		if !ok || function.Body == nil {
-			continue
-		}
-		for range uncheckedScanners(function.Body, binding, info) {
-			violations = append(violations, name+":"+function.Name.Name)
+	for _, body := range functionBodies(file) {
+		for range uncheckedScanners(body.block, binding, info) {
+			violations = append(violations, name+":"+body.label)
 		}
 	}
 	return violations, nil
+}
+
+type functionBody struct {
+	label string
+	block *ast.BlockStmt
+}
+
+// functionBodies returns each function declaration body and each outermost
+// function literal in package-level declarations, labeled by the declared
+// name it initializes. Nested literals are analyzed with their outer body.
+func functionBodies(file *ast.File) []functionBody {
+	var bodies []functionBody
+	for _, decl := range file.Decls {
+		if function, ok := decl.(*ast.FuncDecl); ok {
+			if function.Body != nil {
+				bodies = append(bodies, functionBody{function.Name.Name, function.Body})
+			}
+			continue
+		}
+		label := "init"
+		ast.Inspect(decl, func(node ast.Node) bool {
+			switch node := node.(type) {
+			case *ast.ValueSpec:
+				label = node.Names[0].Name
+			case *ast.FuncLit:
+				bodies = append(bodies, functionBody{label, node.Body})
+				return false
+			}
+			return true
+		})
+	}
+	return bodies
 }
 
 // uncheckedScanners returns one entry per scanner allocation whose terminating
@@ -517,6 +545,13 @@ func TestReviewRuleScannerControls(t *testing.T) {
 	for src, want := range map[string]int{
 		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {} }":                                                                                                     1,
 		"package p\nfunc f() error { s := bufio.NewScanner(r); for s.Scan() {}; return s.Err() }":                                                                               0,
+		"package p\nvar f = func() { s := bufio.NewScanner(r); for s.Scan() {} }":                                                                                               1,
+		"package p\nvar f = func() error { s := bufio.NewScanner(r); for s.Scan() {}; return s.Err() }":                                                                         0,
+		"package p\nvar handlers = map[string]func(){\"a\": func() { s := bufio.NewScanner(r); for s.Scan() {} }}":                                                              1,
+		"package p\nvar x = run(func() { s := bufio.NewScanner(r); for s.Scan() {} })":                                                                                          1,
+		"package p\nvar f = func() { g := func() { s := bufio.NewScanner(r); for s.Scan() {} }; g() }":                                                                          1,
+		"package p\nvar (\n\ta = 1\n\tf = func() error { s := bufio.NewScanner(r); for s.Scan() {}; return s.Err() }\n)":                                                        0,
+		"package p\ntype T struct{ f func() }\nvar t = T{f: func() { s := bufio.NewScanner(r); for s.Scan() {} }}":                                                              1,
 		"package p\nfunc f() { var s = bufio.NewScanner(r); _ = s }":                                                                                                            1,
 		"package p\nfunc f() { s := other.NewScanner(r); _ = s }":                                                                                                               0,
 		"package p\nfunc f() { s := bufio.NewScanner(a); for s.Scan() {}; _ = func() error { s := bufio.NewScanner(b); return s.Err() }() }":                                    1,

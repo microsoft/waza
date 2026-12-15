@@ -10,25 +10,27 @@ import (
 var (
 	// Raw routes count as list calls when they end in a literal collection
 	// segment; singletonRoutes names the literal segments that return one object.
-	rawListRoute        = regexp.MustCompile("request\\(\\s*['\"`]GET /repos/[^'\"`?]*/([a-z][a-z_-]*)(?:\\?[^'\"`]*)?['\"`]|rest\\.\\w+\\.list\\w*\\(")
-	singletonRoutes     = []string{"status", "readme", "license", "protection", "merge", "timing", "logs", "zip", "tarball", "zipball", "compare", "pages", "subscription", "vulnerability-alerts", "automated-security-fixes", "community", "languages"}
-	singleBranchRoute   = regexp.MustCompile(`/branches/[a-z][a-z_-]*(?:\?[^'"` + "`" + `]*)?['"` + "`" + `]`)
-	paginatedCall       = regexp.MustCompile(`\bgithub\.paginate\(`)
-	comparison          = regexp.MustCompile("([\\w$?.]+(?:\\(\\))?|['\"`][^'\"`]*['\"`])\\s*[!=]=?=\\s*([\\w$?.]+(?:\\(\\))?|['\"`][^'\"`]*['\"`])")
-	repositoryOperand   = regexp.MustCompile(`\b(?:full_name|nameWithOwner)\b`)
-	lowercaseRepository = regexp.MustCompile("^['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]$")
-	repositoryConstant  = regexp.MustCompile("(?m)\\bconst\\s+([A-Z][A-Z0-9_]*)\\s*=\\s*['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]\\s*;?\\s*$")
-	callbackStart       = regexp.MustCompile(`^\s*(?:async\s+)?(?:(function\b|[A-Za-z_$][\w$]*\s*=>)|\()`)
-	arrowAfter          = regexp.MustCompile(`^\s*=>`)
-	propertyKey         = regexp.MustCompile(`[\w$]+\s*:`)
-	colonAfter          = regexp.MustCompile(`^\s*:`)
+	rawListRoute              = regexp.MustCompile("request\\(\\s*['\"`]GET /repos/[^'\"`?]*/([a-z][a-z_-]*)(?:\\?[^'\"`]*)?['\"`]|rest\\.\\w+\\.list\\w*\\(")
+	singletonRoutes           = []string{"status", "readme", "license", "protection", "merge", "timing", "logs", "zip", "tarball", "zipball", "compare", "pages", "subscription", "vulnerability-alerts", "automated-security-fixes", "community", "languages"}
+	singleBranchRoute         = regexp.MustCompile(`/branches/[a-z][a-z_-]*(?:\?[^'"` + "`" + `]*)?['"` + "`" + `]`)
+	paginatedCall             = regexp.MustCompile(`\bgithub\.paginate\(`)
+	comparison                = regexp.MustCompile("((?:[\\w$?.]|\\[\\s*['\"`][^'\"`\\]]*['\"`]\\s*\\])+(?:\\(\\))?|['\"`][^'\"`]*['\"`])\\s*[!=]=?=\\s*((?:[\\w$?.]|\\[\\s*['\"`][^'\"`\\]]*['\"`]\\s*\\])+(?:\\(\\))?|['\"`][^'\"`]*['\"`])")
+	repositoryOperand         = regexp.MustCompile(`\b(?:full_name|nameWithOwner)\b`)
+	computedRepositoryOperand = regexp.MustCompile(`\[\s*['"\x60](?:full_name|nameWithOwner)['"\x60]\s*\]`)
+	lowercaseRepository       = regexp.MustCompile("^['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]$")
+	repositoryConstant        = regexp.MustCompile("(?m)\\bconst\\s+([A-Z][A-Z0-9_]*)\\s*=\\s*['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]\\s*;?\\s*$")
+	callbackStart             = regexp.MustCompile(`^\s*(?:async\s+)?(?:(function\b|[A-Za-z_$][\w$]*\s*=>)|\()`)
+	arrowAfter                = regexp.MustCompile(`^\s*=>`)
+	propertyKey               = regexp.MustCompile(`[\w$]+\s*:`)
+	colonAfter                = regexp.MustCompile(`^\s*:`)
 	// bindingPattern opens a destructured declaration or catch parameter.
 	bindingPattern      = regexp.MustCompile(`\b(?:(?:const|let|var)\s*|catch\s*\(\s*)[{\[]`)
 	mixedCaseSHAPattern = regexp.MustCompile(`\[[^\]\n]*(?:[A-Z]|\\w)[^\]\n]*\]\{40\}|\\w\{40\}|\[[^\]\n]*\]\{40\}[^/\n]*/[a-z]*i|RegExp\([^)\n]*\{40\}[^)\n]*,\s*['"` + "`" + `][a-z]*i`)
 
 	// waza-planning.cjs: one run's approvals and deliberate 30-release and
 	// 60-commit samples. pr-feedback-reflection.cjs fails closed on a case
-	// mismatch; release-registry-pr.cjs compares with canonical GITHUB_REPOSITORY.
+	// mismatch; release-registry-pr.cjs and waza-watchdog.cjs (#1332) compare
+	// with the canonical owner/repo from the workflow context.
 	unpaginatedListAllowlist = map[string]int{
 		".github/scripts/waza-planning.cjs: const approvals = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals',":                       1,
 		".github/scripts/waza-planning.cjs: const releases = (await github.request('GET /repos/{owner}/{repo}/releases', { ...REPO, per_page: 30 })).data;":            1,
@@ -40,6 +42,7 @@ var (
 		".github/scripts/pr-feedback-reflection.cjs: requireValue(details.baseRepository?.nameWithOwner === repository, `PR ${number} base repository mismatch`);": 1,
 		".github/scripts/release-registry-pr.cjs: pr.head?.repo?.full_name !== identity.repository || pr.base?.ref !== 'main' ||":                                  1,
 		".github/scripts/release-registry-pr.cjs: pr.base?.repo?.full_name !== identity.repository ||":                                                             1,
+		".github/scripts/waza-watchdog.cjs: const sameRepo = pull => pull.head?.repo?.full_name === `${REPO.owner}/${REPO.repo}`;":                                 1,
 	}
 )
 
@@ -109,6 +112,13 @@ func stillOpen(between string) bool {
 	return true
 }
 
+// repositoryAccess reports a repository-name property read, by dot access in
+// code or by a computed access with a literal key; a bare string literal such
+// as key === 'full_name' only names the field.
+func repositoryAccess(code, operand string) bool {
+	return repositoryOperand.MatchString(code) || computedRepositoryOperand.MatchString(operand)
+}
+
 func repositoryNameFinding(source string) bool {
 	return len(repositoryComparisons(source)) > 0
 }
@@ -133,7 +143,7 @@ func repositoryComparisons(source string) []int {
 			continue
 		}
 		left, right := source[match[2]:match[3]], source[match[4]:match[5]]
-		if !repositoryOperand.MatchString(left) && !repositoryOperand.MatchString(right) {
+		if !repositoryAccess(code[match[2]:match[3]], left) && !repositoryAccess(code[match[4]:match[5]], right) {
 			continue
 		}
 		if lowercaseLiteral(left) || lowercaseLiteral(right) {
@@ -262,23 +272,6 @@ func stripComputedKeys(pattern string) string {
 	return string(keys)
 }
 
-// matchingClose returns the index of the bracket closing the one at open, or
-// the end of code when it is unbalanced.
-func matchingClose(code string, open int) int {
-	depth := 0
-	for i := open; i < len(code); i++ {
-		switch code[i] {
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			if depth--; depth == 0 {
-				return i
-			}
-		}
-	}
-	return len(code)
-}
-
 func TestReviewRuleScriptAPIPatterns(t *testing.T) {
 	lists, names := map[string]int{}, map[string]int{}
 	for name, data := range scriptSources(t) {
@@ -324,6 +317,11 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		{unpaginatedFinding, "Promise.all([github.paginate(github.rest.issues.listComments, params), consume(github.rest.pulls.list(params))]);", true},
 		{repositoryNameFinding, "// if (repo.full_name !== opts.repo) throw error;", false},
 		{repositoryNameFinding, "if (repo.full_name !== opts.repo) throw error;", true},
+		{repositoryNameFinding, "if (key === 'full_name') return;", false},
+		{repositoryNameFinding, "if (key === \"nameWithOwner\") return;", false},
+		{repositoryNameFinding, "if (key === `full_name`) return;", false},
+		{repositoryNameFinding, "if (repo['full_name'] !== opts.repo) throw error;", true},
+		{repositoryNameFinding, "if (repo?.[`nameWithOwner`] === opts.repo) throw error;", true},
 		{repositoryNameFinding, "if (repo.full_name != opts.repo) throw error;", true},
 		{repositoryNameFinding, "if (opts.repo == repo.full_name) throw error;", true},
 		{repositoryNameFinding, "if (run.repository?.full_name !== \"microsoft/waza\") return;", false},
