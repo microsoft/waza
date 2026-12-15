@@ -2,6 +2,10 @@
 
 - Use the repository PR template and reference the related issue when there is one.
 - Keep the change scoped; preserve compatibility and all existing passing tests.
+- Keep each PR within 400 changed lines (generated, lockfile and fixture data
+  excluded). Split larger work into stacked layers marked `stack: N/M`, or add a
+  `size:large: <reason>` line; see
+  [PR size and stacking](../AGENTS.md#pr-size-and-stacking).
 - Run relevant targeted checks during development. Before pushing Go code, run the
   full Go tests and required formatting/lint checks documented in `AGENTS.md`.
 - For dashboard changes, run the build, lint, and Chromium Playwright suite; update
