@@ -70,7 +70,7 @@ func HashFixturesExcluding(root string, skipDirs []string) ([]FixtureDigest, err
 			}
 			si, err := os.Stat(path)
 			if err != nil || !si.Mode().IsRegular() {
-				return nil
+				return nil //nolint:nilerr // non-regular or unreadable entries are skipped
 			}
 		}
 

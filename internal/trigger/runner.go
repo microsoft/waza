@@ -334,7 +334,7 @@ func loadFixtureDir(dir string) []execution.ResourceFile {
 
 	_ = filepath.WalkDir(absDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil // skip inaccessible entries
+			return nil //nolint:nilerr // best-effort walk skips unreadable entries
 		}
 
 		name := d.Name()
@@ -350,17 +350,17 @@ func loadFixtureDir(dir string) []execution.ResourceFile {
 		// Skip large files (>1MB) to prevent bloating workspace
 		info, err := d.Info()
 		if err != nil || info.Size() > 1<<20 {
-			return nil
+			return nil //nolint:nilerr // entries with unreadable metadata are skipped
 		}
 
 		content, err := os.ReadFile(path)
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // unreadable files are skipped
 		}
 
 		relPath, err := filepath.Rel(absDir, path)
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // entries that cannot be made root-relative are skipped
 		}
 
 		resources = append(resources, execution.ResourceFile{
