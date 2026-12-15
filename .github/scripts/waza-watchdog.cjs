@@ -137,9 +137,11 @@ function scheduleFromYaml(text) {
     // YAML allows sequence entries at the key's own indentation.
     const depth = line.search(/\S/);
     if (depth < indent || (depth === indent && !/^\s*-/.test(line))) break;
-    if (/["']?timezone["']?\s*:/.test(line)) return null;
-    const cron = /^\s*(?:-\s*)?\{?\s*["']?cron["']?\s*:\s*["']?([^"'#,}]+)/.exec(line);
-    if (cron) crons.push(cron[1].trim());
+    // Quoted scalars are read whole (cron lists contain commas); a comment never counts as a key.
+    const code = line.replace(/"[^"]*"|'[^']*'/g, quoted => quoted.replace(/#/g, ' ')).replace(/\s#.*$/, '');
+    if (/["']?timezone["']?\s*:/.test(code)) return null;
+    const cron = /^\s*(?:-\s*)?\{?\s*["']?cron["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^#,}]+))/.exec(line);
+    if (cron) crons.push((cron[1] ?? cron[2] ?? cron[3]).trim());
   }
   return crons.length ? crons : null;
 }
@@ -418,7 +420,8 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
         check.status === 'completed' && ['success', 'neutral', 'skipped'].includes(check.conclusion));
       const allPassed = checksPassed && await commitStatusState(github, budget, sha) === 'passing';
       const reviews = await reviewsFor(github, budget, pull.number);
-      if (allPassed) {
+      // A behind or conflicted PR needs its author first; it is not waiting only on review.
+      if (allPassed && !['behind', 'dirty'].includes(pull.mergeable_state)) {
         // Stale reviews are dismissed on push and the last push needs its own review, so bind to the head.
         const reviewed = reviews.some(review => review.user?.login && review.user.type !== 'Bot' &&
           review.user.login !== pull.user?.login && review.state !== 'DISMISSED' && review.commit_id === sha);
@@ -434,7 +437,15 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
       }
       for (const stale of [...latest.values()].filter(review => review.state === 'CHANGES_REQUESTED' &&
         ageHours(now, review.submitted_at) >= 7 * 24)) {
-        const reviewAge = ageHours(now, stale.submitted_at);
+        let reviewAge = ageHours(now, stale.submitted_at);
+        if (stale.commit_id !== sha) {
+          // The author pushed after the review; idleness restarts at the current head's commit.
+          const { data: commit } = await request(github, budget, 'GET /repos/{owner}/{repo}/commits/{ref}', { ...REPO, ref: sha });
+          const pushed = commit?.commit?.committer?.date;
+          if (Number.isNaN(Date.parse(pushed))) throw new Error(`Head commit date is unavailable for PR ${pull.number}.`);
+          reviewAge = Math.min(reviewAge, ageHours(now, pushed));
+        }
+        if (reviewAge < 7 * 24) continue;
         const bucket = escalation(reviewAge, 7 * 24);
         findings.push(finding('pr-changes-requested-idle',
           `pr-cr:#${pull.number}:${sha}:${stale.id}:${bucket}`, link(`pull/${pull.number}`), link(`pull/${pull.number}/files`), reviewAge));

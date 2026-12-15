@@ -132,6 +132,9 @@ function fakeWatchdog(options = {}) {
         if (!release) throw Object.assign(new Error('release absent'), { status: 404 });
         return { data: release };
       }
+      if (/\/commits\/\{ref\}$/.test(route)) {
+        return { data: { commit: { committer: { date: options.headDates?.get(params.ref) ?? iso(400) } } } };
+      }
       if (route.includes('/check-runs')) {
         return { data: { check_runs: page === 1 ? (state.checks.get(params.ref) ?? []) : [] } };
       }
@@ -928,4 +931,41 @@ test('registry rows show the observed CI state without agent commentary', () => 
       evidence: 'https://github.com/microsoft/waza/pull/1/checks', age_hours: 30, ci_state: state, new: true }], new Map(), { runId: 1 });
   assert.match(row('failing'), /\| registry-pr-stalled \(CI failing\) \|/);
   assert.match(row('passing'), /\| registry-pr-stalled \(CI passing\) \|/);
+});
+
+test('quoted cron lists keep their commas and comments are not keys', () => {
+  assert.deepEqual(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 9,17 * * 1-5"\n    - cron: \'0 7 * * MON,WED,FRI\'\n'), ['0 9,17 * * 1-5', '0 7 * * MON,WED,FRI']);
+  assert.deepEqual(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 7 * * 1-5" # timezone: UTC\n'), ['0 7 * * 1-5']);
+  assert.equal(maxCronGap(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 7 * * MON,WED,FRI"\n')), 72);
+});
+
+test('a behind or conflicted green PR is not reported as waiting only on review', async () => {
+  for (const mergeable_state of ['behind', 'dirty', 'blocked']) {
+    const candidate = pull(410, 'squad/behind', { created_at: iso(80), mergeable_state });
+    candidate.head.sha = '410'.padStart(40, '0');
+    const f = fakeWatchdog({
+      workflows: [],
+      issues: [{ ...candidate, pull_request: {} }],
+      pulls: [candidate],
+      checks: new Map([[candidate.head.sha, [{ status: 'completed', conclusion: 'success' }]]]),
+    });
+    const kinds = (await buildWatchdogDigest(f.github, NOW)).findings.map(item => item.kind);
+    assert.deepEqual(kinds, mergeable_state === 'blocked' ? ['pr-unreviewed'] : [], mergeable_state);
+  }
+});
+
+test('a push after a change request restarts the idle timer', async () => {
+  const candidate = pull(411, 'squad/fixed', { created_at: iso(10 * 24) });
+  candidate.head.sha = '411'.padStart(40, '0');
+  const review = { id: 11, user: { login: 'reviewer' }, state: 'CHANGES_REQUESTED', commit_id: 'c'.repeat(40), submitted_at: iso(8 * 24) };
+  const digestFor = pushedHoursAgo => buildWatchdogDigest(fakeWatchdog({
+    workflows: [],
+    issues: [{ ...candidate, pull_request: {} }],
+    pulls: [candidate],
+    checks: new Map([[candidate.head.sha, [{ status: 'completed', conclusion: 'failure' }]]]),
+    reviews: new Map([[411, [review]]]),
+    headDates: new Map([[candidate.head.sha, iso(pushedHoursAgo)]]),
+  }).github, NOW);
+  assert.deepEqual((await digestFor(0.02)).findings, [], 'fresh push is not idle');
+  assert.deepEqual((await digestFor(7.5 * 24)).findings.map(item => item.kind), ['pr-changes-requested-idle']);
 });

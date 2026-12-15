@@ -447,7 +447,8 @@ largest gap across all its cron entries, and a schedule too rare to measure in
 failing the digest;
 only same-repository PR heads hold a branch or count as the registry-sync PR;
 a green PR counts as reviewed only after a non-dismissed human review of its
-current head; idle `squad/` branches are listed but idle `copilot/`
+current head, and a behind or conflicted PR is not reported as awaiting review;
+a push after a change request restarts that request's idle timer; idle `squad/` branches are listed but idle `copilot/`
 task branches are only counted; and the agent must call the publish job. A
 skipped or failed publish job is itself reported by the next watchdog run.
 The flake ledger proposed as C6 is left to CI Doctor's per-failure

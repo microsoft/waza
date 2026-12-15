@@ -365,3 +365,15 @@ test('evidence_id changes when a counter the agent may cite changes', async () =
   assert.equal(after.sample_runs, before.sample_runs);
   assert.notEqual(after.evidence_id, before.evidence_id);
 });
+
+test('a ratio just under the threshold never displays as 1.5, and queue and runner spread are rendered', () => {
+  const runs = [...Array(5)].map(() => ({ jobs: [{ key: 'T shard 0', name: 'T shard 0', minutes: 2000 / 60 }, { key: 'T shard 1', name: 'T shard 1', minutes: 2999 / 60 }] }));
+  const group = shardGroups(runs)[0];
+  assert.equal(group.flagged, false);
+  assert.equal(group.imbalance, 1.49);
+  const body = renderDigest({ sample_runs: 5, eligible_runs: 5, rerun_count: 0, failed_runs: 0, wall_minutes: { p50: 1, p90: 1, max: 1 },
+    queue_minutes: { p50: 1, p90: 15, max: 15 }, runner_minutes: { p50: 45, p90: 150, max: 150 }, jobs: [], shard_groups: [],
+    longest_median_job: null, refresh_evidence: null }, []);
+  assert.match(body, /Queue minutes: p50 1, p90 15, max 15/);
+  assert.match(body, /Runner minutes: p50 45, p90 150, max 150/);
+});

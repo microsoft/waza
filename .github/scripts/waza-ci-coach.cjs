@@ -123,7 +123,8 @@ function shardGroups(measurements) {
     const imbalance = percentile(ratios, 0.5);
     return {
       group: sanitizeText(prefix, 120), shards: items, comparable_runs: ratios.length,
-      imbalance: imbalance === null ? null : round(imbalance),
+      // Rounded down, so a displayed 1.5 is always flagged.
+      imbalance: imbalance === null ? null : Math.floor(imbalance * 100 + RATIO_EPSILON) / 100,
       // A group-level recommendation needs as many comparable runs as the report itself.
       flagged: ratios.length >= MIN_RUNS && imbalance >= 1.5 - RATIO_EPSILON,
     };
@@ -188,8 +189,8 @@ function renderDigest(digest, recommendations) {
     `Failures are counted only. CI failure diagnosis belongs to CI Doctor.`,
     '',
     `- Wall minutes: p50 ${digest.wall_minutes.p50}, p90 ${digest.wall_minutes.p90}, max ${digest.wall_minutes.max}`,
-    `- Queue minutes: p50 ${digest.queue_minutes.p50}`,
-    `- Runner minutes: p50 ${digest.runner_minutes.p50}`,
+    `- Queue minutes: p50 ${digest.queue_minutes.p50}, p90 ${digest.queue_minutes.p90}, max ${digest.queue_minutes.max}`,
+    `- Runner minutes: p50 ${digest.runner_minutes.p50}, p90 ${digest.runner_minutes.p90}, max ${digest.runner_minutes.max}`,
     '',
     '| Job | n | p50 min | p90 min | max min |',
     '| --- | ---: | ---: | ---: | ---: |',
