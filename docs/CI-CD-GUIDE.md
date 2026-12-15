@@ -159,11 +159,13 @@ restore strict status checks in the same ruleset change.
 
 ### Workflow changes need a code owner
 
-Once GitHub Actions may approve pull requests, a same-repository PR that changes
-`.github/workflows/**` or `.github/actions/**` could add a job that approves the
-PR as `github-actions[bot]`. A required check cannot prevent this: required
+The required approval for ordinary PRs comes from the independent cross-family
+review, which a bot records. A bot cannot be a code owner, so that approval can
+count only for PRs without a code owner. Workflows and actions define CI
+privileges, including the review and approval machinery, so changes to them
+keep a human code owner. A required check cannot enforce this instead: required
 checks match by name and app, and every workflow job reports as GitHub Actions,
-so the PR could also report a passing check under the same name.
+so a workflow-changing PR could report a passing check under the same name.
 
 The guard is the base branch's `.github/CODEOWNERS`, which a PR cannot change
 for its own evaluation. It owns only `.github/workflows/`, `.github/actions/`,
@@ -175,9 +177,11 @@ and `CODEOWNERS` itself, and ruleset 15353552 keeps
 - A PR that touches them needs an approval from a human code owner other than
   the author, or merges through the admin path. A bot cannot be a code owner.
 
-This rule targets pre-merge self-approval only. No base workflow grants a write
-token on `pull_request`, and adding one changes an owned path, so PR-head code
-never runs with write access before merge. Scripts that privileged workflows run
+This rule governs what merges; it does not stop an unmerged branch from running
+its own workflows. That is why GitHub Actions approvals stay disabled: any
+branch's `pull_request` workflow can request `pull-requests: write`, so a
+`github-actions[bot]` approval could be minted for another PR. No base workflow
+grants a write token on `pull_request`, and adding one changes an owned path. Scripts that privileged workflows run
 after merge, such as `ci-doctor.cjs` or the release scripts, are reviewed and
 approved like product code, which also ships through those workflows.
 
