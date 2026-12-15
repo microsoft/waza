@@ -540,6 +540,9 @@ func projectPreservedTape(raw any, parameters models.GraderParameters, target *g
 					call.Arguments.Extra[key] = value
 				}
 			}
+			if err := call.CaptureArgumentProjection(); err != nil {
+				return Invalid, fmt.Errorf("capturing native tool argument projection: %w", err)
+			}
 		}
 		events = append(events, canonical)
 		session.ToolCalls = append(session.ToolCalls, call)

@@ -361,8 +361,17 @@ func TestGradeCommand_SingleTask_Passing(t *testing.T) {
 }
 
 func TestGradeCommand_PreservesPartialToolProjectionFromExecution(t *testing.T) {
-	for _, path := range []string{"report.txt", "notes.txt"} {
-		t.Run(path, func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		path    string
+		pathKey string
+	}{
+		{"ordinary path", "report.txt", "path"},
+		{"different path", "notes.txt", "path"},
+		{"case-insensitive consumed path", "report.txt", "PATH"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := tc.path
 			dir := t.TempDir()
 			specPath := gradeSpec(t, dir, minimalSpec)
 			writeTaskFile(t, dir, "task.yaml", `id: partial-tool
@@ -397,6 +406,30 @@ graders:
           args:
             query:
               equals: auth
+  - name: uppercase_path_is_consumed
+    type: tool_constraint
+    config:
+      expect_tools:
+        - tool: ^view$
+          args:
+            PATH:
+              equals: report.txt
+  - name: expected_exact_limit
+    type: tool_constraint
+    config:
+      expect_tools:
+        - tool: ^view$
+          args:
+            limit:
+              regex: ^9007199254740993$
+  - name: rejected_adjacent_limit
+    type: tool_constraint
+    config:
+      reject_tools:
+        - tool: ^view$
+          args:
+            limit:
+              regex: ^9007199254740992$
 `)
 			spec, err := models.LoadEvalSpec(specPath)
 			require.NoError(t, err)
@@ -405,7 +438,7 @@ graders:
 			if path == "report.txt" {
 				query = "auth"
 			}
-			args := map[string]any{"path": path, "query": query, "command": []any{"PRIVATE_COMMAND_CANARY"}}
+			args := map[string]any{tc.pathKey: path, "query": query, "command": []any{"PRIVATE_COMMAND_CANARY"}, "limit": json.Number("9007199254740993")}
 			client := &copilotfake.Client{Send: func(*copilot.CreateSessionOptions, copilot.MessageOptions) ([]copilot.SessionEvent, error) {
 				return []copilot.SessionEvent{
 					{Data: &copilot.ToolExecutionStartData{ToolCallID: "read-call", ToolName: "view", Arguments: args}},
@@ -420,11 +453,15 @@ graders:
 			require.Len(t, outcome.TestOutcomes[0].Runs, 1)
 			run := outcome.TestOutcomes[0].Runs[0]
 			require.Len(t, run.SessionDigest.ToolCalls, 1)
-			require.Equal(t, models.ToolCallArgs{Path: path, Extra: map[string]any{"query": query}}, run.SessionDigest.ToolCalls[0].Arguments)
+			require.Equal(t, models.ToolCallArgs{Path: path, Extra: map[string]any{"query": query, "limit": json.Number("9007199254740993")}}, run.SessionDigest.ToolCalls[0].Arguments)
+			require.JSONEq(t, `{"query":"`+query+`","limit":9007199254740993}`, string(run.SessionDigest.ToolCalls[0].ArgumentProjection))
 			require.Equal(t, path == "report.txt", run.Validations["expected_path"].Passed)
 			require.Equal(t, path != "report.txt", run.Validations["rejected_path"].Passed)
 			require.Equal(t, query == "auth", run.Validations["expected_query"].Passed)
 			require.Equal(t, query != "auth", run.Validations["rejected_query"].Passed)
+			require.False(t, run.Validations["uppercase_path_is_consumed"].Passed)
+			require.True(t, run.Validations["expected_exact_limit"].Passed)
+			require.True(t, run.Validations["rejected_adjacent_limit"].Passed)
 
 			results := gradeResultsFile(t, dir, outcome)
 			outputPath := filepath.Join(dir, "regraded.json")
@@ -446,6 +483,9 @@ graders:
 			require.Equal(t, path != "report.txt", saved.Validations["rejected_path"].Passed)
 			require.Equal(t, run.Validations["expected_query"].Passed, saved.Validations["expected_query"].Passed)
 			require.Equal(t, run.Validations["rejected_query"].Passed, saved.Validations["rejected_query"].Passed)
+			require.False(t, saved.Validations["uppercase_path_is_consumed"].Passed)
+			require.True(t, saved.Validations["expected_exact_limit"].Passed)
+			require.True(t, saved.Validations["rejected_adjacent_limit"].Passed)
 		})
 	}
 }

@@ -2,6 +2,7 @@ package graders
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/microsoft/waza/internal/graders/argmatcher"
@@ -24,25 +25,110 @@ func TestToolConstraintCanonicalArguments(t *testing.T) {
 			grader, err := NewToolConstraintGrader("canonical", params)
 			require.NoError(t, err)
 			for _, tc := range []struct {
-				name   string
-				call   models.ToolCall
-				events []models.ToolEvent
-				want   bool
+				name      string
+				call      models.ToolCall
+				events    []models.ToolEvent
+				want      bool
+				wantError bool
 			}{
-				{"live extra", models.ToolCall{ID: "1", Name: "search", Arguments: models.ToolCallArgs{Extra: map[string]any{"query": "auth"}}}, nil, polarity == "expect"},
-				{"saved event", models.ToolCall{ID: "1", Name: "search"}, []models.ToolEvent{{ToolCallID: "1", ToolName: "search", Args: map[string]any{"query": "auth"}}}, polarity == "expect"},
-				{"saved nonmatching event", models.ToolCall{ID: "1", Name: "search"}, []models.ToolEvent{{ToolCallID: "1", ToolName: "search", Args: map[string]any{"query": "other"}}}, polarity == "reject"},
-				{"legacy without event", models.ToolCall{ID: "1", Name: "search"}, nil, polarity == "reject"},
-				{"non-object event", models.ToolCall{ID: "1", Name: "search"}, []models.ToolEvent{{ToolCallID: "1", ToolName: "search", Args: []any{"auth"}}}, polarity == "reject"},
+				{"live extra", models.ToolCall{ID: "1", Name: "search", Arguments: models.ToolCallArgs{Extra: map[string]any{"query": "auth"}}}, nil, polarity == "expect", false},
+				{"saved event", models.ToolCall{ID: "1", Name: "search"}, []models.ToolEvent{{ToolCallID: "1", ToolName: "search", Args: map[string]any{"query": "auth"}}}, polarity == "expect", false},
+				{"saved nonmatching event", models.ToolCall{ID: "1", Name: "search"}, []models.ToolEvent{{ToolCallID: "1", ToolName: "search", Args: map[string]any{"query": "other"}}}, polarity == "reject", false},
+				{"legacy without event", models.ToolCall{ID: "1", Name: "search"}, nil, false, true},
+				{"non-object event", models.ToolCall{ID: "1", Name: "search"}, []models.ToolEvent{{ToolCallID: "1", ToolName: "search", Args: []any{"auth"}}}, polarity == "reject", false},
+				{"free-form event", models.ToolCall{ID: "1", Name: "search"}, []models.ToolEvent{{ToolCallID: "1", ToolName: "search", Args: "auth"}}, polarity == "reject", false},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					result, err := grader.Grade(context.Background(), &Context{Session: &models.SessionDigest{ToolCalls: []models.ToolCall{tc.call}}, ToolEvents: tc.events})
+					if tc.wantError {
+						require.Nil(t, result)
+						require.ErrorContains(t, err, "insufficient")
+						return
+					}
 					require.NoError(t, err)
 					require.Equal(t, tc.want, result.Passed)
 				})
 			}
 		})
 	}
+}
+
+func TestToolConstraintConsumedAliasesAndConflictingEvidence(t *testing.T) {
+	call := models.ToolCall{ID: "x", Name: "view", Arguments: models.ToolCallArgs{Path: "report.txt"}}
+	for _, tc := range []struct {
+		name      string
+		args      map[string]any
+		wantError string
+	}{
+		{"case insensitive consumed key", map[string]any{"PATH": "report.txt"}, ""},
+		{"competing aliases", map[string]any{"PATH": "report.txt", "path": "other.txt"}, "competing aliases"},
+		{"typed contradiction", map[string]any{"path": "other.txt"}, "conflict"},
+		{"unprojectable typed value", map[string]any{"path": []any{"report.txt"}}, "conflict"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved, err := resolveConstraintToolCalls([]models.ToolCall{call}, []models.ToolEvent{{ToolCallID: "x", ToolName: "view", Args: tc.args}})
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "report.txt", resolved[0].Arguments.Path)
+			require.NotContains(t, resolved[0].Arguments.Extra, "PATH")
+		})
+	}
+}
+
+func TestToolConstraintSavedNumberKeepsOriginalToken(t *testing.T) {
+	var run models.RunResult
+	require.NoError(t, json.Unmarshal([]byte(`{"tool_events":[{"tool_call_id":"x","tool_name":"search","args":{"limit":9007199254740993}}]}`), &run))
+	require.Len(t, run.ToolEvents, 1)
+	_, err := resolveConstraintToolCalls([]models.ToolCall{{ID: "x", Name: "search"}}, run.ToolEvents)
+	require.ErrorContains(t, err, "insufficient original argument representation")
+	resolved, err := resolveConstraintToolCalls([]models.ToolCall{{ID: "x", Name: "search", ArgumentProjection: json.RawMessage(`{"limit":9007199254740993}`)}}, run.ToolEvents)
+	require.NoError(t, err)
+	require.Equal(t, json.Number("9007199254740993"), resolved[0].Arguments.Extra["limit"])
+}
+
+func TestToolConstraintRejectsContradictoryLiveExtra(t *testing.T) {
+	calls := []models.ToolCall{{ID: "x", Name: "search", Arguments: models.ToolCallArgs{Extra: map[string]any{"query": "auth"}}}}
+	events := []models.ToolEvent{{ToolCallID: "x", ToolName: "search", Args: map[string]any{"query": "other"}}}
+	_, err := resolveConstraintToolCalls(calls, events)
+	require.ErrorContains(t, err, "extra arguments conflict")
+}
+
+func TestToolConstraintRejectsContradictorySavedProjection(t *testing.T) {
+	calls := []models.ToolCall{{ID: "x", Name: "search", ArgumentProjection: json.RawMessage(`{"query":"auth"}`)}}
+	events := []models.ToolEvent{{ToolCallID: "x", ToolName: "search", Args: map[string]any{"query": "other"}}}
+	_, err := resolveConstraintToolCalls(calls, events)
+	require.ErrorContains(t, err, "saved argument projection conflicts")
+}
+
+func TestToolConstraintUnrelatedCallNeedsNoArgumentEvidence(t *testing.T) {
+	grader, err := NewToolConstraintGrader("query", models.ToolConstraintGraderParameters{
+		RejectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: map[string]argmatcher.Matcher{
+			"query": {Kind: argmatcher.KindEquals, Equals: "auth"},
+		}}},
+	})
+	require.NoError(t, err)
+	result, err := grader.Grade(context.Background(), &Context{Session: &models.SessionDigest{
+		ToolCalls: []models.ToolCall{{Name: "bash"}}, ToolsUsed: []string{"bash"},
+	}})
+	require.NoError(t, err)
+	require.True(t, result.Passed)
+}
+
+func TestToolConstraintMissingAliasEvidenceDoesNotScore(t *testing.T) {
+	grader, err := NewToolConstraintGrader("alias", models.ToolConstraintGraderParameters{
+		ExpectTools: []models.ToolSpecParameters{{Tool: "^view$", Args: map[string]argmatcher.Matcher{
+			"PATH": {Kind: argmatcher.KindEquals, Equals: "report.txt"},
+		}}},
+	})
+	require.NoError(t, err)
+	result, err := grader.Grade(context.Background(), &Context{Session: &models.SessionDigest{
+		ToolCalls: []models.ToolCall{{Name: "view", Arguments: models.ToolCallArgs{Path: "report.txt"}}},
+	}})
+	require.Nil(t, result)
+	require.ErrorContains(t, err, "insufficient argument evidence")
 }
 
 func TestToolConstraintCanonicalCorrelation(t *testing.T) {
@@ -55,7 +141,7 @@ func TestToolConstraintCanonicalCorrelation(t *testing.T) {
 	}{
 		{"reordered IDs", base, []models.ToolEvent{{ToolCallID: "2", ToolName: "search", Args: map[string]any{"query": "other"}}, {ToolCallID: "1", ToolName: "search", Args: map[string]any{"query": "auth"}}}, "auth"},
 		{"missing event ID uses sequence", []models.ToolCall{{ID: "1", Name: "search"}}, []models.ToolEvent{{Sequence: 1, ToolName: "search", Args: map[string]any{"query": "auth"}}}, "auth"},
-		{"source-qualified alias", []models.ToolCall{{ID: "1", Name: "view"}}, []models.ToolEvent{{ToolCallID: "1", ToolName: "builtin:fileRead", Args: map[string]any{"path": "a.go"}}}, "a.go"},
+		{"source-qualified alias", []models.ToolCall{{ID: "1", Name: "view", Arguments: models.ToolCallArgs{Path: "a.go"}}}, []models.ToolEvent{{ToolCallID: "1", ToolName: "builtin:fileRead", Args: map[string]any{"path": "a.go"}}}, "a.go"},
 		{"duplicate digest ID", []models.ToolCall{{ID: "1", Name: "search"}, {ID: "1", Name: "search"}}, []models.ToolEvent{{ToolCallID: "1", ToolName: "search", Args: map[string]any{"query": "auth"}}}, "duplicate"},
 		{"duplicate event ID", base, []models.ToolEvent{{ToolCallID: "1", ToolName: "search", Args: map[string]any{"query": "auth"}}, {ToolCallID: "1", ToolName: "search", Args: map[string]any{"query": "other"}}}, "ambiguous"},
 		{"conflicting tool name", base, []models.ToolEvent{{ToolCallID: "1", ToolName: "delete", Args: map[string]any{"query": "auth"}}}, "conflicting"},
@@ -143,7 +229,7 @@ func TestToolConstraintKnownArgumentUsesCanonicalEvidence(t *testing.T) {
 		passing bool
 	}{
 		{"sequence with canonical argument", &models.ToolEvent{Sequence: 1, ToolName: "bash", Args: map[string]any{"command": "safe"}}, true},
-		{"canonical overrides typed argument", &models.ToolEvent{Sequence: 1, ToolName: "bash", Args: map[string]any{"command": "unsafe"}}, false},
+		{"canonical contradicts typed argument", &models.ToolEvent{Sequence: 1, ToolName: "bash", Args: map[string]any{"command": "unsafe"}}, false},
 		{"legacy event without argument evidence", &models.ToolEvent{Sequence: 1, ToolName: "bash"}, true},
 		{"legacy without event", nil, true},
 	} {
@@ -156,6 +242,11 @@ func TestToolConstraintKnownArgumentUsesCanonicalEvidence(t *testing.T) {
 				Session:    &models.SessionDigest{ToolCalls: []models.ToolCall{{Name: "bash", Arguments: models.ToolCallArgs{Command: "safe"}}}},
 				ToolEvents: events,
 			})
+			if tc.name == "canonical contradicts typed argument" {
+				require.Nil(t, result)
+				require.ErrorContains(t, err, "conflict")
+				return
+			}
 			require.NoError(t, err)
 			require.Equal(t, tc.passing, result.Passed)
 		})

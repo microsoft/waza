@@ -1323,6 +1323,7 @@
     "models_ToolCall": {
       "additionalProperties": false,
       "properties": {
+        "argument_projection": {},
         "arguments": {
           "$ref": "#/$defs/models_ToolCallArgs"
         },

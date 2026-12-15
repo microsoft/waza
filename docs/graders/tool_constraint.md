@@ -48,19 +48,22 @@ At least one option must be configured.
 
 `args` supports the same structured matchers used by the `tool_calls` grader:
 
-For argument checks, live grading and saved-result regrading prefer the recorded
-`tool_events[].args` object when the event can be matched to exactly one digest
-call by ID (or by sequence when either record has no ID). Built-in aliases such as
-`view` and `fileRead` are accepted for this correlation. The canonical object
-overrides typed digest fields, including unknown tool-specific keys. A conflicting
-name or duplicate call identity stops grading rather than selecting arbitrary
-evidence. If a historical result has no matching raw argument evidence, grading
-falls back to the typed digest; unknown keys lost from that digest cannot be
-recovered. Non-object canonical arguments cannot satisfy named argument matchers.
-Preserved mechanical grading decodes saved evidence with exact JSON number tokens,
-so stringified matchers there retain their decimal representation. Ordinary
-`waza grade --results` decodes dynamic JSON numbers as `float64`, so large
-integers may be rounded before argument matching.
+For argument checks, saved-result regrading correlates `tool_events[].args` with
+the typed digest by a unique call ID, or by sequence when an ID is absent. Built-in
+aliases such as `view` and `fileRead` are accepted. The event arguments are decoded
+with the same typed-field rules as live grading: for example, `PATH` is consumed
+as `path` and is not available as an extra argument named `PATH`. The decoded
+typed fields must agree with the digest before extra keys are used. New results
+also save `session_digest.tool_calls[].argument_projection`, the live decoder's
+extra-key view; this preserves its value types when the canonical event alone
+cannot reveal them. Conflicting fields or projections, competing aliases, and
+duplicate identities stop grading rather than producing a score. Explicit
+free-form or array arguments have no named keys, matching the live decoder.
+Historical results can use supported typed fields and unambiguous string extras;
+unknown keys without event evidence, and numeric extras without the saved
+projection, report insufficient evidence. Saved `tool_events` retain JSON number
+tokens for argument regrading. Exact large-integer `equals` comparison is tracked
+separately in #1241; numeric range matching continues to use floating-point bounds.
 
 | Matcher | Meaning |
 |---------|---------|

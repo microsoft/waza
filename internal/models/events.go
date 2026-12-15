@@ -15,11 +15,30 @@ type ToolCall struct {
 	// ID is the engine-assigned identifier for this call (e.g. the
 	// Copilot SDK's ToolCallID). Used to correlate tool invocations in
 	// observability backends.
-	ID        string                               `json:"id,omitempty"`
-	Name      string                               `json:"name"`
-	Arguments ToolCallArgs                         `json:"arguments,omitempty"`
-	Result    *copilot.ToolExecutionCompleteResult `json:"result,omitempty"`
-	Success   bool                                 `json:"success"`
+	ID        string       `json:"id,omitempty"`
+	Name      string       `json:"name"`
+	Arguments ToolCallArgs `json:"arguments,omitempty"`
+	// ArgumentProjection records the extra keys and value types produced by
+	// the live decoder. The typed Arguments JSON omits Extra, while a raw tool
+	// event alone cannot distinguish e.g. a json.Number decoded as a string
+	// from an integer passed through unchanged.
+	ArgumentProjection json.RawMessage                      `json:"argument_projection,omitempty"`
+	Result             *copilot.ToolExecutionCompleteResult `json:"result,omitempty"`
+	Success            bool                                 `json:"success"`
+}
+
+// CaptureArgumentProjection persists the exact extra-key view used by live
+// argument matchers. A nil projection means this evidence was not recorded.
+func (call *ToolCall) CaptureArgumentProjection() error {
+	if len(call.Arguments.Extra) == 0 {
+		return nil
+	}
+	projection, err := json.Marshal(call.Arguments.Extra)
+	if err != nil {
+		return err
+	}
+	call.ArgumentProjection = projection
+	return nil
 }
 
 type ToolCallArgs struct {
@@ -205,6 +224,9 @@ func FilterToolCalls(sessionEvents []copilot.SessionEvent) []ToolCall {
 				if err := mapstructure.Decode(start.Arguments, &tc.Arguments); err != nil {
 					// Decode errors can embed argument values as well as keys.
 					slog.Warn("tool arguments could not be projected into the session digest", "name", start.ToolName, "tool_call_id", start.ToolCallID)
+				}
+				if err := tc.CaptureArgumentProjection(); err != nil {
+					slog.Warn("tool argument projection could not be persisted", "name", start.ToolName, "tool_call_id", start.ToolCallID)
 				}
 			}
 

@@ -404,7 +404,7 @@ func TestPreservedMechanicalArgumentBoundariesAndNativeSemantics(t *testing.T) {
 		}, nil)
 		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
 	})
-	t.Run("canonical empty string reaches both argument graders", func(t *testing.T) {
+	t.Run("canonical empty known string follows each grader's matching rules", func(t *testing.T) {
 		matchers := map[string]argmatcher.Matcher{"path": {Kind: argmatcher.KindEquals, Equals: ""}}
 		f := newPreservedFixture(t, models.GraderKindToolCalls,
 			models.ToolCallsGraderParameters{Expect: []models.ToolExpectation{{Tool: "^write$", Args: matchers}}},
@@ -413,7 +413,7 @@ func TestPreservedMechanicalArgumentBoundariesAndNativeSemantics(t *testing.T) {
 		f.input.Spec.Graders[0].Parameters = models.ToolConstraintGraderParameters{
 			ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}},
 		}
-		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
+		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), false, 0, "Expected tool not used")
 	})
 	t.Run("MCP nested Extra plus known fields", func(t *testing.T) {
 		matchers := map[string]argmatcher.Matcher{
@@ -823,7 +823,7 @@ func TestPreservedMechanicalNativeEmptyStringNormalizationCompatibility(t *testi
 				pass   bool
 			}{
 				{"canonical tool_calls", models.ToolCallsGraderParameters{Expect: []models.ToolExpectation{{Tool: "^write$", Args: matchers}}}, true},
-				{"canonical tool_constraint", models.ToolConstraintGraderParameters{ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}}}, true},
+				{"canonical tool_constraint", models.ToolConstraintGraderParameters{ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}}}, key == "mcp_extra"},
 			} {
 				t.Run(candidate.name, func(t *testing.T) {
 					f := newPreservedFixture(t, models.GraderKindToolCalls, candidate.params,

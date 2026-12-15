@@ -1235,17 +1235,18 @@ score: { range: { gt: 0.0 } }
 
 Argument matchers apply on top of the existing required/forbidden checks — a tool must still be present (or absent) and *also* satisfy its matchers to count as a pass.
 
-Live grading and saved-result `waza grade --results` use the same recorded
-`tool_events[].args` object when it matches one digest call by ID, or by sequence
-when either record has no ID. This preserves custom argument keys that the typed
-digest cannot save. A duplicate identity or conflicting tool name produces a
-grading error. Older results without matching raw arguments retain typed digest
-matching; missing custom keys cannot be reconstructed. Non-object raw arguments
-do not satisfy named argument matchers. Preserved mechanical grading decodes
-saved evidence with exact JSON number tokens, so stringified matchers there
-retain their decimal representation. Ordinary `waza grade --results` decodes
-dynamic JSON numbers as `float64`, so large integers may be rounded before
-argument matching.
+Saved-result `waza grade --results` uses recorded `tool_events[].args` only
+when it can bind an event to one digest call and the event's typed projection
+agrees with the digest. New results also save the live decoder's extra-key view
+under `session_digest.tool_calls[].argument_projection`, preserving value types
+that the raw event cannot determine by itself. The decoder consumes known keys
+case-insensitively: `PATH` becomes typed `path`, not an extra argument named
+`PATH`. Competing aliases and conflicting values or identities produce a
+grading error. Explicit free-form or array arguments have no named keys.
+Historical results can use typed fields and unambiguous string extras; missing
+event evidence or numeric extras without a saved projection cannot produce a
+verdict. Saved tool event number tokens are retained for stringified matching;
+exact large-integer `equals` comparison is tracked separately in #1241.
 
 ---
 
