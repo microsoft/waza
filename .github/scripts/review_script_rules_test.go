@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	rawClockRead   = regexp.MustCompile(`\bDate\s*\.\s*now\s*\(|\bnew\s+Date\b(?:\s*\(\s*\))?|\bDate\s*\(`)
+	rawClockRead   = regexp.MustCompile(`\bDate\s*\.\s*now\s*\(|\bnew\s+(?:(?:globalThis|window)\s*\.\s*)?Date\b(?:\s*\(\s*\))?|\bDate\s*\(`)
 	globalPrefix   = regexp.MustCompile(`(?:^|[^\w$.])(?:globalThis|window)\s*\.\s*$`)
 	clockStamp     = regexp.MustCompile(`new Date\(\)\.toISOString\(\)`)
 	functionPrefix = regexp.MustCompile(`\bfunction\s*\*?\s*[\w$]*\s*$`)
@@ -87,9 +87,9 @@ func clockReads(source string) []int {
 // isClockRead rejects new Date(value), which does not read the clock, and
 // member calls such as moment.Date() that are not the global Date.
 func isClockRead(source string, read []int) bool {
-	text, before := source[read[0]:read[1]], strings.TrimRight(source[:read[0]], " \t\n")
+	text, before := source[read[0]:read[1]], strings.TrimRight(source[:read[0]], " \t\r\n")
 	if strings.HasPrefix(text, "new") {
-		return strings.HasSuffix(text, ")") || !strings.HasPrefix(strings.TrimLeft(source[read[1]:], " \t\n"), "(")
+		return strings.HasSuffix(text, ")") || !strings.HasPrefix(strings.TrimLeft(source[read[1]:], " \t\r\n"), "(")
 	}
 	return !strings.HasSuffix(before, ".") || globalPrefix.MatchString(before)
 }
@@ -243,7 +243,7 @@ var regexKeywordPrefix = regexp.MustCompile(`(?:^|[^\w$])(?:return|throw|case|yi
 // regexLiteralStart reports whether a slash after before begins a regex
 // literal rather than a division.
 func regexLiteralStart(before string) bool {
-	trimmed := strings.TrimRight(before, " \t\n")
+	trimmed := strings.TrimRight(before, " \t\r\n")
 	if trimmed == "" || strings.ContainsRune("(,=:[!&|?{};", rune(trimmed[len(trimmed)-1])) {
 		return true
 	}
@@ -326,6 +326,11 @@ func TestReviewRuleScriptClockControls(t *testing.T) {
 		{clockFinding, "const now = Date . now();", true},
 		{clockFinding, "const now = globalThis.Date();", true},
 		{clockFinding, "const now = globalThis.Date.now();", true},
+		{clockFinding, "const then = new globalThis.Date(created);", false},
+		{clockFinding, "const now = new window.Date();", true},
+		{clockFinding, "const now = globalThis.Date(created);", true},
+		{clockFinding, "const pattern =\r\n  /Date.now()/;", false},
+		{clockFinding, "const pattern =\n  /Date.now()/;", false},
 		{clockFinding, "function f(now = new Date) {}", false},
 		{clockFinding, "const label = `${/* } */ Date.now()}`;", true},
 		{clockFinding, "const label = `${ {a: 1}.a } ${Date.now()}`;", true},
