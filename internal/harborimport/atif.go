@@ -375,6 +375,9 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, turn int, sequence *in
 			Arguments:  args,
 		}))
 		toolCall := models.ToolCall{ID: call.ToolCallID, Name: call.FunctionName, Arguments: typedArgs(args)}
+		if err := toolCall.CaptureArgumentProjection(); err != nil {
+			return fmt.Errorf("step %d tool call %q: capturing argument projection: %w", step.StepID, call.ToolCallID, err)
+		}
 		toolEvent := models.ToolEvent{
 			Turn:       turn,
 			Sequence:   *sequence,
@@ -418,11 +421,7 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, turn int, sequence *in
 		ev.ToolsUsed = append(ev.ToolsUsed, call.FunctionName)
 		ev.ToolEvents = append(ev.ToolEvents, toolEvent)
 		ev.SuccessKnown = append(ev.SuccessKnown, successKnown)
-		if isSkillTool(call.FunctionName) && (!successKnown || toolCall.Success) {
-			if name, ok := args["skill"].(string); ok && name != "" {
-				ev.SkillInvocations = append(ev.SkillInvocations, models.SkillInvocation{Name: name})
-			}
-		}
+		ev.recordSkillInvocation(toolCall, args, successKnown)
 	}
 	orphans := make([]string, 0, len(results))
 	for id := range results {
@@ -434,6 +433,14 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, turn int, sequence *in
 	}
 	ev.Transcript = append(ev.Transcript, completes...)
 	return nil
+}
+
+func (ev *trajectoryEvidence) recordSkillInvocation(call models.ToolCall, args map[string]any, successKnown bool) {
+	if isSkillTool(call.Name) && (!successKnown || call.Success) {
+		if name, ok := args["skill"].(string); ok && name != "" {
+			ev.SkillInvocations = append(ev.SkillInvocations, models.SkillInvocation{Name: name})
+		}
+	}
 }
 
 func transcriptEvent(data copilot.SessionEventData) models.TranscriptEvent {

@@ -72,153 +72,171 @@ func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEve
 	requiresEvidence := func(call models.ToolCall) bool {
 		return len(needsExtra) > 0 && needsExtra[0](call) && call.Arguments.Extra == nil
 	}
-	if len(events) == 0 {
-		for _, call := range calls {
+	index := newConstraintEventIndex(calls, events)
+	resolved := make([]models.ToolCall, len(calls))
+	copy(resolved, calls)
+	for i, call := range calls {
+		event, err := index.bind(call, i)
+		if err != nil {
+			return nil, err
+		}
+		if event == nil || event.Args == nil {
 			if requiresEvidence(call) {
 				return nil, fmt.Errorf("insufficient argument evidence for call %q", call.ID)
 			}
+			continue
 		}
-		return calls, nil
+		extra, err := constraintEventExtras(call, *event)
+		if err != nil {
+			return nil, err
+		}
+		if extra != nil {
+			resolved[i].Arguments.Extra = extra
+		}
 	}
-	byID := make(map[string][]int)
-	bySequence := make(map[int][]int)
-	callIDs := make(map[string]int)
+	return resolved, nil
+}
+
+type constraintEventIndex struct {
+	events     []models.ToolEvent
+	byID       map[string][]int
+	bySequence map[int][]int
+	callIDs    map[string]int
+	selected   map[string]bool
+}
+
+func newConstraintEventIndex(calls []models.ToolCall, events []models.ToolEvent) *constraintEventIndex {
+	idx := &constraintEventIndex{events: events, byID: make(map[string][]int), bySequence: make(map[int][]int), callIDs: make(map[string]int), selected: make(map[string]bool)}
 	for _, call := range calls {
 		if call.ID != "" {
-			callIDs[call.ID]++
+			idx.callIDs[call.ID]++
 		}
 	}
 	for i, event := range events {
 		if event.ToolCallID != "" {
-			byID[event.ToolCallID] = append(byID[event.ToolCallID], i)
+			idx.byID[event.ToolCallID] = append(idx.byID[event.ToolCallID], i)
 		}
 		if event.Sequence > 0 {
-			bySequence[event.Sequence] = append(bySequence[event.Sequence], i)
+			idx.bySequence[event.Sequence] = append(idx.bySequence[event.Sequence], i)
 		}
 	}
+	return idx
+}
 
-	resolved := make([]models.ToolCall, len(calls))
-	copy(resolved, calls)
-	selectedIDs := make(map[string]bool)
-	for i, call := range calls {
-		var candidates []int
-		if call.ID != "" {
-			candidates = byID[call.ID]
-			if len(candidates) == 0 {
-				// Some engines keep the digest ID but omit it from canonical
-				// events. Sequence is usable only when the event has no other ID.
-				for _, candidate := range bySequence[i+1] {
-					if events[candidate].ToolCallID == "" {
-						candidates = append(candidates, candidate)
-					}
-				}
-			}
-			if len(candidates) > 0 && callIDs[call.ID] != 1 {
-				return nil, fmt.Errorf("duplicate digest tool call ID %q", call.ID)
-			}
-		} else {
-			for _, candidate := range bySequence[i+1] {
-				eventID := events[candidate].ToolCallID
-				if eventID == "" || callIDs[eventID] == 0 {
+func (idx *constraintEventIndex) candidates(call models.ToolCall, position int) ([]int, error) {
+	var candidates []int
+	if call.ID != "" {
+		candidates = idx.byID[call.ID]
+		if len(candidates) == 0 {
+			for _, candidate := range idx.bySequence[position+1] {
+				if idx.events[candidate].ToolCallID == "" {
 					candidates = append(candidates, candidate)
 				}
 			}
 		}
-		if len(candidates) == 0 {
-			if requiresEvidence(call) {
-				return nil, fmt.Errorf("insufficient argument evidence for call %q", call.ID)
-			}
-			continue
+		if len(candidates) > 0 && idx.callIDs[call.ID] != 1 {
+			return nil, fmt.Errorf("duplicate digest tool call ID %q", call.ID)
 		}
-		if len(candidates) != 1 {
-			return nil, fmt.Errorf("ambiguous canonical tool event for call %q", call.ID)
-		}
-		event := events[candidates[0]]
-		if event.ToolCallID != "" {
-			if len(byID[event.ToolCallID]) != 1 {
-				return nil, fmt.Errorf("duplicate canonical tool event ID %q", event.ToolCallID)
-			}
-			if selectedIDs[event.ToolCallID] {
-				return nil, fmt.Errorf("duplicate canonical tool event ID %q", event.ToolCallID)
-			}
-			selectedIDs[event.ToolCallID] = true
-		}
-		if !models.MatchesToolCallName(call.Name, event.ToolName) &&
-			!models.MatchesToolCallName(event.ToolName, call.Name) {
-			return nil, fmt.Errorf("conflicting tool names for call %q: %q and %q", call.ID, call.Name, event.ToolName)
-		}
-		if event.Args == nil {
-			if requiresEvidence(call) {
-				return nil, fmt.Errorf("insufficient argument evidence for call %q", call.ID)
-			}
-			continue
-		}
-		args, err := decodeConstraintEventArgs(event)
-		if err != nil {
-			if isExplicitNonObject(event.Args) &&
-				sameTypedArguments(models.ToolCallArgs{}, call.Arguments) && len(call.Arguments.Extra) == 0 {
-				// Free-form and array arguments have no named keys. The live
-				// projector leaves the digest empty for these values.
-				continue
-			}
-			return nil, fmt.Errorf("insufficient object argument evidence for call %q: %w", call.ID, err)
-		}
-		if err := rejectCompetingKnownAliases(args); err != nil {
-			return nil, fmt.Errorf("canonical arguments for call %q: %w", call.ID, err)
-		}
-		// Reapply the same decoder used by FilterToolCalls. In particular it
-		// consumes known fields case-insensitively; PATH must not become an
-		// extra key that a live argument matcher could never see. The digest
-		// projection is an independent consistency check, not a destination
-		// for blindly overlaid event values.
-		var projection models.ToolCallArgs
-		// The live projector keeps its successfully decoded fields even when
-		// another known field has an invalid type (for example command: []).
-		// Reproduce that partial projection and verify it against the digest.
-		projectionJSON, err := json.Marshal(args)
-		if err != nil {
-			return nil, fmt.Errorf("canonical arguments for call %q: %w", call.ID, err)
-		}
-		var projectionInput map[string]any
-		if err := json.Unmarshal(projectionJSON, &projectionInput); err != nil {
-			return nil, fmt.Errorf("canonical arguments for call %q: %w", call.ID, err)
-		}
-		_ = mapstructure.Decode(projectionInput, &projection)
-		if !sameTypedArguments(projection, call.Arguments) {
-			return nil, fmt.Errorf("canonical arguments conflict with typed digest for call %q", call.ID)
-		}
-		// Preserve exact JSON tokens after the decoder has decided which
-		// keys were extras. In particular, a consumed PATH alias must never
-		// reappear in Extra simply because it was in the raw event object.
-		for key := range projection.Extra {
-			projection.Extra[key] = args[key]
-		}
-		if len(call.ArgumentProjection) > 0 {
-			recorded, err := decodeRecordedArgumentProjection(call.ArgumentProjection)
-			if err != nil {
-				return nil, fmt.Errorf("invalid saved argument projection for call %q: %w", call.ID, err)
-			}
-			if !sameJSONArguments(recorded, projection.Extra) {
-				return nil, fmt.Errorf("saved argument projection conflicts with canonical event for call %q", call.ID)
-			}
-			if call.Arguments.Extra != nil && !sameJSONArguments(call.Arguments.Extra, recorded) {
-				return nil, fmt.Errorf("saved argument projection conflicts with live digest for call %q", call.ID)
-			}
-			resolved[i].Arguments.Extra = recorded
-		} else {
-			// A legacy event with a numeric extra cannot reveal whether the
-			// live decoder retained a number or converted json.Number to a
-			// string. Do not invent a saved verdict for that ambiguity.
-			if hasNumericArgument(projection.Extra) && call.Arguments.Extra == nil {
-				return nil, fmt.Errorf("insufficient original argument representation for call %q", call.ID)
-			}
-			if call.Arguments.Extra != nil && !sameJSONArguments(call.Arguments.Extra, projection.Extra) {
-				return nil, fmt.Errorf("canonical extra arguments conflict with live digest for call %q", call.ID)
-			}
-			resolved[i].Arguments.Extra = projection.Extra
+		return candidates, nil
+	}
+	for _, candidate := range idx.bySequence[position+1] {
+		eventID := idx.events[candidate].ToolCallID
+		if eventID == "" || idx.callIDs[eventID] == 0 {
+			candidates = append(candidates, candidate)
 		}
 	}
-	return resolved, nil
+	return candidates, nil
+}
+
+func (idx *constraintEventIndex) bind(call models.ToolCall, position int) (*models.ToolEvent, error) {
+	candidates, err := idx.candidates(call, position)
+	if err != nil || len(candidates) == 0 {
+		return nil, err
+	}
+	if len(candidates) != 1 {
+		return nil, fmt.Errorf("ambiguous canonical tool event for call %q", call.ID)
+	}
+	event := &idx.events[candidates[0]]
+	if event.ToolCallID != "" {
+		if len(idx.byID[event.ToolCallID]) != 1 || idx.selected[event.ToolCallID] {
+			return nil, fmt.Errorf("duplicate canonical tool event ID %q", event.ToolCallID)
+		}
+		idx.selected[event.ToolCallID] = true
+	}
+	if !models.MatchesToolCallName(call.Name, event.ToolName) && !models.MatchesToolCallName(event.ToolName, call.Name) {
+		return nil, fmt.Errorf("conflicting tool names for call %q: %q and %q", call.ID, call.Name, event.ToolName)
+	}
+	return event, nil
+}
+
+func constraintEventExtras(call models.ToolCall, event models.ToolEvent) (map[string]any, error) {
+	args, err := decodeConstraintEventArgs(event)
+	if err != nil {
+		if isExplicitNonObject(event.Args) && sameTypedArguments(models.ToolCallArgs{}, call.Arguments) && len(call.Arguments.Extra) == 0 {
+			return nil, nil // Free-form and array arguments have no named keys.
+		}
+		return nil, fmt.Errorf("insufficient object argument evidence for call %q: %w", call.ID, err)
+	}
+	if err := rejectCompetingKnownAliases(args); err != nil {
+		return nil, fmt.Errorf("canonical arguments for call %q: %w", call.ID, err)
+	}
+	projection, err := projectConstraintArguments(args)
+	if err != nil {
+		return nil, fmt.Errorf("canonical arguments for call %q: %w", call.ID, err)
+	}
+	if projection.Path == "" && call.Arguments.Path != "" {
+		// Harbor's Claude-style importer projects file_path to Path. Accept
+		// that established producer rule only when the raw value proves it.
+		if path, ok := args["file_path"].(string); ok && path == call.Arguments.Path {
+			projection.Path = path
+		}
+	}
+	if !sameTypedArguments(projection, call.Arguments) {
+		return nil, fmt.Errorf("canonical arguments conflict with typed digest for call %q", call.ID)
+	}
+	return verifiedConstraintExtras(call, projection.Extra)
+}
+
+func projectConstraintArguments(args map[string]any) (models.ToolCallArgs, error) {
+	// The live decoder consumes known keys case-insensitively and retains a
+	// partial projection even if another known field has an invalid type.
+	data, err := json.Marshal(args)
+	if err != nil {
+		return models.ToolCallArgs{}, err
+	}
+	var input map[string]any
+	if err := json.Unmarshal(data, &input); err != nil {
+		return models.ToolCallArgs{}, err
+	}
+	var projection models.ToolCallArgs
+	_ = mapstructure.Decode(input, &projection)
+	for key := range projection.Extra {
+		projection.Extra[key] = args[key]
+	}
+	return projection, nil
+}
+
+func verifiedConstraintExtras(call models.ToolCall, extra map[string]any) (map[string]any, error) {
+	if len(call.ArgumentProjection) > 0 {
+		recorded, err := decodeRecordedArgumentProjection(call.ArgumentProjection)
+		if err != nil {
+			return nil, fmt.Errorf("invalid saved argument projection for call %q: %w", call.ID, err)
+		}
+		if !sameJSONArguments(recorded, extra) {
+			return nil, fmt.Errorf("saved argument projection conflicts with canonical event for call %q", call.ID)
+		}
+		if call.Arguments.Extra != nil && !sameJSONArguments(call.Arguments.Extra, recorded) {
+			return nil, fmt.Errorf("saved argument projection conflicts with live digest for call %q", call.ID)
+		}
+		return recorded, nil
+	}
+	if hasNumericArgument(extra) && call.Arguments.Extra == nil {
+		return nil, fmt.Errorf("insufficient original argument representation for call %q", call.ID)
+	}
+	if call.Arguments.Extra != nil && !sameJSONArguments(call.Arguments.Extra, extra) {
+		return nil, fmt.Errorf("canonical extra arguments conflict with live digest for call %q", call.ID)
+	}
+	return extra, nil
 }
 
 func isExplicitNonObject(value any) bool {
