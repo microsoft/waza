@@ -252,6 +252,9 @@ func (u *processUsage) UnmarshalJSON(data []byte) error {
 	if err := dec.Decode(&decoded); err != nil {
 		return fmt.Errorf("invalid usage payload: %w", err)
 	}
+	if decoded.InputTokens < 0 || decoded.OutputTokens < 0 || decoded.Turns < 0 {
+		return fmt.Errorf("invalid usage payload: token and turn counts must not be negative")
+	}
 	*u = processUsage(decoded)
 	return nil
 }
@@ -328,6 +331,10 @@ func (p *ProcessEngine) startProcess(ctx context.Context) error {
 	}, &initRes, nil); err != nil {
 		p.killProcess()
 		return fmt.Errorf("initializing process engine %q: %w", p.cfg.Command, err)
+	}
+	if v := strings.TrimSpace(initRes.ProtocolVersion); v != "" && v != processProtocolVersion {
+		p.killProcess()
+		return fmt.Errorf("initializing process engine %q: unsupported protocolVersion %q (expected %q)", p.cfg.Command, initRes.ProtocolVersion, processProtocolVersion)
 	}
 
 	p.mtx.Lock()
@@ -449,10 +456,44 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	}
 
 	if err := writeProcessWorkspaceFiles(workspaceDir, res.WorkspaceFiles, res.WorkspaceFilesB64); err != nil {
-		return nil, fmt.Errorf("writing process workspace files: %w", err)
+		wrapped := fmt.Errorf("writing process workspace files: %w", err)
+		return p.buildFailedWriteResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, &res, wrapped), wrapped
 	}
 
 	return p.buildExecuteResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, userInputRejectionMark, &res)
+}
+
+func (p *ProcessEngine) buildFailedWriteResponse(
+	req *ExecutionRequest,
+	activeGen uint64,
+	adapterSessionID, workspaceDir, modelID string,
+	start time.Time,
+	res *processExecuteResult,
+	writeErr error,
+) *ExecutionResponse {
+	sessionHandle, resolvedAdapterID := resolveProcessSessionHandle(activeGen, req.SessionID, adapterSessionID, res.SessionID)
+	reportedModel := res.ModelID
+	if reportedModel == "" {
+		reportedModel = modelID
+	}
+	durationMs := res.DurationMs
+	if durationMs <= 0 {
+		durationMs = time.Since(start).Milliseconds()
+	}
+	usage := p.recordSessionState(sessionHandle, activeGen, resolvedAdapterID, res.Usage)
+	return &ExecutionResponse{
+		FinalOutput:        *res.FinalOutput,
+		ModelID:            reportedModel,
+		DurationMs:         durationMs,
+		ErrorMsg:           writeErr.Error(),
+		ExecutionCause:     writeErr,
+		Success:            false,
+		ExecutionSucceeded: false,
+		WorkspaceDir:       workspaceDir,
+		UserInputRequests:  req.UserInput.Records(),
+		SessionID:          sessionHandle,
+		Usage:              usage,
+	}
 }
 
 func (p *ProcessEngine) setActiveCancel(cancel context.CancelFunc) {
@@ -1141,16 +1182,25 @@ func writeProcessWorkspaceFile(root *os.Root, relPath string, data []byte) error
 			return err
 		}
 	}
-	if info, statErr := root.Lstat(clean); statErr == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("workspace file %q is not a regular file", relPath)
+	perm := os.FileMode(0o644)
+	if info, statErr := root.Lstat(clean); statErr == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("workspace file %q is not a regular file", relPath)
+		}
+		perm = info.Mode().Perm()
 	}
 	tmpName := fmt.Sprintf(".waza-proc-%d-%d.tmp", os.Getpid(), processWorkspaceWriteSeq.Add(1))
 	tmpPath := tmpName
 	if dir != "." {
 		tmpPath = filepath.Join(dir, tmpName)
 	}
-	f, err := root.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := root.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
+		return err
+	}
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
+		_ = root.Remove(tmpPath)
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
@@ -1186,6 +1236,9 @@ func validateWorkspaceRelPath(relPath string) (string, error) {
 }
 
 func resolveProcessToolCalls(sdkEvents []copilot.SessionEvent, explicit []processToolCall) ([]models.ToolCall, error) {
+	if err := validateUniqueToolStartIDs(sdkEvents); err != nil {
+		return nil, err
+	}
 	derived := models.FilterToolCalls(sdkEvents)
 	converted := convertProcessToolCalls(explicit)
 	if len(converted) == 0 {
@@ -1204,6 +1257,21 @@ func resolveProcessToolCalls(sdkEvents []copilot.SessionEvent, explicit []proces
 		}
 	}
 	return derived, nil
+}
+
+func validateUniqueToolStartIDs(sdkEvents []copilot.SessionEvent) error {
+	seen := make(map[string]bool)
+	for _, ev := range sdkEvents {
+		start, ok := copilotevents.ToolStart(ev)
+		if !ok || start.ToolCallID == "" {
+			continue
+		}
+		if seen[start.ToolCallID] {
+			return fmt.Errorf("process execute result contains duplicate tool_execution_start toolCallId %q", start.ToolCallID)
+		}
+		seen[start.ToolCallID] = true
+	}
+	return nil
 }
 
 func toolCallsConsistent(explicit, derived models.ToolCall) bool {
@@ -1317,17 +1385,29 @@ type pendingAutoToolCall struct {
 }
 
 type autoToolIDTracker struct {
-	nextID  func() string
-	local   int
-	pending []pendingAutoToolCall
+	nextID   func() string
+	local    int
+	reserved map[string]bool
+	pending  []pendingAutoToolCall
 }
 
 func (t *autoToolIDTracker) allocID() string {
-	if t.nextID != nil {
-		return t.nextID()
+	for {
+		var id string
+		if t.nextID != nil {
+			id = t.nextID()
+		} else {
+			t.local++
+			id = "proc-tc-" + strconv.Itoa(t.local)
+		}
+		if !t.reserved[id] {
+			if t.reserved == nil {
+				t.reserved = make(map[string]bool)
+			}
+			t.reserved[id] = true
+			return id
+		}
 	}
-	t.local++
-	return "proc-tc-" + strconv.Itoa(t.local)
 }
 
 func (t *autoToolIDTracker) start(toolName string) string {
@@ -1398,6 +1478,20 @@ func (p *processEventPresence) record(kind string) {
 	}
 }
 
+func collectReservedToolIDs(raw []processEvent) map[string]bool {
+	var reserved map[string]bool
+	for _, ev := range raw {
+		if ev.ToolCallID == "" {
+			continue
+		}
+		if reserved == nil {
+			reserved = make(map[string]bool)
+		}
+		reserved[ev.ToolCallID] = true
+	}
+	return reserved
+}
+
 func convertProcessEventsWithAggregates(
 	userMessage, finalOutput, modelID string,
 	raw []processEvent,
@@ -1411,7 +1505,8 @@ func convertProcessEventsWithAggregates(
 		m := modelID
 		modelPtr = &m
 	}
-	tracker := autoToolIDTracker{nextID: nextToolID}
+	reserved := collectReservedToolIDs(raw)
+	tracker := autoToolIDTracker{nextID: nextToolID, reserved: reserved}
 	allocMsgID := func(fallbackIndex int) string {
 		if nextMsgID != nil {
 			return nextMsgID()

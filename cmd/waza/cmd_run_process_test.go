@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/execution"
@@ -177,11 +179,15 @@ user_input_responses:
 type stubDeletableEngine struct {
 	*execution.MockEngine
 	initErr error
+	initFn  func(context.Context) error
 	deleted []string
 	usage   map[string]*models.UsageStats
 }
 
 func (s *stubDeletableEngine) Initialize(ctx context.Context) error {
+	if s.initFn != nil {
+		return s.initFn(ctx)
+	}
 	if s.initErr != nil {
 		return s.initErr
 	}
@@ -361,4 +367,48 @@ tasks:
 	cmd3.SetOut(io.Discard)
 	cmd3.SetErr(io.Discard)
 	require.ErrorContains(t, cmd3.Execute(), "executor process requires config.process.command")
+}
+
+func TestLazyHelperEngine_ConcurrentCallerUnblocksOnDeadlineAndRetriesAfterInitError(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var attempts atomic.Int32
+
+	helper := &lazyHelperEngine{factory: func() execution.AgentEngine {
+		n := attempts.Add(1)
+		stub := &stubDeletableEngine{MockEngine: execution.NewMockEngine("m")}
+		if n == 1 {
+			stub.initFn = func(context.Context) error {
+				close(entered)
+				<-release
+				return errors.New("transient init failure")
+			}
+		}
+		return stub
+	}}
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := helper.Execute(t.Context(), &execution.ExecutionRequest{Message: "first"})
+		firstDone <- err
+	}()
+	<-entered
+
+	// Concurrent caller with a short deadline must unblock promptly without waiting for first init.
+	shortCtx, shortCancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+	defer shortCancel()
+	start := time.Now()
+	_, err := helper.Execute(shortCtx, &execution.ExecutionRequest{Message: "waiter"})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(start), 500*time.Millisecond)
+
+	close(release)
+	require.ErrorContains(t, <-firstDone, "transient init failure")
+
+	// After the failed init, a subsequent caller retries cleanly and succeeds.
+	resp, err := helper.Execute(t.Context(), &execution.ExecutionRequest{Message: "retry"})
+	require.NoError(t, err)
+	require.True(t, resp.Success)
+	require.Equal(t, int32(2), attempts.Load())
+	require.NoError(t, helper.Shutdown(t.Context()))
 }

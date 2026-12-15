@@ -33,6 +33,7 @@ type lazyHelperEngine struct {
 	factory     func() execution.AgentEngine
 	engine      execution.AgentEngine
 	initialized bool
+	initReady   chan struct{}
 	shutDown    bool
 }
 
@@ -48,23 +49,64 @@ func newLazyCopilotHelperEngine(modelID string) *lazyHelperEngine {
 
 func (l *lazyHelperEngine) Initialize(context.Context) error { return nil }
 
-func (l *lazyHelperEngine) Execute(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+func (l *lazyHelperEngine) ensureInitialized(ctx context.Context) (execution.AgentEngine, error) {
+	for {
+		l.mu.Lock()
+		if l.shutDown {
+			l.mu.Unlock()
+			return nil, fmt.Errorf("helper copilot engine has already shut down")
+		}
+		if l.initialized {
+			eng := l.engine
+			l.mu.Unlock()
+			return eng, nil
+		}
+		if l.initReady != nil {
+			ready := l.initReady
+			l.mu.Unlock()
+			select {
+			case <-ready:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		ready := make(chan struct{})
+		l.initReady = ready
+		factory := l.factory
+		l.mu.Unlock()
+
+		return l.runInit(ctx, factory, ready)
+	}
+}
+
+func (l *lazyHelperEngine) runInit(ctx context.Context, factory func() execution.AgentEngine, ready chan struct{}) (execution.AgentEngine, error) {
+	eng := factory()
+	err := eng.Initialize(ctx)
+
 	l.mu.Lock()
+	l.initReady = nil
+	close(ready)
+	if err != nil {
+		l.mu.Unlock()
+		return nil, fmt.Errorf("initializing helper copilot engine: %w", err)
+	}
 	if l.shutDown {
 		l.mu.Unlock()
+		_ = eng.Shutdown(context.Background())
 		return nil, fmt.Errorf("helper copilot engine has already shut down")
 	}
-	if !l.initialized {
-		eng := l.factory()
-		if err := eng.Initialize(ctx); err != nil {
-			l.mu.Unlock()
-			return nil, fmt.Errorf("initializing helper copilot engine: %w", err)
-		}
-		l.engine = eng
-		l.initialized = true
-	}
-	eng := l.engine
+	l.engine = eng
+	l.initialized = true
 	l.mu.Unlock()
+	return eng, nil
+}
+
+func (l *lazyHelperEngine) Execute(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	eng, err := l.ensureInitialized(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return eng.Execute(ctx, req)
 }
 
@@ -75,8 +117,19 @@ func (l *lazyHelperEngine) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	l.shutDown = true
+	ready := l.initReady
 	eng := l.engine
 	l.mu.Unlock()
+	if ready != nil {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		l.mu.Lock()
+		eng = l.engine
+		l.mu.Unlock()
+	}
 	if eng == nil {
 		return nil
 	}

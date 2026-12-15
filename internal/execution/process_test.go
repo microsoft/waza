@@ -48,7 +48,7 @@ func TestProcessEngineHelperProcess(t *testing.T) {
 				"jsonrpc": "2.0",
 				"id":      req.ID,
 				"result": map[string]any{
-					"protocolVersion": "0.1",
+					"protocolVersion": helperProtocolVersion(),
 					"name":            "test-helper",
 				},
 			})
@@ -67,6 +67,13 @@ func TestProcessEngineHelperProcess(t *testing.T) {
 		}
 	}
 	os.Exit(0)
+}
+
+func helperProtocolVersion() string {
+	if v := os.Getenv("WAZA_TEST_PROTO_VERSION"); v != "" {
+		return v
+	}
+	return "0.1"
 }
 
 func helperSendCallback(scanner *bufio.Scanner, enc *json.Encoder, id any, method string, params any) (json.RawMessage, *rpcError) {
@@ -141,7 +148,12 @@ func helperHandleExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64,
 		_ = enc.Encode(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      reqID,
-			"result":  map[string]any{"finalOutput": "trying traversal", "workspaceFiles": map[string]string{"../escape.txt": "bad"}},
+			"result": map[string]any{
+				"sessionId":      "conv-escape-1",
+				"finalOutput":    "trying traversal",
+				"workspaceFiles": map[string]string{"../escape.txt": "bad"},
+				"usage":          map[string]any{"inputTokens": 44, "outputTokens": 11, "turns": 1},
+			},
 		})
 	case "check-env":
 		out, _ := json.Marshal(map[string]string{
@@ -284,6 +296,28 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"finalOutput": "priced",
 			"usage":       map[string]any{"inputTokens": 10, "costUsd": 1.25},
 		},
+		"usage-negative": map[string]any{
+			"finalOutput": "bad-usage",
+			"usage":       map[string]any{"inputTokens": -5, "outputTokens": 10, "turns": 1},
+		},
+		"colliding-tool-ids": map[string]any{
+			"finalOutput": "no collision",
+			"events": []map[string]any{
+				{"kind": "tool_execution_start", "toolName": "first_auto"},
+				{"kind": "tool_execution_complete", "toolName": "first_auto", "success": true, "result": "r1"},
+				{"kind": "tool_execution_start", "toolCallId": "proc-tc-1", "toolName": "explicit_colliding"},
+				{"kind": "tool_execution_complete", "toolCallId": "proc-tc-1", "success": true, "result": "r2"},
+			},
+		},
+		"duplicate-tool-ids": map[string]any{
+			"finalOutput": "dup",
+			"events": []map[string]any{
+				{"kind": "tool_execution_start", "toolCallId": "dup-1", "toolName": "a"},
+				{"kind": "tool_execution_complete", "toolCallId": "dup-1", "success": true},
+				{"kind": "tool_execution_start", "toolCallId": "dup-1", "toolName": "b"},
+				{"kind": "tool_execution_complete", "toolCallId": "dup-1", "success": true},
+			},
+		},
 	}
 	if res, ok := staticResults[p.Message]; ok {
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": res})
@@ -401,9 +435,17 @@ func TestProcessEngine_ExecuteMultiTurnAndShutdown(t *testing.T) {
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "fail-rpc"})
 	require.ErrorContains(t, err, "boom")
 
-	// Path traversal in workspaceFiles is rejected.
-	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "escape-file"})
+	// Path traversal in workspaceFiles is rejected, while retaining observed session ID & usage.
+	escapeResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "escape-file"})
 	require.ErrorContains(t, err, "invalid workspace file path")
+	require.NotNil(t, escapeResp, "failed workspace write must return partial response retaining session & usage")
+	require.False(t, escapeResp.Success)
+	require.False(t, escapeResp.ExecutionSucceeded)
+	require.Equal(t, "proc-1:conv-escape-1", escapeResp.SessionID)
+	require.NotNil(t, escapeResp.Usage)
+	require.Equal(t, 44, escapeResp.Usage.InputTokens)
+	require.NotNil(t, eng.SessionUsage(escapeResp.SessionID))
+	require.Equal(t, 44, eng.SessionUsage(escapeResp.SessionID).InputTokens)
 
 	ws := resp1.WorkspaceDir
 	require.NoError(t, eng.Shutdown(ctx))
@@ -568,9 +610,30 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.False(t, errResp.ExecutionSucceeded)
 	require.Equal(t, "adapter failed", errResp.ErrorMsg)
 
-	// Unsupported usage fields (e.g. costUsd) are rejected explicitly rather than silently dropped.
+	// Unsupported usage fields (e.g. costUsd) and negative counters are rejected explicitly.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "usage-with-cost-usd"})
 	require.ErrorContains(t, err, "unknown field \"costUsd\"")
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "usage-negative"})
+	require.ErrorContains(t, err, "must not be negative")
+
+	// Adapter-supplied proc-tc-1 never collides with generated IDs; duplicate start IDs fail closed.
+	freshEng := newHelperProcessEngine(nil, nil)
+	require.NoError(t, freshEng.Initialize(ctx))
+	defer func() { _ = freshEng.Shutdown(ctx) }()
+	noCollide, err := freshEng.Execute(ctx, &ExecutionRequest{Message: "colliding-tool-ids"})
+	require.NoError(t, err)
+	require.Len(t, noCollide.ToolCalls, 2)
+	require.Equal(t, "first_auto", noCollide.ToolCalls[0].Name)
+	require.Equal(t, "explicit_colliding", noCollide.ToolCalls[1].Name)
+	require.NotEqual(t, noCollide.ToolCalls[0].ID, noCollide.ToolCalls[1].ID)
+
+	_, err = freshEng.Execute(ctx, &ExecutionRequest{Message: "duplicate-tool-ids"})
+	require.ErrorContains(t, err, "duplicate tool_execution_start toolCallId")
+
+	// Incompatible protocolVersion in initialize response fails and terminates subprocess.
+	badProto := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_PROTO_VERSION": "9.9"})
+	require.ErrorContains(t, badProto.Initialize(ctx), "unsupported protocolVersion")
+	require.False(t, badProto.hasRunningProcess())
 
 	// Missing/null result and missing finalOutput are rejected; explicit empty string is valid.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-result"})
