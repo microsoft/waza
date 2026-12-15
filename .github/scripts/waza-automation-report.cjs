@@ -27,6 +27,8 @@ function sanitizeText(value, limit = 400) {
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/<[^>]*>/g, ' ')
+    // GitHub decodes character references before mentions, references and autolinks, so none may survive.
+    .replace(/&/g, ' and ')
     .replace(/\bhttps?:\/\/\S+/gi, '')
     // Strip host-shaped text, but keep bare decimals, versions and ratios (1.99, v0.30.0, 1.6x); anything with a path is stripped.
     .replace(/\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/[^\s]*)?/gi, host => (/^v?\d+(?:\.\d+)+x?$/i.test(host) ? host : ''))

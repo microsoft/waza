@@ -822,3 +822,41 @@ test('issue creation is charged to the request budget and fails closed when it i
   assert.equal(created.length, 1);
   assert.equal(room.used, 1);
 });
+
+test('character references cannot smuggle mentions, references or hosts into notes', () => {
+  for (const hostile of ['&#x40;octocat', '&commat;octocat', '&#x23;1', '&num;1', 'www&#x2e;evil&#x2e;com']) {
+    const clean = sanitizeText(hostile);
+    assert(!clean.includes('&'), clean);
+    assert(!/@|#\d/.test(clean), clean);
+  }
+  assert.equal(sanitizeText('build & test'), 'build and test');
+});
+
+test('workflow-level rows name their workflow in the subject column', () => {
+  const findings = [{ kind: 'schedule-missed', fingerprint: 'schedule:.github/workflows/go-fan.lock.yml:none:0',
+    subject: 'https://github.com/microsoft/waza/actions/workflows', evidence: 'https://github.com/microsoft/waza/actions/workflows',
+    age_hours: 100, workflow: '.github/workflows/go-fan.lock.yml', last_run_id: null, new: true },
+  { kind: 'branch-idle', fingerprint: 'branch:x', subject: 'https://github.com/microsoft/waza/tree/x',
+    evidence: 'https://github.com/microsoft/waza/commits/x', age_hours: 50, new: true }];
+  const body = reportBody({ snapshot: 'x', snapshot_sha256: 'y', truncation: {}, old_branches: 0, idle_copilot_branches: 0 },
+    findings, new Map(), { runId: 1 }).replace(/<!--.*-->/, '');
+  assert.match(body, /\| schedule-missed \| \[`\.github\/workflows\/go-fan\.lock\.yml`\]\(/);
+  assert.match(body, /\| branch-idle \| \[subject\]\(/);
+});
+
+test('schedule parsing keeps entries across comments and skips timezone schedules', () => {
+  assert.deepEqual(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 7 * * MON"\n    # Daily check\n\n    - cron: "0 7 * * *"\n  workflow_dispatch:\n'),
+    ['0 7 * * MON', '0 7 * * *']);
+  assert.equal(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 7 * * MON"\n      timezone: "America/New_York"\n    - cron: "0 7 * * *"\n'), null);
+  assert.equal(scheduleFromYaml('on:\n  workflow_dispatch:\n'), null);
+});
+
+test('every non-terminal run status can stall, and non-terminal runs are not job-classified', () => {
+  const wf = { path: '.github/workflows/waza-planner.lock.yml' };
+  for (const status of ['queued', 'pending', 'waiting', 'requested', 'in_progress']) {
+    const run = { id: 9, run_attempt: 1, status, conclusion: null, created_at: iso(4), run_started_at: iso(4) };
+    assert.deepEqual(effectFindings(wf, run, [], NOW).map(item => item.kind), ['run-stalled'], status);
+    const fresh = { ...run, created_at: iso(1), run_started_at: iso(1) };
+    assert.deepEqual(effectFindings(wf, fresh, [{ name: 'agent', conclusion: 'failure' }], NOW), [], status);
+  }
+});

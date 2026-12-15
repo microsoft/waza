@@ -109,7 +109,9 @@ jq . /tmp/gh-aw/watchdog/summary.json
 ```
 
 For each `findings` entry, use only its number, link, timestamp, workflow path,
-state, SHA and sanitized branch. Rank it 1 (urgent), 2 (important) or 3
+state, SHA and sanitized branch. The report already shows the workflow path and
+links the evidence; notes drop file names, hosts and SHAs, so describe the
+evidence in words. Rank it 1 (urgent), 2 (important) or 3
 (observe); choose one of `shayne`, `squad:<owner>` or `unassigned`; and add a
 short factual note explaining the evidence and next verification step. Never
 invent a finding, fingerprint, owner, or evidence link. Do not copy issue or PR
@@ -119,6 +121,9 @@ text and owners outside the enum.
 Always call `safeoutputs-publish_watchdog_report` exactly once, even when the
 finding array is empty. Pass `annotations` as a JSON string containing at most
 one object per fingerprint with `fingerprint`, `rank`, `owner` and `note`.
+Keep the whole `annotations` string under 8,000 bytes: notes of at most 100
+characters, rank 1 and 2 findings first, and omit the rest. An omitted finding
+is still reported, as rank 3 and `unassigned` with no note.
 Never write directly, call another output, or claim any state outside the
 digest. The code-rendered publisher recomputes all evidence and deduplicates
 verified prior reports before it can create one issue.

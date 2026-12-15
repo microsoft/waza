@@ -76,6 +76,8 @@ function measureRun(run, jobs) {
     queue_minutes: round((started - created) / MINUTE),
     runner_minutes: round(successful.reduce((sum, job) => sum + elapsed(job.started_at, job.completed_at), 0)),
     jobs: successful.map(job => ({
+      // The raw name identifies the job for grouping; only the sanitized name leaves this module.
+      key: String(job.name),
       name: sanitizeText(job.name, 120),
       // Unrounded so threshold decisions are exact; reported statistics round.
       minutes: elapsed(job.started_at, job.completed_at),
@@ -98,7 +100,7 @@ function shardGroups(measurements) {
   for (const run of measurements) {
     const perRun = new Map();
     for (const job of run.jobs) {
-      const match = /^(.*?)(?:\s+|-|\/)shard\s+(\d+)$/i.exec(job.name);
+      const match = /^(.*?)(?:\s+|-|\/)shard\s+(\d+)$/i.exec(job.key ?? job.name);
       if (!match) continue;
       const prefix = match[1].trim();
       if (!groups.has(prefix)) groups.set(prefix, { shards: new Map(), ratios: [] });
@@ -118,7 +120,7 @@ function shardGroups(measurements) {
       .map(([shard, values]) => ({ shard: Number(shard), stats: statistics(values) }));
     const imbalance = percentile(ratios, 0.5);
     return {
-      group: prefix, shards: items, comparable_runs: ratios.length,
+      group: sanitizeText(prefix, 120), shards: items, comparable_runs: ratios.length,
       imbalance: imbalance === null ? null : round(imbalance),
       // A group-level recommendation needs as many comparable runs as the report itself.
       flagged: ratios.length >= MIN_RUNS && imbalance >= 1.5 - RATIO_EPSILON,
@@ -144,13 +146,13 @@ async function buildCiCoachDigest(github, now = new Date(), budget = createReque
   const byJob = new Map();
   for (const run of measurements) {
     for (const job of run.jobs) {
-      const values = byJob.get(job.name) ?? [];
+      const values = byJob.get(job.key ?? job.name) ?? [];
       values.push(job.minutes);
-      byJob.set(job.name, values);
+      byJob.set(job.key ?? job.name, values);
     }
   }
   const jobs = [...byJob.entries()].sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, values]) => ({ name, ...statistics(values) }));
+    .map(([key, values]) => ({ name: sanitizeText(key, 120), ...statistics(values) }));
   // The longest median is not necessarily the critical path; job dependencies are not measured.
   const longest = jobs.slice().sort((a, b) => b.p50 - a.p50 || a.name.localeCompare(b.name))[0] ?? null;
   const newest = measurements[0] ? {
@@ -161,7 +163,7 @@ async function buildCiCoachDigest(github, now = new Date(), budget = createReque
   } : null;
   return {
     kind: 'waza.ci-coach-digest', schema: 1, snapshot: now.toISOString(), week: isoWeek(now),
-    window_since: since.toISOString(), workflow: GO_CI_PATH, sample_runs: measurements.length,
+    window_since: since.toISOString(), workflow: GO_CI_PATH, sample_runs: measurements.length, eligible_runs: successful.length,
     insufficient: measurements.length < MIN_RUNS, failed_runs: failed,
     rerun_count: completed.filter(run => Number(run.run_attempt) > 1).length,
     wall_minutes: statistics(measurements.map(run => run.wall_minutes)),
@@ -177,7 +179,7 @@ function renderDigest(digest, recommendations) {
   const lines = [
     '## CI coach evidence',
     '',
-    `Successful main push runs: ${digest.sample_runs} in the 14-day window. Runs whose latest attempt is a rerun: ${digest.rerun_count}; runs whose latest attempt failed, was cancelled or blocked: ${digest.failed_runs}.`,
+    `Timing sample: the newest ${digest.sample_runs} of ${digest.eligible_runs} successful first-attempt main push runs in the 14-day window. Runs whose latest attempt is a rerun: ${digest.rerun_count}; runs whose latest attempt failed, was cancelled or blocked: ${digest.failed_runs}.`,
     `Failures are counted only. CI failure diagnosis belongs to CI Doctor.`,
     '',
     `- Wall minutes: p50 ${digest.wall_minutes.p50}, p90 ${digest.wall_minutes.p90}, max ${digest.wall_minutes.max}`,

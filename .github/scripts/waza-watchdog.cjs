@@ -122,10 +122,21 @@ function cronMatcher(expression) {
   return matches;
 }
 
+// Reads every cron entry of the first `schedule:` block. Comments and blank lines are skipped. A timezone field
+// returns null, so the schedule check is skipped rather than measured in UTC.
 function scheduleFromYaml(text) {
-  const block = /(?:^|\n)\s+schedule:[ \t]*\r?\n((?:[ \t]*-[ \t]*cron:[^\n]*(?:\n|$))+)/.exec(text);
-  if (!block) return null;
-  const crons = [...block[1].matchAll(/-[ \t]*cron:[ \t]*["']?([^"'\r\n#]+)/g)].map(match => match[1].trim());
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const start = lines.findIndex(line => /^\s+schedule:\s*(?:#.*)?$/.test(line));
+  if (start < 0) return null;
+  const indent = lines[start].search(/\S/);
+  const crons = [];
+  for (const line of lines.slice(start + 1)) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    if (line.search(/\S/) <= indent) break;
+    if (/^\s*(?:-\s*)?timezone:/.test(line)) return null;
+    const cron = /^\s*(?:-\s*)?cron:\s*["']?([^"'#]+)/.exec(line);
+    if (cron) crons.push(cron[1].trim());
+  }
   return crons.length ? crons : null;
 }
 
@@ -180,8 +191,9 @@ function effectFindings(workflow, run, jobs, now) {
   if (run.conclusion === 'cancelled') return [];
   const base = `run:${workflow.path}:${run.id}:${run.run_attempt}`;
   const evidence = link(`actions/runs/${run.id}/attempts/${run.run_attempt}`);
-  if (['queued', 'in_progress'].includes(run.status)) {
-    const threshold = run.status === 'queued' ? 2 : 3;
+  if (run.status !== 'completed') {
+    // Waiting states (queued, pending, waiting, requested) stall after 2h; a running attempt after 3h.
+    const threshold = run.status === 'in_progress' ? 3 : 2;
     const age = ageHours(now, run.run_started_at ?? run.created_at);
     return age > threshold ? [finding('run-stalled', `${base}:stalled:${run.status}`, evidence, evidence, age, { workflow: workflow.path })] : [];
   }
@@ -508,8 +520,10 @@ function parseAnnotations(digest) {
 function reportBody(digest, findings, annotations, context) {
   const rows = findings.map(entry => {
     const annotation = annotations.get(entry.fingerprint) ?? { owner: 'unassigned', rank: 3, note: '' };
+    // Workflow paths come from the workflows API, not prose, and name the subject of workflow-level rows.
+    const subject = /^\.github\/workflows\/[A-Za-z0-9._-]+$/.test(entry.workflow ?? '') ? `\`${entry.workflow}\`` : 'subject';
     const evidence = entry.last_run_id ? `[run ${entry.last_run_id}](${entry.evidence})` : `[evidence](${entry.evidence})`;
-    return `| ${entry.kind} | [subject](${entry.subject}) | ${evidence} | ${entry.age_hours.toFixed(1)} | ${entry.new ? 'new' : 'still active'} | ${annotation.rank} | ${annotation.owner} | ${tableCell(annotation.note)} |`;
+    return `| ${entry.kind} | [${subject}](${entry.subject}) | ${evidence} | ${entry.age_hours.toFixed(1)} | ${entry.new ? 'new' : 'still active'} | ${annotation.rank} | ${annotation.owner} | ${tableCell(annotation.note)} |`;
   });
   const encoded = Buffer.from(JSON.stringify(findings.map(entry => entry.fingerprint).sort())).toString('base64');
   return [

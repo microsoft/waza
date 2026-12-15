@@ -185,6 +185,8 @@ test('CI coach retains at most thirty successful complete runs', async () => {
   const f = fakeCoach({ runs, jobs: new Map(runs.map(run => [run.id, coachJobs(run.id)])) });
   const digest = await buildCiCoachDigest(f.github, NOW);
   assert.equal(digest.sample_runs, 30);
+  assert.equal(digest.eligible_runs, 31);
+  assert.match(renderDigest(digest, []), /newest 30 of 31 successful first-attempt/);
   assert.equal(digest.refresh_evidence.run_id, 1);
 });
 
@@ -320,3 +322,11 @@ function restoreEnv(output, writes) {
   if (writes === undefined) delete process.env.WAZA_CI_COACH_WRITES;
   else process.env.WAZA_CI_COACH_WRITES = writes;
 }
+
+test('jobs whose sanitized names collide still form separate shard cohorts', () => {
+  const runs = [...Array(5)].map(() => ({ jobs: [
+    { key: 'Unit 1.27.x shard 0', name: 'Unit shard 0', minutes: 1 },
+    { key: 'Unit 1.28.x shard 1', name: 'Unit shard 1', minutes: 3 },
+  ] }));
+  assert.deepEqual(shardGroups(runs).filter(group => group.flagged), [], 'no run holds two shards of one cohort');
+});
