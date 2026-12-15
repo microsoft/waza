@@ -22,7 +22,6 @@ imports:
         - dependencies
         - type:infrastructure
         - ci-cd
-        - squad:virgil
       title-prefix: "[go-fan] "
   - shared/reporting.md
   - shared/waza-continuous-improvement.md
@@ -34,7 +33,7 @@ engine:
   id: copilot
   bare: true
   model-provider: github
-model-routing: false
+model: router
 name: Go Fan
 strict: true
 timeout-minutes: 30
@@ -108,8 +107,7 @@ For the selected module:
    retry a denied call, bypass the proxy, invent a successful noop, or silently
    skip required evidence. This includes the first failure in an `&&` chain;
    identify the failed GET and do not continue with later reads.
-6. Apply the imported Waza Go evidence contract and inspect the routed
-   `.squad/` owner as read-only data.
+6. Apply the imported Waza Go evidence contract.
 
 Reject claims about vulnerabilities, breakage, deprecations, performance,
 behavior, or compatibility unless the immutable upstream evidence establishes
@@ -124,8 +122,7 @@ Use the stable title `Go dependency review: <module-path>` and include:
   directive, release date, and supported upgrade path.
 - A call-site table with `path:line`, API used, and observed purpose.
 - Immutable upstream links, access date, and a copyable read-only reproducer.
-- The accountable Squad owner and the routing/charter evidence, when
-  inferable.
+- The affected area (for example `go`, `ci-cd`, or `area:cli`).
 - An illustrative unified diff only when useful. Do not create a patch.
 - Stable fingerprint:
   `go-fan/<module-path>/<exact-current-version>/<evidence-key>`.

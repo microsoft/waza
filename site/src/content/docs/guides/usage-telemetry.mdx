@@ -85,6 +85,8 @@ Command, execution, and feature events follow the unchanged closed v1 contract
 [`schemas/usage-telemetry-1.0.schema.json`](/waza/schemas/usage-telemetry-1.0.schema.json).
 Events are at most 4 KiB, and Waza drops any event that fails validation.
 Every value is an approved enum, a bucket, a boolean, or a random UUIDv4.
+A typed failure may instead be sent as schema 1.2, which adds closed error
+fields to the same event; see [Error classification](#error-classification).
 
 | Field | Values |
 |-------|--------|
@@ -164,7 +166,7 @@ this sender. Existing 1.0 events remain unchanged; an old collector drops new
 model events. This repository change does not deploy ingestion or enable model
 charts, and historical rows cannot be backfilled from configured models.
 
-## Error classification (inert)
+## Error classification
 
 Schema 1.2, [`schemas/usage-error-telemetry-1.2.schema.json`](/waza/schemas/usage-error-telemetry-1.2.schema.json),
 adds a typed failure classification to existing `command_completed` and
@@ -188,10 +190,12 @@ is no catch-all code. Each event is one occurrence with its own `event_id`;
 transport retries resend identical bytes, so collectors deduplicate by
 `event_id`. Counts are occurrences, not affected users.
 
-**Not yet enabled.** The sender ships disabled: every event remains schema 1.0
-until the collector accepts and has been verified to ingest schema 1.2 ([#1256](https://github.com/microsoft/waza/issues/1256)).
-Consent, opt-out, offline and CI behavior are unchanged, and a 1.2 event that
-fails local validation falls back to the 1.0 event. A sanitized example:
+**Same consent as usage telemetry.** Error classification is not a separate stream.
+It is added only to an event usage telemetry would already send, so opt-out,
+offline and inactive builds send nothing. Successful, canceled, mock and CI
+events never carry error fields, and a 1.2 event that fails local validation
+falls back to the unchanged 1.0 event. The collector validates schema 1.2
+before ingestion ([#1256](https://github.com/microsoft/waza/issues/1256)). A sanitized example:
 
 ```json
 {"schema_version":"1.2","event_id":"6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7","event":"command_completed","waza_version":"0.43.0","os":"linux","arch":"amd64","distribution":"standalone","ci":false,"installation_id":"0b8c8a3e-1d2f-4a6b-8c9d-0e1f2a3b4c5d","command":"aggregate","outcome":"runtime_error","duration_bucket":"lt_1s","taxonomy_version":"1.0","error_code":"aggregate_invalid_input","error_stage":"input"}

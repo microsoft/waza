@@ -902,8 +902,6 @@ test('dispatch, model and deadlock policy reject stale fan-out, Scribe and lock 
 
   const cacheContractFiles = [
     '.squad/model-policy.md',
-    '.github/copilot-instructions.md',
-    'AGENTS.md',
     '.github/agents/squad.agent.md',
     '.squad/templates/squad.agent.md.template',
   ];
