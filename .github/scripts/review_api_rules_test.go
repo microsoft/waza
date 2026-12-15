@@ -47,17 +47,40 @@ func unpaginatedCalls(source string) []int {
 	code := maskJavaScript(source)
 	var offsets []int
 	for _, match := range rawListRoute.FindAllStringSubmatchIndex(source, -1) {
-		if match[2] >= 0 && slices.Contains(singletonRoutes, source[match[2]:match[3]]) {
+		if masked(code, source, match[0]) || match[2] >= 0 && slices.Contains(singletonRoutes, source[match[2]:match[3]]) {
 			continue
 		}
 		start := strings.LastIndexAny(code[:match[0]], ";{}") + 1
 		if !slices.ContainsFunc(paginatedCall.FindAllStringIndex(code[start:match[0]], -1), func(call []int) bool {
-			return strings.Count(code[start+call[1]:match[0]], "(")+1 > strings.Count(code[start+call[1]:match[0]], ")")
+			return stillOpen(code[start+call[1] : match[0]])
 		}) {
 			offsets = append(offsets, match[0])
 		}
 	}
 	return offsets
+}
+
+// masked reports whether the masker blanked the character at offset, so code
+// inside comments is not reported.
+func masked(code, source string, offset int) bool {
+	return code[offset] != source[offset]
+}
+
+// stillOpen reports whether a call opened before between has not closed by
+// its end; depth is tracked in order, so a later sibling call cannot reopen it.
+func stillOpen(between string) bool {
+	depth := 1
+	for _, char := range between {
+		switch char {
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func repositoryNameFinding(source string) bool {
@@ -75,8 +98,12 @@ func repositoryComparisons(source string) []int {
 	lowercaseLiteral := func(operand string) bool {
 		return lowercaseRepository.MatchString(operand) || constants[operand]
 	}
+	code := maskJavaScript(source)
 	var offsets []int
 	for _, match := range comparison.FindAllStringSubmatchIndex(source, -1) {
+		if masked(code, source, match[0]) {
+			continue
+		}
 		left, right := source[match[2]:match[3]], source[match[4]:match[5]]
 		if !repositoryOperand.MatchString(left) && !repositoryOperand.MatchString(right) {
 			continue
@@ -121,6 +148,9 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		{unpaginatedFinding, "await github.request(\n  'GET /repos/{owner}/{repo}/pulls',\n  params);", true},
 		{unpaginatedFinding, "Promise.all([github.paginate(github.rest.issues.listForRepo, params), github.rest.pulls.list(params)]);", true},
 		{unpaginatedFinding, "await github.paginate(() => github.rest.pulls.list(params));", false},
+		{unpaginatedFinding, "// await github.request('GET /repos/{owner}/{repo}/pulls', params);", false},
+		{unpaginatedFinding, "Promise.all([github.paginate(github.rest.issues.listComments, params), consume(github.rest.pulls.list(params))]);", true},
+		{repositoryNameFinding, "// if (repo.full_name !== opts.repo) throw error;", false},
 		{repositoryNameFinding, "if (repo.full_name !== opts.repo) throw error;", true},
 		{repositoryNameFinding, "if (repo.full_name != opts.repo) throw error;", true},
 		{repositoryNameFinding, "if (opts.repo == repo.full_name) throw error;", true},
