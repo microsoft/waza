@@ -82,6 +82,15 @@ func checkPlanOutputs(jobOutputs map[string]string, callOutput func(string) stri
 	return nil
 }
 
+// callInputs summarizes each reusable-workflow input as type|default|required.
+func callInputs(workflow admissionWorkflow) map[string]string {
+	inputs := map[string]string{}
+	for name, input := range workflow.On.Call.Inputs {
+		inputs[name] = fmt.Sprintf("%s|%s|%t", input.Type, input.Default, input.Required)
+	}
+	return inputs
+}
+
 func checkAdmissionWorkflow(source []byte, mode string) error {
 	workflow, err := decodeAdmissionWorkflow(source)
 	if err != nil {
@@ -104,16 +113,14 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 		if job.Name != "${{ inputs.check_name }}" {
 			return fmt.Errorf("admission context must come only from the caller's check name")
 		}
-		inputs := workflow.On.Call.Inputs
-		if len(inputs) != 3 || inputs["pr_completeness_plan"].Type != "string" ||
-			!inputs["pr_completeness_plan"].Required || inputs["dependency_results"].Type != "string" ||
-			!inputs["dependency_results"].Required || inputs["check_name"].Type != "string" ||
-			inputs["check_name"].Default != "PR completeness" || inputs["check_name"].Required {
+		if !reflect.DeepEqual(callInputs(workflow), map[string]string{
+			"pr_completeness_plan": "string||true", "dependency_results": "string||true",
+			"check_name": "string|PR completeness|false",
+		}) {
 			return fmt.Errorf("admission needs required opaque artifact and dependency inputs and an optional check name")
 		}
 	} else {
-		inputs := workflow.On.Call.Inputs
-		if tier, ok := inputs["tier"]; len(inputs) != 1 || !ok || tier.Type != "string" || tier.Default != "full" || tier.Required {
+		if !reflect.DeepEqual(callInputs(workflow), map[string]string{"tier": "string|full|false"}) {
 			return fmt.Errorf("plan takes only an optional tier input that defaults to the full suite")
 		}
 		if err := checkPlanOutputs(job.Outputs, func(output string) string {
