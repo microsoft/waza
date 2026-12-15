@@ -105,6 +105,8 @@ than one type label, or if it has more than five labels:
 - Area: `area:cli`, `web`, `dashboard`, `graders`, `mcp`, `observability`, `security`, `ci-cd`, `developer-experience`, `documentation`
 - Flags: `needs-author-feedback`, `agent:needs-decision`
 
+Copy label names exactly as listed. Only `area:cli` has the `area:` prefix;
+the other area labels are bare names, so propose `graders`, not `area:graders`.
 Do not propose `epic:*`, owner, `squad:*` or any other label, even when it
 exists in the repository. Do not propose replacing existing labels on open issues. Recommend
 `needs-author-feedback` only when essential details are missing; read prior
