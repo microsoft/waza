@@ -14,6 +14,7 @@ const {
 } = require('./waza-automation-report.cjs');
 const {
   buildWatchdogDigest,
+  combinedCIState,
   effectFindings,
   maxCronGap,
   publish,
@@ -132,6 +133,7 @@ function fakeWatchdog(options = {}) {
         if (!release) throw Object.assign(new Error('release absent'), { status: 404 });
         return { data: release };
       }
+      if (route.endsWith('/rules/branches/{branch}')) return { data: options.rules ?? [] };
       if (route.includes('/check-runs')) {
         return { data: { check_runs: page === 1 ? (state.checks.get(params.ref) ?? []) : [] } };
       }
@@ -975,5 +977,39 @@ test('a head with more than 100 check runs is still evaluated', async () => {
     pulls: [candidate],
     checks: new Map([[candidate.head.sha, Array.from({ length: 150 }, () => ({ status: 'completed', conclusion: 'success' }))]]),
   });
+  assert.deepEqual((await buildWatchdogDigest(f.github, NOW)).findings.map(item => item.kind), ['pr-unreviewed']);
+});
+
+test('inline and quoted schedule keys are read', () => {
+  assert.deepEqual(scheduleFromYaml('on:\n  schedule: [{cron: "0 7 * * MON"}, {cron: \'0 9,17 * * *\'}]\n'), ['0 7 * * MON', '0 9,17 * * *']);
+  assert.deepEqual(scheduleFromYaml('on:\n  "schedule":\n    - cron: "0 7 * * MON"\n'), ['0 7 * * MON']);
+  assert.equal(scheduleFromYaml('on:\n  schedule: [{cron: "0 7 * * MON", timezone: "UTC"}]\n'), null);
+});
+
+test('a stale check is failing, not pending', async () => {
+  const github = { request: async route => route.includes('/check-runs') ?
+    { data: { check_runs: [{ name: 'Lint', status: 'completed', conclusion: 'stale' }] } } : { data: { statuses: [] } } };
+  assert.equal(await combinedCIState(github, createRequestBudget(), 'a'.repeat(40)), 'failing');
+});
+
+test('a green PR missing a required check is not waiting only on review', async () => {
+  const candidate = pull(413, 'squad/missing-required', { created_at: iso(120) });
+  candidate.head.sha = '413'.padStart(40, '0');
+  const rules = [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'Lint' }, { context: 'license/cla' }] } }];
+  const digestFor = checks => buildWatchdogDigest(fakeWatchdog({
+    workflows: [], issues: [{ ...candidate, pull_request: {} }], pulls: [candidate], rules,
+    checks: new Map([[candidate.head.sha, checks]]),
+  }).github, NOW);
+  const cla = { name: 'license/cla', status: 'completed', conclusion: 'success' };
+  assert.deepEqual((await digestFor([cla])).findings, [], 'Lint is absent');
+  assert.deepEqual((await digestFor([cla, { ...cla, name: 'Lint' }])).findings.map(item => item.kind), ['pr-unreviewed']);
+});
+
+test('more than 100 reviews do not stop the digest', async () => {
+  const candidate = pull(414, 'squad/long-review', { created_at: iso(120) });
+  candidate.head.sha = '414'.padStart(40, '0');
+  const reviews = Array.from({ length: 150 }, (_, index) => ({ id: index + 1, user: { login: 'reviewer' }, state: 'COMMENTED', commit_id: 'd'.repeat(40), submitted_at: iso(100) }));
+  const f = fakeWatchdog({ workflows: [], issues: [{ ...candidate, pull_request: {} }], pulls: [candidate],
+    checks: new Map([[candidate.head.sha, [{ name: 'x', status: 'completed', conclusion: 'success' }]]]), reviews: new Map([[414, reviews]]) });
   assert.deepEqual((await buildWatchdogDigest(f.github, NOW)).findings.map(item => item.kind), ['pr-unreviewed']);
 });

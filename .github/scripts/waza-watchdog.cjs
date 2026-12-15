@@ -19,7 +19,7 @@ const {
 
 // Runs per monitored workflow in the lookback; comment-triggered workflows can exceed 100.
 const RUN_CAP = 1000;
-// Check runs and statuses per head; sharded, rerun or roll-up PRs pass 100.
+// Check runs, statuses and reviews per PR; sharded, rerun or long-reviewed PRs pass 100.
 const CHECK_CAP = 1000;
 const WORKFLOW_PATH = '.github/workflows/waza-watchdog.lock.yml';
 const WRITE_VAR = 'WAZA_WATCHDOG_WRITES';
@@ -130,8 +130,18 @@ function cronMatcher(expression) {
 // returns null, so the schedule check is skipped rather than measured in UTC.
 function scheduleFromYaml(text) {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
-  const start = lines.findIndex(line => /^\s+schedule:\s*(?:#.*)?$/.test(line));
+  const key = /^\s+["']?schedule["']?\s*:\s*(.*)$/;
+  const start = lines.findIndex(line => key.test(line));
   if (start < 0) return null;
+  const inline = key.exec(lines[start])[1].replace(/\s#.*$/, '').trim();
+  if (inline.startsWith('[')) {
+    // A one-line flow sequence: [{cron: "..."}, ...].
+    if (/["']?timezone["']?\s*:/.test(inline)) return null;
+    const crons = [...inline.matchAll(/["']?cron["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^,}\]]+))/g)]
+      .map(match => (match[1] ?? match[2] ?? match[3]).trim());
+    return crons.length ? crons : null;
+  }
+  if (inline) return null;
   const indent = lines[start].search(/\S/);
   const crons = [];
   for (const line of lines.slice(start + 1)) {
@@ -280,21 +290,32 @@ async function combinedCIState(github, budget, sha) {
   const states = checks.map(check => check.conclusion ?? check.status);
   states.push(...statuses.map(status => status.state));
   if (states.length === 0) return 'absent';
-  if (states.some(state => ['failure', 'timed_out', 'cancelled', 'action_required', 'error'].includes(state))) return 'failing';
+  if (states.some(state => ['failure', 'timed_out', 'cancelled', 'action_required', 'error', 'stale'].includes(state))) return 'failing';
   if (states.some(state => ['queued', 'in_progress', 'pending', 'waiting', 'requested'].includes(state))) return 'pending';
   return states.every(state => ['success', 'neutral', 'skipped'].includes(state)) ? 'passing' : 'pending';
 }
 
-async function commitStatusState(github, budget, sha) {
-  const statuses = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/commits/{ref}/status',
+async function commitStatuses(github, budget, sha) {
+  return paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/commits/{ref}/status',
     { ...REPO, ref: sha }, CHECK_CAP, response => response.data.statuses);
-  if (statuses.some(status => ['failure', 'error'].includes(status.state))) return 'failing';
-  return statuses.every(status => status.state === 'success') ? 'passing' : 'pending';
+}
+
+// Required status contexts for main from the branch rules; a PR missing one is not waiting only on review.
+async function requiredContexts(github, budget) {
+  try {
+    const { data } = await request(github, budget, 'GET /repos/{owner}/{repo}/rules/branches/{branch}', { ...REPO, branch: 'main' });
+    if (!Array.isArray(data)) throw new Error('Unexpected branch rules response.');
+    return [...new Set(data.filter(rule => rule.type === 'required_status_checks')
+      .flatMap(rule => rule.parameters?.required_status_checks ?? []).map(check => check.context).filter(Boolean))];
+  } catch (error) {
+    if (error.status === 404) return [];
+    throw error;
+  }
 }
 
 async function reviewsFor(github, budget, number) {
   return paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews',
-    { ...REPO, pull_number: number }, 100, response => response.data);
+    { ...REPO, pull_number: number }, CHECK_CAP, response => response.data);
 }
 
 async function branchInventory(github, budget) {
@@ -407,6 +428,7 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
   // Only same-repository heads hold an upstream branch or can be the registry-sync PR.
   const sameRepo = pull => pull.head?.repo?.full_name === `${REPO.owner}/${REPO.repo}`;
   const openByHead = new Set(pulls.filter(sameRepo).map(pull => sanitizeBranch(pull.head?.ref)).filter(Boolean));
+  let required = null;
   for (const pull of pulls) {
     const age = ageHours(now, pull.created_at);
     const sha = pull.head?.sha;
@@ -423,7 +445,15 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
         { ...REPO, ref: sha }, CHECK_CAP, response => response.data.check_runs);
       const checksPassed = checks.length > 0 && checks.every(check =>
         check.status === 'completed' && ['success', 'neutral', 'skipped'].includes(check.conclusion));
-      const allPassed = checksPassed && await commitStatusState(github, budget, sha) === 'passing';
+      let allPassed = false;
+      if (checksPassed) {
+        const statuses = await commitStatuses(github, budget, sha);
+        required ??= await requiredContexts(github, budget);
+        const passedContexts = new Set([...checks.map(check => check.name),
+          ...statuses.filter(status => status.state === 'success').map(status => status.context)]);
+        allPassed = statuses.every(status => status.state === 'success') &&
+          required.every(context => passedContexts.has(context));
+      }
       const reviews = await reviewsFor(github, budget, pull.number);
       // Only a resolved, mergeable state can be waiting on review alone; behind, dirty and the asynchronous
       // unknown state are withheld until a later run sees them resolved.

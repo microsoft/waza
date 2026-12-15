@@ -447,8 +447,9 @@ largest gap across all its cron entries, and a schedule too rare to measure in
 failing the digest;
 only same-repository PR heads hold a branch or count as the registry-sync PR;
 a green PR counts as reviewed only after a non-dismissed human review of its
-current head, and only a PR whose mergeability has resolved and is not behind or
-conflicted is reported as awaiting review; a change request is idle on the author
+current head, and only a PR whose mergeability has resolved, is not behind or
+conflicted, and has every required status context from the `main` branch rules
+passing is reported as awaiting review; a change request is idle on the author
 only while it targets the current head, since a push hands the PR back to the
 reviewer; idle `squad/` branches are listed but idle `copilot/`
 task branches are only counted; and the agent must call the publish job. A
