@@ -1388,7 +1388,7 @@ func validateWorkspaceRelPath(relPath string) (string, error) {
 }
 
 func resolveProcessToolCalls(sdkEvents []copilot.SessionEvent, explicit []processToolCall) ([]models.ToolCall, error) {
-	if err := validateUniqueToolStartIDs(sdkEvents); err != nil {
+	if err := validateToolEventPairing(sdkEvents); err != nil {
 		return nil, err
 	}
 	derived := models.FilterToolCalls(sdkEvents)
@@ -1425,17 +1425,29 @@ func validateUniqueRawToolStartIDs(raw []processEvent) error {
 	return nil
 }
 
-func validateUniqueToolStartIDs(sdkEvents []copilot.SessionEvent) error {
-	seen := make(map[string]bool)
+func validateToolEventPairing(sdkEvents []copilot.SessionEvent) error {
+	started := make(map[string]bool)
+	completed := make(map[string]bool)
 	for _, ev := range sdkEvents {
-		start, ok := copilotevents.ToolStart(ev)
-		if !ok || start.ToolCallID == "" {
+		if start, ok := copilotevents.ToolStart(ev); ok {
+			if start.ToolCallID == "" {
+				continue
+			}
+			if started[start.ToolCallID] {
+				return fmt.Errorf("process execute result contains duplicate tool_execution_start toolCallId %q", start.ToolCallID)
+			}
+			started[start.ToolCallID] = true
 			continue
 		}
-		if seen[start.ToolCallID] {
-			return fmt.Errorf("process execute result contains duplicate tool_execution_start toolCallId %q", start.ToolCallID)
+		if complete, ok := copilotevents.ToolComplete(ev); ok {
+			if !started[complete.ToolCallID] {
+				return fmt.Errorf("process execute result contains unmatched tool_execution_complete toolCallId %q without a preceding tool_execution_start", complete.ToolCallID)
+			}
+			if completed[complete.ToolCallID] {
+				return fmt.Errorf("process execute result contains duplicate tool_execution_complete toolCallId %q", complete.ToolCallID)
+			}
+			completed[complete.ToolCallID] = true
 		}
-		seen[start.ToolCallID] = true
 	}
 	return nil
 }

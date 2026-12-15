@@ -346,6 +346,21 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"finalOutput":          "x",
 			"workspaceFilesBase64": map[string]any{"a.bin": nil},
 		},
+		"unmatched-tool-complete": map[string]any{
+			"sessionId":   "conv-orphan-complete",
+			"finalOutput": "done",
+			"events": []map[string]any{
+				{"kind": "tool_execution_start", "toolName": "read_file"},
+				{"kind": "tool_execution_complete", "toolName": "write_file", "success": true, "result": "wrote"},
+			},
+			"usage": map[string]any{"inputTokens": 9, "outputTokens": 4, "turns": 1},
+		},
+		"orphan-explicit-complete": map[string]any{
+			"finalOutput": "done",
+			"events": []map[string]any{
+				{"kind": "tool_execution_complete", "toolCallId": "never-started", "success": true, "result": "ok"},
+			},
+		},
 	}
 	if res, ok := staticResults[p.Message]; ok {
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": res})
@@ -750,7 +765,8 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.Error(t, <-initErrCh)
 	require.False(t, racing.hasRunningProcess())
 
-	// An unmatched named completion must not steal an unrelated pending ID-less start.
+	// An unmatched named completion must not steal an unrelated pending ID-less start
+	// AND must be rejected before projecting events into grader evidence (retaining session & usage).
 	orphanRes := "wrong result"
 	unmatchedEvents := convertProcessEvents("go", "done", "m", []processEvent{
 		{Kind: "tool_execution_start", ToolName: "read_file"},
@@ -761,6 +777,17 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.Equal(t, "read_file", unmatchedCalls[0].Name)
 	require.False(t, unmatchedCalls[0].Success, "orphan write_file completion must not mark read_file successful")
 	require.Nil(t, unmatchedCalls[0].Result, "orphan write_file result must not attach to read_file")
+
+	unmatchedResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "unmatched-tool-complete"})
+	require.ErrorContains(t, err, "unmatched tool_execution_complete")
+	require.NotNil(t, unmatchedResp)
+	require.False(t, unmatchedResp.Success)
+	require.Equal(t, "proc-1:conv-orphan-complete", unmatchedResp.SessionID)
+	require.NotNil(t, unmatchedResp.Usage)
+	require.Equal(t, 9, unmatchedResp.Usage.InputTokens)
+
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "orphan-explicit-complete"})
+	require.ErrorContains(t, err, "unmatched tool_execution_complete")
 
 	// Missing/null result and missing finalOutput are rejected; explicit empty string is valid.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-result"})
