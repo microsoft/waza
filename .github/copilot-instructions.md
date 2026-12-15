@@ -9,7 +9,8 @@ this file adds only Squad activation and routing guidance.
 
 Use the [guarded offline Go setup](../AGENTS.md#offline-go-checks) for Go tests,
 the [build guidance](../AGENTS.md#building-and-testing) for embedded assets and
-worktree hygiene, and [Releasing](../AGENTS.md#releasing) plus
+worktree hygiene, [PR size and stacking](../AGENTS.md#pr-size-and-stacking) for
+the 400-line default PR size, and [Releasing](../AGENTS.md#releasing) plus
 [docs/RELEASE.md](../docs/RELEASE.md) for release work.
 Lint configuration verification uses the exact-version-gated binary's embedded
 schema. Upgrade the workflow version and `.github/scripts/lint.sh` version check

@@ -1,75 +1,73 @@
-# Linux race/atomic test duration estimates (seconds), refreshed 2026-11-19
-# for the bundled Copilot CLI 1.0.112 payload, whose larger embedded runtime
-# makes every captured test executable slower than the prior 1.0.105 samples.
-# Costs are top-level PASS spans from PR #1078 Go Build and Test run
-# 44461066367 attempt 1, checkout
-# 3d3c42e5aac5ba805825da76410c181273ba90b1 (merge of head
-# b6c5358a8de9db2d9f416eea6c3fbf40bd9c67d3). Shards 0, 2, and 3 succeeded;
-# shard 1 reached its 30-minute deadline inside
-# TestNativeReaderFrozen15cDecisionParity after its other tests passed, so that
-# test has no PASS span. Its 900 is a projection above the 690s it had already
-# run, not an observation. Zero costs are sub-centisecond PASS spans or, for
-# TestAssuredBuiltCLIWorkflow, a skip. These are placement costs only, not
-# acceptance evidence; refresh them from successful main-push runs once this
-# payload lands.
-# https://github.com/microsoft/waza/actions/runs/44461066367
+# Linux race/atomic test duration estimates (seconds) for the native
+# controlled-comparison shards. Costs are top-level PASS spans from PR #1332
+# Go Build and Test run 49375768937 attempt 1, merge checkout
+# e91175cd03c769e83b2147eebece506440d0cc4e. Zero costs are skips.
+# The four frozen 15c decision-parity rows are projections, not observations:
+# that run executed them as two tests, which are now split into four. Each
+# projection is the parent's collection overhead (its PASS span minus its
+# 'cases' span) plus the observed span of the cases it now owns
+# (whitespace 300.88s; member_order 337.20s). These are placement costs only,
+# not acceptance evidence.
+# https://github.com/microsoft/waza/actions/runs/49375768937
 TestAssuredBuiltCLIWorkflow	0.00
-TestAssuredCollectionRealOfflineVerifierAndRegrade	105.95
-TestAssuredCurrentReviewRevocationAndArmSwap	63.68
-TestAssuredCurrentSourceChangesRejectBeforeCollection	70.15
-TestAssuredFullRowsAndRegradeCannotAdoptPass	46.24
-TestAssuredRechecksAfterActualVerifier	31.01
-TestAssuredUnreviewedRemainsNonpass	39.47
+TestAssuredCollectionRealOfflineVerifierAndRegrade	131.29
+TestAssuredCurrentReviewRevocationAndArmSwap	68.78
+TestAssuredCurrentSourceChangesRejectBeforeCollection	82.15
+TestAssuredFullRowsAndRegradeCannotAdoptPass	50.02
+TestAssuredRechecksAfterActualVerifier	28.47
+TestAssuredUnreviewedRemainsNonpass	45.37
 TestNativeArtifactPublicWireBoundBeforeOpen	0.00
 TestNativeArtifactRejectsFIFOReplacementBeforeOpen	0.00
-TestNativeArtifactsAreRequiredAndConfined	191.78
-TestNativeCollectionAcceptedAndFrozenReader	171.39
-TestNativeCollectionDefaultClientDoesNotAllocateCommandMockRuntime	70.05
-TestNativeCollectionDiscoveryOrder	121.29
-TestNativeCollectionObservedFailureDisconnect	91.44
-TestNativeCollectionObservedFailureEmptyOutput	110.38
-TestNativeCollectionObservedFailureExecute	109.54
-TestNativeCollectionObservedFailureInitialize	109.78
-TestNativeCollectionObservedFailureReachedBudget	105.56
-TestNativeCollectionObservedFailureRetry	97.85
-TestNativeCollectionObservedFailureShutdown	109.33
-TestNativeCollectionObservedFailureUnknownBudget	87.05
-TestNativeCollectionObservedFailureUnknownUsage	91.57
-TestNativeCollectionProductionLifecycle	131.24
-TestNativeCollectionPublicPayloadCarriageReturn	136.26
-TestNativeCollectionPublicPayloadLargeOutput	123.51
-TestNativeCollectionPublicPayloadLargeRequest	237.20
-TestNativeCollectionPublicPayloadStreamOverflow	136.85
-TestNativeFrozenResourcesReachFreshSDKWorkspace	48.00
+TestNativeArtifactsAreRequiredAndConfined	128.08
+TestNativeCollectionAcceptedAndFrozenReader	169.94
+TestNativeCollectionDefaultClientDoesNotAllocateCommandMockRuntime	79.92
+TestNativeCollectionDiscoveryOrder	104.23
+TestNativeCollectionObservedFailureDisconnect	87.20
+TestNativeCollectionObservedFailureEmptyOutput	104.48
+TestNativeCollectionObservedFailureExecute	108.61
+TestNativeCollectionObservedFailureInitialize	77.49
+TestNativeCollectionObservedFailureReachedBudget	100.50
+TestNativeCollectionObservedFailureRetry	81.94
+TestNativeCollectionObservedFailureShutdown	85.06
+TestNativeCollectionObservedFailureUnknownBudget	99.83
+TestNativeCollectionObservedFailureUnknownUsage	108.86
+TestNativeCollectionProductionLifecycle	102.46
+TestNativeCollectionPublicPayloadCarriageReturn	130.31
+TestNativeCollectionPublicPayloadLargeOutput	113.68
+TestNativeCollectionPublicPayloadLargeRequest	146.40
+TestNativeCollectionPublicPayloadStreamOverflow	114.15
+TestNativeFrozenResourcesReachFreshSDKWorkspace	40.89
 TestNativeInnerProfileRejectsFrozenPolicyMemberOracle	0.00
-TestNativeLateFailureBeforePublication	81.48
-TestNativeLateFailureBeforeStart	17.68
+TestNativeLateFailureBeforePublication	57.82
+TestNativeLateFailureBeforeStart	21.13
 TestNativeLateFailureBetweenAttempts	77.86
-TestNativeLateFailureDuringExecution	75.25
-TestNativeLateFailureDuringShutdown	62.72
-TestNativeLateFailureOvershoot	78.13
-TestNativeLateFailurePublicationConflict	70.08
-TestNativeLateFailureReusedSession	65.75
-TestNativeReadSelectedDecisionCaptureVerification	368.69
-TestNativeReaderFrozen15cDecisionParity	900.00
-TestNativeReaderFrozen15cDecisionParityAdditionalInputs	817.24
-TestNativeReaderPreservesPrePolicyCoreFailures	136.00
-TestNativeReaderSuppliedDecisionProcess	17.18
-TestNativeSourceCurrentnessBeforeSideEffectsEval	50.90
-TestNativeSourceCurrentnessBeforeSideEffectsFixture	40.86
-TestNativeSourceCurrentnessBeforeSideEffectsInstruction	43.45
-TestNativeSourceCurrentnessBeforeSideEffectsPrompt	43.95
-TestNativeSourceCurrentnessBeforeSideEffectsTask	51.36
-TestNativeStaticRequirementsAndConfiguration	12.92
-TestNativeTerminalPolicyAndLateStop	202.08
+TestNativeLateFailureDuringExecution	60.55
+TestNativeLateFailureDuringShutdown	59.76
+TestNativeLateFailureOvershoot	75.13
+TestNativeLateFailurePublicationConflict	57.61
+TestNativeLateFailureReusedSession	79.13
+TestNativeReadSelectedDecisionCaptureVerification	406.08
+TestNativeReaderFrozen15cDecisionParity	507.57
+TestNativeReaderFrozen15cDecisionParityAdditionalInputs	577.62
+TestNativeReaderFrozen15cDecisionParityMemberOrder	494.46
+TestNativeReaderFrozen15cDecisionParityWhitespace	451.88
+TestNativeReaderPreservesPrePolicyCoreFailures	95.65
+TestNativeReaderSuppliedDecisionProcess	20.41
+TestNativeSourceCurrentnessBeforeSideEffectsEval	50.64
+TestNativeSourceCurrentnessBeforeSideEffectsFixture	51.39
+TestNativeSourceCurrentnessBeforeSideEffectsInstruction	36.60
+TestNativeSourceCurrentnessBeforeSideEffectsPrompt	49.38
+TestNativeSourceCurrentnessBeforeSideEffectsTask	52.45
+TestNativeStaticRequirementsAndConfiguration	11.77
+TestNativeTerminalPolicyAndLateStop	187.54
 TestNativeUnsupportedPlatformBeforeEffects	0.00
-TestOriginalMockGuardAndLockErrorParity	3.71
-TestOriginalMockPolicyGoldenUnionParity	5.94
-TestOriginalMockSourceProjectionParity	14.46
+TestOriginalMockGuardAndLockErrorParity	3.77
+TestOriginalMockPolicyGoldenUnionParity	5.68
+TestOriginalMockSourceProjectionParity	19.13
 TestPlanningInputRequiresExplicitFields	0.00
-TestReadSelectedDecisionBindsEveryCoreArtifactConsumedByAssessment	355.24
-TestReadSelectedDecisionRejectsCollectionReplacedAfterSelection	113.68
-TestReadSelectedDecisionRejectsMockCollectionReplacedAfterSelection	8.46
-TestSourceBoundCollection	5.17
-TestSourceDriftBeforeBegin	1.85
-TestSourcePlanBoundaries	11.94
+TestReadSelectedDecisionBindsEveryCoreArtifactConsumedByAssessment	255.27
+TestReadSelectedDecisionRejectsCollectionReplacedAfterSelection	96.85
+TestReadSelectedDecisionRejectsMockCollectionReplacedAfterSelection	8.50
+TestSourceBoundCollection	6.54
+TestSourceDriftBeforeBegin	2.28
+TestSourcePlanBoundaries	10.32
