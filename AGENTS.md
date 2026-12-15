@@ -519,7 +519,10 @@ Sources: [invalid copied YAML](https://github.com/microsoft/waza/pull/672#discus
 ### CODEOWNERS File
 
 The [.github/CODEOWNERS](.github/CODEOWNERS) file is the source of truth for
-reviewer assignment. Read it instead of maintaining another owner list here.
+code ownership. It deliberately owns only the CI-privileged paths
+(`.github/workflows/`, `.github/actions/`, and `CODEOWNERS` itself), so PRs that
+change them need a human code-owner approval; do not add a catch-all owner. See
+[workflow changes need a code owner](docs/CI-CD-GUIDE.md#workflow-changes-need-a-code-owner).
 
 ### Required review and completion gates
 

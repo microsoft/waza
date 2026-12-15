@@ -157,6 +157,33 @@ Existing fast-tier checks stay green on their heads, so remove the queue only
 after every open PR has a full-tier run on its current head (push or rerun), and
 restore strict status checks in the same ruleset change.
 
+### Workflow changes need a code owner
+
+Once GitHub Actions may approve pull requests, a same-repository PR that changes
+`.github/workflows/**` or `.github/actions/**` could add a job that approves the
+PR as `github-actions[bot]`. A required check cannot prevent this: required
+checks match by name and app, and every workflow job reports as GitHub Actions,
+so the PR could also report a passing check under the same name.
+
+The guard is the base branch's `.github/CODEOWNERS`, which a PR cannot change
+for its own evaluation. It owns only `.github/workflows/`, `.github/actions/`,
+and `CODEOWNERS` itself, and ruleset 15353552 keeps
+`require_code_owner_review: true`:
+
+- A PR that touches none of those paths has no code owner, so the independent
+  cross-family approval satisfies the one required approval.
+- A PR that touches them needs an approval from a human code owner other than
+  the author, or merges through the admin path. A bot cannot be a code owner.
+
+This rule targets pre-merge self-approval only. No base workflow grants a write
+token on `pull_request`, and adding one changes an owned path, so PR-head code
+never runs with write access before merge. Scripts that privileged workflows run
+after merge, such as `ci-doctor.cjs` or the release scripts, are reviewed and
+approved like product code, which also ships through those workflows.
+
+`TestCodeOwnersScopeCIPrivilegedPaths` keeps the file in that shape. Do not add a
+catch-all owner: it would make every PR need a human code owner again.
+
 ### Dependency updates (Dependabot)
 
 Dependabot opens one native Monday `waza-dependencies` multi-ecosystem rollup
