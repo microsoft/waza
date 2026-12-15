@@ -25,7 +25,7 @@ var (
 	colonAfter                = regexp.MustCompile(`^\s*:`)
 	// bindingPattern opens a destructured declaration or catch parameter.
 	bindingPattern      = regexp.MustCompile(`\b(?:(?:const|let|var)\s*|catch\s*\(\s*)[{\[]`)
-	mixedCaseSHAPattern = regexp.MustCompile(`\[[^\]\n]*(?:[A-Z]|\\w)[^\]\n]*\]\{40\}|\\w\{40\}|\[[^\]\n]*\]\{40\}(?:\\.|[^/\\\n])*/[a-z]*i`)
+	mixedCaseSHAPattern = regexp.MustCompile(`\[[^\]\n]*(?:[A-Z]|\\w)[^\]\n]*\]\{40\}|\\w\{40\}|/(?:\\.|[^/\\\n])*\[[^\]\n]*\]\{40\}(?:\\.|[^/\\\n])*/[dgimsuvy]*i[dgimsuvy]*\b`)
 	regExpCall          = regexp.MustCompile(`\bRegExp\s*\(`)
 	insensitiveFlags    = regexp.MustCompile("^\\s*['\"`][a-z]*i")
 
@@ -442,6 +442,7 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		"new RegExp('^[0-9a-f]{40}' + '$', 'i')": true, "new RegExp(prefix + '[0-9a-f]{40}', 'i')": true, "new RegExp('(x)' + '{40}'.length, 'g')": false,
 		"assert.match(\n  sha,\n  new RegExp('^[0-9a-f]{40}$'),\n  'invalid SHA'\n);": false, "new RegExp(String(prefix) + '[0-9a-f]{40}', 'i')": true, "new RegExp(String(normalize(prefix())) + '[0-9a-f]{40}', 'i')": true, "new RegExp(\n  String(a(b(c(d(e(prefix)))))) + '[0-9a-f]{40}',\n  'i'\n)": true, "new RegExp(f(a, b) + '[0-9a-f]{40}', 'i')": true,
 		"/^[0-9a-f]{40}$/": false, "/^[a-f0-9]{40}$/": false, "/^[0-9a-f]{40}\\/info$/": false, "/^[0-9a-f]{40}\\/x$/i": true,
+		"const sha = new RegExp('^[0-9a-f]{40}$'); const path = '/index';": false, "const sha = /^[0-9a-f]{40}$/; const p = '/i';": false, "/^[0-9a-f]{40}$/gi.test(x)": true, "/^[0-9a-f]{40}$/i.test(x)": true, "const sha = /^[0-9a-f]{40}(?:;.*)?$/i;": true, "const sha = /^[0-9a-f]{40}(?:'x')?$/i;": true,
 	} {
 		if got := mixedCaseSHA(pattern); got != want {
 			t.Errorf("mixed-case SHA pattern %s: got %v, want %v", pattern, got, want)
