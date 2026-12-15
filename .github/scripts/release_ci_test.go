@@ -2913,15 +2913,18 @@ func testReleaseCoverageEvidence(t *testing.T, script string) {
 			writeReleaseFile(t, filepath.Join(dir, ".github/scripts/go_test_shard_verify.sh"), verify)
 			coverage := []byte("mode: atomic\nexample.go:1.1,2.1 1 1\n")
 			writeReleaseFile(t, filepath.Join(dir, "coverage.txt"), coverage)
-			inventory := []byte("TestFive\nTestFour\nTestOne\nTestThree\nTestTwo\n")
-			selected := []string{"TestFive\n", "TestFour\n", "TestOne\n", "TestThree\n", "TestTwo\n"}
-			for shard := range 5 {
+			selected := []string{
+				"TestEight\n", "TestFive\n", "TestFour\n", "TestNine\n", "TestOne\n",
+				"TestSeven\n", "TestSix\n", "TestThree\n", "TestTwo\n",
+			}
+			inventory := []byte(strings.Join(selected, ""))
+			for shard := range 9 {
 				profile := filepath.Join(dir, "coverage-reports", fmt.Sprintf("coverage-native-%d.txt", shard))
 				writeReleaseFile(t, profile, coverage)
 				writeReleaseFile(t, profile+".all", inventory)
 				writeReleaseFile(t, profile+".selected", []byte(selected[shard]))
 			}
-			profile := filepath.Join(dir, "coverage-reports", "coverage-native-4.txt")
+			profile := filepath.Join(dir, "coverage-reports", "coverage-native-8.txt")
 			switch mutation {
 			case "missing-main-profile", "missing-native-profile", "missing-discovery", "missing-selection":
 				path := map[string]string{

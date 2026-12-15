@@ -38,6 +38,30 @@ func checkColdInput(declaration yaml.Node) error {
 	return nil
 }
 
+// checkColdOverrides admits only the synthetic shard fixture's cold override.
+func checkColdOverrides(job releaseJob, file string) error {
+	switch file {
+	case "go-native-shards.yml":
+		execute := releaseSteps(job)["Execute exhaustive native test shard"]
+		if _, executeOverride := execute.Env["CI_EVIDENCE_COLD_REQUESTED"]; executeOverride {
+			return fmt.Errorf("native execution must inherit cold observation")
+		}
+	case "go-ci.yml":
+		const fixtureName = "Test shard planning, selection and verification"
+		fixture := releaseSteps(job)[fixtureName]
+		if fixture.Run != "bash .github/scripts/go_test_shard_test.sh\nbash .github/scripts/go_remaining_shard_test.sh\n" ||
+			fixture.If != "matrix.os == 'ubuntu-latest'" || fixture.ContinueOnError || len(fixture.Env) != 1 ||
+			fixture.Env["CI_EVIDENCE_COLD_REQUESTED"] != "false" {
+			return fmt.Errorf("only the synthetic shard fixture may disable inherited cold observation")
+		}
+		for name, step := range releaseSteps(job) {
+			if _, override := step.Env["CI_EVIDENCE_COLD_REQUESTED"]; override && name != fixtureName {
+				return fmt.Errorf("only the synthetic shard fixture may disable inherited cold observation")
+			}
+		}
+	}
+	return nil
+}
 func checkColdWorkflow(source []byte, file string) error {
 	var workflow struct {
 		On   map[string]yaml.Node `yaml:"on"`
@@ -73,17 +97,8 @@ func checkColdWorkflow(source []byte, file string) error {
 		}
 	}
 	job := workflow.Jobs[jobID]
-	if file == "go-native-shards.yml" {
-		steps := releaseSteps(job)
-		fixture := steps["Test shard discovery and failure handling"]
-		execute := steps["Execute exhaustive native test shard"]
-		_, executeOverride := execute.Env["CI_EVIDENCE_COLD_REQUESTED"]
-		if fixture.Run != "bash .github/scripts/go_test_shard_test.sh" ||
-			fixture.If != "" || fixture.ContinueOnError || len(fixture.Env) != 1 ||
-			fixture.Env["CI_EVIDENCE_COLD_REQUESTED"] != "false" ||
-			executeOverride {
-			return fmt.Errorf("only the synthetic shard fixture may disable inherited cold observation")
-		}
+	if err := checkColdOverrides(job, file); err != nil {
+		return err
 	}
 	if workflow.Env["CI_EVIDENCE_COLD_REQUESTED"] != "" ||
 		job.Env["CI_EVIDENCE_COLD_REQUESTED"] != requested ||
@@ -160,28 +175,41 @@ func TestCIEvidenceColdWorkflowContracts(t *testing.T) {
 					t.Fatalf("unsafe cold workflow mutation admitted: %s", mutation[0])
 				}
 			}
-			if file != "go-native-shards.yml" {
-				changed := strings.Replace(string(source),
-					"${{ env.CI_EVIDENCE_COLD_REQUESTED != 'true' && 'npm' || '' }}",
-					"${{ inputs.cold_observation && '' || 'npm' }}", 1)
-				if changed == string(source) || checkColdWorkflow([]byte(changed), file) == nil {
-					t.Fatal("falsy cold-cache fallback admitted")
-				}
-			} else {
-				for _, mutation := range [][2]string{
-					{"        env:\n          CI_EVIDENCE_COLD_REQUESTED: 'false'\n", ""},
-					{"          CI_EVIDENCE_COLD_REQUESTED: 'false'", "          CI_EVIDENCE_COLD_REQUESTED: 'true'"},
-					{"          SHARD: ${{ matrix.shard }}", "          CI_EVIDENCE_COLD_REQUESTED: 'false'\n          SHARD: ${{ matrix.shard }}"},
-					{"          SHARD: ${{ matrix.shard }}", "          CI_EVIDENCE_COLD_REQUESTED: ''\n          SHARD: ${{ matrix.shard }}"},
-					{"          SHARD: ${{ matrix.shard }}", "          CI_EVIDENCE_COLD_REQUESTED: null\n          SHARD: ${{ matrix.shard }}"},
-				} {
-					changed := strings.Replace(string(source), mutation[0], mutation[1], 1)
-					if changed == string(source) || checkColdWorkflow([]byte(changed), file) == nil {
-						t.Fatalf("cold fixture isolation mutation admitted: %s", mutation[0])
-					}
-				}
-			}
+			testColdWorkflowFileMutations(t, source, file)
 		})
+	}
+}
+
+func testColdWorkflowFileMutations(t *testing.T, source []byte, file string) {
+	t.Helper()
+	if file != "go-native-shards.yml" && file != "go-ci.yml" {
+		changed := strings.Replace(string(source),
+			"${{ env.CI_EVIDENCE_COLD_REQUESTED != 'true' && 'npm' || '' }}",
+			"${{ inputs.cold_observation && '' || 'npm' }}", 1)
+		if changed == string(source) || checkColdWorkflow([]byte(changed), file) == nil {
+			t.Fatal("falsy cold-cache fallback admitted")
+		}
+	}
+	if file == "go-native-shards.yml" {
+		changed := strings.Replace(string(source), "          SHARD: ${{ matrix.shard }}",
+			"          CI_EVIDENCE_COLD_REQUESTED: 'false'\n          SHARD: ${{ matrix.shard }}", 1)
+		if changed == string(source) || checkColdWorkflow([]byte(changed), file) == nil {
+			t.Fatal("native execution cold override admitted")
+		}
+	}
+	if file == "go-ci.yml" {
+		const fixture = "      - name: Test shard planning, selection and verification\n        id: shard_controls\n        if: matrix.os == 'ubuntu-latest'\n        env:\n          CI_EVIDENCE_COLD_REQUESTED: 'false'\n"
+		for _, mutation := range [][2]string{
+			{fixture, strings.Replace(fixture, "        env:\n          CI_EVIDENCE_COLD_REQUESTED: 'false'\n", "", 1)},
+			{fixture, strings.Replace(fixture, "'false'", "'true'", 1)},
+			{"          bash .github/scripts/go_remaining_shard_test.sh\n", ""},
+			{"      - name: Run Go Vet\n", "      - name: Run Go Vet\n        env:\n          CI_EVIDENCE_COLD_REQUESTED: 'false'\n"},
+		} {
+			changed := strings.Replace(string(source), mutation[0], mutation[1], 1)
+			if changed == string(source) || checkColdWorkflow([]byte(changed), file) == nil {
+				t.Fatalf("cold fixture isolation mutation admitted: %s", mutation[1])
+			}
+		}
 	}
 }
 
@@ -239,7 +267,7 @@ func TestCIEvidenceLintVisibilityContract(t *testing.T) {
 }
 
 func TestCIEvidenceColdNativeFixtureCaller(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-native-shards.yml"))
+	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-ci.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +275,7 @@ func TestCIEvidenceColdNativeFixtureCaller(t *testing.T) {
 	if err := yaml.Unmarshal(source, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	step := releaseSteps(workflow.Jobs["native"])["Test shard discovery and failure handling"]
+	step := releaseSteps(workflow.Jobs["build-and-test"])["Test shard planning, selection and verification"]
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -573,6 +601,19 @@ func checkBrowserSourceSelectionPaths(source []byte) error {
 	return nil
 }
 
+// checkBuildJobsLeaveExecutionToShards rejects broad Go execution or go-run
+// evidence in the go-ci build jobs; the shard workflows own both.
+func checkBuildJobsLeaveExecutionToShards(workflow releaseWorkflow) error {
+	for _, id := range []string{"build-and-test", "build-and-test-windows"} {
+		for _, step := range workflow.Jobs[id].Steps {
+			if step.ID == "ci_tests" || strings.Contains(step.Run, "ci_go_test_capture.sh") ||
+				strings.Contains(step.With["name"], "ci-evidence-go-run-") {
+				return fmt.Errorf("%s must leave test execution and its evidence to the dedicated shards", id)
+			}
+		}
+	}
+	return nil
+}
 func checkOrdinaryEvidence(source []byte, name string) error {
 	var workflow releaseWorkflow
 	if err := yaml.Unmarshal(source, &workflow); err != nil {
@@ -584,14 +625,7 @@ func checkOrdinaryEvidence(source []byte, name string) error {
 	}
 	jobs := []string{"validate"}
 	if name == "go-ci.yml" {
-		jobs = []string{"build-and-test-windows"}
-		linuxSteps := releaseSteps(workflow.Jobs["build-and-test"])
-		linuxExecute := linuxSteps["Execute Tests"]
-		linuxUpload := linuxSteps["Retain sanitized Go execution evidence"]
-		if linuxExecute.If != "matrix.os == 'windows-latest'" ||
-			linuxUpload.If != "matrix.os == 'windows-latest' && always() && steps.ci_tests.outcome != 'skipped' && steps.ci_tests.outcome != ''" {
-			return fmt.Errorf("Linux build job must leave test execution and its evidence to the dedicated Linux shards")
-		}
+		return checkBuildJobsLeaveExecutionToShards(workflow)
 	} else if isRelease {
 		jobs = []string{"build-test", "windows-test"}
 	}
@@ -602,14 +636,9 @@ func checkOrdinaryEvidence(source []byte, name string) error {
 		if isRelease && id == "windows-test" {
 			execute = steps["Execute complete Windows tests"]
 		}
-		executeIf := ""
 		uploadIf := "always() && steps.ci_tests.outcome != 'skipped' && steps.ci_tests.outcome != ''"
-		if name == "go-ci.yml" {
-			executeIf = "matrix.os == 'windows-latest'"
-			uploadIf = "matrix.os == 'windows-latest' && " + uploadIf
-		}
 		if job.TimeoutMinutes != 60 || execute.ID != "ci_tests" ||
-			execute.If != executeIf ||
+			execute.If != "" ||
 			execute.Env["GO_CACHE_HIT"] != "${{ steps.go.outputs.cache-hit }}" ||
 			execute.Env["NODE_CACHE_HIT"] != "${{ steps.node.outputs.cache-hit }}" {
 			return fmt.Errorf("%s: capture must bind actual execution and observed caches", id)
@@ -637,53 +666,129 @@ func checkOrdinaryEvidence(source []byte, name string) error {
 	return nil
 }
 
+type shardEvidenceContract struct {
+	job, execute, executeID, upload, observation, prefix, artifact, evidence string
+	sources                                                                  bool
+}
+
+var remainingShardEvidence = shardEvidenceContract{
+	job: "remaining", execute: "Execute exhaustive remaining-package test shard", executeID: "remaining_tests",
+	upload: "Retain remaining-shard coverage and selection evidence", observation: "Retain sanitized remaining-shard timing observation",
+	prefix: "coverage-remaining", artifact: "go-remaining-shard", evidence: "ci-evidence-go-remaining", sources: true,
+}
+
+var windowsShardEvidence = shardEvidenceContract{
+	job: "windows-shard", execute: "Execute exhaustive Windows test shard", executeID: "windows_tests",
+	upload: "Retain Windows-shard coverage and selection evidence", observation: "Retain sanitized Windows-shard timing observation",
+	prefix: "coverage-windows", artifact: "go-windows-shard", evidence: "ci-evidence-go-windows",
+}
+
 func checkRemainingShardEvidence(source []byte) error {
+	return checkShardEvidence(source, remainingShardEvidence)
+}
+
+func checkShardEvidence(source []byte, contract shardEvidenceContract) error {
 	var workflow releaseWorkflow
 	if err := yaml.Unmarshal(source, &workflow); err != nil {
 		return err
 	}
-	steps := releaseSteps(workflow.Jobs["remaining"])
-	execute := steps["Execute exhaustive remaining-package test shard"]
-	upload := steps["Retain remaining-shard coverage and selection evidence"]
+	steps := releaseSteps(workflow.Jobs[contract.job])
+	execute := steps[contract.execute]
+	upload := steps[contract.upload]
 	sources := steps["Retain Go coverage sources for merger"]
-	observation := steps["Retain sanitized remaining-shard timing observation"]
+	observation := steps[contract.observation]
+	shardPrefix := contract.prefix + "-${{ matrix.shard }}.txt"
 	requiredPaths := []string{
-		"coverage-remaining-${{ matrix.shard }}.txt",
-		"coverage-remaining-${{ matrix.shard }}.txt.all",
-		"coverage-remaining-${{ matrix.shard }}.txt.selected",
-		"coverage-remaining-${{ matrix.shard }}.txt.packages.all",
-		"coverage-remaining-${{ matrix.shard }}.txt.packages.selected",
-		"coverage-remaining-${{ matrix.shard }}.txt.evidence.json",
+		shardPrefix, shardPrefix + ".all", shardPrefix + ".selected",
+		shardPrefix + ".packages.all", shardPrefix + ".packages.selected", shardPrefix + ".evidence.json",
 	}
-	if execute.ID != "remaining_tests" || !strings.Contains(execute.Run, "go_remaining_test_shard.sh") ||
-		upload.If != "always() && steps.remaining_tests.outcome != 'skipped' && steps.remaining_tests.outcome != ''" ||
+	outcome := "always() && steps." + contract.executeID + ".outcome != 'skipped' && steps." + contract.executeID + ".outcome != ''"
+	if err := checkShardExecutionUpload(execute, upload, contract, outcome, requiredPaths); err != nil {
+		return err
+	}
+	if contract.sources && !validShardCoverageSources(sources) {
+		return fmt.Errorf("every remaining shard must retain its run-bound Go coverage sources")
+	}
+	if observation.ID != "observation" ||
+		observation.If != outcome ||
+		!strings.HasPrefix(observation.Uses, "actions/upload-artifact@") ||
+		observation.With["name"] != contract.evidence+"-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}" ||
+		observation.With["path"] != shardPrefix+".evidence.json" ||
+		observation.With["retention-days"] != "14" || observation.With["if-no-files-found"] != "error" {
+		return fmt.Errorf("every remaining shard must retain its source-bound timing observation")
+	}
+	return nil
+}
+
+func checkShardExecutionUpload(execute, upload releaseStep, contract shardEvidenceContract, outcome string, requiredPaths []string) error {
+	if execute.ID != contract.executeID || !strings.Contains(execute.Run, "go_remaining_test_shard.sh") ||
+		execute.ContinueOnError || execute.Env["GO_CACHE_HIT"] != "${{ steps.go.outputs.cache-hit }}" ||
+		execute.Env["WAZA_REMAINING_SHARD"] != "${{ matrix.shard }}" ||
+		upload.If != outcome ||
 		!strings.HasPrefix(upload.Uses, "actions/upload-artifact@") ||
-		upload.With["name"] != "go-remaining-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}" ||
+		upload.With["name"] != contract.artifact+"-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}" ||
 		upload.With["retention-days"] != "14" || upload.With["if-no-files-found"] != "error" {
 		return fmt.Errorf("Linux remaining shards must retain complete attempt-scoped test evidence after failures")
 	}
 	for _, path := range requiredPaths {
 		if !strings.Contains(upload.With["path"], path) {
-			return fmt.Errorf("Linux remaining-shard artifact is missing %s", path)
+			return fmt.Errorf("%s shard artifact is missing %s", contract.job, path)
 		}
 	}
-	if sources.ID != "coverage_sources" ||
-		sources.If != "always() && steps.web_dependencies.outcome == 'success'" ||
-		!strings.HasPrefix(sources.Uses, "actions/upload-artifact@") ||
-		sources.With["name"] != "go-remaining-coverage-source-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}" ||
-		sources.With["path"] != "web/node_modules/flatted/golang/pkg/flatted/**/*.go" ||
-		sources.With["retention-days"] != "14" || sources.With["if-no-files-found"] != "error" {
-		return fmt.Errorf("every remaining shard must retain its run-bound Go coverage sources")
-	}
-	if observation.ID != "observation" ||
-		observation.If != "always() && steps.remaining_tests.outcome != 'skipped' && steps.remaining_tests.outcome != ''" ||
-		!strings.HasPrefix(observation.Uses, "actions/upload-artifact@") ||
-		observation.With["name"] != "ci-evidence-go-remaining-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}" ||
-		observation.With["path"] != "coverage-remaining-${{ matrix.shard }}.txt.evidence.json" ||
-		observation.With["retention-days"] != "14" || observation.With["if-no-files-found"] != "error" {
-		return fmt.Errorf("every remaining shard must retain its source-bound timing observation")
-	}
 	return nil
+}
+
+func validShardCoverageSources(sources releaseStep) bool {
+	return sources.ID == "coverage_sources" &&
+		sources.If == "always() && steps.web_dependencies.outcome == 'success'" &&
+		strings.HasPrefix(sources.Uses, "actions/upload-artifact@") &&
+		sources.With["name"] == "go-remaining-coverage-source-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}" &&
+		sources.With["path"] == "web/node_modules/flatted/golang/pkg/flatted/**/*.go" &&
+		sources.With["retention-days"] == "14" && sources.With["if-no-files-found"] == "error"
+}
+
+func testShardEvidenceWorkflowMutations(t *testing.T) {
+	t.Helper()
+	remaining, err := os.ReadFile(filepath.Join("..", "workflows", "go-remaining-shards.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRemainingShardEvidence(remaining); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutation := range [][2]string{
+		{"if: always() && steps.remaining_tests.outcome", "if: success() && steps.remaining_tests.outcome"},
+		{"coverage-remaining-${{ matrix.shard }}.txt.evidence.json", "coverage-remaining-${{ matrix.shard }}.txt"},
+		{"retention-days: 14", "retention-days: 90"},
+		{"if-no-files-found: error", "if-no-files-found: warn"},
+		{"go-remaining-coverage-source-${{ github.run_id }}", "go-remaining-coverage-${{ github.run_id }}"},
+		{"ci-evidence-go-remaining-${{ github.run_id }}", "ci-evidence-go-shard-${{ github.run_id }}"},
+	} {
+		changed := replaceEvidenceWorkflowText(t, remaining, mutation[0], mutation[1])
+		if checkRemainingShardEvidence(changed) == nil {
+			t.Fatalf("remaining-shard evidence mutation admitted: %s", mutation[0])
+		}
+	}
+	windows, err := os.ReadFile(filepath.Join("..", "workflows", "go-windows-shards.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkShardEvidence(windows, windowsShardEvidence); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutation := range [][2]string{
+		{"if: always() && steps.windows_tests.outcome", "if: success() && steps.windows_tests.outcome"},
+		{"coverage-windows-${{ matrix.shard }}.txt.packages.all\n", ""},
+		{"retention-days: 14", "retention-days: 90"},
+		{"if-no-files-found: error", "if-no-files-found: warn"},
+		{"ci-evidence-go-windows-${{ github.run_id }}", "ci-evidence-go-shard-${{ github.run_id }}"},
+		{"          WAZA_REMAINING_SHARD: ${{ matrix.shard }}\n", ""},
+	} {
+		changed := replaceEvidenceWorkflowText(t, windows, mutation[0], mutation[1])
+		if checkShardEvidence(changed, windowsShardEvidence) == nil {
+			t.Fatalf("windows-shard evidence mutation admitted: %s", mutation[0])
+		}
+	}
 }
 
 func TestCIEvidenceWorkflowContracts(t *testing.T) {
@@ -706,11 +811,20 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 		if err := checkOrdinaryEvidence(source, name); err != nil {
 			t.Fatal(err)
 		}
+		if name == "go-ci.yml" {
+			for _, mutation := range [][2]string{
+				{"      - name: Run Go Vet\n", "      - name: Execute Tests\n        id: ci_tests\n        run: bash .github/scripts/ci_go_test_capture.sh all coverage.txt\n\n      - name: Run Go Vet\n"},
+				{"      - name: Build Binary\n", "      - name: Execute Tests\n        run: bash .github/scripts/ci_go_test_capture.sh all coverage.txt\n\n      - name: Build Binary\n"},
+			} {
+				changed := replaceEvidenceWorkflowText(t, source, mutation[0], mutation[1])
+				if checkOrdinaryEvidence(changed, name) == nil {
+					t.Fatalf("go-ci.yml duplicate test execution admitted: %s", mutation[1])
+				}
+			}
+			continue
+		}
 		job := "validate"
-		switch name {
-		case "go-ci.yml":
-			job = "build-and-test"
-		case "release-validation.yml":
+		if name == "release-validation.yml" {
 			job = "build-test"
 		}
 		for _, variant := range evidenceWorkflowLineEndings(source) {
@@ -748,26 +862,7 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 			}
 		}
 	}
-	remaining, err := os.ReadFile(filepath.Join("..", "workflows", "go-remaining-shards.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := checkRemainingShardEvidence(remaining); err != nil {
-		t.Fatal(err)
-	}
-	for _, mutation := range [][2]string{
-		{"if: always() && steps.remaining_tests.outcome", "if: success() && steps.remaining_tests.outcome"},
-		{"coverage-remaining-${{ matrix.shard }}.txt.evidence.json", "coverage-remaining-${{ matrix.shard }}.txt"},
-		{"retention-days: 14", "retention-days: 90"},
-		{"if-no-files-found: error", "if-no-files-found: warn"},
-		{"go-remaining-coverage-source-${{ github.run_id }}", "go-remaining-coverage-${{ github.run_id }}"},
-		{"ci-evidence-go-remaining-${{ github.run_id }}", "ci-evidence-go-shard-${{ github.run_id }}"},
-	} {
-		changed := replaceEvidenceWorkflowText(t, remaining, mutation[0], mutation[1])
-		if checkRemainingShardEvidence(changed) == nil {
-			t.Fatalf("remaining-shard evidence mutation admitted: %s", mutation[0])
-		}
-	}
+	testShardEvidenceWorkflowMutations(t)
 	for _, mutation := range [][2]string{
 		{"if: always() && steps.native_tests.outcome", "if: success() && steps.native_tests.outcome"},
 		{"${{ github.run_attempt }}", "1"},
