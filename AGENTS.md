@@ -339,6 +339,10 @@ selects the applicable validation families. [Completeness admission](.github/wor
 requires source-bound receipts from the same workflow run and attempt.
 Preserve this wiring when changing CI: an unrelated green job, a stale receipt,
 or a skipped applicable family is not evidence that the current PR is complete.
+Ordinary PR pushes use the fast tier (lint, builds and affected-package tests)
+under suffixed check names that never satisfy required contexts; only a head
+labeled `ci:full-suite` runs the full sharded suite and
+reports the required names, so nothing merges without it.
 
 When changing sharding or release wiring, preserve exhaustive, exactly-once
 selection, same-run receipts and source restoration, atomic coverage, rejecting
@@ -456,9 +460,14 @@ release article only after publication is verified. Record source/tag SHA,
 asset details, and relevant run IDs. The Pages fallback and its trigger
 conditions are documented in [docs/RELEASE.md](docs/RELEASE.md).
 
-Main is squash-only; required checks must pass on the current PR head. When
-main advances, refresh a stale or stacked PR by merging the current base
-normally. Never rebase or force-push pushed history. Forward lag between the
+Main is squash-only; required checks must pass on the current PR head. PR
+pushes run the fast tier; at merge-lane admission the lane adds the
+`ci:full-suite` label and then makes its one refresh push, so the merging head
+runs the full suite (see
+[the fast tier guide](docs/CI-CD-GUIDE.md#fast-pr-tier-and-the-full-suite-at-merge-lane-admission)).
+Do not merge the base into a ready PR only to refresh it outside the lane.
+Refresh a stacked PR by merging the current base normally.
+Never rebase or force-push pushed history. Forward lag between the
 payload base and the base GitHub merged is accepted automatically, except on a
 retarget, which must test its new base exactly. A remaining
 "Merge parents do not match event base and head" error means a wrong head

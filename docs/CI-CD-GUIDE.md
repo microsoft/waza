@@ -91,6 +91,64 @@ actual workflow sources. Shard and lint failure-handling checks use
 `bash .github/scripts/go_remaining_shard_test.sh`, and
 `bash .github/scripts/lint_test.sh`.
 
+### Fast PR tier and the full suite at merge-lane admission
+
+Ordinary PR pushes run a fast tier; the full sharded suite runs only on the
+head the merge lane admits. Required contexts, strict up-to-date status checks
+and review requirements are unchanged: a PR can merge only after its exact
+merging head has a green full-suite run.
+
+```mermaid
+flowchart LR
+  PR[PR head pushed] --> Fast[Fast tier: Lint, builds, affected tests]
+  Fast --> Review[Approval and resolved threads]
+  Review --> Admit[Lane admission: add ci:full-suite label]
+  Admit --> Refresh[Lane refresh push]
+  Refresh --> Full[Full sharded suite on the merging head]
+  Full -->|required checks pass| Main[Merge to main]
+```
+
+The tier is chosen from the event payload and recorded in the source-bound plan:
+
+| Event | Tier | Runs |
+|---|---|---|
+| `pull_request` without the `ci:full-suite` label | fast | `Lint`, Linux/Windows build and support checks, affected-package tests on both platforms, and the selected non-Go families |
+| `pull_request` with `ci:full-suite`, push, dispatch | full | Everything above plus the native, remaining and Windows shards, exhaustive selection and coverage verification |
+
+Only the full tier reports the required names `ubuntu-latest`,
+`windows-latest` and `completeness / PR completeness`. Fast-tier results use
+distinct names: `ubuntu-latest (fast)`, `windows-latest (fast)` and
+`completeness / PR completeness (fast)`, and the skipped full gates report as
+`... (full suite at merge-lane admission)`. Because a skipped job counts as a
+passing check and the newest run of a name wins, no fast or skipped job ever
+uses a required name, so a fast-tier head shows the required contexts as
+expected and cannot merge. `Lint` is identical in both tiers. Metadata-only
+carry-forward re-reports the suffixed names for a fast-tier source, and
+completeness admission rejects a receipt from the other tier.
+
+The label is read from the event payload, and `labeled` is not a trigger.
+Lane admission therefore adds `ci:full-suite` first and then makes the one
+lane refresh push, and the coordinator verifies the plan's tier and exact head
+SHA rather than the live label. Removing the label returns later pushes to the
+fast tier; already reported full-suite results stay on their head.
+
+`.github/scripts/go_affected_packages.py` selects the affected packages
+conservatively: changed Go packages and their reverse test dependencies; for
+non-Go inputs, the owning or embedding package plus every package whose
+sources name the file or a directory on its path; tests that build or run a
+command (for example `go build ./cmd/waza`), which depend on that command's
+whole closure; and every package (`./...`) for module, Makefile, workflow, Go CI
+script or vendor changes, a `.go` file outside any current package, or any
+`go list` error. Paths no Go package references select nothing; lint and both
+builds still gate them. `.github/` sources do not widen selection because Lint
+runs those tests in every tier. An under-selection cannot merge untested code:
+it surfaces as a failure in the admitted head's full run.
+
+The fast tier tolerates a base that advanced after its plan was recorded, both
+in admission and in metadata-only carry-forward, where the full tier rejects it
+as stale. This is harmless because fast names never satisfy required contexts.
+Source binding of the tested merge commit still applies to both tiers.
+
 ### Dependency updates (Dependabot)
 
 Dependabot opens one native Monday `waza-dependencies` multi-ecosystem rollup
