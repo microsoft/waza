@@ -386,7 +386,7 @@ function knownFlakesComplete(failedJobs, matches) {
   });
 }
 
-const UNEXPLAINED_FAILURE_MARKER = /\[build failed\]|\[setup failed\]|\bpanic:|\bfatal error:|\bsignal: killed\b|\btest timed out\b/;
+const UNEXPLAINED_FAILURE_MARKER = /\[build failed\]|\[setup failed\]|\bpanic:|\bfatal error:|\bsignal: killed\b|\btest timed out\b/i;
 
 function failedPackages(log) {
   return [...String(log ?? '').matchAll(/(?:^|\s)FAIL\s+(github\.com\/microsoft\/waza(?:\/[^\s]*)?)/gm)]
@@ -672,10 +672,10 @@ function redactPrivateKeyBlocks(lines) {
 function redactLine(line) {
   return String(line)
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[private-key-redacted]')
+    .replace(/((?:token|secret|password|passwd|pwd|authorization|bearer|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|private[_-]?key|accountkey|sharedaccesskey|sharedaccesssignature|connection[_-]?string)["']?\s*[=:]\s*)(?:"(?:\\.|[^"\\])*\\?"?|'(?:\\.|[^'\\])*\\?'?)/gi, '$1"[redacted]"')
     .replace(/https?:\/\/(?!github\.com\/microsoft\/waza(?:\/|\s|$))[^\s"'<>]+/gi, '[external-url-redacted]')
     .replace(/(https?:\/\/github\.com\/microsoft\/waza[^\s?#"'<>]*)[?#][^\s"'<>]*/gi, '$1')
     .replace(/([?&](?:sig|signature|token|access_token|code|se|sv|sp)=)[^&\s"'<>]+/gi, '$1[redacted]')
-    .replace(/((?:token|secret|password|passwd|pwd|authorization|bearer|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|private[_-]?key|accountkey|sharedaccesskey|sharedaccesssignature|connection[_-]?string)["']?\s*[=:]\s*)(?:"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?)/gi, '$1"[redacted]"')
     .replace(/\b(authorization\s*["']?\s*[=:]\s*["']?)(?:bearer|basic|token|digest)\s+[^\s,;"']+/gi, '$1[redacted]')
     .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '$1 [redacted]')
     .replace(/((?:token|secret|password|passwd|pwd|authorization|bearer|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|private[_-]?key|accountkey|sharedaccesskey|sharedaccesssignature|connection[_-]?string)["']?\s*[=:]\s*["']?)[^\s,;"']+/gi, '$1[redacted]')

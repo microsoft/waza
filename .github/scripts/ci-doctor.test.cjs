@@ -1819,6 +1819,9 @@ test('pre-review: flake completeness, candidate binding, redaction and diff evid
   assert.doesNotMatch(redactLine('token="alpha \\"beta\\" gamma" next'), /beta|gamma/);
   assert.doesNotMatch(redactLine("client_secret='a\\'b' x"), /'b'/);
   assert.match(redactLine('token="alpha \\"beta\\" gamma" next'), / next$/);
+  assert.doesNotMatch(redactLine('token="alpha https://example.com/path\\"very-sensitive-value omega"'),
+    /very-sensitive-value|omega/, 'URL redaction cannot split a quoted secret');
+  assert.equal(redactLine('token="abc\\'), 'token="[redacted]"', 'a dangling escape is consumed with the value');
   assert.doesNotMatch(redactLine('see https://github.com/microsoft/waza/actions?auth=credentialsecret'),
     /credentialsecret/);
   assert.equal(patchIncomplete({ filename: 'big.go', additions: 10_000, deletions: 0 }), true,
@@ -1841,6 +1844,9 @@ test('pre-review: flake completeness, candidate binding, redaction and diff evid
   assert.equal(knownFlakesComplete([windowsJob({
     log: `${flakeLog}\nsignal: killed\nFAIL github.com/microsoft/waza/internal/executioncheckpoint`,
   })], match), false, 'an unclassified process termination is not explained by the flake');
+  assert.equal(knownFlakesComplete([windowsJob({
+    log: `${flakeLog}\nFATAL ERROR: Reached heap limit Allocation failed`,
+  })], match), false, 'termination markers match case-insensitively');
   assert.match(extractLogEvidence(`${'Error: filler\n'.repeat(200)}fatal error: concurrent map writes\n${'ok\n'.repeat(400)}`).log,
     /fatal error: concurrent map writes/, 'termination markers are retained as critical evidence');
   assert.equal(knownFlakesComplete([windowsJob({
