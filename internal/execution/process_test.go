@@ -360,6 +360,11 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"finalOutput": "ephemeral",
 			"usage":       map[string]any{"inputTokens": 6, "outputTokens": 2, "turns": 1},
 		},
+		"literal-ephemeral-session-id": map[string]any{
+			"sessionId":   "ephemeral-1",
+			"finalOutput": "adapter-backed",
+			"usage":       map[string]any{"inputTokens": 21, "outputTokens": 3, "turns": 1},
+		},
 		"colliding-tool-ids": map[string]any{
 			"finalOutput": "no collision",
 			"events": []map[string]any{
@@ -840,13 +845,21 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.NotNil(t, agg)
 	require.Equal(t, models.UsageProviderMixed, agg.Provider)
 
-	// A turn whose adapter omitted sessionId cannot be resumed with a fabricated adapter session ID.
+	// A turn whose adapter omitted sessionId gets a disjoint synthetic handle that cannot collide
+	// with a literal adapter sessionId like "ephemeral-1" and cannot be resumed.
+	literalResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "literal-ephemeral-session-id"})
+	require.NoError(t, err)
 	ephemeralResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "ephemeral-no-session-id"})
 	require.NoError(t, err)
 	require.NotEmpty(t, ephemeralResp.SessionID)
+	require.NotEqual(t, literalResp.SessionID, ephemeralResp.SessionID)
+	require.Equal(t, 21, eng.SessionUsage(literalResp.SessionID).InputTokens)
 	require.Equal(t, 6, eng.SessionUsage(ephemeralResp.SessionID).InputTokens)
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "follow-up", SessionID: ephemeralResp.SessionID})
 	require.ErrorContains(t, err, "adapter did not return a sessionId")
+	resumedLiteral, err := eng.Execute(ctx, &ExecutionRequest{Message: "turn 2", SessionID: literalResp.SessionID})
+	require.NoError(t, err)
+	require.Equal(t, literalResp.SessionID, resumedLiteral.SessionID)
 
 	// Silent adapter during initialize times out even when caller provides a signal-only context with no deadline.
 	silent := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_SILENT_INIT": "1"})

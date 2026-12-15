@@ -1012,7 +1012,7 @@ func (p *ProcessEngine) resolveProcessSessionHandle(gen uint64, requestedHandle,
 		return requestedHandle, adapterID
 	}
 	if adapterID == "" {
-		return fmt.Sprintf("proc-%d:ephemeral-%d", gen, p.sessionSeq.Add(1)), ""
+		return fmt.Sprintf("proc-ephemeral-%d:%d", gen, p.sessionSeq.Add(1)), ""
 	}
 	return fmt.Sprintf("proc-%d:%s", gen, adapterID), adapterID
 }
