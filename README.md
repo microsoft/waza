@@ -2611,9 +2611,14 @@ config:
 ```
 
 - **Environment isolation:** The child process receives only a minimal OS baseline (`PATH`, `HOME`, temp/locale/TLS cert vars, plus standard Windows system vars on Windows) instead of leaking all host environment variables. Forward specific host variables via `config.process.env_allowlist` (exact names or trailing `*` prefixes) and set explicit overrides in `config.process.env`.
-- **Protocol:** `initialize` → `execute` (with optional bidirectional `user_input` requests from the child while `execute` is in flight) → `shutdown`. See [`schemas/process-executor-0.1.schema.json`](schemas/process-executor-0.1.schema.json) for message shapes.
+- **Protocol & transport constraints:** `initialize` → `execute` (with optional bidirectional `user_input` requests from the child while `execute` is in flight) → `shutdown`. See [`schemas/process-executor-0.1.schema.json`](schemas/process-executor-0.1.schema.json) for message shapes.
+  - Subprocesses must keep `stdout` strictly newline-delimited JSON-RPC 2.0 (redirect all adapter/library logs to `stderr`).
+  - Bidirectional `user_input` requires `schemaVersion: "2.0"` and `config.native_user_input: true`; otherwise Waza replies with JSON-RPC error `-32001`.
+  - Turns serialize over the single configured subprocess even when `parallel: true` (queued callers observe context cancellation immediately).
 - **Actor / helper split:** Waza runs deterministic graders directly on returned output, events, tool/skill invocations, and captured workspace files without starting Copilot SDK. When an eval uses an adaptive responder (`inputs.responder`) or independent `prompt` graders (`continue_session: false`, including `evidence_context`), Waza lazily initializes a local Copilot helper engine for those Waza-side roles.
-- **Unsupported features (rejected fail-fast in validation & preflight):** `prompt` graders with `continue_session: true`, `mcp_mocks`, `mcp_servers`, `command_mocks`, and `workspace_capture_precheck: true`.
+  - Set `config.judge_model` to a Copilot-recognized model whenever `config.model` is an external model alias so responders (when `inputs.responder.model` is omitted) and prompt graders do not send unrecognized external model names to Copilot SDK.
+  - For multi-turn process evaluations, use `evidence_context` on independent `prompt` graders so the judge sees the full multi-turn transcript and tool events rather than only the final turn's `finalOutput`.
+- **Unsupported features (rejected fail-fast in validation & preflight):** `prompt` graders with `continue_session: true`, `mcp_mocks`, `mcp_servers`, `command_mocks`, `workspace_capture_precheck: true`, and `first_event_timeout_seconds > 0`. Result caching (`--cache`) is bypassed for `executor: process` so external adapter binaries and allowlisted environment changes never serve stale verdicts.
 
 ### Adversarial Packs
 

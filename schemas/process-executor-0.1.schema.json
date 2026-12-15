@@ -32,8 +32,22 @@
         "reasoningEffort": { "type": "string" },
         "sessionId": { "type": "string" },
         "workspaceDir": { "type": "string" },
+        "workDir": { "type": "string" },
         "skillName": { "type": "string" },
         "skillPaths": { "type": "array", "items": { "type": "string" } },
+        "agentPaths": { "type": "array", "items": { "type": "string" } },
+        "instructions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "content"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "content": { "type": "string" }
+            }
+          }
+        },
         "noSkills": { "type": "boolean" },
         "taskName": { "type": "string" },
         "taskDescription": { "type": "string" },

@@ -1481,7 +1481,7 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 }
 
 func (r *EvalRunner) taskCacheEligible(spec *models.EvalSpec, tc *models.TestCase) bool {
-	return r.cache != nil && !spec.Config.WorkspaceCapturePrecheck && spec.Scenario == "" &&
+	return r.cache != nil && spec.Config.EngineType != "process" && !spec.Config.WorkspaceCapturePrecheck && spec.Scenario == "" &&
 		!cache.HasNonDeterministicGraders(spec) && !cache.HasNonDeterministicTaskGraders(tc) &&
 		!taskRequiresFreshEvidenceOrModel(spec, tc) &&
 		r.taskAgentModelsCacheSafe(spec, tc)
@@ -2605,7 +2605,11 @@ func effectiveCommandMocks(tc *models.TestCase, spec *models.EvalSpec) []models.
 func (r *EvalRunner) newAttemptUserInput(tc *models.TestCase) (*execution.UserInputScript, responderClassifier, error) {
 	var classifier responderClassifier
 	if cfg := tc.Stimulus.Responder; cfg != nil {
-		classifier = &serializedClassifier{sem: make(chan struct{}, 1), inner: r.newClassifier(*cfg, r.cfg.Spec().Config.ModelID)}
+		defaultModel := r.cfg.Spec().Config.ModelID
+		if r.helperEngine != nil && r.cfg.Spec().Config.JudgeModel != "" {
+			defaultModel = r.cfg.Spec().Config.JudgeModel
+		}
+		classifier = &serializedClassifier{sem: make(chan struct{}, 1), inner: r.newClassifier(*cfg, defaultModel)}
 	}
 	if !r.cfg.Spec().Config.NativeUserInput {
 		return nil, classifier, nil
@@ -3359,8 +3363,12 @@ func (r *EvalRunner) buildGraderContext(tc *models.TestCase, resp *execution.Exe
 	sessionDigest := r.buildSessionDigest(resp)
 
 	graderExecutor := r.engine
+	judgeFallback := r.cfg.Spec().Config.ModelID
 	if r.helperEngine != nil {
 		graderExecutor = r.helperEngine
+		if r.cfg.Spec().Config.JudgeModel != "" {
+			judgeFallback = r.cfg.Spec().Config.JudgeModel
+		}
 	}
 
 	return &graders.Context{
@@ -3381,7 +3389,7 @@ func (r *EvalRunner) buildGraderContext(tc *models.TestCase, resp *execution.Exe
 		CommandInvocations: resp.CommandInvocations,
 		UserInputRequests:  resp.UserInputRequests,
 		Executor:           graderExecutor,
-		JudgeModelFallback: r.cfg.Spec().Config.ModelID,
+		JudgeModelFallback: judgeFallback,
 		RecordUsage: func(digest models.SessionDigest) {
 			resp.GraderSessions = append(resp.GraderSessions, digest)
 			if digest.SessionID != "" && digest.SessionID == resp.SessionID {

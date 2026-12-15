@@ -14,6 +14,7 @@ type ExecutorCapabilities struct {
 	RuntimeToolBoundary      bool
 	NativeUserInput          bool
 	WorkspaceCapturePrecheck bool
+	FirstEventTimeout        bool
 }
 
 // CapabilitiesForExecutor returns the static capabilities for the named
@@ -32,6 +33,7 @@ func CapabilitiesForExecutor(executor string) ExecutorCapabilities {
 			RuntimeToolBoundary:      true,
 			NativeUserInput:          true,
 			WorkspaceCapturePrecheck: true,
+			FirstEventTimeout:        true,
 		}
 	case "process":
 		return ExecutorCapabilities{
@@ -39,11 +41,13 @@ func CapabilitiesForExecutor(executor string) ExecutorCapabilities {
 			EvidenceContext: true,
 			NativeUserInput: true,
 		}
-	case "mock", "harbor":
+	case "mock", "harbor", "":
 		return ExecutorCapabilities{
-			// Preserved for legacy harness fixtures and existing mock/harbor behavior.
+			// Preserved for legacy harness fixtures, omitted-executor specs,
+			// and existing mock/harbor behavior.
 			ContinueSessionGrading: true,
 			EvalMCPMocks:           true,
+			FirstEventTimeout:      true,
 		}
 	default:
 		return ExecutorCapabilities{}

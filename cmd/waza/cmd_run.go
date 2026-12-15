@@ -1233,7 +1233,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		orchestration.WithSupplementalEvalMCP(usesEvalMCP),
 	}
 	finishHelper := attachProcessHelperEngine(ctx, spec, &runnerOpts)
-	defer finishHelper(nil)
+	defer func() { _ = finishHelper(nil) }()
 	if partialPath != "" {
 		runnerOpts = append(runnerOpts, orchestration.WithPartialOutcomeWriter(func(outcome *models.EvaluationOutcome) error {
 			return savePartialOutcome(outcome, partialPath)
@@ -1383,7 +1383,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	outcome, err := runner.RunBenchmark(ctx)
 	if err != nil {
 		if outcome != nil && spec.Baseline {
-			shutdownErr := shutdownEngine()
+			shutdownErr := errors.Join(shutdownEngine(), finishHelper(outcome))
 			execution.UpdateOutcomeUsage(outcome, engine)
 			return outcome, composeBaselineRunError(ctx, outcome, err, shutdownErr, runnerOperationalCause(runner), spec.Config.ModelID)
 		}
@@ -1465,17 +1465,9 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	}
 
 	// shut down the engine and update outcome with final usage data
-	if err := shutdownEngine(); err != nil {
-		return outcome, &finalizedOutcomeError{err: fmt.Errorf("shutting down engine: %w", err)}
-	}
-	if err := ctx.Err(); err != nil {
+	if err := finalizeRunEngines(ctx, outcome, engine, shutdownEngine, finishHelper, supplementalUsage); err != nil {
 		return outcome, &finalizedOutcomeError{err: err}
 	}
-	if outcome.EvaluationUsage != nil {
-		outcome.EvaluationUsage.Sessions = append(outcome.EvaluationUsage.Sessions, supplementalUsage.Snapshot().Sessions...)
-	}
-	execution.UpdateOutcomeUsage(outcome, engine)
-	finishHelper(outcome)
 
 	return finishRunOutcome(cmd, spec, outcome, runnerOperationalCause(runner))
 }

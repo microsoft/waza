@@ -1,13 +1,17 @@
 package orchestration
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"os"
 	"sync/atomic"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/stretchr/testify/require"
 
+	"github.com/microsoft/waza/internal/cache"
 	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
@@ -44,11 +48,12 @@ func TestHelperEngine_DeterministicRunSkipsHelper(t *testing.T) {
 			Parameters: models.TextGraderParameters{Contains: []string{"hello"}},
 		}},
 	}
-	runner := NewEvalRunner(config.NewEvalConfig(spec), actor, WithHelperEngine(helper))
+	runner := NewEvalRunner(config.NewEvalConfig(spec), actor, WithHelperEngine(helper), WithCache(cache.New(t.TempDir())))
 	tc := &models.TestCase{
 		TestID:   "t1",
 		Stimulus: models.TaskStimulus{Message: "say hello"},
 	}
+	require.False(t, runner.taskCacheEligible(spec, tc), "process executor must bypass task result caching")
 	run := runner.executeRun(t.Context(), tc, 1)
 	require.Equal(t, models.StatusPassed, run.Status, "error: %s", run.ErrorMsg)
 	require.Zero(t, helper.calls.Load(), "deterministic-only run must never call helper engine")
@@ -74,11 +79,13 @@ func TestHelperEngine_RoutesResponderAndIndependentPromptGrader(t *testing.T) {
 		},
 	}
 
+	var responderModels []string
 	helper := &spyHelperEngine{
 		fn: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
 			for _, tool := range req.Tools {
 				switch tool.Name {
 				case "responder_reply":
+					responderModels = append(responderModels, req.ModelID)
 					_, _ = tool.Handler(copilot.ToolInvocation{ToolName: "responder_reply", Arguments: map[string]any{"answer": "us-east"}})
 					return &execution.ExecutionResponse{SessionID: "helper-resp", Success: true, FinalOutput: "replied"}, nil
 				case "set_waza_grade_pass":
@@ -93,7 +100,7 @@ func TestHelperEngine_RoutesResponderAndIndependentPromptGrader(t *testing.T) {
 	spec := &models.EvalSpec{
 		Name:      "helper-split",
 		SkillName: "demo",
-		Config:    models.Config{EngineType: "process", ModelID: "actor-model", JudgeModel: "judge-model", TrialsPerTask: 1, TimeoutSec: 30},
+		Config:    models.Config{EngineType: "process", ModelID: "external-alias-model", JudgeModel: "copilot-judge-model", TrialsPerTask: 1, TimeoutSec: 30},
 		Graders: []models.GraderConfig{{
 			Identifier: "quality",
 			Kind:       models.GraderKindPrompt,
@@ -115,5 +122,134 @@ func TestHelperEngine_RoutesResponderAndIndependentPromptGrader(t *testing.T) {
 	require.Equal(t, models.StatusPassed, run.Status, "error: %s", run.ErrorMsg)
 	require.Equal(t, int32(2), actorCalls.Load(), "actor handles initial + follow-up turn")
 	require.GreaterOrEqual(t, helper.calls.Load(), int32(2), "helper handles responder and prompt grader")
+	require.Equal(t, []string{"copilot-judge-model"}, responderModels, "omitted responder.model must fall back to judge_model instead of external actor model alias")
 	require.True(t, run.Validations["quality"].Passed)
+}
+
+func TestProcessEvidenceContextHelperProcess(t *testing.T) {
+	if os.Getenv("WAZA_TEST_ORCH_PROCESS_HELPER") != "1" {
+		return
+	}
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	enc := json.NewEncoder(os.Stdout)
+	for scanner.Scan() {
+		var req struct {
+			ID     int64           `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
+			os.Exit(2)
+		}
+		switch req.Method {
+		case "initialize":
+			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": "0.1", "name": "orch-helper"}})
+		case "execute":
+			var p struct {
+				Message   string `json:"message"`
+				SessionID string `json:"sessionId"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			if p.SessionID == "" {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{
+						"sessionId":   "proc-ev-1",
+						"finalOutput": "Which region should I deploy to?",
+						"success":     true,
+						"events": []map[string]any{
+							{"kind": "user_message", "content": p.Message},
+							{"kind": "tool_execution_start", "toolCallId": "tc-1", "toolName": "inspect_env", "arguments": map[string]any{"target": "staging"}},
+							{"kind": "tool_execution_complete", "toolCallId": "tc-1", "success": true, "result": "ready"},
+							{"kind": "assistant_message", "content": "Which region should I deploy to?"},
+						},
+					},
+				})
+			} else {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{
+						"sessionId":   p.SessionID,
+						"finalOutput": "Deployed to " + p.Message,
+						"success":     true,
+						"events": []map[string]any{
+							{"kind": "user_message", "content": p.Message},
+							{"kind": "assistant_message", "content": "Deployed to " + p.Message},
+						},
+					},
+				})
+			}
+		case "shutdown":
+			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}})
+			os.Exit(0)
+		}
+	}
+	os.Exit(0)
+}
+
+func TestHelperEngine_MultiTurnEvidenceContextPromptGrading(t *testing.T) {
+	actor := execution.NewProcessEngine("external-alias", &models.ProcessConfig{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=^TestProcessEvidenceContextHelperProcess$"},
+		Env:     map[string]string{"WAZA_TEST_ORCH_PROCESS_HELPER": "1"},
+	})
+	require.NoError(t, actor.Initialize(t.Context()))
+	t.Cleanup(func() { _ = actor.Shutdown(t.Context()) })
+
+	helper := &spyHelperEngine{
+		fn: func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+			for _, tool := range req.Tools {
+				if tool.Name == "responder_reply" {
+					_, _ = tool.Handler(copilot.ToolInvocation{ToolName: "responder_reply", Arguments: map[string]any{"answer": "eu-west"}})
+					return &execution.ExecutionResponse{SessionID: "helper-resp", Success: true, FinalOutput: "replied"}, nil
+				}
+			}
+			return &execution.ExecutionResponse{SessionID: "helper-other", Success: true, FinalOutput: "ok"}, nil
+		},
+	}
+
+	var judgePrompt string
+	spec := &models.EvalSpec{
+		Name:      "process-evidence-context",
+		SkillName: "demo",
+		Config:    models.Config{EngineType: "process", ModelID: "external-alias", JudgeModel: "copilot-judge-model", TrialsPerTask: 1, TimeoutSec: 30},
+		Graders: []models.GraderConfig{{
+			Identifier: "full_transcript_check",
+			Kind:       models.GraderKindPrompt,
+			Parameters: models.PromptGraderParameters{
+				Prompt:          "Verify the agent inspected staging, asked for region, and deployed to eu-west.",
+				EvidenceContext: &models.PromptEvidenceContext{},
+			},
+		}},
+	}
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir())), actor, WithHelperEngine(helper))
+	runner.evalRunID = "eval-proc-ev"
+	runner.evidenceExecutor = scriptedEvidenceJudge(func(req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+		judgePrompt = req.Message
+		require.Equal(t, "copilot-judge-model", req.ModelID)
+		for _, tool := range req.Tools {
+			if tool.Name == "set_waza_grade_pass" {
+				_, _ = tool.Handler(copilot.ToolInvocation{ToolName: "set_waza_grade_pass", Arguments: map[string]any{"description": "multi-turn", "reason": "verified all turns and tool events"}})
+			}
+		}
+		return &execution.ExecutionResponse{SessionID: "ev-judge-1", Success: true, FinalOutput: "graded"}, nil
+	})
+
+	tc := &models.TestCase{
+		TestID: "t-ev",
+		Stimulus: models.TaskStimulus{
+			Message: "Deploy the service",
+			Responder: &models.ResponderConfig{
+				Instructions: "Reply with eu-west when asked.",
+				MaxFollowups: 1,
+			},
+		},
+	}
+	run := runner.executeRun(t.Context(), tc, 1)
+	require.Equal(t, models.StatusPassed, run.Status, "error: %s", run.ErrorMsg)
+	require.True(t, run.Validations["full_transcript_check"].Passed)
+	require.Contains(t, judgePrompt, "inspect_env", "evidence_context judge must see turn-1 tool events")
+	require.Contains(t, judgePrompt, "Which region should I deploy to?", "evidence_context judge must see turn-1 output")
+	require.Contains(t, judgePrompt, "Deployed to eu-west", "evidence_context judge must see final turn output")
 }

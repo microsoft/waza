@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -168,4 +170,42 @@ user_input_responses:
 	require.Len(t, *run.UserInputRequests, 1)
 	require.Equal(t, "Target environment?", (*run.UserInputRequests)[0].Question)
 	require.Equal(t, "staging", *(*run.UserInputRequests)[0].Answer)
+}
+
+type stubDeletableEngine struct {
+	*execution.MockEngine
+	deleted []string
+}
+
+func (s *stubDeletableEngine) DeleteSession(_ context.Context, sessionID string) error {
+	s.deleted = append(s.deleted, sessionID)
+	return nil
+}
+
+func TestLazyHelperEngine_ForwardsDeleteSessionAndFinalizePropagatesError(t *testing.T) {
+	stub := &stubDeletableEngine{MockEngine: execution.NewMockEngine("m")}
+	helper := &lazyHelperEngine{factory: func() execution.AgentEngine { return stub }}
+
+	// Before initialization, DeleteSession is a safe no-op.
+	require.NoError(t, helper.DeleteSession(t.Context(), "unused"))
+	require.Empty(t, stub.deleted)
+
+	_, err := helper.Execute(t.Context(), &execution.ExecutionRequest{Message: "hi"})
+	require.NoError(t, err)
+	require.NoError(t, helper.DeleteSession(t.Context(), "sess-42"))
+	require.Equal(t, []string{"sess-42"}, stub.deleted)
+	require.NoError(t, helper.Shutdown(t.Context()))
+
+	// Helper shutdown failure is propagated by finalizeRunEngines.
+	_, scope := execution.NewUsageScope(t.Context())
+	wantErr := errors.New("helper cleanup timed out")
+	err = finalizeRunEngines(
+		t.Context(),
+		&models.EvaluationOutcome{},
+		execution.NewMockEngine("m"),
+		func() error { return nil },
+		func(*models.EvaluationOutcome) error { return wantErr },
+		scope,
+	)
+	require.ErrorIs(t, err, wantErr)
 }

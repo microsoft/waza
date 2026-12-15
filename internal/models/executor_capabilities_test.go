@@ -28,6 +28,11 @@ func TestCapabilitiesForExecutor(t *testing.T) {
 	require.False(t, proc.CommandMocks)
 	require.False(t, proc.RuntimeToolBoundary)
 	require.False(t, proc.WorkspaceCapturePrecheck)
+	require.False(t, proc.FirstEventTimeout)
+
+	omitted := CapabilitiesForExecutor("")
+	require.True(t, omitted.ContinueSessionGrading)
+	require.True(t, omitted.FirstEventTimeout)
 
 	unknown := CapabilitiesForExecutor("unknown")
 	require.Equal(t, ExecutorCapabilities{}, unknown)
@@ -119,6 +124,10 @@ func TestProcessExecutorValidation(t *testing.T) {
 	precheck.Config.WorkspaceCapturePrecheck = true
 	require.ErrorContains(t, precheck.Validate(), "workspace_capture_precheck requires executor copilot-sdk")
 
+	firstEvt := validSpec()
+	firstEvt.Config.FirstEventTimeoutSec = 5
+	require.ErrorContains(t, firstEvt.Validate(), "first_event_timeout_seconds is not supported by executor process")
+
 	// Task-level checks for process executor.
 	ans := "yes"
 	tcOK := &TestCase{
@@ -146,4 +155,6 @@ func TestProcessExecutorValidation(t *testing.T) {
 	require.ErrorContains(t, tcCont.ValidateForExecutor("process"), "continue_session is not supported by executor process")
 	require.ErrorContains(t, (&TestCase{TestID: "t3", CommandMocks: &[]CommandMockConfig{}}).ValidateForExecutor("process"), "command_mocks requires executor copilot-sdk")
 	require.ErrorContains(t, (&TestCase{TestID: "t4", MCPMocks: []MCPMockConfig{{Name: "m"}}}).ValidateForExecutor("process"), "mcp_mocks requires executor copilot-sdk")
+	five := 5
+	require.ErrorContains(t, (&TestCase{TestID: "t5", FirstEventTimeoutSec: &five}).ValidateForExecutor("process"), "first_event_timeout_seconds is not supported by executor process")
 }

@@ -818,6 +818,9 @@ func (s *EvalSpec) validateExecutorCapabilities() error {
 	if s.CommandMocks != nil && !caps.CommandMocks {
 		return fmt.Errorf("command_mocks requires executor copilot-sdk")
 	}
+	if s.Config.FirstEventTimeoutSec > 0 && !caps.FirstEventTimeout {
+		return fmt.Errorf("first_event_timeout_seconds is not supported by executor %s", s.Config.EngineType)
+	}
 	return nil
 }
 

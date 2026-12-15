@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sync"
 
 	"github.com/microsoft/waza/internal/execution"
@@ -94,6 +93,18 @@ func (l *lazyHelperEngine) SessionUsage(sessionID string) *models.UsageStats {
 	return eng.SessionUsage(sessionID)
 }
 
+func (l *lazyHelperEngine) DeleteSession(ctx context.Context, sessionID string) error {
+	l.mu.Lock()
+	eng := l.engine
+	l.mu.Unlock()
+	if deleter, ok := eng.(interface {
+		DeleteSession(context.Context, string) error
+	}); ok {
+		return deleter.DeleteSession(ctx, sessionID)
+	}
+	return nil
+}
+
 func (l *lazyHelperEngine) WasInitialized() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -101,11 +112,11 @@ func (l *lazyHelperEngine) WasInitialized() bool {
 }
 
 // attachProcessHelperEngine wires a lazy Copilot helper engine for out-of-process
-// executors and returns an idempotent finish function that shuts it down and
-// refreshes any helper-session usage on outcome.
-func attachProcessHelperEngine(ctx context.Context, spec *models.EvalSpec, runnerOpts *[]orchestration.RunnerOption) func(*models.EvaluationOutcome) {
+// executors and returns an idempotent finish function that shuts it down,
+// refreshes any helper-session usage on outcome, and returns any shutdown error.
+func attachProcessHelperEngine(ctx context.Context, spec *models.EvalSpec, runnerOpts *[]orchestration.RunnerOption) func(*models.EvaluationOutcome) error {
 	if spec.Config.EngineType != "process" {
-		return func(*models.EvaluationOutcome) {}
+		return func(*models.EvaluationOutcome) error { return nil }
 	}
 	helperModel := spec.Config.JudgeModel
 	if helperModel == "" {
@@ -113,18 +124,44 @@ func attachProcessHelperEngine(ctx context.Context, spec *models.EvalSpec, runne
 	}
 	helper := newLazyCopilotHelperEngine(helperModel)
 	*runnerOpts = append(*runnerOpts, orchestration.WithHelperEngine(helper))
-	var done bool
-	return func(outcome *models.EvaluationOutcome) {
-		if done {
-			return
+	var (
+		done    bool
+		shutErr error
+	)
+	return func(outcome *models.EvaluationOutcome) error {
+		if !done {
+			done = true
+			shutErr = shutdownRunEngine(ctx, helper)
 		}
-		done = true
-		used := helper.WasInitialized()
-		if err := shutdownRunEngine(ctx, helper); err != nil {
-			slog.Warn("helper engine shutdown failed", "error", err)
-		}
-		if used && outcome != nil {
+		if helper.WasInitialized() && outcome != nil {
 			execution.UpdateOutcomeUsage(outcome, helper)
 		}
+		return shutErr
 	}
+}
+
+func finalizeRunEngines(
+	ctx context.Context,
+	outcome *models.EvaluationOutcome,
+	engine execution.AgentEngine,
+	shutdownEngine func() error,
+	finishHelper func(*models.EvaluationOutcome) error,
+	supplementalUsage *execution.UsageScope,
+) error {
+	if err := shutdownEngine(); err != nil {
+		_ = finishHelper(nil)
+		return fmt.Errorf("shutting down engine: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		_ = finishHelper(nil)
+		return err
+	}
+	if outcome.EvaluationUsage != nil {
+		outcome.EvaluationUsage.Sessions = append(outcome.EvaluationUsage.Sessions, supplementalUsage.Snapshot().Sessions...)
+	}
+	execution.UpdateOutcomeUsage(outcome, engine)
+	if err := finishHelper(outcome); err != nil {
+		return fmt.Errorf("shutting down helper engine: %w", err)
+	}
+	return nil
 }

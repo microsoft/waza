@@ -2,6 +2,7 @@ package execution
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -76,16 +77,22 @@ type ProcessEngine struct {
 	cfg           models.ProcessConfig
 	keepWorkspace bool
 
-	mtx          sync.Mutex
-	cmd          *exec.Cmd
-	stdin        io.WriteCloser
-	reader       *bufio.Reader
-	nextID       atomic.Int64
-	initCalled   atomic.Bool
-	shutDown     bool
-	workspaces   []string
-	gitResources []GitResource
-	usageBySess  map[string]*models.UsageStats
+	turnSem chan struct{}
+
+	procMu sync.Mutex
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	reader *bufio.Reader
+
+	mtx                sync.Mutex
+	liveSessions       map[string]bool
+	terminatedSessions map[string]bool
+	nextID             atomic.Int64
+	initCalled         atomic.Bool
+	shutDown           bool
+	workspaces         []string
+	gitResources       []GitResource
+	usageBySess        map[string]*models.UsageStats
 }
 
 // NewProcessEngine creates an out-of-process AgentEngine.
@@ -103,9 +110,12 @@ func NewProcessEngine(modelID string, cfg *models.ProcessConfig) *ProcessEngine 
 		}
 	}
 	return &ProcessEngine{
-		modelID:     modelID,
-		cfg:         copyCfg,
-		usageBySess: make(map[string]*models.UsageStats),
+		modelID:            modelID,
+		cfg:                copyCfg,
+		turnSem:            make(chan struct{}, 1),
+		liveSessions:       make(map[string]bool),
+		terminatedSessions: make(map[string]bool),
+		usageBySess:        make(map[string]*models.UsageStats),
 	}
 }
 
@@ -155,19 +165,27 @@ type processInitializeResult struct {
 	Capabilities    map[string]any `json:"capabilities,omitempty"`
 }
 
+type processInstructionFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
 type processExecuteParams struct {
-	Message         string         `json:"message"`
-	ModelID         string         `json:"modelId,omitempty"`
-	ReasoningEffort string         `json:"reasoningEffort,omitempty"`
-	SessionID       string         `json:"sessionId,omitempty"`
-	WorkspaceDir    string         `json:"workspaceDir,omitempty"`
-	SkillName       string         `json:"skillName,omitempty"`
-	SkillPaths      []string       `json:"skillPaths,omitempty"`
-	NoSkills        bool           `json:"noSkills,omitempty"`
-	TaskName        string         `json:"taskName,omitempty"`
-	TaskDescription string         `json:"taskDescription,omitempty"`
-	Context         map[string]any `json:"context,omitempty"`
-	TimeoutSeconds  int            `json:"timeoutSeconds,omitempty"`
+	Message         string                   `json:"message"`
+	ModelID         string                   `json:"modelId,omitempty"`
+	ReasoningEffort string                   `json:"reasoningEffort,omitempty"`
+	SessionID       string                   `json:"sessionId,omitempty"`
+	WorkspaceDir    string                   `json:"workspaceDir,omitempty"`
+	WorkDir         string                   `json:"workDir,omitempty"`
+	SkillName       string                   `json:"skillName,omitempty"`
+	SkillPaths      []string                 `json:"skillPaths,omitempty"`
+	AgentPaths      []string                 `json:"agentPaths,omitempty"`
+	Instructions    []processInstructionFile `json:"instructions,omitempty"`
+	NoSkills        bool                     `json:"noSkills,omitempty"`
+	TaskName        string                   `json:"taskName,omitempty"`
+	TaskDescription string                   `json:"taskDescription,omitempty"`
+	Context         map[string]any           `json:"context,omitempty"`
+	TimeoutSeconds  int                      `json:"timeoutSeconds,omitempty"`
 }
 
 type processUserInputParams struct {
@@ -216,7 +234,7 @@ type processUsage struct {
 
 type processExecuteResult struct {
 	SessionID         string                   `json:"sessionId,omitempty"`
-	FinalOutput       string                   `json:"finalOutput"`
+	FinalOutput       *string                  `json:"finalOutput"`
 	ModelID           string                   `json:"modelId,omitempty"`
 	Success           *bool                    `json:"success,omitempty"`
 	ErrorMsg          string                   `json:"errorMsg,omitempty"`
@@ -229,15 +247,26 @@ type processExecuteResult struct {
 	Usage             *processUsage            `json:"usage,omitempty"`
 }
 
-// Initialize starts the configured subprocess and completes the JSON-RPC
-// initialize handshake.
-func (p *ProcessEngine) Initialize(ctx context.Context) error {
+func (p *ProcessEngine) acquireTurn(ctx context.Context) error {
+	select {
+	case p.turnSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (p *ProcessEngine) releaseTurn() {
+	<-p.turnSem
+}
+
+func (p *ProcessEngine) isShutDown() bool {
 	p.mtx.Lock()
 	defer p.mtx.Unlock()
+	return p.shutDown
+}
 
-	if p.initCalled.Load() {
-		return nil
-	}
+func (p *ProcessEngine) startProcess(ctx context.Context) error {
 	if err := p.cfg.Validate(); err != nil {
 		return err
 	}
@@ -260,19 +289,60 @@ func (p *ProcessEngine) Initialize(ctx context.Context) error {
 		return fmt.Errorf("starting process engine %q: %w", p.cfg.Command, err)
 	}
 
+	p.procMu.Lock()
 	p.cmd = cmd
 	p.stdin = stdin
 	p.reader = bufio.NewReaderSize(stdout, 64*1024)
+	p.procMu.Unlock()
 
 	var initRes processInitializeResult
-	if err := p.callLocked(ctx, "initialize", processInitializeParams{
+	if err := p.call(ctx, "initialize", processInitializeParams{
 		ProtocolVersion: processProtocolVersion,
 		ModelID:         p.modelID,
 	}, &initRes, nil); err != nil {
-		p.killLocked()
+		p.killProcess()
 		return fmt.Errorf("initializing process engine %q: %w", p.cfg.Command, err)
 	}
+	return nil
+}
 
+func (p *ProcessEngine) ensureProcessForRequest(ctx context.Context, sessionID string) error {
+	p.mtx.Lock()
+	lost := sessionID != "" && p.terminatedSessions[sessionID]
+	p.mtx.Unlock()
+	if lost {
+		return fmt.Errorf("cannot resume process session %q: subprocess was terminated", sessionID)
+	}
+
+	p.procMu.Lock()
+	running := p.cmd != nil && p.stdin != nil && p.reader != nil
+	p.procMu.Unlock()
+	if running {
+		return nil
+	}
+	if sessionID != "" {
+		return fmt.Errorf("cannot resume process session %q: subprocess was terminated", sessionID)
+	}
+	return p.startProcess(ctx)
+}
+
+// Initialize starts the configured subprocess and completes the JSON-RPC
+// initialize handshake.
+func (p *ProcessEngine) Initialize(ctx context.Context) error {
+	if err := p.acquireTurn(ctx); err != nil {
+		return err
+	}
+	defer p.releaseTurn()
+
+	if p.initCalled.Load() {
+		return nil
+	}
+	if p.isShutDown() {
+		return fmt.Errorf("process engine has already shut down")
+	}
+	if err := p.startProcess(ctx); err != nil {
+		return err
+	}
 	p.initCalled.Store(true)
 	return nil
 }
@@ -286,20 +356,28 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := p.acquireTurn(ctx); err != nil {
+		return nil, err
+	}
+	defer p.releaseTurn()
 
-	p.mtx.Lock()
-	defer p.mtx.Unlock()
-
-	if p.shutDown {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if p.isShutDown() {
 		return nil, fmt.Errorf("process engine has already shut down")
+	}
+	if err := p.ensureProcessForRequest(ctx, req.SessionID); err != nil {
+		return nil, err
 	}
 
 	start := time.Now()
-	workspaceDir, err := p.prepareWorkspaceLocked(ctx, req)
+	workspaceDir, err := p.prepareWorkspace(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := ResolveWorkDir(workspaceDir, req.WorkDir); err != nil {
+	workDir, err := ResolveWorkDir(workspaceDir, req.WorkDir)
+	if err != nil {
 		return nil, err
 	}
 	if activity := ActivityObserverFrom(ctx); activity != nil {
@@ -326,31 +404,51 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	}()
 
 	var res processExecuteResult
-	if err := p.callLocked(ctx, "execute", processExecuteParams{
-		Message:         req.Message,
-		ModelID:         modelID,
-		ReasoningEffort: req.ReasoningEffort,
-		SessionID:       req.SessionID,
-		WorkspaceDir:    workspaceDir,
-		SkillName:       req.SkillName,
-		SkillPaths:      req.SkillPaths,
-		NoSkills:        req.NoSkills,
-		TaskName:        req.TaskName,
-		TaskDescription: req.TaskDescription,
-		Context:         req.Context,
-		TimeoutSeconds:  remainingTimeoutSeconds(ctx),
-	}, &res, p.userInputCallback(req)); err != nil {
+	if err := p.call(ctx, "execute", buildProcessExecuteParams(req, workspaceDir, workDir, modelID, ctx), &res, p.userInputCallback(req)); err != nil {
 		return nil, fmt.Errorf("process engine execute: %w", err)
+	}
+	if res.FinalOutput == nil {
+		return nil, fmt.Errorf("process engine execute: missing required finalOutput string")
 	}
 
 	if err := writeProcessWorkspaceFiles(workspaceDir, res.WorkspaceFiles, res.WorkspaceFilesB64); err != nil {
 		return nil, fmt.Errorf("writing process workspace files: %w", err)
 	}
 
-	return p.buildExecuteResponseLocked(req, workspaceDir, modelID, start, userInputRejectionMark, &res), nil
+	return p.buildExecuteResponse(req, workspaceDir, modelID, start, userInputRejectionMark, &res)
 }
 
-func (p *ProcessEngine) prepareWorkspaceLocked(ctx context.Context, req *ExecutionRequest) (string, error) {
+func buildProcessExecuteParams(req *ExecutionRequest, workspaceDir, workDir, modelID string, ctx context.Context) processExecuteParams {
+	var instructions []processInstructionFile
+	if len(req.Instructions) > 0 {
+		instructions = make([]processInstructionFile, 0, len(req.Instructions))
+		for _, inst := range req.Instructions {
+			instructions = append(instructions, processInstructionFile{
+				Path:    inst.Path,
+				Content: string(inst.Content),
+			})
+		}
+	}
+	return processExecuteParams{
+		Message:         req.Message,
+		ModelID:         modelID,
+		ReasoningEffort: req.ReasoningEffort,
+		SessionID:       req.SessionID,
+		WorkspaceDir:    workspaceDir,
+		WorkDir:         workDir,
+		SkillName:       req.SkillName,
+		SkillPaths:      req.SkillPaths,
+		AgentPaths:      req.AgentPaths,
+		Instructions:    instructions,
+		NoSkills:        req.NoSkills,
+		TaskName:        req.TaskName,
+		TaskDescription: req.TaskDescription,
+		Context:         req.Context,
+		TimeoutSeconds:  remainingTimeoutSeconds(ctx),
+	}
+}
+
+func (p *ProcessEngine) prepareWorkspace(ctx context.Context, req *ExecutionRequest) (string, error) {
 	if req.WorkspaceDir != "" {
 		return req.WorkspaceDir, nil
 	}
@@ -358,7 +456,9 @@ func (p *ProcessEngine) prepareWorkspaceLocked(ctx context.Context, req *Executi
 	if err != nil {
 		return "", fmt.Errorf("failed to create process workspace: %w", err)
 	}
+	p.mtx.Lock()
 	p.workspaces = append(p.workspaces, tmpDir)
+	p.mtx.Unlock()
 	if err := setupWorkspaceResources(tmpDir, req.Resources); err != nil {
 		return "", fmt.Errorf("failed to setup process workspace resources: %w", err)
 	}
@@ -366,35 +466,36 @@ func (p *ProcessEngine) prepareWorkspaceLocked(ctx context.Context, req *Executi
 	if err != nil {
 		return "", fmt.Errorf("failed to materialize process git resources: %w", err)
 	}
+	p.mtx.Lock()
 	p.gitResources = append(p.gitResources, gitRes...)
+	p.mtx.Unlock()
 	return tmpDir, nil
 }
 
-func (p *ProcessEngine) buildExecuteResponseLocked(
+func (p *ProcessEngine) buildExecuteResponse(
 	req *ExecutionRequest,
 	workspaceDir, modelID string,
 	start time.Time,
 	userInputRejectionMark int,
 	res *processExecuteResult,
-) *ExecutionResponse {
-	sessionID := res.SessionID
-	if sessionID == "" {
-		sessionID = req.SessionID
-	}
-	if sessionID == "" {
-		sessionID = fmt.Sprintf("process-session-%d", time.Now().UnixNano())
-	}
-
+) (*ExecutionResponse, error) {
+	finalOutput := *res.FinalOutput
+	sessionID := resolveProcessSessionID(res.SessionID, req.SessionID)
 	reportedModel := res.ModelID
 	if reportedModel == "" {
 		reportedModel = modelID
 	}
+	success, errorMsg := normalizeProcessOutcome(res.Success, res.ErrorMsg)
 
-	success := true
-	if res.Success != nil {
-		success = *res.Success
-	} else if res.ErrorMsg != "" {
-		success = false
+	events := convertProcessEvents(req.Message, finalOutput, reportedModel, res.Events)
+	sdkEvents := copilotevents.ToSDK(events)
+	toolCalls, err := resolveProcessToolCalls(sdkEvents, res.ToolCalls)
+	if err != nil {
+		return nil, err
+	}
+	skills, err := resolveProcessSkillInvocations(sdkEvents, res.SkillInvocations)
+	if err != nil {
+		return nil, err
 	}
 
 	var workspaceFiles map[string][]byte
@@ -412,24 +513,15 @@ func (p *ProcessEngine) buildExecuteResponseLocked(
 		durationMs = time.Since(start).Milliseconds()
 	}
 
-	var usage *models.UsageStats
-	if res.Usage != nil {
-		usage = &models.UsageStats{
-			InputTokens:  res.Usage.InputTokens,
-			OutputTokens: res.Usage.OutputTokens,
-			Turns:        res.Usage.Turns,
-		}
-		p.usageBySess[sessionID] = usage
-	}
-
+	usage := p.recordSessionState(sessionID, res.Usage)
 	resp := &ExecutionResponse{
-		FinalOutput:        res.FinalOutput,
-		Events:             convertProcessEvents(req.Message, res.FinalOutput, reportedModel, res.Events),
+		FinalOutput:        finalOutput,
+		Events:             events,
 		ModelID:            reportedModel,
-		SkillInvocations:   convertProcessSkillInvocations(res.SkillInvocations),
+		SkillInvocations:   skills,
 		DurationMs:         durationMs,
-		ToolCalls:          convertProcessToolCalls(res.ToolCalls),
-		ErrorMsg:           res.ErrorMsg,
+		ToolCalls:          toolCalls,
+		ErrorMsg:           errorMsg,
 		Success:            success,
 		ExecutionSucceeded: success,
 		WorkspaceDir:       workspaceDir,
@@ -439,11 +531,61 @@ func (p *ProcessEngine) buildExecuteResponseLocked(
 		SessionID:          sessionID,
 		Usage:              usage,
 	}
-	if rejected := req.UserInput.rejectionsSince(userInputRejectionMark); rejected != nil {
+	if !success && errorMsg != "" {
+		resp.ExecutionCause = errors.New(errorMsg)
+	}
+	applyProcessResponseFailures(resp, req.UserInput.rejectionsSince(userInputRejectionMark), workspaceCaptureErr)
+	return resp, nil
+}
+
+func resolveProcessSessionID(reported, requested string) string {
+	if reported != "" {
+		return reported
+	}
+	if requested != "" {
+		return requested
+	}
+	return fmt.Sprintf("process-session-%d", time.Now().UnixNano())
+}
+
+func normalizeProcessOutcome(reportedSuccess *bool, rawErrorMsg string) (bool, string) {
+	errorMsg := strings.TrimSpace(rawErrorMsg)
+	success := true
+	if reportedSuccess != nil {
+		success = *reportedSuccess
+	}
+	if errorMsg != "" {
+		success = false
+	}
+	if !success && errorMsg == "" {
+		errorMsg = "process executor reported failure"
+	}
+	return success, errorMsg
+}
+
+func (p *ProcessEngine) recordSessionState(sessionID string, raw *processUsage) *models.UsageStats {
+	p.mtx.Lock()
+	defer p.mtx.Unlock()
+	p.liveSessions[sessionID] = true
+	if raw == nil {
+		return nil
+	}
+	usage := &models.UsageStats{
+		InputTokens:  raw.InputTokens,
+		OutputTokens: raw.OutputTokens,
+		Turns:        raw.Turns,
+	}
+	p.usageBySess[sessionID] = usage
+	return usage
+}
+
+func applyProcessResponseFailures(resp *ExecutionResponse, rejected error, workspaceCaptureErr error) {
+	if rejected != nil {
 		resp.ExecutionSucceeded = false
 		if resp.Success {
 			resp.Success = false
 			resp.ErrorMsg = rejected.Error()
+			resp.ExecutionCause = rejected
 		}
 	}
 	if workspaceCaptureErr != nil {
@@ -451,7 +593,6 @@ func (p *ProcessEngine) buildExecuteResponseLocked(
 		resp.WorkspaceCaptureError = workspaceCaptureErr.Error()
 		resp.WorkspaceCaptureCause = workspaceCaptureErr
 	}
-	return resp
 }
 
 func (p *ProcessEngine) userInputCallback(req *ExecutionRequest) func(json.RawMessage) (any, *rpcError) {
@@ -489,36 +630,56 @@ func (p *ProcessEngine) userInputCallback(req *ExecutionRequest) func(json.RawMe
 // cleans up any engine-owned workspaces and git resources.
 func (p *ProcessEngine) Shutdown(ctx context.Context) error {
 	p.mtx.Lock()
-	defer p.mtx.Unlock()
-
 	if p.shutDown {
+		p.mtx.Unlock()
 		return nil
 	}
 	p.shutDown = true
+	p.mtx.Unlock()
 
-	if p.cmd != nil && p.initCalled.Load() {
+	graceful := false
+	select {
+	case p.turnSem <- struct{}{}:
+		graceful = true
+	default:
+		// An active Execute holds turnSem; terminate the subprocess to unblock
+		// it, then wait for it to release turnSem before removing workspaces.
+		p.killProcess()
+		p.turnSem <- struct{}{}
+	}
+	defer p.releaseTurn()
+
+	if graceful && p.initCalled.Load() {
 		shutCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		_ = p.callLocked(shutCtx, "shutdown", map[string]any{}, nil, nil)
+		_ = p.call(shutCtx, "shutdown", map[string]any{}, nil, nil)
 		cancel()
 	}
-	p.killLocked()
+	p.killProcess()
+	p.cleanupResources(ctx)
+	return nil
+}
 
-	for _, gr := range p.gitResources {
+func (p *ProcessEngine) cleanupResources(ctx context.Context) {
+	p.mtx.Lock()
+	gitResources := p.gitResources
+	p.gitResources = nil
+	var workspaces []string
+	if !p.keepWorkspace {
+		workspaces = p.workspaces
+		p.workspaces = nil
+	}
+	p.mtx.Unlock()
+
+	for _, gr := range gitResources {
 		if err := gr.Cleanup(ctx); err != nil {
 			slog.Warn("failed to cleanup process git resource", "error", err)
 		}
 	}
-	p.gitResources = nil
-
-	if !p.keepWorkspace {
-		for _, dir := range p.workspaces {
-			if err := os.RemoveAll(dir); err != nil {
-				slog.Warn("failed to remove process workspace", "dir", dir, "error", err)
-			}
+	for _, dir := range workspaces {
+		if err := os.RemoveAll(dir); err != nil {
+			slog.Warn("failed to remove process workspace", "dir", dir, "error", err)
 		}
-		p.workspaces = nil
 	}
-	return nil
 }
 
 // SessionUsage returns the last reported usage statistics for sessionID.
@@ -528,29 +689,38 @@ func (p *ProcessEngine) SessionUsage(sessionID string) *models.UsageStats {
 	return p.usageBySess[sessionID]
 }
 
-func (p *ProcessEngine) callLocked(
+func (p *ProcessEngine) currentTransport() (io.WriteCloser, *bufio.Reader) {
+	p.procMu.Lock()
+	defer p.procMu.Unlock()
+	return p.stdin, p.reader
+}
+
+func (p *ProcessEngine) call(
 	ctx context.Context,
 	method string,
 	params any,
 	out any,
 	onUserInput func(json.RawMessage) (any, *rpcError),
 ) error {
-	if p.stdin == nil || p.reader == nil {
+	stdin, reader := p.currentTransport()
+	if stdin == nil || reader == nil {
 		return errors.New("process engine is not running")
 	}
 	id := p.nextID.Add(1)
-	if err := p.writeJSONLineLocked(rpcRequest{
+	if err := p.writeJSONLineWithContext(ctx, stdin, rpcRequest{
 		JSONRPC: "2.0",
 		ID:      id,
 		Method:  method,
 		Params:  params,
 	}); err != nil {
+		p.killProcess()
 		return fmt.Errorf("write %s request: %w", method, err)
 	}
 
 	for {
-		line, err := p.readLineWithContextLocked(ctx)
+		line, err := p.readLineWithContext(ctx, reader)
 		if err != nil {
+			p.killProcess()
 			return fmt.Errorf("read %s response: %w", method, err)
 		}
 		var env rpcEnvelope
@@ -558,7 +728,8 @@ func (p *ProcessEngine) callLocked(
 			return fmt.Errorf("decode %s message: %w", method, err)
 		}
 		if env.Method != "" {
-			if err := p.handleIncomingRequestLocked(&env, onUserInput); err != nil {
+			if err := p.handleIncomingRequest(ctx, stdin, &env, onUserInput); err != nil {
+				p.killProcess()
 				return fmt.Errorf("handle %s callback %q: %w", method, env.Method, err)
 			}
 			continue
@@ -567,7 +738,9 @@ func (p *ProcessEngine) callLocked(
 	}
 }
 
-func (p *ProcessEngine) handleIncomingRequestLocked(
+func (p *ProcessEngine) handleIncomingRequest(
+	ctx context.Context,
+	stdin io.WriteCloser,
 	env *rpcEnvelope,
 	onUserInput func(json.RawMessage) (any, *rpcError),
 ) error {
@@ -582,7 +755,7 @@ func (p *ProcessEngine) handleIncomingRequestLocked(
 	} else {
 		rpcErr = &rpcError{Code: -32601, Message: fmt.Sprintf("method not found: %s", env.Method)}
 	}
-	return p.writeJSONLineLocked(rpcOutboundResponse{
+	return p.writeJSONLineWithContext(ctx, stdin, rpcOutboundResponse{
 		JSONRPC: "2.0",
 		ID:      env.ID,
 		Result:  result,
@@ -598,30 +771,47 @@ func decodeRPCResult(method string, expectedID int64, env *rpcEnvelope, out any)
 	if env.Error != nil {
 		return fmt.Errorf("process RPC error %d: %s", env.Error.Code, env.Error.Message)
 	}
-	if out != nil && len(env.Result) > 0 {
-		if err := json.Unmarshal(env.Result, out); err != nil {
-			return fmt.Errorf("decode %s result: %w", method, err)
-		}
+	if out == nil {
+		return nil
+	}
+	trimmed := bytes.TrimSpace(env.Result)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return fmt.Errorf("missing or null JSON-RPC result for %s", method)
+	}
+	if err := json.Unmarshal(trimmed, out); err != nil {
+		return fmt.Errorf("decode %s result: %w", method, err)
 	}
 	return nil
 }
 
-func (p *ProcessEngine) writeJSONLineLocked(msg any) error {
+func (p *ProcessEngine) writeJSONLineWithContext(ctx context.Context, stdin io.WriteCloser, msg any) error {
 	payload, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
 	payload = append(payload, '\n')
-	_, err = p.stdin.Write(payload)
-	return err
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, writeErr := stdin.Write(payload)
+		errCh <- writeErr
+	}()
+
+	select {
+	case <-ctx.Done():
+		p.killProcess()
+		<-errCh
+		return ctx.Err()
+	case writeErr := <-errCh:
+		return writeErr
+	}
 }
 
-func (p *ProcessEngine) readLineWithContextLocked(ctx context.Context) ([]byte, error) {
+func (p *ProcessEngine) readLineWithContext(ctx context.Context, reader *bufio.Reader) ([]byte, error) {
 	type lineResult struct {
 		line []byte
 		err  error
 	}
-	reader := p.reader
 	ch := make(chan lineResult, 1)
 	go func() {
 		line, err := readBoundedLine(reader, processMaxLineBytes)
@@ -630,7 +820,7 @@ func (p *ProcessEngine) readLineWithContextLocked(ctx context.Context) ([]byte, 
 
 	select {
 	case <-ctx.Done():
-		p.killLocked()
+		p.killProcess()
 		<-ch
 		return nil, ctx.Err()
 	case res := <-ch:
@@ -638,23 +828,38 @@ func (p *ProcessEngine) readLineWithContextLocked(ctx context.Context) ([]byte, 
 	}
 }
 
-func (p *ProcessEngine) killLocked() {
-	if p.stdin != nil {
-		_ = p.stdin.Close()
-		p.stdin = nil
+func (p *ProcessEngine) killProcess() {
+	p.procMu.Lock()
+	stdin := p.stdin
+	cmd := p.cmd
+	p.stdin = nil
+	p.cmd = nil
+	p.reader = nil
+	p.procMu.Unlock()
+
+	if stdin != nil {
+		_ = stdin.Close()
 	}
-	if p.cmd != nil && p.cmd.Process != nil {
-		done := make(chan error, 1)
-		go func(c *exec.Cmd) { done <- c.Wait() }(p.cmd)
+	if cmd != nil && cmd.Process != nil {
+		done := make(chan struct{})
+		go func(c *exec.Cmd) {
+			_ = c.Wait()
+			close(done)
+		}(cmd)
 		select {
 		case <-done:
 		case <-time.After(1 * time.Second):
-			_ = p.cmd.Process.Kill()
+			_ = cmd.Process.Kill()
 			<-done
 		}
-		p.cmd = nil
 	}
-	p.reader = nil
+
+	p.mtx.Lock()
+	for sid := range p.liveSessions {
+		p.terminatedSessions[sid] = true
+	}
+	clear(p.liveSessions)
+	p.mtx.Unlock()
 }
 
 func remainingTimeoutSeconds(ctx context.Context) int {
@@ -817,6 +1022,58 @@ func validateWorkspaceRelPath(relPath string) (string, error) {
 	return clean, nil
 }
 
+func resolveProcessToolCalls(sdkEvents []copilot.SessionEvent, explicit []processToolCall) ([]models.ToolCall, error) {
+	derived := models.FilterToolCalls(sdkEvents)
+	converted := convertProcessToolCalls(explicit)
+	if len(converted) == 0 {
+		return derived, nil
+	}
+	if len(derived) == 0 {
+		return converted, nil
+	}
+	if len(converted) != len(derived) {
+		return nil, fmt.Errorf("process execute result has inconsistent toolCalls (%d) vs tool events (%d)", len(converted), len(derived))
+	}
+	for i := range derived {
+		if converted[i].Name != derived[i].Name || converted[i].Success != derived[i].Success {
+			return nil, fmt.Errorf("process execute result toolCalls[%d] (%s, success=%t) does not match tool events (%s, success=%t)",
+				i, converted[i].Name, converted[i].Success, derived[i].Name, derived[i].Success)
+		}
+	}
+	return converted, nil
+}
+
+func resolveProcessSkillInvocations(sdkEvents []copilot.SessionEvent, explicit []processSkillInvocation) ([]SkillInvocation, error) {
+	derived := extractSkillInvocationsFromEvents(sdkEvents)
+	converted := convertProcessSkillInvocations(explicit)
+	if len(converted) == 0 {
+		return derived, nil
+	}
+	if len(derived) == 0 {
+		return converted, nil
+	}
+	if len(converted) != len(derived) {
+		return nil, fmt.Errorf("process execute result has inconsistent skillInvocations (%d) vs skill_invoked events (%d)", len(converted), len(derived))
+	}
+	for i := range derived {
+		if converted[i].Name != derived[i].Name {
+			return nil, fmt.Errorf("process execute result skillInvocations[%d] (%q) does not match skill_invoked event (%q)",
+				i, converted[i].Name, derived[i].Name)
+		}
+	}
+	return converted, nil
+}
+
+func extractSkillInvocationsFromEvents(sdkEvents []copilot.SessionEvent) []SkillInvocation {
+	var out []SkillInvocation
+	for _, ev := range sdkEvents {
+		if data, ok := copilotevents.SkillInvoked(ev); ok {
+			out = append(out, SkillInvocation{Name: data.Name, Path: data.Path})
+		}
+	}
+	return out
+}
+
 func convertProcessToolCalls(raw []processToolCall) []models.ToolCall {
 	out := make([]models.ToolCall, 0, len(raw))
 	for _, tc := range raw {
@@ -832,7 +1089,7 @@ func convertProcessToolCalls(raw []processToolCall) []models.ToolCall {
 func convertProcessSkillInvocations(raw []processSkillInvocation) []SkillInvocation {
 	out := make([]SkillInvocation, 0, len(raw))
 	for _, si := range raw {
-		out = append(out, SkillInvocation{Name: si.Name, Path: si.Path})
+		out = append(out, SkillInvocation(si))
 	}
 	return out
 }
@@ -877,6 +1134,42 @@ func assignKnownToolArg(args *models.ToolCallArgs, key string, val any) bool {
 	return true
 }
 
+type pendingAutoToolCall struct {
+	id   string
+	name string
+}
+
+type autoToolIDTracker struct {
+	seq     int
+	pending []pendingAutoToolCall
+}
+
+func (t *autoToolIDTracker) start(toolName string) string {
+	t.seq++
+	id := "proc-tc-" + strconv.Itoa(t.seq)
+	t.pending = append(t.pending, pendingAutoToolCall{id: id, name: toolName})
+	return id
+}
+
+func (t *autoToolIDTracker) complete(toolName string) string {
+	if len(t.pending) == 0 {
+		t.seq++
+		return "proc-tc-" + strconv.Itoa(t.seq)
+	}
+	idx := 0
+	if toolName != "" {
+		for i, p := range t.pending {
+			if p.name == toolName {
+				idx = i
+				break
+			}
+		}
+	}
+	id := t.pending[idx].id
+	t.pending = append(t.pending[:idx], t.pending[idx+1:]...)
+	return id
+}
+
 func convertProcessEvents(userMessage, finalOutput, modelID string, raw []processEvent) []agentevent.Event {
 	var modelPtr *string
 	if modelID != "" {
@@ -886,9 +1179,10 @@ func convertProcessEvents(userMessage, finalOutput, modelID string, raw []proces
 	if len(raw) == 0 {
 		return synthesizeMinimalProcessEvents(userMessage, finalOutput, modelPtr)
 	}
+	var tracker autoToolIDTracker
 	out := make([]agentevent.Event, 0, len(raw))
 	for i, ev := range raw {
-		if wrapped, ok := wrapProcessEvent(i, ev, modelPtr); ok {
+		if wrapped, ok := wrapProcessEvent(i, ev, modelPtr, &tracker); ok {
 			out = append(out, wrapped)
 		}
 	}
@@ -910,7 +1204,7 @@ func synthesizeMinimalProcessEvents(userMessage, finalOutput string, modelPtr *s
 	return out
 }
 
-func wrapProcessEvent(index int, ev processEvent, defaultModel *string) (agentevent.Event, bool) {
+func wrapProcessEvent(index int, ev processEvent, defaultModel *string, tracker *autoToolIDTracker) (agentevent.Event, bool) {
 	evModel := defaultModel
 	if ev.Model != "" {
 		m := ev.Model
@@ -936,7 +1230,7 @@ func wrapProcessEvent(index int, ev processEvent, defaultModel *string) (agentev
 	case "tool_execution_start":
 		callID := ev.ToolCallID
 		if callID == "" {
-			callID = "proc-tc-" + strconv.Itoa(index+1)
+			callID = tracker.start(ev.ToolName)
 		}
 		return copilotevents.WrapSDKEvent(copilot.SessionEvent{
 			Data: &copilot.ToolExecutionStartData{
@@ -949,7 +1243,7 @@ func wrapProcessEvent(index int, ev processEvent, defaultModel *string) (agentev
 	case "tool_execution_complete":
 		callID := ev.ToolCallID
 		if callID == "" {
-			callID = "proc-tc-" + strconv.Itoa(index+1)
+			callID = tracker.complete(ev.ToolName)
 		}
 		ok := true
 		if ev.Success != nil {

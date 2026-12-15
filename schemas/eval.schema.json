@@ -453,7 +453,8 @@
           "then": {
             "required": ["process"],
             "properties": {
-              "mcp_servers": { "maxProperties": 0 }
+              "mcp_servers": { "maxProperties": 0 },
+              "first_event_timeout_seconds": { "maximum": 0 }
             }
           }
         },

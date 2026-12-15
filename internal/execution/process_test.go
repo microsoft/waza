@@ -143,6 +143,54 @@ func helperHandleExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64,
 		})
 	case "ask-user":
 		helperHandleAskUser(scanner, enc, reqID)
+	case "fail-no-msg":
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": reqID,
+			"result": map[string]any{"finalOutput": "", "success": false},
+		})
+	case "err-with-true":
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": reqID,
+			"result": map[string]any{"finalOutput": "partial", "success": true, "errorMsg": "adapter failed"},
+		})
+	case "null-result":
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": nil})
+	case "missing-final-output":
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"success": true}})
+	case "empty-final-output":
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"finalOutput": "", "success": true}})
+	case "events-only-no-ids":
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": reqID,
+			"result": map[string]any{
+				"finalOutput": "derived",
+				"events": []map[string]any{
+					{"kind": "tool_execution_start", "toolName": "bash", "arguments": map[string]any{"command": "ls"}},
+					{"kind": "tool_execution_complete", "toolName": "bash", "success": true, "result": "ok"},
+					{"kind": "skill_invoked", "name": "derived-skill", "path": "skills/derived/SKILL.md"},
+				},
+			},
+		})
+	case "inconsistent-tools":
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": reqID,
+			"result": map[string]any{
+				"finalOutput": "mismatch",
+				"events": []map[string]any{
+					{"kind": "tool_execution_start", "toolCallId": "t1", "toolName": "forbidden_tool"},
+					{"kind": "tool_execution_complete", "toolCallId": "t1", "success": true},
+				},
+				"toolCalls": []map[string]any{
+					{"name": "allowed_tool", "success": true},
+				},
+			},
+		})
+	case "echo-params":
+		out, _ := json.Marshal(p)
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": reqID,
+			"result": map[string]any{"finalOutput": string(out), "success": true},
+		})
 	default:
 		sid := p.SessionID
 		if sid == "" {
@@ -168,6 +216,7 @@ func helperHandleExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64,
 				},
 				"toolCalls": []map[string]any{
 					{"name": "Skill", "arguments": map[string]any{"skill": "demo-skill"}, "success": true},
+					{"name": "bash", "arguments": map[string]any{"command": "false"}, "success": false},
 				},
 				"skillInvocations": []map[string]any{
 					{"name": "demo-skill", "path": "skills/demo-skill/SKILL.md"},
@@ -215,8 +264,10 @@ func TestProcessEngine_ExecuteMultiTurnAndShutdown(t *testing.T) {
 	require.Equal(t, "Echo: turn 1", resp1.FinalOutput)
 	require.Equal(t, "conv-test-1", resp1.SessionID)
 	require.Equal(t, "test-model", resp1.ModelID)
-	require.Len(t, resp1.ToolCalls, 1)
+	require.Len(t, resp1.ToolCalls, 2)
 	require.Equal(t, "Skill", resp1.ToolCalls[0].Name)
+	require.Equal(t, "bash", resp1.ToolCalls[1].Name)
+	require.False(t, resp1.ToolCalls[1].Success)
 	require.Len(t, resp1.SkillInvocations, 1)
 	require.Equal(t, "demo-skill", resp1.SkillInvocations[0].Name)
 	require.Equal(t, []byte("saved:turn 1"), resp1.WorkspaceFiles["out/result.txt"])
@@ -341,8 +392,113 @@ func TestProcessEngine_ContextTimeoutCancelsCleanly(t *testing.T) {
 	require.NoError(t, eng.Initialize(initCtx))
 	defer func() { _ = eng.Shutdown(context.Background()) }()
 
+	// Establish a session before the timeout so we can prove resume fails after restart.
+	first, err := eng.Execute(initCtx, &ExecutionRequest{Message: "before-timeout"})
+	require.NoError(t, err)
+	require.Equal(t, "conv-test-1", first.SessionID)
+
 	execCtx, execCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer execCancel()
-	_, err := eng.Execute(execCtx, &ExecutionRequest{Message: "hang"})
+	_, err = eng.Execute(execCtx, &ExecutionRequest{Message: "hang"})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	// Resuming the terminated session fails explicitly.
+	_, err = eng.Execute(initCtx, &ExecutionRequest{Message: "resume-lost", SessionID: first.SessionID})
+	require.ErrorContains(t, err, "cannot resume process session")
+
+	// Independent new task automatically restarts the subprocess and succeeds.
+	recovered, err := eng.Execute(initCtx, &ExecutionRequest{Message: "after-timeout"})
+	require.NoError(t, err)
+	require.True(t, recovered.Success)
+	require.Equal(t, "Echo: after-timeout", recovered.FinalOutput)
+}
+
+func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
+	eng := newHelperProcessEngine(nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, eng.Initialize(ctx))
+	defer func() { _ = eng.Shutdown(ctx) }()
+
+	// success:false without errorMsg still produces non-empty ErrorMsg and ExecutionCause.
+	failResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "fail-no-msg"})
+	require.NoError(t, err)
+	require.False(t, failResp.Success)
+	require.False(t, failResp.ExecutionSucceeded)
+	require.NotEmpty(t, failResp.ErrorMsg)
+	require.Error(t, failResp.Failure())
+
+	// Non-empty errorMsg forces success=false even when adapter sends success:true.
+	errResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "err-with-true"})
+	require.NoError(t, err)
+	require.False(t, errResp.Success)
+	require.False(t, errResp.ExecutionSucceeded)
+	require.Equal(t, "adapter failed", errResp.ErrorMsg)
+
+	// Missing/null result and missing finalOutput are rejected; explicit empty string is valid.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-result"})
+	require.ErrorContains(t, err, "missing or null JSON-RPC result")
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "missing-final-output"})
+	require.ErrorContains(t, err, "missing required finalOutput")
+	emptyResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "empty-final-output"})
+	require.NoError(t, err)
+	require.True(t, emptyResp.Success)
+	require.Equal(t, "", emptyResp.FinalOutput)
+
+	// Omitted toolCallId correlates start & complete and derives ToolCalls + SkillInvocations.
+	derivedResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "events-only-no-ids"})
+	require.NoError(t, err)
+	require.Len(t, derivedResp.ToolCalls, 1)
+	require.Equal(t, "bash", derivedResp.ToolCalls[0].Name)
+	require.True(t, derivedResp.ToolCalls[0].Success)
+	require.Len(t, derivedResp.SkillInvocations, 1)
+	require.Equal(t, "derived-skill", derivedResp.SkillInvocations[0].Name)
+	sdkEvs := copilotevents.ToSDK(derivedResp.Events)
+	startID, ok1 := copilotevents.ToolCallID(sdkEvs[0])
+	endID, ok2 := copilotevents.ToolCallID(sdkEvs[1])
+	require.True(t, ok1 && ok2)
+	require.Equal(t, startID, endID)
+
+	// Inconsistent toolCalls vs events are rejected fail-closed.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "inconsistent-tools"})
+	require.ErrorContains(t, err, "does not match tool events")
+
+	// Resolved workDir, instructions, and agentPaths are forwarded to the adapter.
+	paramResp, err := eng.Execute(ctx, &ExecutionRequest{
+		Message:      "echo-params",
+		WorkDir:      "sub/dir",
+		AgentPaths:   []string{"/agents/a"},
+		Instructions: []InstructionFile{{Path: "RULES.md", Content: []byte("follow rules")}},
+	})
+	require.NoError(t, err)
+	var echoed processExecuteParams
+	require.NoError(t, json.Unmarshal([]byte(paramResp.FinalOutput), &echoed))
+	require.Equal(t, filepath.Join(paramResp.WorkspaceDir, "sub", "dir"), echoed.WorkDir)
+	require.Equal(t, []string{"/agents/a"}, echoed.AgentPaths)
+	require.Equal(t, []processInstructionFile{{Path: "RULES.md", Content: "follow rules"}}, echoed.Instructions)
+}
+
+func TestProcessEngine_QueuedCallerUnblocksOnCancel(t *testing.T) {
+	eng := newHelperProcessEngine(nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, eng.Initialize(ctx))
+	defer func() { _ = eng.Shutdown(context.Background()) }()
+
+	hangCtx, hangCancel := context.WithTimeout(ctx, 600*time.Millisecond)
+	defer hangCancel()
+	done1 := make(chan error, 1)
+	go func() {
+		_, err := eng.Execute(hangCtx, &ExecutionRequest{Message: "hang"})
+		done1 <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+
+	waitCtx, waitCancel := context.WithTimeout(ctx, 80*time.Millisecond)
+	defer waitCancel()
+	start := time.Now()
+	_, err := eng.Execute(waitCtx, &ExecutionRequest{Message: "queued"})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(start), 400*time.Millisecond, "queued caller must unblock when its context expires")
+	require.ErrorIs(t, <-done1, context.DeadlineExceeded)
 }

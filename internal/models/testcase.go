@@ -448,6 +448,9 @@ func (tc *TestCase) ValidateForExecutor(executor string) error {
 	if len(tc.MCPMocks) > 0 && !caps.TaskMCPMocks {
 		return fmt.Errorf("test case %q: mcp_mocks requires executor copilot-sdk", tc.TestID)
 	}
+	if tc.FirstEventTimeoutSec != nil && *tc.FirstEventTimeoutSec > 0 && !caps.FirstEventTimeout {
+		return fmt.Errorf("test case %q: first_event_timeout_seconds is not supported by executor %s", tc.TestID, executor)
+	}
 	for _, v := range tc.Validators {
 		if err := validateGraderReasoningEffort(v.Identifier, v.Parameters, executor); err != nil {
 			return fmt.Errorf("test case %q: %w", tc.TestID, err)

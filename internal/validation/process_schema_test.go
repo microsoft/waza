@@ -90,6 +90,11 @@ tasks:
 
 	withPrecheck := strings.Replace(valid, "  model: test-model\n", "  model: test-model\n  workspace_capture_precheck: true\n", 1)
 	require.NotEmpty(t, ValidateEvalBytes([]byte(withPrecheck)))
+
+	withFirstEvent := strings.Replace(valid, "  model: test-model\n", "  model: test-model\n  first_event_timeout_seconds: 5\n", 1)
+	require.NotEmpty(t, ValidateEvalBytes([]byte(withFirstEvent)))
+	withZeroFirstEvent := strings.Replace(valid, "  model: test-model\n", "  model: test-model\n  first_event_timeout_seconds: 0\n", 1)
+	require.Empty(t, ValidateEvalBytes([]byte(withZeroFirstEvent)))
 }
 
 func TestProcessExecutorProtocolSchemaCompiles(t *testing.T) {
