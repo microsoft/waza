@@ -14,6 +14,7 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/snapshot"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -802,6 +803,98 @@ func TestRunBenchmark_PairwiseRejectsMissingBaselineOutputBeforeTreatment(t *tes
 	require.Equal(t, models.StatusError, outcome.TestOutcomes[0].Status)
 	require.Len(t, engine.actorNoSkills, 2)
 	require.Empty(t, engine.treatmentOutputs)
+	require.Empty(t, engine.judgePrompts)
+}
+
+func TestRunBenchmark_PairwiseRejectsCheckpointStoppedBaselineBeforeTreatment(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte(`
+id: task-001
+name: Pairwise task
+inputs:
+  prompt: compare these outputs
+checkpoints:
+  - after_turn: 1
+    on_failure: stop
+    graders:
+      - name: must-fail
+        type: text
+        config:
+          contains:
+            - NEVER_PRESENT
+`), 0o600))
+	spec := pairwiseTestSpec(true)
+	spec.Config.TrialsPerTask = 1
+	spec.Config.MaxAttempts = 1
+	engine := &pairwiseCaptureEngine{MockEngine: execution.NewMockEngine("mock")}
+	runner := NewEvalRunner(
+		config.NewEvalConfig(spec, config.WithSpecDir(dir)),
+		engine,
+		WithSnapshotWriter(snapshot.NewWriter(t.TempDir())),
+	)
+
+	outcome, err := runner.RunBenchmark(t.Context())
+	require.ErrorContains(t, err, "final baseline attempt 1 produced no successful output")
+	require.NotNil(t, outcome)
+	require.True(t, outcome.IsBaseline)
+	require.Equal(t, true, outcome.Metadata["incomplete"])
+	require.Equal(t, models.StatusError, outcome.TestOutcomes[0].Status)
+	require.Len(t, outcome.TestOutcomes[0].Runs, 1)
+	run := outcome.TestOutcomes[0].Runs[0]
+	require.True(t, run.Checkpoints[0].Stopped)
+	require.Equal(t, "grader", run.Evidence.Diagnostics[0].Category)
+	baseline, found := runner.pairwiseBaselineOutput("task-001", 1)
+	require.True(t, found)
+	require.False(t, baseline.present)
+	require.Equal(t, "baseline-stale", baseline.output)
+	require.Empty(t, engine.treatmentOutputs)
+	require.Empty(t, engine.judgePrompts)
+}
+
+func TestRunBenchmark_PairwiseRejectsCheckpointStoppedTreatmentWithoutJudging(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte(`
+id: task-001
+name: Pairwise task
+inputs:
+  prompt: compare these outputs
+checkpoints:
+  - after_turn: 1
+    on_failure: stop
+    graders:
+      - name: baseline-only
+        type: text
+        config:
+          contains:
+            - baseline-stale
+`), 0o600))
+	spec := pairwiseTestSpec(true)
+	spec.Graders = spec.Graders[:1]
+	spec.Config.TrialsPerTask = 1
+	spec.Config.MaxAttempts = 1
+	engine := &pairwiseCaptureEngine{MockEngine: execution.NewMockEngine("mock")}
+	runner := NewEvalRunner(
+		config.NewEvalConfig(spec, config.WithSpecDir(dir)),
+		engine,
+		WithSnapshotWriter(snapshot.NewWriter(t.TempDir())),
+	)
+
+	outcome, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, outcome)
+	require.True(t, outcome.IsBaseline)
+	require.NotNil(t, outcome.BaselineOutcome)
+	require.Equal(t, models.StatusPassed, outcome.BaselineOutcome.TestOutcomes[0].Status)
+	require.Equal(t, models.StatusError, outcome.TestOutcomes[0].Status)
+	require.Len(t, outcome.TestOutcomes[0].Runs, 1)
+	run := outcome.TestOutcomes[0].Runs[0]
+	require.True(t, run.Checkpoints[0].Stopped)
+	require.Equal(t, models.StatusError, run.Status)
+	require.Contains(t, run.ErrorMsg, "checkpoint after_turn=1 failed (on_failure: stop)")
+	require.Contains(t, run.ErrorMsg, "pairwise prompt grading requires an observed candidate output")
+	require.Equal(t, "grader", run.Evidence.Diagnostics[0].Category)
+	require.NotNil(t, outcome.TestOutcomes[0].SkillImpact)
+	require.Nil(t, outcome.TestOutcomes[0].SkillImpact.PairwiseSummary)
 	require.Empty(t, engine.judgePrompts)
 }
 

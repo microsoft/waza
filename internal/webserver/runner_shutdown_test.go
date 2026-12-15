@@ -52,7 +52,7 @@ func TestRunnerServerCancellationWaitsForRuntimeConstruction(t *testing.T) {
 			clientErrors <- err
 			return
 		}
-		defer resp.Body.Close() //nolint:errcheck
+		defer resp.Body.Close() //nolint:errcheck // runs after the result is sent, when the test may have ended and t can no longer report
 		var report runnerterminal.Envelope
 		if err := json.NewDecoder(resp.Body).Decode(&report); err != nil {
 			clientErrors <- err
@@ -111,7 +111,7 @@ func TestRunnerServerCancellationInterruptsPartialUpload(t *testing.T) {
 	waitForHealthEndpoint(t, srv.cfg.Port)
 	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", srv.cfg.Port))
 	require.NoError(t, err)
-	defer conn.Close() //nolint:errcheck
+	defer func() { require.NoError(t, conn.Close()) }()
 	require.NoError(t, conn.SetDeadline(time.Now().Add(4*time.Second)))
 	_, err = fmt.Fprint(conn, "POST /api/v1/runner/run HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{")
 	require.NoError(t, err)

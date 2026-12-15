@@ -1,8 +1,8 @@
 name: Squad Label Enforce
 
+# Disabled: Squad automation is retired pending removal. Only workflow_dispatch remains; do not dispatch it. Without its original event payload a job may skip, fail, or still perform its label, comment or publishing writes.
 on:
-  issues:
-    types: [labeled]
+  workflow_dispatch:
 
 permissions:
   issues: write
@@ -11,6 +11,7 @@ permissions:
 jobs:
   enforce:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

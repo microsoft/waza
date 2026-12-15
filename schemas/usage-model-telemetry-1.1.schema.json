@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://microsoft.github.io/waza/schemas/usage-model-telemetry-1.1.schema.json",
+  "title": "Waza product model usage telemetry event 1.1",
+  "description": "Best-effort model-role presence, at most once per process per canonical pair. Only live SDK assistant usage observations qualify, never configured models or historical snapshots. Unrecognized identifiers become other; missing identifiers become unknown. No raw identifiers, prompts, outputs, paths, or usage totals. Existing command, execution, and feature events retain schema 1.0. Maximum serialized size is 4096 bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event_id", "event", "waza_version", "os", "arch", "distribution", "ci", "model", "model_role", "model_source"],
+  "properties": {
+    "schema_version": {"const": "1.1"},
+    "event_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "event": {"const": "model_used"},
+    "waza_version": {"type": "string", "pattern": "^(?:(?:0|[1-9][0-9]{0,3})\\.(?:0|[1-9][0-9]{0,3})\\.(?:0|[1-9][0-9]{0,3})|dev|other)$"},
+    "os": {"enum": ["windows", "linux", "darwin", "other"]},
+    "arch": {"enum": ["amd64", "arm64", "other"]},
+    "distribution": {"enum": ["standalone", "azd_extension", "dev"]},
+    "ci": {"type": "boolean"},
+    "installation_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "model": {
+      "enum": [
+        "unknown", "other",
+        "gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini",
+        "gpt-5", "gpt-5-mini", "gpt-5-codex",
+        "gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.1-codex-max",
+        "gpt-5.2", "gpt-5.2-codex", "gpt-5.3-codex", "gpt-5.4",
+        "gpt-5.6-sol", "gpt-5.6-sol-fast", "gpt-5.6-luna", "gpt-5.6-terra",
+        "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol",
+        "claude-sonnet-4", "claude-sonnet-4.5", "claude-sonnet-4.6",
+        "claude-opus-4", "claude-opus-4.1", "claude-opus-4.5", "claude-opus-4.6", "claude-opus-4.7",
+        "claude-haiku-4.5", "gemini-2.5-pro", "gemini-3-pro-preview", "gemini-3-flash-preview",
+        "mai-code-2", "mai-code-2-flash", "minimax-m2.7"
+      ]
+    },
+    "model_role": {"enum": ["actor", "judge", "responder", "other"]},
+    "model_source": {"const": "sdk_assistant_usage"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"ci": {"const": true}}},
+      "then": {"not": {"required": ["installation_id"]}},
+      "else": {"required": ["installation_id"]}
+    }
+  ]
+}

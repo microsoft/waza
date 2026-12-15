@@ -697,7 +697,6 @@ func truncateForPrompt(s string, maxLen int) string {
 }
 
 func displaySuggestionReport(w io.Writer, modelID, report string) {
-	//nolint:errcheck
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintln(w, "\n"+"═"+strings.Repeat("═", 54))
 	_, _ = fmt.Fprintf(w, " SUGGESTIONS (%s)\n", modelID)

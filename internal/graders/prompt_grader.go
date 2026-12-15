@@ -178,6 +178,7 @@ func (p *promptGrader) gradeIndependent(ctx context.Context, gradingContext *Con
 			Streaming:            true,
 			SessionID:            resumeID,
 			WorkspaceDir:         gradingContext.WorkspaceDir,
+			AgentPaths:           promptGraderAgentPaths(p.args.ContinueSession),
 			NoSkills:             true,
 			EphemeralSession:     true,
 			SkipWorkspaceCapture: true,
@@ -187,6 +188,7 @@ func (p *promptGrader) gradeIndependent(ctx context.Context, gradingContext *Con
 			for _, tool := range req.Tools {
 				allowed = append(allowed, "custom:"+tool.Name)
 			}
+
 			req.ToolPolicy = execution.NewToolPolicy(&allowed)
 			// Source-bearing permissions must represent actual custom callbacks,
 			// not a workflow or hook borrowing an allowlisted callback name.
@@ -216,7 +218,7 @@ func (p *promptGrader) gradeIndependent(ctx context.Context, gradingContext *Con
 				if err != nil {
 					return nil, fmt.Errorf("failed to send prompt: %w", err)
 				}
-				return nil, fmt.Errorf("failed to send prompt: %s", resp.ErrorMsg)
+				return nil, fmt.Errorf("failed to send prompt: %w", resp.Failure())
 			}
 			slog.WarnContext(ctx, "prompt grader: ignoring post-grade session error (grades already collected)",
 				"err", promptGraderErrorMessage(resp, err), "passes", len(wazaTools.Passes), "failures", len(wazaTools.Failures))
@@ -253,6 +255,15 @@ func (p *promptGrader) gradeIndependent(ctx context.Context, gradingContext *Con
 			Details:  p.detailsWith(message, respContent, wazaTools.Passes, wazaTools.Failures),
 		}, nil
 	})
+}
+
+// promptGraderAgentPaths explicitly clears SDK agent roots only when a judge
+// resumes the actor session; fresh judges retain ordinary omission semantics.
+func promptGraderAgentPaths(continueSession bool) []string {
+	if continueSession {
+		return []string{}
+	}
+	return nil
 }
 
 // detailsWith builds the per-grade Details map, including rubric metadata when
@@ -322,7 +333,7 @@ func executePromptGrader(ctx context.Context, gradingContext *Context, req *exec
 	}
 	execCtx, cancel := context.WithTimeout(ctx, resolvePromptGraderTimeoutWithRedaction(gradingContext.OutputPresent))
 	defer cancel()
-	resp, err := execution.ExecuteRecorded(execCtx, gradingContext.Executor, req)
+	resp, err := execution.ExecuteRecorded(usagetelemetry.WithModelRole(execCtx, usagetelemetry.ModelRoleJudge), gradingContext.Executor, req)
 	if resp != nil {
 		if gradingContext.RecordResponseUsage != nil {
 			gradingContext.RecordResponseUsage(resp)
@@ -598,7 +609,7 @@ func (p *promptGrader) runPairwiseOnce(
 		if err != nil {
 			return nil, fmt.Errorf("failed to send pairwise prompt: %w", err)
 		}
-		return nil, fmt.Errorf("failed to send pairwise prompt: %s", resp.ErrorMsg)
+		return nil, fmt.Errorf("failed to send pairwise prompt: %w", resp.Failure())
 	}
 
 	if !judgment.set {

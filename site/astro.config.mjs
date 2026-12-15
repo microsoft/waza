@@ -1,19 +1,17 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import {
+	llmsCorpusIntegration,
+	resolveSiteSettings,
+} from './scripts/llms-links.mjs';
 
-// Normalize base path: ensure leading slash, strip trailing slashes.
-const base = (() => {
-	const raw = process.env.ASTRO_BASE ?? '/waza';
-	if (!raw || raw === '/') return '/';
-	const normalized = raw.startsWith('/') ? raw : `/${raw}`;
-	return normalized.replace(/\/+$/, '') || '/';
-})();
+const settings = resolveSiteSettings();
 
 // https://astro.build/config
 export default defineConfig({
-	site: process.env.ASTRO_SITE || 'https://microsoft.github.io/waza',
-	base,
+	site: settings.site,
+	base: settings.base,
 	// Preserve the site's existing CSS specificity while upgrading Starlight.
 	scopedStyleStrategy: 'where',
 	integrations: [
@@ -63,12 +61,14 @@ export default defineConfig({
 					label: 'Guides',
 					items: [
 						{ label: 'Writing Eval Specs', slug: 'guides/eval-yaml' },
+						{ label: 'AI Agents and Documentation', slug: 'guides/docs-assistant' },
 						{ label: 'Offline Eval Preflight', slug: 'guides/preflight' },
 						{ label: 'Dependency Recovery', slug: 'guides/dependency-recovery' },
 
 						{ label: 'Controlled comparisons', slug: 'guides/controlled-comparisons' },
 						{ label: 'Preserving Existing Workflows', slug: 'guides/compatibility' },
 						{ label: 'External Assertion Interoperability', slug: 'guides/external-interoperability' },
+						{ label: 'Harbor Integration', slug: 'guides/harbor' },
 						{ label: 'Optimizer Adapters', slug: 'guides/optimizer-adapters' },
 						{ label: 'Runner Contract & API', slug: 'guides/runner-contract' },
 						{ label: 'Runner Logical Identities', slug: 'guides/runner-identities' },
@@ -113,6 +113,9 @@ export default defineConfig({
 							label: 'Releases',
 							items: [
 								{ label: 'Overview & downloads', slug: 'reference/releases' },
+								{ label: 'Waza v0.42.5', slug: 'releases/v0-42-5' },
+								{ label: 'Waza v0.42.4', slug: 'releases/v0-42-4' },
+								{ label: 'Waza v0.42.3', slug: 'releases/v0-42-3' },
 								{ label: 'Waza v0.42.2', slug: 'releases/v0-42-2' },
 								{ label: 'Waza v0.42.1', slug: 'releases/v0-42-1' },
 								{ label: 'Waza v0.42.0', slug: 'releases/v0-42-0' },
@@ -131,5 +134,6 @@ export default defineConfig({
 				},
 			],
 		}),
+		llmsCorpusIntegration(),
 	],
 });

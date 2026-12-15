@@ -49,7 +49,7 @@ func ServeStdioWithDispatch(ctx context.Context, cfg *Config, r io.Reader, w io.
 		}
 		req, rawJSON, err := transport.ReadRequest()
 		if err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				return nil
 			}
 			return fmt.Errorf("mcp mock read request: %w", err)

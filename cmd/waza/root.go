@@ -6,10 +6,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/microsoft/waza/cmd/waza/dev"
 	"github.com/microsoft/waza/cmd/waza/tokens"
+	"github.com/microsoft/waza/internal/executionisolation"
+	"github.com/microsoft/waza/internal/manifestaggregate"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	versionpkg "github.com/microsoft/waza/internal/version"
 	"github.com/spf13/cobra"
@@ -169,12 +172,34 @@ func commandOutcome(err error, code int, entered bool) string {
 	return usagetelemetry.CommandRuntimeError
 }
 
+// commandErrorCode classifies a command failure only by its exact command and
+// an errors.Is sentinel; every other failure stays unclassified.
+func commandErrorCode(command string, err error, entered bool) usagetelemetry.ErrorCode {
+	if err == nil || !entered || errors.Is(err, context.Canceled) {
+		return usagetelemetry.NoErrorCode
+	}
+	switch {
+	case command == "aggregate" && errors.Is(err, manifestaggregate.ErrInvalid):
+		return usagetelemetry.ErrorAggregateInvalidInput
+	case command == "isolation preflight" && errors.Is(err, executionisolation.ErrInvalid):
+		return usagetelemetry.ErrorIsolationInvalidInput
+	}
+	return usagetelemetry.NoErrorCode
+}
+
+// updateCheckExemptCommands lists commands whose subtree never starts the
+// automatic update check.
+var updateCheckExemptCommands = []string{
+	"update", "telemetry", "preflight", "compare-plan", "compare-assurance-plan",
+	"compare-collect", "assure", "runner", "interop", "aggregate", "replay",
+}
+
 func shouldRunUpdateCheck(cmd *cobra.Command, noUpdateCheck bool) bool {
 	if noUpdateCheck || os.Getenv("WAZA_NO_UPDATE_CHECK") != "" {
 		return false
 	}
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Name() == "update" || c.Name() == "telemetry" || c.Name() == "preflight" || c.Name() == "compare-plan" || c.Name() == "compare-assurance-plan" || c.Name() == "compare-collect" || c.Name() == "assure" || c.Name() == "runner" || c.Name() == "interop" || c.Name() == "aggregate" {
+		if slices.Contains(updateCheckExemptCommands, c.Name()) {
 			return false
 		}
 	}

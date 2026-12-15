@@ -477,7 +477,7 @@ func TestKeylessGenerateOIDCContextError(t *testing.T) {
 					calls++
 					require.NoError(t, req.Context().Err())
 					require.Equal(t, "Bearer "+secret, req.Header.Get("Authorization"))
-					if want == context.Canceled {
+					if errors.Is(want, context.Canceled) {
 						cancel()
 					}
 					<-req.Context().Done()
@@ -868,8 +868,12 @@ func TestKeylessSignerCanceledQueuedCall(t *testing.T) {
 		require.ErrorIs(t, err, ErrSignerUnavailable)
 	case <-time.After(2 * time.Second):
 		cancelFirst()
-		<-firstDone
-		<-queuedDone
+		if err := <-firstDone; err != nil {
+			t.Logf("active signer cleanup returned an error: %v", err)
+		}
+		if err := <-queuedDone; err != nil {
+			t.Logf("queued signer cleanup returned an error: %v", err)
+		}
 		t.Fatal("canceled caller remained queued behind the active signer")
 	}
 	close(release)

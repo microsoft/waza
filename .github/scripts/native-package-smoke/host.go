@@ -101,12 +101,12 @@ func verifyBinary(path string, p platform, sourceSHA string) error {
 	return nil
 }
 
-func objectTarget(path string) (string, string, error) {
+func objectTarget(path string) (goos, arch string, resultErr error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", "", err
 	}
-	defer f.Close()
+	defer closeResource(f, &resultErr)
 	magic := make([]byte, 4)
 	if _, err := io.ReadFull(f, magic); err != nil {
 		return "", "", fmt.Errorf("%s: read header: %w", path, err)

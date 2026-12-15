@@ -62,7 +62,10 @@ logs/
 
 # Secrets (never commit)
 .env
-.env.local
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 *.pem
 # Public verification key for the provenance Lab e2e fixture (not a secret).
 !web/e2e/fixtures/provenance/signing.pub.pem
@@ -113,6 +116,9 @@ actionlint
 # Web UI build artifacts (hashed bundles only; stub index.html is tracked)
 web/dist/assets/
 
+# Cracktro talk engine installed by skills/waza-talk/scripts/install-cracktro.mjs
+.agents/skills/cracktro/
+
 # Playwright test artifacts
 web/playwright-report/
 web/test-results/
@@ -128,3 +134,4 @@ docs/research/
 .squad/.cache/
 .squad-workstream
 .impeccable/
+.squad/backend/

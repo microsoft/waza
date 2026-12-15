@@ -69,13 +69,13 @@ func (inv *Inventory) Fprint(w io.Writer) {
 		if item.Entry.IsDir {
 			relPath += string(filepath.Separator)
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s%s\n", indicator, relPath, item.Entry.Label, suffix) //nolint:errcheck
+		fmt.Fprintf(tw, "  %s\t%s\t%s%s\n", indicator, relPath, item.Entry.Label, suffix) //nolint:errcheck // tabwriter buffers into bytes.Buffer, which cannot fail
 	}
-	tw.Flush() //nolint:errcheck
+	tw.Flush() //nolint:errcheck // flushes into bytes.Buffer, which cannot fail
 	result := buf.String()
 	result = strings.ReplaceAll(result, "{exist}", "✅")
 	result = strings.ReplaceAll(result, "{new}", "➕")
-	fmt.Fprint(w, result) //nolint:errcheck
+	fmt.Fprint(w, result) //nolint:errcheck // Fprint is a display helper with no error result for callers to act on
 }
 
 // FileWriter creates files and directories that don't exist, skipping

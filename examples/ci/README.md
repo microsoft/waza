@@ -69,7 +69,7 @@ jobs:
     strategy:
       matrix:
         model:
-          - claude-sonnet-4-20250514
+          - auto
           - gpt-4o
           - claude-opus-4-20250514
     runs-on: ubuntu-latest
@@ -78,7 +78,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: '1.27'
       - name: Build waza
         run: go build -o waza ./cmd/waza
       - name: Run eval

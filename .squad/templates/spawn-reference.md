@@ -30,6 +30,8 @@ When `create_session` is available, spawn commit-producing agents as **sub-sessi
 - **`kickoff.prompt`**: The full agent prompt (same as task prompt below)
 - **`kickoff.mode`**: `"autopilot"` (agents work autonomously)
 - **`kickoff.model`**: `"{resolved_model}"`
+- Forward reasoning/context values only when the App schema exposes supported
+  kickoff parameters; otherwise report the host limitation.
 
 **Constraints:**
 - **Max depth:** 1 — no sub-sub-sessions. If an agent needs to delegate, it uses `task` tool.
@@ -45,8 +47,7 @@ create_session({
   kickoff: {
     prompt: "{full agent prompt — see template below}",
     mode: "autopilot",
-    model: "{resolved_model}",
-    reasoning_effort: "{resolved_effort}"
+    model: "{resolved_model}"
   }
 })
 ```
@@ -64,19 +65,27 @@ Standard spawn via `task` tool — used in CLI, or as fallback when `create_sess
 - **`description`**: `"{Name}: {brief task summary}"` (e.g., `"Runtime Engineer: Design REST API endpoints"`, `"Experience Engineer: Build login form"`) — this is what appears in the UI, so it MUST carry the agent's name and what they're doing
 - **`prompt`**: The full agent prompt (see below)
 
-**⚡ Inline the charter.** Before spawning, read the agent's `charter.md` (resolve from team root: `{team_root}/.squad/agents/{name}/charter.md`) and paste its contents directly into the spawn prompt. This eliminates a tool call from the agent's critical path. The agent still reads its own `history.md` and `decisions.md`.
+**Inline only task-relevant context.** Lightweight work may use a compact role
+summary. Standard work may inline the relevant charter span; do not load every
+charter. Read an agent's history or the shared ledger only when a named historical
+fact is needed for the task.
 
 **Background spawn (the default):** Use the template below with `mode: "background"`.
 
 **Sync spawn (when required):** Use the template below and omit the `mode` parameter (sync is default).
 
-> **VS Code equivalent:** Use `runSubagent` with the prompt content below. Drop `agent_type`, `mode`, `model`, and `description` parameters. Multiple subagents in one turn run concurrently. Sync is the default on VS Code.
+> **VS Code equivalent:** Use `runSubagent` with the prompt below. Drop CLI-only
+`agent_type`, `mode`, `model`, `reasoning_effort`, `context_tier`, and
+`description`; report the host's missing native preference control. Sync is
+the default.
 
 **Template for any agent** (substitute `{Name}`, `{Role}`, `{name}`, and inline the charter):
 
 ```
 agent_type: "general-purpose"
 model: "{resolved_model}"
+reasoning_effort: "{resolved_reasoning_effort}" # if set
+context_tier: "{resolved_context_tier}" # if set
 mode: "background"
 name: "{name}"
 description: "{emoji} {Name}: {brief task summary}"
@@ -92,18 +101,6 @@ prompt: |
 
   Use the literal CURRENT_DATETIME value from your prompt for dated file content:
   `<literal CURRENT_DATETIME value from your prompt>`. Substitute the actual CURRENT_DATETIME value; never write placeholder text.
-
-  PERSONAL_AGENT: {true|false}  # Whether this is a personal agent
-  GHOST_PROTOCOL: {true|false}  # Whether ghost protocol applies
-
-  {If PERSONAL_AGENT is true, append Ghost Protocol rules:}
-  ## Ghost Protocol
-  You are a personal agent operating in a project context. You MUST follow these rules:
-  - Read-only project state: Do NOT write to project's .squad/ directory
-  - No project ownership: You advise; project agents execute
-  - Transparent origin: Tag all logs with [personal:{name}]
-  - Consult mode: Provide recommendations, not direct changes
-  {end Ghost Protocol block}
 
   WORKTREE_PATH: {worktree_path}
   WORKTREE_MODE: {true|false}
@@ -123,6 +120,11 @@ prompt: |
   whenever they are available:
   - `squad_state_read` / `squad_state_list` for decisions, history, logs, and inbox entries
   - `squad_state_write` / `squad_state_append` for durable updates
+  - `squad_state_create_if_absent` when exactly one canonical artifact must exist
+    (retrospectives, session logs, claim markers). It creates the key atomically
+    only when absent and never overwrites; on `error: "conflict"` another agent
+    already won, and on `error: "uncertainty"` the outcome is unknown — do not
+    assume success and do not overwrite in either case.
   - `squad_state_delete` after Scribe merges inbox entries
   - `squad_state_health` when diagnosing backend availability
   - `squad_decide` for team-relevant decisions
@@ -132,10 +134,9 @@ prompt: |
   note refs, or write mutable `.squad/` state files by hand. Static config (charters,
   team.md, routing.md, skills) remains on disk and may be read with normal file tools.
 
-  Read `agents/{name}/history.md` with `squad_state_read` when state tools are available; otherwise fall back to `.squad/agents/{name}/history.md`.
-  Read `decisions.md` with `squad_state_read` when state tools are available; otherwise fall back to `.squad/decisions.md`.
-  If .squad/identity/wisdom.md exists, read it before starting work.
-  If .squad/identity/now.md exists, read it at spawn time.
+  Load `agents/{name}/history.md`, `decisions.md`, or identity files only when
+  the coordinator identifies a concrete task-relevant fact in them. Prefer state
+  tools for non-local reads; ordinary work does not require these files.
   Check project skill directories (.squad/skills/, .github/skills/, .copilot/skills/, .claude/skills/, .agents/skills/) for any SKILL.md the coordinator attached to your prompt.
   Read any relevant SKILL.md files before working.
 
@@ -167,11 +168,9 @@ prompt: |
   ⚠️ POST-WORK BUDGET: Spend at most 20 tool calls on post-work steps below.
   If you are running low on context or have used 60+ tool calls on primary work,
   skip post-work entirely -- Scribe handles it independently.
-  1. APPEND learnings with `squad_state_append` to `agents/{name}/history.md`.
-     Include architecture decisions, patterns, user preferences, and key file paths.
-     Use `<literal CURRENT_DATETIME value from your prompt>` as the entry timestamp.
-     Substitute the actual CURRENT_DATETIME value; do not write placeholder text.
-  2. If you made a team-relevant decision, call `squad_decide`. If that tool is
+  1. Do not append routine history or logs. If a recurring/systemic lesson needs
+     preservation, state that recommendation explicitly.
+  2. If you made a team-relevant decision, use `memory.write` or `squad_decide`. If that tool is
      unavailable, use `squad_state_write` to `decisions/inbox/{name}-{brief-slug}.md`.
   3. If state tools are unavailable, skip post-work state persistence and report the
      backend/tool availability problem in your final summary.

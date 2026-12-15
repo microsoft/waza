@@ -78,7 +78,8 @@ func runMain(diagnostics io.Writer, args []string) int {
 	// Cobra returns a nil error without running anything for --help and for
 	// parent commands that only print help; those are not usage.
 	if collectableCommand(cmd) && (entered || err != nil) {
-		usagetelemetry.RecordCommand(commandName(cmd), commandOutcome(err, code, entered), time.Since(started))
+		usagetelemetry.RecordCommandError(commandName(cmd), commandOutcome(err, code, entered), time.Since(started),
+			commandErrorCode(commandName(cmd), err, entered))
 	}
 	usagetelemetry.Shutdown(usagetelemetry.ShutdownTimeout)
 	return code
@@ -101,7 +102,7 @@ func reportExit(diagnostics io.Writer, err error) int {
 	code := ExitError
 	var testFailureErr *TestFailureError
 	_, benchmarkError := errors.AsType[*BenchmarkError](err)
-	if !benchmarkError && errors.As(err, &testFailureErr) {
+	if completedBenchmarkContinues(err) && !benchmarkError && errors.As(err, &testFailureErr) {
 		code = ExitTestFailed
 	}
 	_, _ = fmt.Fprintln(diagnostics, err)

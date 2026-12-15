@@ -15,6 +15,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Per-call hooks permit deterministic admission/publication race tests without
+// mutable package globals or interference between concurrent writers.
+type privateWriterHooks struct {
+	beforeAdmission   func()
+	beforePublication func()
+	afterPublication  func()
+	closeDirectory    func(*os.File) error
+	unlink            func(int, string, int) error
+	write             func(*os.File, []byte) (int, error)
+	residualOps       *privateResidualOps
+}
+
+type privateResidualOps struct {
+	openat func(int, string, int, uint32) (int, error)
+	stat   func(*os.File) (os.FileInfo, error)
+	read   func(*os.File, int64) ([]byte, error)
+	close  func(*os.File) error
+}
+
 func writePrivateSnapshotWithHooks(root string, data []byte, hooks privateWriterHooks) (publishedPath string, err error) {
 	if root == "" {
 		return "", errors.New("snapshot: a private evidence directory is required")

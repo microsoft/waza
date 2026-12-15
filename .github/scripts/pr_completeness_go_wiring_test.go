@@ -13,10 +13,12 @@ import (
 
 var goReceiptSteps = map[string][]string{
 	"lint":                 {"checkout", "lint_controls", "workflow_controls", "lint"},
-	"linux":                {"checkout", "verify_modules", "download", "node", "guard", "inventory", "web_build", "format", "vet", "ci_tests", "no_launch", "binary", "integration"},
-	"windows":              {"checkout", "verify_modules", "download", "node", "guard", "vet", "ci_tests", "shell_controls", "no_launch", "binary", "integration"},
-	"native":               {"checkout", "discovery_controls", "guard", "native_tests", "coverage"},
-	"linux-remaining":      {"checkout", "verify_modules", "download", "guard", "web_dependencies", "discovery_controls", "remaining_tests", "coverage_sources", "no_launch", "coverage", "observation"},
+	"linux":                {"checkout", "verify_modules", "download", "node", "guard", "inventory", "shard_controls", "web_build", "format", "vet", "no_launch", "binary", "integration"},
+	"windows":              {"checkout", "verify_modules", "download", "node", "guard", "web_build", "vet", "shell_controls", "no_launch", "binary", "integration"},
+	"native":               {"checkout", "guard", "native_tests", "coverage"},
+	"windows-shard":        {"checkout", "download", "guard", "web_build", "windows_tests", "no_launch", "coverage", "observation"},
+	"windows-gate":         {"requirements", "checkout", "download", "inventory", "coverage"},
+	"linux-remaining":      {"checkout", "verify_modules", "download", "guard", "web_dependencies", "remaining_tests", "coverage_sources", "no_launch", "coverage", "observation"},
 	"linux-coverage-merge": {"requirements", "checkout", "setup_go", "node", "sources", "download", "merge", "coverage"},
 	"linux-gate":           {"requirements", "checkout", "coverage", "inventory"},
 }
@@ -24,6 +26,9 @@ var goReceiptSteps = map[string][]string{
 func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...string) error {
 	ids := map[string]releaseStep{}
 	var receipt, upload *releaseStep
+	sourceCheckout := false
+	baselineHistory := false
+	lintContext := false
 	for i, step := range job.Steps {
 		if step.ID != "" {
 			if _, duplicate := ids[step.ID]; duplicate {
@@ -37,6 +42,27 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		if step.Name == "Upload PR completeness receipt" {
 			upload = &job.Steps[i]
 		}
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			sourceCheckout = step.With["fetch-depth"] == receiptCheckoutDepth(label)
+		}
+		if step.Name == "Prepare complexity guard history" &&
+			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" &&
+			strings.Contains(step.Run, `test -n "$WAZA_COMPLEXITY_BASE"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "main:refs/remotes/origin/main"`) &&
+			strings.Contains(step.Run, `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`) {
+			baselineHistory = true
+		}
+		if step.Name == "Verify configuration and run golangci-lint" &&
+			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" {
+			lintContext = true
+		}
+	}
+	if label == "lint" {
+		if !sourceCheckout || !baselineHistory || !lintContext {
+			return fmt.Errorf("%s must fetch full history and pass the authoritative complexity guard base", label)
+		}
+	} else if !sourceCheckout {
+		return fmt.Errorf("%s must fetch both merge parents", label)
 	}
 	for _, contract := range contracts {
 		for _, id := range goReceiptSteps[contract] {
@@ -64,19 +90,27 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		upload.With["if-no-files-found"] != "error" {
 		return fmt.Errorf("%s must upload its exact receipt", label)
 	}
+	return checkGoReceiptStepInspection(receipt.Run, label, unit)
+}
+
+func checkGoReceiptStepInspection(run, label, unit string) error {
+	check := `pr-completeness.cjs check-steps \` + "\n" + `  "$receipt_dir/plan.json" go "` + unit + `"`
+	if !strings.Contains(run, check) ||
+		strings.Index(run, "pr-completeness.cjs check-steps") >= strings.Index(run, "pr-completeness.cjs receipt") {
+		return fmt.Errorf("%s must inspect required step outcomes before capturing its receipt", label)
+	}
 	return nil
 }
 
-func checkGoCompletenessWiring(goCI, native, remaining []byte) error {
-	var workflow, shards, remainingShards releaseWorkflow
-	if err := yaml.Unmarshal(goCI, &workflow); err != nil {
-		return err
-	}
-	if err := yaml.Unmarshal(native, &shards); err != nil {
-		return err
-	}
-	if err := yaml.Unmarshal(remaining, &remainingShards); err != nil {
-		return err
+func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
+	var workflow, shards, remainingShards, windowsShards releaseWorkflow
+	for _, document := range []struct {
+		source []byte
+		target *releaseWorkflow
+	}{{goCI, &workflow}, {native, &shards}, {remaining, &remainingShards}, {windows, &windowsShards}} {
+		if err := yaml.Unmarshal(document.source, document.target); err != nil {
+			return err
+		}
 	}
 	pr := "github.event_name == 'pull_request'"
 	matrixUnit := "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}"
@@ -90,16 +124,18 @@ func checkGoCompletenessWiring(goCI, native, remaining []byte) error {
 		checkGoReceiptJob(shards.Jobs["native"], "native", "inputs.pr_completeness", "native-${{ matrix.shard }}", "native"),
 		checkGoReceiptJob(remainingShards.Jobs["remaining"], "linux-remaining", "inputs.pr_completeness",
 			"linux-remaining-${{ matrix.shard }}", "linux-remaining"),
+		checkGoReceiptJob(windowsShards.Jobs["windows-shard"], "windows-shard", "inputs.pr_completeness",
+			"windows-${{ matrix.shard }}", "windows-shard"),
+		checkGoReceiptJob(jobs["windows-gate"], "windows-gate", pr, "windows-gate", "windows-gate"),
 	} {
 		if check != nil {
 			return check
 		}
 	}
-	if jobs["native-test-shards"].With["pr_completeness"] != "${{ github.event_name == 'pull_request' }}" {
-		return fmt.Errorf("native shards must capture receipts for pull requests")
-	}
-	if jobs["linux-remaining-shards"].With["pr_completeness"] != "${{ github.event_name == 'pull_request' }}" {
-		return fmt.Errorf("remaining Linux shards must capture receipts for pull requests")
+	for _, caller := range []string{"native-test-shards", "linux-remaining-shards", "windows-test-shards"} {
+		if jobs[caller].With["pr_completeness"] != "${{ github.event_name == 'pull_request' }}" {
+			return fmt.Errorf("%s must capture receipts for pull requests", caller)
+		}
 	}
 	if jobs["pr-scope"].If != pr+" && "+goValidationIf || jobs["pr-scope"].Uses != "./.github/workflows/pr-completeness-plan.yml" {
 		return fmt.Errorf("pull requests must determine a source-bound plan")
@@ -117,7 +153,8 @@ func checkGoCompletenessWiring(goCI, native, remaining []byte) error {
 		}
 	}
 	completeness := jobs["completeness"]
-	required := []string{"pr-scope", "lint", "build-and-test", "build-and-test-windows", "native-test-shards", "linux-gate"}
+	required := []string{"pr-scope", "lint", "build-and-test", "build-and-test-windows", "windows-test-shards", "windows-gate",
+		"native-test-shards", "linux-remaining-shards", "linux-coverage-merge", "linux-gate"}
 	for job := range callers {
 		required = append(required, job)
 	}
@@ -144,17 +181,30 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		return string(normalizeWorkflowLineEndings(source))
 	}
 	goCI, native, remaining := read("go-ci.yml"), read("go-native-shards.yml"), read("go-remaining-shards.yml")
-	if err := checkGoCompletenessWiring([]byte(goCI), []byte(native), []byte(remaining)); err != nil {
+	windows := read("go-windows-shards.yml")
+	if err := checkGoCompletenessWiring([]byte(goCI), []byte(native), []byte(remaining), []byte(windows)); err != nil {
 		t.Fatal(err)
 	}
 	for _, mutation := range []struct {
-		native, remaining bool
-		old, replacement  string
+		native, remaining, windows bool
+		old, replacement           string
 	}{
 		{old: "        id: lint_controls\n"},
+		{old: "          fetch-depth: 0\n\n      - name: Prepare complexity guard history", replacement: "          fetch-depth: 2\n\n      - name: Prepare complexity guard history"},
+		{old: "      - name: Prepare complexity guard history\n"},
+		{old: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}"},
+		{old: `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`},
+		{old: `git fetch --no-tags origin "main:refs/remotes/origin/main"`},
+		{old: `test -n "$WAZA_COMPLEXITY_BASE"`},
+		{old: "          fetch-depth: 2", replacement: "          fetch-depth: 0"},
 		{old: "        id: integration\n"},
 		{old: "        id: requirements\n"},
-		{native: true, old: "        id: discovery_controls\n"},
+		{native: true, old: "        id: native_tests\n"},
+		{windows: true, old: "        id: windows_tests\n"},
+		{windows: true, old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
+		{old: "        id: shard_controls\n"},
+		{old: "      native-test-shards, linux-remaining-shards,", replacement: "      native-test-shards,"},
+		{old: "build-and-test-windows, windows-test-shards, windows-gate,", replacement: "build-and-test-windows,"},
 		{native: true, old: "        if: always() && inputs.pr_completeness\n", replacement: "        if: inputs.pr_completeness\n"},
 		{old: "if: always() && github.event_name == 'pull_request'\n        id: receipt", replacement: "if: github.event_name == 'pull_request'\n        id: receipt"},
 		{old: "      pr_completeness: ${{ github.event_name == 'pull_request' }}", replacement: "      pr_completeness: false"},
@@ -168,26 +218,31 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{remaining: true, old: "        id: remaining_tests\n"},
 		{old: "    uses: ./.github/workflows/docker-ci.yml\n    with:\n      pr_completeness_plan: ${{ needs.pr-scope.outputs.plan_artifact }}", replacement: "    uses: ./.github/workflows/docker-ci.yml"},
 		{old: `"$receipt_dir/plan.json" go "lint"`, replacement: `"$receipt_dir/plan.json" go "linux"`},
+		{old: "pr-completeness.cjs check-steps", replacement: "true # receipt step outcomes not inspected"},
 	} {
 		source := &goCI
 		if mutation.native {
 			source = &native
 		} else if mutation.remaining {
 			source = &remaining
+		} else if mutation.windows {
+			source = &windows
 		}
 		mutated := strings.Replace(*source, mutation.old, mutation.replacement, 1)
 		if mutated == *source {
 			t.Fatalf("mutation did not change workflow: %q", mutation.old)
 		}
-		g, n, r := goCI, native, remaining
+		g, n, r, w := goCI, native, remaining, windows
 		if mutation.native {
 			n = mutated
 		} else if mutation.remaining {
 			r = mutated
+		} else if mutation.windows {
+			w = mutated
 		} else {
 			g = mutated
 		}
-		if checkGoCompletenessWiring([]byte(g), []byte(n), []byte(r)) == nil {
+		if checkGoCompletenessWiring([]byte(g), []byte(n), []byte(r), []byte(w)) == nil {
 			t.Fatalf("mutation was admitted: %q", mutation.old)
 		}
 	}

@@ -216,9 +216,9 @@ func runCheckForSkills(cmd *cobra.Command, wsCtx *workspace.WorkspaceContext, fo
 	for i, si := range wsCtx.Skills {
 		if format == "text" && len(wsCtx.Skills) > 1 {
 			if i > 0 {
-				fmt.Fprintln(w) //nolint:errcheck
+				fmt.Fprintln(w) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 			}
-			fmt.Fprintf(w, "\n=== %s ===\n", si.Name) //nolint:errcheck
+			fmt.Fprintf(w, "\n=== %s ===\n", si.Name) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		}
 
 		report, err := checkReadiness(si.Dir, wsCtx)
@@ -274,12 +274,12 @@ func printCheckSummaryTable(w interface{ Write([]byte) (int, error) }, reports [
 	const colEval = 4
 	totalWidth := nameWidth + colCompliance + colTokens + colSpec + colLinks + colSchema + colEval + 12 // 12 = 6 gaps × 2 spaces
 
-	fmt.Fprintf(w, "\n")                                      //nolint:errcheck
-	fmt.Fprintf(w, "%s\n", strings.Repeat("═", totalWidth))   //nolint:errcheck
-	fmt.Fprintf(w, " CHECK SUMMARY\n")                        //nolint:errcheck
-	fmt.Fprintf(w, "%s\n\n", strings.Repeat("═", totalWidth)) //nolint:errcheck
+	fmt.Fprintf(w, "\n")                                      //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintf(w, "%s\n", strings.Repeat("═", totalWidth))   //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintf(w, " CHECK SUMMARY\n")                        //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintf(w, "%s\n\n", strings.Repeat("═", totalWidth)) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
-	fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s  %s\n", //nolint:errcheck
+	fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s  %s\n", //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		padRight("Skill", nameWidth),
 		padRight("Compliance", colCompliance),
 		padRight("Tokens", colTokens),
@@ -287,7 +287,7 @@ func printCheckSummaryTable(w interface{ Write([]byte) (int, error) }, reports [
 		padRight("Links", colLinks),
 		padRight("Schema", colSchema),
 		"Eval")
-	fmt.Fprintf(w, "%s\n", strings.Repeat("─", totalWidth)) //nolint:errcheck
+	fmt.Fprintf(w, "%s\n", strings.Repeat("─", totalWidth)) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
 	for _, r := range reports {
 		name := r.skillName
@@ -326,7 +326,7 @@ func printCheckSummaryTable(w interface{ Write([]byte) (int, error) }, reports [
 			evalStatus = "⚠️"
 		}
 		tokenStr := fmt.Sprintf("%s %d/%d", tokenStatus, r.tokenCount, r.tokenLimit)
-		fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s  %s\n", //nolint:errcheck
+		fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s  %s\n", //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 			padRight(name, nameWidth),
 			padRight(string(r.complianceLevel), colCompliance),
 			padRight(tokenStr, colTokens),
@@ -335,7 +335,7 @@ func printCheckSummaryTable(w interface{ Write([]byte) (int, error) }, reports [
 			padRight(schemaStatus, colSchema),
 			evalStatus)
 	}
-	fmt.Fprintf(w, "\n") //nolint:errcheck
+	fmt.Fprintf(w, "\n") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 }
 
 // truncateName shortens a name so that its terminal display width is at most
@@ -708,7 +708,7 @@ type writer = interface{ Write([]byte) (int, error) }
 
 // writeSection prints a section header: "emoji Title: summary\n".
 //
-//nolint:errcheck
+//nolint:errcheck // helper renders to a best-effort CLI stream; a failed write is not actionable by callers
 func writeSection(w writer, emoji, title, summary string) {
 	if summary != "" {
 		fmt.Fprintf(w, "%s %s: %s\n", emoji, title, summary)
@@ -719,7 +719,7 @@ func writeSection(w writer, emoji, title, summary string) {
 
 // writeStatus prints a status line: "   icon  message\n".
 //
-//nolint:errcheck
+//nolint:errcheck // helper renders to a best-effort CLI stream; a failed write is not actionable by callers
 func writeStatus(w writer, icon, message string) {
 	fmt.Fprintf(w, "   %s  %s\n", icon, message)
 }
@@ -740,7 +740,7 @@ func statusIcon(state string) string {
 
 // writeCheckItems renders a list of CheckResult items using the shared format.
 //
-//nolint:errcheck
+//nolint:errcheck // helper renders to a best-effort CLI stream; a failed write is not actionable by callers
 func writeCheckItems(w writer, results []*checks.CheckResult, showPassed bool) {
 	for _, r := range results {
 		icon := "✅"

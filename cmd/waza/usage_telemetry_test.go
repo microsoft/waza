@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/microsoft/waza/internal/executionisolation"
+	"github.com/microsoft/waza/internal/manifestaggregate"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -240,6 +244,84 @@ func TestUsageTelemetry_ManagementCommandsAreLocalOnly(t *testing.T) {
 	assert.NotContains(t, string(data), "installationId")
 	invokeCLI(t, "--no-update-check", "run", "missing.yaml")
 	assert.Empty(t, collector.take())
+}
+
+func TestUsageTelemetry_CommandErrorCodeUsesOnlyTypedSentinels(t *testing.T) {
+	aggregate := fmt.Errorf("%w: C:\\secret", manifestaggregate.ErrInvalid)
+	isolation := fmt.Errorf("wrapped: %w", executionisolation.ErrInvalid)
+	assert.Equal(t, usagetelemetry.ErrorAggregateInvalidInput, commandErrorCode("aggregate", aggregate, true))
+	assert.Equal(t, usagetelemetry.ErrorIsolationInvalidInput, commandErrorCode("isolation preflight", isolation, true))
+	for name, tc := range map[string]struct {
+		command string
+		err     error
+		entered bool
+	}{
+		"success":           {"aggregate", nil, true},
+		"not entered":       {"aggregate", aggregate, false},
+		"canceled":          {"aggregate", errors.Join(aggregate, context.Canceled), true},
+		"other command":     {"run", aggregate, true},
+		"crossed sentinel":  {"aggregate", isolation, true},
+		"text not sentinel": {"aggregate", errors.New(manifestaggregate.ErrInvalid.Error()), true},
+		"isolation untyped": {"isolation preflight", assert.AnError, true},
+	} {
+		assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode(tc.command, tc.err, tc.entered), name)
+	}
+}
+
+// With the inert gate overridden, a typed aggregate failure is sent as schema
+// 1.2 without changing the command's output or exit status.
+func TestUsageTelemetry_ClassifiedCommandErrorKeepsOutputAndExit(t *testing.T) {
+	isolateUsageTelemetry(t)
+	collector := newUsageCollector(t)
+	args := []string{"--no-update-check", "aggregate", "--store", filepath.Join(t.TempDir(), "secret-store"), "secret-digest"}
+	off := invokeCLI(t, args...)
+	t.Cleanup(usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false))
+	t.Cleanup(usagetelemetry.OverrideErrorCollectionForTesting(true))
+	on := invokeCLI(t, args...)
+
+	assert.Equal(t, off, on)
+	assert.Equal(t, ExitError, on.code)
+	events := collector.take()
+	require.Len(t, events, 1)
+	assert.Equal(t, "1.2", events[0]["schema_version"])
+	assert.Equal(t, "aggregate", events[0]["command"])
+	assert.Equal(t, "runtime_error", events[0]["outcome"])
+	assert.Equal(t, "aggregate_invalid_input", events[0]["error_code"])
+	assert.Equal(t, "input", events[0]["error_stage"])
+	body, err := json.Marshal(events[0])
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), "secret")
+}
+
+// With the shipped error gate, classification appears only on a typed failure
+// that usage telemetry would already send: never on success, and nothing at
+// all when the user opts out.
+func TestUsageTelemetry_ShippedErrorFieldsOnlyOnConsentedFailure(t *testing.T) {
+	isolateUsageTelemetry(t)
+	collector := newUsageCollector(t)
+	passing := createTestSpec(t, "mock")
+	failing := []string{"--no-update-check", "aggregate", "--store", filepath.Join(t.TempDir(), "store"), "digest"}
+	t.Cleanup(usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false))
+
+	invokeCLI(t, append([]string{"--no-telemetry"}, failing...)...)
+	assert.Empty(t, collector.take(), "opt-out sends nothing, including error fields")
+	t.Setenv(usagetelemetry.OptOutEnv, "")
+
+	invokeCLI(t, "--no-update-check", "run", passing)
+	success := collector.take()
+	require.NotEmpty(t, success)
+	for _, event := range success {
+		assert.Equal(t, "1.0", event["schema_version"])
+		for _, field := range []string{"taxonomy_version", "error_code", "error_stage"} {
+			assert.NotContains(t, event, field)
+		}
+	}
+
+	invokeCLI(t, failing...)
+	failed := collector.take()
+	require.Len(t, failed, 1)
+	assert.Equal(t, "1.2", failed[0]["schema_version"])
+	assert.Equal(t, "aggregate_invalid_input", failed[0]["error_code"])
 }
 
 func TestUsageTelemetry_CommandOutcome(t *testing.T) {

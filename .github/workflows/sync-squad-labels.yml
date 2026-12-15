@@ -1,10 +1,7 @@
 name: Sync Squad Labels
 
+# Disabled: Squad automation is retired pending removal. Only workflow_dispatch remains; do not dispatch it. Without its original event payload a job may skip, fail, or still perform its label, comment or publishing writes.
 on:
-  push:
-    paths:
-      - '.squad/team.md'
-      - '.ai-team/team.md'
   workflow_dispatch:
 
 permissions:
@@ -14,6 +11,7 @@ permissions:
 jobs:
   sync-labels:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -59,13 +57,9 @@ jobs:
 
             core.info(`Found ${members.length} squad members: ${members.map(m => m.name).join(', ')}`);
 
-            // Check if @copilot is on the team
-            const hasCopilot = content.includes('🤖 Coding Agent');
-
             // Define label color palette for squad labels
             const SQUAD_COLOR = '9B8FCC';
             const MEMBER_COLOR = '9B8FCC';
-            const COPILOT_COLOR = '10b981';
 
             // Define go: and release: labels (static)
             const GO_LABELS = [
@@ -115,15 +109,6 @@ jobs:
                 name: `squad:${slugify(member.name)}`,
                 color: MEMBER_COLOR,
                 description: `Assigned to ${member.name} (${member.role})`
-              });
-            }
-
-            // Add @copilot label if coding agent is on the team
-            if (hasCopilot) {
-              labels.push({
-                name: 'squad:copilot',
-                color: COPILOT_COLOR,
-                description: 'Assigned to @copilot (Coding Agent) for autonomous work'
               });
             }
 

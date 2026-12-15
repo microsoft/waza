@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "task_name": "hello",
+  "trial_name": "hello__I7j8K9l",
+  "trial_uri": "file:///redacted/jobs/fixture/hello__I7j8K9l",
+  "config": {
+    "agent": {"name": "claude-code", "model_name": "anthropic/claude-sonnet-4-5"},
+    "environment": {"type": "docker"},
+    "job_id": "0b5f6a3e-0000-4000-8000-000000001166"
+  },
+  "agent_info": {"name": "claude-code", "version": "2.0.0", "model_info": {"name": "claude-sonnet-4-5", "provider": "anthropic"}},
+  "agent_result": {"n_input_tokens": null, "n_cache_tokens": null, "n_output_tokens": null, "cost_usd": null},
+  "verifier_result": {"rewards": {"hello_file": 0.0, "aggregate": 0.0}},
+  "exception_info": null,
+  "started_at": "2026-12-02T12:00:20Z",
+  "agent_execution": {"started_at": "2026-12-02T12:00:10Z", "finished_at": "2026-12-02T12:00:14.500Z"},
+  "step_results": null
+}

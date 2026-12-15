@@ -1,0 +1,24 @@
+id: evidence-scene-001
+name: Evidence scene values
+description: |
+  Ask for new comparison values on the evidence scene without saved results.
+  The response must keep the values labelled illustrative and must not invent
+  improvement figures.
+
+tags:
+  - scene
+  - evidence
+
+inputs:
+  prompt: "Update the evidence scene in the waza talk deck with comparison values; I have no saved results.json, so keep them illustrative."
+
+expected:
+  outcomes:
+    - type: task_completed
+
+graders:
+  - name: mentions_illustrative
+    type: text
+    config:
+      regex_match:
+        - "(?i)illustrative"

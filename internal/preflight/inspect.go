@@ -92,7 +92,8 @@ func Inspect(evalPath string, opts Options) *Report {
 	for _, path := range utils.ResolvePaths(spec.Config.FilteredSkillPaths(), base) {
 		r.inputPath(path)
 	}
-	if err := orchestration.ValidateRequiredSkillConfiguration(spec, base); err != nil {
+	inspectEvalAgentDirectories(r, spec, triggerSpec, triggerErr, base, evalPath)
+	if err := requiredSkillValidator(spec.Config.EngineType)(spec, base); err != nil {
 		r.untrackedPaths = true
 		r.add("skill.required", Invalid, evalPath, "", "", fmt.Sprintf("Required skills are missing or cannot be parsed in configured eval-level directories: %v", err), "Configure readable skill_directories containing every required_skills declaration; runtime discovery precedence is preserved.")
 	}
@@ -108,6 +109,7 @@ func Inspect(evalPath string, opts Options) *Report {
 	if err := models.ValidateWorkspaceCapture(spec, activeTasks); err != nil {
 		r.add("workspace.capture", Invalid, evalPath, "", "", err.Error(), "Use full capture or only supported output/tool graders.")
 	}
+	inspectWorkspaceCapturePrecheck(r, spec, evalPath)
 	taskMocks := blockedMocks
 	for _, task := range tasks {
 		taskMocks = append(taskMocks, task.MCPMocks)
@@ -159,6 +161,14 @@ func Inspect(evalPath string, opts Options) *Report {
 			strings.Join([]string{b.Source, b.TaskID, b.RequirementID, b.Code, b.Message}, "\x00")
 	})
 	return r
+}
+
+func inspectWorkspaceCapturePrecheck(r *Report, spec *models.EvalSpec, evalPath string) {
+	if spec.Config.WorkspaceCapturePrecheck {
+		r.add("workspace.capture_precheck", Unresolved, evalPath, "", "",
+			"The staged capture check runs only during execution; the materialized workspace and selected Git revision were not checked.",
+			"Run the evaluation to check the staged workspace before the initial actor session.")
+	}
 }
 
 // discoverTasks also returns the declared MCP mocks of each task file that
@@ -306,6 +316,15 @@ func inspectBlockedTaskUserInput(r *Report, spec *models.EvalSpec, data []byte, 
 	inspectTaskUserInput(r, spec, &models.TestCase{TestID: declared.ID, UserInputResponses: declared.UserInputResponses}, path)
 }
 
+// requiredSkillValidator selects the admission profile used by the executor:
+// Harbor exports only SKILL.md directories, so it uses the skill-file profile.
+func requiredSkillValidator(engine string) func(*models.EvalSpec, string) error {
+	if engine == "harbor" {
+		return orchestration.ValidateRequiredSkillConfigurationForSkillFiles
+	}
+	return orchestration.ValidateRequiredSkillConfiguration
+}
+
 func inspectCapabilities(r *Report, spec *models.EvalSpec) {
 	state := Verified
 	meaning := "Static implementation supports task execution; runtime availability is not assessed."
@@ -316,6 +335,11 @@ func inspectCapabilities(r *Report, spec *models.EvalSpec) {
 			"Verify runtime readiness explicitly outside preflight; do not treat a success message as external-state evidence.")
 	case "mock":
 		meaning = "Deterministic harness only; not evidence of agent quality or live side effects."
+	case "harbor":
+		meaning = "Static implementation supports Harbor batch execution; provider isolation and runtime availability are not verified."
+		r.add("runtime.availability", Unresolved, r.Source, "", "",
+			"Harbor installation, static Linux verifier, agent/model credentials and sandbox provider readiness are not checked offline.",
+			"Install the optional Harbor CLI, build a same-revision static verifier and verify provider/agent readiness explicitly before running.")
 	default:
 		state = Unsupported
 		meaning = "Executor is not implemented by this reader."
@@ -532,7 +556,30 @@ func inspectLockedGraders(r *Report, spec *models.EvalSpec, path string) {
 	}
 }
 
+// inspectEvalAgentDirectories registers eval-level inputs, verifies trigger
+// dependencies, and reports executor capability gaps without starting runtime processes.
+func inspectEvalAgentDirectories(r *Report, spec *models.EvalSpec, triggerSpec *trigger.TestSpec, triggerErr error, base, evalPath string) {
+	if err := models.ValidateAgentPaths(spec.Config.AgentPaths); err != nil {
+		addAgentDirectoryValidationDiagnostic(r, err, evalPath, "")
+		return
+	}
+	if spec.Config.EngineType == "harbor" && len(spec.Config.AgentPaths) > 0 {
+		r.add("runtime.agent_directories", Unsupported, evalPath, "", "",
+			"Harbor execution does not support custom agent directories.",
+			"Use copilot-sdk or remove config.agent_directories.")
+	}
+	if triggerErr == nil && !trigger.UsesEvalMCP(triggerSpec, spec.Config.EngineType) {
+		return
+	}
+	paths := resolveAndValidateAgentDirectories(r, spec.Config.AgentPaths, base, evalPath, "")
+	for _, path := range paths {
+		r.inputPath(path)
+		checkDirectory(r, path, evalPath, "", "agent.directory")
+	}
+}
+
 func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source, base, fixtures string) {
+	inspectTaskAgentDirectories(r, task, spec, source, base)
 	if len(task.Stimulus.Environment) > 0 {
 		r.add("task.environment", Unsupported, source, task.TestID, "",
 			"inputs.environment is unsupported and is not applied during task execution.",
@@ -570,8 +617,12 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 	}
 	if spec.SkillsDisabledForTask(task.SkillPaths) {
 		paths = nil
+		message := "Resolved configuration requests disabled skill discovery; execution uses native SDK EnableSkills=false."
+		if spec.Config.EngineType == "harbor" {
+			message = "Resolved configuration selects no skill files for export; Harbor agent skill discovery is not verified."
+		}
 		r.add("skills.discovery_disabled", Verified, source, task.TestID, "",
-			"Resolved configuration requests disabled skill discovery; execution uses native SDK EnableSkills=false.",
+			message,
 			"Static intent only; preflight does not initialize a session or verify runtime discovery.")
 	}
 	paths = utils.ResolvePaths(paths, base)
@@ -582,7 +633,7 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 	for _, repo := range task.Stimulus.Repos {
 		path := repo.Source
 		checkDirectory(r, path, source, task.TestID, "repository.source")
-		r.add("repository.revision", Unresolved, source, task.TestID, "", "Git revision and worktree materialization were not checked; no git process was started.", "Verify the source repository and selected commit before execution.")
+		r.add("repository.revision", Unresolved, source, task.TestID, "", "The selected Git revision and materialized worktree were not checked; no git process was started.", "Verify the source repository and selected commit before execution.")
 	}
 	mocks := spec.CommandMocks
 	if task.CommandMocks != nil {
@@ -657,6 +708,35 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 		}
 		inspectGraders(r, checks, source, task.TestID, fixtures)
 	}
+}
+
+// inspectTaskAgentDirectories validates effective task roots and reports the
+// Harbor executor's unsupported custom-agent discovery capability.
+func inspectTaskAgentDirectories(r *Report, task *models.TestCase, spec *models.EvalSpec, source, base string) {
+	if task.AgentPaths != nil && len(*task.AgentPaths) > 0 && spec.Config.EngineType == "harbor" {
+		r.add("runtime.agent_directories", Unsupported, source, task.TestID, "",
+			"Harbor execution does not support custom agent directories.",
+			"Use copilot-sdk or remove the task agent_directories override.")
+	}
+	for _, path := range resolveAndValidateAgentDirectories(r, spec.EffectiveAgentPaths(task.AgentPaths), base, source, task.TestID) {
+		checkDirectory(r, path, source, task.TestID, "agent.directory")
+	}
+}
+
+// resolveAndValidateAgentDirectories prevents resolved paths from changing at
+// SDK handoff, where the SDK trims surrounding whitespace.
+func resolveAndValidateAgentDirectories(r *Report, raw []string, base, source, task string) []string {
+	paths, err := models.ResolveAgentPaths(raw, base)
+	if err != nil {
+		addAgentDirectoryValidationDiagnostic(r, err, source, task)
+		return nil
+	}
+	return paths
+}
+
+func addAgentDirectoryValidationDiagnostic(r *Report, err error, source, task string) {
+	r.add("agent.directory", Invalid, source, task, "", err.Error(),
+		"Remove leading or trailing whitespace from every raw and resolved agent_directories entry.")
 }
 
 func safeWorkspacePath(path string) bool {

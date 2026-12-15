@@ -1,10 +1,11 @@
 package dev
 
 import (
+	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/spf13/cobra"
 )
 
-const defaultCopilotModel = "claude-sonnet-4-20250514"
+const defaultCopilotModel = projectconfig.DefaultDevModel
 
 // NewCommand returns the `waza dev` sub-command tree.
 func NewCommand() *cobra.Command {

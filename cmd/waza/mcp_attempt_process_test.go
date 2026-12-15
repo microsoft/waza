@@ -46,9 +46,9 @@ func runMCPMockProcess(ctx context.Context, invocation string, child *exec.Cmd, 
 		}
 		return output
 	}
-	return fmt.Errorf("MCP mock invocation=%q started_at=%s setup_elapsed=%s run_elapsed=%s ctx_err=%v exit_code=%d process_state=%v stdout=%q stderr=%q process_start_elapsed=%s wait_elapsed=%s post_start_ctx_err=%v: %w",
-		invocation, started.Format(time.RFC3339Nano), runStarted.Sub(started), runElapsed, ctx.Err(),
-		exitCode, child.ProcessState, bounded(stdout.String()), bounded(stderr.String()), processStartElapsed, waitElapsed, postStartContextErr, err)
+	return fmt.Errorf("MCP mock invocation=%q started_at=%s setup_elapsed=%s run_elapsed=%s ctx_err=%s exit_code=%d process_state=%v stdout=%q stderr=%q process_start_elapsed=%s wait_elapsed=%s post_start_ctx_err=%s: %w",
+		invocation, started.Format(time.RFC3339Nano), runStarted.Sub(started), runElapsed, fmt.Sprint(ctx.Err()),
+		exitCode, child.ProcessState, bounded(stdout.String()), bounded(stderr.String()), processStartElapsed, waitElapsed, fmt.Sprint(postStartContextErr), err)
 }
 
 func callMCPMockProcess(t *testing.T, invocation, binary string, args []string) string {

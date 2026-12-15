@@ -222,6 +222,26 @@ func awaitResult[T any](t *testing.T, results <-chan T, what string) T {
 	}
 }
 
+func directChildPIDs(t *testing.T) map[int]struct{} {
+	t.Helper()
+	tasks, err := os.ReadDir("/proc/self/task")
+	require.NoError(t, err)
+	pids := make(map[int]struct{})
+	for _, task := range tasks {
+		raw, err := os.ReadFile(filepath.Join("/proc/self/task", task.Name(), "children"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		require.NoError(t, err)
+		for _, field := range strings.Fields(string(raw)) {
+			pid, err := strconv.Atoi(field)
+			require.NoError(t, err)
+			pids[pid] = struct{}{}
+		}
+	}
+	return pids
+}
+
 // Canceling an in-flight Start makes the SDK kill the runtime it spawned
 // without joining its reaper; Start must confirm the reap before failing.
 func TestCanceledStartRuntimeIsReapedBeforeReturn(t *testing.T) {
@@ -361,11 +381,15 @@ func TestDelayedSpawnWithoutIdentificationReportsUnconfirmedCleanup(t *testing.T
 	require.ErrorIs(t, client.Stop(), ErrRuntimeReapUnconfirmed)
 }
 
-func TestDelayedSpawnTaintSurvivesConfirmedReap(t *testing.T) {
+// SDK ForceStop now cancels Start's derived context. If a fork completes after
+// that cancellation but before the locator sees it, the process is unidentifiable
+// to waza; both a confirmed and an unconfirmed race must remain tainted.
+func TestDelayedSpawnTaintSurvivesForceStopCancellation(t *testing.T) {
 	reaps := observeRuntimeReaps(t)
 	client, pidFile := silentStdioClient(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	baselineChildren := directChildPIDs(t)
 
 	syscall.ForkLock.RLock()
 	forkLockHeld := true
@@ -397,13 +421,43 @@ func TestDelayedSpawnTaintSurvivesConfirmedReap(t *testing.T) {
 	syscall.ForkLock.RUnlock()
 	forkLockHeld = false
 
-	pid := awaitRuntimePID(t, pidFile)
-	awaitResult(t, attempt.settled, "runtime identification")
-	require.True(t, attempt.located.Load())
-	cancel()
 	require.ErrorIs(t, awaitResult(t, started, "Start"), context.Canceled)
-	require.Contains(t, reaps(), pid)
-	require.True(t, childReaped(t, pid))
+	awaitResult(t, attempt.settled, "runtime identification")
+	publishedPID := 0
+	raw, err := os.ReadFile(pidFile)
+	if err == nil {
+		if pid, err := strconv.Atoi(string(raw)); err == nil {
+			publishedPID = pid
+		}
+	} else {
+		require.ErrorIs(t, err, fs.ErrNotExist, "the runtime PID file could not be inspected")
+	}
+	if attempt.located.Load() {
+		require.NotEmpty(t, reaps(), "an identified runtime must be reaped")
+		for _, pid := range reaps() {
+			require.True(t, childReaped(t, pid))
+		}
+		if publishedPID != 0 {
+			require.Contains(t, reaps(), publishedPID)
+		}
+	} else {
+		require.Empty(t, reaps(), "an unidentified child cannot be claimed as confirmed")
+	}
+	// Poll on the test goroutine so require failures stop the test cleanly.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		leaked := publishedPID != 0 && !childReaped(t, publishedPID)
+		for pid := range directChildPIDs(t) {
+			if _, existed := baselineChildren[pid]; !existed {
+				leaked = true
+			}
+		}
+		if !leaked {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "the SDK process monitor left a spawned runtime unreaped")
+		time.Sleep(time.Millisecond)
+	}
 	require.ErrorIs(t, client.Stop(), ErrRuntimeReapUnconfirmed)
 }
 

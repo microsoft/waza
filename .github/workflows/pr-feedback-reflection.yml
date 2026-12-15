@@ -1,0 +1,242 @@
+name: PR feedback reflection
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      to_tag:
+        description: Stable release tag to analyze (vX.Y.Z)
+        required: true
+        type: string
+      from_tag:
+        description: Optional previous stable tag (defaults to the preceding stable tag)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-feedback-reflection-${{ github.event.workflow_run.head_branch || inputs.to_tag }}
+  cancel-in-progress: false
+
+jobs:
+  admission:
+    name: Admit stable release
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      to_tag: ${{ steps.tags.outputs.to_tag }}
+      from_tag: ${{ steps.tags.outputs.from_tag }}
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout reflection tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Validate release tag and source
+        id: tags
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_TO_TAG: ${{ inputs.to_tag || '' }}
+          MANUAL_FROM_TAG: ${{ inputs.from_tag || '' }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch || '' }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || '' }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            to_tag="$MANUAL_TO_TAG"
+          else
+            to_tag="$RUN_TAG"
+          fi
+          if [[ ! "$to_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            printf '::error::Reflection requires a stable vX.Y.Z tag: %s\n' "$to_tag" >&2
+            exit 1
+          fi
+          read -r object_type actual_sha < <(
+            gh api "repos/$REPOSITORY/git/ref/tags/$to_tag" \
+              --jq '.object | "\(.type) \(.sha)"'
+          )
+          tag_depth=0
+          while [ "$object_type" = tag ]; do
+            tag_depth=$((tag_depth + 1))
+            if [ "$tag_depth" -gt 10 ]; then
+              echo "::error::Release tag exceeds the annotated-tag resolution limit" >&2
+              exit 1
+            fi
+            read -r object_type actual_sha < <(
+              gh api "repos/$REPOSITORY/git/tags/$actual_sha" \
+                --jq '.object | "\(.type) \(.sha)"'
+            )
+          done
+          if [ "$object_type" != commit ] || [[ ! "$actual_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Release tag does not resolve to a commit SHA" >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" != workflow_dispatch ]; then
+            if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Release source SHA is unavailable" >&2
+              exit 1
+            fi
+            if [ "$actual_sha" != "$SOURCE_SHA" ]; then
+              echo "::error::Release tag commit differs from the release workflow head SHA" >&2
+              exit 1
+            fi
+          fi
+
+          tag_file="$RUNNER_TEMP/stable-tags.txt"
+          gh api --paginate "repos/$REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref' |
+            sed 's#^refs/tags/##' |
+            grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' |
+            sort -V > "$tag_file"
+          mapfile -t stable_tags < "$tag_file"
+          successful_release_tag_file="$RUNNER_TEMP/successful-release-tags.txt"
+          gh api --paginate \
+            "repos/$REPOSITORY/actions/workflows/release.yml/runs?event=push&status=success&per_page=100" \
+            --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push") | .head_branch' |
+            sed -nE '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/p' |
+            sort -Vu > "$successful_release_tag_file"
+          from_tag="$MANUAL_FROM_TAG"
+          if [ -n "$from_tag" ]; then
+            if [[ ! "$from_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+               [ "$from_tag" = "$to_tag" ]; then
+              printf '::error::Invalid previous stable tag: %s\n' "$from_tag" >&2
+              exit 1
+            fi
+            found_from=false
+            for candidate in "${stable_tags[@]}"; do
+              if [ "$candidate" = "$from_tag" ]; then
+                found_from=true
+                break
+              fi
+            done
+            if [ "$found_from" != true ]; then
+              printf '::error::Previous tag is not an existing stable tag: %s\n' "$from_tag" >&2
+              exit 1
+            fi
+            found_from_before_to=false
+            for candidate in "${stable_tags[@]}"; do
+              if [ "$candidate" = "$from_tag" ]; then
+                found_from_before_to=true
+              fi
+              if [ "$candidate" = "$to_tag" ]; then
+                break
+              fi
+            done
+            if [ "$found_from_before_to" != true ]; then
+              printf '::error::Previous tag must precede the release tag: %s to %s\n' "$from_tag" "$to_tag" >&2
+              exit 1
+            fi
+          else
+            from_tag="$(node - "$to_tag" "$tag_file" "$successful_release_tag_file" <<'NODE'
+          const fs = require('node:fs');
+          const { precedingSuccessfulReleaseTag } = require('./.github/scripts/pr-feedback-reflection.cjs');
+          const [toTag, stableTagsPath, successfulTagsPath] = process.argv.slice(2);
+          const readTags = (file) => fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean);
+          process.stdout.write(precedingSuccessfulReleaseTag(
+            toTag,
+            readTags(stableTagsPath),
+            readTags(successfulTagsPath),
+          ));
+          NODE
+          )"
+            if [ -z "$from_tag" ]; then
+              echo "::error::Could not find a preceding stable tag with a successful Release run" >&2
+              exit 1
+            fi
+          fi
+          if [[ ! "$from_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+             [ "$from_tag" = "$to_tag" ]; then
+            printf '::error::Invalid tag range: %s to %s\n' "$from_tag" "$to_tag" >&2
+            exit 1
+          fi
+          printf 'to_tag=%s\nfrom_tag=%s\n' "$to_tag" "$from_tag" >> "$GITHUB_OUTPUT"
+
+  collect:
+    name: Collect merged PR feedback
+    needs: [admission]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Checkout reflection tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Collect paginated release feedback
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REFLECTION_REPOSITORY: ${{ github.repository }}
+          FROM_TAG: ${{ needs.admission.outputs.from_tag }}
+          TO_TAG: ${{ needs.admission.outputs.to_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/reflection"
+          node .github/scripts/pr-feedback-reflection.cjs collect \
+            --repo "$REFLECTION_REPOSITORY" \
+            --from-tag "$FROM_TAG" \
+            --to-tag "$TO_TAG" \
+            --auth-mode github-actions-installation \
+            --output "$RUNNER_TEMP/reflection/pr-feedback-evidence.json"
+          cp .github/pr-feedback-taxonomy.json "$RUNNER_TEMP/reflection/taxonomy.json"
+      - name: Summarize evidence coverage
+        run: |
+          node - "$RUNNER_TEMP/reflection/pr-feedback-evidence.json" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
+          const fs = require('node:fs');
+          const evidence = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (evidence.kind !== 'waza.pr-feedback-evidence' || evidence.schema !== 1) {
+            throw new Error('Unexpected PR feedback evidence schema');
+          }
+          const coverage = evidence.coverage.api;
+          if (coverage.complete !== true) throw new Error('Collection did not complete');
+          process.stdout.write([
+            '## PR feedback evidence',
+            '',
+            `- Range: \`${evidence.selector.from_tag}\` to \`${evidence.selector.to_tag}\``,
+            `- Merged PRs: ${coverage.prs}`,
+            `- Feedback sources: ${coverage.feedback_sources}`,
+            `- Unclassified sources for the release retro: ${evidence.unclassified.length}`,
+            `- Opaque serialized sources: ${evidence.opaque_serialized.length}`,
+            '',
+            'The evidence artifact is input to the release worker; semantic classification and follow-up decisions remain in its source-linked ledger.',
+            '',
+          ].join('\n'));
+          NODE
+      - name: Name evidence artifact
+        id: artifact
+        env:
+          TO_TAG: ${{ needs.admission.outputs.to_tag }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: printf 'name=pr-feedback-evidence-%s-run-%s-attempt-%s\n' "$TO_TAG" "$RUN_ID" "$RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Upload evidence for release retro
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/reflection/
+          if-no-files-found: error
+          retention-days: 90

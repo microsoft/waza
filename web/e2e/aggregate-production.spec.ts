@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { rejectingCopilotCLIPath } from "./rejecting-copilot-cli";
 
 test.describe("Configured production aggregate CLI, server and embedded Lab", () => {
   test.describe.configure({ mode: "serial" });
@@ -16,7 +17,7 @@ test.describe("Configured production aggregate CLI, server and embedded Lab", ()
   let inputs: { manifest_sha256: string; evidence_sha256: string }[];
   let output = "";
   const env = {
-    ...process.env, COPILOT_CLI_PATH: "/usr/bin/false", WAZA_NO_UPDATE_CHECK: "1",
+    ...process.env, COPILOT_CLI_PATH: rejectingCopilotCLIPath, WAZA_NO_UPDATE_CHECK: "1",
     ENABLE_COPILOT_TESTS: "false", ENABLE_COPILOT_SDK_TESTS: "false", ENABLE_LIVE_COPILOT_TESTS: "false",
   };
 

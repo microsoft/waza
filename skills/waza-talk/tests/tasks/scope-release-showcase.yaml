@@ -1,0 +1,25 @@
+id: scope-release-showcase-001
+name: Release showcase scope
+description: |
+  Ask for a release showcase pinned to a version. The response should take its
+  facts from that version's CHANGELOG entry and keep the version visible,
+  without invented benchmark gains.
+
+tags:
+  - scope
+  - release
+
+inputs:
+  prompt: "Use the waza-talk skill to build a release showcase for v0.42.4 from its CHANGELOG entry."
+
+expected:
+  outcomes:
+    - type: task_completed
+
+graders:
+  - name: names_release
+    type: text
+    config:
+      regex_match:
+        - "v0\\.42\\.4"
+        - "(?i)changelog"

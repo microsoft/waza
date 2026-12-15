@@ -35,12 +35,14 @@ support agent; new support work uses the fixed identity outside the specialist r
 - Ordinary implementation work gets one independent, qualified review gate.
   Rusty normally owns code review; Saul normally owns documentation review.
 - If the gate authored the work, select another qualified member, never self-approve.
-  Review assignments use `mai-code-2` under `model-policy.md` for GPT-authored work; the
-  reviewer must be from a different model family than the author; if the author model is unknown or MAI-family, do not claim family independence and stop for a review-model decision.
+  Select the reviewer and fallback under `.squad/model-policy.md`; preserve
+  identity independence and all lockouts.
 - High-risk contract, evidence, privacy, or publication changes may have one primary
   gate plus one specifically justified orthogonal gate, not a routine review fan-out.
 - A documentation-impact check is part of acceptance, not automatically another
   mandatory reviewer. Resolve the selected gate and required docs before dispatch.
+- Retrospectives are not automatic after each failed test or rejection. Correct
+  the defect first; run one only for recurring/systemic failure or explicit request.
 - After rejection, assign a different qualified revision owner. The rejecting gate
   does not implement, pair on, or advise the immediate revision; it performs a
   focused rereview of blockers, the delta, and regressions.
@@ -50,6 +52,10 @@ support agent; new support work uses the fixed identity outside the specialist r
   selected gate may issue approval/PASS. This is a review verdict, not native
   repository approval, merge or publishing authority; author lockout persists
   throughout the revision cycle.
+- On deadlock, stop immediately and report the artifact, unresolved blocker and
+  evidence, attempted independent owners/models and lockouts, and exact decision
+  needed. Three cycles is the maximum; never use another coordinator or invented
+  identity to evade lockout.
 - Rai and Fact Checker return findings in the current review response.
   Charter output/persistence restrictions take precedence over generic history,
   audit-trail or decision-inbox instructions. Only an authorized coordinator or

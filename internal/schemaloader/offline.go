@@ -22,7 +22,9 @@ func ClassifyError(err error) (invalid, external bool) {
 	if err == nil {
 		return false, false
 	}
-	switch e := err.(type) {
+	// LoadURLError is a wrapper whose cause is not exposed through Unwrap.
+	// Inspect each node independently so aggregate classification is complete.
+	switch e := any(err).(type) {
 	case *jsonschema.LoadURLError:
 		if e.Err != nil {
 			return ClassifyError(e.Err)

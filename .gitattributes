@@ -7,17 +7,28 @@
 * text=auto
 # Harbor verifier scripts and exact-byte snapshot/golden fixtures target Linux.
 examples/harbor-export/** text eol=lf
+examples/harbor-run/** text eol=lf
 internal/harbor/testdata/** text eol=lf
 # Shared release admission is executed directly by Bash on every test host.
 .github/scripts/release_version_check.sh text eol=lf
 # Squad commits hash these exact bytes; Windows checkout must retain LF.
 .squad/casting/registry.json text eol=lf
 .squad/casting/history.json text eol=lf
+.squad/casting/*.json text eol=lf
 .squad/casting/legacy-v0.10.0/** -text
+.squad/decisions/archive/2026-12-13-decisions.md text eol=lf
+.github/agents/squad.agent.md text eol=lf
+.squad/templates/squad.agent.md.template text eol=lf
 testdata/frozen-assurance-readers/** -text
 schemas/grader-assurance-1.0.schema.json text eol=lf
 schemas/grader-reference-1.0.schema.json text eol=lf
 schemas/evidence-manifest-1.0.schema.json text eol=lf
+schemas/usage-error-telemetry-1.2.schema.json text eol=lf
+schemas/usage-error-taxonomy-1.0.json text eol=lf
+schemas/testdata/usage-error-telemetry-1.2/** text eol=lf
+# Size-boundary fixtures are deliberately padded with trailing newlines.
+schemas/testdata/usage-error-telemetry-1.2/valid-body-4096.json -whitespace
+schemas/testdata/usage-error-telemetry-1.2/invalid-body-4097.json -whitespace
 examples/grader-challenges/authored-output/eval.yaml text eol=lf
 *.zst filter=lfs diff=lfs merge=lfs -text
 internal/embedded/zcopilotruntimeassets_*.tgz filter=lfs diff=lfs merge=lfs -text
@@ -49,3 +60,17 @@ web/e2e/fixtures/provenance/** -text
 web/e2e/fixtures/inventory/** -text
 # Inventory generator inputs feed exact-byte Lab fixtures.
 internal/inventory/testdata/** -text
+
+.github/workflows/*.lock.yml linguist-generated=true
+# gh-aw hashes LF source bytes; Windows checkouts must not compile from CRLF.
+.github/workflows/*.md text eol=lf
+.github/workflows/shared/*.md text eol=lf
+# The Cracktro talk engine is committed byte-for-byte from the pinned upstream release.
+site/public/talk/**/*.js text eol=lf
+site/public/talk/**/*.ts text eol=lf
+site/public/talk/**/*.html text eol=lf
+site/public/talk/**/*.md text eol=lf
+site/public/talk/**/*.json text eol=lf
+site/public/talk/**/*.jsonl text eol=lf
+site/public/talk/**/*.svg text eol=lf
+site/public/talk/**/*.txt text eol=lf

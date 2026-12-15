@@ -144,10 +144,14 @@ func TestReleaseWorkflowGates(t *testing.T) {
 		{"skipped-windows-guard", "      - name: Install and prove Windows rejecting runtime guard\n", "      - name: Install and prove Windows rejecting runtime guard\n        if: 'false'\n"},
 		{"missing-windows-launch-check", `run: test ! -e "$COPILOT_CLI_PATH.invoked"`, "run: ':'"},
 		{"tolerated-windows-launch-check", "      - name: Reject forbidden Windows runtime launches\n", "      - name: Reject forbidden Windows runtime launches\n        continue-on-error: true\n"},
-		{"missing-lint-schema", "run: bash .github/scripts/lint.sh", "run: golangci-lint run"},
+		{"bypassed-lint-config-verification", "run: bash .github/scripts/lint.sh", "run: golangci-lint run"},
 		{"skipped-lint", "      - name: Verify pinned configuration and run golangci-lint\n", "      - name: Verify pinned configuration and run golangci-lint\n        if: 'false'\n"},
 		{"tolerated-lint", "      - name: Verify pinned configuration and run golangci-lint\n", "      - name: Verify pinned configuration and run golangci-lint\n        continue-on-error: true\n"},
 		{"tolerated-lint-job", "  lint:\n", "  lint:\n    continue-on-error: true\n"},
+		{"shallow-release-lint", "  lint:\n    name: Release lint\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - name: Checkout Repository\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          lfs: true\n          fetch-depth: 0", "  lint:\n    name: Release lint\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - name: Checkout Repository\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          lfs: true\n          fetch-depth: 1"},
+		{"release-lint-missing-base", "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}\n", ""},
+		{"release-lint-missing-complexity-controls", "        run: go test -count=1 -v ./.github/scripts/complexity\n", ""},
+		{"release-lint-skipped-complexity-controls", "      - name: Test complexity command mutation controls\n", "      - name: Test complexity command mutation controls\n        if: false\n"},
 		{"skipped-build-source", "      - name: Require exact source\n", "      - name: Require exact source\n        if: 'false'\n"},
 		{"different-download", "          name: ${{ needs.build-test.outputs.release_tested_artifact_name }}\n          path: .", "          name: other-binary\n          path: ."},
 		{"unbound-tested-artifact-name", "${{ needs.build-test.outputs.release_tested_artifact_name }}", "release-tested-unbound"},
@@ -182,6 +186,14 @@ func TestReleaseWorkflowGates(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReleaseWindowsRequiresDashboardBuild(t *testing.T) {
+	source := readReleaseWorkflow(t, "release-validation.yml")
+	if err := validateReleaseValidation(source); err != nil {
+		t.Fatal(err)
+	}
+	testReleaseDashboardMutations(t, source, "windows-test", validateReleaseValidation)
 }
 
 func testReleaseDashboardOutput(t *testing.T, admission, build string) {
@@ -763,9 +775,31 @@ func testReleaseDashboardOutput(t *testing.T, admission, build string) {
 	}
 }
 
+type releaseDashboardMutation struct {
+	step  string
+	field string
+	value string
+}
+
+func releaseDashboardProducer(jobName string) bool {
+	return jobName == "build-test" || jobName == "windows-test"
+}
+
+func applicableReleaseDashboardMutations(jobName string, mutations []releaseDashboardMutation) []releaseDashboardMutation {
+	if jobName != "windows-test" {
+		return mutations
+	}
+	mutations = slices.DeleteFunc(mutations, func(mutation releaseDashboardMutation) bool {
+		return mutation.step == "Download dashboard checker dependency" ||
+			mutation.step == "Setup Node.js (for web UI build)" ||
+			mutation.step == "Require clean packaged source"
+	})
+	return append(mutations, releaseDashboardMutation{"Require built dashboard output", "working-directory", "web"})
+}
+
 func testReleaseDashboardMutations(t *testing.T, source []byte, jobName string, validate func([]byte) error) {
 	t.Helper()
-	mutations := []struct{ step, field, value string }{
+	mutations := []releaseDashboardMutation{
 		{"Download dashboard checker dependency", "if", "false"},
 		{"Download dashboard checker dependency", "continue-on-error", "true"},
 		{"Download dashboard checker dependency", "run", ":"},
@@ -786,14 +820,16 @@ func testReleaseDashboardMutations(t *testing.T, source []byte, jobName string, 
 		{"Require clean packaged source", "continue-on-error", "true"},
 		{"Require clean packaged source", "run", ":"},
 	}
-	if jobName != "build-test" {
-		mutations = slices.DeleteFunc(mutations, func(mutation struct{ step, field, value string }) bool {
+	producer := releaseDashboardProducer(jobName)
+	mutations = applicableReleaseDashboardMutations(jobName, mutations)
+	if !producer {
+		mutations = slices.DeleteFunc(mutations, func(mutation releaseDashboardMutation) bool {
 			return mutation.step == "Build Web UI" || mutation.step == "Setup Node.js (for web UI build)"
 		})
-		mutations = append(mutations, struct{ step, field, value string }{"Install exact-source dashboard", "run", ":"},
-			struct{ step, field, value string }{"Install exact-source dashboard", "if", "false"},
-			struct{ step, field, value string }{"Install exact-source dashboard", "continue-on-error", "true"},
-			struct{ step, field, value string }{"Download exact-source dashboard", "if", "false"})
+		mutations = append(mutations, releaseDashboardMutation{"Install exact-source dashboard", "run", ":"},
+			releaseDashboardMutation{"Install exact-source dashboard", "if", "false"},
+			releaseDashboardMutation{"Install exact-source dashboard", "continue-on-error", "true"},
+			releaseDashboardMutation{"Download exact-source dashboard", "if", "false"})
 	}
 	for _, mutation := range mutations {
 		t.Run("dashboard-mutation-"+jobName+"-"+mutation.step+"-"+mutation.field+"-"+mutation.value, func(t *testing.T) {
@@ -857,6 +893,52 @@ func testReleaseDashboardMutations(t *testing.T, source []byte, jobName string, 
 			}
 		})
 	}
+	testReleaseDashboardBuildOrderMutation(t, source, jobName, validate)
+}
+
+func testReleaseDashboardBuildOrderMutation(t *testing.T, source []byte, jobName string, validate func([]byte) error) {
+	t.Helper()
+	t.Run("dashboard-mutation-"+jobName+"-build-order", func(t *testing.T) {
+		if !releaseDashboardProducer(jobName) {
+			return
+		}
+		var wire yaml.Node
+		if err := yaml.Unmarshal(source, &wire); err != nil {
+			t.Fatal(err)
+		}
+		job := releaseMappingValue(t, releaseMappingValue(t, wire.Content[0], "jobs"), jobName)
+		sequence := releaseMappingValue(t, job, "steps")
+		build, execution := -1, -1
+		executionName := "Execute Tests"
+		if jobName == "windows-test" {
+			executionName = "Execute complete Windows tests"
+		}
+		for i, step := range sequence.Content {
+			switch releaseMappingValue(t, step, "name").Value {
+			case "Build Web UI":
+				build = i
+			case executionName:
+				execution = i
+			}
+		}
+		if build < 0 || execution < 0 {
+			t.Fatal("production dashboard build/order anchors missing")
+		}
+		step := sequence.Content[build]
+		sequence.Content = append(sequence.Content[:build], sequence.Content[build+1:]...)
+		if build < execution {
+			execution--
+		}
+		sequence.Content = append(sequence.Content[:execution+1],
+			append([]*yaml.Node{step}, sequence.Content[execution+1:]...)...)
+		changed, err := yaml.Marshal(&wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validate(changed); err == nil {
+			t.Fatal("dashboard build ordered after Go test execution was admitted")
+		}
+	})
 }
 
 func TestReleasePublishersRequireValidation(t *testing.T) {
@@ -1667,8 +1749,8 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 
 	cli := workflow.Jobs["release-cli"]
 	if !reflect.DeepEqual(cli.Needs, []string{"setup-version", "qualification", "runner-reference"}) ||
-		cli.TimeoutMinutes <= 0 {
-		t.Fatal("CLI publication must wait for qualification and runner image publication")
+		cli.TimeoutMinutes < 30 {
+		t.Fatal("CLI publication must wait for qualification and runner image publication with a 30-minute minimum deadline")
 	}
 	if err := orderedReleaseSteps(cli, []string{
 		"Checkout Repository", "Download CLI Artifacts", "Download workflow-linked assurance package",
@@ -1701,7 +1783,7 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
 		"Verify selected Extensions Kit contract", "Sync Version Files", "Build Extension", "Pack Extension",
 		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance",
+		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
 		"Prepare registry-sync handoff", "Upload registry-sync handoff",
 	}); err != nil {
 		t.Fatal(err)
@@ -1874,7 +1956,7 @@ func testTagCLIArtifactVerification(t *testing.T, run string) {
 				}
 				writeReleaseFile(t, filepath.Join(dir, qualificationDir, target+".sha256"), foreign)
 			}
-			script := run
+			script := prepareReleaseEvidenceStep(t, dir, run)
 			switch mutation {
 			case "matching-source-error":
 				script = failingReleaseCommand("cat", filepath.ToSlash(filepath.Join("artifacts", target+".source-sha.txt"))) + script
@@ -2154,7 +2236,8 @@ func validateReleaseValidation(source []byte) error {
 	}
 	if err := orderedReleaseSteps(windows, []string{"Checkout Repository", "Require exact source",
 		"Setup Go Environment", "Setup Node.js (offline assertion oracle)", "Verify Module Dependencies",
-		"Ensure web/dist exists", "Run Go Vet", "Install and prove Windows rejecting runtime guard",
+		"Download Dependencies", "Build Web UI", "Require built dashboard output", "Run Go Vet",
+		"Install and prove Windows rejecting runtime guard",
 		"Execute complete Windows tests", "Reject forbidden Windows runtime launches"}); err != nil {
 		return err
 	}
@@ -2226,16 +2309,22 @@ func validateReleaseValidation(source []byte) error {
 		return fmt.Errorf("publication must verify all six atomic profiles and exhaustive native inventories")
 	}
 	windowsSteps := releaseSteps(windows)
-	if windowsSteps["Run Go Vet"].Run != "go vet ./..." ||
+	windowsDashboardErr := validateReleaseWindowsDashboardSteps(windowsSteps)
+	if windowsDashboardErr != nil ||
+		windowsSteps["Run Go Vet"].Run != "go vet ./..." ||
 		windowsSteps["Install and prove Windows rejecting runtime guard"].Run != `bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"` ||
-		windowsSteps["Reject forbidden Windows runtime launches"].Run != `test ! -e "$COPILOT_CLI_PATH.invoked"` ||
-		windowsSteps["Execute complete Windows tests"].Run != "bash .github/scripts/ci_go_test_capture.sh all coverage.txt\ngo test -v -race -count=1 -timeout=5m ./.github/scripts/release-dashboard-check\n" {
-		return fmt.Errorf("release validation must retain native Windows vet, guarded race execution and launch detection")
+		windowsSteps["Reject forbidden Windows runtime launches"].Run != `test ! -e "$COPILOT_CLI_PATH.invoked"` {
+		return fmt.Errorf("release validation must build and admit genuine Windows dashboard assets before guarded race execution")
 	}
 	lintSteps := releaseSteps(lint)
 	if lintSteps["Test lint script failure handling"].Run != "bash .github/scripts/lint_test.sh" ||
-		lintSteps["Verify pinned configuration and run golangci-lint"].Run != "bash .github/scripts/lint.sh" {
-		return fmt.Errorf("release validation must retain pinned lint schema verification")
+		lintSteps["Test complexity command mutation controls"].Run != "go test -count=1 -v ./.github/scripts/complexity" ||
+		lintSteps["Test complexity command mutation controls"].If != "" ||
+		lintSteps["Test complexity command mutation controls"].ContinueOnError ||
+		lintSteps["Verify pinned configuration and run golangci-lint"].Run != "bash .github/scripts/lint.sh" ||
+		lintSteps["Verify pinned configuration and run golangci-lint"].Env["WAZA_COMPLEXITY_BASE"] != "${{ github.sha }}" ||
+		lintSteps["Checkout Repository"].With["fetch-depth"] != "0" {
+		return fmt.Errorf("release validation must retain fail-closed lint configuration verification with complete candidate history")
 	}
 	evidence := steps["Upload complete validation evidence"]
 	if evidence.With["name"] != "release-validation-${{ github.sha }}-${{ github.run_attempt }}" ||
@@ -2248,6 +2337,20 @@ func validateReleaseValidation(source []byte) error {
 		if strings.Contains(step.Run, "go build") {
 			return fmt.Errorf("validation completion must not rebuild its tested binary")
 		}
+	}
+	return nil
+}
+
+func validateReleaseWindowsDashboardSteps(steps map[string]releaseStep) error {
+	dashboardBuild := steps["Build Web UI"]
+	dashboardAdmission := steps["Require built dashboard output"]
+	if dashboardBuild.If != "" || dashboardBuild.ContinueOnError ||
+		dashboardBuild.WorkingDirectory != "web" || dashboardBuild.Run != "npm ci && npm run build" ||
+		dashboardAdmission.If != "" || dashboardAdmission.ContinueOnError || dashboardAdmission.WorkingDirectory != "" ||
+		dashboardAdmission.Run != releaseDashboardCheck ||
+		steps["Download Dependencies"].Run != "go mod download" ||
+		steps["Execute complete Windows tests"].Run != "bash .github/scripts/ci_go_test_capture.sh all coverage.txt\ngo test -v -race -count=1 -timeout=5m ./.github/scripts/release-dashboard-check\n" {
+		return fmt.Errorf("release Windows branch must build and admit genuine dashboard assets before complete guarded tests")
 	}
 	return nil
 }
@@ -2449,8 +2552,8 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 
 	cli := workflow.Jobs["release-cli"]
 	if !reflect.DeepEqual(cli.Needs, []string{"setup-version", "qualification", "runner-reference"}) ||
-		cli.TimeoutMinutes <= 0 {
-		return fmt.Errorf("CLI release must wait for successful qualification and runner image publication")
+		cli.TimeoutMinutes < 30 {
+		return fmt.Errorf("CLI release must wait for successful qualification and runner image publication with a 30-minute minimum deadline")
 	}
 	if err := orderedReleaseSteps(cli, []string{
 		"Checkout Repository", "Download CLI Artifacts", "Download workflow-linked assurance package",
@@ -2483,7 +2586,8 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 		!strings.Contains(checks, `recorded_digest="$(cat "artifacts/$digest")"`) ||
 		!strings.Contains(checks, `actual_digest="$(cd qualification && sha256sum "$binary")"`) ||
 		!strings.Contains(checks, `(cd artifacts && sha256sum "${expected[@]}") > artifacts/checksums.txt`) ||
-		!strings.Contains(checks, `tar -czf artifacts/release-qualification-evidence.tar.gz -C qualification .`) {
+		!strings.Contains(checks, `source_epoch="$(git log -1 --format=%ct "$GITHUB_SHA")"
+bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qualification-evidence.tar.gz "$source_epoch"`) {
 		return fmt.Errorf("CLI release must verify every exact-source binary digest and include its qualification evidence")
 	}
 	publication := cliSteps["Create or Update GitHub Release"].Run
@@ -2506,7 +2610,7 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
 		"Verify selected Extensions Kit contract", "Sync Version Files", "Build Extension", "Pack Extension",
 		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance",
+		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
 		"Prepare registry-sync handoff", "Upload registry-sync handoff",
 	}); err != nil {
 		return err
@@ -2628,7 +2732,7 @@ func validateTagRelease(source []byte) error {
 		"Verify selected Extensions Kit contract",
 		"Sync Version Files", "Build Extension", "Pack Extension",
 		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance",
+		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
 		"Prepare registry-sync handoff", "Upload registry-sync handoff"}); err != nil {
 		return err
 	}
@@ -2809,15 +2913,18 @@ func testReleaseCoverageEvidence(t *testing.T, script string) {
 			writeReleaseFile(t, filepath.Join(dir, ".github/scripts/go_test_shard_verify.sh"), verify)
 			coverage := []byte("mode: atomic\nexample.go:1.1,2.1 1 1\n")
 			writeReleaseFile(t, filepath.Join(dir, "coverage.txt"), coverage)
-			inventory := []byte("TestFive\nTestFour\nTestOne\nTestThree\nTestTwo\n")
-			selected := []string{"TestFive\n", "TestFour\n", "TestOne\n", "TestThree\n", "TestTwo\n"}
-			for shard := range 5 {
+			selected := []string{
+				"TestEight\n", "TestFive\n", "TestFour\n", "TestNine\n", "TestOne\n",
+				"TestSeven\n", "TestSix\n", "TestThree\n", "TestTwo\n",
+			}
+			inventory := []byte(strings.Join(selected, ""))
+			for shard := range 9 {
 				profile := filepath.Join(dir, "coverage-reports", fmt.Sprintf("coverage-native-%d.txt", shard))
 				writeReleaseFile(t, profile, coverage)
 				writeReleaseFile(t, profile+".all", inventory)
 				writeReleaseFile(t, profile+".selected", []byte(selected[shard]))
 			}
-			profile := filepath.Join(dir, "coverage-reports", "coverage-native-4.txt")
+			profile := filepath.Join(dir, "coverage-reports", "coverage-native-8.txt")
 			switch mutation {
 			case "missing-main-profile", "missing-native-profile", "missing-discovery", "missing-selection":
 				path := map[string]string{

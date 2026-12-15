@@ -30,6 +30,24 @@ type skillEntry struct {
 	EvalPath string
 }
 
+func promptDefaultModel(in io.Reader, out io.Writer) (string, error) {
+	var model string
+	form := huh.NewForm(huh.NewGroup(
+		huh.NewInput().
+			Title(fmt.Sprintf("Default model (%s)", projectconfig.DefaultModel)).
+			Description("auto selects dynamically; use a concrete model ID for more reproducible comparisons (see waza models)").
+			Placeholder(projectconfig.DefaultModel).
+			Value(&model),
+	)).WithInput(in).WithOutput(out)
+	if err := form.Run(); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(model) == "" {
+		return projectconfig.DefaultModel, nil
+	}
+	return model, nil
+}
+
 func newInitCommand() *cobra.Command {
 	var noSkill bool
 	var flagSkillsDir, flagEvalsDir, flagResultsDir string
@@ -80,7 +98,7 @@ func displayInventory(out io.Writer, absDir string, opts ...workspace.DetectOpti
 	wsCtx, wsErr := workspace.DetectContext(absDir, opts...)
 	if wsErr == nil && wsCtx != nil {
 		for _, si := range wsCtx.Skills {
-			evalPath, _ := workspace.FindEval(wsCtx, si.Name) //nolint:errcheck // missing eval is expected
+			evalPath, _ := workspace.FindEval(wsCtx, si.Name)
 			inventory = append(inventory, skillEntry{
 				Name:     si.Name,
 				Dir:      si.Dir,
@@ -91,7 +109,7 @@ func displayInventory(out io.Writer, absDir string, opts ...workspace.DetectOpti
 	}
 
 	if len(inventory) == 0 {
-		fmt.Fprintf(out, "\nNo skills found yet.\n") //nolint:errcheck
+		fmt.Fprintf(out, "\nNo skills found yet.\n") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		return inventory
 	}
 
@@ -107,20 +125,20 @@ func displayInventory(out io.Writer, absDir string, opts ...workspace.DetectOpti
 	// swapped in after flush so ANSI/width issues don't affect alignment.
 	var buf bytes.Buffer
 	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(out, "\nSkills in this project:\n") //nolint:errcheck
+	fmt.Fprintf(out, "\nSkills in this project:\n") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	for _, inv := range inventory {
 		if inv.HasEval {
-			fmt.Fprintf(tw, "  {ok}\tSkill: %s\tEval: %s\n", inv.Name, inv.Name) //nolint:errcheck
+			fmt.Fprintf(tw, "  {ok}\tSkill: %s\tEval: %s\n", inv.Name, inv.Name) //nolint:errcheck // tabwriter writes into an in-memory buffer; cannot fail
 		} else {
-			fmt.Fprintf(tw, "  {miss}\tSkill: %s\tmissing eval\n", inv.Name) //nolint:errcheck
+			fmt.Fprintf(tw, "  {miss}\tSkill: %s\tmissing eval\n", inv.Name) //nolint:errcheck // tabwriter writes into an in-memory buffer; cannot fail
 		}
 	}
-	tw.Flush() //nolint:errcheck
+	tw.Flush() //nolint:errcheck // tabwriter writes into an in-memory buffer; cannot fail
 	result := buf.String()
 	result = strings.ReplaceAll(result, "{ok}", "✅")
 	result = strings.ReplaceAll(result, "{miss}", "❌")
-	fmt.Fprint(out, result)                                                           //nolint:errcheck
-	fmt.Fprintf(out, "\n%d skills found, %d missing eval\n", len(inventory), missing) //nolint:errcheck
+	fmt.Fprint(out, result)                                                           //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintf(out, "\n%d skills found, %d missing eval\n", len(inventory), missing) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
 	return inventory
 }
@@ -218,7 +236,7 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 	isTTY := term.IsTerminal(int(os.Stdin.Fd()))
 	absDir := absOrDefault(dir)
 
-	fmt.Fprintf(out, "🔧 Initializing waza project: %s\n", projectName) //nolint:errcheck
+	fmt.Fprintf(out, "🔧 Initializing waza project: %s\n", projectName) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
 	wazaConfigPath := filepath.Join(absDir, ".waza.yaml")
 	_, wazaStatErr := os.Stat(wazaConfigPath)
@@ -313,15 +331,15 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 
 	// Show detection results when paths were discovered
 	if needConfigPrompt && (detected.SkillsDir != "" || detected.EvalsDir != "" || detected.ResultsDir != "") {
-		fmt.Fprintf(out, "\n🔍 Detected existing paths:\n") //nolint:errcheck
+		fmt.Fprintf(out, "\n🔍 Detected existing paths:\n") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		if detected.SkillsDir != "" {
-			fmt.Fprintf(out, "   Skills:  %s\n", detected.SkillsDir) //nolint:errcheck
+			fmt.Fprintf(out, "   Skills:  %s\n", detected.SkillsDir) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		}
 		if detected.EvalsDir != "" {
-			fmt.Fprintf(out, "   Evals:   %s\n", detected.EvalsDir) //nolint:errcheck
+			fmt.Fprintf(out, "   Evals:   %s\n", detected.EvalsDir) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		}
 		if detected.ResultsDir != "" {
-			fmt.Fprintf(out, "   Results: %s\n", detected.ResultsDir) //nolint:errcheck
+			fmt.Fprintf(out, "   Results: %s\n", detected.ResultsDir) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		}
 	}
 
@@ -373,7 +391,7 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 	if isTTY {
 		// Engine selector (separate form)
 		if needConfigPrompt {
-			fmt.Fprintf(out, "\nConfigure project:\n\n") //nolint:errcheck
+			fmt.Fprintf(out, "\nConfigure project:\n\n") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
 			engineForm := huh.NewForm(
 				huh.NewGroup(
@@ -392,39 +410,12 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 				engine = projectconfig.DefaultEngine
 			}
 
-			// Model selector (hidden when engine ≠ copilot-sdk)
 			if engine == "copilot-sdk" {
-				modelForm := huh.NewForm(
-					huh.NewGroup(
-						huh.NewSelect[string]().
-							Title("Default model").
-							Description("Model used for evaluations").
-							Options(
-								huh.NewOption("claude-sonnet-4.6", "claude-sonnet-4.6"),
-								huh.NewOption("claude-sonnet-4.5", "claude-sonnet-4.5"),
-								huh.NewOption("claude-haiku-4.5", "claude-haiku-4.5"),
-								huh.NewOption("claude-opus-4.6", "claude-opus-4.6"),
-								huh.NewOption("claude-opus-4.6-fast", "claude-opus-4.6-fast"),
-								huh.NewOption("claude-opus-4.5", "claude-opus-4.5"),
-								huh.NewOption("claude-sonnet-4", "claude-sonnet-4"),
-								huh.NewOption("gemini-3-pro-preview", "gemini-3-pro-preview"),
-								huh.NewOption("gpt-5.3-codex", "gpt-5.3-codex"),
-								huh.NewOption("gpt-5.2-codex", "gpt-5.2-codex"),
-								huh.NewOption("gpt-5.2", "gpt-5.2"),
-								huh.NewOption("gpt-5.1-codex-max", "gpt-5.1-codex-max"),
-								huh.NewOption("gpt-5.1-codex", "gpt-5.1-codex"),
-								huh.NewOption("gpt-5.1", "gpt-5.1"),
-								huh.NewOption("gpt-5", "gpt-5"),
-								huh.NewOption("gpt-5.1-codex-mini", "gpt-5.1-codex-mini"),
-								huh.NewOption("gpt-5-mini", "gpt-5-mini"),
-								huh.NewOption("gpt-4.1", "gpt-4.1"),
-							).
-							Value(&model),
-					),
-				).WithInput(cmd.InOrStdin()).WithOutput(out)
-
-				if err := modelForm.Run(); err != nil {
+				selected, err := promptDefaultModel(cmd.InOrStdin(), out)
+				if err != nil {
 					model = projectconfig.DefaultModel
+				} else {
+					model = selected
 				}
 			}
 
@@ -527,7 +518,7 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 		if err := prepareScaffold(); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "\nUsing defaults: engine=%s, model=%s, scaffold missing evals=yes, create skill=no\n", engine, model) //nolint:errcheck
+		fmt.Fprintf(out, "\nUsing defaults: engine=%s, model=%s, scaffold missing evals=yes, create skill=no\n", engine, model) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
 		// Discover inventory using configured paths
 		inventory = displayInventory(out, absDir,
@@ -603,19 +594,19 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 		}
 	}
 
-	fmt.Fprintf(out, "\nProject structure:\n\n") //nolint:errcheck
+	fmt.Fprintf(out, "\nProject structure:\n\n") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	inv.Fprint(out)
 
 	created := inv.CreatedCount()
 
 	// --- Phase 5b: Summary ---
-	fmt.Fprintln(out) //nolint:errcheck
+	fmt.Fprintln(out) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	if created == 0 {
-		fmt.Fprintf(out, "✅ Project up to date.\n") //nolint:errcheck
+		fmt.Fprintf(out, "✅ Project up to date.\n") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	} else if created == len(entries) {
-		fmt.Fprintf(out, "✅ Project created — %d items set up.\n", created) //nolint:errcheck
+		fmt.Fprintf(out, "✅ Project created — %d items set up.\n", created) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	} else {
-		fmt.Fprintf(out, "✅ Repaired — %d item(s) added.\n", created) //nolint:errcheck
+		fmt.Fprintf(out, "✅ Repaired — %d item(s) added.\n", created) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 	}
 
 	// --- Phase 5c: Create skill if requested ---
@@ -627,9 +618,13 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 		if err := os.Chdir(absDir); err != nil {
 			return fmt.Errorf("failed to change to project directory: %w", err)
 		}
-		defer os.Chdir(origDir) //nolint:errcheck
+		defer func() {
+			if err := os.Chdir(origDir); err != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("restoring working directory: %w", err))
+			}
+		}()
 
-		fmt.Fprintln(out) //nolint:errcheck
+		fmt.Fprintln(out) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 		if err := newCommandE(cmd, nil, "", ""); err != nil {
 			return err
 		}
@@ -676,14 +671,14 @@ func scaffoldMissingEvals(root *os.Root, fw *scaffold.FileWriter, absDir, evalsD
 }
 
 func printNextSteps(out io.Writer) {
-	fmt.Fprintln(out)                                                         //nolint:errcheck
-	fmt.Fprintln(out, "Next steps:")                                          //nolint:errcheck
-	fmt.Fprintln(out)                                                         //nolint:errcheck
-	fmt.Fprintln(out, "  waza new skill <name>    Create another skill")      //nolint:errcheck
-	fmt.Fprintln(out, "  waza dev <name>          Improve skill compliance")  //nolint:errcheck
-	fmt.Fprintln(out, "  waza run                 Run all evaluations")       //nolint:errcheck
-	fmt.Fprintln(out, "  waza check               Check all skill readiness") //nolint:errcheck
-	fmt.Fprintln(out)                                                         //nolint:errcheck
+	fmt.Fprintln(out)                                                         //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(out, "Next steps:")                                          //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(out)                                                         //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(out, "  waza new skill <name>    Create another skill")      //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(out, "  waza dev <name>          Improve skill compliance")  //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(out, "  waza run                 Run all evaluations")       //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(out, "  waza check               Check all skill readiness") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(out)                                                         //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 }
 
 // absOrDefault returns the absolute path, falling back to the input on error.
@@ -801,7 +796,7 @@ permissions:
 
 env:
   # Standalone release; azd extension availability is a separate contract.
-  WAZA_VERSION: '0.42.2'
+  WAZA_VERSION: '0.42.5'
 
 jobs:
   validate:
@@ -965,7 +960,7 @@ func initReadme(projectName string) string {
    `+"`"+``+"`"+``+"`"+`
 
 5. Open a pull request for automatic **offline configuration inventory**.
-   CI installs checksum-verified standalone Waza 0.42.2 (not the azd extension)
+   CI installs checksum-verified standalone Waza 0.42.5 (not the azd extension)
    and prints the installed version. It runs preflight without starting an agent,
    model, or grader subprocess. Invalid configuration fails; unresolved runtime
    prerequisites warn and are not verified readiness. No eval files means an

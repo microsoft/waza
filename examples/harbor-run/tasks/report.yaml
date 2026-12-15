@@ -1,0 +1,6 @@
+id: write-report
+name: Write a report
+inputs:
+  prompt: |
+    Create report.json in the current working directory containing
+    {"status": "ok"} followed by a newline.

@@ -8,7 +8,7 @@ Waza is a Go CLI tool for running evaluations on AI agent skills. It's designed 
 
 ## Prerequisites
 
-- **Go 1.26+**: Required only if building waza from source
+- **Go 1.27.4+**: Required only if building waza from source
 - **Git**: For cloning repositories
 - **GitHub Actions** (for CI): Standard ubuntu-latest runner
 
@@ -246,7 +246,7 @@ For production testing with real AI models, use the **copilot-sdk executor**:
 # eval/eval.yaml
 config:
   executor: copilot-sdk
-  model: claude-sonnet-4-20250514  # or gpt-4o, etc.
+  model: auto  # or an explicit provider-supported model ID
 ```
 
 For the default Copilot route, set the `GITHUB_TOKEN` environment variable in your workflow. If your Copilot SDK setup uses a custom provider, configure the provider environment variables instead.
@@ -449,7 +449,7 @@ Check:
 
 ### "Install script failed"
 
-Check that the runner can reach GitHub releases and that `curl`, `bash`, and `tar` are available. If you choose to build from source instead, install Go 1.26+ and Git LFS before running `go build`.
+Check that the runner can reach GitHub releases and that `curl`, `bash`, and `tar` are available. If you choose to build from source instead, install Go 1.27.4+ and Git LFS before running `go build`.
 
 ## Example Workflows
 
@@ -477,7 +477,7 @@ jobs:
   matrix-eval:
     strategy:
       matrix:
-        model: [gpt-4o, claude-sonnet-4-20250514]
+        model: [gpt-4o, auto]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

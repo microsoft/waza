@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/reporting"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,6 +29,7 @@ type pairwiseVerdictEngine struct {
 	positionBiased  bool
 	omitVerdict     bool
 	failBaseline    bool
+	baselineCause   error
 	judges          int
 	actors          int
 	noSkill         int
@@ -46,7 +49,7 @@ func (e *pairwiseVerdictEngine) Execute(ctx context.Context, req *execution.Exec
 		if failBaseline {
 			return &execution.ExecutionResponse{
 				Success: false, ErrorMsg: "baseline unavailable", SessionID: "baseline-failure",
-				UsageIsCumulative: true, UsageRevision: 1,
+				ExecutionCause: e.baselineCause, UsageIsCumulative: true, UsageRevision: 1,
 			}, nil
 		}
 		return e.MockEngine.Execute(ctx, req)
@@ -257,9 +260,11 @@ func TestRunCommand_PairwiseBaselineFailureSavesOutcome(t *testing.T) {
 		resetRunGlobals()
 	})
 	credits := 2.5
+	rpcCause := &copilot.RPCError{Code: -32603, Message: "baseline RPC unavailable"}
 	engine := &pairwiseVerdictEngine{
 		MockEngine:      execution.NewMockEngine("mock"),
 		failBaseline:    true,
+		baselineCause:   rpcCause,
 		usageOnShutdown: &models.UsageStats{InputTokens: 23, OutputTokens: 5, AICredits: &credits},
 	}
 	newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
@@ -277,6 +282,8 @@ func TestRunCommand_PairwiseBaselineFailureSavesOutcome(t *testing.T) {
 	require.ErrorContains(t, err, "final baseline attempt")
 	var baselineErr *orchestration.BaselineExecutionError
 	require.ErrorAs(t, err, &baselineErr)
+	var recoveredRPC *copilot.RPCError
+	require.ErrorAs(t, err, &recoveredRPC)
 	require.Equal(t, 1, engine.shutdowns)
 	saved, err := models.LoadEvaluationOutcome(output)
 	require.NoError(t, err)
@@ -373,7 +380,7 @@ func TestRunCommand_PairwiseBaselineFailureOutputDirContinuesModels(t *testing.T
 	require.Zero(t, nextOutcome.Digest.Errors)
 }
 
-func TestRunCommand_PairwiseBaselineOutputPublicationFailureIsNotBenchmarkError(t *testing.T) {
+func TestRunCommand_PairwiseBaselineOutputPublicationFailurePreservesBenchmarkError(t *testing.T) {
 	resetRunGlobals()
 	oldFactory := newRunEngine
 	t.Cleanup(func() {
@@ -387,16 +394,76 @@ func TestRunCommand_PairwiseBaselineOutputPublicationFailureIsNotBenchmarkError(
 	t.Chdir(dir)
 	spec := writePairwiseCLISpec(t, dir)
 	output := filepath.Join(dir, "results.json")
+	junitPath := filepath.Join(dir, "results.xml")
 	require.NoError(t, os.Mkdir(output, 0o700))
 	command := newRunCommand()
-	command.SetArgs([]string{spec, "--baseline", "--output", output})
+	command.SetArgs([]string{spec, "--baseline", "--output", output, "--reporter", "junit:" + junitPath})
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
 
 	err := command.Execute()
 	require.ErrorContains(t, err, "failed to save output")
 	var benchmarkErr *BenchmarkError
-	require.NotErrorAs(t, err, &benchmarkErr)
+	require.ErrorAs(t, err, &benchmarkErr)
+	require.ErrorContains(t, err, "final baseline attempt")
+	data, readErr := os.ReadFile(junitPath)
+	require.NoError(t, readErr)
+	var report reporting.JUnitTestSuites
+	require.NoError(t, xml.Unmarshal(data, &report))
+	require.Len(t, report.TestSuites, 1)
+	require.Equal(t, "pairwise-cli", report.TestSuites[0].Name)
+}
+
+func TestRunCommand_PairwiseBaselineOutputPublicationFailureStopsLaterModels(t *testing.T) {
+	resetRunGlobals()
+	oldFactory := newRunEngine
+	t.Cleanup(func() {
+		newRunEngine = oldFactory
+		resetRunGlobals()
+	})
+	firstEngine := &pairwiseVerdictEngine{MockEngine: execution.NewMockEngine("mock"), failBaseline: true}
+	secondEngine := &pairwiseVerdictEngine{MockEngine: execution.NewMockEngine("mock"), winner: "skill"}
+	var constructed []string
+	newRunEngine = func(cfg models.Config) (execution.AgentEngine, error) {
+		constructed = append(constructed, cfg.ModelID)
+		switch cfg.ModelID {
+		case "model-a":
+			return firstEngine, nil
+		case "model-b":
+			return secondEngine, nil
+		default:
+			return nil, fmt.Errorf("unexpected model %q", cfg.ModelID)
+		}
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	spec := writePairwiseCLISpec(t, dir)
+	output := filepath.Join(dir, "results.json")
+	junitPath := filepath.Join(dir, "results.xml")
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "results_model-a.json"), 0o700))
+	command := newRunCommand()
+	command.SetArgs([]string{
+		spec,
+		"--baseline",
+		"--model", "model-a",
+		"--model", "model-b",
+		"--output", output,
+		"--reporter", "junit:" + junitPath,
+	})
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+
+	err := command.Execute()
+	require.ErrorContains(t, err, "failed to save output")
+	require.Equal(t, []string{"model-a"}, constructed, "finalized output-save failure must abort before later models run")
+
+	data, readErr := os.ReadFile(junitPath)
+	require.NoError(t, readErr)
+	var report reporting.JUnitTestSuites
+	require.NoError(t, xml.Unmarshal(data, &report))
+	require.Len(t, report.TestSuites, 1)
+	require.Equal(t, "pairwise-cli [model=model-a]", report.TestSuites[0].Name)
 }
 
 func TestRunCommand_PairwiseAdmissionPrecedesEngineConstruction(t *testing.T) {

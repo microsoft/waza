@@ -14,6 +14,7 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/copilot-sdk/go/v2/rpc"
 	"github.com/microsoft/waza/internal/copilotevents"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
 const evidenceJudgeSystemMessage = `You are an independent evidence judge. Apply only the trusted grading rubric in the request.
@@ -94,7 +95,7 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	no := false
 	client := e.newClient(&copilot.ClientOptions{
 		Runtime: copilot.SpawnedStdioConnection{
-			Path: cli, Env: dirs.environment(), WorkingDirectory: dirs.work, BaseDirectory: dirs.base,
+			Path: cli, Env: evidenceJudgeRuntimeEnv(dirs, token), WorkingDirectory: dirs.work, BaseDirectory: dirs.base,
 		},
 		Mode:          copilot.ModeEmpty,
 		Observability: copilot.ClientObservabilityOptions{LogLevel: "error"},
@@ -162,7 +163,8 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	})
 	cancelCreate()
 	if err != nil || session == nil {
-		return resp, errors.Join(ctx.Err(), evidenceJudgeDiagnostic(StageExecute, CodeCreate, err))
+		return resp, errors.Join(ctx.Err(), evidenceJudgeModelDiagnostic(
+			StageExecute, CodeCreate, err, "", req.ModelID, config.Model, provider.enabled()))
 	}
 	resp.SessionID = session.SessionID()
 	if resp.SessionID != state.id {
@@ -238,7 +240,11 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	}
 	_, err = session.SendAndWait(ctx, copilot.MessageOptions{Prompt: req.Message})
 	if err != nil {
-		return resp, errors.Join(ctx.Err(), evidenceJudgeDiagnostic(StageExecute, CodeSend, err))
+		state.mu.Lock()
+		eventMessage := state.events.ErrorMessage()
+		state.mu.Unlock()
+		return resp, errors.Join(ctx.Err(), evidenceJudgeModelDiagnostic(
+			StageExecute, CodeSend, err, eventMessage, req.ModelID, config.Model, provider.enabled()))
 	}
 	if err := ctx.Err(); err != nil {
 		return resp, err
@@ -273,6 +279,17 @@ func evidenceJudgeDiagnostic(stage DiagnosticStage, code DiagnosticCode, cause e
 	}
 }
 
+func evidenceJudgeModelDiagnostic(stage DiagnosticStage, code DiagnosticCode, cause error, eventMessage, requested, sessionModel string, customProvider bool) error {
+	diagnostic := evidenceJudgeDiagnostic(stage, code, cause)
+	if !isModelUnavailable(cause, eventMessage, requested, sessionModel, customProvider) {
+		return diagnostic
+	}
+	return &evidenceJudgeError{
+		message: diagnostic.Error() + "; " + modelUnavailableHint(customProvider),
+		cause:   diagnostic,
+	}
+}
+
 func validateEvidenceJudgeRequest(req *ExecutionRequest) error {
 	if req == nil {
 		return errors.New("evidence judge request is required")
@@ -283,7 +300,7 @@ func validateEvidenceJudgeRequest(req *ExecutionRequest) error {
 	}
 	if req.SessionID != "" || req.WorkspaceDir != "" || req.WorkDir != "" || req.SourceDir != "" ||
 		len(req.Context) != 0 || len(req.Resources) != 0 || len(req.GitResources) != 0 || len(req.Instructions) != 0 ||
-		req.SkillName != "" || len(req.SkillPaths) != 0 || req.SuppressSkillBody || req.TriggerSkillRouting ||
+		req.SkillName != "" || evidenceJudgeUsesDiscoveryPaths(req) || req.SuppressSkillBody || req.TriggerSkillRouting ||
 		len(req.MCPServers) != 0 || len(req.CommandMocks) != 0 || req.CommandMocksBaseDir != "" ||
 		req.MessageMode != "" || req.Streaming || req.CancelOnSkillInvocation ||
 		req.TaskName != "" || req.TaskDescription != "" || req.FirstEventTimeout != 0 || req.CaptureJudgeFiles != nil ||
@@ -309,6 +326,12 @@ func validateEvidenceJudgeRequest(req *ExecutionRequest) error {
 		return errors.New("evidence judge requires both custom grade callbacks")
 	}
 	return nil
+}
+
+// evidenceJudgeUsesDiscoveryPaths rejects both skill and custom-agent roots
+// because the evidence judge cannot consume actor discovery state.
+func evidenceJudgeUsesDiscoveryPaths(req *ExecutionRequest) bool {
+	return len(req.SkillPaths) != 0 || len(req.AgentPaths) != 0
 }
 
 func evidenceJudgeGradeTool(name string) bool {
@@ -443,6 +466,7 @@ func (s *evidenceJudgeState) wrapTool(name string, next copilot.ToolHandler) cop
 }
 
 func (s *evidenceJudgeState) onEvent(event copilot.SessionEvent) {
+	recordObservedModel(usagetelemetry.WithModelRole(s.ctx, usagetelemetry.ModelRoleJudge), event)
 	s.usage.On(event)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -468,7 +492,7 @@ func (s *evidenceJudgeState) validateEventLocked(event copilot.SessionEvent) {
 					s.denials = append(s.denials, ToolPolicyDenial{Kind: "event", Reason: "assistant requested a non-grade tool"})
 				}
 			}
-			if data.ServerTools != nil {
+			if evidenceJudgeServerToolsUsed(data.ServerTools) {
 				s.denials = append(s.denials, ToolPolicyDenial{Kind: "event", Reason: "unexpected assistant capability source"})
 			}
 		}
@@ -497,6 +521,30 @@ func (s *evidenceJudgeState) validateEventLocked(event copilot.SessionEvent) {
 	}
 }
 
+// evidenceJudgeRuntimeEnv adds the GitHub host to a hosted-token runtime. The
+// runtime reads COPILOT_GH_HOST, then GH_HOST; without them a GitHub
+// Enterprise token is sent to github.com and rejected.
+func evidenceJudgeRuntimeEnv(dirs *evidenceJudgeDirs, token string) []string {
+	env := dirs.environment()
+	if token == "" {
+		return env
+	}
+	for _, name := range []string{"COPILOT_GH_HOST", "GH_HOST"} {
+		if value := os.Getenv(name); value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
+// evidenceJudgeServerToolsUsed reports whether an assistant message carries a
+// server-side tool payload. The runtime can tag an ordinary message with only
+// its model provider; that tag records no server-tool use.
+func evidenceJudgeServerToolsUsed(tools *copilot.AssistantMessageServerTools) bool {
+	return tools != nil && (tools.AdvisorModel != nil || len(tools.FunctionCallNamespaces) != 0 ||
+		len(tools.Items) != 0 || len(tools.RawContentBlocks) != 0)
+}
+
 // The pinned SDK's Disconnect and Stop use background RPCs. Its documented
 // ForceStop closes those RPCs and kills the owned child. Join the worker before
 // returning instead of leaving a timed-out cleanup goroutine behind.
@@ -518,12 +566,25 @@ func evidenceJudgeBoundedContext(ctx context.Context, forceStop func(), operatio
 	}
 }
 
+// evidenceJudgeCLIEnv lets an actor keep a pinned COPILOT_CLI_PATH while the
+// judge runs on the embedded runtime. "embedded" is its only supported value.
+const evidenceJudgeCLIEnv = "WAZA_EVIDENCE_JUDGE_CLI"
+
+var evidenceJudgeEmbedded = evidenceJudgeEmbeddedPath
+
 // evidenceJudgeCLIPath never delegates runtime resolution to PATH. Explicit
 // overrides are native executables of the pinned, isolation-probed release.
 func evidenceJudgeCLIPath(_ context.Context, _ *evidenceJudgeDirs) (string, error) {
+	switch selection := os.Getenv(evidenceJudgeCLIEnv); selection {
+	case "":
+	case "embedded":
+		return evidenceJudgeEmbedded()
+	default:
+		return "", fmt.Errorf("%s supports only \"embedded\"", evidenceJudgeCLIEnv)
+	}
 	path := os.Getenv("COPILOT_CLI_PATH")
 	if path == "" {
-		return evidenceJudgeEmbeddedPath()
+		return evidenceJudgeEmbedded()
 	}
 	if !filepath.IsAbs(path) || strings.EqualFold(filepath.Ext(path), ".js") {
 		return "", errors.New("evidence judge COPILOT_CLI_PATH must be an absolute native executable; PATH and JavaScript launchers are unsupported")
@@ -535,13 +596,13 @@ func evidenceJudgeCLIPath(_ context.Context, _ *evidenceJudgeDirs) (string, erro
 	// The embedded headless entrypoint does not implement --version, and an
 	// arbitrary CLI version string does not prove the loaded native runtime.
 	// Admit overrides only when they identify the exact tested installation.
-	pinned, err := evidenceJudgeEmbeddedPath()
+	pinned, err := evidenceJudgeEmbedded()
 	if err != nil {
 		return "", err
 	}
 	pinnedInfo, err := os.Stat(pinned)
 	if err != nil || !os.SameFile(info, pinnedInfo) {
-		return "", errors.New("evidence judge COPILOT_CLI_PATH override is unsupported; use the pinned embedded runtime executable")
+		return "", errors.New("evidence judge COPILOT_CLI_PATH override is unsupported; use the pinned embedded runtime executable, or set WAZA_EVIDENCE_JUDGE_CLI=embedded")
 	}
 	return path, nil
 }

@@ -32,7 +32,7 @@ func TestRunnerTerminalPartialHTTPUploadTimesOutOnce(t *testing.T) {
 	defer server.Close()
 	conn, err := net.Dial("tcp", strings.TrimPrefix(server.URL, "http://"))
 	require.NoError(t, err)
-	defer conn.Close() //nolint:errcheck
+	defer func() { require.NoError(t, conn.Close()) }()
 	require.NoError(t, conn.SetDeadline(time.Now().Add(8*time.Second)))
 	_, err = fmt.Fprint(conn, "POST /api/v1/runner/run HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{")
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestRunnerTerminalPartialWrongMediaDoesNotDrain(t *testing.T) {
 		t.Run(media, func(t *testing.T) {
 			conn, err := net.Dial("tcp", strings.TrimPrefix(server.URL, "http://"))
 			require.NoError(t, err)
-			defer conn.Close() //nolint:errcheck
+			defer func() { require.NoError(t, conn.Close()) }()
 			require.NoError(t, conn.SetDeadline(time.Now().Add(2*time.Second)))
 			header := ""
 			if media != "" {
@@ -120,7 +120,7 @@ func TestRunnerTerminalAdmittedFailureKeepsConnection(t *testing.T) {
 			defer server.Close()
 			conn, err := net.Dial("tcp", strings.TrimPrefix(server.URL, "http://"))
 			require.NoError(t, err)
-			defer conn.Close() //nolint:errcheck
+			defer func() { require.NoError(t, conn.Close()) }()
 			require.NoError(t, conn.SetDeadline(time.Now().Add(2*time.Second)))
 			_, err = fmt.Fprintf(conn, "POST /api/v1/runner/run HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(request), request)
 			require.NoError(t, err)
@@ -257,7 +257,7 @@ func TestRunnerTerminalHTTP2OutputDeadlineStartsAfterExecution(t *testing.T) {
 	client.Timeout = 12 * time.Second
 	response, err := client.Post(server.URL+"/api/v1/runner/run", "application/json", bytes.NewReader(request))
 	require.NoError(t, err)
-	defer response.Body.Close() //nolint:errcheck
+	defer func() { require.NoError(t, response.Body.Close()) }()
 	require.Equal(t, 2, response.ProtoMajor)
 	require.GreaterOrEqual(t, time.Since(started), 6*time.Second)
 	body, err := io.ReadAll(response.Body)

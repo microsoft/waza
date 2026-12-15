@@ -335,8 +335,61 @@ func recordUsage(ctx context.Context, report Report, elapsed time.Duration) {
 	if report.Mode == "mock" {
 		mode = usagetelemetry.ModeMock
 	}
-	usagetelemetry.RecordExecution(usagetelemetry.SurfaceRunnerUnit, mode,
-		usagetelemetry.ExecutionOutcome(ctx, nil, failed, errored), 1, elapsed)
+	outcome := usagetelemetry.ExecutionOutcome(ctx, nil, failed, errored)
+	code := usagetelemetry.NoErrorCode
+	if outcome == usagetelemetry.ExecutionError && mode == usagetelemetry.ModeLive {
+		code = classifyFailure(report.failure)
+	}
+	usagetelemetry.RecordExecutionError(usagetelemetry.SurfaceRunnerUnit, mode, outcome, 1, elapsed,
+		usagetelemetry.ErrorSourceFrom(ctx), code)
+}
+
+// diagnosticCodes admits only these exact typed Copilot diagnostics into the
+// error taxonomy; every other cause stays unclassified.
+var diagnosticCodes = map[execution.ExecutionDiagnostic]usagetelemetry.ErrorCode{
+	{Stage: execution.StageInitialize, Code: execution.CodeProvider}: usagetelemetry.ErrorCopilotProviderFailed,
+	{Stage: execution.StageInitialize, Code: execution.CodeStart}:    usagetelemetry.ErrorCopilotStartFailed,
+	{Stage: execution.StageInitialize, Code: execution.CodeAuth}:     usagetelemetry.ErrorCopilotAuthFailed,
+	{Stage: execution.StageExecute, Code: execution.CodeCreate}:      usagetelemetry.ErrorCopilotSessionCreateFailed,
+	{Stage: execution.StageExecute, Code: execution.CodeSend}:        usagetelemetry.ErrorCopilotSessionSendFailed,
+}
+
+// classifyFailure returns a taxonomy code only when the failure tree contains
+// exactly one distinct admitted diagnostic. It never reads error text.
+func classifyFailure(err error) usagetelemetry.ErrorCode {
+	found := usagetelemetry.NoErrorCode
+	ambiguous := false
+	var walk func(error)
+	walk = func(err error) {
+		if err == nil || ambiguous {
+			return
+		}
+		// This walk visits every node itself, so each node is inspected exactly;
+		// errors.As would stop at the first match and hide joined siblings.
+		if diagnostic, ok := err.(*execution.DiagnosticError); ok && diagnostic != nil { //nolint:errorlint // Exact per-node inspection; see above.
+			key := execution.ExecutionDiagnostic{Stage: diagnostic.Diagnostic.Stage, Code: diagnostic.Diagnostic.Code}
+			if code, admitted := diagnosticCodes[key]; admitted {
+				if found != usagetelemetry.NoErrorCode && found != code {
+					ambiguous = true
+					return
+				}
+				found = code
+			}
+		}
+		switch wrapped := err.(type) { //nolint:errorlint // Explicit tree walk over Unwrap methods.
+		case interface{ Unwrap() []error }:
+			for _, child := range wrapped.Unwrap() {
+				walk(child)
+			}
+		case interface{ Unwrap() error }:
+			walk(wrapped.Unwrap())
+		}
+	}
+	walk(err)
+	if ambiguous {
+		return usagetelemetry.NoErrorCode
+	}
+	return found
 }
 
 func (s *Service) executeAdmitted(ctx context.Context, report Report, input *admitted, local bool) Report {
@@ -395,7 +448,7 @@ func finishBudget(result Report, meter *executionbudget.Meter) Report {
 		if result.failure == nil {
 			result.executionError("execution", exceeded)
 		} else {
-			result.failure = fmt.Errorf("%w; attempt error: %v", exceeded, result.failure)
+			result.failure = fmt.Errorf("%w; attempt error: %v", exceeded, result.failure) //nolint:errorlint // Only the budget cause is wrapped; changing attempt-error identity is tracked in https://github.com/microsoft/waza/issues/1207.
 		}
 	}
 	return result

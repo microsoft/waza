@@ -38,7 +38,8 @@ func (l *Ledger) PublishBeforeDispatch(ctx context.Context, capability Creator, 
 		for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(err) {
 			err = cause
 		}
-		if err != artifactmanifest.ErrMissing {
+		_, joined := any(err).(interface{ Unwrap() []error })
+		if joined || !errors.Is(err, artifactmanifest.ErrMissing) {
 			if readErr != nil {
 				return fmt.Errorf("%w: before-dispatch completion absence is not established: %w", ErrContext, readErr)
 			}

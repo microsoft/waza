@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 
@@ -18,7 +19,7 @@ func ServeStdio(ctx context.Context, r io.Reader, w io.Writer, logger *slog.Logg
 	for {
 		req, rawJSON, err := transport.ReadRequest()
 		if err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				return
 			}
 			logger.Debug("mcp read error", "error", err)

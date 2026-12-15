@@ -1,0 +1,84 @@
+name: Waza Decision Record
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Issue containing the current brief
+        type: number
+        required: true
+      comment_id:
+        description: Comment containing the original /decide command
+        type: number
+        required: true
+
+permissions: {}
+
+concurrency:
+  # Only candidate commands share the per-issue lane; other comments get their own run group so
+  # ordinary conversation can never replace a pending attestation.
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch' ||
+         (github.event.comment.user.login == 'spboyer' && startsWith(github.event.comment.body, '/decide ')))
+        && format('waza-decide-{0}', inputs.issue_number || github.event.issue.number)
+        || format('waza-decide-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    # Comment intake filters before a runner starts; the script revalidates live state either way.
+    if: >-
+      github.repository == 'microsoft/waza' && github.ref == 'refs/heads/main' && github.actor == 'spboyer' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+        github.event.comment.user.login == 'spboyer' && startsWith(github.event.comment.body, '/decide ')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      snapshot: ${{ steps.preflight.outputs.snapshot }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - id: preflight
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { decisionPreflight } = require('./.github/scripts/waza-planning.cjs');
+            const { hash, summary } = await decisionPreflight(github, context);
+            core.setOutput('snapshot', hash);
+            await core.summary.addRaw(summary).write();
+
+  record:
+    needs: preflight
+    # Comment-triggered recording needs its own opt-in, separate from WAZA_PLANNING_WRITES.
+    if: >-
+      needs.preflight.outputs.snapshot != '' &&
+      (github.event_name == 'workflow_dispatch' || vars.WAZA_DECISION_COMMENT_WRITES == 'true')
+    environment: waza-decision-attestation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          WAZA_PLANNING_WRITES: ${{ vars.WAZA_PLANNING_WRITES }}
+          WAZA_DECISION_SNAPSHOT: ${{ needs.preflight.outputs.snapshot }}
+        with:
+          script: |
+            const { decide } = require('./.github/scripts/waza-planning.cjs');
+            const enabled = process.env.WAZA_PLANNING_WRITES === 'true';
+            await core.summary.addRaw(await decide(github, context, enabled, process.env.WAZA_DECISION_SNAPSHOT)).write();

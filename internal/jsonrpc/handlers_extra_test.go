@@ -448,13 +448,13 @@ func TestTCPListener_ServeAndQuery(t *testing.T) {
 	go func() {
 		_ = listener.Serve()
 	}()
-	defer listener.Close() //nolint:errcheck
+	defer func() { require.NoError(t, listener.Close()) }()
 
 	// Connect and send a request — no sleep needed, listener is already active
 	addr := listener.Addr().String()
 	conn, err := dialTCP(addr)
 	require.NoError(t, err)
-	defer conn.Close() //nolint:errcheck
+	defer func() { require.NoError(t, conn.Close()) }()
 
 	reqLine := `{"jsonrpc":"2.0","method":"ping","params":{},"id":1}` + "\n"
 	_, err = conn.Write([]byte(reqLine))

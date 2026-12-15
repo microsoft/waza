@@ -9,7 +9,7 @@ config:
   timeout_seconds: 300
   parallel: false
   executor: copilot-sdk
-  model: "claude-sonnet-4.6"
+  model: "auto"
 metrics:
   - name: task_completion
     weight: 1.0

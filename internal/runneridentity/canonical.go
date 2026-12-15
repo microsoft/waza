@@ -36,7 +36,7 @@ func CanonicalSource(source string) ([]byte, error) {
 		return nil, errors.New("identity source must contain one YAML mapping")
 	}
 	var extra yaml.Node
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err != nil {
 			return nil, fmt.Errorf("reading identity source end: %w", err)
 		}

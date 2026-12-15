@@ -1,0 +1,9 @@
+id: inspect-fixture
+name: Inspect a local fixture
+inputs:
+  prompt: Read input.txt and report its contents without modifying it.
+  files:
+    - path: input.txt
+expected:
+  output_contains:
+    - ready

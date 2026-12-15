@@ -56,9 +56,9 @@ jobs:
 
       - name: Setup Go Environment
         id: go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache-dependency-path: go.sum
 
       - name: Verify Module Dependencies
@@ -72,7 +72,7 @@ jobs:
 
       - name: Setup Node.js (for web UI build)
         id: node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -176,27 +176,29 @@ jobs:
 
       - name: Setup Go Environment
         id: go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache-dependency-path: go.sum
 
       - name: Setup Node.js (offline assertion oracle)
         id: node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
       - name: Verify Module Dependencies
         run: go mod verify
 
-      - name: Ensure web/dist exists
-        run: |
-          if [ ! -f web/dist/index.html ]; then
-            mkdir -p web/dist
-            echo '<!doctype html><html><head><title>waza</title></head><body>placeholder</body></html>' > web/dist/index.html
-            echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y="80" font-size="80">w</text></svg>' > web/dist/favicon.svg
-          fi
+      - name: Download Dependencies
+        run: go mod download
+
+      - name: Build Web UI
+        working-directory: web
+        run: npm ci && npm run build
+
+      - name: Require built dashboard output
+        run: GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check
 
       - name: Run Go Vet
         run: go vet ./...
@@ -234,6 +236,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
+          fetch-depth: 0
 
       - name: Require exact source
         run: |
@@ -241,9 +244,9 @@ jobs:
           test "$source_sha" = "$GITHUB_SHA"
 
       - name: Setup Go Environment
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
 
       - name: Ensure web/dist exists (stub for go:embed)
         run: |
@@ -256,14 +259,19 @@ jobs:
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.10.1
+          version: v2.16.0
           working-directory: ./
           install-only: true
 
       - name: Test lint script failure handling
         run: bash .github/scripts/lint_test.sh
 
+      - name: Test complexity command mutation controls
+        run: go test -count=1 -v ./.github/scripts/complexity
+
       - name: Verify pinned configuration and run golangci-lint
+        env:
+          WAZA_COMPLEXITY_BASE: ${{ github.sha }}
         run: bash .github/scripts/lint.sh
 
   complete:

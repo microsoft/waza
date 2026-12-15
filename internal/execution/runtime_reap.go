@@ -290,8 +290,9 @@ func (a *startAttempt) settle() { a.settleOnce.Do(func() { close(a.settled) }) }
 
 // gatedContext withholds the caller's cancellation from the SDK until the
 // runtime its Start may spawn has been located, bounded by
-// runtimeReapTimeout. The SDK kills a child on cancellation without joining
-// its reaper, and the killed child can no longer be identified.
+// runtimeReapTimeout. SDK ForceStop can cancel its own derived start context
+// directly, bypassing this gate; when that kills an as-yet unidentified child,
+// the attempt must remain tainted as unconfirmed.
 type gatedContext struct {
 	context.Context
 	attempt *startAttempt

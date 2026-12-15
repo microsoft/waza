@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
     defaults:
       run:
         shell: bash
@@ -44,24 +44,19 @@ jobs:
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Setup Go Environment
         id: go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache: ${{ !inputs.cold_observation }}
           cache-dependency-path: go.sum
       - name: Setup Node for sanitized evidence
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           package-manager-cache: ${{ !inputs.cold_observation }}
       - name: Observe initially empty isolated stores
         if: inputs.cold_observation
         run: node .github/scripts/ci-evidence-cache.cjs prepare go
-      - name: Test shard discovery and failure handling
-        id: discovery_controls
-        env:
-          CI_EVIDENCE_COLD_REQUESTED: 'false'
-        run: bash .github/scripts/go_test_shard_test.sh
       - name: Install and prove rejecting runtime guard
         id: guard
         run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"
@@ -104,6 +99,9 @@ jobs:
           mkdir -p "$receipt_dir"
           printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs plan > "$receipt_dir/plan.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$receipt_dir/plan.json" go "native-${{ matrix.shard }}" \
+            "$receipt_dir/steps.json"
           node .github/scripts/pr-completeness.cjs receipt \
             "$receipt_dir/plan.json" go "native-${{ matrix.shard }}" \
             "$receipt_dir/steps.json" > "$receipt_dir/receipt.json"

@@ -159,6 +159,16 @@ func TestUnmarshalTextWithoutTokenCount_ParseErrors(t *testing.T) {
 	)
 }
 
+func TestUnmarshalTextWithoutTokenCount_RejectsMalformedUTF8(t *testing.T) {
+	content := []byte("---\nname: malformed\ndescription: valid\ncompatibility: ")
+	content = append(content, 0xff)
+	content = append(content, []byte("\n---\n# Body\n")...)
+
+	var parsed Skill
+	require.Error(t, parsed.UnmarshalTextWithoutTokenCount(content))
+	require.Nil(t, parsed.FrontmatterRaw, "invalid bytes must not be repaired into an accepted compatibility value")
+}
+
 func TestUnmarshalTextWithoutTokenCount_FieldParity(t *testing.T) {
 	for _, tc := range []struct {
 		name, content string

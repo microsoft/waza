@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -52,6 +53,7 @@ func requireGoTests(r io.Reader, required []string, w io.Writer) error {
 		sort.Strings(failures)
 		return fmt.Errorf("go test failures: %s", strings.Join(failures, ", "))
 	}
+	var outputErr error
 	for _, name := range required {
 		actions := results[name]
 		switch {
@@ -62,7 +64,8 @@ func requireGoTests(r io.Reader, required []string, w io.Writer) error {
 		case !actions["pass"]:
 			return fmt.Errorf("required test %s did not pass", name)
 		}
-		fmt.Fprintf(w, "PASS %s\n", name)
+		_, err := fmt.Fprintf(w, "PASS %s\n", name)
+		outputErr = errors.Join(outputErr, err)
 	}
-	return nil
+	return outputErr
 }

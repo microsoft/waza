@@ -115,18 +115,33 @@ func TestEvidenceCaptureRemainsOptInWithoutSnapshotWriter(t *testing.T) {
 }
 
 func TestEvidenceCaptureRecordsOperationalPhaseAndActualAttempt(t *testing.T) {
-	for _, category := range []string{"setup", "execution", "grader"} {
-		t.Run(category, func(t *testing.T) {
+	for _, test := range []struct {
+		name                string
+		category            string
+		checkpointOnFailure models.CheckpointOnFailure
+	}{
+		{name: "setup", category: "setup"},
+		{name: "execution", category: "execution"},
+		{name: "grader", category: "grader"},
+		{name: "checkpoint-grader-continue", category: "grader", checkpointOnFailure: models.CheckpointContinue},
+		{name: "checkpoint-grader-stop", category: "grader", checkpointOnFailure: models.CheckpointStop},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			spec := &models.EvalSpec{Config: models.Config{TrialsPerTask: 1, TimeoutSec: 30}}
 			task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"}}
 			var engine execution.AgentEngine = &trackingEngine{}
-			switch category {
+			switch test.name {
 			case "setup":
 				task.TimeoutSec = new(-1)
 			case "execution":
 				engine = &errorOnCallEngine{errOnCall: 1}
 			case "grader":
 				task.Validators = []models.ValidatorInline{{Identifier: "bad", Kind: models.GraderKind("unknown")}}
+			case "checkpoint-grader-continue", "checkpoint-grader-stop":
+				task.Checkpoints = []models.Checkpoint{{AfterTurn: 1, OnFailure: test.checkpointOnFailure, Graders: []models.ValidatorInline{{
+					Identifier: "bad", Kind: models.GraderKindFile,
+					Parameters: models.FileGraderParameters{MustExist: []string{"../outside-workspace"}},
+				}}}}
 			}
 			runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir())), engine,
 				WithSnapshotWriter(snapshot.NewWriter(t.TempDir())))
@@ -135,7 +150,7 @@ func TestEvidenceCaptureRecordsOperationalPhaseAndActualAttempt(t *testing.T) {
 			require.Equal(t, models.StatusError, run.Status)
 			require.NoError(t, evidence.Validate(run.Evidence))
 			require.Equal(t, 3, run.Evidence.Origin.AttemptCount)
-			require.Equal(t, category, run.Evidence.Diagnostics[0].Category)
+			require.Equal(t, test.category, run.Evidence.Diagnostics[0].Category)
 			require.NotEmpty(t, run.SnapshotPath)
 		})
 	}

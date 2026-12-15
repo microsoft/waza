@@ -96,6 +96,7 @@ JSON-RPC methods (when using --tcp or stdin/stdout):
 					Lab:           lab,
 					Logger:        logger,
 					StorageConfig: storageCfg,
+					Version:       version,
 				})
 				if err != nil {
 					return fmt.Errorf("failed to initialize web server: %w", err)
@@ -133,7 +134,7 @@ func runJSONRPC(tcpAddr string, allowRemote bool, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("failed to start TCP server: %w", err)
 	}
-	defer listener.Close() //nolint:errcheck
+	defer listener.Close() //nolint:errcheck // Serve error is returned; a close failure during teardown is not actionable
 	fmt.Fprintf(os.Stderr, "JSON-RPC server listening on %s\n", listener.Addr())
 	return listener.Serve()
 }

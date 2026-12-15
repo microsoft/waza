@@ -59,7 +59,9 @@ func TestG2AdapterActualFIFOAndDirectoryFIFOFailClosed(t *testing.T) {
 			case <-time.After(time.Second):
 				fd, err := unix.Open(target, unix.O_RDWR|unix.O_NONBLOCK, 0)
 				require.NoError(t, err)
-				<-done
+				if err := <-done; err != nil {
+					t.Logf("unblocked capture returned an error: %v", err)
+				}
 				require.NoError(t, unix.Close(fd))
 				t.Fatal("capture waited for a FIFO writer")
 			}

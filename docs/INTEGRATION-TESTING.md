@@ -61,6 +61,15 @@ config:
       args: ["-y", "@azure/mcp", "server", "start"]
 ```
 
+These concrete model IDs are illustrative pins, not an account catalog. Fresh
+current-source Copilot project defaults use `auto`, a dynamic selector, not a
+fixed model or proof of a successful live run. For hosted Copilot, authenticate
+and check `waza models`, then choose a permitted ID with `--model MODEL_ID` or
+the eval's `config.model`. An explicit eval pin is not replaced by `.waza.yaml`
+`defaults.model`. Custom providers use their own IDs; do not assume `auto`
+identifies a provider deployment. A pin helps comparisons but does not
+guarantee identical output or continued access; real runs can incur usage costs.
+
 ### Hermetic MCP Mock Servers
 
 For CI-safe Copilot SDK evals, prefer top-level `mcp_mocks` over live `config.mcp_servers`. Mock servers run as local stdio MCP servers managed by waza, so they do not bind ports, make network calls, or require service credentials. Because `mcp_mocks` is an additive eval schema field, set `schemaVersion: "1.1"`.

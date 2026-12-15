@@ -22,7 +22,7 @@ func TestNew_ReturnsAllDefaults(t *testing.T) {
 
 	// Defaults
 	assertEqual(t, "Defaults.Engine", "copilot-sdk", cfg.Defaults.Engine)
-	assertEqual(t, "Defaults.Model", "claude-sonnet-4.6", cfg.Defaults.Model)
+	assertEqual(t, "Defaults.Model", "auto", cfg.Defaults.Model)
 	assertEqual(t, "Defaults.JudgeModel", "", cfg.Defaults.JudgeModel)
 	assertEqualInt(t, "Defaults.Timeout", 300, cfg.Defaults.Timeout)
 	assertBoolPtr(t, "Defaults.Parallel", false, cfg.Defaults.Parallel)
@@ -39,7 +39,7 @@ func TestNew_ReturnsAllDefaults(t *testing.T) {
 	assertEqual(t, "Server.ResultsDir", "results/", cfg.Server.ResultsDir)
 
 	// Dev
-	assertEqual(t, "Dev.Model", "claude-sonnet-4-20250514", cfg.Dev.Model)
+	assertEqual(t, "Dev.Model", "auto", cfg.Dev.Model)
 	assertEqual(t, "Dev.Target", "medium-high", cfg.Dev.Target)
 	assertEqualInt(t, "Dev.MaxIterations", 5, cfg.Dev.MaxIterations)
 
@@ -305,7 +305,7 @@ defaults:
 
 	assertEqual(t, "Defaults.Engine", "found-it", cfg.Defaults.Engine)
 	// Other defaults still populated
-	assertEqual(t, "Defaults.Model", "claude-sonnet-4.6", cfg.Defaults.Model)
+	assertEqual(t, "Defaults.Model", "auto", cfg.Defaults.Model)
 }
 
 func TestBoolPointerFields(t *testing.T) {

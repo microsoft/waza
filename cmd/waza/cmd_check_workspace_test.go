@@ -6,11 +6,131 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestCheckCommand_CompatibilityContract(t *testing.T) {
+	const publishedExample = "Requires git, docker, jq, and access to the internet"
+	tests := []struct {
+		name           string
+		lineEnding     string
+		compatibility  string
+		wantPassed     bool
+		wantSummary    string
+		wantReady      bool
+		recommendation string
+	}{
+		{
+			name:          "published example LF",
+			lineEnding:    "\n",
+			compatibility: publishedExample,
+			wantPassed:    true,
+			wantSummary:   "Compatibility field is valid",
+			wantReady:     true,
+		},
+		{
+			name:          "published example CRLF",
+			lineEnding:    "\r\n",
+			compatibility: publishedExample,
+			wantPassed:    true,
+			wantSummary:   "Compatibility field is valid",
+			wantReady:     true,
+		},
+		{
+			name:           "map is advisory failure",
+			lineEnding:     "\n",
+			compatibility:  "{editors: [vscode]}",
+			wantPassed:     false,
+			wantSummary:    "Compatibility field must be a string (1-500 characters)",
+			wantReady:      false,
+			recommendation: "Fix spec violation [spec-compatibility]: Compatibility field must be a string (1-500 characters)",
+		},
+		{
+			name:           "501 characters is advisory failure",
+			lineEnding:     "\n",
+			compatibility:  strings.Repeat("x", 501),
+			wantPassed:     false,
+			wantSummary:    "Compatibility field is 501 characters (must be 1-500)",
+			wantReady:      false,
+			recommendation: "Fix spec violation [spec-compatibility]: Compatibility field is 501 characters (must be 1-500)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			skillDir := filepath.Join(root, "published-example")
+			require.NoError(t, os.MkdirAll(skillDir, 0o755))
+			content := `---
+name: published-example
+description: >-
+  **WORKFLOW SKILL** - Process PDF files including text extraction.
+  USE FOR: "extract PDF text", "rotate PDF".
+  DO NOT USE FOR: creating PDFs (use document-creator).
+  INVOKES: pdf-tools MCP for extraction.
+  FOR SINGLE OPERATIONS: Use pdf-tools directly.
+compatibility: COMPATIBILITY
+license: MIT
+metadata:
+  version: "1.0.0"
+  nested:
+    platform: go
+---
+
+# Published Example
+
+## Workflow
+
+1. Inspect the input.
+2. Process the request.
+`
+			content = strings.Replace(content, "COMPATIBILITY", tt.compatibility, 1)
+			content = strings.ReplaceAll(content, "\n", tt.lineEnding)
+			require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(content), 0o644))
+
+			cmd := newCheckCommand()
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			cmd.SetArgs([]string{skillDir, "--format", "json"})
+			require.NoError(t, cmd.Execute(), "advisory spec failures retain the check command exit policy")
+
+			var report checkJSONReport
+			require.NoError(t, json.Unmarshal(output.Bytes(), &report))
+			require.Len(t, report.Skills, 1)
+			require.Equal(t, tt.wantReady, report.Skills[0].Ready)
+
+			var compatibility checkItemJSON
+			found := false
+			for _, item := range report.Skills[0].SpecCompliance {
+				if item.Name == "spec-compatibility" {
+					compatibility = item
+					found = true
+					break
+				}
+			}
+			require.True(t, found)
+			require.Equal(t, tt.wantPassed, compatibility.Passed)
+			require.Equal(t, tt.wantSummary, compatibility.Summary)
+			if tt.wantPassed {
+				require.Equal(t, "ok", compatibility.Status)
+				require.Empty(t, compatibility.Evidence)
+			} else {
+				require.Equal(t, "warning", compatibility.Status, "failed compatibility remains advisory")
+				require.Equal(t, "agentskills.io spec: compatibility is optional; when provided it must be a string of 1-500 characters describing environment requirements", compatibility.Evidence)
+			}
+			require.NotContains(t, output.String(), "must be a map")
+			require.NotContains(t, output.String(), "mapping")
+			if tt.recommendation != "" {
+				require.Contains(t, report.Skills[0].NextSteps, tt.recommendation)
+			}
+		})
+	}
+}
 
 func TestCheckCommand_WorkspaceSingleSkill(t *testing.T) {
 	dir := t.TempDir()

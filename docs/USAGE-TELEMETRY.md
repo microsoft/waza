@@ -11,8 +11,9 @@ and which platforms to support. It is separate from:
 - model provider calls made by the agent or LLM judges;
 - the [automatic update check](../README.md#update-notifications).
 
-None of these are product usage telemetry, and product usage telemetry never
-reads or forwards their data.
+None of these are product usage telemetry. The only model-call data product
+telemetry reads is the model identifier on a live SDK assistant usage event,
+reduced to the approved enum described below; it never forwards call payloads.
 
 ## Telemetry and privacy
 
@@ -21,7 +22,8 @@ developer machines. It is **never collected in CI**: when a CI environment is
 detected, Waza sends nothing and creates no installation identifier.
 
 Telemetry records which commands and features are used, command and
-evaluation outcomes, bucketed durations and task counts, and basic version,
+evaluation outcomes, bucketed durations and task counts, allowlisted observed
+model names and roles, and basic version,
 OS, architecture, and distribution information. Events from developer machines
 include a random, resettable installation identifier. This identifier is
 pseudonymous, not anonymous: it is not derived from your machine or account,
@@ -72,14 +74,16 @@ themselves collected.
 | `waza telemetry enable` | Remove a persistent disable; other opt-outs still apply |
 | `waza telemetry reset-id` | Delete the installation ID |
 
-Settings are stored in `~/.waza/telemetry.json`. Updates are serialized across waza processes with a short-lived `telemetry.json.lock` file. Other running waza processes re-check these settings before every request, so a `disable` or `reset-id` also stops their pending events.
+Settings are stored in `~/.waza/telemetry.json`. Updates are serialized across waza processes with a short-lived `telemetry.json.lock` file. Other running waza processes re-check these settings before every request, so a `disable` or `reset-id` also stops their pending events. Both commands also record the revocation time in `telemetry.json.revoked`; an event observed before that time is never sent, even when no installation ID existed yet.
 
 ## What is collected
 
-Every event follows the closed v1 contract
+Command, execution, and feature events follow the unchanged closed v1 contract
 [`schemas/usage-telemetry-1.0.schema.json`](../schemas/usage-telemetry-1.0.schema.json).
 Events are at most 4 KiB, and Waza drops any event that fails validation.
 Every value is an approved enum, a bucket, a boolean, or a random UUIDv4.
+A typed failure may instead be sent as schema 1.2, which adds closed error
+fields to the same event; see [Error classification](#error-classification).
 
 | Field | Values |
 |-------|--------|
@@ -115,6 +119,84 @@ environment values, URLs, hashes, or OpenTelemetry attributes. The
 installation ID is pseudonymous: it is random, is not derived from your machine
 or account, and is deleted by `disable` or `reset-id`.
 
+## Model usage and ingestion
+
+`model_used` events use the separate closed
+[`schemas/usage-model-telemetry-1.1.schema.json`](../schemas/usage-model-telemetry-1.1.schema.json)
+contract. Common metadata and privacy controls are the same as for 1.0.
+The additional fields are `model` (an exact allowlisted public identifier,
+`other` for unrecognized/custom identifiers, or `unknown` for a missing
+identifier), `model_role` (`actor`, `judge`, `responder`, or `other` for
+unclassified callers), and `model_source` (always `sdk_assistant_usage`).
+Matching is case-sensitive with no prefix, suffix, or whitespace normalization.
+Blank identifiers and `auto`/`unknown` placeholders (ignoring case and surrounding
+whitespace) are `unknown`. Raw custom identifiers never leave the process.
+Allowlist additions require a reviewed schema change in both sender and collector.
+
+Only live Copilot SDK assistant usage events qualify, including the isolated
+evidence judge. Configured/requested model names and response `ModelID` values
+are not observations. Mock execution, cache hits, saved results, and historical
+or cumulative session metrics do not generate model events. Subsequent execution
+failure does not erase already observed usage. SDK calls that do not emit an
+assistant usage event are unobserved, not proof of no model use. Models reported
+only in nested token details, shutdown, or metrics RPC data are not included.
+
+Saved evaluation result `config.model_id` records the requested selection,
+including the dynamic `auto` alias. It does not identify a model observed in
+execution; a `model_used` event may be absent, `unknown`, or `other`.
+
+Each canonical model-role pair is queued at most once per process, sharing the
+existing bounded queue and best-effort delivery. SDK usage callbacks hand
+observations to a bounded background worker without waiting for installation
+ID setup; an observation is dropped when that handoff buffer is full. This measures **presence**, not
+model-call frequency, tokens, billing, or complete usage. Queue pressure,
+shutdown deadlines, absent events, and unrecognized identifiers limit coverage.
+
+**Collector rollout required:** inspection of the collector source on 2026-12-01
+found that it accepts only 1.0 and rejects the new event. Before model usage can
+appear in `WazaUsage_CL` or its dashboard, the collector must accept both contracts,
+add `model_used` and its closed enums to validation/deserialization, map
+`model`, `model_role`, and `model_source` in its ingestion sink, add corresponding
+table and data collection rule columns/projections, and update adoption queries
+and contract tests. Deploy the collector changes before a Waza release containing
+this sender. Existing 1.0 events remain unchanged; an old collector drops new
+model events. This repository change does not deploy ingestion or enable model
+charts, and historical rows cannot be backfilled from configured models.
+
+## Error classification
+
+Schema 1.2, [`schemas/usage-error-telemetry-1.2.schema.json`](../schemas/usage-error-telemetry-1.2.schema.json),
+adds a typed failure classification to existing `command_completed` and
+`execution_completed` events. It is the 1.0 event plus three required fields:
+`taxonomy_version` (`1.0`), `error_code`, and `error_stage`, taken only from the
+closed [`schemas/usage-error-taxonomy-1.0.json`](../schemas/usage-error-taxonomy-1.0.json) taxonomy.
+`execution_completed` errors also carry `command` (`runner run`). No error
+message, stack, argument, path, provider response, identifier or hash is sent.
+
+| Code | Stage | Classified from |
+|---|---|---|
+| `aggregate_invalid_input` | `input` | `waza aggregate` input-admission sentinel |
+| `isolation_invalid_input` | `input` | `waza isolation preflight` input sentinel |
+| `copilot_provider_failed`, `copilot_start_failed`, `copilot_auth_failed` | `initialize` | Typed Copilot diagnostics in `waza runner run` (live) |
+| `copilot_session_create_failed`, `copilot_session_send_failed` | `execute` | Typed Copilot diagnostics in `waza runner run` (live) |
+
+Codes come only from typed errors (`errors.Is` sentinels or exact typed
+diagnostics); error text is never parsed. Unknown or ambiguous causes, success,
+cancellation, mock execution and CI events keep the unchanged 1.0 event; there
+is no catch-all code. Each event is one occurrence with its own `event_id`;
+transport retries resend identical bytes, so collectors deduplicate by
+`event_id`. Counts are occurrences, not affected users.
+
+**Same consent as usage telemetry.** Error classification is not a separate stream.
+It is added only to an event usage telemetry would already send, so opt-out,
+offline and inactive builds send nothing. Successful, canceled, mock and CI
+events never carry error fields, and a 1.2 event that fails local validation
+falls back to the unchanged 1.0 event. The collector validates schema 1.2
+before ingestion (#1256). A sanitized example:
+
+```json
+{"schema_version":"1.2","event_id":"6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7","event":"command_completed","waza_version":"0.43.0","os":"linux","arch":"amd64","distribution":"standalone","ci":false,"installation_id":"0b8c8a3e-1d2f-4a6b-8c9d-0e1f2a3b4c5d","command":"aggregate","outcome":"runtime_error","duration_bucket":"lt_1s","taxonomy_version":"1.0","error_code":"aggregate_invalid_input","error_stage":"input"}
+```
 ## Delivery
 
 Events are kept in memory only, capped per process, and sent best-effort over

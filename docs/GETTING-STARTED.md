@@ -15,7 +15,7 @@ The mock config below checks harness wiring only, not agent quality.
 ## Prerequisites
 
 - **waza** installed (see [Installation](../README.md#installation))
-- **Go 1.26+** (if building from source)
+- **Go 1.27.4+** (if building from source)
 - A text editor for SKILL.md and eval configuration
 
 ## Two Workflows: Project vs Standalone
@@ -62,6 +62,12 @@ my-skills-repo/
 
 In a TTY, plain `waza init` can prompt for a first skill. This example uses
 `--no-skill` so the next command creates it exactly once.
+
+Scaffolding is offline. Current source builds default fresh projects to the
+Copilot SDK's dynamic `auto` routing alias; published v0.42.2 scaffolded
+`claude-sonnet-4.6`. Existing explicit models are preserved, and `auto` does
+not prove model access or successful execution. See
+[model selection and recovery](../site/src/content/docs/getting-started.mdx#authenticate-before-real-execution).
 
 ### Step 2: Create a New Skill
 
@@ -189,7 +195,7 @@ config:
   trials_per_task: 1           # Run each task once
   timeout_seconds: 300         # 5-minute timeout
   parallel: false              # Run tasks sequentially
-  executor: mock               # Use mock executor (no API calls)
+  executor: mock               # Mock agent execution
   model: gpt-4o
 metrics:
   - name: task_completion

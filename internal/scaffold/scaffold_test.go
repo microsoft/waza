@@ -119,6 +119,11 @@ func TestFixture(t *testing.T) {
 
 func TestReadProjectDefaults(t *testing.T) {
 	dir := t.TempDir()
+	// Keep inherited project configuration outside the loader's search depth.
+	for range 10 {
+		dir = filepath.Join(dir, "nested")
+	}
+	require.NoError(t, os.MkdirAll(dir, 0o755))
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
@@ -127,7 +132,7 @@ func TestReadProjectDefaults(t *testing.T) {
 	// No .waza.yaml → defaults
 	engine, model := ReadProjectDefaults()
 	assert.Equal(t, "copilot-sdk", engine)
-	assert.Equal(t, "claude-sonnet-4.6", model)
+	assert.Equal(t, "auto", model)
 }
 
 func TestReadProjectDefaults_WithConfig(t *testing.T) {

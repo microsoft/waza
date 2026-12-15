@@ -52,8 +52,8 @@ func (c *closeBeforeRunnerCancelContext) Err() error {
 func TestProcessDiagnosticsRunnerInterruptErrorIsReturned(t *testing.T) {
 	input, producer, err := os.Pipe()
 	require.NoError(t, err)
-	defer input.Close()    //nolint:errcheck
-	defer producer.Close() //nolint:errcheck
+	defer input.Close()    //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
+	defer producer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 	require.NoError(t, input.SetReadDeadline(time.Time{}), "native supplied file must support the production deadline path")
 	parent, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -114,10 +114,10 @@ func TestProcessDiagnosticsRealProcess(t *testing.T) {
 			t.Run(stderrMode+"/"+control, func(t *testing.T) {
 				stderrReader, stderrWriter, err := os.Pipe()
 				require.NoError(t, err)
-				defer stderrReader.Close() //nolint:errcheck
-				defer stderrWriter.Close() //nolint:errcheck
+				defer stderrReader.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
+				defer stderrWriter.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 				stderrPeer := duplicateRunnerFD(t, stderrWriter)
-				defer stderrPeer.Close() //nolint:errcheck
+				defer stderrPeer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 				stderrFD, stderrPeerFD := stderrWriter.Fd(), stderrPeer.Fd()
 				var filledStderr []byte
 				var stderr bytes.Buffer
@@ -196,10 +196,10 @@ func TestProcessDiagnosticsRealProcess(t *testing.T) {
 				if control == "broken-stdout" || control == "blocked-stdout" {
 					stdoutReader, stdoutWriter, err = os.Pipe()
 					require.NoError(t, err)
-					defer stdoutReader.Close() //nolint:errcheck
-					defer stdoutWriter.Close() //nolint:errcheck
+					defer stdoutReader.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
+					defer stdoutWriter.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 					stdoutPeer = duplicateRunnerFD(t, stdoutWriter)
-					defer stdoutPeer.Close() //nolint:errcheck
+					defer stdoutPeer.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 					if control == "broken-stdout" {
 						require.NoError(t, stdoutReader.Close())
 					} else {
@@ -210,8 +210,8 @@ func TestProcessDiagnosticsRealProcess(t *testing.T) {
 				if control == "cancel-term" || control == "cancel-int" {
 					inputReader, producer, err = os.Pipe()
 					require.NoError(t, err)
-					defer inputReader.Close() //nolint:errcheck
-					defer producer.Close()    //nolint:errcheck
+					defer inputReader.Close() //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
+					defer producer.Close()    //nolint:errcheck // test cleanup of pty/pipe/backend handles; close failure is not actionable
 					child.Stdin = inputReader
 				}
 				require.NoError(t, child.Start())

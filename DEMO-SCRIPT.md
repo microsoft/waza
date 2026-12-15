@@ -321,7 +321,7 @@ waza v0.11.0
 ✓ Loaded eval: my-code-reviewer
   Skill: my-code-reviewer
   Executor: mock
-  Model: claude-sonnet-4-20250514
+  Model: auto
   Tasks: 1
 
 Running tasks...
@@ -431,7 +431,7 @@ waza v0.11.0
   Skill: code-explainer
   Context: examples/code-explainer/fixtures (4 files)
   Executor: mock
-  Model: claude-sonnet-4-20250514
+  Model: auto
   Tasks: 4
 
  Progress: ██████████████████████████████ 4/4 (100%)
@@ -488,17 +488,17 @@ waza run examples/code-explainer/eval.yaml \
   --model gpt-4o \
   -o results-gpt4o.json
 
-# Run with Claude
+# Run with hosted Copilot auto-routing
 waza run examples/code-explainer/eval.yaml \
   --context-dir examples/code-explainer/fixtures \
-  --model claude-sonnet-4-20250514 \
-  -o results-claude.json
+  --model auto \
+  -o results-auto.json
 ```
 
 ### Compare Results
 
 ```bash
-waza compare results-gpt4o.json results-claude.json
+waza compare results-gpt4o.json results-auto.json
 ```
 
 **Expected Output:**
@@ -533,7 +533,6 @@ Model Comparison Report
 waza run examples/code-explainer/eval.yaml \
   --executor copilot-sdk \
   --context-dir examples/code-explainer/fixtures \
-  --model claude-sonnet-4-20250514 \
   -v
 ```
 

@@ -469,10 +469,10 @@ func TestDecisionToolsConcurrentCallsRecordOne(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for _, call := range []func(){
-		func() { respond.Handler(copilot.ToolInvocation{Arguments: map[string]any{"answer": "a"}}) }, //nolint:errcheck
-		func() { stop.Handler(copilot.ToolInvocation{Arguments: map[string]any{}}) },                 //nolint:errcheck
+		func() { respond.Handler(copilot.ToolInvocation{Arguments: map[string]any{"answer": "a"}}) }, //nolint:errcheck // losing decisions fail by design; d.err is asserted below
+		func() { stop.Handler(copilot.ToolInvocation{Arguments: map[string]any{}}) },                 //nolint:errcheck // losing decisions fail by design; d.err is asserted below
 		func() {
-			abstain.Handler(copilot.ToolInvocation{Arguments: map[string]any{"reason": "r"}}) //nolint:errcheck
+			abstain.Handler(copilot.ToolInvocation{Arguments: map[string]any{"reason": "r"}}) //nolint:errcheck // losing decisions fail by design; d.err is asserted below
 		},
 	} {
 		wg.Add(1)

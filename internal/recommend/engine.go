@@ -57,7 +57,12 @@ func (e *Engine) Recommend(results []ModelInput) *models.Recommendation {
 		margin = ((winner.HeuristicScore - runnerUp.HeuristicScore) / runnerUp.HeuristicScore) * 100
 	}
 
-	reason := e.buildReason(winner, runnerUp, valid)
+	reason := e.buildReason(winner.ModelScore, runnerUp.ModelScore, valid[winner.inputIndex].Outcome.Digest)
+
+	modelScores := make([]models.ModelScore, len(scores))
+	for i := range scores {
+		modelScores[i] = scores[i].ModelScore
+	}
 
 	return &models.Recommendation{
 		RecommendedModel: winner.ModelID,
@@ -65,7 +70,7 @@ func (e *Engine) Recommend(results []ModelInput) *models.Recommendation {
 		Reason:           reason,
 		WinnerMarginPct:  math.Round(margin*10) / 10,
 		Weights:          e.weights,
-		ModelScores:      scores,
+		ModelScores:      modelScores,
 	}
 }
 
@@ -85,11 +90,16 @@ type normalizedMetrics struct {
 	speed       float64
 }
 
-func (e *Engine) scoreModels(results []ModelInput) []models.ModelScore {
+type rankedScore struct {
+	models.ModelScore
+	inputIndex int
+}
+
+func (e *Engine) scoreModels(results []ModelInput) []rankedScore {
 	metrics := e.extractMetrics(results)
 	normalized := e.normalizeMetrics(metrics)
 
-	scores := make([]models.ModelScore, len(results))
+	scores := make([]rankedScore, len(results))
 	for i := range results {
 		norm := normalized[i]
 		hScore := (norm.aggScore * e.weights.AggregateScore) +
@@ -100,15 +110,18 @@ func (e *Engine) scoreModels(results []ModelInput) []models.ModelScore {
 		// Round to 1 decimal place
 		hScore = math.Round(hScore*10) / 10
 
-		scores[i] = models.ModelScore{
-			ModelID:        results[i].ModelID,
-			HeuristicScore: hScore,
-			Scores: map[string]float64{
-				"aggregate_score_normalized": math.Round(norm.aggScore*10) / 10,
-				"pass_rate_normalized":       math.Round(norm.passRate*10) / 10,
-				"consistency_normalized":     math.Round(norm.consistency*10) / 10,
-				"speed_normalized":           math.Round(norm.speed*10) / 10,
+		scores[i] = rankedScore{
+			ModelScore: models.ModelScore{
+				ModelID:        results[i].ModelID,
+				HeuristicScore: hScore,
+				Scores: map[string]float64{
+					"aggregate_score_normalized": math.Round(norm.aggScore*10) / 10,
+					"pass_rate_normalized":       math.Round(norm.passRate*10) / 10,
+					"consistency_normalized":     math.Round(norm.consistency*10) / 10,
+					"speed_normalized":           math.Round(norm.speed*10) / 10,
+				},
 			},
+			inputIndex: i,
 		}
 	}
 
@@ -197,7 +210,7 @@ func minMax(values []float64) (float64, float64) {
 	return mn, mx
 }
 
-func (e *Engine) buildReason(winner, runnerUp models.ModelScore, results []ModelInput) string {
+func (e *Engine) buildReason(winner, runnerUp models.ModelScore, digest models.OutcomeDigest) string {
 	if winner.HeuristicScore == runnerUp.HeuristicScore {
 		return fmt.Sprintf("Tied with %s; first in evaluation order selected", runnerUp.ModelID)
 	}
@@ -211,21 +224,10 @@ func (e *Engine) buildReason(winner, runnerUp models.ModelScore, results []Model
 	var parts []string
 
 	if wAgg > rAgg {
-		// Find raw scores for human-readable output
-		for _, r := range results {
-			if r.ModelID == winner.ModelID {
-				parts = append(parts, fmt.Sprintf("Highest aggregate score: %.2f", r.Outcome.Digest.AggregateScore))
-				break
-			}
-		}
+		parts = append(parts, fmt.Sprintf("Highest aggregate score: %.2f", digest.AggregateScore))
 	}
 	if wPass > rPass {
-		for _, r := range results {
-			if r.ModelID == winner.ModelID {
-				parts = append(parts, fmt.Sprintf("Pass rate: %.0f%%", r.Outcome.Digest.SuccessRate*100))
-				break
-			}
-		}
+		parts = append(parts, fmt.Sprintf("Pass rate: %.0f%%", digest.SuccessRate*100))
 	}
 
 	if len(parts) == 0 {

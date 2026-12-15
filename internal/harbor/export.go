@@ -19,9 +19,14 @@ import (
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/rootedfile"
+	"github.com/microsoft/waza/internal/skill"
 )
 
 type Options struct {
+	// EvalSpec optionally supplies the caller's validated effective configuration,
+	// including workspace defaults and immutable locked grader expansions.
+	// SourceEval/SourceBytes remain original provenance, not runtime overrides.
+	EvalSpec           *models.EvalSpec
 	OutDir             string
 	ContextDir         string
 	VerifierBinary     string
@@ -34,14 +39,21 @@ var safeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 // Export never changes the eval, skill, or fixtures, and refuses existing output.
 func Export(specPath string, opts Options) (_ Metadata, resultErr error) {
-	spec, err := models.LoadEvalSpecOffline(specPath)
-	if err != nil {
-		return Metadata{}, err
+	spec := opts.EvalSpec
+	if spec == nil {
+		var err error
+		spec, err = models.LoadEvalSpecOffline(specPath)
+		if err != nil {
+			return Metadata{}, err
+		}
 	}
 	if err := supportedEval(spec); err != nil {
 		return Metadata{}, err
 	}
 	specDir := filepath.Dir(specPath)
+	if err := orchestration.ValidateRequiredSkillConfigurationForSkillFiles(spec, specDir); err != nil {
+		return Metadata{}, err
+	}
 	tasks, err := orchestration.LoadSelectedTestCasesOffline(spec, specDir, time.Unix(0, 0))
 	if err != nil {
 		return Metadata{}, err
@@ -171,19 +183,24 @@ func removeOwnedDirectory(path string, owner fs.FileInfo) error {
 func supportedEval(s *models.EvalSpec) error {
 	if s.TasksFrom != "" || s.Baseline || s.Adversarial != nil || len(s.MCPMocks)+len(s.CommandMocks) > 0 ||
 		len(s.Config.ServerConfigs)+len(s.Config.InstructionFiles)+len(s.Config.DisabledSkills) > 0 ||
+		len(s.Config.AgentPaths) > 0 ||
 		s.Config.NativeUserInput || s.Config.TriggerSkillRouting ||
 		!reflect.DeepEqual(s.Hooks, hooks.HooksConfig{}) {
-		return errors.New("harbor export does not support CSV tasks, baseline, adversarial packs, mocks, hooks, native user input, MCP servers, instruction files, or skill routing overrides")
+		return errors.New("harbor export does not support agent directories, CSV tasks, baseline, adversarial packs, mocks, hooks, native user input, MCP servers, instruction files, or skill routing overrides")
 	}
 	return nil
 }
 
 func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestCase, m *Metadata, opts Options, platform string) error {
-	if len(task.Stimulus.FollowUps)+len(task.Stimulus.Repos)+len(task.Checkpoints)+len(task.Requirements)+len(task.InstructionFiles)+len(task.MCPMocks) > 0 ||
-		task.Stimulus.Responder != nil || task.CommandMocks != nil || task.UserInputResponses != nil ||
-		task.Stimulus.WorkDir != "" {
-		return errors.New("multi-turn tasks, repositories, checkpoints, requirements, instruction files, mocks, and workdir overrides are not supported")
+	if task.FirstEventTimeoutSec != nil && *task.FirstEventTimeoutSec != 0 {
+		return errors.New("task first_event_timeout_seconds is not supported by Harbor")
 	}
+	if len(task.Stimulus.FollowUps)+len(task.Stimulus.Repos)+len(task.Checkpoints)+len(task.Requirements)+len(task.InstructionFiles)+len(task.MCPMocks) > 0 ||
+		task.Stimulus.Responder != nil || harborTaskCommandMocksOrAgentDirectories(task) || task.UserInputResponses != nil ||
+		task.Stimulus.WorkDir != "" {
+		return errors.New("multi-turn tasks, repositories, checkpoints, requirements, instruction files, mocks, agent_directories, and workdir overrides are not supported")
+	}
+
 	for _, sub := range []string{"environment/fixtures", "environment/skills", "tests/assets"} {
 		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(sub)), 0o755); err != nil {
 			return err
@@ -328,6 +345,12 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 	return writeMetadata(filepath.Join(dir, "tests", MetadataFile), *m)
 }
 
+// harborTaskCommandMocksOrAgentDirectories groups unsupported task-level
+// declarations without changing Harbor's existing admission decision order.
+func harborTaskCommandMocksOrAgentDirectories(task *models.TestCase) bool {
+	return task.CommandMocks != nil || (task.AgentPaths != nil && len(*task.AgentPaths) > 0)
+}
+
 func deferredReason(kind models.GraderKind, outputFile string) string {
 	switch kind {
 	case models.GraderKindFile, models.GraderKindDiff, models.GraderKindProgram:
@@ -368,7 +391,7 @@ func binaryPlatform(path string) (_ string, resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
 	for _, prog := range f.Progs {
 		if prog.Type == elf.PT_INTERP || prog.Type == elf.PT_DYNAMIC {
-			return "", errors.New("verifier must be statically linked (CGO_ENABLED=0)")
+			return "", errors.New("verifier must be statically linked: build this revision with CGO_ENABLED=0 go build -tags copilot_no_inprocess -buildmode=exe -o waza-linux ./cmd/waza and pass --verifier-binary waza-linux")
 		}
 	}
 	switch f.Machine {
@@ -396,16 +419,9 @@ func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out st
 	copied := map[string]bool{}
 	for _, path := range paths {
 		path = resolve(base, path)
-		candidates := []string{path}
-		if _, err := os.Stat(filepath.Join(path, "SKILL.md")); os.IsNotExist(err) {
-			matches, err := filepath.Glob(filepath.Join(path, "*", "SKILL.md"))
-			if err != nil {
-				return err
-			}
-			candidates = nil
-			for _, match := range matches {
-				candidates = append(candidates, filepath.Dir(match))
-			}
+		candidates, err := skill.SkillFileDirectories(path)
+		if err != nil {
+			return err
 		}
 		for _, candidate := range candidates {
 			name := filepath.Base(filepath.Clean(candidate))

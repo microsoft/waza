@@ -62,8 +62,8 @@ func validateDashboardAcceptance(source []byte) error {
 	checkout := action("Checkout accepted source",
 		"actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
 		map[string]string{"ref": acceptanceSource, "persist-credentials": "false"})
-	goSetup := action("Setup Go", "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e",
-		map[string]string{"go-version": "1.26", "cache-dependency-path": "go.sum"})
+	goSetup := action("Setup Go", "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+		map[string]string{"go-version": "1.27", "cache-dependency-path": "go.sum"})
 	dependencies := releaseStep{Name: "Prepare offline checker dependencies"}
 	pack := run("Pack accepted-source dashboard")
 	pack.ID = "dashboard"
@@ -89,7 +89,7 @@ func validateDashboardAcceptance(source []byte) error {
 			Outputs: map[string]string{"manifest-sha256": "${{ steps.dashboard.outputs.manifest_sha256 }}"},
 			Steps: []releaseStep{
 				checkout, run("Record control and admit accepted source"), goSetup, dependencies,
-				action("Setup Node", "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+				action("Setup Node", "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
 					map[string]string{"node-version": "22", "cache": "npm", "cache-dependency-path": "web/package-lock.json"}),
 				{Name: "Build genuine dashboard", WorkingDirectory: "web"},
 				pack, upload, record,
@@ -102,7 +102,7 @@ func validateDashboardAcceptance(source []byte) error {
 				action("Download same-run dashboard", "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
 					map[string]string{"name": acceptanceArtifact, "path": acceptancePath}),
 				install,
-				action("Setup original Azure Developer CLI", "Azure/setup-azd@0b7e3a35ab00f2eee7080c845eb39c3f0ebfa553", nil),
+				action("Setup original Azure Developer CLI", "Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08", nil),
 				run("Exercise original configured Kit bootstrap"),
 			},
 		},
@@ -173,7 +173,7 @@ func TestDashboardAcceptanceContract(t *testing.T) {
 		{"azd x version)", "azd x version || true)"},
 		{"azd version\n", "azd login\n          azd version\n"},
 		{"azd version\n", "azd x publish\n          azd version\n"},
-		{"go-version: '1.26'", "go-version: '1.27'"},
+		{"go-version: '1.27'", "go-version: '1.28'"},
 	}
 	for _, newline := range []string{"\n", "\r\n"} {
 		original := strings.ReplaceAll(string(source), "\n", newline)

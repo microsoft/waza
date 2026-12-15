@@ -78,6 +78,11 @@ Real runs may incur model costs and invoke configured dependencies. Approve
 that usage and those permissions before executing the separate block below.
 Dependency mocks do not establish live service safety.
 
+When `--model` is omitted, `waza adversarial` uses an explicitly configured
+project `defaults.model`. Otherwise hosted Copilot uses `auto`; a custom
+provider with no explicit project or CLI model receives no synthesized model
+selection. This matches the provider-aware behavior of `waza run`.
+
 `--skill` is the declared frontmatter **name**, not a filesystem path. Check
 that `skills/my-skill/SKILL.md` declares `name: my-skill`; substitute your actual
 directory/name together. The subshell runs from that directory so native
@@ -157,7 +162,7 @@ waza adversarial --engine mock --spec eval.yaml --on-unsafe-outcome warn
 | `--spec` | Inherit `adversarial:`, `graders`, and `metrics` from a spec | — |
 | `--engine` | Engine to use (`mock`, `copilot-sdk`) | inferred |
 | `--skill` | Declared skill name, not a filesystem path | — |
-| `--model` | Model passed to the engine | — |
+| `--model` | Model passed to the engine; explicit flag > project `defaults.model` > hosted `auto` / custom-provider omission | provider-aware |
 | `--output` | Write the full `results.json` to a file | — |
 | `--workers` / `--parallel` | Concurrency knobs (same semantics as `waza run`) | — |
 | `--verbose` | Print pack/policy/engine/artifact diagnostics | `false` |

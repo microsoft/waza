@@ -2,7 +2,7 @@
 
 <!-- 2-4 sentences: describe the bug, feature request, documentation gap, or task. -->
 
-Create this issue with the title `Release media: [release version] screenshots and short videos`. Prepare accurate feature screenshots and short promotional videos for **[release version]** after its release-candidate or shipped scope is verified. Include the dashboard `waza dashboard --lab` journey and other features actually present in the release. This is a reusable task body; create or reuse one issue per release, and do not begin capture until the readiness evidence below is recorded.
+Create this issue with the title `Release media: [release version] screenshots and short videos`. Prepare accurate feature screenshots and short promotional videos for **[release version]** after its release-candidate or shipped scope is verified. Include the dashboard `waza serve --lab` journey and other features actually present in the release. This is a reusable task body; create or reuse one issue per release, and do not begin capture until the readiness evidence below is recorded.
 
 ## Type of issue
 
@@ -17,7 +17,7 @@ Create this issue with the title `Release media: [release version] screenshots a
 <!-- Make this actionable for a coding agent. Include constraints, likely files, and what not to change. -->
 
 - Goal: Produce review-ready media drafts for [release version], tied to verified product behavior.
-- In scope: Feature screenshot set; 15–45 second short-video drafts with readable 9:16 framing; dashboard `waza dashboard --lab` journey; other in-scope features; captions, transcripts, screenshot alt text, provenance, and reproduction notes.
+- In scope: Feature screenshot set; 15–45 second short-video drafts with readable 9:16 framing; dashboard `waza serve --lab` journey; other in-scope features; captions, transcripts, screenshot alt text, provenance, and reproduction notes.
 - Out of scope: Product code changes, unmerged feature coverage, release verification, release blog/announcement, uploading, social posting, or publication.
 - Likely files or areas: `docs/RELEASE-MEDIA.md`; verified release source and deterministic capture paths recorded below; use a release-specific artifact directory such as `release-media/[release-version]/` in the session Library or approved artifact storage, not tracked binary files.
 - Dependencies or related issues: Release plan: [URL]; readiness evidence must be verified and recorded before capture. Search open and closed issues for an existing task before creating this one; reuse an appropriate issue rather than duplicating it.
@@ -78,4 +78,4 @@ After readiness is established, prepare media only for features in the verified 
 
 <!-- Add links, screenshots, logs, related issues, or implementation notes. -->
 
-Squad owner: Tess (Release Media Producer), `squad:tess`; this is AI-only ownership, not a GitHub human assignee. Role-fit model preferences: Tess `gpt-6.1-sol` for capture/production; Danny `gpt-6-luna` for narrative and copy; Rusty `mai-code-2` for independent technical/evidence review; Saul `mai-code-2` for optional editorial review only. Review preferences apply to known non-MAI authors; unknown or MAI-family authors require a review-model decision. See [`docs/RELEASE-MEDIA.md`](https://github.com/microsoft/waza/blob/main/docs/RELEASE-MEDIA.md) and [`.squad/model-policy.md`](https://github.com/microsoft/waza/blob/main/.squad/model-policy.md). These are preferences, not proof of host execution or model benchmarks. A monitor noticing this issue or its label does not satisfy readiness or authorize capture. Media drafts are not publication approval.
+Squad owner: Tess (Release Media Producer), `squad:tess`; this is AI-only ownership, not a GitHub human assignee. Role-fit model preferences: Tess `hydrafusion` for capture/production; Danny `hydrafusion` for narrative and copy; Rusty's independent technical/evidence review follows the [`.squad/model-policy.md`](https://github.com/microsoft/waza/blob/main/.squad/model-policy.md) author-aware matrix; Saul's optional editorial review uses `mai-code-2`, subject to that policy's MAI-author exception. Fusion may route to any family, so reviews disclose that family independence is unproven. See [`docs/RELEASE-MEDIA.md`](https://github.com/microsoft/waza/blob/main/docs/RELEASE-MEDIA.md). These are preferences, not proof of host execution or model benchmarks. A monitor noticing this issue or its label does not satisfy readiness or authorize capture. Media drafts are not publication approval.

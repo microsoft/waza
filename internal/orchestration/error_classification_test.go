@@ -114,6 +114,7 @@ func TestOperationalErrorsAreNotReusableCacheResults(t *testing.T) {
 				require.NoError(t, resultCache.Put(key, &models.TestOutcome{TestID: tc.TestID, Status: models.StatusFailed,
 					Runs: []models.RunResult{{RunNumber: 1, Status: models.StatusError, ErrorMsg: "old operational error"}}}))
 			}
+
 			engine := &cacheClassificationEngine{MockEngine: execution.NewMockEngine("mock-model"), fail: !historical}
 			require.NoError(t, engine.Initialize(t.Context()))
 			t.Cleanup(func() { require.NoError(t, engine.Shutdown(t.Context())) })
@@ -137,4 +138,117 @@ func TestOperationalErrorsAreNotReusableCacheResults(t *testing.T) {
 			}
 		})
 	}
+}
+
+type failingModelCreateClient struct {
+	copilotfake.Client
+	cause        error
+	model        string
+	catalogCalls int
+}
+
+func (c *failingModelCreateClient) CreateSession(_ context.Context, cfg *copilot.CreateSessionOptions) (execution.CopilotSession, error) {
+	c.model = cfg.Model
+	return nil, c.cause
+}
+
+func (c *failingModelCreateClient) ListModels(context.Context) ([]copilot.Model, error) {
+	c.catalogCalls++
+	return nil, nil
+}
+
+func TestVerboseBenchmarkSurfacesSDKCreateFailures(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		cause       error
+		recoverable bool
+	}{
+		{name: "unavailable model", cause: &copilot.RPCError{Code: -32603, Message: `Execution failed: Model "unavailable-model" is not available.`}, recoverable: true},
+		{name: "unrelated authentication", cause: errors.New("authentication unavailable")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("COPILOT_BASE_URL", "")
+			t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"),
+				[]byte("id: task\nname: Task\ninputs: {prompt: hello}\n"), 0o600))
+			spec := &models.EvalSpec{SpecIdentity: models.SpecIdentity{Name: "classification"},
+				Config: models.Config{EngineType: "copilot-sdk", ModelID: "unavailable-model", TimeoutSec: 30, TrialsPerTask: 1},
+				Tasks:  []string{"task.yaml"}}
+			client := &failingModelCreateClient{cause: tt.cause}
+			engine := execution.NewCopilotEngineBuilder(spec.Config.ModelID, &execution.CopilotEngineBuilderOptions{
+				NewCopilotClient: func(*copilot.ClientOptions) execution.CopilotClient { return client },
+			}).Build()
+			t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+			runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir), config.WithVerbose(true)), engine)
+			var reported []string
+			runner.OnProgress(func(event ProgressEvent) {
+				if event.EventType == EventAgentResponse {
+					if message, ok := event.Details["error"].(string); ok {
+						reported = append(reported, message)
+					}
+				}
+			})
+			outcome, err := runner.RunBenchmark(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, "unavailable-model", client.model)
+			require.Zero(t, client.catalogCalls)
+			require.Equal(t, 1, outcome.Digest.Errors)
+			require.Len(t, outcome.TestOutcomes, 1)
+			require.Equal(t, models.StatusError, outcome.TestOutcomes[0].Status)
+			require.Len(t, outcome.TestOutcomes[0].Runs, 1)
+			message := outcome.TestOutcomes[0].Runs[0].ErrorMsg
+			require.Contains(t, message, tt.cause.Error())
+			require.Equal(t, []string{message}, reported)
+			if tt.recoverable {
+				require.Contains(t, message, "waza models")
+				require.Contains(t, message, "--model <id>")
+			} else {
+				require.NotContains(t, message, "waza models")
+			}
+		})
+	}
+}
+
+func TestUnavailableModelErrorSurvivesGraderFailure(t *testing.T) {
+	t.Setenv("COPILOT_BASE_URL", "")
+	t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"),
+		[]byte("id: task\nname: Task\ninputs: {prompt: hello}\n"), 0o600))
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "classification"},
+		Config: models.Config{
+			EngineType: "copilot-sdk", ModelID: "unavailable-model", TimeoutSec: 30, TrialsPerTask: 1,
+			DisabledSkills: []string{"*"},
+		},
+		Tasks: []string{"task.yaml"},
+		Graders: []models.GraderConfig{{
+			Identifier: "broken", Kind: models.GraderKindFile,
+			Parameters: models.FileGraderParameters{MustExist: []string{"../outside-workspace"}},
+		}},
+	}
+	cause := &copilot.RPCError{Code: -32603, Message: `Execution failed: Model "unavailable-model" is not available.`}
+	client := &copilotfake.Client{Send: func(_ *copilot.CreateSessionOptions, _ copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+		return nil, cause
+	}}
+	engine := execution.NewCopilotEngineBuilder(spec.Config.ModelID, &execution.CopilotEngineBuilderOptions{
+		NewCopilotClient: func(*copilot.ClientOptions) execution.CopilotClient { return client },
+	}).Build()
+	t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), engine)
+	outcome, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 1, outcome.Digest.Errors)
+	require.Len(t, outcome.TestOutcomes, 1)
+	require.Len(t, outcome.TestOutcomes[0].Runs, 1)
+	run := outcome.TestOutcomes[0].Runs[0]
+	require.Equal(t, models.StatusError, run.Status)
+	require.Contains(t, run.ErrorMsg, cause.Error())
+	require.Contains(t, run.ErrorMsg, "waza models")
+	require.Contains(t, run.ErrorMsg, "running graders:")
+	result := runner.executeAttemptWithRequest(t.Context(), &models.TestCase{
+		TestID: "task", Stimulus: models.TaskStimulus{Message: "hello"},
+	}, 1, 1, nil, false)
+	require.ErrorIs(t, result.cause, cause)
 }

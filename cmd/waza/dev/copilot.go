@@ -195,7 +195,11 @@ func displayCopilotReport(w io.Writer, r *copilotReport) {
 	fprintln(w, "# Skill Selection Suggestions")
 	fprintln(w)
 
-	fprintf(w, "These suggestions were written by `%s` ", r.ModelID)
+	author := "the provider's default model"
+	if r.ModelID != "" {
+		author = "`" + r.ModelID + "`"
+	}
+	fprintf(w, "These suggestions were written by %s ", author)
 	if r.TriggerSpec != nil {
 		fprintf(w, "using %d prompt example(s) from `trigger_tests.yaml`.\n", r.TriggerTotal)
 	} else {

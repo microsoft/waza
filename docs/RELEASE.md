@@ -5,6 +5,103 @@ validation contract is `.github/workflows/release-validation.yml`; the reusable
 qualification contract is `.github/workflows/release-qualification.yml`.
 Every publisher must use the exact source SHA that completed qualification.
 
+## Merged-PR feedback reflection
+
+`.github/scripts/pr-feedback-reflection.cjs` is a read-only, dependency-free
+reflection entrypoint for release-worker retrospectives. It uses `gh` and records
+the authenticated account in its default user mode; pass `--expected-login LOGIN`
+to fail collection when a different account is authenticated. The release
+workflow uses `GITHUB_TOKEN` with `--auth-mode github-actions-installation`,
+which records that token mode without claiming a user identity or calling
+`/user`. It never switches accounts, posts, publishes, schedules, tags, or
+mutates repository state.
+
+Choose exactly one selection mode:
+
+```bash
+node .github/scripts/pr-feedback-reflection.cjs collect \
+  --repo microsoft/waza \
+  --from-tag v0.42.4 --to-tag v0.42.5 \
+  --expected-login spboyer \
+  --output evidence.json
+
+node .github/scripts/pr-feedback-reflection.cjs collect \
+  --repo microsoft/waza \
+  --milestone "v0.42.5" \
+  --output evidence.json
+
+node .github/scripts/pr-feedback-reflection.cjs collect \
+  --repo microsoft/waza \
+  --since 2026-09-12T20:48:52.912Z \
+  --until 2026-12-11T20:48:52.912Z \
+  --output evidence.json
+```
+
+Window mode searches one whole-second `merged:` range covering `[since, until)`,
+then keeps only PRs whose exact `merged_at` is inside the half-open window. It
+fails closed if GitHub search reports more than 1,000 merged PRs; use tag-range
+or milestone selection, or a narrower window, for larger histories.
+
+The evidence file has an explicit `coverage` manifest and an `unclassified`
+source inventory. An agent or maintainer must then create the
+`waza.pr-feedback-ledger` JSON, semantically separating distinct findings,
+duplicates/replies, non-findings, ownership attribution and disposition of fix
+evidence. The reporter does not infer those semantics:
+
+```bash
+node .github/scripts/pr-feedback-reflection.cjs report \
+  --input evidence.json \
+  --ledger findings.json \
+  --output reflection.md
+```
+
+For an intentionally full-read stratified sample, the reporter also accepts
+`--frame sampling-frame.json`. A `waza.pr-feedback-sampling-frame` version 1 file
+binds the evidence hashes, repositories and selectors, then partitions every
+captured source into stable strata. Each stratum records
+`population_count`, `sampled_count`, `population_source_ids`, and
+`sampled_source_ids`; the CLI rejects duplicate, unknown, cross-stratum or
+unclassified sampled sources. With a frame, category counts are labeled
+estimates of source-level finding occurrences computed as `sum_s N_s * mean_s`:
+a finding linked as evidence or duplicate from several sources counts once per
+source, so the estimate is not a distinct-finding count. Sampled distinct-PR
+counts come only from sampled sources and are reported without a population PR
+estimate. Without a frame, category and
+distinct-PR counts remain census ledger counts and no sample-estimate language
+is used.
+
+Use repeated `--input` options to combine evidence from distinct repositories.
+The report is deterministic for a given evidence/ledger pair and fails on
+incomplete collection, evidence-hash or source-binding mismatch, unknown
+categories, or duplicate IDs/links. API collection coverage and semantic ledger
+coverage are reported separately. Exact opaque serialization bodies are listed
+as `opaque-serialized`, never as findings or non-findings, and make semantic
+coverage prominently incomplete. Missing non-sample classifications are
+reported as incomplete; sampled classifications are required when a frame is
+used. A resolved review thread is metadata, not proof of a fix.
+
+The fixture-backed public-CLI controls use a fake `gh` executable and no live
+network or model inference:
+
+```bash
+node --test .github/scripts/pr-feedback-reflection.test.cjs
+```
+
+After a successful stable-tag `Release` workflow run,
+`.github/workflows/pr-feedback-reflection.yml` collects the tag range from the
+preceding stable tag with a successful `Release` workflow run through the new
+tag. Failed releases do not advance the automatic predecessor. Manual dispatch
+accepts an explicit `to_tag` and optional `from_tag`; without `from_tag`, it
+uses the preceding successful release tag. It uploads
+`pr-feedback-evidence-<tag>-run-<run_id>-attempt-<run_attempt>` containing
+`pr-feedback-evidence.json` with `kind: waza.pr-feedback-evidence` and
+`schema: 1`, plus the `taxonomy.json` snapshot used for the retro. The release
+worker consumes those files, creates the source-linked
+`waza.pr-feedback-ledger`, and invokes `report`; raw collected evidence is not a
+semantic reflection or a decision to open follow-up issues.
+The workflow is read-only apart from its retained artifact and does not add a
+publishing dependency to qualification or release.
+
 ## v0.42.1 dogfood hotfix
 
 The [hotfix article](../site/src/content/docs/releases/v0-42-1.mdx) tracks the
@@ -574,12 +671,13 @@ collect published-byte evidence separately without retrying publication.
 
 The registry-sync PR remains open until its normal review requirements and real
 CI checks pass. The release workflow does not synthesize successful checks or
-merge this PR itself. Include matching README/site registry-version guidance
-and documentation assertions in the post-publication sync plan: update these
-only after publication verification, not by labeling candidate content as
-published. If more source changes are necessary, complete the immutable-head
-handoff first, then use a reviewed follow-up or a normally merged update with
-fresh current-head checks; never force-push the admitted head.
+merge this PR itself. The generated sync commit includes `registry.json` together
+with matching README and site registry-version guidance. This generation runs
+only after publication verification, so the normal sync commit needs no manual
+guidance follow-up. If more source changes are necessary,
+complete the immutable-head handoff first, then use a reviewed follow-up or a
+normally merged update with fresh current-head checks; never force-push the
+admitted head.
 When the workflow token creates
 the PR successfully, the resulting CI runs require approval: a maintainer with
 write access must select **Approve workflows to run** in the PR's merge box.
@@ -623,6 +721,16 @@ changes, revalidate the scope and recapture any affected assets.
 Follow the complete evidence, capture, review, and publication boundaries in
 [`docs/RELEASE-MEDIA.md`](RELEASE-MEDIA.md). The release-media deliverables are
 review-ready drafts, not an announcement or permission to publish.
+
+### Beginner deck refresh
+
+Also perform the every-release beginner-deck check in
+[`.docs/README.md`](../.docs/README.md). This is a separately owned,
+nonblocking learning-material handoff, not a release qualification or
+publication gate. If generator source and `.pptx` regeneration land in
+authorized linked PRs, record the exact generator merge SHA and say explicitly
+that the source-only PR did not regenerate the presentation; the deck owner
+must link the later regenerated and visually checked artifact PR back.
 
 ## Production Integration Assurance (v0.42.0)
 

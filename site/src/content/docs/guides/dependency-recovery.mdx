@@ -38,8 +38,12 @@ Single-request legacy conversion is not a transaction: a late setup error lists
 any earlier generated configuration paths for inspection and cleanup. Task
 attempts clean up partial setup before reporting the error.
 
-Execution invokes the configured Copilot SDK agent and therefore requires its
-normal runtime credentials:
+Execution invokes the configured Copilot SDK agent, requires its normal
+runtime credentials, and may incur model charges. These examples explicitly
+pin `claude-sonnet-4.6`; they do not represent fresh project defaults. If that
+model is unavailable, authenticate and use `waza models`, then pass an
+account-available `--model MODEL_ID` or update the eval's `config.model`.
+Custom-provider model IDs come from that provider rather than the hosted catalog.
 
 ```bash
 waza run examples/scenarios/recovery/mcp/eval.yaml

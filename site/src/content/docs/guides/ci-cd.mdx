@@ -39,7 +39,7 @@ For Windows, download `waza.exe` from the latest GitHub release assets and add i
 
 ### Via Source
 
-Requires Go 1.26.4+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+. Generate the real dashboard
+Requires Go 1.27.4+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+. Generate the real dashboard
 assets before Go embedding; `go build` alone is not a fresh-checkout setup:
 
 ```bash
@@ -166,9 +166,12 @@ missing or failed workers, mismatched inventories, duplicate or omitted
 package/test selections, invalid profiles, and mismatched run/source
 identities before merging the four profiles into the main Linux profile.
 Timing history admits a sample only after validating all four worker
-observations and their shard identities. The existing five native
-shards and full Windows suite are
-unchanged. Timing history determines placement only; it is not acceptance
+observations and their shard identities. Shards 0 and 1 split `cmd/waza` by
+top-level test (an anchored `-run` pattern and the same pattern as `-skip`), and
+the verifier requires both pieces to report the same inventory. Nine native
+shards keep the slowest native job near 15 minutes, and the Windows suite runs
+in four equivalent Windows shards whose `windows-latest` gate applies the same
+verifier. Build jobs no longer re-run the broad Go suite. Timing history determines placement only; it is not acceptance
 evidence. Refresh package costs after material package, test, or runner-topology
 changes using complete successful Linux remaining-test executions; retain the
 source run, attempt, and commit, and exclude canceled or incomplete test
@@ -316,7 +319,7 @@ dispatch. Reusable dashboard capture retains the caller's actual workflow/event;
 called PR validation is not an independent non-PR cold cohort.
 
 This first opt-in implementation supports ephemeral hosted **Linux** runners only:
-remaining Go tests, all five native shards, and dashboard validation. Windows
+remaining Go tests, all nine native shards, and dashboard validation. Windows
 continues ordinary caching and reporting; there is no Windows cold-start claim.
 Opt-in disables setup-go restore/save, setup-node's explicit npm cache, and
 setup-node v7 automatic package-manager caching. Disabling actions alone does
@@ -534,6 +537,11 @@ remain explicit nonpass, not successful durability fallbacks.
 
 ### Complete Example: Multi-Model Testing on PR
 
+The model IDs below are illustrative pins, not an account catalog. For hosted
+Copilot, authenticate and check `waza models`, then choose IDs permitted for
+your account. Custom providers use their own model IDs. Live evaluations may
+incur usage costs.
+
 ```yaml
 name: Evaluate Skills
 
@@ -632,6 +640,48 @@ the artifact step. Treat a missing or incomplete result as a workflow failure,
 including when the CLI itself fails; upload the fresh artifact with `if: always()`
 before re-emitting the evaluation failure.
 
+The same clean-workspace rule applies to fixed-path JUnit reporters:
+
+```yaml
+- name: Run multi-model evaluations
+  id: eval
+  continue-on-error: true
+  run: |
+    rm -f test-results.xml
+    waza run --discover ./skills \
+      --model model-a \
+      --model model-b \
+      --reporter junit:test-results.xml
+
+- name: Upload JUnit
+  if: always()
+  uses: actions/upload-artifact@v4
+  with:
+    name: waza-junit
+    path: test-results.xml
+    if-no-files-found: error
+
+- name: Preserve Waza exit status
+  if: always()
+  run: test "${{ steps.eval.outcome }}" = "success"
+```
+
+Each selected finalized eval/model contributes a suite to the one uploaded
+document. A completed grading failure still appears in its suite; an execution
+abort retains only earlier finalized suites and names unstarted selections on
+stderr. No placeholder passed/skipped cases are generated. If no suite was
+finalized, no new XML is written, so a clean job plus `if-no-files-found: error`
+cannot accidentally publish an old report. Upload failure-safe artifacts first,
+then preserve the Waza step's nonzero outcome.
+
+JUnit testcase names use escaped eval, skill, optional model and task IDs rather
+than display labels. This unreleased change, planned for v0.42.6 and not
+included in v0.42.5, therefore causes a one-time CI testcase/history
+reset (also for scenario classnames). Stable history depends on unique authored
+eval namespaces and task IDs; legacy collisions get deterministic selection-local
+occurrence/suite suffixes. Report file writes are not transactional, so a write
+failure warns that the destination may be stale or truncated.
+
 Workflow success requires all configured trials and every recorded final and
 checkpoint grader to pass, without grader evaluation errors or failed/stopped
 checkpoints. Contradictory task/run success statuses remain diagnostic evidence,
@@ -710,10 +760,14 @@ tasks:
       --max-regression-pct 5 \
       --on-new-tasks allow \
       --on-removed-tasks warn \
+      --on-task-regression fail \
+      --on-incomparable warn \
       --format github-actions
 ```
 
 The `github-actions` format emits `::error::` / `::warning::` / `::notice::` annotations and appends a markdown summary to `$GITHUB_STEP_SUMMARY`. Non-zero exit fails the step automatically.
+
+The aggregate pass rate can stay the same while individual tasks change, for example when one task starts failing and another starts passing. `waza gate` lists every task that went from `passed` to any other status in all output formats. `--on-task-regression fail` makes those regressions fail the gate; the default `allow` only reports them. The gate also compares `eval_name`, `skill`, model and trials per task between the two files and, under the default `--on-incomparable warn`, warns when they differ. A baseline from a different eval or model is otherwise compared silently. See [Per-task regressions](../../reference/cli/#per-task-regressions) and [Comparability](../../reference/cli/#comparability).
 
 **Azure DevOps** — exit codes drive task status; `task.logissue` surfaces inline warnings/errors:
 
@@ -729,7 +783,7 @@ The `github-actions` format emits `::error::` / `::warning::` / `::notice::` ann
     if [ $code -eq 2 ]; then
       echo "##vso[task.logissue type=error]Golden task failure"
     elif [ $code -eq 1 ]; then
-      echo "##vso[task.logissue type=error]Regression exceeded threshold"
+      echo "##vso[task.logissue type=error]Regression gate failed (see gate-report.md for the outcome)"
     elif [ $code -eq 3 ]; then
       echo "##vso[task.logissue type=error]waza gate configuration error"
     fi
@@ -789,10 +843,11 @@ jobs:
 
 ### Caching Fixtures and Results
 
-Cache fixture data to speed up repeated evaluations:
+Cache eligible evaluation results to speed up repeated evaluations. The
+`.waza-cache` directory stores results, not fixture files:
 
 ```yaml
-- name: Restore fixture cache
+- name: Restore result cache
   uses: actions/cache@v4
   with:
     path: .waza-cache
@@ -806,6 +861,13 @@ Cache fixture data to speed up repeated evaluations:
       --cache-dir .waza-cache \
       --verbose
 ```
+
+In current source, scenario `2.0` tasks and legacy `1.x` Copilot SDK tasks with
+a dynamic actor or responder selection such as `auto` bypass both cache reads
+and writes. Fresh Copilot project defaults use `auto`, which requests dynamic
+routing; concrete pins are eligible only under the other cache rules. Eligible
+mock tasks can still cache with `auto`. Restoring the cache is not proof of a
+hit, and a hit reuses prior evidence rather than creating a fresh attempt.
 
 ## Azure DevOps Pipelines
 
@@ -998,7 +1060,7 @@ Prevent models from exceeding token budgets in PRs:
 
 ### 7. **Cache Results Intelligently**
 
-Cache fixture data across runs, but invalidate on eval config changes:
+Cache eligible result entries across runs, subject to the rules above:
 
 ```yaml
 - uses: actions/cache@v4

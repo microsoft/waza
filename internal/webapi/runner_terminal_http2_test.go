@@ -377,8 +377,8 @@ func TestRunnerTerminalHTTP2InputDeadlineRetainsEnvelope(t *testing.T) {
 		finished <- trace.writes
 	}), 2)
 	reader, writer := io.Pipe()
-	defer reader.Close() //nolint:errcheck
-	defer writer.Close() //nolint:errcheck
+	defer reader.Close() //nolint:errcheck // io.PipeReader.Close always returns nil
+	defer writer.Close() //nolint:errcheck // io.PipeWriter.Close always returns nil
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/v1/runner/run", reader)
 	require.NoError(t, err)
 	request.Header.Set("Content-Type", "application/json")

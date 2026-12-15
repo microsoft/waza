@@ -61,7 +61,7 @@ func registerRoutes(mux *http.ServeMux, cfg Config) error {
 	}
 
 	// Register API routes with storage configuration.
-	webapi.RegisterRoutesWithStorage(mux, runStore, storageCfg)
+	webapi.RegisterRoutesWithStorageAndVersion(mux, runStore, storageCfg, cfg.Version)
 	webapi.RegisterReleaseRoutes(mux, cfg.ResultsDir)
 	webapi.RegisterRunnerRoutes(mux)
 	webapi.RegisterAdapterRoutes(mux)
@@ -100,7 +100,7 @@ func spaHandler() (http.Handler, error) {
 			// Check if the file exists in the embedded FS.
 			cleanPath := strings.TrimPrefix(path, "/")
 			if f, err := distFS.Open(cleanPath); err == nil {
-				f.Close() //nolint:errcheck
+				f.Close() //nolint:errcheck // embed.FS files are in memory and Close always returns nil
 				fileServer.ServeHTTP(w, r)
 				return
 			}

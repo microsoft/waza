@@ -1,9 +1,9 @@
 name: Squad Preview Validation
 # go project — configure build, test, and validation commands below
 
+# Disabled: Squad automation is retired pending removal. Only workflow_dispatch remains; do not dispatch it. Without its original event payload a job may skip, fail, or still perform its label, comment or publishing writes.
 on:
-  push:
-    branches: [preview]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,9 +20,9 @@ jobs:
 
       - name: Setup Go Environment
         id: go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version: '1.27'
           cache-dependency-path: go.sum
 
       - name: Verify Module Dependencies
@@ -34,7 +34,7 @@ jobs:
       - name: Setup Node.js (for web UI build)
         id: node
         if: hashFiles('web/package.json') != ''
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -47,17 +47,24 @@ jobs:
         run: make test-compat-inventory
 
       - name: Build Web UI
-        if: hashFiles('web/package.json') != ''
         working-directory: web
         run: npm ci && npm run build
 
-      - name: Ensure web/dist exists
+      - name: Verify embedded dashboard asset tests
         run: |
-          if [ ! -f web/dist/index.html ]; then
-            mkdir -p web/dist
-            echo '<!doctype html><html><head><title>waza</title></head><body>placeholder</body></html>' > web/dist/index.html
-            echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y="80" font-size="80">w</text></svg>' > web/dist/favicon.svg
+          output=$(go test -count=1 -v -timeout=5m -run '^(TestEmbeddedAssetsDirectoryContainsBundles|TestIndexHTMLReferencesExistingAssets)$' ./internal/webserver 2>&1) || {
+            printf '%s\n' "$output"
+            exit 1
+          }
+          printf '%s\n' "$output"
+          if grep -q '^--- SKIP:' <<<"$output"; then
+            echo "Embedded dashboard asset tests must not skip." >&2
+            exit 1
           fi
+          for test in TestEmbeddedAssetsDirectoryContainsBundles TestIndexHTMLReferencesExistingAssets; do
+            grep -Fxq "=== RUN   $test" <<<"$output"
+            grep -Eq "^--- PASS: $test \([0-9.]+s\)$" <<<"$output"
+          done
 
       - name: Run Go Vet
         run: go vet ./...

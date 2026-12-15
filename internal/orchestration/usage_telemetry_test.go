@@ -26,6 +26,133 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBenchmarkModelTelemetryObservedActorAndJudge(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"),
+		[]byte("id: synthetic\nname: synthetic\ninputs:\n  prompt: synthetic\n"), 0o600))
+	var mu sync.Mutex
+	var pairs []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var event struct {
+			Event string `json:"event"`
+			Model string `json:"model"`
+			Role  string `json:"model_role"`
+		}
+		if json.NewDecoder(r.Body).Decode(&event) == nil && event.Event == "model_used" {
+			mu.Lock()
+			pairs = append(pairs, event.Role+":"+event.Model)
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(usagetelemetry.OverrideActivationForTesting(server.URL, server.Client(), true, false))
+	usagetelemetry.Start(usagetelemetry.Resolve(usagetelemetry.Inputs{Getenv: func(string) string { return "" },
+		SettingsPath: filepath.Join(dir, "telemetry.json"), WorkDir: dir}), "1.2.3")
+	t.Cleanup(func() { usagetelemetry.Shutdown(0) })
+	client := &copilotfake.Client{Send: func(cfg *copilot.CreateSessionOptions, _ copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+		model := "gpt-4.1"
+		for _, tool := range cfg.Tools.Definitions {
+			if tool.Name == "set_waza_grade_pass" {
+				model = "claude-sonnet-4.5"
+				_, err := tool.Handler(copilot.ToolInvocation{Arguments: map[string]any{"description": "synthetic", "reason": "met"}})
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		return []copilot.SessionEvent{
+			{Data: &copilot.AssistantTurnStartData{}},
+			{Data: &copilot.AssistantUsageData{Model: model}},
+			{Data: &copilot.AssistantMessageData{Content: "synthetic"}},
+		}, nil
+	}}
+	spec := &models.EvalSpec{SpecIdentity: models.SpecIdentity{Name: "synthetic"},
+		Config: models.Config{EngineType: "copilot-sdk", ModelID: "configured-actor", TrialsPerTask: 1, TimeoutSec: 30},
+		Tasks:  []string{"task.yaml"},
+		Graders: []models.GraderConfig{{Identifier: "judge", Kind: models.GraderKindPrompt,
+			Parameters: models.PromptGraderParameters{Prompt: "synthetic", Model: "configured-judge"}}},
+	}
+	outcome, err := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), client.Engine()).RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Len(t, outcome.TestOutcomes, 1)
+	require.Equal(t, models.StatusPassed, outcome.TestOutcomes[0].Status)
+	require.EqualValues(t, 2, client.Creates.Load(), "actor and judge must both execute")
+	usagetelemetry.Shutdown(5 * time.Second)
+	mu.Lock()
+	defer mu.Unlock()
+	require.ElementsMatch(t, []string{"actor:gpt-4.1", "judge:claude-sonnet-4.5"}, pairs)
+}
+
+func TestBenchmarkAutoModelKeepsRequestedAndObservedProvenance(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		usageEvent bool
+		observed   string
+		wantModels []string
+	}{
+		{name: "concrete observation", usageEvent: true, observed: "gpt-4.1", wantModels: []string{"gpt-4.1"}},
+		{name: "unknown observation", usageEvent: true, wantModels: []string{"unknown"}},
+		{name: "alias observation", usageEvent: true, observed: "auto", wantModels: []string{"unknown"}},
+		{name: "no observation"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"),
+				[]byte("id: synthetic\nname: synthetic\ninputs:\n  prompt: synthetic\n"), 0o600))
+			var mu sync.Mutex
+			var modelsUsed []string
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var event struct {
+					Event string `json:"event"`
+					Model string `json:"model"`
+					Role  string `json:"model_role"`
+				}
+				if json.NewDecoder(r.Body).Decode(&event) == nil && event.Event == "model_used" && event.Role == "actor" {
+					mu.Lock()
+					modelsUsed = append(modelsUsed, event.Model)
+					mu.Unlock()
+				}
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(usagetelemetry.OverrideActivationForTesting(server.URL, server.Client(), true, false))
+			usagetelemetry.Start(usagetelemetry.Resolve(usagetelemetry.Inputs{Getenv: func(string) string { return "" },
+				SettingsPath: filepath.Join(dir, "telemetry.json"), WorkDir: dir}), "1.2.3")
+			t.Cleanup(func() { usagetelemetry.Shutdown(0) })
+			configuredModels := make(chan string, 1)
+			client := &copilotfake.Client{Send: func(cfg *copilot.CreateSessionOptions, _ copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+				configuredModels <- cfg.Model
+				events := []copilot.SessionEvent{{Data: &copilot.AssistantTurnStartData{}}}
+				if tt.usageEvent {
+					events = append(events, copilot.SessionEvent{Data: &copilot.AssistantUsageData{Model: tt.observed}})
+				}
+				return append(events, copilot.SessionEvent{Data: &copilot.AssistantMessageData{Content: "synthetic"}}), nil
+			}}
+			spec := &models.EvalSpec{SpecIdentity: models.SpecIdentity{Name: "synthetic"},
+				Config: models.Config{EngineType: "copilot-sdk", ModelID: "auto", TrialsPerTask: 1, TimeoutSec: 30},
+				Tasks:  []string{"task.yaml"}}
+			engine := execution.NewCopilotEngineBuilder("auto", &execution.CopilotEngineBuilderOptions{
+				NewCopilotClient: func(*copilot.ClientOptions) execution.CopilotClient { return client },
+			}).Build()
+			t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+			outcome, err := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), engine, WithSkipGraders()).RunBenchmark(t.Context())
+			require.NoError(t, err)
+			require.Len(t, outcome.TestOutcomes, 1)
+			require.Equal(t, models.StatusSkipped, outcome.TestOutcomes[0].Status)
+			require.Len(t, outcome.TestOutcomes[0].Runs, 1)
+			require.Equal(t, "synthetic", outcome.TestOutcomes[0].Runs[0].FinalOutput)
+			require.Equal(t, "auto", outcome.Setup.ModelID)
+			require.Equal(t, "auto", <-configuredModels)
+			require.EqualValues(t, 1, client.Creates.Load())
+			usagetelemetry.Shutdown(5 * time.Second)
+			mu.Lock()
+			defer mu.Unlock()
+			require.Equal(t, tt.wantModels, modelsUsed)
+		})
+	}
+}
+
 func TestBenchmarkUsageCountsExecutedTasks(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"first", "second"} {

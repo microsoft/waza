@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -635,7 +636,8 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 			if err == nil || !strings.Contains(string(output), "::error::Release ref must start with v") {
 				t.Fatalf("unexpected ref %q must fail with an actionable diagnostic: %v, output %s", ref, err, output)
 			}
-			if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 1 {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 				t.Fatalf("unexpected ref must exit 1: %v", err)
 			}
 			if _, err := os.Stat(outputPath); !os.IsNotExist(err) {
@@ -736,7 +738,7 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 		if !valid {
 			if execErr == nil || !strings.Contains(string(output), "Unsupported release version:") ||
 				(readErr == nil && len(recorded) != 0) {
-				return fmt.Errorf("unsupported %q admitted or rejected for another reason: %v, output %s, identity %q", version, execErr, output, recorded)
+				return errors.Join(fmt.Errorf("unsupported %q admitted or rejected for another reason: output %s, identity %q", version, output, recorded), execErr)
 			}
 			return nil
 		}
@@ -750,7 +752,7 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 			want = "version=" + version + "\ntag=" + tag + "\n"
 		}
 		if execErr != nil || readErr != nil || string(recorded) != want {
-			return fmt.Errorf("publishable %q: %v, output %s, identity %q; want %q", version, execErr, output, recorded, want)
+			return errors.Join(fmt.Errorf("publishable %q: output %s, identity %q; want %q", version, output, recorded, want), execErr, readErr)
 		}
 		return nil
 	}

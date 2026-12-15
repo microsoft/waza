@@ -4,29 +4,29 @@ const { TextDecoder } = require('node:util');
 const { parseStrictJSON } = require('../../web/src/lib/strictJson.ts');
 
 const producerTitle = 'actual offline producer outputs retain version boundaries and operational failures';
+const releaseMediaFile = 'release-media.spec.ts';
+const releaseMediaTitle = 'screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence';
+function shardUnits(prefix, count, steps) {
+  return Object.fromEntries(Array.from({ length: count }, (_, shard) => [`${prefix}-${shard}`, [...steps]]));
+}
 const contracts = {
   go: {
-    needs: ['lint', 'build-and-test', 'build-and-test-windows', 'native-test-shards',
-      'linux-remaining-shards', 'linux-coverage-merge', 'linux-gate'],
+    needs: ['lint', 'build-and-test', 'build-and-test-windows', 'windows-test-shards', 'windows-gate',
+      'native-test-shards', 'linux-remaining-shards', 'linux-coverage-merge', 'linux-gate'],
     units: {
       lint: ['checkout', 'lint_controls', 'workflow_controls', 'lint'],
-      linux: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'inventory', 'web_build', 'format', 'vet', 'no_launch', 'binary', 'integration'],
-      windows: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'vet', 'ci_tests', 'shell_controls', 'no_launch', 'binary', 'integration'],
-      'native-0': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
-      'native-1': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
-      'native-2': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
-      'native-3': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
-      'native-4': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
-      'linux-remaining-0': ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'discovery_controls', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation'],
-      'linux-remaining-1': ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'discovery_controls', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation'],
-      'linux-remaining-2': ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'discovery_controls', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation'],
-      'linux-remaining-3': ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'discovery_controls', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation'],
+      linux: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'inventory', 'shard_controls', 'web_build', 'format', 'vet', 'no_launch', 'binary', 'integration'],
+      windows: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'web_build', 'vet', 'shell_controls', 'no_launch', 'binary', 'integration'],
+      ...shardUnits('windows', 4, ['checkout', 'download', 'guard', 'web_build', 'windows_tests', 'no_launch', 'coverage', 'observation']),
+      'windows-gate': ['requirements', 'checkout', 'download', 'inventory', 'coverage'],
+      ...shardUnits('native', 9, ['checkout', 'guard', 'native_tests', 'coverage']),
+      ...shardUnits('linux-remaining', 4, ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation']),
       'linux-coverage-merge': ['requirements', 'checkout', 'setup_go', 'node', 'sources', 'download', 'merge', 'coverage'],
       'linux-gate': ['requirements', 'checkout', 'coverage', 'inventory'],
     },
   },
-  dashboard: { needs: ['dashboard'], units: { dashboard: ['checkout', 'node', 'install', 'go', 'lint', 'build', 'chromium', 'tests'] } },
-  site: { needs: ['documentation'], units: { site: ['checkout', 'node', 'install', 'build', 'metadata', 'chromium', 'tests', 'chat-tests'] } },
+  dashboard: { needs: ['dashboard'], units: { dashboard: ['checkout', 'node', 'install', 'go', 'guard', 'lint', 'build', 'chromium', 'tests', 'release-media', 'no_launch'] } },
+  site: { needs: ['documentation'], units: { site: ['checkout', 'node', 'install', 'build', 'chromium', 'tests'] } },
   examples: { needs: ['documentation'], units: { examples: ['checkout', 'build', 'examples'] } },
   assurance: {
     needs: ['assurance'],
@@ -36,10 +36,10 @@ const contracts = {
     needs: ['container'],
     units: { image: ['checkout', 'build', 'version'], reference: ['checkout', 'controls', 'subprocess', 'native'] },
   },
-  tools: { needs: ['tools'], units: { linux: ['checkout', 'integrity', 'tests'], windows: ['checkout', 'integrity', 'tests'] } },
+  tools: { needs: ['tools'], units: { linux: ['checkout', 'tests', 'regression_proof'], windows: ['checkout', 'tests', 'regression_proof'] } },
   runtime: { needs: ['runtime'], units: { linux: ['checkout', 'tests'], macos: ['checkout', 'tests'] } },
 };
-const browserCommands = { dashboard: ['browser'], site: ['browser', 'chat', 'chat_unavailable'], assurance: ['browser'] };
+const browserCommands = { dashboard: ['browser', 'release_media'], site: ['browser'], assurance: ['browser'] };
 const runtimeInputs = Object.freeze([
   'internal/agentevent', 'internal/cache', 'internal/commandmock', 'internal/config', 'internal/copilotconfig', 'internal/copilotevents', 'internal/dataset',
   'internal/embedded', 'internal/evidence', 'internal/execution', 'internal/executionbudget', 'internal/faultsequence', 'internal/fixtureliterals',
@@ -140,19 +140,21 @@ function applicability(paths) {
     dashboard: all || backend || modules || matches('web', 'examples/runner') ||
       paths.some((file) => /^\.github\/scripts\/ci-evidence[^/]*$/.test(file)),
     site: all || matches('site', 'docs', 'README.md', 'CHANGELOG.md', 'version.txt', 'extension.yaml', 'registry.json', 'go.mod', 'cmd/waza/cmd_serve.go', 'schemas', 'internal/embedded',
+      'cmd/waza/cmd_run_harbor.go', 'cmd/waza/cmd_run.go', 'cmd/waza/cmd_export.go', 'cmd/waza/cmd_results_import.go',
       'internal/models', 'internal/runneridentity/testdata', 'internal/runnerunit/testdata', 'internal/runnerterminal/testdata',
       'examples', 'Makefile', 'web/playwright.config.ts', 'web/package.json', 'web/package-lock.json', 'web/e2e/runner-negotiation.spec.ts',
-      'web/e2e/screenshots.spec.ts', 'web/e2e/release-screenshots.spec.ts',
+      'web/e2e/screenshots.spec.ts', 'web/e2e/release-screenshots.spec.ts', 'web/e2e/release-media.spec.ts',
       '.squad/model-policy.md', 'DEMO-SCRIPT.md', 'LICENSE', 'meet-the-squad.md',
       'internal/interop/testdata/agentv/PROVENANCE.md', 'internal/runnercompat/testdata/eval-1.4.yaml',
-      'internal/runnercompat/testdata/task.yaml'),
+      'internal/runnercompat/testdata/task.yaml', 'skills/waza-talk/scripts/install-cracktro.mjs'),
     examples: all || backend || modules || matches('site', 'docs', 'examples/interop', 'examples/runner/unit.json', 'README.md', 'registry.json', 'Makefile', 'web'),
     assurance: all || backend || modules || matches('web', 'scripts', 'docs/graders', 'examples', 'testdata/frozen-assurance-readers', '.gitattributes'),
     container: all || backend || modules || paths.some((file) => /^[^/]+\.go$/.test(file)) ||
       matches('Dockerfile', '.dockerignore', '.gitattributes', 'version.txt', 'web', 'examples/runner', 'docs/graders',
         '.github/scripts/testdata/runner-runtime', '.github/scripts/testdata/native-bundle-probe'),
-    tools: all || matches('.squad', '.github/skills', '.github/agents', '.github/PR_REQUIREMENTS.md', '.gitattributes') ||
-      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad)[^/]*\.(?:cjs|mjs)$/.test(file)),
+    tools: all || matches('.squad', '.github/skills', '.github/agents', '.github/PR_REQUIREMENTS.md', '.gitattributes',
+      '.github/pr-feedback-taxonomy.json') ||
+      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-(?:planning|watchdog|ci-coach|automation-report)|pr-feedback-reflection|regression_proof)[^/]*\.(?:cjs|mjs|sh)$/.test(file)),
     runtime: all || modules || matches('.gitattributes', ...runtimeInputs),
   };
 }
@@ -203,7 +205,7 @@ function planOutputs(plan) {
   };
 }
 
-function verifyBrowser(report, family) {
+function verifyBrowser(report, family, command = 'browser') {
   requireValue(record(report) && Array.isArray(report.suites), 'Missing Playwright JSON suites');
   requireValue(record(report.config) && Array.isArray(report.config.projects) &&
     report.config.projects.every(record), 'Missing Playwright project configuration');
@@ -214,6 +216,7 @@ function verifyBrowser(report, family) {
   let passed = 0;
   let skipped = 0;
   let producer = 0;
+  let releaseMedia = 0;
   const walk = (suites) => {
     for (const suite of suites) {
       requireValue(record(suite), 'Invalid Playwright suite');
@@ -231,6 +234,8 @@ function verifyBrowser(report, family) {
             requireValue(test.status === 'expected' && result.status === 'passed', 'Browser case failed, skipped, interrupted, or flaky');
             passed += 1;
             if (actualProducer) producer += 1;
+            if (family === 'dashboard' && command === 'release_media' &&
+              spec.file === releaseMediaFile && spec.title === releaseMediaTitle) releaseMedia += 1;
           }
         }
       }
@@ -245,6 +250,10 @@ function verifyBrowser(report, family) {
   requireValue(report.stats.expected === passed && report.stats.skipped === skipped &&
     report.stats.unexpected === 0 && report.stats.flaky === 0, 'Playwright counts disagree with selected case results');
   if (family === 'assurance') requireValue(producer === 1, 'Actual-producer assurance browser case did not pass exactly once');
+  if (family === 'dashboard' && command === 'release_media') {
+    requireValue(releaseMedia === 1 && passed === 1 && skipped === 0,
+      'Release-media screenshot journey did not execute exactly once');
+  }
   return { passed, skipped };
 }
 
@@ -260,7 +269,7 @@ function validateReceipt(receipt, plan, family, unit) {
   }
   if (browserCommands[family]) {
     requireValue(record(receipt.browser_reports), 'Missing browser command evidence');
-    for (const command of browserCommands[family]) verifyBrowser(receipt.browser_reports[command], family);
+    for (const command of browserCommands[family]) verifyBrowser(receipt.browser_reports[command], family, command);
   }
 }
 
@@ -271,9 +280,8 @@ function receiptArtifactName(source, family, unit) {
   return `pr-completeness-receipt-${family}-${unit}-${source.run_id}-${source.run_attempt}`;
 }
 
-function captureReceipt(plan, family, unit, steps, testedSHA, reports, observedSource) {
+function validateReceiptSteps(plan, family, unit, steps) {
   const selected = validatePlan(plan);
-  sameSourceFromEarlierAttempt(observedSource, plan.source);
   requireValue(typeof family === 'string' && Object.hasOwn(contracts, family) &&
     typeof unit === 'string' && Object.hasOwn(contracts[family].units, unit) &&
     selected[family] === true, 'Unknown or inapplicable receipt unit');
@@ -281,9 +289,17 @@ function captureReceipt(plan, family, unit, steps, testedSHA, reports, observedS
   const outcomes = {};
   for (const key of contracts[family].units[unit]) {
     requireValue(record(steps[key]), `Missing command ${key}`);
+    requireValue(steps[key].outcome === 'success' && steps[key].conclusion === 'success',
+      `Required step ${key} did not succeed (outcome=${steps[key].outcome || 'missing'}, conclusion=${steps[key].conclusion || 'missing'})`);
     outcomes[key] = { outcome: steps[key].outcome, conclusion: steps[key].conclusion };
     if (key === 'checkout') outcomes[key].outputs = { commit: steps[key].outputs?.commit };
   }
+  return outcomes;
+}
+
+function captureReceipt(plan, family, unit, steps, testedSHA, reports, observedSource) {
+  sameSourceFromEarlierAttempt(observedSource, plan.source);
+  const outcomes = validateReceiptSteps(plan, family, unit, steps);
   const receipt = {
     kind: 'waza.pr-completeness-receipt', schema: 1, family, unit,
     artifact_name: receiptArtifactName(observedSource, family, unit),
@@ -302,7 +318,7 @@ function captureReceipt(plan, family, unit, steps, testedSHA, reports, observedS
     }));
     receipt.browser_reports = {};
     for (const command of browserCommands[family]) {
-      const counts = verifyBrowser(reports?.[command], family);
+      const counts = verifyBrowser(reports?.[command], family, command);
       receipt.browser_reports[command] = {
         config: {
           projects: reports[command].config.projects.filter((project) => project.name === 'chromium')
@@ -442,7 +458,18 @@ function main(args) {
     const observed = invocationPlan(plan, readJSON(process.env.GITHUB_EVENT_PATH), process.env, process.cwd(), true);
     return captureReceipt(plan, args[2], args[3], readJSON(args[4]), observed.source.tested_sha, args[5] === undefined ? undefined : readJSON(args[5]), observed.source);
   }
-  requireValue(args[0] === 'evaluate' && args.length === 2, 'Usage: pr-completeness.cjs route | plan | outputs PLAN.json | select PLAN.json FAMILY | receipt PLAN.json FAMILY UNIT STEPS.json [BROWSER.json] | evaluate INPUT.json');
+  if (args[0] === 'check-steps' && args.length === 5) {
+    const plan = readJSON(args[1]);
+    invocationPlan(plan, readJSON(process.env.GITHUB_EVENT_PATH), process.env, process.cwd(), true);
+    validateReceiptSteps(plan, args[2], args[3], readJSON(args[4]));
+    return { family: args[2], unit: args[3], required_steps_succeeded: true };
+  }
+  if (args[0] === 'verify-browser' && args.length === 4) {
+    requireValue(Array.isArray(browserCommands[args[1]]) && browserCommands[args[1]].includes(args[2]),
+      'Unknown browser evidence command');
+    return verifyBrowser(readJSON(args[3]), args[1], args[2]);
+  }
+  requireValue(args[0] === 'evaluate' && args.length === 2, 'Usage: pr-completeness.cjs route | plan | outputs PLAN.json | select PLAN.json FAMILY | check-steps PLAN.json FAMILY UNIT STEPS.json | receipt PLAN.json FAMILY UNIT STEPS.json [BROWSER.json] | verify-browser FAMILY COMMAND REPORT.json | evaluate INPUT.json');
   const input = readJSON(args[1]);
   const observed = invocationPlan(input.plan, readJSON(process.env.GITHUB_EVENT_PATH), process.env, process.cwd(), true);
   return evaluate(observed, input.needs, input.receipts, input.current_pr);
@@ -459,4 +486,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, eventSource, planOutputs, prEventMode, prRouting, producerTitle, receiptArtifactName, runtimeInputs, validatePlan, verifyBrowser };
+module.exports = { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, eventSource, planOutputs, prEventMode, prRouting, producerTitle, receiptArtifactName, releaseMediaFile, releaseMediaTitle, runtimeInputs, validatePlan, validateReceiptSteps, verifyBrowser };
