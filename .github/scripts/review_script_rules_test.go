@@ -196,9 +196,10 @@ func nesting(text string) int {
 }
 
 // comparedAfter reports a comparison operator following the clock read within
-// the initializer, starting at the read's bracket depth inside it. The scan
-// ends where the initializer does, or at a separator or conditional at the
-// initializer's own level; ?? and ?. continue the operand.
+// the initializer, starting at the read's bracket depth inside it. Groups
+// opened after the read are skipped, since their comparisons are not operands
+// of the read. The scan ends where the initializer does, or at a separator or
+// conditional at the initializer's own level; ?? and ?. continue the operand.
 func comparedAfter(rest string, depth int) bool {
 	var kept strings.Builder
 	containing, skip := depth, -1
@@ -220,7 +221,7 @@ func comparedAfter(rest string, depth int) bool {
 		if (char == ',' || char == ':') && depth <= containing {
 			skip = depth
 		}
-		if skip < 0 {
+		if skip < 0 && depth <= containing {
 			kept.WriteByte(char)
 		}
 	}
@@ -597,6 +598,11 @@ func TestReviewRuleScriptClockControls(t *testing.T) {
 		{clockFinding, "function f(now = 0, later = (now = Date.now())) {}", true},
 		{clockFinding, "function f(now = clock === Date.now()) {}", true},
 		{clockFinding, "function f(now = Date.now() === clock) {}", true},
+		{clockFinding, "function f(now = Date.now() + (offset > 0 ? offset : 0)) {}", false},
+		{clockFinding, "function f(now = Date.now() + [offset > 0][0]) {}", false},
+		{clockFinding, "function f(now = Date.now() + pick({ late: offset > 0 })) {}", false},
+		{clockFinding, "function f(now = Date.now() + (offset) > deadline) {}", true},
+		{clockFinding, "function f(now = (Date.now() + offset) > deadline) {}", true},
 		{clockFinding, "function f(now = Date.now() > deadline) {}", true},
 		{clockFinding, "function f({ now = Date.now() !== 0 }) {}", true},
 		{clockFinding, "function f(now = (Date.now()) === clock) {}", true},
