@@ -324,12 +324,37 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 				{"kind": "tool_execution_complete", "toolCallId": "dup-1", "success": true},
 			},
 		},
+		"omitted-tool-success": map[string]any{
+			"finalOutput": "omitted",
+			"events": []map[string]any{
+				{"kind": "tool_execution_start", "toolCallId": "o1", "toolName": "check"},
+				{"kind": "tool_execution_complete", "toolCallId": "o1", "result": "ok"},
+			},
+			"toolCalls": []map[string]any{
+				{"name": "check"},
+			},
+		},
+		"null-success": map[string]any{
+			"finalOutput": "x",
+			"success":     nil,
+		},
+		"null-workspace-file-val": map[string]any{
+			"finalOutput":    "x",
+			"workspaceFiles": map[string]any{"report.txt": nil},
+		},
+		"null-workspace-b64-val": map[string]any{
+			"finalOutput":          "x",
+			"workspaceFilesBase64": map[string]any{"a.bin": nil},
+		},
 	}
 	if res, ok := staticResults[p.Message]; ok {
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": res})
 		return true
 	}
 	switch p.Message {
+	case "big-int-args":
+		_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + strconv.FormatInt(reqID, 10) + `,"result":{"finalOutput":"big","events":[{"kind":"tool_execution_start","toolCallId":"b1","toolName":"lookup","arguments":{"id":9007199254740993}},{"kind":"tool_execution_complete","toolCallId":"b1","success":true,"result":"ok"}],"toolCalls":[{"name":"lookup","arguments":{"id":9007199254740993},"success":true}]}}` + "\n")
+		return true
 	case "spawn-child-and-hang":
 		child := exec.Command(os.Args[0], "-test.run=^TestProcessEngineHelperProcess$")
 		child.Env = append(os.Environ(), "WAZA_TEST_PROCESS_CHILD_SLEEP=1")
@@ -439,6 +464,15 @@ func TestProcessEngine_ExecuteMultiTurnAndShutdown(t *testing.T) {
 	require.Equal(t, resp1.SessionID, resp2.SessionID)
 	require.Equal(t, resp1.WorkspaceDir, resp2.WorkspaceDir)
 	require.Equal(t, []byte("saved:turn 2"), resp2.WorkspaceFiles["out/result.txt"])
+	// Response usage stays per-turn while SessionUsage accumulates across turns.
+	require.NotNil(t, resp2.Usage)
+	require.Equal(t, 12, resp2.Usage.InputTokens)
+	require.Equal(t, 1, resp2.Usage.Turns)
+	cumUsage := eng.SessionUsage(resp1.SessionID)
+	require.NotNil(t, cumUsage)
+	require.Equal(t, 24, cumUsage.InputTokens)
+	require.Equal(t, 68, cumUsage.OutputTokens)
+	require.Equal(t, 2, cumUsage.Turns)
 	// Supplied tool IDs ("tc-1", "tc-2") are remapped per turn into monotonic proc-tc-N IDs.
 	require.True(t, strings.HasPrefix(resp1.ToolCalls[0].ID, "proc-tc-"))
 	require.True(t, strings.HasPrefix(resp2.ToolCalls[0].ID, "proc-tc-"))
@@ -648,6 +682,51 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.ErrorContains(t, badProto.Initialize(ctx), "unsupported protocolVersion")
 	require.False(t, badProto.hasRunningProcess())
 
+	// Restrictive ToolPolicy is rejected before dispatch; unrestricted policy is allowed.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "turn 1", ToolPolicy: &ToolPolicy{Mode: ToolPolicyDenyAll}})
+	require.ErrorContains(t, err, "does not support restrictive tool policy")
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "turn 1", ToolPolicy: &ToolPolicy{Mode: ToolPolicyAllowList}})
+	require.ErrorContains(t, err, "does not support restrictive tool policy")
+	unrestrictedResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "turn 1", ToolPolicy: &ToolPolicy{Mode: ToolPolicyUnrestricted}})
+	require.NoError(t, err)
+	require.True(t, unrestrictedResp.Success)
+
+	// Explicit JSON null values in execute result fields are rejected.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-success"})
+	require.ErrorContains(t, err, `field "success" must be a boolean, not null`)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-workspace-file-val"})
+	require.ErrorContains(t, err, `workspaceFiles["report.txt"] must be a string, not null`)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-workspace-b64-val"})
+	require.ErrorContains(t, err, `workspaceFilesBase64["a.bin"] must be a string, not null`)
+
+	// 64-bit integer precision is preserved as json.Number in tool/event arguments.
+	bigResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "big-int-args"})
+	require.NoError(t, err)
+	require.Len(t, bigResp.ToolCalls, 1)
+	require.Equal(t, json.Number("9007199254740993"), bigResp.ToolCalls[0].Arguments.Extra["id"])
+
+	// Omitted success on tool_execution_complete defaults to false (matching toolCalls).
+	omittedResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "omitted-tool-success"})
+	require.NoError(t, err)
+	require.Len(t, omittedResp.ToolCalls, 1)
+	require.False(t, omittedResp.ToolCalls[0].Success)
+
+	// Post-RPC cancellation (e.g. during capture) returns failed partial response with session & usage.
+	postCancelCtx, postCancel := context.WithCancel(ctx)
+	postCancelResp, err := eng.Execute(postCancelCtx, &ExecutionRequest{
+		Message: "turn 1",
+		CaptureJudgeFiles: func(string) *models.JudgeFileCapture {
+			postCancel()
+			return &models.JudgeFileCapture{}
+		},
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, postCancelResp)
+	require.False(t, postCancelResp.Success)
+	require.NotEmpty(t, postCancelResp.SessionID)
+	require.NotNil(t, postCancelResp.Usage)
+	require.Equal(t, 12, postCancelResp.Usage.InputTokens)
+
 	// Silent adapter during initialize times out even when caller provides a signal-only context with no deadline.
 	silent := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_SILENT_INIT": "1"})
 	silent.initTimeout = 150 * time.Millisecond
@@ -656,6 +735,20 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Less(t, time.Since(initStart), 3*time.Second)
 	require.False(t, silent.hasRunningProcess())
+
+	// Concurrent Shutdown during Initialize cancels startup and leaves no escaped subprocess.
+	racing := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_SILENT_INIT": "1"})
+	racing.initTimeout = 5 * time.Second
+	initErrCh := make(chan error, 1)
+	go func() {
+		initErrCh <- racing.Initialize(context.Background())
+	}()
+	require.Eventually(t, func() bool {
+		return racing.hasRunningProcess()
+	}, 3*time.Second, 20*time.Millisecond)
+	require.NoError(t, racing.Shutdown(ctx))
+	require.Error(t, <-initErrCh)
+	require.False(t, racing.hasRunningProcess())
 
 	// An unmatched named completion must not steal an unrelated pending ID-less start.
 	orphanRes := "wrong result"
@@ -943,7 +1036,7 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	require.Len(t, calls, 1)
 	_, err = resolveProcessToolCalls(copilotevents.ToSDK(convertProcessEvents("", "", "", []processEvent{
 		{Kind: "tool_execution_start", ToolCallID: "1", ToolName: "a"},
-		{Kind: "tool_execution_complete", ToolCallID: "1"},
+		{Kind: "tool_execution_complete", ToolCallID: "1", Success: new(true)},
 	})), []processToolCall{{Name: "a", Success: true}, {Name: "b", Success: true}})
 	require.ErrorContains(t, err, "inconsistent toolCalls")
 

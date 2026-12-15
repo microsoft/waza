@@ -277,6 +277,59 @@ type processExecuteResult struct {
 	Usage             *processUsage            `json:"usage,omitempty"`
 }
 
+func isJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+func validateNonNullStringMap(fieldName string, raw json.RawMessage) error {
+	if isJSONNull(raw) {
+		return fmt.Errorf("execute result field %q must be an object, not null", fieldName)
+	}
+	var entries map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return fmt.Errorf("execute result field %q must be an object: %w", fieldName, err)
+	}
+	for k, v := range entries {
+		if isJSONNull(v) {
+			return fmt.Errorf("execute result %s[%q] must be a string, not null", fieldName, k)
+		}
+	}
+	return nil
+}
+
+func validateExecuteResultRaw(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if rawSuccess, present := fields["success"]; present && isJSONNull(rawSuccess) {
+		return fmt.Errorf("execute result field \"success\" must be a boolean, not null")
+	}
+	for _, key := range []string{"workspaceFiles", "workspaceFilesBase64"} {
+		if rawMap, present := fields[key]; present {
+			if err := validateNonNullStringMap(key, rawMap); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *processExecuteResult) UnmarshalJSON(data []byte) error {
+	if err := validateExecuteResultRaw(data); err != nil {
+		return err
+	}
+	type wireExecuteResult processExecuteResult
+	var decoded wireExecuteResult
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&decoded); err != nil {
+		return err
+	}
+	*r = processExecuteResult(decoded)
+	return nil
+}
+
 func (p *ProcessEngine) acquireTurn(ctx context.Context) error {
 	select {
 	case p.turnSem <- struct{}{}:
@@ -299,6 +352,9 @@ func (p *ProcessEngine) isShutDown() bool {
 func (p *ProcessEngine) startProcess(ctx context.Context) error {
 	if err := p.cfg.Validate(); err != nil {
 		return err
+	}
+	if p.isShutDown() {
+		return fmt.Errorf("process engine has already shut down")
 	}
 
 	cmd := exec.Command(p.cfg.Command, p.cfg.Args...)
@@ -327,6 +383,13 @@ func (p *ProcessEngine) startProcess(ctx context.Context) error {
 	p.reader = bufio.NewReaderSize(stdout, 64*1024)
 	p.procMu.Unlock()
 
+	// Recheck shutdown after publishing handles so a concurrent Shutdown that
+	// already ran killProcess cannot miss this newly spawned subprocess.
+	if p.isShutDown() {
+		p.killProcess()
+		return fmt.Errorf("process engine has already shut down")
+	}
+
 	initTimeout := p.initTimeout
 	if initTimeout <= 0 {
 		initTimeout = defaultProcessInitTimeout
@@ -348,6 +411,11 @@ func (p *ProcessEngine) startProcess(ctx context.Context) error {
 	}
 
 	p.mtx.Lock()
+	if p.shutDown {
+		p.mtx.Unlock()
+		p.killProcess()
+		return fmt.Errorf("process engine has already shut down")
+	}
 	p.procGen++
 	p.activeGen = p.procGen
 	p.mtx.Unlock()
@@ -388,23 +456,36 @@ func (p *ProcessEngine) Initialize(ctx context.Context) error {
 	if p.initCalled.Load() {
 		return nil
 	}
+	initCtx, cancelInit := context.WithCancel(ctx)
+	p.setActiveCancel(cancelInit)
+	defer func() {
+		p.clearActiveCancel()
+		cancelInit()
+	}()
 	if p.isShutDown() {
 		return fmt.Errorf("process engine has already shut down")
 	}
-	if err := p.startProcess(ctx); err != nil {
+	if err := p.startProcess(initCtx); err != nil {
 		return err
 	}
 	p.initCalled.Store(true)
 	return nil
 }
 
+func (p *ProcessEngine) validateExecuteRequest(ctx context.Context, req *ExecutionRequest) error {
+	if !p.initCalled.Load() {
+		return fmt.Errorf("engine was not initialized. Initialize needs to be called before Execute")
+	}
+	if req.ToolPolicy != nil && req.ToolPolicy.Mode != ToolPolicyUnrestricted {
+		return fmt.Errorf("process engine does not support restrictive tool policy (mode %q)", req.ToolPolicy.Mode)
+	}
+	return ctx.Err()
+}
+
 // Execute runs one turn via the subprocess "execute" RPC, handling any
 // incoming bidirectional "user_input" callbacks while the turn is in flight.
 func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*ExecutionResponse, error) {
-	if !p.initCalled.Load() {
-		return nil, fmt.Errorf("engine was not initialized. Initialize needs to be called before Execute")
-	}
-	if err := ctx.Err(); err != nil {
+	if err := p.validateExecuteRequest(ctx, req); err != nil {
 		return nil, err
 	}
 	if err := p.acquireTurn(ctx); err != nil {
@@ -412,42 +493,6 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	}
 	defer p.releaseTurn()
 
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if p.isShutDown() {
-		return nil, fmt.Errorf("process engine has already shut down")
-	}
-	adapterSessionID, activeGen, err := p.ensureProcessForRequest(ctx, req.SessionID)
-	if err != nil {
-		return nil, err
-	}
-
-	start := time.Now()
-	workspaceDir, err := p.prepareWorkspace(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	workDir, err := ResolveWorkDir(workspaceDir, req.WorkDir)
-	if err != nil {
-		return nil, err
-	}
-	if activity := ActivityObserverFrom(ctx); activity != nil {
-		activity.ModelTurnStarted()
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-	}
-
-	NotifyActorDispatch(ctx)
-	NotifyActorStart(ctx)
-
-	modelID := req.ModelID
-	if modelID == "" {
-		modelID = p.modelID
-	}
-
-	userInputRejectionMark := req.UserInput.rejectionCount()
 	turnCtx, cancelTurn := context.WithCancel(ctx)
 	p.setActiveCancel(cancelTurn)
 	releaseUserInput := req.UserInput.BindTurn(turnCtx)
@@ -456,6 +501,43 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 		cancelTurn()
 		releaseUserInput()
 	}()
+
+	if err := turnCtx.Err(); err != nil {
+		return nil, err
+	}
+	if p.isShutDown() {
+		return nil, fmt.Errorf("process engine has already shut down")
+	}
+	adapterSessionID, activeGen, err := p.ensureProcessForRequest(turnCtx, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+
+	start := time.Now()
+	workspaceDir, err := p.prepareWorkspace(turnCtx, req)
+	if err != nil {
+		return nil, err
+	}
+	workDir, err := ResolveWorkDir(workspaceDir, req.WorkDir)
+	if err != nil {
+		return nil, err
+	}
+	if activity := ActivityObserverFrom(turnCtx); activity != nil {
+		activity.ModelTurnStarted()
+		if err := turnCtx.Err(); err != nil {
+			return nil, err
+		}
+	}
+
+	NotifyActorDispatch(turnCtx)
+	NotifyActorStart(turnCtx)
+
+	modelID := req.ModelID
+	if modelID == "" {
+		modelID = p.modelID
+	}
+
+	userInputRejectionMark := req.UserInput.rejectionCount()
 
 	var res processExecuteResult
 	if err := p.call(turnCtx, "execute", buildProcessExecuteParams(req, adapterSessionID, workspaceDir, workDir, modelID, turnCtx), &res, p.userInputCallback(req)); err != nil {
@@ -470,7 +552,7 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, &res, wrapped), wrapped
 	}
 
-	return p.buildExecuteResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, userInputRejectionMark, &res)
+	return p.buildExecuteResponse(turnCtx, req, activeGen, adapterSessionID, workspaceDir, modelID, start, userInputRejectionMark, &res)
 }
 
 func (p *ProcessEngine) buildFailedTurnResponse(
@@ -589,6 +671,7 @@ func (p *ProcessEngine) prepareWorkspace(ctx context.Context, req *ExecutionRequ
 }
 
 func (p *ProcessEngine) buildExecuteResponse(
+	turnCtx context.Context,
 	req *ExecutionRequest,
 	activeGen uint64,
 	adapterSessionID, workspaceDir, modelID string,
@@ -655,6 +738,15 @@ func (p *ProcessEngine) buildExecuteResponse(
 		resp.ExecutionCause = errors.New(errorMsg)
 	}
 	applyProcessResponseFailures(resp, req.UserInput.rejectionsSince(userInputRejectionMark), workspaceCaptureErr)
+	if err := turnCtx.Err(); err != nil {
+		resp.Success = false
+		resp.ExecutionSucceeded = false
+		if resp.ErrorMsg == "" {
+			resp.ErrorMsg = err.Error()
+		}
+		resp.ExecutionCause = errors.Join(resp.ExecutionCause, err)
+		return resp, err
+	}
 	return resp, nil
 }
 
@@ -694,13 +786,22 @@ func (p *ProcessEngine) recordSessionState(handle string, gen uint64, adapterID 
 	if raw == nil {
 		return nil
 	}
-	usage := &models.UsageStats{
+	turnUsage := &models.UsageStats{
 		InputTokens:  raw.InputTokens,
 		OutputTokens: raw.OutputTokens,
 		Turns:        raw.Turns,
 	}
-	p.usageBySess[handle] = usage
-	return usage
+	if prev := p.usageBySess[handle]; prev != nil {
+		p.usageBySess[handle] = &models.UsageStats{
+			InputTokens:  prev.InputTokens + turnUsage.InputTokens,
+			OutputTokens: prev.OutputTokens + turnUsage.OutputTokens,
+			Turns:        prev.Turns + turnUsage.Turns,
+		}
+	} else {
+		copyUsage := *turnUsage
+		p.usageBySess[handle] = &copyUsage
+	}
+	return turnUsage
 }
 
 func applyProcessResponseFailures(resp *ExecutionResponse, rejected error, workspaceCaptureErr error) {
@@ -856,11 +957,16 @@ func (p *ProcessEngine) cleanupResources(ctx context.Context) {
 	}
 }
 
-// SessionUsage returns the last reported usage statistics for sessionID.
+// SessionUsage returns cumulative reported usage statistics for sessionID.
 func (p *ProcessEngine) SessionUsage(sessionID string) *models.UsageStats {
 	p.mtx.Lock()
 	defer p.mtx.Unlock()
-	return p.usageBySess[sessionID]
+	u := p.usageBySess[sessionID]
+	if u == nil {
+		return nil
+	}
+	copied := *u
+	return &copied
 }
 
 func (p *ProcessEngine) currentTransport() (io.WriteCloser, *bufio.Reader) {
@@ -965,7 +1071,9 @@ func decodeRPCResult(method string, expectedID int64, env *rpcEnvelope, out any)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return fmt.Errorf("missing or null JSON-RPC result for %s", method)
 	}
-	if err := json.Unmarshal(trimmed, out); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("decode %s result: %w", method, err)
 	}
 	return nil
@@ -1710,7 +1818,7 @@ func wrapProcessEvent(
 		}), true
 	case "tool_execution_complete":
 		callID := tracker.complete(ev.ToolCallID, ev.ToolName)
-		ok := true
+		ok := false
 		if ev.Success != nil {
 			ok = *ev.Success
 		}

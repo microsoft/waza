@@ -18,6 +18,7 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/registry"
 	"github.com/stretchr/testify/require"
 )
 
@@ -506,4 +507,57 @@ func TestLazyHelperEngine_ShutdownTimeoutStillCleansUpPublishedEngine(t *testing
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorIs(t, err, wantShutErr)
 	require.Equal(t, int32(1), shutCalls.Load(), "published engine must be cleaned up when Shutdown takes the timeout branch")
+}
+
+func TestRunCommand_ProcessRejectsLockedContinueSessionGraderBeforeEngineStart(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+
+	cacheDir := t.TempDir()
+	t.Setenv("WAZA_MODULE_CACHE", cacheDir)
+	ref := "github.com/example/checks/resume.yaml@v1"
+	commit := strings.Repeat("d", 40)
+	modDir := filepath.Join(cacheDir, "github.com", "example", "checks", commit)
+	require.NoError(t, os.MkdirAll(modDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(modDir, "resume.yaml"), []byte("name: resume_locked\ntype: prompt\nconfig:\n  prompt: grade\n  continue_session: true\n"), 0o600))
+	digest, err := registry.DigestDirectory(modDir)
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tasks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "fixtures"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "t1.yaml"), []byte("id: t1\nname: T1\ninputs:\n  prompt: hi\n"), 0o600))
+
+	specYAML := fmt.Sprintf(`name: process-locked-preset
+skill: demo
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  executor: process
+  model: external-model
+  process:
+    command: nonexistent-should-never-start
+graders:
+  - name: resume_locked
+    ref: %q
+metrics:
+  - name: accuracy
+    weight: 1.0
+    threshold: 0.5
+tasks:
+  - tasks/*.yaml
+`, ref)
+	specPath := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(specYAML), 0o600))
+
+	lock := models.NewLockfile()
+	lock.UpsertGrader(models.LockfileGrader{Ref: ref, Commit: commit, Digest: digest, URL: "https://not-fetched.invalid"})
+	require.NoError(t, models.WriteLockfile(filepath.Join(dir, models.LockfileName), lock))
+
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{specPath})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	require.ErrorContains(t, cmd.Execute(), "continue_session is not supported by executor process")
 }

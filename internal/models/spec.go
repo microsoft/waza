@@ -869,6 +869,24 @@ func (s *EvalSpec) SkillsDisabledForTask(taskPaths []string) bool {
 		(s.Scenario != "" && strings.TrimSpace(s.SkillName) == "" && len(s.Config.FilteredSkillPaths()) == 0 && len(taskPaths) == 0)
 }
 
+// ValidateExecutorGraders checks every eval-level grader against the configured
+// executor's static capabilities. Callers that expand locked grader presets
+// after load-time validation must run this on the effective grader list.
+func (s *EvalSpec) ValidateExecutorGraders() error {
+	for _, g := range s.Graders {
+		if err := ValidateGraderForExecutor(g.Identifier, g.Parameters, s.Config.EngineType); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateGraderForExecutor validates one grader's parameters against the
+// enclosing eval's executor capabilities.
+func ValidateGraderForExecutor(name string, parameters GraderParameters, executor string) error {
+	return validateGraderReasoningEffort(name, parameters, executor)
+}
+
 func validateGraderReasoningEffort(name string, parameters GraderParameters, executor string) error {
 	params, ok := parameters.(PromptGraderParameters)
 	if !ok {

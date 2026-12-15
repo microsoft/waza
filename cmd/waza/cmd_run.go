@@ -810,6 +810,13 @@ func runCommandEngineOverride(cmd *cobra.Command) (string, error) {
 	return cmd.Flags().GetString("engine")
 }
 
+func expandAndValidateLockedGraders(ctx context.Context, resolver *registry.Resolver, spec *models.EvalSpec, specPath string) error {
+	if err := resolver.ExpandLockedGraders(ctx, spec, specPath); err != nil {
+		return err
+	}
+	return spec.ValidateExecutorGraders()
+}
+
 func applyRunModelDefault(spec *models.EvalSpec, projectCfg *projectconfig.ProjectConfig, overrides []string) error {
 	if spec.Config.EngineType != "copilot-sdk" || len(overrides) != 0 {
 		return nil
@@ -864,7 +871,7 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 	if cmd != nil {
 		resolveCtx = cmd.Context()
 	}
-	if err := resolver.ExpandLockedGraders(resolveCtx, spec, specPath); err != nil {
+	if err := expandAndValidateLockedGraders(resolveCtx, resolver, spec, specPath); err != nil {
 		return nil, recordPreModelRunAbort(err, sp, spec)
 	}
 

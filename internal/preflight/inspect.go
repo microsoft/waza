@@ -561,11 +561,18 @@ func inspectLockedGraders(r *Report, spec *models.EvalSpec, path string) {
 					} else {
 						spec.Graders[i] = merged
 						name = merged.Identifier
+						validateExpandedGraderForExecutor(r, spec, merged, path)
 					}
 				}
 			}
 		}
 		r.Dependencies = append(r.Dependencies, Dependency{Kind: "grader", Name: name, Mode: "locked-cache", State: state})
+	}
+}
+
+func validateExpandedGraderForExecutor(r *Report, spec *models.EvalSpec, grader models.GraderConfig, path string) {
+	if err := models.ValidateGraderForExecutor(grader.Identifier, grader.Parameters, spec.Config.EngineType); err != nil {
+		r.add("grader.executor", Invalid, path, "", "", err.Error(), "Adjust the locked grader configuration or select an executor that supports it.")
 	}
 }
 
