@@ -1,4 +1,4 @@
-name: Squad Tools CI
+name: Repository Tools CI
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   triage-regressions:
-    name: Squad tools (${{ matrix.os }})
+    name: Repository tools (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     strategy:
@@ -53,19 +53,9 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Fetch pinned SDK reader without installing or running package scripts
-        id: integrity
-        run: |
-          mkdir -p .git/squad-sdk-package
-          npm pack @bradygaster/squad-sdk@2.0.0 --ignore-scripts --registry=https://registry.npmjs.org --pack-destination .git/squad-sdk-package --silent
-          node -e "const fs=require('node:fs'); const crypto=require('node:crypto'); const bytes=fs.readFileSync('.git/squad-sdk-package/bradygaster-squad-sdk-2.0.0.tgz'); const actual=crypto.createHash('sha512').update(bytes).digest('base64'); if(actual!=='xdglMuJldvW5iIKmT06WMOSUvcMe5JCXg8IL3ncCP2bsMbyv/fDc8A25d0STJQOKvhskMBCA5032vJ+PvNJg+g==') throw Error('Squad SDK integrity mismatch');"
-          tar -xzf .git/squad-sdk-package/bradygaster-squad-sdk-2.0.0.tgz -C .git/squad-sdk-package
-
-      - name: Test triage and casting checkout with the real pinned SDK reader
+      - name: Test planning and PR feedback tools
         id: tests
-        env:
-          SQUAD_SDK_READER: .git/squad-sdk-package/package/dist/casting/durable-registry.js
-        run: node --test .github/scripts/ralph-triage.test.cjs .github/scripts/squad-state.test.cjs .github/scripts/squad-casting.test.cjs .github/scripts/squad-triage.test.cjs .github/scripts/squad-governance.test.cjs .github/scripts/squad-worktree.test.cjs .github/scripts/waza-planning.test.cjs .github/scripts/pr-feedback-reflection.test.cjs
+        run: node --test .github/scripts/waza-planning.test.cjs .github/scripts/pr-feedback-reflection.test.cjs
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

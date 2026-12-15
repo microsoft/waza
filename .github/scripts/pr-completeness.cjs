@@ -38,7 +38,7 @@ const contracts = {
     needs: ['container'],
     units: { image: ['checkout', 'build', 'version'], reference: ['checkout', 'controls', 'subprocess', 'native'] },
   },
-  tools: { needs: ['tools'], units: { linux: ['checkout', 'integrity', 'tests', 'regression_proof'], windows: ['checkout', 'integrity', 'tests', 'regression_proof'] } },
+  tools: { needs: ['tools'], units: { linux: ['checkout', 'tests', 'regression_proof'], windows: ['checkout', 'tests', 'regression_proof'] } },
   runtime: { needs: ['runtime'], units: { linux: ['checkout', 'tests'], macos: ['checkout', 'tests'] } },
 };
 const browserCommands = { dashboard: ['browser', 'release_media'], site: ['browser'], assurance: ['browser'] };

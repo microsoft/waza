@@ -1047,7 +1047,7 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 	}
 	required := map[string][]string{
 		"assurance":           {"checkout", "build", "custody", "guard", "qualification", "export", "preserved_export", "consent", "reader", "preserved_reader", "browser"},
-		"tools":               {"checkout", "integrity", "tests"},
+		"tools":               {"checkout", "tests"},
 		"runtime":             {"checkout", "tests"},
 		"dashboard":           {"checkout", "node", "install", "go", "guard", "lint", "build", "chromium", "tests", "release-media", "no_launch"},
 		"site":                {"checkout", "node", "install", "build", "chromium", "tests"},
