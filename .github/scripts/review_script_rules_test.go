@@ -131,9 +131,10 @@ func bindingPosition(prefix string) bool {
 
 // defaultInitializer reports whether value, the text between a binding's =
 // and a clock read, is still that binding's initializer: not a comparison or
-// arrow, no callback, and no separator or closer at the initializer's level.
+// arrow, no callback still open at the read, and no separator or closer at the
+// initializer's level.
 func defaultInitializer(value string) bool {
-	if comparedClock(value) || callbackBody.MatchString(value) {
+	if comparedClock(value) || callbackBody.MatchString(prefixAfter(value, ",")) {
 		return false
 	}
 	depth := 0
@@ -251,6 +252,14 @@ func comparedClock(value string) bool {
 // of it: groups closed before the read and earlier sibling arguments or
 // ternary branches (after , or : at the same level) are dropped.
 func operandPrefix(value string) string {
+	return prefixAfter(value, ",:")
+}
+
+// prefixAfter keeps the text before a read that is still open at it: groups
+// closed before the read are reduced to their brackets, and each level keeps
+// only the text after its last separator. A ternary : does not end an
+// enclosing arrow body, so callback detection separates only at commas.
+func prefixAfter(value, separators string) string {
 	levels := [][]byte{nil}
 	for i := 0; i < len(value); i++ {
 		char := value[i]
@@ -264,10 +273,12 @@ func operandPrefix(value string) string {
 				levels, top = levels[:top], top-1
 			}
 			levels[top] = append(levels[top], char)
-		case ',', ':':
-			levels[top] = levels[top][:0]
 		default:
-			levels[top] = append(levels[top], char)
+			if strings.IndexByte(separators, char) >= 0 {
+				levels[top] = levels[top][:0]
+			} else {
+				levels[top] = append(levels[top], char)
+			}
 		}
 	}
 	return string(bytes.Join(levels, nil))
@@ -563,6 +574,13 @@ func TestReviewRuleScriptClockControls(t *testing.T) {
 		{clockFinding, "const publish = (runs, now = Date.now()) => runs;", false},
 		{clockFinding, "function f(recent = runs.filter(run => run.at > Date.now() - WINDOW)) {}", true},
 		{clockFinding, "function f(now = (() => Date.now())()) {}", true},
+		{clockFinding, "function f(now = Math.max(...runs.map(run => run.at), Date.now())) {}", false},
+		{clockFinding, "function f(now = Math.max(Date.now(), ...runs.map(run => run.at))) {}", false},
+		{clockFinding, "function f(now = Math.max(...runs.map(function (run) { return run.at; }), Date.now())) {}", false},
+		{clockFinding, "function f(now = Math.max(...runs.map(run => Date.now()))) {}", true},
+		{clockFinding, "function f(now = runs.map(run => (run.at, Date.now()))) {}", true},
+		{clockFinding, "function f(now = () => live ? 0 : Date.now()) {}", true},
+		{clockFinding, "function f(now = live ? 0 : Date.now()) {}", false},
 		{clockFinding, "const stamp = new globalThis.Date ( \n ) . toISOString ( );", false},
 		{clockFinding, "const stamp = new window.Date().toISOString();", false},
 		{clockFinding, "const then = new Date /* timestamp */ (created);", false},
