@@ -176,3 +176,106 @@ func TestHarnessEvaluator_ProcessHelperLifecycleAndValidation(t *testing.T) {
 	require.Equal(t, int32(1), failingHelper.initCalls.Load())
 	require.Equal(t, int32(1), failingHelper.shutdownCalls.Load(), "partially initialized helper must be shut down on Initialize failure")
 }
+
+func writeCustomProcessSuite(t *testing.T, processBlock string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tasks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "fixtures"), 0o755))
+
+	evalYAML := `name: process-pin
+skill: demo
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  executor: process
+  model: external-model
+  process:
+` + processBlock + `
+metrics:
+  - name: pass_rate
+    weight: 1.0
+    threshold: 0.5
+tasks:
+  - tasks/*.yaml
+`
+	specPath := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(evalYAML), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "t1.yaml"), []byte("id: t1\nname: T1\ntags: [optimization]\ninputs:\n  prompt: hi\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "t2.yaml"), []byte("id: t2\nname: T2\ntags: [qualification]\ninputs:\n  prompt: hi\n"), 0o600))
+	return dir, specPath
+}
+
+func TestPinSuite_ProcessConfigAdmissionAndDrift(t *testing.T) {
+	outsideDir := t.TempDir()
+	outsideAdapter := filepath.Join(outsideDir, "adapter.py")
+	require.NoError(t, os.WriteFile(outsideAdapter, []byte("#!/usr/bin/env python3\n"), 0o600))
+
+	pinSuite := func(specPath string) (*SuitePin, error) {
+		return PinSuite(SuiteOptions{
+			SpecPath:          specPath,
+			Target:            TargetContextOverlay,
+			OptimizationTags:  []string{"optimization"},
+			QualificationTags: []string{"qualification"},
+			WazaVersion:       "test",
+		})
+	}
+
+	// Out-of-root absolute command is rejected.
+	_, specPath := writeCustomProcessSuite(t, "    command: '"+outsideAdapter+"'\n")
+	_, err := pinSuite(specPath)
+	require.ErrorContains(t, err, "outside the pinned")
+
+	// Out-of-root absolute script arg (positional and flag=value) is rejected.
+	_, specPath = writeCustomProcessSuite(t, "    command: python3\n    args: ['"+outsideAdapter+"']\n")
+	_, err = pinSuite(specPath)
+	require.ErrorContains(t, err, "outside the pinned")
+
+	_, specPath = writeCustomProcessSuite(t, "    command: python3\n    args: ['--script="+outsideAdapter+"']\n")
+	_, err = pinSuite(specPath)
+	require.ErrorContains(t, err, "outside the pinned")
+
+	// Relative command path and relative script arg are rejected.
+	_, specPath = writeCustomProcessSuite(t, "    command: ./adapter.sh\n")
+	_, err = pinSuite(specPath)
+	require.ErrorContains(t, err, "relative to the working directory")
+
+	_, specPath = writeCustomProcessSuite(t, "    command: python3\n    args: [adapter.py]\n")
+	_, err = pinSuite(specPath)
+	require.ErrorContains(t, err, "relative to the working directory")
+
+	// In-suite absolute adapter script is admitted and drift fails Pin.Verify with CategorySuiteChanged.
+	suiteDir, specPath := writeCustomProcessSuite(t, "    command: python3\n")
+	inSuiteAdapter := filepath.Join(suiteDir, "adapter.py")
+	require.NoError(t, os.WriteFile(inSuiteAdapter, []byte("print('v1')\n"), 0o600))
+	require.NoError(t, os.WriteFile(specPath, []byte(`name: process-pin
+skill: demo
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  executor: process
+  model: external-model
+  process:
+    command: python3
+    args: ['`+inSuiteAdapter+`']
+metrics:
+  - name: pass_rate
+    weight: 1.0
+    threshold: 0.5
+tasks:
+  - tasks/*.yaml
+`), 0o600))
+
+	pin, err := pinSuite(specPath)
+	require.NoError(t, err)
+	require.NoError(t, pin.Verify(nil))
+
+	require.NoError(t, os.WriteFile(inSuiteAdapter, []byte("print('v2')\n"), 0o600))
+	verifyErr := pin.Verify(nil)
+	require.Error(t, verifyErr)
+	var optErr *Error
+	require.ErrorAs(t, verifyErr, &optErr)
+	require.Equal(t, CategorySuiteChanged, optErr.Category)
+}

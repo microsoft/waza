@@ -195,6 +195,9 @@ func admitSpec(spec *models.EvalSpec, target Target) error {
 	if target == TargetSkillDirectory && candidateSkillDisabled(spec.Config) {
 		return newError(CategoryInvalidSuite, "disabled_skills would remove the candidate skill directory, so every candidate would be evaluated without its skill; remove that entry for the skill-directory target")
 	}
+	if err := admitProcessConfig(spec.Config.Process); err != nil {
+		return err
+	}
 	for _, g := range spec.Graders {
 		if reason := graderAdmissionIssue(g.Parameters); reason != "" {
 			return newError(CategoryInvalidSuite, "grader %q %s", g.Identifier, reason)
@@ -305,37 +308,79 @@ var programScriptExts = []string{".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".b
 // in the working directory. A command name resolved from PATH is not a file
 // reference.
 func programFileRefs(p models.GraderParameters) []string {
-	var command string
-	var args []string
 	switch v := p.(type) {
 	case models.ProgramGraderParameters:
-		command, args = v.Command, v.Args
+		return commandFileRefs(v.Command, v.Args)
 	case *models.ProgramGraderParameters:
 		if v == nil {
 			return nil
 		}
-		command, args = v.Command, v.Args
+		return commandFileRefs(v.Command, v.Args)
 	default:
 		return nil
 	}
+}
+
+func processConfigFileRefs(cfg *models.ProcessConfig) []string {
+	if cfg == nil {
+		return nil
+	}
+	return commandFileRefs(cfg.Command, cfg.Args)
+}
+
+func commandFileRefs(command string, args []string) []string {
 	var refs []string
 	if command = strings.TrimSpace(command); filepath.IsAbs(command) || strings.ContainsAny(command, `/\`) {
 		refs = append(refs, command)
 	}
 	for _, arg := range args {
-		arg = strings.TrimSpace(arg)
-		if arg == "" || strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if filepath.IsAbs(arg) || strings.ContainsAny(arg, `/\`) || slices.Contains(programScriptExts, strings.ToLower(filepath.Ext(arg))) {
-			refs = append(refs, arg)
-			continue
-		}
-		if _, err := os.Stat(arg); err == nil {
-			refs = append(refs, arg)
+		if ref, ok := argFileRef(arg); ok {
+			refs = append(refs, ref)
 		}
 	}
 	return refs
+}
+
+func argFileRef(arg string) (string, bool) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		return "", false
+	}
+	if strings.HasPrefix(arg, "-") {
+		_, val, hasEq := strings.Cut(arg, "=")
+		if !hasEq {
+			return "", false
+		}
+		arg = strings.TrimSpace(val)
+		if arg == "" {
+			return "", false
+		}
+	}
+	if filepath.IsAbs(arg) || strings.ContainsAny(arg, `/\`) || slices.Contains(programScriptExts, strings.ToLower(filepath.Ext(arg))) {
+		return arg, true
+	}
+	if _, err := os.Stat(arg); err == nil {
+		return arg, true
+	}
+	return "", false
+}
+
+func admitProcessConfig(cfg *models.ProcessConfig) error {
+	for _, ref := range processConfigFileRefs(cfg) {
+		if !filepath.IsAbs(ref) {
+			return newError(CategoryInvalidSuite, "config.process references %q, which is resolved relative to the working directory rather than the pinned suite; use an absolute path inside the suite", ref)
+		}
+	}
+	return nil
+}
+
+func checkProcessConfigRefs(cfg *models.ProcessConfig, roots []string) error {
+	for _, ref := range processConfigFileRefs(cfg) {
+		if filepath.IsAbs(ref) && !withinAny(ref, roots) {
+			return newError(CategoryInvalidSuite, "config.process references %q outside the pinned suite and context directories", ref)
+		}
+	}
+	return nil
 }
 
 func updatesSnapshots(p models.GraderParameters) bool {
@@ -423,6 +468,9 @@ func admitDependencies(spec *models.EvalSpec, cases []*models.TestCase, specDir,
 		}
 	}
 	if err := checkPathFields("suite", spec, roots); err != nil {
+		return err
+	}
+	if err := checkProcessConfigRefs(spec.Config.Process, roots); err != nil {
 		return err
 	}
 	for _, g := range spec.Graders {

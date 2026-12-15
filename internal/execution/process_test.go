@@ -336,6 +336,22 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 				{"name": "", "success": true},
 			},
 		},
+		"missing-event-kind": map[string]any{
+			"sessionId":   "sess-bad-kind-1",
+			"finalOutput": "done",
+			"events": []map[string]any{
+				{"content": "no kind here"},
+			},
+			"usage": map[string]any{"inputTokens": 11, "outputTokens": 7, "turns": 1},
+		},
+		"unknown-event-kind": map[string]any{
+			"sessionId":   "sess-bad-kind-2",
+			"finalOutput": "done",
+			"events": []map[string]any{
+				{"kind": "tool.execution_start", "toolName": "bash"},
+			},
+			"usage": map[string]any{"inputTokens": 13, "outputTokens": 5, "turns": 1},
+		},
 		"colliding-tool-ids": map[string]any{
 			"finalOutput": "no collision",
 			"events": []map[string]any{
@@ -399,6 +415,15 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 	switch p.Message {
 	case "big-int-args":
 		_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + strconv.FormatInt(reqID, 10) + `,"result":{"finalOutput":"big","events":[{"kind":"tool_execution_start","toolCallId":"b1","toolName":"lookup","arguments":{"id":9007199254740993}},{"kind":"tool_execution_complete","toolCallId":"b1","success":true,"result":"ok"}],"toolCalls":[{"name":"lookup","arguments":{"id":9007199254740993},"success":true}]}}` + "\n")
+		return true
+	case "case-alias-success":
+		_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + strconv.FormatInt(reqID, 10) + `,"result":{"finalOutput":"done","success":false,"Success":null}}` + "\n")
+		return true
+	case "duplicate-key-result":
+		_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + strconv.FormatInt(reqID, 10) + `,"result":{"finalOutput":"done","success":false,"success":true}}` + "\n")
+		return true
+	case "case-alias-usage":
+		_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + strconv.FormatInt(reqID, 10) + `,"result":{"finalOutput":"done","usage":{"inputTokens":5,"InputTokens":null}}}` + "\n")
 		return true
 	case "spawn-child-and-hang":
 		child := exec.Command(os.Args[0], "-test.run=^TestProcessEngineHelperProcess$")
@@ -832,6 +857,31 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.ErrorContains(t, err, "without a toolName")
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "unnamed-aggregate-toolcall"})
 	require.ErrorContains(t, err, "without a toolName")
+
+	// Missing or unknown event kinds fail closed while retaining observed session ID and usage.
+	badKindResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "missing-event-kind"})
+	require.ErrorContains(t, err, `unsupported kind ""`)
+	require.NotNil(t, badKindResp)
+	require.False(t, badKindResp.Success)
+	require.NotEmpty(t, badKindResp.SessionID)
+	require.NotNil(t, eng.SessionUsage(badKindResp.SessionID))
+	require.Equal(t, 11, eng.SessionUsage(badKindResp.SessionID).InputTokens)
+
+	unknownKindResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "unknown-event-kind"})
+	require.ErrorContains(t, err, `unsupported kind "tool.execution_start"`)
+	require.NotNil(t, unknownKindResp)
+	require.False(t, unknownKindResp.Success)
+	require.NotEmpty(t, unknownKindResp.SessionID)
+	require.NotNil(t, eng.SessionUsage(unknownKindResp.SessionID))
+	require.Equal(t, 13, eng.SessionUsage(unknownKindResp.SessionID).InputTokens)
+
+	// Case-insensitive alias keys and duplicate keys cannot bypass field/null checks.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "case-alias-success"})
+	require.ErrorContains(t, err, `unknown field "Success"`)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "duplicate-key-result"})
+	require.ErrorContains(t, err, `duplicate field "success"`)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "case-alias-usage"})
+	require.ErrorContains(t, err, `unknown field "InputTokens"`)
 
 	// Missing/null result and missing finalOutput are rejected; explicit empty string is valid.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-result"})

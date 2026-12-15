@@ -247,12 +247,112 @@ type processUsage struct {
 	Turns        int `json:"turns,omitempty"`
 }
 
-func (u *processUsage) UnmarshalJSON(data []byte) error {
-	if isJSONNull(data) {
-		return fmt.Errorf("invalid usage payload: must be an object, not null")
+var (
+	allowedProcessUsageFields = map[string]bool{
+		"inputTokens":  true,
+		"outputTokens": true,
+		"turns":        true,
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	allowedExecuteResultFields = map[string]bool{
+		"sessionId":            true,
+		"finalOutput":          true,
+		"modelId":              true,
+		"success":              true,
+		"errorMsg":             true,
+		"durationMs":           true,
+		"events":               true,
+		"toolCalls":            true,
+		"skillInvocations":     true,
+		"workspaceFiles":       true,
+		"workspaceFilesBase64": true,
+		"usage":                true,
+	}
+	allowedProcessEventFields = map[string]bool{
+		"kind":       true,
+		"content":    true,
+		"toolCallId": true,
+		"toolName":   true,
+		"arguments":  true,
+		"success":    true,
+		"result":     true,
+		"error":      true,
+		"name":       true,
+		"path":       true,
+		"model":      true,
+	}
+	validProcessEventKinds = map[string]bool{
+		"user_message":            true,
+		"assistant_message":       true,
+		"assistant_reasoning":     true,
+		"tool_execution_start":    true,
+		"tool_execution_complete": true,
+		"skill_invoked":           true,
+	}
+)
+
+// decodeStrictJSONObject parses a JSON object enforcing exact case-sensitive
+// field names from allowed and rejecting duplicate keys or trailing tokens.
+func decodeStrictJSONObject(data []byte, allowed map[string]bool) (map[string]json.RawMessage, error) {
+	if isJSONNull(data) {
+		return nil, fmt.Errorf("must be an object, not null")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, fmt.Errorf("must be a JSON object")
+	}
+	fields := make(map[string]json.RawMessage)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("expected object key string")
+		}
+		if _, dup := fields[key]; dup {
+			return nil, fmt.Errorf("duplicate field %q", key)
+		}
+		if allowed != nil && !allowed[key] {
+			return nil, fmt.Errorf("unknown field %q", key)
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, err
+		}
+		fields[key] = raw
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, fmt.Errorf("unexpected trailing JSON data")
+	}
+	return fields, nil
+}
+
+func (e *processEvent) UnmarshalJSON(data []byte) error {
+	if _, err := decodeStrictJSONObject(data, allowedProcessEventFields); err != nil {
+		return fmt.Errorf("invalid event payload: %w", err)
+	}
+	type wireEvent processEvent
+	var decoded wireEvent
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&decoded); err != nil {
+		return fmt.Errorf("invalid event payload: %w", err)
+	}
+	*e = processEvent(decoded)
+	return nil
+}
+
+func (u *processUsage) UnmarshalJSON(data []byte) error {
+	fields, err := decodeStrictJSONObject(data, allowedProcessUsageFields)
+	if err != nil {
 		return fmt.Errorf("invalid usage payload: %w", err)
 	}
 	for k, v := range fields {
@@ -310,9 +410,9 @@ func validateNonNullStringMap(fieldName string, raw json.RawMessage) error {
 }
 
 func validateExecuteResultRaw(data []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
+	fields, err := decodeStrictJSONObject(data, allowedExecuteResultFields)
+	if err != nil {
+		return fmt.Errorf("invalid execute result: %w", err)
 	}
 	if rawSuccess, present := fields["success"]; present && isJSONNull(rawSuccess) {
 		return fmt.Errorf("execute result field \"success\" must be a boolean, not null")
@@ -702,7 +802,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 	}
 	success, errorMsg := normalizeProcessOutcome(res.Success, res.ErrorMsg)
 
-	if err := validateUniqueRawToolStartIDs(res.Events); err != nil {
+	if err := validateRawProcessEvents(res.Events); err != nil {
 		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, res, err), err
 	}
 	events := p.buildTurnEvents(req.Message, finalOutput, reportedModel, res.Events, res.ToolCalls, res.SkillInvocations)
@@ -1474,9 +1574,12 @@ func hasProcessToolEvent(sdkEvents []copilot.SessionEvent) bool {
 	return false
 }
 
-func validateUniqueRawToolStartIDs(raw []processEvent) error {
+func validateRawProcessEvents(raw []processEvent) error {
 	seen := make(map[string]bool)
-	for _, ev := range raw {
+	for i, ev := range raw {
+		if !validProcessEventKinds[ev.Kind] {
+			return fmt.Errorf("process execute result events[%d] has unsupported kind %q", i, ev.Kind)
+		}
 		if ev.Kind != "tool_execution_start" || ev.ToolCallID == "" {
 			continue
 		}
