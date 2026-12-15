@@ -7,7 +7,7 @@ const MIN_JUSTIFICATION = 10;
 const LOCKFILES = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'go.sum', 'go.work.sum']);
 const FIXTURE_SEGMENTS = new Set(['testdata', 'fixtures', 'golden']);
 // Helper code in a fixture directory is reviewable source, so it still counts.
-const CODE_EXTENSION = /\.(?:go|[cm]?[jt]sx?|sh|py|ps1|cs)$/;
+const CODE_EXTENSION = /\.(?:go|[cm]?[jt]sx?|sh|py|ps1|cs|html?|css|sql|rs|java|rb)$/;
 
 // Excluded: gh-aw lock files, dependency lockfiles, built dashboard assets, and golden/fixture data.
 function excludedPath(file) {

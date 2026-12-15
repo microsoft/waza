@@ -367,7 +367,8 @@ The default PR size is **400 changed lines or fewer** (additions plus
 deletions). Generated files (gh-aw `*.lock.yml`, `web/dist/`), dependency
 lockfiles (`package-lock.json`, `go.sum` and similar) and golden/fixture data
 (`testdata/`, `fixtures/`, `golden/`, `*.golden`) are excluded; source code in
-those directories (`.go`, `.ts`, `.js`, `.sh`, `.py` and similar) still counts,
+those directories (`.go`, `.ts`, `.js`, `.sh`, `.py`, `.html`, `.sql` and
+similar) still counts,
 and a rename counts unless both paths are excluded. Larger work ships as a stack of layers, each
 independently reviewable and passing CI:
 
