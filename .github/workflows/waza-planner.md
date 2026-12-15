@@ -26,8 +26,6 @@ tools:
   edit: false
   bash:
     - cat CHANGELOG.md
-    - cat .squad/team.md
-    - cat .squad/routing.md
     - jq
   github:
     github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -187,7 +185,7 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    in `releases` if it needs a release label or tracker. If the finding is
    disputed or obsolete, propose it in `closures` instead.
 3. Propose `agent:ready` only with verified scope and acceptance criteria,
-   type, area or epic, priority, Squad owner, matching release and milestone,
+   type, area or epic, priority, matching release and milestone,
    and dependencies complete or planned earlier. Exclude tracking issues and
    issues with `needs-author-feedback`, `agent:blocked`,
    `agent:needs-decision`, or `release:backlog`. If readiness regresses,

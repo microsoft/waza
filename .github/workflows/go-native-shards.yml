@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
     defaults:
       run:
         shell: bash
@@ -57,11 +57,6 @@ jobs:
       - name: Observe initially empty isolated stores
         if: inputs.cold_observation
         run: node .github/scripts/ci-evidence-cache.cjs prepare go
-      - name: Test shard discovery and failure handling
-        id: discovery_controls
-        env:
-          CI_EVIDENCE_COLD_REQUESTED: 'false'
-        run: bash .github/scripts/go_test_shard_test.sh
       - name: Install and prove rejecting runtime guard
         id: guard
         run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"

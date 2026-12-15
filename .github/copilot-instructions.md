@@ -22,20 +22,21 @@ You are working on a project that uses **Squad**, an AI team framework. When pic
 
 ### Current Waza Team Policy
 
-The current roster, ownership, and model assignments are in `.squad/team.md`,
-`.squad/routing.md`, `.squad/governance.md`, and `.squad/model-policy.md`.
-Follow these over historical model directives in decisions or member histories.
-`.squad/model-policy.md` is authoritative for reviewer selection, explicit
-fallbacks, exceptions, and evidence. Use `--agent squad --model hydrafusion`
-for Squad delegation. Make one explicit `hydrafusion` availability probe per
-session/host at most; cache only a confirmed rejection of that exact model ID.
-After such a rejection, later Squad delegation in the same session/host goes
-directly to explicit `mai-code-2`; do not probe `hydrafusion` again in that
-session/host. Clear the knowledge on session/host change.
-Never retry arbitrary task, permission, tool, test, or execution errors; never
-omit or silently change the model. Other Squad assignments use
-`.squad/config.json`. Hosts without model control must report that limitation
-rather than claiming these preferences were enforced.
+The roster and ownership are in `.squad/team.md`, `.squad/routing.md`, and
+`.squad/governance.md`. Treat `.squad/` guidance as reference only: the rule
+below supersedes any conflicting Squad delegation, model, or charter instruction.
+Implement work directly: do not invoke the Squad agent or role-play Squad
+charters. Use at most one general-purpose subagent, with a stated goal, success
+criteria, exact files, and a 30-minute budget (45 minutes maximum); if it has not
+handed off by 45 minutes, take over and never reuse it. Every PR gets exactly one
+independent agent-run code review from a different model family than the author,
+in addition to any reviews the repository ruleset requires (Copilot pull request
+review does not count as that review): a MAI-authored PR gets a `gpt-6*`
+reviewer, a Fusion-authored PR gets `mai-code-2`, and any other author gets
+Fusion (`hydrafusion`), then `mai-code-2`. Count the review only when the author's and reviewer's actual model families are confirmed to differ; if either is routed and unconfirmed, use the next option. Never use the author's model, and record the author and reviewer models in the PR. Do not
+retry unrelated task, tool, permission, test, or execution errors. Hosts without
+model control must report that limitation rather than claiming these
+preferences were enforced.
 
 These files configure Squad; they do not turn ordinary Copilot work into a Squad
 Coordinator session. The canary check below remains scoped to actual Squad sessions.
@@ -62,15 +63,15 @@ Before starting work on any issue:
 
 1. Read `.squad/team.md` for the team roster and member roles.
 2. Read `.squad/routing.md` for work routing rules.
-3. If the issue has a `squad:{member}` label, read that member's charter at `.squad/agents/{member}/charter.md` to understand their domain expertise and coding style — work in their voice.
+3. If the issue has a `squad:{member}` label, its charter at `.squad/agents/{member}/charter.md` is domain reference only; implement directly under the rule above.
 
 ### Coding Agent Is Not a Squad Member
 
 The Copilot coding agent is not on the Squad roster and has no capability
 profile. Triage never routes work to it, and `squad:copilot` is retained only on
 historical issues. If you are working as the coding agent, follow the
-repository-wide instructions above and the labeled member's charter, if any;
-do not claim to be a Squad member or self-approve Squad review gates.
+repository-wide instructions above, using a labeled member's charter only as
+domain reference; do not claim to be a Squad member or self-approve Squad review gates.
 
 ### Branch Naming
 

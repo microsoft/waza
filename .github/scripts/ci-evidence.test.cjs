@@ -1910,12 +1910,12 @@ test("production artifact collection retains malformed expansion charges and rej
   assert.equal(retained.reports.length, 1, "a later valid artifact remains admissible when budget permits");
   assert.equal(enough.expanded, 2 * malformed.length + Buffer.byteLength(JSON.stringify(report)));
 });
-test("production artifact collection binds native evidence to the five native shards", () => {
+test("production artifact collection binds native evidence to the nine native shards", () => {
   const report = parseGo(successful);
   report.selected = ["example/p::TestA"]; report.discovered = report.selected;
   report.identity.source_sha = run.head_sha;
   const fixture = artifactFixture(report);
-  for (const [shard, admitted] of [["4", true], ["5", false]]) {
+  for (const [shard, admitted] of [["8", true], ["9", false]]) {
     const zip = archive(report, `coverage-native-${shard}.txt.evidence.json`, { deflate: true });
     const artifacts = [{
       id: 100, name: `ci-evidence-go-native-10-1-${shard}`, size_in_bytes: zip.length,

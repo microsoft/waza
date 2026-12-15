@@ -22,7 +22,6 @@ imports:
         - type:bug
         - type:infrastructure
         - web
-        - squad:yen
       title-prefix: "[typist] "
   - shared/reporting.md
   - shared/waza-continuous-improvement.md
@@ -34,7 +33,7 @@ engine:
   id: copilot
   bare: true
   model-provider: github
-model-routing: false
+model: router
 name: Typist
 strict: true
 timeout-minutes: 25
@@ -91,5 +90,5 @@ one issue with stable title `Type contract review: <surface>` and:
   protect the contract.
 - Stable fingerprint:
   `typist/<surface>/<source-type>/<consumer-type>/<evidence-key>`.
-- The routed owner, evidence limitations, and report-only non-goals.
+- The affected area, evidence limitations, and report-only non-goals.
 
