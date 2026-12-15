@@ -178,10 +178,11 @@ user_input_responses:
 
 type stubDeletableEngine struct {
 	*execution.MockEngine
-	initErr error
-	initFn  func(context.Context) error
-	deleted []string
-	usage   map[string]*models.UsageStats
+	initErr    error
+	initFn     func(context.Context) error
+	shutdownFn func(context.Context) error
+	deleted    []string
+	usage      map[string]*models.UsageStats
 }
 
 func (s *stubDeletableEngine) Initialize(ctx context.Context) error {
@@ -192,6 +193,13 @@ func (s *stubDeletableEngine) Initialize(ctx context.Context) error {
 		return s.initErr
 	}
 	return s.MockEngine.Initialize(ctx)
+}
+
+func (s *stubDeletableEngine) Shutdown(ctx context.Context) error {
+	if s.shutdownFn != nil {
+		return s.shutdownFn(ctx)
+	}
+	return s.MockEngine.Shutdown(ctx)
 }
 
 func (s *stubDeletableEngine) SessionUsage(sessionID string) *models.UsageStats {
@@ -411,4 +419,64 @@ func TestLazyHelperEngine_ConcurrentCallerUnblocksOnDeadlineAndRetriesAfterInitE
 	require.True(t, resp.Success)
 	require.Equal(t, int32(2), attempts.Load())
 	require.NoError(t, helper.Shutdown(t.Context()))
+}
+
+func TestLazyHelperEngine_ShutdownRacingInitAwaitsCleanupAndReturnsError(t *testing.T) {
+	initEntered := make(chan struct{})
+	releaseInit := make(chan struct{})
+	shutdownEntered := make(chan struct{})
+	releaseShutdown := make(chan struct{})
+	wantShutErr := errors.New("helper shutdown failed")
+	var shutCalls atomic.Int32
+
+	helper := &lazyHelperEngine{factory: func() execution.AgentEngine {
+		return &stubDeletableEngine{
+			MockEngine: execution.NewMockEngine("m"),
+			initFn: func(ctx context.Context) error {
+				close(initEntered)
+				<-releaseInit
+				return nil
+			},
+			shutdownFn: func(ctx context.Context) error {
+				shutCalls.Add(1)
+				close(shutdownEntered)
+				<-releaseShutdown
+				return wantShutErr
+			},
+		}
+	}}
+
+	execDone := make(chan error, 1)
+	go func() {
+		_, err := helper.Execute(t.Context(), &execution.ExecutionRequest{Message: "race"})
+		execDone <- err
+	}()
+	<-initEntered
+
+	shutDone := make(chan error, 1)
+	go func() {
+		shutDone <- helper.Shutdown(t.Context())
+	}()
+	// Wait until Shutdown has recorded l.shutDown=true and is parked on <-ready.
+	require.Eventually(t, func() bool {
+		helper.mu.Lock()
+		defer helper.mu.Unlock()
+		return helper.shutDown
+	}, 2*time.Second, 5*time.Millisecond)
+
+	// Let Initialize succeed; Execute must reject as shut down, while Shutdown must
+	// await eng.Shutdown(ctx) and return its exact error rather than returning early.
+	close(releaseInit)
+	require.ErrorContains(t, <-execDone, "already shut down")
+
+	<-shutdownEntered
+	select {
+	case err := <-shutDone:
+		t.Fatalf("Shutdown returned before underlying eng.Shutdown completed: %v", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	close(releaseShutdown)
+	require.ErrorIs(t, <-shutDone, wantShutErr)
+	require.Equal(t, int32(1), shutCalls.Load())
 }

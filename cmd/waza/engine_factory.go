@@ -29,12 +29,13 @@ var newRunEngine = func(cfg models.Config) (execution.AgentEngine, error) {
 // executors can use Waza's native adaptive responder and independent prompt graders
 // without requiring Copilot SDK startup for deterministic-only runs.
 type lazyHelperEngine struct {
-	mu          sync.Mutex
-	factory     func() execution.AgentEngine
-	engine      execution.AgentEngine
-	initialized bool
-	initReady   chan struct{}
-	shutDown    bool
+	mu           sync.Mutex
+	factory      func() execution.AgentEngine
+	engine       execution.AgentEngine
+	initialized  bool
+	initReady    chan struct{}
+	shutDown     bool
+	shutDownDone bool
 }
 
 func newLazyCopilotHelperEngine(modelID string) *lazyHelperEngine {
@@ -86,19 +87,25 @@ func (l *lazyHelperEngine) runInit(ctx context.Context, factory func() execution
 
 	l.mu.Lock()
 	l.initReady = nil
-	close(ready)
 	if err != nil {
+		close(ready)
 		l.mu.Unlock()
 		return nil, fmt.Errorf("initializing helper copilot engine: %w", err)
 	}
-	if l.shutDown {
-		l.mu.Unlock()
-		_ = eng.Shutdown(context.Background())
-		return nil, fmt.Errorf("helper copilot engine has already shut down")
-	}
 	l.engine = eng
 	l.initialized = true
+	shutDown := l.shutDown
+	shutDownDone := l.shutDownDone
+	close(ready)
 	l.mu.Unlock()
+	if shutDown {
+		if shutDownDone {
+			// Shutdown already exited (e.g. its context expired before init
+			// finished); run bounded cleanup so eng is never leaked.
+			_ = execution.ShutdownBounded(context.Background(), eng, execution.DefaultShutdownGrace, execution.DefaultShutdownTimeout)
+		}
+		return nil, fmt.Errorf("helper copilot engine has already shut down")
+	}
 	return eng, nil
 }
 
@@ -119,15 +126,22 @@ func (l *lazyHelperEngine) Shutdown(ctx context.Context) error {
 	l.shutDown = true
 	ready := l.initReady
 	eng := l.engine
+	if ready == nil {
+		l.shutDownDone = true
+	}
 	l.mu.Unlock()
 	if ready != nil {
 		select {
 		case <-ready:
 		case <-ctx.Done():
+			l.mu.Lock()
+			l.shutDownDone = true
+			l.mu.Unlock()
 			return ctx.Err()
 		}
 		l.mu.Lock()
 		eng = l.engine
+		l.shutDownDone = true
 		l.mu.Unlock()
 	}
 	if eng == nil {

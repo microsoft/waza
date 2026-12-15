@@ -789,10 +789,6 @@ func printSkillRunSummary(results []skillRunResult) {
 	fmt.Println()
 }
 
-func loadRunSpec(specPath string) (*models.EvalSpec, error) {
-	return loadRunSpecWithEngine(specPath, "")
-}
-
 func loadRunSpecWithEngine(specPath, engineOverride string) (*models.EvalSpec, error) {
 	spec, err := models.LoadEvalSpecWithExecutorOverride(specPath, engineOverride)
 	if err != nil {
