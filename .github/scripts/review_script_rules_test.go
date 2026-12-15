@@ -239,11 +239,38 @@ func bracketDelta(char byte) int {
 // comparedClock reports a comparison that the clock read is an operand of;
 // a comparison followed by ? only selects a conditional branch.
 func comparedClock(value string) bool {
+	value = operandPrefix(value)
 	comparisons := initializerComparison.FindAllStringIndex(value, -1)
 	if len(comparisons) == 0 {
 		return false
 	}
 	return !ternaryPredicate(value[comparisons[len(comparisons)-1][1]:])
+}
+
+// operandPrefix keeps only the text before a clock read that can be an operand
+// of it: groups closed before the read and earlier sibling arguments or
+// ternary branches (after , or : at the same level) are dropped.
+func operandPrefix(value string) string {
+	levels := [][]byte{nil}
+	for i := 0; i < len(value); i++ {
+		char := value[i]
+		top := len(levels) - 1
+		switch char {
+		case '(', '[', '{':
+			levels[top] = append(levels[top], char)
+			levels = append(levels, nil)
+		case ')', ']', '}':
+			if top > 0 {
+				levels, top = levels[:top], top-1
+			}
+			levels[top] = append(levels[top], char)
+		case ',', ':':
+			levels[top] = levels[top][:0]
+		default:
+			levels[top] = append(levels[top], char)
+		}
+	}
+	return string(bytes.Join(levels, nil))
 }
 
 // ternaryPredicate reports a conditional ? outside any group opened after
@@ -558,6 +585,11 @@ func TestReviewRuleScriptClockControls(t *testing.T) {
 		{clockFinding, "function f(now = Number(Date.now()) === clock) {}", true},
 		{clockFinding, "function f(\n  now = Math.max(Date.now(), minimum > 0 ? minimum : 0)\n) {}", false},
 		{clockFinding, "function f(now = Math.max(Date.now(), minimum) > deadline) {}", true},
+		{clockFinding, "function f(now = Math.max(Number(minimum > 0), Date.now())) {}", false},
+		{clockFinding, "function f(now = Math.max(Date.now(), Number(minimum > 0))) {}", false},
+		{clockFinding, "function f(now = minimum > 0 ? Date.now() : 0) {}", false},
+		{clockFinding, "function f(now = deadline < Math.max(minimum, Date.now())) {}", true},
+		{clockFinding, "function f(now = Number(minimum) < Date.now()) {}", true},
 		{clockFinding, "function f(now = [Date.now(), a > b][0]) {}", false},
 		{clockFinding, "function f(now = (live ? Date.now() : (cached > 0 ? cached : 0))) {}", false},
 		{clockFinding, "function f(now = (live ? Date.now() : 0)) {}", false},
