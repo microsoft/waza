@@ -25,9 +25,10 @@ criteria, exact files, and a 30-minute budget (45 minutes maximum); if it has no
 handed off by 45 minutes, take over and never reuse it. Every PR gets exactly one
 independent agent-run code review from a different model family than the author,
 in addition to any reviews the repository ruleset requires (Copilot pull request
-review does not count as that review): a MAI-authored PR gets a `gpt-6*`
-reviewer, a Fusion-authored PR gets `mai-code-2`, and any other author gets
-Fusion (`hydrafusion`), then `mai-code-2`. Count the review only when the author's and reviewer's actual model families are confirmed to differ; if either is routed and unconfirmed, use the next option. Never use the author's model, and record the author and reviewer models in the PR. Do not
+review does not count as that review): a MAI-, Fusion- or Auto-authored PR gets
+a `gpt-6*` reviewer, and any other author gets `mai-code-2`. The Independent
+Review workflows apply this routing from the PR's `Author model:` line, and
+their review counts as this review. Count the review only when the author's and reviewer's actual model families are confirmed to differ; if either is routed and unconfirmed, use the next option. Never use the author's model, and record the author and reviewer models in the PR. Do not
 retry unrelated task, tool, permission, test, or execution errors. Historical
 model directives are superseded.
 
@@ -424,7 +425,10 @@ PRs run the fast tier and you enqueue a ready, approved PR instead of refreshing
 it: the queue runs the full suite on the merged result against current `main`.
 Do not merge the base into a queued or ready PR only to refresh it. Refresh a
 stacked PR, or any PR before activation, by merging the current base normally.
-Never rebase or force-push pushed history. A PR-scope error saying
+Never rebase or force-push pushed history. Record the authoring model as an
+`Author model: <id>` line as the first line of the PR body; the
+[independent cross-family review](docs/CI-CD-GUIDE.md#independent-cross-family-approval)
+routes on it and supplies the required approval when its gate passes. A PR-scope error saying
 "Merge parents do not match event base and head" indicates stale event-base
 evidence; refresh the head rather than weakening admission.
 
