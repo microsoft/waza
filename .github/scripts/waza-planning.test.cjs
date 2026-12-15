@@ -115,7 +115,7 @@ test('triage prompt lists exactly the labels the validator accepts', async () =>
   assert.deepEqual(listed('Flags'), TRIAGE_LABELS.flags);
   assert(!/one `type:\*` label and applicable\s+existing area labels/.test(prompt), 'open-ended area wording returned');
   assert.match(prompt, /more\s+than one type label, or if it has more than five labels/);
-  assert.match(prompt, /Copy label names exactly as listed\. Only `area:cli` has the `area:` prefix;/);
+  assert(prompt.replace(/\s+/g, ' ').includes('Copy label names exactly as listed. Only `area:cli` has the `area:` prefix; the other area labels are bare names, so propose `graders`, not `area:graders`.'), 'missing exact area-prefix guidance');
   assert.deepEqual(TRIAGE_LABELS.areas.filter(label => label.startsWith('area:')), ['area:cli'], 'prefix guidance must match the area allowlist');
 
   // Issue #1363's rejected proposals (runs 49566020576 and 49611016199): epic labels and invented area: prefixes stay outside triage's allowlist.
