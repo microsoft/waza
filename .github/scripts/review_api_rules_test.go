@@ -13,7 +13,6 @@ var (
 	rawListRoute              = regexp.MustCompile("request\\(\\s*['\"`]GET /repos/[^'\"`?]*/([a-z][a-z_-]*)(?:\\?[^'\"`]*)?['\"`]|rest\\.\\w+\\.list\\w*\\(")
 	singletonRoutes           = []string{"status", "readme", "license", "protection", "merge", "timing", "logs", "zip", "tarball", "zipball", "compare", "pages", "subscription", "vulnerability-alerts", "automated-security-fixes", "community", "languages"}
 	singleBranchRoute         = regexp.MustCompile(`/branches/[a-z][a-z_-]*(?:\?[^'"` + "`" + `]*)?['"` + "`" + `]`)
-	paginatedCall             = regexp.MustCompile(`\bgithub\.paginate\(`)
 	comparison                = regexp.MustCompile("((?:[\\w$?.]|\\[\\s*['\"`][^'\"`\\]]*['\"`]\\s*\\])+(?:\\(\\))?|['\"`][^'\"`]*['\"`])\\s*[!=]=?=\\s*((?:[\\w$?.]|\\[\\s*['\"`][^'\"`\\]]*['\"`]\\s*\\])+(?:\\(\\))?|['\"`][^'\"`]*['\"`])")
 	repositoryOperand         = regexp.MustCompile(`\b(?:full_name|nameWithOwner)\b`)
 	computedRepositoryOperand = regexp.MustCompile(`\[\s*['"\x60](?:full_name|nameWithOwner)['"\x60]\s*\]`)
@@ -21,8 +20,6 @@ var (
 	typeofPrefix              = regexp.MustCompile(`\btypeof\s*$`)
 	lowercaseRepository       = regexp.MustCompile("^['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]$")
 	repositoryConstant        = regexp.MustCompile("(?m)\\bconst\\s+([A-Z][A-Z0-9_]*)\\s*=\\s*['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]\\s*;?\\s*$")
-	callbackStart             = regexp.MustCompile(`^\s*(?:async\s+)?(?:(function\b|[A-Za-z_$][\w$]*\s*=>)|\()`)
-	arrowAfter                = regexp.MustCompile(`^\s*=>`)
 	propertyKey               = regexp.MustCompile(`[\w$]+\s*:`)
 	colonAfter                = regexp.MustCompile(`^\s*:`)
 	// bindingPattern opens a destructured declaration or catch parameter.
@@ -52,9 +49,9 @@ func unpaginatedFinding(source string) bool {
 	return len(unpaginatedCalls(source)) > 0
 }
 
-// unpaginatedCalls returns list-call offsets. Only a pagination call still
-// open at the list call exempts it, so a paginated sibling cannot cover it.
-// Nesting is counted on masked code so delimiters in strings do not count.
+// unpaginatedCalls returns list-call offsets outside comments. A list call is
+// never paginated: github.paginate takes the uncalled route or method, and
+// Octokit rejects a callback that makes the call itself (it has no endpoint).
 func unpaginatedCalls(source string) []int {
 	code := maskJavaScript(source)
 	var offsets []int
@@ -62,56 +59,15 @@ func unpaginatedCalls(source string) []int {
 		if masked(code, source, match[0]) || match[2] >= 0 && (slices.Contains(singletonRoutes, source[match[2]:match[3]]) || singleBranchRoute.MatchString(source[match[0]:match[1]])) {
 			continue
 		}
-		if !slices.ContainsFunc(paginatedCall.FindAllStringIndex(code[:match[0]], -1), func(call []int) bool {
-			return paginatedCallback(code[call[1]:match[0]])
-		}) {
-			offsets = append(offsets, match[0])
-		}
+		offsets = append(offsets, match[0])
 	}
 	return offsets
-}
-
-func paginatedCallback(between string) bool {
-	if !stillOpen(between) {
-		return false
-	}
-	depth := 0
-	for _, char := range between {
-		switch char {
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			depth--
-		case ',':
-			if depth == 0 {
-				return false
-			}
-		}
-	}
-	return callbackArgument(between)
 }
 
 // masked reports whether the masker blanked the character at offset, so code
 // inside comments is not reported.
 func masked(code, source string, offset int) bool {
 	return code[offset] != source[offset]
-}
-
-// stillOpen reports whether a call opened before between has not closed by
-// its end; depth is tracked in order, so a later sibling call cannot reopen it.
-func stillOpen(between string) bool {
-	depth := 1
-	for _, char := range between {
-		switch char {
-		case '(':
-			depth++
-		case ')':
-			if depth--; depth == 0 {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // repositoryAccess reports a repository-name property read, by dot access in
@@ -257,21 +213,6 @@ func inComment(code, source string, offset int) bool {
 	return end < 0 || !strings.ContainsRune("'\"`", rune(code[offset+end]))
 }
 
-// callbackArgument requires the paginate argument itself to be a function,
-// not a call that merely contains one; parameter lists may hold defaults.
-func callbackArgument(argument string) bool {
-	start := callbackStart.FindStringSubmatchIndex(argument)
-	if start == nil {
-		return false
-	}
-	if start[2] >= 0 {
-		return true
-	}
-	open := start[1] - 1
-	end := matchingClose(argument, open)
-	return end < len(argument) && arrowAfter.MatchString(argument[end+1:])
-}
-
 // bindingNames drops property keys and default initializers from a
 // destructuring pattern so only the names it binds remain.
 func bindingNames(pattern string) string {
@@ -347,14 +288,14 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		{unpaginatedFinding, "await github.paginate(\n  github.rest.issues.listComments,\n  params);", false},
 		{unpaginatedFinding, "await github.request(\n  'GET /repos/{owner}/{repo}/pulls',\n  params);", true},
 		{unpaginatedFinding, "Promise.all([github.paginate(github.rest.issues.listForRepo, params), github.rest.pulls.list(params)]);", true},
-		{unpaginatedFinding, "await github.paginate(() => github.rest.pulls.list(params));", false},
-		{unpaginatedFinding, "await github.paginate(() => { return github.rest.pulls.list(params); });", false},
+		{unpaginatedFinding, "await github.paginate(() => github.rest.pulls.list(params));", true},
+		{unpaginatedFinding, "await github.paginate(() => { return github.rest.pulls.list(params); });", true},
 		{unpaginatedFinding, "github.paginate(() => { return github.rest.issues.list(params); }); github.rest.pulls.list(params);", true},
 		{unpaginatedFinding, "github.paginate(github.rest.issues.listForRepo, {labels: await github.rest.issues.listLabelsOnRepo(params)});", true},
 		{unpaginatedFinding, "pages(() => github.rest.pulls.list(params));", true},
 		{unpaginatedFinding, "github.paginate(wrap(() => github.rest.pulls.list(params)), params);", true},
-		{unpaginatedFinding, "github.paginate(async (page) => github.rest.pulls.list(page));", false},
-		{unpaginatedFinding, "github.paginate((params = defaults()) =>\n  github.rest.pulls.list(params));", false},
+		{unpaginatedFinding, "github.paginate(async (page) => github.rest.pulls.list(page));", true},
+		{unpaginatedFinding, "github.paginate((params = defaults()) =>\n  github.rest.pulls.list(params));", true},
 		{unpaginatedFinding, "github.paginate((defaults())(github.rest.pulls.list(params)));", true},
 		{unpaginatedFinding, "github.paginate(github.rest.pulls.list(params));", true},
 		{unpaginatedFinding, "// await github.request('GET /repos/{owner}/{repo}/pulls', params);", false},
