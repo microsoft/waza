@@ -278,4 +278,35 @@ tasks:
 	var optErr *Error
 	require.ErrorAs(t, verifyErr, &optErr)
 	require.Equal(t, CategorySuiteChanged, optErr.Category)
+
+	// URL flags on process adapters and program graders are admitted (not misclassified as relative files).
+	_, urlProcSpec := writeCustomProcessSuite(t, "    command: my-adapter\n    args: ['--endpoint=https://api.example.com/v1', 'https://status.example.com/health']\n")
+	_, err = pinSuite(urlProcSpec)
+	require.NoError(t, err)
+
+	_, urlProgSpec := writeCustomProcessSuite(t, "    command: my-adapter\n")
+	require.NoError(t, os.WriteFile(urlProgSpec, []byte(`name: prog-url-pin
+skill: demo
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  executor: mock
+  model: mock
+graders:
+  - name: check-url
+    type: program
+    config:
+      command: curl
+      args: ['--url=https://api.example.com/v1', '-s']
+      timeout: 15
+metrics:
+  - name: pass_rate
+    weight: 1.0
+    threshold: 0.5
+tasks:
+  - tasks/*.yaml
+`), 0o600))
+	_, err = pinSuite(urlProgSpec)
+	require.NoError(t, err)
 }

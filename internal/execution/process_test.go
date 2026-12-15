@@ -420,19 +420,24 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": res})
 		return true
 	}
+	rawEnvelopes := map[string]string{
+		"big-int-args":                  `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"big","events":[{"kind":"tool_execution_start","toolCallId":"b1","toolName":"lookup","arguments":{"id":9007199254740993}},{"kind":"tool_execution_complete","toolCallId":"b1","success":true,"result":"ok"}],"toolCalls":[{"name":"lookup","arguments":{"id":9007199254740993},"success":true}]}}`,
+		"case-alias-success":            `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","success":false,"Success":null}}`,
+		"duplicate-key-result":          `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","success":false,"success":true}}`,
+		"case-alias-usage":              `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","usage":{"inputTokens":5,"InputTokens":null}}}`,
+		"envelope-error-alias":          `{"jsonrpc":"2.0","id":__ID__,"error":{"code":-32000,"message":"boom"},"Error":null,"result":{"finalOutput":"done"}}`,
+		"envelope-both-result-error":    `{"jsonrpc":"2.0","id":__ID__,"error":{"code":-32000,"message":"boom"},"result":{"finalOutput":"done"}}`,
+		"envelope-null-error":           `{"jsonrpc":"2.0","id":__ID__,"error":null,"result":{"finalOutput":"done"}}`,
+		"envelope-neither-result-error": `{"jsonrpc":"2.0","id":__ID__}`,
+		"toolcall-case-alias":           `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","toolCalls":[{"name":"bash","success":false,"Success":true}]}}`,
+		"skill-case-alias":              `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","skillInvocations":[{"name":"demo","Name":""}]}}`,
+		"skill-empty-name":              `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","skillInvocations":[{"name":"  "}]}}`,
+	}
+	if tmpl, ok := rawEnvelopes[p.Message]; ok {
+		_, _ = os.Stdout.WriteString(strings.ReplaceAll(tmpl, "__ID__", strconv.FormatInt(reqID, 10)) + "\n")
+		return true
+	}
 	switch p.Message {
-	case "big-int-args":
-		_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + strconv.FormatInt(reqID, 10) + `,"result":{"finalOutput":"big","events":[{"kind":"tool_execution_start","toolCallId":"b1","toolName":"lookup","arguments":{"id":9007199254740993}},{"kind":"tool_execution_complete","toolCallId":"b1","success":true,"result":"ok"}],"toolCalls":[{"name":"lookup","arguments":{"id":9007199254740993},"success":true}]}}` + "\n")
-		return true
-	case "case-alias-success":
-		_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + strconv.FormatInt(reqID, 10) + `,"result":{"finalOutput":"done","success":false,"Success":null}}` + "\n")
-		return true
-	case "duplicate-key-result":
-		_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + strconv.FormatInt(reqID, 10) + `,"result":{"finalOutput":"done","success":false,"success":true}}` + "\n")
-		return true
-	case "case-alias-usage":
-		_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + strconv.FormatInt(reqID, 10) + `,"result":{"finalOutput":"done","usage":{"inputTokens":5,"InputTokens":null}}}` + "\n")
-		return true
 	case "spawn-child-and-hang":
 		child := exec.Command(os.Args[0], "-test.run=^TestProcessEngineHelperProcess$")
 		child.Env = append(os.Environ(), "WAZA_TEST_PROCESS_CHILD_SLEEP=1")
@@ -894,11 +899,11 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "completion-only-with-toolcalls"})
 	require.ErrorContains(t, err, "unmatched tool_execution_complete")
 
-	// Unnamed tool starts (raw events or synthesized aggregate toolCalls) must fail closed.
+	// Unnamed tool starts (raw events or aggregate toolCalls) must fail closed.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "unnamed-tool-start"})
 	require.ErrorContains(t, err, "without a toolName")
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "unnamed-aggregate-toolcall"})
-	require.ErrorContains(t, err, "without a toolName")
+	require.ErrorContains(t, err, "missing required name")
 
 	// Missing or unknown event kinds fail closed while retaining observed session ID and usage.
 	badKindResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "missing-event-kind"})
@@ -924,6 +929,27 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.ErrorContains(t, err, `duplicate field "success"`)
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "case-alias-usage"})
 	require.ErrorContains(t, err, `unknown field "InputTokens"`)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "toolcall-case-alias"})
+	require.ErrorContains(t, err, `unknown field "Success"`)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "skill-case-alias"})
+	require.ErrorContains(t, err, `unknown field "Name"`)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "skill-empty-name"})
+	require.ErrorContains(t, err, `missing required name`)
+
+	// Strict JSON-RPC envelope validation rejects alias keys, dual result+error, null error, and empty responses,
+	// resetting the transport so subsequent independent turns still recover cleanly.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "envelope-error-alias"})
+	require.ErrorContains(t, err, `unknown field "Error"`)
+	require.False(t, eng.hasRunningProcess())
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "envelope-both-result-error"})
+	require.ErrorContains(t, err, "exactly one of result or error")
+	require.False(t, eng.hasRunningProcess())
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "envelope-null-error"})
+	require.ErrorContains(t, err, "error must be an object, not null")
+	require.False(t, eng.hasRunningProcess())
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "envelope-neither-result-error"})
+	require.ErrorContains(t, err, "exactly one of result or error")
+	require.False(t, eng.hasRunningProcess())
 
 	// Missing/null result and missing finalOutput are rejected; explicit empty string is valid.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-result"})
@@ -993,7 +1019,7 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.ErrorContains(t, err, "does not match tool events")
 	require.NotNil(t, inconsistentResp, "consistency failure must return partial response with session & usage")
 	require.False(t, inconsistentResp.Success)
-	require.Equal(t, "proc-2:conv-mismatch", inconsistentResp.SessionID)
+	require.Equal(t, "proc-6:conv-mismatch", inconsistentResp.SessionID)
 	require.NotNil(t, inconsistentResp.Usage)
 	require.Equal(t, 21, inconsistentResp.Usage.InputTokens)
 	require.NotNil(t, eng.SessionUsage(inconsistentResp.SessionID))

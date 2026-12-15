@@ -356,6 +356,9 @@ func argFileRef(arg string) (string, bool) {
 			return "", false
 		}
 	}
+	if strings.Contains(arg, "://") && !strings.HasPrefix(strings.ToLower(arg), "file://") {
+		return "", false
+	}
 	if filepath.IsAbs(arg) || strings.ContainsAny(arg, `/\`) || slices.Contains(programScriptExts, strings.ToLower(filepath.Ext(arg))) {
 		return arg, true
 	}

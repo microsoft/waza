@@ -249,6 +249,28 @@ type processUsage struct {
 }
 
 var (
+	allowedRPCEnvelopeFields = map[string]bool{
+		"jsonrpc": true,
+		"id":      true,
+		"method":  true,
+		"params":  true,
+		"result":  true,
+		"error":   true,
+	}
+	allowedRPCErrorFields = map[string]bool{
+		"code":    true,
+		"message": true,
+		"data":    true,
+	}
+	allowedProcessToolCallFields = map[string]bool{
+		"name":      true,
+		"arguments": true,
+		"success":   true,
+	}
+	allowedProcessSkillInvocationFields = map[string]bool{
+		"name": true,
+		"path": true,
+	}
 	allowedProcessUsageFields = map[string]bool{
 		"inputTokens":  true,
 		"outputTokens": true,
@@ -334,6 +356,110 @@ func decodeStrictJSONObject(data []byte, allowed map[string]bool) (map[string]js
 		return nil, fmt.Errorf("unexpected trailing JSON data")
 	}
 	return fields, nil
+}
+
+func (e *rpcError) UnmarshalJSON(data []byte) error {
+	fields, err := decodeStrictJSONObject(data, allowedRPCErrorFields)
+	if err != nil {
+		return fmt.Errorf("invalid JSON-RPC error object: %w", err)
+	}
+	for _, key := range []string{"code", "message"} {
+		if raw, ok := fields[key]; ok && isJSONNull(raw) {
+			return fmt.Errorf("invalid JSON-RPC error object: field %q must not be null", key)
+		}
+	}
+	type wireRPCError rpcError
+	var decoded wireRPCError
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return fmt.Errorf("invalid JSON-RPC error object: %w", err)
+	}
+	*e = rpcError(decoded)
+	return nil
+}
+
+func (e *rpcEnvelope) UnmarshalJSON(data []byte) error {
+	fields, err := decodeStrictJSONObject(data, allowedRPCEnvelopeFields)
+	if err != nil {
+		return fmt.Errorf("invalid JSON-RPC envelope: %w", err)
+	}
+	if err := validateRPCEnvelopeShape(fields); err != nil {
+		return err
+	}
+	type wireRPCEnvelope rpcEnvelope
+	var decoded wireRPCEnvelope
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return fmt.Errorf("invalid JSON-RPC envelope: %w", err)
+	}
+	if _, hasMethod := fields["method"]; hasMethod && decoded.Method == "" {
+		return fmt.Errorf("invalid JSON-RPC envelope: method must be a non-empty string")
+	}
+	*e = rpcEnvelope(decoded)
+	return nil
+}
+
+func validateRPCEnvelopeShape(fields map[string]json.RawMessage) error {
+	rawMethod, hasMethod := fields["method"]
+	if hasMethod {
+		if isJSONNull(rawMethod) {
+			return fmt.Errorf("invalid JSON-RPC envelope: method must be a string, not null")
+		}
+		return nil
+	}
+	_, hasResult := fields["result"]
+	rawErr, hasError := fields["error"]
+	if hasError && isJSONNull(rawErr) {
+		return fmt.Errorf("invalid JSON-RPC response: error must be an object, not null")
+	}
+	if hasResult == hasError {
+		return fmt.Errorf("invalid JSON-RPC response: must contain exactly one of result or error")
+	}
+	return nil
+}
+
+func (t *processToolCall) UnmarshalJSON(data []byte) error {
+	fields, err := decodeStrictJSONObject(data, allowedProcessToolCallFields)
+	if err != nil {
+		return fmt.Errorf("invalid toolCall payload: %w", err)
+	}
+	for k, v := range fields {
+		if isJSONNull(v) {
+			return fmt.Errorf("invalid toolCall payload: field %q must not be null", k)
+		}
+	}
+	type wireToolCall processToolCall
+	var decoded wireToolCall
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&decoded); err != nil {
+		return fmt.Errorf("invalid toolCall payload: %w", err)
+	}
+	if strings.TrimSpace(decoded.Name) == "" {
+		return fmt.Errorf("invalid toolCall payload: missing required name")
+	}
+	*t = processToolCall(decoded)
+	return nil
+}
+
+func (s *processSkillInvocation) UnmarshalJSON(data []byte) error {
+	fields, err := decodeStrictJSONObject(data, allowedProcessSkillInvocationFields)
+	if err != nil {
+		return fmt.Errorf("invalid skillInvocation payload: %w", err)
+	}
+	for k, v := range fields {
+		if isJSONNull(v) {
+			return fmt.Errorf("invalid skillInvocation payload: field %q must not be null", k)
+		}
+	}
+	type wireSkillInvocation processSkillInvocation
+	var decoded wireSkillInvocation
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return fmt.Errorf("invalid skillInvocation payload: %w", err)
+	}
+	if strings.TrimSpace(decoded.Name) == "" {
+		return fmt.Errorf("invalid skillInvocation payload: missing required name")
+	}
+	*s = processSkillInvocation(decoded)
+	return nil
 }
 
 func (e *processEvent) UnmarshalJSON(data []byte) error {
