@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,24 +95,9 @@ function previewTarget(href: string, previewOrigin: string): URL | undefined {
   return new URL(url.pathname + url.search + url.hash, previewOrigin);
 }
 
-const startTag = /<[A-Za-z][^\s/>]*((?:\s+[^\s"'=<>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g;
-const tagAttribute = /\s+([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-
-function hasFragmentTarget(html: string, id: string): boolean {
-  for (const [, attributes] of html.matchAll(startTag)) {
-    for (const [, name, doubleQuoted, singleQuoted, unquoted] of attributes.matchAll(tagAttribute)) {
-      if (name.toLowerCase() === 'id' && (doubleQuoted ?? singleQuoted ?? unquoted) === id) return true;
-    }
-  }
-  return false;
-}
-
-async function linkFailure(request: APIRequestContext, url: URL): Promise<string | undefined> {
-  const response = await request.get(url.href, { maxRedirects: 0 });
-  if (response.status() !== 200) return `HTTP ${response.status()}`;
-  if (url.hash && !hasFragmentTarget(await response.text(), decodeURIComponent(url.hash.slice(1)))) {
-    return 'missing fragment';
-  }
+async function documentIds(page: Page, html: string): Promise<Set<string>> {
+  return new Set(await page.evaluate((source) =>
+    [...new DOMParser().parseFromString(source, 'text/html').querySelectorAll('[id]')].map((element) => element.id), html));
 }
 
 type CrawlTargets = { links: Map<string, { url: URL; source: string }>; images: Map<string, URL>; failures: string[] };
@@ -136,24 +121,40 @@ function collectPageTargets(
   }
 }
 
-async function checkCollectedLinks(request: APIRequestContext, crawl: CrawlTargets): Promise<void> {
+async function checkCollectedLinks(request: APIRequestContext, page: Page, crawl: CrawlTargets): Promise<void> {
+  const documents = new Map<string, { status: number; html: string; ids?: Set<string> }>();
   for (const { url, source } of crawl.links.values()) {
-    const failure = await linkFailure(request, url);
+    const documentUrl = new URL(url.href);
+    documentUrl.hash = '';
+    let document = documents.get(documentUrl.href);
+    if (!document) {
+      const response = await request.get(documentUrl.href, { maxRedirects: 0 });
+      document = { status: response.status(), html: response.status() === 200 ? await response.text() : '' };
+      documents.set(documentUrl.href, document);
+    }
+    let failure: string | undefined;
+    if (document.status !== 200) {
+      failure = `HTTP ${document.status}`;
+    } else if (url.hash) {
+      document.ids ??= await documentIds(page, document.html);
+      if (!document.ids.has(decodeURIComponent(url.hash.slice(1)))) failure = 'missing fragment';
+    }
     if (failure) crawl.failures.push(`${source} -> ${url.pathname}${url.search}${url.hash}: ${failure}`);
   }
 }
 
-test('fragment targets require an element id, not another attribute value', () => {
-  expect(hasFragmentTarget('<h2 id="missing">Heading</h2>', 'missing')).toBe(true);
-  expect(hasFragmentTarget("<h2 class='x' id='missing'>Heading</h2>", 'missing')).toBe(true);
-  expect(hasFragmentTarget('<span data-id="missing">Text</span>', 'missing')).toBe(false);
-  expect(hasFragmentTarget(`<div title='Example: id="missing"'>Text</div>`, 'missing')).toBe(false);
-  expect(hasFragmentTarget('<div title="a > b" id="missing">Text</div>', 'missing')).toBe(true);
-  expect(hasFragmentTarget('<h2 id="missing-heading">Heading</h2>', 'missing')).toBe(false);
-  expect(hasFragmentTarget('<p>id="missing"</p>', 'missing')).toBe(false);
+test('fragment targets require a parsed element id, not attribute, text or comment content', async ({ page }) => {
+  const has = async (html: string) => (await documentIds(page, html)).has('missing');
+  expect(await has('<h2 id="missing">Heading</h2>')).toBe(true);
+  expect(await has('<div title="a > b" id=missing>Text</div>')).toBe(true);
+  expect(await has('<span data-id="missing">Text</span>')).toBe(false);
+  expect(await has(`<div title='Example: id="missing"'>Text</div>`)).toBe(false);
+  expect(await has('<!-- <h2 id="missing">Removed heading</h2> -->')).toBe(false);
+  expect(await has('<h2 id="missing-heading">Heading</h2>')).toBe(false);
+  expect(await has('<p>id="missing"</p>')).toBe(false);
 });
 
-test('canonical Waza URLs are crawled against the built preview, without following unrelated URLs', async ({ request, baseURL }) => {
+test('canonical Waza URLs are crawled against the built preview, without following unrelated URLs', async ({ page, request, baseURL }) => {
   const previewOrigin = new URL('/waza/', baseURL).origin;
   const crawl: CrawlTargets = { links: new Map(), images: new Map(), failures: [] };
   collectPageTargets(crawl, '/waza/control/', previewOrigin, {
@@ -170,7 +171,7 @@ test('canonical Waza URLs are crawled against the built preview, without followi
     `${previewOrigin}/waza/overview/?source=docs#what-can-waza-do`,
     `${previewOrigin}/waza/overview/#unpublished-heading`,
   ]);
-  await checkCollectedLinks(request, crawl);
+  await checkCollectedLinks(request, page, crawl);
   expect(crawl.failures).toEqual([
     `/waza/control/: missing base in ${previewOrigin}/reference/cli/`,
     '/waza/control/ -> /waza/overview/#unpublished-heading: missing fragment',
@@ -196,7 +197,7 @@ test('all built internal page routes, fragments and image assets resolve under t
     }));
     collectPageTargets(crawl, route, previewOrigin, targets);
   }
-  await checkCollectedLinks(request, crawl);
+  await checkCollectedLinks(request, page, crawl);
   for (const image of crawl.images.values()) {
     expect((await request.get(image.href, { maxRedirects: 0 })).status(), image.pathname).toBe(200);
   }
