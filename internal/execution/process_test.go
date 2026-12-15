@@ -191,6 +191,7 @@ func helperHandleExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64,
 		_ = enc.Encode(map[string]any{
 			"jsonrpc": "2.0", "id": reqID,
 			"result": map[string]any{
+				"sessionId":   "conv-mismatch",
 				"finalOutput": "mismatch",
 				"events": []map[string]any{
 					{"kind": "tool_execution_start", "toolCallId": "t1", "toolName": "forbidden_tool"},
@@ -199,6 +200,7 @@ func helperHandleExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64,
 				"toolCalls": []map[string]any{
 					{"name": "allowed_tool", "success": true},
 				},
+				"usage": map[string]any{"inputTokens": 21, "outputTokens": 9, "turns": 1},
 			},
 		})
 	case "echo-params":
@@ -359,6 +361,9 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 	case "bad-json":
 		_, _ = os.Stdout.WriteString("{not valid json\n")
 		return true
+	case "bad-jsonrpc-version":
+		_ = enc.Encode(map[string]any{"jsonrpc": "1.0", "id": reqID, "result": map[string]any{"finalOutput": "x"}})
+		return true
 	default:
 		return false
 	}
@@ -430,6 +435,10 @@ func TestProcessEngine_ExecuteMultiTurnAndShutdown(t *testing.T) {
 	require.Equal(t, resp1.SessionID, resp2.SessionID)
 	require.Equal(t, resp1.WorkspaceDir, resp2.WorkspaceDir)
 	require.Equal(t, []byte("saved:turn 2"), resp2.WorkspaceFiles["out/result.txt"])
+	// Supplied tool IDs ("tc-1", "tc-2") are remapped per turn into monotonic proc-tc-N IDs.
+	require.True(t, strings.HasPrefix(resp1.ToolCalls[0].ID, "proc-tc-"))
+	require.True(t, strings.HasPrefix(resp2.ToolCalls[0].ID, "proc-tc-"))
+	require.NotEqual(t, resp1.ToolCalls[0].ID, resp2.ToolCalls[0].ID, "reused adapter toolCallId across turns must remap to distinct IDs")
 
 	// RPC error propagates cleanly.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "fail-rpc"})
@@ -698,9 +707,17 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.False(t, toolErrResp.ToolCalls[1].Success, "nonempty error with omitted success must force success=false")
 	require.False(t, toolErrResp.ToolCalls[2].Success, "nonempty error with success:true must force success=false")
 
-	// Inconsistent toolCalls (name or arguments) vs events are rejected fail-closed.
-	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "inconsistent-tools"})
+	// Inconsistent toolCalls (name or arguments) vs events fail closed while preserving session & usage.
+	inconsistentResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "inconsistent-tools"})
 	require.ErrorContains(t, err, "does not match tool events")
+	require.NotNil(t, inconsistentResp, "consistency failure must return partial response with session & usage")
+	require.False(t, inconsistentResp.Success)
+	require.Equal(t, "proc-1:conv-mismatch", inconsistentResp.SessionID)
+	require.NotNil(t, inconsistentResp.Usage)
+	require.Equal(t, 21, inconsistentResp.Usage.InputTokens)
+	require.NotNil(t, eng.SessionUsage(inconsistentResp.SessionID))
+	require.Equal(t, 21, eng.SessionUsage(inconsistentResp.SessionID).InputTokens)
+
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "inconsistent-tool-args"})
 	require.ErrorContains(t, err, "does not match tool events")
 
@@ -844,6 +861,23 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	recoveredAfterBadJSON, err := eng.Execute(ctx, &ExecutionRequest{Message: "after-bad-json"})
 	require.NoError(t, err)
 	require.Equal(t, "Echo: after-bad-json", recoveredAfterBadJSON.FinalOutput)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-jsonrpc-version"})
+	require.ErrorContains(t, err, "invalid JSON-RPC version")
+	recoveredAfterBadVersion, err := eng.Execute(ctx, &ExecutionRequest{Message: "after-bad-version"})
+	require.NoError(t, err)
+	require.Equal(t, "Echo: after-bad-version", recoveredAfterBadVersion.FinalOutput)
+
+	// Strict user_input params decoding: reject {}, null, and {"question":null}; accept explicit {"question":""}.
+	for _, raw := range []string{`{}`, `null`, `{"question":null}`, `[]`} {
+		_, rpcErr := decodeProcessUserInputParams(json.RawMessage(raw))
+		require.NotNil(t, rpcErr, "expected -32602 for %s", raw)
+		require.Equal(t, -32602, rpcErr.Code)
+	}
+	okParams, rpcErr := decodeProcessUserInputParams(json.RawMessage(`{"question":""}`))
+	require.Nil(t, rpcErr)
+	require.NotNil(t, okParams.Question)
+	require.Equal(t, "", *okParams.Question)
+
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-result-type"})
 	require.ErrorContains(t, err, "decode execute result")
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-base64"})
@@ -936,7 +970,8 @@ func TestProcessEngine_ShutdownCancelsUserInputCallbackAndReturnsRPCError(t *tes
 	require.NoError(t, eng.Shutdown(shutCtx))
 	require.Error(t, <-execDone)
 
-	// 2) If a callback ignores cancellation, Shutdown respects its own deadline and leaves workspace intact.
+	// 2) If a callback ignores cancellation, Shutdown respects its own deadline, leaves
+	// the engine-owned workspace intact while active, and a retry Shutdown cleans it up afterward.
 	eng2 := newHelperProcessEngine(nil, nil)
 	require.NoError(t, eng2.Initialize(ctx))
 	entered2 := make(chan struct{})
@@ -948,22 +983,31 @@ func TestProcessEngine_ShutdownCancelsUserInputCallbackAndReturnsRPCError(t *tes
 		<-release2
 		return "", context.Canceled
 	})
-	wsDir := t.TempDir()
 	execDone2 := make(chan error, 1)
 	go func() {
-		_, execErr := eng2.Execute(ctx, &ExecutionRequest{Message: "ask-user", WorkspaceDir: wsDir, UserInput: script2})
+		_, execErr := eng2.Execute(ctx, &ExecutionRequest{Message: "ask-user", UserInput: script2})
 		execDone2 <- execErr
 	}()
 	<-entered2
+
+	eng2.mtx.Lock()
+	require.Len(t, eng2.workspaces, 1)
+	ownedWS := eng2.workspaces[0]
+	eng2.mtx.Unlock()
 
 	shortCtx, shortCancel := context.WithTimeout(ctx, 120*time.Millisecond)
 	defer shortCancel()
 	err = eng2.Shutdown(shortCtx)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	_, statErr := os.Stat(wsDir)
-	require.NoError(t, statErr, "timed-out Shutdown must not delete active workspace")
+	_, statErr := os.Stat(ownedWS)
+	require.NoError(t, statErr, "timed-out Shutdown must not delete active engine-owned workspace")
 	close(release2)
 	require.Error(t, <-execDone2)
+
+	// Retry Shutdown now that the active turn exited; it must finish removing ownedWS.
+	require.NoError(t, eng2.Shutdown(ctx))
+	_, statErr = os.Stat(ownedWS)
+	require.True(t, os.IsNotExist(statErr), "retry Shutdown must remove engine-owned workspace once active turn finishes")
 
 	// 3) Graceful Shutdown surfaces shutdown RPC errors while still cleaning up workspaces.
 	eng3 := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_FAIL_SHUTDOWN": "1"})
@@ -984,13 +1028,25 @@ func TestProcessEngine_KillTerminatesOwnedProcessTree(t *testing.T) {
 	defer func() { _ = eng.Shutdown(context.Background()) }()
 
 	ws := t.TempDir()
-	execCtx, execCancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	pidFile := filepath.Join(ws, "child.pid")
+	execCtx, execCancel := context.WithCancel(ctx)
 	defer execCancel()
-	_, err := eng.Execute(execCtx, &ExecutionRequest{Message: "spawn-child-and-hang", WorkspaceDir: ws})
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	execDone := make(chan error, 1)
+	go func() {
+		_, execErr := eng.Execute(execCtx, &ExecutionRequest{Message: "spawn-child-and-hang", WorkspaceDir: ws})
+		execDone <- execErr
+	}()
 
-	rawPID, err := os.ReadFile(filepath.Join(ws, "child.pid"))
-	require.NoError(t, err)
+	var rawPID []byte
+	require.Eventually(t, func() bool {
+		var readErr error
+		rawPID, readErr = os.ReadFile(pidFile)
+		return readErr == nil && len(bytes.TrimSpace(rawPID)) > 0
+	}, 5*time.Second, 25*time.Millisecond, "adapter should spawn child and write child.pid")
+
+	execCancel()
+	require.ErrorIs(t, <-execDone, context.Canceled)
+
 	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
 	require.NoError(t, err)
 	require.Greater(t, pid, 0)

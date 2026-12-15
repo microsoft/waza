@@ -102,6 +102,7 @@ type ProcessEngine struct {
 	msgSeq       atomic.Int64
 	initCalled   atomic.Bool
 	shutDown     bool
+	cleanedUp    bool
 	workspaces   []string
 	gitResources []GitResource
 	usageBySess  map[string]*models.UsageStats
@@ -202,7 +203,7 @@ type processExecuteParams struct {
 }
 
 type processUserInputParams struct {
-	Question      string   `json:"question"`
+	Question      *string  `json:"question"`
 	Choices       []string `json:"choices,omitempty"`
 	AllowFreeform *bool    `json:"allowFreeform,omitempty"`
 	SessionID     string   `json:"sessionId,omitempty"`
@@ -457,19 +458,19 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 
 	if err := writeProcessWorkspaceFiles(workspaceDir, res.WorkspaceFiles, res.WorkspaceFilesB64); err != nil {
 		wrapped := fmt.Errorf("writing process workspace files: %w", err)
-		return p.buildFailedWriteResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, &res, wrapped), wrapped
+		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, &res, wrapped), wrapped
 	}
 
 	return p.buildExecuteResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, userInputRejectionMark, &res)
 }
 
-func (p *ProcessEngine) buildFailedWriteResponse(
+func (p *ProcessEngine) buildFailedTurnResponse(
 	req *ExecutionRequest,
 	activeGen uint64,
 	adapterSessionID, workspaceDir, modelID string,
 	start time.Time,
 	res *processExecuteResult,
-	writeErr error,
+	turnErr error,
 ) *ExecutionResponse {
 	sessionHandle, resolvedAdapterID := resolveProcessSessionHandle(activeGen, req.SessionID, adapterSessionID, res.SessionID)
 	reportedModel := res.ModelID
@@ -485,8 +486,8 @@ func (p *ProcessEngine) buildFailedWriteResponse(
 		FinalOutput:        *res.FinalOutput,
 		ModelID:            reportedModel,
 		DurationMs:         durationMs,
-		ErrorMsg:           writeErr.Error(),
-		ExecutionCause:     writeErr,
+		ErrorMsg:           turnErr.Error(),
+		ExecutionCause:     turnErr,
 		Success:            false,
 		ExecutionSucceeded: false,
 		WorkspaceDir:       workspaceDir,
@@ -594,15 +595,18 @@ func (p *ProcessEngine) buildExecuteResponse(
 	}
 	success, errorMsg := normalizeProcessOutcome(res.Success, res.ErrorMsg)
 
+	if err := validateUniqueRawToolStartIDs(res.Events); err != nil {
+		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, res, err), err
+	}
 	events := p.buildTurnEvents(req.Message, finalOutput, reportedModel, res.Events, res.ToolCalls, res.SkillInvocations)
 	sdkEvents := copilotevents.ToSDK(events)
 	toolCalls, err := resolveProcessToolCalls(sdkEvents, res.ToolCalls)
 	if err != nil {
-		return nil, err
+		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, res, err), err
 	}
 	skills, err := resolveProcessSkillInvocations(sdkEvents, res.SkillInvocations)
 	if err != nil {
-		return nil, err
+		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, res, err), err
 	}
 
 	var workspaceFiles map[string][]byte
@@ -708,9 +712,9 @@ func applyProcessResponseFailures(resp *ExecutionResponse, rejected error, works
 
 func (p *ProcessEngine) userInputCallback(req *ExecutionRequest) func(json.RawMessage) (any, *rpcError) {
 	return func(raw json.RawMessage) (any, *rpcError) {
-		var params processUserInputParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil, &rpcError{Code: -32602, Message: fmt.Sprintf("invalid user_input params: %v", err)}
+		params, rpcErr := decodeProcessUserInputParams(raw)
+		if rpcErr != nil {
+			return nil, rpcErr
 		}
 		if req.UserInput == nil {
 			return nil, &rpcError{Code: -32001, Message: "user_input is not configured for this evaluation (enable config.native_user_input)"}
@@ -721,7 +725,7 @@ func (p *ProcessEngine) userInputCallback(req *ExecutionRequest) func(json.RawMe
 		}
 		reply, err := req.UserInput.Handler()(
 			copilot.UserInputRequest{
-				Question:      params.Question,
+				Question:      *params.Question,
 				Choices:       params.Choices,
 				AllowFreeform: params.AllowFreeform,
 			},
@@ -737,11 +741,28 @@ func (p *ProcessEngine) userInputCallback(req *ExecutionRequest) func(json.RawMe
 	}
 }
 
+func decodeProcessUserInputParams(raw json.RawMessage) (processUserInputParams, *rpcError) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return processUserInputParams{}, &rpcError{Code: -32602, Message: "invalid user_input params: expected JSON object"}
+	}
+	var params processUserInputParams
+	if err := json.Unmarshal(trimmed, &params); err != nil {
+		return processUserInputParams{}, &rpcError{Code: -32602, Message: fmt.Sprintf("invalid user_input params: %v", err)}
+	}
+	if params.Question == nil {
+		return processUserInputParams{}, &rpcError{Code: -32602, Message: "invalid user_input params: missing required question string"}
+	}
+	return params, nil
+}
+
 // Shutdown sends a graceful shutdown RPC, terminates the subprocess, and
-// cleans up any engine-owned workspaces and git resources.
+// cleans up any engine-owned workspaces and git resources. If an earlier
+// Shutdown timed out waiting for an active turn, a subsequent Shutdown call
+// completes cleanup once the turn exits.
 func (p *ProcessEngine) Shutdown(ctx context.Context) error {
 	p.mtx.Lock()
-	if p.shutDown {
+	if p.cleanedUp {
 		p.mtx.Unlock()
 		return nil
 	}
@@ -754,6 +775,13 @@ func (p *ProcessEngine) Shutdown(ctx context.Context) error {
 	}
 	defer p.releaseTurn()
 
+	p.mtx.Lock()
+	if p.cleanedUp {
+		p.mtx.Unlock()
+		return nil
+	}
+	p.mtx.Unlock()
+
 	var shutdownErr error
 	if graceful && p.initCalled.Load() && p.hasRunningProcess() {
 		shutCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -764,6 +792,9 @@ func (p *ProcessEngine) Shutdown(ctx context.Context) error {
 	}
 	p.killProcess()
 	p.cleanupResources(ctx)
+	p.mtx.Lock()
+	p.cleanedUp = true
+	p.mtx.Unlock()
 	return shutdownErr
 }
 
@@ -861,6 +892,10 @@ func (p *ProcessEngine) call(
 		if err := json.Unmarshal(line, &env); err != nil {
 			p.killProcess()
 			return fmt.Errorf("decode %s message: %w", method, err)
+		}
+		if env.JSONRPC != "2.0" {
+			p.killProcess()
+			return fmt.Errorf("invalid JSON-RPC version for %s: got %q, want \"2.0\"", method, env.JSONRPC)
 		}
 		if env.Method != "" {
 			if err := p.handleIncomingRequest(ctx, stdin, &env, onUserInput); err != nil {
@@ -1259,6 +1294,20 @@ func resolveProcessToolCalls(sdkEvents []copilot.SessionEvent, explicit []proces
 	return derived, nil
 }
 
+func validateUniqueRawToolStartIDs(raw []processEvent) error {
+	seen := make(map[string]bool)
+	for _, ev := range raw {
+		if ev.Kind != "tool_execution_start" || ev.ToolCallID == "" {
+			continue
+		}
+		if seen[ev.ToolCallID] {
+			return fmt.Errorf("process execute result contains duplicate tool_execution_start toolCallId %q", ev.ToolCallID)
+		}
+		seen[ev.ToolCallID] = true
+	}
+	return nil
+}
+
 func validateUniqueToolStartIDs(sdkEvents []copilot.SessionEvent) error {
 	seen := make(map[string]bool)
 	for _, ev := range sdkEvents {
@@ -1385,38 +1434,45 @@ type pendingAutoToolCall struct {
 }
 
 type autoToolIDTracker struct {
-	nextID   func() string
-	local    int
-	reserved map[string]bool
-	pending  []pendingAutoToolCall
+	nextID     func() string
+	local      int
+	bySupplied map[string]string
+	pending    []pendingAutoToolCall
 }
 
 func (t *autoToolIDTracker) allocID() string {
-	for {
-		var id string
-		if t.nextID != nil {
-			id = t.nextID()
-		} else {
-			t.local++
-			id = "proc-tc-" + strconv.Itoa(t.local)
-		}
-		if !t.reserved[id] {
-			if t.reserved == nil {
-				t.reserved = make(map[string]bool)
-			}
-			t.reserved[id] = true
-			return id
-		}
+	if t.nextID != nil {
+		return t.nextID()
 	}
+	t.local++
+	return "proc-tc-" + strconv.Itoa(t.local)
 }
 
-func (t *autoToolIDTracker) start(toolName string) string {
+func (t *autoToolIDTracker) remapSupplied(suppliedID string) string {
+	if t.bySupplied == nil {
+		t.bySupplied = make(map[string]string)
+	}
+	if mapped, ok := t.bySupplied[suppliedID]; ok {
+		return mapped
+	}
+	mapped := t.allocID()
+	t.bySupplied[suppliedID] = mapped
+	return mapped
+}
+
+func (t *autoToolIDTracker) start(suppliedID, toolName string) string {
+	if suppliedID != "" {
+		return t.remapSupplied(suppliedID)
+	}
 	id := t.allocID()
 	t.pending = append(t.pending, pendingAutoToolCall{id: id, name: toolName})
 	return id
 }
 
-func (t *autoToolIDTracker) complete(toolName string) string {
+func (t *autoToolIDTracker) complete(suppliedID, toolName string) string {
+	if suppliedID != "" {
+		return t.remapSupplied(suppliedID)
+	}
 	if len(t.pending) == 0 {
 		return t.allocID()
 	}
@@ -1478,20 +1534,6 @@ func (p *processEventPresence) record(kind string) {
 	}
 }
 
-func collectReservedToolIDs(raw []processEvent) map[string]bool {
-	var reserved map[string]bool
-	for _, ev := range raw {
-		if ev.ToolCallID == "" {
-			continue
-		}
-		if reserved == nil {
-			reserved = make(map[string]bool)
-		}
-		reserved[ev.ToolCallID] = true
-	}
-	return reserved
-}
-
 func convertProcessEventsWithAggregates(
 	userMessage, finalOutput, modelID string,
 	raw []processEvent,
@@ -1505,8 +1547,7 @@ func convertProcessEventsWithAggregates(
 		m := modelID
 		modelPtr = &m
 	}
-	reserved := collectReservedToolIDs(raw)
-	tracker := autoToolIDTracker{nextID: nextToolID, reserved: reserved}
+	tracker := autoToolIDTracker{nextID: nextToolID}
 	allocMsgID := func(fallbackIndex int) string {
 		if nextMsgID != nil {
 			return nextMsgID()
@@ -1644,10 +1685,7 @@ func wrapProcessEvent(
 			Data: &copilot.AssistantReasoningData{Content: ev.Content},
 		}), true
 	case "tool_execution_start":
-		callID := ev.ToolCallID
-		if callID == "" {
-			callID = tracker.start(ev.ToolName)
-		}
+		callID := tracker.start(ev.ToolCallID, ev.ToolName)
 		return copilotevents.WrapSDKEvent(copilot.SessionEvent{
 			Data: &copilot.ToolExecutionStartData{
 				ToolCallID: callID,
@@ -1657,10 +1695,7 @@ func wrapProcessEvent(
 			},
 		}), true
 	case "tool_execution_complete":
-		callID := ev.ToolCallID
-		if callID == "" {
-			callID = tracker.complete(ev.ToolName)
-		}
+		callID := tracker.complete(ev.ToolCallID, ev.ToolName)
 		ok := true
 		if ev.Success != nil {
 			ok = *ev.Success
