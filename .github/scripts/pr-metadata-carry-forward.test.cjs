@@ -43,12 +43,12 @@ function verdict(runs, jobs, overrides = {}) {
   return decide({ event: event(), pr, runs, jobsByRun: new Map(Object.entries(jobs)), check: 'Lint', currentRunId: 99, ...overrides });
 }
 
-function plan(overrides = {}) {
+function plan(overrides = {}, tier = 'full') {
   return createPlan({
     repository: 'microsoft/waza', event: 'pull_request', workflow: WORKFLOW, action: 'synchronize', pr: 7,
     head_sha: HEAD, base_sha: BASE, tested_sha: 'e'.repeat(40), base_ref: 'main', run_id: '1', run_attempt: '1',
     base_changed: false, ...overrides,
-  }, ['internal/models/outcome.go']);
+  }, ['internal/models/outcome.go'], tier);
 }
 
 function attestation(overrides = {}) {
@@ -110,7 +110,9 @@ test('state changed after the edit fails closed', () => {
   const jobs = { 1: validationJobs() };
   assert.equal(verdict([run(1, 1)], jobs, { pr: { ...pr, head: { sha: OTHER_HEAD } } }).outcome, 'failure');
   assert.equal(verdict([run(1, 1)], jobs, { pr: { ...pr, base: { ref: 'release', sha: BASE } } }).outcome, 'failure');
-  assert.equal(verdict([run(1, 1)], jobs, { pr: { ...pr, base: { ref: 'main', sha: ADVANCED_BASE } } }).outcome, 'failure');
+  // Source selection defers base advance to attestation, which knows the tier.
+  assert.equal(verdict([run(1, 1)], jobs, { pr: { ...pr, base: { ref: 'main', sha: ADVANCED_BASE } } }).outcome, 'success');
+  assert.equal(verdict([run(1, 1)], jobs, { pr: { ...pr, base: { ref: 'main', sha: ADVANCED_BASE } }, attested: { run_id: '1', base_sha: BASE, tier: 'full' } }).outcome, 'failure');
   assert.equal(verdict([run(1, 1)], jobs, { pr: { ...pr, state: 'closed' } }).outcome, 'failure');
   assert.equal(verdict([run(1, 1)], jobs, { pr: { ...pr, number: 8 } }).outcome, 'failure');
 });
@@ -123,7 +125,7 @@ test('carried checks require the attested source run and base', () => {
 });
 
 test('source-bound plan attests the validated PR, head, base and run', () => {
-  assert.deepEqual(attestation(), { run_id: '1', base_sha: BASE });
+  assert.deepEqual(attestation(), { run_id: '1', base_sha: BASE, tier: 'full' });
   // Two PRs share a head but validate different PRs and bases.
   assert.throws(() => attestation({ plan: plan({ pr: 8, base_ref: 'feature', base_sha: ADVANCED_BASE }) }), /PR number/);
   assert.throws(() => attestation({ plan: plan({ base_sha: ADVANCED_BASE }) }), /base SHA/);
@@ -135,6 +137,22 @@ test('source-bound plan attests the validated PR, head, base and run', () => {
   assert.throws(() => attestation({ pr: { ...pr, base: { ref: 'main', sha: ADVANCED_BASE } } }), /base advanced/);
   assert.throws(() => attestation({ sourceRunId: undefined }), /selected validation source/);
   assert.throws(() => attestation({ plan: { ...plan(), kind: 'other' } }));
+});
+
+test('fast-tier sources tolerate base advance on the same base ref only', () => {
+  const advanced = { ...pr, base: { ref: 'main', sha: ADVANCED_BASE } };
+  const fastPlan = plan({}, 'fast');
+  assert.deepEqual(attestation({ plan: fastPlan, pr: advanced, event: { ...event(), pull_request: { ...event().pull_request, base: { ref: 'main', sha: ADVANCED_BASE } } } }),
+    { run_id: '1', base_sha: BASE, tier: 'fast' });
+  assert.deepEqual(attestation({ plan: fastPlan, pr: advanced }), { run_id: '1', base_sha: BASE, tier: 'fast' });
+  assert.throws(() => attestation({ plan: plan({}, 'full'), pr: advanced }), /base advanced/);
+  assert.throws(() => attestation({ plan: plan({ base_ref: 'release' }, 'fast') }), /base ref/);
+  assert.throws(() => attestation({ plan: fastPlan, pr: { ...pr, base: { ref: 'release', sha: ADVANCED_BASE } } }), /base changed/);
+  assert.throws(() => attestation({ plan: plan({ head_sha: OTHER_HEAD }, 'fast') }), /head SHA/);
+  const jobs = { 1: validationJobs() };
+  assert.equal(verdict([run(1, 1)], jobs, { pr: advanced, attested: { run_id: '1', base_sha: BASE, tier: 'fast' } }).outcome, 'success');
+  assert.equal(verdict([run(1, 1)], jobs, { attested: { run_id: '1', base_sha: ADVANCED_BASE, tier: 'fast' } }).outcome, 'success');
+  assert.equal(verdict([run(1, 1)], jobs, { attested: { run_id: '1', base_sha: ADVANCED_BASE, tier: 'full' } }).outcome, 'failure');
 });
 
 test('only metadata-only edits and required checks may carry forward', () => {
@@ -255,7 +273,7 @@ test('CLI hands off selected and attested outputs, including a partial rerun', {
       SOURCE_RUN_ID: selected.outputs.source_run_id, PLAN_ATTEMPT: selected.outputs.plan_attempt,
     });
     assert.equal(attested.code, 0, attested.stderr);
-    assert.deepEqual(attested.outputs, { run_id: '1', base_sha: BASE });
+    assert.deepEqual(attested.outputs, { run_id: '1', base_sha: BASE, tier: 'full' });
     const verified = await fixture.command(['verify', ...REQUIRED_CHECKS], {
       ATTESTED_RUN_ID: attested.outputs.run_id, ATTESTED_BASE_SHA: attested.outputs.base_sha,
     });
