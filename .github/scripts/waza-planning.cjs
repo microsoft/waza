@@ -882,12 +882,30 @@ function markerMetadata(comment) {
   const pointer = /<!-- decision-pointer:v1 brief=(\S+) -->/.exec(body);
   const label = /<!-- waza-decision-label:v1 id=(\S+) rev=(\d+) label=(\S+) event=(\d+) -->/.exec(body);
   const parsedBrief = brief ? { comment, id: brief[1], rev: Number(brief[2]) } : null;
+  const isStack = comment.user?.login === 'github-actions[bot]' && body.includes(STACK_PLAN);
+  let stackPlan = null;
+  if (isStack) {
+    const estimate = /about (\d+) changed lines/.exec(body);
+    const layers = [...body.matchAll(/^(\d+)\. (.+) \(about (\d+) lines\)\r?$/gm)];
+    if ([...body.matchAll(/^[ \t]*\d+\..*\r?$/gm)].length !== layers.length) {
+      throw new Error(`Invalid layer lines on comment ${comment.id}.`);
+    }
+    stackPlan = estimate ? { lines: Number(estimate[1]),
+      ...(body.includes(STACK_DEFERRED) ? { deferred: true } :
+        layers.length ? { layers: layers.map((match, index) => {
+          if (Number(match[1]) !== index + 1) throw new Error(`Invalid layer order on comment ${comment.id}.`);
+          return { title: bodyText(match[2], 60), lines: Number(match[3]) };
+        }) } : {}) } : null;
+    const problem = sizeProblem(stackPlan, false);
+    if (problem) throw new Error(`Invalid recorded stack plan on comment ${comment.id}: ${problem}.`);
+  }
   return {
     brief: brief ? { id: brief[1], rev: Number(brief[2]), blocks: (brief[3]?.match(/\d+/g) ?? []).map(Number) } : null,
     recorded_choice: parsedBrief ? recordedChoice(parsedBrief) : null,
     pointer: pointer ? pointer[1] : null,
     label: label ? { id: label[1], rev: Number(label[2]), label: label[3], event: Number(label[4]) } : null,
     author_feedback: body.includes(FEEDBACK),
+    stack_plan: stackPlan,
   };
 }
 
@@ -924,7 +942,8 @@ async function buildDigest(github, now = new Date()) {
     const workflow = editable(issue) ? gatingWorkflow(issue, gatingIds) : null;
     const comments = issue.comments ? await pages(github, 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments',
       { issue_number: issue.number }) : [];
-    const markers = comments.filter(c => trustedAuthor(c) && DIGEST_MARKERS.test(c.body ?? ''));
+    const markers = comments.filter(c => trustedAuthor(c) && (DIGEST_MARKERS.test(c.body ?? '') ||
+      (c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN))));
     const recent = comments.filter(c => trustedAuthor(c) && !markers.includes(c)).slice(-2);
     const authorReplies = comments.filter(c => c.user?.login === issue.user?.login && !markers.includes(c) && !recent.includes(c));
     const body = compact(issue.body, 1500);

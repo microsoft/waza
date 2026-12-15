@@ -119,9 +119,12 @@ has one JSON object per line: labels, milestone, assignees, the body
 (whitespace collapsed, first 1500 characters, `body_length` and
 `body_truncated` show what was cut), marker comments, the two most recent
 trusted comments and the author's latest reply. Marker comments carry parsed
-`metadata` (brief id, revision and blocks, and the canonical recorded choice),
-so a truncated `text` never hides the decision state. `gating_workflow` is
-present only when the full, trusted issue body identifies a gating workflow,
+`metadata` (brief id, revision and blocks, the canonical recorded choice, and
+the complete size, ordered layers and deferral state of a bot-owned stack plan),
+so a truncated `text` never hides the decision or stack state. Invalid bot-owned
+stack comments stop digest generation rather than allowing a planning run to
+treat their missing layer state as ready; repair the comment before the next run.
+`gating_workflow` is present only when the full, trusted issue body identifies a gating workflow,
 even if its marker is outside the excerpt. Use this field for gating intake,
 not the excerpted body. `linked_prs` lists pull
 requests GitHub links as closing the issue; `null` means unknown, not absent.
