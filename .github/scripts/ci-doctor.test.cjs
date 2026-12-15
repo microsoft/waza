@@ -1913,6 +1913,7 @@ const evaluateSummaryFilter = (filter, value, { requirePopulated = true } = {}) 
     const result = {};
     while (tokens[index] !== '}') {
       const key = tokens[index++];
+      assert.match(key ?? '', /^[A-Za-z_][A-Za-z0-9_]*$/, `expected an object key at token ${index - 1}`);
       if (tokens[index] === ':') {
         take(':');
         result[key] = expression(target, `${scope}${key}`);
@@ -1920,6 +1921,7 @@ const evaluateSummaryFilter = (filter, value, { requirePopulated = true } = {}) 
         result[key] = read(target, key, `${scope}${key}`);
       }
       if (tokens[index] === ',') take(',');
+      else assert.equal(tokens[index], '}', `expected , or } at token ${index}`);
     }
     take('}');
     return result;
@@ -1972,7 +1974,7 @@ const evidenceFieldNames = value => {
 
 const PROMPT_NON_EVIDENCE_IDENTIFIERS = new Set([
   'applyEffects', 'ci_doctor_effect', 'github.event_name', 'github.workflow_sha',
-  'issues.create', 'issues.createComment', 'jq', 'main', 'proposal', 'workflow_run',
+  'issues.create', 'issues.createComment', 'jq', 'main', 'proposal', 'queue', 'workflow_run',
 ]);
 const PROMPT_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 const COMPOUND_IDENTIFIER = /(?<![\w./-])[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?![\w/-])/g;
@@ -1980,7 +1982,12 @@ const unknownPromptFields = (prompt, fields) => {
   const names = [];
   for (const [, span] of prompt.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`\n]+)`/g)) {
     if (PROMPT_IDENTIFIER.test(span)) names.push(span);
-    else names.push(...(span.match(COMPOUND_IDENTIFIER) ?? []).filter(name => /[_.]|[a-z][A-Z]/.test(name)));
+    else {
+      names.push(...new Set([
+        ...(span.match(COMPOUND_IDENTIFIER) ?? []).filter(name => /[_.]|[a-z][A-Z]/.test(name)),
+        ...[...span.matchAll(/(?<![\w./-])([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map(match => match[1]),
+      ]));
+    }
   }
   return names.filter(name => !fields.has(name) && !PROMPT_NON_EVIDENCE_IDENTIFIERS.has(name));
 };
@@ -2108,6 +2115,10 @@ test('prompt evidence summary and field names match the evidence schema', async 
   assert.deepEqual(unknownPromptFields(prompt, fields), []);
   assert.deepEqual(unknownPromptFields(`${prompt}\nRead \`failedJobs\`.`, fields), ['failedJobs']);
   assert.deepEqual(unknownPromptFields(`${prompt}\nWhen \`evidence_completed: false\`, stop.`, fields), ['evidence_completed']);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nWhen \`manul: false\`, stop.`, fields), ['manul']);
+  assert.throws(() => evaluateSummaryFilter('{kind schema}', evidence), /expected , or }/);
+  assert.throws(() => evaluateSummaryFilter('{kind, schema', evidence), /expected , or }/);
+  assert.throws(() => evaluateSummaryFilter('{kind,', evidence), /expected an object key/);
   assert.deepEqual(
     unproducedFields(EVIDENCE_SUMMARY_JQ.replace('{id, name, log_evidence_complete,', '{id, nam, log_evidence_complete,')),
     ['failed_jobs[].nam'],
