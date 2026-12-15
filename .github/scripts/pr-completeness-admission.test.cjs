@@ -30,7 +30,7 @@ function browser(title = 'selected assertion', file = 'feature.spec.ts') {
   };
 }
 
-function fixture(t, changed = 'AGENTS.md', retarget = false, selectedCommands = commands) {
+function fixture(t, changed = 'AGENTS.md', retarget = false, selectedCommands = commands, { queued = false, tier = '' } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'waza-admission-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const write = (file, value) => {
@@ -63,7 +63,13 @@ function fixture(t, changed = 'AGENTS.md', retarget = false, selectedCommands = 
   git('checkout', '-q', 'feature/stack-parent');
   git('merge', '--no-ff', '-qm', 'tested merge', 'feature/child');
   const tested = git('rev-parse', 'HEAD');
-  json('event.json', {
+  json('event.json', queued ? {
+    action: 'checks_requested',
+    merge_group: {
+      head_sha: tested, base_sha: base, base_ref: 'refs/heads/feature/stack-parent',
+      head_ref: `refs/heads/gh-readonly-queue/feature/stack-parent/pr-900-${base}`,
+    },
+  } : {
     action: retarget ? 'edited' : 'synchronize', number: 900,
     ...(retarget ? { changes: { base: { ref: { from: 'feature/old-parent' }, sha: { from: 'a'.repeat(40) } } } } : {}),
     pull_request: { head: { sha: head }, base: { sha: base, ref: 'feature/stack-parent' } },
@@ -102,7 +108,7 @@ func main() {
   const env = {
     ...process.env,
     PATH: `${path.join(directory, 'bin')}${path.delimiter}${process.env.PATH}`,
-    GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: queued ? 'merge_group' : 'pull_request',
     GITHUB_WORKFLOW: 'Go Build and Test', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2',
     GITHUB_SHA: tested, GITHUB_EVENT_PATH: path.join(directory, 'event.json'),
     GITHUB_OUTPUT: path.join(directory, 'output'), GITHUB_STEP_SUMMARY: path.join(directory, 'summary'),
@@ -110,6 +116,8 @@ func main() {
     GH_TOKEN: 'offline-placeholder',
     ADMISSION_API_PR: path.join(directory, 'pr.json'), ADMISSION_API_LOG: path.join(directory, 'api.log'),
   };
+  env.WAZA_COMPLETENESS_TIER = tier;
+  if (queued) env.ADMISSION_API_FAIL = '1';
   const run = (command) => spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', command], {
     cwd: directory, env, encoding: 'utf8',
   });
@@ -231,6 +239,26 @@ test('real plan and admission callers validate a stacked merge and expose legiti
   assert.equal(crlfResult.result.scopes.go, 'validated');
 });
 
+test('merge-group production callers require full shard evidence without a PR API request', (t) => {
+  const control = fixture(t, 'AGENTS.md', false, commands, { queued: true });
+  assert.equal(control.plan.source.event, 'merge_group');
+  assert.equal(control.plan.tier, 'full');
+  const result = control.admit(() => {}, () => {}, () => {});
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.result.scopes.go, 'validated');
+  assert.equal(result.downloads.length, tierContract('go', 'full').units.length);
+  const input = JSON.parse(fs.readFileSync(path.join(control.directory, 'attempt-1/pr-completeness-result/input.json')));
+  assert.equal(input.current_pr, null);
+  const missing = control.admit(() => {}, () => {}, (artifacts) => {
+    const index = artifacts.findIndex(({ receipt }) => receipt.family === 'go' && receipt.unit === 'native-0');
+    assert.notEqual(index, -1, 'negative control must remove an actual required shard');
+    artifacts.splice(index, 1);
+  });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /Missing required receipt artifact: go\/native-0/);
+  assert.equal(fs.existsSync(path.join(control.directory, 'api.log')), false, 'failure must not query the PR API');
+});
+
 test('selection skips broken superseded blobs on a full rerun and retains mixed-attempt partial evidence', (t) => {
   const control = fixture(t);
   const older = (artifact, id, downloadStatus) => {
@@ -258,6 +286,34 @@ test('selection skips broken superseded blobs on a full rerun and retains mixed-
   assert.equal(partial.result.scopes.go, 'validated');
   assert.equal(partial.downloads.includes(900), true);
   assert.match(partial.selection.stderr, /ID=900 name=.+-123-1 attempt=1/);
+});
+
+test('tier changes ignore only earlier-attempt receipts unique to the other tier', (t) => {
+  const full = fixture(t);
+  const fast = fixture(t, 'AGENTS.md', false, commands, { tier: 'fast' });
+  for (const [current, previous] of [[fast, full], [full, fast]]) {
+    const currentUnits = tierContract('go', planTier(current.plan)).units;
+    const obsolete = previous.receipts.find((receipt) => receipt.family === 'go' && !currentUnits.includes(receipt.unit));
+    assert.ok(obsolete, 'each tier must have an exclusive receipt unit');
+    const addObsolete = (attempt) => (artifacts) => {
+      const receipt = structuredClone(obsolete);
+      receipt.source = { ...current.plan.source, run_attempt: attempt };
+      receipt.tested_sha = receipt.steps.checkout.outputs.commit = receipt.source.tested_sha;
+      receipt.artifact_name = receipt.artifact_name.replace(/-2$/, `-${attempt}`);
+      artifacts.push({ id: 10000, name: receipt.artifact_name, expired: false, workflow_run: { id: 123 }, receipt });
+    };
+    const valid = current.admit(() => {}, () => {}, addObsolete('1'));
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.equal(valid.result.scopes.go, 'validated');
+    assert.equal(valid.downloads.includes(10000), false, 'obsolete tier receipt must not be downloaded');
+    const invalid = current.admit(() => {}, () => {}, addObsolete('2'));
+    assert.equal(invalid.status, 1, 'unexpected receipts from the current attempt must fail');
+    assert.ok(invalid.result.diagnostics.includes('Unexpected or inapplicable execution receipt'));
+    const rerun = (_input, env) => { env.GITHUB_RUN_ATTEMPT = '3'; };
+    const retry = current.admit(rerun, () => {}, addObsolete('2'));
+    assert.equal(current.plan.source.run_attempt, '2');
+    assert.equal(retry.status, 1, 'retrying admission without a new plan must not hide unexpected receipts');
+  }
 });
 
 test('producer capture failures reject older valid receipts without forbidding partial reruns', (t) => {

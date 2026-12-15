@@ -76,6 +76,8 @@ function selectReceipts(planDirectory) {
   requireValue(response.status === 0, 'Same-run artifact inventory is unavailable');
   const pages = decode(response.stdout);
   requireValue(Array.isArray(pages) && pages.length > 0, 'Invalid artifact inventory pages');
+  const tier = planTier(value);
+  const otherTier = tier === 'fast' ? 'full' : 'fast';
   const units = new Map();
   for (const page of pages) {
     requireValue(page !== null && Array.isArray(page.artifacts), 'Invalid artifact inventory page');
@@ -91,6 +93,8 @@ function selectReceipts(planDirectory) {
         `Cross-run receipt artifact: ${artifact.name}`);
       requireValue(BigInt(artifactAttempt) <= BigInt(attempt), `Future-attempt receipt artifact: ${artifact.name}`);
       requireValue(Number.isSafeInteger(artifact.id) && artifact.id > 0, `Invalid receipt artifact ID: ${artifact.name}`);
+      if (value.applicable[family] && !tierContract(family, tier).units.includes(unit) &&
+          tierContract(family, otherTier).units.includes(unit) && BigInt(artifactAttempt) < BigInt(value.source.run_attempt)) continue;
       const key = `${family}/${unit}`;
       const found = units.get(key);
       if (!found || BigInt(artifactAttempt) > BigInt(found.attempt)) {
@@ -102,7 +106,7 @@ function selectReceipts(planDirectory) {
   }
   for (const family of Object.keys(contracts)) {
     if (!value.applicable[family]) continue;
-    for (const unit of tierContract(family, planTier(value)).units) {
+    for (const unit of tierContract(family, tier).units) {
       requireValue(units.has(`${family}/${unit}`), `Missing required receipt artifact: ${family}/${unit}`);
     }
   }

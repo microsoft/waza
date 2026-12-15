@@ -143,7 +143,12 @@ test('actual API/model/schema and container paths select production consumers; u
     assert.equal(Object.values(applicability([file])).every(Boolean), true, file);
   }
   assert.equal(applicability(['.squad/routing.md']).tools, true);
-  for (const file of ['.github/scripts/waza-planning.cjs', '.github/scripts/waza-planning.test.cjs']) {
+  for (const file of [
+    '.github/scripts/waza-planning.cjs', '.github/scripts/waza-planning.test.cjs',
+    '.github/scripts/waza-watchdog.cjs', '.github/scripts/waza-watchdog.test.cjs',
+    '.github/scripts/waza-ci-coach.cjs', '.github/scripts/waza-ci-coach.test.cjs',
+    '.github/scripts/waza-automation-report.cjs',
+  ]) {
     assert.equal(applicability([file]).tools, true, file);
   }
   for (const file of [
@@ -1128,13 +1133,12 @@ test('merge_group sources bind the queued head, base ancestry and queue ref with
   git('add', '.');
   git('commit', '-qm', 'second queued PR');
   const head = git('rev-parse', 'HEAD');
-  const eventPath = path.join(directory, 'event.json');
   const queued = (overrides = {}) => ({
     action: 'checks_requested',
     merge_group: { head_sha: head, base_sha: base, base_ref: 'refs/heads/main', head_ref: `refs/heads/gh-readonly-queue/main/pr-1339-${base}`, ...overrides },
   });
   const env = {
-    ...process.env, GITHUB_EVENT_PATH: eventPath, GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: 'merge_group',
+    ...process.env, GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: 'merge_group',
     GITHUB_WORKFLOW: 'Go Build and Test', GITHUB_SHA: head, GITHUB_RUN_ID: '321', GITHUB_RUN_ATTEMPT: '1', WAZA_COMPLETENESS_TIER: '',
   };
   const plan = discoverPlan(queued(), env, directory);
@@ -1166,20 +1170,14 @@ test('merge_group sources bind the queued head, base ancestry and queue ref with
   assert.throws(() => discoverPlan({ ...queued(), action: 'destroyed' }, env, directory), /Unsupported PR action/);
   assert.throws(() => createPlan(plan.source, plan.paths, 'fast'), /Invalid validation tier/);
   const evaluation = fixture(plan.paths, plan.source);
-  assert.equal(evaluate(evaluation.plan, evaluation.needs, evaluation.receipts, null).passed, true,
-    'queued groups are admitted from same-run receipts alone');
   assert.match(evaluate(evaluation.plan, evaluation.needs, evaluation.receipts, evaluation.current_pr).diagnostics.join('\n'),
     /must not carry a PR snapshot/);
-  const missing = evaluation.receipts.filter((receipt) => receipt.unit !== 'native-0');
-  assert.equal(evaluate(evaluation.plan, evaluation.needs, missing, null).passed, false, 'merge groups require the full suite');
 });
 
 test('fast tier requires affected-package and fast-gate receipts, rejects full-tier shards, and tolerates base advance', () => {
   const paths = ['internal/models/outcome.go'];
   const fast = fixture(paths, source, 'fast');
   assert.equal(planTier(fast.plan), 'fast');
-  assert.deepEqual(fast.receipts.filter((receipt) => receipt.family === 'go').map((receipt) => receipt.unit).sort(),
-    [...tierContract('go', 'fast').units].sort());
   assert.equal(evaluate(fast.plan, fast.needs, fast.receipts, fast.current_pr).passed, true);
   const advanced = structuredClone(fast.current_pr);
   advanced.base.sha = 'f'.repeat(40);
@@ -1202,10 +1200,7 @@ test('fast tier requires affected-package and fast-gate receipts, rejects full-t
   needs['affected-tests'].result = 'skipped';
   assert.equal(evaluate(fast.plan, needs, fast.receipts, fast.current_pr).passed, false);
   const shard = full.receipts.find((receipt) => receipt.unit === 'native-0');
-  assert.equal(evaluate(fast.plan, fast.needs, [...fast.receipts, shard], fast.current_pr).passed, false,
-    'evidence from the other tier means the run and plan disagree');
-  const affected = fast.receipts.find((receipt) => receipt.unit === 'affected-linux');
-  assert.equal(evaluate(full.plan, full.needs, [...full.receipts, affected], full.current_pr).passed, false);
+  assert.equal(evaluate(fast.plan, fast.needs, [...fast.receipts, shard], fast.current_pr).passed, false);
   const legacy = structuredClone(full.plan);
   delete legacy.tier;
   assert.equal(planTier(legacy), 'full');
