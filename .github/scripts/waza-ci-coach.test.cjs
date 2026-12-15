@@ -374,6 +374,13 @@ test('a ratio just under the threshold never displays as 1.5, and queue and runn
   const body = renderDigest({ sample_runs: 5, eligible_runs: 5, rerun_count: 0, failed_runs: 0, wall_minutes: { p50: 1, p90: 1, max: 1 },
     queue_minutes: { p50: 1, p90: 15, max: 15 }, runner_minutes: { p50: 45, p90: 150, max: 150 }, jobs: [], shard_groups: [],
     longest_median_job: null, refresh_evidence: null }, []);
-  assert.match(body, /Queue minutes: p50 1, p90 15, max 15/);
+  assert.match(body, /Run dispatch delay minutes \(run created to started; runner queueing is per job\): p50 1, p90 15, max 15/);
   assert.match(body, /Runner minutes: p50 45, p90 150, max 150/);
+});
+
+test('a rebalance is judged on the newest shard layout only', () => {
+  const run = minutes => ({ jobs: minutes.map((value, shard) => ({ key: `Native shard ${shard}`, name: `Native shard ${shard}`, minutes: value })) });
+  const groups = shardGroups([run([10, 10, 10, 10]), run([10, 10, 10, 10]), run([20, 10, 10, 10, 10]), run([20, 10, 10, 10, 10]), run([20, 10, 10, 10, 10])]);
+  assert.equal(groups[0].comparable_runs, 2);
+  assert.equal(groups[0].flagged, false);
 });

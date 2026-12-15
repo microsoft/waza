@@ -314,7 +314,8 @@ test('watchdog digest detects all operational and ownership findings without rea
   assert.deepEqual(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 7 * * MON"\n    - cron: \'0 7 * * *\'\n  workflow_dispatch:\n'),
     ['0 7 * * MON', '0 7 * * *'], 'every schedule entry is read');
   const digest = await buildWatchdogDigest(f.github, NOW);
-  assert.equal(digest.schedule_runs['.github/workflows/waza-planner.lock.yml'].filter(run => run.event === 'schedule').length, 1);
+  assert.equal(typeof digest.latest_schedule['.github/workflows/waza-planner.lock.yml'].id, 'number');
+  assert(!('schedule_runs' in digest));
   const kinds = new Set(digest.findings.map(item => item.kind));
   for (const kind of ['workflow-orphan', 'workflow-disabled-inactivity', 'run-failed', 'action-required',
     'run-stalled', 'agent-failed', 'detection-blocked', 'publisher-missing', 'publisher-not-called',
@@ -690,7 +691,7 @@ test('agent notes cannot autolink issues, users or commits, and digests carry no
   const f = fakeWatchdog({ runs: new Map([[1, [scheduled]]]), jobs: new Map([[30, [job('agent'), job('detection'),
     job('apply_release_plan')]]]) });
   const digest = await buildWatchdogDigest(f.github, NOW);
-  assert.equal(digest.schedule_runs['.github/workflows/waza-planner.lock.yml'].length, 1);
+  assert.deepEqual(Object.keys(digest.latest_schedule['.github/workflows/waza-planner.lock.yml']).sort(), ['conclusion', 'created_at', 'id']);
   assert(!JSON.stringify(digest).includes('UNTRUSTED'));
 });
 
@@ -1012,4 +1013,15 @@ test('more than 100 reviews do not stop the digest', async () => {
   const f = fakeWatchdog({ workflows: [], issues: [{ ...candidate, pull_request: {} }], pulls: [candidate],
     checks: new Map([[candidate.head.sha, [{ name: 'x', status: 'completed', conclusion: 'success' }]]]), reviews: new Map([[414, reviews]]) });
   assert.deepEqual((await buildWatchdogDigest(f.github, NOW)).findings.map(item => item.kind), ['pr-unreviewed']);
+});
+
+test('wrapped flow schedules are read and app-restricted required checks need that app', async () => {
+  assert.deepEqual(scheduleFromYaml('on:\n  schedule: [\n    {cron: "41 7 * * 1-5"}\n  ]\n'), ['41 7 * * 1-5']);
+  const candidate = pull(415, 'squad/app-check', { created_at: iso(120) });
+  candidate.head.sha = '415'.padStart(40, '0');
+  const rules = [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'completeness / PR completeness', integration_id: 15368 }] } }];
+  const digestFor = appId => buildWatchdogDigest(fakeWatchdog({ workflows: [], issues: [{ ...candidate, pull_request: {} }], pulls: [candidate], rules,
+    checks: new Map([[candidate.head.sha, [{ name: 'completeness / PR completeness', app: { id: appId }, status: 'completed', conclusion: 'success' }]]]) }).github, NOW);
+  assert.deepEqual((await digestFor(95686)).findings, [], 'another app cannot satisfy the rule');
+  assert.deepEqual((await digestFor(15368)).findings.map(item => item.kind), ['pr-unreviewed']);
 });

@@ -110,7 +110,8 @@ cat /tmp/gh-aw/ci-coach/summary.json
 jq . /tmp/gh-aw/ci-coach/summary.json
 ```
 
-Explain only observed p50/p90/max wall, queue and successful-job duration,
+Explain only observed p50/p90/max wall, run dispatch delay (not runner queueing)
+and successful-job duration,
 runner-minutes, shard imbalance, refresh evidence, and the counts of runs whose
 latest attempt is a rerun or failed. Never convert runner-minutes to dollars. Cite the newest complete
 successful run whenever recommending refresh or rebalancing. Provide at most

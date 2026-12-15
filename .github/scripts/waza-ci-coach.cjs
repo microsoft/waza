@@ -105,7 +105,7 @@ function shardGroups(measurements) {
       const match = /^(.*?)(?:\s+|-|\/)shard\s+(\d+)$/i.exec(job.key ?? job.name);
       if (!match) continue;
       const prefix = match[1].trim();
-      if (!groups.has(prefix)) groups.set(prefix, { shards: new Map(), ratios: [] });
+      if (!groups.has(prefix)) groups.set(prefix, { shards: new Map(), layouts: new Map(), newest: null });
       const values = groups.get(prefix).shards.get(match[2]) ?? [];
       values.push(job.minutes);
       groups.get(prefix).shards.set(match[2], values);
@@ -114,10 +114,15 @@ function shardGroups(measurements) {
     // Compare shards within the same run so a shard-count change across runs cannot fake an imbalance.
     for (const [prefix, minutes] of perRun) {
       const min = Math.min(...minutes);
-      if (minutes.length >= 2 && min > 0) groups.get(prefix).ratios.push(Math.max(...minutes) / min);
+      if (minutes.length < 2 || min <= 0) continue;
+      // Ratios are pooled only across runs with the same shard count, judged on the newest layout.
+      const group = groups.get(prefix);
+      group.newest ??= minutes.length;
+      group.layouts.set(minutes.length, [...(group.layouts.get(minutes.length) ?? []), Math.max(...minutes) / min]);
     }
   }
-  return [...groups.entries()].map(([prefix, { shards, ratios }]) => {
+  return [...groups.entries()].map(([prefix, { shards, layouts, newest }]) => {
+    const ratios = newest === null ? [] : layouts.get(newest);
     const items = [...shards.entries()].sort((a, b) => Number(a[0]) - Number(b[0]))
       .map(([shard, values]) => ({ shard: Number(shard), stats: statistics(values) }));
     const imbalance = percentile(ratios, 0.5);
@@ -189,7 +194,7 @@ function renderDigest(digest, recommendations) {
     `Failures are counted only. CI failure diagnosis belongs to CI Doctor.`,
     '',
     `- Wall minutes: p50 ${digest.wall_minutes.p50}, p90 ${digest.wall_minutes.p90}, max ${digest.wall_minutes.max}`,
-    `- Queue minutes: p50 ${digest.queue_minutes.p50}, p90 ${digest.queue_minutes.p90}, max ${digest.queue_minutes.max}`,
+    `- Run dispatch delay minutes (run created to started; runner queueing is per job): p50 ${digest.queue_minutes.p50}, p90 ${digest.queue_minutes.p90}, max ${digest.queue_minutes.max}`,
     `- Runner minutes: p50 ${digest.runner_minutes.p50}, p90 ${digest.runner_minutes.p90}, max ${digest.runner_minutes.max}`,
     '',
     '| Job | n | p50 min | p90 min | max min |',

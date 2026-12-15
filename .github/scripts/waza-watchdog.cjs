@@ -135,9 +135,12 @@ function scheduleFromYaml(text) {
   if (start < 0) return null;
   const inline = key.exec(lines[start])[1].replace(/\s#.*$/, '').trim();
   if (inline.startsWith('[')) {
-    // A one-line flow sequence: [{cron: "..."}, ...].
-    if (/["']?timezone["']?\s*:/.test(inline)) return null;
-    const crons = [...inline.matchAll(/["']?cron["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^,}\]]+))/g)]
+    // A flow sequence, possibly wrapped across lines: [{cron: "..."}, ...].
+    let flow = inline;
+    for (let next = start + 1; !flow.includes(']') && next < lines.length; next += 1) flow += ` ${lines[next].replace(/\s#.*$/, '').trim()}`;
+    if (!flow.includes(']')) return null;
+    if (/["']?timezone["']?\s*:/.test(flow)) return null;
+    const crons = [...flow.matchAll(/["']?cron["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^,}\]]+))/g)]
       .map(match => (match[1] ?? match[2] ?? match[3]).trim());
     return crons.length ? crons : null;
   }
@@ -306,7 +309,8 @@ async function requiredContexts(github, budget) {
     const { data } = await request(github, budget, 'GET /repos/{owner}/{repo}/rules/branches/{branch}', { ...REPO, branch: 'main' });
     if (!Array.isArray(data)) throw new Error('Unexpected branch rules response.');
     return [...new Set(data.filter(rule => rule.type === 'required_status_checks')
-      .flatMap(rule => rule.parameters?.required_status_checks ?? []).map(check => check.context).filter(Boolean))];
+      .flatMap(rule => rule.parameters?.required_status_checks ?? []).filter(check => check.context)
+      .map(check => JSON.stringify([check.context, check.integration_id ?? null])))].map(key => JSON.parse(key));
   } catch (error) {
     if (error.status === 404) return [];
     throw error;
@@ -348,7 +352,7 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
   const findings = [];
   const workflows = await workflowInventory(github, budget);
   const runCutoff = new Date(now.getTime() - 80 * HOURS);
-  const scheduleCutoffRuns = new Map();
+  const latestSchedules = new Map();
   for (const workflow of workflows) {
     if (workflow.missing && workflow.state === 'active') {
       findings.push(finding('workflow-orphan', `orphan:${workflow.path}`, link(`tree/main`), link(`actions/workflows`), 0,
@@ -364,9 +368,7 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
     const runs = await runsForWorkflow(github, budget, workflow, runCutoff);
     const recentRuns = runs.filter(run => Date.parse(run.created_at) >= runCutoff.getTime());
     const latestSchedule = workflow.cron ? await latestScheduledRun(github, budget, workflow) : null;
-    const scheduleRuns = [...runs];
-    if (latestSchedule && !scheduleRuns.some(run => run.id === latestSchedule.id)) scheduleRuns.push(latestSchedule);
-    scheduleCutoffRuns.set(workflow.path, scheduleRuns);
+    if (workflow.cron) latestSchedules.set(workflow.path, latestSchedule);
     // Comment-triggered workflows create many if-skipped runs; they cannot hold an incident, so no job read.
     for (const run of recentRuns.filter(item => item.conclusion !== 'skipped')) {
       const jobs = await jobsForAttempt(github, budget, run);
@@ -449,10 +451,10 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
       if (checksPassed) {
         const statuses = await commitStatuses(github, budget, sha);
         required ??= await requiredContexts(github, budget);
-        const passedContexts = new Set([...checks.map(check => check.name),
-          ...statuses.filter(status => status.state === 'success').map(status => status.context)]);
-        allPassed = statuses.every(status => status.state === 'success') &&
-          required.every(context => passedContexts.has(context));
+        // A rule restricted to an app (integration_id) is satisfied only by that app's check.
+        const satisfied = ([context, app]) => checks.some(check => check.name === context && (app === null || check.app?.id === app)) ||
+          (app === null && statuses.some(status => status.context === context && status.state === 'success'));
+        allPassed = statuses.every(status => status.state === 'success') && required.every(satisfied);
       }
       const reviews = await reviewsFor(github, budget, pull.number);
       // Only a resolved, mergeable state can be waiting on review alone; behind, dirty and the asynchronous
@@ -521,10 +523,9 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
     workflow_path: WORKFLOW_PATH, snapshot_sha256: sha256(fingerprints.slice().sort().join('\n')),
     workflows_monitored: workflows.length, request_count: budget.used, findings: active,
     truncation, old_branches: oldBranches, idle_copilot_branches: idleCopilotBranches,
-    schedule_runs: Object.fromEntries([...scheduleCutoffRuns].map(([workflow, runs]) => [workflow, runs.map(run => ({
-      id: run.id, event: run.event, status: run.status, conclusion: run.conclusion,
-      created_at: run.created_at, run_attempt: run.run_attempt,
-    }))])),
+    // Only the schedule evidence a finding can use; unscheduled workflows contribute nothing.
+    latest_schedule: Object.fromEntries([...latestSchedules].map(([workflow, run]) => [workflow,
+      run ? { id: run.id, created_at: run.created_at, conclusion: run.conclusion } : null])),
   };
 }
 
