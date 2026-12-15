@@ -66,7 +66,8 @@ func approvalSubmitters(files map[string]string) []string {
 }
 
 type independentReviewWorkflow struct {
-	Jobs map[string]struct {
+	Permissions map[string]string `yaml:"permissions"`
+	Jobs        map[string]struct {
 		Permissions map[string]string `yaml:"permissions"`
 		Steps       []struct {
 			If   string            `yaml:"if"`
@@ -77,16 +78,17 @@ type independentReviewWorkflow struct {
 	} `yaml:"jobs"`
 }
 
-// readOnlyAgentViolation reports any write permission other than copilot-requests.
+// readOnlyAgentViolation reports any write permission other than copilot-requests
+// and id-token (OIDC), neither of which can write to the repository or review PRs.
 func readOnlyAgentViolation(permissions map[string]string) error {
 	if len(permissions) == 0 {
 		return fmt.Errorf("agent job must declare explicit permissions")
 	}
 	for scope, level := range permissions {
-		if level == "read" || level == "none" || (scope == "copilot-requests" && level == "write") {
+		if level == "read" || level == "none" || ((scope == "copilot-requests" || scope == "id-token") && level == "write") {
 			continue
 		}
-		return fmt.Errorf("agent job must be read-only, found %s: %s", scope, level)
+		return fmt.Errorf("job must not write to the repository, found %s: %s", scope, level)
 	}
 	return nil
 }
@@ -96,42 +98,118 @@ func validateIndependentReviewLock(source []byte, model string) error {
 	if err := yaml.Unmarshal(source, &workflow); err != nil {
 		return err
 	}
-	for _, name := range []string{"agent", "detection"} {
-		job, ok := workflow.Jobs[name]
-		if !ok {
+	for _, name := range []string{"agent", "detection", "submit_independent_review"} {
+		if _, ok := workflow.Jobs[name]; !ok {
 			return fmt.Errorf("missing %s job", name)
+		}
+	}
+	// The approver workflow holds the only write identity; no job here may write.
+	// Jobs without a declaration inherit the empty top-level permissions.
+	if workflow.Permissions == nil || len(workflow.Permissions) != 0 {
+		return fmt.Errorf("top-level permissions must be {}, got %v", workflow.Permissions)
+	}
+	for name, job := range workflow.Jobs {
+		if job.Permissions == nil && name != "agent" {
+			continue
 		}
 		if err := readOnlyAgentViolation(job.Permissions); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	submit, ok := workflow.Jobs["submit_independent_review"]
-	if !ok {
-		return fmt.Errorf("missing submit_independent_review job")
-	}
-	want := map[string]string{"contents": "read", "pull-requests": "write"}
-	if fmt.Sprint(submit.Permissions) != fmt.Sprint(want) {
-		return fmt.Errorf("submit job permissions = %v, want %v", submit.Permissions, want)
-	}
-	var gated, checkout bool
-	for _, step := range submit.Steps {
-		if strings.HasPrefix(step.Uses, "actions/checkout@") {
-			checkout = step.With["ref"] == "${{ github.event.pull_request.base.sha }}" && step.With["persist-credentials"] == "false"
+	var uploads bool
+	for _, step := range workflow.Jobs["submit_independent_review"].Steps {
+		if strings.HasPrefix(step.Uses, "actions/github-script@") || strings.HasPrefix(step.Uses, "actions/checkout@") {
+			return fmt.Errorf("submit job must only upload the verdict, found %s", step.Uses)
 		}
-		if strings.HasPrefix(step.Uses, "actions/github-script@") {
-			gated = step.If == "needs.detection.outputs.detection_success == 'true'" &&
-				step.Env["WAZA_REVIEWER_MODEL"] == model &&
-				strings.Contains(step.With["script"], "require('./.github/scripts/independent-review-gate.cjs')")
+		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
+			uploads = step.If == "needs.detection.outputs.detection_success == 'true'" && step.With["name"] == "independent-review-verdict"
 		}
 	}
-	if !checkout {
-		return fmt.Errorf("submit job must check out the base SHA without persisted credentials")
-	}
-	if !gated {
-		return fmt.Errorf("submit job must run the gate only after successful detection with reviewer model %s", model)
+	if !uploads {
+		return fmt.Errorf("submit job must upload independent-review-verdict only after successful detection")
 	}
 	if !strings.Contains(string(source), "COPILOT_MODEL: "+model+"\n") {
 		return fmt.Errorf("agent model must be pinned to %s", model)
+	}
+	return nil
+}
+
+type approverWorkflow struct {
+	On struct {
+		WorkflowRun struct {
+			Workflows []string `yaml:"workflows"`
+			Types     []string `yaml:"types"`
+		} `yaml:"workflow_run"`
+	} `yaml:"on"`
+	Permissions map[string]string `yaml:"permissions"`
+	Jobs        map[string]struct {
+		Environment string            `yaml:"environment"`
+		Permissions map[string]string `yaml:"permissions"`
+		Steps       []struct {
+			ID   string            `yaml:"id"`
+			Uses string            `yaml:"uses"`
+			With map[string]string `yaml:"with"`
+			Env  map[string]string `yaml:"env"`
+		} `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+
+// validateApproverWorkflow checks that the approval identity is reachable only
+// from the default branch and only after the review run is verified.
+func validateApproverWorkflow(source []byte) error {
+	var triggers struct {
+		On map[string]any `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(source, &triggers); err != nil {
+		return err
+	}
+	if len(triggers.On) != 1 || triggers.On["workflow_run"] == nil {
+		return fmt.Errorf("approver must trigger only on workflow_run, got %v", triggers.On)
+	}
+	var workflow approverWorkflow
+	if err := yaml.Unmarshal(source, &workflow); err != nil {
+		return err
+	}
+	wantRuns := []string{"Independent Review (GPT)", "Independent Review (MAI)"}
+	if fmt.Sprint(workflow.On.WorkflowRun.Workflows) != fmt.Sprint(wantRuns) || fmt.Sprint(workflow.On.WorkflowRun.Types) != "[completed]" {
+		return fmt.Errorf("approver must follow completed runs of %v", wantRuns)
+	}
+	if fmt.Sprint(workflow.Permissions) != fmt.Sprint(map[string]string{"actions": "read", "contents": "read"}) {
+		return fmt.Errorf("approver GITHUB_TOKEN must be actions/contents read, got %v", workflow.Permissions)
+	}
+	job, ok := workflow.Jobs["approve"]
+	if len(workflow.Jobs) != 1 || !ok || job.Environment != "independent-review" || job.Permissions != nil {
+		return fmt.Errorf("approver must be one approve job in the independent-review environment without job permissions")
+	}
+	order := map[string]int{}
+	for index, step := range job.Steps {
+		switch {
+		case strings.HasPrefix(step.Uses, "actions/checkout@"):
+			if step.With["ref"] != "${{ github.sha }}" || step.With["persist-credentials"] != "false" {
+				return fmt.Errorf("approver must check out the default-branch SHA without persisted credentials")
+			}
+			order["checkout"] = index + 1
+		case step.ID == "verify" && strings.Contains(step.With["script"], "verifyReviewRun("):
+			order["verify"] = index + 1
+		case strings.HasPrefix(step.Uses, "actions/download-artifact@"):
+			order["download"] = index + 1
+		case strings.HasPrefix(step.Uses, "actions/create-github-app-token@"):
+			if step.With["permission-pull-requests"] != "write" || step.With["private-key"] != "${{ secrets.INDEPENDENT_REVIEW_APP_PRIVATE_KEY }}" {
+				return fmt.Errorf("app token must use the environment key with pull-requests: write")
+			}
+			order["token"] = index + 1
+		case strings.Contains(step.With["script"], "require('./.github/scripts/independent-review-gate.cjs')") && strings.Contains(step.With["script"], "run(github"):
+			if step.Env["WAZA_BASE_REF"] != "${{ github.event.repository.default_branch }}" || step.Env["WAZA_RUN_HEAD_SHA"] != "${{ steps.verify.outputs.head-sha }}" {
+				return fmt.Errorf("gate must be bound to the default branch and the verified run head")
+			}
+			order["gate"] = index + 1
+		}
+	}
+	sequence := []string{"checkout", "verify", "download", "token", "gate"}
+	for i, name := range sequence {
+		if order[name] == 0 || (i > 0 && order[name] < order[sequence[i-1]]) {
+			return fmt.Errorf("approver steps must run in order %v, got %v", sequence, order)
+		}
 	}
 	return nil
 }
@@ -226,5 +304,36 @@ func TestIndependentReviewLockContracts(t *testing.T) {
 	}
 	if err := readOnlyAgentViolation(map[string]string{"contents": "write", "copilot-requests": "write"}); err == nil {
 		t.Error("contents: write must be rejected for the agent job")
+	}
+}
+
+func TestIndependentReviewApproverContract(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "workflows", "independent-review-approve.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := strings.ReplaceAll(string(data), "\r\n", "\n")
+	if err := validateApproverWorkflow([]byte(source)); err != nil {
+		t.Fatal(err)
+	}
+	verify := "      - id: verify\n"
+	token := "      - id: app-token\n"
+	for _, mutation := range []struct{ name, old, new string }{
+		{"pull_request_target trigger", "on:\n", "on:\n  pull_request_target:\n"},
+		{"PR head checkout", "ref: ${{ github.sha }}", "ref: ${{ github.event.workflow_run.head_sha }}"},
+		{"no environment", "    environment: independent-review\n", ""},
+		{"write GITHUB_TOKEN", "  contents: read\n\nconcurrency", "  contents: read\n  pull-requests: write\n\nconcurrency"},
+		{"unverified run", "verifyReviewRun(", "Promise.resolve("},
+		{"extra followed workflow", "workflows: [Independent Review (GPT), Independent Review (MAI)]", "workflows: [Independent Review (GPT), Independent Review (MAI), CI]"},
+		{"verify step not identified", verify, token},
+		{"unbound base", "          WAZA_BASE_REF: ${{ github.event.repository.default_branch }}\n", ""},
+	} {
+		mutated := strings.Replace(source, mutation.old, mutation.new, 1)
+		if mutated == source {
+			t.Fatalf("mutation %q did not change the workflow", mutation.name)
+		}
+		if err := validateApproverWorkflow([]byte(mutated)); err == nil {
+			t.Errorf("mutation %q was accepted", mutation.name)
+		}
 	}
 }

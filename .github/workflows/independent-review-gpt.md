@@ -68,32 +68,31 @@ safe-outputs:
     report-as-issue: false
   jobs:
     submit-independent-review:
-      description: Submit the independent review verdict; a deterministic gate re-reads the live PR and decides APPROVE, REQUEST_CHANGES or COMMENT
+      description: Submit the independent review verdict; the base-defined approver re-reads the live PR and decides APPROVE, REQUEST_CHANGES or COMMENT
       runs-on: ubuntu-latest
+      # Read-only: the approver (independent-review-approve.yml) holds the only write identity.
       permissions:
         contents: read
-        pull-requests: write
       inputs:
         verdict:
           description: JSON object with pr, head_sha, reviewer_model, author_model, verdict and findings
           required: true
           type: string
       steps:
-        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        - name: Stage verdict
+          if: needs.detection.outputs.detection_success == 'true'
+          timeout-minutes: 1
+          run: |
+            mkdir -p "$RUNNER_TEMP/independent-review"
+            cp "$GH_AW_AGENT_OUTPUT" "$RUNNER_TEMP/independent-review/agent_output.json"
+        - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          if: needs.detection.outputs.detection_success == 'true'
           timeout-minutes: 3
           with:
-            # Run the gate from the base commit, never the PR's own (possibly modified) copy.
-            ref: ${{ github.event.pull_request.base.sha }}
-            persist-credentials: false
-        - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-          if: needs.detection.outputs.detection_success == 'true'
-          timeout-minutes: 5
-          env:
-            WAZA_REVIEWER_MODEL: gpt-6.1-sol
-          with:
-            script: |
-              const { run } = require('./.github/scripts/independent-review-gate.cjs');
-              await core.summary.addRaw(await run(github, context)).write();
+            name: independent-review-verdict
+            path: ${{ runner.temp }}/independent-review/agent_output.json
+            if-no-files-found: error
+            retention-days: 7
 ---
 
 # Independent review (GPT)
