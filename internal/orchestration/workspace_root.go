@@ -23,15 +23,12 @@ func ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolving fixture directory: %w", err)
 	}
-	rel, err := filepath.Rel(canonicalFixture, canonicalRoot)
+	differentVolumes, err := validateWorkspaceRootLexicalOverlap(canonicalRoot, canonicalFixture, workspaceRoot, fixtureDir)
 	if err != nil {
-		if !strings.EqualFold(filepath.VolumeName(canonicalFixture), filepath.VolumeName(canonicalRoot)) {
-			return nil
-		}
-		return fmt.Errorf("comparing workspace root %q with fixture directory %q: %w", workspaceRoot, fixtureDir, err)
+		return err
 	}
-	if rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("workspace root %q cannot be inside fixture directory %q", workspaceRoot, fixtureDir)
+	if differentVolumes {
+		return nil
 	}
 	overlaps, err := existingAncestorHasIdentity(canonicalRoot, canonicalFixture)
 	if err != nil {
@@ -48,6 +45,29 @@ func ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir string) error {
 		return fmt.Errorf("fixture directory %q cannot be inside workspace root %q", fixtureDir, workspaceRoot)
 	}
 	return nil
+}
+
+// validateWorkspaceRootLexicalOverlap rejects paths placed under each other
+// before either directory must exist. Different volumes cannot overlap.
+func validateWorkspaceRootLexicalOverlap(canonicalRoot, canonicalFixture, workspaceRoot, fixtureDir string) (bool, error) {
+	rel, err := filepath.Rel(canonicalFixture, canonicalRoot)
+	if err != nil {
+		if !strings.EqualFold(filepath.VolumeName(canonicalFixture), filepath.VolumeName(canonicalRoot)) {
+			return true, nil
+		}
+		return false, fmt.Errorf("comparing workspace root %q with fixture directory %q: %w", workspaceRoot, fixtureDir, err)
+	}
+	if rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false, fmt.Errorf("workspace root %q cannot be inside fixture directory %q", workspaceRoot, fixtureDir)
+	}
+	revRel, err := filepath.Rel(canonicalRoot, canonicalFixture)
+	if err != nil {
+		return false, fmt.Errorf("comparing fixture directory %q with workspace root %q: %w", fixtureDir, workspaceRoot, err)
+	}
+	if revRel == "." || revRel != ".." && !strings.HasPrefix(revRel, ".."+string(filepath.Separator)) {
+		return false, fmt.Errorf("fixture directory %q cannot be inside workspace root %q", fixtureDir, workspaceRoot)
+	}
+	return false, nil
 }
 
 // existingAncestorHasIdentity compares an existing path with every existing

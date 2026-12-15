@@ -44,6 +44,16 @@ func TestValidateTaskWorkspacePlacementRejectsMissingFixtureOverlap(t *testing.T
 	require.ErrorContains(t, err, "cannot be inside fixture directory")
 }
 
+func TestValidateWorkspaceRootOverlapRejectsMissingFixtureInsideRoot(t *testing.T) {
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	fixtureDir := filepath.Join(workspaceRoot, "fixtures")
+
+	err := ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir)
+	require.ErrorContains(t, err, "fixture directory")
+	require.ErrorContains(t, err, "cannot be inside workspace root")
+}
+
 func TestValidateWorkspaceRootOverlapRejectsCaseVariantAncestor(t *testing.T) {
 	dir := t.TempDir()
 	shared := filepath.Join(dir, "shared")

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/cache"
@@ -188,6 +189,114 @@ func TestTaskCacheKey_CustomWorkspaceRootFingerprintsAncestorInstructions(t *tes
 	require.False(t, cached)
 	_, cached = runnerB.runTest(t.Context(), task, 1, 1)
 	require.False(t, cached, "different effective ancestor instructions must not share a cache entry")
+}
+
+func TestTaskCacheKey_CustomWorkspaceRootFingerprintsSettingsInstructionDirectories(t *testing.T) {
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	specDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"),
+		`{"instructionDirectories":["vendor/rules"]}`)
+	policy := filepath.Join(root, "vendor", "rules", "policy.instructions.md")
+	writeAncestorInstructionFile(t, root, filepath.Join("vendor", "rules", "policy.instructions.md"), "policy v1")
+
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+	runner := NewEvalRunner(config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(specDir),
+		config.WithFixtureDir(specDir),
+		config.WithWorkspaceRoot(workspaceRoot),
+	), execution.NewMockEngine("mock"))
+
+	inputs, err := runner.consumedCacheInputs(task)
+	require.NoError(t, err)
+	require.Contains(t, settingsInstructionContents(inputs.Files), "policy v1")
+	originalKey, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(policy, []byte("policy v2"), 0o644))
+	editedInputs, err := runner.consumedCacheInputs(task)
+	require.NoError(t, err)
+	require.Contains(t, settingsInstructionContents(editedInputs.Files), "policy v2")
+	editedKey, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NotEqual(t, originalKey, editedKey)
+}
+
+func TestWorkspaceRootAncestorSettingsInstructionsHonorLocalOverride(t *testing.T) {
+	tests := []struct {
+		name     string
+		local    string
+		included bool
+	}{
+		{
+			name:     "empty list clears checked-in directories",
+			local:    `{"instructionDirectories":[]}`,
+			included: false,
+		},
+		{
+			name:     "omitted key inherits checked-in directories",
+			local:    `{"editor":"vscode"}`,
+			included: true,
+		},
+		{
+			name:     "wrong-case key inherits checked-in directories",
+			local:    `{"InstructionDirectories":[]}`,
+			included: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceRoot := filepath.Join(root, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"),
+				`{"instructionDirectories":["vendor/rules"]}`)
+			writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.local.json"), tc.local)
+			writeAncestorInstructionFile(t, root, filepath.Join("vendor", "rules", "policy.instructions.md"), "policy")
+
+			files, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+			require.NoError(t, err)
+			require.Equal(t, tc.included, len(settingsInstructionContents(files)) > 0)
+		})
+	}
+}
+
+func TestWorkspaceAncestorSettingsInstructionsIgnoreEscapingDirectory(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "checkout")
+	workspaceRoot := filepath.Join(root, "workspaces")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"),
+		`{"instructionDirectories":["../outside"]}`)
+	writeAncestorInstructionFile(t, parent, filepath.Join("outside", "secret.instructions.md"), "outside policy")
+
+	files, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+	require.NoError(t, err)
+	require.Empty(t, settingsInstructionContents(files))
+}
+
+func writeAncestorInstructionFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	path := filepath.Join(root, rel)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+}
+
+func settingsInstructionContents(files []cache.ConsumedFile) []string {
+	var contents []string
+	for _, file := range files {
+		if strings.Contains(file.Path, "/settings-instruction-dir-") {
+			contents = append(contents, string(file.Content))
+		}
+	}
+	return contents
 }
 
 func TestTaskCacheKey_CustomWorkspaceRootIgnoresEmptyAncestorDepth(t *testing.T) {

@@ -168,6 +168,48 @@ func TestHarnessRejectsWorkspaceAncestorInstructionDrift(t *testing.T) {
 	}
 }
 
+func TestHarnessRejectsSettingsInstructionDirectoryDrift(t *testing.T) {
+	parent := t.TempDir()
+	suite := filepath.Join(parent, "suite")
+	require.NoError(t, os.CopyFS(suite, os.DirFS(exampleDir)))
+	workspaceRoot := filepath.Join(parent, "workspaces")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	settingsPath := filepath.Join(parent, ".github", "copilot", "settings.json")
+	policyPath := filepath.Join(parent, "vendor", "rules", "policy.instructions.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(policyPath), 0o755))
+	require.NoError(t, os.WriteFile(settingsPath, []byte(`{"instructionDirectories":["vendor/rules"]}`), 0o600))
+	require.NoError(t, os.WriteFile(policyPath, []byte("policy v1"), 0o600))
+
+	pin, err := PinSuite(SuiteOptions{
+		SpecPath:          filepath.Join(suite, "eval.yaml"),
+		WorkspaceRoot:     workspaceRoot,
+		Target:            TargetContextOverlay,
+		OptimizationTags:  []string{"optimization"},
+		QualificationTags: []string{"qualification"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, pin.Verify(nil))
+
+	require.NoError(t, os.WriteFile(policyPath, []byte("policy v2"), 0o600))
+	require.ErrorContains(t, pin.Verify(nil), "workspace ancestor instructions changed")
+
+	factoryCalled := false
+	h := HarnessEvaluator{
+		Pin:           pin,
+		Target:        TargetContextOverlay,
+		WorkspaceRoot: workspaceRoot,
+		OutputDir:     filepath.Join(parent, "out"),
+		EngineFactory: func(models.Config) (execution.AgentEngine, error) {
+			factoryCalled = true
+			return execution.NewMockEngine("mock"), nil
+		},
+	}
+	ev := h.Evaluate(t.Context(), EvaluateRequest{Split: pin.Optimization})
+	require.Equal(t, CategorySuiteChanged, ev.State)
+	require.False(t, factoryCalled)
+}
+
 func TestHarnessRejectsClearedWorkspaceRoot(t *testing.T) {
 	suite := copySuite(t)
 	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
