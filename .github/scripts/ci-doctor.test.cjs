@@ -1906,8 +1906,10 @@ const evaluateSummaryFilter = (filter, value, { requirePopulated = true } = {}) 
     }
     return target[field];
   };
-  const readPath = (target, dotted, where) => dotted.slice(1).split('.')
-    .reduce((current, field) => read(current, field, where), target);
+  const readPath = (target, dotted, where) => {
+    assert.match(dotted ?? '', /^\.[A-Za-z_]/, `expected a .path at ${where}`);
+    return dotted.slice(1).split('.').reduce((current, field) => read(current, field, where), target);
+  };
   const object = (target, scope) => {
     take('{');
     const result = {};
@@ -2119,6 +2121,8 @@ test('prompt evidence summary and field names match the evidence schema', async 
   assert.throws(() => evaluateSummaryFilter('{kind schema}', evidence), /expected , or }/);
   assert.throws(() => evaluateSummaryFilter('{kind, schema', evidence), /expected , or }/);
   assert.throws(() => evaluateSummaryFilter('{kind,', evidence), /expected an object key/);
+  assert.throws(() => evaluateSummaryFilter('{kind: xkind}', evidence), /expected a \.path/);
+  assert.throws(() => evaluateSummaryFilter('{jobs: [xfailed_jobs[]? | {id}]}', evidence), /expected a \.path/);
   assert.deepEqual(
     unproducedFields(EVIDENCE_SUMMARY_JQ.replace('{id, name, log_evidence_complete,', '{id, nam, log_evidence_complete,')),
     ['failed_jobs[].nam'],
