@@ -150,7 +150,7 @@ func scannerErrViolations(name string, src []byte) ([]string, error) {
 // error is not consumed, in the allocating function, after its last scanning
 // loop and before the binding is reassigned or the function exits early.
 func uncheckedScanners(body *ast.BlockStmt, binding func(*ast.Ident) types.Object, info *types.Info) []types.Object {
-	uses := &scannerUses{binding: binding, info: info, allocations: map[types.Object][]scoped{}, assignments: map[types.Object][]token.Pos{}, checks: map[types.Object][]scoped{}, scans: map[types.Object][]scanUse{}, failedScans: map[types.Object][]*ast.BlockStmt{}}
+	uses := &scannerUses{binding: binding, info: info, allocations: map[types.Object][]scoped{}, assignments: map[types.Object][]token.Pos{}, checks: map[types.Object][]scoped{}, scans: map[types.Object][]scanUse{}, failedScans: map[types.Object][]*ast.IfStmt{}}
 	ast.Inspect(body, uses.visit)
 	var unchecked []types.Object
 	for scanner, starts := range uses.allocations {
@@ -176,8 +176,8 @@ type scannerUses struct {
 	assignments map[types.Object][]token.Pos
 	checks      map[types.Object][]scoped
 	scans       map[types.Object][]scanUse
-	failedScans map[types.Object][]*ast.BlockStmt // bodies of if !s.Scan() { ... }
-	exits       []scopedNode                      // return statements
+	failedScans map[types.Object][]*ast.IfStmt // if !s.Scan() { ... }
+	exits       []scopedNode                   // return statements
 	stack       []ast.Node
 }
 
@@ -239,8 +239,9 @@ func (u *scannerUses) visit(node ast.Node) bool {
 		u.recordScanners(names, node.Values)
 	case *ast.IfStmt:
 		if scanner := u.negatedScan(node.Cond); scanner != nil {
-			u.failedScans[scanner] = append(u.failedScans[scanner], node.Body)
+			u.failedScans[scanner] = append(u.failedScans[scanner], node)
 		}
+
 	case *ast.ReturnStmt:
 		u.exits = append(u.exits, scopedNode{node, u.scope()})
 	case *ast.CallExpr:
@@ -373,8 +374,8 @@ func (u *scannerUses) enclosingLoops() []ast.Node {
 // last scanning loop, with no return between them and none after a failed
 // Scan() that precedes a check in the same branch.
 func (u *scannerUses) checked(scanner types.Object, start scoped, end token.Pos) bool {
-	last := u.lastScan(scanner, start.pos, end)
 	checks := u.checksIn(scanner, start, end)
+	last := u.lastScan(scanner, start.pos, end, checks)
 	first := token.NoPos
 	for _, check := range checks {
 		if check > last && (first == token.NoPos || check < first) {
@@ -385,21 +386,40 @@ func (u *scannerUses) checked(scanner types.Object, start scoped, end token.Pos)
 		return false
 	}
 	for _, failed := range u.failedScans[scanner] {
-		if failed.Pos() > start.pos && failed.Pos() < end && u.exitBefore(start.scope, failed.Pos(), failed.End(), checks) {
+		if body := failed.Body; body.Pos() > start.pos && body.Pos() < end && u.exitBefore(start.scope, body.Pos(), body.End(), checks) {
 			return false
 		}
 	}
 	return true
 }
 
-func (u *scannerUses) lastScan(scanner types.Object, start, end token.Pos) token.Pos {
+// lastScan returns the end of the last scanning loop. A Scan() whose failed
+// branch itself checks Err() ends at that call: every terminating read is
+// checked there, so the loop need not be followed by another check.
+func (u *scannerUses) lastScan(scanner types.Object, start, end token.Pos, checks []token.Pos) token.Pos {
 	last := start
 	for _, scan := range u.scans[scanner] {
-		if scan.pos > start && scan.pos < end {
+		if scan.pos <= start || scan.pos >= end {
+			continue
+		}
+		if u.checkedOnFailure(scanner, scan.pos, checks) {
+			last = max(last, scan.pos)
+		} else {
 			last = max(last, scan.endAfter(start))
 		}
 	}
 	return last
+}
+
+// checkedOnFailure reports whether the Scan() at pos is the condition of an
+// if !s.Scan() whose body contains a consumed Err() check.
+func (u *scannerUses) checkedOnFailure(scanner types.Object, pos token.Pos, checks []token.Pos) bool {
+	return slices.ContainsFunc(u.failedScans[scanner], func(failed *ast.IfStmt) bool {
+		inCond := failed.Cond.Pos() <= pos && pos < failed.Cond.End()
+		return inCond && slices.ContainsFunc(checks, func(check token.Pos) bool {
+			return failed.Body.Pos() < check && check < failed.Body.End()
+		})
+	})
 }
 
 func (u *scannerUses) checksIn(scanner types.Object, start scoped, end token.Pos) []token.Pos {
@@ -515,6 +535,13 @@ func TestReviewRuleScannerControls(t *testing.T) {
 		"package p\nfunc f() { bufio := other; s := bufio.NewScanner(r); for s.Scan() {} }":                                                                                     0,
 		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; _ = s.Err() }":                                                                                        1,
 		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; var _ = s.Err() }":                                                                                    1,
+		"package p\nfunc f() error { s := bufio.NewScanner(r); for { if !s.Scan() { return s.Err() }; use(s.Text()) } }":                                                        0,
+		"package p\nfunc f() error { s := bufio.NewScanner(r); for { if !s.Scan() { if err := s.Err(); err != nil { return err }; break } }; return nil }":                      0,
+		"package p\nfunc f() error { s := bufio.NewScanner(r); for i := 0; i < n; i++ { if !s.Scan() { return s.Err() } }; return nil }":                                        0,
+		"package p\nfunc f() error { s := bufio.NewScanner(r); for { if !s.Scan() { return nil } } }":                                                                           1,
+		"package p\nfunc f() error { s := bufio.NewScanner(r); for { if !s.Scan() { return s.Err() } }; for s.Scan() {}; return nil }":                                          1,
+		"package p\nfunc f() (string, error) { s := bufio.NewScanner(r); if s.Scan() { return s.Text(), nil }; return \"\", s.Err() }":                                          1,
+		"package p\nfunc f() (string, error) { s := bufio.NewScanner(r); if s.Scan() { use(s.Text()) }; return \"\", nil }":                                                     1,
 		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; _ = (s.Err()) }":                                                                                      1,
 		"package p\nfunc f() error { s := bufio.NewScanner(r); for s.Scan() {}; return (s.Err()) }":                                                                             0,
 		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; s.Err() }":                                                                                            1,
