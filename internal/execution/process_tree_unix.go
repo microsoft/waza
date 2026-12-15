@@ -17,8 +17,15 @@ type unixProcessTree struct {
 	pid int
 }
 
-// startOwnedProcessTree starts cmd in its own process group so termination
-// kills the adapter and any descendants it spawned.
+// startOwnedProcessTree starts cmd in its own Unix process group (Setpgid: true)
+// so termination signals the adapter and all descendants that remain in that
+// process group.
+//
+// Platform guarantee: on Unix, Waza terminates the owned process group (-pid)
+// before reaping the leader; adapters must not detach child processes into new
+// sessions or process groups (for example via setsid(2)), as detached
+// descendants outside the process group cannot be contained by PGID signaling.
+// On Windows, the adapter runs inside a Job Object with KILL_ON_JOB_CLOSE.
 func startOwnedProcessTree(cmd *exec.Cmd) (ownedProcessTree, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}

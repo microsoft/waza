@@ -306,6 +306,23 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"finalOutput": "bad-usage",
 			"usage":       map[string]any{"inputTokens": -5, "outputTokens": 10, "turns": 1},
 		},
+		"usage-null-field": map[string]any{
+			"finalOutput": "null-usage",
+			"usage":       map[string]any{"inputTokens": nil, "outputTokens": 3, "turns": 1},
+		},
+		"usage-null-obj": map[string]any{
+			"finalOutput": "null-usage-obj",
+			"usage":       nil,
+		},
+		"completion-only-with-toolcalls": map[string]any{
+			"finalOutput": "done",
+			"events": []map[string]any{
+				{"kind": "tool_execution_complete", "toolCallId": "c1", "success": true, "result": "ok"},
+			},
+			"toolCalls": []map[string]any{
+				{"name": "bash", "success": true},
+			},
+		},
 		"colliding-tool-ids": map[string]any{
 			"finalOutput": "no collision",
 			"events": []map[string]any{
@@ -672,11 +689,15 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.False(t, errResp.ExecutionSucceeded)
 	require.Equal(t, "adapter failed", errResp.ErrorMsg)
 
-	// Unsupported usage fields (e.g. costUsd) and negative counters are rejected explicitly.
+	// Unsupported usage fields (e.g. costUsd), negative counters, and explicit JSON nulls are rejected.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "usage-with-cost-usd"})
 	require.ErrorContains(t, err, "unknown field \"costUsd\"")
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "usage-negative"})
 	require.ErrorContains(t, err, "must not be negative")
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "usage-null-field"})
+	require.ErrorContains(t, err, `field "inputTokens" must be an integer, not null`)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "usage-null-obj"})
+	require.ErrorContains(t, err, `field "usage" must be an object, not null`)
 
 	// Adapter-supplied proc-tc-1 never collides with generated IDs; duplicate start IDs fail closed.
 	freshEng := newHelperProcessEngine(nil, nil)
@@ -787,6 +808,10 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.Equal(t, 9, unmatchedResp.Usage.InputTokens)
 
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "orphan-explicit-complete"})
+	require.ErrorContains(t, err, "unmatched tool_execution_complete")
+
+	// Completion-only tool events paired with aggregate toolCalls must fail closed.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "completion-only-with-toolcalls"})
 	require.ErrorContains(t, err, "unmatched tool_execution_complete")
 
 	// Missing/null result and missing finalOutput are rejected; explicit empty string is valid.
@@ -1084,6 +1109,22 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	dirWS := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dirWS, "existing-dir"), 0o755))
 	require.ErrorContains(t, writeProcessWorkspaceFiles(dirWS, map[string]string{"existing-dir": "data"}, nil), "is not a regular file")
+
+	// Colliding normalized workspace file paths (within one map or across utf8/base64 maps)
+	// are rejected before writing any files.
+	dupWS := t.TempDir()
+	require.ErrorContains(t, writeProcessWorkspaceFiles(dupWS, map[string]string{
+		"report.txt":   "a",
+		"./report.txt": "b",
+		"other.txt":    "c",
+	}, nil), "duplicate workspace file destination")
+	_, statErr := os.Stat(filepath.Join(dupWS, "other.txt"))
+	require.True(t, os.IsNotExist(statErr), "collision must abort before writing any file")
+
+	require.ErrorContains(t, writeProcessWorkspaceFiles(dupWS,
+		map[string]string{"dir/out.bin": "utf8"},
+		map[string]string{"./dir//out.bin": base64.StdEncoding.EncodeToString([]byte("raw"))},
+	), "duplicate workspace file destination")
 	require.NotEmpty(t, bytes.TrimSpace([]byte("ok")))
 }
 

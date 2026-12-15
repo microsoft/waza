@@ -248,6 +248,18 @@ type processUsage struct {
 }
 
 func (u *processUsage) UnmarshalJSON(data []byte) error {
+	if isJSONNull(data) {
+		return fmt.Errorf("invalid usage payload: must be an object, not null")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("invalid usage payload: %w", err)
+	}
+	for k, v := range fields {
+		if isJSONNull(v) {
+			return fmt.Errorf("invalid usage payload: field %q must be an integer, not null", k)
+		}
+	}
 	type wireUsage processUsage
 	var decoded wireUsage
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -304,6 +316,9 @@ func validateExecuteResultRaw(data []byte) error {
 	}
 	if rawSuccess, present := fields["success"]; present && isJSONNull(rawSuccess) {
 		return fmt.Errorf("execute result field \"success\" must be a boolean, not null")
+	}
+	if rawUsage, present := fields["usage"]; present && isJSONNull(rawUsage) {
+		return fmt.Errorf("execute result field \"usage\" must be an object, not null")
 	}
 	for _, key := range []string{"workspaceFiles", "workspaceFilesBase64"} {
 		if rawMap, present := fields[key]; present {
@@ -1293,9 +1308,51 @@ func buildProcessEnv(hostEnv []string, allowlist []string, explicit map[string]s
 
 var processWorkspaceWriteSeq atomic.Int64
 
+type plannedWorkspaceWrite struct {
+	clean string
+	data  []byte
+}
+
+func planProcessWorkspaceWrites(utf8Files map[string]string, b64Files map[string]string) ([]plannedWorkspaceWrite, error) {
+	seen := make(map[string]string, len(utf8Files)+len(b64Files))
+	planned := make([]plannedWorkspaceWrite, 0, len(utf8Files)+len(b64Files))
+	add := func(rel string, data []byte) error {
+		clean, err := validateWorkspaceRelPath(rel)
+		if err != nil {
+			return err
+		}
+		if prev, dup := seen[clean]; dup {
+			return fmt.Errorf("duplicate workspace file destination %q (from %q and %q)", clean, prev, rel)
+		}
+		seen[clean] = rel
+		planned = append(planned, plannedWorkspaceWrite{clean: clean, data: data})
+		return nil
+	}
+	for rel, content := range utf8Files {
+		if err := add(rel, []byte(content)); err != nil {
+			return nil, err
+		}
+	}
+	for rel, encoded := range b64Files {
+		raw, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			return nil, fmt.Errorf("decode base64 for %q: %w", rel, err)
+		}
+		if err := add(rel, raw); err != nil {
+			return nil, err
+		}
+	}
+	sort.Slice(planned, func(i, j int) bool { return planned[i].clean < planned[j].clean })
+	return planned, nil
+}
+
 func writeProcessWorkspaceFiles(workspaceDir string, utf8Files map[string]string, b64Files map[string]string) error {
 	if len(utf8Files) == 0 && len(b64Files) == 0 {
 		return nil
+	}
+	planned, err := planProcessWorkspaceWrites(utf8Files, b64Files)
+	if err != nil {
+		return err
 	}
 	root, err := os.OpenRoot(workspaceDir)
 	if err != nil {
@@ -1303,17 +1360,8 @@ func writeProcessWorkspaceFiles(workspaceDir string, utf8Files map[string]string
 	}
 	defer func() { _ = root.Close() }()
 
-	for rel, content := range utf8Files {
-		if err := writeProcessWorkspaceFile(root, rel, []byte(content)); err != nil {
-			return err
-		}
-	}
-	for rel, encoded := range b64Files {
-		raw, err := base64.StdEncoding.DecodeString(encoded)
-		if err != nil {
-			return fmt.Errorf("decode base64 for %q: %w", rel, err)
-		}
-		if err := writeProcessWorkspaceFile(root, rel, raw); err != nil {
+	for _, item := range planned {
+		if err := writeProcessWorkspaceFile(root, item.clean, item.data); err != nil {
 			return err
 		}
 	}
@@ -1397,6 +1445,9 @@ func resolveProcessToolCalls(sdkEvents []copilot.SessionEvent, explicit []proces
 		return derived, nil
 	}
 	if len(derived) == 0 {
+		if hasProcessToolEvent(sdkEvents) {
+			return nil, fmt.Errorf("process execute result has inconsistent toolCalls (%d) vs tool events (0)", len(converted))
+		}
 		return converted, nil
 	}
 	if len(converted) != len(derived) {
@@ -1409,6 +1460,18 @@ func resolveProcessToolCalls(sdkEvents []copilot.SessionEvent, explicit []proces
 		}
 	}
 	return derived, nil
+}
+
+func hasProcessToolEvent(sdkEvents []copilot.SessionEvent) bool {
+	for _, ev := range sdkEvents {
+		if _, ok := copilotevents.ToolStart(ev); ok {
+			return true
+		}
+		if _, ok := copilotevents.ToolComplete(ev); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func validateUniqueRawToolStartIDs(raw []processEvent) error {
