@@ -36,8 +36,8 @@ function live(overrides = {}) {
   };
 }
 
-function decide({ v = verdict(), l = live(), reviewerModel = gate.GPT_REVIEWER, raw } = {}) {
-  return gate.decide({ raw: raw ?? JSON.stringify(v), triggerPr: 42, reviewerModel, live: l });
+function decide({ v = verdict(), l = live(), reviewerModel = gate.GPT_REVIEWER, raw, runHeadSha } = {}) {
+  return gate.decide({ raw: raw ?? JSON.stringify(v), triggerPr: 42, reviewerModel, live: l, runHeadSha });
 }
 
 test('clean current verdict with resolved threads approves at the reviewed SHA', () => {
@@ -62,6 +62,7 @@ test('LOW findings stay non-blocking and MAI reviewer approves non-MAI authors',
 
 const NEVER_APPROVE = {
   'stale head': { l: live({ headSha: OTHER }) },
+  'verdict head differs from the review run head': { runHeadSha: OTHER },
   'unresolved thread': { l: live({ threadsResolved: false }) },
   'HIGH finding': { v: verdict({ verdict: 'findings', findings: [{ severity: 'HIGH', path: 'x.go', line: 1, summary: 'bug' }] }) },
   'MEDIUM finding': { v: verdict({ verdict: 'findings', findings: [{ severity: 'MEDIUM', path: 'x.go', line: null, summary: 'gap' }] }) },
@@ -219,4 +220,56 @@ test('run never approves with zero or duplicate verdicts, or when staged', async
   }
   const staged = await runWith({ items: [item] }, { pr: LIVE_PR, threadPages: pages, env: { GH_AW_SAFE_OUTPUTS_STAGED: 'true' } });
   assert.deepEqual(staged.calls, []);
+});
+
+const MAIN_SHA = 'c'.repeat(40);
+
+function reviewRun(overrides = {}) {
+  return {
+    path: '.github/workflows/independent-review-gpt.lock.yml',
+    event: 'pull_request',
+    conclusion: 'success',
+    head_sha: HEAD,
+    head_repository: { full_name: 'microsoft/waza' },
+    pull_requests: [{ number: 42, base: { ref: 'main' }, head: { sha: HEAD } }],
+    ...overrides,
+  };
+}
+
+function contentGithub(blobs = {}) {
+  return { rest: { repos: { getContent: async ({ path: file, ref }) => ({ data: { sha: blobs[`${file}@${ref}`] ?? `blob-${file}` } }) } } };
+}
+
+function verify(run, blobs) {
+  return gate.verifyReviewRun(contentGithub(blobs), { owner: 'microsoft', repo: 'waza', run, defaultBranch: 'main', defaultSha: MAIN_SHA });
+}
+
+test('verifyReviewRun accepts a genuine review run and maps the reviewer model', async () => {
+  assert.deepEqual(await verify(reviewRun()), { pr: 42, reviewerModel: gate.GPT_REVIEWER, headSha: HEAD });
+  const mai = await verify(reviewRun({ path: '.github/workflows/independent-review-mai.lock.yml' }));
+  assert.equal(mai.reviewerModel, gate.MAI_REVIEWER);
+});
+
+const FORGED_RUNS = {
+  'look-alike workflow path': reviewRun({ path: '.github/workflows/evil.lock.yml' }),
+  'failed run': reviewRun({ conclusion: 'failure' }),
+  'non-PR event': reviewRun({ event: 'push' }),
+  'fork head': reviewRun({ head_repository: { full_name: 'someone/waza' } }),
+  'no PR': reviewRun({ pull_requests: [] }),
+  'two PRs': reviewRun({ pull_requests: [reviewRun().pull_requests[0], { number: 43, base: { ref: 'main' }, head: { sha: HEAD } }] }),
+  'PR into another branch': reviewRun({ pull_requests: [{ number: 42, base: { ref: 'feature' }, head: { sha: HEAD } }] }),
+  'PR moved past the run head': reviewRun({ pull_requests: [{ number: 42, base: { ref: 'main' }, head: { sha: OTHER } }] }),
+};
+
+for (const [name, run] of Object.entries(FORGED_RUNS)) {
+  test(`verifyReviewRun rejects: ${name}`, async () => {
+    await assert.rejects(verify(run));
+  });
+}
+
+test('verifyReviewRun rejects any review-machinery file that differs from the default branch', async () => {
+  assert.equal(gate.REVIEW_MACHINERY.length, 5);
+  for (const file of gate.REVIEW_MACHINERY) {
+    await assert.rejects(verify(reviewRun(), { [`${file}@${HEAD}`]: 'modified' }), new RegExp(file.replace(/[.]/g, '\\.')));
+  }
 });

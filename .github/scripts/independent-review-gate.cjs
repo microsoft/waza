@@ -17,6 +17,18 @@ const VERDICTS = ['clean', 'findings'];
 const MAX_FINDINGS = 50;
 const VERDICT_KEYS = ['pr', 'head_sha', 'reviewer_model', 'author_model', 'verdict', 'findings'];
 const FINDING_KEYS = ['severity', 'path', 'line', 'summary'];
+// The review workflows' lock files, mapped to their pinned reviewer models.
+const REVIEW_LOCKS = {
+  '.github/workflows/independent-review-gpt.lock.yml': GPT_REVIEWER,
+  '.github/workflows/independent-review-mai.lock.yml': MAI_REVIEWER,
+};
+// Every file a review run executes or imports; each must equal the default branch.
+const REVIEW_MACHINERY = [
+  ...Object.keys(REVIEW_LOCKS),
+  '.github/workflows/independent-review-gpt.md',
+  '.github/workflows/independent-review-mai.md',
+  '.github/workflows/shared/independent-review.md',
+];
 // A PR that changes the review machinery itself must not be approved by it.
 const PROTECTED_PATH = /^\.github\/(?:workflows\/(?:shared\/)?independent-review|scripts\/independent[-_]review)/;
 
@@ -101,7 +113,7 @@ function comment(reason) {
 
 // Pure decision. `live` is re-read state: { number, state, draft, headSha, body,
 // headRepo, threadsResolved, protectedChanges }. `reviewerModel` is the workflow's pinned model.
-function decide({ raw, triggerPr, reviewerModel, live }) {
+function decide({ raw, triggerPr, reviewerModel, live, runHeadSha }) {
   const parsed = parseVerdict(raw);
   if (parsed.error) return comment(`Malformed verdict: ${parsed.error}.`);
   const verdict = parsed.verdict;
@@ -112,6 +124,9 @@ function decide({ raw, triggerPr, reviewerModel, live }) {
   if (live.headRepo !== 'microsoft/waza') return comment('PR head is not in microsoft/waza; fork PRs are not reviewed.');
   if (verdict.head_sha !== live.headSha) {
     return comment(`Verdict reviewed ${verdict.head_sha}, but the PR head is now ${live.headSha}; a new review is required.`);
+  }
+  if (runHeadSha !== undefined && verdict.head_sha !== runHeadSha) {
+    return comment(`Verdict claims ${verdict.head_sha}, but the review run was for ${oneLine(runHeadSha)}.`);
   }
   const authorModel = parseAuthorModel(live.body);
   if (!authorModel) return comment('The PR body must start with an `Author model: <id>` line, so cross-family independence cannot be established.');
@@ -193,6 +208,28 @@ async function dismissPriorApprovals(github, owner, repo, number, login, reason)
   }
 }
 
+// Verifies a completed review run before its verdict may be used: it must come
+// from one of the genuine review workflows, for one same-repository PR into the
+// default branch, with every review-machinery file identical to the default
+// branch at the run's head. Throws on any failure.
+async function verifyReviewRun(github, { owner, repo, run, defaultBranch, defaultSha }) {
+  const reviewerModel = REVIEW_LOCKS[run?.path];
+  if (!reviewerModel) throw new Error(`Run path ${run?.path} is not an independent-review workflow.`);
+  if (run.event !== 'pull_request' || run.conclusion !== 'success') throw new Error('Run is not a successful pull_request review.');
+  if (run.head_repository?.full_name !== `${owner}/${repo}`) throw new Error('Run head is not in this repository.');
+  if (typeof run.head_sha !== 'string' || !SHA.test(run.head_sha)) throw new Error('Run head SHA is invalid.');
+  const prs = Array.isArray(run.pull_requests) ? run.pull_requests : [];
+  if (prs.length !== 1) throw new Error(`Run must belong to exactly one PR, found ${prs.length}.`);
+  const [pr] = prs;
+  if (pr?.base?.ref !== defaultBranch || pr?.head?.sha !== run.head_sha) throw new Error('Run PR does not target the default branch at the run head.');
+  for (const file of REVIEW_MACHINERY) {
+    const [atHead, atDefault] = await Promise.all([run.head_sha, defaultSha].map(ref =>
+      github.rest.repos.getContent({ owner, repo, path: file, ref }).then(({ data }) => data?.sha)));
+    if (typeof atHead !== 'string' || atHead !== atDefault) throw new Error(`${file} at the run head differs from ${defaultBranch}.`);
+  }
+  return { pr: pr.number, reviewerModel, headSha: run.head_sha };
+}
+
 function readRawVerdict(path) {
   const { items } = JSON.parse(fs.readFileSync(path, 'utf8'));
   const selected = (items ?? []).filter(item => item.type === SAFE_OUTPUT_TYPE);
@@ -210,7 +247,7 @@ async function run(github, context, env = process.env) {
   const live = await readLive(github, owner, repo, triggerPr);
   const decision = read.error
     ? comment(`Malformed verdict: ${read.error}.`)
-    : decide({ raw: read.raw, triggerPr, reviewerModel, live });
+    : decide({ raw: read.raw, triggerPr, reviewerModel, live, runHeadSha: env.WAZA_RUN_HEAD_SHA || undefined });
   const body = decision.body ?? `Independent cross-family review did not approve: ${decision.reason}\n\nReviewer model: \`${reviewerModel}\``;
   if (env.GH_AW_SAFE_OUTPUTS_STAGED === 'true') return `Staged: would submit ${decision.event} on #${triggerPr}.`;
   if (decision.event !== 'APPROVE' && live.state === 'open') {
@@ -224,4 +261,4 @@ async function run(github, context, env = process.env) {
   return `Independent review on #${triggerPr}: ${decision.event}.`;
 }
 
-module.exports = { GPT_REVIEWER, MAI_REVIEWER, SAFE_OUTPUT_TYPE, decide, modelFamily, parseAuthorModel, parseVerdict, protectedChanges, reviewerFor, run };
+module.exports = { GPT_REVIEWER, MAI_REVIEWER, REVIEW_MACHINERY, SAFE_OUTPUT_TYPE, decide, modelFamily, parseAuthorModel, parseVerdict, protectedChanges, reviewerFor, run, verifyReviewRun };
