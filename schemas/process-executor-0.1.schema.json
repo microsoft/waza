@@ -49,6 +49,8 @@
           }
         },
         "noSkills": { "type": "boolean" },
+        "suppressSkillBody": { "type": "boolean" },
+        "triggerSkillRouting": { "type": "boolean" },
         "taskName": { "type": "string" },
         "taskDescription": { "type": "string" },
         "context": { "type": "object", "additionalProperties": true },

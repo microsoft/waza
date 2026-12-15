@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"sort"
@@ -79,15 +80,19 @@ type ProcessEngine struct {
 
 	turnSem chan struct{}
 
-	procMu sync.Mutex
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	reader *bufio.Reader
+	procMu       sync.Mutex
+	cmd          *exec.Cmd
+	tree         ownedProcessTree
+	stdin        io.WriteCloser
+	reader       *bufio.Reader
+	activeCancel context.CancelFunc
 
 	mtx                sync.Mutex
 	liveSessions       map[string]bool
 	terminatedSessions map[string]bool
 	nextID             atomic.Int64
+	toolCallSeq        atomic.Int64
+	msgSeq             atomic.Int64
 	initCalled         atomic.Bool
 	shutDown           bool
 	workspaces         []string
@@ -171,21 +176,23 @@ type processInstructionFile struct {
 }
 
 type processExecuteParams struct {
-	Message         string                   `json:"message"`
-	ModelID         string                   `json:"modelId,omitempty"`
-	ReasoningEffort string                   `json:"reasoningEffort,omitempty"`
-	SessionID       string                   `json:"sessionId,omitempty"`
-	WorkspaceDir    string                   `json:"workspaceDir,omitempty"`
-	WorkDir         string                   `json:"workDir,omitempty"`
-	SkillName       string                   `json:"skillName,omitempty"`
-	SkillPaths      []string                 `json:"skillPaths,omitempty"`
-	AgentPaths      []string                 `json:"agentPaths,omitempty"`
-	Instructions    []processInstructionFile `json:"instructions,omitempty"`
-	NoSkills        bool                     `json:"noSkills,omitempty"`
-	TaskName        string                   `json:"taskName,omitempty"`
-	TaskDescription string                   `json:"taskDescription,omitempty"`
-	Context         map[string]any           `json:"context,omitempty"`
-	TimeoutSeconds  int                      `json:"timeoutSeconds,omitempty"`
+	Message             string                   `json:"message"`
+	ModelID             string                   `json:"modelId,omitempty"`
+	ReasoningEffort     string                   `json:"reasoningEffort,omitempty"`
+	SessionID           string                   `json:"sessionId,omitempty"`
+	WorkspaceDir        string                   `json:"workspaceDir,omitempty"`
+	WorkDir             string                   `json:"workDir,omitempty"`
+	SkillName           string                   `json:"skillName,omitempty"`
+	SkillPaths          []string                 `json:"skillPaths,omitempty"`
+	AgentPaths          *[]string                `json:"agentPaths,omitempty"`
+	Instructions        []processInstructionFile `json:"instructions,omitempty"`
+	NoSkills            bool                     `json:"noSkills,omitempty"`
+	SuppressSkillBody   bool                     `json:"suppressSkillBody,omitempty"`
+	TriggerSkillRouting bool                     `json:"triggerSkillRouting,omitempty"`
+	TaskName            string                   `json:"taskName,omitempty"`
+	TaskDescription     string                   `json:"taskDescription,omitempty"`
+	Context             map[string]any           `json:"context,omitempty"`
+	TimeoutSeconds      int                      `json:"timeoutSeconds,omitempty"`
 }
 
 type processUserInputParams struct {
@@ -284,13 +291,15 @@ func (p *ProcessEngine) startProcess(ctx context.Context) error {
 		_ = stdin.Close()
 		return fmt.Errorf("process engine stdout pipe: %w", err)
 	}
-	if err := cmd.Start(); err != nil {
+	tree, err := startOwnedProcessTree(cmd)
+	if err != nil {
 		_ = stdin.Close()
 		return fmt.Errorf("starting process engine %q: %w", p.cfg.Command, err)
 	}
 
 	p.procMu.Lock()
 	p.cmd = cmd
+	p.tree = tree
 	p.stdin = stdin
 	p.reader = bufio.NewReaderSize(stdout, 64*1024)
 	p.procMu.Unlock()
@@ -396,15 +405,17 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	}
 
 	userInputRejectionMark := req.UserInput.rejectionCount()
-	userInputCtx, cancelUserInput := context.WithCancel(ctx)
-	releaseUserInput := req.UserInput.BindTurn(userInputCtx)
+	turnCtx, cancelTurn := context.WithCancel(ctx)
+	p.setActiveCancel(cancelTurn)
+	releaseUserInput := req.UserInput.BindTurn(turnCtx)
 	defer func() {
-		cancelUserInput()
+		p.clearActiveCancel()
+		cancelTurn()
 		releaseUserInput()
 	}()
 
 	var res processExecuteResult
-	if err := p.call(ctx, "execute", buildProcessExecuteParams(req, workspaceDir, workDir, modelID, ctx), &res, p.userInputCallback(req)); err != nil {
+	if err := p.call(turnCtx, "execute", buildProcessExecuteParams(req, workspaceDir, workDir, modelID, turnCtx), &res, p.userInputCallback(req)); err != nil {
 		return nil, fmt.Errorf("process engine execute: %w", err)
 	}
 	if res.FinalOutput == nil {
@@ -418,6 +429,27 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	return p.buildExecuteResponse(req, workspaceDir, modelID, start, userInputRejectionMark, &res)
 }
 
+func (p *ProcessEngine) setActiveCancel(cancel context.CancelFunc) {
+	p.procMu.Lock()
+	p.activeCancel = cancel
+	p.procMu.Unlock()
+}
+
+func (p *ProcessEngine) clearActiveCancel() {
+	p.procMu.Lock()
+	p.activeCancel = nil
+	p.procMu.Unlock()
+}
+
+func (p *ProcessEngine) cancelActiveTurn() {
+	p.procMu.Lock()
+	cancel := p.activeCancel
+	p.procMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 func buildProcessExecuteParams(req *ExecutionRequest, workspaceDir, workDir, modelID string, ctx context.Context) processExecuteParams {
 	var instructions []processInstructionFile
 	if len(req.Instructions) > 0 {
@@ -429,22 +461,29 @@ func buildProcessExecuteParams(req *ExecutionRequest, workspaceDir, workDir, mod
 			})
 		}
 	}
+	var agentPaths *[]string
+	if req.AgentPaths != nil {
+		cloned := slices.Clone(req.AgentPaths)
+		agentPaths = &cloned
+	}
 	return processExecuteParams{
-		Message:         req.Message,
-		ModelID:         modelID,
-		ReasoningEffort: req.ReasoningEffort,
-		SessionID:       req.SessionID,
-		WorkspaceDir:    workspaceDir,
-		WorkDir:         workDir,
-		SkillName:       req.SkillName,
-		SkillPaths:      req.SkillPaths,
-		AgentPaths:      req.AgentPaths,
-		Instructions:    instructions,
-		NoSkills:        req.NoSkills,
-		TaskName:        req.TaskName,
-		TaskDescription: req.TaskDescription,
-		Context:         req.Context,
-		TimeoutSeconds:  remainingTimeoutSeconds(ctx),
+		Message:             req.Message,
+		ModelID:             modelID,
+		ReasoningEffort:     req.ReasoningEffort,
+		SessionID:           req.SessionID,
+		WorkspaceDir:        workspaceDir,
+		WorkDir:             workDir,
+		SkillName:           req.SkillName,
+		SkillPaths:          req.SkillPaths,
+		AgentPaths:          agentPaths,
+		Instructions:        instructions,
+		NoSkills:            req.NoSkills,
+		SuppressSkillBody:   req.SuppressSkillBody,
+		TriggerSkillRouting: req.TriggerSkillRouting,
+		TaskName:            req.TaskName,
+		TaskDescription:     req.TaskDescription,
+		Context:             req.Context,
+		TimeoutSeconds:      remainingTimeoutSeconds(ctx),
 	}
 }
 
@@ -487,7 +526,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 	}
 	success, errorMsg := normalizeProcessOutcome(res.Success, res.ErrorMsg)
 
-	events := convertProcessEvents(req.Message, finalOutput, reportedModel, res.Events)
+	events := p.buildTurnEvents(req.Message, finalOutput, reportedModel, res.Events, res.ToolCalls, res.SkillInvocations)
 	sdkEvents := copilotevents.ToSDK(events)
 	toolCalls, err := resolveProcessToolCalls(sdkEvents, res.ToolCalls)
 	if err != nil {
@@ -637,26 +676,49 @@ func (p *ProcessEngine) Shutdown(ctx context.Context) error {
 	p.shutDown = true
 	p.mtx.Unlock()
 
-	graceful := false
-	select {
-	case p.turnSem <- struct{}{}:
-		graceful = true
-	default:
-		// An active Execute holds turnSem; terminate the subprocess to unblock
-		// it, then wait for it to release turnSem before removing workspaces.
-		p.killProcess()
-		p.turnSem <- struct{}{}
+	graceful, err := p.acquireTurnForShutdown(ctx)
+	if err != nil {
+		return err
 	}
 	defer p.releaseTurn()
 
-	if graceful && p.initCalled.Load() {
+	var shutdownErr error
+	if graceful && p.initCalled.Load() && p.hasRunningProcess() {
 		shutCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		_ = p.call(shutCtx, "shutdown", map[string]any{}, nil, nil)
+		if callErr := p.call(shutCtx, "shutdown", map[string]any{}, nil, nil); callErr != nil {
+			shutdownErr = fmt.Errorf("process engine shutdown RPC: %w", callErr)
+		}
 		cancel()
 	}
 	p.killProcess()
 	p.cleanupResources(ctx)
-	return nil
+	return shutdownErr
+}
+
+func (p *ProcessEngine) acquireTurnForShutdown(ctx context.Context) (bool, error) {
+	select {
+	case p.turnSem <- struct{}{}:
+		return true, nil
+	default:
+		// An active Execute holds turnSem; cancel any in-flight user_input
+		// callback and kill the subprocess tree to unblock it, then wait
+		// bounded by ctx so Shutdown never hangs past its deadline or deletes
+		// workspaces still in use.
+		p.cancelActiveTurn()
+		p.killProcess()
+		select {
+		case p.turnSem <- struct{}{}:
+			return false, nil
+		case <-ctx.Done():
+			return false, fmt.Errorf("process engine shutdown waiting for active turn: %w", ctx.Err())
+		}
+	}
+}
+
+func (p *ProcessEngine) hasRunningProcess() bool {
+	p.procMu.Lock()
+	defer p.procMu.Unlock()
+	return p.cmd != nil && p.stdin != nil && p.reader != nil
 }
 
 func (p *ProcessEngine) cleanupResources(ctx context.Context) {
@@ -835,8 +897,10 @@ func (p *ProcessEngine) killProcess() {
 	p.procMu.Lock()
 	stdin := p.stdin
 	cmd := p.cmd
+	tree := p.tree
 	p.stdin = nil
 	p.cmd = nil
+	p.tree = nil
 	p.reader = nil
 	p.procMu.Unlock()
 
@@ -852,9 +916,16 @@ func (p *ProcessEngine) killProcess() {
 		select {
 		case <-done:
 		case <-time.After(1 * time.Second):
-			_ = cmd.Process.Kill()
+			if tree != nil {
+				tree.terminate()
+			} else {
+				_ = cmd.Process.Kill()
+			}
 			<-done
 		}
+	}
+	if tree != nil {
+		tree.cleanup()
 	}
 
 	p.mtx.Lock()
@@ -1038,12 +1109,26 @@ func resolveProcessToolCalls(sdkEvents []copilot.SessionEvent, explicit []proces
 		return nil, fmt.Errorf("process execute result has inconsistent toolCalls (%d) vs tool events (%d)", len(converted), len(derived))
 	}
 	for i := range derived {
-		if converted[i].Name != derived[i].Name || converted[i].Success != derived[i].Success {
+		if !toolCallsConsistent(converted[i], derived[i]) {
 			return nil, fmt.Errorf("process execute result toolCalls[%d] (%s, success=%t) does not match tool events (%s, success=%t)",
 				i, converted[i].Name, converted[i].Success, derived[i].Name, derived[i].Success)
 		}
 	}
-	return converted, nil
+	return derived, nil
+}
+
+func toolCallsConsistent(explicit, derived models.ToolCall) bool {
+	if explicit.Name != derived.Name || explicit.Success != derived.Success {
+		return false
+	}
+	return reflect.DeepEqual(normalizeToolCallArgsForCompare(explicit.Arguments), normalizeToolCallArgsForCompare(derived.Arguments))
+}
+
+func normalizeToolCallArgsForCompare(args models.ToolCallArgs) models.ToolCallArgs {
+	if len(args.Extra) == 0 {
+		args.Extra = nil
+	}
+	return args
 }
 
 func resolveProcessSkillInvocations(sdkEvents []copilot.SessionEvent, explicit []processSkillInvocation) ([]SkillInvocation, error) {
@@ -1143,21 +1228,28 @@ type pendingAutoToolCall struct {
 }
 
 type autoToolIDTracker struct {
-	seq     int
+	nextID  func() string
+	local   int
 	pending []pendingAutoToolCall
 }
 
+func (t *autoToolIDTracker) allocID() string {
+	if t.nextID != nil {
+		return t.nextID()
+	}
+	t.local++
+	return "proc-tc-" + strconv.Itoa(t.local)
+}
+
 func (t *autoToolIDTracker) start(toolName string) string {
-	t.seq++
-	id := "proc-tc-" + strconv.Itoa(t.seq)
+	id := t.allocID()
 	t.pending = append(t.pending, pendingAutoToolCall{id: id, name: toolName})
 	return id
 }
 
 func (t *autoToolIDTracker) complete(toolName string) string {
 	if len(t.pending) == 0 {
-		t.seq++
-		return "proc-tc-" + strconv.Itoa(t.seq)
+		return t.allocID()
 	}
 	idx := 0
 	if toolName != "" {
@@ -1173,41 +1265,178 @@ func (t *autoToolIDTracker) complete(toolName string) string {
 	return id
 }
 
+func (p *ProcessEngine) nextToolCallID() string {
+	return "proc-tc-" + strconv.FormatInt(p.toolCallSeq.Add(1), 10)
+}
+
+func (p *ProcessEngine) nextMessageID() string {
+	return "proc-msg-" + strconv.FormatInt(p.msgSeq.Add(1), 10)
+}
+
+func (p *ProcessEngine) buildTurnEvents(
+	userMessage, finalOutput, modelID string,
+	raw []processEvent,
+	explicitTools []processToolCall,
+	explicitSkills []processSkillInvocation,
+) []agentevent.Event {
+	return convertProcessEventsWithAggregates(
+		userMessage, finalOutput, modelID, raw, explicitTools, explicitSkills,
+		p.nextToolCallID, p.nextMessageID,
+	)
+}
+
 func convertProcessEvents(userMessage, finalOutput, modelID string, raw []processEvent) []agentevent.Event {
+	return convertProcessEventsWithAggregates(userMessage, finalOutput, modelID, raw, nil, nil, nil, nil)
+}
+
+type processEventPresence struct {
+	user      bool
+	assistant bool
+	tool      bool
+	skill     bool
+}
+
+func (p *processEventPresence) record(kind string) {
+	switch kind {
+	case "user_message":
+		p.user = true
+	case "assistant_message":
+		p.assistant = true
+	case "tool_execution_start", "tool_execution_complete":
+		p.tool = true
+	case "skill_invoked":
+		p.skill = true
+	}
+}
+
+func convertProcessEventsWithAggregates(
+	userMessage, finalOutput, modelID string,
+	raw []processEvent,
+	explicitTools []processToolCall,
+	explicitSkills []processSkillInvocation,
+	nextToolID func() string,
+	nextMsgID func() string,
+) []agentevent.Event {
 	var modelPtr *string
 	if modelID != "" {
 		m := modelID
 		modelPtr = &m
 	}
-	if len(raw) == 0 {
-		return synthesizeMinimalProcessEvents(userMessage, finalOutput, modelPtr)
+	tracker := autoToolIDTracker{nextID: nextToolID}
+	allocMsgID := func(fallbackIndex int) string {
+		if nextMsgID != nil {
+			return nextMsgID()
+		}
+		return "proc-msg-" + strconv.Itoa(fallbackIndex+1)
 	}
-	var tracker autoToolIDTracker
-	out := make([]agentevent.Event, 0, len(raw))
+
+	var out []agentevent.Event
+	var seen processEventPresence
 	for i, ev := range raw {
-		if wrapped, ok := wrapProcessEvent(i, ev, modelPtr, &tracker); ok {
-			out = append(out, wrapped)
+		wrapped, ok := wrapProcessEvent(i, ev, modelPtr, &tracker, allocMsgID)
+		if !ok {
+			continue
+		}
+		seen.record(ev.Kind)
+		out = append(out, wrapped)
+	}
+
+	if !seen.tool && len(explicitTools) > 0 {
+		out = insertBeforeAssistant(out, synthesizeToolEvents(explicitTools, modelPtr, &tracker))
+	}
+	if !seen.skill && len(explicitSkills) > 0 {
+		out = insertBeforeAssistant(out, synthesizeSkillEvents(explicitSkills, modelPtr))
+	}
+	return ensureConversationEndpoints(out, seen, userMessage, finalOutput, modelPtr, allocMsgID)
+}
+
+func ensureConversationEndpoints(
+	out []agentevent.Event,
+	seen processEventPresence,
+	userMessage, finalOutput string,
+	modelPtr *string,
+	allocMsgID func(int) string,
+) []agentevent.Event {
+	if !seen.user && userMessage != "" {
+		userEv := copilotevents.WrapSDKEvent(copilot.SessionEvent{
+			Data: &copilot.UserMessageData{Content: userMessage},
+		})
+		out = append([]agentevent.Event{userEv}, out...)
+	}
+	if !seen.assistant {
+		out = append(out, copilotevents.WrapSDKEvent(copilot.SessionEvent{
+			Data: &copilot.AssistantMessageData{
+				MessageID: allocMsgID(len(out)),
+				Content:   finalOutput,
+				Model:     modelPtr,
+			},
+		}))
+	}
+	return out
+}
+
+func synthesizeToolEvents(calls []processToolCall, modelPtr *string, tracker *autoToolIDTracker) []agentevent.Event {
+	out := make([]agentevent.Event, 0, len(calls)*2)
+	for _, tc := range calls {
+		callID := tracker.allocID()
+		out = append(out,
+			copilotevents.WrapSDKEvent(copilot.SessionEvent{
+				Data: &copilot.ToolExecutionStartData{
+					ToolCallID: callID,
+					ToolName:   tc.Name,
+					Arguments:  tc.Arguments,
+					Model:      modelPtr,
+				},
+			}),
+			copilotevents.WrapSDKEvent(copilot.SessionEvent{
+				Data: &copilot.ToolExecutionCompleteData{
+					ToolCallID: callID,
+					Success:    tc.Success,
+					Model:      modelPtr,
+				},
+			}),
+		)
+	}
+	return out
+}
+
+func synthesizeSkillEvents(skills []processSkillInvocation, modelPtr *string) []agentevent.Event {
+	out := make([]agentevent.Event, 0, len(skills))
+	for _, si := range skills {
+		out = append(out, copilotevents.WrapSDKEvent(copilot.SessionEvent{
+			Data: &copilot.SkillInvokedData{
+				Name:  si.Name,
+				Path:  si.Path,
+				Model: modelPtr,
+			},
+		}))
+	}
+	return out
+}
+
+func insertBeforeAssistant(events, extra []agentevent.Event) []agentevent.Event {
+	if len(extra) == 0 {
+		return events
+	}
+	for i, ev := range events {
+		if ev.Kind() == agentevent.KindAssistantMessage {
+			out := make([]agentevent.Event, 0, len(events)+len(extra))
+			out = append(out, events[:i]...)
+			out = append(out, extra...)
+			out = append(out, events[i:]...)
+			return out
 		}
 	}
-	return out
+	return append(events, extra...)
 }
 
-func synthesizeMinimalProcessEvents(userMessage, finalOutput string, modelPtr *string) []agentevent.Event {
-	out := make([]agentevent.Event, 0, 2)
-	if userMessage != "" {
-		out = append(out, copilotevents.WrapSDKEvent(copilot.SessionEvent{
-			Data: &copilot.UserMessageData{Content: userMessage},
-		}))
-	}
-	if finalOutput != "" {
-		out = append(out, copilotevents.WrapSDKEvent(copilot.SessionEvent{
-			Data: &copilot.AssistantMessageData{Content: finalOutput, Model: modelPtr},
-		}))
-	}
-	return out
-}
-
-func wrapProcessEvent(index int, ev processEvent, defaultModel *string, tracker *autoToolIDTracker) (agentevent.Event, bool) {
+func wrapProcessEvent(
+	index int,
+	ev processEvent,
+	defaultModel *string,
+	tracker *autoToolIDTracker,
+	allocMsgID func(int) string,
+) (agentevent.Event, bool) {
 	evModel := defaultModel
 	if ev.Model != "" {
 		m := ev.Model
@@ -1221,7 +1450,7 @@ func wrapProcessEvent(index int, ev processEvent, defaultModel *string, tracker 
 	case "assistant_message":
 		return copilotevents.WrapSDKEvent(copilot.SessionEvent{
 			Data: &copilot.AssistantMessageData{
-				MessageID: "proc-msg-" + strconv.Itoa(index+1),
+				MessageID: allocMsgID(index),
 				Content:   ev.Content,
 				Model:     evModel,
 			},

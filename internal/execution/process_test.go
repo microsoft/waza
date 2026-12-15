@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,10 @@ import (
 )
 
 func TestProcessEngineHelperProcess(t *testing.T) {
+	if os.Getenv("WAZA_TEST_PROCESS_CHILD_SLEEP") == "1" {
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	}
 	if os.Getenv("WAZA_TEST_PROCESS_HELPER") != "1" {
 		return
 	}
@@ -49,6 +55,13 @@ func TestProcessEngineHelperProcess(t *testing.T) {
 		case "execute":
 			helperHandleExecute(scanner, enc, req.ID, req.Params)
 		case "shutdown":
+			if os.Getenv("WAZA_TEST_FAIL_SHUTDOWN") == "1" {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"error": map[string]any{"code": -32005, "message": "flush failed"},
+				})
+				os.Exit(0)
+			}
 			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}})
 			os.Exit(0)
 		}
@@ -172,10 +185,9 @@ func helperHandleExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64,
 			},
 		})
 	case "echo-params":
-		out, _ := json.Marshal(p)
 		_ = enc.Encode(map[string]any{
 			"jsonrpc": "2.0", "id": reqID,
-			"result": map[string]any{"finalOutput": string(out), "success": true},
+			"result": map[string]any{"finalOutput": string(raw), "success": true},
 		})
 	default:
 		if helperHandleExtraExecute(scanner, enc, reqID, p) {
@@ -235,12 +247,37 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 		"empty-final-output":   map[string]any{"finalOutput": "", "success": true},
 		"bad-result-type":      "not-an-object",
 		"bad-base64":           map[string]any{"finalOutput": "b64", "workspaceFilesBase64": map[string]string{"a.bin": "!!!not-base64!!!"}},
+		"aggregate-only-tools": map[string]any{
+			"finalOutput": "ran tool",
+			"toolCalls":   []map[string]any{{"name": "bash", "arguments": map[string]any{"command": "echo hi"}, "success": true}},
+			"skillInvocations": []map[string]any{
+				{"name": "agg-skill", "path": "skills/agg/SKILL.md"},
+			},
+		},
+		"inconsistent-tool-args": map[string]any{
+			"finalOutput": "mismatch",
+			"events": []map[string]any{
+				{"kind": "tool_execution_start", "toolCallId": "t1", "toolName": "bash", "arguments": map[string]any{"command": "ls"}},
+				{"kind": "tool_execution_complete", "toolCallId": "t1", "success": true},
+			},
+			"toolCalls": []map[string]any{
+				{"name": "bash", "arguments": map[string]any{"command": "rm -rf /"}, "success": true},
+			},
+		},
 	}
 	if res, ok := staticResults[p.Message]; ok {
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": res})
 		return true
 	}
 	switch p.Message {
+	case "spawn-child-and-hang":
+		child := exec.Command(os.Args[0], "-test.run=^TestProcessEngineHelperProcess$")
+		child.Env = append(os.Environ(), "WAZA_TEST_PROCESS_CHILD_SLEEP=1")
+		if err := child.Start(); err == nil {
+			_ = os.WriteFile(filepath.Join(p.WorkspaceDir, "child.pid"), []byte(strconv.Itoa(child.Process.Pid)), 0o600)
+		}
+		time.Sleep(15 * time.Second)
+		return true
 	case "notify-and-unknown-cb":
 		// Notification without id is ignored; unknown method receives -32601.
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "method": "progress", "params": map[string]any{"pct": 50}})
@@ -472,8 +509,15 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, emptyResp.Success)
 	require.Equal(t, "", emptyResp.FinalOutput)
+	emptySDK := copilotevents.ToSDK(emptyResp.Events)
+	require.Len(t, emptySDK, 2, "explicitly empty finalOutput must still emit user + assistant message events")
+	_, okUser := emptySDK[0].Data.(*copilot.UserMessageData)
+	asstData, okAsst := emptySDK[1].Data.(*copilot.AssistantMessageData)
+	require.True(t, okUser && okAsst)
+	require.Equal(t, "", asstData.Content)
 
-	// Omitted toolCallId correlates start & complete and derives ToolCalls + SkillInvocations.
+	// Omitted toolCallId correlates start & complete, derives ToolCalls + SkillInvocations,
+	// synthesizes missing user/assistant endpoints, and allocates monotonic IDs across turns.
 	derivedResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "events-only-no-ids"})
 	require.NoError(t, err)
 	require.Len(t, derivedResp.ToolCalls, 1)
@@ -482,28 +526,65 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.Len(t, derivedResp.SkillInvocations, 1)
 	require.Equal(t, "derived-skill", derivedResp.SkillInvocations[0].Name)
 	sdkEvs := copilotevents.ToSDK(derivedResp.Events)
-	startID, ok1 := copilotevents.ToolCallID(sdkEvs[0])
-	endID, ok2 := copilotevents.ToolCallID(sdkEvs[1])
+	require.Len(t, sdkEvs, 5, "tool/skill-only events must synthesize missing user and assistant messages")
+	_, okU := sdkEvs[0].Data.(*copilot.UserMessageData)
+	_, okA := sdkEvs[4].Data.(*copilot.AssistantMessageData)
+	require.True(t, okU && okA)
+	startID1, ok1 := copilotevents.ToolCallID(sdkEvs[1])
+	endID1, ok2 := copilotevents.ToolCallID(sdkEvs[2])
 	require.True(t, ok1 && ok2)
-	require.Equal(t, startID, endID)
+	require.Equal(t, startID1, endID1)
 
-	// Inconsistent toolCalls vs events are rejected fail-closed.
+	derivedResp2, err := eng.Execute(ctx, &ExecutionRequest{Message: "events-only-no-ids"})
+	require.NoError(t, err)
+	sdkEvs2 := copilotevents.ToSDK(derivedResp2.Events)
+	startID2, ok3 := copilotevents.ToolCallID(sdkEvs2[1])
+	endID2, ok4 := copilotevents.ToolCallID(sdkEvs2[2])
+	require.True(t, ok3 && ok4)
+	require.Equal(t, startID2, endID2)
+	require.NotEqual(t, startID1, startID2, "generated toolCallIds must be monotonic across turns")
+
+	// Aggregate-only toolCalls and skillInvocations synthesize matching events so frozen evidence sees them.
+	aggResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "aggregate-only-tools"})
+	require.NoError(t, err)
+	require.Len(t, aggResp.ToolCalls, 1)
+	require.Equal(t, "bash", aggResp.ToolCalls[0].Name)
+	aggSDK := copilotevents.ToSDK(aggResp.Events)
+	require.Len(t, models.FilterToolCalls(aggSDK), 1, "aggregate-only toolCalls must synthesize tool events")
+	require.Len(t, extractSkillInvocationsFromEvents(aggSDK), 1, "aggregate-only skillInvocations must synthesize skill_invoked events")
+
+	// Inconsistent toolCalls (name or arguments) vs events are rejected fail-closed.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "inconsistent-tools"})
 	require.ErrorContains(t, err, "does not match tool events")
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "inconsistent-tool-args"})
+	require.ErrorContains(t, err, "does not match tool events")
 
-	// Resolved workDir, instructions, and agentPaths are forwarded to the adapter.
+	// Resolved workDir, instructions, skill routing flags, and nil vs explicit empty agentPaths are forwarded.
 	paramResp, err := eng.Execute(ctx, &ExecutionRequest{
-		Message:      "echo-params",
-		WorkDir:      "sub/dir",
-		AgentPaths:   []string{"/agents/a"},
-		Instructions: []InstructionFile{{Path: "RULES.md", Content: []byte("follow rules")}},
+		Message:             "echo-params",
+		WorkDir:             "sub/dir",
+		AgentPaths:          []string{"/agents/a"},
+		Instructions:        []InstructionFile{{Path: "RULES.md", Content: []byte("follow rules")}},
+		SuppressSkillBody:   true,
+		TriggerSkillRouting: true,
 	})
 	require.NoError(t, err)
 	var echoed processExecuteParams
 	require.NoError(t, json.Unmarshal([]byte(paramResp.FinalOutput), &echoed))
 	require.Equal(t, filepath.Join(paramResp.WorkspaceDir, "sub", "dir"), echoed.WorkDir)
-	require.Equal(t, []string{"/agents/a"}, echoed.AgentPaths)
+	require.NotNil(t, echoed.AgentPaths)
+	require.Equal(t, []string{"/agents/a"}, *echoed.AgentPaths)
 	require.Equal(t, []processInstructionFile{{Path: "RULES.md", Content: "follow rules"}}, echoed.Instructions)
+	require.True(t, echoed.SuppressSkillBody)
+	require.True(t, echoed.TriggerSkillRouting)
+
+	emptyAgentsResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "echo-params", AgentPaths: []string{}})
+	require.NoError(t, err)
+	require.Contains(t, emptyAgentsResp.FinalOutput, `"agentPaths":[]`, "explicit empty AgentPaths must be preserved")
+
+	nilAgentsResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "echo-params", AgentPaths: nil})
+	require.NoError(t, err)
+	require.NotContains(t, nilAgentsResp.FinalOutput, `"agentPaths"`, "nil AgentPaths must be omitted")
 }
 
 func TestProcessEngine_QueuedCallerUnblocksOnCancel(t *testing.T) {
@@ -640,13 +721,13 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	require.Equal(t, "demo", args.Skill)
 	require.Equal(t, map[string]any{"count": 3, "other": "v"}, args.Extra)
 
-	// Event conversion handles per-event model override, unknown kinds, and orphan completion.
+	// Event conversion handles per-event model override, unknown kinds, orphan completion, and missing user/assistant synthesis.
 	evs := convertProcessEvents("hi", "out", "default-m", []processEvent{
 		{Kind: "assistant_message", Content: "hi", Model: "override-m"},
 		{Kind: "tool_execution_complete", ToolName: "orphan", Result: "done"},
 		{Kind: "unknown_kind", Content: "ignored"},
 	})
-	require.Len(t, evs, 2)
+	require.Len(t, evs, 3)
 
 	// Explicit-only toolCalls/skillInvocations and length/name mismatch errors.
 	calls, err := resolveProcessToolCalls(nil, []processToolCall{{Name: "bash", Success: true}})
@@ -673,4 +754,97 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	require.Error(t, err)
 	require.Error(t, writeProcessWorkspaceFiles(filepath.Join(t.TempDir(), "missing-root"), map[string]string{"a": "b"}, nil))
 	require.NotEmpty(t, bytes.TrimSpace([]byte("ok")))
+}
+
+func TestProcessEngine_ShutdownCancelsUserInputCallbackAndReturnsRPCError(t *testing.T) {
+	// 1) Shutdown cancels an in-flight user_input responder callback cleanly.
+	eng := newHelperProcessEngine(nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, eng.Initialize(ctx))
+
+	entered := make(chan struct{})
+	script, err := NewUserInputScript(nil)
+	require.NoError(t, err)
+	script.SetFallback(func(cbCtx context.Context, _ copilot.UserInputRequest) (string, error) {
+		close(entered)
+		<-cbCtx.Done()
+		return "", cbCtx.Err()
+	})
+
+	execDone := make(chan error, 1)
+	go func() {
+		_, execErr := eng.Execute(ctx, &ExecutionRequest{Message: "ask-user", UserInput: script})
+		execDone <- execErr
+	}()
+	<-entered
+
+	shutCtx, shutCancel := context.WithTimeout(ctx, 3*time.Second)
+	defer shutCancel()
+	require.NoError(t, eng.Shutdown(shutCtx))
+	require.Error(t, <-execDone)
+
+	// 2) If a callback ignores cancellation, Shutdown respects its own deadline and leaves workspace intact.
+	eng2 := newHelperProcessEngine(nil, nil)
+	require.NoError(t, eng2.Initialize(ctx))
+	entered2 := make(chan struct{})
+	release2 := make(chan struct{})
+	script2, err := NewUserInputScript(nil)
+	require.NoError(t, err)
+	script2.SetFallback(func(_ context.Context, _ copilot.UserInputRequest) (string, error) {
+		close(entered2)
+		<-release2
+		return "", context.Canceled
+	})
+	wsDir := t.TempDir()
+	execDone2 := make(chan error, 1)
+	go func() {
+		_, execErr := eng2.Execute(ctx, &ExecutionRequest{Message: "ask-user", WorkspaceDir: wsDir, UserInput: script2})
+		execDone2 <- execErr
+	}()
+	<-entered2
+
+	shortCtx, shortCancel := context.WithTimeout(ctx, 120*time.Millisecond)
+	defer shortCancel()
+	err = eng2.Shutdown(shortCtx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	_, statErr := os.Stat(wsDir)
+	require.NoError(t, statErr, "timed-out Shutdown must not delete active workspace")
+	close(release2)
+	require.Error(t, <-execDone2)
+
+	// 3) Graceful Shutdown surfaces shutdown RPC errors while still cleaning up workspaces.
+	eng3 := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_FAIL_SHUTDOWN": "1"})
+	require.NoError(t, eng3.Initialize(ctx))
+	resp3, err := eng3.Execute(ctx, &ExecutionRequest{Message: "turn 1"})
+	require.NoError(t, err)
+	shutErr := eng3.Shutdown(ctx)
+	require.ErrorContains(t, shutErr, "flush failed")
+	_, statErr = os.Stat(resp3.WorkspaceDir)
+	require.True(t, os.IsNotExist(statErr), "workspaces must still be cleaned up on shutdown RPC error")
+}
+
+func TestProcessEngine_KillTerminatesOwnedProcessTree(t *testing.T) {
+	eng := newHelperProcessEngine(nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, eng.Initialize(ctx))
+	defer func() { _ = eng.Shutdown(context.Background()) }()
+
+	ws := t.TempDir()
+	execCtx, execCancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer execCancel()
+	_, err := eng.Execute(execCtx, &ExecutionRequest{Message: "spawn-child-and-hang", WorkspaceDir: ws})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	rawPID, err := os.ReadFile(filepath.Join(ws, "child.pid"))
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
+	require.NoError(t, err)
+	require.Greater(t, pid, 0)
+
+	// Poll briefly for OS teardown of the terminated child process.
+	require.Eventually(t, func() bool {
+		return !processPIDAlive(pid)
+	}, 3*time.Second, 50*time.Millisecond, "descendant process %d should be terminated with the adapter", pid)
 }
