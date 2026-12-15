@@ -1937,12 +1937,7 @@ const evaluateSummaryFilter = (filter, value, { requirePopulated = true } = {}) 
       }
       const start = index;
       if (!Array.isArray(items) || items.length === 0) {
-        let depth = 0;
-        do {
-          if (tokens[index] === '{') depth += 1;
-          if (tokens[index] === '}') depth -= 1;
-          index += 1;
-        } while (depth > 0);
+        object({}, `${scope}[].`);
         take(']');
         return items;
       }
@@ -1979,10 +1974,16 @@ const PROMPT_NON_EVIDENCE_IDENTIFIERS = new Set([
   'applyEffects', 'ci_doctor_effect', 'github.event_name', 'github.workflow_sha',
   'issues.create', 'issues.createComment', 'jq', 'main', 'proposal', 'workflow_run',
 ]);
-const unknownPromptFields = (prompt, fields) => [...prompt.matchAll(
-  /`([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)`/g,
-)].map(match => match[1])
-  .filter(name => !fields.has(name) && !PROMPT_NON_EVIDENCE_IDENTIFIERS.has(name));
+const PROMPT_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+const COMPOUND_IDENTIFIER = /(?<![\w./-])[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?![\w/-])/g;
+const unknownPromptFields = (prompt, fields) => {
+  const names = [];
+  for (const [, span] of prompt.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`\n]+)`/g)) {
+    if (PROMPT_IDENTIFIER.test(span)) names.push(span);
+    else names.push(...(span.match(COMPOUND_IDENTIFIER) ?? []).filter(name => /[_.]|[a-z][A-Z]/.test(name)));
+  }
+  return names.filter(name => !fields.has(name) && !PROMPT_NON_EVIDENCE_IDENTIFIERS.has(name));
+};
 
 test('prompt evidence summary and field names match the evidence schema', async t => {
   const outputDirectory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-summary-contract-'));
@@ -2106,6 +2107,12 @@ test('prompt evidence summary and field names match the evidence schema', async 
   const fields = new Set([...evidenceFieldNames(evidence), ...evidenceFieldNames(rejected)]);
   assert.deepEqual(unknownPromptFields(prompt, fields), []);
   assert.deepEqual(unknownPromptFields(`${prompt}\nRead \`failedJobs\`.`, fields), ['failedJobs']);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nWhen \`evidence_completed: false\`, stop.`, fields), ['evidence_completed']);
+  assert.deepEqual(
+    unproducedFields(EVIDENCE_SUMMARY_JQ.replace('{id, name, log_evidence_complete,', '{id, nam, log_evidence_complete,')),
+    ['failed_jobs[].nam'],
+    'a nested rename is reported even though rejected evidence has no failed jobs',
+  );
 });
 
 test('workflow stays discoverable and exposes only the intended safe output and trigger surface', () => {
