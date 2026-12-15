@@ -480,3 +480,30 @@ func TestLazyHelperEngine_ShutdownRacingInitAwaitsCleanupAndReturnsError(t *test
 	require.ErrorIs(t, <-shutDone, wantShutErr)
 	require.Equal(t, int32(1), shutCalls.Load())
 }
+
+func TestLazyHelperEngine_ShutdownTimeoutStillCleansUpPublishedEngine(t *testing.T) {
+	var shutCalls atomic.Int32
+	wantShutErr := errors.New("bounded cleanup error")
+	stub := &stubDeletableEngine{
+		MockEngine: execution.NewMockEngine("m"),
+		shutdownFn: func(context.Context) error {
+			shutCalls.Add(1)
+			return wantShutErr
+		},
+	}
+
+	// Simulate the exact race where runInit published l.engine before observing
+	// shutDownDone=true, while Shutdown selects case <-ctx.Done().
+	helper := &lazyHelperEngine{
+		engine:      stub,
+		initialized: true,
+		initReady:   make(chan struct{}),
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := helper.Shutdown(canceled)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, wantShutErr)
+	require.Equal(t, int32(1), shutCalls.Load(), "published engine must be cleaned up when Shutdown takes the timeout branch")
+}

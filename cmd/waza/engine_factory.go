@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -135,8 +136,14 @@ func (l *lazyHelperEngine) Shutdown(ctx context.Context) error {
 		case <-ready:
 		case <-ctx.Done():
 			l.mu.Lock()
+			eng = l.engine
 			l.shutDownDone = true
 			l.mu.Unlock()
+			if eng != nil {
+				// runInit published l.engine before observing shutDownDone=true,
+				// so Shutdown owns its bounded cleanup outside the mutex.
+				return errors.Join(ctx.Err(), execution.ShutdownBounded(context.Background(), eng, execution.DefaultShutdownGrace, execution.DefaultShutdownTimeout))
+			}
 			return ctx.Err()
 		}
 		l.mu.Lock()

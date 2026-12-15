@@ -44,6 +44,10 @@ func TestProcessEngineHelperProcess(t *testing.T) {
 		}
 		switch req.Method {
 		case "initialize":
+			if os.Getenv("WAZA_TEST_SILENT_INIT") == "1" {
+				time.Sleep(15 * time.Second)
+				continue
+			}
 			_ = enc.Encode(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      req.ID,
@@ -643,6 +647,27 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	badProto := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_PROTO_VERSION": "9.9"})
 	require.ErrorContains(t, badProto.Initialize(ctx), "unsupported protocolVersion")
 	require.False(t, badProto.hasRunningProcess())
+
+	// Silent adapter during initialize times out even when caller provides a signal-only context with no deadline.
+	silent := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_SILENT_INIT": "1"})
+	silent.initTimeout = 150 * time.Millisecond
+	initStart := time.Now()
+	err = silent.Initialize(context.Background())
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(initStart), 3*time.Second)
+	require.False(t, silent.hasRunningProcess())
+
+	// An unmatched named completion must not steal an unrelated pending ID-less start.
+	orphanRes := "wrong result"
+	unmatchedEvents := convertProcessEvents("go", "done", "m", []processEvent{
+		{Kind: "tool_execution_start", ToolName: "read_file"},
+		{Kind: "tool_execution_complete", ToolName: "write_file", Success: new(true), Result: &orphanRes},
+	})
+	unmatchedCalls := models.FilterToolCalls(copilotevents.ToSDK(unmatchedEvents))
+	require.Len(t, unmatchedCalls, 1)
+	require.Equal(t, "read_file", unmatchedCalls[0].Name)
+	require.False(t, unmatchedCalls[0].Success, "orphan write_file completion must not mark read_file successful")
+	require.Nil(t, unmatchedCalls[0].Result, "orphan write_file result must not attach to read_file")
 
 	// Missing/null result and missing finalOutput are rejected; explicit empty string is valid.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-result"})

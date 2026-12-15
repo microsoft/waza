@@ -32,8 +32,9 @@ import (
 )
 
 const (
-	processProtocolVersion = "0.1"
-	processMaxLineBytes    = 16 * 1024 * 1024 // 16 MiB per JSON-RPC message
+	processProtocolVersion    = "0.1"
+	processMaxLineBytes       = 16 * 1024 * 1024 // 16 MiB per JSON-RPC message
+	defaultProcessInitTimeout = 30 * time.Second
 )
 
 // defaultProcessEnvKeys is the minimal OS baseline forwarded to an
@@ -83,6 +84,7 @@ type ProcessEngine struct {
 	modelID       string
 	cfg           models.ProcessConfig
 	keepWorkspace bool
+	initTimeout   time.Duration
 
 	turnSem chan struct{}
 
@@ -325,8 +327,15 @@ func (p *ProcessEngine) startProcess(ctx context.Context) error {
 	p.reader = bufio.NewReaderSize(stdout, 64*1024)
 	p.procMu.Unlock()
 
+	initTimeout := p.initTimeout
+	if initTimeout <= 0 {
+		initTimeout = defaultProcessInitTimeout
+	}
+	initCtx, cancelInit := context.WithTimeout(ctx, initTimeout)
+	defer cancelInit()
+
 	var initRes processInitializeResult
-	if err := p.call(ctx, "initialize", processInitializeParams{
+	if err := p.call(initCtx, "initialize", processInitializeParams{
 		ProtocolVersion: processProtocolVersion,
 		ModelID:         p.modelID,
 	}, &initRes, nil); err != nil {
@@ -1476,14 +1485,19 @@ func (t *autoToolIDTracker) complete(suppliedID, toolName string) string {
 	if len(t.pending) == 0 {
 		return t.allocID()
 	}
-	idx := 0
-	if toolName != "" {
+	idx := -1
+	if toolName == "" {
+		idx = 0
+	} else {
 		for i, p := range t.pending {
 			if p.name == toolName {
 				idx = i
 				break
 			}
 		}
+	}
+	if idx < 0 {
+		return t.allocID()
 	}
 	id := t.pending[idx].id
 	t.pending = append(t.pending[:idx], t.pending[idx+1:]...)
