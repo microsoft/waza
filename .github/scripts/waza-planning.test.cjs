@@ -85,13 +85,14 @@ function fake({ issues, history = [], approvals = [], repoLabels = [], events = 
   return { github, writes, issues };
 }
 
-test('triage preserves existing owner and hands off only after successful label changes', async () => {
-  const f = fake({ issues: [issue(42, ['squad:yen'])], repoLabels: names(['type:bug']) });
+test('triage adds only missing type and area labels, never Squad owners, and hands off after label changes', async () => {
+  const f = fake({ issues: [issue(42, ['area:cli'])], repoLabels: names(['type:bug']) });
   const run = context('issues', { issue: { number: 42 } });
-  const proposal = { issue: 42, labels: ['squad:linus', 'type:bug'] };
+  const proposal = { issue: 42, labels: ['type:bug', 'area:cli'] };
   await triage(f.github, run, proposal, false);
   assert.deepEqual(f.writes, []);
   await assert.rejects(triage(f.github, run, { ...proposal, labels: ['release:ready'] }, true), /ownership/);
+  await assert.rejects(triage(f.github, run, { ...proposal, labels: ['squad:linus', 'type:bug'] }, true), /ownership/);
   await assert.rejects(triage(f.github, run, { ...proposal, issue: 43 }, true), /triggering issue/);
   assert.deepEqual(f.writes, []);
   await triage(f.github, run, proposal, true);
@@ -103,7 +104,7 @@ test('triage preserves existing owner and hands off only after successful label 
 });
 
 test('planner creates paired release metadata and only marks a stable complete release ready', async () => {
-  const tags = ['squad:linus', 'type:bug', 'area:cli'];
+  const tags = ['type:bug', 'area:cli'];
   const f = fake({ issues: [issue(42, tags)], repoLabels: [
     { name: 'release:v0.42.6', color: 'abcdef' },
     ...names(['agent:ready', 'agent:tracking', 'release:ready', 'type:roadmap', 'priority:p1']),
@@ -352,7 +353,7 @@ test('a command edited while the record is written stops before labels or planne
   assert.deepEqual(edited.writes.map(([verb]) => verb), ['update-comment']);
 });
 
-const readyTags = ['squad:linus', 'type:bug', 'area:cli', 'priority:p1'];
+const readyTags = ['type:bug', 'area:cli', 'priority:p1'];
 const plannerLabels = () => [{ name: 'release:v0.42.6', color: 'abcdef' }, { name: 'release:v0.42.7', color: 'abcdef' },
   ...names(['agent:ready', 'agent:tracking', 'release:ready', 'type:roadmap', 'priority:p0', 'priority:p1', 'release:backlog'])];
 const keep = number => ({ number, release: null, priority: null, readiness: 'keep', verified: true, linked_pr: false });

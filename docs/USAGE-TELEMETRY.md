@@ -82,6 +82,8 @@ Command, execution, and feature events follow the unchanged closed v1 contract
 [`schemas/usage-telemetry-1.0.schema.json`](../schemas/usage-telemetry-1.0.schema.json).
 Events are at most 4 KiB, and Waza drops any event that fails validation.
 Every value is an approved enum, a bucket, a boolean, or a random UUIDv4.
+A typed failure may instead be sent as schema 1.2, which adds closed error
+fields to the same event; see [Error classification](#error-classification).
 
 | Field | Values |
 |-------|--------|
@@ -161,6 +163,40 @@ this sender. Existing 1.0 events remain unchanged; an old collector drops new
 model events. This repository change does not deploy ingestion or enable model
 charts, and historical rows cannot be backfilled from configured models.
 
+## Error classification
+
+Schema 1.2, [`schemas/usage-error-telemetry-1.2.schema.json`](../schemas/usage-error-telemetry-1.2.schema.json),
+adds a typed failure classification to existing `command_completed` and
+`execution_completed` events. It is the 1.0 event plus three required fields:
+`taxonomy_version` (`1.0`), `error_code`, and `error_stage`, taken only from the
+closed [`schemas/usage-error-taxonomy-1.0.json`](../schemas/usage-error-taxonomy-1.0.json) taxonomy.
+`execution_completed` errors also carry `command` (`runner run`). No error
+message, stack, argument, path, provider response, identifier or hash is sent.
+
+| Code | Stage | Classified from |
+|---|---|---|
+| `aggregate_invalid_input` | `input` | `waza aggregate` input-admission sentinel |
+| `isolation_invalid_input` | `input` | `waza isolation preflight` input sentinel |
+| `copilot_provider_failed`, `copilot_start_failed`, `copilot_auth_failed` | `initialize` | Typed Copilot diagnostics in `waza runner run` (live) |
+| `copilot_session_create_failed`, `copilot_session_send_failed` | `execute` | Typed Copilot diagnostics in `waza runner run` (live) |
+
+Codes come only from typed errors (`errors.Is` sentinels or exact typed
+diagnostics); error text is never parsed. Unknown or ambiguous causes, success,
+cancellation, mock execution and CI events keep the unchanged 1.0 event; there
+is no catch-all code. Each event is one occurrence with its own `event_id`;
+transport retries resend identical bytes, so collectors deduplicate by
+`event_id`. Counts are occurrences, not affected users.
+
+**Same consent as usage telemetry.** Error classification is not a separate stream.
+It is added only to an event usage telemetry would already send, so opt-out,
+offline and inactive builds send nothing. Successful, canceled, mock and CI
+events never carry error fields, and a 1.2 event that fails local validation
+falls back to the unchanged 1.0 event. The collector validates schema 1.2
+before ingestion (#1256). A sanitized example:
+
+```json
+{"schema_version":"1.2","event_id":"6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7","event":"command_completed","waza_version":"0.43.0","os":"linux","arch":"amd64","distribution":"standalone","ci":false,"installation_id":"0b8c8a3e-1d2f-4a6b-8c9d-0e1f2a3b4c5d","command":"aggregate","outcome":"runtime_error","duration_bucket":"lt_1s","taxonomy_version":"1.0","error_code":"aggregate_invalid_input","error_stage":"input"}
+```
 ## Delivery
 
 Events are kept in memory only, capped per process, and sent best-effort over

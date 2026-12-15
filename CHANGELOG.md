@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- **Usage error classification** - Failed `waza aggregate`, `waza isolation
+  preflight` and live `waza runner run` events now carry a typed
+  `error_code` and `error_stage` from the closed taxonomy 1.0, as usage
+  schema 1.2 (#1256). Only typed errors are classified; no error text, paths,
+  arguments or identifiers are sent, and unknown causes keep the 1.0 event.
+  Consent, opt-out, offline and CI behavior are unchanged, and successful,
+  canceled, mock and CI events never carry error fields.
 - Add the `waza-talk` skill for interactive talk decks on the pinned
   `githubnext/cracktro` v0.2.0 engine, with a pinned installer and a scope
   intake that turns audience, length, goal and bands into a slide plan before
@@ -31,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the previous output exactly. JSON adds `comparability` and `on_incomparable`.
 - Publish build-time `llms.txt` and `llms-full.txt` documentation feeds for AI
   agents at the configured site base, with output and browser regression tests.
+- Add the Waza CI Doctor for bounded diagnosis and deterministic, deduplicated
+  reporting of failures from the seven named CI workflows. A compiler-supported
+  custom safe job validates effect type, fixed targets, exact source binding,
+  known-flake symptoms, changed lines and durable dedup keys before applying a
+  bounded batch. Global queued concurrency serializes source heads; manual,
+  stale, fork, cancelled-only, inconclusive and incomplete routes produce no
+  persistent write.
 
 ### Changed
 

@@ -21,9 +21,6 @@ tools:
   upstream APIs. Do not use generic best-practice prose as a substitute.
 - Read dependency metadata through the declared GitHub tool. Do not run
   `go list`, `go mod download`, tests, builds, or dependency installation.
-- Identify the routing owner from `.squad/routing.md`, then verify the
-  applicable charter through the common Waza context. If that evidence is
-  absent at runtime, report the gap and avoid guessing ownership.
 - Reject or qualify claims when the current Go directive, API, minimum Go
   version, peer dependency, or compatibility matrix is not satisfied.
 - Prefer `noop` when the evidence supports no concrete follow-up.

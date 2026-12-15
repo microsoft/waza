@@ -1,0 +1,270 @@
+{
+  "kind": "waza.usage-error-telemetry-taxonomy",
+  "schema_version": "1.0",
+  "taxonomy_version": "1.0",
+  "activation": {
+    "scope": "cli-only",
+    "waza_version_baseline": "0.43.0",
+    "endpoint": "existing approved APIM /v1/events",
+    "retention_table": "WazaUsage_CL",
+    "live": false
+  },
+  "body": {
+    "encoding": "utf-8-json",
+    "maximum_bytes": 4096,
+    "semantics": "Count the exact serialized record bytes supplied to prequeue or the collector, including whitespace. Check this limit before lossy object decoding."
+  },
+  "identity": {
+    "event_id": "The existing usage event_id: a random UUIDv4 generated once per event.",
+    "retry": "A transport retry reuses the exact encoded bytes and event_id; collectors dedupe on event_id before counting.",
+    "distinct_occurrence": "A distinct occurrence is a distinct usage event with a different random event_id.",
+    "installation_id": "Unchanged from usage-telemetry 1.0: the existing resettable installation UUID, required because 1.2 is never sent from CI. It is never a grouping key and never shown in group queries or PM surfaces.",
+    "grouping": "event_id and installation_id are excluded from taxonomy grouping."
+  },
+  "privacy": {
+    "ci": false,
+    "forbidden": [
+      "new stable identity",
+      "identity hash",
+      "IP address",
+      "chat",
+      "raw or free-text error message",
+      "prompt",
+      "output",
+      "argv",
+      "path",
+      "URL",
+      "environment value",
+      "arbitrary context",
+      "arbitrary property"
+    ]
+  },
+  "eligibility": {
+    "admit": "A fault is eligible only when errors.Is or an exact typed assertion proves one admitted sentinel or execution.DiagnosticError Diagnostic.Stage/Code pair. Never classify by error text.",
+    "exclude": [
+      "arbitrary error",
+      "unknown stage or code",
+      "unmatched command or source coordinate",
+      "cancellation",
+      "test or eval assertion failure",
+      "success"
+    ],
+    "wire_rule": "Excluded and unknown causes omit taxonomy_version, error_code and error_stage and are sent as the unchanged schema 1.0 or 1.1 event."
+  },
+  "entries": [
+    {
+      "taxonomy_version": "1.0",
+      "error_code": "aggregate_invalid_input",
+      "error_stage": "input",
+      "category": "expected_configuration",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {
+        "kind": "sentinel",
+        "value": "manifestaggregate.ErrInvalid",
+        "package": "github.com/microsoft/waza/internal/manifestaggregate",
+        "boundary": "cmd/waza.newAggregateCommand.RunE -> manifestaggregate.ParseInputs or manifestaggregate.Normalize"
+      },
+      "coordinates": [
+        {
+          "event": "command_completed",
+          "command": "aggregate",
+          "surface": null,
+          "outcome": "runtime_error",
+          "taxonomy_version": "1.0",
+          "error_code": "aggregate_invalid_input",
+          "error_stage": "input",
+          "classification": "expected_configuration"
+        }
+      ]
+    },
+    {
+      "taxonomy_version": "1.0",
+      "error_code": "isolation_invalid_input",
+      "error_stage": "input",
+      "category": "expected_configuration",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {
+        "kind": "sentinel",
+        "value": "executionisolation.ErrInvalid",
+        "package": "github.com/microsoft/waza/internal/executionisolation",
+        "boundary": "cmd/waza.isolationPreflight -> executionisolation.ParseRequest or ParseHostDeclaration, returned by newIsolationPreflightCommand.RunE"
+      },
+      "coordinates": [
+        {
+          "event": "command_completed",
+          "command": "isolation preflight",
+          "surface": null,
+          "outcome": "runtime_error",
+          "taxonomy_version": "1.0",
+          "error_code": "isolation_invalid_input",
+          "error_stage": "input",
+          "classification": "expected_configuration"
+        }
+      ]
+    },
+    {
+      "taxonomy_version": "1.0",
+      "error_code": "copilot_provider_failed",
+      "error_stage": "initialize",
+      "category": "copilot_provider",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {
+        "kind": "typed_error",
+        "value": "*execution.DiagnosticError{Diagnostic.Stage: StageInitialize, Diagnostic.Code: CodeProvider}",
+        "package": "github.com/microsoft/waza/internal/execution",
+        "boundary": "runnerunit.NewService -> CopilotEngine with DiagnosticObserver -> CopilotEngine.initializeDiagnostic -> executeWithProjection engine.Initialize -> Report.failure"
+      },
+      "coordinates": [
+        {
+          "event": "execution_completed",
+          "command": "runner run",
+          "surface": "runner_unit",
+          "execution_mode": "live",
+          "outcome": "error",
+          "taxonomy_version": "1.0",
+          "error_code": "copilot_provider_failed",
+          "error_stage": "initialize",
+          "classification": "expected_configuration"
+        }
+      ]
+    },
+    {
+      "taxonomy_version": "1.0",
+      "error_code": "copilot_start_failed",
+      "error_stage": "initialize",
+      "category": "copilot_start",
+      "severity": "error",
+      "classification": "operational",
+      "source": {
+        "kind": "typed_error",
+        "value": "*execution.DiagnosticError{Diagnostic.Stage: StageInitialize, Diagnostic.Code: CodeStart}",
+        "package": "github.com/microsoft/waza/internal/execution",
+        "boundary": "runnerunit.NewService -> CopilotEngine with DiagnosticObserver -> CopilotEngine.initializeDiagnostic -> executeWithProjection engine.Initialize -> Report.failure"
+      },
+      "coordinates": [
+        {
+          "event": "execution_completed",
+          "command": "runner run",
+          "surface": "runner_unit",
+          "execution_mode": "live",
+          "outcome": "error",
+          "taxonomy_version": "1.0",
+          "error_code": "copilot_start_failed",
+          "error_stage": "initialize",
+          "classification": "operational"
+        }
+      ]
+    },
+    {
+      "taxonomy_version": "1.0",
+      "error_code": "copilot_auth_failed",
+      "error_stage": "initialize",
+      "category": "copilot_authentication",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {
+        "kind": "typed_error",
+        "value": "*execution.DiagnosticError{Diagnostic.Stage: StageInitialize, Diagnostic.Code: CodeAuth}",
+        "package": "github.com/microsoft/waza/internal/execution",
+        "boundary": "runnerunit.NewService -> CopilotEngine with DiagnosticObserver -> CopilotEngine.initializeDiagnostic -> executeWithProjection engine.Initialize -> Report.failure"
+      },
+      "coordinates": [
+        {
+          "event": "execution_completed",
+          "command": "runner run",
+          "surface": "runner_unit",
+          "execution_mode": "live",
+          "outcome": "error",
+          "taxonomy_version": "1.0",
+          "error_code": "copilot_auth_failed",
+          "error_stage": "initialize",
+          "classification": "expected_configuration"
+        }
+      ]
+    },
+    {
+      "taxonomy_version": "1.0",
+      "error_code": "copilot_session_create_failed",
+      "error_stage": "execute",
+      "category": "copilot_session_create",
+      "severity": "error",
+      "classification": "operational",
+      "source": {
+        "kind": "typed_error",
+        "value": "*execution.DiagnosticError{Diagnostic.Stage: StageExecute, Diagnostic.Code: CodeCreate}",
+        "package": "github.com/microsoft/waza/internal/execution",
+        "boundary": "runnerunit.NewService -> CopilotEngine with DiagnosticObserver -> CopilotEngine.executeDiagnostic -> CreateSession CodeCreate -> ExecuteInlineAttempt cause -> Report.failure"
+      },
+      "coordinates": [
+        {
+          "event": "execution_completed",
+          "command": "runner run",
+          "surface": "runner_unit",
+          "execution_mode": "live",
+          "outcome": "error",
+          "taxonomy_version": "1.0",
+          "error_code": "copilot_session_create_failed",
+          "error_stage": "execute",
+          "classification": "operational"
+        }
+      ]
+    },
+    {
+      "taxonomy_version": "1.0",
+      "error_code": "copilot_session_send_failed",
+      "error_stage": "execute",
+      "category": "copilot_session_send",
+      "severity": "error",
+      "classification": "operational",
+      "source": {
+        "kind": "typed_error",
+        "value": "*execution.DiagnosticError{Diagnostic.Stage: StageExecute, Diagnostic.Code: CodeSend}",
+        "package": "github.com/microsoft/waza/internal/execution",
+        "boundary": "runnerunit.NewService -> CopilotEngine with DiagnosticObserver -> CopilotEngine.executeDiagnostic -> session Send CodeSend -> ExecuteInlineAttempt cause -> Report.failure"
+      },
+      "coordinates": [
+        {
+          "event": "execution_completed",
+          "command": "runner run",
+          "surface": "runner_unit",
+          "execution_mode": "live",
+          "outcome": "error",
+          "taxonomy_version": "1.0",
+          "error_code": "copilot_session_send_failed",
+          "error_stage": "execute",
+          "classification": "operational"
+        }
+      ]
+    }
+  ],
+  "authoritative_emission": {
+    "direct_command": "manifestaggregate.ErrInvalid and executionisolation.ErrInvalid emit once at their command boundary because no execution_completed record is emitted for those occurrences.",
+    "runner_unit": "initialization, session-create, and session-send DiagnosticError causes emit once in runnerunit before Report.failure is projected away; the concrete runner mode is live.",
+    "deduplication": "Each fault is classified on exactly one event. runner run classifies the execution_completed event; its command_completed event stays 1.0 because runner run is not a command_completed coordinate."
+  },
+  "grouping": {
+    "tuple": [
+      "taxonomy_version",
+      "command",
+      "error_code",
+      "error_stage"
+    ],
+    "excluded": [
+      "schema_version",
+      "waza_version",
+      "timestamp",
+      "event_id",
+      "installation_id"
+    ],
+    "static_only": "category, severity, and classification are looked up from this taxonomy by tuple and are not event fields."
+  },
+  "wire": {
+    "shape": "Schema 1.2 is the usage-telemetry 1.0 command_completed or execution_completed event with required taxonomy_version, error_code and error_stage; execution_completed also carries the allowlisted command. It replaces, not accompanies, the 1.0 event it would otherwise have been.",
+    "usage_counts": "A 1.2 event is an ordinary usage occurrence; usage queries must accept schema_version 1.0, 1.1 and 1.2 alike.",
+    "taxonomy_version": "Carried on the wire as the constant \"1.0\". The collector stores it as sent and uses it in the group key; it must not infer it from schema_version or waza_version.",
+    "deployment_order": "The collector must accept schema 1.2 before any CLI emits it. A collector that rejects 1.2 would drop the whole usage event."
+  }
+}
