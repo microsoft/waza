@@ -1892,7 +1892,7 @@ test('manual and summary-only evidence independently produce no persistent outpu
 
 const evaluateSummaryFilter = (filter, value, { requirePopulated = true } = {}) => {
   const tokens = filter.match(/\[\]\?|[{}[\]:,|]|\.?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/g);
-  assert.equal(tokens.join('').replace(/\s/g, ''), filter.replace(/\s/g, ''), 'unsupported jq syntax');
+  assert.equal(tokens.join(''), filter.replace(/[ \t\r\n]/g, ''), 'unsupported jq syntax');
   const missing = [];
   let index = 0;
   const take = expected => {
@@ -1976,17 +1976,18 @@ const evidenceFieldNames = value => {
 
 const PROMPT_NON_EVIDENCE_IDENTIFIERS = new Set([
   'applyEffects', 'ci_doctor_effect', 'github.event_name', 'github.workflow_sha',
-  'issues.create', 'issues.createComment', 'jq', 'main', 'proposal', 'queue', 'workflow_run',
+  'env', 'issues.create', 'issues.createComment', 'items', 'jq', 'main', 'proposal', 'queue', 'workflow_run',
 ]);
 const PROMPT_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
-const COMPOUND_IDENTIFIER = /(?<![\w./-])[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?![\w/-])/g;
+const PATH_REFERENCE = /(?<![\w./-])\.?[A-Za-z_]\w*(?:\[\]\??)?(?:\.[A-Za-z_]\w*(?:\[\]\??)?)*(?![\w/-])/g;
 const unknownPromptFields = (prompt, fields) => {
   const names = [];
   for (const [, span] of prompt.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`\n]+)`/g)) {
     if (PROMPT_IDENTIFIER.test(span)) names.push(span);
     else {
       names.push(...new Set([
-        ...(span.match(COMPOUND_IDENTIFIER) ?? []).filter(name => /[_.]|[a-z][A-Z]/.test(name)),
+        ...(span.match(PATH_REFERENCE) ?? []).filter(name => /^\.|\[|[_.]|[a-z][A-Z]/.test(name))
+          .map(name => name.replace(/^\./, '').replace(/\[\]\??/g, '')),
         ...[...span.matchAll(/(?<![\w./-])([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map(match => match[1]),
       ]));
     }
@@ -2122,6 +2123,9 @@ test('prompt evidence summary and field names match the evidence schema', async 
   assert.throws(() => evaluateSummaryFilter('{kind, schema', evidence), /expected , or }/);
   assert.throws(() => evaluateSummaryFilter('{kind,', evidence), /expected an object key/);
   assert.throws(() => evaluateSummaryFilter('{kind: xkind}', evidence), /expected a \.path/);
+  assert.throws(() => evaluateSummaryFilter('{kind,\u00a0schema}', evidence), /unsupported jq syntax/);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nCheck \`.failedJobs | length\`.`, fields), ['failedJobs']);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nCheck \`failed_jobs[].idd != null\`.`, fields), ['failed_jobs.idd']);
   assert.throws(() => evaluateSummaryFilter('{jobs: [xfailed_jobs[]? | {id}]}', evidence), /expected a \.path/);
   assert.deepEqual(
     unproducedFields(EVIDENCE_SUMMARY_JQ.replace('{id, name, log_evidence_complete,', '{id, nam, log_evidence_complete,')),
