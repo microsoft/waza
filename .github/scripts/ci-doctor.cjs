@@ -386,7 +386,7 @@ function knownFlakesComplete(failedJobs, matches) {
   });
 }
 
-const UNEXPLAINED_FAILURE_MARKER = /\[build failed\]|\[setup failed\]|\bpanic:/;
+const UNEXPLAINED_FAILURE_MARKER = /\[build failed\]|\[setup failed\]|\bpanic:|\bfatal error:|\bsignal: killed\b|\btest timed out\b/;
 
 function failedPackages(log) {
   return [...String(log ?? '').matchAll(/(?:^|\s)FAIL\s+(github\.com\/microsoft\/waza(?:\/[^\s]*)?)/gm)]
@@ -528,7 +528,7 @@ function selectLogEvidence(raw) {
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\r/g, '');
   const lines = redactPrivateKeyBlocks(normalized.split('\n'));
-  const criticalFailure = /--- FAIL:|FAIL\tgithub\.com\/microsoft\/waza\/|panic:|never reached|metadata awaits|Re-report|Merge parents|infrastructure failure|runner lost|no space left on device|disk quota/i;
+  const criticalFailure = /--- FAIL:|FAIL\tgithub\.com\/microsoft\/waza\/|panic:|never reached|metadata awaits|Re-report|Merge parents|fatal error:|signal: killed|test timed out|infrastructure failure|runner lost|no space left on device|disk quota/i;
   const supportingFailure = /FAIL|Error|error:|failed\b|timed out|timeout/i;
   const criticalMatches = [];
   const supportingMatches = [];
@@ -675,7 +675,7 @@ function redactLine(line) {
     .replace(/https?:\/\/(?!github\.com\/microsoft\/waza(?:\/|\s|$))[^\s"'<>]+/gi, '[external-url-redacted]')
     .replace(/(https?:\/\/github\.com\/microsoft\/waza[^\s?#"'<>]*)[?#][^\s"'<>]*/gi, '$1')
     .replace(/([?&](?:sig|signature|token|access_token|code|se|sv|sp)=)[^&\s"'<>]+/gi, '$1[redacted]')
-    .replace(/((?:token|secret|password|passwd|pwd|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|connection[_-]?string)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*')/gi, '$1"[redacted]"')
+    .replace(/((?:token|secret|password|passwd|pwd|authorization|bearer|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|private[_-]?key|accountkey|sharedaccesskey|sharedaccesssignature|connection[_-]?string)["']?\s*[=:]\s*)(?:"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?)/gi, '$1"[redacted]"')
     .replace(/\b(authorization\s*["']?\s*[=:]\s*["']?)(?:bearer|basic|token|digest)\s+[^\s,;"']+/gi, '$1[redacted]')
     .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '$1 [redacted]')
     .replace(/((?:token|secret|password|passwd|pwd|authorization|bearer|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|private[_-]?key|accountkey|sharedaccesskey|sharedaccesssignature|connection[_-]?string)["']?\s*[=:]\s*["']?)[^\s,;"']+/gi, '$1[redacted]')
@@ -745,8 +745,7 @@ function boundDiffFiles(files) {
 }
 
 function patchIncomplete(file) {
-  const changed = Number(file?.additions ?? 0) + Number(file?.deletions ?? 0) > 0;
-  if (changed && typeof file?.patch !== 'string') return true;
+  if (typeof file?.patch !== 'string') return true;
   return Buffer.byteLength(redactPatch(file?.patch ?? ''), 'utf8') > MAX_DIFF_BYTES_PER_FILE;
 }
 
@@ -886,6 +885,7 @@ async function sourceLogsProveMergeRace(github, run) {
     const failed = jobs.filter(job => job.conclusion === 'failure' &&
       (job.run_attempt === undefined || Number(job.run_attempt) === attempt));
     if (failed.length === 0 || failed.length > MAX_FAILED_JOBS) return false;
+    if (jobs.some(job => ['timed_out', 'action_required'].includes(String(job.conclusion ?? '')))) return false;
     let markerFound = false;
     for (const job of failed) {
       const response = await github.rest.actions.downloadJobLogsForWorkflowRun({
@@ -893,9 +893,19 @@ async function sourceLogsProveMergeRace(github, run) {
         repo: 'waza',
         job_id: job.id,
       });
-      const extraction = extractLogEvidence(responseText(response.data));
+      const rawLog = responseText(response.data);
+      const extraction = extractLogEvidence(rawLog);
       if (extraction.complete !== true) return false;
-      if (extraction.log.includes(MERGE_RACE_MARKER)) markerFound = true;
+      const windows = (job.steps ?? []).map(step => ({
+        number: step.number,
+        started_at: step.started_at ?? null,
+        completed_at: step.completed_at ?? null,
+      }));
+      const failedSteps = (job.steps ?? []).filter(step => step.conclusion === 'failure')
+        .map(step => ({ log_lines: stepLogLineRange(rawLog, step, windows) }));
+      if (failedStepLog({ failed_steps: failedSteps, log: extraction.log }).includes(MERGE_RACE_MARKER)) {
+        markerFound = true;
+      }
     }
     return markerFound;
   } catch (error) {

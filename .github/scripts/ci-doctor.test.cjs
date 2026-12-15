@@ -586,11 +586,21 @@ test('admission rejection becomes persisted summary evidence instead of opening 
     pull_requests: [{ number: 88, base: { sha: 'c'.repeat(40) }, head: { sha: headSha } }],
   });
   const staleSummaries = [];
-  let staleLog = 'Error: Merge parents do not match event base and head';
+  const raceLine = '2026-12-14T10:00:05.5000000Z Error: Merge parents do not match event base and head';
+  let staleLog = raceLine;
+  let staleJobs = [{
+      id: 7001,
+      conclusion: 'failure',
+      run_attempt: 1,
+      steps: [
+        { number: 2, name: 'Setup', conclusion: 'success', started_at: '2026-12-14T10:00:01Z', completed_at: '2026-12-14T10:00:02Z' },
+        { number: 3, name: 'Admission', conclusion: 'failure', started_at: '2026-12-14T10:00:05Z', completed_at: '2026-12-14T10:00:06Z' },
+      ],
+    }];
   const staleGithub = {
     paginate: async (_endpoint, parameters) => {
       assert.equal(parameters.attempt_number, 1);
-      return [{ id: 7001, conclusion: 'failure', run_attempt: 1 }];
+      return staleJobs;
     },
     rest: {
       actions: {
@@ -626,7 +636,7 @@ test('admission rejection becomes persisted summary evidence instead of opening 
   const realPaginate = staleGithub.paginate;
   staleGithub.paginate = async () => Array.from({ length: MAX_FAILED_JOBS + 1 },
     (_, index) => ({ id: 7100 + index, conclusion: 'failure', run_attempt: 1 }));
-  staleLog = 'Error: Merge parents do not match event base and head';
+  staleLog = raceLine;
   const overflowing = await prepareEvidence(staleGithub, {
     eventName: 'workflow_run',
     payload: { workflow_run: eventRun(staleRun) },
@@ -634,7 +644,23 @@ test('admission rejection becomes persisted summary evidence instead of opening 
   }, {}, { outputDirectory, workflowSha });
   assert.equal(overflowing.association.kind, 'none', 'an overflowing inventory must not enable the race note');
   staleGithub.paginate = realPaginate;
-  staleLog = 'Error: Merge parents do not match event base and head';
+  staleLog = '2026-12-14T10:00:01.5000000Z Error: Merge parents do not match event base and head';
+  const successfulStepOnly = await prepareEvidence(staleGithub, {
+    eventName: 'workflow_run',
+    payload: { workflow_run: eventRun(staleRun) },
+    repo: { owner: 'microsoft', repo: 'waza' },
+  }, {}, { outputDirectory, workflowSha });
+  assert.equal(successfulStepOnly.association.kind, 'none', 'a marker from a successful step must not enable the race note');
+  staleLog = raceLine;
+  const failedJobs = staleJobs;
+  staleJobs = [...failedJobs, { id: 7002, conclusion: 'timed_out', run_attempt: 1 }];
+  const withTimeout = await prepareEvidence(staleGithub, {
+    eventName: 'workflow_run',
+    payload: { workflow_run: eventRun(staleRun) },
+    repo: { owner: 'microsoft', repo: 'waza' },
+  }, {}, { outputDirectory, workflowSha });
+  assert.equal(withTimeout.association.kind, 'none', 'an unexamined timed-out job must not enable the race note');
+  staleJobs = failedJobs;
   const staleEvidence = await prepareEvidence(staleGithub, {
     eventName: 'workflow_run',
     payload: { workflow_run: eventRun(staleRun) },
@@ -1612,12 +1638,22 @@ test('verified stale-base race rejection asks for exactly one evidence request',
     pull_requests: [{ number: 78, base: { sha: 'c'.repeat(40) } }],
   });
   const github = {
-    paginate: async () => [{ id: 7002, conclusion: 'failure', run_attempt: 1 }],
+    paginate: async () => [{
+      id: 7002,
+      conclusion: 'failure',
+      run_attempt: 1,
+      steps: [
+        { number: 2, name: 'Setup', conclusion: 'success', started_at: '2026-12-14T10:00:01Z', completed_at: '2026-12-14T10:00:02Z' },
+        { number: 3, name: 'Admission', conclusion: 'failure', started_at: '2026-12-14T10:00:05Z', completed_at: '2026-12-14T10:00:06Z' },
+      ],
+    }],
     rest: {
       actions: {
         getWorkflowRun: async () => ({ data: run }),
         getWorkflow: async () => ({ data: workflow() }),
-        downloadJobLogsForWorkflowRun: async () => ({ data: 'Merge parents do not match event base and head' }),
+        downloadJobLogsForWorkflowRun: async () => ({
+          data: '2026-12-14T10:00:05.5000000Z Merge parents do not match event base and head',
+        }),
       },
       pulls: {
         get: async () => ({
@@ -1779,11 +1815,17 @@ test('pre-review: flake completeness, candidate binding, redaction and diff evid
     'runner OS comes from labels, not the job name');
 
   assert.doesNotMatch(redactLine('password="horse battery staple"'), /horse|battery|staple/);
+  assert.doesNotMatch(redactLine('password="foo\\"bar"'), /bar/, 'escaped quotes stay inside the redacted value');
+  assert.doesNotMatch(redactLine('token="alpha \\"beta\\" gamma" next'), /beta|gamma/);
+  assert.doesNotMatch(redactLine("client_secret='a\\'b' x"), /'b'/);
+  assert.match(redactLine('token="alpha \\"beta\\" gamma" next'), / next$/);
   assert.doesNotMatch(redactLine('see https://github.com/microsoft/waza/actions?auth=credentialsecret'),
     /credentialsecret/);
   assert.equal(patchIncomplete({ filename: 'big.go', additions: 10_000, deletions: 0 }), true,
     'a changed file without a patch is incomplete diff evidence');
-  assert.equal(patchIncomplete({ filename: 'image.png', additions: 0, deletions: 0 }), false);
+  assert.equal(patchIncomplete({ filename: 'image.png', status: 'modified', additions: 0, deletions: 0 }), true,
+    'binary or rename-only records without a patch are incomplete');
+  assert.equal(patchIncomplete({ filename: 'value.go', patch: '@@ -1 +1 @@\n-a\n+b' }), false);
   assert.equal(encodePathSegment('fix).go'), 'fix%29.go');
 
   const dispatch = KNOWN_FLAKE_RULES.find(rule => rule.id === 'checkpoint-creator-dispatch');
@@ -1796,6 +1838,11 @@ test('pre-review: flake completeness, candidate binding, redaction and diff evid
   assert.equal(knownFlakesComplete([windowsJob({
     log: `${flakeLog}\nFAIL github.com/microsoft/waza/otherpkg [build failed]`,
   })], match), false, 'an unrelated package failure is not explained by the flake');
+  assert.equal(knownFlakesComplete([windowsJob({
+    log: `${flakeLog}\nsignal: killed\nFAIL github.com/microsoft/waza/internal/executioncheckpoint`,
+  })], match), false, 'an unclassified process termination is not explained by the flake');
+  assert.match(extractLogEvidence(`${'Error: filler\n'.repeat(200)}fatal error: concurrent map writes\n${'ok\n'.repeat(400)}`).log,
+    /fatal error: concurrent map writes/, 'termination markers are retained as critical evidence');
   assert.equal(knownFlakesComplete([windowsJob({
     log: flakeLog,
     failed_steps: [{ number: 3, name: 'Execute Tests' }, { number: 4, name: 'Upload receipts' }],
