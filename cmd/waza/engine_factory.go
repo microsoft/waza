@@ -170,6 +170,30 @@ func (l *lazyHelperEngine) SessionUsage(sessionID string) *models.UsageStats {
 	return eng.SessionUsage(sessionID)
 }
 
+func (l *lazyHelperEngine) SessionUsageObservation(sessionID string) execution.SessionUsageObservation {
+	l.mu.Lock()
+	eng := l.engine
+	l.mu.Unlock()
+	if observer, ok := eng.(interface {
+		SessionUsageObservation(string) execution.SessionUsageObservation
+	}); ok {
+		return observer.SessionUsageObservation(sessionID)
+	}
+	return execution.SessionUsageObservation{}
+}
+
+func (l *lazyHelperEngine) SessionUsageRevision(sessionID string) uint64 {
+	l.mu.Lock()
+	eng := l.engine
+	l.mu.Unlock()
+	if rev, ok := eng.(interface {
+		SessionUsageRevision(string) uint64
+	}); ok {
+		return rev.SessionUsageRevision(sessionID)
+	}
+	return 0
+}
+
 func (l *lazyHelperEngine) DeleteSession(ctx context.Context, sessionID string) error {
 	l.mu.Lock()
 	eng := l.engine

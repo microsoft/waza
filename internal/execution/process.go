@@ -100,6 +100,7 @@ type ProcessEngine struct {
 	activeGen    uint64
 	sessions     map[string]processSessionHandle
 	nextID       atomic.Int64
+	sessionSeq   atomic.Int64
 	toolCallSeq  atomic.Int64
 	msgSeq       atomic.Int64
 	initCalled   atomic.Bool
@@ -546,6 +547,9 @@ func (p *ProcessEngine) ensureProcessForRequest(ctx context.Context, sessionHand
 		if !known || activeGen == 0 || h.gen != activeGen || !p.hasRunningProcess() {
 			return "", 0, fmt.Errorf("cannot resume process session %q: subprocess was terminated", sessionHandle)
 		}
+		if h.adapterID == "" {
+			return "", 0, fmt.Errorf("cannot resume process session %q: adapter did not return a sessionId", sessionHandle)
+		}
 		return h.adapterID, activeGen, nil
 	}
 
@@ -659,7 +663,8 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 		return nil, fmt.Errorf("process engine execute: %w", err)
 	}
 	if res.FinalOutput == nil {
-		return nil, fmt.Errorf("process engine execute: missing required finalOutput string")
+		missingErr := fmt.Errorf("process engine execute: missing required finalOutput string")
+		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, &res, missingErr), missingErr
 	}
 
 	if err := writeProcessWorkspaceFiles(workspaceDir, res.WorkspaceFiles, res.WorkspaceFilesB64); err != nil {
@@ -678,7 +683,7 @@ func (p *ProcessEngine) buildFailedTurnResponse(
 	res *processExecuteResult,
 	turnErr error,
 ) *ExecutionResponse {
-	sessionHandle, resolvedAdapterID := resolveProcessSessionHandle(activeGen, req.SessionID, adapterSessionID, res.SessionID)
+	sessionHandle, resolvedAdapterID := p.resolveProcessSessionHandle(activeGen, req.SessionID, adapterSessionID, res.SessionID)
 	reportedModel := res.ModelID
 	if reportedModel == "" {
 		reportedModel = modelID
@@ -687,9 +692,13 @@ func (p *ProcessEngine) buildFailedTurnResponse(
 	if durationMs <= 0 {
 		durationMs = time.Since(start).Milliseconds()
 	}
+	finalOutput := ""
+	if res.FinalOutput != nil {
+		finalOutput = *res.FinalOutput
+	}
 	usage := p.recordSessionState(sessionHandle, activeGen, resolvedAdapterID, res.Usage)
 	return &ExecutionResponse{
-		FinalOutput:        *res.FinalOutput,
+		FinalOutput:        finalOutput,
 		ModelID:            reportedModel,
 		DurationMs:         durationMs,
 		ErrorMsg:           turnErr.Error(),
@@ -795,7 +804,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 	res *processExecuteResult,
 ) (*ExecutionResponse, error) {
 	finalOutput := *res.FinalOutput
-	sessionHandle, resolvedAdapterID := resolveProcessSessionHandle(activeGen, req.SessionID, adapterSessionID, res.SessionID)
+	sessionHandle, resolvedAdapterID := p.resolveProcessSessionHandle(activeGen, req.SessionID, adapterSessionID, res.SessionID)
 	reportedModel := res.ModelID
 	if reportedModel == "" {
 		reportedModel = modelID
@@ -854,6 +863,9 @@ func (p *ProcessEngine) buildExecuteResponse(
 	}
 	applyProcessResponseFailures(resp, req.UserInput.rejectionsSince(userInputRejectionMark), workspaceCaptureErr)
 	if err := turnCtx.Err(); err != nil {
+		// Enforce process-tree teardown and invalidate active generation handles
+		// on late cancellation (e.g. during workspace or judge-file capture).
+		p.killProcess()
 		resp.Success = false
 		resp.ExecutionSucceeded = false
 		if resp.ErrorMsg == "" {
@@ -865,16 +877,16 @@ func (p *ProcessEngine) buildExecuteResponse(
 	return resp, nil
 }
 
-func resolveProcessSessionHandle(gen uint64, requestedHandle, priorAdapterID, reportedAdapterID string) (string, string) {
+func (p *ProcessEngine) resolveProcessSessionHandle(gen uint64, requestedHandle, priorAdapterID, reportedAdapterID string) (string, string) {
 	adapterID := reportedAdapterID
 	if adapterID == "" {
 		adapterID = priorAdapterID
 	}
-	if adapterID == "" {
-		adapterID = fmt.Sprintf("session-%d", time.Now().UnixNano())
-	}
 	if requestedHandle != "" {
 		return requestedHandle, adapterID
+	}
+	if adapterID == "" {
+		return fmt.Sprintf("proc-%d:ephemeral-%d", gen, p.sessionSeq.Add(1)), ""
 	}
 	return fmt.Sprintf("proc-%d:%s", gen, adapterID), adapterID
 }
@@ -905,12 +917,14 @@ func (p *ProcessEngine) recordSessionState(handle string, gen uint64, adapterID 
 		InputTokens:  raw.InputTokens,
 		OutputTokens: raw.OutputTokens,
 		Turns:        raw.Turns,
+		Provider:     models.UsageProviderCustom,
 	}
 	if prev := p.usageBySess[handle]; prev != nil {
 		p.usageBySess[handle] = &models.UsageStats{
 			InputTokens:  prev.InputTokens + turnUsage.InputTokens,
 			OutputTokens: prev.OutputTokens + turnUsage.OutputTokens,
 			Turns:        prev.Turns + turnUsage.Turns,
+			Provider:     models.UsageProviderCustom,
 		}
 	} else {
 		copyUsage := *turnUsage

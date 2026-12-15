@@ -352,6 +352,14 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			},
 			"usage": map[string]any{"inputTokens": 13, "outputTokens": 5, "turns": 1},
 		},
+		"missing-final-output-with-usage": map[string]any{
+			"sessionId": "sess-no-output",
+			"usage":     map[string]any{"inputTokens": 19, "outputTokens": 4, "turns": 1},
+		},
+		"ephemeral-no-session-id": map[string]any{
+			"finalOutput": "ephemeral",
+			"usage":       map[string]any{"inputTokens": 6, "outputTokens": 2, "turns": 1},
+		},
 		"colliding-tool-ids": map[string]any{
 			"finalOutput": "no collision",
 			"events": []map[string]any{
@@ -785,7 +793,8 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.Len(t, omittedResp.ToolCalls, 1)
 	require.False(t, omittedResp.ToolCalls[0].Success)
 
-	// Post-RPC cancellation (e.g. during capture) returns failed partial response with session & usage.
+	// Post-RPC cancellation (e.g. during capture) kills the subprocess, invalidates the session,
+	// and returns a failed partial response with observed session & usage.
 	postCancelCtx, postCancel := context.WithCancel(ctx)
 	postCancelResp, err := eng.Execute(postCancelCtx, &ExecutionRequest{
 		Message: "turn 1",
@@ -800,6 +809,39 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.NotEmpty(t, postCancelResp.SessionID)
 	require.NotNil(t, postCancelResp.Usage)
 	require.Equal(t, 12, postCancelResp.Usage.InputTokens)
+	require.Equal(t, models.UsageProviderCustom, postCancelResp.Usage.Provider)
+	require.False(t, eng.hasRunningProcess(), "post-RPC cancellation must terminate the adapter subprocess")
+	_, resumeErr := eng.Execute(ctx, &ExecutionRequest{Message: "turn 2", SessionID: postCancelResp.SessionID})
+	require.ErrorContains(t, resumeErr, "subprocess was terminated")
+
+	// Missing finalOutput preserves observed session ID and usage in a failed partial response.
+	noOutResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "missing-final-output-with-usage"})
+	require.ErrorContains(t, err, "missing required finalOutput")
+	require.NotNil(t, noOutResp)
+	require.False(t, noOutResp.Success)
+	require.NotEmpty(t, noOutResp.SessionID)
+	require.NotNil(t, noOutResp.Usage)
+	require.Equal(t, 19, noOutResp.Usage.InputTokens)
+	require.Equal(t, models.UsageProviderCustom, noOutResp.Usage.Provider)
+	require.NotNil(t, eng.SessionUsage(noOutResp.SessionID))
+	require.Equal(t, 19, eng.SessionUsage(noOutResp.SessionID).InputTokens)
+	require.Equal(t, models.UsageProviderCustom, eng.SessionUsage(noOutResp.SessionID).Provider)
+
+	// Aggregating process adapter usage with a default Copilot helper yields "mixed" provider.
+	agg := models.AggregateUsageStats([]*models.UsageStats{
+		eng.SessionUsage(noOutResp.SessionID),
+		{InputTokens: 10, OutputTokens: 5, Turns: 1}, // default Copilot MaaS helper (Provider == "")
+	})
+	require.NotNil(t, agg)
+	require.Equal(t, models.UsageProviderMixed, agg.Provider)
+
+	// A turn whose adapter omitted sessionId cannot be resumed with a fabricated adapter session ID.
+	ephemeralResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "ephemeral-no-session-id"})
+	require.NoError(t, err)
+	require.NotEmpty(t, ephemeralResp.SessionID)
+	require.Equal(t, 6, eng.SessionUsage(ephemeralResp.SessionID).InputTokens)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "follow-up", SessionID: ephemeralResp.SessionID})
+	require.ErrorContains(t, err, "adapter did not return a sessionId")
 
 	// Silent adapter during initialize times out even when caller provides a signal-only context with no deadline.
 	silent := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_SILENT_INIT": "1"})
@@ -841,7 +883,7 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.ErrorContains(t, err, "unmatched tool_execution_complete")
 	require.NotNil(t, unmatchedResp)
 	require.False(t, unmatchedResp.Success)
-	require.Equal(t, "proc-1:conv-orphan-complete", unmatchedResp.SessionID)
+	require.Equal(t, "proc-2:conv-orphan-complete", unmatchedResp.SessionID)
 	require.NotNil(t, unmatchedResp.Usage)
 	require.Equal(t, 9, unmatchedResp.Usage.InputTokens)
 
@@ -951,7 +993,7 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.ErrorContains(t, err, "does not match tool events")
 	require.NotNil(t, inconsistentResp, "consistency failure must return partial response with session & usage")
 	require.False(t, inconsistentResp.Success)
-	require.Equal(t, "proc-1:conv-mismatch", inconsistentResp.SessionID)
+	require.Equal(t, "proc-2:conv-mismatch", inconsistentResp.SessionID)
 	require.NotNil(t, inconsistentResp.Usage)
 	require.Equal(t, 21, inconsistentResp.Usage.InputTokens)
 	require.NotNil(t, eng.SessionUsage(inconsistentResp.SessionID))

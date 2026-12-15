@@ -184,6 +184,8 @@ type stubDeletableEngine struct {
 	shutdownFn func(context.Context) error
 	deleted    []string
 	usage      map[string]*models.UsageStats
+	obs        map[string]execution.SessionUsageObservation
+	revs       map[string]uint64
 }
 
 func (s *stubDeletableEngine) Initialize(ctx context.Context) error {
@@ -207,6 +209,14 @@ func (s *stubDeletableEngine) SessionUsage(sessionID string) *models.UsageStats 
 	return s.usage[sessionID]
 }
 
+func (s *stubDeletableEngine) SessionUsageObservation(sessionID string) execution.SessionUsageObservation {
+	return s.obs[sessionID]
+}
+
+func (s *stubDeletableEngine) SessionUsageRevision(sessionID string) uint64 {
+	return s.revs[sessionID]
+}
+
 func (s *stubDeletableEngine) DeleteSession(_ context.Context, sessionID string) error {
 	s.deleted = append(s.deleted, sessionID)
 	return nil
@@ -216,17 +226,25 @@ func TestLazyHelperEngine_ForwardsDeleteSessionAndFinalizePropagatesError(t *tes
 	stub := &stubDeletableEngine{
 		MockEngine: execution.NewMockEngine("m"),
 		usage:      map[string]*models.UsageStats{"sess-42": {InputTokens: 7}},
+		obs: map[string]execution.SessionUsageObservation{
+			"sess-42": {Source: "rpc", Complete: true, ModelAttributionComplete: true, Models: []string{"gpt-judge"}},
+		},
+		revs: map[string]uint64{"sess-42": 3},
 	}
 	helper := &lazyHelperEngine{factory: func() execution.AgentEngine { return stub }}
 
 	require.NoError(t, helper.Initialize(t.Context()))
 	require.Nil(t, helper.SessionUsage("sess-42"))
+	require.Equal(t, execution.SessionUsageObservation{}, helper.SessionUsageObservation("sess-42"))
+	require.Zero(t, helper.SessionUsageRevision("sess-42"))
 	require.NoError(t, helper.DeleteSession(t.Context(), "unused"))
 	require.Empty(t, stub.deleted)
 
 	_, err := helper.Execute(t.Context(), &execution.ExecutionRequest{Message: "hi"})
 	require.NoError(t, err)
 	require.Equal(t, 7, helper.SessionUsage("sess-42").InputTokens)
+	require.Equal(t, stub.obs["sess-42"], helper.SessionUsageObservation("sess-42"))
+	require.Equal(t, uint64(3), helper.SessionUsageRevision("sess-42"))
 	require.NoError(t, helper.DeleteSession(t.Context(), "sess-42"))
 	require.Equal(t, []string{"sess-42"}, stub.deleted)
 	require.NoError(t, helper.Shutdown(t.Context()))
