@@ -119,9 +119,12 @@ has one JSON object per line: labels, milestone, assignees, the body
 (whitespace collapsed, first 1500 characters, `body_length` and
 `body_truncated` show what was cut), marker comments, the two most recent
 trusted comments and the author's latest reply. Marker comments carry parsed
-`metadata` (brief id, revision and blocks, and the canonical recorded choice),
-so a truncated `text` never hides the decision state. `gating_workflow` is
-present only when the full, trusted issue body identifies a gating workflow,
+`metadata` (brief id, revision and blocks, the canonical recorded choice, and
+the complete size, ordered layers and deferral state of a bot-owned stack plan),
+so a truncated `text` never hides the decision or stack state. Invalid bot-owned
+stack comments stop digest generation rather than allowing a planning run to
+treat their missing layer state as ready; repair the comment before the next run.
+`gating_workflow` is present only when the full, trusted issue body identifies a gating workflow,
 even if its marker is outside the excerpt. Use this field for gating intake,
 not the excerpted body. `linked_prs` lists pull
 requests GitHub links as closing the issue; `null` means unknown, not absent.
@@ -191,6 +194,22 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    `agent:needs-decision`, or `release:backlog`. If readiness regresses,
    propose removal only if no assignee or linked PR exists; otherwise flag
    it for review without proposing removal.
+   Size each `ready` proposal at design time: estimate its changed lines
+   (additions plus deletions) as the `PR size` check counts them. It
+   excludes only gh-aw `*.lock.yml`, dependency lockfiles, `web/dist/`,
+   `*.golden`, and non-code files under `testdata/`, `fixtures/` or
+   `golden/`; other generated output and fixture-directory code count.
+   Over 400 lines, split it into
+   2 to 8 ordered stack layers of at most 400 lines each, each independently
+   reviewable and passing CI; the safe job records the order on the issue.
+   Work that needs more than 8 layers or cannot be split is not ready:
+   propose `not-ready` with `size: {"lines": N, "deferred": true}` and say
+   in `evidence` that the issue must be split. This also applies to a
+   workflow gating issue: it is scheduled, but not marked `agent:ready`
+   until its scope is split. The bot-owned deferral remains effective on
+   subsequent `keep` sweeps; replace it with a new valid `size` estimate
+   when scope is ready again. The `size:large` PR marker is for an explicitly
+   justified PR exception, not for admitting unsplittable planner work.
 4. Propose `release:ready` on a release tracker only when its milestone has
    implementation issues, all are ready, and scope was unchanged. Any open
    member without `agent:ready`, including a release prerequisite such as
@@ -245,8 +264,22 @@ JSON string in its `proposal` argument (the input is capped at 10,240 bytes):
   (`keep`, `ready`, `not-ready`), `verified` (boolean), `linked_pr` (false
   only if `linked_prs` is an empty list and no pull request references the
   issue), `evidence` (text), and for `ready` an
-  `acceptance` text and `dependencies` array of issue numbers (empty only
-  when none). An optional `blocked_on` array names the open issues an
+  `acceptance` text, `dependencies` array of issue numbers (empty only
+  when none) and a `size` object. `size.lines` is the positive integer
+  estimate N. For N over 400, `size.layers` is required: 2 to 8 objects in
+  landing order, each with a one-line `title` of at most 60 characters (no
+  `@` mentions or HTML) and
+  a positive integer `lines` of at most 400, with the layer lines summing to
+  at least N. For N of 400 or less, omit `size.layers`. Example:
+  `{"lines": 650, "layers": [{"title": "Validator and tests", "lines": 350}, {"title": "Prompt and docs", "lines": 300}]}`.
+  Layers count against the byte budget: a full
+  sweep fits at most two 8-layer stacks, so leave any further large ready
+  candidates unchanged in `keep` and name them in `summary` as needing a
+  focused pass (a maintainer dispatches `issue_number`). On a `not-ready`
+  proposal, `size: {"lines": N, "deferred": true}` is valid only for N over
+  400 without layers; it supersedes any previous stack comment. An optional
+  `size` with the same rules on other proposals updates the recorded stack
+  plan. An optional `blocked_on` array names the open issues an
   `agent:blocked` issue waits on. An optional `author_response` is the comment ID of a verified
   answer from the issue author to the intake question. Never claim a closed
   dependency has been satisfied without
