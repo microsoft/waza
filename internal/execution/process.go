@@ -72,6 +72,11 @@ var windowsBaselineEnvKeys = map[string]bool{
 	"SYSTEMDRIVE":            true,
 }
 
+type processSessionHandle struct {
+	gen       uint64
+	adapterID string
+}
+
 // ProcessEngine executes agent turns by delegating to an external subprocess
 // over newline-delimited JSON-RPC 2.0 on stdin/stdout.
 type ProcessEngine struct {
@@ -88,17 +93,18 @@ type ProcessEngine struct {
 	reader       *bufio.Reader
 	activeCancel context.CancelFunc
 
-	mtx                sync.Mutex
-	liveSessions       map[string]bool
-	terminatedSessions map[string]bool
-	nextID             atomic.Int64
-	toolCallSeq        atomic.Int64
-	msgSeq             atomic.Int64
-	initCalled         atomic.Bool
-	shutDown           bool
-	workspaces         []string
-	gitResources       []GitResource
-	usageBySess        map[string]*models.UsageStats
+	mtx          sync.Mutex
+	procGen      uint64
+	activeGen    uint64
+	sessions     map[string]processSessionHandle
+	nextID       atomic.Int64
+	toolCallSeq  atomic.Int64
+	msgSeq       atomic.Int64
+	initCalled   atomic.Bool
+	shutDown     bool
+	workspaces   []string
+	gitResources []GitResource
+	usageBySess  map[string]*models.UsageStats
 }
 
 // NewProcessEngine creates an out-of-process AgentEngine.
@@ -116,12 +122,11 @@ func NewProcessEngine(modelID string, cfg *models.ProcessConfig) *ProcessEngine 
 		}
 	}
 	return &ProcessEngine{
-		modelID:            modelID,
-		cfg:                copyCfg,
-		turnSem:            make(chan struct{}, 1),
-		liveSessions:       make(map[string]bool),
-		terminatedSessions: make(map[string]bool),
-		usageBySess:        make(map[string]*models.UsageStats),
+		modelID:     modelID,
+		cfg:         copyCfg,
+		turnSem:     make(chan struct{}, 1),
+		sessions:    make(map[string]processSessionHandle),
+		usageBySess: make(map[string]*models.UsageStats),
 	}
 }
 
@@ -234,10 +239,21 @@ type processSkillInvocation struct {
 }
 
 type processUsage struct {
-	InputTokens  int     `json:"inputTokens,omitempty"`
-	OutputTokens int     `json:"outputTokens,omitempty"`
-	Turns        int     `json:"turns,omitempty"`
-	CostUSD      float64 `json:"costUsd,omitempty"`
+	InputTokens  int `json:"inputTokens,omitempty"`
+	OutputTokens int `json:"outputTokens,omitempty"`
+	Turns        int `json:"turns,omitempty"`
+}
+
+func (u *processUsage) UnmarshalJSON(data []byte) error {
+	type wireUsage processUsage
+	var decoded wireUsage
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&decoded); err != nil {
+		return fmt.Errorf("invalid usage payload: %w", err)
+	}
+	*u = processUsage(decoded)
+	return nil
 }
 
 type processExecuteResult struct {
@@ -313,27 +329,35 @@ func (p *ProcessEngine) startProcess(ctx context.Context) error {
 		p.killProcess()
 		return fmt.Errorf("initializing process engine %q: %w", p.cfg.Command, err)
 	}
+
+	p.mtx.Lock()
+	p.procGen++
+	p.activeGen = p.procGen
+	p.mtx.Unlock()
 	return nil
 }
 
-func (p *ProcessEngine) ensureProcessForRequest(ctx context.Context, sessionID string) error {
-	p.mtx.Lock()
-	lost := sessionID != "" && p.terminatedSessions[sessionID]
-	p.mtx.Unlock()
-	if lost {
-		return fmt.Errorf("cannot resume process session %q: subprocess was terminated", sessionID)
+func (p *ProcessEngine) ensureProcessForRequest(ctx context.Context, sessionHandle string) (string, uint64, error) {
+	if sessionHandle != "" {
+		p.mtx.Lock()
+		h, known := p.sessions[sessionHandle]
+		activeGen := p.activeGen
+		p.mtx.Unlock()
+		if !known || activeGen == 0 || h.gen != activeGen || !p.hasRunningProcess() {
+			return "", 0, fmt.Errorf("cannot resume process session %q: subprocess was terminated", sessionHandle)
+		}
+		return h.adapterID, activeGen, nil
 	}
 
-	p.procMu.Lock()
-	running := p.cmd != nil && p.stdin != nil && p.reader != nil
-	p.procMu.Unlock()
-	if running {
-		return nil
+	if !p.hasRunningProcess() {
+		if err := p.startProcess(ctx); err != nil {
+			return "", 0, err
+		}
 	}
-	if sessionID != "" {
-		return fmt.Errorf("cannot resume process session %q: subprocess was terminated", sessionID)
-	}
-	return p.startProcess(ctx)
+	p.mtx.Lock()
+	gen := p.activeGen
+	p.mtx.Unlock()
+	return "", gen, nil
 }
 
 // Initialize starts the configured subprocess and completes the JSON-RPC
@@ -377,7 +401,8 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	if p.isShutDown() {
 		return nil, fmt.Errorf("process engine has already shut down")
 	}
-	if err := p.ensureProcessForRequest(ctx, req.SessionID); err != nil {
+	adapterSessionID, activeGen, err := p.ensureProcessForRequest(ctx, req.SessionID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -416,7 +441,7 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	}()
 
 	var res processExecuteResult
-	if err := p.call(turnCtx, "execute", buildProcessExecuteParams(req, workspaceDir, workDir, modelID, turnCtx), &res, p.userInputCallback(req)); err != nil {
+	if err := p.call(turnCtx, "execute", buildProcessExecuteParams(req, adapterSessionID, workspaceDir, workDir, modelID, turnCtx), &res, p.userInputCallback(req)); err != nil {
 		return nil, fmt.Errorf("process engine execute: %w", err)
 	}
 	if res.FinalOutput == nil {
@@ -427,7 +452,7 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 		return nil, fmt.Errorf("writing process workspace files: %w", err)
 	}
 
-	return p.buildExecuteResponse(req, workspaceDir, modelID, start, userInputRejectionMark, &res)
+	return p.buildExecuteResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, userInputRejectionMark, &res)
 }
 
 func (p *ProcessEngine) setActiveCancel(cancel context.CancelFunc) {
@@ -451,7 +476,7 @@ func (p *ProcessEngine) cancelActiveTurn() {
 	}
 }
 
-func buildProcessExecuteParams(req *ExecutionRequest, workspaceDir, workDir, modelID string, ctx context.Context) processExecuteParams {
+func buildProcessExecuteParams(req *ExecutionRequest, adapterSessionID, workspaceDir, workDir, modelID string, ctx context.Context) processExecuteParams {
 	var instructions []processInstructionFile
 	if len(req.Instructions) > 0 {
 		instructions = make([]processInstructionFile, 0, len(req.Instructions))
@@ -471,7 +496,7 @@ func buildProcessExecuteParams(req *ExecutionRequest, workspaceDir, workDir, mod
 		Message:             req.Message,
 		ModelID:             modelID,
 		ReasoningEffort:     req.ReasoningEffort,
-		SessionID:           req.SessionID,
+		SessionID:           adapterSessionID,
 		WorkspaceDir:        workspaceDir,
 		WorkDir:             workDir,
 		SkillName:           req.SkillName,
@@ -514,13 +539,14 @@ func (p *ProcessEngine) prepareWorkspace(ctx context.Context, req *ExecutionRequ
 
 func (p *ProcessEngine) buildExecuteResponse(
 	req *ExecutionRequest,
-	workspaceDir, modelID string,
+	activeGen uint64,
+	adapterSessionID, workspaceDir, modelID string,
 	start time.Time,
 	userInputRejectionMark int,
 	res *processExecuteResult,
 ) (*ExecutionResponse, error) {
 	finalOutput := *res.FinalOutput
-	sessionID := resolveProcessSessionID(res.SessionID, req.SessionID)
+	sessionHandle, resolvedAdapterID := resolveProcessSessionHandle(activeGen, req.SessionID, adapterSessionID, res.SessionID)
 	reportedModel := res.ModelID
 	if reportedModel == "" {
 		reportedModel = modelID
@@ -553,7 +579,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 		durationMs = time.Since(start).Milliseconds()
 	}
 
-	usage := p.recordSessionState(sessionID, res.Usage)
+	usage := p.recordSessionState(sessionHandle, activeGen, resolvedAdapterID, res.Usage)
 	resp := &ExecutionResponse{
 		FinalOutput:        finalOutput,
 		Events:             events,
@@ -568,7 +594,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 		WorkspaceFiles:     workspaceFiles,
 		JudgeFiles:         judgeFiles,
 		UserInputRequests:  req.UserInput.Records(),
-		SessionID:          sessionID,
+		SessionID:          sessionHandle,
 		Usage:              usage,
 	}
 	if !success && errorMsg != "" {
@@ -578,14 +604,18 @@ func (p *ProcessEngine) buildExecuteResponse(
 	return resp, nil
 }
 
-func resolveProcessSessionID(reported, requested string) string {
-	if reported != "" {
-		return reported
+func resolveProcessSessionHandle(gen uint64, requestedHandle, priorAdapterID, reportedAdapterID string) (string, string) {
+	adapterID := reportedAdapterID
+	if adapterID == "" {
+		adapterID = priorAdapterID
 	}
-	if requested != "" {
-		return requested
+	if adapterID == "" {
+		adapterID = fmt.Sprintf("session-%d", time.Now().UnixNano())
 	}
-	return fmt.Sprintf("process-session-%d", time.Now().UnixNano())
+	if requestedHandle != "" {
+		return requestedHandle, adapterID
+	}
+	return fmt.Sprintf("proc-%d:%s", gen, adapterID), adapterID
 }
 
 func normalizeProcessOutcome(reportedSuccess *bool, rawErrorMsg string) (bool, string) {
@@ -603,14 +633,10 @@ func normalizeProcessOutcome(reportedSuccess *bool, rawErrorMsg string) (bool, s
 	return success, errorMsg
 }
 
-func (p *ProcessEngine) recordSessionState(sessionID string, raw *processUsage) *models.UsageStats {
+func (p *ProcessEngine) recordSessionState(handle string, gen uint64, adapterID string, raw *processUsage) *models.UsageStats {
 	p.mtx.Lock()
 	defer p.mtx.Unlock()
-	// A fresh subprocess may legitimately allocate a session ID that belonged
-	// to a previously terminated subprocess; clear any stale tombstone now that
-	// the active subprocess owns this session ID.
-	delete(p.terminatedSessions, sessionID)
-	p.liveSessions[sessionID] = true
+	p.sessions[handle] = processSessionHandle{gen: gen, adapterID: adapterID}
 	if raw == nil {
 		return nil
 	}
@@ -619,7 +645,7 @@ func (p *ProcessEngine) recordSessionState(sessionID string, raw *processUsage) 
 		OutputTokens: raw.OutputTokens,
 		Turns:        raw.Turns,
 	}
-	p.usageBySess[sessionID] = usage
+	p.usageBySess[handle] = usage
 	return usage
 }
 
@@ -938,10 +964,7 @@ func (p *ProcessEngine) killProcess() {
 	}
 
 	p.mtx.Lock()
-	for sid := range p.liveSessions {
-		p.terminatedSessions[sid] = true
-	}
-	clear(p.liveSessions)
+	p.activeGen = 0
 	p.mtx.Unlock()
 }
 

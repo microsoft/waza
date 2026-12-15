@@ -280,6 +280,10 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 				{"kind": "tool_execution_complete", "toolCallId": "e3", "success": true, "error": "still failed"},
 			},
 		},
+		"usage-with-cost-usd": map[string]any{
+			"finalOutput": "priced",
+			"usage":       map[string]any{"inputTokens": 10, "costUsd": 1.25},
+		},
 	}
 	if res, ok := staticResults[p.Message]; ok {
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": res})
@@ -351,7 +355,7 @@ func TestProcessEngine_ExecuteMultiTurnAndShutdown(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, resp1.Success)
 	require.Equal(t, "Echo: turn 1", resp1.FinalOutput)
-	require.Equal(t, "conv-test-1", resp1.SessionID)
+	require.Equal(t, "proc-1:conv-test-1", resp1.SessionID)
 	require.Equal(t, "test-model", resp1.ModelID)
 	require.Len(t, resp1.ToolCalls, 2)
 	require.Equal(t, "Skill", resp1.ToolCalls[0].Name)
@@ -368,10 +372,21 @@ func TestProcessEngine_ExecuteMultiTurnAndShutdown(t *testing.T) {
 	require.False(t, failedTool.Success)
 	require.NotNil(t, failedTool.Error)
 	require.Equal(t, "exit status 1", failedTool.Error.Message)
-	require.NotNil(t, eng.SessionUsage("conv-test-1"))
-	require.Equal(t, 12, eng.SessionUsage("conv-test-1").InputTokens)
+	require.NotNil(t, eng.SessionUsage(resp1.SessionID))
+	require.Equal(t, 12, eng.SessionUsage(resp1.SessionID).InputTokens)
 
-	// Follow-up turn reuses SessionID and WorkspaceDir.
+	// Follow-up turn reuses generation-scoped handle and forwards adapter's native sessionId.
+	echoedResume, err := eng.Execute(ctx, &ExecutionRequest{
+		Message:      "echo-params",
+		SessionID:    resp1.SessionID,
+		WorkspaceDir: resp1.WorkspaceDir,
+	})
+	require.NoError(t, err)
+	require.Equal(t, resp1.SessionID, echoedResume.SessionID)
+	var resumeParams processExecuteParams
+	require.NoError(t, json.Unmarshal([]byte(echoedResume.FinalOutput), &resumeParams))
+	require.Equal(t, "conv-test-1", resumeParams.SessionID, "adapter must receive its native sessionId")
+
 	resp2, err := eng.Execute(ctx, &ExecutionRequest{
 		Message:      "turn 2",
 		SessionID:    resp1.SessionID,
@@ -494,7 +509,7 @@ func TestProcessEngine_ContextTimeoutCancelsCleanly(t *testing.T) {
 	// Establish a session before the timeout so we can prove resume fails after restart.
 	first, err := eng.Execute(initCtx, &ExecutionRequest{Message: "before-timeout"})
 	require.NoError(t, err)
-	require.Equal(t, "conv-test-1", first.SessionID)
+	require.Equal(t, "proc-1:conv-test-1", first.SessionID)
 
 	execCtx, execCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer execCancel()
@@ -505,15 +520,21 @@ func TestProcessEngine_ContextTimeoutCancelsCleanly(t *testing.T) {
 	_, err = eng.Execute(initCtx, &ExecutionRequest{Message: "resume-lost", SessionID: first.SessionID})
 	require.ErrorContains(t, err, "cannot resume process session")
 
-	// Independent new task automatically restarts the subprocess and succeeds.
+	// Independent new task automatically restarts the subprocess and allocates a new
+	// generation-scoped handle even when the adapter reuses "conv-test-1".
 	recovered, err := eng.Execute(initCtx, &ExecutionRequest{Message: "after-timeout"})
 	require.NoError(t, err)
 	require.True(t, recovered.Success)
 	require.Equal(t, "Echo: after-timeout", recovered.FinalOutput)
-	require.Equal(t, "conv-test-1", recovered.SessionID)
+	require.Equal(t, "proc-2:conv-test-1", recovered.SessionID)
+	require.NotEqual(t, first.SessionID, recovered.SessionID)
 
-	// Follow-up turn on the newly allocated session in the fresh subprocess succeeds
-	// even though the adapter reused the same session ID string ("conv-test-1").
+	// The pre-restart handle remains permanently invalid even after the fresh subprocess
+	// reused the same adapter session ID ("conv-test-1").
+	_, err = eng.Execute(initCtx, &ExecutionRequest{Message: "stale-handle", SessionID: first.SessionID})
+	require.ErrorContains(t, err, "cannot resume process session")
+
+	// Follow-up turn on the newly allocated handle in the fresh subprocess succeeds.
 	resumedNew, err := eng.Execute(initCtx, &ExecutionRequest{
 		Message:      "follow-up-after-restart",
 		SessionID:    recovered.SessionID,
@@ -521,6 +542,7 @@ func TestProcessEngine_ContextTimeoutCancelsCleanly(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, resumedNew.Success)
+	require.Equal(t, recovered.SessionID, resumedNew.SessionID)
 	require.Equal(t, "Echo: follow-up-after-restart", resumedNew.FinalOutput)
 }
 
@@ -545,6 +567,10 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.False(t, errResp.Success)
 	require.False(t, errResp.ExecutionSucceeded)
 	require.Equal(t, "adapter failed", errResp.ErrorMsg)
+
+	// Unsupported usage fields (e.g. costUsd) are rejected explicitly rather than silently dropped.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "usage-with-cost-usd"})
+	require.ErrorContains(t, err, "unknown field \"costUsd\"")
 
 	// Missing/null result and missing finalOutput are rejected; explicit empty string is valid.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-result"})

@@ -129,8 +129,7 @@
       "properties": {
         "inputTokens": { "type": "integer", "minimum": 0 },
         "outputTokens": { "type": "integer", "minimum": 0 },
-        "turns": { "type": "integer", "minimum": 0 },
-        "costUsd": { "type": "number", "minimum": 0 }
+        "turns": { "type": "integer", "minimum": 0 }
       }
     },
     "userInputParams": {
