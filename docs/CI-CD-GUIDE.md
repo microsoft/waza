@@ -445,7 +445,9 @@ a rerun of an older run is not inspected; a workflow's schedule gap is the
 largest gap across all its cron entries, and a schedule too rare to measure in
 800 days (such as 29 February) or that sets a `timezone` is skipped rather than
 failing the digest;
-only same-repository PR heads hold a branch or count as the registry-sync PR; idle `squad/` branches are listed but idle `copilot/`
+only same-repository PR heads hold a branch or count as the registry-sync PR;
+a green PR counts as reviewed only after a non-dismissed human review of its
+current head; idle `squad/` branches are listed but idle `copilot/`
 task branches are only counted; and the agent must call the publish job. A
 skipped or failed publish job is itself reported by the next watchdog run.
 The flake ledger proposed as C6 is left to CI Doctor's per-failure

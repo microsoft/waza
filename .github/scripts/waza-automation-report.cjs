@@ -42,7 +42,7 @@ function sanitizeText(value, limit = 400) {
     .replace(/#(?=\d)/g, 'no. ')
     .replace(/\bGH-(?=\d)/gi, 'GH ')
     // A SHA has at least one hex letter; all-digit tokens are run IDs and other evidence.
-    .replace(/\b(?=[0-9]*[a-f])[0-9a-f]{7,40}\b/gi, '[sha]')
+    .replace(/\b(?=[0-9]*[a-f])[0-9a-f]{7,40}\b/gi, '(sha)')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

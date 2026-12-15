@@ -355,3 +355,13 @@ test('the job table is capped so the report body stays bounded', () => {
   assert(body.length < 20000, String(body.length));
   assert.match(body, /680 more job\(s\) omitted/);
 });
+
+test('evidence_id changes when a counter the agent may cite changes', async () => {
+  const runs = Array.from({ length: 5 }, (_, index) => coachRun(index + 1));
+  const jobs = new Map(runs.map(run => [run.id, coachJobs(run.id)]));
+  const before = await buildCiCoachDigest(fakeCoach({ runs, jobs }).github, NOW);
+  const failed = { ...coachRun(6), conclusion: 'failure' };
+  const after = await buildCiCoachDigest(fakeCoach({ runs: [...runs, failed], jobs }).github, NOW);
+  assert.equal(after.sample_runs, before.sample_runs);
+  assert.notEqual(after.evidence_id, before.evidence_id);
+});

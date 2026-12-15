@@ -344,7 +344,7 @@ test('near misses stay absent: 47h PR, registry pending, released tag, and passi
       [registry.head.sha, [{ status: 'queued', conclusion: null }]],
       [reviewed.head.sha, [{ status: 'completed', conclusion: 'success' }]],
     ]),
-    reviews: new Map([[403, [{ id: 3, user: { login: 'reviewer' }, state: 'APPROVED', submitted_at: iso(2) }]]]),
+    reviews: new Map([[403, [{ id: 3, user: { login: 'reviewer' }, state: 'APPROVED', commit_id: reviewed.head.sha, submitted_at: iso(2) }]]]),
   });
   const digest = await buildWatchdogDigest(f.github, NOW);
   assert.deepEqual(digest.findings, []);
@@ -676,7 +676,7 @@ test('agent notes cannot autolink issues, users or commits, and digests carry no
   assert.equal(sanitizeText('see evil.example.com/path, sub.evil.io:8080 and 10.0.0.1:22/x now'), 'see and now');
   assert.equal(sanitizeText('see www.123.3com/path now'), 'see now', 'digit-led hosts are still stripped');
   assert.equal(sanitizeText('publish v0.30.0 at 1.27.4; ratio 1.6x for run 49347845683'), 'publish v0.30.0 at 1.27.4; ratio 1.6x for run 49347845683', 'versions, ratios and run IDs survive');
-  assert.equal(sanitizeText('sha deadbeef1 and 1234567abc'), 'sha [sha] and [sha]');
+  assert.equal(sanitizeText('sha deadbeef1 and 1234567abc'), 'sha (sha) and (sha)');
   assert.equal(tableCell('x \\| y'), 'x \\\\\\| y', 'backslash before a pipe cannot unescape it');
   assert.equal(sanitizeText('At 29.75, then 1.5.'), 'At 29.75, then 1.5.', 'decimals before punctuation survive');
   assert.equal(sanitizeText('a 127.1/status 29.75/min b'), 'a b', 'decimal-led paths are stripped');
@@ -877,4 +877,55 @@ test('a short page with a next link is followed, not treated as the end', async 
   const pages = { 1: { data: [1], headers: { link: '<https://api.github.com/x?page=2>; rel="next"' } }, 2: { data: [2], headers: {} } };
   const github = { request: async (_route, params) => pages[params.page] };
   assert.deepEqual(await paginateWithCap(github, createRequestBudget(), 'route', {}, 10), [1, 2]);
+});
+
+test('a SHA placeholder cannot rebuild an inline link or link reference definition', () => {
+  for (const hostile of ['See deadbee(/attacker/phish) for the stalled run.', 'deadbee: /attacker/phish "Open run"']) {
+    const clean = sanitizeText(hostile);
+    assert(!/[\[\]]/.test(clean), clean);
+  }
+});
+
+test('more than 100 if-skipped comment runs neither exhaust the cap nor cost job reads', async () => {
+  const decide = workflow(7, 'waza-decide.yml');
+  decide.path = '.github/workflows/waza-decide.yml';
+  const runs = Array.from({ length: 150 }, (_, index) => ({ id: 5000 + index, run_attempt: 1, event: 'issue_comment',
+    status: 'completed', conclusion: 'skipped', created_at: iso(2), updated_at: iso(2) }));
+  const f = fakeWatchdog({ workflows: [decide], source: 'on:\n  issue_comment:\n', runs: new Map([[7, runs]]) });
+  const digest = await buildWatchdogDigest(f.github, NOW);
+  assert.deepEqual(digest.findings, []);
+  assert(f.state.requests < 20, String(f.state.requests));
+});
+
+test('quoted and flow-style schedule keys are understood', () => {
+  assert.equal(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 6 * * *"\n      "timezone": "America/New_York"\n'), null);
+  assert.equal(scheduleFromYaml('on:\n  schedule:\n    - {cron: "0 6 * * *", timezone: "America/New_York"}\n'), null);
+  assert.deepEqual(scheduleFromYaml('on:\n  schedule:\n    - {cron: "0 6 * * *"}\n'), ['0 6 * * *']);
+});
+
+test('only a live review of the current head clears pr-unreviewed', async () => {
+  const candidate = pull(409, 'squad/rereview', { created_at: iso(80) });
+  candidate.head.sha = '409'.padStart(40, '0');
+  const reviewsFor = list => fakeWatchdog({
+    workflows: [],
+    issues: [{ ...candidate, pull_request: {} }],
+    pulls: [candidate],
+    checks: new Map([[candidate.head.sha, [{ status: 'completed', conclusion: 'success' }]]]),
+    reviews: new Map([[409, list]]),
+  });
+  const human = { login: 'reviewer' };
+  const dismissed = await buildWatchdogDigest(reviewsFor([{ id: 1, user: human, state: 'DISMISSED', commit_id: candidate.head.sha, submitted_at: iso(10) }]).github, NOW);
+  const stale = await buildWatchdogDigest(reviewsFor([{ id: 2, user: human, state: 'APPROVED', commit_id: 'b'.repeat(40), submitted_at: iso(10) }]).github, NOW);
+  const current = await buildWatchdogDigest(reviewsFor([{ id: 3, user: human, state: 'APPROVED', commit_id: candidate.head.sha, submitted_at: iso(10) }]).github, NOW);
+  assert.deepEqual(dismissed.findings.map(item => item.kind), ['pr-unreviewed']);
+  assert.deepEqual(stale.findings.map(item => item.kind), ['pr-unreviewed']);
+  assert.deepEqual(current.findings, []);
+});
+
+test('registry rows show the observed CI state without agent commentary', () => {
+  const row = state => reportBody({ snapshot: 'x', snapshot_sha256: 'y', truncation: {}, old_branches: 0, idle_copilot_branches: 0 },
+    [{ kind: 'registry-pr-stalled', fingerprint: `registry-pr:#1:${'a'.repeat(40)}:${state}`, subject: 'https://github.com/microsoft/waza/pull/1',
+      evidence: 'https://github.com/microsoft/waza/pull/1/checks', age_hours: 30, ci_state: state, new: true }], new Map(), { runId: 1 });
+  assert.match(row('failing'), /\| registry-pr-stalled \(CI failing\) \|/);
+  assert.match(row('passing'), /\| registry-pr-stalled \(CI passing\) \|/);
 });

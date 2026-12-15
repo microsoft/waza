@@ -17,6 +17,8 @@ const {
   writesEnabled,
 } = require('./waza-automation-report.cjs');
 
+// Runs per monitored workflow in the lookback; comment-triggered workflows can exceed 100.
+const RUN_CAP = 1000;
 const WORKFLOW_PATH = '.github/workflows/waza-watchdog.lock.yml';
 const WRITE_VAR = 'WAZA_WATCHDOG_WRITES';
 const TITLE_PREFIX = '[machine-watchdog] ';
@@ -135,8 +137,8 @@ function scheduleFromYaml(text) {
     // YAML allows sequence entries at the key's own indentation.
     const depth = line.search(/\S/);
     if (depth < indent || (depth === indent && !/^\s*-/.test(line))) break;
-    if (/^\s*(?:-\s*)?timezone:/.test(line)) return null;
-    const cron = /^\s*(?:-\s*)?cron:\s*["']?([^"'#]+)/.exec(line);
+    if (/["']?timezone["']?\s*:/.test(line)) return null;
+    const cron = /^\s*(?:-\s*)?\{?\s*["']?cron["']?\s*:\s*["']?([^"'#,}]+)/.exec(line);
     if (cron) crons.push(cron[1].trim());
   }
   return crons.length ? crons : null;
@@ -169,7 +171,7 @@ async function workflowInventory(github, budget) {
 
 async function runsForWorkflow(github, budget, workflow, cutoff) {
   return paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs',
-    { ...REPO, workflow_id: workflow.id, created: `>=${cutoff.toISOString()}` }, 100,
+    { ...REPO, workflow_id: workflow.id, created: `>=${cutoff.toISOString()}` }, RUN_CAP,
     response => response.data.workflow_runs);
 }
 
@@ -337,7 +339,8 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
     const scheduleRuns = [...runs];
     if (latestSchedule && !scheduleRuns.some(run => run.id === latestSchedule.id)) scheduleRuns.push(latestSchedule);
     scheduleCutoffRuns.set(workflow.path, scheduleRuns);
-    for (const run of recentRuns) {
+    // Comment-triggered workflows create many if-skipped runs; they cannot hold an incident, so no job read.
+    for (const run of recentRuns.filter(item => item.conclusion !== 'skipped')) {
       const jobs = await jobsForAttempt(github, budget, run);
       findings.push(...effectFindings(workflow, run, jobs, now));
     }
@@ -416,8 +419,9 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
       const allPassed = checksPassed && await commitStatusState(github, budget, sha) === 'passing';
       const reviews = await reviewsFor(github, budget, pull.number);
       if (allPassed) {
+        // Stale reviews are dismissed on push and the last push needs its own review, so bind to the head.
         const reviewed = reviews.some(review => review.user?.login && review.user.type !== 'Bot' &&
-          review.user.login !== pull.user?.login);
+          review.user.login !== pull.user?.login && review.state !== 'DISMISSED' && review.commit_id === sha);
         if (!reviewed) findings.push(finding('pr-unreviewed', `pr-unreviewed:#${pull.number}:${sha}`,
           link(`pull/${pull.number}`), link(`pull/${pull.number}/checks`), age));
       }
@@ -525,7 +529,8 @@ function reportBody(digest, findings, annotations, context) {
     // Workflow paths come from the workflows API, not prose, and name the subject of workflow-level rows.
     const subject = /^\.github\/workflows\/[A-Za-z0-9._-]+$/.test(entry.workflow ?? '') ? `\`${entry.workflow}\`` : 'subject';
     const evidence = entry.last_run_id ? `[run ${entry.last_run_id}](${entry.evidence})` : `[evidence](${entry.evidence})`;
-    return `| ${entry.kind} | [${subject}](${entry.subject}) | ${evidence} | ${entry.age_hours.toFixed(1)} | ${entry.new ? 'new' : 'still active'} | ${annotation.rank} | ${annotation.owner} | ${tableCell(annotation.note)} |`;
+    const kind = entry.ci_state ? `${entry.kind} (CI ${entry.ci_state})` : entry.kind;
+    return `| ${kind} | [${subject}](${entry.subject}) | ${evidence} | ${entry.age_hours.toFixed(1)} | ${entry.new ? 'new' : 'still active'} | ${annotation.rank} | ${annotation.owner} | ${tableCell(annotation.note)} |`;
   });
   const encoded = Buffer.from(JSON.stringify(findings.map(entry => entry.fingerprint).sort())).toString('base64');
   return [

@@ -172,7 +172,9 @@ async function buildCiCoachDigest(github, now = new Date(), budget = createReque
     queue_minutes: statistics(measurements.map(run => run.queue_minutes)),
     runner_minutes: statistics(measurements.map(run => run.runner_minutes)),
     jobs, longest_median_job: longest,
-    evidence_id: sha256(measurements.map(run => `${run.id}:${run.attempt}`).sort().join('\n')),
+    // Binds advice to everything the agent may cite: the timing sample and the run counters.
+    evidence_id: sha256(JSON.stringify([measurements.map(run => `${run.id}:${run.attempt}`).sort(),
+      successful.length, failed, completed.filter(run => Number(run.run_attempt) > 1).length])),
     shard_groups: shardGroups(measurements), refresh_evidence: newest,
     request_count: budget.used,
   };
