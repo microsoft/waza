@@ -30,6 +30,7 @@ const {
   resolveSourceRequest,
   validateRegressionCandidate,
   stepLogLineRange,
+  listIssueBodies,
   verifiedCurrentHeadRaceAssociation,
 } = require('./ci-doctor.cjs');
 
@@ -76,6 +77,18 @@ const admit = run => admitSourceRun({
   workflow: workflow(),
   repository,
 });
+const stepScoped = job => {
+  const text = String(job.log ?? '');
+  const numbered = /^\[\d+\] /m.test(text)
+    ? text
+    : text.split('\n').map((line, index) => `[${index + 1}] ${line}`).join('\n');
+  const last = Math.max(1, ...[...numbered.matchAll(/^\[(\d+)\] /gm)].map(match => Number(match[1])));
+  return {
+    ...job,
+    log: numbered,
+    failed_steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure', log_lines: { first: 1, last } }],
+  };
+};
 const references = {
   issueBody: [
     '`cmd/waza`: `TestCommandProvenanceVerifierBoundsOutputAndPipeDrain`',
@@ -399,7 +412,13 @@ test('bounded evidence preparation verifies the supplied manual candidate withou
       labels: ['windows-latest'],
       conclusion: 'failure',
       html_url: 'https://github.com/microsoft/waza/actions/runs/49169003316/job/501',
-      steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure' }],
+      steps: [{
+        number: 3,
+        name: 'Execute Tests',
+        conclusion: 'failure',
+        started_at: '2026-12-14T10:00:05Z',
+        completed_at: '2026-12-14T10:00:09Z',
+      }],
     }],
     rest: {
       actions: {
@@ -407,9 +426,9 @@ test('bounded evidence preparation verifies the supplied manual candidate withou
         getWorkflow: async () => ({ data: workflow() }),
         listJobsForWorkflowRunAttempt: async () => { throw new Error('paginate should own listing'); },
         downloadJobLogsForWorkflowRun: async () => ({ data: Buffer.from([
-          '--- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
-          'FAIL github.com/microsoft/waza/internal/executioncheckpoint',
-          'creator Distinct contender never reached the blocked mutation gate',
+          '2026-12-14T10:00:06.1000000Z --- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
+          '2026-12-14T10:00:06.2000000Z FAIL github.com/microsoft/waza/internal/executioncheckpoint',
+          '2026-12-14T10:00:06.3000000Z creator Distinct contender never reached the blocked mutation gate',
         ].join('\n')) }),
       },
       pulls: { get: async () => { throw new Error('push candidate must not query a pull request'); } },
@@ -659,7 +678,7 @@ test('exact known-flake references and Windows evidence aggregate into one targe
       ].join('\n'),
     },
   ];
-  const matches = classifyKnownFlakes(jobs, references);
+  const matches = classifyKnownFlakes(jobs.map(stepScoped), references);
   assert.deepEqual(matches.map(item => item.id),
     ['checkpoint-creator-dispatch']);
   const admission = admit(defaultRun());
@@ -699,7 +718,7 @@ test('near-miss known flakes never route to #1295', () => {
       comments: { ...references.comments, 'issuecomment-7680559768':
         'internal/executioncheckpoint TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch on Linux' } } }],
   ]) {
-    const matches = classifyKnownFlakes([changed], changed.referenceOverride ?? references);
+    const matches = classifyKnownFlakes([stepScoped(changed)], changed.referenceOverride ?? references);
     assert.equal(matches.length, 0, name);
   }
   assert.equal(KNOWN_FLAKE_RULES.length, 4);
@@ -755,8 +774,8 @@ test('tracker-linked failure signatures require the observed symptom and platfor
       conclusion: 'failure',
       log: extractLogEvidence(log.join('\n')).log,
     };
-    assert.deepEqual(classifyKnownFlakes([job], references).map(match => match.id), [id]);
-    assert.equal(classifyKnownFlakes([{ ...job, log: log.slice(1).join('\n') }], references).length, 0, id);
+    assert.deepEqual(classifyKnownFlakes([stepScoped(job)], references).map(match => match.id), [id]);
+    assert.equal(classifyKnownFlakes([stepScoped({ ...job, log: log.slice(1).join('\n') })], references).length, 0, id);
   }
 });
 
@@ -935,11 +954,11 @@ test('trusted output boundary fixes known-flake type and target and honors repla
     name: 'Execute Tests (windows-latest)',
     labels: ['windows-latest'],
     conclusion: 'failure',
-    failed_steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure' }],
+    failed_steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure', log_lines: { first: 1, last: 3 } }],
     log: [
-      '--- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
-      'FAIL github.com/microsoft/waza/internal/executioncheckpoint',
-      'creator Distinct contender never reached the blocked mutation gate',
+      '[1] --- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
+      '[2] FAIL github.com/microsoft/waza/internal/executioncheckpoint',
+      '[3] creator Distinct contender never reached the blocked mutation gate',
     ].join('\n'),
   };
   const knownFlakes = classifyKnownFlakes([job], references);
@@ -1271,10 +1290,12 @@ test('compiler-emitted custom safe-output path reruns validation before performi
   const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-apply-effects-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const run = defaultRun();
+  const patchSecret = `github_pat_11PATCH0${'q7R'.repeat(20)}`;
+  const labelSecret = `ghp_${'L4b'.repeat(12)}`;
   const job = {
     id: 801,
     name: 'Execute Tests (ubuntu-latest)',
-    labels: ['ubuntu-latest'],
+    labels: ['ubuntu-latest', labelSecret],
     conclusion: 'failure',
     html_url: `https://github.com/microsoft/waza/actions/runs/${run.id}/job/801`,
     steps: [{
@@ -1349,7 +1370,7 @@ test('compiler-emitted custom safe-output path reruns validation before performi
               status: 'modified',
               additions: 1,
               deletions: 0,
-              patch: '@@ -1,1 +1,2 @@\n old\n+new',
+              patch: `@@ -1,1 +1,3 @@\n old\n+new\n+const leaked = "${patchSecret}";`,
             }],
           },
         }),
@@ -1373,6 +1394,12 @@ test('compiler-emitted custom safe-output path reruns validation before performi
   assert.equal(writes.length, 1);
   assert.equal(writes[0].title.startsWith('[ci-doctor]'), true);
   assert.equal(writes[0].labels, undefined);
+  const written = fs.readdirSync(directory)
+    .map(name => fs.readFileSync(path.join(directory, name), 'utf8')).join('\n');
+  assert.match(written, /\[credential-redacted\]/, 'evidence was written and inspected');
+  assert.equal(written.includes(patchSecret), false, 'diff patch credentials are redacted from evidence');
+  assert.equal(written.includes(labelSecret), false, 'runner label credentials are redacted from evidence');
+  assert.equal(JSON.stringify(writes).includes(patchSecret), false);
 });
 
 test('review regressions: diff, flake, fingerprint, infrastructure and admission bindings', async t => {
@@ -1423,6 +1450,32 @@ test('review regressions: diff, flake, fingerprint, infrastructure and admission
     validateRegressionCandidate(evidence, candidate('value_test.go:9: NovelFailure happened', 2)).fingerprint);
   assert.throws(() => validateRegressionCandidate(evidence,
     candidate('value_test.go:9: EarlierStepOnly', 2)), /failed step log evidence/);
+  assert.throws(() => validateRegressionCandidate(evidence, candidate('happened', 2)), /too short/);
+  assert.throws(() => validateRegressionCandidate({ ...evidence, known_flakes_complete: true },
+    candidate('value_test.go:9: NovelFailure happened', 2)), /fully explained by verified known flakes/);
+  const flakeOnlyInSetup = {
+    id: 902,
+    name: 'Execute Tests (windows-latest)',
+    labels: ['windows-latest'],
+    conclusion: 'failure',
+    failed_steps: [{ number: 4, name: 'Execute Tests', conclusion: 'failure', log_lines: { first: 4, last: 4 } }],
+    log: [
+      '[1] --- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
+      '[2] FAIL github.com/microsoft/waza/internal/executioncheckpoint',
+      '[3] creator Distinct contender never reached the blocked mutation gate',
+      '[4] value_test.go:9: NovelFailure happened',
+    ].join('\n'),
+  };
+  assert.equal(classifyKnownFlakes([flakeOnlyInSetup], references).length, 0,
+    'known-flake signatures outside the failed step do not verify a flake');
+  assert.equal(classifyKnownFlakes([{ ...flakeOnlyInSetup,
+    failed_steps: [{ ...flakeOnlyInSetup.failed_steps[0], log_lines: { first: 1, last: 4 } }] }], references).length, 1);
+  let issueQuery;
+  await listIssueBodies({
+    paginate: async (_method, query) => { issueQuery = query; return []; },
+    rest: { issues: { listForRepo: async () => [] } },
+  });
+  assert.equal(issueQuery.creator, 'github-actions[bot]', 'issue dedup inventory is scoped to the workflow identity');
   const unscoped = structuredClone(evidence);
   delete unscoped.failed_jobs[0].failed_steps[0].log_lines;
   assert.throws(() => validateRegressionCandidate(unscoped,
@@ -1438,6 +1491,26 @@ test('review regressions: diff, flake, fingerprint, infrastructure and admission
   assert.equal(stepLogLineRange(stepLog, { started_at: null, completed_at: null }), null);
   assert.equal(stepLogLineRange('untimestamped', {
     started_at: '2026-12-14T10:00:05Z', completed_at: '2026-12-14T10:00:06Z' }), null);
+  const boundaryLog = [
+    '2026-12-14T10:00:04.1000000Z setup warning: value_test.go:9: BoundaryOnly',
+    '2026-12-14T10:00:05.2000000Z setup still running',
+    '2026-12-14T10:00:06.5000000Z --- FAIL: TestX',
+    '2026-12-14T10:00:07.2000000Z post step',
+  ].join('\n');
+  const failedStep = { number: 4, started_at: '2026-12-14T10:00:05Z', completed_at: '2026-12-14T10:00:07Z' };
+  const adjacent = [
+    { number: 3, started_at: '2026-12-14T10:00:04Z', completed_at: '2026-12-14T10:00:05Z' },
+    failedStep,
+    { number: 5, started_at: '2026-12-14T10:00:07Z', completed_at: '2026-12-14T10:00:08Z' },
+  ];
+  assert.deepEqual(stepLogLineRange(boundaryLog, failedStep, adjacent), { first: 3, last: 3 },
+    'boundary seconds shared with adjacent steps are excluded');
+  assert.equal(stepLogLineRange(boundaryLog, failedStep, [
+    { number: 3, started_at: '2026-12-14T10:00:05Z', completed_at: '2026-12-14T10:00:07Z' },
+  ]), null, 'a step fully overlapped by another step has no attributable lines');
+  assert.equal(stepLogLineRange(boundaryLog, failedStep, [
+    { number: 9, started_at: '2026-12-14T10:00:06Z', completed_at: '2026-12-14T10:00:06Z' },
+  ]), null, 'an excluded line inside the range withholds the range');
 
   const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-pr-diff-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -1546,11 +1619,11 @@ test('known-flake reports recheck the PR head and escape untrusted display text'
     name: 'Execute Tests (windows-latest) @octocat\n[click](https://example.com)',
     labels: ['windows-latest'],
     conclusion: 'failure',
-    failed_steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure' }],
+    failed_steps: [{ number: 3, name: 'Execute Tests', conclusion: 'failure', log_lines: { first: 1, last: 3 } }],
     log: [
-      '--- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
-      'FAIL github.com/microsoft/waza/internal/executioncheckpoint',
-      'creator Distinct contender never reached the blocked mutation gate',
+      '[1] --- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
+      '[2] FAIL github.com/microsoft/waza/internal/executioncheckpoint',
+      '[3] creator Distinct contender never reached the blocked mutation gate',
     ].join('\n'),
   };
   const baseSha = 'e'.repeat(40);
@@ -1610,6 +1683,27 @@ test('final review: credentials, omitted log windows and per-write PR rechecks f
   assert.doesNotMatch(header, /abcdefghijklmnop123|dXNlcjpwYXNzd29yZA/);
   assert.doesNotMatch(redactLine('sent Bearer zyxwvutsrqponm987 upstream'), /zyxwvutsrqponm987/);
   assert.doesNotMatch(redactLine('Bearer abc123 and Basic xy9'), /abc123|xy9/);
+  for (const [secretLine, secret] of [
+    ['{"password": "hunter2pass"}', 'hunter2pass'],
+    ['config "token":"tok_live_9988"', 'tok_live_9988'],
+    ['api_key=AbCdEf123456', 'AbCdEf123456'],
+    ['DefaultEndpointsProtocol=https;AccountKey=Zm9vYmFyYmF6==;EndpointSuffix=core', 'Zm9vYmFyYmF6=='],
+    ['SharedAccessSignature=sv2026sigvalue', 'sv2026sigvalue'],
+    ['jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl', 'eyJzdWIiOiJ4In0'],
+    ['aws AKIAABCDEFGHIJKLMNOP used', 'AKIAABCDEFGHIJKLMNOP'],
+    ['see https://github.com/microsoft/waza/blob?sig=abc123SIG&x=1', 'abc123SIG'],
+  ]) {
+    assert.equal(redactLine(secretLine).includes(secret), false, secretLine);
+  }
+  const pemLog = extractLogEvidence([
+    'Error: leaked key follows',
+    '-----BEGIN RSA PRIVATE KEY-----',
+    'MIIEowIBAAKCAQEAsecretbody',
+    '-----END RSA PRIVATE KEY-----',
+  ].join('\n')).log;
+  assert.equal(pemLog.includes('MIIEowIBAAKCAQEAsecretbody'), false, 'multi-line private keys are redacted');
+  assert.equal(redactLine('--- FAIL: TestTokenRefresh (0.01s)'), '--- FAIL: TestTokenRefresh (0.01s)',
+    'ordinary test output is not redacted');
   const finePat = `github_pat_11ABCDEFG0${'a1B2'.repeat(20)}`;
   assert.equal(extractLogEvidence(`Error: rejected credential ${finePat}`).log.includes(finePat), false,
     'fine-grained PATs are redacted');
@@ -1704,7 +1798,7 @@ test('workflow stays discoverable and exposes only the intended safe output and 
   assert.doesNotMatch(text, /skip-if-match/);
   assert.doesNotMatch(text, /\b(?:rerun|workflow-rerun|label|edit-issue|close-issue|merge|push|dispatch):/);
   assert.match(text, /model-provider: github/);
-  assert.match(text, /allowed-repos:\s*\[microsoft\/waza]/);
+  assert.match(text, /^  github: false$/m);
   assert.match(text, /actions: read/);
   assert.match(text, /issues: read/);
   assert.match(text, /pull-requests: read/);
@@ -1717,7 +1811,7 @@ test('workflow stays discoverable and exposes only the intended safe output and 
   assert.match(text, /group: ci-doctor-effects-v3/);
   assert.match(text, /queue: max/);
   assert.match(text, /at most 100 pending workflows/);
-  assert.match(text, /8 MiB downloaded and 96 KiB retained/);
+  assert.match(text, /8 MiB of returned log text, checked after download,\s+and 96 KiB retained/);
   assert.match(text, /schema-3/);
   assert.match(text, /CI-Doctor-Key/);
   assert.match(text, /strips\s+(?:them|HTML comments)/);
@@ -1731,6 +1825,8 @@ test('workflow stays discoverable and exposes only the intended safe output and 
   assert(fs.existsSync(lockFile), 'the strict compiled lock must be tracked beside the Markdown source');
   const lock = fs.readFileSync(lockFile, 'utf8').replace(/\r\n/g, '\n');
   assert.match(lock, /compiler_version":"v1\.4\.8"/);
+  assert.doesNotMatch(lock, /--allow-tool (?:github|shell\(gh:)/);
+  assert.match(lock, /--allow-tool shell\(cat \/tmp\/gh-aw\/ci-doctor\/evidence\.json\)/);
   assert.match(lock, /name: "Waza CI Doctor"/);
   assert.match(lock, /group: ci-doctor-effects-v3/);
   assert.match(lock, /queue: max/);

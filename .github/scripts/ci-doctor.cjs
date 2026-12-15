@@ -13,6 +13,8 @@ const MAX_FAILED_JOBS = 20;
 const MAX_LOG_DOWNLOAD_BYTES = 8 * 1024 * 1024;
 const MAX_LOG_BYTES_PER_JOB = 96 * 1024;
 const MAX_LOG_WINDOWS = 60;
+const CI_DOCTOR_ISSUE_CREATOR = 'github-actions[bot]';
+const MIN_FAILURE_KEY_LENGTH = 12;
 const MAX_LOG_LINE_CHARS = 1_000;
 const MAX_DIFF_FILES = 40;
 const MAX_DIFF_BYTES_PER_FILE = 24 * 1024;
@@ -248,7 +250,7 @@ function admitSourceRun({
       runId: Number(request.runId),
       runUrl: run.html_url ?? `https://github.com/${REPOSITORY}/actions/runs/${request.runId}`,
       event: run.event,
-      branch: run.head_branch,
+      branch: redactLine(run.head_branch ?? ''),
       headSha: run.head_sha,
       attempt: Number(request.attempt),
     },
@@ -308,13 +310,25 @@ function knownReferenceEvidence({ issueBody = '', comments = {} } = {}) {
   };
 }
 
+function failedStepLog(job) {
+  const ranges = (job?.failed_steps ?? [])
+    .map(step => step?.log_lines)
+    .filter(range => Number.isSafeInteger(range?.first) && Number.isSafeInteger(range?.last));
+  if (ranges.length === 0) return '';
+  return String(job.log ?? '').split('\n').filter(entry => {
+    const numbered = /^\[(\d+)\] /.exec(entry);
+    return Boolean(numbered) && ranges.some(range =>
+      Number(numbered[1]) >= range.first && Number(numbered[1]) <= range.last);
+  }).join('\n');
+}
+
 function classifyKnownFlakesFromReferences(failedJobs, verifiedReferences) {
   const matches = [];
   for (const rule of KNOWN_FLAKE_RULES) {
     for (const job of failedJobs) {
       if (runnerOS(job) !== rule.os || job?.conclusion !== 'failure') continue;
       if (!verifiedReferences[rule.id]) continue;
-      const log = String(job.log ?? '');
+      const log = failedStepLog(job);
       if (!rule.logTokens.every(token => containsToken(log, token))) continue;
       if (!matches.some(match => match.id === rule.id && String(match.jobId) === String(job.id))) {
         matches.push({
@@ -499,7 +513,7 @@ function selectLogEvidence(raw) {
   const normalized = String(raw ?? '')
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\r/g, '');
-  const lines = normalized.split('\n');
+  const lines = redactPrivateKeyBlocks(normalized.split('\n'));
   const criticalFailure = /--- FAIL:|FAIL\tgithub\.com\/microsoft\/waza\/|panic:|never reached|metadata awaits|Re-report|Merge parents|infrastructure failure|runner lost|no space left on device|disk quota/i;
   const supportingFailure = /FAIL|Error|error:|failed\b|timed out|timeout/i;
   const criticalMatches = [];
@@ -560,25 +574,42 @@ function selectLogEvidence(raw) {
   return { log: output, complete: retainedComplete };
 }
 
-function stepLogLineRange(raw, step) {
+function stepTimeWindow(step) {
   const started = Date.parse(step?.started_at ?? '');
   const completed = Date.parse(step?.completed_at ?? '');
   if (!Number.isFinite(started) || !Number.isFinite(completed) || completed < started) return null;
-  const windowStart = Math.floor(started / 1_000) * 1_000;
-  const windowEnd = Math.floor(completed / 1_000) * 1_000 + 999;
+  return {
+    start: Math.floor(started / 1_000) * 1_000,
+    end: Math.floor(completed / 1_000) * 1_000 + 999,
+  };
+}
+
+function stepLogLineRange(raw, step, otherSteps = []) {
+  const window = stepTimeWindow(step);
+  if (!window) return null;
+  const otherWindows = otherSteps
+    .filter(other => Number(other?.number) !== Number(step.number))
+    .map(stepTimeWindow)
+    .filter(Boolean);
   const lines = String(raw ?? '').replace(/\r/g, '').split('\n');
   let first = null;
   let last = null;
+  const excluded = [];
   for (let index = 0; index < lines.length; index++) {
     const stamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s/.exec(lines[index]);
     if (!stamp) continue;
     const at = Date.parse(stamp[1]);
-    if (at < windowStart) continue;
-    if (at > windowEnd) break;
+    if (at < window.start) continue;
+    if (at > window.end) break;
+    if (otherWindows.some(other => at >= other.start && at <= other.end)) {
+      excluded.push(index + 1);
+      continue;
+    }
     if (first === null) first = index + 1;
     last = index + 1;
   }
-  return first === null ? null : { first, last };
+  if (first === null || excluded.some(line => line > first && line < last)) return null;
+  return { first, last };
 }
 
 function selectEvidenceLines(raw) {
@@ -614,12 +645,26 @@ function extractLogEvidence(raw) {
   };
 }
 
+function redactPrivateKeyBlocks(lines) {
+  let inside = false;
+  return lines.map(line => {
+    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(line)) inside = true;
+    const redacted = inside ? '[private-key-redacted]' : line;
+    if (/-----END [A-Z ]*PRIVATE KEY-----/.test(line)) inside = false;
+    return redacted;
+  });
+}
+
 function redactLine(line) {
   return String(line)
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[private-key-redacted]')
     .replace(/https?:\/\/(?!github\.com\/microsoft\/waza(?:\/|\s|$))[^\s"'<>]+/gi, '[external-url-redacted]')
-    .replace(/\b(authorization\s*[=:]\s*)(?:bearer|basic|token|digest)\s+[^\s,;]+/gi, '$1[redacted]')
+    .replace(/([?&](?:sig|signature|token|access_token|code|se|sv|sp)=)[^&\s"'<>]+/gi, '$1[redacted]')
+    .replace(/\b(authorization\s*["']?\s*[=:]\s*["']?)(?:bearer|basic|token|digest)\s+[^\s,;"']+/gi, '$1[redacted]')
     .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '$1 [redacted]')
-    .replace(/((?:token|secret|password|authorization|bearer)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/((?:token|secret|password|passwd|pwd|authorization|bearer|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|private[_-]?key|accountkey|sharedaccesskey|sharedaccesssignature|connection[_-]?string)["']?\s*[=:]\s*["']?)[^\s,;"']+/gi, '$1[redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, '[jwt-redacted]')
+    .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[credential-redacted]')
     .replace(/(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, '[credential-redacted]');
 }
 
@@ -656,11 +701,24 @@ function patchAddedEntries(patchValue) {
   return added;
 }
 
+function redactPatch(patch) {
+  let inside = false;
+  return String(patch).split('\n').map(line => {
+    const isHunk = line.startsWith('@@');
+    const prefix = isHunk ? '' : line.slice(0, 1);
+    const body = isHunk ? line : line.slice(1);
+    if (!isHunk && /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(body)) inside = true;
+    const redacted = inside ? `${prefix}[private-key-redacted]` : `${prefix}${redactLine(body)}`;
+    if (!isHunk && /-----END [A-Z ]*PRIVATE KEY-----/.test(body)) inside = false;
+    return redacted;
+  }).join('\n');
+}
+
 function boundDiffFiles(files) {
   return (Array.isArray(files) ? files : []).slice(0, MAX_DIFF_FILES).map(file => {
-    const patch = truncateUTF8(file?.patch ?? '', MAX_DIFF_BYTES_PER_FILE);
+    const patch = truncateUTF8(redactPatch(file?.patch ?? ''), MAX_DIFF_BYTES_PER_FILE);
     return {
-      path: String(file?.filename ?? ''),
+      path: redactLine(file?.filename ?? ''),
       status: String(file?.status ?? ''),
       additions: Number(file?.additions ?? 0),
       deletions: Number(file?.deletions ?? 0),
@@ -687,7 +745,7 @@ async function readDiffEvidence(github, admission) {
       });
       const files = response.data.files ?? [];
       const truncated = files.slice(0, MAX_DIFF_FILES)
-        .filter(file => Buffer.byteLength(String(file?.patch ?? ''), 'utf8') > MAX_DIFF_BYTES_PER_FILE).length;
+        .filter(file => Buffer.byteLength(redactPatch(file?.patch ?? ''), 'utf8') > MAX_DIFF_BYTES_PER_FILE).length;
       return {
         files: boundDiffFiles(files),
         complete: files.length <= MAX_DIFF_FILES && truncated === 0,
@@ -705,7 +763,7 @@ async function readDiffEvidence(github, admission) {
       'diff commit SHA differs from the admitted source head');
     const files = response.data.files ?? [];
     const truncated = files.slice(0, MAX_DIFF_FILES)
-      .filter(file => Buffer.byteLength(String(file?.patch ?? ''), 'utf8') > MAX_DIFF_BYTES_PER_FILE).length;
+      .filter(file => Buffer.byteLength(redactPatch(file?.patch ?? ''), 'utf8') > MAX_DIFF_BYTES_PER_FILE).length;
     return {
       files: boundDiffFiles(files),
       complete: files.length <= MAX_DIFF_FILES && truncated === 0,
@@ -910,7 +968,7 @@ async function prepareEvidence(
         runId: Number(runId || request.runId) || null,
         runUrl: run?.html_url ?? null,
         event: run?.event ?? null,
-        branch: run?.head_branch ?? null,
+        branch: run?.head_branch ? redactLine(run.head_branch) : null,
         headSha: run?.head_sha ?? request.headSha ?? null,
         attempt: Number(run?.run_attempt ?? request.attempt) || null,
       },
@@ -950,19 +1008,24 @@ async function prepareEvidence(
     .slice(0, MAX_FAILED_JOBS)
       .map(job => ({
         id: job.id,
-        name: job.name,
+        name: redactLine(job.name),
         conclusion: job.conclusion,
         html_url: job.html_url,
-        labels: job.labels ?? [],
+        labels: (job.labels ?? []).map(label => redactLine(label)),
         failed_steps: (job.steps ?? [])
           .filter(step => step.conclusion === 'failure')
           .map(step => ({
             number: step.number,
-            name: step.name,
+            name: redactLine(step.name),
             conclusion: step.conclusion,
             started_at: step.started_at ?? null,
             completed_at: step.completed_at ?? null,
           })),
+        step_windows: (job.steps ?? []).map(step => ({
+          number: step.number,
+          started_at: step.started_at ?? null,
+          completed_at: step.completed_at ?? null,
+        })),
       }));
 
     for (const job of failed) {
@@ -974,10 +1037,11 @@ async function prepareEvidence(
       const rawLog = responseText(logResponse.data);
       const extraction = extractLogEvidence(rawLog);
       for (const step of job.failed_steps) {
-        step.log_lines = stepLogLineRange(rawLog, step);
+        step.log_lines = stepLogLineRange(rawLog, step, job.step_windows);
         delete step.started_at;
         delete step.completed_at;
       }
+      delete job.step_windows;
       job.log = extraction.log;
       job.log_evidence_complete = extraction.complete;
       job.log_source_bytes = extraction.source_bytes;
@@ -1133,6 +1197,7 @@ async function listIssueBodies(github) {
     owner: 'microsoft',
     repo: 'waza',
     state: 'all',
+    creator: CI_DOCTOR_ISSUE_CREATOR,
     per_page: 100,
   });
   requireCondition(issues.length <= MAX_DEDUP_ITEMS,
@@ -1250,6 +1315,10 @@ function validateRegressionCandidate(evidence, candidate) {
     Number(value.number) === Number(candidate.step_number) && value.name === candidate.step);
   requireCondition(Boolean(step), 'diagnostic candidate step is not an observed failed step');
   const failureKey = boundedCandidateText(candidate.failure_key, 160);
+  requireCondition(failureKey.trim().length >= MIN_FAILURE_KEY_LENGTH,
+    'diagnostic candidate failure key is too short to identify a failure');
+  requireCondition(evidence.known_flakes_complete !== true,
+    'diagnostic candidate run is fully explained by verified known flakes');
   const range = step.log_lines;
   requireCondition(Number.isSafeInteger(range?.first) && Number.isSafeInteger(range?.last) &&
       range.first > 0 && range.last >= range.first,
@@ -1644,6 +1713,7 @@ module.exports = {
   runnerOS,
   selectEvidenceLines,
   stepLogLineRange,
+  listIssueBodies,
   sourceId,
   validateRegressionCandidate,
   verifiedCurrentHeadRaceAssociation,

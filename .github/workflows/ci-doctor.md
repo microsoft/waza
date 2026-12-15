@@ -41,12 +41,7 @@ tools:
   edit: false
   bash:
     - cat /tmp/gh-aw/ci-doctor/evidence.json
-  github:
-    github-token: ${{ secrets.GITHUB_TOKEN }}
-    mode: gh-proxy
-    allowed-repos: [microsoft/waza]
-    min-integrity: approved
-    toolsets: [default]
+  github: false
 steps:
   - name: Checkout trusted CI Doctor tooling
     uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -191,7 +186,8 @@ same-repository PR, a fork PR, and a verified stale merge-base race.
 
 Job-log extraction scans the complete downloaded log, retains failure windows
 and a bounded tail, and never truncates from the beginning before searching.
-The explicit per-job cap is 8 MiB downloaded and 96 KiB retained. Exceeding the
+The explicit per-job cap is 8 MiB of returned log text, checked after download,
+and 96 KiB retained. Exceeding the
 download cap or omitting any failed job beyond the first 20 sets
 `evidence_complete: false`, records the omitted count and withholds all
 persistent output. A mixed run with one cancelled job and one real failure
