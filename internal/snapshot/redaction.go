@@ -84,6 +84,8 @@ func (p *Policy) preserveValue(value any) bool {
 func DefaultPolicy() *Policy {
 	p := &Policy{
 		Rules: []RedactionRule{
+			// Fine-grained first: its body may contain a classic prefix such as ghp_.
+			{Name: "github_fine_grained_pat", Pattern: `github_pat_[A-Za-z0-9_]{22,}`},
 			{Name: "github_pat", Pattern: `gh[pousr]_[A-Za-z0-9_]{36,}`},
 			{Name: "openai_key", Pattern: `sk-(?:proj-)?[A-Za-z0-9_-]{20,}`},
 			{Name: "azure_openai_key", Pattern: `(?i)\b[a-f0-9]{32,64}\b`},

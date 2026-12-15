@@ -138,7 +138,7 @@ func TestServeHealthMatchesExecutableVersion(t *testing.T) {
 	process := startServeProcess(t, binary, root, results, env, port)
 	observeProcess := observeServeProcess(t, process.command.Process, &process.output)
 	observeProcess(true)
-	response, body := waitForServeHealth(t, process, port)
+	response, body := waitForServeHealth(t, process, port) //nolint:bodyclose // waitForServeHealth reads and closes the body
 	observeProcess(true)
 	require.Equal(t, http.StatusOK, response.StatusCode, "health body=%s; output=%s", body, process.output.String())
 	require.Equal(t, "application/json", response.Header.Get("Content-Type"))

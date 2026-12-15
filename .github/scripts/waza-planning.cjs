@@ -12,6 +12,11 @@ const FEEDBACK = '<!-- waza-author-feedback:v1 -->';
 const PLAN_TITLE = 'Release plan (maintained by release planner)';
 const GATING_HEADING = '### Workflow gating issues';
 const GATING_MARKER = /gh-aw-workflow-id:\s*([a-z0-9][a-z0-9-]*)/gi;
+// Default PR size in changed lines (AGENTS.md "PR size and stacking"); larger work is planned as a stack.
+const PR_SIZE_LIMIT = 400;
+const MAX_STACK_LAYERS = 8;
+const STACK_PLAN = '<!-- waza-stack-plan:v1 -->';
+const STACK_DEFERRED = '<!-- waza-stack-deferred:v1 -->';
 
 // Review workflows that skip while an issue carrying their marker is open, read from their skip-if-match.
 function gatingWorkflowIds(dir = require('node:path').join(__dirname, '..', 'workflows')) {
@@ -348,6 +353,30 @@ function issueProblem(item, focus, seen) {
       item.dependencies.some(n => !positive(n) || n === item.number))) return 'dependencies must list up to 12 other issues';
   if (item.blocked_on !== undefined && (!Array.isArray(item.blocked_on) || item.blocked_on.length > 12 ||
       item.blocked_on.some(n => !positive(n) || n === item.number))) return 'blocked_on must list up to 12 other issues';
+  if (item.size?.deferred === true && item.readiness !== 'not-ready') return 'only not-ready proposals may defer a stack plan';
+  return sizeProblem(item.size, item.readiness === 'ready');
+}
+
+// Work is sized at design time: a change over the default PR size is planned as ordered stack layers.
+function sizeProblem(size, ready) {
+  if (size === undefined) return ready ? 'ready proposals need a size estimate' : null;
+  if (!size || typeof size !== 'object' || !positive(size.lines)) return 'size.lines must be a positive integer';
+  const { layers } = size;
+  if (size.deferred !== undefined) {
+    if (size.deferred !== true || ready || layers !== undefined || size.lines <= PR_SIZE_LIMIT) {
+      return 'only oversized not-ready work may defer its stack plan';
+    }
+    return null;
+  }
+  if (size.lines <= PR_SIZE_LIMIT) return layers === undefined ? null : `size.layers is only for changes over ${PR_SIZE_LIMIT} lines`;
+  if (!Array.isArray(layers) || layers.length < 2 || layers.length > MAX_STACK_LAYERS) {
+    return `changes over ${PR_SIZE_LIMIT} lines need 2 to ${MAX_STACK_LAYERS} stack layers`;
+  }
+  if (layers.some(layer => typeof layer?.title !== 'string' || /[\r\n\u2028\u2029]|@[a-z\d]/i.test(layer.title) ||
+      !positive(layer.lines) || layer.lines > PR_SIZE_LIMIT)) {
+    return `each stack layer needs a one-line title without mentions and at most ${PR_SIZE_LIMIT} lines`;
+  }
+  if (layers.reduce((sum, layer) => sum + layer.lines, 0) < size.lines) return 'stack layers must cover the size estimate';
   return null;
 }
 
@@ -386,6 +415,7 @@ function validatePlan(plan, focus) {
     if (item.release !== null || item.priority !== null) bodyText(item.evidence, 1500);
     if (item.readiness === 'ready' && !Array.isArray(item.dependencies)) throw new Error('Missing dependency inventory.');
     if (item.readiness === 'ready') bodyText(item.acceptance, 1500);
+    item.size?.layers?.forEach(layer => bodyText(layer.title, 60));
     if ((item.release !== null || item.priority !== null) && item.verified !== true) {
       throw new Error(`Scope or priority change for #${item.number} lacks verified evidence.`);
     }
@@ -434,6 +464,37 @@ function unreleasedScope(issue, releases) {
   return labels(issue).map(label => /^release:(v\d+\.\d+\.\d+)$/.exec(label)?.[1])
     .find(version => version && releases.get(version)?.state !== 'closed');
 }
+
+function stackPlanBody(number, size) {
+  if (size.deferred) {
+    return `**Stack plan superseded** for #${number}: about ${size.lines} changed lines. The issue is not ready; ` +
+      `split its scope into independently reviewable work before planning PR layers.\n\n${STACK_PLAN}\n${STACK_DEFERRED}`;
+  }
+  if (!size.layers) {
+    return `**Stack plan superseded** for #${number}: now about ${size.lines} changed lines, within the ${PR_SIZE_LIMIT}-line default PR size, ` +
+      `so it ships as one PR.\n\n${STACK_PLAN}`;
+  }
+  const layers = size.layers.map((layer, i) => `${i + 1}. ${layer.title.trim()} (about ${layer.lines} lines)`).join('\n');
+  return `**Planned stack** for #${number}: about ${size.lines} changed lines, over the ${PR_SIZE_LIMIT}-line default PR size.\n\n${layers}\n\n` +
+    'Open one PR per layer in this order: branch layer N from layer N-1\'s pushed branch, target that branch, add `stack: N/M` ' +
+    'to each PR body, and land bottom-up. See [PR size and stacking](https://github.com/microsoft/waza/blob/main/AGENTS.md#pr-size-and-stacking).' +
+    `\n\n${STACK_PLAN}`;
+}
+
+// One bot comment per issue records the stack order; it is edited in place and only when its content changes.
+async function recordStackPlan(github, context, number, size) {
+  const existing = (await commentsFor(github, number))
+    .filter(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN)).at(-1);
+  if (!size.layers && !size.deferred && !existing) return;
+  const body = stackPlanBody(number, size);
+  if (existing?.body.split('\n\nGenerated by [Waza planning]')[0] === body) return;
+  if (existing) await github.rest.issues.updateComment({ ...REPO, comment_id: existing.id, body: body + notes(context) });
+  else await github.rest.issues.createComment({ ...REPO, issue_number: number, body: body + notes(context) });
+}
+
+const stackLines = plan => plan.issues.filter(item => item.size?.layers)
+  .map(item => `- #${item.number}: ${item.size.layers.length} layers (about ${item.size.lines} lines)`);
+const stackSection = plan => stackLines(plan).length ? `\n\n### Planned stacks\n${stackLines(plan).join('\n')}` : '';
 
 async function planRelease(github, context, proposal, enabled) {
   scope(context);
@@ -489,6 +550,7 @@ async function planRelease(github, context, proposal, enabled) {
     .filter(title => VERSION.test(title) && !published.has(title)).sort(versionOrder)[0] ?? null;
   // Issues whose gating schedule is enforced here; readiness is derived from this set, never from proposal fields.
   const enforced = new Set();
+  const deferredGating = new Set();
   for (const item of plan.issues) {
     const workflow = gating.get(item.number);
     if (!workflow) continue;
@@ -508,9 +570,13 @@ async function planRelease(github, context, proposal, enabled) {
     item.release = earliest;
     proposedRelease.set(item.number, earliest);
     if (!['p0', 'p1'].includes(item.priority ?? priority)) item.priority = 'p1';
-    Object.assign(item, { readiness: 'ready', verified: true, dependencies: item.dependencies ?? [],
+    const recorded = item.size === undefined && (await commentsFor(github, item.number))
+      .filter(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN)).at(-1);
+    const deferred = item.size?.deferred || recorded?.body?.includes(STACK_DEFERRED);
+    if (deferred) deferredGating.add(item.number);
+    Object.assign(item, { readiness: deferred ? 'not-ready' : 'ready', verified: true, dependencies: item.dependencies ?? [],
       evidence: item.evidence ?? `Workflow gating issue: blocks ${workflow} while open.` });
-    enforced.add(item.number);
+    if (!deferred) enforced.add(item.number);
   }
   // Checked after gating assignment, so a focused pass may plan the gating issue's automatic destination.
   if (focus && plan.releases.some(({ version }) => byIssue.get(focus)?.milestone?.title !== version &&
@@ -598,7 +664,7 @@ async function planRelease(github, context, proposal, enabled) {
   }
   if (!enabled) {
     return `Cutover disabled: preflight passed for ${plan.issues.length} issue proposals, ${plan.releases.length} release proposals, ` +
-      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}${gatingSection([...gating.keys()])}\n\n### Closure candidates (human review)\n` +
+      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}${gatingSection([...gating.keys()])}${stackSection(plan)}\n\n### Closure candidates (human review)\n` +
       `${plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.'}`;
   }
   for (const { version } of plan.releases) {
@@ -671,9 +737,13 @@ async function planRelease(github, context, proposal, enabled) {
     if (ready) next.push('agent:ready');
     else if (item.readiness !== 'keep' || changedScope.has(version) || !prerequisites) {
       readinessFailed.add(item.number);
-      if (!started) next = next.filter(l => l !== 'agent:ready');
+      if (!started || item.size?.deferred || deferredGating.has(item.number)) next = next.filter(l => l !== 'agent:ready');
     }
-    await setLabels(issue, next);
+    // Only a new agent:ready waits for the recorded layer order; every other label change is applied first.
+    const promotes = next.includes('agent:ready') && !labels(issue).includes('agent:ready');
+    await setLabels(issue, promotes ? next.filter(label => label !== 'agent:ready') : next);
+    if (item.size) await recordStackPlan(github, context, item.number, item.size);
+    if (promotes) await api.addLabels({ ...REPO, issue_number: item.number, labels: ['agent:ready'] });
   }
   for (const brief of plan.briefs) {
     const { data: issue } = await api.get({ ...REPO, issue_number: brief.number });
@@ -775,7 +845,7 @@ async function planRelease(github, context, proposal, enabled) {
     const body = `${head.replace(/\n+$/, '')}${heldSection(heldFor(text, refreshed))}${rest.length ? `\n\n### Release trackers${rest.join('\n\n### Release trackers')}` : ''}`;
     if (body !== text) await updateTracker(plan0, PLAN_TITLE, body, labels(plan0), undefined);
   }
-  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}\n\n### Closure candidates (human review)\n${closureLines}`;
+  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}${stackSection(plan)}\n\n### Closure candidates (human review)\n${closureLines}`;
 }
 
 const DIGEST_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
@@ -812,12 +882,30 @@ function markerMetadata(comment) {
   const pointer = /<!-- decision-pointer:v1 brief=(\S+) -->/.exec(body);
   const label = /<!-- waza-decision-label:v1 id=(\S+) rev=(\d+) label=(\S+) event=(\d+) -->/.exec(body);
   const parsedBrief = brief ? { comment, id: brief[1], rev: Number(brief[2]) } : null;
+  const isStack = comment.user?.login === 'github-actions[bot]' && body.includes(STACK_PLAN);
+  let stackPlan = null;
+  if (isStack) {
+    const estimate = /about (\d+) changed lines/.exec(body);
+    const layers = [...body.matchAll(/^(\d+)\. (.+) \(about (\d+) lines\)\r?$/gm)];
+    if ([...body.matchAll(/^[ \t]*\d+\..*\r?$/gm)].length !== layers.length) {
+      throw new Error(`Invalid layer lines on comment ${comment.id}.`);
+    }
+    stackPlan = estimate ? { lines: Number(estimate[1]),
+      ...(body.includes(STACK_DEFERRED) ? { deferred: true } :
+        layers.length ? { layers: layers.map((match, index) => {
+          if (Number(match[1]) !== index + 1) throw new Error(`Invalid layer order on comment ${comment.id}.`);
+          return { title: bodyText(match[2], 60), lines: Number(match[3]) };
+        }) } : {}) } : null;
+    const problem = sizeProblem(stackPlan, false);
+    if (problem) throw new Error(`Invalid recorded stack plan on comment ${comment.id}: ${problem}.`);
+  }
   return {
     brief: brief ? { id: brief[1], rev: Number(brief[2]), blocks: (brief[3]?.match(/\d+/g) ?? []).map(Number) } : null,
     recorded_choice: parsedBrief ? recordedChoice(parsedBrief) : null,
     pointer: pointer ? pointer[1] : null,
     label: label ? { id: label[1], rev: Number(label[2]), label: label[3], event: Number(label[4]) } : null,
     author_feedback: body.includes(FEEDBACK),
+    stack_plan: stackPlan,
   };
 }
 
@@ -854,7 +942,8 @@ async function buildDigest(github, now = new Date()) {
     const workflow = editable(issue) ? gatingWorkflow(issue, gatingIds) : null;
     const comments = issue.comments ? await pages(github, 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments',
       { issue_number: issue.number }) : [];
-    const markers = comments.filter(c => trustedAuthor(c) && DIGEST_MARKERS.test(c.body ?? ''));
+    const markers = comments.filter(c => trustedAuthor(c) && (DIGEST_MARKERS.test(c.body ?? '') ||
+      (c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN))));
     const recent = comments.filter(c => trustedAuthor(c) && !markers.includes(c)).slice(-2);
     const authorReplies = comments.filter(c => c.user?.login === issue.user?.login && !markers.includes(c) && !recent.includes(c));
     const body = compact(issue.body, 1500);
