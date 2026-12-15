@@ -1966,7 +1966,7 @@ const evidenceFieldNames = value => {
     if (node === null || typeof node !== 'object') return;
     for (const [key, child] of Object.entries(node)) {
       names.add(key);
-      names.add(`${prefix}${key}`);
+      names.add(`.${prefix}${key}`);
       walk(child, `${prefix}${key}.`);
     }
   };
@@ -1975,24 +1975,31 @@ const evidenceFieldNames = value => {
 };
 
 const PROMPT_NON_EVIDENCE_IDENTIFIERS = new Set([
-  'applyEffects', 'ci_doctor_effect', 'github.event_name', 'github.workflow_sha',
-  'env', 'issues.create', 'issues.createComment', 'items', 'jq', 'main', 'proposal', 'queue', 'workflow_run',
+  'applyEffects', 'ci_doctor_effect', 'env', 'github.event_name', 'github.workflow_sha', 'issues.create',
+  'issues.createComment', 'items', 'jq', 'main', 'max', 'proposal', 'queue', 'workflow_run',
 ]);
+const JQ_LITERALS = new Set(['true', 'false', 'null']);
 const PROMPT_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+const PROMPT_EXPRESSION = /==|!=|[<>]=?|&&|\|\||[|:]/;
 const PATH_REFERENCE = /(?<![\w./-])\.?[A-Za-z_]\w*(?:\[\]\??)?(?:\.[A-Za-z_]\w*(?:\[\]\??)?)*(?![\w/-])/g;
+// Dotted or indexed references resolve from the evidence root; bare names may be any evidence key.
 const unknownPromptFields = (prompt, fields) => {
-  const names = [];
+  const references = [];
   for (const [, span] of prompt.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`\n]+)`/g)) {
-    if (PROMPT_IDENTIFIER.test(span)) names.push(span);
-    else {
-      names.push(...new Set([
-        ...(span.match(PATH_REFERENCE) ?? []).filter(name => /^\.|\[|[_.]|[a-z][A-Z]/.test(name))
-          .map(name => name.replace(/^\./, '').replace(/\[\]\??/g, '')),
-        ...[...span.matchAll(/(?<![\w./-])([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map(match => match[1]),
-      ]));
+    if (PROMPT_IDENTIFIER.test(span)) references.push(span);
+    else if (PROMPT_EXPRESSION.test(span)) {
+      references.push(...(span.replace(/'[^']*'|"[^"]*"/g, '').match(PATH_REFERENCE) ?? []));
+    } else {
+      references.push(...(span.match(PATH_REFERENCE) ?? []).filter(name => /^\.|\[|[_.]|[a-z][A-Z]/.test(name)));
     }
   }
-  return names.filter(name => !fields.has(name) && !PROMPT_NON_EVIDENCE_IDENTIFIERS.has(name));
+  const unknown = references.flatMap(reference => {
+    const name = reference.replace(/\[\]\??/g, '').replace(/^\./, '');
+    const rooted = reference.startsWith('.') || /[.[]/.test(reference);
+    if (JQ_LITERALS.has(name) || PROMPT_NON_EVIDENCE_IDENTIFIERS.has(name)) return [];
+    return fields.has(rooted ? `.${name}` : name) ? [] : [name];
+  });
+  return [...new Set(unknown)];
 };
 
 test('prompt evidence summary and field names match the evidence schema', async t => {
@@ -2124,7 +2131,8 @@ test('prompt evidence summary and field names match the evidence schema', async 
   assert.throws(() => evaluateSummaryFilter('{kind,', evidence), /expected an object key/);
   assert.throws(() => evaluateSummaryFilter('{kind: xkind}', evidence), /expected a \.path/);
   assert.throws(() => evaluateSummaryFilter('{kind,\u00a0schema}', evidence), /unsupported jq syntax/);
-  assert.deepEqual(unknownPromptFields(`${prompt}\nCheck \`.failedJobs | length\`.`, fields), ['failedJobs']);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nCheck \`.failedJobs == 0\`.`, fields), ['failedJobs']);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nCheck \`.id == 1\` and \`manul == false\`.`, fields), ['id', 'manul']);
   assert.deepEqual(unknownPromptFields(`${prompt}\nCheck \`failed_jobs[].idd != null\`.`, fields), ['failed_jobs.idd']);
   assert.throws(() => evaluateSummaryFilter('{jobs: [xfailed_jobs[]? | {id}]}', evidence), /expected a \.path/);
   assert.deepEqual(
