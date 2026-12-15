@@ -368,6 +368,14 @@ admission and shrink-only baseline maintenance are documented in
 When upgrading golangci-lint, update the workflow version and the script's
 version check together; there is no separate schema pin.
 
+When the same Copilot review finding class recurs, turn it into the cheapest
+deterministic check: a linter setting (also update the pinned contract in
+`internal/lintbaseline/config.go`) or a rule in
+`.github/scripts/review_rules_test.go`, `review_script_rules_test.go` or
+`review_api_rules_test.go`.
+Record the change in
+[Review findings mechanized](docs/CI-CD-GUIDE.md#review-findings-mechanized).
+
 ### PR size and stacking
 
 The default PR size is **400 changed lines or fewer** (additions plus
