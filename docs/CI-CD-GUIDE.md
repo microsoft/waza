@@ -129,7 +129,8 @@ the deployed site. Other sites are not link-checked. Offline documentation
 examples run separately against a freshly built CLI.
 
 The [Go vulnerability scan](../.github/workflows/go-vulnerability-scan.yml)
-runs weekly or by manual dispatch on `microsoft/waza:main`. It reports known
+runs weekly or by manual dispatch only on the exact, case-sensitive
+`microsoft/waza` `refs/heads/main` ref. It reports known
 vulnerabilities reachable by the Linux/amd64 source build with Waza's
 `copilot_no_inprocess` tag. Dependabot security updates stay enabled: dependency
 alerts and source reachability are different signals. The scan uses the public
