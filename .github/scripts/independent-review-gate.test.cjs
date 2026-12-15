@@ -29,6 +29,7 @@ function live(overrides = {}) {
     draft: false,
     headSha: HEAD,
     headRepo: 'microsoft/waza',
+    baseRef: 'main',
     body: 'Author model: mai-code-2\n\nSummary\n',
     threadsResolved: true,
     protectedChanges: [],
@@ -36,8 +37,8 @@ function live(overrides = {}) {
   };
 }
 
-function decide({ v = verdict(), l = live(), reviewerModel = gate.GPT_REVIEWER, raw, runHeadSha } = {}) {
-  return gate.decide({ raw: raw ?? JSON.stringify(v), triggerPr: 42, reviewerModel, live: l, runHeadSha });
+function decide({ v = verdict(), l = live(), reviewerModel = gate.GPT_REVIEWER, raw, runHeadSha, baseRef = 'main' } = {}) {
+  return gate.decide({ raw: raw ?? JSON.stringify(v), triggerPr: 42, reviewerModel, live: l, runHeadSha, baseRef });
 }
 
 test('clean current verdict with resolved threads approves at the reviewed SHA', () => {
@@ -63,6 +64,8 @@ test('LOW findings stay non-blocking and MAI reviewer approves non-MAI authors',
 const NEVER_APPROVE = {
   'stale head': { l: live({ headSha: OTHER }) },
   'verdict head differs from the review run head': { runHeadSha: OTHER },
+  'PR retargeted after the review run': { l: live({ baseRef: 'feature' }) },
+  'no reviewed base supplied': { baseRef: null },
   'unresolved thread': { l: live({ threadsResolved: false }) },
   'HIGH finding': { v: verdict({ verdict: 'findings', findings: [{ severity: 'HIGH', path: 'x.go', line: 1, summary: 'bug' }] }) },
   'MEDIUM finding': { v: verdict({ verdict: 'findings', findings: [{ severity: 'MEDIUM', path: 'x.go', line: null, summary: 'gap' }] }) },
@@ -188,12 +191,12 @@ function runWith(output, { pr, threadPages, env = {} }) {
   fs.writeFileSync(file, JSON.stringify(output));
   const github = fakeGithub(pr, threadPages);
   const context = { repo: { owner: 'microsoft', repo: 'waza' }, payload: { pull_request: { number: 42 } } };
-  return gate.run(github, context, { GH_AW_AGENT_OUTPUT: file, WAZA_REVIEWER_MODEL: gate.GPT_REVIEWER, ...env })
+  return gate.run(github, context, { GH_AW_AGENT_OUTPUT: file, WAZA_REVIEWER_MODEL: gate.GPT_REVIEWER, WAZA_BASE_REF: 'main', ...env })
     .then(result => ({ result, calls: github.calls }))
     .finally(() => fs.rmSync(dir, { recursive: true, force: true }));
 }
 
-const LIVE_PR = { number: 42, state: 'open', draft: false, head: { sha: HEAD, repo: { full_name: 'microsoft/waza' } }, body: 'Author model: mai-code-2' };
+const LIVE_PR = { number: 42, state: 'open', draft: false, head: { sha: HEAD, repo: { full_name: 'microsoft/waza' } }, base: { ref: 'main' }, body: 'Author model: mai-code-2' };
 const item = { type: gate.SAFE_OUTPUT_TYPE, verdict: JSON.stringify(verdict()) };
 
 test('run paginates threads and approves only when every page is resolved', async () => {
@@ -272,4 +275,11 @@ test('verifyReviewRun rejects any review-machinery file that differs from the de
   for (const file of gate.REVIEW_MACHINERY) {
     await assert.rejects(verify(reviewRun(), { [`${file}@${HEAD}`]: 'modified' }), new RegExp(file.replace(/[.]/g, '\\.')));
   }
+});
+
+test('run refuses without a reviewed base and after retargeting', async () => {
+  const pages = [{ nodes: [], pageInfo: { hasNextPage: false } }];
+  await assert.rejects(runWith({ items: [item] }, { pr: LIVE_PR, threadPages: pages, env: { WAZA_BASE_REF: '' } }), /WAZA_BASE_REF/);
+  const retargeted = await runWith({ items: [item] }, { pr: { ...LIVE_PR, base: { ref: 'feature' } }, threadPages: pages });
+  assert.deepEqual(retargeted.calls.map(c => c.event), ['DISMISS', 'COMMENT']);
 });

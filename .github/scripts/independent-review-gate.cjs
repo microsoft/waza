@@ -113,7 +113,7 @@ function comment(reason) {
 
 // Pure decision. `live` is re-read state: { number, state, draft, headSha, body,
 // headRepo, threadsResolved, protectedChanges }. `reviewerModel` is the workflow's pinned model.
-function decide({ raw, triggerPr, reviewerModel, live, runHeadSha }) {
+function decide({ raw, triggerPr, reviewerModel, live, runHeadSha, baseRef }) {
   const parsed = parseVerdict(raw);
   if (parsed.error) return comment(`Malformed verdict: ${parsed.error}.`);
   const verdict = parsed.verdict;
@@ -122,6 +122,9 @@ function decide({ raw, triggerPr, reviewerModel, live, runHeadSha }) {
   }
   if (live.state !== 'open' || live.draft) return comment('PR is closed or a draft; no review state is recorded.');
   if (live.headRepo !== 'microsoft/waza') return comment('PR head is not in microsoft/waza; fork PRs are not reviewed.');
+  if (typeof baseRef !== 'string' || live.baseRef !== baseRef) {
+    return comment(`PR targets ${oneLine(live.baseRef)}, not the reviewed base ${oneLine(baseRef)}; a new review is required.`);
+  }
   if (verdict.head_sha !== live.headSha) {
     return comment(`Verdict reviewed ${verdict.head_sha}, but the PR head is now ${live.headSha}; a new review is required.`);
   }
@@ -191,6 +194,7 @@ async function readLive(github, owner, repo, number) {
     draft: pr.draft === true,
     headSha: pr.head?.sha,
     headRepo: pr.head?.repo?.full_name ?? null,
+    baseRef: pr.base?.ref ?? null,
     body: pr.body ?? '',
     threadsResolved: await allThreadsResolved(github, owner, repo, number),
     protectedChanges: protectedChanges(await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number, per_page: 100 })),
@@ -243,11 +247,13 @@ async function run(github, context, env = process.env) {
   const reviewerModel = String(env.WAZA_REVIEWER_MODEL ?? '').toLowerCase();
   if (![GPT_REVIEWER, MAI_REVIEWER].includes(reviewerModel)) throw new Error(`Unsupported reviewer model ${reviewerModel || '(unset)'}.`);
   if (!Number.isSafeInteger(triggerPr)) throw new Error('Independent review requires a pull_request event.');
+  const baseRef = env.WAZA_BASE_REF;
+  if (typeof baseRef !== 'string' || baseRef === '') throw new Error('WAZA_BASE_REF must name the reviewed base branch.');
   const read = readRawVerdict(env.GH_AW_AGENT_OUTPUT);
   const live = await readLive(github, owner, repo, triggerPr);
   const decision = read.error
     ? comment(`Malformed verdict: ${read.error}.`)
-    : decide({ raw: read.raw, triggerPr, reviewerModel, live, runHeadSha: env.WAZA_RUN_HEAD_SHA || undefined });
+    : decide({ raw: read.raw, triggerPr, reviewerModel, live, runHeadSha: env.WAZA_RUN_HEAD_SHA || undefined, baseRef });
   const body = decision.body ?? `Independent cross-family review did not approve: ${decision.reason}\n\nReviewer model: \`${reviewerModel}\``;
   if (env.GH_AW_SAFE_OUTPUTS_STAGED === 'true') return `Staged: would submit ${decision.event} on #${triggerPr}.`;
   if (decision.event !== 'APPROVE' && live.state === 'open') {
