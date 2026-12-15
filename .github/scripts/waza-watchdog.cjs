@@ -19,6 +19,8 @@ const {
 
 // Runs per monitored workflow in the lookback; comment-triggered workflows can exceed 100.
 const RUN_CAP = 1000;
+// Check runs and statuses per head; sharded, rerun or roll-up PRs pass 100.
+const CHECK_CAP = 1000;
 const WORKFLOW_PATH = '.github/workflows/waza-watchdog.lock.yml';
 const WRITE_VAR = 'WAZA_WATCHDOG_WRITES';
 const TITLE_PREFIX = '[machine-watchdog] ';
@@ -140,7 +142,10 @@ function scheduleFromYaml(text) {
     // Quoted scalars are read whole (cron lists contain commas); a comment never counts as a key.
     const code = line.replace(/"[^"]*"|'[^']*'/g, quoted => quoted.replace(/#/g, ' ')).replace(/\s#.*$/, '');
     if (/["']?timezone["']?\s*:/.test(code)) return null;
-    const cron = /^\s*(?:-\s*)?\{?\s*["']?cron["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^#,}]+))/.exec(line);
+    // Only a flow mapping ends a plain scalar at a comma; block plain scalars keep cron lists whole.
+    const cron = (/^\s*(?:-\s*)?\{/.test(line) ?
+      /^\s*(?:-\s*)?\{\s*["']?cron["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^#,}]+))/ :
+      /^\s*(?:-\s*)?["']?cron["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^#]+))/).exec(line);
     if (cron) crons.push((cron[1] ?? cron[2] ?? cron[3]).trim());
   }
   return crons.length ? crons : null;
@@ -269,9 +274,9 @@ async function issueAndPullInventory(github, budget) {
 
 async function combinedCIState(github, budget, sha) {
   const checks = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
-    { ...REPO, ref: sha }, 100, response => response.data.check_runs);
+    { ...REPO, ref: sha }, CHECK_CAP, response => response.data.check_runs);
   const statuses = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/commits/{ref}/status',
-    { ...REPO, ref: sha }, 100, response => response.data.statuses);
+    { ...REPO, ref: sha }, CHECK_CAP, response => response.data.statuses);
   const states = checks.map(check => check.conclusion ?? check.status);
   states.push(...statuses.map(status => status.state));
   if (states.length === 0) return 'absent';
@@ -282,7 +287,7 @@ async function combinedCIState(github, budget, sha) {
 
 async function commitStatusState(github, budget, sha) {
   const statuses = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/commits/{ref}/status',
-    { ...REPO, ref: sha }, 100, response => response.data.statuses);
+    { ...REPO, ref: sha }, CHECK_CAP, response => response.data.statuses);
   if (statuses.some(status => ['failure', 'error'].includes(status.state))) return 'failing';
   return statuses.every(status => status.state === 'success') ? 'passing' : 'pending';
 }
@@ -415,13 +420,14 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
       // Checks and commit statuses must both be green before a PR counts as waiting only on review.
       // Statuses are read only after every check passed, so non-green PRs cost no extra request.
       const checks = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
-        { ...REPO, ref: sha }, 100, response => response.data.check_runs);
+        { ...REPO, ref: sha }, CHECK_CAP, response => response.data.check_runs);
       const checksPassed = checks.length > 0 && checks.every(check =>
         check.status === 'completed' && ['success', 'neutral', 'skipped'].includes(check.conclusion));
       const allPassed = checksPassed && await commitStatusState(github, budget, sha) === 'passing';
       const reviews = await reviewsFor(github, budget, pull.number);
-      // A behind or conflicted PR needs its author first; it is not waiting only on review.
-      if (allPassed && !['behind', 'dirty'].includes(pull.mergeable_state)) {
+      // Only a resolved, mergeable state can be waiting on review alone; behind, dirty and the asynchronous
+      // unknown state are withheld until a later run sees them resolved.
+      if (allPassed && ['blocked', 'clean', 'unstable', 'has_hooks'].includes(pull.mergeable_state)) {
         // Stale reviews are dismissed on push and the last push needs its own review, so bind to the head.
         const reviewed = reviews.some(review => review.user?.login && review.user.type !== 'Bot' &&
           review.user.login !== pull.user?.login && review.state !== 'DISMISSED' && review.commit_id === sha);
@@ -435,17 +441,11 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
           latest.set(review.user.login, review);
         }
       }
+      // A push after the change request hands the PR back to its reviewer, so only a request on the
+      // current head is idle on the author.
       for (const stale of [...latest.values()].filter(review => review.state === 'CHANGES_REQUESTED' &&
-        ageHours(now, review.submitted_at) >= 7 * 24)) {
-        let reviewAge = ageHours(now, stale.submitted_at);
-        if (stale.commit_id !== sha) {
-          // The author pushed after the review; idleness restarts at the current head's commit.
-          const { data: commit } = await request(github, budget, 'GET /repos/{owner}/{repo}/commits/{ref}', { ...REPO, ref: sha });
-          const pushed = commit?.commit?.committer?.date;
-          if (Number.isNaN(Date.parse(pushed))) throw new Error(`Head commit date is unavailable for PR ${pull.number}.`);
-          reviewAge = Math.min(reviewAge, ageHours(now, pushed));
-        }
-        if (reviewAge < 7 * 24) continue;
+        review.commit_id === sha && ageHours(now, review.submitted_at) >= 7 * 24)) {
+        const reviewAge = ageHours(now, stale.submitted_at);
         const bucket = escalation(reviewAge, 7 * 24);
         findings.push(finding('pr-changes-requested-idle',
           `pr-cr:#${pull.number}:${sha}:${stale.id}:${bucket}`, link(`pull/${pull.number}`), link(`pull/${pull.number}/files`), reviewAge));

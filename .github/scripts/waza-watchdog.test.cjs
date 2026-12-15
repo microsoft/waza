@@ -132,9 +132,6 @@ function fakeWatchdog(options = {}) {
         if (!release) throw Object.assign(new Error('release absent'), { status: 404 });
         return { data: release };
       }
-      if (/\/commits\/\{ref\}$/.test(route)) {
-        return { data: { commit: { committer: { date: options.headDates?.get(params.ref) ?? iso(400) } } } };
-      }
       if (route.includes('/check-runs')) {
         return { data: { check_runs: page === 1 ? (state.checks.get(params.ref) ?? []) : [] } };
       }
@@ -166,7 +163,7 @@ function issue(number, labels = [], extra = {}) {
 
 function pull(number, head, extra = {}) {
   const detail = {
-    number, state: 'open', draft: false, created_at: iso(72), user: { login: 'author' },
+    number, state: 'open', draft: false, mergeable_state: 'blocked', created_at: iso(72), user: { login: 'author' },
     head: { ref: head, sha: String(number).repeat(4).slice(0, 40), repo: { full_name: 'microsoft/waza' } },
     base: { ref: 'main' }, ...extra,
   };
@@ -302,7 +299,7 @@ test('watchdog digest detects all operational and ownership findings without rea
     ]),
     reviews: new Map([
       [302, [{ id: 1, user: { login: 'author' }, state: 'APPROVED', submitted_at: iso(2) }]],
-      [303, [{ id: 2, user: { login: 'reviewer' }, state: 'CHANGES_REQUESTED', submitted_at: iso(8 * 24) }]],
+      [303, [{ id: 2, user: { login: 'reviewer' }, state: 'CHANGES_REQUESTED', commit_id: requested.head.sha, submitted_at: iso(8 * 24) }]],
     ]),
     branches: [
       { name: 'squad/idle', target: { oid: 'a'.repeat(40), committedDate: iso(72) } },
@@ -433,7 +430,7 @@ test('prior report marker cap counts matching markers, not unrelated labeled iss
 test('incomplete paginated commit statuses fail closed before issue creation', async () => {
   const registry = pull(501, 'release/v9.8.7', { created_at: iso(30), user: { login: 'registry' } });
   registry.head.sha = '5'.repeat(40);
-  const statuses = Array.from({ length: 100 }, (_, index) => ({ state: 'success', context: `status-${index}` }));
+  const statuses = Array.from({ length: 1000 }, (_, index) => ({ state: 'success', context: `status-${index}` }));
   const f = fakeWatchdog({
     workflows: [],
     issues: [{ ...registry, pull_request: {} }],
@@ -444,7 +441,7 @@ test('incomplete paginated commit statuses fail closed before issue creation', a
   const priorWrites = process.env.WAZA_WATCHDOG_WRITES;
   setAgentOutput({ items: [{ type: 'publish_watchdog_report', annotations: '[]' }] });
   process.env.WAZA_WATCHDOG_WRITES = 'true';
-  await assert.rejects(publish(f.github, { runId: 950 }), /Pagination cap 100 reached/);
+  await assert.rejects(publish(f.github, { runId: 950 }), /Pagination cap 1000 reached/);
   assert.equal(f.state.created.length, 0);
   if (priorOutput === undefined) delete process.env.GH_AW_AGENT_OUTPUT;
   else process.env.GH_AW_AGENT_OUTPUT = priorOutput;
@@ -666,7 +663,7 @@ test('a different blocking review on the same head gets its own fingerprint', as
   const digestFor = async reviewId => {
     const f = fakeWatchdog({
       workflows: [], issues: [{ ...candidate, pull_request: {} }], pulls: [candidate],
-      reviews: new Map([[405, [{ id: reviewId, user: { login: 'reviewer' }, state: 'CHANGES_REQUESTED', submitted_at: iso(8 * 24) }]]]),
+      reviews: new Map([[405, [{ id: reviewId, user: { login: 'reviewer' }, state: 'CHANGES_REQUESTED', commit_id: candidate.head.sha, submitted_at: iso(8 * 24) }]]]),
     });
     return (await buildWatchdogDigest(f.github, NOW)).findings.find(item => item.kind === 'pr-changes-requested-idle').fingerprint;
   };
@@ -717,8 +714,8 @@ test('every outstanding stale change request is fingerprinted and comments do no
   const f = fakeWatchdog({
     workflows: [], issues: [{ ...candidate, pull_request: {} }], pulls: [candidate],
     reviews: new Map([[406, [
-      { id: 20, user: { login: 'alice' }, state: 'CHANGES_REQUESTED', submitted_at: iso(9 * 24) },
-      { id: 21, user: { login: 'bob' }, state: 'CHANGES_REQUESTED', submitted_at: iso(8 * 24) },
+      { id: 20, user: { login: 'alice' }, state: 'CHANGES_REQUESTED', commit_id: candidate.head.sha, submitted_at: iso(9 * 24) },
+      { id: 21, user: { login: 'bob' }, state: 'CHANGES_REQUESTED', commit_id: candidate.head.sha, submitted_at: iso(8 * 24) },
       { id: 22, user: { login: 'alice' }, state: 'COMMENTED', submitted_at: iso(1) },
     ]]]),
   });
@@ -936,11 +933,12 @@ test('registry rows show the observed CI state without agent commentary', () => 
 test('quoted cron lists keep their commas and comments are not keys', () => {
   assert.deepEqual(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 9,17 * * 1-5"\n    - cron: \'0 7 * * MON,WED,FRI\'\n'), ['0 9,17 * * 1-5', '0 7 * * MON,WED,FRI']);
   assert.deepEqual(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 7 * * 1-5" # timezone: UTC\n'), ['0 7 * * 1-5']);
+  assert.deepEqual(scheduleFromYaml('on:\n  schedule:\n    - cron: 0 9,17 * * 1-5 # twice\n'), ['0 9,17 * * 1-5'], 'plain scalar list');
   assert.equal(maxCronGap(scheduleFromYaml('on:\n  schedule:\n    - cron: "0 7 * * MON,WED,FRI"\n')), 72);
 });
 
 test('a behind or conflicted green PR is not reported as waiting only on review', async () => {
-  for (const mergeable_state of ['behind', 'dirty', 'blocked']) {
+  for (const mergeable_state of ['behind', 'dirty', 'unknown', 'blocked']) {
     const candidate = pull(410, 'squad/behind', { created_at: iso(80), mergeable_state });
     candidate.head.sha = '410'.padStart(40, '0');
     const f = fakeWatchdog({
@@ -954,18 +952,28 @@ test('a behind or conflicted green PR is not reported as waiting only on review'
   }
 });
 
-test('a push after a change request restarts the idle timer', async () => {
+test('a push after a change request hands the PR back to the reviewer', async () => {
   const candidate = pull(411, 'squad/fixed', { created_at: iso(10 * 24) });
   candidate.head.sha = '411'.padStart(40, '0');
-  const review = { id: 11, user: { login: 'reviewer' }, state: 'CHANGES_REQUESTED', commit_id: 'c'.repeat(40), submitted_at: iso(8 * 24) };
-  const digestFor = pushedHoursAgo => buildWatchdogDigest(fakeWatchdog({
+  const digestFor = commit_id => buildWatchdogDigest(fakeWatchdog({
     workflows: [],
     issues: [{ ...candidate, pull_request: {} }],
     pulls: [candidate],
     checks: new Map([[candidate.head.sha, [{ status: 'completed', conclusion: 'failure' }]]]),
-    reviews: new Map([[411, [review]]]),
-    headDates: new Map([[candidate.head.sha, iso(pushedHoursAgo)]]),
+    reviews: new Map([[411, [{ id: 11, user: { login: 'reviewer' }, state: 'CHANGES_REQUESTED', commit_id, submitted_at: iso(8 * 24) }]]]),
   }).github, NOW);
-  assert.deepEqual((await digestFor(0.02)).findings, [], 'fresh push is not idle');
-  assert.deepEqual((await digestFor(7.5 * 24)).findings.map(item => item.kind), ['pr-changes-requested-idle']);
+  assert.deepEqual((await digestFor('c'.repeat(40))).findings, [], 'pushed since the request');
+  assert.deepEqual((await digestFor(candidate.head.sha)).findings.map(item => item.kind), ['pr-changes-requested-idle']);
+});
+
+test('a head with more than 100 check runs is still evaluated', async () => {
+  const candidate = pull(412, 'squad/many-checks', { created_at: iso(80) });
+  candidate.head.sha = '412'.padStart(40, '0');
+  const f = fakeWatchdog({
+    workflows: [],
+    issues: [{ ...candidate, pull_request: {} }],
+    pulls: [candidate],
+    checks: new Map([[candidate.head.sha, Array.from({ length: 150 }, () => ({ status: 'completed', conclusion: 'success' }))]]),
+  });
+  assert.deepEqual((await buildWatchdogDigest(f.github, NOW)).findings.map(item => item.kind), ['pr-unreviewed']);
 });

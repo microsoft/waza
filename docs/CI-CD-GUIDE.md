@@ -436,7 +436,7 @@ Watchdog fingerprints deduplicate within the verified 90-day memory, while the
 coach emits at most one report per ISO week. Release observation is limited to
 a `release:ready` tracker that has not produced a GitHub release; hosted release
 closeout still owns post-publication verification. API caps, missing evidence
-and unresolved workflow state fail closed, including the 800-request budget per run (about 70 requests on the current repository); markers beyond the newest 50
+and unresolved workflow state fail closed, including an 800-request budget for each of the digest and publish phases, so up to 1,600 per run (about 70 per phase on the current repository); markers beyond the newest 50
 verified reports are forgotten, which can only re-report, never suppress.
 
 Limitations: local child sessions are invisible unless they push a branch or
@@ -447,8 +447,10 @@ largest gap across all its cron entries, and a schedule too rare to measure in
 failing the digest;
 only same-repository PR heads hold a branch or count as the registry-sync PR;
 a green PR counts as reviewed only after a non-dismissed human review of its
-current head, and a behind or conflicted PR is not reported as awaiting review;
-a push after a change request restarts that request's idle timer; idle `squad/` branches are listed but idle `copilot/`
+current head, and only a PR whose mergeability has resolved and is not behind or
+conflicted is reported as awaiting review; a change request is idle on the author
+only while it targets the current head, since a push hands the PR back to the
+reviewer; idle `squad/` branches are listed but idle `copilot/`
 task branches are only counted; and the agent must call the publish job. A
 skipped or failed publish job is itself reported by the next watchdog run.
 The flake ledger proposed as C6 is left to CI Doctor's per-failure
