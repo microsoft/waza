@@ -790,14 +790,28 @@ func printSkillRunSummary(results []skillRunResult) {
 }
 
 func loadRunSpec(specPath string) (*models.EvalSpec, error) {
-	spec, err := models.LoadEvalSpec(specPath)
+	return loadRunSpecWithEngine(specPath, "")
+}
+
+func loadRunSpecWithEngine(specPath, engineOverride string) (*models.EvalSpec, error) {
+	spec, err := models.LoadEvalSpecWithExecutorOverride(specPath, engineOverride)
 	if err != nil {
+		if engineOverride != "" {
+			return nil, fmt.Errorf("invalid configuration for --engine %s: %w", engineOverride, err)
+		}
 		return nil, fmt.Errorf("failed to load spec: %w", err)
 	}
 	if err := checkSpecIsolation(spec); err != nil {
 		return nil, err
 	}
 	return spec, nil
+}
+
+func runCommandEngineOverride(cmd *cobra.Command) (string, error) {
+	if cmd == nil {
+		return "", nil
+	}
+	return cmd.Flags().GetString("engine")
 }
 
 func applyRunModelDefault(spec *models.EvalSpec, projectCfg *projectconfig.ProjectConfig, overrides []string) error {
@@ -828,23 +842,17 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 		defaultSkills = append(defaultSkills, sp.skillDir)
 	}
 
-	// Load spec
-	spec, err := loadRunSpec(specPath)
+	engineOverride, err := runCommandEngineOverride(cmd)
+	if err != nil {
+		return nil, recordPreModelRunAbort(err, sp, nil)
+	}
+
+	// Load spec with any --engine override applied prior to executor validation.
+	spec, err := loadRunSpecWithEngine(specPath, engineOverride)
 	if err != nil {
 		return nil, recordPreModelRunAbort(err, sp, nil)
 	}
 	if cmd != nil {
-		engine, err := cmd.Flags().GetString("engine")
-		if err != nil {
-			return nil, recordPreModelRunAbort(err, sp, spec)
-		}
-		if engine != "" {
-			spec.Config.EngineType = engine
-			if err := spec.Validate(); err != nil {
-				return nil, recordPreModelRunAbort(
-					fmt.Errorf("invalid configuration for --engine %s: %w", engine, err), sp, spec)
-			}
-		}
 		if err := validateHarborRunFlags(cmd, spec.Config.EngineType); err != nil {
 			return nil, recordPreModelRunAbort(err, sp, spec)
 		}

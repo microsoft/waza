@@ -30,6 +30,8 @@ func startOwnedProcessTree(cmd *exec.Cmd) (ownedProcessTree, error) {
 	return &unixProcessTree{pid: cmd.Process.Pid}, nil
 }
 
+// terminate kills the entire owned process group. Callers must invoke it before
+// cmd.Wait() reaps the leader so u.pid/PGID cannot have been reused.
 func (u *unixProcessTree) terminate() {
 	if u == nil || u.pid <= 0 {
 		return
@@ -39,10 +41,7 @@ func (u *unixProcessTree) terminate() {
 	}
 }
 
-func (u *unixProcessTree) cleanup() {
-	// Never signal -u.pid after cmd.Wait() has reaped the leader, because the
-	// PID/PGID could already be reused by an unrelated process.
-}
+func (u *unixProcessTree) cleanup() {}
 
 func processPIDAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)

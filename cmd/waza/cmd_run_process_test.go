@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -271,4 +272,93 @@ func TestLazyHelperEngine_ForwardsDeleteSessionAndFinalizePropagatesError(t *tes
 	)
 	require.ErrorIs(t, err, context.Canceled)
 	require.True(t, helperCalled)
+}
+
+func TestRunCommand_ProcessEngineOverridesBothDirections(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tasks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "fixtures"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "t1.yaml"), []byte("id: t1\nname: T1\ninputs:\n  prompt: ping\n"), 0o600))
+
+	// 1) Process YAML overridden to --engine mock succeeds (inactive config.process cleared).
+	procYAML := fmt.Sprintf(`name: override-proc-to-mock
+skill: demo
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  executor: process
+  model: test-model
+  process:
+    command: %q
+    args: ["-test.run=^TestRunProcessCLIHelperProcess$"]
+    env:
+      WAZA_TEST_CLI_PROCESS_HELPER: "1"
+metrics:
+  - name: accuracy
+    weight: 1.0
+    threshold: 0.5
+tasks:
+  - tasks/*.yaml
+`, os.Args[0])
+	procSpec := filepath.Join(dir, "proc.yaml")
+	outMock := filepath.Join(dir, "out-mock.json")
+	require.NoError(t, os.WriteFile(procSpec, []byte(procYAML), 0o600))
+
+	cmd1 := newRunCommand()
+	cmd1.SetArgs([]string{procSpec, "--engine", "mock", "--output", outMock})
+	cmd1.SetOut(io.Discard)
+	cmd1.SetErr(io.Discard)
+	require.NoError(t, cmd1.Execute())
+	rawMock, err := os.ReadFile(outMock)
+	require.NoError(t, err)
+	var outcomeMock models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(rawMock, &outcomeMock))
+	require.Equal(t, "mock", outcomeMock.Setup.EngineType)
+
+	// 2) Mock YAML containing config.process overridden to --engine process succeeds.
+	resetRunGlobals()
+	mockWithProcYAML := strings.Replace(procYAML, "executor: process", "executor: mock", 1)
+	mockWithProcSpec := filepath.Join(dir, "mock-with-proc.yaml")
+	outProc := filepath.Join(dir, "out-proc.json")
+	require.NoError(t, os.WriteFile(mockWithProcSpec, []byte(mockWithProcYAML), 0o600))
+
+	cmd2 := newRunCommand()
+	cmd2.SetArgs([]string{mockWithProcSpec, "--engine", "process", "--output", outProc})
+	cmd2.SetOut(io.Discard)
+	cmd2.SetErr(io.Discard)
+	require.NoError(t, cmd2.Execute())
+	rawProc, err := os.ReadFile(outProc)
+	require.NoError(t, err)
+	var outcomeProc models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(rawProc, &outcomeProc))
+	require.Equal(t, "process", outcomeProc.Setup.EngineType)
+
+	// 3) Mock YAML without config.process overridden to --engine process fails clearly.
+	resetRunGlobals()
+	plainMockSpec := filepath.Join(dir, "plain-mock.yaml")
+	plainMockYAML := `name: plain-mock
+skill: demo
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  executor: mock
+  model: test-model
+metrics:
+  - name: accuracy
+    weight: 1.0
+    threshold: 0.5
+tasks:
+  - tasks/*.yaml
+`
+	require.NoError(t, os.WriteFile(plainMockSpec, []byte(plainMockYAML), 0o600))
+	cmd3 := newRunCommand()
+	cmd3.SetArgs([]string{plainMockSpec, "--engine", "process"})
+	cmd3.SetOut(io.Discard)
+	cmd3.SetErr(io.Discard)
+	require.ErrorContains(t, cmd3.Execute(), "executor process requires config.process.command")
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/microsoft/waza/internal/agentevent"
 	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
 const (
@@ -214,7 +215,7 @@ type processEvent struct {
 	ToolName   string         `json:"toolName,omitempty"`
 	Arguments  map[string]any `json:"arguments,omitempty"`
 	Success    *bool          `json:"success,omitempty"`
-	Result     string         `json:"result,omitempty"`
+	Result     *string        `json:"result,omitempty"`
 	Error      string         `json:"error,omitempty"`
 	Name       string         `json:"name,omitempty"`
 	Path       string         `json:"path,omitempty"`
@@ -605,6 +606,10 @@ func normalizeProcessOutcome(reportedSuccess *bool, rawErrorMsg string) (bool, s
 func (p *ProcessEngine) recordSessionState(sessionID string, raw *processUsage) *models.UsageStats {
 	p.mtx.Lock()
 	defer p.mtx.Unlock()
+	// A fresh subprocess may legitimately allocate a session ID that belonged
+	// to a previously terminated subprocess; clear any stale tombstone now that
+	// the active subprocess owns this session ID.
+	delete(p.terminatedSessions, sessionID)
 	p.liveSessions[sessionID] = true
 	if raw == nil {
 		return nil
@@ -787,6 +792,7 @@ func (p *ProcessEngine) call(
 		}
 		var env rpcEnvelope
 		if err := json.Unmarshal(line, &env); err != nil {
+			p.killProcess()
 			return fmt.Errorf("decode %s message: %w", method, err)
 		}
 		if env.Method != "" {
@@ -796,7 +802,13 @@ func (p *ProcessEngine) call(
 			}
 			continue
 		}
-		return decodeRPCResult(method, id, &env, out)
+		if err := decodeRPCResult(method, id, &env, out); err != nil {
+			if errors.Is(err, errRPCIDMismatch) {
+				p.killProcess()
+			}
+			return err
+		}
+		return nil
 	}
 }
 
@@ -825,10 +837,12 @@ func (p *ProcessEngine) handleIncomingRequest(
 	})
 }
 
+var errRPCIDMismatch = errors.New("mismatched JSON-RPC id")
+
 func decodeRPCResult(method string, expectedID int64, env *rpcEnvelope, out any) error {
 	var respID int64
 	if err := json.Unmarshal(env.ID, &respID); err != nil || respID != expectedID {
-		return fmt.Errorf("mismatched JSON-RPC id for %s: got %s, want %d", method, strings.TrimSpace(string(env.ID)), expectedID)
+		return fmt.Errorf("%w for %s: got %s, want %d", errRPCIDMismatch, method, strings.TrimSpace(string(env.ID)), expectedID)
 	}
 	if env.Error != nil {
 		return fmt.Errorf("process RPC error %d: %s", env.Error.Code, env.Error.Message)
@@ -908,21 +922,16 @@ func (p *ProcessEngine) killProcess() {
 		_ = stdin.Close()
 	}
 	if cmd != nil && cmd.Process != nil {
-		done := make(chan struct{})
-		go func(c *exec.Cmd) {
-			_ = c.Wait()
-			close(done)
-		}(cmd)
-		select {
-		case <-done:
-		case <-time.After(1 * time.Second):
-			if tree != nil {
-				tree.terminate()
-			} else {
-				_ = cmd.Process.Kill()
-			}
-			<-done
+		// Terminate the owned process tree BEFORE cmd.Wait() reaps the leader
+		// so that even an adapter exiting immediately on stdin EOF stays an
+		// unreaped zombie (reserving its PID/PGID on Unix) while any child
+		// processes in its group or Windows Job Object are killed.
+		if tree != nil {
+			tree.terminate()
+		} else {
+			_ = cmd.Process.Kill()
 		}
+		_ = cmd.Wait()
 	}
 	if tree != nil {
 		tree.cleanup()
@@ -988,7 +997,10 @@ func processEnvKeyAllowed(key string, caseInsensitive bool, normKey func(string)
 	if defaultProcessEnvKeys[upper] || (caseInsensitive && windowsBaselineEnvKeys[upper]) {
 		return true
 	}
-	nk := normKey(key)
+	return matchesProcessAllowRules(normKey(key), rules)
+}
+
+func matchesProcessAllowRules(nk string, rules []processEnvAllowRule) bool {
 	for _, r := range rules {
 		if (r.exact != "" && nk == r.exact) || (r.prefix != "" && strings.HasPrefix(nk, r.prefix)) {
 			return true
@@ -997,9 +1009,19 @@ func processEnvKeyAllowed(key string, caseInsensitive bool, normKey func(string)
 	return false
 }
 
+func isTelemetryPolicyEnvKey(key string) bool {
+	for _, pk := range usagetelemetry.PolicyEnvKeys() {
+		if strings.EqualFold(key, pk) {
+			return true
+		}
+	}
+	return false
+}
+
 // buildProcessEnv constructs a minimal, isolated environment for the child
-// process: safe OS baseline variables, host variables matching allowlist
-// (exact name or trailing '*' prefix), and explicit overrides from cfg.Env.
+// process: safe OS baseline variables, Waza telemetry-policy variables, host
+// variables matching allowlist (exact name or trailing '*' prefix), and
+// explicit overrides from cfg.Env.
 func buildProcessEnv(hostEnv []string, allowlist []string, explicit map[string]string) []string {
 	caseInsensitive := runtime.GOOS == "windows"
 	normKey := func(k string) string {
@@ -1014,7 +1036,20 @@ func buildProcessEnv(hostEnv []string, allowlist []string, explicit map[string]s
 	origName := make(map[string]string)
 	for _, entry := range hostEnv {
 		k, v, ok := strings.Cut(entry, "=")
-		if !ok || k == "" || !processEnvKeyAllowed(k, caseInsensitive, normKey, rules) {
+		if !ok || k == "" {
+			continue
+		}
+		allowed := processEnvKeyAllowed(k, caseInsensitive, normKey, rules)
+		if !allowed && isTelemetryPolicyEnvKey(k) {
+			if strings.EqualFold(k, usagetelemetry.CIEnv) {
+				if !usagetelemetry.CIContextMarkerEnabled(v) {
+					continue
+				}
+				v = "1"
+			}
+			allowed = true
+		}
+		if !allowed {
 			continue
 		}
 		nk := normKey(k)
@@ -1040,6 +1075,8 @@ func buildProcessEnv(hostEnv []string, allowlist []string, explicit map[string]s
 	return out
 }
 
+var processWorkspaceWriteSeq atomic.Int64
+
 func writeProcessWorkspaceFiles(workspaceDir string, utf8Files map[string]string, b64Files map[string]string) error {
 	if len(utf8Files) == 0 && len(b64Files) == 0 {
 		return nil
@@ -1050,21 +1087,8 @@ func writeProcessWorkspaceFiles(workspaceDir string, utf8Files map[string]string
 	}
 	defer func() { _ = root.Close() }()
 
-	writeOne := func(relPath string, data []byte) error {
-		clean, err := validateWorkspaceRelPath(relPath)
-		if err != nil {
-			return err
-		}
-		if dir := filepath.Dir(clean); dir != "." {
-			if err := root.MkdirAll(dir, 0o755); err != nil {
-				return err
-			}
-		}
-		return root.WriteFile(clean, data, 0o600)
-	}
-
 	for rel, content := range utf8Files {
-		if err := writeOne(rel, []byte(content)); err != nil {
+		if err := writeProcessWorkspaceFile(root, rel, []byte(content)); err != nil {
 			return err
 		}
 	}
@@ -1073,9 +1097,51 @@ func writeProcessWorkspaceFiles(workspaceDir string, utf8Files map[string]string
 		if err != nil {
 			return fmt.Errorf("decode base64 for %q: %w", rel, err)
 		}
-		if err := writeOne(rel, raw); err != nil {
+		if err := writeProcessWorkspaceFile(root, rel, raw); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// writeProcessWorkspaceFile rejects non-regular existing entries (such as FIFOs,
+// symlinks, devices, or directories) and replaces the leaf via an exclusive
+// temporary file inside root so a FIFO cannot block WriteFile indefinitely.
+func writeProcessWorkspaceFile(root *os.Root, relPath string, data []byte) error {
+	clean, err := validateWorkspaceRelPath(relPath)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(clean)
+	if dir != "." {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	if info, statErr := root.Lstat(clean); statErr == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("workspace file %q is not a regular file", relPath)
+	}
+	tmpName := fmt.Sprintf(".waza-proc-%d-%d.tmp", os.Getpid(), processWorkspaceWriteSeq.Add(1))
+	tmpPath := tmpName
+	if dir != "." {
+		tmpPath = filepath.Join(dir, tmpName)
+	}
+	f, err := root.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = root.Remove(tmpPath)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = root.Remove(tmpPath)
+		return err
+	}
+	if err := root.Rename(tmpPath, clean); err != nil {
+		_ = root.Remove(tmpPath)
+		return err
 	}
 	return nil
 }
@@ -1481,13 +1547,16 @@ func wrapProcessEvent(
 		if ev.Success != nil {
 			ok = *ev.Success
 		}
+		if strings.TrimSpace(ev.Error) != "" {
+			ok = false
+		}
 		data := &copilot.ToolExecutionCompleteData{
 			ToolCallID: callID,
 			Success:    ok,
 			Model:      evModel,
 		}
-		if ev.Result != "" {
-			data.Result = &copilot.ToolExecutionCompleteResult{Content: ev.Result}
+		if ev.Result != nil {
+			data.Result = &copilot.ToolExecutionCompleteResult{Content: *ev.Result}
 		}
 		if ev.Error != "" {
 			data.Error = &copilot.ToolExecutionCompleteError{Message: ev.Error}

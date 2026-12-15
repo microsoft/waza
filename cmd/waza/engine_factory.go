@@ -111,6 +111,17 @@ func (l *lazyHelperEngine) WasInitialized() bool {
 	return l.initialized
 }
 
+var newRunHelperEngine = func(cfg models.Config) (execution.AgentEngine, error) {
+	if cfg.EngineType != "process" {
+		return nil, nil
+	}
+	helperModel := cfg.JudgeModel
+	if helperModel == "" {
+		helperModel = cfg.ModelID
+	}
+	return newLazyCopilotHelperEngine(helperModel), nil
+}
+
 // attachProcessHelperEngine wires a lazy Copilot helper engine for out-of-process
 // executors and returns an idempotent finish function that shuts it down,
 // refreshes any helper-session usage on outcome, and returns any shutdown error.

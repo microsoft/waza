@@ -150,6 +150,11 @@ func helperHandleExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID int64,
 			"prefixed": os.Getenv("WAZA_TEST_PREFIX_ITEM"),
 			"other":    os.Getenv("WAZA_TEST_OTHER_VAR"),
 			"override": os.Getenv("WAZA_TEST_OVERRIDE"),
+			"optout":   os.Getenv("WAZA_TELEMETRY_OPTOUT"),
+			"nested":   os.Getenv("WAZA_TELEMETRY_NESTED"),
+			"dnt":      os.Getenv("DO_NOT_TRACK"),
+			"ci":       os.Getenv("WAZA_TELEMETRY_CI"),
+			"azd":      os.Getenv("AZURE_DEV_COLLECT_TELEMETRY"),
 		})
 		_ = enc.Encode(map[string]any{
 			"jsonrpc": "2.0",
@@ -264,6 +269,17 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 				{"name": "bash", "arguments": map[string]any{"command": "rm -rf /"}, "success": true},
 			},
 		},
+		"tool-error-and-empty-result": map[string]any{
+			"finalOutput": "done",
+			"events": []map[string]any{
+				{"kind": "tool_execution_start", "toolCallId": "e1", "toolName": "ok_empty"},
+				{"kind": "tool_execution_complete", "toolCallId": "e1", "success": true, "result": ""},
+				{"kind": "tool_execution_start", "toolCallId": "e2", "toolName": "err_omitted_success"},
+				{"kind": "tool_execution_complete", "toolCallId": "e2", "error": "boom"},
+				{"kind": "tool_execution_start", "toolCallId": "e3", "toolName": "err_true_success"},
+				{"kind": "tool_execution_complete", "toolCallId": "e3", "success": true, "error": "still failed"},
+			},
+		},
 	}
 	if res, ok := staticResults[p.Message]; ok {
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": res})
@@ -277,6 +293,14 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			_ = os.WriteFile(filepath.Join(p.WorkspaceDir, "child.pid"), []byte(strconv.Itoa(child.Process.Pid)), 0o600)
 		}
 		time.Sleep(15 * time.Second)
+		return true
+	case "spawn-child-and-exit-on-eof":
+		child := exec.Command(os.Args[0], "-test.run=^TestProcessEngineHelperProcess$")
+		child.Env = append(os.Environ(), "WAZA_TEST_PROCESS_CHILD_SLEEP=1")
+		if err := child.Start(); err == nil {
+			_ = os.WriteFile(filepath.Join(p.WorkspaceDir, "child.pid"), []byte(strconv.Itoa(child.Process.Pid)), 0o600)
+		}
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"finalOutput": "spawned", "success": true}})
 		return true
 	case "notify-and-unknown-cb":
 		// Notification without id is ignored; unknown method receives -32601.
@@ -427,6 +451,11 @@ func TestProcessEngine_EnvIsolation(t *testing.T) {
 	t.Setenv("WAZA_TEST_PREFIX_ITEM", "prefix-ok")
 	t.Setenv("WAZA_TEST_OTHER_VAR", "not-allowed")
 	t.Setenv("WAZA_TEST_OVERRIDE", "from-host")
+	t.Setenv("WAZA_TELEMETRY_OPTOUT", "1")
+	t.Setenv("WAZA_TELEMETRY_NESTED", "1")
+	t.Setenv("DO_NOT_TRACK", "1")
+	t.Setenv("WAZA_TELEMETRY_CI", "true")
+	t.Setenv("AZURE_DEV_COLLECT_TELEMETRY", "no")
 
 	eng := newHelperProcessEngine(
 		[]string{"WAZA_TEST_ALLOW_EXACT", "WAZA_TEST_PREFIX_*", "WAZA_TEST_OVERRIDE"},
@@ -448,6 +477,11 @@ func TestProcessEngine_EnvIsolation(t *testing.T) {
 	require.Equal(t, "exact-ok", seen["exact"])
 	require.Equal(t, "prefix-ok", seen["prefixed"])
 	require.Equal(t, "from-config", seen["override"])
+	require.Equal(t, "1", seen["optout"], "telemetry opt-out policy must propagate")
+	require.Equal(t, "1", seen["nested"], "nested telemetry policy must propagate")
+	require.Equal(t, "1", seen["dnt"], "DO_NOT_TRACK must propagate")
+	require.Equal(t, "1", seen["ci"], "WAZA_TELEMETRY_CI marker must propagate as sanitized 1")
+	require.Equal(t, "no", seen["azd"], "AZURE_DEV_COLLECT_TELEMETRY must propagate")
 }
 
 func TestProcessEngine_ContextTimeoutCancelsCleanly(t *testing.T) {
@@ -476,6 +510,18 @@ func TestProcessEngine_ContextTimeoutCancelsCleanly(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, recovered.Success)
 	require.Equal(t, "Echo: after-timeout", recovered.FinalOutput)
+	require.Equal(t, "conv-test-1", recovered.SessionID)
+
+	// Follow-up turn on the newly allocated session in the fresh subprocess succeeds
+	// even though the adapter reused the same session ID string ("conv-test-1").
+	resumedNew, err := eng.Execute(initCtx, &ExecutionRequest{
+		Message:      "follow-up-after-restart",
+		SessionID:    recovered.SessionID,
+		WorkspaceDir: recovered.WorkspaceDir,
+	})
+	require.NoError(t, err)
+	require.True(t, resumedNew.Success)
+	require.Equal(t, "Echo: follow-up-after-restart", resumedNew.FinalOutput)
 }
 
 func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
@@ -552,6 +598,16 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	aggSDK := copilotevents.ToSDK(aggResp.Events)
 	require.Len(t, models.FilterToolCalls(aggSDK), 1, "aggregate-only toolCalls must synthesize tool events")
 	require.Len(t, extractSkillInvocationsFromEvents(aggSDK), 1, "aggregate-only skillInvocations must synthesize skill_invoked events")
+
+	// Explicit empty tool result stays non-nil; nonempty error forces success=false.
+	toolErrResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "tool-error-and-empty-result"})
+	require.NoError(t, err)
+	require.Len(t, toolErrResp.ToolCalls, 3)
+	require.True(t, toolErrResp.ToolCalls[0].Success)
+	require.NotNil(t, toolErrResp.ToolCalls[0].Result, "explicit empty result must remain non-nil")
+	require.Equal(t, "", toolErrResp.ToolCalls[0].Result.Content)
+	require.False(t, toolErrResp.ToolCalls[1].Success, "nonempty error with omitted success must force success=false")
+	require.False(t, toolErrResp.ToolCalls[2].Success, "nonempty error with success:true must force success=false")
 
 	// Inconsistent toolCalls (name or arguments) vs events are rejected fail-closed.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "inconsistent-tools"})
@@ -691,11 +747,14 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	require.Contains(t, resp.FinalOutput, "method not found: unknown_method")
 	require.Contains(t, resp.FinalOutput, "invalid user_input params")
 
-	// Malformed RPC envelopes and invalid base64 workspace file fail cleanly.
+	// Malformed RPC envelopes reset transport so subsequent independent tasks recover cleanly.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "wrong-id"})
 	require.ErrorContains(t, err, "mismatched JSON-RPC id")
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-json"})
 	require.ErrorContains(t, err, "decode execute message")
+	recoveredAfterBadJSON, err := eng.Execute(ctx, &ExecutionRequest{Message: "after-bad-json"})
+	require.NoError(t, err)
+	require.Equal(t, "Echo: after-bad-json", recoveredAfterBadJSON.FinalOutput)
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-result-type"})
 	require.ErrorContains(t, err, "decode execute result")
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "bad-base64"})
@@ -722,9 +781,10 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	require.Equal(t, map[string]any{"count": 3, "other": "v"}, args.Extra)
 
 	// Event conversion handles per-event model override, unknown kinds, orphan completion, and missing user/assistant synthesis.
+	orphanRes := "done"
 	evs := convertProcessEvents("hi", "out", "default-m", []processEvent{
 		{Kind: "assistant_message", Content: "hi", Model: "override-m"},
-		{Kind: "tool_execution_complete", ToolName: "orphan", Result: "done"},
+		{Kind: "tool_execution_complete", ToolName: "orphan", Result: &orphanRes},
 		{Kind: "unknown_kind", Content: "ignored"},
 	})
 	require.Len(t, evs, 3)
@@ -753,6 +813,9 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	_, err = validateWorkspaceRelPath(".")
 	require.Error(t, err)
 	require.Error(t, writeProcessWorkspaceFiles(filepath.Join(t.TempDir(), "missing-root"), map[string]string{"a": "b"}, nil))
+	dirWS := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dirWS, "existing-dir"), 0o755))
+	require.ErrorContains(t, writeProcessWorkspaceFiles(dirWS, map[string]string{"existing-dir": "data"}, nil), "is not a regular file")
 	require.NotEmpty(t, bytes.TrimSpace([]byte("ok")))
 }
 
@@ -847,4 +910,20 @@ func TestProcessEngine_KillTerminatesOwnedProcessTree(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return !processPIDAlive(pid)
 	}, 3*time.Second, 50*time.Millisecond, "descendant process %d should be terminated with the adapter", pid)
+
+	// EOF-exiting adapter path: adapter spawns a descendant and exits immediately on Shutdown/stdin EOF.
+	engEOF := newHelperProcessEngine(nil, nil)
+	require.NoError(t, engEOF.Initialize(ctx))
+	wsEOF := t.TempDir()
+	respEOF, err := engEOF.Execute(ctx, &ExecutionRequest{Message: "spawn-child-and-exit-on-eof", WorkspaceDir: wsEOF})
+	require.NoError(t, err)
+	require.Equal(t, "spawned", respEOF.FinalOutput)
+	rawEOF, err := os.ReadFile(filepath.Join(wsEOF, "child.pid"))
+	require.NoError(t, err)
+	pidEOF, err := strconv.Atoi(strings.TrimSpace(string(rawEOF)))
+	require.NoError(t, err)
+	require.NoError(t, engEOF.Shutdown(ctx))
+	require.Eventually(t, func() bool {
+		return !processPIDAlive(pidEOF)
+	}, 3*time.Second, 50*time.Millisecond, "descendant process %d of EOF-exiting adapter should be terminated on Shutdown", pidEOF)
 }

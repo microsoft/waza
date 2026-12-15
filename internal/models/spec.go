@@ -543,6 +543,18 @@ func LoadEvalSpec(path string) (*EvalSpec, error) {
 	return loadEvalSpec(path, false)
 }
 
+// LoadEvalSpecWithExecutorOverride loads a spec from YAML, applies an optional
+// CLI executor override (clearing inactive config.process settings when
+// switching away from executor process), and runs spec validation against the
+// effective executor.
+func LoadEvalSpecWithExecutorOverride(path, executorOverride string) (*EvalSpec, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return parseEvalSpecWithExecutor(data, path, false, nil, executorOverride)
+}
+
 // LoadEvalSpecOffline guards eager schema dependencies before native decoding.
 // An unavailable dependency returns an error rather than a partial EvalSpec.
 func LoadEvalSpecOffline(path string) (*EvalSpec, error) {
@@ -620,6 +632,20 @@ func ParseEvalSpecOffline(data []byte, path string, validate func(string, Grader
 }
 
 func parseEvalSpec(data []byte, path string, offline bool, validate func(string, GraderParameters) error) (*EvalSpec, error) {
+	return parseEvalSpecWithExecutor(data, path, offline, validate, "")
+}
+
+func applyExecutorOverride(spec *EvalSpec, executorOverride string) {
+	if executorOverride == "" {
+		return
+	}
+	spec.Config.EngineType = executorOverride
+	if executorOverride != "process" {
+		spec.Config.Process = nil
+	}
+}
+
+func parseEvalSpecWithExecutor(data []byte, path string, offline bool, validate func(string, GraderParameters) error, executorOverride string) (*EvalSpec, error) {
 	data = bytes.Clone(data)
 	version, scenario, err := ClassifyEvalSpec(data, path)
 	if err != nil {
@@ -660,6 +686,8 @@ func parseEvalSpec(data []byte, path string, offline bool, validate func(string,
 	if err := warnUnknownYAMLFields(data, "eval.yaml", path, &strictEvalSpec{}); err != nil {
 		return nil, fmt.Errorf("parsing eval spec YAML (%s): %w", path, err)
 	}
+
+	applyExecutorOverride(&spec, executorOverride)
 
 	// Validate spec
 	if err := spec.Validate(); err != nil {

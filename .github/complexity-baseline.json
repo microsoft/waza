@@ -744,7 +744,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runCommandForSpec",
-      "complexity": 44
+      "complexity": 42
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -3099,7 +3099,7 @@
     {
       "file": "internal/optimizer/evaluator.go",
       "function": "(*HarnessEvaluator).run",
-      "complexity": 21
+      "complexity": 17
     },
     {
       "file": "internal/optimizer/loop.go",
