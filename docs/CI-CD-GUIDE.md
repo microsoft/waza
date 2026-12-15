@@ -644,9 +644,13 @@ forward lag only when the merge has exactly two parents, the second is the PR
 head, and the payload base is an ancestor of the first parent (shallow
 checkouts deepen a bounded 256 commits, otherwise fail). Changed paths come
 from the base the merge actually tested; the recorded source keeps the payload
-base, and admission accepts a live PR base equal to either. A wrong head
-parent, or a tested base that does not descend from the payload base, still
-fails with "Merge parents do not match event base and head". An applicable
+base, and admission accepts a live PR base equal to either. A retarget
+(`edited` with a base change) must test its new base exactly, because the
+checkout can still carry the merge built for the previous base. Lint's
+complexity guard likewise compares against the merge's first parent, after
+checking that the payload base is its ancestor. A wrong head parent, a
+non-descending tested base, or a lagging retarget still fails with "Merge
+parents do not match event base and head". An applicable
 `Capture PR completeness receipt` failure fails its producer job and therefore
 `PR completeness`, including when the same tested SHA has an older receipt.
 Refresh the PR head for those failures; do not mask capture errors.

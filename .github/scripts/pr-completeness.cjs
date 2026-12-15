@@ -517,6 +517,9 @@ function requirePullRequestMerge(source, cwd, git) {
   requireValue(parents.length === 2 && parents[1] === source.head_sha, 'Merge parents do not match event base and head; fetch depth must include both parents');
   const testedBase = parents[0];
   if (testedBase === source.base_sha) return testedBase;
+  // A retarget can still carry the merge built for the previous base
+  // (actions/checkout#919), so it must test the new base exactly.
+  requireValue(!source.base_changed, 'Merge parents do not match event base and head; a retargeted PR must test its new base exactly');
   const ancestor = () => spawnSync('git', ['merge-base', '--is-ancestor', source.base_sha, testedBase], { cwd }).status === 0;
   if (!ancestor() && git('rev-parse', '--is-shallow-repository').toString().trim() === 'true') {
     git('fetch', '--no-tags', '--quiet', `--depth=${baseLagFetchDepth}`, 'origin', testedBase);

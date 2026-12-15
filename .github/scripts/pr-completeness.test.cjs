@@ -1074,6 +1074,15 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
   const retargetEvaluation = evaluateCLI();
   assert.equal(retargetEvaluation.status, 0, retargetEvaluation.stderr);
   assert.equal(JSON.parse(retargetEvaluation.stdout).passed, true);
+  // The tested merge descends from this new base, as a stale pre-retarget merge would.
+  event.pull_request.base.sha = initialMain;
+  fs.writeFileSync(eventPath, JSON.stringify(event));
+  const staleRetarget = invoke();
+  assert.equal(staleRetarget.status, 1);
+  assert.equal(staleRetarget.stdout, '');
+  assert.match(staleRetarget.stderr, /a retargeted PR must test its new base exactly/);
+  event.pull_request.base.sha = base;
+  fs.writeFileSync(eventPath, JSON.stringify(event));
   let leafControl = 0;
   const leafCases = consumedLeafInputs.flatMap(([file, family, nearMiss = false]) => [
     [file, family, true], [`${file}-near-miss`, family, nearMiss],
