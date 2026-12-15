@@ -6,6 +6,8 @@ const path = require('node:path');
 const test = require('node:test');
 
 const {
+  EVIDENCE_SUMMARY_COMMAND,
+  EVIDENCE_SUMMARY_JQ,
   KNOWN_FLAKE_RULES,
   MAX_FAILED_JOBS,
   MAX_LOG_DOWNLOAD_BYTES,
@@ -1888,6 +1890,258 @@ test('manual and summary-only evidence independently produce no persistent outpu
   assert.deepEqual(readFinalizerOutput(fixture.outputPath), []);
 });
 
+const evaluateSummaryFilter = (filter, value, { requirePopulated = true } = {}) => {
+  const tokens = filter.match(/\[\]\?|[{}[\]:,|]|\.?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/g);
+  assert.equal(tokens.join(''), filter.replace(/[ \t\r\n]/g, ''), 'unsupported jq syntax');
+  const missing = [];
+  let index = 0;
+  const take = expected => {
+    assert.equal(tokens[index], expected, `expected ${expected} at token ${index}`);
+    index += 1;
+  };
+  const read = (target, field, where) => {
+    if (target === null || typeof target !== 'object' || !Object.hasOwn(target, field)) {
+      missing.push(where);
+      return undefined;
+    }
+    return target[field];
+  };
+  const readPath = (target, dotted, where) => {
+    assert.match(dotted ?? '', /^\.[A-Za-z_]/, `expected a .path at ${where}`);
+    return dotted.slice(1).split('.').reduce((current, field) => read(current, field, where), target);
+  };
+  const object = (target, scope) => {
+    take('{');
+    const result = {};
+    while (tokens[index] !== '}') {
+      const key = tokens[index++];
+      assert.match(key ?? '', /^[A-Za-z_][A-Za-z0-9_]*$/, `expected an object key at token ${index - 1}`);
+      if (tokens[index] === ':') {
+        take(':');
+        result[key] = expression(target, `${scope}${key}`);
+      } else {
+        result[key] = read(target, key, `${scope}${key}`);
+      }
+      if (tokens[index] === ',') take(',');
+      else assert.equal(tokens[index], '}', `expected , or } at token ${index}`);
+    }
+    take('}');
+    return result;
+  };
+  const expression = (target, scope) => {
+    if (tokens[index] === '{') return object(target, `${scope}.`);
+    if (tokens[index] === '[') {
+      take('[');
+      const source = tokens[index++];
+      take('[]?');
+      take('|');
+      const items = readPath(target, source, scope);
+      if (requirePopulated) {
+        assert(Array.isArray(items) && items.length > 0, `${scope} must be a populated array in the fixture`);
+      }
+      const start = index;
+      if (!Array.isArray(items) || items.length === 0) {
+        object({}, `${scope}[].`);
+        take(']');
+        return items;
+      }
+      const mapped = items.map(item => {
+        index = start;
+        return object(item, `${scope}[].`);
+      });
+      take(']');
+      return mapped;
+    }
+    return readPath(target, tokens[index++], scope);
+  };
+  const result = object(value, '');
+  assert.equal(index, tokens.length, 'trailing jq syntax');
+  return { result, missing };
+};
+
+const evidenceFieldNames = value => {
+  const names = new Set();
+  const walk = (node, prefix) => {
+    if (Array.isArray(node)) return node.forEach(item => walk(item, prefix));
+    if (node === null || typeof node !== 'object') return;
+    for (const [key, child] of Object.entries(node)) {
+      names.add(key);
+      names.add(`.${prefix}${key}`);
+      walk(child, `${prefix}${key}.`);
+    }
+  };
+  walk(value, '');
+  return names;
+};
+
+const PROMPT_NON_EVIDENCE_IDENTIFIERS = new Set([
+  '.env', '.items', 'applyEffects', 'ci_doctor_effect', 'github.event_name', 'github.workflow_sha',
+  'issues.create', 'issues.createComment', 'jq', 'main', 'max', 'proposal', 'queue', 'workflow_run',
+]);
+const PROMPT_NON_EVIDENCE_SPANS = new Set(['Admit and bound source evidence']);
+const JQ_LITERALS = new Set(['true', 'false', 'null']);
+const PROMPT_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+const PATH_REFERENCE = /(?<![\w./-])\.?[A-Za-z_]\w*(?:\[\]\??)?(?:\.[A-Za-z_]\w*(?:\[\]\??)?)*(?![\w/-])/g;
+// Dotted or indexed references resolve from the evidence root; bare names may be any evidence key.
+const unknownPromptFields = (prompt, fields) => {
+  const references = [];
+  for (const [, span] of prompt.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`\n]+)`/g)) {
+    if (PROMPT_IDENTIFIER.test(span)) references.push(span);
+    else if (!PROMPT_NON_EVIDENCE_SPANS.has(span)) {
+      references.push(...(span.replace(/'[^']*'|"[^"]*"/g, '').match(PATH_REFERENCE) ?? []));
+    }
+  }
+  const unknown = references.flatMap(reference => {
+    const written = reference.replace(/\[\]\??/g, '');
+    const name = written.replace(/^\./, '');
+    const rooted = reference.startsWith('.') || /[.[]/.test(reference);
+    if (JQ_LITERALS.has(written) || PROMPT_NON_EVIDENCE_IDENTIFIERS.has(written)) return [];
+    return fields.has(rooted ? `.${name}` : name) ? [] : [name];
+  });
+  return [...new Set(unknown)];
+};
+
+test('prompt evidence summary and field names match the evidence schema', async t => {
+  const outputDirectory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-summary-contract-'));
+  t.after(() => fs.rmSync(outputDirectory, { recursive: true, force: true }));
+  const run = defaultRun();
+  const github = {
+    paginate: async () => [{
+      id: 501,
+      name: 'Execute Tests (windows-latest)',
+      labels: ['windows-latest'],
+      conclusion: 'failure',
+      html_url: `https://github.com/microsoft/waza/actions/runs/${run.id}/job/501`,
+      steps: [{
+        number: 3,
+        name: 'Execute Tests',
+        conclusion: 'failure',
+        started_at: '2026-12-14T10:00:05Z',
+        completed_at: '2026-12-14T10:00:09Z',
+      }],
+    }],
+    rest: {
+      actions: {
+        getWorkflowRun: async () => ({ data: run }),
+        getWorkflow: async () => ({ data: workflow() }),
+        downloadJobLogsForWorkflowRun: async () => ({ data: Buffer.from([
+          '2026-12-14T10:00:06.1000000Z --- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
+          '2026-12-14T10:00:06.2000000Z FAIL github.com/microsoft/waza/internal/executioncheckpoint',
+          '2026-12-14T10:00:06.3000000Z creator Distinct contender never reached the blocked mutation gate',
+        ].join('\n')) }),
+      },
+      issues: {
+        get: async () => ({ data: { body: references.issueBody } }),
+        getComment: async ({ comment_id }) => ({
+          data: { body: references.comments[`issuecomment-${comment_id}`] },
+        }),
+      },
+      repos: {
+        getCommit: async () => ({ data: { sha: run.head_sha, files: [{
+          filename: 'internal/value.go',
+          status: 'modified',
+          additions: 1,
+          deletions: 0,
+          patch: '@@ -1,1 +1,2 @@\n old\n+new',
+        }] } }),
+      },
+    },
+  };
+  const evidence = await prepareEvidence(github, {
+    eventName: 'workflow_run',
+    payload: { workflow_run: eventRun(run) },
+    repo: { owner: 'microsoft', repo: 'waza' },
+    summary: { addRaw: () => ({ write: async () => {} }) },
+  }, {}, { outputDirectory, workflowSha });
+  assert.equal(
+    fs.readFileSync(path.join(outputDirectory, 'evidence-summary.jq'), 'utf8'),
+    EVIDENCE_SUMMARY_JQ,
+    'the admission step writes the trusted filter beside the evidence',
+  );
+
+  const staleRun = defaultRun({
+    event: 'pull_request',
+    pull_requests: [{ number: 88, base: { sha: 'c'.repeat(40) }, head: { sha: headSha } }],
+  });
+  const rejected = await prepareEvidence({
+    paginate: async () => [{
+      id: 7001,
+      conclusion: 'failure',
+      run_attempt: 1,
+      steps: [{ number: 3, name: 'Admission', conclusion: 'failure', started_at: '2026-12-14T10:00:05Z', completed_at: '2026-12-14T10:00:06Z' }],
+    }],
+    rest: {
+      actions: {
+        getWorkflowRun: async () => ({ data: staleRun }),
+        getWorkflow: async () => ({ data: workflow() }),
+        downloadJobLogsForWorkflowRun: async () => ({
+          data: '2026-12-14T10:00:05.5000000Z Error: Merge parents do not match event base and head',
+        }),
+      },
+      pulls: {
+        get: async () => ({ data: {
+          number: 88,
+          base: { sha: 'd'.repeat(40), repo: { full_name: repository } },
+          head: { sha: headSha, repo: { full_name: repository } },
+        } }),
+      },
+    },
+  }, {
+    eventName: 'workflow_run',
+    payload: { workflow_run: eventRun(staleRun) },
+    repo: { owner: 'microsoft', repo: 'waza' },
+  }, {}, { outputDirectory: fs.mkdtempSync(path.join(outputDirectory, 'rejected-')), workflowSha });
+  assert.equal(rejected.admitted, false);
+  assert.equal(rejected.association.noteEligible, true);
+
+  const unproducedFields = filter => {
+    const admittedMissing = evaluateSummaryFilter(filter, evidence).missing;
+    const rejectedMissing = evaluateSummaryFilter(filter, rejected, { requirePopulated: false }).missing;
+    return admittedMissing.filter(field => rejectedMissing.includes(field));
+  };
+  assert.deepEqual(unproducedFields(EVIDENCE_SUMMARY_JQ), [],
+    'every summary field exists in admitted or rejected evidence');
+  const { result } = evaluateSummaryFilter(EVIDENCE_SUMMARY_JQ, evidence);
+  assert.equal(result.failed_jobs.length, 1);
+  assert.equal(result.failed_jobs[0].failed_steps[0].number, 3);
+  assert.equal(result.known_flakes.length, 1);
+  assert.equal(result.diff_files[0].path, 'internal/value.go');
+  assert.deepEqual(
+    unproducedFields(EVIDENCE_SUMMARY_JQ.replace('failed_job_count', 'failedJobs')),
+    ['failedJobs'],
+    'a renamed field is reported rather than summarized as null',
+  );
+
+  const workflowText = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'ci-doctor.md'), 'utf8')
+    .replace(/\r\n/g, '\n');
+  const [, frontmatter, prompt] = workflowText.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+  assert(frontmatter.includes(`\n    - ${EVIDENCE_SUMMARY_COMMAND}\n`), 'the summary command is allowlisted');
+  assert(
+    prompt.includes(`<!-- ci-doctor:evidence-summary -->\n\`\`\`bash\n${EVIDENCE_SUMMARY_COMMAND}\n\`\`\``),
+    'the prompt runs the exact summary command',
+  );
+  const fields = new Set([...evidenceFieldNames(evidence), ...evidenceFieldNames(rejected)]);
+  assert.deepEqual(unknownPromptFields(prompt, fields), []);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nRead \`failedJobs\`.`, fields), ['failedJobs']);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nWhen \`evidence_completed: false\`, stop.`, fields), ['evidence_completed']);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nWhen \`manul: false\`, stop.`, fields), ['manul']);
+  assert.throws(() => evaluateSummaryFilter('{kind schema}', evidence), /expected , or }/);
+  assert.throws(() => evaluateSummaryFilter('{kind, schema', evidence), /expected , or }/);
+  assert.throws(() => evaluateSummaryFilter('{kind,', evidence), /expected an object key/);
+  assert.throws(() => evaluateSummaryFilter('{kind: xkind}', evidence), /expected a \.path/);
+  assert.throws(() => evaluateSummaryFilter('{kind,\u00a0schema}', evidence), /unsupported jq syntax/);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nCheck \`.failedJobs == 0\`.`, fields), ['failedJobs']);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nCheck \`.id == 1\` and \`manul == false\`.`, fields), ['id', 'manul']);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nCheck \`.max == false\` and \`manul is false\`.`, fields), ['max', 'manul', 'is']);
+  assert.deepEqual(unknownPromptFields(`${prompt}\nCheck \`failed_jobs[].idd != null\`.`, fields), ['failed_jobs.idd']);
+  assert.throws(() => evaluateSummaryFilter('{jobs: [xfailed_jobs[]? | {id}]}', evidence), /expected a \.path/);
+  assert.deepEqual(
+    unproducedFields(EVIDENCE_SUMMARY_JQ.replace('{id, name, log_evidence_complete,', '{id, nam, log_evidence_complete,')),
+    ['failed_jobs[].nam'],
+    'a nested rename is reported even though rejected evidence has no failed jobs',
+  );
+});
+
 test('workflow stays discoverable and exposes only the intended safe output and trigger surface', () => {
   const workflowFile = path.join(__dirname, '..', 'workflows', 'ci-doctor.md');
   const triggerFile = path.join(__dirname, '..', 'workflows', 'ci-doctor-trigger.yml');
@@ -1942,6 +2196,7 @@ test('workflow stays discoverable and exposes only the intended safe output and 
   assert.match(lock, /compiler_version":"v1\.4\.8"/);
   assert.doesNotMatch(lock, /--allow-tool (?:github|shell\(gh:)/);
   assert.match(lock, /--allow-tool shell\(cat \/tmp\/gh-aw\/ci-doctor\/evidence\.json\)/);
+  assert(lock.includes(`--allow-tool shell(${EVIDENCE_SUMMARY_COMMAND})`), 'the lock allowlists the summary');
   assert.match(lock, /name: "Waza CI Doctor"/);
   assert.match(lock, /group: ci-doctor-effects-v3/);
   assert.match(lock, /queue: max/);

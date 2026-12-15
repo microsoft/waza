@@ -41,6 +41,7 @@ tools:
   edit: false
   bash:
     - cat /tmp/gh-aw/ci-doctor/evidence.json
+    - jq -c -f /tmp/gh-aw/ci-doctor/evidence-summary.jq /tmp/gh-aw/ci-doctor/evidence.json
   github: false
 steps:
   - name: Checkout trusted CI Doctor tooling
@@ -193,11 +194,23 @@ download cap or omitting any failed job beyond the first 20 sets
 persistent output. A mixed run with one cancelled job and one real failure
 retains the real regression candidate; cancelled-only runs stay summary-only.
 
-Run this one read command before any analysis:
+Run this fixed summary command first. Its trusted filter, written beside the
+evidence by the admission step, reads the exact evidence field names;
+do not write your own `jq` or other queries against the evidence:
+
+<!-- ci-doctor:evidence-summary -->
+```bash
+jq -c -f /tmp/gh-aw/ci-doctor/evidence-summary.jq /tmp/gh-aw/ci-doctor/evidence.json
+```
+
+Then read the full file for log lines and patches:
 
 ```bash
 cat /tmp/gh-aw/ci-doctor/evidence.json
 ```
+
+Failed jobs are in `failed_jobs` (count in `failed_job_count`); never infer
+them from other field names.
 
 If the file is missing or inconsistent, emit no safe-output item. If
 `summary_only` or `evidence_complete: false`, emit a summary only, with one
