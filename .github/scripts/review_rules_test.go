@@ -325,23 +325,24 @@ func (u *scannerUses) method(call *ast.CallExpr, name string) types.Object {
 	return u.binding(ident)
 }
 
-// consumed rejects Err() results that are discarded as a statement or into _,
-// including through parentheses and blank var declarations.
+// consumed rejects Err() results that are discarded as a statement, by defer
+// or go, or into _, including through parentheses, operators, conversions and
+// type assertions that only derive a value, and blank var declarations.
 func (u *scannerUses) consumed(call *ast.CallExpr) bool {
 	var value ast.Expr = call
 	parent := len(u.stack) - 2
 	for ; parent >= 0; parent-- {
-		paren, ok := u.stack[parent].(*ast.ParenExpr)
+		derived, ok := u.derives(u.stack[parent], value)
 		if !ok {
 			break
 		}
-		value = paren
+		value = derived
 	}
 	if parent < 0 {
 		return true
 	}
 	switch parent := u.stack[parent].(type) {
-	case *ast.ExprStmt:
+	case *ast.ExprStmt, *ast.DeferStmt, *ast.GoStmt:
 		return false
 	case *ast.AssignStmt:
 		return !blankTarget(parent.Lhs, parent.Rhs, value)
@@ -355,8 +356,51 @@ func (u *scannerUses) consumed(call *ast.CallExpr) bool {
 	return true
 }
 
+// derives returns node when it only derives a value from value, so the Err()
+// result is consumed only if node's own value is.
+func (u *scannerUses) derives(node ast.Node, value ast.Expr) (ast.Expr, bool) {
+	switch node := node.(type) {
+	case *ast.ParenExpr:
+		return node, true
+	case *ast.UnaryExpr:
+		return node, true
+	case *ast.BinaryExpr:
+		return node, true
+	case *ast.StarExpr:
+		return node, true
+	case *ast.TypeAssertExpr:
+		return node, node.X == value
+	case *ast.CallExpr:
+		return node, len(node.Args) == 1 && node.Args[0] == value && u.conversion(node.Fun)
+	}
+	return nil, false
+}
+
+// conversion reports whether fun names a type, making its call a conversion.
+func (u *scannerUses) conversion(fun ast.Expr) bool {
+	switch fun := ast.Unparen(fun).(type) {
+	case *ast.Ident:
+		_, ok := u.info.Uses[fun].(*types.TypeName)
+		return ok
+	case *ast.SelectorExpr:
+		_, ok := u.info.Uses[fun.Sel].(*types.TypeName)
+		return ok
+	case *ast.ArrayType, *ast.MapType, *ast.ChanType, *ast.FuncType, *ast.InterfaceType, *ast.StructType, *ast.StarExpr:
+		return true
+	}
+	return false
+}
+
+// blankTarget reports whether value is assigned only to _; a single value
+// feeding several targets, such as a comma-ok assertion, needs all of them blank.
 func blankTarget(targets, values []ast.Expr, value ast.Expr) bool {
 	index := slices.Index(values, value)
+	if index == 0 && len(values) == 1 && len(targets) > 1 {
+		return !slices.ContainsFunc(targets, func(target ast.Expr) bool {
+			ident, ok := target.(*ast.Ident)
+			return !ok || ident.Name != "_"
+		})
+	}
 	if index < 0 || index >= len(targets) {
 		return false
 	}
@@ -570,6 +614,16 @@ func TestReviewRuleScannerControls(t *testing.T) {
 		"package p\nfunc f() { bufio := other; s := bufio.NewScanner(r); for s.Scan() {} }":                                                                                     0,
 		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; _ = s.Err() }":                                                                                        1,
 		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; var _ = s.Err() }":                                                                                    1,
+		"package p\nfunc f() { s := bufio.NewScanner(r); defer s.Err(); for s.Scan() {} }":                                                                                      1,
+		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; go s.Err() }":                                                                                         1,
+		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; _, _ = s.Err(), 0 }":                                                                                  1,
+		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; _ = s.Err() != nil }":                                                                                 1,
+		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; _ = error((s.Err())) }":                                                                               1,
+		"package p\nfunc f() error { s := bufio.NewScanner(r); for s.Scan() {}; return error(s.Err()) }":                                                                        0,
+		"package p\nfunc f() bool { s := bufio.NewScanner(r); for s.Scan() {}; return !(s.Err() == nil) }":                                                                      0,
+		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; log(s.Err()) }":                                                                                       0,
+		"package p\nfunc f() bool { s := bufio.NewScanner(r); for s.Scan() {}; _, ok := s.Err().(interface{ Timeout() bool }); return ok }":                                     0,
+		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {}; _, _ = s.Err().(interface{ Timeout() bool }) }":                                                       1,
 		"package p\nfunc f() error { s := bufio.NewScanner(r); for { if !s.Scan() { return s.Err() }; use(s.Text()) } }":                                                        0,
 		"package p\nfunc f() error { s := bufio.NewScanner(r); for { if !s.Scan() { if err := s.Err(); err != nil { return err }; break } }; return nil }":                      0,
 		"package p\nfunc f() error { s := bufio.NewScanner(r); for i := 0; i < n; i++ { if !s.Scan() { return s.Err() } }; return nil }":                                        0,
