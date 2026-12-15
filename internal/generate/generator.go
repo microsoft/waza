@@ -32,6 +32,9 @@ func ParseSkillMD(path string) (fm *SkillFrontmatter, err error) {
 
 	// First line must be "---"
 	if !scanner.Scan() {
+		if err := scanner.Err(); err != nil {
+			return nil, fmt.Errorf("reading skill file: %w", err)
+		}
 		return nil, fmt.Errorf("skill file is empty")
 	}
 	if strings.TrimSpace(scanner.Text()) != "---" {
