@@ -149,14 +149,16 @@ func scannerErrViolations(name string, src []byte) ([]string, error) {
 // uncheckedScanners returns one entry per scanner allocation without an Err()
 // call after its last scanning loop and before the binding is reassigned.
 func uncheckedScanners(body *ast.BlockStmt, binding func(*ast.Ident) types.Object) []types.Object {
-	uses := &scannerUses{binding: binding, allocations: map[types.Object][]token.Pos{}, checks: map[types.Object][]token.Pos{}, scans: map[types.Object][]token.Pos{}}
+	uses := &scannerUses{binding: binding, allocations: map[types.Object][]token.Pos{}, assignments: map[types.Object][]token.Pos{}, checks: map[types.Object][]token.Pos{}, scans: map[types.Object][]scanUse{}}
 	ast.Inspect(body, uses.visit)
 	var unchecked []types.Object
 	for scanner, starts := range uses.allocations {
-		for i, start := range starts {
+		for _, start := range starts {
 			end := body.End()
-			if i+1 < len(starts) {
-				end = starts[i+1]
+			for _, assigned := range uses.assignments[scanner] {
+				if assigned > start && assigned < end {
+					end = assigned
+				}
 			}
 			if !checkedAfterLastScan(start, end, uses.scans[scanner], uses.checks[scanner]) {
 				unchecked = append(unchecked, scanner)
@@ -167,9 +169,29 @@ func uncheckedScanners(body *ast.BlockStmt, binding func(*ast.Ident) types.Objec
 }
 
 type scannerUses struct {
-	binding                    func(*ast.Ident) types.Object
-	allocations, checks, scans map[types.Object][]token.Pos
-	stack                      []ast.Node
+	binding                          func(*ast.Ident) types.Object
+	allocations, assignments, checks map[types.Object][]token.Pos
+	scans                            map[types.Object][]scanUse
+	stack                            []ast.Node
+}
+
+// scanUse is a Scan() call and its enclosing loops, innermost first.
+type scanUse struct {
+	pos   token.Pos
+	loops []ast.Node
+}
+
+// endAfter returns the end of the outermost enclosing loop that starts after
+// the allocation, so a loop that allocates a scanner per iteration does not
+// count as that scanner's scanning loop.
+func (s scanUse) endAfter(start token.Pos) token.Pos {
+	end := s.pos
+	for _, loop := range s.loops {
+		if loop.Pos() > start {
+			end = loop.End()
+		}
+	}
+	return end
 }
 
 func (u *scannerUses) visit(node ast.Node) bool {
@@ -180,6 +202,11 @@ func (u *scannerUses) visit(node ast.Node) bool {
 	u.stack = append(u.stack, node)
 	switch node := node.(type) {
 	case *ast.AssignStmt:
+		for _, lhs := range node.Lhs {
+			if ident, ok := lhs.(*ast.Ident); ok && u.binding(ident) != nil {
+				u.assignments[u.binding(ident)] = append(u.assignments[u.binding(ident)], ident.Pos())
+			}
+		}
 		recordScanners(u.allocations, u.binding, node.Lhs, node.Rhs)
 	case *ast.ValueSpec:
 		names := make([]ast.Expr, len(node.Names))
@@ -193,8 +220,6 @@ func (u *scannerUses) visit(node ast.Node) bool {
 	return true
 }
 
-// recordCall records a Scan() at the end of its innermost enclosing loop, so
-// an Err() inside the scanning loop cannot satisfy the rule.
 func (u *scannerUses) recordCall(call *ast.CallExpr) {
 	selector, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
@@ -208,29 +233,31 @@ func (u *scannerUses) recordCall(call *ast.CallExpr) {
 	case "Err":
 		u.checks[object] = append(u.checks[object], call.Pos())
 	case "Scan":
-		u.scans[object] = append(u.scans[object], u.loopEnd(call.Pos()))
+		u.scans[object] = append(u.scans[object], scanUse{pos: call.Pos(), loops: u.enclosingLoops()})
 	}
 }
 
-func (u *scannerUses) loopEnd(pos token.Pos) token.Pos {
+func (u *scannerUses) enclosingLoops() []ast.Node {
+	var loops []ast.Node
 	for _, node := range slices.Backward(u.stack) {
 		switch node.(type) {
 		case *ast.ForStmt, *ast.RangeStmt:
-			return node.End()
+			loops = append(loops, node)
 		case *ast.FuncLit:
-			return pos
+			return loops
 		}
 	}
-	return pos
+	return loops
 }
 
-func checkedAfterLastScan(start, end token.Pos, scans, checks []token.Pos) bool {
+func checkedAfterLastScan(start, end token.Pos, scans []scanUse, checks []token.Pos) bool {
+	last := start
 	for _, scan := range scans {
-		if scan > start && scan < end {
-			start = scan
+		if scan.pos > start && scan.pos < end {
+			last = max(last, scan.endAfter(start))
 		}
 	}
-	return slices.ContainsFunc(checks, func(check token.Pos) bool { return start < check && check < end })
+	return slices.ContainsFunc(checks, func(check token.Pos) bool { return last < check && check < end })
 }
 
 type offlineImporter struct{}
@@ -282,15 +309,17 @@ func TestReviewRuleScannerErrorsAreChecked(t *testing.T) {
 
 func TestReviewRuleScannerControls(t *testing.T) {
 	for src, want := range map[string]int{
-		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {} }":                                                                 1,
-		"package p\nfunc f() error { s := bufio.NewScanner(r); for s.Scan() {}; return s.Err() }":                                           0,
-		"package p\nfunc f() { var s = bufio.NewScanner(r); _ = s }":                                                                        1,
-		"package p\nfunc f() { s := other.NewScanner(r); _ = s }":                                                                           0,
-		"package p\nfunc f() { s := bufio.NewScanner(a); for s.Scan() {}; func() { s := bufio.NewScanner(b); _ = s.Err() }() }":             1,
-		"package p\nfunc f() { s := bufio.NewScanner(a); _ = s.Err(); s = bufio.NewScanner(b); for s.Scan() {} }":                           1,
-		"package p\nfunc f() { s := bufio.NewScanner(a); _ = s.Err(); s = bufio.NewScanner(b); _ = s.Err() }":                               0,
-		"package p\nfunc f() { s := bufio.NewScanner(r); _ = s.Err(); for s.Scan() {} }":                                                    1,
-		"package p\nfunc f() error { s := bufio.NewScanner(r); for s.Scan() { if err := s.Err(); err != nil { return err } }; return nil }": 1,
+		"package p\nfunc f() { s := bufio.NewScanner(r); for s.Scan() {} }":                                                                                           1,
+		"package p\nfunc f() error { s := bufio.NewScanner(r); for s.Scan() {}; return s.Err() }":                                                                     0,
+		"package p\nfunc f() { var s = bufio.NewScanner(r); _ = s }":                                                                                                  1,
+		"package p\nfunc f() { s := other.NewScanner(r); _ = s }":                                                                                                     0,
+		"package p\nfunc f() { s := bufio.NewScanner(a); for s.Scan() {}; func() { s := bufio.NewScanner(b); _ = s.Err() }() }":                                       1,
+		"package p\nfunc f() { s := bufio.NewScanner(a); _ = s.Err(); s = bufio.NewScanner(b); for s.Scan() {} }":                                                     1,
+		"package p\nfunc f() { s := bufio.NewScanner(a); _ = s.Err(); s = bufio.NewScanner(b); _ = s.Err() }":                                                         0,
+		"package p\nfunc f() { s := bufio.NewScanner(r); _ = s.Err(); for s.Scan() {} }":                                                                              1,
+		"package p\nfunc f() error { s := bufio.NewScanner(r); for s.Scan() { if err := s.Err(); err != nil { return err } }; return nil }":                           1,
+		"package p\nfunc f() error { s := bufio.NewScanner(a); for s.Scan() {}; s = replacement; return s.Err() }":                                                    1,
+		"package p\nfunc f() (result error) { for _, r := range inputs { s := bufio.NewScanner(r); if s.Scan() {}; result = errors.Join(result, s.Err()) }; return }": 0,
 	} {
 		violations, err := scannerErrViolations("control.go", []byte(src))
 		if err != nil {
