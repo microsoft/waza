@@ -11,6 +11,8 @@ import (
 
 	"github.com/microsoft/waza/cmd/waza/dev"
 	"github.com/microsoft/waza/cmd/waza/tokens"
+	"github.com/microsoft/waza/internal/executionisolation"
+	"github.com/microsoft/waza/internal/manifestaggregate"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	versionpkg "github.com/microsoft/waza/internal/version"
 	"github.com/spf13/cobra"
@@ -168,6 +170,21 @@ func commandOutcome(err error, code int, entered bool) string {
 		return usagetelemetry.CommandTestFailed
 	}
 	return usagetelemetry.CommandRuntimeError
+}
+
+// commandErrorCode classifies a command failure only by its exact command and
+// an errors.Is sentinel; every other failure stays unclassified.
+func commandErrorCode(command string, err error, entered bool) usagetelemetry.ErrorCode {
+	if err == nil || !entered || errors.Is(err, context.Canceled) {
+		return usagetelemetry.NoErrorCode
+	}
+	switch {
+	case command == "aggregate" && errors.Is(err, manifestaggregate.ErrInvalid):
+		return usagetelemetry.ErrorAggregateInvalidInput
+	case command == "isolation preflight" && errors.Is(err, executionisolation.ErrInvalid):
+		return usagetelemetry.ErrorIsolationInvalidInput
+	}
+	return usagetelemetry.NoErrorCode
 }
 
 // updateCheckExemptCommands lists commands whose subtree never starts the

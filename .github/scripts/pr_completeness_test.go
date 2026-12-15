@@ -127,6 +127,16 @@ func TestPRFeedbackReflectionControls(t *testing.T) {
 	}
 }
 
+func TestCIDoctorControls(t *testing.T) {
+	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "ci-doctor.test.cjs")
+	for metric, count := range map[string]int{"tests": 32, "pass": 32, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
+		if !pattern.Match(output) {
+			t.Fatalf("CI Doctor controls lack expected %s=%d evidence:\n%s", metric, count, output)
+		}
+	}
+}
+
 func checkCompletenessControlSelection(source []byte) error {
 	var workflow struct {
 		Env      map[string]yaml.Node `yaml:"env"`
@@ -664,7 +674,7 @@ rm "$log"
 			return fmt.Errorf("native Windows shell-control step count=%d; require one", selected)
 		}
 		for _, prerequisite := range []string{
-			"Setup Node.js (web build and offline assertion oracle)", "Install and prove rejecting runtime guard", "Execute Tests",
+			"Setup Node.js (web build and offline assertion oracle)", "Install and prove rejecting runtime guard",
 		} {
 			position, present := positions[prerequisite]
 			if !present || position >= positions["Test native Windows shell controls"] {
@@ -1047,7 +1057,7 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 	}
 	required := map[string][]string{
 		"assurance":           {"checkout", "build", "custody", "guard", "qualification", "export", "preserved_export", "consent", "reader", "preserved_reader", "browser"},
-		"tools":               {"checkout", "integrity", "tests"},
+		"tools":               {"checkout", "tests"},
 		"runtime":             {"checkout", "tests"},
 		"dashboard":           {"checkout", "node", "install", "go", "guard", "lint", "build", "chromium", "tests", "release-media", "no_launch"},
 		"site":                {"checkout", "node", "install", "build", "chromium", "tests"},

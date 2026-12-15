@@ -262,13 +262,13 @@ test('selection skips broken superseded blobs on a full rerun and retains mixed-
 test('producer capture failures reject older valid receipts without forbidding partial reruns', (t) => {
   const control = fixture(t);
   const environment = { ...control.env };
-  const sources = ['go-ci.yml', 'go-native-shards.yml', 'go-remaining-shards.yml'];
+  const sources = ['go-ci.yml', 'go-native-shards.yml', 'go-remaining-shards.yml', 'go-windows-shards.yml'];
   const captures = sources.flatMap((file) => {
     const source = fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8').replace(/\r\n/g, '\n');
     return [...source.matchAll(/^      - name: Capture PR completeness receipt\n([\s\S]+?)^      - name: Upload PR completeness receipt\n        if: (.+)$/gm)]
       .map((match) => ({ file, source: match[1], uploadIf: match[2] }));
   });
-  assert.equal(captures.length, 6, 'exercise every production Go capture block');
+  assert.equal(captures.length, 8, 'exercise every production Go capture block');
   // The production caller hands every producer job result to admission.
   const goCI = fs.readFileSync(path.join(root, '.github/workflows/go-ci.yml'), 'utf8').replace(/\r\n/g, '\n');
   const caller = goCI.match(/^  completeness:\n    needs: \[([^\]]+)\][\s\S]+?^      dependency_results: (.+)$/m);
@@ -287,6 +287,7 @@ test('producer capture failures reject older valid receipts without forbidding p
       assert.ok(Object.hasOwn(contracts.go.units, unit), `known production receipt unit: ${unit}`);
       const dependency = unit.startsWith('native-') ? 'native-test-shards' :
         unit.startsWith('linux-remaining-') ? 'linux-remaining-shards' :
+          /^windows-[0-9]+$/.test(unit) ? 'windows-test-shards' :
           unit === 'linux' ? 'build-and-test' : unit === 'windows' ? 'build-and-test-windows' : unit;
       assert.ok(Object.hasOwn(control.needs, dependency));
       assert.ok(callerNeeds.includes(dependency), `completeness must receive ${dependency}'s result`);

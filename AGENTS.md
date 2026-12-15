@@ -17,12 +17,19 @@ See [Meet the Squad](meet-the-squad.md) for current owners, the pinned Squad
 tooling, and upgrade/verification procedures. `.squad/team.md` and
 `.squad/routing.md` define the active team; `.squad/governance.md` defines bounded
 collaboration and independent review. Persisted Fusion/MAI role assignments live
-in `.squad/config.json`, with code-review and fallback rules in
-`.squad/model-policy.md`. For Squad delegation, one explicit `hydrafusion`
-availability probe is allowed per session/host; cache only confirmed rejection
-of that exact ID, then use explicit `mai-code-2` for later delegation in that
-session/host; do not probe `hydrafusion` again there. Clear on session/host change. Do not retry unrelated task, tool,
-permission, test, or execution errors. Historical model directives are superseded.
+in `.squad/config.json`.
+
+Implement work directly: do not invoke the Squad agent or role-play Squad
+charters. Use at most one general-purpose subagent, with a stated goal, success
+criteria, exact files, and a 30-minute budget (45 minutes maximum); if it has not
+handed off by 45 minutes, take over and never reuse it. Every PR gets exactly one
+independent agent-run code review from a different model family than the author,
+in addition to any reviews the repository ruleset requires (Copilot pull request
+review does not count as that review): a MAI-authored PR gets a `gpt-6*`
+reviewer, a Fusion-authored PR gets `mai-code-2`, and any other author gets
+Fusion (`hydrafusion`), then `mai-code-2`. Count the review only when the author's and reviewer's actual model families are confirmed to differ; if either is routed and unconfirmed, use the next option. Never use the author's model, and record the author and reviewer models in the PR. Do not
+retry unrelated task, tool, permission, test, or execution errors. Historical
+model directives are superseded.
 
 ## Project Tracking
 
@@ -360,6 +367,35 @@ admission and shrink-only baseline maintenance are documented in
 [the contributor lint procedure](docs/CI-CD-GUIDE.md#full-tree-lint-and-shrinking-complexity-debt).
 When upgrading golangci-lint, update the workflow version and the script's
 version check together; there is no separate schema pin.
+
+### PR size and stacking
+
+The default PR size is **400 changed lines or fewer** (additions plus
+deletions). Generated files (gh-aw `*.lock.yml`, `web/dist/`), dependency
+lockfiles (`package-lock.json`, `go.sum` and similar) and golden/fixture data
+(`testdata/`, `fixtures/`, `golden/`, `*.golden`) are excluded; source code in
+those directories (`.go`, `.ts`, `.js`, `.sh`, `.py`, `.html`, `.sql` and
+similar) still counts,
+and a rename counts unless both paths are excluded. Larger work ships as a stack of layers, each
+independently reviewable and passing CI:
+
+1. Branch layer N from layer N-1's pushed branch and target that parent branch
+   (layer 1 targets `main`). Add a `stack: N/M` line to each PR body and link
+   the other layers.
+2. Land bottom-up. After a lower layer merges, retarget the next layer to the
+   new base and refresh it by merging that base normally; never rebase or
+   force-push pushed history.
+
+Work that genuinely cannot be split instead carries a `size:large: <reason>`
+line. The non-required `PR size` workflow (`.github/scripts/pr-size.cjs`)
+applies these rules and fails, with guidance, above the limit when neither
+marker is present. A marker must be a whole line (up to three leading spaces)
+outside fenced code blocks and outside HTML comments that begin a line, such as
+the PR template's examples; inline code and mid-line comments are not parsed.
+It also fails, regardless of markers, when GitHub cannot list every changed
+file (over 3,000 files). The check runs the PR's own copy of the script, so it
+is self-attested guidance; run the checker from the base commit before ever
+making it required.
 
 ## Releasing
 

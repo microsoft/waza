@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$#" -ne 2 ] || [[ ! "$1" =~ ^[0-4]$ ]] || [ -z "$2" ]; then
-  echo "Usage: bash go_test_shard.sh <shard 0-4> <coverage profile>" >&2
+if [ "$#" -ne 2 ] || [[ ! "$1" =~ ^[0-8]$ ]] || [ -z "$2" ]; then
+  echo "Usage: bash go_test_shard.sh <shard 0-8> <coverage profile>" >&2
   exit 2
 fi
 
@@ -33,7 +33,7 @@ if [ -z "$pattern" ]; then
   exit 1
 fi
 
-echo "Native shard $shard/5 selects $(wc -l < "$profile.selected") of $(wc -l < "$profile.all") discovered tests, examples, and fuzz targets."
+echo "Native shard $shard/9 selects $(wc -l < "$profile.selected") of $(wc -l < "$profile.all") discovered tests, examples, and fuzz targets."
 set +e
 # Preserve framed test output when spinner writes do not end in a newline.
 go test -count=1 -json -v=test2json -race -timeout=30m -coverprofile="$profile" -covermode=atomic \
