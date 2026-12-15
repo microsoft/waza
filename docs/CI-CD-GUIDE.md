@@ -120,6 +120,30 @@ worker builds the source-linked ledger and deterministic report from that
 contract; workflow behavior, schema, and artifact details are documented in
 [`docs/RELEASE.md`](RELEASE.md#merged-pr-feedback-reflection).
 
+### Hosted quality checks
+
+The [site build](../.github/workflows/site-ci.yml) crawls built pages, internal
+links, fragments, and images in the preview. It checks absolute
+`https://microsoft.github.io/waza/` destinations against that same build, not
+the deployed site. Other sites are not link-checked. Offline documentation
+examples run separately against a freshly built CLI.
+
+The [Go vulnerability scan](../.github/workflows/go-vulnerability-scan.yml)
+runs weekly or by manual dispatch only on the exact, case-sensitive
+`microsoft/waza` `refs/heads/main` ref. It reports known
+vulnerabilities reachable by the Linux/amd64 source build with Waza's
+`copilot_no_inprocess` tag. Dependabot security updates stay enabled: dependency
+alerts and source reachability are different signals. The scan uses the public
+Go vulnerability database and configured public package feeds; it has read-only
+repository access and posts no issues, PRs, or artifacts. Inspect the Actions
+log to distinguish findings from setup failures. This is not a required PR
+check, an all-platform scan, or a scan of released binaries.
+
+GitHub Copilot PR review is advisory. It does not replace a required approval
+or establish [Squad review independence](../.squad/model-policy.md): the
+author's actual model, permitted reviewer model, and reviewer identity must be
+verified for the specific change.
+
 ### Full-tree lint and shrinking complexity debt
 
 `bash .github/scripts/lint.sh` requires the exact v2.16.0 binary to validate

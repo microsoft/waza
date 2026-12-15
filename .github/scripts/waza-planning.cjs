@@ -1027,4 +1027,6 @@ async function apply(type, github, context) {
   return (type === 'apply_triage' ? triage : planRelease)(github, context, JSON.parse(selected[0].proposal), enabled);
 }
 
-module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, reviewDecision, triage, writeDigest };
+const TRIAGE_LABELS = Object.freeze({ types: Object.freeze([...TYPES]), areas: Object.freeze([...AREAS]), flags: Object.freeze([...FLAGS]) });
+
+module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, reviewDecision, triage, TRIAGE_LABELS, writeDigest };

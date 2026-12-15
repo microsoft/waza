@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { decide, decisionPreflight, gatingWorkflowIds, planRelease, reviewDecision, triage } = require('./waza-planning.cjs');
+const { decide, decisionPreflight, gatingWorkflowIds, planRelease, reviewDecision, triage, TRIAGE_LABELS } = require('./waza-planning.cjs');
 
 // The hash a read-only preflight binds; a state the preflight rejects gets a hash that can never match.
 const snapshotOf = async (github, run) => (await decisionPreflight(github, run).catch(() => ({ hash: '0'.repeat(64) }))).hash;
@@ -101,6 +101,34 @@ test('triage adds only missing type and area labels, never Squad owners, and han
   assert.deepEqual(f.writes[1][1].inputs, { issue_number: '42' });
   await triage(f.github, run, proposal, true);
   assert.equal(f.writes.length, 2);
+});
+
+test('triage prompt lists exactly the labels the validator accepts', async () => {
+  const prompt = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'workflows', 'waza-triage.md'), 'utf8').replace(/\r\n/g, '\n');
+  const listed = heading => {
+    const line = prompt.split('\n').find(entry => entry.startsWith(`- ${heading}: `));
+    assert(line, `missing ${heading} allowlist line`);
+    return [...line.matchAll(/`([^`]+)`/g)].map(match => match[1]);
+  };
+  assert.deepEqual(listed('Type, at most one'), TRIAGE_LABELS.types);
+  assert.deepEqual(listed('Area'), TRIAGE_LABELS.areas);
+  assert.deepEqual(listed('Flags'), TRIAGE_LABELS.flags);
+  assert(!/one `type:\*` label and applicable\s+existing area labels/.test(prompt), 'open-ended area wording returned');
+  assert.match(prompt, /more\s+than one type label, or if it has more than five labels/);
+  assert(prompt.replace(/\s+/g, ' ').includes('Copy label names exactly as listed. Only `area:cli` has the `area:` prefix; the other area labels are bare names, so propose `graders`, not `area:graders`.'), 'missing exact area-prefix guidance');
+  assert.deepEqual(TRIAGE_LABELS.areas.filter(label => label.startsWith('area:')), ['area:cli'], 'prefix guidance must match the area allowlist');
+
+  // Issue #1363's rejected proposals (runs 49566020576 and 49611016199): epic labels and invented area: prefixes stay outside triage's allowlist.
+  const f = fake({ issues: [issue(1363, [])], repoLabels: names(['type:spike', 'type:bug', 'epic:evaluation', 'area:cli', 'web', 'dashboard', 'graders', 'mcp']) });
+  const run = context('issues', { issue: { number: 1363 } });
+  await assert.rejects(triage(f.github, run, { issue: 1363, labels: ['type:spike', 'epic:evaluation'] }, true), /ownership/);
+  assert.deepEqual(f.writes, []);
+  await assert.rejects(triage(f.github, run, { issue: 1363, labels: ['type:spike', 'type:bug'] }, true), /ownership/);
+  await assert.rejects(triage(f.github, run, { issue: 1363, labels: ['type:spike', 'area:graders'] }, true), /ownership/);
+  await assert.rejects(triage(f.github, run, { issue: 1363, labels: ['type:spike', 'area:cli', 'web', 'dashboard', 'graders', 'mcp'] }, true), /ownership/);
+  assert.deepEqual(f.writes, []);
+  await triage(f.github, run, { issue: 1363, labels: ['type:spike', 'area:cli', 'web', 'dashboard', 'graders'] }, true);
+  assert.deepEqual(f.writes[0][1].labels, ['type:spike', 'area:cli', 'web', 'dashboard', 'graders']);
 });
 
 test('planner creates paired release metadata and only marks a stable complete release ready', async () => {
