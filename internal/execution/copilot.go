@@ -2239,9 +2239,9 @@ func loadSkillDefinitionWithReader(dir string, logRaw bool, reader definitionRea
 	}
 
 	// Try .agent.md files
-	entries, readErr := os.ReadDir(dir)
-	if readErr != nil {
-		return nil, nil
+	entries, listErr := listAgentEntries(dir, reader)
+	if listErr != nil {
+		return nil, listErr
 	}
 	var first *skillDefinition
 	for _, entry := range entries {
@@ -2273,6 +2273,19 @@ func loadSkillDefinitionWithReader(dir string, logRaw bool, reader definitionRea
 		}
 	}
 	return first, nil
+}
+
+// listAgentEntries applies the reader's SKILL.md policy to the directory
+// listing: strict readers report every failure other than absence.
+func listAgentEntries(dir string, reader definitionReader) ([]os.DirEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil && reader.strictSkill && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("listing agents in %q: %w", dir, err)
+	}
+	if err != nil {
+		return nil, nil //nolint:nilerr // the runtime reader treats an unreadable directory as having no agents, matching its SKILL.md fallback
+	}
+	return entries, nil
 }
 
 // parseSkillFrontmatter extracts name and description from SKILL.md YAML
