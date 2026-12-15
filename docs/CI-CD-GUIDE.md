@@ -86,6 +86,77 @@ actual workflow sources. Shard and lint failure-handling checks use
 `bash .github/scripts/go_remaining_shard_test.sh`, and
 `bash .github/scripts/lint_test.sh`.
 
+### Merge queue and the fast PR tier
+
+`main` uses the GitHub merge queue. A ready, approved PR is enqueued rather than
+refreshed against `main`; GitHub builds a temporary merge of the queued PRs on
+top of current `main`, runs `go-ci.yml` on that `merge_group` event, and merges
+only if every required check passes. Required status checks are not strict, so
+no per-PR base refresh or rerun is needed when `main` advances.
+
+```mermaid
+flowchart LR
+  PR[PR head pushed] --> Fast[Fast tier: Lint, builds, affected tests]
+  Fast --> Review[Approval and resolved threads]
+  Review --> Queue[Enqueue]
+  Queue --> Full[merge_group: full sharded suite on merged result]
+  Full -->|all required checks pass| Main[Merge to main]
+  Full -->|any failure| Out[Removed from queue]
+```
+
+The tier is chosen by `pr-scope` and recorded in the source-bound plan:
+
+| Event | Tier | Runs |
+|---|---|---|
+| `pull_request` while `vars.WAZA_MERGE_QUEUE_ACTIVE == 'true'` | fast | `Lint`, Linux/Windows build and support checks, affected-package tests on both platforms, and the selected non-Go families |
+| `pull_request` otherwise, `merge_group`, push, dispatch | full | Everything above plus the native, remaining and Windows shards, exhaustive selection and coverage verification |
+
+Both tiers report the same required names: `Lint`, `ubuntu-latest`,
+`windows-latest` and `completeness / PR completeness`. In the fast tier,
+`ubuntu-latest` and `windows-latest` come from `linux-fast-gate` and
+`windows-fast-gate`; the full gates are skipped under a distinct
+`... (full suite runs in the merge queue)` name, so a skipped job never satisfies
+a required context. Completeness admission requires the receipts of the plan's
+own tier, and a receipt from the other tier is rejected.
+
+`.github/scripts/go_affected_packages.py` selects the affected packages
+conservatively: changed Go packages and their reverse test dependencies; for
+non-Go inputs, the owning or embedding package plus every package whose
+sources name the file or a directory on its path; tests that build or run a
+command (for example `go build ./cmd/waza`), which depend on that command's
+whole closure; and every package (`./...`) for module, Makefile, workflow, Go CI
+script or vendor changes, a `.go` file outside any current package, or any
+`go list` error. Paths no Go package references select nothing; lint and both
+builds still gate them. `.github/` sources do not widen selection because Lint
+runs those tests in every tier. An under-selection cannot merge untested code:
+it surfaces as a failure in the queue's full run.
+
+For `merge_group`, the plan validates that the queue ref is
+`refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`, that its base is the
+event's `base_sha`, and that `base_sha` is an ancestor of the tested commit.
+The fast tier tolerates a base that advanced after its plan was recorded, both
+in admission and in metadata-only carry-forward, where the full tier rejects it
+as stale; the queue's full run is the authoritative check against current
+`main`. Source binding of the tested merge commit itself still applies to both
+tiers. The CLA check (`license/cla`) also
+reports on `merge_group` for the `microsoft` organization.
+
+**Activation order** (each step is separately reviewed):
+
+1. Merge the workflow change. Until step 3, every event still runs the full tier.
+2. Apply the ruleset change: add the `merge_queue` rule (squash, all-green
+   grouping, up to 5 entries per group), keep the required checks with
+   `strict_required_status_checks_policy: false`, and keep one approval with
+   last-push approval and required thread resolution.
+3. Prove one live queue merge, then set the repository variable
+   `WAZA_MERGE_QUEUE_ACTIVE=true` to enable the fast tier.
+
+To fall back, first delete the variable so PRs return to the full tier, and keep
+the `merge_queue` rule: the queue still runs the full suite before every merge.
+Existing fast-tier checks stay green on their heads, so remove the queue only
+after every open PR has a full-tier run on its current head (push or rerun), and
+restore strict status checks in the same ruleset change.
+
 ### Dependency updates (Dependabot)
 
 Dependabot opens one native Monday `waza-dependencies` multi-ecosystem rollup

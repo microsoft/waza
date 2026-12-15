@@ -961,7 +961,7 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 	}
 	jobs := []string{"validate"}
 	if workflowName == "go-ci.yml" {
-		jobs = []string{"build-and-test", "build-and-test-windows"}
+		jobs = []string{"build-and-test", "build-and-test-windows", "affected-tests"}
 	}
 	for _, jobName := range jobs {
 		job := workflow.Jobs[jobName]
@@ -985,7 +985,14 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 			executeStep     = "Execute Tests"
 			rejectStep      = "Reject tolerated runtime launches"
 			integrationStep = "Integration Test"
+			affectedStep    = "Test affected packages"
 		)
+		if jobName == "affected-tests" {
+			if err := checkAffectedTestsOfflineValidation(steps, job.Defaults.Run.Shell, workflow.Defaults.Run.Shell); err != nil {
+				return fmt.Errorf("%s: %w", jobName, err)
+			}
+			continue
+		}
 		required := []string{guardStep, inventoryStep, executeStep, rejectStep, integrationStep}
 		if workflowName == "go-ci.yml" {
 			// Broad Go execution moved to the native, remaining and Windows shard
@@ -1066,6 +1073,52 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 		} else if conditions[inventoryStep] != "" {
 			return fmt.Errorf("%s: preview compatibility inventory must execute", jobName)
 		}
+	}
+	return nil
+}
+
+// checkAffectedTestsOfflineValidation requires the fast tier's affected-package
+// tests to install the rejecting runtime guard first and fail on any launch.
+func checkAffectedTestsOfflineValidation(steps []ordinaryExecutionStep, jobShell, workflowShell yaml.Node) error {
+	required := []string{"Install and prove rejecting runtime guard", "Select affected packages",
+		"Test affected packages", "Reject tolerated runtime launches"}
+	positions := map[string]int{}
+	for i, step := range steps {
+		positions[step.Name] = i
+	}
+	for i, name := range required {
+		position, ok := positions[name]
+		if !ok {
+			return fmt.Errorf("missing %s", name)
+		}
+		if i > 0 && positions[required[i-1]] >= position {
+			return fmt.Errorf("%s must precede %s", required[i-1], name)
+		}
+		step := steps[position]
+		if step.If != "" {
+			return fmt.Errorf("%s must not be conditional", name)
+		}
+		if step.ContinueOnError.Kind != 0 &&
+			(step.ContinueOnError.Tag != "!!bool" || !strings.EqualFold(step.ContinueOnError.Value, "false")) {
+			return fmt.Errorf("%s must not tolerate failure", name)
+		}
+		if _, err := ordinaryShellArguments("Linux", workflowShell, jobShell, step.Shell); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	if steps[positions[required[0]]].Run != `bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"` {
+		return fmt.Errorf("rejecting runtime guard must use the proven installer")
+	}
+	if !strings.Contains(steps[positions[required[1]]].Run, ".github/scripts/go_affected_packages.py") {
+		return fmt.Errorf("affected packages must come from the conservative selector")
+	}
+	test := steps[positions[required[2]]].Run
+	if !strings.Contains(test, `"$RUNNER_TEMP/affected/packages.txt"`) || !strings.Contains(test, `go test -count=1 `) ||
+		!strings.Contains(test, `"${packages[@]}"`) {
+		return fmt.Errorf("affected tests must run uncached go test on exactly the selected packages")
+	}
+	if !strings.Contains(steps[positions[required[3]]].Run, `"$COPILOT_CLI_PATH.invoked"`) {
+		return fmt.Errorf("tolerated runtime launches must fail validation")
 	}
 	return nil
 }
@@ -1333,6 +1386,16 @@ const goValidationIf = "(github.event.action != 'edited' || github.event.changes
 // goMetadataIf selects only body and title edits, which re-report validation.
 const goMetadataIf = "github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null"
 
+// goFastTier selects the fast pull-request tier. It is active only after the
+// merge queue is enabled, so merge_group runs still execute the full suite.
+const goFastTier = "(github.event_name == 'pull_request' && vars.WAZA_MERGE_QUEUE_ACTIVE == 'true')"
+
+// goFullSuiteIf runs the sharded suite everywhere except fast-tier PR runs.
+const goFullSuiteIf = goValidationIf + " && !" + goFastTier
+
+// goCompletenessEvent selects the events that produce completeness receipts.
+const goCompletenessEvent = "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
+
 // goRequiredChecks are the main ruleset's GitHub Actions required checks.
 var goRequiredChecks = []string{"Lint", "ubuntu-latest", "windows-latest", "completeness / PR completeness"}
 
@@ -1438,6 +1501,9 @@ func selects(triggers workflowTriggers, event, branch, action string) bool {
 		}
 		return slices.Contains(types, action)
 	}
+	if event == "merge_group" {
+		return slices.Contains(trigger.Filters["types"], action)
+	}
 	return event == "push" || event == "workflow_dispatch"
 }
 
@@ -1462,8 +1528,8 @@ func checkWindowsGate(source []byte) error {
 		return fmt.Errorf("required Windows test shards must be retained")
 	}
 	windowsGate := workflow.Jobs["windows-gate"]
-	if windowsGate.Name != goRequiredName("windows-latest", "'windows-latest'") ||
-		windowsGate.If != "${{ always() && "+goValidationIf+" }}" ||
+	if windowsGate.Name != goRequiredName("windows-latest", goFastTier+" && 'windows-latest (full suite runs in the merge queue)' || 'windows-latest'") ||
+		windowsGate.If != "${{ always() && "+goFullSuiteIf+" }}" ||
 		!reflect.DeepEqual(windowsGate.Needs, []string{"build-and-test-windows", "windows-test-shards"}) {
 		return fmt.Errorf("required Windows gate must inspect support checks and every Windows shard even after failure")
 	}
@@ -1521,6 +1587,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		!reflect.DeepEqual(wait.Outputs, map[string]string{
 			"source_run_id": "${{ steps.attest.outputs.run_id }}",
 			"base_sha":      "${{ steps.attest.outputs.base_sha }}",
+			"tier":          "${{ steps.attest.outputs.tier }}",
 		}) {
 		return fmt.Errorf("metadata-only edits must export only the attested validation source")
 	}
@@ -1560,6 +1627,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 			"REQUIRED_CHECK":    "${{ matrix.check }}",
 			"ATTESTED_RUN_ID":   "${{ needs.metadata-validation-wait.outputs.source_run_id }}",
 			"ATTESTED_BASE_SHA": "${{ needs.metadata-validation-wait.outputs.base_sha }}",
+			"ATTESTED_TIER":     "${{ needs.metadata-validation-wait.outputs.tier }}",
 		}) {
 		return fmt.Errorf("carried checks must mirror current-head validation, never report success directly")
 	}
@@ -1576,14 +1644,18 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		workflow.Jobs["linux-remaining-shards"].Uses != "./.github/workflows/go-remaining-shards.yml" {
 		return fmt.Errorf("required native and lint jobs must be retained")
 	}
-	for _, job := range []string{"lint", "build-and-test", "build-and-test-windows",
-		"native-test-shards", "linux-remaining-shards", "windows-test-shards"} {
+	for _, job := range []string{"lint", "build-and-test", "build-and-test-windows"} {
 		if workflow.Jobs[job].If != goValidationIf {
 			return fmt.Errorf("%s must skip only metadata-only PR edits", job)
 		}
 	}
+	for _, job := range []string{"native-test-shards", "linux-remaining-shards", "windows-test-shards"} {
+		if workflow.Jobs[job].If != goFullSuiteIf {
+			return fmt.Errorf("%s must skip only metadata-only PR edits and fast-tier PR runs", job)
+		}
+	}
 	merge := workflow.Jobs["linux-coverage-merge"]
-	if merge.If != "${{ always() && "+goValidationIf+" }}" ||
+	if merge.If != "${{ always() && "+goFullSuiteIf+" }}" ||
 		!reflect.DeepEqual(merge.Needs, []string{"linux-remaining-shards"}) {
 		return fmt.Errorf("coverage merger must inspect remaining shards even after failure")
 	}
@@ -1592,7 +1664,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		for _, step := range merge.Steps {
 			if step.ID == stepID {
 				found = true
-				if step.If != "github.event_name == 'pull_request'" {
+				if step.If != goCompletenessEvent {
 					return fmt.Errorf("coverage merger %s setup must not extend main-push critical path", stepID)
 				}
 			}
@@ -1642,7 +1714,8 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		return fmt.Errorf("coverage merger is missing attempt-scoped sources, receipts, or verification")
 	}
 	gate := workflow.Jobs["linux-gate"]
-	if gate.Name != goRequiredName("ubuntu-latest", "'ubuntu-latest'") || gate.If != "${{ always() && "+goValidationIf+" }}" ||
+	if gate.Name != goRequiredName("ubuntu-latest", goFastTier+" && 'ubuntu-latest (full suite runs in the merge queue)' || 'ubuntu-latest'") ||
+		gate.If != "${{ always() && "+goFullSuiteIf+" }}" ||
 		!reflect.DeepEqual(gate.Needs, []string{
 			"build-and-test", "native-test-shards", "linux-remaining-shards", "linux-coverage-merge",
 		}) {
@@ -1663,7 +1736,55 @@ func checkCanonicalGoWorkflow(source []byte) error {
 			return fmt.Errorf("Linux gate missing %s", required)
 		}
 	}
-	return checkWindowsGate(source)
+	if err := checkWindowsGate(source); err != nil {
+		return err
+	}
+	return checkGoFastTier(source)
+}
+
+// checkGoFastTier requires the fast-tier required checks to report under the
+// required names only for fast-tier PR runs, after build checks and the
+// affected-package tests on the same platform succeed.
+func checkGoFastTier(source []byte) error {
+	var workflow struct {
+		Jobs map[string]struct {
+			Name  string   `yaml:"name"`
+			Needs []string `yaml:"needs"`
+			If    string   `yaml:"if"`
+			Steps []struct {
+				ID  string            `yaml:"id"`
+				Run string            `yaml:"run"`
+				Env map[string]string `yaml:"env"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(source, &workflow); err != nil {
+		return err
+	}
+	affected := workflow.Jobs["affected-tests"]
+	if affected.If != goFastTier+" && "+goValidationIf || !reflect.DeepEqual(affected.Needs, []string{"pr-scope"}) {
+		return fmt.Errorf("affected-package tests must run only for fast-tier PR runs from the source-bound plan")
+	}
+	for _, gate := range []struct{ job, check, build string }{
+		{"linux-fast-gate", "ubuntu-latest", "build-and-test"},
+		{"windows-fast-gate", "windows-latest", "build-and-test-windows"},
+	} {
+		job := workflow.Jobs[gate.job]
+		if job.Name != "${{ "+goFastTier+" && '"+gate.check+"' || '"+gate.check+" (fast tier not selected)' }}" ||
+			job.If != "${{ always() && "+goFastTier+" && "+goValidationIf+" }}" ||
+			!reflect.DeepEqual(job.Needs, []string{gate.build, "affected-tests"}) || len(job.Steps) == 0 {
+			return fmt.Errorf("%s must report %s only for fast-tier PR runs after every dependency", gate.job, gate.check)
+		}
+		requirements := job.Steps[0]
+		if requirements.ID != "requirements" ||
+			requirements.Env["BUILD_RESULT"] != "${{ needs."+gate.build+".result }}" ||
+			requirements.Env["AFFECTED_RESULT"] != "${{ needs.affected-tests.result }}" ||
+			!strings.Contains(requirements.Run, `test "$BUILD_RESULT" = success`) ||
+			!strings.Contains(requirements.Run, `test "$AFFECTED_RESULT" = success`) {
+			return fmt.Errorf("%s must require build checks and affected tests to succeed", gate.job)
+		}
+	}
+	return nil
 }
 
 func TestCanonicalGoWorkflow(t *testing.T) {
@@ -1689,13 +1810,26 @@ func TestCanonicalGoWorkflow(t *testing.T) {
 		{"'Lint' }}", "'Lint renamed' }}"},
 		{"'PR metadata (Lint not selected)' || 'Lint' }}", "'Lint' || 'Lint' }}"},
 		{"'ubuntu-latest' }}", "'Linux renamed' }}"},
-		{"'PR metadata (windows-latest not selected)' || 'windows-latest' }}", "'windows-latest' || 'windows-latest' }}"},
+		{"'PR metadata (windows-latest not selected)' || (", "'windows-latest' || ("},
 		{"needs: [build-and-test-windows, windows-test-shards]", "needs: [build-and-test-windows]"},
 		{`test "$SHARDS_RESULT" = success`, ":"},
 		{"    name: Linux build and support checks\n    if: " + goValidationIf, "    name: Linux build and support checks\n    if: github.event_name != 'pull_request'"},
 		{"  native-test-shards:\n    if: " + goValidationIf, "  native-test-shards:\n    if: github.event.action != 'edited'"},
 		{"needs: [build-and-test, native-test-shards, linux-remaining-shards, linux-coverage-merge]", "needs: [build-and-test]"},
-		{"if: ${{ always() && " + goValidationIf + " }}", "if: ${{ always() }}"},
+		{"if: ${{ always() && " + goFullSuiteIf + " }}", "if: ${{ always() && " + goValidationIf + " }}"},
+		{"  native-test-shards:\n    if: " + goFullSuiteIf, "  native-test-shards:\n    if: " + goValidationIf},
+		{"'ubuntu-latest (full suite runs in the merge queue)' || 'ubuntu-latest' }}", "'ubuntu-latest' || 'ubuntu-latest' }}"},
+		{"'windows-latest (full suite runs in the merge queue)' || 'windows-latest' }}", "'windows-latest' || 'windows-latest' }}"},
+		{"&& 'ubuntu-latest' || 'ubuntu-latest (fast tier not selected)' }}", "&& 'ubuntu-latest' || 'ubuntu-latest' }}"},
+		{"&& 'windows-latest' || 'windows-latest (fast tier not selected)' }}", "&& 'windows-latest' || 'windows-latest' }}"},
+		{"if: ${{ always() && " + goFastTier + " && " + goValidationIf + " }}", "if: ${{ always() && " + goValidationIf + " }}"},
+		{"    if: " + goFastTier + " && " + goValidationIf, "    if: " + goValidationIf},
+		{"needs: [build-and-test, affected-tests]", "needs: [build-and-test]"},
+		{"needs: [build-and-test-windows, affected-tests]", "needs: [affected-tests]"},
+		{`test "$AFFECTED_RESULT" = success`, ":"},
+		{"AFFECTED_RESULT: ${{ needs.affected-tests.result }}", "AFFECTED_RESULT: success"},
+		{"          ATTESTED_TIER: ${{ needs.metadata-validation-wait.outputs.tier }}\n", ""},
+		{"tier: ${{ steps.attest.outputs.tier }}", "tier: fast"},
 		{`test "$NATIVE_RESULT" = success`, ":"},
 		{`test "$REMAINING_RESULT" = success`, ":"},
 		{`test "$MERGE_RESULT" = success`, ":"},
@@ -2395,6 +2529,7 @@ func TestGoWorkflowTriggers(t *testing.T) {
 			want := workflowTriggers{
 				"push":         {Mapping: true, Filters: map[string][]string{"branches": tc.pushBranches}},
 				"pull_request": {Mapping: true, Filters: tc.prFilters},
+				"merge_group":  {Mapping: true, Filters: map[string][]string{"types": {"checks_requested"}}},
 				"workflow_dispatch": {Mapping: true, Inputs: map[string]workflowInput{
 					"cold_observation": {
 						Type: "boolean", Description: "Observe initially empty isolated Linux dependency stores",
@@ -2427,6 +2562,9 @@ func TestGoWorkflowTriggers(t *testing.T) {
 			}
 			if !selects(triggers, "workflow_dispatch", "feature/frozen-source", "") {
 				t.Fatal("declared feature-only opt-in dispatch missing; default-branch activation is a separate prerequisite")
+			}
+			if !selects(triggers, "merge_group", "main", "checks_requested") || selects(triggers, "merge_group", "main", "destroyed") {
+				t.Fatal("merge queue groups must run the full suite on checks_requested only")
 			}
 			for _, event := range []string{"pull_request_target", "release"} {
 				if selects(triggers, event, "main", "opened") {

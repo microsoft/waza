@@ -339,6 +339,9 @@ selects the applicable validation families. [Completeness admission](.github/wor
 requires source-bound receipts from the same workflow run and attempt.
 Preserve this wiring when changing CI: an unrelated green job, a stale receipt,
 or a skipped applicable family is not evidence that the current PR is complete.
+With the merge queue active, pull requests use the fast tier (lint, builds and
+affected-package tests) and `merge_group` runs the full sharded suite, so
+nothing merges without it; both tiers report the same required check names.
 
 When changing sharding or release wiring, preserve exhaustive, exactly-once
 selection, same-run receipts and source restoration, atomic coverage, rejecting
@@ -414,9 +417,14 @@ release article only after publication is verified. Record source/tag SHA,
 asset details, and relevant run IDs. The Pages fallback and its trigger
 conditions are documented in [docs/RELEASE.md](docs/RELEASE.md).
 
-Main is squash-only; required checks must pass on the current PR head. When
-main advances, refresh a stale or stacked PR by merging the current base
-normally. Never rebase or force-push pushed history. A PR-scope error saying
+Main is squash-only; required checks must pass on the current PR head. Once
+the merge queue is active (`vars.WAZA_MERGE_QUEUE_ACTIVE == 'true'`, see
+[the merge queue guide](docs/CI-CD-GUIDE.md#merge-queue-and-the-fast-pr-tier)),
+PRs run the fast tier and you enqueue a ready, approved PR instead of refreshing
+it: the queue runs the full suite on the merged result against current `main`.
+Do not merge the base into a queued or ready PR only to refresh it. Refresh a
+stacked PR, or any PR before activation, by merging the current base normally.
+Never rebase or force-push pushed history. A PR-scope error saying
 "Merge parents do not match event base and head" indicates stale event-base
 evidence; refresh the head rather than weakening admission.
 

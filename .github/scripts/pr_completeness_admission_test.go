@@ -14,8 +14,10 @@ type admissionWorkflow struct {
 	On struct {
 		Call struct {
 			Inputs map[string]struct {
-				Type     string `yaml:"type"`
-				Required bool   `yaml:"required"`
+				Description string `yaml:"description"`
+				Type        string `yaml:"type"`
+				Default     string `yaml:"default"`
+				Required    bool   `yaml:"required"`
 			} `yaml:"inputs"`
 			Outputs map[string]struct {
 				Value string `yaml:"value"`
@@ -91,6 +93,10 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 			return fmt.Errorf("admission needs required opaque artifact and dependency inputs")
 		}
 	} else {
+		inputs := workflow.On.Call.Inputs
+		if tier, ok := inputs["tier"]; len(inputs) != 1 || !ok || tier.Type != "string" || tier.Default != "full" || tier.Required {
+			return fmt.Errorf("plan takes only an optional tier input that defaults to the full suite")
+		}
 		for _, output := range []string{"plan_artifact", "go", "dashboard", "site", "examples", "assurance", "container", "tools", "runtime"} {
 			if job.Outputs[output] != "${{ steps.plan.outputs."+output+" }}" ||
 				workflow.On.Call.Outputs[output].Value != "${{ jobs.plan.outputs."+output+" }}" {
@@ -112,7 +118,8 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 				reflect.DeepEqual(step.With, map[string]string{"node-version": "24"})
 		case "Discover complete tested-merge applicability":
 			caller = mode == "plan" && step.ID == "plan" && step.Shell == "bash" &&
-				step.Run == `node .github/scripts/pr-completeness-admission.cjs plan "$RUNNER_TEMP/pr-completeness-plan"`
+				step.Run == `node .github/scripts/pr-completeness-admission.cjs plan "$RUNNER_TEMP/pr-completeness-plan"` &&
+				reflect.DeepEqual(step.Env, map[string]string{"WAZA_COMPLETENESS_TIER": "${{ inputs.tier }}"})
 		case "Download exact plan from this run":
 			planDownload = strings.HasPrefix(step.Uses, "actions/download-artifact@") &&
 				reflect.DeepEqual(step.With, map[string]string{
@@ -197,6 +204,8 @@ func TestCompletenessAdmissionWorkflowSource(t *testing.T) {
 			{"${{ inputs.dependency_results }}", "'{}'"},
 			{"pull-requests: read", "pull-requests: none"},
 			{"if: always() &&", "if:"},
+			{"default: full", "default: fast"},
+			{"WAZA_COMPLETENESS_TIER: ${{ inputs.tier }}", "WAZA_COMPLETENESS_TIER: fast"},
 		} {
 			if !strings.Contains(string(source), mutation.old) {
 				continue

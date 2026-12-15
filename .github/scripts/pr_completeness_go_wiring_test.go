@@ -21,7 +21,11 @@ var goReceiptSteps = map[string][]string{
 	"linux-remaining":      {"checkout", "verify_modules", "download", "guard", "web_dependencies", "remaining_tests", "coverage_sources", "no_launch", "coverage", "observation"},
 	"linux-coverage-merge": {"requirements", "checkout", "setup_go", "node", "sources", "download", "merge", "coverage"},
 	"linux-gate":           {"requirements", "checkout", "coverage", "inventory"},
+	"affected":             {"checkout", "verify_modules", "download", "guard", "web_build", "select", "affected_tests", "no_launch"},
+	"fast-gate":            {"requirements", "checkout"},
 }
+
+const goComplexityBase = "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || 'refs/remotes/origin/main' }}"
 
 func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...string) error {
 	ids := map[string]releaseStep{}
@@ -46,14 +50,14 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 			sourceCheckout = step.With["fetch-depth"] == receiptCheckoutDepth(label)
 		}
 		if step.Name == "Prepare complexity guard history" &&
-			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" &&
+			step.Env["WAZA_COMPLEXITY_BASE"] == goComplexityBase &&
 			strings.Contains(step.Run, `test -n "$WAZA_COMPLEXITY_BASE"`) &&
 			strings.Contains(step.Run, `git fetch --no-tags origin "main:refs/remotes/origin/main"`) &&
 			strings.Contains(step.Run, `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`) {
 			baselineHistory = true
 		}
 		if step.Name == "Verify configuration and run golangci-lint" &&
-			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" {
+			step.Env["WAZA_COMPLEXITY_BASE"] == goComplexityBase {
 			lintContext = true
 		}
 	}
@@ -112,7 +116,7 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 			return err
 		}
 	}
-	pr := "github.event_name == 'pull_request'"
+	pr := goCompletenessEvent
 	matrixUnit := "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}"
 	jobs := workflow.Jobs
 	for _, check := range []error{
@@ -127,17 +131,21 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 		checkGoReceiptJob(windowsShards.Jobs["windows-shard"], "windows-shard", "inputs.pr_completeness",
 			"windows-${{ matrix.shard }}", "windows-shard"),
 		checkGoReceiptJob(jobs["windows-gate"], "windows-gate", pr, "windows-gate", "windows-gate"),
+		checkGoReceiptJob(jobs["affected-tests"], "affected", pr, "affected-"+matrixUnit, "affected"),
+		checkGoReceiptJob(jobs["linux-fast-gate"], "linux-fast-gate", pr, "linux-fast-gate", "fast-gate"),
+		checkGoReceiptJob(jobs["windows-fast-gate"], "windows-fast-gate", pr, "windows-fast-gate", "fast-gate"),
 	} {
 		if check != nil {
 			return check
 		}
 	}
 	for _, caller := range []string{"native-test-shards", "linux-remaining-shards", "windows-test-shards"} {
-		if jobs[caller].With["pr_completeness"] != "${{ github.event_name == 'pull_request' }}" {
+		if jobs[caller].With["pr_completeness"] != "${{ "+goCompletenessEvent+" }}" {
 			return fmt.Errorf("%s must capture receipts for pull requests", caller)
 		}
 	}
-	if jobs["pr-scope"].If != pr+" && "+goValidationIf || jobs["pr-scope"].Uses != "./.github/workflows/pr-completeness-plan.yml" {
+	if jobs["pr-scope"].If != pr+" && "+goValidationIf || jobs["pr-scope"].Uses != "./.github/workflows/pr-completeness-plan.yml" ||
+		jobs["pr-scope"].With["tier"] != "${{ "+goFastTier+" && 'fast' || 'full' }}" {
 		return fmt.Errorf("pull requests must determine a source-bound plan")
 	}
 	plan := "${{ needs.pr-scope.outputs.plan_artifact }}"
@@ -154,7 +162,8 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 	}
 	completeness := jobs["completeness"]
 	required := []string{"pr-scope", "lint", "build-and-test", "build-and-test-windows", "windows-test-shards", "windows-gate",
-		"native-test-shards", "linux-remaining-shards", "linux-coverage-merge", "linux-gate"}
+		"native-test-shards", "linux-remaining-shards", "linux-coverage-merge", "linux-gate",
+		"affected-tests", "linux-fast-gate", "windows-fast-gate"}
 	for job := range callers {
 		required = append(required, job)
 	}
@@ -192,7 +201,13 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "        id: lint_controls\n"},
 		{old: "          fetch-depth: 0\n\n      - name: Prepare complexity guard history", replacement: "          fetch-depth: 2\n\n      - name: Prepare complexity guard history"},
 		{old: "      - name: Prepare complexity guard history\n"},
-		{old: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}"},
+		{old: "          WAZA_COMPLEXITY_BASE: " + goComplexityBase, replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}"},
+		{old: "github.event.pull_request.base.sha || github.event.merge_group.base_sha ||", replacement: "github.event.pull_request.base.sha ||"},
+		{old: "        id: affected_tests\n"},
+		{old: "        id: select\n"},
+		{old: "      affected-tests, linux-fast-gate, windows-fast-gate,", replacement: "      affected-tests,"},
+		{old: "      tier: ${{ " + goFastTier + " && 'fast' || 'full' }}", replacement: "      tier: fast"},
+		{old: `go "linux-fast-gate"`, replacement: `go "linux-gate"`},
 		{old: `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`},
 		{old: `git fetch --no-tags origin "main:refs/remotes/origin/main"`},
 		{old: `test -n "$WAZA_COMPLEXITY_BASE"`},
@@ -206,12 +221,12 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "      native-test-shards, linux-remaining-shards,", replacement: "      native-test-shards,"},
 		{old: "build-and-test-windows, windows-test-shards, windows-gate,", replacement: "build-and-test-windows,"},
 		{native: true, old: "        if: always() && inputs.pr_completeness\n", replacement: "        if: inputs.pr_completeness\n"},
-		{old: "if: always() && github.event_name == 'pull_request'\n        id: receipt", replacement: "if: github.event_name == 'pull_request'\n        id: receipt"},
-		{old: "      pr_completeness: ${{ github.event_name == 'pull_request' }}", replacement: "      pr_completeness: false"},
+		{old: "if: always() && " + goCompletenessEvent + "\n        id: receipt", replacement: "if: " + goCompletenessEvent + "\n        id: receipt"},
+		{old: "      pr_completeness: ${{ " + goCompletenessEvent + " }}", replacement: "      pr_completeness: ${{ github.event_name == 'pull_request' }}"},
 		{old: "      dependency_results: ${{ toJSON(needs) }}", replacement: "      dependency_results: '{}'"},
 		{old: "      dashboard, documentation,", replacement: "      documentation,"},
-		{old: "if: ${{ always() && github.event_name == 'pull_request' && " + goValidationIf + " }}", replacement: "if: ${{ always() && github.event_name == 'pull_request' }}"},
-		{old: "    if: github.event_name == 'pull_request' && " + goValidationIf + "\n", replacement: "    if: github.event_name == 'pull_request'\n"},
+		{old: "if: ${{ always() && " + goCompletenessEvent + " && " + goValidationIf + " }}", replacement: "if: ${{ always() && github.event_name == 'pull_request' && " + goValidationIf + " }}"},
+		{old: "    if: " + goCompletenessEvent + " && " + goValidationIf + "\n", replacement: "    if: github.event_name == 'pull_request' && " + goValidationIf + "\n"},
 		{old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
 		{native: true, old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
 		{remaining: true, old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
