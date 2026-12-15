@@ -106,22 +106,26 @@ test('triage adds only missing type and area labels, never Squad owners, and han
 test('triage prompt lists exactly the labels the validator accepts', async () => {
   const prompt = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'workflows', 'waza-triage.md'), 'utf8').replace(/\r\n/g, '\n');
   const listed = heading => {
-    const line = prompt.split('\n').find(entry => entry.startsWith(`- ${heading}: `) || entry.startsWith(`- ${heading}, at most one: `));
+    const line = prompt.split('\n').find(entry => entry.startsWith(`- ${heading}: `));
     assert(line, `missing ${heading} allowlist line`);
     return [...line.matchAll(/`([^`]+)`/g)].map(match => match[1]);
   };
-  assert.deepEqual(listed('Type'), TRIAGE_LABELS.types);
+  assert.deepEqual(listed('Type, at most one'), TRIAGE_LABELS.types);
   assert.deepEqual(listed('Area'), TRIAGE_LABELS.areas);
   assert.deepEqual(listed('Flags'), TRIAGE_LABELS.flags);
   assert(!/one `type:\*` label and applicable\s+existing area labels/.test(prompt), 'open-ended area wording returned');
+  assert.match(prompt, /more\s+than one type label, or if it has more than five labels/);
 
   // Issue #1363's rejected proposal (run 49566020576): epic labels stay outside triage's allowlist.
-  const f = fake({ issues: [issue(1363, [])], repoLabels: names(['type:spike', 'epic:evaluation']) });
+  const f = fake({ issues: [issue(1363, [])], repoLabels: names(['type:spike', 'type:bug', 'epic:evaluation', 'area:cli', 'web', 'dashboard', 'graders', 'mcp']) });
   const run = context('issues', { issue: { number: 1363 } });
   await assert.rejects(triage(f.github, run, { issue: 1363, labels: ['type:spike', 'epic:evaluation'] }, true), /ownership/);
   assert.deepEqual(f.writes, []);
-  await triage(f.github, run, { issue: 1363, labels: ['type:spike'] }, true);
-  assert.deepEqual(f.writes[0][1].labels, ['type:spike']);
+  await assert.rejects(triage(f.github, run, { issue: 1363, labels: ['type:spike', 'type:bug'] }, true), /ownership/);
+  await assert.rejects(triage(f.github, run, { issue: 1363, labels: ['type:spike', 'area:cli', 'web', 'dashboard', 'graders', 'mcp'] }, true), /ownership/);
+  assert.deepEqual(f.writes, []);
+  await triage(f.github, run, { issue: 1363, labels: ['type:spike', 'area:cli', 'web', 'dashboard', 'graders'] }, true);
+  assert.deepEqual(f.writes[0][1].labels, ['type:spike', 'area:cli', 'web', 'dashboard', 'graders']);
 });
 
 test('planner creates paired release metadata and only marks a stable complete release ready', async () => {
