@@ -35,7 +35,8 @@ function countChangedLines(files) {
 }
 
 // A marker is a whole line outside fenced code blocks and outside HTML comments that begin a line
-// (such as the PR template's examples). Inline code and mid-line comments never span a marker line.
+// (such as the PR template's examples). Inline code and mid-line comments are not parsed, so a
+// comment opened mid-line does not hide later lines (accepted limitation; see AGENTS.md).
 function visibleLines(body) {
   let fence = null;
   let comment = false;
