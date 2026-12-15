@@ -24,7 +24,7 @@ const CHECK_CAP = 1000;
 const WORKFLOW_PATH = '.github/workflows/waza-watchdog.lock.yml';
 const WRITE_VAR = 'WAZA_WATCHDOG_WRITES';
 const TITLE_PREFIX = '[machine-watchdog] ';
-const LABELS = ['automated-analysis', 'type:infrastructure', 'squad:virgil'];
+const LABELS = ['automated-analysis', 'type:infrastructure'];
 const HOURS = 3600 * 1000;
 const DAYS = 24 * HOURS;
 const REQUIRED_JOBS = new Map([
@@ -33,11 +33,7 @@ const REQUIRED_JOBS = new Map([
   ['.github/workflows/waza-ci-coach.lock.yml', 'publish_ci_coach_report'],
 ]);
 const FIXED = new Set(['.github/workflows/waza-decide.yml', '.github/workflows/pr-feedback-reflection.yml']);
-const OWNERS = new Set([
-  'shayne', 'unassigned', 'squad:rusty', 'squad:linus', 'squad:basher',
-  'squad:livingston', 'squad:saul', 'squad:turk', 'squad:yen', 'squad:danny',
-  'squad:tess', 'squad:virgil', 'squad:reuben', 'squad:frank',
-]);
+const OWNERS = new Set(['shayne', 'unassigned']);
 const RUN_FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
 const ISSUE_CAP = 500;
 const BRANCH_CAP = 1000;

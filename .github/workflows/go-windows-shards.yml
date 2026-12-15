@@ -1,0 +1,128 @@
+name: Windows Go Test Shards
+
+on:
+  workflow_call:
+    inputs:
+      pr_completeness:
+        description: Capture same-run PR completeness receipts
+        type: boolean
+        default: false
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows-shard:
+    name: Windows tests shard ${{ matrix.shard }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 2
+      - name: Record receipt checkout
+        if: inputs.pr_completeness
+        id: checkout
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Setup Go Environment
+        id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Setup Node.js (web build, sanitized evidence and assertion oracle)
+        id: node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Download Dependencies
+        id: download
+        run: go mod download
+      - name: Install and prove rejecting runtime guard
+        id: guard
+        run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"
+      - name: Build Web UI
+        id: web_build
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Execute exhaustive Windows test shard
+        id: windows_tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          WAZA_REMAINING_SHARD: ${{ matrix.shard }}
+          GO_CACHE_HIT: ${{ steps.go.outputs.cache-hit }}
+          NODE_CACHE_HIT: ${{ steps.node.outputs.cache-hit }}
+        run: |
+          bash .github/scripts/go_remaining_test_shard.sh "$SHARD" "coverage-windows-$SHARD.txt" windows
+      - name: Reject tolerated runtime launches
+        id: no_launch
+        run: |
+          if [ -e "$COPILOT_CLI_PATH.invoked" ]; then
+            echo "Windows test shard attempted to launch the Copilot runtime." >&2
+            exit 1
+          fi
+      - name: Retain Windows-shard coverage and selection evidence
+        if: always() && steps.windows_tests.outcome != 'skipped' && steps.windows_tests.outcome != ''
+        id: coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-windows-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            coverage-windows-${{ matrix.shard }}.txt
+            coverage-windows-${{ matrix.shard }}.txt.all
+            coverage-windows-${{ matrix.shard }}.txt.selected
+            coverage-windows-${{ matrix.shard }}.txt.packages.all
+            coverage-windows-${{ matrix.shard }}.txt.packages.selected
+            coverage-windows-${{ matrix.shard }}.txt.evidence.json
+          retention-days: 14
+          if-no-files-found: error
+      - name: Retain sanitized Windows-shard timing observation
+        if: always() && steps.windows_tests.outcome != 'skipped' && steps.windows_tests.outcome != ''
+        id: observation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-evidence-go-windows-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: coverage-windows-${{ matrix.shard }}.txt.evidence.json
+          retention-days: 14
+          if-no-files-found: error
+      - name: Capture PR completeness receipt
+        if: always() && inputs.pr_completeness
+        id: receipt
+        env:
+          WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
+        run: |
+          receipt_dir="$RUNNER_TEMP/pr-completeness-receipt-windows-${{ matrix.shard }}"
+          mkdir -p "$receipt_dir"
+          printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
+          node .github/scripts/pr-completeness.cjs plan > "$receipt_dir/plan.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$receipt_dir/plan.json" go "windows-${{ matrix.shard }}" \
+            "$receipt_dir/steps.json"
+          node .github/scripts/pr-completeness.cjs receipt \
+            "$receipt_dir/plan.json" go "windows-${{ matrix.shard }}" \
+            "$receipt_dir/steps.json" > "$receipt_dir/receipt.json"
+          node - "$receipt_dir/receipt.json" >> "$GITHUB_OUTPUT" <<'NODE'
+          const fs = require('node:fs');
+          const receipt = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          process.stdout.write(`artifact_name=${receipt.artifact_name}\n`);
+          NODE
+      - name: Upload PR completeness receipt
+        if: always() && steps.receipt.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.receipt.outputs.artifact_name }}
+          path: ${{ runner.temp }}/pr-completeness-receipt-windows-${{ matrix.shard }}/receipt.json
+          if-no-files-found: error

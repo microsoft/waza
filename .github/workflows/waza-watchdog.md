@@ -112,7 +112,7 @@ For each `findings` entry, use only its number, link, timestamp, workflow path,
 state, SHA and sanitized branch. The report already shows the workflow path and
 links the evidence; notes drop file names, hosts and SHAs, so describe the
 evidence in words. Rank it 1 (urgent), 2 (important) or 3
-(observe); choose one of `shayne`, `squad:<owner>` or `unassigned`; and add a
+(observe); choose `shayne` or `unassigned`; and add a
 short factual note explaining the evidence and next verification step. Never
 invent a finding, fingerprint, owner, or evidence link. Do not copy issue or PR
 prose into the note. The report publisher drops unknown fingerprints, unsafe

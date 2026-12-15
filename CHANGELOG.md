@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the previous output exactly. JSON adds `comparability` and `on_incomparable`.
 - Publish build-time `llms.txt` and `llms-full.txt` documentation feeds for AI
   agents at the configured site base, with output and browser regression tests.
+- Add the Waza CI Doctor for bounded diagnosis and deterministic, deduplicated
+  reporting of failures from the seven named CI workflows. A compiler-supported
+  custom safe job validates effect type, fixed targets, exact source binding,
+  known-flake symptoms, changed lines and durable dedup keys before applying a
+  bounded batch. Global queued concurrency serializes source heads; manual,
+  stale, fork, cancelled-only, inconclusive and incomplete routes produce no
+  persistent write.
 
 ### Changed
 

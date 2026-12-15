@@ -1,21 +1,31 @@
 #!/usr/bin/env python3
-"""Verify four exhaustive remaining-package shards and merge atomic coverage."""
+"""Verify four exhaustive package shards and merge atomic coverage.
+
+Each shard discovers only the packages it executes. Packages that the planner
+splits are discovered by every piece shard; those inventories must agree, and
+the union of all shard inventories must be selected exactly once.
+"""
 
 import hashlib
 import json
 import re
+import runpy
 import sys
 from collections import Counter
 from pathlib import Path
 
-SHARD_COUNT = 4
-NATIVE_PACKAGE = "github.com/microsoft/waza/internal/controlledcomparison"
+PLAN = runpy.run_path(str(Path(__file__).with_name("go_remaining_shard_plan.py")))
+SHARD_COUNT = PLAN["SHARD_COUNT"]
+NATIVE_PACKAGE = PLAN["NATIVE_PACKAGE"]
+PLATFORMS = {
+    "linux": {"artifact": "go-remaining-shard", "prefix": "coverage-remaining", "job": "remaining",
+              "os": "Linux", "kind": "waza.go-remaining-shards"},
+    "windows": {"artifact": "go-windows-shard", "prefix": "coverage-windows", "job": "windows-shard",
+                "os": "Windows", "kind": "waza.go-windows-shards"},
+}
 MAX_EVIDENCE_BYTES = 64 * 1024 * 1024
 MAX_TARGETS = 100_000
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
-ARTIFACT_DIRECTORY_PATTERN = re.compile(
-    r"^go-remaining-shard-(?P<shard>[0-3])-(?P<run_id>[0-9]+)-(?P<attempt>[1-9][0-9]*)$"
-)
 COVERAGE_PATTERN = re.compile(
     r"^(?P<file>.+):(?P<start_line>[1-9][0-9]*)\.(?P<start_column>[1-9][0-9]*),"
     r"(?P<end_line>[1-9][0-9]*)\.(?P<end_column>[1-9][0-9]*) "
@@ -76,18 +86,27 @@ def merge_coverage(profiles):
     return "\n".join(lines) + "\n"
 
 
-def select_artifact_directories(root):
-    if (root / "coverage-remaining-0.txt").is_file():
+def artifact_pattern(platform):
+    return re.compile(
+        rf"^{re.escape(PLATFORMS[platform]['artifact'])}-(?P<shard>[0-9]+)-(?P<run_id>[0-9]+)-(?P<attempt>[1-9][0-9]*)$"
+    )
+
+
+def select_artifact_directories(root, platform="linux"):
+    file_prefix = PLATFORMS[platform]["prefix"]
+    if (root / f"{file_prefix}-0.txt").is_file():
         return {shard: root for shard in range(SHARD_COUNT)}, None
 
     attempts = {}
     for path in root.iterdir():
         if not path.is_dir():
             continue
-        match = ARTIFACT_DIRECTORY_PATTERN.fullmatch(path.name)
+        match = artifact_pattern(platform).fullmatch(path.name)
         if not match:
             continue
         shard = int(match.group("shard"))
+        if shard >= SHARD_COUNT or str(shard) != match.group("shard"):
+            fail(f"unexpected {platform} shard artifact: {path.name}")
         run_id = match.group("run_id")
         attempt = match.group("attempt")
         key = (run_id, attempt)
@@ -117,7 +136,7 @@ def select_artifact_directories(root):
             reverse=True,
         )
         for (run_id, attempt), path in candidates:
-            evidence_path = path / f"coverage-remaining-{shard}.txt.evidence.json"
+            evidence_path = path / f"{file_prefix}-{shard}.txt.evidence.json"
             if not evidence_path.is_file() or evidence_path.stat().st_size > MAX_EVIDENCE_BYTES:
                 continue
             try:
@@ -136,11 +155,15 @@ def select_artifact_directories(root):
     return selected, artifact_identities
 
 
-def verify(directory):
+def verify(directory, platform="linux"):
+    if platform not in PLATFORMS:
+        fail(f"unknown shard platform: {platform}")
+    config = PLATFORMS[platform]
+    split = PLAN["PROFILES"][platform]["split"]
     root = Path(directory)
     if not root.is_dir():
         fail("remaining-shard artifact directory is missing")
-    shard_directories, artifact_identity = select_artifact_directories(root)
+    shard_directories, artifact_identity = select_artifact_directories(root, platform)
 
     package_inventories = []
     package_selections = []
@@ -150,7 +173,7 @@ def verify(directory):
     identities = []
     for shard in range(SHARD_COUNT):
         shard_root = shard_directories[shard]
-        prefix = f"coverage-remaining-{shard}.txt"
+        prefix = f"{config['prefix']}-{shard}.txt"
         packages = read_lines(shard_root / f"{prefix}.packages.all", "package inventory")
         selected_packages = read_lines(shard_root / f"{prefix}.packages.selected", "package selection")
         tests = read_lines(shard_root / f"{prefix}.all", "test inventory")
@@ -180,9 +203,9 @@ def verify(directory):
                 or identity.get("workflow_sha") != identity.get("source_sha")
                 or identity.get("repository") != "microsoft/waza"
                 or identity.get("workflow") != "Go Build and Test"
-                or identity.get("job") != "remaining"
+                or identity.get("job") != config["job"]
                 or str(identity.get("shard")) != str(shard)
-                or identity.get("os") != "Linux"
+                or identity.get("os") != config["os"]
                 or not identity.get("run_id") or not identity.get("attempt")):
             fail(f"shard {shard} source/run identity is invalid")
         expected_artifact_identity = (
@@ -212,6 +235,10 @@ def verify(directory):
             fail(f"shard {shard} evidence does not match the selected test inventory")
         if not set(selected_tests).issubset(tests) or not selected_tests:
             fail(f"shard {shard} selected tests are outside discovery or empty")
+        for target in tests:
+            package, separator, name = target.partition("::")
+            if not separator or not name or package not in selected_packages:
+                fail(f"shard {shard} discovered a test outside its assigned packages")
         for target in selected_tests:
             package, separator, name = target.partition("::")
             if not separator or not name or package not in selected_packages:
@@ -264,46 +291,56 @@ def verify(directory):
         fail("remaining-shard receipts do not share one source, run, and event")
     if any(items != package_inventories[0] for items in package_inventories[1:]):
         fail("remaining shards discovered different package inventories")
-    if any(set(items) != set(test_inventories[0]) for items in test_inventories[1:]):
-        fail("remaining shards discovered different test inventories")
-    if NATIVE_PACKAGE in package_inventories[0]:
-        fail("native controlled-comparison package was included in remaining shards")
-    if Counter(item for group in package_selections for item in group) != Counter(
-            {item: 1 for item in package_inventories[0]}):
+    if (NATIVE_PACKAGE in package_inventories[0]) != PLAN["PROFILES"][platform]["native"]:
+        fail(f"native controlled-comparison package placement is wrong for {platform} shards")
+    expected_packages = Counter({item: split.get(item, 1) for item in package_inventories[0]})
+    if Counter(item for group in package_selections for item in group) != expected_packages:
         fail("remaining package assignments are not exhaustive and exactly once")
+    package_tests = {}
+    for selected_packages, tests in zip(package_selections, test_inventories):
+        for package in selected_packages:
+            discovered = frozenset(target for target in tests if target.partition("::")[0] == package)
+            if package_tests.setdefault(package, discovered) != discovered:
+                fail(f"split package {package} pieces discovered different test inventories")
+    union = sorted(target for tests in package_tests.values() for target in tests)
     if Counter(item for group in test_selections for item in group) != Counter(
-            {item: 1 for item in test_inventories[0]}):
+            {item: 1 for item in union}):
         fail("remaining test assignments are not exhaustive and exactly once")
 
     merged_profile = merge_coverage(profiles)
     return {
-        "kind": "waza.go-remaining-shards",
+        "kind": config["kind"],
         "schema": 1,
         "source_sha": identities[0][0],
         "run_id": identities[0][1],
         "attempts": {str(shard): identities[shard][2] for shard in range(SHARD_COUNT)},
         "shard_count": SHARD_COUNT,
         "package_count": len(package_inventories[0]),
-        "test_count": len(test_inventories[0]),
+        "test_count": len(union),
         "coverage_block_count": len(merged_profile.splitlines()) - 1,
         "coverage_sha256": hashlib.sha256(merged_profile.encode("utf-8")).hexdigest(),
     }, merged_profile
 
 
 def main(argv):
-    if len(argv) != 4:
+    arguments = list(argv[1:])
+    platform = "linux"
+    if len(arguments) == 5 and arguments[0] == "--platform":
+        platform = arguments[1]
+        arguments = arguments[2:]
+    if len(arguments) != 3 or platform not in PLATFORMS:
         raise SystemExit(
-            "usage: go_remaining_shard_verify.py <artifact-directory> "
-            "<merged-profile> <verification-report>"
+            "usage: go_remaining_shard_verify.py [--platform linux|windows] "
+            "<artifact-directory> <merged-profile> <verification-report>"
         )
     try:
-        report, profile = verify(argv[1])
-        Path(argv[2]).write_text(profile, encoding="utf-8", newline="\n")
-        Path(argv[3]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
+        report, profile = verify(arguments[0], platform)
+        Path(arguments[1]).write_text(profile, encoding="utf-8", newline="\n")
+        Path(arguments[2]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from error
     print(
-        f"Verified {report['shard_count']} remaining shards: "
+        f"Verified {report['shard_count']} {platform} shards: "
         f"{report['package_count']} packages and {report['test_count']} tests; "
         f"merged {report['coverage_block_count']} atomic coverage blocks."
     )

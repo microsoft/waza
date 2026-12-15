@@ -6,23 +6,21 @@ const { parseStrictJSON } = require('../../web/src/lib/strictJson.ts');
 const producerTitle = 'actual offline producer outputs retain version boundaries and operational failures';
 const releaseMediaFile = 'release-media.spec.ts';
 const releaseMediaTitle = 'screenshots: Lab opt-in boundaries, lineage, lifecycle, checkpoint resume and evidence';
+function shardUnits(prefix, count, steps) {
+  return Object.fromEntries(Array.from({ length: count }, (_, shard) => [`${prefix}-${shard}`, [...steps]]));
+}
 const contracts = {
   go: {
-    needs: ['lint', 'build-and-test', 'build-and-test-windows', 'native-test-shards',
-      'linux-remaining-shards', 'linux-coverage-merge', 'linux-gate'],
+    needs: ['lint', 'build-and-test', 'build-and-test-windows', 'windows-test-shards', 'windows-gate',
+      'native-test-shards', 'linux-remaining-shards', 'linux-coverage-merge', 'linux-gate'],
     units: {
       lint: ['checkout', 'lint_controls', 'workflow_controls', 'lint'],
-      linux: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'inventory', 'web_build', 'format', 'vet', 'no_launch', 'binary', 'integration'],
-      windows: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'web_build', 'vet', 'ci_tests', 'shell_controls', 'no_launch', 'binary', 'integration'],
-      'native-0': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
-      'native-1': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
-      'native-2': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
-      'native-3': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
-      'native-4': ['checkout', 'discovery_controls', 'guard', 'native_tests', 'coverage'],
-      'linux-remaining-0': ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'discovery_controls', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation'],
-      'linux-remaining-1': ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'discovery_controls', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation'],
-      'linux-remaining-2': ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'discovery_controls', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation'],
-      'linux-remaining-3': ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'discovery_controls', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation'],
+      linux: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'inventory', 'shard_controls', 'web_build', 'format', 'vet', 'no_launch', 'binary', 'integration'],
+      windows: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'web_build', 'vet', 'shell_controls', 'no_launch', 'binary', 'integration'],
+      ...shardUnits('windows', 4, ['checkout', 'download', 'guard', 'web_build', 'windows_tests', 'no_launch', 'coverage', 'observation']),
+      'windows-gate': ['requirements', 'checkout', 'download', 'inventory', 'coverage'],
+      ...shardUnits('native', 9, ['checkout', 'guard', 'native_tests', 'coverage']),
+      ...shardUnits('linux-remaining', 4, ['checkout', 'verify_modules', 'download', 'guard', 'web_dependencies', 'remaining_tests', 'coverage_sources', 'no_launch', 'coverage', 'observation']),
       'linux-coverage-merge': ['requirements', 'checkout', 'setup_go', 'node', 'sources', 'download', 'merge', 'coverage'],
       'linux-gate': ['requirements', 'checkout', 'coverage', 'inventory'],
     },
@@ -38,7 +36,7 @@ const contracts = {
     needs: ['container'],
     units: { image: ['checkout', 'build', 'version'], reference: ['checkout', 'controls', 'subprocess', 'native'] },
   },
-  tools: { needs: ['tools'], units: { linux: ['checkout', 'integrity', 'tests', 'regression_proof'], windows: ['checkout', 'integrity', 'tests', 'regression_proof'] } },
+  tools: { needs: ['tools'], units: { linux: ['checkout', 'tests', 'regression_proof'], windows: ['checkout', 'tests', 'regression_proof'] } },
   runtime: { needs: ['runtime'], units: { linux: ['checkout', 'tests'], macos: ['checkout', 'tests'] } },
 };
 const browserCommands = { dashboard: ['browser', 'release_media'], site: ['browser'], assurance: ['browser'] };
