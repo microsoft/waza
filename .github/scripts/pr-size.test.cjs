@@ -13,7 +13,8 @@ test('excludes generated, lockfile and fixture data but not ordinary sources', (
     assert.equal(excludedPath(path), true, path);
   }
   for (const path of ['.github/workflows/waza-planner.md', 'cmd/waza/main.go', 'web/src/dist.ts', 'internal/testdata.go',
-    'docs/fixtures.md', 'go.mod', 'web/package.json', 'web/e2e/fixtures/mock-data.ts', '.github/scripts/testdata/probe/main.go']) {
+    'docs/fixtures.md', 'go.mod', 'web/package.json', 'web/e2e/fixtures/mock-data.ts', '.github/scripts/testdata/probe/main.go',
+    'web/e2e/fixtures/aggregate-harness.html', 'examples/code-explainer/fixtures/user_orders.sql', 'x/testdata/style.css']) {
     assert.equal(excludedPath(path), false, path);
   }
 });
