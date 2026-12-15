@@ -791,19 +791,22 @@ func (p *ProcessEngine) writeJSONLineWithContext(ctx context.Context, stdin io.W
 	}
 	payload = append(payload, '\n')
 
-	errCh := make(chan error, 1)
+	type writeResult struct {
+		err error
+	}
+	done := make(chan writeResult, 1)
 	go func() {
 		_, writeErr := stdin.Write(payload)
-		errCh <- writeErr
+		done <- writeResult{err: writeErr}
 	}()
 
 	select {
 	case <-ctx.Done():
 		p.killProcess()
-		<-errCh
+		<-done
 		return ctx.Err()
-	case writeErr := <-errCh:
-		return writeErr
+	case res := <-done:
+		return res.err
 	}
 }
 
