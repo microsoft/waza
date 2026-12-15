@@ -14,6 +14,11 @@ Running waza evaluations in CI/CD allows you to:
 
 ## Waza repository native checks and stacked PRs
 
+Changes larger than the 400-line default PR size ship as stacked layers; see
+[PR size and stacking](../AGENTS.md#pr-size-and-stacking). The non-required
+`pr-size.yml` workflow reports each PR's counted size and any `stack: N/M` or
+`size:large` marker it finds.
+
 Waza's single `go-ci.yml` workflow runs on pull requests targeting any base
 branch, including feature branches used by stacked PRs. It retains the
 `opened`, `synchronize`, and `reopened` activity types plus `edited`, without PR
@@ -68,7 +73,7 @@ trace a carried result to the validation that produced it.
 This is an ordinary `pull_request` workflow with `contents: read` (the carry-forward
 jobs add only `actions: read` and `pull-requests: read`), not
 `pull_request_target` or release/dispatch workflows. The existing `Lint`,
-`ubuntu-latest`, and `windows-latest` jobs, five native Linux shards, exhaustive
+`ubuntu-latest`, and `windows-latest` jobs, nine native Linux shards, exhaustive
 test-selection/coverage verification, and exact-version-gated embedded-schema
 lint checks remain required; enabling triggers is not evidence that native tests
 passed.
@@ -175,7 +180,7 @@ Run `go run ./.github/scripts/complexity check` to exercise both the current-tre
 ratchet and this base guard. Release checks compare the already-landed source
 baseline to itself; PR, push, and dispatch admission enforce shrink-only changes.
 
-The five native Linux shards use deterministic longest-first duration balancing.
+The nine native Linux shards use deterministic longest-first duration balancing.
 `.github/scripts/go_test_shard_durations.tsv` records observed top-level
 race/atomic durations and their source runs. Record run, attempt, and checkout
 SHA for every sample; document any aggregation and apply it consistently rather
@@ -195,12 +200,14 @@ Planner estimates and replayed assignments are diagnostics only; acceptance
 depends on measured workflow runs.
 Historically, the bundled CLI 1.0.112 payload raised the native total to about 6,400
 seconds; four shards then averaged about 1,600 seconds against the
-1,800-second deadline, so a runner only 13% slower timed out. Five shards keep
-the planned maximum near 1,300 seconds without raising the deadline or
-dropping tests. Add shards rather than relaxing the deadline when measured
-totals grow again.
+1,800-second deadline, so a runner only 13% slower timed out. Five shards kept
+the planned maximum near 1,300 seconds, but the measured critical path stayed
+near 25 minutes (run 49375768937: native shards took 1,027 to 1,507 seconds).
+Nine shards now keep the planned maximum near 700 seconds without raising the
+deadline or dropping tests. Add shards rather than relaxing the deadline when
+measured totals grow again.
 The planner places whole top-level tests, so a single long test bounds every
-shard. Keep each native top-level test well under a fifth of the total; split
+shard. Keep each native top-level test well under a ninth of the total; split
 long table-driven tests into independently measured top-level groups of complete
 cases (as the frozen 15c parity, observed-failure, and public-payload tests are)
 rather than relying on subtests. Preserve every case once when regrouping.
@@ -217,12 +224,19 @@ placement diagnostics only, not acceptance evidence.
 Independent subtests may also run with `t.Parallel()` when each owns isolated
 files and process state, but the planner still treats their parent as one item.
 Ordinary Go CI also runs the complete remaining package inventory in four
-deterministic package-level shards. The planner uses race/atomic package elapsed
-times recorded in `.github/scripts/go_remaining_package_durations.tsv`; an
-unmeasured package receives the median measured package cost. A package stays
-whole, so all `cmd/waza` tests execute in the same test binary rather than being
-split across workers. Each worker independently discovers the full remaining
-package and test inventories, executes its assigned packages with `-p=4`,
+deterministic shards, and the complete Windows inventory (including the native
+package) in four Windows shards (`go-windows-shards.yml`). Neither build job
+executes the broad Go suite any more, so each test runs once per platform. The
+planner (`go_remaining_shard_plan.py --profile linux|windows`) uses race/atomic
+elapsed times recorded in `.github/scripts/go_remaining_package_durations.tsv`
+and `.github/scripts/go_windows_package_durations.tsv`; an unmeasured package
+receives the median measured package cost. Shards 0 and 1 split `cmd/waza`,
+which alone took about 1,100 seconds, by top-level test: shard 0 runs the
+measured heavy tests named in an anchored `-run` pattern and shard 1 runs every
+other test with the same pattern as `-skip`, so the two pieces are disjoint and
+exhaustive by construction. An unmeasured or newly added `cmd/waza` test always
+lands in the `-skip` complement until its duration is recorded. Shards 2 and 3 run whole packages. Each worker
+discovers only its own packages, executes its assignment with `-p=4`,
 `-race`, `-covermode=atomic`, and the 30-minute deadline, and retains its
 coverage, execution receipt, and shard-bound timing observation. The collector
 accepts a skipped package only when it has no selected tests; skipped packages
@@ -233,9 +247,11 @@ each shard. This allows a failed-job rerun to reuse successful shard evidence
 from earlier attempts within the same workflow run and tested source. It
 restores the source artifact for selected shard 0 before validating the
 combined profile. Missing or failed workers, different inventories,
-duplicate/missing package or test selections, invalid profiles, or mismatched
-run/source identities fail closed; the merger combines the four remaining
-profiles into the one main profile, preserving five native profiles plus one
+duplicate/missing package or test selections, disagreeing split-piece
+inventories, invalid profiles, or mismatched run/source identities fail closed
+(the `windows-latest` gate applies the same verifier with `--platform windows`);
+the merger combines the four remaining
+profiles into the one main profile, preserving nine native profiles plus one
 remaining-suite profile for the final gate. The cost table is placement data,
 not acceptance evidence. Downstream timing history validates all four worker
 observations and their shard identities before admitting a successful sample.
@@ -533,8 +549,10 @@ caller cannot cancel or be cancelled by a standalone run.
 
 On `pull_request` events `go-ci.yml` runs `pr-scope` (the plan workflow), then:
 
-- Every native Go job (`Lint`, Linux, Windows, the five native shards and the
-  coverage `linux-gate`) records its tested checkout and captures a `go` receipt
+- Every native Go job (`Lint`, Linux, Windows support, the nine native shards,
+  the four remaining and four Windows shards, and the `linux-gate` and
+  `windows-gate` jobs that report the required `ubuntu-latest` and
+  `windows-latest` checks) records its tested checkout and captures a `go` receipt
   for its contract unit in an `always()` final step. Each job regenerates the
   deterministic plan locally, so the required native jobs keep their existing
   needs and run on every validation event; `go-native-shards.yml` captures receipts only
@@ -727,7 +745,7 @@ replace genuine retarget-event execution before adoption.
 
 1. Review the final source and applicability matrix, including the admitted
    Docker measurement interface and CI capture changes. Preserve `Lint`,
-   `ubuntu-latest`, `windows-latest`, `license/cla`, native five-profile coverage
+   `ubuntu-latest`, `windows-latest`, `license/cla`, native nine-profile coverage
    verification, source identity and current independent-review requirements.
 2. Verify genuine current-head ordinary PR runs for production, documentation,
    unrelated-prose and feature-base cases. Inspect actual jobs, command outcomes,
