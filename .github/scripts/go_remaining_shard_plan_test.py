@@ -1,8 +1,10 @@
 import io
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 plan = runpy.run_path(str(Path(__file__).with_name("go_remaining_shard_plan.py")))
@@ -155,9 +157,7 @@ class RemainingShardPlanTests(unittest.TestCase):
 
     def test_cli_writes_split_filter_arguments(self):
         source = Path(__file__).with_name("go_remaining_shard_plan.py")
-        root = Path(__file__).resolve().parents[2]
-        scratch = root / ".ci-go-remaining-plan-cli-test"
-        scratch.mkdir(exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix="waza-remaining-plan-cli-"))
         try:
             durations = scratch / "durations.tsv"
             durations.write_text(f"{CLI} 10\n{CLI}::TestHeavy 5\n", encoding="utf-8")
@@ -171,9 +171,7 @@ class RemainingShardPlanTests(unittest.TestCase):
             )
             self.assertEqual(result.stdout, b"-skip\n^(TestHeavy)$\n")
         finally:
-            for item in scratch.iterdir():
-                item.unlink()
-            scratch.rmdir()
+            shutil.rmtree(scratch)
 
 
 if __name__ == "__main__":
