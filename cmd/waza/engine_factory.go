@@ -85,14 +85,17 @@ func (l *lazyHelperEngine) ensureInitialized(ctx context.Context) (execution.Age
 func (l *lazyHelperEngine) runInit(ctx context.Context, factory func() execution.AgentEngine, ready chan struct{}) (execution.AgentEngine, error) {
 	eng := factory()
 	err := eng.Initialize(ctx)
+	if err != nil {
+		cleanupErr := execution.ShutdownBounded(context.Background(), eng, execution.DefaultShutdownGrace, execution.DefaultShutdownTimeout)
+		l.mu.Lock()
+		l.initReady = nil
+		close(ready)
+		l.mu.Unlock()
+		return nil, fmt.Errorf("initializing helper copilot engine: %w", errors.Join(err, cleanupErr))
+	}
 
 	l.mu.Lock()
 	l.initReady = nil
-	if err != nil {
-		close(ready)
-		l.mu.Unlock()
-		return nil, fmt.Errorf("initializing helper copilot engine: %w", err)
-	}
 	l.engine = eng
 	l.initialized = true
 	shutDown := l.shutDown

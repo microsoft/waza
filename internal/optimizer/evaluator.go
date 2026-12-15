@@ -375,7 +375,8 @@ func (h *HarnessEvaluator) prepareHelperEngine(
 		return opts, noop, nil
 	}
 	if err := helper.Initialize(ctx); err != nil {
-		return nil, noop, wrapError(CategoryInfrastructureFailure, err, "initializing helper engine")
+		cleanupErr := execution.ShutdownBounded(context.Background(), helper, h.shutdownGrace(), h.shutdownTimeout())
+		return nil, noop, wrapError(CategoryInfrastructureFailure, errors.Join(err, cleanupErr), "initializing helper engine")
 	}
 	opts = append(opts, orchestration.WithHelperEngine(helper))
 	finish := func(shutCtx context.Context, outcome *models.EvaluationOutcome) error {

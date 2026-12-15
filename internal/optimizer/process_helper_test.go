@@ -2,6 +2,7 @@ package optimizer
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -14,6 +15,8 @@ import (
 )
 
 type spyOptimizerHelper struct {
+	initErr       error
+	shutdownErr   error
 	initCalls     atomic.Int32
 	executeCalls  atomic.Int32
 	shutdownCalls atomic.Int32
@@ -21,7 +24,7 @@ type spyOptimizerHelper struct {
 
 func (s *spyOptimizerHelper) Initialize(context.Context) error {
 	s.initCalls.Add(1)
-	return nil
+	return s.initErr
 }
 
 func (s *spyOptimizerHelper) Execute(_ context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
@@ -39,7 +42,7 @@ func (s *spyOptimizerHelper) Execute(_ context.Context, req *execution.Execution
 
 func (s *spyOptimizerHelper) Shutdown(context.Context) error {
 	s.shutdownCalls.Add(1)
-	return nil
+	return s.shutdownErr
 }
 
 func (s *spyOptimizerHelper) SessionUsage(string) *models.UsageStats { return nil }
@@ -147,4 +150,29 @@ func TestHarnessEvaluator_ProcessHelperLifecycleAndValidation(t *testing.T) {
 	require.Equal(t, int32(1), helper.initCalls.Load())
 	require.Equal(t, int32(1), helper.executeCalls.Load())
 	require.Equal(t, int32(1), helper.shutdownCalls.Load())
+
+	// 3) If helper Initialize fails, HarnessEvaluator runs bounded Shutdown and surfaces both errors.
+	failingHelper := &spyOptimizerHelper{
+		initErr:     errors.New("helper init failed"),
+		shutdownErr: errors.New("helper cleanup failed"),
+	}
+	failingEval := &HarnessEvaluator{
+		Pin:    pin,
+		Target: TargetContextOverlay,
+		EngineFactory: func(cfg models.Config) (execution.AgentEngine, error) {
+			t.Fatal("actor engine must not be constructed when helper init fails")
+			return nil, nil
+		},
+		HelperEngineFactory: func(models.Config) (execution.AgentEngine, error) {
+			return failingHelper, nil
+		},
+		OutputDir:   filepath.Join(t.TempDir(), "out-fail-helper"),
+		WazaVersion: "test",
+	}
+	failRes := failingEval.Evaluate(t.Context(), req)
+	require.Equal(t, CategoryInfrastructureFailure, failRes.State)
+	require.Contains(t, failRes.Error, "helper init failed")
+	require.Contains(t, failRes.Error, "helper cleanup failed")
+	require.Equal(t, int32(1), failingHelper.initCalls.Load())
+	require.Equal(t, int32(1), failingHelper.shutdownCalls.Load(), "partially initialized helper must be shut down on Initialize failure")
 }

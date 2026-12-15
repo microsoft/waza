@@ -235,12 +235,24 @@ func TestLazyHelperEngine_ForwardsDeleteSessionAndFinalizePropagatesError(t *tes
 	_, err = helper.Execute(t.Context(), &execution.ExecutionRequest{Message: "after-shutdown"})
 	require.ErrorContains(t, err, "already shut down")
 
-	// Helper init error propagates cleanly.
+	// Helper init error runs bounded Shutdown before returning and preserves both init & cleanup errors.
+	initBoom := errors.New("init boom")
+	cleanupBoom := errors.New("cleanup boom")
+	var failShutCalls atomic.Int32
 	failing := &lazyHelperEngine{factory: func() execution.AgentEngine {
-		return &stubDeletableEngine{MockEngine: execution.NewMockEngine("m"), initErr: errors.New("init boom")}
+		return &stubDeletableEngine{
+			MockEngine: execution.NewMockEngine("m"),
+			initErr:    initBoom,
+			shutdownFn: func(context.Context) error {
+				failShutCalls.Add(1)
+				return cleanupBoom
+			},
+		}
 	}}
 	_, err = failing.Execute(t.Context(), &execution.ExecutionRequest{Message: "hi"})
-	require.ErrorContains(t, err, "init boom")
+	require.ErrorIs(t, err, initBoom)
+	require.ErrorIs(t, err, cleanupBoom)
+	require.Equal(t, int32(1), failShutCalls.Load(), "failed init must shut down partially initialized helper engine")
 
 	// Non-process spec returns a no-op helper finisher.
 	var opts []orchestration.RunnerOption
