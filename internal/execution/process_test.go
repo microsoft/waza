@@ -323,6 +323,19 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 				{"name": "bash", "success": true},
 			},
 		},
+		"unnamed-tool-start": map[string]any{
+			"finalOutput": "done",
+			"events": []map[string]any{
+				{"kind": "tool_execution_start", "toolCallId": "u1"},
+				{"kind": "tool_execution_complete", "toolCallId": "u1", "success": true, "result": "ok"},
+			},
+		},
+		"unnamed-aggregate-toolcall": map[string]any{
+			"finalOutput": "done",
+			"toolCalls": []map[string]any{
+				{"name": "", "success": true},
+			},
+		},
 		"colliding-tool-ids": map[string]any{
 			"finalOutput": "no collision",
 			"events": []map[string]any{
@@ -813,6 +826,12 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	// Completion-only tool events paired with aggregate toolCalls must fail closed.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "completion-only-with-toolcalls"})
 	require.ErrorContains(t, err, "unmatched tool_execution_complete")
+
+	// Unnamed tool starts (raw events or synthesized aggregate toolCalls) must fail closed.
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "unnamed-tool-start"})
+	require.ErrorContains(t, err, "without a toolName")
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "unnamed-aggregate-toolcall"})
+	require.ErrorContains(t, err, "without a toolName")
 
 	// Missing/null result and missing finalOutput are rejected; explicit empty string is valid.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-result"})

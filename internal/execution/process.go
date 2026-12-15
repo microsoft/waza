@@ -1493,6 +1493,9 @@ func validateToolEventPairing(sdkEvents []copilot.SessionEvent) error {
 	completed := make(map[string]bool)
 	for _, ev := range sdkEvents {
 		if start, ok := copilotevents.ToolStart(ev); ok {
+			if strings.TrimSpace(start.ToolName) == "" {
+				return fmt.Errorf("process execute result contains tool_execution_start toolCallId %q without a toolName", start.ToolCallID)
+			}
 			if start.ToolCallID == "" {
 				continue
 			}
