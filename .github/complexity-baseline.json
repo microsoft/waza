@@ -94,7 +94,7 @@
     {
       "file": ".github/scripts/go_ci_test.go",
       "function": "checkCanonicalGoWorkflow",
-      "complexity": 70
+      "complexity": 67
     },
     {
       "file": ".github/scripts/go_ci_test.go",
@@ -194,7 +194,7 @@
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
       "function": "checkGoCompletenessWiring",
-      "complexity": 21
+      "complexity": 20
     },
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",

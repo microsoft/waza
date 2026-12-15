@@ -7,6 +7,10 @@ on:
   # re-report the required checks of the latest validation run on the same head.
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  # Pull requests run the fast tier unless labeled ci:full-suite when the event
+  # fires; fast checks carry suffixed names that never satisfy required contexts.
+  # The merge lane labels a PR and refreshes it so the merging head runs the full
+  # suite.
   # Inactive until workflow_dispatch is independently enabled on the default branch.
   workflow_dispatch:
     inputs:
@@ -27,23 +31,25 @@ jobs:
   pr-scope:
     if: github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null)
     uses: ./.github/workflows/pr-completeness-plan.yml
+    with:
+      tier: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'fast' || 'full' }}
 
   native-test-shards:
-    if: (github.event.action != 'edited' || github.event.changes.base != null)
+    if: (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
     uses: ./.github/workflows/go-native-shards.yml
     with:
       cold_observation: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_observation }}
       pr_completeness: ${{ github.event_name == 'pull_request' }}
 
   linux-remaining-shards:
-    if: (github.event.action != 'edited' || github.event.changes.base != null)
+    if: (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
     uses: ./.github/workflows/go-remaining-shards.yml
     with:
       cold_observation: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_observation }}
       pr_completeness: ${{ github.event_name == 'pull_request' }}
 
   windows-test-shards:
-    if: (github.event.action != 'edited' || github.event.changes.base != null)
+    if: (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
     uses: ./.github/workflows/go-windows-shards.yml
     with:
       pr_completeness: ${{ github.event_name == 'pull_request' }}
@@ -270,7 +276,7 @@ jobs:
     name: Merge Linux remaining coverage
     runs-on: ubuntu-latest
     needs: [linux-remaining-shards]
-    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
     timeout-minutes: 10
     steps:
       - name: Require every remaining-package shard
@@ -363,10 +369,10 @@ jobs:
           if-no-files-found: error
 
   linux-gate:
-    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (ubuntu-latest not selected)' || 'ubuntu-latest' }}
+    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (ubuntu-latest not selected)' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'ubuntu-latest (full suite at merge-lane admission)' || 'ubuntu-latest' }}
     runs-on: ubuntu-latest
     needs: [build-and-test, native-test-shards, linux-remaining-shards, linux-coverage-merge]
-    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
     timeout-minutes: 10
     steps:
       - name: Require every build and native test shard
@@ -441,10 +447,10 @@ jobs:
           if-no-files-found: error
 
   windows-gate:
-    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (windows-latest not selected)' || 'windows-latest' }}
+    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (windows-latest not selected)' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'windows-latest (full suite at merge-lane admission)' || 'windows-latest' }}
     runs-on: ubuntu-latest
     needs: [build-and-test-windows, windows-test-shards]
-    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
     timeout-minutes: 10
     steps:
       - name: Require Windows support checks and every Windows test shard
@@ -517,6 +523,171 @@ jobs:
         with:
           name: ${{ steps.receipt.outputs.artifact_name }}
           path: ${{ runner.temp }}/pr-completeness-receipt-windows-gate/receipt.json
+          if-no-files-found: error
+
+  # Fast tier: affected-package tests on both platforms. The full sharded suite
+  # runs on PR heads labeled ci:full-suite at merge-lane admission.
+  affected-tests:
+    name: Affected Go tests (${{ matrix.os }})
+    needs: [pr-scope]
+    if: (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && (github.event.action != 'edited' || github.event.changes.base != null)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 2
+      - name: Record receipt checkout
+        if: github.event_name == 'pull_request'
+        id: checkout
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Setup Go Environment
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache-dependency-path: go.sum
+      - name: Setup Node.js (web build and offline assertion oracle)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Verify Module Dependencies
+        id: verify_modules
+        run: go mod verify
+      - name: Download Dependencies
+        id: download
+        run: go mod download
+      - name: Install and prove rejecting runtime guard
+        id: guard
+        run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"
+      - name: Build Web UI
+        id: web_build
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Download exact plan from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.pr-scope.outputs.plan_artifact }}
+          path: ${{ runner.temp }}/affected-plan
+      - name: Select affected packages
+        id: select
+        run: |
+          python=python3
+          if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+          "$python" -B .github/scripts/go_affected_packages.py "$RUNNER_TEMP/affected-plan/plan.json" "$RUNNER_TEMP/affected"
+      - name: Test affected packages
+        id: affected_tests
+        run: |
+          mapfile -t packages < <(tr -d '\r' < "$RUNNER_TEMP/affected/packages.txt")
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "No Go package is affected; build, vet and lint still gate this change."
+            exit 0
+          fi
+          go test -count=1 -timeout=40m "${packages[@]}"
+      - name: Reject tolerated runtime launches
+        id: no_launch
+        run: |
+          if [ -e "$COPILOT_CLI_PATH.invoked" ]; then
+            echo "Affected Go tests attempted to launch the Copilot runtime." >&2
+            exit 1
+          fi
+      - name: Capture PR completeness receipt
+        if: always() && github.event_name == 'pull_request'
+        id: receipt
+        env:
+          WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
+        run: |
+          receipt_dir="$RUNNER_TEMP/pr-completeness-receipt-affected-${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}"
+          mkdir -p "$receipt_dir"
+          printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
+          node .github/scripts/pr-completeness.cjs plan > "$receipt_dir/plan.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$receipt_dir/plan.json" go "affected-${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}" \
+            "$receipt_dir/steps.json"
+          node .github/scripts/pr-completeness.cjs receipt \
+            "$receipt_dir/plan.json" go "affected-${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}" \
+            "$receipt_dir/steps.json" > "$receipt_dir/receipt.json"
+          node - "$receipt_dir/receipt.json" >> "$GITHUB_OUTPUT" <<'NODE'
+          const fs = require('node:fs');
+          const receipt = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          process.stdout.write(`artifact_name=${receipt.artifact_name}\n`);
+          NODE
+      - name: Upload PR completeness receipt
+        if: always() && steps.receipt.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.receipt.outputs.artifact_name }}
+          path: ${{ runner.temp }}/pr-completeness-receipt-affected-${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}/receipt.json
+          if-no-files-found: error
+
+  fast-gate:
+    name: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && format('{0} (fast)', matrix.os) || format('{0} (fast tier not selected)', matrix.os) }}
+    runs-on: ubuntu-latest
+    needs: [build-and-test, build-and-test-windows, affected-tests]
+    if: ${{ always() && (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Require build checks and affected tests
+        id: requirements
+        env:
+          BUILD_RESULT: ${{ matrix.os == 'windows-latest' && needs.build-and-test-windows.result || needs.build-and-test.result }}
+          AFFECTED_RESULT: ${{ needs.affected-tests.result }}
+        run: |
+          test "$BUILD_RESULT" = success
+          test "$AFFECTED_RESULT" = success
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Record receipt checkout
+        if: github.event_name == 'pull_request'
+        id: checkout
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Setup Node for PR completeness receipt
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Capture PR completeness receipt
+        if: always() && github.event_name == 'pull_request'
+        id: receipt
+        env:
+          WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
+        run: |
+          receipt_dir="$RUNNER_TEMP/pr-completeness-receipt-${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}-fast-gate"
+          mkdir -p "$receipt_dir"
+          printf '%s' "$WAZA_COMPLETENESS_STEPS" > "$receipt_dir/steps.json"
+          node .github/scripts/pr-completeness.cjs plan > "$receipt_dir/plan.json"
+          node .github/scripts/pr-completeness.cjs check-steps \
+            "$receipt_dir/plan.json" go "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}-fast-gate" \
+            "$receipt_dir/steps.json"
+          node .github/scripts/pr-completeness.cjs receipt \
+            "$receipt_dir/plan.json" go "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}-fast-gate" \
+            "$receipt_dir/steps.json" > "$receipt_dir/receipt.json"
+          node - "$receipt_dir/receipt.json" >> "$GITHUB_OUTPUT" <<'NODE'
+          const fs = require('node:fs');
+          const receipt = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          process.stdout.write(`artifact_name=${receipt.artifact_name}\n`);
+          NODE
+      - name: Upload PR completeness receipt
+        if: always() && steps.receipt.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.receipt.outputs.artifact_name }}
+          path: ${{ runner.temp }}/pr-completeness-receipt-${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}-fast-gate/receipt.json
           if-no-files-found: error
 
   lint:
@@ -685,6 +856,7 @@ jobs:
   completeness:
     needs: [pr-scope, lint, build-and-test, build-and-test-windows, windows-test-shards, windows-gate,
       native-test-shards, linux-remaining-shards, linux-coverage-merge, linux-gate,
+      affected-tests, fast-gate,
       dashboard, documentation, assurance, container, tools, runtime]
     if: ${{ always() && github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     permissions:
@@ -695,6 +867,7 @@ jobs:
     with:
       pr_completeness_plan: ${{ needs.pr-scope.outputs.plan_artifact }}
       dependency_results: ${{ toJSON(needs) }}
+      check_name: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'PR completeness (fast)' || 'PR completeness' }}
 
   # A body- or title-only edit still starts this workflow, and branch rules
   # evaluate required checks from the newest run on the head. These jobs
