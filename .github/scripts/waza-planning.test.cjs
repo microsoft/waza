@@ -111,7 +111,7 @@ test('planner creates paired release metadata and only marks a stable complete r
   const run = context('schedule', {});
   const plan = { complete: true, snapshot: '2026-12-11T00:00:00Z', closures: [], releases: [{ version: 'v0.42.7', summary: 'Patch planning.' }], briefs: [],
     summary: 'Overall Waza plan.', issues: [{ number: 42, release: 'v0.42.7', priority: 'p1', readiness: 'ready',
-      verified: true, linked_pr: false, dependencies: [], evidence: 'Confirmed regression.', acceptance: 'Restore behavior.' }] };
+      verified: true, linked_pr: false, dependencies: [], evidence: 'Confirmed regression.', acceptance: 'Restore behavior.', size: { lines: 120 } }] };
   await planRelease(f.github, run, plan, false);
   assert.deepEqual(f.writes, []);
   await planRelease(f.github, run, plan, true);
@@ -402,7 +402,8 @@ test('planner opens a new revision when a decided brief changes', async () => {
 test('planner checks dependencies against final releases and removes readiness for live blockers', async () => {
   const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
   const milestones = () => [structuredClone(milestone), { number: 2, title: 'v0.42.7', state: 'open' }];
-  const ready = { ...keep(42), release: 'v0.42.7', readiness: 'ready', dependencies: [43], evidence: 'Verified.', acceptance: 'Works.' };
+  const ready = { ...keep(42), release: 'v0.42.7', readiness: 'ready', dependencies: [43], evidence: 'Verified.', acceptance: 'Works.',
+    size: { lines: 80 } };
   const releases = [{ version: 'v0.42.7', summary: 'Patch.' }];
   const build = () => fake({ milestones: milestones(), repoLabels: plannerLabels(),
     issues: [issue(42, readyTags), issue(43, readyTags, { milestone: structuredClone(milestone) })] });
@@ -861,6 +862,42 @@ test('a member that closed as completed is not a scope change for release readin
   await assert.rejects(planRelease(failing.github, context('schedule', {}), fullPlan([], { keep: [1253] }), true), /server error/);
 });
 
+test('ready proposals are sized, and work over 400 lines is planned as one recorded stack', async () => {
+  const run = context('schedule', {});
+  const releases = [{ version: 'v0.42.7', summary: 'Patch.' }];
+  const ready = size => ({ ...keep(42), release: 'v0.42.7', readiness: 'ready', dependencies: [], evidence: 'Verified.',
+    acceptance: 'Works.', ...(size === undefined ? {} : { size }) });
+  const layers = [{ title: 'Validator and tests', lines: 300 }, { title: 'Prompt and docs', lines: 250 }];
+  for (const [size, message] of [[undefined, /need a size estimate/], [{ lines: 0 }, /positive integer/],
+    [{ lines: 550 }, /2 to 8 stack layers/], [{ lines: 300, layers }, /only for changes over 400/],
+    [{ lines: 550, layers: [layers[0], { title: 'Rest', lines: 401 }] }, /at most 400 lines/],
+    [{ lines: 600, layers }, /cover the size estimate/], [{ lines: 550, layers: [layers[0], { title: 'A\nB', lines: 250 }] }, /one-line title/],
+    [{ lines: 550, layers: [layers[0], { title: '<b>x</b>', lines: 250 }] }, /Invalid generated text/]]) {
+    const f = fake({ issues: [issue(42, readyTags)], repoLabels: plannerLabels() });
+    await assert.rejects(planRelease(f.github, run, fullPlan([ready(size)], { releases }), true), message);
+    assert.deepEqual(f.writes, []);
+  }
+  const f = fake({ issues: [issue(42, readyTags)], repoLabels: plannerLabels() });
+  const plan = fullPlan([ready({ lines: 550, layers })], { releases });
+  assert.match(await planRelease(f.github, run, plan, false), /### Planned stacks\n- #42: 2 layers \(about 550 lines\)/);
+  assert.deepEqual(f.writes, []);
+  await planRelease(f.github, run, plan, true);
+  await planRelease(f.github, run, plan, true);
+  const stacks = f.writes.filter(([verb, data]) => ['comment', 'update-comment'].includes(verb) && data.body.includes('waza-stack-plan:v1'));
+  assert.equal(stacks.length, 1);
+  assert.equal(stacks[0][1].issue_number, 42);
+  assert.match(stacks[0][1].body, /1\. Validator and tests \(about 300 lines\)\n2\. Prompt and docs \(about 250 lines\)/);
+  assert(f.issues[0].labels.some(label => label.name === 'agent:ready'));
+  await planRelease(f.github, run, fullPlan([ready({ lines: 200 })], { releases }), true);
+  await planRelease(f.github, run, fullPlan([ready({ lines: 200 })], { releases }), true);
+  const updates = f.writes.filter(([verb]) => verb === 'update-comment');
+  assert.equal(updates.length, 1);
+  assert.match(updates[0][1].body, /Stack plan superseded.*about 200 changed lines/);
+  const unsized = fake({ issues: [issue(43, readyTags)], repoLabels: plannerLabels() });
+  await planRelease(unsized.github, run, fullPlan([{ ...ready({ lines: 90 }), number: 43 }], { releases }), true);
+  assert(!unsized.writes.some(([verb]) => verb === 'comment' || verb === 'update-comment'));
+});
+
 test('a full-repo planning batch stays under the 10,240-byte safe-job input cap', () => {
   const CAP = 10240;
   const evidence = 'x'.repeat(200);
@@ -943,7 +980,7 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   const dependent = setup();
   dependent.issues.push(issue(1310, ['squad:linus', 'type:bug', 'area:cli', 'priority:p1']));
   await planRelease(dependent.github, run, fullPlan([{ ...keep(1310), release: 'v0.42.7', readiness: 'ready', dependencies: [1267],
-    evidence: 'Verified.', acceptance: 'Works.' }], { keep: [1267, 1270, 1300],
+    evidence: 'Verified.', acceptance: 'Works.', size: { lines: 50 } }], { keep: [1267, 1270, 1300],
   releases: [{ version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true);
   assert(dependent.issues.find(i => i.number === 1310).labels.some(l => l.name === 'agent:ready'), 'dependency uses the applied gating release');
   const withDependency = setup();

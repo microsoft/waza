@@ -388,6 +388,9 @@ It also fails, regardless of markers, when GitHub cannot list every changed
 file (over 3,000 files). The check runs the PR's own copy of the script, so it
 is self-attested guidance; run the checker from the base commit before ever
 making it required.
+The release planner (`waza-planner.md`) sizes each ready issue at design time
+and, above the limit, records the ordered stack layers in one comment on the
+issue.
 
 ## Releasing
 
