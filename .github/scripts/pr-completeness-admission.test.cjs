@@ -260,6 +260,46 @@ test('selection skips broken superseded blobs on a full rerun and retains mixed-
   assert.match(partial.selection.stderr, /ID=900 name=.+-123-1 attempt=1/);
 });
 
+test('tier changes ignore only earlier-attempt receipts unique to the other tier', (t) => {
+  const full = fixture(t);
+  process.env.WAZA_COMPLETENESS_TIER = 'fast';
+  let fast;
+  try {
+    fast = fixture(t);
+  } finally {
+    delete process.env.WAZA_COMPLETENESS_TIER;
+  }
+  for (const [current, previous] of [[fast, full], [full, fast]]) {
+    const currentUnits = tierContract('go', planTier(current.plan)).units;
+    const obsolete = previous.receipts.filter((receipt) => receipt.family === 'go' && !currentUnits.includes(receipt.unit));
+    assert.ok(obsolete.length > 0, 'each tier must have exclusive receipt units');
+    const addObsolete = (attempt) => (artifacts) => {
+      for (const [index, original] of obsolete.entries()) {
+        const receipt = structuredClone(original);
+        receipt.source = { ...current.plan.source, run_attempt: attempt };
+        receipt.tested_sha = current.plan.source.tested_sha;
+        receipt.steps.checkout.outputs.commit = receipt.tested_sha;
+        receipt.artifact_name = receipt.artifact_name.replace(/-2$/, `-${attempt}`);
+        artifacts.push({ id: 10000 + index, name: receipt.artifact_name, expired: false, workflow_run: { id: 123 }, receipt });
+      }
+    };
+    const valid = current.admit(() => {}, () => {}, addObsolete('1'));
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.equal(valid.result.scopes.go, 'validated');
+    assert.equal(valid.downloads.some((id) => id >= 10000), false, 'obsolete tier receipts must not be downloaded');
+    const invalid = current.admit(() => {}, () => {}, addObsolete('2'));
+    assert.equal(invalid.status, 1, 'unexpected receipts from the current attempt must fail');
+    assert.ok(invalid.result.diagnostics.includes('Unexpected or inapplicable execution receipt'));
+    const retry = current.admit(
+      (_input, env) => { env.GITHUB_RUN_ATTEMPT = '3'; },
+      () => {},
+      addObsolete('2')
+    );
+    assert.equal(current.plan.source.run_attempt, '2');
+    assert.equal(retry.status, 1, 'retrying admission without a new plan must not hide unexpected receipts');
+  }
+});
+
 test('producer capture failures reject older valid receipts without forbidding partial reruns', (t) => {
   const control = fixture(t);
   const environment = { ...control.env };
