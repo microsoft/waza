@@ -6,6 +6,14 @@
 
 <!-- Use "Closes #123", "Fixes #123", or "Related to #123" when applicable. -->
 
+## PR size
+
+<!-- Default limit: 400 changed lines (generated, lockfile and fixture data excluded).
+For a larger change, add one line outside this comment:
+  stack: N/M                 (this is layer N of M; link the other layers)
+  size:large: <reason>       (why this cannot be split)
+See AGENTS.md "PR size and stacking". -->
+
 ## Agent handoff
 
 <!-- Keep this concrete so another human or agent can continue the work if needed. -->

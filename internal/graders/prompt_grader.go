@@ -573,7 +573,7 @@ func (p *promptGrader) runPairwiseOnce(
 					Reasoning string `mapstructure:"reasoning"`
 				}
 				if err := mapstructure.Decode(invocation.Arguments, &args); err != nil {
-					return copilot.ToolResult{}, nil
+					return copilot.ToolResult{}, nil //nolint:nilerr // malformed arguments record no verdict, and a missing verdict fails the grade
 				}
 				if args.Winner != labelA && args.Winner != labelB && args.Winner != "tie" {
 					return copilot.ToolResult{}, fmt.Errorf("invalid pairwise winner %q; expected %q, %q, or tie", args.Winner, labelA, labelB)

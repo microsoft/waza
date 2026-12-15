@@ -1,0 +1,1 @@
+{"schema_version":"1.2","event_id":"20202020-2020-4020-8020-202020202020","event":"command_completed","waza_version":"0.43.0","os":"linux","arch":"amd64","distribution":"standalone","ci":true,"command":"aggregate","outcome":"runtime_error","duration_bucket":"lt_1s","taxonomy_version":"1.0","error_code":"aggregate_invalid_input","error_stage":"input"}

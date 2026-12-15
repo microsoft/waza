@@ -31,7 +31,9 @@ class RemainingShardVerifyTests(unittest.TestCase):
                 "\n".join(packages) + "\n", encoding="utf-8"
             )
             (self.root / f"{prefix}.packages.selected").write_text(package + "\n", encoding="utf-8")
-            (self.root / f"{prefix}.all").write_text("\n".join(tests) + "\n", encoding="utf-8")
+            (self.root / f"{prefix}.all").write_text(
+                "\n".join(selected_tests) + "\n", encoding="utf-8"
+            )
             (self.root / f"{prefix}.selected").write_text(
                 "\n".join(selected_tests) + "\n", encoding="utf-8"
             )
@@ -64,7 +66,7 @@ class RemainingShardVerifyTests(unittest.TestCase):
                     "attempt": "1",
                     "event": "push",
                 },
-                "discovered": tests,
+                "discovered": selected_tests,
                 "selected": selected_tests,
                 "packages": [{"package": package, "executed": True, "status": "pass"}],
                 "targets": [{
@@ -204,9 +206,13 @@ class RemainingShardVerifyTests(unittest.TestCase):
         (self.root / f"{prefix}.selected").write_text(
             "example/pkg-0::TestCase0\n", encoding="utf-8"
         )
+        (self.root / f"{prefix}.all").write_text(
+            "example/pkg-0::TestCase0\n", encoding="utf-8"
+        )
         receipt = self.root / f"{prefix}.evidence.json"
         report = json.loads(receipt.read_text(encoding="utf-8"))
         report["selected"] = ["example/pkg-0::TestCase0"]
+        report["discovered"] = ["example/pkg-0::TestCase0"]
         report["packages"] = [{"package": "example/pkg-0", "executed": True, "status": "pass"}]
         report["targets"] = [{
             "package": "example/pkg-0",
@@ -224,6 +230,87 @@ class RemainingShardVerifyTests(unittest.TestCase):
             "mode: set\nexample/pkg-0/test.go:1.1,2.1 1 1\n", encoding="utf-8"
         )
         with self.assertRaisesRegex(ValueError, "nonempty atomic"):
+            verify(self.root)
+
+    def create_split_artifacts(self, platform="linux", split_inventories=None):
+        shutil.rmtree(self.root)
+        self.root.mkdir()
+        cli = "github.com/microsoft/waza/cmd/waza"
+        native = "github.com/microsoft/waza/internal/controlledcomparison"
+        groups = [["example/pkg-a"], ["example/pkg-b"]]
+        if platform == "windows":
+            groups[1] = sorted(["example/pkg-b", native])
+        packages = sorted([cli] + [package for group in groups for package in group])
+        cli_tests = [f"{cli}::TestHeavy", f"{cli}::TestLight", f"{cli}::TestNew"]
+        inventories = split_inventories or [cli_tests, cli_tests]
+        layout = [
+            ([cli], inventories[0], [f"{cli}::TestHeavy"]),
+            ([cli], inventories[1], [f"{cli}::TestLight", f"{cli}::TestNew"]),
+        ]
+        for group in groups:
+            tests = [f"{package}::TestCase" for package in group]
+            layout.append((group, tests, tests))
+        prefix_root = "coverage-windows" if platform == "windows" else "coverage-remaining"
+        for shard, (selected_packages, discovered, selected_tests) in enumerate(layout):
+            prefix = f"{prefix_root}-{shard}.txt"
+            write = lambda suffix, items: (self.root / f"{prefix}{suffix}").write_text(
+                "\n".join(items) + "\n", encoding="utf-8")
+            write(".packages.all", packages)
+            write(".packages.selected", selected_packages)
+            write(".all", discovered)
+            write(".selected", selected_tests)
+            report = {
+                "kind": "go", "schema": 1, "complete": True, "diagnostics": [],
+                "discovery_exit": 0, "discovery_collector_exit": 0,
+                "execution_exit": 0, "collector_exit": 0, "inventory_scope": "qualified",
+                "policy": {"retries": 0, "count": 1, "race": True, "covermode": "atomic", "timeout": "30m"},
+                "identity": {
+                    "source_sha": "a" * 40, "workflow_sha": "a" * 40,
+                    "repository": "microsoft/waza", "workflow": "Go Build and Test",
+                    "job": "windows-shard" if platform == "windows" else "remaining",
+                    "shard": str(shard), "os": "Windows" if platform == "windows" else "Linux",
+                    "run_id": "12345", "attempt": "1", "event": "push",
+                },
+                "discovered": discovered,
+                "selected": selected_tests,
+                "packages": [{"package": package, "executed": True, "status": "pass"}
+                             for package in selected_packages],
+                "targets": [{"package": target.partition("::")[0], "name": target.partition("::")[2],
+                             "top_level": True, "executed": True, "status": "pass"}
+                            for target in selected_tests],
+            }
+            (self.root / f"{prefix}.evidence.json").write_text(json.dumps(report), encoding="utf-8")
+            (self.root / prefix).write_text(
+                f"mode: atomic\n{selected_packages[0]}/test.go:1.1,2.1 1 1\n", encoding="utf-8")
+
+    def test_split_package_pieces_cover_the_package_exactly_once(self):
+        self.create_split_artifacts()
+        report, profile = verify(self.root)
+        self.assertEqual(report["package_count"], 3)
+        self.assertEqual(report["test_count"], 5)
+        self.assertIn("github.com/microsoft/waza/cmd/waza/test.go:1.1,2.1 1 2", profile)
+
+        self.create_split_artifacts("windows")
+        report, _ = verify(self.root, "windows")
+        self.assertEqual(report["kind"], "waza.go-windows-shards")
+        self.assertEqual(report["package_count"], 4)
+
+    def test_split_package_pieces_must_agree_and_not_drop_tests(self):
+        cli = "github.com/microsoft/waza/cmd/waza"
+        full = [f"{cli}::TestHeavy", f"{cli}::TestLight", f"{cli}::TestNew"]
+        self.create_split_artifacts(split_inventories=[full, full + [f"{cli}::TestOther"]])
+        with self.assertRaisesRegex(ValueError, "discovered different test inventories"):
+            verify(self.root)
+
+        self.create_split_artifacts()
+        prefix = "coverage-remaining-1.txt"
+        receipt = self.root / f"{prefix}.evidence.json"
+        report = json.loads(receipt.read_text(encoding="utf-8"))
+        report["selected"] = [f"{cli}::TestLight"]
+        report["targets"] = [target for target in report["targets"] if target["name"] == "TestLight"]
+        receipt.write_text(json.dumps(report), encoding="utf-8")
+        (self.root / f"{prefix}.selected").write_text(f"{cli}::TestLight\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "exactly once"):
             verify(self.root)
 
     def test_merges_duplicate_coverage_blocks_by_summing_counts(self):

@@ -14,12 +14,12 @@
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
       "function": "TestCIEvidenceWorkflowContracts",
-      "complexity": 25
+      "complexity": 23
     },
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
       "function": "checkColdWorkflow",
-      "complexity": 39
+      "complexity": 33
     },
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
@@ -29,12 +29,7 @@
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
       "function": "checkOrdinaryEvidence",
-      "complexity": 30
-    },
-    {
-      "file": ".github/scripts/ci_evidence_workflow_test.go",
-      "function": "checkRemainingShardEvidence",
-      "complexity": 25
+      "complexity": 27
     },
     {
       "file": ".github/scripts/ci_go_capture_test.go",
@@ -199,7 +194,7 @@
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
       "function": "checkGoCompletenessWiring",
-      "complexity": 22
+      "complexity": 21
     },
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",

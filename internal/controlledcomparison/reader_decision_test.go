@@ -158,13 +158,23 @@ func TestNativeReaderFrozen15cDecisionParity(t *testing.T) {
 		return
 	}
 	testNativeReaderFrozen15cDecisionParity(t, "decision-frozen15c-observations.json", true,
-		"writer", "whitespace", "duplicate_blob", "unsafe_truncated_object",
+		"writer", "duplicate_blob", "unsafe_truncated_object",
 		"unicode_before_syntax", "blob_failure_before_unknown", "unknown_before_blob_failure")
+}
+
+func TestNativeReaderFrozen15cDecisionParityWhitespace(t *testing.T) {
+	testNativeReaderFrozen15cDecisionParity(t, "decision-frozen15c-whitespace-observations.json", false,
+		"whitespace")
 }
 
 func TestNativeReaderFrozen15cDecisionParityAdditionalInputs(t *testing.T) {
 	testNativeReaderFrozen15cDecisionParity(t, "decision-frozen15c-additional-inputs-observations.json", false,
-		"escaped_member", "member_order", "trailing_document")
+		"escaped_member", "trailing_document")
+}
+
+func TestNativeReaderFrozen15cDecisionParityMemberOrder(t *testing.T) {
+	testNativeReaderFrozen15cDecisionParity(t, "decision-frozen15c-member-order-observations.json", false,
+		"member_order")
 }
 
 func testNativeReaderFrozen15cDecisionParity(t *testing.T, proofName string, proofCapture bool, selected ...string) {

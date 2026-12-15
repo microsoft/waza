@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- Add report-only machine watchdog and CI coach gh-aw workflows for bounded
+  automation health evidence and successful-main-CI runner-minute trends.
+  Deterministic custom safe jobs sanitize agent annotations, verify 90-day
+  report markers and never write unless the workflow's cutover variable is
+  exactly `true`; the only permitted repository side effect is one issue
+  creation.
+- **Usage error classification** - Failed `waza aggregate`, `waza isolation
+  preflight` and live `waza runner run` events now carry a typed
+  `error_code` and `error_stage` from the closed taxonomy 1.0, as usage
+  schema 1.2 (#1256). Only typed errors are classified; no error text, paths,
+  arguments or identifiers are sent, and unknown causes keep the 1.0 event.
+  Consent, opt-out, offline and CI behavior are unchanged, and successful,
+  canceled, mock and CI events never carry error fields.
 - Add the `waza-talk` skill for interactive talk decks on the pinned
   `githubnext/cracktro` v0.2.0 engine, with a pinned installer and a scope
   intake that turns audience, length, goal and bands into a slide plan before
@@ -31,6 +44,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the previous output exactly. JSON adds `comparability` and `on_incomparable`.
 - Publish build-time `llms.txt` and `llms-full.txt` documentation feeds for AI
   agents at the configured site base, with output and browser regression tests.
+- Add the Waza CI Doctor for bounded diagnosis and deterministic, deduplicated
+  reporting of failures from the seven named CI workflows. A compiler-supported
+  custom safe job validates effect type, fixed targets, exact source binding,
+  known-flake symptoms, changed lines and durable dedup keys before applying a
+  bounded batch. Global queued concurrency serializes source heads; manual,
+  stale, fork, cancelled-only, inconclusive and incomplete routes produce no
+  persistent write.
+- Give the CI Doctor agent a fixed, allowlisted `jq` evidence summary and a
+  contract test that fails when the summary or prompt names an evidence field
+  that prepared evidence does not produce (#1344).
 
 ### Changed
 
@@ -40,6 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configure one weekly Dependabot `waza-dependencies` rollup across Go, npm, and
   GitHub Actions while retaining separate security updates and the GitHub
   Actions cooldown.
+- Restore public `registry.npmjs.org` tarball URLs in the site and web
+  lockfiles, which had recorded an authenticated mirror that Dependabot cannot
+  reach, so Dependabot npm updates no longer fail; a test now rejects
+  non-public lockfile URLs.
 - Remove the retired documentation chat assistant, its public/private transport,
   knowledge fingerprinting, tests, workflow wiring, and release configuration.
   The existing documentation-assistant URL now explains how agents consume the
@@ -56,6 +83,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Go Fan now specifies serial, read-only REST evidence reads instead of
+  GraphQL or concurrent fan-out while retaining guarded access and
+  incomplete-run failures (#1324).
 - Update `github.com/Azure/azure-sdk-for-go/sdk/azcore` to v1.24.1 so Azure
   provider errors with deeply nested JSON bodies no longer allocate
   quadratically when Waza formats them (#1267). The update also selects

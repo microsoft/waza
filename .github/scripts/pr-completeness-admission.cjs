@@ -3,7 +3,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { TextDecoder } = require('node:util');
 const { parseStrictJSON } = require('../../web/src/lib/strictJson.ts');
-const { contracts } = require('./pr-completeness.cjs');
+const { contracts, planTier, tierContract } = require('./pr-completeness.cjs');
 
 const interpreter = path.join(__dirname, 'pr-completeness.cjs');
 const decode = (bytes) => parseStrictJSON(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -76,6 +76,8 @@ function selectReceipts(planDirectory) {
   requireValue(response.status === 0, 'Same-run artifact inventory is unavailable');
   const pages = decode(response.stdout);
   requireValue(Array.isArray(pages) && pages.length > 0, 'Invalid artifact inventory pages');
+  const tier = planTier(value);
+  const otherTier = tier === 'fast' ? 'full' : 'fast';
   const units = new Map();
   for (const page of pages) {
     requireValue(page !== null && Array.isArray(page.artifacts), 'Invalid artifact inventory page');
@@ -91,6 +93,8 @@ function selectReceipts(planDirectory) {
         `Cross-run receipt artifact: ${artifact.name}`);
       requireValue(BigInt(artifactAttempt) <= BigInt(attempt), `Future-attempt receipt artifact: ${artifact.name}`);
       requireValue(Number.isSafeInteger(artifact.id) && artifact.id > 0, `Invalid receipt artifact ID: ${artifact.name}`);
+      if (value.applicable[family] && !tierContract(family, tier).units.includes(unit) &&
+          tierContract(family, otherTier).units.includes(unit) && BigInt(artifactAttempt) < BigInt(value.source.run_attempt)) continue;
       const key = `${family}/${unit}`;
       const found = units.get(key);
       if (!found || BigInt(artifactAttempt) > BigInt(found.attempt)) {
@@ -100,9 +104,9 @@ function selectReceipts(planDirectory) {
       }
     }
   }
-  for (const [family, contract] of Object.entries(contracts)) {
+  for (const family of Object.keys(contracts)) {
     if (!value.applicable[family]) continue;
-    for (const unit of Object.keys(contract.units)) {
+    for (const unit of tierContract(family, tier).units) {
       requireValue(units.has(`${family}/${unit}`), `Missing required receipt artifact: ${family}/${unit}`);
     }
   }
@@ -138,11 +142,16 @@ function admit(planDirectory, receiptDirectory, resultDirectory) {
 
   // Read current PR state only after local evidence is assembled, immediately
   // before the interpreter repeats source/path admission and evaluates it.
-  requireValue(typeof process.env.GH_TOKEN === 'string' && process.env.GH_TOKEN.length > 0,
-    'Missing admission read token');
-  const response = execute('gh', ['api', '--hostname', 'github.com', `repos/microsoft/waza/pulls/${value.source.pr}`]);
-  requireValue(response.status === 0, 'Current PR API evidence is unavailable');
-  const input = { plan: value, needs, receipts: inventory, current_pr: decode(response.stdout) };
+  // A merge group is not a PR head; the queue owns its freshness.
+  let currentPR = null;
+  if (value.source.event !== 'merge_group') {
+    requireValue(typeof process.env.GH_TOKEN === 'string' && process.env.GH_TOKEN.length > 0,
+      'Missing admission read token');
+    const response = execute('gh', ['api', '--hostname', 'github.com', `repos/microsoft/waza/pulls/${value.source.pr}`]);
+    requireValue(response.status === 0, 'Current PR API evidence is unavailable');
+    currentPR = decode(response.stdout);
+  }
+  const input = { plan: value, needs, receipts: inventory, current_pr: currentPR };
   const inputFile = path.join(resultDirectory, 'input.json');
   writeJSON(inputFile, input);
   const evaluation = execute(process.execPath, [interpreter, 'evaluate', inputFile]);
