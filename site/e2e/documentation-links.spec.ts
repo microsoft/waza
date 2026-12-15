@@ -1,10 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const screenshotDir = fileURLToPath(new URL('../../docs/images/', import.meta.url));
+const deployedSiteOrigin = 'https://microsoft.github.io';
 
 test('CI/CD guide renders readable symbols and preserves Next Steps navigation', async ({ page }) => {
   await page.goto('/waza/guides/ci-cd/');
@@ -82,42 +83,126 @@ function htmlFiles(directory: string): string[] {
   });
 }
 
-test('all built internal page routes, fragments and image assets resolve under the deployed base', async ({ page, request }) => {
+function hasSiteBase(pathname: string): boolean {
+  return pathname === '/waza' || pathname.startsWith('/waza/');
+}
+
+function previewTarget(href: string, previewOrigin: string): URL | undefined {
+  const url = new URL(href);
+  if (!['http:', 'https:'].includes(url.protocol)) return;
+  if (url.origin === previewOrigin) return url;
+  if (url.origin !== deployedSiteOrigin || !hasSiteBase(url.pathname)) return;
+  return new URL(url.pathname + url.search + url.hash, previewOrigin);
+}
+
+async function documentIds(page: Page, html: string): Promise<Set<string>> {
+  return new Set(await page.evaluate((source) =>
+    [...new DOMParser().parseFromString(source, 'text/html').querySelectorAll('[id]')].map((element) => element.id), html));
+}
+
+type CrawlTargets = { links: Map<string, { url: URL; source: string }>; images: Map<string, URL>; failures: string[] };
+
+function collectPageTargets(
+  crawl: CrawlTargets, route: string, previewOrigin: string, targets: { links: string[]; images: string[] },
+): void {
+  for (const [kind, hrefs] of [['link', targets.links], ['image', targets.images]] as const) {
+    for (const href of hrefs) {
+      const url = previewTarget(href, previewOrigin);
+      if (!url) continue;
+      if (!hasSiteBase(url.pathname)) {
+        crawl.failures.push(`${route}: missing base in ${href}`);
+      } else if (kind === 'link') {
+        if (!crawl.links.has(url.href)) crawl.links.set(url.href, { url, source: route });
+      } else {
+        url.hash = '';
+        crawl.images.set(url.href, url);
+      }
+    }
+  }
+}
+
+async function checkCollectedLinks(request: APIRequestContext, page: Page, crawl: CrawlTargets): Promise<void> {
+  const documents = new Map<string, { status: number; html: string; ids?: Set<string> }>();
+  for (const { url, source } of crawl.links.values()) {
+    const documentUrl = new URL(url.href);
+    documentUrl.hash = '';
+    let document = documents.get(documentUrl.href);
+    if (!document) {
+      const response = await request.get(documentUrl.href, { maxRedirects: 0 });
+      document = { status: response.status(), html: response.status() === 200 ? await response.text() : '' };
+      documents.set(documentUrl.href, document);
+    }
+    let failure: string | undefined;
+    if (document.status !== 200) {
+      failure = `HTTP ${document.status}`;
+    } else if (url.hash) {
+      document.ids ??= await documentIds(page, document.html);
+      if (!document.ids.has(decodeURIComponent(url.hash.slice(1)))) failure = 'missing fragment';
+    }
+    if (failure) crawl.failures.push(`${source} -> ${url.pathname}${url.search}${url.hash}: ${failure}`);
+  }
+}
+
+test('fragment targets require a parsed element id, not attribute, text or comment content', async ({ page }) => {
+  const has = async (html: string) => (await documentIds(page, html)).has('missing');
+  expect(await has('<h2 id="missing">Heading</h2>')).toBe(true);
+  expect(await has('<div title="a > b" id=missing>Text</div>')).toBe(true);
+  expect(await has('<span data-id="missing">Text</span>')).toBe(false);
+  expect(await has(`<div title='Example: id="missing"'>Text</div>`)).toBe(false);
+  expect(await has('<!-- <h2 id="missing">Removed heading</h2> -->')).toBe(false);
+  expect(await has('<h2 id="missing-heading">Heading</h2>')).toBe(false);
+  expect(await has('<p>id="missing"</p>')).toBe(false);
+});
+
+test('canonical Waza URLs are crawled against the built preview, without following unrelated URLs', async ({ page, request, baseURL }) => {
+  const previewOrigin = new URL('/waza/', baseURL).origin;
+  const crawl: CrawlTargets = { links: new Map(), images: new Map(), failures: [] };
+  collectPageTargets(crawl, '/waza/control/', previewOrigin, {
+    links: [
+      'https://microsoft.github.io/waza/overview/?source=docs#what-can-waza-do',
+      'https://microsoft.github.io/waza/overview/#unpublished-heading',
+      'https://microsoft.github.io/waza-preview/',
+      'https://microsoft.github.io.example/waza/',
+      `${previewOrigin}/reference/cli/`,
+    ],
+    images: [],
+  });
+  expect([...crawl.links.keys()]).toEqual([
+    `${previewOrigin}/waza/overview/?source=docs#what-can-waza-do`,
+    `${previewOrigin}/waza/overview/#unpublished-heading`,
+  ]);
+  await checkCollectedLinks(request, page, crawl);
+  expect(crawl.failures).toEqual([
+    `/waza/control/: missing base in ${previewOrigin}/reference/cli/`,
+    '/waza/control/ -> /waza/overview/#unpublished-heading: missing fragment',
+  ]);
+});
+
+test('all built internal page routes, fragments and image assets resolve under the deployed base', async ({ page, request, baseURL }) => {
   test.setTimeout(120_000);
-  const links = new Map<string, string>();
-  const images = new Set<string>();
-  const failures: string[] = [];
-  for (const file of htmlFiles(dist)) {
-    const route = `/waza/${relative(dist, file).replace(/index\.html$/, '')}`;
+  const previewOrigin = new URL('/waza/', baseURL).origin;
+  await page.route(/^https?:/, (route) =>
+    new URL(route.request().url()).origin === previewOrigin ? route.continue() : route.abort());
+  const crawl: CrawlTargets = { links: new Map(), images: new Map(), failures: [] };
+  const files = htmlFiles(dist);
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files) {
+    const route = `/waza/${relative(dist, file).split(sep).join('/').replace(/index\.html$/, '')}`;
     const response = await page.goto(route);
     expect(response?.status(), route).toBe(200);
+    expect(new URL(page.url()).origin, route).toBe(previewOrigin);
     const targets = await page.locator('html').evaluate((document) => ({
       links: [...document.querySelectorAll<HTMLAnchorElement>('a[href]')].map((a) => a.href),
       images: [...document.querySelectorAll<HTMLImageElement>('img[src]')].map((img) => img.src),
     }));
-    for (const target of targets.links) {
-      const url = new URL(target);
-      if (url.origin !== new URL(page.url()).origin) continue;
-      if (!/^\/waza(?:\/|$)/.test(url.pathname)) failures.push(`${route}: missing base in ${target}`);
-      links.set(url.pathname + url.hash, route);
-    }
-    for (const target of targets.images) {
-      const url = new URL(target);
-      if (url.origin === new URL(page.url()).origin) images.add(url.pathname);
-    }
+    collectPageTargets(crawl, route, previewOrigin, targets);
   }
-  for (const [target, source] of links) {
-    const url = new URL(target, 'http://localhost:4321');
-    const response = await request.get(url.pathname);
-    if (response.status() !== 200) failures.push(`${source} -> ${target}: HTTP ${response.status()}`);
-    if (url.hash) {
-      const id = decodeURIComponent(url.hash.slice(1));
-      if (!(await response.text()).includes(`id="${id}"`)) failures.push(`${source} -> ${target}: missing fragment`);
-    }
+  await checkCollectedLinks(request, page, crawl);
+  for (const image of crawl.images.values()) {
+    expect((await request.get(image.href, { maxRedirects: 0 })).status(), image.pathname).toBe(200);
   }
-  for (const image of images) expect((await request.get(image)).status(), image).toBe(200);
-  console.log(`Checked ${htmlFiles(dist).length} built pages, ${links.size} distinct internal route/fragments and ${images.size} local images.`);
-  expect(failures).toEqual([]);
+  console.log(`Checked ${files.length} built pages, ${crawl.links.size} distinct internal route/fragments and ${crawl.images.size} local images.`);
+  expect(crawl.failures).toEqual([]);
 });
 
 test('published release article distinguishes package publication from unverified SDK evidence', async ({ page }) => {
