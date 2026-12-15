@@ -332,6 +332,7 @@ func TestGoLintExecutesReleaseAssetHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	source = normalizeWorkflowLineEndings(source)
 	check := func(source []byte) error {
 		var workflow struct {
 			Env  map[string]yaml.Node `yaml:"env"`
@@ -1011,12 +1012,7 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 				(continueOnError.Tag != "!!bool" || !strings.EqualFold(continueOnError.Value, "false")) {
 				return fmt.Errorf("%s: %s must not tolerate failure", jobName, name)
 			}
-			expectedCondition := ""
-			if workflowName == "go-ci.yml" {
-				if name == inventoryStep {
-					expectedCondition = "matrix.os == 'ubuntu-latest'"
-				}
-			}
+			expectedCondition := ordinaryExpectedCondition(workflowName, name)
 			if conditions[name] != expectedCondition {
 				return fmt.Errorf("%s: %s condition = %q; want %q", jobName, name, conditions[name], expectedCondition)
 			}
@@ -1077,6 +1073,13 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 	return nil
 }
 
+func ordinaryExpectedCondition(workflowName, stepName string) string {
+	if workflowName == "go-ci.yml" && stepName == "Verify uncached compatibility inventory" {
+		return "matrix.os == 'ubuntu-latest'"
+	}
+	return ""
+}
+
 // checkAffectedTestsOfflineValidation requires the fast tier's affected-package
 // tests to install the rejecting runtime guard first and fail on any launch.
 func checkAffectedTestsOfflineValidation(steps []ordinaryExecutionStep, jobShell, workflowShell yaml.Node) error {
@@ -1094,16 +1097,8 @@ func checkAffectedTestsOfflineValidation(steps []ordinaryExecutionStep, jobShell
 		if i > 0 && positions[required[i-1]] >= position {
 			return fmt.Errorf("%s must precede %s", required[i-1], name)
 		}
-		step := steps[position]
-		if step.If != "" {
-			return fmt.Errorf("%s must not be conditional", name)
-		}
-		if step.ContinueOnError.Kind != 0 &&
-			(step.ContinueOnError.Tag != "!!bool" || !strings.EqualFold(step.ContinueOnError.Value, "false")) {
-			return fmt.Errorf("%s must not tolerate failure", name)
-		}
-		if _, err := ordinaryShellArguments("Linux", workflowShell, jobShell, step.Shell); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+		if err := checkAffectedStep(steps[position], jobShell, workflowShell); err != nil {
+			return err
 		}
 	}
 	if steps[positions[required[0]]].Run != `bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"` {
@@ -1119,6 +1114,20 @@ func checkAffectedTestsOfflineValidation(steps []ordinaryExecutionStep, jobShell
 	}
 	if !strings.Contains(steps[positions[required[3]]].Run, `"$COPILOT_CLI_PATH.invoked"`) {
 		return fmt.Errorf("tolerated runtime launches must fail validation")
+	}
+	return nil
+}
+
+func checkAffectedStep(step ordinaryExecutionStep, jobShell, workflowShell yaml.Node) error {
+	if step.If != "" {
+		return fmt.Errorf("%s must not be conditional", step.Name)
+	}
+	if step.ContinueOnError.Kind != 0 &&
+		(step.ContinueOnError.Tag != "!!bool" || !strings.EqualFold(step.ContinueOnError.Value, "false")) {
+		return fmt.Errorf("%s must not tolerate failure", step.Name)
+	}
+	if _, err := ordinaryShellArguments("Linux", workflowShell, jobShell, step.Shell); err != nil {
+		return fmt.Errorf("%s: %w", step.Name, err)
 	}
 	return nil
 }
@@ -1153,6 +1162,7 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			source = normalizeWorkflowLineEndings(source)
 			if err := checkOrdinaryOfflineValidation(t, source, name, packages); err != nil {
 				t.Fatal(err)
 			}
@@ -1548,6 +1558,22 @@ func checkWindowsGate(source []byte) error {
 	}
 	return nil
 }
+func checkGoJobConditions(jobs []string, condition func(string) string, expected, skipped string) error {
+	for _, job := range jobs {
+		if condition(job) != expected {
+			return fmt.Errorf("%s must skip only %s", job, skipped)
+		}
+	}
+	return nil
+}
+
+func requiredGoJobsMatch(lint, windows, native, remaining string) bool {
+	return lint == goRequiredName("Lint", "'Lint'") &&
+		windows == "Windows build and support checks" &&
+		native == "./.github/workflows/go-native-shards.yml" &&
+		remaining == "./.github/workflows/go-remaining-shards.yml"
+}
+
 func checkCanonicalGoWorkflow(source []byte) error {
 	var workflow struct {
 		Permissions map[string]string `yaml:"permissions"`
@@ -1638,21 +1664,18 @@ func checkCanonicalGoWorkflow(source []byte) error {
 	if !reflect.DeepEqual(workflow.Permissions, map[string]string{"contents": "read"}) {
 		return fmt.Errorf("validation must remain read-only")
 	}
-	if workflow.Jobs["lint"].Name != goRequiredName("Lint", "'Lint'") ||
-		workflow.Jobs["build-and-test-windows"].Name != "Windows build and support checks" ||
-		workflow.Jobs["native-test-shards"].Uses != "./.github/workflows/go-native-shards.yml" ||
-		workflow.Jobs["linux-remaining-shards"].Uses != "./.github/workflows/go-remaining-shards.yml" {
+	if !requiredGoJobsMatch(workflow.Jobs["lint"].Name, workflow.Jobs["build-and-test-windows"].Name,
+		workflow.Jobs["native-test-shards"].Uses, workflow.Jobs["linux-remaining-shards"].Uses) {
 		return fmt.Errorf("required native and lint jobs must be retained")
 	}
-	for _, job := range []string{"lint", "build-and-test", "build-and-test-windows"} {
-		if workflow.Jobs[job].If != goValidationIf {
-			return fmt.Errorf("%s must skip only metadata-only PR edits", job)
-		}
+	condition := func(job string) string { return workflow.Jobs[job].If }
+	if err := checkGoJobConditions([]string{"lint", "build-and-test", "build-and-test-windows"},
+		condition, goValidationIf, "metadata-only PR edits"); err != nil {
+		return err
 	}
-	for _, job := range []string{"native-test-shards", "linux-remaining-shards", "windows-test-shards"} {
-		if workflow.Jobs[job].If != goFullSuiteIf {
-			return fmt.Errorf("%s must skip only metadata-only PR edits and fast-tier PR runs", job)
-		}
+	if err := checkGoJobConditions([]string{"native-test-shards", "linux-remaining-shards", "windows-test-shards"},
+		condition, goFullSuiteIf, "metadata-only PR edits and fast-tier PR runs"); err != nil {
+		return err
 	}
 	merge := workflow.Jobs["linux-coverage-merge"]
 	if merge.If != "${{ always() && "+goFullSuiteIf+" }}" ||
@@ -1792,6 +1815,7 @@ func TestCanonicalGoWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	source = normalizeWorkflowLineEndings(source)
 	if err := checkCanonicalGoWorkflow(source); err != nil {
 		t.Fatal(err)
 	}
@@ -2526,91 +2550,112 @@ func TestGoWorkflowTriggers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := workflowTriggers{
-				"push":         {Mapping: true, Filters: map[string][]string{"branches": tc.pushBranches}},
-				"pull_request": {Mapping: true, Filters: tc.prFilters},
-				"merge_group":  {Mapping: true, Filters: map[string][]string{"types": {"checks_requested"}}},
-				"workflow_dispatch": {Mapping: true, Inputs: map[string]workflowInput{
-					"cold_observation": {
-						Type: "boolean", Description: "Observe initially empty isolated Linux dependency stores",
-						Default:  workflowLiteral{Present: true, Tag: "!!bool", Value: "false"},
-						Required: workflowLiteral{Present: true, Tag: "!!bool", Value: "false"},
-					},
-				}},
-			}
-			if err := checkTriggers(source, want); err != nil {
-				t.Fatal(err)
-			}
-			triggers, err := readTriggers(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, branch := range []string{
-				"main", "develop", "dev", "preview", "insider",
-				"feature/stack-base", "squad/782-release", "spboyer-release-layer",
-				"release/0.40.0", "main-near-miss",
-			} {
-				for _, action := range []string{"opened", "synchronize", "reopened", "closed", "edited", "labeled", "ready_for_review"} {
-					want := slices.Contains([]string{"opened", "synchronize", "reopened", "edited"}, action)
-					if got := selects(triggers, "pull_request", branch, action); got != want {
-						t.Errorf("pull_request base=%q action=%q selected=%v; want %v", branch, action, got, want)
+			for name, input := range workflowLineEndingCases(t, source) {
+				t.Run(name, func(t *testing.T) {
+					source := normalizeWorkflowLineEndings([]byte(input))
+					want := workflowTriggers{
+						"push":         {Mapping: true, Filters: map[string][]string{"branches": tc.pushBranches}},
+						"pull_request": {Mapping: true, Filters: tc.prFilters},
+						"merge_group":  {Mapping: true, Filters: map[string][]string{"types": {"checks_requested"}}},
+						"workflow_dispatch": {Mapping: true, Inputs: map[string]workflowInput{
+							"cold_observation": {
+								Type: "boolean", Description: "Observe initially empty isolated Linux dependency stores",
+								Default:  workflowLiteral{Present: true, Tag: "!!bool", Value: "false"},
+								Required: workflowLiteral{Present: true, Tag: "!!bool", Value: "false"},
+							},
+						}},
 					}
-				}
-				if got, want := selects(triggers, "push", branch, ""), slices.Contains(tc.pushBranches, branch); got != want {
-					t.Errorf("push branch=%q selected=%v; want %v", branch, got, want)
-				}
-			}
-			if !selects(triggers, "workflow_dispatch", "feature/frozen-source", "") {
-				t.Fatal("declared feature-only opt-in dispatch missing; default-branch activation is a separate prerequisite")
-			}
-			if !selects(triggers, "merge_group", "main", "checks_requested") || selects(triggers, "merge_group", "main", "destroyed") {
-				t.Fatal("merge queue groups must run the full suite on checks_requested only")
-			}
-			for _, event := range []string{"pull_request_target", "release"} {
-				if selects(triggers, event, "main", "opened") {
-					t.Errorf("unexpected event selected: %s", event)
-				}
-			}
-			for name, replacement := range map[string]string{
-				"base allowlist": "  pull_request:\n    branches: [main]",
-				"base exclusion": "  pull_request:\n    branches-ignore: ['feature/**']",
-				"path filter":    "  pull_request:\n    paths: ['**.go']",
-				"path exclusion": "  pull_request:\n    paths-ignore: ['docs/**']",
-				"event widening": "  pull_request:\n    types: [opened, synchronize, reopened, closed]",
-				"trust boundary": "  pull_request_target:",
-			} {
-				t.Run("reject "+name, func(t *testing.T) {
-					mutated := strings.Replace(string(source), "  pull_request:", replacement, 1)
-					if mutated == string(source) {
-						t.Fatal("mutation did not change workflow source")
+					if err := checkTriggers(source, want); err != nil {
+						t.Fatal(err)
 					}
-					if name == "event widening" {
-						mutated = strings.Replace(mutated, "    types: [opened, synchronize, reopened, edited]\n", "", 1)
+					triggers, err := readTriggers(source)
+					if err != nil {
+						t.Fatal(err)
 					}
-					if _, err := readTriggers([]byte(mutated)); err != nil {
-						t.Fatalf("mutation must remain valid YAML: %v", err)
+					for _, branch := range []string{
+						"main", "develop", "dev", "preview", "insider",
+						"feature/stack-base", "squad/782-release", "spboyer-release-layer",
+						"release/0.40.0", "main-near-miss",
+					} {
+						for _, action := range []string{"opened", "synchronize", "reopened", "closed", "edited", "labeled", "ready_for_review"} {
+							want := slices.Contains([]string{"opened", "synchronize", "reopened", "edited"}, action)
+							if got := selects(triggers, "pull_request", branch, action); got != want {
+								t.Errorf("pull_request base=%q action=%q selected=%v; want %v", branch, action, got, want)
+							}
+						}
+						if got, want := selects(triggers, "push", branch, ""), slices.Contains(tc.pushBranches, branch); got != want {
+							t.Errorf("push branch=%q selected=%v; want %v", branch, got, want)
+						}
 					}
-					if err := checkTriggers([]byte(mutated), want); err == nil {
-						t.Fatal("trigger regression was accepted")
+					checkSpecialWorkflowTriggers(t, triggers)
+					for _, event := range []string{"pull_request_target", "release"} {
+						if selects(triggers, event, "main", "opened") {
+							t.Errorf("unexpected event selected: %s", event)
+						}
 					}
+					for name, replacement := range map[string]string{
+						"base allowlist": "  pull_request:\n    branches: [main]",
+						"base exclusion": "  pull_request:\n    branches-ignore: ['feature/**']",
+						"path filter":    "  pull_request:\n    paths: ['**.go']",
+						"path exclusion": "  pull_request:\n    paths-ignore: ['docs/**']",
+						"event widening": "  pull_request:\n    types: [opened, synchronize, reopened, closed]",
+						"trust boundary": "  pull_request_target:",
+					} {
+						t.Run("reject "+name, func(t *testing.T) {
+							mutated := strings.Replace(string(source), "  pull_request:", replacement, 1)
+							if mutated == string(source) {
+								t.Fatal("mutation did not change workflow source")
+							}
+							if name == "event widening" {
+								mutated = strings.Replace(mutated, "    types: [opened, synchronize, reopened, edited]\n", "", 1)
+							}
+							if _, err := readTriggers([]byte(mutated)); err != nil {
+								t.Fatalf("mutation must remain valid YAML: %v", err)
+							}
+							if err := checkTriggers([]byte(mutated), want); err == nil {
+								t.Fatal("trigger regression was accepted")
+							}
+						})
+					}
+					t.Run("reject broadened pushes", func(t *testing.T) {
+						lines := strings.Split(string(source), "\n")
+						for i, line := range lines {
+							if strings.HasPrefix(line, "    branches:") {
+								lines[i] = "    branches: ['**']"
+								break
+							}
+						}
+						mutated := strings.Join(lines, "\n")
+						if mutated == string(source) {
+							t.Fatal("mutation did not change push branches")
+						}
+						if err := checkTriggers([]byte(mutated), want); err == nil {
+							t.Fatal("push trigger regression was accepted")
+						}
+					})
 				})
 			}
-			t.Run("reject broadened pushes", func(t *testing.T) {
-				lines := strings.Split(string(source), "\n")
-				for i, line := range lines {
-					if strings.HasPrefix(line, "    branches:") {
-						lines[i] = "    branches: ['**']"
-						break
-					}
-				}
-				mutated := strings.Join(lines, "\n")
-				if mutated == string(source) {
-					t.Fatal("mutation did not change push branches")
-				}
-				if err := checkTriggers([]byte(mutated), want); err == nil {
-					t.Fatal("push trigger regression was accepted")
-				}
-			})
 		})
 	}
+}
+
+func checkSpecialWorkflowTriggers(t *testing.T, triggers workflowTriggers) {
+	t.Helper()
+	if !selects(triggers, "workflow_dispatch", "feature/frozen-source", "") {
+		t.Fatal("declared feature-only opt-in dispatch missing; default-branch activation is a separate prerequisite")
+	}
+
+	if !selects(triggers, "merge_group", "main", "checks_requested") || selects(triggers, "merge_group", "main", "destroyed") {
+		t.Fatal("merge queue groups must run the full suite on checks_requested only")
+	}
+}
+
+func workflowLineEndingCases(t *testing.T, source []byte) map[string]string {
+	t.Helper()
+	lf := strings.ReplaceAll(string(source), "\r\n", "\n")
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
+	if !strings.Contains(lf, "\n") || !strings.Contains(crlf, "\r\n") || lf == crlf {
+		t.Fatal("line-ending fixtures did not create distinct LF and CRLF inputs")
+	}
+	return map[string]string{"LF": lf, "CRLF": crlf}
 }

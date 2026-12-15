@@ -106,6 +106,15 @@ func checkGoReceiptStepInspection(run, label, unit string) error {
 	return nil
 }
 
+func checkGoPlanCall(condition, uses, tier string) error {
+	if condition != goCompletenessEvent+" && "+goValidationIf ||
+		uses != "./.github/workflows/pr-completeness-plan.yml" ||
+		tier != "${{ "+goFastTier+" && 'fast' || 'full' }}" {
+		return fmt.Errorf("pull requests must determine a source-bound plan")
+	}
+	return nil
+}
+
 func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 	var workflow, shards, remainingShards, windowsShards releaseWorkflow
 	for _, document := range []struct {
@@ -144,9 +153,8 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 			return fmt.Errorf("%s must capture receipts for pull requests", caller)
 		}
 	}
-	if jobs["pr-scope"].If != pr+" && "+goValidationIf || jobs["pr-scope"].Uses != "./.github/workflows/pr-completeness-plan.yml" ||
-		jobs["pr-scope"].With["tier"] != "${{ "+goFastTier+" && 'fast' || 'full' }}" {
-		return fmt.Errorf("pull requests must determine a source-bound plan")
+	if err := checkGoPlanCall(jobs["pr-scope"].If, jobs["pr-scope"].Uses, jobs["pr-scope"].With["tier"]); err != nil {
+		return err
 	}
 	plan := "${{ needs.pr-scope.outputs.plan_artifact }}"
 	callers := map[string]string{
