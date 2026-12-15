@@ -723,11 +723,11 @@ async function planRelease(github, context, proposal, enabled) {
       readinessFailed.add(item.number);
       if (!started) next = next.filter(l => l !== 'agent:ready');
     }
-    // Promotion waits for the recorded layer order; demotions and other label changes never wait on the comment.
+    // Only a new agent:ready waits for the recorded layer order; every other label change is applied first.
     const promotes = next.includes('agent:ready') && !labels(issue).includes('agent:ready');
-    if (!promotes) await setLabels(issue, next);
+    await setLabels(issue, promotes ? next.filter(label => label !== 'agent:ready') : next);
     if (item.size) await recordStackPlan(github, context, item.number, item.size);
-    if (promotes) await setLabels(issue, next);
+    if (promotes) await api.addLabels({ ...REPO, issue_number: item.number, labels: ['agent:ready'] });
   }
   for (const brief of plan.briefs) {
     const { data: issue } = await api.get({ ...REPO, issue_number: brief.number });

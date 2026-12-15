@@ -908,11 +908,14 @@ test('ready proposals are sized, and work over 400 lines is planned as one recor
   const control = fake({ issues: [issue(46, readyTags)], repoLabels: plannerLabels() });
   await assert.rejects(planRelease(control.github, run, fullPlan([ready({ lines: 550, layers: [layers[0],
     { title: 'Prompt\u2028## Injected heading', lines: 250 }] })].map(item => ({ ...item, number: 46 })), { releases }), true), /one-line title/);
-  const failing = fake({ issues: [issue(47, readyTags)], repoLabels: plannerLabels() });
+  const failing = fake({ issues: [issue(47, [...readyTags.filter(tag => tag !== 'priority:p1'), 'priority:p2', 'release:backlog'])],
+    repoLabels: plannerLabels() });
   failing.github.rest.issues.createComment = async () => { throw new Error('comment write failed'); };
-  await assert.rejects(planRelease(failing.github, run, fullPlan([{ ...ready({ lines: 550, layers }), number: 47 }], { releases }), true),
+  await assert.rejects(planRelease(failing.github, run, fullPlan([{ ...ready({ lines: 550, layers }), number: 47, priority: 'p1' }], { releases }), true),
     /comment write failed/);
   assert(!failing.issues[0].labels.some(label => label.name === 'agent:ready'), 'readiness waits for the recorded stack order');
+  assert.deepEqual(failing.issues[0].labels.map(label => label.name).filter(name => /^(release|priority):/.test(name)).sort(),
+    ['priority:p1', 'release:v0.42.7'], 'scope and priority changes do not wait for the stack comment');
   const demoted = fake({ issues: [issue(48, [...readyTags, 'agent:ready'])], repoLabels: plannerLabels() });
   demoted.github.rest.issues.createComment = async () => { throw new Error('comment write failed'); };
   await assert.rejects(planRelease(demoted.github, run, fullPlan([{ ...keep(48), readiness: 'not-ready', evidence: 'Regressed.',
