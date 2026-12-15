@@ -103,6 +103,34 @@ type strictGrader struct {
 	Parameters yaml.Node  `yaml:"config,omitempty"`
 }
 
+// ProcessConfig configures an out-of-process agent executor speaking JSON-RPC
+// 2.0 over newline-delimited stdio.
+type ProcessConfig struct {
+	Command      string            `yaml:"command" json:"command"`
+	Args         []string          `yaml:"args,omitempty" json:"args,omitempty"`
+	Env          map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	EnvAllowlist []string          `yaml:"env_allowlist,omitempty" json:"env_allowlist,omitempty"`
+}
+
+// Validate checks that ProcessConfig fields are well-formed.
+func (p *ProcessConfig) Validate() error {
+	if p == nil || strings.TrimSpace(p.Command) == "" {
+		return fmt.Errorf("executor process requires config.process.command")
+	}
+	for k := range p.Env {
+		if strings.TrimSpace(k) == "" || strings.ContainsAny(k, "=\x00") {
+			return fmt.Errorf("config.process.env contains invalid variable name %q", k)
+		}
+	}
+	for i, entry := range p.EnvAllowlist {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" || strings.ContainsAny(trimmed, "=\x00") {
+			return fmt.Errorf("config.process.env_allowlist[%d] must be a non-empty variable name or prefix without '='", i)
+		}
+	}
+	return nil
+}
+
 // Config controls execution behavior
 type Config struct {
 	TrialsPerTask int `yaml:"trials_per_task" json:"runs_per_test"`
@@ -112,20 +140,21 @@ type Config struct {
 	// never started the agent's first turn). It is much shorter than
 	// TimeoutSec, which must cover the slowest legitimate full turn. 0 (the
 	// default) disables the check. Per-task overrides live on TestCase.
-	FirstEventTimeoutSec     int           `yaml:"first_event_timeout_seconds,omitempty" json:"first_event_timeout_sec,omitempty"`
-	Concurrent               bool          `yaml:"parallel" json:"concurrent"`
-	Workers                  int           `yaml:"workers,omitempty" json:"workers,omitempty"`
-	StopOnError              bool          `yaml:"fail_fast,omitempty" json:"stop_on_error,omitempty"`
-	EngineType               string        `yaml:"executor" json:"engine_type"`
-	WorkspaceCapture         string        `yaml:"workspace_capture,omitempty" json:"workspace_capture,omitempty"`
-	WorkspaceCapturePrecheck bool          `yaml:"workspace_capture_precheck,omitempty" json:"workspace_capture_precheck,omitempty"`
-	ModelID                  string        `yaml:"model" json:"model_id"`
-	ReasoningEffort          string        `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
-	SkillPaths               []string      `yaml:"skill_directories,omitempty" json:"skill_paths,omitempty"`
-	AgentPaths               AgentPathList `yaml:"agent_directories,omitempty" json:"agent_paths,omitempty"`
-	InstructionFiles         []string      `yaml:"instruction_files,omitempty" json:"instruction_files,omitempty"`
-	InjectSkillBody          *bool         `yaml:"inject_skill_body,omitempty" json:"inject_skill_body,omitempty"`
-	TriggerSkillRouting      bool          `yaml:"trigger_skill_routing,omitempty" json:"trigger_skill_routing,omitempty"`
+	FirstEventTimeoutSec     int            `yaml:"first_event_timeout_seconds,omitempty" json:"first_event_timeout_sec,omitempty"`
+	Concurrent               bool           `yaml:"parallel" json:"concurrent"`
+	Workers                  int            `yaml:"workers,omitempty" json:"workers,omitempty"`
+	StopOnError              bool           `yaml:"fail_fast,omitempty" json:"stop_on_error,omitempty"`
+	EngineType               string         `yaml:"executor" json:"engine_type"`
+	Process                  *ProcessConfig `yaml:"process,omitempty" json:"process,omitempty"`
+	WorkspaceCapture         string         `yaml:"workspace_capture,omitempty" json:"workspace_capture,omitempty"`
+	WorkspaceCapturePrecheck bool           `yaml:"workspace_capture_precheck,omitempty" json:"workspace_capture_precheck,omitempty"`
+	ModelID                  string         `yaml:"model" json:"model_id"`
+	ReasoningEffort          string         `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
+	SkillPaths               []string       `yaml:"skill_directories,omitempty" json:"skill_paths,omitempty"`
+	AgentPaths               AgentPathList  `yaml:"agent_directories,omitempty" json:"agent_paths,omitempty"`
+	InstructionFiles         []string       `yaml:"instruction_files,omitempty" json:"instruction_files,omitempty"`
+	InjectSkillBody          *bool          `yaml:"inject_skill_body,omitempty" json:"inject_skill_body,omitempty"`
+	TriggerSkillRouting      bool           `yaml:"trigger_skill_routing,omitempty" json:"trigger_skill_routing,omitempty"`
 	// NativeUserInput gives the agent the SDK ask_user tool. Questions are
 	// answered by task user_input_responses first, then the task's adaptive
 	// responder. Scenario evals only, so older readers reject the field.
@@ -708,8 +737,8 @@ func (s *EvalSpec) Validate() error {
 	if !ValidReasoningEffort(s.Config.JudgeReasoningEffort) {
 		return fmt.Errorf("judge_reasoning_effort must be one of low, medium, high, xhigh, or max, got %q", s.Config.JudgeReasoningEffort)
 	}
-	if s.Config.EngineType != "copilot-sdk" && (s.Config.ReasoningEffort != "" || s.Config.JudgeReasoningEffort != "") {
-		return fmt.Errorf("reasoning_effort and judge_reasoning_effort require executor copilot-sdk")
+	if err := s.validateExecutorCapabilities(); err != nil {
+		return err
 	}
 	for _, g := range s.Graders {
 		if err := validateGraderReasoningEffort(g.Identifier, g.Parameters, s.Config.EngineType); err != nil {
@@ -727,9 +756,6 @@ func (s *EvalSpec) Validate() error {
 	if s.CommandMocks != nil {
 		if err := ValidateCommandMocksSchemaVersion(s.SchemaVersion); err != nil {
 			return err
-		}
-		if s.Config.EngineType != "copilot-sdk" {
-			return fmt.Errorf("command_mocks requires executor copilot-sdk")
 		}
 		if err := ValidateCommandMocks(s.CommandMocks); err != nil {
 			return err
@@ -771,6 +797,30 @@ func validateEvalRuntimeConfiguration(config Config) error {
 	return validateWorkspaceCaptureConfiguration(config)
 }
 
+func (s *EvalSpec) validateExecutorCapabilities() error {
+	caps := CapabilitiesForExecutor(s.Config.EngineType)
+	if s.Config.EngineType == "process" {
+		if err := s.Config.Process.Validate(); err != nil {
+			return err
+		}
+	} else if s.Config.Process != nil {
+		return fmt.Errorf("config.process requires executor process")
+	}
+	if !caps.ReasoningEffort && (s.Config.ReasoningEffort != "" || s.Config.JudgeReasoningEffort != "") {
+		return fmt.Errorf("reasoning_effort and judge_reasoning_effort require executor copilot-sdk or process")
+	}
+	if len(s.MCPMocks) > 0 && !caps.EvalMCPMocks {
+		return fmt.Errorf("mcp_mocks requires executor copilot-sdk")
+	}
+	if s.Config.EngineType == "process" && len(s.Config.ServerConfigs) > 0 {
+		return fmt.Errorf("mcp_servers requires executor copilot-sdk")
+	}
+	if s.CommandMocks != nil && !caps.CommandMocks {
+		return fmt.Errorf("command_mocks requires executor copilot-sdk")
+	}
+	return nil
+}
+
 // EffectiveAgentPaths applies a task-level override without collapsing an
 // explicitly empty list into inheritance from the eval-level configuration.
 func (s *EvalSpec) EffectiveAgentPaths(taskPaths *AgentPathList) []string {
@@ -793,17 +843,21 @@ func validateGraderReasoningEffort(name string, parameters GraderParameters, exe
 	if !ok {
 		return nil
 	}
+	caps := CapabilitiesForExecutor(executor)
 	if err := params.ValidateEvidenceContext(); err != nil {
 		return fmt.Errorf("prompt grader %q: %w", name, err)
 	}
-	if params.EvidenceContext != nil && executor != "copilot-sdk" {
-		return fmt.Errorf("prompt grader %q: evidence_context requires executor copilot-sdk", name)
+	if params.EvidenceContext != nil && !caps.EvidenceContext {
+		return fmt.Errorf("prompt grader %q: evidence_context requires executor copilot-sdk or process", name)
+	}
+	if params.ContinueSession && !caps.ContinueSessionGrading {
+		return fmt.Errorf("prompt grader %q: continue_session is not supported by executor %s", name, executor)
 	}
 	if !ValidReasoningEffort(params.ReasoningEffort) {
 		return fmt.Errorf("prompt grader %q: reasoning_effort must be one of low, medium, high, xhigh, or max, got %q", name, params.ReasoningEffort)
 	}
-	if executor != "copilot-sdk" && params.ReasoningEffort != "" {
-		return fmt.Errorf("prompt grader %q: reasoning_effort requires executor copilot-sdk", name)
+	if !caps.ReasoningEffort && params.ReasoningEffort != "" {
+		return fmt.Errorf("prompt grader %q: reasoning_effort requires executor copilot-sdk or process", name)
 	}
 	return nil
 }

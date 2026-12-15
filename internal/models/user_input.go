@@ -162,8 +162,8 @@ func (c Config) ValidateNativeUserInput(schemaVersion string) error {
 	if schemaVersion != ScenarioSchemaVersion {
 		return fmt.Errorf("native_user_input requires a scenario eval with schemaVersion %s", ScenarioSchemaVersion)
 	}
-	if c.EngineType != "copilot-sdk" {
-		return fmt.Errorf("native_user_input requires executor copilot-sdk")
+	if !CapabilitiesForExecutor(c.EngineType).NativeUserInput {
+		return fmt.Errorf("native_user_input requires executor copilot-sdk or process")
 	}
 	return nil
 }

@@ -457,7 +457,8 @@ config:
 | `reasoning_effort`  | string    | model default     | Copilot SDK task/responder effort: `low`, `medium`, `high`, `xhigh`, or `max` |
 | `judge_model`       | string    | (same as `model`) | Model for `prompt`-type graders (LLM-as-judge)              |
 | `judge_reasoning_effort` | string | judge default | Copilot SDK default effort for `prompt` graders, including `continue_session` graders; the grader can override it |
-| `executor`          | string    | `copilot-sdk`     | Executor: `mock` (harness only), `copilot-sdk` (native agent) or `harbor` (optional container/cloud batch; see Harbor execution above) |
+| `executor`          | string    | `copilot-sdk`     | Executor: `mock` (harness only), `copilot-sdk` (native agent), `process` (out-of-process JSON-RPC 2.0 stdio adapter; requires `config.process`), or `harbor` (optional container/cloud batch; see Harbor execution above) |
+| `process`           | object    | —                 | Required when `executor: process`. Subprocess settings: `command` (required), `args`, `env_allowlist` (exact or `PREFIX_*` host vars forwarded beyond the minimal OS baseline), and explicit `env` overrides. Unsupported with `continue_session: true`, `mcp_mocks`, `mcp_servers`, `command_mocks`, and `workspace_capture_precheck: true`. |
 | `max_attempts`      | int       | 0                 | Maximum retry attempts per task on failure (0 = no retries) |
 | `group_by`          | string    | —                 | Group results by `model` or each task's complete ordered `tags` set; commas/backslashes are escaped and an empty tag is shown as `\0` |
 | `fail_fast`         | bool      | false             | Stop the entire run on first task failure                   |

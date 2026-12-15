@@ -438,13 +438,14 @@ func (v *ValidatorInline) Validate() error {
 
 // ValidateForExecutor checks judge settings against the enclosing eval's executor.
 func (tc *TestCase) ValidateForExecutor(executor string) error {
-	if tc.CommandMocks != nil && executor != "copilot-sdk" {
+	caps := CapabilitiesForExecutor(executor)
+	if tc.CommandMocks != nil && !caps.CommandMocks {
 		return fmt.Errorf("test case %q: command_mocks requires executor copilot-sdk", tc.TestID)
 	}
-	if tc.UserInputResponses != nil && executor != "copilot-sdk" {
-		return fmt.Errorf("test case %q: user_input_responses requires executor copilot-sdk", tc.TestID)
+	if tc.UserInputResponses != nil && !caps.NativeUserInput {
+		return fmt.Errorf("test case %q: user_input_responses requires executor copilot-sdk or process", tc.TestID)
 	}
-	if len(tc.MCPMocks) > 0 && executor != "copilot-sdk" {
+	if len(tc.MCPMocks) > 0 && !caps.TaskMCPMocks {
 		return fmt.Errorf("test case %q: mcp_mocks requires executor copilot-sdk", tc.TestID)
 	}
 	for _, v := range tc.Validators {

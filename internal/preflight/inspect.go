@@ -335,6 +335,11 @@ func inspectCapabilities(r *Report, spec *models.EvalSpec) {
 			"Verify runtime readiness explicitly outside preflight; do not treat a success message as external-state evidence.")
 	case "mock":
 		meaning = "Deterministic harness only; not evidence of agent quality or live side effects."
+	case "process":
+		meaning = "External out-of-process executor over JSON-RPC stdio; runtime availability is not verified offline."
+		r.add("runtime.availability", Unresolved, r.Source, "", "",
+			"External process command, authentication, permissions, and live resulting state are not checked offline.",
+			"Verify the configured process command and its credentials explicitly before running.")
 	case "harbor":
 		meaning = "Static implementation supports Harbor batch execution; provider isolation and runtime availability are not verified."
 		r.add("runtime.availability", Unresolved, r.Source, "", "",
@@ -346,15 +351,23 @@ func inspectCapabilities(r *Report, spec *models.EvalSpec) {
 		r.add("runtime.executor", Unsupported, r.Source, "", "", meaning, "Select an implemented executor or a reader that explicitly supports this backend.")
 	}
 	r.Capabilities = append(r.Capabilities, Capability{Name: "task_execution", State: state, Meaning: meaning})
-	for _, name := range []string{"mcp_servers", "command_mocks", "runtime_tool_boundary"} {
+	caps := models.CapabilitiesForExecutor(spec.Config.EngineType)
+	for _, entry := range []struct {
+		name      string
+		supported bool
+	}{
+		{"mcp_servers", caps.MCPServers},
+		{"command_mocks", caps.CommandMocks},
+		{"runtime_tool_boundary", caps.RuntimeToolBoundary},
+	} {
 		support := Unsupported
-		if spec.Config.EngineType == "copilot-sdk" {
+		if entry.supported {
 			support = Verified
 		}
-		r.Capabilities = append(r.Capabilities, Capability{Name: name, State: support,
+		r.Capabilities = append(r.Capabilities, Capability{Name: entry.name, State: support,
 			Meaning: "Static capability only; not proof of configuration enforcement or task success."})
 	}
-	if spec.Config.EngineType != "copilot-sdk" && (len(spec.MCPMocks) > 0 || len(spec.Config.ServerConfigs) > 0) {
+	if !caps.MCPServers && (len(spec.MCPMocks) > 0 || len(spec.Config.ServerConfigs) > 0) {
 		r.add("runtime.mcp", Unsupported, r.Source, "", "", "Configured MCP dependencies require an executor with MCP support.", "Use copilot-sdk for MCP execution.")
 	}
 	if len(spec.Hooks.BeforeRun)+len(spec.Hooks.AfterRun)+len(spec.Hooks.BeforeTask)+len(spec.Hooks.AfterTask) > 0 {

@@ -2779,7 +2779,7 @@
     {
       "file": "internal/models/spec.go",
       "function": "(*EvalSpec).Validate",
-      "complexity": 31
+      "complexity": 28
     },
     {
       "file": "internal/models/spec.go",

@@ -59,6 +59,7 @@ type EvalRunner struct {
 	requestFiles     RequestFiles
 	requestInputs    RequestInputs
 	engine           execution.AgentEngine
+	helperEngine     execution.AgentEngine
 	evidenceExecutor graders.Executor
 	verbose          bool
 	controlledOutput func(string)
@@ -326,6 +327,15 @@ func WithPartialOutcomeWriter(write func(*models.EvaluationOutcome) error) Runne
 	}
 }
 
+// WithHelperEngine provides an alternate AgentEngine for Waza-side LLM roles
+// (adaptive responder and independent prompt graders) when the primary actor
+// engine is an external process.
+func WithHelperEngine(engine execution.AgentEngine) RunnerOption {
+	return func(r *EvalRunner) {
+		r.helperEngine = engine
+	}
+}
+
 // NewEvalRunner creates a new test runner. The caller owns the engine and is responsible for initializing and shutting it down as needed.
 func NewEvalRunner(cfg *config.EvalConfig, engine execution.AgentEngine, opts ...RunnerOption) *EvalRunner {
 	r := &EvalRunner{
@@ -336,11 +346,17 @@ func NewEvalRunner(cfg *config.EvalConfig, engine execution.AgentEngine, opts ..
 		failureHandler: failures.NewHandler(),
 		now:            time.Now,
 	}
-	r.newClassifier = func(cfg models.ResponderConfig, defaultModel string) responderClassifier {
-		return responder.NewWithReasoningEffort(r.engine, cfg, defaultModel, r.cfg.Spec().Config.ReasoningEffort)
-	}
 	for _, o := range opts {
 		o(r)
+	}
+	if r.newClassifier == nil {
+		classifierEngine := r.engine
+		if r.helperEngine != nil {
+			classifierEngine = r.helperEngine
+		}
+		r.newClassifier = func(cfg models.ResponderConfig, defaultModel string) responderClassifier {
+			return responder.NewWithReasoningEffort(classifierEngine, cfg, defaultModel, r.cfg.Spec().Config.ReasoningEffort)
+		}
 	}
 	return r
 }
@@ -1959,7 +1975,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			Run: &models.RunResult{RunNumber: runNum, Attempts: attempt}})
 		mode := "unknown"
 		switch r.engine.(type) {
-		case *execution.CopilotEngine:
+		case *execution.CopilotEngine, *execution.ProcessEngine:
 			mode = "live"
 		case *execution.MockEngine:
 			mode = "mock"
@@ -2284,7 +2300,7 @@ func (r *EvalRunner) captureSnapshot(tc *models.TestCase, req *execution.Executi
 	switch r.engine.(type) {
 	case *execution.MockEngine:
 		in.ExecutionMode = "mock"
-	case *execution.CopilotEngine:
+	case *execution.CopilotEngine, *execution.ProcessEngine:
 		in.ExecutionMode = "live"
 	default:
 		in.ExecutionMode = "unknown"
@@ -3342,6 +3358,11 @@ func (r *EvalRunner) buildGraderContext(tc *models.TestCase, resp *execution.Exe
 
 	sessionDigest := r.buildSessionDigest(resp)
 
+	graderExecutor := r.engine
+	if r.helperEngine != nil {
+		graderExecutor = r.helperEngine
+	}
+
 	return &graders.Context{
 		TestCase:           tc,
 		Transcript:         transcriptEntries,
@@ -3359,7 +3380,7 @@ func (r *EvalRunner) buildGraderContext(tc *models.TestCase, resp *execution.Exe
 		HostLifecycle:      buildHostLifecycle(sdkEvents),
 		CommandInvocations: resp.CommandInvocations,
 		UserInputRequests:  resp.UserInputRequests,
-		Executor:           r.engine,
+		Executor:           graderExecutor,
 		JudgeModelFallback: r.cfg.Spec().Config.ModelID,
 		RecordUsage: func(digest models.SessionDigest) {
 			resp.GraderSessions = append(resp.GraderSessions, digest)

@@ -1232,6 +1232,8 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		orchestration.WithTagFilters(tagFilters...),
 		orchestration.WithSupplementalEvalMCP(usesEvalMCP),
 	}
+	finishHelper := attachProcessHelperEngine(ctx, spec, &runnerOpts)
+	defer finishHelper(nil)
 	if partialPath != "" {
 		runnerOpts = append(runnerOpts, orchestration.WithPartialOutcomeWriter(func(outcome *models.EvaluationOutcome) error {
 			return savePartialOutcome(outcome, partialPath)
@@ -1473,6 +1475,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		outcome.EvaluationUsage.Sessions = append(outcome.EvaluationUsage.Sessions, supplementalUsage.Snapshot().Sessions...)
 	}
 	execution.UpdateOutcomeUsage(outcome, engine)
+	finishHelper(outcome)
 
 	return finishRunOutcome(cmd, spec, outcome, runnerOperationalCause(runner))
 }

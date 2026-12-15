@@ -1,0 +1,171 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/models"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRunProcessCLIHelperProcess(t *testing.T) {
+	if os.Getenv("WAZA_TEST_CLI_PROCESS_HELPER") != "1" {
+		return
+	}
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	enc := json.NewEncoder(os.Stdout)
+
+	for scanner.Scan() {
+		var req struct {
+			ID     int64           `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
+			os.Exit(2)
+		}
+		switch req.Method {
+		case "initialize":
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result":  map[string]any{"protocolVersion": "0.1", "name": "cli-helper"},
+			})
+		case "execute":
+			var params struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(req.Params, &params)
+			finalOut := "handled: " + params.Message
+			if params.Message == "ask-env" {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      77,
+					"method":  "user_input",
+					"params": map[string]any{
+						"question":      "Target environment?",
+						"choices":       []string{"staging", "prod"},
+						"allowFreeform": false,
+						"sessionId":     "cli-sess-1",
+					},
+				})
+				if !scanner.Scan() {
+					os.Exit(3)
+				}
+				var reply struct {
+					Result struct {
+						Answer string `json:"answer"`
+					} `json:"result"`
+				}
+				_ = json.Unmarshal(scanner.Bytes(), &reply)
+				finalOut = "deployed:" + reply.Result.Answer
+			}
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"sessionId":      "cli-sess-1",
+					"finalOutput":    finalOut,
+					"modelId":        "external-model",
+					"success":        true,
+					"workspaceFiles": map[string]string{"report.txt": finalOut},
+				},
+			})
+		case "shutdown":
+			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}})
+			os.Exit(0)
+		}
+	}
+	os.Exit(0)
+}
+
+func TestRunCommand_ProcessExecutorEndToEndWithBidirectionalUserInput(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+
+	// Prove deterministic-only + scripted-user-input process runs never touch Copilot SDK.
+	prevClientFn := newCopilotClientFn
+	t.Cleanup(func() { newCopilotClientFn = prevClientFn })
+	newCopilotClientFn = func(*copilot.ClientOptions) execution.CopilotClient {
+		t.Fatal("Copilot SDK helper must not initialize when no LLM responder/grader runs")
+		return nil
+	}
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tasks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "fixtures"), 0o755))
+
+	specYAML := fmt.Sprintf(`schemaVersion: "2.0"
+name: process-cli-e2e
+scenario: interactive-deploy
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  executor: process
+  model: external-model
+  native_user_input: true
+  process:
+    command: %q
+    args: ["-test.run=^TestRunProcessCLIHelperProcess$"]
+    env:
+      WAZA_TEST_CLI_PROCESS_HELPER: "1"
+graders:
+  - name: deployed
+    type: text
+    config:
+      contains: ["deployed:staging"]
+  - name: report_file
+    type: file
+    config:
+      must_exist: ["report.txt"]
+metrics:
+  - name: accuracy
+    weight: 1.0
+    threshold: 1.0
+tasks:
+  - tasks/*.yaml
+`, os.Args[0])
+
+	taskYAML := `id: deploy-staging
+name: Deploy Staging
+inputs:
+  prompt: ask-env
+user_input_responses:
+  - question: "Target environment\\?"
+    answer: staging
+`
+	specPath := filepath.Join(dir, "eval.yaml")
+	outPath := filepath.Join(dir, "results.json")
+	require.NoError(t, os.WriteFile(specPath, []byte(specYAML), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "deploy.yaml"), []byte(taskYAML), 0o600))
+
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{specPath, "--output", outPath})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	require.NoError(t, cmd.Execute())
+
+	raw, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+	var outcome models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(raw, &outcome))
+	require.Equal(t, "process", outcome.Setup.EngineType)
+	require.Equal(t, 1, outcome.Digest.Succeeded)
+	require.Len(t, outcome.TestOutcomes, 1)
+	require.Len(t, outcome.TestOutcomes[0].Runs, 1)
+	run := outcome.TestOutcomes[0].Runs[0]
+	require.Equal(t, models.StatusPassed, run.Status)
+	require.NotNil(t, run.UserInputRequests)
+	require.Len(t, *run.UserInputRequests, 1)
+	require.Equal(t, "Target environment?", (*run.UserInputRequests)[0].Question)
+	require.Equal(t, "staging", *(*run.UserInputRequests)[0].Answer)
+}
