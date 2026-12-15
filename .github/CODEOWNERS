@@ -1,2 +1,7 @@
-# Default owner for everything in the repo
-* @spboyer
+# Code-owner review is required only for paths that define CI privileges,
+# including the independent-review approver, so they need a human code owner.
+# Other paths have no owner, so the independent cross-family approval can count.
+# Keep the default owner off: see docs/CI-CD-GUIDE.md#workflow-changes-need-a-code-owner.
+/.github/workflows/ @spboyer
+/.github/actions/ @spboyer
+/.github/CODEOWNERS @spboyer
