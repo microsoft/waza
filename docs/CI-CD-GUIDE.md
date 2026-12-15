@@ -453,7 +453,10 @@ passing is reported as awaiting review; a change request is idle on the author
 only while it targets the current head, since a push hands the PR back to the
 reviewer; idle `squad/` branches are listed but idle `copilot/`
 task branches are only counted; and the agent must call the publish job. A
-skipped or failed publish job is itself reported by the next watchdog run.
+skipped or failed publish job is itself reported by the next watchdog run, but a
+digest step that fails the same way on every run (for example a new invalid cron
+or an exceeded cap) is visible only as failed workflow runs, because gh-aw failure
+issues are disabled.
 The flake ledger proposed as C6 is left to CI Doctor's per-failure
 `workflow_run` reports (#1331), so no separate flake workflow is added. Until
 CI Doctor is deployed, that coverage does not exist.
