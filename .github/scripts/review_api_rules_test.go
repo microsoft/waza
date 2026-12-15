@@ -17,6 +17,8 @@ var (
 	comparison                = regexp.MustCompile("((?:[\\w$?.]|\\[\\s*['\"`][^'\"`\\]]*['\"`]\\s*\\])+(?:\\(\\))?|['\"`][^'\"`]*['\"`])\\s*[!=]=?=\\s*((?:[\\w$?.]|\\[\\s*['\"`][^'\"`\\]]*['\"`]\\s*\\])+(?:\\(\\))?|['\"`][^'\"`]*['\"`])")
 	repositoryOperand         = regexp.MustCompile(`\b(?:full_name|nameWithOwner)\b`)
 	computedRepositoryOperand = regexp.MustCompile(`\[\s*['"\x60](?:full_name|nameWithOwner)['"\x60]\s*\]`)
+	nonIdentityOperand        = regexp.MustCompile(`^(?:null|\d+)$|\.length$`)
+	typeofPrefix              = regexp.MustCompile(`\btypeof\s*$`)
 	lowercaseRepository       = regexp.MustCompile("^['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]$")
 	repositoryConstant        = regexp.MustCompile("(?m)\\bconst\\s+([A-Z][A-Z0-9_]*)\\s*=\\s*['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]\\s*;?\\s*$")
 	callbackStart             = regexp.MustCompile(`^\s*(?:async\s+)?(?:(function\b|[A-Za-z_$][\w$]*\s*=>)|\()`)
@@ -134,6 +136,7 @@ func repositoryComparisons(source string) []int {
 			constants[name] = soleBinding(code, name)
 		}
 	}
+	globalUndefined := bindings(code, "undefined", 0)
 	lowercaseLiteral := func(operand string) bool {
 		return lowercaseRepository.MatchString(operand) || constants[operand]
 	}
@@ -146,7 +149,7 @@ func repositoryComparisons(source string) []int {
 		if !repositoryAccess(code[match[2]:match[3]], left) && !repositoryAccess(code[match[4]:match[5]], right) {
 			continue
 		}
-		if lowercaseLiteral(left) || lowercaseLiteral(right) {
+		if lowercaseLiteral(left) || lowercaseLiteral(right) || presenceCheck(code[:match[0]], left, right, globalUndefined) {
 			continue
 		}
 		if !strings.HasSuffix(left, ".toLowerCase()") || !strings.HasSuffix(right, ".toLowerCase()") {
@@ -156,15 +159,34 @@ func repositoryComparisons(source string) []int {
 	return offsets
 }
 
+// presenceCheck reports a presence, type or length guard rather than an
+// identity comparison: an operand that is null, a number, a .length read or
+// the unshadowed undefined, or a left operand preceded by typeof in code.
+func presenceCheck(code, left, right string, globalUndefined bool) bool {
+	absent := func(operand string) bool {
+		return nonIdentityOperand.MatchString(operand) || globalUndefined && operand == "undefined"
+	}
+	return absent(left) || absent(right) || typeofPrefix.MatchString(code)
+}
+
 // soleBinding reports whether code binds name exactly once with const, let or
 // var and never as a parameter, destructured name or catch binding, so a
 // shadowing binding cannot inherit the constant's lowercase exemption.
 func soleBinding(code, name string) bool {
+	return bindings(code, name, 1)
+}
+
+// bindings reports whether code declares name with const, let or var exactly
+// declarations times, assigns it no more often, and binds it nowhere else: not as a function, class,
+// catch, arrow or other parameter, import, or destructured name.
+func bindings(code, name string, declarations int) bool {
 	quoted := regexp.QuoteMeta(name)
 	declared := regexp.MustCompile(`\b(?:const|let|var)\s+` + quoted + `\b`)
-	shadowed := regexp.MustCompile(`\b(?:function\*?|class)\s+` + quoted + `\b|\bcatch\s*\(\s*` + quoted + `\b|\b` + quoted + `\s*=>`)
+	shadowed := regexp.MustCompile(`\b(?:function\*?|class|import|as)\s+` + quoted + `\b|\bimport\s*(?:[\w$]+\s*,\s*)?\{(?:[^}]*[,\s])?` + quoted + `\s*[,}]|\bcatch\s*\(\s*` + quoted + `\b|\b` + quoted + `\s*=>`)
 	parameter := regexp.MustCompile(`(?:[(,{\[:]|\.\.\.)\s*` + quoted + `\s*(?:[,)}\]]|=[^=>]|$)`)
-	if len(declared.FindAllStringIndex(code, -1)) != 1 || shadowed.MatchString(code) {
+	// Assignments also catch later declarators such as const a = 0, name = x.
+	assigned := regexp.MustCompile(`(?:^|[^\w$.])` + quoted + `\s*=[^=>]`)
+	if len(declared.FindAllStringIndex(code, -1)) != declarations || len(assigned.FindAllStringIndex(code, -1)) > declarations || shadowed.MatchString(code) {
 		return false
 	}
 	word := regexp.MustCompile(`\b` + quoted + `\b`)
@@ -318,6 +340,21 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		{repositoryNameFinding, "// if (repo.full_name !== opts.repo) throw error;", false},
 		{repositoryNameFinding, "if (repo.full_name !== opts.repo) throw error;", true},
 		{repositoryNameFinding, "if (key === 'full_name') return;", false},
+		{repositoryNameFinding, "if (repo.full_name == null) return;", false},
+		{repositoryNameFinding, "if (repo.full_name !== undefined) use(repo);", false},
+		{repositoryNameFinding, "if (typeof repo.full_name !== 'string') throw error;", false},
+		{repositoryNameFinding, "if (repo.full_name.length === 0) throw error;", false},
+		{repositoryNameFinding, "if (repo.full_name !== nullRepo) throw error;", true},
+		{repositoryNameFinding, "function matches(repo, undefined) {\n  return repo.full_name !== undefined;\n}", true},
+		{repositoryNameFinding, "function matches(repo, expected) {\n  const unused = 0, undefined = expected;\n  return repo.full_name === undefined;\n}", true},
+		{repositoryNameFinding, "import { expected as undefined } from './config.mjs';\nif (repo.full_name !== undefined) throw error;", true},
+		{repositoryNameFinding, "import { undefined } from './config.mjs';\nif (repo.full_name !== undefined) throw error;", true},
+		{repositoryNameFinding, "import def, {other,undefined} from './config.mjs';\nif (repo.full_name !== undefined) throw error;", true},
+		{repositoryNameFinding, "import { undefined as expected } from './config.mjs';\nif (repo.full_name !== undefined) throw error;", false},
+		{repositoryNameFinding, "import undefined from './config.mjs';\nif (repo.full_name !== undefined) throw error;", true},
+		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nfunction f() { let other = 0, REPOSITORY = opts.repo; return repo.full_name === REPOSITORY; }", true},
+		{repositoryNameFinding, "return (\n  // Compare names, not typeof\n  repo.full_name === expected\n);", true},
+		{repositoryNameFinding, "if (repo.full_name !== opts.length) throw error;", false},
 		{repositoryNameFinding, "if (key === \"nameWithOwner\") return;", false},
 		{repositoryNameFinding, "if (key === `full_name`) return;", false},
 		{repositoryNameFinding, "if (repo['full_name'] !== opts.repo) throw error;", true},
