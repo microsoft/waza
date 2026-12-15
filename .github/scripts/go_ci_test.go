@@ -939,10 +939,12 @@ func checkOrdinaryRuntimeMarker(t *testing.T, command string, shellArguments []s
 	return nil
 }
 
-// duplicatesShardedExecution reports broad Go execution in a go-ci build job.
+// duplicatesShardedExecution reports broad Go execution in a go-ci build job:
+// the capture caller, the old step, or any whole-module `go test ./...`.
 func duplicatesShardedExecution(steps []ordinaryExecutionStep) bool {
 	return slices.ContainsFunc(steps, func(step ordinaryExecutionStep) bool {
-		return step.Name == "Execute Tests" || strings.Contains(step.Run, "ci_go_test_capture.sh")
+		return step.Name == "Execute Tests" || strings.Contains(step.Run, "ci_go_test_capture.sh") ||
+			(strings.Contains(step.Run, "go test") && strings.Contains(step.Run, " ./..."))
 	})
 }
 func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName string, packages []string) error {
@@ -1148,6 +1150,7 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 			} else {
 				mutations = append(mutations,
 					[2]string{"      - name: Integration Test\n        id: integration\n        run:", "      - name: Execute Tests\n        run: bash .github/scripts/ci_go_test_capture.sh all coverage.txt\n      - name: Integration Test\n        id: integration\n        run:"},
+					[2]string{"      - name: Integration Test\n        id: integration\n        run:", "      - name: Run everything\n        run: go test -race -count=1 ./...\n      - name: Integration Test\n        id: integration\n        run:"},
 					[2]string{"      - name: Integration Test\n        id: integration\n        run:", "      - name: Integration Test\n        id: integration\n        if: matrix.os == 'ubuntu-latest'\n        run:"},
 					[2]string{"BINARY_NAME=waza.exe", "BINARY_NAME=waza"},
 				)

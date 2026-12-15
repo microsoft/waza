@@ -202,7 +202,7 @@ Nine shards now keep the planned maximum near 700 seconds without raising the
 deadline or dropping tests. Add shards rather than relaxing the deadline when
 measured totals grow again.
 The planner places whole top-level tests, so a single long test bounds every
-shard. Keep each native top-level test well under a fifth of the total; split
+shard. Keep each native top-level test well under a ninth of the total; split
 long table-driven tests into independently measured top-level groups of complete
 cases (as the frozen 15c parity, observed-failure, and public-payload tests are)
 rather than relying on subtests. Preserve every case once when regrouping.
@@ -225,11 +225,12 @@ executes the broad Go suite any more, so each test runs once per platform. The
 planner (`go_remaining_shard_plan.py --profile linux|windows`) uses race/atomic
 elapsed times recorded in `.github/scripts/go_remaining_package_durations.tsv`
 and `.github/scripts/go_windows_package_durations.tsv`; an unmeasured package
-or test receives the median measured cost. Shards 0 and 1 split `cmd/waza`,
-which alone took about 1,100 seconds, by top-level test: shard 0 runs the heavy
-tests selected with an anchored `-run` pattern and shard 1 runs every other
-test with the same pattern as `-skip`, so the two pieces are disjoint and
-exhaustive by construction. Shards 2 and 3 run whole packages. Each worker
+receives the median measured package cost. Shards 0 and 1 split `cmd/waza`,
+which alone took about 1,100 seconds, by top-level test: shard 0 runs the
+measured heavy tests named in an anchored `-run` pattern and shard 1 runs every
+other test with the same pattern as `-skip`, so the two pieces are disjoint and
+exhaustive by construction. An unmeasured or newly added `cmd/waza` test always
+lands in the `-skip` complement until its duration is recorded. Shards 2 and 3 run whole packages. Each worker
 discovers only its own packages, executes its assignment with `-p=4`,
 `-race`, `-covermode=atomic`, and the 30-minute deadline, and retains its
 coverage, execution receipt, and shard-bound timing observation. The collector
