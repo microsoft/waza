@@ -1001,6 +1001,17 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   assert(!deferredIssue.labels.some(label => label.name === 'agent:ready'), 'unsplittable gating issue is not auto-ready');
   assert.match(deferredGating.writes.find(([verb, data]) => verb === 'comment' && data.issue_number === 1267)[1].body,
     /Stack plan superseded.*about 4000 changed lines/);
+  const commentWrites = () => deferredGating.writes.filter(([verb, data]) =>
+    /comment/.test(verb) && data.body?.includes('waza-stack-plan:v1'));
+  await planRelease(deferredGating.github, run, fullPlan([], { keep: [1267, 1270, 1300],
+    releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  assert(!deferredIssue.labels.some(label => label.name === 'agent:ready'), 'bot-owned deferral survives an unchanged sweep');
+  assert.equal(commentWrites().length, 1, 'unchanged deferral comment is not rewritten');
+  await planRelease(deferredGating.github, run, fullPlan([{ ...keep(1267), size: { lines: 350 } }],
+    { keep: [1270, 1300], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+  assert(deferredIssue.labels.some(label => label.name === 'agent:ready'), 'a valid replacement size clears the deferral');
+  assert.equal(commentWrites().length, 2, 'replacement rewrites the bot comment');
+  assert.match(commentWrites().at(-1)[1].body, /within the 400-line default PR size/);
   const startedGating = setup();
   const started = startedGating.issues.find(i => i.number === 1267);
   started.assignees = [{ login: 'linus' }];

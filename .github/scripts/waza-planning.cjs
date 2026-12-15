@@ -16,6 +16,7 @@ const GATING_MARKER = /gh-aw-workflow-id:\s*([a-z0-9][a-z0-9-]*)/gi;
 const PR_SIZE_LIMIT = 400;
 const MAX_STACK_LAYERS = 8;
 const STACK_PLAN = '<!-- waza-stack-plan:v1 -->';
+const STACK_DEFERRED = '<!-- waza-stack-deferred:v1 -->';
 
 // Review workflows that skip while an issue carrying their marker is open, read from their skip-if-match.
 function gatingWorkflowIds(dir = require('node:path').join(__dirname, '..', 'workflows')) {
@@ -467,7 +468,7 @@ function unreleasedScope(issue, releases) {
 function stackPlanBody(number, size) {
   if (size.deferred) {
     return `**Stack plan superseded** for #${number}: about ${size.lines} changed lines. The issue is not ready; ` +
-      `split its scope into independently reviewable work before planning PR layers.\n\n${STACK_PLAN}`;
+      `split its scope into independently reviewable work before planning PR layers.\n\n${STACK_PLAN}\n${STACK_DEFERRED}`;
   }
   if (!size.layers) {
     return `**Stack plan superseded** for #${number}: now about ${size.lines} changed lines, within the ${PR_SIZE_LIMIT}-line default PR size, ` +
@@ -549,6 +550,7 @@ async function planRelease(github, context, proposal, enabled) {
     .filter(title => VERSION.test(title) && !published.has(title)).sort(versionOrder)[0] ?? null;
   // Issues whose gating schedule is enforced here; readiness is derived from this set, never from proposal fields.
   const enforced = new Set();
+  const deferredGating = new Set();
   for (const item of plan.issues) {
     const workflow = gating.get(item.number);
     if (!workflow) continue;
@@ -568,9 +570,13 @@ async function planRelease(github, context, proposal, enabled) {
     item.release = earliest;
     proposedRelease.set(item.number, earliest);
     if (!['p0', 'p1'].includes(item.priority ?? priority)) item.priority = 'p1';
-    Object.assign(item, { readiness: item.size?.deferred ? 'not-ready' : 'ready', verified: true, dependencies: item.dependencies ?? [],
+    const recorded = item.size === undefined && (await commentsFor(github, item.number))
+      .filter(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN)).at(-1);
+    const deferred = item.size?.deferred || recorded?.body?.includes(STACK_DEFERRED);
+    if (deferred) deferredGating.add(item.number);
+    Object.assign(item, { readiness: deferred ? 'not-ready' : 'ready', verified: true, dependencies: item.dependencies ?? [],
       evidence: item.evidence ?? `Workflow gating issue: blocks ${workflow} while open.` });
-    if (!item.size?.deferred) enforced.add(item.number);
+    if (!deferred) enforced.add(item.number);
   }
   // Checked after gating assignment, so a focused pass may plan the gating issue's automatic destination.
   if (focus && plan.releases.some(({ version }) => byIssue.get(focus)?.milestone?.title !== version &&
@@ -731,7 +737,7 @@ async function planRelease(github, context, proposal, enabled) {
     if (ready) next.push('agent:ready');
     else if (item.readiness !== 'keep' || changedScope.has(version) || !prerequisites) {
       readinessFailed.add(item.number);
-      if (!started || item.size?.deferred) next = next.filter(l => l !== 'agent:ready');
+      if (!started || item.size?.deferred || deferredGating.has(item.number)) next = next.filter(l => l !== 'agent:ready');
     }
     // Only a new agent:ready waits for the recorded layer order; every other label change is applied first.
     const promotes = next.includes('agent:ready') && !labels(issue).includes('agent:ready');

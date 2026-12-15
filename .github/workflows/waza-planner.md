@@ -203,7 +203,9 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    propose `not-ready` with `size: {"lines": N, "deferred": true}` and say
    in `evidence` that the issue must be split. This also applies to a
    workflow gating issue: it is scheduled, but not marked `agent:ready`
-   until its scope is split. The `size:large` PR marker is for an explicitly
+   until its scope is split. The bot-owned deferral remains effective on
+   subsequent `keep` sweeps; replace it with a new valid `size` estimate
+   when scope is ready again. The `size:large` PR marker is for an explicitly
    justified PR exception, not for admitting unsplittable planner work.
 4. Propose `release:ready` on a release tracker only when its milestone has
    implementation issues, all are ready, and scope was unchanged. Any open
