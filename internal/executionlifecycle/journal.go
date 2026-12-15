@@ -246,7 +246,7 @@ func Read(ctx context.Context, store *artifactmanifest.Diagnostics, scope artifa
 		}
 		event, err := ParseEvent(record.Payload)
 		if err != nil || !admissible(seen, *event) {
-			return &Observed{Events: []Event{}, Invalid: true}, nil
+			return &Observed{Events: []Event{}, Invalid: true}, nil //nolint:nilerr // an unparsable event marks the journal invalid instead of failing
 		}
 		seen[event.Event] = true
 		observed.Events = append(observed.Events, *event)

@@ -209,7 +209,7 @@ func testRunnerTerminalLateOutputFailure(t *testing.T, protocol int) {
 		defer func() { finished <- output }()
 		mux.ServeHTTP(output, r)
 	}), protocol)
-	response, err := server.Client().Post(server.URL+"/api/v1/runner/run", "application/json", bytes.NewReader(request))
+	response, err := server.Client().Post(server.URL+"/api/v1/runner/run", "application/json", bytes.NewReader(request)) //nolint:bodyclose // the request must fail with a nil response
 	require.Error(t, err, "an unbounded transport must not receive an implicit or explicit success")
 	require.Nil(t, response)
 	output := <-finished

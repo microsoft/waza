@@ -55,7 +55,7 @@ func Discover(root string) ([]DiscoveredSkill, error) {
 
 	err = filepath.Walk(resolvedRoot, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
-			return nil // skip inaccessible entries
+			return nil //nolint:nilerr // best-effort walk skips unreadable entries
 		}
 
 		// Skip hidden directories, except root-level .github

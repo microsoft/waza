@@ -18,7 +18,7 @@ import (
 const coverageConfig = `
 version: "2"
 linters:
-  enable: [errcheck, govet, ineffassign, misspell, unconvert, unused, staticcheck, nolintlint, godox, gocyclo, errorlint]
+  enable: [errcheck, govet, ineffassign, misspell, unconvert, unused, staticcheck, nolintlint, godox, gocyclo, errorlint, bodyclose, nilerr]
   settings:
     errcheck:
       check-type-assertions: true

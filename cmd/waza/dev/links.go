@@ -166,7 +166,7 @@ func collectMarkdownFiles(dir string) []string {
 	var files []string
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // best-effort walk skips unreadable entries
 		}
 		ext := strings.ToLower(filepath.Ext(path))
 		if ext == ".md" || ext == ".mdx" {
@@ -363,7 +363,7 @@ func findOrphanedFiles(skillDir string, entries []fileEntry) []string {
 	var refFiles []string
 	_ = filepath.WalkDir(refsDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // best-effort walk skips unreadable entries
 		}
 		rel, _ := filepath.Rel(skillDir, path)
 		refFiles = append(refFiles, filepath.ToSlash(rel))
