@@ -188,6 +188,80 @@ approved like product code, which also ships through those workflows.
 `TestCodeOwnersScopeCIPrivilegedPaths` keeps the file in that shape. Do not add a
 catch-all owner: it would make every PR need a human code owner again.
 
+### Independent cross-family approval
+
+PRs are opened under a maintainer account that cannot approve its own work, so
+the required approval comes from an independent reviewer of a different model
+family. Record the authoring model as the first line of the PR body; routing
+and the gate ignore declarations anywhere else:
+
+```text
+Author model: `mai-code-2`
+```
+
+Two gh-aw workflows run on `opened`, `ready_for_review`, `synchronize`,
+`reopened`, and `edited` (so correcting the `Author model:` line reruns them)
+for non-draft, same-repository PRs. Routing uses the PR body:
+
+| Author model | Workflow | Pinned reviewer |
+|---|---|---|
+| `mai-*`, `hydrafusion*`, `auto`, `fusion`, or missing | `independent-review-gpt.md` | `gpt-6.1-sol` |
+| anything else (for example `gpt-*`, `claude-*`) | `independent-review-mai.md` | `mai-code-2` |
+
+The agent and every job in those runs have read-only tokens. The
+`submit-independent-review` job only uploads the agent's verdict as the
+`independent-review-verdict` artifact.
+
+`independent-review-approve.yml` records the review. It runs on `workflow_run`,
+so GitHub always takes its definition from the default branch, and it uses the
+`independent-review` environment, whose deployment branches are limited to
+`main`. The approver's GitHub App key lives only in that environment, so no PR
+branch can mint an approval, and the repository keeps GitHub Actions approvals
+disabled. The approver:
+
+1. Checks out the default branch and runs `verifyReviewRun` from
+   `.github/scripts/independent-review-gate.cjs`. The completed run must come
+   from one of the two review lock files, belong to exactly one same-repository
+   PR into the default branch at the run's head, and its lock files, workflow
+   sources, and shared prompt must be identical to the default branch.
+2. Downloads the verdict, mints an App installation token, and applies the gate.
+   The gate re-reads the live PR and submits an `APPROVE` review as the App,
+   bound to the reviewed commit, only when all of these hold:
+   - the verdict is well formed and is for this PR;
+   - the verdict's head SHA is the PR's current head and the review run's head,
+     and the PR still targets the default branch;
+   - the verdict has no `HIGH` or `MEDIUM` findings;
+   - the author and reviewer models match the body and the workflow, and they
+     are from different families;
+   - every review thread is resolved;
+   - the PR does not change the independent-review workflows or gate.
+
+Blocking findings produce `REQUEST_CHANGES`; every other refusal is a `COMMENT`.
+Each refusal first dismisses the App's earlier approvals, so a stale approval
+never keeps counting. A push dismisses the previous approval and triggers a new
+review. Resolving threads does not trigger a workflow, so rerun the latest
+Independent Review run after resolving them; the gate reads the live PR again.
+PRs that change the review machinery always need a human approval.
+
+The approval satisfies the ruleset only after a maintainer completes this setup:
+
+1. Create a GitHub App `waza-independent-review` without a webhook, with
+   repository permissions Pull requests: read and write, Contents: read, and
+   Metadata: read. Install it on `microsoft/waza` only.
+2. Create the `independent-review` environment with deployment branches limited
+   to `main`, and add the environment secrets
+   `INDEPENDENT_REVIEW_APP_CLIENT_ID` and `INDEPENDENT_REVIEW_APP_PRIVATE_KEY`.
+3. Keep `can_approve_pull_request_reviews` disabled, and leave ruleset 15353552
+   at `require_code_owner_review: true`, one required approval, last-push
+   approval, required thread resolution, the Copilot review ruleset, and all
+   required checks. Because CODEOWNERS owns only CI-privileged paths, ordinary
+   PRs need no code-owner review, and the App's approval counts for them.
+
+`TestIndependentReviewIsTheOnlyApprover` scans `.github/` so that only the gate
+submits `APPROVE` reviews, and `TestIndependentReviewApproverContract` keeps the
+approver triggered only by `workflow_run`, bound to the environment, and ordered
+so that it verifies the run before it mints a token.
+
 ### Dependency updates (Dependabot)
 
 Dependabot opens one native Monday `waza-dependencies` multi-ecosystem rollup
