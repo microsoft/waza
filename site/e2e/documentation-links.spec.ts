@@ -95,12 +95,16 @@ function previewTarget(href: string, previewOrigin: string): URL | undefined {
   return new URL(url.pathname + url.search + url.hash, previewOrigin);
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const startTag = /<[A-Za-z][^\s/>]*((?:\s+[^\s"'=<>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g;
+const tagAttribute = /\s+([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 
 function hasFragmentTarget(html: string, id: string): boolean {
-  return new RegExp(`<[^>]*\\sid=(["'])${escapeRegExp(id)}\\1`).test(html);
+  for (const [, attributes] of html.matchAll(startTag)) {
+    for (const [, name, doubleQuoted, singleQuoted, unquoted] of attributes.matchAll(tagAttribute)) {
+      if (name.toLowerCase() === 'id' && (doubleQuoted ?? singleQuoted ?? unquoted) === id) return true;
+    }
+  }
+  return false;
 }
 
 async function linkFailure(request: APIRequestContext, url: URL): Promise<string | undefined> {
@@ -143,6 +147,8 @@ test('fragment targets require an element id, not another attribute value', () =
   expect(hasFragmentTarget('<h2 id="missing">Heading</h2>', 'missing')).toBe(true);
   expect(hasFragmentTarget("<h2 class='x' id='missing'>Heading</h2>", 'missing')).toBe(true);
   expect(hasFragmentTarget('<span data-id="missing">Text</span>', 'missing')).toBe(false);
+  expect(hasFragmentTarget(`<div title='Example: id="missing"'>Text</div>`, 'missing')).toBe(false);
+  expect(hasFragmentTarget('<div title="a > b" id="missing">Text</div>', 'missing')).toBe(true);
   expect(hasFragmentTarget('<h2 id="missing-heading">Heading</h2>', 'missing')).toBe(false);
   expect(hasFragmentTarget('<p>id="missing"</p>', 'missing')).toBe(false);
 });
