@@ -8,7 +8,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
 const { createPlan } = require('./pr-completeness.cjs');
-const { REQUIRED_CHECKS, VALIDATION_MARKER, attest, decide, planArtifact } = require('./pr-metadata-carry-forward.cjs');
+const { REQUIRED_CHECKS, VALIDATION_MARKER, attest, decide, fastName, planArtifact } = require('./pr-metadata-carry-forward.cjs');
 
 const HEAD = 'a'.repeat(40);
 const OTHER_HEAD = 'b'.repeat(40);
@@ -153,6 +153,24 @@ test('fast-tier sources tolerate base advance on the same base ref only', () => 
   assert.equal(verdict([run(1, 1)], jobs, { pr: advanced, attested: { run_id: '1', base_sha: BASE, tier: 'fast' } }).outcome, 'success');
   assert.equal(verdict([run(1, 1)], jobs, { attested: { run_id: '1', base_sha: ADVANCED_BASE, tier: 'fast' } }).outcome, 'success');
   assert.equal(verdict([run(1, 1)], jobs, { attested: { run_id: '1', base_sha: ADVANCED_BASE, tier: 'full' } }).outcome, 'failure');
+});
+
+test('fast-tier sources carry only suffixed checks; required names never come from fast evidence', () => {
+  const fastChecks = REQUIRED_CHECKS.map((check) => fastName(check, true));
+  assert.deepEqual(fastChecks, ['Lint', 'ubuntu-latest (fast)', 'windows-latest (fast)', 'completeness / PR completeness (fast)']);
+  const fastJobs = { 1: validationJobs('success', 'completed', fastChecks) };
+  const fullJobs = { 1: validationJobs() };
+  const fast = { run_id: '1', base_sha: BASE, tier: 'fast' };
+  const full = { run_id: '1', base_sha: BASE, tier: 'full' };
+  for (const check of REQUIRED_CHECKS) {
+    assert.equal(verdict([run(1, 1)], fastJobs, { check, attested: fast }).outcome, 'success', check);
+    assert.equal(verdict([run(1, 1)], fastJobs, { check }).source_run_id, 1, `${check} selection finds the fast source`);
+    const fullFromFast = verdict([run(1, 1)], fastJobs, { check, attested: full });
+    assert.equal(fullFromFast.outcome, check === 'Lint' ? 'success' : 'failure', `${check} full attestation ignores fast jobs`);
+  }
+  for (const check of REQUIRED_CHECKS.filter((name) => name !== 'Lint')) {
+    assert.equal(verdict([run(1, 1)], fullJobs, { check, attested: fast }).outcome, 'failure', `${check} fast attestation ignores required-name jobs`);
+  }
 });
 
 test('only metadata-only edits and required checks may carry forward', () => {

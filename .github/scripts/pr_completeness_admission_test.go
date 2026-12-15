@@ -14,8 +14,10 @@ type admissionWorkflow struct {
 	On struct {
 		Call struct {
 			Inputs map[string]struct {
-				Type     string `yaml:"type"`
-				Required bool   `yaml:"required"`
+				Description string `yaml:"description"`
+				Type        string `yaml:"type"`
+				Default     string `yaml:"default"`
+				Required    bool   `yaml:"required"`
 			} `yaml:"inputs"`
 			Outputs map[string]struct {
 				Value string `yaml:"value"`
@@ -44,12 +46,12 @@ type admissionWorkflow struct {
 	} `yaml:"jobs"`
 }
 
-func checkAdmissionWorkflow(source []byte, mode string) error {
+func decodeAdmissionWorkflow(source []byte) (admissionWorkflow, error) {
 	var workflow admissionWorkflow
 	// The workflow name is descriptive, not an admission input.
 	var document yaml.Node
 	if err := yaml.Unmarshal(source, &document); err != nil {
-		return err
+		return workflow, err
 	}
 	mapping := document.Content[0]
 	filtered := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
@@ -60,11 +62,29 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 	}
 	encoded, err := yaml.Marshal(filtered)
 	if err != nil {
-		return err
+		return workflow, err
 	}
 	decoder := yaml.NewDecoder(strings.NewReader(string(encoded)))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&workflow); err != nil {
+		return workflow, err
+	}
+	return workflow, nil
+}
+
+func checkPlanOutputs(jobOutputs map[string]string, callOutput func(string) string) error {
+	for _, output := range []string{"plan_artifact", "go", "dashboard", "site", "examples", "assurance", "container", "tools", "runtime"} {
+		if jobOutputs[output] != "${{ steps.plan.outputs."+output+" }}" ||
+			callOutput(output) != "${{ jobs.plan.outputs."+output+" }}" {
+			return fmt.Errorf("source-bound plan output %s is missing or remapped", output)
+		}
+	}
+	return nil
+}
+
+func checkAdmissionWorkflow(source []byte, mode string) error {
+	workflow, err := decodeAdmissionWorkflow(source)
+	if err != nil {
 		return err
 	}
 	expectedPermissions := map[string]string{"contents": "read"}
@@ -81,21 +101,25 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 		return fmt.Errorf("required %s job can skip, tolerate failure, or lacks bounded native execution", mode)
 	}
 	if mode == "admission" {
-		if job.Name != "PR completeness" {
-			return fmt.Errorf("admission context must be stable")
+		if job.Name != "${{ inputs.check_name }}" {
+			return fmt.Errorf("admission context must come only from the caller's check name")
 		}
 		inputs := workflow.On.Call.Inputs
-		if len(inputs) != 2 || inputs["pr_completeness_plan"].Type != "string" ||
+		if len(inputs) != 3 || inputs["pr_completeness_plan"].Type != "string" ||
 			!inputs["pr_completeness_plan"].Required || inputs["dependency_results"].Type != "string" ||
-			!inputs["dependency_results"].Required {
-			return fmt.Errorf("admission needs required opaque artifact and dependency inputs")
+			!inputs["dependency_results"].Required || inputs["check_name"].Type != "string" ||
+			inputs["check_name"].Default != "PR completeness" || inputs["check_name"].Required {
+			return fmt.Errorf("admission needs required opaque artifact and dependency inputs and an optional check name")
 		}
 	} else {
-		for _, output := range []string{"plan_artifact", "go", "dashboard", "site", "examples", "assurance", "container", "tools", "runtime"} {
-			if job.Outputs[output] != "${{ steps.plan.outputs."+output+" }}" ||
-				workflow.On.Call.Outputs[output].Value != "${{ jobs.plan.outputs."+output+" }}" {
-				return fmt.Errorf("source-bound plan output %s is missing or remapped", output)
-			}
+		inputs := workflow.On.Call.Inputs
+		if tier, ok := inputs["tier"]; len(inputs) != 1 || !ok || tier.Type != "string" || tier.Default != "full" || tier.Required {
+			return fmt.Errorf("plan takes only an optional tier input that defaults to the full suite")
+		}
+		if err := checkPlanOutputs(job.Outputs, func(output string) string {
+			return workflow.On.Call.Outputs[output].Value
+		}); err != nil {
+			return err
 		}
 	}
 	var checkout, node, caller, planDownload, receiptSelection, receiptDownload, upload bool
@@ -112,7 +136,8 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 				reflect.DeepEqual(step.With, map[string]string{"node-version": "24"})
 		case "Discover complete tested-merge applicability":
 			caller = mode == "plan" && step.ID == "plan" && step.Shell == "bash" &&
-				step.Run == `node .github/scripts/pr-completeness-admission.cjs plan "$RUNNER_TEMP/pr-completeness-plan"`
+				step.Run == `node .github/scripts/pr-completeness-admission.cjs plan "$RUNNER_TEMP/pr-completeness-plan"` &&
+				reflect.DeepEqual(step.Env, map[string]string{"WAZA_COMPLETENESS_TIER": "${{ inputs.tier }}"})
 		case "Download exact plan from this run":
 			planDownload = strings.HasPrefix(step.Uses, "actions/download-artifact@") &&
 				reflect.DeepEqual(step.With, map[string]string{
@@ -164,15 +189,18 @@ func checkAdmissionWorkflow(source []byte, mode string) error {
 }
 
 func TestCompletenessAdmissionWorkflowSource(t *testing.T) {
+	mutationSeen := make(map[int]bool)
+	mutationCount := 0
 	for _, mode := range []string{"plan", "admission"} {
 		source, err := os.ReadFile("../workflows/pr-completeness-" + mode + ".yml")
 		if err != nil {
 			t.Fatal(err)
 		}
+		source = normalizeWorkflowLineEndings(source)
 		if err := checkAdmissionWorkflow(source, mode); err != nil {
 			t.Fatalf("%s: %v", mode, err)
 		}
-		for _, mutation := range []struct{ old, replacement string }{
+		mutations := []struct{ old, replacement string }{
 			{"fetch-depth: 2", "fetch-depth: 1"},
 			{"fetch-depth: 2", "fetch-depth: 2\n          ref: main"},
 			{"persist-credentials: false", "persist-credentials: true"},
@@ -197,10 +225,17 @@ func TestCompletenessAdmissionWorkflowSource(t *testing.T) {
 			{"${{ inputs.dependency_results }}", "'{}'"},
 			{"pull-requests: read", "pull-requests: none"},
 			{"if: always() &&", "if:"},
-		} {
+			{"default: full", "default: fast"},
+			{"WAZA_COMPLETENESS_TIER: ${{ inputs.tier }}", "WAZA_COMPLETENESS_TIER: fast"},
+			{"name: ${{ inputs.check_name }}", "name: PR completeness"},
+			{"default: PR completeness", "default: PR completeness (fast)"},
+		}
+		mutationCount = len(mutations)
+		for i, mutation := range mutations {
 			if !strings.Contains(string(source), mutation.old) {
 				continue
 			}
+			mutationSeen[i] = true
 			mutated := strings.Replace(string(source), mutation.old, mutation.replacement, 1)
 			if mutated == string(source) {
 				t.Fatal("mutation did not change production workflow")
@@ -212,6 +247,11 @@ func TestCompletenessAdmissionWorkflowSource(t *testing.T) {
 		alternative := strings.Replace(string(source), "fetch-depth: 2", "fetch-depth: '2'", 1)
 		if err := checkAdmissionWorkflow([]byte(alternative), mode); err != nil {
 			t.Fatalf("alternative-valid quoted checkout depth: %v", err)
+		}
+	}
+	for i := 0; i < mutationCount; i++ {
+		if !mutationSeen[i] {
+			t.Errorf("mutation %d did not match either production workflow", i)
 		}
 	}
 }

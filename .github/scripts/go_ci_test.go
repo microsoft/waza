@@ -1333,6 +1333,9 @@ const goValidationIf = "(github.event.action != 'edited' || github.event.changes
 // goMetadataIf selects only body and title edits, which re-report validation.
 const goMetadataIf = "github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null"
 
+// goCarryName re-reports a fast-tier source only under suffixed names.
+const goCarryName = "${{ needs.metadata-validation-wait.outputs.tier == 'fast' && matrix.check != 'Lint' && format('{0} (fast)', matrix.check) || matrix.check }}"
+
 // goRequiredChecks are the main ruleset's GitHub Actions required checks.
 var goRequiredChecks = []string{"Lint", "ubuntu-latest", "windows-latest", "completeness / PR completeness"}
 
@@ -1521,6 +1524,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		!reflect.DeepEqual(wait.Outputs, map[string]string{
 			"source_run_id": "${{ steps.attest.outputs.run_id }}",
 			"base_sha":      "${{ steps.attest.outputs.base_sha }}",
+			"tier":          "${{ steps.attest.outputs.tier }}",
 		}) {
 		return fmt.Errorf("metadata-only edits must export only the attested validation source")
 	}
@@ -1546,7 +1550,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		return fmt.Errorf("metadata-only edits must attest the validated PR, head and base")
 	}
 	carry := workflow.Jobs["metadata-carry-forward"]
-	if carry.Name != "${{ matrix.check }}" || carry.If != "${{ always() && "+goMetadataIf+" }}" ||
+	if carry.Name != goCarryName || carry.If != "${{ always() && "+goMetadataIf+" }}" ||
 		!reflect.DeepEqual(carry.Needs, []string{"metadata-validation-wait"}) ||
 		!reflect.DeepEqual(carry.Permissions, metadataPermissions) ||
 		carry.Strategy.FailFast == nil || *carry.Strategy.FailFast ||
@@ -1560,6 +1564,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 			"REQUIRED_CHECK":    "${{ matrix.check }}",
 			"ATTESTED_RUN_ID":   "${{ needs.metadata-validation-wait.outputs.source_run_id }}",
 			"ATTESTED_BASE_SHA": "${{ needs.metadata-validation-wait.outputs.base_sha }}",
+			"ATTESTED_TIER":     "${{ needs.metadata-validation-wait.outputs.tier }}",
 		}) {
 		return fmt.Errorf("carried checks must mirror current-head validation, never report success directly")
 	}
@@ -1701,7 +1706,10 @@ func TestCanonicalGoWorkflow(t *testing.T) {
 		{`test "$MERGE_RESULT" = success`, ":"},
 		{"bash .github/scripts/go_test_shard_verify.sh coverage-reports", ":"},
 		{"check: [Lint, ubuntu-latest, windows-latest, completeness / PR completeness]", "check: [Lint, ubuntu-latest, windows-latest]"},
-		{"    name: ${{ matrix.check }}", "    name: Carried ${{ matrix.check }}"},
+		{"          ATTESTED_TIER: ${{ needs.metadata-validation-wait.outputs.tier }}\n", ""},
+		{"tier: ${{ steps.attest.outputs.tier }}", "tier: fast"},
+		{"    name: " + goCarryName, "    name: ${{ matrix.check }}"},
+		{"&& format('{0} (fast)', matrix.check) ||", "&& matrix.check ||"},
 		{"if: ${{ always() && " + goMetadataIf + " }}", "if: ${{ " + goMetadataIf + " }}"},
 		{"if: ${{ always() && " + goMetadataIf + " }}", "if: ${{ always() && github.event.action == 'edited' }}"},
 		{"    if: " + goMetadataIf, "    if: github.event.action == 'edited'"},

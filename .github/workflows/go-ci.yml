@@ -708,6 +708,7 @@ jobs:
     outputs:
       source_run_id: ${{ steps.attest.outputs.run_id }}
       base_sha: ${{ steps.attest.outputs.base_sha }}
+      tier: ${{ steps.attest.outputs.tier }}
     permissions:
       actions: read
       contents: read
@@ -742,7 +743,7 @@ jobs:
         run: node .github/scripts/pr-metadata-carry-forward.cjs attest "$RUNNER_TEMP/carry-forward-plan/plan.json"
 
   metadata-carry-forward:
-    name: ${{ matrix.check }}
+    name: ${{ needs.metadata-validation-wait.outputs.tier == 'fast' && matrix.check != 'Lint' && format('{0} (fast)', matrix.check) || matrix.check }}
     needs: [metadata-validation-wait]
     if: ${{ always() && github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null }}
     runs-on: ubuntu-latest
@@ -770,4 +771,5 @@ jobs:
           REQUIRED_CHECK: ${{ matrix.check }}
           ATTESTED_RUN_ID: ${{ needs.metadata-validation-wait.outputs.source_run_id }}
           ATTESTED_BASE_SHA: ${{ needs.metadata-validation-wait.outputs.base_sha }}
+          ATTESTED_TIER: ${{ needs.metadata-validation-wait.outputs.tier }}
         run: node .github/scripts/pr-metadata-carry-forward.cjs verify "$REQUIRED_CHECK"
