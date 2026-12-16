@@ -221,8 +221,9 @@ func explicitEvalOptionPanic(stmt ast.Stmt, option string) bool {
 	if !ok || cond.Op != token.EQL {
 		return false
 	}
-	if !(evalOptionIdent(cond.X, option) && evalOptionIdent(cond.Y, "nil")) &&
-		!(evalOptionIdent(cond.Y, option) && evalOptionIdent(cond.X, "nil")) {
+	forward := evalOptionIdent(cond.X, option) && evalOptionIdent(cond.Y, "nil")
+	reverse := evalOptionIdent(cond.Y, option) && evalOptionIdent(cond.X, "nil")
+	if !forward && !reverse {
 		return false
 	}
 	call := evalOptionCall(guard.Body.List[0], "panic")
