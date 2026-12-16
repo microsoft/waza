@@ -17,6 +17,7 @@ const (
 	Threshold     = 15
 	BaselinePath  = ".github/complexity-baseline.json"
 	BootstrapBase = "ed7f940dd7364e7c4193a2745dac0eac1c5903a7"
+	ShrinkCommand = "make complexity-shrink"
 )
 
 var targets = []string{"linux/amd64", "windows/amd64"}
@@ -104,14 +105,24 @@ func Check(current []Entry, baseline Baseline) error {
 			return fmt.Errorf("new over-threshold function %s: %d", key(e), e.Complexity)
 		}
 		if old != e.Complexity {
-			return fmt.Errorf("complexity %s: recorded %d, measured %d; refactor increases, shrink improved entries", key(e), old, e.Complexity)
+			return fmt.Errorf("complexity %s: recorded %d, measured %d; refactor increases, shrink improved entries with %s", key(e), old, e.Complexity, ShrinkCommand)
 		}
 		delete(expected, key(e))
 	}
 	if len(expected) != 0 {
-		return fmt.Errorf("removed or below-threshold functions remain in complexity baseline: %v", sortedKeys(expected))
+		return fmt.Errorf("removed or below-threshold functions remain in complexity baseline: %v; retire them with %s", sortedKeys(expected), ShrinkCommand)
 	}
 	return nil
+}
+
+// Shrink regenerates the baseline from current measurements. It refuses any
+// addition or increase, so regeneration can only retire recorded debt.
+func Shrink(current []Entry, baseline Baseline) (Baseline, error) {
+	proposed := Snapshot(current)
+	if err := CheckGrowth(proposed, baseline); err != nil {
+		return Baseline{}, fmt.Errorf("%w; refactor the function instead of regenerating the baseline", err)
+	}
+	return proposed, nil
 }
 
 func CheckGrowth(current, base Baseline) error {

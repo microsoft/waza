@@ -293,12 +293,20 @@ nested modules, vendored packages, and installed `node_modules` dependencies
 are excluded. Infrastructure controls also retain their separate execution gates.
 
 To shrink debt, refactor the existing function, then run
-`go run ./.github/scripts/complexity snapshot` and replace the baseline with
-that output. Review the baseline diff: still-high improvements must reduce
-their recorded complexity; removed or at-most-15 functions must lose their
-entry. New over-threshold functions, increases, duplicate/malformed entries,
-and stale values fail `go test ./internal/lintbaseline` and the lint entrypoint.
-The snapshot command only prints measurements; it does not authorize growth.
+`make complexity-shrink` (`go run ./.github/scripts/complexity shrink`). It
+rewrites the baseline from current measurements only when no entry is added or
+increased relative to either the current baseline or the Git base below;
+otherwise it fails and leaves the file unchanged. Review the baseline diff:
+still-high improvements must reduce their recorded complexity; removed or
+at-most-15 functions must lose their entry. New over-threshold functions,
+increases, duplicate/malformed entries, and stale values fail
+`go test ./internal/lintbaseline` and the lint entrypoint. The `snapshot`
+command only prints measurements; neither command authorizes growth.
+
+Run `make complexity` before pushing any Go change. It runs the same exact
+check as the first step of the `Lint` job, which also runs on every fast-tier
+PR push, without requiring golangci-lint, so a stale or grown baseline fails
+locally before CI.
 
 The separate Git base guard rejects baseline additions or increases even if
 source and snapshot change together. Local checks use `origin/main`;
