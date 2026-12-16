@@ -323,11 +323,13 @@ func TestOutcomeSpend_TokensUnavailableDoesNotReportMeasuredZero(t *testing.T) {
 	require.Zero(t, sp.InputTokens)
 	require.Zero(t, sp.OutputTokens)
 
-	// Explicitly measured zero tokens remains SpendMeasured.
+	// Explicitly measured zero tokens (even with turns=0) survives AggregateUsageStats and reports SpendMeasured.
+	measuredZeroAgg := models.AggregateUsageStats([]*models.UsageStats{
+		{InputTokens: 0, OutputTokens: 0, Turns: 0, Provider: models.UsageProviderCustom},
+	})
+	require.NotNil(t, measuredZeroAgg)
 	measuredZero := &models.EvaluationOutcome{
-		Digest: models.OutcomeDigest{
-			Usage: &models.UsageStats{InputTokens: 0, OutputTokens: 0, Turns: 1, Provider: models.UsageProviderCustom},
-		},
+		Digest: models.OutcomeDigest{Usage: measuredZeroAgg},
 	}
 	spZero := outcomeSpend(measuredZero)
 	require.Equal(t, SpendMeasured, spZero.Status)

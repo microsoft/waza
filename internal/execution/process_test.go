@@ -426,6 +426,32 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"workspaceFiles":   map[string]string{"../escape.txt": "bad"},
 			"usage":            map[string]any{"inputTokens": 5, "outputTokens": 2, "turns": 1},
 		},
+		"nonstring-path-arg-aggregate": map[string]any{
+			"finalOutput": "ok",
+			"toolCalls": []map[string]any{
+				{"name": "read_many", "arguments": map[string]any{"path": []string{"a", "b"}}, "success": true},
+			},
+		},
+		"nonstring-path-arg-events-match": map[string]any{
+			"finalOutput": "ok",
+			"events": []map[string]any{
+				{"kind": "tool_execution_start", "toolCallId": "p1", "toolName": "read_many", "arguments": map[string]any{"path": []string{"a", "b"}}},
+				{"kind": "tool_execution_complete", "toolCallId": "p1", "success": true},
+			},
+			"toolCalls": []map[string]any{
+				{"name": "read_many", "arguments": map[string]any{"path": []string{"a", "b"}}, "success": true},
+			},
+		},
+		"nonstring-path-arg-events-mismatch": map[string]any{
+			"finalOutput": "bad",
+			"events": []map[string]any{
+				{"kind": "tool_execution_start", "toolCallId": "p1", "toolName": "read_many", "arguments": map[string]any{"path": []string{"a", "b"}}},
+				{"kind": "tool_execution_complete", "toolCallId": "p1", "success": true},
+			},
+			"toolCalls": []map[string]any{
+				{"name": "read_many", "arguments": map[string]any{"path": []string{"a", "c"}}, "success": true},
+			},
+		},
 		"colliding-tool-ids": map[string]any{
 			"finalOutput": "no collision",
 			"events": []map[string]any{
@@ -975,7 +1001,7 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.Equal(t, 0, mixedUsage.InputTokens)
 	require.Equal(t, 0, mixedUsage.OutputTokens)
 
-	// RPC error returns a failed partial response with all four availability flags marked unavailable.
+	// RPC error returns a failed partial response with all four availability flags marked unavailable and custom-provider sentinel.
 	rpcErrResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "fail-rpc"})
 	require.ErrorContains(t, err, "boom")
 	require.NotNil(t, rpcErrResp)
@@ -984,6 +1010,29 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.True(t, rpcErrResp.SkillEvidenceUnavailable)
 	require.True(t, rpcErrResp.UsageEvidenceUnavailable)
 	require.True(t, rpcErrResp.TurnEvidenceUnavailable)
+	require.NotNil(t, rpcErrResp.Usage)
+	require.Equal(t, models.UsageProviderCustom, rpcErrResp.Usage.Provider)
+	require.True(t, rpcErrResp.Usage.TokensUnavailable)
+
+	// Output-only process turn + measured process turn stays UsageProviderCustom (never misclassified as "mixed").
+	aggProcOnly := models.AggregateUsageStats([]*models.UsageStats{outOnlyResp.Usage, mixed1.Usage})
+	require.NotNil(t, aggProcOnly)
+	require.Equal(t, models.UsageProviderCustom, aggProcOnly.Provider)
+	require.True(t, aggProcOnly.TokensUnavailable)
+
+	// Non-string arguments on well-known keys (e.g. path: ["a","b"]) work for aggregate-only and events+toolCalls, while real mismatches fail.
+	aggPathResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "nonstring-path-arg-aggregate"})
+	require.NoError(t, err)
+	require.Len(t, aggPathResp.ToolCalls, 1)
+	require.Equal(t, []any{"a", "b"}, aggPathResp.ToolCalls[0].Arguments.Extra["path"])
+
+	evPathResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "nonstring-path-arg-events-match"})
+	require.NoError(t, err)
+	require.Len(t, evPathResp.ToolCalls, 1)
+	require.Equal(t, []any{"a", "b"}, evPathResp.ToolCalls[0].Arguments.Extra["path"])
+
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "nonstring-path-arg-events-mismatch"})
+	require.ErrorContains(t, err, "does not match tool events")
 
 	// Failed partial response (e.g. workspace path escape after tool/skill arrays in raw JSON) marks dropped tool/skill sections unavailable.
 	escapeResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "escape-workspace-with-tools"})
@@ -1008,6 +1057,14 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.Equal(t, 0, zeroTokensResp.Usage.InputTokens)
 	require.Equal(t, 0, zeroTokensResp.Usage.OutputTokens)
 	require.Equal(t, 0, zeroTokensResp.Usage.Turns)
+
+	// Explicit zero process counters survive AggregateUsageStats without being collapsed to nil.
+	aggZeroProc := models.AggregateUsageStats([]*models.UsageStats{zeroTokensResp.Usage})
+	require.NotNil(t, aggZeroProc)
+	require.False(t, aggZeroProc.TokensUnavailable)
+	require.Equal(t, models.UsageProviderCustom, aggZeroProc.Provider)
+	require.Equal(t, 0, aggZeroProc.InputTokens)
+	require.Equal(t, 0, aggZeroProc.OutputTokens)
 
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-events"})
 	require.ErrorContains(t, err, `field "events" must be an array, not null`)
@@ -1402,13 +1459,14 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	require.Len(t, evs, 3)
 
 	// Explicit-only toolCalls/skillInvocations and length/name mismatch errors.
-	calls, err := resolveProcessToolCalls(nil, []processToolCall{{Name: "bash", Success: true}})
+	calls, err := resolveProcessToolCalls(nil, nil, []processToolCall{{Name: "bash", Success: true}})
 	require.NoError(t, err)
 	require.Len(t, calls, 1)
-	_, err = resolveProcessToolCalls(copilotevents.ToSDK(convertProcessEvents("", "", "", []processEvent{
+	rawPair := []processEvent{
 		{Kind: "tool_execution_start", ToolCallID: "1", ToolName: "a"},
 		{Kind: "tool_execution_complete", ToolCallID: "1", Success: new(true)},
-	})), []processToolCall{{Name: "a", Success: true}, {Name: "b", Success: true}})
+	}
+	_, err = resolveProcessToolCalls(copilotevents.ToSDK(convertProcessEvents("", "", "", rawPair)), rawPair, []processToolCall{{Name: "a", Success: true}, {Name: "b", Success: true}})
 	require.ErrorContains(t, err, "inconsistent toolCalls")
 
 	skills, err := resolveProcessSkillInvocations(nil, []processSkillInvocation{{Name: "s1"}})
@@ -1652,6 +1710,11 @@ func TestDecodeProcessUserInputParams_StrictKeysAndNulls(t *testing.T) {
 			name:    "null params",
 			payload: `null`,
 			wantMsg: `must be an object, not null`,
+		},
+		{
+			name:    "null choice element",
+			payload: `{"question":"env?","choices":["prod",null],"allowFreeform":false}`,
+			wantMsg: `choices[1] must be a string, not null`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

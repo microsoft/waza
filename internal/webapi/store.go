@@ -522,10 +522,30 @@ func (fs *FileStore) Summary() (*SummaryResponse, error) {
 	return &resp, nil
 }
 
+type tokenAccumulator struct {
+	total int
+	count int
+}
+
+func (a *tokenAccumulator) add(tokens int, unavailable bool) {
+	if unavailable {
+		return
+	}
+	a.total += tokens
+	a.count++
+}
+
+func (a tokenAccumulator) average() (float64, bool) {
+	if a.count == 0 {
+		return 0, true
+	}
+	return float64(a.total) / float64(a.count), false
+}
+
 func projectRunSnapshot(runs map[string]*models.EvaluationOutcome) (map[string]RunSummary, SummaryResponse) {
 	summaries := make(map[string]RunSummary, len(runs))
 	resp := SummaryResponse{}
-	totalTokens := 0
+	tokens := tokenAccumulator{}
 	totalPremium := 0.0
 	credits := aiCreditAccumulator{}
 	totalCost := 0.0
@@ -541,7 +561,7 @@ func projectRunSnapshot(runs map[string]*models.EvaluationOutcome) (map[string]R
 
 		s := outcomeToSummary(o)
 		summaries[id] = s
-		totalTokens += s.Tokens
+		tokens.add(s.Tokens, s.TokensUnavailable)
 		totalPremium += s.PremiumRequests
 		credits.add(s.AICredits)
 		totalCost += s.Cost
@@ -554,7 +574,7 @@ func projectRunSnapshot(runs map[string]*models.EvaluationOutcome) (map[string]R
 		resp.PassRate = float64(totalPassed) / float64(totalTasks) * 100.0
 	}
 	if resp.TotalRuns > 0 {
-		resp.AvgTokens = float64(totalTokens) / float64(resp.TotalRuns)
+		resp.AvgTokens, resp.AvgTokensUnavailable = tokens.average()
 		resp.AvgPremiumRequests = totalPremium / float64(resp.TotalRuns)
 		resp.AvgAICredits = credits.average()
 		resp.AvgCost = totalCost / float64(resp.TotalRuns)

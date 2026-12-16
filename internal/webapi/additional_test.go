@@ -441,6 +441,38 @@ func TestOutcomeToSummary_TokensUnavailable(t *testing.T) {
 	}
 }
 
+func TestProjectRunSnapshot_ExcludesUnavailableTokensFromAverage(t *testing.T) {
+	measured := &models.EvaluationOutcome{
+		RunID: "r1",
+		TestOutcomes: []models.TestOutcome{{
+			Runs: []models.RunResult{{
+				SessionDigest: models.SessionDigest{Usage: &models.UsageStats{InputTokens: 60, OutputTokens: 40, Turns: 1}},
+			}},
+		}},
+	}
+	unmeasured := &models.EvaluationOutcome{
+		RunID: "r2",
+		TestOutcomes: []models.TestOutcome{{
+			Runs: []models.RunResult{{
+				UsageEvidenceUnavailable: true,
+				SessionDigest:            models.SessionDigest{Usage: &models.UsageStats{Provider: models.UsageProviderCustom, TokensUnavailable: true}},
+			}},
+		}},
+	}
+
+	// 100-token run + unmeasured run must average to 100 (not 50).
+	_, mixed := projectRunSnapshot(map[string]*models.EvaluationOutcome{"r1": measured, "r2": unmeasured})
+	if mixed.AvgTokensUnavailable || mixed.AvgTokens != 100 {
+		t.Fatalf("expected avgTokens=100 (unavailable=false), got %+v", mixed)
+	}
+
+	// All-unmeasured runs must report avgTokensUnavailable=true.
+	_, allUnavail := projectRunSnapshot(map[string]*models.EvaluationOutcome{"r2": unmeasured})
+	if !allUnavail.AvgTokensUnavailable || allUnavail.AvgTokens != 0 {
+		t.Fatalf("expected avgTokensUnavailable=true and avgTokens=0, got %+v", allUnavail)
+	}
+}
+
 func TestOutcomeToDetailFallsBackToTranscriptPrompt(t *testing.T) {
 	outcome := &models.EvaluationOutcome{
 		RunID:     "legacy-run",

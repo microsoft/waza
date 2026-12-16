@@ -5,6 +5,7 @@ export interface SummaryResponse {
   totalTasks: number;
   passRate: number;
   avgTokens: number;
+  avgTokensUnavailable?: boolean;
   avgPremiumRequests: number;
   /** Mean final AI-credit total across runs that reported one; omitted when none did. */
   avgAICredits?: number;

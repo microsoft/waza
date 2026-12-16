@@ -3023,6 +3023,9 @@ func (r *EvalRunner) sendResponderReply(ctx context.Context, tc *models.TestCase
 // Capture-failed partial responses still carry observations and must invalidate
 // prior workspace evidence even when execution also returned a Go error.
 func mergeLaterTurnResponse(resp, turn *execution.ExecutionResponse, executionErr error) bool {
+	if turn != nil {
+		mergeTurnEvidenceAvailability(resp, turn)
+	}
 	if executionErr != nil {
 		resp.ExecutionCause = errors.Join(resp.ExecutionCause, executionErr)
 	}
@@ -3064,14 +3067,18 @@ func captureHasExecutionFailure(resp *execution.ExecutionResponse, executionErr 
 	return resp.ErrorMsg != "" && resp.ErrorMsg != resp.WorkspaceCaptureError
 }
 
-func mergeCompletedTurnResponse(resp, turn *execution.ExecutionResponse) {
-	resp.Events = append(resp.Events, turn.Events...)
-	resp.ToolCalls = append(resp.ToolCalls, turn.ToolCalls...)
+func mergeTurnEvidenceAvailability(resp, turn *execution.ExecutionResponse) {
 	resp.ToolEvidenceUnavailable = resp.ToolEvidenceUnavailable || turn.ToolEvidenceUnavailable
-	resp.SkillInvocations = append(resp.SkillInvocations, turn.SkillInvocations...)
 	resp.SkillEvidenceUnavailable = resp.SkillEvidenceUnavailable || turn.SkillEvidenceUnavailable
 	resp.UsageEvidenceUnavailable = resp.UsageEvidenceUnavailable || turn.UsageEvidenceUnavailable
 	resp.TurnEvidenceUnavailable = resp.TurnEvidenceUnavailable || turn.TurnEvidenceUnavailable
+}
+
+func mergeCompletedTurnResponse(resp, turn *execution.ExecutionResponse) {
+	resp.Events = append(resp.Events, turn.Events...)
+	resp.ToolCalls = append(resp.ToolCalls, turn.ToolCalls...)
+	resp.SkillInvocations = append(resp.SkillInvocations, turn.SkillInvocations...)
+	mergeTurnEvidenceAvailability(resp, turn)
 	resp.DurationMs += turn.DurationMs
 	resp.FinalOutput = turn.FinalOutput
 	execution.MergeResponseUsage(resp, turn)

@@ -172,11 +172,12 @@ type GraderResult struct {
 
 // SummaryResponse is the aggregate KPI response.
 type SummaryResponse struct {
-	TotalRuns          int     `json:"totalRuns"`
-	TotalTasks         int     `json:"totalTasks"`
-	PassRate           float64 `json:"passRate"`
-	AvgTokens          float64 `json:"avgTokens"`
-	AvgPremiumRequests float64 `json:"avgPremiumRequests"`
+	TotalRuns            int     `json:"totalRuns"`
+	TotalTasks           int     `json:"totalTasks"`
+	PassRate             float64 `json:"passRate"`
+	AvgTokens            float64 `json:"avgTokens"`
+	AvgTokensUnavailable bool    `json:"avgTokensUnavailable,omitempty"`
+	AvgPremiumRequests   float64 `json:"avgPremiumRequests"`
 	// AvgAICredits is the mean final AI-credit total across the runs that
 	// reported one. It is omitted when no run carries AI-credit metrics.
 	AvgAICredits *float64 `json:"avgAICredits,omitempty"`

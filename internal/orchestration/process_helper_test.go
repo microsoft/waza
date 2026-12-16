@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -179,6 +180,21 @@ func TestProcessEvidenceContextHelperProcess(t *testing.T) {
 						"finalOutput": "done",
 						"events":      []map[string]any{},
 						"usage":       map[string]any{"inputTokens": 10, "outputTokens": 5, "turns": 1},
+					},
+				})
+				continue
+			}
+			if p.Message == "crash-eof" {
+				os.Exit(1)
+			}
+			if p.Message == "explicit-zero-usage" {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{
+						"sessionId":   "proc-zero-1",
+						"finalOutput": "zero",
+						"events":      []map[string]any{},
+						"usage":       map[string]any{"inputTokens": 0, "outputTokens": 0, "turns": 0},
 					},
 				})
 				continue
@@ -453,7 +469,7 @@ func TestProcessEngine_TrustedExecutionCounterBounds(t *testing.T) {
 	require.Equal(t, 1, lo)
 	require.Equal(t, 1, hi)
 
-	// 2) Pre-dispatch failure (invalid WorkDir) records exact lower=0, upper=0 (never unknown).
+	// 2) Pre-dispatch failure (invalid WorkDir and JSON-encode failure) records exact lower=0, upper=0.
 	counterPre := &taskExecutionCounter{}
 	markerPre := &taskExecutionMarker{counter: counterPre}
 	ctxPre := context.WithValue(t.Context(), taskExecutionMarkerKey{}, markerPre)
@@ -463,4 +479,63 @@ func TestProcessEngine_TrustedExecutionCounterBounds(t *testing.T) {
 	lo, hi = counterPre.bounds()
 	require.Equal(t, 0, lo)
 	require.Equal(t, 0, hi)
+
+	counterEnc := &taskExecutionCounter{}
+	markerEnc := &taskExecutionMarker{counter: counterEnc}
+	ctxEnc := context.WithValue(t.Context(), taskExecutionMarkerKey{}, markerEnc)
+	_, err = runner.executeActorRecorded(ctxEnc, &execution.ExecutionRequest{
+		Message: "output-only",
+		Context: map[string]any{"bad": func() {}},
+	})
+	require.ErrorContains(t, err, "encode execute request")
+	markerEnc.finish()
+	lo, hi = counterEnc.bounds()
+	require.Equal(t, 0, lo)
+	require.Equal(t, 0, hi)
+
+	// 3) Transport EOF after dispatch without adapter response keeps uncertainty (lower=0, upper=1).
+	counterEOF := &taskExecutionCounter{}
+	markerEOF := &taskExecutionMarker{counter: counterEOF}
+	ctxEOF := context.WithValue(t.Context(), taskExecutionMarkerKey{}, markerEOF)
+	_, err = runner.executeActorRecorded(ctxEOF, &execution.ExecutionRequest{Message: "crash-eof"})
+	require.Error(t, err)
+	markerEOF.finish()
+	lo, hi = counterEOF.bounds()
+	require.Equal(t, 0, lo)
+	require.Equal(t, 1, hi)
+
+	// 4) Full process run with explicit zero counters preserves measured zero through Evaluate/AggregateUsageStats.
+	zeroRun := runner.executeRun(t.Context(), &models.TestCase{
+		TestID:   "t-zero-usage",
+		Stimulus: models.TaskStimulus{Message: "explicit-zero-usage"},
+	}, 1)
+	require.Equal(t, models.StatusPassed, zeroRun.Status)
+	require.False(t, zeroRun.UsageEvidenceUnavailable)
+	require.False(t, zeroRun.TurnEvidenceUnavailable)
+	require.NotNil(t, zeroRun.Usage)
+	require.Equal(t, models.UsageProviderCustom, zeroRun.Usage.Provider)
+	aggZero := models.AggregateUsageStats([]*models.UsageStats{zeroRun.Usage})
+	require.NotNil(t, aggZero)
+	require.False(t, aggZero.TokensUnavailable)
+}
+
+func TestMergeLaterTurnResponse_PropagatesUnavailableFromFailedFollowUp(t *testing.T) {
+	base := &execution.ExecutionResponse{
+		Success:     true,
+		FinalOutput: "turn 1",
+	}
+	failedFollow := &execution.ExecutionResponse{
+		Success:                  false,
+		ErrorMsg:                 "follow-up failed",
+		ToolEvidenceUnavailable:  true,
+		SkillEvidenceUnavailable: true,
+		UsageEvidenceUnavailable: true,
+		TurnEvidenceUnavailable:  true,
+	}
+	merged := mergeLaterTurnResponse(base, failedFollow, errors.New("rpc timeout"))
+	require.False(t, merged)
+	require.True(t, base.ToolEvidenceUnavailable)
+	require.True(t, base.SkillEvidenceUnavailable)
+	require.True(t, base.UsageEvidenceUnavailable)
+	require.True(t, base.TurnEvidenceUnavailable)
 }

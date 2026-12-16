@@ -41,12 +41,18 @@ export default function TrendsPage() {
     [filtered],
   );
 
+  // Only runs with measured token totals are charted; unavailable runs are
+  // skipped rather than plotted as zero.
   const tokensData: DataPoint[] = useMemo(
     () =>
-      filtered.map((r: RunSummary) => ({
-        label: formatShortDate(r.timestamp),
-        value: r.tokens,
-      })),
+      filtered.flatMap((r: RunSummary) =>
+        r.tokensUnavailable
+          ? []
+          : [{
+              label: formatShortDate(r.timestamp),
+              value: r.tokens,
+            }],
+      ),
     [filtered],
   );
 

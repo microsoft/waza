@@ -319,4 +319,14 @@ func TestAggregateUsageStats_TokensUnavailablePropagates(t *testing.T) {
 	require.True(t, mergedLater.TokensUnavailable)
 	require.Equal(t, 0, mergedLater.InputTokens)
 	require.Equal(t, 0, mergedLater.OutputTokens)
+
+	// Explicit measured zero counters with a non-empty provider survive aggregation.
+	explicitZero := AggregateUsageStats([]*UsageStats{
+		{InputTokens: 0, OutputTokens: 0, Turns: 0, Provider: UsageProviderCustom},
+	})
+	require.NotNil(t, explicitZero)
+	require.False(t, explicitZero.TokensUnavailable)
+	require.Equal(t, UsageProviderCustom, explicitZero.Provider)
+	require.Equal(t, 0, explicitZero.InputTokens)
+	require.Equal(t, 0, explicitZero.OutputTokens)
 }

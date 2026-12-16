@@ -485,11 +485,14 @@ func AICreditsFromNanoAIU(nanoAIU float64) float64 {
 	return nanoAIU / NanoAIUPerCredit
 }
 
-// IsZero returns true if no usage data or unavailability sentinel has been recorded.
+// IsZero returns true if no usage data, provider route, or unavailability
+// sentinel has been recorded. Explicit zero measurements with a non-empty
+// provider (e.g. process custom-provider zero counters) are preserved.
 func (u *UsageStats) IsZero() bool {
 	return u.InputTokens == 0 && u.OutputTokens == 0 &&
 		u.CacheReadTokens == 0 && u.CacheWriteTokens == 0 &&
-		u.PremiumRequests == 0 && u.Turns == 0 && u.AICredits == nil && !u.TokensUnavailable
+		u.PremiumRequests == 0 && u.Turns == 0 && u.AICredits == nil &&
+		!u.TokensUnavailable && u.Provider == ""
 }
 
 // ModelUsage holds per-model token and request usage.
@@ -580,15 +583,15 @@ func AggregateUsageStats(stats []*UsageStats) *UsageStats {
 			agg.ModelMetrics[model] = mu
 		}
 	}
-	applyAggregateTokenCompleteness(agg, stats)
-	if agg.IsZero() && len(agg.ModelMetrics) == 0 {
-		return nil
-	}
 	if providerConsistent {
 		agg.Provider = provider
 		agg.ProviderHost = providerHost
 	} else {
 		agg.Provider = UsageProviderMixed
+	}
+	applyAggregateTokenCompleteness(agg, stats)
+	if agg.IsZero() && len(agg.ModelMetrics) == 0 {
+		return nil
 	}
 	return agg
 }

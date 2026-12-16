@@ -814,9 +814,6 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 		}
 	}
 
-	NotifyActorDispatch(turnCtx)
-	NotifyActorStart(turnCtx)
-
 	modelID := req.ModelID
 	if modelID == "" {
 		modelID = p.modelID
@@ -840,6 +837,7 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 			ExecutionSucceeded:       false,
 			WorkspaceDir:             workspaceDir,
 			UserInputRequests:        req.UserInput.Records(),
+			Usage:                    customUnavailableUsage(),
 		}, wrapped
 	}
 	if res.FinalOutput == nil {
@@ -1003,7 +1001,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 	}
 	events := p.buildTurnEvents(req.Message, finalOutput, reportedModel, res.Events, res.ToolCalls, res.SkillInvocations)
 	sdkEvents := copilotevents.ToSDK(events)
-	toolCalls, err := resolveProcessToolCalls(sdkEvents, res.ToolCalls)
+	toolCalls, err := resolveProcessToolCalls(sdkEvents, res.Events, res.ToolCalls)
 	if err != nil {
 		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, res, err), err
 	}
@@ -1116,6 +1114,13 @@ func normalizeProcessOutcome(reportedSuccess *bool, rawErrorMsg string) (bool, s
 	return success, errorMsg
 }
 
+func customUnavailableUsage() *models.UsageStats {
+	return &models.UsageStats{
+		Provider:          models.UsageProviderCustom,
+		TokensUnavailable: true,
+	}
+}
+
 func (p *ProcessEngine) recordSessionState(handle string, gen uint64, adapterID string, raw *processUsage) *models.UsageStats {
 	p.mtx.Lock()
 	defer p.mtx.Unlock()
@@ -1132,8 +1137,10 @@ func (p *ProcessEngine) recordSessionState(handle string, gen uint64, adapterID 
 			prev.TokensUnavailable = true
 			prev.InputTokens = 0
 			prev.OutputTokens = 0
+		} else {
+			p.usageBySess[handle] = customUnavailableUsage()
 		}
-		return nil
+		return customUnavailableUsage()
 	}
 	turnUsage := &models.UsageStats{
 		Turns:             raw.Turns,
@@ -1224,6 +1231,11 @@ func decodeProcessUserInputParams(raw json.RawMessage) (processUserInputParams, 
 			return processUserInputParams{}, &rpcError{Code: -32602, Message: fmt.Sprintf("invalid user_input params: field %q must not be null", k)}
 		}
 	}
+	if rawChoices, ok := fields["choices"]; ok {
+		if rpcErr := validateNonNullStringArray("choices", rawChoices); rpcErr != nil {
+			return processUserInputParams{}, rpcErr
+		}
+	}
 	var params processUserInputParams
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return processUserInputParams{}, &rpcError{Code: -32602, Message: fmt.Sprintf("invalid user_input params: %v", err)}
@@ -1232,6 +1244,19 @@ func decodeProcessUserInputParams(raw json.RawMessage) (processUserInputParams, 
 		return processUserInputParams{}, &rpcError{Code: -32602, Message: "invalid user_input params: missing required question string"}
 	}
 	return params, nil
+}
+
+func validateNonNullStringArray(fieldName string, raw json.RawMessage) *rpcError {
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return &rpcError{Code: -32602, Message: fmt.Sprintf("invalid user_input params: %s must be an array of strings", fieldName)}
+	}
+	for i, item := range items {
+		if isJSONNull(item) {
+			return &rpcError{Code: -32602, Message: fmt.Sprintf("invalid user_input params: %s[%d] must be a string, not null", fieldName, i)}
+		}
+	}
+	return nil
 }
 
 // Shutdown sends a graceful shutdown RPC, terminates the subprocess, and
@@ -1355,12 +1380,17 @@ func (p *ProcessEngine) call(
 		return errors.New("process engine is not running")
 	}
 	id := p.nextID.Add(1)
-	if err := p.writeJSONLineWithContext(ctx, stdin, rpcRequest{
+	payload, err := json.Marshal(rpcRequest{
 		JSONRPC: "2.0",
 		ID:      id,
 		Method:  method,
 		Params:  params,
-	}); err != nil {
+	})
+	if err != nil {
+		return fmt.Errorf("encode %s request: %w", method, err)
+	}
+	notifyExecuteDispatch(ctx, method)
+	if err := p.writeLineBytesWithContext(ctx, stdin, append(payload, '\n')); err != nil {
 		p.killProcess()
 		return fmt.Errorf("write %s request: %w", method, err)
 	}
@@ -1381,6 +1411,7 @@ func (p *ProcessEngine) call(
 			return fmt.Errorf("invalid JSON-RPC version for %s: got %q, want \"2.0\"", method, env.JSONRPC)
 		}
 		if env.Method != "" {
+			notifyExecuteStart(ctx, method)
 			if err := p.handleIncomingRequest(ctx, stdin, &env, onUserInput); err != nil {
 				p.killProcess()
 				return fmt.Errorf("handle %s callback %q: %w", method, env.Method, err)
@@ -1390,10 +1421,25 @@ func (p *ProcessEngine) call(
 		if err := decodeRPCResult(method, id, &env, out); err != nil {
 			if errors.Is(err, errRPCIDMismatch) {
 				p.killProcess()
+			} else {
+				notifyExecuteStart(ctx, method)
 			}
 			return err
 		}
+		notifyExecuteStart(ctx, method)
 		return nil
+	}
+}
+
+func notifyExecuteDispatch(ctx context.Context, method string) {
+	if method == "execute" {
+		NotifyActorDispatch(ctx)
+	}
+}
+
+func notifyExecuteStart(ctx context.Context, method string) {
+	if method == "execute" {
+		NotifyActorStart(ctx)
 	}
 }
 
@@ -1452,8 +1498,10 @@ func (p *ProcessEngine) writeJSONLineWithContext(ctx context.Context, stdin io.W
 	if err != nil {
 		return err
 	}
-	payload = append(payload, '\n')
+	return p.writeLineBytesWithContext(ctx, stdin, append(payload, '\n'))
+}
 
+func (p *ProcessEngine) writeLineBytesWithContext(ctx context.Context, stdin io.WriteCloser, payload []byte) error {
 	type writeResult struct {
 		err error
 	}
@@ -1814,43 +1862,70 @@ func validateWorkspaceRelPath(relPath string) (string, error) {
 	return clean, nil
 }
 
-func resolveProcessToolCalls(sdkEvents []copilot.SessionEvent, explicit []processToolCall) ([]models.ToolCall, error) {
+func resolveProcessToolCalls(sdkEvents []copilot.SessionEvent, rawEvents []processEvent, explicit []processToolCall) ([]models.ToolCall, error) {
 	if err := validateToolEventPairing(sdkEvents); err != nil {
 		return nil, err
 	}
 	derived := models.FilterToolCalls(sdkEvents)
-	converted := convertProcessToolCalls(explicit)
-	if len(converted) == 0 {
+	rawStarts := rawToolStartArgs(rawEvents)
+	if len(rawStarts) == len(derived) {
+		for i := range derived {
+			derived[i].Arguments = toToolCallArgs(rawStarts[i])
+		}
+	}
+	if len(explicit) == 0 {
 		return derived, nil
 	}
-	if len(derived) == 0 {
-		if hasProcessToolEvent(sdkEvents) {
-			return nil, fmt.Errorf("process execute result has inconsistent toolCalls (%d) vs tool events (0)", len(converted))
+	if len(rawStarts) == 0 {
+		// Aggregate-only toolCalls: events were synthesized directly from explicit,
+		// so preserve full raw arguments (including non-string fields like path arrays).
+		if hasRawToolEvent(rawEvents) {
+			return nil, fmt.Errorf("process execute result has inconsistent toolCalls (%d) vs tool events (0)", len(explicit))
 		}
-		return converted, nil
+		if len(derived) == len(explicit) {
+			for i := range derived {
+				derived[i].Arguments = toToolCallArgs(explicit[i].Arguments)
+			}
+			return derived, nil
+		}
+		return convertProcessToolCalls(explicit), nil
 	}
-	if len(converted) != len(derived) {
-		return nil, fmt.Errorf("process execute result has inconsistent toolCalls (%d) vs tool events (%d)", len(converted), len(derived))
+	if len(explicit) != len(derived) {
+		return nil, fmt.Errorf("process execute result has inconsistent toolCalls (%d) vs tool events (%d)", len(explicit), len(derived))
 	}
 	for i := range derived {
-		if !toolCallsConsistent(converted[i], derived[i]) {
+		if explicit[i].Name != derived[i].Name || explicit[i].Success != derived[i].Success || !rawToolArgsEqual(explicit[i].Arguments, rawStarts[i]) {
 			return nil, fmt.Errorf("process execute result toolCalls[%d] (%s, success=%t) does not match tool events (%s, success=%t)",
-				i, converted[i].Name, converted[i].Success, derived[i].Name, derived[i].Success)
+				i, explicit[i].Name, explicit[i].Success, derived[i].Name, derived[i].Success)
 		}
 	}
 	return derived, nil
 }
 
-func hasProcessToolEvent(sdkEvents []copilot.SessionEvent) bool {
-	for _, ev := range sdkEvents {
-		if _, ok := copilotevents.ToolStart(ev); ok {
-			return true
+func rawToolStartArgs(raw []processEvent) []map[string]any {
+	var out []map[string]any
+	for _, ev := range raw {
+		if ev.Kind == "tool_execution_start" {
+			out = append(out, ev.Arguments)
 		}
-		if _, ok := copilotevents.ToolComplete(ev); ok {
+	}
+	return out
+}
+
+func hasRawToolEvent(raw []processEvent) bool {
+	for _, ev := range raw {
+		if ev.Kind == "tool_execution_start" || ev.Kind == "tool_execution_complete" {
 			return true
 		}
 	}
 	return false
+}
+
+func rawToolArgsEqual(a, b map[string]any) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 func validateRawProcessEvents(raw []processEvent) error {
@@ -1901,20 +1976,6 @@ func validateToolEventPairing(sdkEvents []copilot.SessionEvent) error {
 		}
 	}
 	return nil
-}
-
-func toolCallsConsistent(explicit, derived models.ToolCall) bool {
-	if explicit.Name != derived.Name || explicit.Success != derived.Success {
-		return false
-	}
-	return reflect.DeepEqual(normalizeToolCallArgsForCompare(explicit.Arguments), normalizeToolCallArgsForCompare(derived.Arguments))
-}
-
-func normalizeToolCallArgsForCompare(args models.ToolCallArgs) models.ToolCallArgs {
-	if len(args.Extra) == 0 {
-		args.Extra = nil
-	}
-	return args
 }
 
 func resolveProcessSkillInvocations(sdkEvents []copilot.SessionEvent, explicit []processSkillInvocation) ([]SkillInvocation, error) {
