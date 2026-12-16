@@ -1006,9 +1006,7 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 			if _, ok := positions[name]; !ok {
 				return fmt.Errorf("%s: missing %s", jobName, name)
 			}
-			continueOnError := steps[positions[name]].ContinueOnError
-			if continueOnError.Kind != 0 &&
-				(continueOnError.Tag != "!!bool" || !strings.EqualFold(continueOnError.Value, "false")) {
+			if ordinaryToleratesFailure(steps[positions[name]].ContinueOnError) {
 				return fmt.Errorf("%s: %s must not tolerate failure", jobName, name)
 			}
 			expectedCondition := ordinaryExpectedCondition(workflowName, name)
@@ -1090,7 +1088,7 @@ func checkAffectedTestsOfflineValidation(t *testing.T, steps []ordinaryExecution
 	}{
 		{"Install and prove rejecting runtime guard", []string{`bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"`}},
 		{"Select affected packages", []string{".github/scripts/go_affected_packages.py"}},
-		{"Test affected packages", []string{`"$RUNNER_TEMP/affected/packages.txt"`, `go test -count=1 `, `"${packages[@]}"`}},
+		{"Test affected packages", []string{`mapfile -t packages < "$RUNNER_TEMP/affected/packages.txt"`, `go test -count=1 `, `"${packages[@]}"`}},
 		{"Reject tolerated runtime launches", []string{`"$COPILOT_CLI_PATH.invoked"`}},
 	} {
 		position := slices.IndexFunc(steps, func(step ordinaryExecutionStep) bool { return step.Name == required.name })
@@ -1099,8 +1097,7 @@ func checkAffectedTestsOfflineValidation(t *testing.T, steps []ordinaryExecution
 		}
 		previous = position
 		step := steps[position]
-		if step.If != "" || step.ContinueOnError.Kind != 0 &&
-			(step.ContinueOnError.Tag != "!!bool" || !strings.EqualFold(step.ContinueOnError.Value, "false")) {
+		if step.If != "" || ordinaryToleratesFailure(step.ContinueOnError) {
 			return fmt.Errorf("%s must be unconditional and must not tolerate failure", required.name)
 		}
 		shell, err := ordinaryShellArguments("Windows", workflowShell, jobShell, step.Shell)
@@ -1129,7 +1126,9 @@ func TestAffectedOfflineValidationControls(t *testing.T) {
 - name: Select affected packages
   run: .github/scripts/go_affected_packages.py
 - name: Test affected packages
-  run: go test -count=1 "$RUNNER_TEMP/affected/packages.txt" "${packages[@]}"
+  run: |
+    mapfile -t packages < "$RUNNER_TEMP/affected/packages.txt"
+    go test -count=1 "${packages[@]}"
 - name: Reject tolerated runtime launches
   run: if [ -e "$COPILOT_CLI_PATH.invoked" ]; then exit 1; fi
 `), &steps); err != nil {
@@ -1182,6 +1181,23 @@ func ordinarySelectedSteps(workflowName string) []string {
 	}
 	return steps
 }
+func checkAffectedOfflineMutations(t *testing.T, source []byte, name string, packages []string) {
+	t.Helper()
+	if name != "go-ci.yml" {
+		return
+	}
+	for _, mutation := range [][2]string{
+		{"        shell: bash\n", ""},
+		{`mapfile -t packages < "$RUNNER_TEMP/affected/packages.txt"`, `mapfile -t packages < <(cat "$RUNNER_TEMP/affected/packages.txt")`},
+		{"echo \"Affected Go tests attempted to launch the Copilot runtime.\" >&2\n            exit 1", "echo \"Affected Go tests attempted to launch the Copilot runtime.\" >&2\n            :"},
+	} {
+		mutated := mutateGoJob(t, string(source), "affected-tests", "fast-gate", mutation[0], mutation[1])
+		if checkOrdinaryOfflineValidation(t, []byte(mutated), name, packages) == nil {
+			t.Fatalf("unsafe affected-job mutation admitted: %q", mutation[0])
+		}
+	}
+}
+
 func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 	list := exec.Command("go", "list", "./...")
 	list.Dir = filepath.Join("..", "..")
@@ -1204,17 +1220,7 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 			if err := checkOrdinaryOfflineValidation(t, source, name, packages); err != nil {
 				t.Fatal(err)
 			}
-			if name == "go-ci.yml" {
-				for _, mutation := range [][2]string{
-					{"        shell: bash\n", ""},
-					{"echo \"Affected Go tests attempted to launch the Copilot runtime.\" >&2\n            exit 1", "echo \"Affected Go tests attempted to launch the Copilot runtime.\" >&2\n            :"},
-				} {
-					mutated := mutateGoJob(t, string(source), "affected-tests", "fast-gate", mutation[0], mutation[1])
-					if checkOrdinaryOfflineValidation(t, []byte(mutated), name, packages) == nil {
-						t.Fatalf("unsafe affected-job mutation admitted: %q", mutation[0])
-					}
-				}
-			}
+			checkAffectedOfflineMutations(t, source, name, packages)
 			selectedSteps := ordinarySelectedSteps(name)
 
 			for _, step := range selectedSteps {
@@ -1445,8 +1451,6 @@ const goValidationIf = "(github.event.action != 'edited' || github.event.changes
 // goMetadataIf selects only body and title edits, which re-report validation.
 const goMetadataIf = "github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null"
 
-// goFastTier selects the fast pull-request tier: pull requests that lacked the
-// ci:full-suite label when the event fired.
 const goFastTier = "(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))"
 
 // goCarryName re-reports a fast-tier source only under suffixed names.
@@ -1605,9 +1609,7 @@ func checkWindowsGate(source []byte) error {
 	return checkFastGate(source)
 }
 
-// checkFastGate requires both fast gates to report only suffixed names, so a
-// fast-tier result can never satisfy a required ubuntu-latest or
-// windows-latest context, and to fail unless their builds and affected tests passed.
+// checkFastGate keeps fast results separate from required platform contexts.
 func checkFastGate(source []byte) error {
 	var workflow struct {
 		Jobs map[string]struct {
@@ -1633,14 +1635,17 @@ func checkFastGate(source []byte) error {
 		gate.If != "${{ always() && "+goFastTier+" && "+goValidationIf+" }}" ||
 		!reflect.DeepEqual(gate.Needs, []string{"build-and-test", "build-and-test-windows", "affected-tests"}) ||
 		!reflect.DeepEqual(gate.Strategy.Matrix.OS, []string{"ubuntu-latest", "windows-latest"}) ||
-		gate.Strategy.FailFast == nil || *gate.Strategy.FailFast || len(gate.Steps) == 0 ||
-		gate.Steps[0].Env["BUILD_RESULT"] != "${{ matrix.os == 'windows-latest' && needs.build-and-test-windows.result || needs.build-and-test.result }}" ||
-		gate.Steps[0].Env["AFFECTED_RESULT"] != "${{ needs.affected-tests.result }}" ||
-		!strings.Contains(gate.Steps[0].Run, `test "$BUILD_RESULT" = success`) ||
-		!strings.Contains(gate.Steps[0].Run, `test "$AFFECTED_RESULT" = success`) {
+		gate.Strategy.FailFast == nil || *gate.Strategy.FailFast || !fastGateRequiresResults(gate.Steps) {
 		return fmt.Errorf("fast gates must report suffixed names for both platforms and require their builds and affected tests even after failure")
 	}
 	return nil
+}
+func fastGateRequiresResults(steps []releaseStep) bool {
+	return len(steps) != 0 &&
+		steps[0].Env["BUILD_RESULT"] == "${{ matrix.os == 'windows-latest' && needs.build-and-test-windows.result || needs.build-and-test.result }}" &&
+		steps[0].Env["AFFECTED_RESULT"] == "${{ needs.affected-tests.result }}" &&
+		strings.Contains(steps[0].Run, `test "$BUILD_RESULT" = success`) &&
+		strings.Contains(steps[0].Run, `test "$AFFECTED_RESULT" = success`)
 }
 func requiredGoJobsMatch(lint, windows, native, remaining string) bool {
 	return lint == goRequiredName("Lint", "'Lint'") &&
@@ -1835,6 +1840,10 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		}
 	}
 	return checkWindowsGate(source)
+}
+
+func ordinaryToleratesFailure(node yaml.Node) bool {
+	return node.Kind != 0 && (node.Tag != "!!bool" || !strings.EqualFold(node.Value, "false"))
 }
 
 func TestCanonicalGoWorkflow(t *testing.T) {

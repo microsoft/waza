@@ -521,8 +521,6 @@ jobs:
           path: ${{ runner.temp }}/pr-completeness-receipt-windows-gate/receipt.json
           if-no-files-found: error
 
-  # Fast tier: affected-package tests on both platforms. The full sharded suite
-  # runs on PR heads labeled ci:full-suite at merge-lane admission.
   affected-tests:
     name: Affected Go tests (${{ matrix.os }})
     needs: [pr-scope]
@@ -584,7 +582,7 @@ jobs:
       - name: Test affected packages
         id: affected_tests
         run: |
-          mapfile -t packages < <(tr -d '\r' < "$RUNNER_TEMP/affected/packages.txt")
+          mapfile -t packages < "$RUNNER_TEMP/affected/packages.txt"
           if [ "${#packages[@]}" -eq 0 ]; then
             echo "No Go package is affected; build, vet and lint still gate this change."
             exit 0

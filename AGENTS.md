@@ -339,7 +339,8 @@ selects the applicable validation families. [Completeness admission](.github/wor
 requires source-bound receipts from the same workflow run and attempt.
 Preserve this wiring when changing CI: an unrelated green job, a stale receipt,
 or a skipped applicable family is not evidence that the current PR is complete.
-Ordinary PR pushes use the fast tier (lint, builds and affected-package tests).
+With the native merge queue on hold, ordinary PR pushes use the interim fast
+tier (lint, builds and affected-package tests).
 `Lint` keeps its required name; platform and completeness results use suffixed
 names that cannot satisfy their required contexts. On PRs, a head labeled
 `ci:full-suite` runs the full sharded suite and reports those required names.

@@ -85,8 +85,8 @@ class Graph:
             parts = PurePosixPath(directory).parts
             if not parts:
                 continue
-            path = re.compile(r'["/]' + re.escape(directory) + r'"')
-            joined = re.compile(r'"' + r'",\s*"'.join(re.escape(part) for part in parts) + r'"')
+            path = re.compile(r'["`/\\]' + r'[/\\]+'.join(re.escape(part) for part in parts) + r'["`]')
+            joined = re.compile(r'["`]' + r'["`]\s*,\s*["`]'.join(re.escape(part) for part in parts) + r'["`]')
             closure = set(self.deps.get(command, ()))
             for _, package, text in sources:
                 if package and package != command and (path.search(text) or joined.search(text)):
@@ -117,7 +117,7 @@ def go_sources(root, graph):
 
 
 def token(segment):
-    return re.compile(r'["/\\]' + re.escape(segment) + r'["/\\]')
+    return re.compile(r'["`/\\]' + re.escape(segment) + r'["`/\\]')
 
 
 def walks_path(source, path, text, cwd_unstable=False):

@@ -93,8 +93,10 @@ actual workflow sources. Shard and lint failure-handling checks use
 
 ### Fast PR tier and the full suite at merge-lane admission
 
-Ordinary PR pushes run a fast tier; on the merge-lane PR path, admission selects
-the full sharded suite for the merging head. PRs already labeled `ci:full-suite`,
+While the native merge queue is on hold, ordinary PR pushes use the interim
+fast tier; merge-lane admission selects the full sharded suite for the merging
+head. The `WAZA_MERGE_QUEUE_ACTIVE` rollout gate in #1339 applies to the future
+native queue, not this label-based path. PRs already labeled `ci:full-suite`,
 pushes and dispatches also run the full suite. Required contexts, strict
 up-to-date status checks and review requirements are unchanged: a PR can merge
 only after its exact merging head has a green full-suite run.
@@ -123,8 +125,8 @@ distinct names: `ubuntu-latest (fast)`, `windows-latest (fast)` and
 `completeness / PR completeness (fast)`, and the skipped full gates report as
 `... (full suite at merge-lane admission)`. Because a skipped job counts as a
 passing check and the newest run of a name wins, no fast or skipped job ever
-uses a required name, so a fast-tier head shows the required contexts as
-expected and cannot merge. `Lint` is identical in both tiers. Metadata-only
+uses a required platform or completeness name, so a fast-tier head shows those
+contexts as expected and cannot merge. `Lint` is identical in both tiers. Metadata-only
 carry-forward re-reports the suffixed names for a fast-tier source, and
 completeness admission rejects a receipt from the other tier.
 
@@ -139,11 +141,13 @@ conservatively: changed Go packages and their reverse test dependencies; for
 non-Go inputs, the owning or embedding package plus every package whose
 sources name the file or a directory on its path; tests that build or run a
 command (for example `go build ./cmd/waza`), which depend on that command's
-whole closure; and every package (`./...`) for module, Makefile, workflow, Go CI
-script or vendor changes, a `.go` file outside any current package, or any
-`go list` error. Paths no Go package references select nothing; lint and both
-builds still gate them. `.github/` sources do not widen selection because Lint
-runs those tests in every tier. An under-selection cannot merge untested code:
+whole closure; and every package (`./...`) for `go.mod`, `go.sum`, `go.work`,
+`go.work.sum`, `Makefile`, `.gitattributes`, `.golangci.yml` or `.golangci.yaml`,
+paths under `.github/workflows/`, `.github/scripts/go_*`,
+`.github/scripts/complexity/` or `vendor/`, unresolved Go ownership, or a
+`go list` error. Other `.github/` paths do not widen selection because Lint
+runs those tests in every tier. Unreferenced paths can select no packages;
+lint and both builds still gate them. An under-selection cannot merge untested code:
 it surfaces as a failure in the admitted head's full run.
 
 Both tiers accept forward lag between the payload base and the base GitHub
