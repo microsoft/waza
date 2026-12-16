@@ -45,12 +45,16 @@ const MAX_REGRESSION_ISSUES = 8;
 const EVIDENCE_SCHEMA = 3;
 const PREVENTION_LABEL = 'ci:prevention-check';
 // Trusted suggestions for failure classes that already have a deterministic check.
+// A matching family also defines the failure class, so drift in any function or
+// shard of that family is one recurring class.
 const PREVENTION_HINTS = Object.freeze([
   Object.freeze({
-    pattern: /^complexity\s/,
+    id: 'complexity-baseline',
+    pattern: /complexity (?:baseline|\S+: recorded \d+, measured \d+)|new over-threshold function/,
     check: 'go run ./.github/scripts/complexity check (the first Lint step)',
   }),
   Object.freeze({
+    id: 'go-module-proxy',
     pattern: /proxy\.golang\.org.*(?:stream error|INTERNAL_ERROR)/,
     check: 'bounded retry around go mod download in CI and the Dockerfile',
   }),
@@ -515,17 +519,20 @@ function fingerprint(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 20);
 }
 
-// A failure class masks digits and source-file tokens, so the same failure on
-// another changed line, shard or head is recognized as a recurrence. Test and
-// subtest names are retained so unrelated failures stay distinct.
-function failureClass(workflowPath, stepName, failureKey) {
+// The class is derived from the trusted diagnostic log line, not the model's
+// substring. Known families group by family; otherwise digits are masked and
+// source paths reduced to their file name, while Go test identifiers are kept.
+function failureClass(workflowPath, stepName, diagnostic) {
+  const family = PREVENTION_HINTS.find(entry => entry.pattern.test(diagnostic));
+  if (family) return fingerprint(JSON.stringify({ workflow: workflowPath, family: family.id }));
   const goTest = /^(?:Test|Benchmark|Fuzz|Example)\w*(?:\/\S*)?$/;
-  const sourceFile = /\.(?:go|[cm]?[jt]sx?|py|ya?ml|json|sh|md)\b/;
+  const sourcePath = /[\\/][^\\/]*\.\w+(?::\d+)*[^\w\\/]*$/;
   const mask = value => String(value).split(/(\s+)/).map(token => {
-    if (goTest.test(token)) return token;
-    return sourceFile.test(token) ? '<file>' : token.replace(/\d+/g, 'N');
+    const identifier = token.replace(/^\W+|[^\w/]+$/g, '');
+    if (goTest.test(identifier)) return identifier;
+    return (sourcePath.test(token) ? token.replace(/^.*[\\/]/, '') : token).replace(/\d+/g, 'N');
   }).join('');
-  return fingerprint(JSON.stringify({ workflow: workflowPath, step: mask(stepName), failure: mask(failureKey) }));
+  return fingerprint(JSON.stringify({ workflow: workflowPath, step: mask(stepName), failure: mask(diagnostic) }));
 }
 
 function classMarker(value) {
@@ -1331,6 +1338,7 @@ async function listIssues(github) {
       number: Number(item.number),
       body: String(item.body ?? ''),
       labels: (item.labels ?? []).map(label => typeof label === 'string' ? label : label?.name),
+      open: item.state !== 'closed',
     }));
 }
 
@@ -1489,14 +1497,17 @@ function validateRegressionCandidate(evidence, candidate) {
     changed_line: fingerprint(changedLine.text.trim()),
     occurrence,
   }));
+  const diagnostic = keyLines[0].replace(/^\[\d+\] /, '')
+    .replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z\s+/, '').trim().slice(0, 500);
   return {
     candidate,
     job,
     step,
     link,
     failureKey,
+    diagnostic,
     fingerprint: fingerprintValue,
-    failureClass: failureClass(evidence.route.path, step.name, failureKey),
+    failureClass: failureClass(evidence.route.path, step.name, diagnostic),
   };
 }
 
@@ -1520,7 +1531,7 @@ function titleText(value, maximumLength = 120) {
 }
 
 function preventionSection(validated, occurrences, relatedIssues) {
-  const hint = PREVENTION_HINTS.find(entry => entry.pattern.test(validated.failureKey));
+  const hint = PREVENTION_HINTS.find(entry => entry.pattern.test(validated.diagnostic));
   return [
     '## Prevention check',
     '',
@@ -1727,7 +1738,8 @@ async function finalizeEffects(
     }
     if (candidates.length > 0) {
       const issues = await listIssues(github);
-      const existingBodies = issues.map(issue => issue.body);
+      // Closed issues are recurrence evidence, not deduplication targets: a fixed failure that returns gets a new issue.
+      const existingBodies = issues.filter(issue => issue.open).map(issue => issue.body);
       const sourceRun = `[run ${evidence.source.runId}](`;
       const seenFingerprints = new Set();
       for (const candidate of candidates) {
@@ -1739,6 +1751,10 @@ async function finalizeEffects(
         }
         const runMarker = marker(evidence.source.runId, evidence.source.attempt,
           evidence.source.headSha, validated.fingerprint);
+        if (issues.some(issue => issue.body.includes(sourceRun) && issue.body.includes(runMarker))) {
+          deduplicated = true;
+          continue;
+        }
         // Earlier issues from other source runs with the same class or exact fingerprint are recurrences.
         const prior = issues.filter(issue => !issue.body.includes(sourceRun) &&
           (issue.body.includes(classMarker(validated.failureClass)) || issue.body.includes(runMarker)));
@@ -1751,7 +1767,7 @@ async function finalizeEffects(
           dedupVerified: true,
           existingBodies,
         });
-        const exact = prior.find(issue => issue.body.includes(runMarker));
+        const exact = prior.find(issue => issue.open && issue.body.includes(runMarker));
         if (decision.action === 'issue') {
           approvedItems.push({
             type: 'create_issue',
@@ -1762,9 +1778,11 @@ async function finalizeEffects(
           });
           existingBodies.push(report.body);
         } else if (decision.action === 'skip' && exact) {
-          const preventionMarker = `ci-doctor:v3:prevention:${validated.fingerprint}`;
-          const commented = (await listComments(github, exact.number))
-            .some(comment => String(comment.body ?? '').includes(preventionMarker));
+          const preventionMarker = `CI-Doctor-Key: \`ci-doctor:v3:prevention:${validated.fingerprint}\``;
+          const commented = (await listComments(github, exact.number)).some(comment =>
+            comment.user?.login === CI_DOCTOR_ISSUE_CREATOR &&
+            /^## Prevention check\r?\n/.test(String(comment.body ?? '')) &&
+            String(comment.body ?? '').split(/\r?\n/).some(line => line === preventionMarker));
           const labeled = exact.labels.includes(PREVENTION_LABEL);
           if (commented && labeled) {
             deduplicated = true;

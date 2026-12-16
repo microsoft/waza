@@ -341,14 +341,19 @@ unavailable.
 
 ## Recurring failures need a prevention check
 
-Each regression issue also carries a trusted `CI-Doctor-Class` field: the
-fingerprint of workflow, step and failure key with digits and source-file tokens
-masked (Go test and subtest names are kept verbatim), so the same class on
-another line, shard or head matches. When a new
+Each regression issue also carries a trusted `CI-Doctor-Class` field derived
+from the cited log line, not the selected substring. Known families such as
+complexity-baseline drift form one class per workflow; otherwise it fingerprints
+workflow, step and that line with digits masked and source paths reduced to
+their file name (Go test and subtest names are kept verbatim), so the same class
+on another line, shard or head matches. When a new
 regression matches an earlier CI Doctor issue from another source run by class
 or exact fingerprint, trusted code adds a required `## Prevention check`
 section and the fixed `ci:prevention-check` label. An exact-fingerprint repeat
-instead labels the existing issue once and comments with that section. The
+of an open issue instead labels it once and comments with that section; a
+closed match counts as a recurrence and gets a new labeled issue. Only a CI
+Doctor-authored comment beginning with that heading and carrying the exact
+prevention key line counts as published. The
 section names the deterministic lint, test or check the fix PR must add;
 known classes get a trusted suggestion. Failures without a changed line, such
 as module-proxy stream errors, never reach this path.
