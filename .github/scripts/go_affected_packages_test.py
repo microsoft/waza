@@ -125,14 +125,18 @@ class AffectedPackagesTest(unittest.TestCase):
         self.assertIn("example.test/m/c", self.select("README.md")[1])
 
     def test_walker_chained_receiver(self):
+        source = "c/reader_test.go"
+        self.write("c/reader_types_test.go", 'package c\n\nimport "io/fs"\n\n'
+                   'type walker struct { WalkDir func(string, fs.WalkDirFunc) error }\n'
+                   'type scanner struct { filepath walker }\n')
         for separator in (".", ". /* comment */ ", ". // comment\n "):
             with self.subTest(separator=separator):
-                self.write("c/reader_test.go", 'package c\n\nimport ("io/fs"; "path/filepath")\n\n'
-                           'type walker struct { WalkDir func(string, fs.WalkDirFunc) error }\n'
-                           'func scan(s struct { filepath walker }) {\n'
-                           ' _ = filepath.Separator\n'
-                           f' _ = s{separator}filepath.WalkDir("../assets", nil)\n}}\n')
-                self.assertIn("example.test/m/c", self.select("README.md")[1])
+                text = ('package c\n\nimport "path/filepath"\n\nfunc scan(s scanner) {\n'
+                        ' _ = filepath.Separator\n'
+                        f' _ = s{separator}filepath.WalkDir("../assets", nil)\n}}\n')
+                self.assertIsNone(selector.traversal_roots(source, text))
+        self.write(source, text)
+        self.assertIn("example.test/m/c", self.select("README.md")[1])
 
     def test_windows_drive_walk_roots(self):
         for root in ("C:/", "C:assets"):
@@ -164,9 +168,8 @@ class AffectedPackagesTest(unittest.TestCase):
                     self.assertNotIn("example.test/m/c", self.select("elsewhere/unrelated.md")[1])
 
     def test_shadowed_reader_is_not_a_package_call(self):
-        self.write("c/reader_test.go", 'package c\n\nimport "os"\n\nvar _ = os.ErrNotExist\n'
-                   'type reader interface { ReadDir(string) ([]string, error) }\n'
-                   'func scan(os reader) { _, _ = os.ReadDir("../assets") }\n')
+        self.write("c/reader_test.go", 'package c\n\nimport ("io/fs"; "os")\n\nvar _ = os.ErrNotExist\n'
+                   'func scan(os fs.ReadDirFS) { _, _ = os.ReadDir("../assets") }\n')
         self.assertIn("example.test/m/c", self.select("README.md")[1])
 
     def test_root_package_owns_deleted_embed_matches(self):
