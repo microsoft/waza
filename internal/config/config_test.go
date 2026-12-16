@@ -122,11 +122,16 @@ func TestNewEvalConfig_NilSpecAllowed(t *testing.T) {
 }
 
 func TestNewEvalConfig_NilOptionPanics(t *testing.T) {
+	applied := 0
+	option := func(*EvalConfig) { applied++ }
 	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("expected panic for nil option, got none")
+		if got, want := recover(), "config.NewEvalConfig: nil option"; got != want {
+			t.Errorf("panic = %v (%T), want %q", got, got, want)
+		}
+		if applied != 1 {
+			t.Errorf("applied %d options, want only the option before nil", applied)
 		}
 	}()
 
-	_ = NewEvalConfig(&models.EvalSpec{}, nil)
+	NewEvalConfig(&models.EvalSpec{}, option, nil, option)
 }

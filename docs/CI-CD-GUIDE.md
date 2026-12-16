@@ -446,6 +446,11 @@ When review finds a class twice, add the cheapest deterministic check here: a
 golangci-lint setting, a review rule, or a test in an existing CI entry point.
 Update this table in the same PR.
 
+CI incident guard: `TestReviewRuleEvalOptionPanicsExplicitly` checks that
+`NewEvalConfig` explicitly panics on a nil option before invoking it, without
+executing the constructor. An implicit nil call can trigger the Windows runtime
+fault tracked in [golang/go#82978](https://github.com/golang/go/issues/82978).
+
 ### Container Go caches
 
 The `Dockerfile` reuses Go module and build caches through BuildKit cache mounts
