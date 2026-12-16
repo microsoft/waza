@@ -1426,11 +1426,31 @@ test('recurring failure classes require a prevention check and label each recurr
   assert.match(exactRecurrence.output[0].body, /Recurred in \[run 49169003316\]/);
   assert.match(exactRecurrence.output[0].body, /CI-Doctor-Key: `ci-doctor:v3:prevention:[0-9a-f]{20}`/);
 
-  const preventionComment = { body: exactRecurrence.output[0].body };
+  issues = [{ number: 90, state: 'closed', body: `${otherRun}\n\n${keyLine}` }];
+  const closedRecurrence = await finalize();
+  assert.equal(closedRecurrence.result.action, 'issue', 'a closed issue does not absorb a returning failure');
+  assert.deepEqual(closedRecurrence.output[0].labels, [PREVENTION_LABEL]);
+  assert.match(closedRecurrence.output[0].body, /- Related occurrences: #90\n/);
+
+  const preventionBody = exactRecurrence.output[0].body;
+  const preventionComment = { user: { login: 'github-actions[bot]' }, body: preventionBody };
   issues = [{ number: 88, body: `${otherRun}\n\n${keyLine}`, labels: [{ name: PREVENTION_LABEL }] }];
+  for (const untrusted of [
+    { user: { login: 'someone' }, body: preventionBody },
+    { user: { login: 'github-actions[bot]' }, body: `quoted: ${preventionBody}` },
+  ]) {
+    comments = [untrusted];
+    const spoofed = await finalize();
+    assert.equal(spoofed.output[0].type, 'label_prevention', 'untrusted or quoted markers do not count');
+    assert.match(spoofed.output[0].body, /^## Prevention check\n/);
+  }
+  comments = [];
   const labelOnly = await finalize();
   assert.equal(labelOnly.output[0].type, 'label_prevention', 'a label without the comment is reconciled');
   assert.match(labelOnly.output[0].body, /^## Prevention check\n/);
+  comments = [{ ...preventionComment, body: preventionBody.replace(/\n/g, '\r\n') }];
+  issues = [{ number: 88, body: `${otherRun}\n\n${keyLine}`, labels: [{ name: PREVENTION_LABEL }] }];
+  assert.equal((await finalize()).result.action, 'skip', 'a CRLF prevention comment is recognized');
   comments = [preventionComment];
   issues = [{ number: 88, body: `${otherRun}\n\n${keyLine}` }];
   const commentOnly = await finalize();
@@ -1447,8 +1467,23 @@ test('recurring failure classes require a prevention check and label each recurr
     assert.deepEqual(skipped.output, []);
   }
 
+  issues = [];
+  const proposal = JSON.parse(JSON.parse(fs.readFileSync(fixture.proposalsPath, 'utf8')).items[0].proposal);
+  fs.writeFileSync(fixture.proposalsPath, JSON.stringify({
+    items: [{ type: 'ci_doctor_effect', proposal: JSON.stringify({ ...proposal, failure_key: 'recorded 20, measured 18' }) }],
+  }));
+  const substring = await finalize();
+  assert.equal(substring.output[0].body.match(/^CI-Doctor-Class: .*$/m)?.[0], classLine,
+    'the class comes from the trusted log line, not the selected substring');
+
   assert.equal(failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 failed 3 times'),
-    failureClass(workflowPath, 'Shard 2', 'other/b.go:12 failed 4 times'));
+    failureClass(workflowPath, 'Shard 2', 'other/a.go:12 failed 4 times'));
+  assert.notEqual(failureClass(workflowPath, 'Tests', 'config_test.go:42: expected 3, got 4'),
+    failureClass(workflowPath, 'Tests', 'runner/cache_test.go:100: expected 1, got 2'),
+    'assertion lines from different files stay distinct');
+  assert.equal(failureClass(workflowPath, 'Lint', 'complexity internal/a.go:Fn: recorded 20, measured 18'),
+    failureClass(workflowPath, 'Lint', 'complexity cmd/b.go:Other: recorded 39, measured 40'),
+    'complexity drift in any function is one class');
   assert.notEqual(failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 failed 3 times'),
     failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 passed 3 times'));
   assert.notEqual(failureClass(workflowPath, 'Tests', '--- FAIL: TestParseConfig/invalid_yaml'),
@@ -1460,7 +1495,7 @@ test('recurring failure classes require a prevention check and label each recurr
   assert.notEqual(failureClass(workflowPath, 'Tests', '--- FAIL: TestParse/item1'),
     failureClass(workflowPath, 'Tests', '--- FAIL: TestParse/item2'), 'digits in test names are retained');
   assert.equal(failureClass(workflowPath, 'Tests', 'value_test.go:9: TestX failed'),
-    failureClass(workflowPath, 'Tests', 'other_test.go:41: TestX failed'));
+    failureClass(workflowPath, 'Tests', 'other/value_test.go:41: TestX failed'));
 });
 
 test('trusted executor labels only with the fixed prevention label', async () => {
