@@ -19,13 +19,8 @@ type sessionEventRelay struct {
 	handlers     []copilot.SessionEventHandler
 }
 
-func (r *sessionEventRelay) onOption(event copilot.SessionEvent) {
-	r.receive(event, true)
-}
-
-func (r *sessionEventRelay) onSession(event copilot.SessionEvent) {
-	r.receive(event, false)
-}
+func (r *sessionEventRelay) onOption(event copilot.SessionEvent)  { r.receive(event, true) }
+func (r *sessionEventRelay) onSession(event copilot.SessionEvent) { r.receive(event, false) }
 
 func (r *sessionEventRelay) receive(event copilot.SessionEvent, option bool) {
 	r.mu.Lock()
@@ -73,12 +68,15 @@ type turnStartSignal struct {
 	markerOnce sync.Once
 	started    chan struct{}
 	marker     chan struct{}
+	resuming   bool
 }
 
 func (s *turnStartSignal) observe(event copilot.SessionEvent) {
 	switch d := event.Data.(type) {
-	case *copilot.SessionResumeData:
-		s.markerOnce.Do(func() { close(s.marker) })
+	case *copilot.SessionResumeData, *copilot.SessionStartData:
+		if (event.Type() == copilot.SessionEventTypeSessionResume) == s.resuming {
+			s.markerOnce.Do(func() { close(s.marker) })
+		}
 		return
 	case *copilot.SessionWarningData:
 		if d.WarningType != "policy_blocked" || d.OriginatingMessageID == nil || *d.OriginatingMessageID == "" {
@@ -98,13 +96,12 @@ func (s *turnStartSignal) observe(event copilot.SessionEvent) {
 	}
 }
 
-// The SDK exposes no callback-queue barrier when a send has no completion ID.
-// Give the opening marker a bounded chance to arrive, without assuming it exists.
-func (s *turnStartSignal) waitForFailedResume(ctx context.Context, sessionID string, sendErr error) {
-	if sessionID == "" || sendErr == nil {
+// A failed send may lack a completion ID, so wait only a bounded time for its opening marker.
+func (s *turnStartSignal) waitForFailedSend(ctx context.Context, sendErr error) {
+	if sendErr == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendCancellationGrace)
+	ctx, cancel := context.WithTimeout(ctx, sendCancellationGrace)
 	defer cancel()
 	select {
 	case <-s.marker:

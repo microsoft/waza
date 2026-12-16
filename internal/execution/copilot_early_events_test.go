@@ -31,17 +31,18 @@ func testCopilotSessionEventDelivery(t *testing.T) {
 			handler(event)
 		}
 	}
-	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
+	var turn int
+	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Times(2).DoAndReturn(
 		func(_ context.Context, cfg *copilot.CreateSessionOptions) (CopilotSession, error) {
-			option = cfg.Events.OnEvent
-			emit(copilot.SessionEvent{ID: "start", Data: &copilot.SessionStartData{}})
+			option, handlers = cfg.Events.OnEvent, nil
+			if turn == 0 {
+				emit(copilot.SessionEvent{ID: "start", Data: &copilot.SessionStartData{}})
+			}
 			return session, nil
 		})
-	turn := 0
 	client.EXPECT().ResumeSessionWithOptions(gomock.Any(), sessionID, gomock.Any()).Times(2).DoAndReturn(
 		func(_ context.Context, _ string, cfg *copilot.ResumeSessionOptions) (CopilotSession, error) {
-			option = cfg.Events.OnEvent
-			handlers = nil
+			option, handlers = cfg.Events.OnEvent, nil
 			if turn == 1 {
 				emit(copilot.SessionEvent{ID: "resume", Data: &copilot.SessionResumeData{}})
 			}
@@ -49,18 +50,22 @@ func testCopilotSessionEventDelivery(t *testing.T) {
 		})
 	session.EXPECT().SessionID().Return(sessionID).AnyTimes()
 	client.EXPECT().DeleteSession(gomock.Any(), sessionID).AnyTimes()
-	session.EXPECT().Disconnect().Times(3)
-	session.EXPECT().On(gomock.Any()).Times(6).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
+	session.EXPECT().Disconnect().Times(4)
+	session.EXPECT().On(gomock.Any()).Times(8).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
 		handlers = append(handlers, handler)
 		return func() {}
 	})
-	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Times(3).DoAndReturn(
+	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Times(4).DoAndReturn(
 		func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			turn++
-			if turn == 3 {
+			if turn >= 3 {
+				marker := copilot.SessionEvent{ID: "resume", Data: &copilot.SessionResumeData{}}
+				if turn == 4 {
+					marker = copilot.SessionEvent{ID: "start", Data: &copilot.SessionStartData{}}
+				}
 				go func() {
 					time.Sleep(100 * time.Millisecond) // advances after the failed send returns
-					emit(copilot.SessionEvent{ID: "resume", Data: &copilot.SessionResumeData{}})
+					emit(marker)
 				}()
 				return nil, errors.New("failed send")
 			}
@@ -73,20 +78,19 @@ func testCopilotSessionEventDelivery(t *testing.T) {
 			emit(copilot.SessionEvent{ID: prefix + "-idle", Data: &copilot.SessionIdleData{}})
 			return &message, nil
 		})
-
 	engine := NewCopilotEngineBuilder("actor-model", &CopilotEngineBuilderOptions{
 		NewCopilotClient: func(*copilot.ClientOptions) CopilotClient { return client },
 	}).Build()
 	require.NoError(t, engine.Initialize(t.Context()))
 	t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
-
 	for i, want := range [][]string{
 		{"start", "first-turn", "first-usage", "first-message", "first-idle"},
 		{"resume", "second-turn", "second-usage", "second-message", "second-idle"},
 		{"resume"},
+		{"start"},
 	} {
 		req := &ExecutionRequest{Message: "hi", NoSkills: true, SkipWorkspaceCapture: true, SourceDir: t.TempDir()}
-		if i > 0 {
+		if want[0] == "resume" {
 			req.SessionID = sessionID
 		}
 		resp, err := engine.Execute(t.Context(), req)
@@ -134,7 +138,6 @@ func TestDiagnosticGateDropsOptionEventsAfterFinish(t *testing.T) {
 	session.EXPECT().UsageMetrics(gomock.Any()).Return(completeDiagnosticMetrics(), nil)
 	session.EXPECT().On(gomock.Any()).Return(func() {}).Times(1)
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(nil, nil)
-
 	require.NoError(t, e.Initialize(t.Context()))
 	turns := &countingActivity{}
 	resp, err := e.Execute(WithActivityObserver(t.Context(), turns), diagnosticRequest(t))

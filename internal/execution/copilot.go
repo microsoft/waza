@@ -1024,7 +1024,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		modelEventsActive = false
 		eventsMu.Unlock()
 	}()
-	turnStart := &turnStartSignal{started: make(chan struct{}), marker: make(chan struct{})}
+	turnStart := &turnStartSignal{started: make(chan struct{}), marker: make(chan struct{}), resuming: req.SessionID != ""}
 	collectEvent := func(event copilot.SessionEvent) {
 		if activity != nil {
 			switch event.Type() {
@@ -1212,7 +1212,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		e.retireClient(client)
 	}
 	stopFirstEventWatchdog()
-	turnStart.waitForFailedResume(ctx, req.SessionID, err)
+	turnStart.waitForFailedSend(sendCtx, err)
 	finishEvents()
 
 	var errMsg string
