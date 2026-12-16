@@ -978,7 +978,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, res, err), err
 	}
 
-	workspaceFiles, judgeFiles, workspaceCaptureErr := captureProcessTurnWorkspace(turnCtx, req, workspaceDir)
+	captured := captureProcessTurnWorkspace(turnCtx, req, workspaceDir)
 
 	durationMs := res.DurationMs
 	if durationMs <= 0 {
@@ -1000,8 +1000,8 @@ func (p *ProcessEngine) buildExecuteResponse(
 		Success:                  success,
 		ExecutionSucceeded:       success,
 		WorkspaceDir:             workspaceDir,
-		WorkspaceFiles:           workspaceFiles,
-		JudgeFiles:               judgeFiles,
+		WorkspaceFiles:           captured.files,
+		JudgeFiles:               captured.judgeFiles,
 		UserInputRequests:        req.UserInput.Records(),
 		SessionID:                sessionHandle,
 		Usage:                    usage,
@@ -1009,7 +1009,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 	if !success && errorMsg != "" {
 		resp.ExecutionCause = errors.New(errorMsg)
 	}
-	applyProcessResponseFailures(resp, req.UserInput.rejectionsSince(userInputRejectionMark), workspaceCaptureErr)
+	applyProcessResponseFailures(resp, req.UserInput.rejectionsSince(userInputRejectionMark), captured.err)
 	if err := turnCtx.Err(); err != nil {
 		// Enforce process-tree teardown and invalidate active generation handles
 		// on late cancellation (e.g. during workspace or judge-file capture).
@@ -1025,27 +1025,31 @@ func (p *ProcessEngine) buildExecuteResponse(
 	return resp, nil
 }
 
+type processTurnCapture struct {
+	files      map[string][]byte
+	judgeFiles *models.JudgeFileCapture
+	err        error
+}
+
 func captureProcessTurnWorkspace(
 	turnCtx context.Context,
 	req *ExecutionRequest,
 	workspaceDir string,
-) (map[string][]byte, *models.JudgeFileCapture, error) {
+) processTurnCapture {
 	if turnCtx.Err() != nil {
-		return nil, nil, nil
+		return processTurnCapture{}
 	}
-	var workspaceFiles map[string][]byte
-	var workspaceCaptureErr error
+	var out processTurnCapture
 	if !req.SkipWorkspaceCapture {
-		workspaceFiles, workspaceCaptureErr = captureWorkspaceFiles(workspaceDir, req.WorkspaceCapturePaths)
+		out.files, out.err = captureWorkspaceFiles(workspaceDir, req.WorkspaceCapturePaths)
 	}
 	if turnCtx.Err() != nil {
-		return workspaceFiles, nil, workspaceCaptureErr
+		return out
 	}
-	var judgeFiles *models.JudgeFileCapture
-	if req.CaptureJudgeFiles != nil && workspaceCaptureErr == nil {
-		judgeFiles = req.CaptureJudgeFiles(workspaceDir)
+	if req.CaptureJudgeFiles != nil && out.err == nil {
+		out.judgeFiles = req.CaptureJudgeFiles(workspaceDir)
 	}
-	return workspaceFiles, judgeFiles, workspaceCaptureErr
+	return out
 }
 
 func (p *ProcessEngine) resolveProcessSessionHandle(gen uint64, requestedHandle, priorAdapterID, reportedAdapterID string) (string, string) {

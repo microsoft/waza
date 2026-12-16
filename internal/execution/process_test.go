@@ -1386,15 +1386,15 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	require.Empty(t, entries, "canceled materialization must not write remaining files")
 
 	judgeCalled := false
-	capturedFiles, capturedJudge, capErr := captureProcessTurnWorkspace(canceledCtx, &ExecutionRequest{
+	captured := captureProcessTurnWorkspace(canceledCtx, &ExecutionRequest{
 		CaptureJudgeFiles: func(string) *models.JudgeFileCapture {
 			judgeCalled = true
 			return &models.JudgeFileCapture{}
 		},
 	}, cancelWS)
-	require.NoError(t, capErr)
-	require.Nil(t, capturedFiles)
-	require.Nil(t, capturedJudge)
+	require.NoError(t, captured.err)
+	require.Nil(t, captured.files)
+	require.Nil(t, captured.judgeFiles)
 	require.False(t, judgeCalled, "canceled context must skip workspace and judge capture")
 	require.NotEmpty(t, bytes.TrimSpace([]byte("ok")))
 }
