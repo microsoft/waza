@@ -132,6 +132,11 @@ const KNOWN_FLAKE_RULES = Object.freeze([
       'github.com/microsoft/waza/internal/executioncheckpoint',
       'creator Complete contender never reached the blocked mutation gate',
     ],
+    // The event-driven wait's stall is a distinct, reportable failure, not an
+    // unresolved near-miss of this retired polling signature.
+    reportableSymptoms: [
+      'creator Complete contender did not report the contended mutation gate before the package deadline',
+    ],
   },
   {
     id: 'checkpoint-creator-dispatch',
@@ -144,8 +149,19 @@ const KNOWN_FLAKE_RULES = Object.freeze([
       'github.com/microsoft/waza/internal/executioncheckpoint',
       'creator Distinct contender never reached the blocked mutation gate',
     ],
+    // The event-driven wait's stall is a distinct, reportable failure, not an
+    // unresolved near-miss of this retired polling signature.
+    reportableSymptoms: [
+      'creator Distinct contender did not report the contended mutation gate before the package deadline',
+    ],
   },
 ]);
+
+const CRITICAL_FAILURE = new RegExp([
+  /--- FAIL:|FAIL\tgithub\.com\/microsoft\/waza\/|panic:|never reached|metadata awaits|Re-report|Merge parents|fatal error:|signal: killed|test timed out|infrastructure failure|runner lost|no space left on device|disk quota/.source,
+  ...KNOWN_FLAKE_RULES.flatMap(rule => rule.reportableSymptoms ?? [])
+    .map(token => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+].join('|'), 'i');
 
 const MERGE_RACE_MARKER = 'Merge parents do not match event base and head';
 
@@ -343,16 +359,27 @@ function knownReferenceEvidence({ issueBody = '', comments = {} } = {}) {
   };
 }
 
+function validLogLineRange(range) {
+  return Number.isSafeInteger(range?.first) && Number.isSafeInteger(range?.last) &&
+    range.first > 0 && range.last >= range.first;
+}
+
 function failedStepLog(job) {
   const ranges = (job?.failed_steps ?? [])
     .map(step => step?.log_lines)
-    .filter(range => Number.isSafeInteger(range?.first) && Number.isSafeInteger(range?.last));
+    .filter(validLogLineRange);
   if (ranges.length === 0) return '';
   return String(job.log ?? '').split('\n').filter(entry => {
     const numbered = /^\[(\d+)\] /.exec(entry);
     return Boolean(numbered) && ranges.some(range =>
       Number(numbered[1]) >= range.first && Number(numbered[1]) <= range.last);
   }).join('\n');
+}
+
+function scopedFailedStepLogs(job) {
+  const steps = job?.failed_steps ?? [];
+  if (!steps.every(step => validLogLineRange(step?.log_lines))) return [];
+  return steps.map(step => failedStepLog({ ...job, failed_steps: [step] }));
 }
 
 function classifyKnownFlakesFromReferences(failedJobs, verifiedReferences) {
@@ -388,7 +415,11 @@ function unresolvedKnownFlakeRules(failedJobs, verifiedReferences = null) {
       const signatureSeen = containsToken(job.log, test) && containsToken(job.log, packageName);
       const symptomsSeen = symptoms.every(token => containsToken(job.log, token));
       const referenceMissing = verifiedReferences !== null && !verifiedReferences[rule.id];
-      if (signatureSeen && (!symptomsSeen || referenceMissing) &&
+      // Require a symptom bound to this test in each failed step that reports it.
+      const stepLogs = scopedFailedStepLogs(job).filter(stepLog => containsToken(stepLog, test));
+      const reportable = stepLogs.length > 0 && stepLogs.every(stepLog =>
+        (rule.reportableSymptoms ?? []).some(token => containsToken(stepLog, `${rule.test}: ${token}`)));
+      if (signatureSeen && !(reportable && !symptomsSeen) && (!symptomsSeen || referenceMissing) &&
           !unresolved.includes(rule.id)) {
         unresolved.push(rule.id);
       }
@@ -578,12 +609,11 @@ function selectLogEvidence(raw) {
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\r/g, '');
   const lines = redactPrivateKeyBlocks(normalized.split('\n'));
-  const criticalFailure = /--- FAIL:|FAIL\tgithub\.com\/microsoft\/waza\/|panic:|never reached|metadata awaits|Re-report|Merge parents|fatal error:|signal: killed|test timed out|infrastructure failure|runner lost|no space left on device|disk quota/i;
   const supportingFailure = /FAIL|Error|error:|failed\b|timed out|timeout/i;
   const criticalMatches = [];
   const supportingMatches = [];
   for (let index = 0; index < lines.length; index++) {
-    if (criticalFailure.test(lines[index])) criticalMatches.push(index);
+    if (CRITICAL_FAILURE.test(lines[index])) criticalMatches.push(index);
     else if (supportingFailure.test(lines[index])) supportingMatches.push(index);
   }
   const allMatches = [...criticalMatches];
@@ -593,7 +623,7 @@ function selectLogEvidence(raw) {
     allMatches.unshift(supportingMatches[index]);
   }
   allMatches.sort((left, right) => left - right);
-  const criticalMarkers = new RegExp(criticalFailure.source, 'gi');
+  const criticalMarkers = new RegExp(CRITICAL_FAILURE.source, 'gi');
   const markerCount = text => (text.match(criticalMarkers) ?? []).length;
   const criticalTruncated = criticalMatches.some(index =>
     markerCount(redactLine(lines[index].slice(0, MAX_LOG_LINE_CHARS))) < markerCount(lines[index]));
@@ -1418,9 +1448,7 @@ function validateRegressionCandidate(evidence, candidate) {
   requireCondition(evidence.known_flakes_complete !== true,
     'diagnostic candidate run is fully explained by verified known flakes');
   const range = step.log_lines;
-  requireCondition(Number.isSafeInteger(range?.first) && Number.isSafeInteger(range?.last) &&
-      range.first > 0 && range.last >= range.first,
-  'diagnostic candidate step has no verified log line range');
+  requireCondition(validLogLineRange(range), 'diagnostic candidate step has no verified log line range');
   const flakeTokens = evidence.known_flakes
     .filter(match => String(match.jobId) === String(job.id))
     .flatMap(match => [match.logTokens[0], ...match.logTokens.slice(2)]);

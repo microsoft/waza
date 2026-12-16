@@ -757,6 +757,9 @@ test('near-miss known flakes never route to #1295', () => {
     ['near test path', { ...base, log: base.log.replace('/dispatch', '/dispatching') }],
     ['missing package', { ...base, log: base.log.replace('FAIL github.com/microsoft/waza/internal/executioncheckpoint', '') }],
     ['missing gate evidence', { ...base, log: base.log.replace('creator Distinct contender never reached the blocked mutation gate', 'gate timeout') }],
+    // The event-driven wait's stall message must stay reportable, not absorbed by the retired polling signature.
+    ['event-driven gate stall', { ...base, log: base.log.replace('creator Distinct contender never reached the blocked mutation gate',
+      'TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch: creator Distinct contender did not report the contended mutation gate before the package deadline: context deadline exceeded') }],
     ['near reference evidence', { ...base, referenceOverride: { ...references,
       comments: { ...references.comments, 'issuecomment-7680559768':
         'internal/executioncheckpoint TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch on Linux' } } }],
@@ -789,6 +792,23 @@ test('bounded log extraction reaches the real late failure and enforces an expli
   assert.equal(capped.complete, false);
   assert.equal(capped.source_bytes, MAX_LOG_DOWNLOAD_BYTES + 1);
   assert.equal(capped.retained_bytes, 0);
+});
+
+test('bounded log extraction retains interleaved checkpoint stall diagnostics', () => {
+  for (const [subtest, operation] of [['dispatch', 'Distinct'], ['complete', 'Complete']]) {
+    const test = `TestBeforePublicationSerializesConcurrentCreatorMutations/${subtest}`;
+    const symptom = `creator ${operation} contender did not report the contended mutation gate before the package deadline: context deadline exceeded`;
+    const diagnostic = `${test}: ${symptom}`;
+    const raw = [
+      `    before_concurrency_test.go:59: ${diagnostic}`,
+      ...Array.from({ length: 320 }, (_, index) => `--- PASS: TestOtherPackage/error_case_${index} (0.01s)`),
+      `--- FAIL: ${test} (89s)`,
+      'FAIL\tgithub.com/microsoft/waza/internal/executioncheckpoint\t89.0s',
+    ].join('\n');
+    const extracted = extractLogEvidence(raw);
+    assert.equal(extracted.complete, true, subtest);
+    assert(extracted.log.includes(diagnostic), `${subtest}: missing stall diagnostic`);
+  }
 });
 
 test('tracker-linked failure signatures require the observed symptom and platform', () => {
@@ -2017,6 +2037,48 @@ test('pre-review: flake completeness, candidate binding, redaction and diff evid
 
   assert.deepEqual(unresolvedKnownFlakeRules([windowsJob({ log: flakeLog })], {}),
     ['checkpoint-creator-dispatch'], 'a matching signature with an unverified reference is withheld');
+  for (const [id, operation] of [['checkpoint-creator-dispatch', 'Distinct'], ['checkpoint-creator-complete', 'Complete']]) {
+    const rule = KNOWN_FLAKE_RULES.find(rule => rule.id === id);
+    const [test, packageName] = rule.logTokens;
+    const symptom = `creator ${operation} contender did not report the contended mutation gate before the package deadline: context deadline exceeded`;
+    const stallLog = [test, packageName,
+      `before_concurrency_test.go:65: ${rule.test}: ${symptom}`,
+    ].join('\n');
+    assert.deepEqual(unresolvedKnownFlakeRules([stepScoped(windowsJob({ log: stallLog }))], {}), [],
+      `${id}: an event-driven gate stall stays eligible for regression reporting`);
+    assert.deepEqual(unresolvedKnownFlakeRules([stepScoped(windowsJob({ log: [test, packageName, 'gate timeout'].join('\n') }))], {}),
+      [id], `${id}: an unrecognized symptom remains an unresolved near-miss`);
+    const mixedFailures = [test, 'gate timeout',
+      '--- FAIL: TestWaitForCreatorContentionDeadlineTakesPrecedence/contention',
+      `before_concurrency_test.go:106: got <nil>, want "${symptom}"`,
+      packageName,
+    ].join('\n');
+    assert.deepEqual(unresolvedKnownFlakeRules([stepScoped(windowsJob({ log: mixedFailures }))], {}), [id],
+      `${id}: a separate helper failure quoting the diagnostic cannot explain this subtest`);
+    const crossStep = stepScoped(windowsJob({ log: [test, packageName, 'gate timeout', stallLog.split('\n')[2]].join('\n') }));
+    crossStep.failed_steps = [{ ...crossStep.failed_steps[0], log_lines: { first: 1, last: 3 } }];
+    assert.deepEqual(unresolvedKnownFlakeRules([crossStep], {}), [id],
+      `${id}: a stall message outside the failed step cannot clear an unresolved failure`);
+    const twoFailedSteps = { ...crossStep, failed_steps: [
+      { ...crossStep.failed_steps[0], log_lines: { first: 1, last: 3 } },
+      { ...crossStep.failed_steps[0], number: 4, log_lines: { first: 4, last: 4 } },
+    ] };
+    assert.deepEqual(unresolvedKnownFlakeRules([twoFailedSteps], {}), [id],
+      `${id}: a stall in another failed step cannot clear an unresolved failure`);
+
+    const partiallyScoped = stepScoped(windowsJob({ log: `${stallLog}\n${test}\n${packageName}\ngate timeout` }));
+    const firstStep = { ...partiallyScoped.failed_steps[0], log_lines: { first: 1, last: 3 } };
+    for (const range of [undefined, { first: 0, last: 6 }, { first: 6, last: 4 }]) {
+      partiallyScoped.failed_steps = [firstStep, { number: 4, name: 'Retry tests', log_lines: range }];
+      assert.deepEqual(unresolvedKnownFlakeRules([partiallyScoped], {}), [id],
+        `${id}: an unusable second failed-step range cannot clear an unresolved failure (${JSON.stringify(range)})`);
+    }
+
+    const fullyScoped = stepScoped(windowsJob({ log: `${stallLog}\nother step failed` }));
+    fullyScoped.failed_steps = [firstStep, { number: 4, name: 'Upload receipts', log_lines: { first: 4, last: 4 } }];
+    assert.deepEqual(unresolvedKnownFlakeRules([fullyScoped], {}), [],
+      `${id}: a scoped second failed step that does not report this test does not mask the stall`);
+  }
 });
 
 test('manual and summary-only evidence independently produce no persistent output', async t => {
