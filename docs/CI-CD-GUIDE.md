@@ -93,9 +93,9 @@ actual workflow sources. Shard and lint failure-handling checks use
 
 ### Fast PR tier and the full suite at merge-lane admission
 
-While the native merge queue is on hold, ordinary PR pushes use the interim
-fast tier; merge-lane admission selects the full sharded suite for the merging
-head. The `WAZA_MERGE_QUEUE_ACTIVE` rollout gate in #1339 applies to the future
+While the native merge queue is on hold, PR pushes without `ci:full-suite` use
+the interim fast tier; merge-lane admission selects the full sharded suite for
+the merging head. The `WAZA_MERGE_QUEUE_ACTIVE` rollout gate in #1339 applies to the future
 native queue, not this label-based path. PRs already labeled `ci:full-suite`,
 pushes and dispatches also run the full suite. Required contexts, strict
 up-to-date status checks and review requirements are unchanged: a PR can merge
