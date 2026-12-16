@@ -99,7 +99,7 @@
     {
       "file": ".github/scripts/go_ci_test.go",
       "function": "checkOrdinaryOfflineValidation",
-      "complexity": 35
+      "complexity": 33
     },
     {
       "file": ".github/scripts/go_ci_test.go",

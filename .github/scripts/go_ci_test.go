@@ -1093,8 +1093,7 @@ func checkAffectedTestsOfflineValidation(t *testing.T, steps []ordinaryExecution
 		}
 		previous = position
 		step := steps[position]
-		if step.If != "" || step.ContinueOnError.Kind != 0 &&
-			(step.ContinueOnError.Tag != "!!bool" || !strings.EqualFold(step.ContinueOnError.Value, "false")) {
+		if step.If != "" || ordinaryToleratesFailure(step.ContinueOnError) {
 			return fmt.Errorf("%s must be unconditional and must not tolerate failure", required.name)
 		}
 		shell, err := ordinaryShellArguments("Windows", workflowShell, jobShell, step.Shell)
@@ -1766,11 +1765,16 @@ func checkCanonicalGoWorkflow(source []byte) error {
 	return checkWindowsGate(source)
 }
 
+func ordinaryToleratesFailure(node yaml.Node) bool {
+	return node.Kind != 0 && (node.Tag != "!!bool" || !strings.EqualFold(node.Value, "false"))
+}
+
 func TestCanonicalGoWorkflow(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-ci.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	source = normalizeWorkflowLineEndings(source)
 	if err := checkCanonicalGoWorkflow(source); err != nil {
 		t.Fatal(err)
 	}
