@@ -138,7 +138,7 @@ func checkColdWorkflow(source []byte, file string) error {
 	for _, step := range job.Steps[:prepare] {
 		// Completeness receipt bookkeeping runs only for PR completeness callers, never cold dispatches.
 		if step.Run != "" && !map[string]bool{"inputs.pr_completeness_plan != ''": true,
-			"github.event_name == 'pull_request'": true, "inputs.pr_completeness": true}[step.If] {
+			goCompletenessEvent: true, "inputs.pr_completeness": true}[step.If] {
 			return fmt.Errorf("initial empty observation must precede dependencies, offline guard, discovery and tests")
 		}
 	}

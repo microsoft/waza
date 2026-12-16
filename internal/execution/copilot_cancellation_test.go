@@ -156,7 +156,7 @@ func TestExecuteJoinsForceStopAfterSessionCompletion(t *testing.T) {
 					clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
 					clientMock.EXPECT().DeleteSession(gomock.Any(), "joined-session").Return(nil)
 					session.EXPECT().SessionID().Return("joined-session")
-					session.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+					session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 					sendStarted := make(chan struct{})
 					releaseSession := make(chan struct{})
 					forceStarted := make(chan struct{})
@@ -384,7 +384,7 @@ func TestDefaultSharedEngineRefreshesRetiredClientForLaterTrial(t *testing.T) {
 	sendStarted := make(chan struct{})
 	releaseSend := make(chan struct{})
 	blockedSession.EXPECT().SessionID().Return("retired-session")
-	blockedSession.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	blockedSession.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	blockedSession.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			close(sendStarted)
@@ -395,7 +395,7 @@ func TestDefaultSharedEngineRefreshesRetiredClientForLaterTrial(t *testing.T) {
 	healthyStarted := make(chan struct{})
 	releaseHealthy := make(chan struct{})
 	healthySibling.EXPECT().SessionID().Return("healthy-sibling")
-	healthySibling.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	healthySibling.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	healthySibling.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			close(healthyStarted)
@@ -407,7 +407,7 @@ func TestDefaultSharedEngineRefreshesRetiredClientForLaterTrial(t *testing.T) {
 	firstClient.EXPECT().DeleteSession(gomock.Any(), "healthy-sibling").Return(nil)
 
 	replacementSession.EXPECT().SessionID().Return("replacement-session")
-	replacementSession.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	replacementSession.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	replacementSession.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	replacementSession.EXPECT().Disconnect().Return(nil)
 	secondClient.EXPECT().DeleteSession(gomock.Any(), "replacement-session").Return(nil)
@@ -606,7 +606,7 @@ func TestExecuteRetiresClientWhenForceStopRemainsBlocked(t *testing.T) {
 	session := newSessionMock(ctrl)
 	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
 	session.EXPECT().SessionID().Return("retired-session")
-	session.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sendStarted := make(chan struct{})
 	releaseSend := make(chan struct{})
 	releaseForce := make(chan struct{})
@@ -666,7 +666,7 @@ func TestExecuteBoundsDisconnectAfterCanceledSend(t *testing.T) {
 
 	releaseDisconnect := make(chan struct{})
 	session.EXPECT().SessionID().Return("session-1")
-	session.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			<-ctx.Done()
@@ -714,7 +714,7 @@ func TestExecuteBoundsUsageCollectionAfterCanceledSend(t *testing.T) {
 	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
 	client.EXPECT().DeleteSession(gomock.Any(), "session-1").Return(nil)
 	session.EXPECT().SessionID().Return("session-1")
-	session.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			<-ctx.Done()
@@ -765,7 +765,7 @@ func TestExecuteShortensUsageBudgetWhenCancellationArrivesLate(t *testing.T) {
 	session := NewMockCopilotSession(ctrl)
 	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
 	session.EXPECT().SessionID().Return("session-late-cancel")
-	session.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	metricsStarted := make(chan struct{})
 	session.EXPECT().UsageMetrics(gomock.Any()).DoAndReturn(
@@ -816,7 +816,7 @@ func TestExecuteReportsDeadlineExceededByBlockingDisconnect(t *testing.T) {
 	session := newSessionMock(ctrl)
 	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
 	session.EXPECT().SessionID().Return("session-blocked-disconnect")
-	session.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	releaseDisconnect := make(chan struct{})
 	session.EXPECT().Disconnect().DoAndReturn(func() error {
@@ -869,7 +869,7 @@ func TestExecutePreservesParentCancellationThroughSkillAndCleanup(t *testing.T) 
 			client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
 			session.EXPECT().SessionID().Return("late-cancellation")
 			var handlers []func(copilot.SessionEvent)
-			session.EXPECT().On(gomock.Any()).Times(3).DoAndReturn(func(handler func(copilot.SessionEvent)) func() {
+			session.EXPECT().On(gomock.Any()).Times(2).DoAndReturn(func(handler func(copilot.SessionEvent)) func() {
 				handlers = append(handlers, handler)
 				return func() {}
 			})
@@ -961,7 +961,7 @@ func TestExecuteReplacementWaitRespectsRequestCancellation(t *testing.T) {
 	session := newSessionMock(ctrl)
 	secondClient.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
 	session.EXPECT().SessionID().Return("replacement")
-	session.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	session.EXPECT().Disconnect().Return(nil)
 	secondClient.EXPECT().DeleteSession(gomock.Any(), "replacement").Return(nil)

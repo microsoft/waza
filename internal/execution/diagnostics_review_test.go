@@ -49,7 +49,7 @@ func TestDiagnosticSkillHelpersNeverLogPrivateData(t *testing.T) {
 					return session, nil
 				})
 				session.EXPECT().SessionID().Return("skill-id")
-				session.EXPECT().On(gomock.Any()).Return(func() {}).Times(2)
+				session.EXPECT().On(gomock.Any()).Return(func() {}).Times(1)
 				session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(nil, nil)
 				session.EXPECT().UsageMetrics(gomock.Any()).Return(completeDiagnosticMetrics(), nil)
 				session.EXPECT().Disconnect().Return(nil)

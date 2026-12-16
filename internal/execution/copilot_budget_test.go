@@ -47,7 +47,7 @@ func TestCopilotExecuteEnforcesCountedBudgetsFromSessionEvents(t *testing.T) {
 			session.EXPECT().Disconnect()
 			var handlers []func(copilot.SessionEvent)
 			var sendErr error
-			session.EXPECT().On(gomock.Any()).Times(3).DoAndReturn(func(handler func(copilot.SessionEvent)) func() {
+			session.EXPECT().On(gomock.Any()).Times(2).DoAndReturn(func(handler func(copilot.SessionEvent)) func() {
 				handlers = append(handlers, handler)
 				return func() {}
 			})
