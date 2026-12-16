@@ -217,7 +217,10 @@ func TestInspectRejectsNormalizedVolumeQualifiedInlineResource(t *testing.T) {
 			task := strings.ReplaceAll(validTask, "  prompt:", "  files: [{path: '"+location+"', content: '{}'}]\n  prompt:")
 			path, _ := writeSuite(t, validEval, task)
 			report := Inspect(path, Options{})
-			require.Equal(t, runtime.GOOS == "windows", hasDiagnostic(report, "resource.path", Invalid), "%+v", report.Diagnostics)
+			windows := runtime.GOOS == "windows"
+			require.Len(t, report.Tasks, 1, "%+v", report.Diagnostics)
+			require.Equal(t, windows, hasDiagnostic(report, "resource.path", Invalid), "%+v", report.Diagnostics)
+			require.Equal(t, windows, report.Failed(false), "%+v", report.Diagnostics)
 		})
 	}
 }
