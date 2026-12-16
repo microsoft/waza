@@ -5,10 +5,27 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/microsoft/waza/internal/artifactmanifest"
 	"github.com/microsoft/waza/internal/executionledger"
 )
+
+// packageDeadlineMargin is how long before the go test -timeout deadline the
+// test fails a stuck wait itself, so the failure names the stalled operation
+// instead of surfacing only as the package timeout panic.
+const packageDeadlineMargin = 30 * time.Second
+
+// packageDeadlineContext bounds event-driven waits only by the package test
+// deadline, never by a fixed wall-clock cap, so scheduler delay cannot fail
+// the test. Without -timeout the waits are bounded only by t.Context.
+func packageDeadlineContext(t *testing.T) (context.Context, context.CancelFunc) {
+	deadline, ok := t.Deadline()
+	if !ok {
+		return context.WithCancel(t.Context())
+	}
+	return context.WithDeadline(t.Context(), deadline.Add(-min(packageDeadlineMargin, time.Until(deadline)/2)))
+}
 
 // startContendedCreatorMutation runs mutate concurrently and returns once the
 // ledger reports that operation's creator-gate acquisition failed because the
@@ -48,9 +65,7 @@ func TestBeforePublicationSerializesConcurrentCreatorMutations(t *testing.T) {
 			if _, err := artifactmanifest.NewStore(backend).Finalize(t.Context(), digest); err != nil {
 				t.Fatal(err)
 			}
-			// Waits are event-driven with no per-wait deadline, so scheduler delay
-			// cannot fail the test; a stuck wait is caught by go test -timeout.
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, cancel := packageDeadlineContext(t)
 			defer cancel()
 			entered, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
