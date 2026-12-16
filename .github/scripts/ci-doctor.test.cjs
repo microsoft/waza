@@ -1476,38 +1476,25 @@ test('recurring failure classes require a prevention check and label each recurr
   assert.equal(substring.output[0].body.match(/^CI-Doctor-Class: .*$/m)?.[0], classLine,
     'the class comes from the trusted log line, not the selected substring');
 
-  assert.equal(failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 failed 3 times'),
-    failureClass(workflowPath, 'Shard 2', 'other/a.go:12 failed 4 times'));
-  assert.notEqual(failureClass(workflowPath, 'Tests', 'config_test.go:42: expected 3, got 4'),
-    failureClass(workflowPath, 'Tests', 'runner/cache_test.go:100: expected 1, got 2'),
-    'assertion lines from different files stay distinct');
-  assert.equal(failureClass(workflowPath, 'Lint', 'complexity internal/a.go:Fn: recorded 20, measured 18'),
-    failureClass(workflowPath, 'Lint', 'complexity cmd/b.go:Other: recorded 39, measured 40'),
-    'complexity drift in any function is one class');
-  assert.notEqual(failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 failed 3 times'),
-    failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 passed 3 times'));
-  assert.notEqual(failureClass(workflowPath, 'Tests', '--- FAIL: TestParseConfig/invalid_yaml'),
-    failureClass(workflowPath, 'Tests', '--- FAIL: TestDeleteWorkspace/symlink_escape'),
-    'subtest names are not masked as paths');
-  assert.notEqual(failureClass(workflowPath, 'Tests', '--- FAIL: TestParseSkillName/valid_SKILL.md'),
-    failureClass(workflowPath, 'Tests', '--- FAIL: TestDiscover/finds_trigger_tests.yaml'),
-    'subtest names containing file extensions are not masked');
-  assert.notEqual(failureClass(workflowPath, 'Tests', '--- FAIL: TestParse/item1'),
-    failureClass(workflowPath, 'Tests', '--- FAIL: TestParse/item2'), 'digits in test names are retained');
-  assert.equal(failureClass(workflowPath, 'Tests', 'value_test.go:9: TestX failed'),
-    failureClass(workflowPath, 'Tests', 'other/value_test.go:41: TestX failed'));
-  assert.notEqual(failureClass(workflowPath, 'Tests', 'TestBatch1: timed out'),
-    failureClass(workflowPath, 'Tests', 'TestBatch2: timed out'), 'punctuated test names keep digits');
-  assert.notEqual(failureClass(workflowPath, 'Tests', '{TestBatch1}'),
-    failureClass(workflowPath, 'Tests', '{TestBatch2}'), 'wrapped test names keep digits');
-  assert.equal(failureClass(workflowPath, 'Tests', '--- FAIL: TestParse/item1'),
-    failureClass(workflowPath, 'Tests', '--- FAIL: {TestParse/item1}'), 'wrapping punctuation is not part of the class');
-  assert.equal(failureClass(workflowPath, 'Site', 'one/styles.css:9 invalid'),
-    failureClass(workflowPath, 'Site', 'two/styles.css:42 invalid'), 'any source path reduces to its file name');
-  assert.equal(failureClass(workflowPath, 'Pack', 'a/archive.7z:1 bad'),
-    failureClass(workflowPath, 'Pack', 'b/archive.7z:2 bad'));
-  assert.notEqual(failureClass(workflowPath, 'Pack', 'a/file.css/target1'),
-    failureClass(workflowPath, 'Pack', 'b/file.css/target2'), 'only the final segment decides path reduction');
+  for (const [same, left, right] of [
+    [true, ['Shard 1', 'pkg/a.go:9 failed 3 times'], ['Shard 2', 'other/a.go:12 failed 4 times']],
+    [false, ['Tests', 'config_test.go:42: expected 3, got 4'], ['Tests', 'runner/cache_test.go:100: expected 1, got 2']],
+    [true, ['Lint', 'complexity internal/a.go:Fn: recorded 20, measured 18'], ['Lint', 'complexity cmd/b.go:G: recorded 39, measured 40']],
+    [false, ['Shard 1', 'pkg/a.go:9 failed 3 times'], ['Shard 1', 'pkg/a.go:9 passed 3 times']],
+    [false, ['Tests', '--- FAIL: TestParseConfig/invalid_yaml'], ['Tests', '--- FAIL: TestDeleteWorkspace/symlink_escape']],
+    [false, ['Tests', '--- FAIL: TestParseSkillName/valid_SKILL.md'], ['Tests', '--- FAIL: TestDiscover/finds_trigger_tests.yaml']],
+    [false, ['Tests', '--- FAIL: TestParse/item1'], ['Tests', '--- FAIL: TestParse/item2']],
+    [true, ['Tests', 'value_test.go:9: TestX failed'], ['Tests', 'other/value_test.go:41: TestX failed']],
+    [false, ['Tests', 'TestBatch1: timed out'], ['Tests', 'TestBatch2: timed out']],
+    [false, ['Tests', '{TestBatch1}'], ['Tests', '{TestBatch2}']],
+    [true, ['Tests', '--- FAIL: TestParse/item1'], ['Tests', '--- FAIL: {TestParse/item1}']],
+    [true, ['Site', 'one/styles.css:9 invalid'], ['Site', 'two/styles.css:42 invalid']],
+    [true, ['Pack', 'a/archive.7z:1 bad'], ['Pack', 'b/archive.7z:2 bad']],
+    [false, ['Pack', 'a/file.css/target1'], ['Pack', 'b/file.css/target2']],
+  ]) {
+    assert.equal(failureClass(workflowPath, ...left) === failureClass(workflowPath, ...right), same,
+      `${left[1]} vs ${right[1]}`);
+  }
 });
 
 test('trusted executor labels only with the fixed prevention label', async () => {
