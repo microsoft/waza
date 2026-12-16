@@ -3,52 +3,39 @@ package executioncheckpoint
 import (
 	"context"
 	"errors"
-	"runtime"
-	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/microsoft/waza/internal/artifactmanifest"
+	"github.com/microsoft/waza/internal/executionledger"
 )
 
-func currentGoroutineID() string {
-	var stack [64]byte
-	n := runtime.Stack(stack[:], false)
-	fields := strings.Fields(string(stack[:n]))
-	if len(fields) < 2 {
-		panic("runtime stack omitted goroutine id")
-	}
-	return fields[1]
-}
-
-func waitForCreatorMutationLock(t *testing.T, id, operation string, mutated <-chan error, deadline time.Time) {
+// startContendedCreatorMutation runs mutate concurrently and returns once the
+// ledger reports that operation found the creator gate held and is blocking on
+// it. The returned channel yields mutate's result after the gate is released.
+func startContendedCreatorMutation(ctx context.Context, t *testing.T, ledger *executionledger.Ledger,
+	operation string, mutate func() error,
+) <-chan error {
 	t.Helper()
-	buffer := make([]byte, 1<<20)
-	for time.Now().Before(deadline) {
+	contended, mutated := make(chan string, 1), make(chan error, 1)
+	ledger.SetCreatorGateContendedHookForTesting(func(got string) {
 		select {
-		case err := <-mutated:
-			t.Fatalf("creator mutation escaped blocked publication gate: %v", err)
+		case contended <- got:
 		default:
 		}
-		n := runtime.Stack(buffer, true)
-		allStacks := string(buffer[:n])
-		header := "goroutine " + id + " "
-		start := strings.Index(allStacks, header)
-		if start >= 0 {
-			end := strings.Index(allStacks[start:], "\n\n")
-			if end < 0 {
-				end = len(allStacks) - start
-			}
-			stack := allStacks[start : start+end]
-			if strings.Contains(stack, "sync.(*Mutex).Lock") &&
-				strings.Contains(stack, "executionledger.(*Ledger)."+operation) {
-				return
-			}
+	})
+	go func() { mutated <- mutate() }()
+	select {
+	case got := <-contended:
+		if got != operation {
+			t.Fatalf("creator gate contended by %s, want %s", got, operation)
 		}
-		runtime.Gosched()
+	case err := <-mutated:
+		t.Fatalf("creator mutation escaped blocked publication gate: %v", err)
+	case <-ctx.Done():
+		t.Fatalf("creator %s contender never reached the blocked mutation gate: %v", operation, ctx.Err())
 	}
-	t.Fatalf("creator %s contender never reached the blocked mutation gate", operation)
+	return mutated
 }
 
 func TestBeforePublicationSerializesConcurrentCreatorMutations(t *testing.T) {
@@ -60,7 +47,10 @@ func TestBeforePublicationSerializesConcurrentCreatorMutations(t *testing.T) {
 			if _, err := artifactmanifest.NewStore(backend).Finalize(t.Context(), digest); err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			// Waits are event-driven and bounded only by the test context, so
+			// scheduler delay cannot fail the test; a stuck gate fails at the
+			// go test -timeout with a goroutine dump.
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			entered, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
@@ -86,23 +76,17 @@ func TestBeforePublicationSerializesConcurrentCreatorMutations(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			contenderID, mutated := make(chan string, 1), make(chan error, 1)
 			copy := creator
-			go func() {
-				contenderID <- currentGoroutineID()
-				var err error
+			mutated := startContendedCreatorMutation(ctx, t, ledger, map[string]string{
+				"dispatch": "Distinct", "complete": "Complete",
+			}[operation], func() error {
 				if operation == "dispatch" {
-					_, err = ledger.Distinct(ctx, copy)
-				} else {
-					_, err = ledger.Complete(ctx, copy, digest)
+					_, err := ledger.Distinct(ctx, copy)
+					return err
 				}
-				mutated <- err
-			}()
-			id := <-contenderID
-			waitForCreatorMutationLock(t, id, map[string]string{
-				"dispatch": "Distinct",
-				"complete": "Complete",
-			}[operation], mutated, time.Now().Add(5*time.Second))
+				_, err := ledger.Complete(ctx, copy, digest)
+				return err
+			})
 			if operation == "dispatch" {
 				if started, err := ledger.HasDistinctDecision(ctx, checkpoint.ExecutionID); err != nil || started {
 					t.Fatalf("dispatch became visible while Put was blocked: started=%v %v", started, err)
