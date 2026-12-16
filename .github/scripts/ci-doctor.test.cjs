@@ -1434,6 +1434,11 @@ test('recurring failure classes require a prevention check and label each recurr
   assert.notEqual(failureClass(workflowPath, 'Tests', '--- FAIL: TestParseConfig/invalid_yaml'),
     failureClass(workflowPath, 'Tests', '--- FAIL: TestDeleteWorkspace/symlink_escape'),
     'subtest names are not masked as paths');
+  assert.notEqual(failureClass(workflowPath, 'Tests', '--- FAIL: TestParseSkillName/valid_SKILL.md'),
+    failureClass(workflowPath, 'Tests', '--- FAIL: TestDiscover/finds_trigger_tests.yaml'),
+    'subtest names containing file extensions are not masked');
+  assert.equal(failureClass(workflowPath, 'Tests', 'value_test.go:9: TestX failed'),
+    failureClass(workflowPath, 'Tests', 'other_test.go:41: TestX failed'));
 });
 
 test('trusted executor labels only with the fixed prevention label', async () => {
@@ -1458,6 +1463,15 @@ test('trusted executor labels only with the fixed prevention label', async () =>
   const labelOnly = { type: 'label_prevention', repo: repository, item_number: 88 };
   await executeApprovedEffects(github, { approvedItems: [labelOnly] }, labelOnly);
   assert.deepEqual(calls.slice(3).map(([kind]) => kind), ['label']);
+  calls.length = 3;
+  let stale = false;
+  await assert.rejects(() => executeApprovedEffects(github, { approvedItems: [prevention] }, prevention, {
+    beforeWrite: async () => {
+      if (stale) throw new Error('PR head changed');
+      stale = true;
+    },
+  }), /PR head changed/);
+  assert.deepEqual(calls.slice(3).map(([kind]) => kind), ['comment'], 'the label write rechecks the boundary');
   calls.length = 3;
   for (const invalid of [
     { ...labeled, labels: ['go:yes'] },

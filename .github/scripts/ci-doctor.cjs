@@ -489,7 +489,8 @@ function fingerprint(value) {
 // subtest names are retained so unrelated failures stay distinct.
 function failureClass(workflowPath, stepName, failureKey) {
   const mask = value => String(value)
-    .replace(/\S*\.(?:go|[cm]?[jt]sx?|py|ya?ml|json|sh|md)\b\S*/g, '<file>')
+    .replace(/\S*\.(?:go|[cm]?[jt]sx?|py|ya?ml|json|sh|md)\b\S*/g,
+      token => /^(?:Test|Benchmark|Fuzz|Example)\w*\//.test(token) ? token : '<file>')
     .replace(/\d+/g, 'N');
   return fingerprint(JSON.stringify({ workflow: workflowPath, step: mask(stepName), failure: mask(failureKey) }));
 }
@@ -1817,6 +1818,7 @@ async function executeApprovedEffects(github, decision, suppliedItems, { beforeW
           issue_number: Number(item.item_number),
           body: item.body,
         });
+        await beforeWrite(item);
       }
       await github.rest.issues.addLabels({
         owner: 'microsoft',
