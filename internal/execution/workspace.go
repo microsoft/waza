@@ -62,16 +62,19 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 }
 
 // pathWithinWorkspace reports whether the cleaned target lies lexically inside
-// the cleaned workspace. A filesystem or volume root already ends in a
-// separator after cleaning, so no second separator is appended. It does not
-// confine symlinks.
+// the cleaned workspace, including when the workspace is a filesystem or volume
+// root. It does not confine symlinks.
 func pathWithinWorkspace(baseWorkspace, target string) bool {
-	sep := string(os.PathSeparator)
-	baseWithSep := baseWorkspace
-	if !strings.HasSuffix(baseWithSep, sep) {
-		baseWithSep += sep
+	// filepath.Join drops a current-directory base ("." or a drive-relative
+	// "C:."), so, as before, only the base itself is attributed to it.
+	if baseWorkspace[len(filepath.VolumeName(baseWorkspace)):] == "." {
+		return target == baseWorkspace
 	}
-	return strings.HasPrefix(target+sep, baseWithSep)
+	rel, err := filepath.Rel(baseWorkspace, target)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	return !climbsParent(rel)
 }
 
 // climbsParent reports whether a cleaned relative path starts with "..".

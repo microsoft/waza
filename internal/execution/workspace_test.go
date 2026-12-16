@@ -145,6 +145,7 @@ func TestPathWithinWorkspace(t *testing.T) {
 		{"parent of non-root", base, root, false},
 		{"sibling prefix", base, base + "2" + sep + "f.txt", false},
 		{"unset workspace", ".", "f.txt", false},
+		{"unset workspace itself", ".", ".", true},
 	}
 	if runtime.GOOS == "windows" {
 		cases = append(cases, struct {
