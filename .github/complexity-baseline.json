@@ -2179,7 +2179,7 @@
     {
       "file": "internal/executioncheckpoint/before_concurrency_test.go",
       "function": "TestBeforePublicationSerializesConcurrentCreatorMutations",
-      "complexity": 20
+      "complexity": 18
     },
     {
       "file": "internal/executioncheckpoint/before_test.go",
