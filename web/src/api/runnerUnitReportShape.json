@@ -541,6 +541,16 @@
           "omitempty": true
         },
         {
+          "name": "tool_evidence_unavailable",
+          "type": "bool",
+          "omitempty": true
+        },
+        {
+          "name": "skill_evidence_unavailable",
+          "type": "bool",
+          "omitempty": true
+        },
+        {
           "name": "host_lifecycle",
           "type": "ptr:models.HostLifecycle",
           "omitempty": true

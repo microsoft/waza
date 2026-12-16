@@ -69,6 +69,15 @@ func (g *skillInvocationGrader) Kind() models.GraderKind { return models.GraderK
 
 func (g *skillInvocationGrader) Grade(ctx context.Context, gradingContext *Context) (*models.GraderResults, error) {
 	return measureTime(func() (*models.GraderResults, error) {
+		if gradingContext.SkillEvidenceUnavailable {
+			return &models.GraderResults{
+				Name:     g.name,
+				Type:     models.GraderKindSkillInvocation,
+				Score:    0.0,
+				Passed:   false,
+				Feedback: "skill evidence unavailable (executor did not report skill observations)",
+			}, nil
+		}
 		skillInvocations := gradingContext.SkillInvocations
 		if skillInvocations == nil {
 			skillInvocations = []execution.SkillInvocation{}

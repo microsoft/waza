@@ -372,6 +372,10 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"finalOutput": "done",
 			"toolCalls":   []map[string]any{},
 		},
+		"explicit-empty-skills": map[string]any{
+			"finalOutput":      "done",
+			"skillInvocations": []map[string]any{},
+		},
 		"explicit-empty-events": map[string]any{
 			"finalOutput": "done",
 			"events":      []map[string]any{},
@@ -450,6 +454,7 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 		"skill-empty-name":              `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","skillInvocations":[{"name":"  "}]}}`,
 		"null-events":                   `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","events":null}}`,
 		"null-toolcalls":                `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","toolCalls":null}}`,
+		"null-skills":                   `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","skillInvocations":null}}`,
 	}
 	if tmpl, ok := rawEnvelopes[p.Message]; ok {
 		_, _ = os.Stdout.WriteString(strings.ReplaceAll(tmpl, "__ID__", strconv.FormatInt(reqID, 10)) + "\n")
@@ -874,23 +879,33 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, literalResp.SessionID, resumedLiteral.SessionID)
 
-	// Output-only responses mark ToolEvidenceUnavailable=true; explicit empty events/toolCalls mark it false; null arrays are rejected.
+	// Output-only responses mark both tool and skill evidence unavailable; toolCalls and skillInvocations track availability independently; events: [] supplies both; null arrays are rejected.
 	outOnlyResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "output-only"})
 	require.NoError(t, err)
 	require.True(t, outOnlyResp.ToolEvidenceUnavailable)
+	require.True(t, outOnlyResp.SkillEvidenceUnavailable)
 
 	emptyTCResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "explicit-empty-toolcalls"})
 	require.NoError(t, err)
 	require.False(t, emptyTCResp.ToolEvidenceUnavailable)
+	require.True(t, emptyTCResp.SkillEvidenceUnavailable)
+
+	emptySkillResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "explicit-empty-skills"})
+	require.NoError(t, err)
+	require.True(t, emptySkillResp.ToolEvidenceUnavailable)
+	require.False(t, emptySkillResp.SkillEvidenceUnavailable)
 
 	emptyEvResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "explicit-empty-events"})
 	require.NoError(t, err)
 	require.False(t, emptyEvResp.ToolEvidenceUnavailable)
+	require.False(t, emptyEvResp.SkillEvidenceUnavailable)
 
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-events"})
 	require.ErrorContains(t, err, `field "events" must be an array, not null`)
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-toolcalls"})
 	require.ErrorContains(t, err, `field "toolCalls" must be an array, not null`)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-skills"})
+	require.ErrorContains(t, err, `field "skillInvocations" must be an array, not null`)
 
 	// Silent adapter during initialize times out even when caller provides a signal-only context with no deadline.
 	silent := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_SILENT_INIT": "1"})

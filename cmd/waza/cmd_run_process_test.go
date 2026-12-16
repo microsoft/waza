@@ -618,6 +618,10 @@ graders:
     config:
       forbidden_tools: ["bash"]
       max_calls: 0
+  - name: no_skills
+    type: skill_invocation
+    config:
+      forbidden_skills: ["danger-skill"]
 metrics:
   - name: accuracy
     weight: 1.0
@@ -639,12 +643,13 @@ tasks:
 				DisplayName: "T1",
 				Status:      models.StatusFailed,
 				Runs: []models.RunResult{{
-					RunNumber:               1,
-					Status:                  models.StatusFailed,
-					FinalOutput:             "done",
-					ToolEvidenceUnavailable: true,
-					SessionDigest:           models.SessionDigest{ToolCalls: []models.ToolCall{}},
-					Validations:             map[string]models.GraderResults{},
+					RunNumber:                1,
+					Status:                   models.StatusFailed,
+					FinalOutput:              "done",
+					ToolEvidenceUnavailable:  true,
+					SkillEvidenceUnavailable: true,
+					SessionDigest:            models.SessionDigest{ToolCalls: []models.ToolCall{}},
+					Validations:              map[string]models.GraderResults{},
 				}},
 			},
 			{
@@ -681,12 +686,17 @@ tasks:
 
 	t1Run := regraded.TestOutcomes[0].Runs[0]
 	require.True(t, t1Run.ToolEvidenceUnavailable, "tool_evidence_unavailable must survive save/regrade")
+	require.True(t, t1Run.SkillEvidenceUnavailable, "skill_evidence_unavailable must survive save/regrade")
 	require.True(t, t1Run.Validations["output_ok"].Passed)
 	require.False(t, t1Run.Validations["no_tools"].Passed, "output-only run must still fail tool_calls grader on waza grade")
 	require.Contains(t, t1Run.Validations["no_tools"].Feedback, "tool evidence unavailable")
+	require.False(t, t1Run.Validations["no_skills"].Passed, "output-only run must still fail skill_invocation grader on waza grade")
+	require.Contains(t, t1Run.Validations["no_skills"].Feedback, "skill evidence unavailable")
 
 	t2Run := regraded.TestOutcomes[1].Runs[0]
 	require.False(t, t2Run.ToolEvidenceUnavailable)
+	require.False(t, t2Run.SkillEvidenceUnavailable)
 	require.True(t, t2Run.Validations["output_ok"].Passed)
 	require.True(t, t2Run.Validations["no_tools"].Passed, "legacy/observed-empty run must still pass max_calls: 0")
+	require.True(t, t2Run.Validations["no_skills"].Passed, "legacy/observed-empty run must still pass forbidden_skills")
 }

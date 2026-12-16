@@ -1715,6 +1715,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 				run.ToolEvents = buildToolEvents(copilotevents.ToSDK(resp.Events))
 			}
 			run.ToolEvidenceUnavailable = resp.ToolEvidenceUnavailable
+			run.SkillEvidenceUnavailable = resp.SkillEvidenceUnavailable
 			if run.HostLifecycle == nil {
 				run.HostLifecycle = buildHostLifecycle(copilotevents.ToSDK(resp.Events))
 			}
@@ -2084,24 +2085,25 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	transcript := transcript.BuildFromSessionEvents(sdkEvents)
 
 	run := models.RunResult{
-		RunNumber:               runNum,
-		Prompt:                  req.Message,
-		Status:                  status,
-		DurationMs:              resp.DurationMs,
-		Validations:             gradersResults,
-		SessionDigest:           r.buildSessionDigest(resp),
-		GraderSessions:          resp.GraderSessions,
-		Transcript:              transcript,
-		FinalOutput:             resp.FinalOutput,
-		ErrorMsg:                resp.ErrorMsg,
-		SkillInvocations:        buildSkillInvocations(resp.SkillInvocations),
-		WorkspaceDir:            resp.WorkspaceDir,
-		Responder:               responderInfo,
-		Checkpoints:             checkpointOutcomes,
-		ToolEvents:              buildToolEvents(sdkEvents),
-		ToolEvidenceUnavailable: resp.ToolEvidenceUnavailable,
-		HostLifecycle:           buildHostLifecycle(sdkEvents),
-		CommandInvocations:      commandInvocations,
+		RunNumber:                runNum,
+		Prompt:                   req.Message,
+		Status:                   status,
+		DurationMs:               resp.DurationMs,
+		Validations:              gradersResults,
+		SessionDigest:            r.buildSessionDigest(resp),
+		GraderSessions:           resp.GraderSessions,
+		Transcript:               transcript,
+		FinalOutput:              resp.FinalOutput,
+		ErrorMsg:                 resp.ErrorMsg,
+		SkillInvocations:         buildSkillInvocations(resp.SkillInvocations),
+		WorkspaceDir:             resp.WorkspaceDir,
+		Responder:                responderInfo,
+		Checkpoints:              checkpointOutcomes,
+		ToolEvents:               buildToolEvents(sdkEvents),
+		ToolEvidenceUnavailable:  resp.ToolEvidenceUnavailable,
+		SkillEvidenceUnavailable: resp.SkillEvidenceUnavailable,
+		HostLifecycle:            buildHostLifecycle(sdkEvents),
+		CommandInvocations:       commandInvocations,
 	}
 	err = retainExecutionCause(resp, status, err)
 	return returnWithArtifacts(run, err)
@@ -3062,6 +3064,7 @@ func mergeCompletedTurnResponse(resp, turn *execution.ExecutionResponse) {
 	resp.ToolCalls = append(resp.ToolCalls, turn.ToolCalls...)
 	resp.ToolEvidenceUnavailable = resp.ToolEvidenceUnavailable || turn.ToolEvidenceUnavailable
 	resp.SkillInvocations = append(resp.SkillInvocations, turn.SkillInvocations...)
+	resp.SkillEvidenceUnavailable = resp.SkillEvidenceUnavailable || turn.SkillEvidenceUnavailable
 	resp.DurationMs += turn.DurationMs
 	resp.FinalOutput = turn.FinalOutput
 	execution.MergeResponseUsage(resp, turn)
@@ -3377,25 +3380,26 @@ func (r *EvalRunner) buildGraderContext(tc *models.TestCase, resp *execution.Exe
 	}
 
 	return &graders.Context{
-		TestCase:                tc,
-		Transcript:              transcriptEntries,
-		Output:                  resp.FinalOutput,
-		OutputPresent:           candidateOutputPresent(resp, nil),
-		Outcome:                 make(map[string]any),
-		DurationMS:              resp.DurationMs,
-		Metadata:                make(map[string]any),
-		WorkspaceDir:            resp.WorkspaceDir,
-		WorkspaceFiles:          resp.WorkspaceFiles,
-		SkillInvocations:        resp.SkillInvocations,
-		SessionID:               resp.SessionID,
-		Session:                 &sessionDigest,
-		ToolEvents:              buildToolEvents(sdkEvents),
-		ToolEvidenceUnavailable: resp.ToolEvidenceUnavailable,
-		HostLifecycle:           buildHostLifecycle(sdkEvents),
-		CommandInvocations:      resp.CommandInvocations,
-		UserInputRequests:       resp.UserInputRequests,
-		Executor:                graderExecutor,
-		JudgeModelFallback:      judgeFallback,
+		TestCase:                 tc,
+		Transcript:               transcriptEntries,
+		Output:                   resp.FinalOutput,
+		OutputPresent:            candidateOutputPresent(resp, nil),
+		Outcome:                  make(map[string]any),
+		DurationMS:               resp.DurationMs,
+		Metadata:                 make(map[string]any),
+		WorkspaceDir:             resp.WorkspaceDir,
+		WorkspaceFiles:           resp.WorkspaceFiles,
+		SkillInvocations:         resp.SkillInvocations,
+		SessionID:                resp.SessionID,
+		Session:                  &sessionDigest,
+		ToolEvents:               buildToolEvents(sdkEvents),
+		ToolEvidenceUnavailable:  resp.ToolEvidenceUnavailable,
+		SkillEvidenceUnavailable: resp.SkillEvidenceUnavailable,
+		HostLifecycle:            buildHostLifecycle(sdkEvents),
+		CommandInvocations:       resp.CommandInvocations,
+		UserInputRequests:        resp.UserInputRequests,
+		Executor:                 graderExecutor,
+		JudgeModelFallback:       judgeFallback,
 		RecordUsage: func(digest models.SessionDigest) {
 			resp.GraderSessions = append(resp.GraderSessions, digest)
 			if digest.SessionID != "" && digest.SessionID == resp.SessionID {

@@ -3984,7 +3984,7 @@
     {
       "file": "internal/trigger/runner.go",
       "function": "(*Runner).RunDetailed",
-      "complexity": 25
+      "complexity": 23
     },
     {
       "file": "internal/usagetelemetry/policy.go",

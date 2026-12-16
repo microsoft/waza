@@ -115,30 +115,11 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 				toolCalls:  resp.ToolCalls,
 				sessionID:  resp.SessionID,
 			}
-			triggered := slices.ContainsFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
-				return si.MatchesName(r.spec.Skill)
-			})
-			if !triggered {
-				// The collector drops SkillInvoked events with neither Name
-				// nor Path; any such event may have been the target.
-				if slices.ContainsFunc(sdkEvents, isIdentitylessSkillInvocation) {
-					evidence.err = fmt.Errorf(
-						"trigger evidence incomplete: skill invocation without name or path; cannot determine whether target %q was invoked",
-						r.spec.Skill)
-					outcomes[i] = evidence
-					return
-				}
-				// A Path-only invocation may have been the target; absence
-				// of the target cannot be concluded from it.
-				if j := slices.IndexFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
-					return si.Name == ""
-				}); j >= 0 {
-					evidence.err = fmt.Errorf(
-						"trigger evidence incomplete: unresolved skill identity for invocation at path %q; cannot determine whether target %q was invoked",
-						resp.SkillInvocations[j].Path, r.spec.Skill)
-					outcomes[i] = evidence
-					return
-				}
+			triggered, classifyErr := classifyTriggerSkillEvidence(r.spec.Skill, resp, sdkEvents)
+			if classifyErr != nil {
+				evidence.err = classifyErr
+				outcomes[i] = evidence
+				return
 			}
 			evidence.triggered = triggered
 			outcomes[i] = evidence
@@ -214,6 +195,36 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 	}
 	m.Errors = errorCount
 	return results, m, nil
+}
+
+func classifyTriggerSkillEvidence(targetSkill string, resp *execution.ExecutionResponse, sdkEvents []copilot.SessionEvent) (bool, error) {
+	if resp.SkillEvidenceUnavailable {
+		return false, fmt.Errorf(
+			"trigger evidence unavailable: executor did not report skill observations; cannot determine whether target %q was invoked",
+			targetSkill)
+	}
+	if slices.ContainsFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
+		return si.MatchesName(targetSkill)
+	}) {
+		return true, nil
+	}
+	// The collector drops SkillInvoked events with neither Name nor Path;
+	// any such event may have been the target.
+	if slices.ContainsFunc(sdkEvents, isIdentitylessSkillInvocation) {
+		return false, fmt.Errorf(
+			"trigger evidence incomplete: skill invocation without name or path; cannot determine whether target %q was invoked",
+			targetSkill)
+	}
+	// A Path-only invocation may have been the target; absence of the target
+	// cannot be concluded from it.
+	if j := slices.IndexFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
+		return si.Name == ""
+	}); j >= 0 {
+		return false, fmt.Errorf(
+			"trigger evidence incomplete: unresolved skill identity for invocation at path %q; cannot determine whether target %q was invoked",
+			resp.SkillInvocations[j].Path, targetSkill)
+	}
+	return false, nil
 }
 
 func (r *Runner) validateDependencies() error {

@@ -165,6 +165,13 @@ func TestProcessEvidenceContextHelperProcess(t *testing.T) {
 				})
 				continue
 			}
+			if p.Message == "explicit-empty-skills" {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{"finalOutput": "done", "skillInvocations": []map[string]any{}},
+				})
+				continue
+			}
 			if p.Message == "explicit-empty-events" {
 				_ = enc.Encode(map[string]any{
 					"jsonrpc": "2.0", "id": req.ID,
@@ -295,33 +302,58 @@ func TestProcessEngine_ToolEvidenceAvailabilityVsEmptyTrace(t *testing.T) {
 			{Identifier: "no_forbidden_tools", Kind: models.GraderKindToolCalls, Parameters: models.ToolCallsGraderParameters{ForbiddenTools: []string{"bash"}, MaxCalls: &zero}},
 			{Identifier: "allow_none", Kind: models.GraderKindToolConstraint, Parameters: models.ToolConstraintGraderParameters{AllowOnly: &emptyAllow}},
 			{Identifier: "behavior_tools", Kind: models.GraderKindBehavior, Parameters: models.BehaviorGraderParameters{ForbiddenTools: []string{"bash"}}},
+			{Identifier: "no_forbidden_skills", Kind: models.GraderKindSkillInvocation, Parameters: models.SkillInvocationGraderParameters{ForbiddenSkills: []string{"danger-skill"}}},
 		},
 	}
 	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir())), actor)
 
-	// 1) Output-only response omits both events and toolCalls: output grader passes, tool-dependent graders fail closed.
+	// 1) Output-only response omits events, toolCalls, and skillInvocations: output grader passes, tool & skill graders fail closed.
 	outOnlyRun := runner.executeRun(t.Context(), &models.TestCase{
 		TestID:   "t-output-only",
 		Stimulus: models.TaskStimulus{Message: "output-only"},
 	}, 1)
 	require.Equal(t, models.StatusFailed, outOnlyRun.Status)
 	require.True(t, outOnlyRun.ToolEvidenceUnavailable)
+	require.True(t, outOnlyRun.SkillEvidenceUnavailable)
 	require.True(t, outOnlyRun.Validations["output_text"].Passed, "output-only graders must still pass")
 	for _, name := range []string{"no_forbidden_tools", "allow_none", "behavior_tools"} {
 		require.False(t, outOnlyRun.Validations[name].Passed, "grader %s must fail closed when tool evidence is unavailable", name)
 		require.Contains(t, outOnlyRun.Validations[name].Feedback, "tool evidence unavailable")
 	}
+	require.False(t, outOnlyRun.Validations["no_forbidden_skills"].Passed)
+	require.Contains(t, outOnlyRun.Validations["no_forbidden_skills"].Feedback, "skill evidence unavailable")
 
-	// 2) Explicitly empty toolCalls: [] or events: [] proves observed zero calls: all graders pass.
-	for _, prompt := range []string{"explicit-empty-tools", "explicit-empty-events"} {
-		emptyRun := runner.executeRun(t.Context(), &models.TestCase{
-			TestID:   "t-" + prompt,
-			Stimulus: models.TaskStimulus{Message: prompt},
-		}, 1)
-		require.Equal(t, models.StatusPassed, emptyRun.Status, "prompt=%s err=%s", prompt, emptyRun.ErrorMsg)
-		require.False(t, emptyRun.ToolEvidenceUnavailable)
-		for _, name := range []string{"output_text", "no_forbidden_tools", "allow_none", "behavior_tools"} {
-			require.True(t, emptyRun.Validations[name].Passed, "prompt=%s grader=%s feedback=%s", prompt, name, emptyRun.Validations[name].Feedback)
-		}
+	// 2) Explicitly empty toolCalls: [] satisfies tool graders while still failing skill_invocation closed.
+	emptyToolsRun := runner.executeRun(t.Context(), &models.TestCase{
+		TestID:   "t-explicit-empty-tools",
+		Stimulus: models.TaskStimulus{Message: "explicit-empty-tools"},
+	}, 1)
+	require.False(t, emptyToolsRun.ToolEvidenceUnavailable)
+	require.True(t, emptyToolsRun.SkillEvidenceUnavailable)
+	for _, name := range []string{"output_text", "no_forbidden_tools", "allow_none", "behavior_tools"} {
+		require.True(t, emptyToolsRun.Validations[name].Passed, "grader=%s feedback=%s", name, emptyToolsRun.Validations[name].Feedback)
+	}
+	require.False(t, emptyToolsRun.Validations["no_forbidden_skills"].Passed)
+
+	// 3) Explicitly empty skillInvocations: [] satisfies skill_invocation while still failing tool graders closed.
+	emptySkillsRun := runner.executeRun(t.Context(), &models.TestCase{
+		TestID:   "t-explicit-empty-skills",
+		Stimulus: models.TaskStimulus{Message: "explicit-empty-skills"},
+	}, 1)
+	require.True(t, emptySkillsRun.ToolEvidenceUnavailable)
+	require.False(t, emptySkillsRun.SkillEvidenceUnavailable)
+	require.True(t, emptySkillsRun.Validations["no_forbidden_skills"].Passed)
+	require.False(t, emptySkillsRun.Validations["no_forbidden_tools"].Passed)
+
+	// 4) Explicitly empty events: [] proves observed zero tools and zero skills: all graders pass.
+	emptyEvRun := runner.executeRun(t.Context(), &models.TestCase{
+		TestID:   "t-explicit-empty-events",
+		Stimulus: models.TaskStimulus{Message: "explicit-empty-events"},
+	}, 1)
+	require.Equal(t, models.StatusPassed, emptyEvRun.Status, "err=%s", emptyEvRun.ErrorMsg)
+	require.False(t, emptyEvRun.ToolEvidenceUnavailable)
+	require.False(t, emptyEvRun.SkillEvidenceUnavailable)
+	for _, name := range []string{"output_text", "no_forbidden_tools", "allow_none", "behavior_tools", "no_forbidden_skills"} {
+		require.True(t, emptyEvRun.Validations[name].Passed, "grader=%s feedback=%s", name, emptyEvRun.Validations[name].Feedback)
 	}
 }

@@ -521,8 +521,9 @@ type processExecuteResult struct {
 	WorkspaceFilesB64 map[string]string        `json:"workspaceFilesBase64,omitempty"`
 	Usage             *processUsage            `json:"usage,omitempty"`
 
-	hasEvents    bool
-	hasToolCalls bool
+	hasEvents           bool
+	hasToolCalls        bool
+	hasSkillInvocations bool
 }
 
 func isJSONNull(raw json.RawMessage) bool {
@@ -585,6 +586,7 @@ func (r *processExecuteResult) UnmarshalJSON(data []byte) error {
 	}
 	_, decoded.hasEvents = fields["events"]
 	_, decoded.hasToolCalls = fields["toolCalls"]
+	_, decoded.hasSkillInvocations = fields["skillInvocations"]
 	*r = processExecuteResult(decoded)
 	return nil
 }
@@ -990,22 +992,23 @@ func (p *ProcessEngine) buildExecuteResponse(
 
 	usage := p.recordSessionState(sessionHandle, activeGen, resolvedAdapterID, res.Usage)
 	resp := &ExecutionResponse{
-		FinalOutput:             finalOutput,
-		Events:                  events,
-		ModelID:                 reportedModel,
-		SkillInvocations:        skills,
-		DurationMs:              durationMs,
-		ToolCalls:               toolCalls,
-		ToolEvidenceUnavailable: !res.hasEvents && !res.hasToolCalls,
-		ErrorMsg:                errorMsg,
-		Success:                 success,
-		ExecutionSucceeded:      success,
-		WorkspaceDir:            workspaceDir,
-		WorkspaceFiles:          workspaceFiles,
-		JudgeFiles:              judgeFiles,
-		UserInputRequests:       req.UserInput.Records(),
-		SessionID:               sessionHandle,
-		Usage:                   usage,
+		FinalOutput:              finalOutput,
+		Events:                   events,
+		ModelID:                  reportedModel,
+		SkillInvocations:         skills,
+		DurationMs:               durationMs,
+		ToolCalls:                toolCalls,
+		ToolEvidenceUnavailable:  !res.hasEvents && !res.hasToolCalls,
+		SkillEvidenceUnavailable: !res.hasEvents && !res.hasSkillInvocations,
+		ErrorMsg:                 errorMsg,
+		Success:                  success,
+		ExecutionSucceeded:       success,
+		WorkspaceDir:             workspaceDir,
+		WorkspaceFiles:           workspaceFiles,
+		JudgeFiles:               judgeFiles,
+		UserInputRequests:        req.UserInput.Records(),
+		SessionID:                sessionHandle,
+		Usage:                    usage,
 	}
 	if !success && errorMsg != "" {
 		resp.ExecutionCause = errors.New(errorMsg)

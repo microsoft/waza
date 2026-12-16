@@ -324,6 +324,11 @@ type RunResult struct {
 	// Omitted when false so legacy results default cleanly to available.
 	ToolEvidenceUnavailable bool `json:"tool_evidence_unavailable,omitempty"`
 
+	// SkillEvidenceUnavailable records that the executor omitted skill
+	// observations altogether rather than reporting an observed empty trace.
+	// Omitted when false so legacy results default cleanly to available.
+	SkillEvidenceUnavailable bool `json:"skill_evidence_unavailable,omitempty"`
+
 	// HostLifecycle is ordered model-turn and host shell evidence projected
 	// from structured native session events. Nil means unavailable.
 	HostLifecycle *HostLifecycle `json:"host_lifecycle,omitempty"`
