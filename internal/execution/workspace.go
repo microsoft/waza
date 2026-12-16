@@ -51,7 +51,9 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 func resolveResourcePath(baseWorkspace, resourcePath string) (string, error) {
 	relPath := filepath.Clean(resourcePath)
 
-	if filepath.IsAbs(relPath) || filepath.VolumeName(relPath) != "" {
+	// Windows Clean can preserve a leading ".\" that masks a volume name.
+	pathForVolumeCheck := strings.TrimPrefix(relPath, "."+string(filepath.Separator))
+	if filepath.IsAbs(relPath) || filepath.VolumeName(pathForVolumeCheck) != "" {
 		return "", fmt.Errorf("resource path %q must be relative", resourcePath)
 	}
 

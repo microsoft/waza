@@ -144,6 +144,19 @@ func TestSetupWorkspaceResources_RejectsVolumeQualifiedPath(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
+func TestResolveResourcePath_RejectsNormalizedVolumeQualifiedPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("volume-qualified relative paths exist only on Windows")
+	}
+	for _, root := range []string{`C:\`, `C:\ws`} {
+		for _, path := range []string{`.\D:fixture.txt`, `nested\..\D:fixture.txt`} {
+			// Check the lexical resolver so no resource can be written on failure.
+			_, err := resolveResourcePath(root, path)
+			assert.ErrorContains(t, err, "must be relative", "workspace %q, resource %q", root, path)
+		}
+	}
+}
+
 func TestSetupWorkspaceResources_RejectsSiblingPrefixEscape(t *testing.T) {
 	parent := t.TempDir()
 	workspace := filepath.Join(parent, "ws")
