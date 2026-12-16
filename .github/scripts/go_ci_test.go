@@ -1083,51 +1083,34 @@ func ordinaryExpectedCondition(workflowName, stepName string) string {
 // checkAffectedTestsOfflineValidation requires the fast tier's affected-package
 // tests to install the rejecting runtime guard first and fail on any launch.
 func checkAffectedTestsOfflineValidation(steps []ordinaryExecutionStep, jobShell, workflowShell yaml.Node) error {
-	required := []string{"Install and prove rejecting runtime guard", "Select affected packages",
-		"Test affected packages", "Reject tolerated runtime launches"}
-	positions := map[string]int{}
-	for i, step := range steps {
-		positions[step.Name] = i
-	}
-	for i, name := range required {
-		position, ok := positions[name]
-		if !ok {
-			return fmt.Errorf("missing %s", name)
+	previous := -1
+	for _, required := range []struct {
+		name string
+		run  []string
+	}{
+		{"Install and prove rejecting runtime guard", []string{`bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"`}},
+		{"Select affected packages", []string{".github/scripts/go_affected_packages.py"}},
+		{"Test affected packages", []string{`"$RUNNER_TEMP/affected/packages.txt"`, `go test -count=1 `, `"${packages[@]}"`}},
+		{"Reject tolerated runtime launches", []string{`"$COPILOT_CLI_PATH.invoked"`}},
+	} {
+		position := slices.IndexFunc(steps, func(step ordinaryExecutionStep) bool { return step.Name == required.name })
+		if position <= previous {
+			return fmt.Errorf("%s must follow every preceding guarded step", required.name)
 		}
-		if i > 0 && positions[required[i-1]] >= position {
-			return fmt.Errorf("%s must precede %s", required[i-1], name)
+		previous = position
+		step := steps[position]
+		if step.If != "" || step.ContinueOnError.Kind != 0 &&
+			(step.ContinueOnError.Tag != "!!bool" || !strings.EqualFold(step.ContinueOnError.Value, "false")) {
+			return fmt.Errorf("%s must be unconditional and must not tolerate failure", required.name)
 		}
-		if err := checkAffectedStep(steps[position], jobShell, workflowShell); err != nil {
-			return err
+		if _, err := ordinaryShellArguments("Linux", workflowShell, jobShell, step.Shell); err != nil {
+			return fmt.Errorf("%s: %w", required.name, err)
 		}
-	}
-	if steps[positions[required[0]]].Run != `bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"` {
-		return fmt.Errorf("rejecting runtime guard must use the proven installer")
-	}
-	if !strings.Contains(steps[positions[required[1]]].Run, ".github/scripts/go_affected_packages.py") {
-		return fmt.Errorf("affected packages must come from the conservative selector")
-	}
-	test := steps[positions[required[2]]].Run
-	if !strings.Contains(test, `"$RUNNER_TEMP/affected/packages.txt"`) || !strings.Contains(test, `go test -count=1 `) ||
-		!strings.Contains(test, `"${packages[@]}"`) {
-		return fmt.Errorf("affected tests must run uncached go test on exactly the selected packages")
-	}
-	if !strings.Contains(steps[positions[required[3]]].Run, `"$COPILOT_CLI_PATH.invoked"`) {
-		return fmt.Errorf("tolerated runtime launches must fail validation")
-	}
-	return nil
-}
-
-func checkAffectedStep(step ordinaryExecutionStep, jobShell, workflowShell yaml.Node) error {
-	if step.If != "" {
-		return fmt.Errorf("%s must not be conditional", step.Name)
-	}
-	if step.ContinueOnError.Kind != 0 &&
-		(step.ContinueOnError.Tag != "!!bool" || !strings.EqualFold(step.ContinueOnError.Value, "false")) {
-		return fmt.Errorf("%s must not tolerate failure", step.Name)
-	}
-	if _, err := ordinaryShellArguments("Linux", workflowShell, jobShell, step.Shell); err != nil {
-		return fmt.Errorf("%s: %w", step.Name, err)
+		for _, fragment := range required.run {
+			if !strings.Contains(step.Run, fragment) {
+				return fmt.Errorf("%s must run %s", required.name, fragment)
+			}
+		}
 	}
 	return nil
 }
@@ -1562,20 +1545,12 @@ func checkWindowsGate(source []byte) error {
 func checkFastGate(source []byte) error {
 	var workflow struct {
 		Jobs map[string]struct {
-			Name     string   `yaml:"name"`
-			Needs    []string `yaml:"needs"`
-			If       string   `yaml:"if"`
-			Strategy struct {
+			releaseJob `yaml:",inline"`
+			Strategy   struct {
 				FailFast *bool `yaml:"fail-fast"`
-				Matrix   struct {
-					OS []string `yaml:"os"`
-				} `yaml:"matrix"`
-			} `yaml:"strategy"`
-			Steps []struct {
-				Env map[string]string `yaml:"env"`
-				Run string            `yaml:"run"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
+				Matrix   struct{ OS []string }
+			}
+		}
 	}
 	if err := yaml.Unmarshal(source, &workflow); err != nil {
 		return err

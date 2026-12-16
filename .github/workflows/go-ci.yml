@@ -7,10 +7,6 @@ on:
   # re-report the required checks of the latest validation run on the same head.
   pull_request:
     types: [opened, synchronize, reopened, edited]
-  # Pull requests run the fast tier unless labeled ci:full-suite when the event
-  # fires; fast checks carry suffixed names that never satisfy required contexts.
-  # The merge lane labels a PR and refreshes it so the merging head runs the full
-  # suite.
   # Inactive until workflow_dispatch is independently enabled on the default branch.
   workflow_dispatch:
     inputs:
