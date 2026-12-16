@@ -70,6 +70,8 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			option(copilot.SessionEvent{Data: &copilot.SessionResumeData{}})
+			option(copilot.SessionEvent{Data: &copilot.SessionIdleData{}})
+			option(copilot.SessionEvent{Data: &copilot.SessionWarningData{}})
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},

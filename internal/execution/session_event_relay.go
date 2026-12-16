@@ -1,9 +1,11 @@
 package execution
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 )
@@ -15,76 +17,49 @@ import (
 // dispatches serially in registration order, so once onOption has seen an
 // event, onSession drops events to avoid duplicates.
 type sessionEventRelay struct {
-	deliverMu sync.Mutex // orders replay before later live events
-
-	mu           sync.Mutex
+	mu           sync.Mutex // serializes replay and live delivery
 	attached     bool
 	optionDriven bool
 	pending      []copilot.SessionEvent
-	handlers     []*copilot.SessionEventHandler // nil entries are unsubscribed
-}
-
-// On adds a handler and returns a function that removes it.
-func (r *sessionEventRelay) On(fn copilot.SessionEventHandler) func() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	index := len(r.handlers)
-	r.handlers = append(r.handlers, &fn)
-	return func() {
-		r.mu.Lock()
-		r.handlers[index] = nil
-		r.mu.Unlock()
-	}
+	handlers     []copilot.SessionEventHandler
 }
 
 func (r *sessionEventRelay) onOption(event copilot.SessionEvent) {
-	r.mu.Lock()
-	r.optionDriven = true
-	if !r.attached {
-		r.pending = append(r.pending, event)
-		r.mu.Unlock()
-		return
-	}
-	r.mu.Unlock()
-	r.deliverMu.Lock()
-	defer r.deliverMu.Unlock()
-	r.deliverLocked(event)
+	r.receive(event, true)
 }
 
 func (r *sessionEventRelay) onSession(event copilot.SessionEvent) {
+	r.receive(event, false)
+}
+
+func (r *sessionEventRelay) receive(event copilot.SessionEvent, option bool) {
 	r.mu.Lock()
-	optionDriven := r.optionDriven
-	r.mu.Unlock()
-	if !optionDriven {
-		r.deliverMu.Lock()
-		defer r.deliverMu.Unlock()
-		r.deliverLocked(event)
+	defer r.mu.Unlock()
+	if !option && r.optionDriven {
+		return
 	}
+	r.optionDriven = option
+	if !r.attached {
+		r.pending = append(r.pending, event)
+		return
+	}
+	r.deliver(event)
 }
 
-// attach replays buffered events, in order, to the handlers added so far and
-// delivers later events live. Call it once.
-func (r *sessionEventRelay) attach() {
-	r.deliverMu.Lock()
-	defer r.deliverMu.Unlock()
+func (r *sessionEventRelay) attach(handlers ...copilot.SessionEventHandler) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.handlers = handlers
 	r.attached = true
-	pending := r.pending
+	r.deliver(r.pending...)
 	r.pending = nil
-	r.mu.Unlock()
-	r.deliverLocked(pending...)
 }
 
-// deliverLocked requires deliverMu.
-func (r *sessionEventRelay) deliverLocked(events ...copilot.SessionEvent) {
+// deliver requires mu.
+func (r *sessionEventRelay) deliver(events ...copilot.SessionEvent) {
 	for _, event := range events {
-		r.mu.Lock()
-		handlers := append([]*copilot.SessionEventHandler(nil), r.handlers...)
-		r.mu.Unlock()
-		for _, fn := range handlers {
-			if fn != nil {
-				callSessionEventHandler(*fn, event)
-			}
+		for _, fn := range r.handlers {
+			callSessionEventHandler(fn, event)
 		}
 	}
 }
@@ -100,20 +75,37 @@ func callSessionEventHandler(fn copilot.SessionEventHandler, event copilot.Sessi
 	fn(event)
 }
 
-// turnStartSignal closes once the dispatched turn produces an event. Creation
-// and resumption events can be queued past dispatch, so they never count.
 type turnStartSignal struct {
 	dispatched atomic.Bool
-	once       sync.Once
+	startOnce  sync.Once
+	markerOnce sync.Once
 	started    chan struct{}
+	marker     chan struct{}
 }
 
 func (s *turnStartSignal) observe(event copilot.SessionEvent) {
 	switch event.Type() {
-	case copilot.SessionEventTypeSessionStart, copilot.SessionEventTypeSessionResume:
+	case copilot.SessionEventTypeSessionResume:
+		s.markerOnce.Do(func() { close(s.marker) })
+	case copilot.SessionEventTypeUserMessage, copilot.SessionEventTypeAssistantTurnStart,
+		copilot.SessionEventTypeAssistantMessage, copilot.SessionEventTypeAssistantMessageDelta,
+		copilot.SessionEventTypeSkillInvoked, copilot.SessionEventTypeToolExecutionStart:
+		if s.dispatched.Load() {
+			s.startOnce.Do(func() { close(s.started) })
+		}
+	}
+}
+
+// The SDK exposes no callback-queue barrier when a send has no completion ID.
+// Give the opening marker a bounded chance to arrive, without assuming it exists.
+func (s *turnStartSignal) waitForFailedResume(ctx context.Context, sessionID string, sendErr error) {
+	if sessionID == "" || sendErr == nil {
 		return
 	}
-	if s.dispatched.Load() {
-		s.once.Do(func() { close(s.started) })
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 50*time.Millisecond)
+	defer cancel()
+	select {
+	case <-s.marker:
+	case <-ctx.Done():
 	}
 }

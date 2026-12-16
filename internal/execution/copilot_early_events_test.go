@@ -2,8 +2,11 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/copilotevents"
@@ -11,74 +14,84 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// sdkLikeSession dispatches like the SDK: option handler first, then session.On.
-type sdkLikeSession struct {
-	option   copilot.SessionEventHandler
-	handlers []copilot.SessionEventHandler
-}
-
-func (s *sdkLikeSession) emit(event copilot.SessionEvent) {
-	if s.option != nil {
-		s.option(event)
-	}
-	for _, handler := range s.handlers {
-		handler(event)
-	}
-}
-
 func TestCopilotExecuteRetainsEventsEmittedDuringCreateAndResume(t *testing.T) {
+	synctest.Test(t, testCopilotSessionEventDelivery)
+}
+
+func testCopilotSessionEventDelivery(t *testing.T) {
 	const sessionID = "early-event-session"
 	ctrl := gomock.NewController(t)
 	client := newClientMock(ctrl)
 	session := newSessionMock(ctrl)
-	sdk := &sdkLikeSession{}
+	var option copilot.SessionEventHandler
+	var handlers []copilot.SessionEventHandler
+	emit := func(event copilot.SessionEvent) {
+		option(event)
+		for _, handler := range handlers {
+			handler(event)
+		}
+	}
 	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, cfg *copilot.CreateSessionOptions) (CopilotSession, error) {
-			sdk.option = cfg.Events.OnEvent
-			sdk.emit(copilot.SessionEvent{ID: "start", Data: &copilot.SessionStartData{}})
+			option = cfg.Events.OnEvent
+			emit(copilot.SessionEvent{ID: "start", Data: &copilot.SessionStartData{}})
 			return session, nil
 		})
-	client.EXPECT().ResumeSessionWithOptions(gomock.Any(), sessionID, gomock.Any()).DoAndReturn(
+	turn := 0
+	client.EXPECT().ResumeSessionWithOptions(gomock.Any(), sessionID, gomock.Any()).Times(2).DoAndReturn(
 		func(_ context.Context, _ string, cfg *copilot.ResumeSessionOptions) (CopilotSession, error) {
-			sdk.option = cfg.Events.OnEvent
-			sdk.handlers = nil
-			sdk.emit(copilot.SessionEvent{ID: "resume", Data: &copilot.SessionResumeData{}})
+			option = cfg.Events.OnEvent
+			handlers = nil
+			if turn == 1 {
+				emit(copilot.SessionEvent{ID: "resume", Data: &copilot.SessionResumeData{}})
+			}
 			return session, nil
 		})
 	session.EXPECT().SessionID().Return(sessionID).AnyTimes()
 	client.EXPECT().DeleteSession(gomock.Any(), sessionID).AnyTimes()
-	session.EXPECT().Disconnect().Times(2)
-	session.EXPECT().On(gomock.Any()).Times(4).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
-		sdk.handlers = append(sdk.handlers, handler)
+	session.EXPECT().Disconnect().Times(3)
+	session.EXPECT().On(gomock.Any()).Times(6).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
+		handlers = append(handlers, handler)
 		return func() {}
 	})
-	turn := 0
-	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Times(2).DoAndReturn(
+	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Times(3).DoAndReturn(
 		func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			turn++
+			if turn == 3 {
+				go func() {
+					time.Sleep(time.Millisecond) // advances after the failed send returns
+					emit(copilot.SessionEvent{ID: "resume", Data: &copilot.SessionResumeData{}})
+				}()
+				return nil, errors.New("failed send")
+			}
 			prefix := []string{"", "first", "second"}[turn]
 			tokens := int64(7)
-			sdk.emit(copilot.SessionEvent{ID: prefix + "-turn", Data: &copilot.AssistantTurnStartData{}})
-			sdk.emit(copilot.SessionEvent{ID: prefix + "-usage", Data: &copilot.AssistantUsageData{InputTokens: &tokens}})
+			emit(copilot.SessionEvent{ID: prefix + "-turn", Data: &copilot.AssistantTurnStartData{}})
+			emit(copilot.SessionEvent{ID: prefix + "-usage", Data: &copilot.AssistantUsageData{InputTokens: &tokens}})
 			message := copilot.SessionEvent{ID: prefix + "-message", Data: &copilot.AssistantMessageData{Content: prefix}}
-			sdk.emit(message)
-			sdk.emit(copilot.SessionEvent{ID: prefix + "-idle", Data: &copilot.SessionIdleData{}})
+			emit(message)
+			emit(copilot.SessionEvent{ID: prefix + "-idle", Data: &copilot.SessionIdleData{}})
 			return &message, nil
 		})
 
-	engine := startedTestEngine(t, client)
+	engine := NewCopilotEngineBuilder("actor-model", &CopilotEngineBuilderOptions{
+		NewCopilotClient: func(*copilot.ClientOptions) CopilotClient { return client },
+	}).Build()
+	require.NoError(t, engine.Initialize(t.Context()))
+	t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
 
 	for i, want := range [][]string{
 		{"start", "first-turn", "first-usage", "first-message", "first-idle"},
 		{"resume", "second-turn", "second-usage", "second-message", "second-idle"},
+		{"resume"},
 	} {
 		req := &ExecutionRequest{Message: "hi", NoSkills: true, SkipWorkspaceCapture: true, SourceDir: t.TempDir()}
-		if i == 1 {
+		if i > 0 {
 			req.SessionID = sessionID
 		}
 		resp, err := engine.Execute(t.Context(), req)
 		require.NoError(t, err)
-		require.True(t, resp.Success, resp.ErrorMsg)
+		require.Equal(t, i < 2, resp.Success, resp.ErrorMsg)
 		var got []string
 		for _, event := range resp.Events {
 			sdkEvent, ok := copilotevents.AsSDKEvent(event)
@@ -87,25 +100,21 @@ func TestCopilotExecuteRetainsEventsEmittedDuringCreateAndResume(t *testing.T) {
 		}
 		require.Equal(t, want, got, "each event is recorded exactly once, in order")
 		require.NotNil(t, resp.Usage)
-		require.Equal(t, i+1, resp.Usage.Turns)
-		require.Equal(t, 7*(i+1), resp.Usage.InputTokens, "usage is not double counted")
+		require.Equal(t, min(i+1, 2), resp.Usage.Turns)
+		require.Equal(t, 7*min(i+1, 2), resp.Usage.InputTokens, "usage is not double counted")
 	}
 }
 
 func TestSessionEventRelayIsolatesHandlerPanics(t *testing.T) {
 	relay := &sessionEventRelay{}
 	relay.onOption(copilot.SessionEvent{ID: "early", Data: &copilot.SessionStartData{}})
-	relay.On(func(copilot.SessionEvent) { panic("observer failure") })
 	var got []string
-	relay.On(func(event copilot.SessionEvent) { got = append(got, event.ID) })
-	require.NotPanics(t, relay.attach, "replay runs on the caller's goroutine")
+	relay.attach(func(copilot.SessionEvent) { panic("observer failure") },
+		func(event copilot.SessionEvent) { got = append(got, event.ID) })
 	relay.onOption(copilot.SessionEvent{ID: "live", Data: &copilot.SessionIdleData{}})
 	require.Equal(t, []string{"early", "live"}, got)
 }
 
-// The SDK cannot unsubscribe an option-registered handler, so after the turn
-// finishes the relay unsubscribe and diagnostics callback gate must drop
-// events the runtime still delivers.
 func TestDiagnosticGateDropsOptionEventsAfterFinish(t *testing.T) {
 	e, client := diagnosticTestEngine(t, func(ExecutionDiagnostic) error { return nil })
 	session := NewMockCopilotSession(gomock.NewController(t))
@@ -140,12 +149,3 @@ type countingActivity struct{ turns atomic.Int32 }
 
 func (a *countingActivity) ModelTurnStarted() { a.turns.Add(1) }
 func (a *countingActivity) ToolCallStarted()  {}
-
-func startedTestEngine(t *testing.T, client CopilotClient) *CopilotEngine {
-	engine := NewCopilotEngineBuilder("actor-model", &CopilotEngineBuilderOptions{
-		NewCopilotClient: func(*copilot.ClientOptions) CopilotClient { return client },
-	}).Build()
-	require.NoError(t, engine.Initialize(t.Context()))
-	t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
-	return engine
-}

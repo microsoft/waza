@@ -1024,7 +1024,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		modelEventsActive = false
 		eventsMu.Unlock()
 	}()
-	turnStart := &turnStartSignal{started: make(chan struct{})}
+	turnStart := &turnStartSignal{started: make(chan struct{}), marker: make(chan struct{})}
 	collectEvent := func(event copilot.SessionEvent) {
 		if activity != nil {
 			switch event.Type() {
@@ -1053,11 +1053,12 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 	var sendDiagnostic atomic.Bool
 	finishEvents := func() {}
+	eventHandler := collectEvent
 	if e.diagnostics != nil {
 		var callbackGate sync.Mutex
 		var callbackActive sync.WaitGroup
 		callbackClosed := false
-		unsubscribe := eventRelay.On(func(event copilot.SessionEvent) {
+		eventHandler = func(event copilot.SessionEvent) {
 			callbackGate.Lock()
 			if callbackClosed {
 				callbackGate.Unlock()
@@ -1082,7 +1083,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				event.Data = &copilot.SessionErrorData{Message: (&DiagnosticError{Diagnostic: ExecutionDiagnostic{Stage: StageExecute, Code: CodeSend}}).Error()}
 			}
 			collectEvent(event)
-		})
+		}
 		var finishOnce sync.Once
 		finishEvents = func() {
 			finishOnce.Do(func() {
@@ -1091,17 +1092,13 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				callbackGate.Lock()
 				callbackClosed = true
 				callbackGate.Unlock()
-				unsubscribe()
 				callbackActive.Wait()
 			})
 		}
 		defer finishEvents()
-	} else {
-		eventRelay.On(collectEvent)
 	}
-	eventRelay.On(usageCollector.On)
 	session.On(eventRelay.onSession)
-	eventRelay.attach()
+	eventRelay.attach(eventHandler, usageCollector.On)
 
 	if !req.EphemeralSession {
 		e.sessionsMu.Lock()
@@ -1214,6 +1211,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		e.retireClient(client)
 	}
 	stopFirstEventWatchdog()
+	turnStart.waitForFailedResume(ctx, req.SessionID, err)
 	finishEvents()
 
 	var errMsg string
