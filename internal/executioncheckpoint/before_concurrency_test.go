@@ -3,6 +3,7 @@ package executioncheckpoint
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -11,20 +12,40 @@ import (
 	"github.com/microsoft/waza/internal/executionledger"
 )
 
-// packageDeadlineMargin is how long before the go test -timeout deadline the
-// test fails a stuck wait itself, so the failure names the stalled operation
-// instead of surfacing only as the package timeout panic.
-const packageDeadlineMargin = 30 * time.Second
-
-// packageDeadlineContext bounds event-driven waits only by the package test
-// deadline, never by a fixed wall-clock cap, so scheduler delay cannot fail
-// the test. Without -timeout the waits are bounded only by t.Context.
+// packageDeadlineContext reserves half the remaining package test budget so
+// the CI job can report a stall before its outer timeout. Without -timeout
+// the waits are bounded only by t.Context.
 func packageDeadlineContext(t *testing.T) (context.Context, context.CancelFunc) {
 	deadline, ok := t.Deadline()
 	if !ok {
 		return context.WithCancel(t.Context())
 	}
-	return context.WithDeadline(t.Context(), deadline.Add(-min(packageDeadlineMargin, time.Until(deadline)/2)))
+	return context.WithDeadline(t.Context(), creatorWaitDeadline(time.Now(), deadline))
+}
+
+func creatorWaitDeadline(now, packageDeadline time.Time) time.Time {
+	return packageDeadline.Add(-max(0, packageDeadline.Sub(now)/2))
+}
+
+func TestCreatorWaitDeadlineReservesCIHeadroom(t *testing.T) {
+	now := time.Unix(0, 0)
+	for _, tt := range []struct {
+		name        string
+		budget      time.Duration
+		wantReserve time.Duration
+	}{
+		{"Windows shard", 30 * time.Minute, 15 * time.Minute},
+		{"Go integration job", 40 * time.Minute, 20 * time.Minute},
+		{"near package timeout", time.Minute, 30 * time.Second},
+		{"expired package deadline", -time.Minute, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			packageDeadline := now.Add(tt.budget)
+			if got := packageDeadline.Sub(creatorWaitDeadline(now, packageDeadline)); got != tt.wantReserve {
+				t.Fatalf("reserved %v, want %v", got, tt.wantReserve)
+			}
+		})
+	}
 }
 
 // startContendedCreatorMutation runs mutate concurrently and returns once the
@@ -43,20 +64,70 @@ func startContendedCreatorMutation(ctx context.Context, t *testing.T, ledger *ex
 		}
 	})
 	go func() { mutated <- mutate() }()
+	if err := waitForCreatorContention(ctx, operation, contended, mutated); err != nil {
+		t.Fatal(err)
+	}
+	return mutated
+}
+
+func waitForCreatorContention(ctx context.Context, operation string, contended <-chan string, mutated <-chan error) error {
+	var result error
 	select {
 	case got := <-contended:
 		if got != operation {
-			t.Fatalf("creator gate contended by %s, want %s", got, operation)
+			result = fmt.Errorf("creator gate contended by %s, want %s", got, operation)
 		}
 	case err := <-mutated:
-		t.Fatalf("creator mutation escaped blocked publication gate: %v", err)
+		result = fmt.Errorf("creator mutation escaped blocked publication gate: %v", err)
 	case <-ctx.Done():
-		// Distinct from the retired polling signature that CI Doctor classifies
-		// as the known #1295 flake, so a genuine stall stays reportable.
-		t.Fatalf("creator %s contender did not report the contended mutation gate before the package deadline: %v",
-			operation, ctx.Err())
 	}
-	return mutated
+	// A ready contender channel must not mask cancellation. Keep this
+	// diagnostic distinct from the retired polling signature in CI Doctor.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("creator %s contender did not report the contended mutation gate before the package deadline: %w",
+			operation, err)
+	}
+	return result
+}
+
+func TestWaitForCreatorContentionDeadlineTakesPrecedence(t *testing.T) {
+	const operation = "Distinct"
+	for _, ready := range []string{"none", "contention", "mutation"} {
+		t.Run(ready, func(t *testing.T) {
+			contended, mutated := make(chan string, 1), make(chan error, 1)
+			switch ready {
+			case "contention":
+				contended <- operation
+			case "mutation":
+				mutated <- nil
+			}
+			ctx, cancel := context.WithDeadline(t.Context(), time.Time{})
+			defer cancel()
+			err := waitForCreatorContention(ctx, operation, contended, mutated)
+			const want = "creator Distinct contender did not report the contended mutation gate before the package deadline: context deadline exceeded"
+			if !errors.Is(err, context.DeadlineExceeded) || err.Error() != want {
+				t.Fatalf("got %v, want %q wrapping context.DeadlineExceeded", err, want)
+			}
+		})
+	}
+}
+
+type cancelOnError context.CancelFunc
+
+func (cancel cancelOnError) Error() string {
+	cancel()
+	return "mutation failed"
+}
+
+func TestWaitForCreatorContentionCancellationAfterMutationIsReady(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	mutated := make(chan error, 1)
+	mutated <- cancelOnError(cancel)
+	// Only mutated is ready at selection time; formatting its error cancels ctx.
+	if err := waitForCreatorContention(ctx, "Complete", nil, mutated); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled rather than an escaped mutation", err)
+	}
 }
 
 func TestBeforePublicationSerializesConcurrentCreatorMutations(t *testing.T) {
@@ -75,10 +146,7 @@ func TestBeforePublicationSerializesConcurrentCreatorMutations(t *testing.T) {
 			defer once.Do(func() { close(release) })
 			fault := &checkpointFaultBackend{Backend: backend, afterRead: func() {
 				close(entered)
-				select {
-				case <-release:
-				case <-ctx.Done():
-				}
+				<-release
 			}}
 			publication := make(chan error, 1)
 			request := readFixture(t, "../../examples/runner/unit.json")

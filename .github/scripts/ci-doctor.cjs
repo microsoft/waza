@@ -347,10 +347,15 @@ function knownReferenceEvidence({ issueBody = '', comments = {} } = {}) {
   };
 }
 
+function validLogLineRange(range) {
+  return Number.isSafeInteger(range?.first) && Number.isSafeInteger(range?.last) &&
+    range.first > 0 && range.last >= range.first;
+}
+
 function failedStepLog(job) {
   const ranges = (job?.failed_steps ?? [])
     .map(step => step?.log_lines)
-    .filter(range => Number.isSafeInteger(range?.first) && Number.isSafeInteger(range?.last));
+    .filter(validLogLineRange);
   if (ranges.length === 0) return '';
   return String(job.log ?? '').split('\n').filter(entry => {
     const numbered = /^\[(\d+)\] /.exec(entry);
@@ -359,8 +364,10 @@ function failedStepLog(job) {
   }).join('\n');
 }
 
-function failedStepLogs(job) {
-  return (job?.failed_steps ?? []).map(step => failedStepLog({ ...job, failed_steps: [step] }));
+function scopedFailedStepLogs(job) {
+  const steps = job?.failed_steps ?? [];
+  if (!steps.every(step => validLogLineRange(step?.log_lines))) return [];
+  return steps.map(step => failedStepLog({ ...job, failed_steps: [step] }));
 }
 
 function classifyKnownFlakesFromReferences(failedJobs, verifiedReferences) {
@@ -396,8 +403,8 @@ function unresolvedKnownFlakeRules(failedJobs, verifiedReferences = null) {
       const signatureSeen = containsToken(job.log, test) && containsToken(job.log, packageName);
       const symptomsSeen = symptoms.every(token => containsToken(job.log, token));
       const referenceMissing = verifiedReferences !== null && !verifiedReferences[rule.id];
-      // Exempt only when every failed step reporting this test also carries a reportable symptom.
-      const stepLogs = failedStepLogs(job).filter(stepLog => containsToken(stepLog, test));
+      // Exempt only when all failed steps are scoped and each one reporting this test has a reportable symptom.
+      const stepLogs = scopedFailedStepLogs(job).filter(stepLog => containsToken(stepLog, test));
       const reportable = stepLogs.length > 0 && stepLogs.every(stepLog =>
         (rule.reportableSymptoms ?? []).some(token => containsToken(stepLog, token)));
       if (signatureSeen && !(reportable && !symptomsSeen) && (!symptomsSeen || referenceMissing) &&
@@ -1408,9 +1415,7 @@ function validateRegressionCandidate(evidence, candidate) {
   requireCondition(evidence.known_flakes_complete !== true,
     'diagnostic candidate run is fully explained by verified known flakes');
   const range = step.log_lines;
-  requireCondition(Number.isSafeInteger(range?.first) && Number.isSafeInteger(range?.last) &&
-      range.first > 0 && range.last >= range.first,
-  'diagnostic candidate step has no verified log line range');
+  requireCondition(validLogLineRange(range), 'diagnostic candidate step has no verified log line range');
   const flakeTokens = evidence.known_flakes
     .filter(match => String(match.jobId) === String(job.id))
     .flatMap(match => [match.logTokens[0], ...match.logTokens.slice(2)]);

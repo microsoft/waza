@@ -1895,6 +1895,19 @@ test('pre-review: flake completeness, candidate binding, redaction and diff evid
     ] };
     assert.deepEqual(unresolvedKnownFlakeRules([twoFailedSteps], {}), [id],
       `${id}: a stall in another failed step cannot clear an unresolved failure`);
+
+    const partiallyScoped = stepScoped(windowsJob({ log: `${stallLog}\n${test}\n${packageName}\ngate timeout` }));
+    const firstStep = { ...partiallyScoped.failed_steps[0], log_lines: { first: 1, last: 3 } };
+    for (const range of [undefined, { first: 0, last: 6 }, { first: 6, last: 4 }]) {
+      partiallyScoped.failed_steps = [firstStep, { number: 4, name: 'Retry tests', log_lines: range }];
+      assert.deepEqual(unresolvedKnownFlakeRules([partiallyScoped], {}), [id],
+        `${id}: an unusable second failed-step range cannot clear an unresolved failure (${JSON.stringify(range)})`);
+    }
+
+    const fullyScoped = stepScoped(windowsJob({ log: `${stallLog}\nother step failed` }));
+    fullyScoped.failed_steps = [firstStep, { number: 4, name: 'Upload receipts', log_lines: { first: 4, last: 4 } }];
+    assert.deepEqual(unresolvedKnownFlakeRules([fullyScoped], {}), [],
+      `${id}: a scoped second failed step that does not report this test does not mask the stall`);
   }
 });
 
