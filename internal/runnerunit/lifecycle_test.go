@@ -62,7 +62,6 @@ func lineageAttempt(t *testing.T, backend artifactmanifest.Backend, result Submi
 
 func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 	previous := runtimeShutdownBound
-	runtimeShutdownBound = 20 * time.Millisecond
 	t.Cleanup(func() { runtimeShutdownBound = previous })
 	cases := []struct {
 		name         string
@@ -80,7 +79,9 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 	}{
 		{name: "completed", state: "succeeded", cancellation: "none"},
 		{name: "caller cancellation", mode: "canceled", cancel: true, state: "cancelled", cancellation: "acknowledged", reason: "caller", retry: true, partial: true}, //nolint:misspell // wire value
-		{name: "deadline", mode: "timeout", timeoutMS: 30, state: "timed_out", cancellation: "acknowledged", reason: "deadline", retry: true, partial: true, deadline: true},
+		// The request deadline also bounds reservation, so it must outlast
+		// slow storage; the engine then blocks until the deadline fires.
+		{name: "deadline", mode: "timeout", timeoutMS: 2000, state: "timed_out", cancellation: "acknowledged", reason: "deadline", retry: true, partial: true, deadline: true},
 		// The shutdown bound surfaces as a timeout terminal before the
 		// execution deadline; the journal keeps only the forced stop.
 		{name: "forced without request", hang: true, state: "timed_out", cancellation: "forced", retry: true, partial: true},
@@ -89,6 +90,12 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			// Only a hanging Shutdown should hit the bound; a prompt one keeps
+			// the production bound so a slow runner cannot force a stop.
+			runtimeShutdownBound = previous
+			if tc.hang {
+				runtimeShutdownBound = 20 * time.Millisecond
+			}
 			backend := submissionBackend(t)
 			request := fixture(t)
 			if tc.timeoutMS != 0 {
@@ -98,9 +105,23 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 			defer cancel()
 			service := NewService(nil)
 			service.heartbeat = 2 * time.Millisecond
+			heartbeat := make(chan struct{}, 1)
+			service.lifecycleAppended = func(event executionlifecycle.Event) {
+				if event.Event == executionlifecycle.Heartbeat {
+					select {
+					case heartbeat <- struct{}{}:
+					default:
+					}
+				}
+			}
 			service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
-				// Let at least one heartbeat land before execution.
-				time.Sleep(10 * time.Millisecond)
+				// Wait for a journaled heartbeat instead of assuming one lands
+				// within a fixed sleep; Windows timer granularity broke that.
+				select {
+				case <-heartbeat:
+				case <-time.After(10 * time.Second):
+					t.Error("no heartbeat was journaled before execution")
+				}
 				report.Mode = "mock"
 				base := &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: tc.mode}
 				var engine execution.AgentEngine = base
@@ -152,7 +173,6 @@ func TestLifecycleJournalFailureKeepsOutcome(t *testing.T) {
 	want := Report{Status: "completed", Calls: 1, Diagnostics: []runnercontract.Diagnostic{}}
 	recorder := newLifecycleRecorder(ctx, journal)
 	got := trackLifecycle(ctx, recorder, time.Millisecond, func(context.Context) Report {
-		time.Sleep(5 * time.Millisecond)
 		return want
 	})
 	finishLifecycle(recorder, runnerterminal.Success)

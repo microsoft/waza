@@ -730,3 +730,111 @@ func TestReviewRuleAgenticWorkflowFrontmatterControls(t *testing.T) {
 		}
 	}
 }
+
+// sleepSyncAllowlist records existing runnerunit sleeps that model elapsed
+// engine work, age a journal past its orphan threshold, or pace
+// deadline-bounded polling of another process; none assumes an event landed.
+var sleepSyncAllowlist = map[string]int{
+	"internal/runnerunit/budget_test.go: time.Sleep(e.delay)":                           1,
+	"internal/runnerunit/budget_test.go: time.Sleep(e.drain)":                           1,
+	"internal/runnerunit/lifecycle_process_test.go: time.Sleep(10 * time.Millisecond)":  1,
+	"internal/runnerunit/lifecycle_process_test.go: time.Sleep(150 * time.Millisecond)": 1,
+}
+
+// timeImportName returns the file's local name for the standard time package.
+func timeImportName(file *ast.File) string {
+	for _, spec := range file.Imports {
+		if spec.Path.Value != `"time"` {
+			continue
+		}
+		if spec.Name != nil {
+			return spec.Name.Name
+		}
+		return "time"
+	}
+	return ""
+}
+
+// isSleepCall reports whether call is time.Sleep under the local import name.
+// Unresolved identifiers (nil Obj) are package-level or imported names, so a
+// local variable shadowing the package does not match.
+func isSleepCall(call *ast.CallExpr, local string) bool {
+	switch fun := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		pkg, ok := fun.X.(*ast.Ident)
+		return ok && local != "." && pkg.Name == local && pkg.Obj == nil && fun.Sel.Name == "Sleep"
+	case *ast.Ident:
+		return local == "." && fun.Name == "Sleep" && fun.Obj == nil
+	}
+	return false
+}
+
+// sleepCalls returns offsets of standard-library time.Sleep calls, resolving
+// import aliases, dot imports and local shadowing through parser scopes.
+func sleepCalls(name string, source []byte) ([]int, error) {
+	fileSet := token.NewFileSet()
+	file, err := parser.ParseFile(fileSet, name, source, 0)
+	if err != nil {
+		return nil, err
+	}
+	local := timeImportName(file)
+	if local == "" || local == "_" {
+		return nil, nil
+	}
+	var offsets []int
+	ast.Inspect(file, func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok && isSleepCall(call, local) {
+			offsets = append(offsets, fileSet.Position(call.Pos()).Offset)
+		}
+		return true
+	})
+	return offsets, nil
+}
+
+// TestReviewRuleRunnerUnitTestsDoNotSleepToSynchronize keeps lifecycle tests
+// event-driven: a fixed sleep assumed a heartbeat would land and flaked on
+// Windows timer granularity (TestSubmitRecordsOwnerLifecycle).
+func TestReviewRuleRunnerUnitTestsDoNotSleepToSynchronize(t *testing.T) {
+	listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", "internal/runnerunit/*_test.go").Output()
+	if err != nil {
+		t.Fatalf("list runnerunit tests: %v", err)
+	}
+	found, inspected := map[string]int{}, 0
+	for name := range strings.SplitSeq(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
+		if name == "" {
+			continue
+		}
+		source, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		offsets, err := sleepCalls(name, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inspected++
+		recordFindings(found, name, string(source), offsets)
+	}
+	if inspected == 0 {
+		t.Fatal("no runnerunit tests found; the rule inspected nothing")
+	}
+	checkFindingAllowlist(t, "wait on an observed event with a deadline instead of time.Sleep", found, sleepSyncAllowlist)
+}
+
+func TestReviewRuleSleepCallControls(t *testing.T) {
+	for source, want := range map[string]int{
+		"package p\nimport \"time\"\nfunc f() { time.Sleep(time.Millisecond) }":                                                  1,
+		"package p\nimport \"time\"\nfunc f() { go func() { time.Sleep(1) }() }":                                                 1,
+		"package p\nimport clock \"time\"\nfunc f() { clock.Sleep(1) }":                                                          1,
+		"package p\nimport . \"time\"\nfunc f() { Sleep(Millisecond) }":                                                          1,
+		"package p\nimport \"time\"\nfunc f() { <-time.After(time.Millisecond) }":                                                0,
+		"package p\nimport \"time\"\ntype s struct{}\nfunc (s) Sleep(time.Duration) {}\nfunc f() { time := s{}; time.Sleep(1) }": 0,
+		"package p\nimport time \"example.com/clock\"\nfunc f() { time.Sleep(1) }":                                               0,
+		"package p\nfunc Sleep(int) {}\nfunc f() { Sleep(1) }":                                                                   0,
+	} {
+		offsets, err := sleepCalls("control.go", []byte(source))
+		if err != nil || len(offsets) != want {
+			t.Errorf("sleepCalls(%q) = %v %v, want %d", source, offsets, err, want)
+		}
+	}
+}

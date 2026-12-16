@@ -21,6 +21,9 @@ var runtimeShutdownBound = 5 * time.Second
 type lifecycleRecorder struct {
 	journal *executionlifecycle.Journal
 	ctx     context.Context
+	// appended, when set by tests, observes each event whose Append returned
+	// no error, so tests wait on journal progress instead of sleeping.
+	appended func(executionlifecycle.Event)
 
 	mu      sync.Mutex
 	queue   []executionlifecycle.Event
@@ -65,7 +68,9 @@ func (r *lifecycleRecorder) drain() {
 		r.queue = r.queue[1:]
 		r.mu.Unlock()
 		// Failures are retained by journal.Err and end later appends.
-		_ = r.journal.Append(r.ctx, event)
+		if err := r.journal.Append(r.ctx, event); err == nil && r.appended != nil {
+			r.appended(event)
+		}
 	}
 }
 
