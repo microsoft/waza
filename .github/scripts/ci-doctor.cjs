@@ -120,6 +120,11 @@ const KNOWN_FLAKE_RULES = Object.freeze([
       'github.com/microsoft/waza/internal/executioncheckpoint',
       'creator Complete contender never reached the blocked mutation gate',
     ],
+    // The event-driven wait's stall is a distinct, reportable failure, not an
+    // unresolved near-miss of this retired polling signature.
+    reportableSymptoms: [
+      'creator Complete contender did not report the contended mutation gate before the package deadline',
+    ],
   },
   {
     id: 'checkpoint-creator-dispatch',
@@ -131,6 +136,11 @@ const KNOWN_FLAKE_RULES = Object.freeze([
       '--- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
       'github.com/microsoft/waza/internal/executioncheckpoint',
       'creator Distinct contender never reached the blocked mutation gate',
+    ],
+    // The event-driven wait's stall is a distinct, reportable failure, not an
+    // unresolved near-miss of this retired polling signature.
+    reportableSymptoms: [
+      'creator Distinct contender did not report the contended mutation gate before the package deadline',
     ],
   },
 ]);
@@ -376,7 +386,8 @@ function unresolvedKnownFlakeRules(failedJobs, verifiedReferences = null) {
       const signatureSeen = containsToken(job.log, test) && containsToken(job.log, packageName);
       const symptomsSeen = symptoms.every(token => containsToken(job.log, token));
       const referenceMissing = verifiedReferences !== null && !verifiedReferences[rule.id];
-      if (signatureSeen && (!symptomsSeen || referenceMissing) &&
+      const reportable = (rule.reportableSymptoms ?? []).some(token => containsToken(job.log, token));
+      if (signatureSeen && !(reportable && !symptomsSeen) && (!symptomsSeen || referenceMissing) &&
           !unresolved.includes(rule.id)) {
         unresolved.push(rule.id);
       }

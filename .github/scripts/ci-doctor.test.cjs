@@ -1861,6 +1861,16 @@ test('pre-review: flake completeness, candidate binding, redaction and diff evid
 
   assert.deepEqual(unresolvedKnownFlakeRules([windowsJob({ log: flakeLog })], {}),
     ['checkpoint-creator-dispatch'], 'a matching signature with an unverified reference is withheld');
+  for (const [id, operation] of [['checkpoint-creator-dispatch', 'Distinct'], ['checkpoint-creator-complete', 'Complete']]) {
+    const [test, packageName] = KNOWN_FLAKE_RULES.find(rule => rule.id === id).logTokens;
+    const stallLog = [test, packageName,
+      `creator ${operation} contender did not report the contended mutation gate before the package deadline: context deadline exceeded`,
+    ].join('\n');
+    assert.deepEqual(unresolvedKnownFlakeRules([windowsJob({ log: stallLog })], {}), [],
+      `${id}: an event-driven gate stall stays eligible for regression reporting`);
+    assert.deepEqual(unresolvedKnownFlakeRules([windowsJob({ log: [test, packageName, 'gate timeout'].join('\n') })], {}),
+      [id], `${id}: an unrecognized symptom remains an unresolved near-miss`);
+  }
 });
 
 test('manual and summary-only evidence independently produce no persistent output', async t => {
