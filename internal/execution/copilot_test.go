@@ -57,7 +57,7 @@ func TestCopilotNoSessionID(t *testing.T) {
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(unregister)
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(unregister)
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1")
 
@@ -115,7 +115,7 @@ func TestCopilotResumeSessionID(t *testing.T) {
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1")
 
@@ -176,7 +176,7 @@ func TestCopilotCreateSession_AppliesToolPolicyAvailableTools(t *testing.T) {
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1")
 
@@ -239,7 +239,7 @@ func TestCopilotCreateSession_UnrestrictedToolPolicyLeavesAvailableToolsUnset(t 
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1")
 
@@ -284,7 +284,7 @@ func TestCopilotExecute_ToolPolicyDenialFailsRun(t *testing.T) {
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			// Simulate the model attempting an undeclared bash call mid-turn.
@@ -391,7 +391,7 @@ func TestCopilotCreateSession_PassesCustomProvider(t *testing.T) {
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
 	var eventHandlers []func(copilot.SessionEvent)
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).DoAndReturn(func(handler func(copilot.SessionEvent)) func() {
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).DoAndReturn(func(handler func(copilot.SessionEvent)) func() {
 		eventHandlers = append(eventHandlers, handler)
 		return func() {}
 	})
@@ -482,7 +482,7 @@ func TestCopilotResumeSession_PassesCustomProvider(t *testing.T) {
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1")
 
@@ -539,7 +539,7 @@ func TestCopilotCustomProviderSlashModelUsesWireModel(t *testing.T) {
 		})
 	sessionMock.EXPECT().Disconnect().Times(2)
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1").Times(1)
-	sessionMock.EXPECT().On(gomock.Any()).Times(6).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(4).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Times(2).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1").Times(2)
 
@@ -650,7 +650,7 @@ func TestCopilotSendAndWaitReturnsErrorInResult(t *testing.T) {
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(nil, errors.New(sessionErrorMsg))
 	sessionMock.EXPECT().SessionID().Return("session-1")
 
@@ -899,6 +899,8 @@ func (m sessionConfigMatcher) Matches(x any) bool {
 		// Equal can't compare function ptrs..
 		expected.Permissions.OnRequest = nil
 		c.Permissions.OnRequest = nil
+		require.NotNil(m.t, c.Events.OnEvent, "session events must be subscribed before the RPC")
+		c.Events.OnEvent = nil
 
 		if expected.Hooks.Handlers != nil {
 			require.NotNil(m.t, c.Hooks.Handlers)
@@ -933,6 +935,8 @@ func (m sessionConfigMatcher) Matches(x any) bool {
 		// Equal can't compare function ptrs..
 		expected.Permissions.OnRequest = nil
 		c.Permissions.OnRequest = nil
+		require.NotNil(m.t, c.Events.OnEvent, "session events must be subscribed before the RPC")
+		c.Events.OnEvent = nil
 
 		if expected.Events.Streaming == nil && c.Events.Streaming != nil && !*c.Events.Streaming {
 			c.Events.Streaming = nil
@@ -1001,7 +1005,7 @@ func TestCopilotCreateSession_InjectsSkillSystemMessage(t *testing.T) {
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1")
 
@@ -1051,7 +1055,7 @@ func TestCopilotCreateSession_InjectsTriggerSkillRoutingSystemMessage(t *testing
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1")
 
@@ -1113,7 +1117,7 @@ func TestCopilotCreateSession_InjectsInstructionSystemMessage(t *testing.T) {
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1")
 
@@ -1163,7 +1167,7 @@ func TestCopilotCreateSession_PassesMCPServers(t *testing.T) {
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1")
 
@@ -1222,7 +1226,7 @@ func TestCopilotResumeSession_PassesMCPServersAndSystemMessage(t *testing.T) {
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-resume")
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-resume")
 
@@ -1263,7 +1267,7 @@ func TestCopilotExecute_CancelOnSkillInvocation(t *testing.T) {
 	// Capture the event handlers registered via session.On so we can
 	// fire a SkillInvoked event from inside SendAndWait.
 	var eventHandlers []func(copilot.SessionEvent)
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).DoAndReturn(func(handler func(copilot.SessionEvent)) func() {
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).DoAndReturn(func(handler func(copilot.SessionEvent)) func() {
 		eventHandlers = append(eventHandlers, handler)
 		return func() {}
 	})
@@ -1320,7 +1324,7 @@ func TestCopilotExecute_CancelOnSkillInvocation_NoSkillFired(t *testing.T) {
 	sessionMock.EXPECT().SessionID().Return("session-no-skill")
 	sessionMock.EXPECT().Disconnect()
 
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 
 	engine := NewCopilotEngineBuilder("gpt-4o-mini", &CopilotEngineBuilderOptions{

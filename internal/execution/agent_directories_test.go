@@ -24,7 +24,7 @@ func TestCopilotAgentDirectoriesReachedCreateAndResumeOptions(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			client := newClientMock(ctrl)
 			session := newSessionMock(ctrl)
-			session.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+			session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 			session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 			session.EXPECT().SessionID().Return("existing-session")
 			session.EXPECT().Disconnect()

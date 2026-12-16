@@ -51,7 +51,12 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 
 	sourceDir := t.TempDir()
 
-	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(sessionMock, nil)
+	var option copilot.SessionEventHandler
+	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, cfg *copilot.CreateSessionOptions) (CopilotSession, error) {
+			option = cfg.Events.OnEvent
+			return sessionMock, nil
+		})
 	clientMock.EXPECT().DeleteSession(gomock.Any(), gomock.Any()).AnyTimes()
 	sessionMock.EXPECT().SessionID().Return("session-first-event").AnyTimes()
 	sessionMock.EXPECT().Disconnect().AnyTimes()
@@ -61,7 +66,13 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 	// (which the first-event watchdog must do) and returns that error.
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
+			option(copilot.SessionEvent{Data: &copilot.SessionResumeData{}})
+			option(copilot.SessionEvent{Data: &copilot.SessionIdleData{}})
+			stale := "previous-message"
+			option(copilot.SessionEvent{Data: &copilot.SessionWarningData{WarningType: "policy_blocked", OriginatingMessageID: &stale}})
+			option(copilot.SessionEvent{Data: &copilot.SessionErrorData{OriginatingMessageID: &stale}})
 			<-ctx.Done()
+			time.AfterFunc(50*time.Millisecond, func() { option(copilot.SessionEvent{Data: &copilot.SessionStartData{}}) })
 			return nil, ctx.Err()
 		},
 	)
@@ -89,6 +100,7 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 	require.False(t, resp.Success)
 	require.Contains(t, resp.ErrorMsg, "session start timeout")
 	require.Contains(t, resp.ErrorMsg, "no first turn")
+	require.Len(t, resp.Events, 5, "a creation marker queued past the watchdog is recorded")
 	require.Less(t, elapsed, 5*time.Second,
 		"first-event watchdog must fire near its 50ms budget, not the 30s overall deadline (took %s)", elapsed)
 }
@@ -158,7 +170,7 @@ func TestCopilotExecute_FirstEventTimeoutBoundsBlockedCleanup(t *testing.T) {
 	sessionMock := NewMockCopilotSession(ctrl)
 	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(sessionMock, nil)
 	sessionMock.EXPECT().SessionID().Return("session-watchdog-cleanup")
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			<-ctx.Done()
