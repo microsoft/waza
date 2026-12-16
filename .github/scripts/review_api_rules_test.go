@@ -12,10 +12,11 @@ var (
 	// segment; singletonRoutes names the literal segments that return one object.
 	rawListRoute              = regexp.MustCompile("request\\(\\s*['\"`]GET /repos/[^'\"`?]*/([a-z][a-z_-]*)(?:\\?[^'\"`]*)?['\"`]|rest\\.\\w+\\.list\\w*\\(")
 	singletonRoutes           = []string{"status", "readme", "license", "protection", "merge", "timing", "logs", "zip", "tarball", "zipball", "compare", "pages", "subscription", "vulnerability-alerts", "automated-security-fixes", "community", "languages"}
-	singleBranchRoute         = regexp.MustCompile(`/branches/[a-z][a-z_-]*(?:\?[^'"` + "`" + `]*)?['"` + "`" + `]`)
+	singleBranchRoute         = regexp.MustCompile("/repos/[^/'\"`]+/[^/'\"`]+" + `/(?:branches|commits|releases)/[a-z][a-z_-]*(?:\?[^'"` + "`" + `]*)?['"` + "`" + `]`)
 	comparison                = regexp.MustCompile("((?:[\\w$?.]|\\[\\s*['\"`][^'\"`\\]]*['\"`]\\s*\\])+(?:\\(\\))?|['\"`][^'\"`]*['\"`])\\s*[!=]=?=\\s*((?:[\\w$?.]|\\[\\s*['\"`][^'\"`\\]]*['\"`]\\s*\\])+(?:\\(\\))?|['\"`][^'\"`]*['\"`])")
 	repositoryOperand         = regexp.MustCompile(`\b(?:full_name|nameWithOwner)\b`)
 	computedRepositoryOperand = regexp.MustCompile(`\[\s*['"\x60](?:full_name|nameWithOwner)['"\x60]\s*\]`)
+	groupedOperand            = regexp.MustCompile("(?:^|[^\\w$)\\]\\s])\\s*(\\(\\s*(?:[\\w$?.]|\\[\\s*['\"`][^'\"`\\]]*['\"`]\\s*\\])+(?:\\(\\))?\\s*\\))")
 	nonIdentityOperand        = regexp.MustCompile(`^(?:null|\d+)$|\.length$`)
 	typeofPrefix              = regexp.MustCompile(`\btypeof\s*$`)
 	lowercaseRepository       = regexp.MustCompile("^['\"`][a-z0-9-]+/[a-z0-9._-]+['\"`]$")
@@ -24,7 +25,9 @@ var (
 	colonAfter                = regexp.MustCompile(`^\s*:`)
 	// bindingPattern opens a destructured declaration or catch parameter.
 	bindingPattern      = regexp.MustCompile(`\b(?:(?:const|let|var)\s*|catch\s*\(\s*)[{\[]`)
-	mixedCaseSHAPattern = regexp.MustCompile(`\[[^\]\n]*(?:[A-Z]|\\w)[^\]\n]*\]\{40\}|\\w\{40\}|\[[^\]\n]*\]\{40\}[^/\n]*/[a-z]*i|RegExp\(` + shaArgument + `,\s*['"` + "`" + `][a-z]*i`)
+	mixedCaseSHAPattern = regexp.MustCompile(`\[[^\]\n]*(?:[A-Z]|\\w)[^\]\n]*\]\{40\}|\\w\{40\}|/(?:\\.|[^/\\\n])*\[[^\]\n]*\]\{40\}(?:\\.|[^/\\\n])*/[dgimsuvy]*i[dgimsuvy]*\b`)
+	regExpCall          = regexp.MustCompile(`\bRegExp\s*\(`)
+	insensitiveFlags    = regexp.MustCompile("^\\s*['\"`][a-z]*i")
 
 	// waza-planning.cjs: one run's approvals and deliberate 30-release and
 	// 60-commit samples. pr-feedback-reflection.cjs fails closed on a case
@@ -84,7 +87,7 @@ func repositoryNameFinding(source string) bool {
 // repositoryComparisons inspects each comparison's own operands, so
 // lowercasing elsewhere on the line cannot exempt a case-sensitive comparison.
 func repositoryComparisons(source string) []int {
-	code := maskJavaScript(source)
+	source, code := unwrapOperands(source, maskJavaScript(source))
 	constants := map[string]bool{}
 	for _, match := range repositoryConstant.FindAllStringSubmatchIndex(source, -1) {
 		if !masked(code, source, match[0]) {
@@ -115,6 +118,24 @@ func repositoryComparisons(source string) []int {
 	return offsets
 }
 
+// unwrapOperands blanks grouping parentheses around a simple operand, such as
+// (repo.full_name), in both source and its masked code so a comparison sees the
+// operand; call parentheses, preceded by a name or closer, are kept.
+func unwrapOperands(source, code string) (string, string) {
+	src, masked := []byte(source), []byte(code)
+	for {
+		matches := groupedOperand.FindAllSubmatchIndex(masked, -1)
+		if len(matches) == 0 {
+			return string(src), string(masked)
+		}
+		for _, match := range matches {
+			for _, i := range []int{match[2], match[3] - 1} {
+				src[i], masked[i] = ' ', ' '
+			}
+		}
+	}
+}
+
 // presenceCheck reports a presence, type or length guard rather than an
 // identity comparison: an operand that is null, a number, a .length read or
 // the unshadowed undefined, or a left operand preceded by typeof in code.
@@ -138,7 +159,7 @@ func soleBinding(code, name string) bool {
 func bindings(code, name string, declarations int) bool {
 	quoted := regexp.QuoteMeta(name)
 	declared := regexp.MustCompile(`\b(?:const|let|var)\s+` + quoted + `\b`)
-	shadowed := regexp.MustCompile(`\b(?:function\*?|class|import|as)\s+` + quoted + `\b|\bimport\s*(?:[\w$]+\s*,\s*)?\{(?:[^}]*[,\s])?` + quoted + `\s*[,}]|\bcatch\s*\(\s*` + quoted + `\b|\b` + quoted + `\s*=>`)
+	shadowed := regexp.MustCompile(`\b(?:function\*?|class|import)\s+` + quoted + `\b|\bimport\s*(?:[\w$]+\s*,\s*)?(?:\*\s*as\s+` + quoted + `\b|\{(?:[^}]*[,\s])?` + quoted + `\s*[,}]|\{[^}]*\bas\s+` + quoted + `\b)|\bcatch\s*\(\s*` + quoted + `\b|\b` + quoted + `\s*=>`)
 	parameter := regexp.MustCompile(`(?:[(,{\[:]|\.\.\.)\s*` + quoted + `\s*(?:[,)}\]]|=[^=>]|$)`)
 	// Assignments also catch later declarators such as const a = 0, name = x.
 	assigned := regexp.MustCompile(`(?:^|[^\w$.])` + quoted + `\s*=[^=>]`)
@@ -160,27 +181,49 @@ func shaFinding(source string) bool {
 	return len(shaPatterns(source)) > 0
 }
 
-// quoted matches a string literal delimited by quote, which may span lines and
-// contain parentheses, commas or escapes; with sha set it must contain {40}.
-func quoted(quote string, sha bool) string {
-	text := `(?:[^` + quote + `\\]|\\.)*`
-	if sha {
-		return quote + text + `\{40\}` + text + quote
+// insensitiveSHAConstructors returns RegExp(...) offsets whose first argument
+// contains a {40} quantifier and whose flags include i. The argument is
+// scanned with quoted strings and balanced delimiters at any depth, so an
+// unbalanced ) or ; ends the constructor and outer arguments cannot supply flags.
+func insensitiveSHAConstructors(source string) []int {
+	var offsets []int
+	for _, call := range regExpCall.FindAllStringIndex(source, -1) {
+		end := argumentEnd(source, call[1])
+		if end < len(source) && source[end] == ',' && strings.Contains(source[call[1]:end], "{40}") && insensitiveFlags.MatchString(source[end+1:]) {
+			offsets = append(offsets, call[0])
+		}
 	}
-	return quote + text + quote
+	return offsets
 }
 
-// shaArgument matches a RegExp pattern argument containing a {40} quantifier,
-// including concatenations and balanced calls, up to the comma that separates
-// the flags; an unbalanced ) ends the constructor, so outer arguments cannot
-// supply flags.
-var shaArgument = func() string {
-	literal := func(sha bool) string {
-		return quoted(`'`, sha) + `|` + quoted(`"`, sha) + `|` + quoted("`", sha)
+// argumentEnd returns the index of the , ) or ; that ends the argument
+// starting at start, skipping quoted strings and nested groups.
+func argumentEnd(source string, start int) int {
+	depth := 0
+	for i := start; i < len(source); i++ {
+		switch source[i] {
+		case '\'', '"', '`':
+			i = skipQuoted(source, i)
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				return i
+			}
+			depth--
+		case ',', ';':
+			if depth == 0 {
+				return i
+			}
+		}
 	}
-	part := `(?:` + literal(false) + `|\((?:` + literal(false) + "|[^()'\"`])*\\)|[^(),;'\"`])*"
-	return part + `(?:\{40\}|` + literal(true) + `)` + part
-}()
+	return len(source)
+}
+
+// mixedCaseSHA reports a SHA pattern that accepts uppercase hex.
+func mixedCaseSHA(source string) bool {
+	return mixedCaseSHAPattern.MatchString(source) || len(insensitiveSHAConstructors(source)) > 0
+}
 
 // shaPatterns returns mixed-case SHA pattern offsets outside comments. String
 // text still counts because it commonly reaches a RegExp constructor.
@@ -192,6 +235,12 @@ func shaPatterns(source string) []int {
 			offsets = append(offsets, match[0])
 		}
 	}
+	for _, offset := range insensitiveSHAConstructors(source) {
+		if !inComment(code, source, offset) {
+			offsets = append(offsets, offset)
+		}
+	}
+	slices.Sort(offsets)
 	return offsets
 }
 
@@ -280,6 +329,14 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/branches', params);", true},
 		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/branches/main');", false},
 		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/languages');", false},
+		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/releases/latest');", false},
+		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/commits/main');", false},
+		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/releases');", true},
+		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/commits');", true},
+		{unpaginatedFinding, "await github.request('GET /repos/acme/releases/issues');", true},
+		{unpaginatedFinding, "await github.request(`GET /repos/${repo}/releases/latest`);", true},
+		{unpaginatedFinding, "await github.request(`GET /repos/${owner}/releases/issues`);", true},
+		{unpaginatedFinding, "await github.request(`GET /repos/${owner}/${repo}/releases/latest`);", false},
 		{unpaginatedFinding, "await github.request(`GET /repos/${repo}/milestones?state=all`);", true},
 		{unpaginatedFinding, "await github.request('GET /repos/{owner}/{repo}/commits/{ref}/status');", false},
 		{unpaginatedFinding, "await github.rest.checks.listForRef({ ref });", true},
@@ -314,6 +371,13 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		{repositoryNameFinding, "import { undefined } from './config.mjs';\nif (repo.full_name !== undefined) throw error;", true},
 		{repositoryNameFinding, "import def, {other,undefined} from './config.mjs';\nif (repo.full_name !== undefined) throw error;", true},
 		{repositoryNameFinding, "import { undefined as expected } from './config.mjs';\nif (repo.full_name !== undefined) throw error;", false},
+		{repositoryNameFinding, "export { configuredValue as undefined };\nif (repo.full_name !== undefined) use(repo);", false},
+		{repositoryNameFinding, "import * as undefined from './config.mjs';\nif (repo.full_name !== undefined) throw error;", true},
+		{repositoryNameFinding, "if ((repo.full_name) !== expected) throw new Error('mismatch');", true},
+		{repositoryNameFinding, "if ((repo['full_name']) !== expected) throw new Error('mismatch');", true},
+		{repositoryNameFinding, "if (expected !== ( repo.full_name )) throw error;", true},
+		{repositoryNameFinding, "if ((repo.full_name.toLowerCase()) !== expected.toLowerCase()) throw error;", false},
+		{repositoryNameFinding, "if (normalize(repo.full_name) !== expected) throw error;", false},
 		{repositoryNameFinding, "import undefined from './config.mjs';\nif (repo.full_name !== undefined) throw error;", true},
 		{repositoryNameFinding, "const REPOSITORY = 'microsoft/waza';\nfunction f() { let other = 0, REPOSITORY = opts.repo; return repo.full_name === REPOSITORY; }", true},
 		{repositoryNameFinding, "return (\n  // Compare names, not typeof\n  repo.full_name === expected\n);", true},
@@ -376,10 +440,11 @@ func TestReviewRuleScriptAPIPatternControls(t *testing.T) {
 		"new RegExp('^([0-9a-f]{40})$', 'i')": true, "new RegExp(\n  '^([0-9a-f]{40})$',\n  'i',\n)": true, "new RegExp(\"^(?:\\\\(x\\\\))?[0-9a-f]{40}$\", `i`)": true,
 		"new RegExp('^([0-9a-f]{40})$', 'g')": false, "new RegExp('^([0-9a-f]{40})$')": false, "new RegExp('(x)', 'i'); const n = '{40}'": false,
 		"new RegExp('^[0-9a-f]{40}' + '$', 'i')": true, "new RegExp(prefix + '[0-9a-f]{40}', 'i')": true, "new RegExp('(x)' + '{40}'.length, 'g')": false,
-		"assert.match(\n  sha,\n  new RegExp('^[0-9a-f]{40}$'),\n  'invalid SHA'\n);": false, "new RegExp(String(prefix) + '[0-9a-f]{40}', 'i')": true,
-		"/^[0-9a-f]{40}$/": false, "/^[a-f0-9]{40}$/": false,
+		"assert.match(\n  sha,\n  new RegExp('^[0-9a-f]{40}$'),\n  'invalid SHA'\n);": false, "new RegExp(String(prefix) + '[0-9a-f]{40}', 'i')": true, "new RegExp(String(normalize(prefix())) + '[0-9a-f]{40}', 'i')": true, "new RegExp(\n  String(a(b(c(d(e(prefix)))))) + '[0-9a-f]{40}',\n  'i'\n)": true, "new RegExp(f(a, b) + '[0-9a-f]{40}', 'i')": true,
+		"/^[0-9a-f]{40}$/": false, "/^[a-f0-9]{40}$/": false, "/^[0-9a-f]{40}\\/info$/": false, "/^[0-9a-f]{40}\\/x$/i": true,
+		"const sha = new RegExp('^[0-9a-f]{40}$'); const path = '/index';": false, "const sha = /^[0-9a-f]{40}$/; const p = '/i';": false, "/^[0-9a-f]{40}$/gi.test(x)": true, "/^[0-9a-f]{40}$/i.test(x)": true, "const sha = /^[0-9a-f]{40}(?:;.*)?$/i;": true, "const sha = /^[0-9a-f]{40}(?:'x')?$/i;": true,
 	} {
-		if got := mixedCaseSHAPattern.MatchString(pattern); got != want {
+		if got := mixedCaseSHA(pattern); got != want {
 			t.Errorf("mixed-case SHA pattern %s: got %v, want %v", pattern, got, want)
 		}
 	}

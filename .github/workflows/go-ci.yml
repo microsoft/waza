@@ -537,6 +537,7 @@ jobs:
           fetch-depth: 0
 
       - name: Prepare complexity guard history
+        id: complexity_base
         env:
           WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}
         run: |
@@ -546,6 +547,14 @@ jobs:
           else
             git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"
           fi
+          # GitHub can build the PR merge on a newer base than the payload, so
+          # guard growth against the base the merge actually tested.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            tested_base="$(git rev-parse HEAD^1)"
+            git merge-base --is-ancestor "$WAZA_COMPLEXITY_BASE" "$tested_base"
+            WAZA_COMPLEXITY_BASE="$tested_base"
+          fi
+          echo "base=$WAZA_COMPLEXITY_BASE" >> "$GITHUB_OUTPUT"
 
       - name: Record receipt checkout
         if: github.event_name == 'pull_request'
@@ -590,7 +599,7 @@ jobs:
       - name: Verify configuration and run golangci-lint
         id: lint
         env:
-          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}
+          WAZA_COMPLEXITY_BASE: ${{ steps.complexity_base.outputs.base }}
         run: bash .github/scripts/lint.sh
 
       - name: Capture PR completeness receipt

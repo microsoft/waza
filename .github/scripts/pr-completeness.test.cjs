@@ -986,11 +986,39 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
   const wrongEvent = structuredClone(event);
   wrongEvent.pull_request.base.sha = initialMain;
   fs.writeFileSync(eventPath, JSON.stringify(wrongEvent));
+  const lagging = invoke();
+  assert.equal(lagging.status, 0, lagging.stderr);
+  const laggingPlan = JSON.parse(lagging.stdout);
+  assert.equal(laggingPlan.source.base_sha, initialMain, 'the event base remains the recorded source identity');
+  assert.deepEqual(laggingPlan.paths, plan.paths, 'paths must come from the tested base, excluding parent-only history');
+  const laggingEvaluation = fixture(laggingPlan.paths, laggingPlan.source);
+  for (const [liveBase, passed] of [[base, true], [initialMain, true], [head, false]]) {
+    laggingEvaluation.current_pr.base.sha = liveBase;
+    fs.writeFileSync(evaluationPath, JSON.stringify(laggingEvaluation));
+    const lagResult = evaluateCLI();
+    assert.equal(lagResult.status, passed ? 0 : 1, lagResult.stderr);
+    assert.equal(JSON.parse(lagResult.stdout).passed, passed, `live base ${liveBase} admission`);
+  }
+  fs.writeFileSync(evaluationPath, JSON.stringify(evaluation));
   const wrongParents = capture();
   assert.equal(wrongParents.status, 1);
   assert.equal(wrongParents.stdout, '');
-  assert.match(wrongParents.stderr, /Merge parents do not match event base and head/);
-  assert.equal(evaluateCLI().status, 1, 'evaluation must reject mismatched event merge parents');
+  assert.match(wrongParents.stderr, /Source mismatch: base_sha/);
+  assert.equal(evaluateCLI().status, 1, 'evaluation must reject a source whose event base differs from the plan');
+  wrongEvent.pull_request.base.sha = git('commit-tree', '-p', initialMain, '-m', 'unrelated sibling', `${base}^{tree}`);
+  fs.writeFileSync(eventPath, JSON.stringify(wrongEvent));
+  const unrelated = invoke();
+  assert.equal(unrelated.status, 1);
+  assert.equal(unrelated.stdout, '');
+  assert.match(unrelated.stderr, /Merge parents do not match event base and head; the tested base does not descend from the event base/);
+  wrongEvent.pull_request.base.sha = base;
+  wrongEvent.pull_request.head.sha = initialMain;
+  fs.writeFileSync(eventPath, JSON.stringify(wrongEvent));
+  const wrongHead = invoke();
+  assert.equal(wrongHead.status, 1);
+  assert.equal(wrongHead.stdout, '');
+  assert.match(wrongHead.stderr, /Merge parents do not match event base and head; fetch depth must include both parents/);
+  wrongEvent.pull_request.head.sha = head;
   wrongEvent.pull_request.base.sha = base;
   wrongEvent.pull_request.base.ref = 'feature/different-parent';
   fs.writeFileSync(eventPath, JSON.stringify(wrongEvent));
@@ -1016,9 +1044,6 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
   assert.equal(mismatch.stdout, '');
   env.GITHUB_SHA = tested;
   event.pull_request.base.sha = 'f'.repeat(40);
-  fs.writeFileSync(eventPath, JSON.stringify(event));
-  assert.equal(invoke().status, 1);
-  event.pull_request.base.sha = initialMain;
   fs.writeFileSync(eventPath, JSON.stringify(event));
   assert.equal(invoke().status, 1);
   event.pull_request.base.sha = base;
@@ -1049,6 +1074,15 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
   const retargetEvaluation = evaluateCLI();
   assert.equal(retargetEvaluation.status, 0, retargetEvaluation.stderr);
   assert.equal(JSON.parse(retargetEvaluation.stdout).passed, true);
+  // The tested merge descends from this new base, as a stale pre-retarget merge would.
+  event.pull_request.base.sha = initialMain;
+  fs.writeFileSync(eventPath, JSON.stringify(event));
+  const staleRetarget = invoke();
+  assert.equal(staleRetarget.status, 1);
+  assert.equal(staleRetarget.stdout, '');
+  assert.match(staleRetarget.stderr, /a retargeted PR must test its new base exactly/);
+  event.pull_request.base.sha = base;
+  fs.writeFileSync(eventPath, JSON.stringify(event));
   let leafControl = 0;
   const leafCases = consumedLeafInputs.flatMap(([file, family, nearMiss = false]) => [
     [file, family, true], [`${file}-near-miss`, family, nearMiss],
@@ -1207,4 +1241,51 @@ test('fast tier requires affected-package and fast-gate receipts, rejects full-t
   assert.equal(evaluate(legacy, full.needs, full.receipts, full.current_pr).passed, true, 'pre-tier plans remain full-suite plans');
   assert.throws(() => planTier({ ...full.plan, tier: 'quick' }), /Invalid validation tier/);
   assert.throws(() => evaluate({ ...full.plan, tier: null }, full.needs, full.receipts, full.current_pr), /Invalid validation tier/);
+});
+test('shallow PR checkouts deepen a bounded history to prove forward base lag', (t) => {
+  const origin = scratch(t);
+  const run = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  run(origin, 'init', '-q');
+  for (const [key, value] of [['core.autocrlf', 'false'], ['user.name', 'Offline Control'],
+    ['user.email', 'offline-control@example.invalid'], ['commit.gpgsign', 'false'], ['uploadpack.allowAnySHA1InWant', 'true']]) {
+    run(origin, 'config', key, value);
+  }
+  fs.writeFileSync(path.join(origin, 'baseline'), 'base\n');
+  run(origin, 'add', '.');
+  run(origin, 'commit', '-qm', 'base 0');
+  const chain = [run(origin, 'rev-parse', 'HEAD')];
+  const tree = run(origin, 'rev-parse', 'HEAD^{tree}');
+  for (let index = 1; index <= 257; index += 1) chain.push(run(origin, 'commit-tree', '-p', chain[index - 1], '-m', `base ${index}`, tree));
+  run(origin, 'update-ref', 'refs/heads/main', chain[257]);
+  run(origin, 'checkout', '-qb', 'feature', chain[0]);
+  fs.writeFileSync(path.join(origin, 'feature-input'), 'head\n');
+  run(origin, 'add', '.');
+  run(origin, 'commit', '-qm', 'head');
+  const head = run(origin, 'rev-parse', 'HEAD');
+  const tested = run(origin, 'commit-tree', '-p', chain[257], '-p', head, '-m', 'tested merge', `${head}^{tree}`);
+  run(origin, 'update-ref', 'refs/pull/1/merge', tested);
+  const discover = (eventBase) => {
+    const clone = scratch(t);
+    run(clone, 'init', '-q');
+    run(clone, 'remote', 'add', 'origin', `file://${origin.replace(/\\/g, '/')}`);
+    run(clone, 'fetch', '-q', '--no-tags', '--depth=2', 'origin', tested);
+    run(clone, 'checkout', '-q', tested);
+    assert.equal(run(clone, 'rev-parse', '--is-shallow-repository'), 'true');
+    assert.notEqual(spawnSync('git', ['cat-file', '-e', `${eventBase}^{commit}`], { cwd: clone }).status, 0, 'the event base must start unavailable');
+    const eventPath = path.join(clone, 'event.json');
+    fs.writeFileSync(eventPath, JSON.stringify({ action: 'synchronize', number: 1, pull_request: { head: { sha: head }, base: { sha: eventBase, ref: 'main' } } }));
+    return spawnSync(process.execPath, [cli, 'plan'], { cwd: clone, encoding: 'utf8', env: {
+      ...process.env, GITHUB_EVENT_PATH: eventPath, GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_WORKFLOW: 'Go Build and Test', GITHUB_SHA: tested, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1',
+    } });
+  };
+  const withinBound = discover(chain[255]);
+  assert.equal(withinBound.status, 0, withinBound.stderr);
+  const plan = JSON.parse(withinBound.stdout);
+  assert.equal(plan.source.base_sha, chain[255]);
+  assert.deepEqual(plan.paths, ['feature-input']);
+  const beyondBound = discover(chain[0]);
+  assert.equal(beyondBound.status, 1);
+  assert.equal(beyondBound.stdout, '');
+  assert.match(beyondBound.stderr, /the tested base does not descend from the event base/);
 });
