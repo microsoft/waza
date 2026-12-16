@@ -41,10 +41,9 @@ func TestSessionEventsCollector_FirstEvent_ClosesOnFirstEvent(t *testing.T) {
 	}
 }
 
-// A session that launches but never produces a first turn event is a
-// session-start hang. The first-event watchdog must abort it WELL before the
-// (necessarily large) overall turn deadline and surface a distinct, actionable
-// error; lifecycle events must not disarm it but are still recorded.
+// A session that launches but never produces a first event is a session-start
+// hang. The first-event watchdog must abort it WELL before the (necessarily
+// large) overall turn deadline and surface a distinct, actionable error.
 func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	clientMock := newClientMock(ctrl)

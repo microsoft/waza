@@ -32,7 +32,7 @@ import (
 // engine launched but never started the agent's first turn. It is distinct from
 // the overall turn deadline (context.DeadlineExceeded) so callers can tell a
 // session-start hang apart from a genuinely long-running turn that timed out.
-var errFirstEventTimeout = errors.New("no first session event within first-event timeout")
+var errFirstEventTimeout = errors.New("no first turn event within first-event timeout")
 
 var sendCancellationGrace = 2 * time.Second
 
@@ -1225,10 +1225,10 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			}
 			err = nil
 		} else if errors.Is(sendCause, errFirstEventTimeout) {
-			// Session-start hang: no first event arrived within the budget.
+			// Session-start hang: no turn event arrived within the budget.
 			// Surface a distinct, actionable error rather than the opaque
 			// context-canceled / deadline message SendAndWait returns.
-			err = fmt.Errorf("session start timeout: no first turn within %s (engine launched but produced no events): %w", req.FirstEventTimeout, errFirstEventTimeout)
+			err = fmt.Errorf("session start timeout: no first turn within %s (no turn event arrived): %w", req.FirstEventTimeout, errFirstEventTimeout)
 			errMsg = err.Error()
 		} else if turnEventsDrainFailed {
 			errMsg = err.Error()
