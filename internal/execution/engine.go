@@ -201,7 +201,10 @@ type ExecutionResponse struct {
 	SkillInvocations []SkillInvocation
 	DurationMs       int64
 	ToolCalls        []models.ToolCall
-	ErrorMsg         string
+	// ToolEvidenceUnavailable is true when the executor omitted tool observations
+	// altogether (distinguished from an observed empty tool trace). Runtime-only.
+	ToolEvidenceUnavailable bool `json:"-"`
+	ErrorMsg                string
 	// ExecutionCause retains the in-process failure without changing artifacts.
 	ExecutionCause error `json:"-"`
 	Success        bool

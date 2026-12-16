@@ -44,14 +44,8 @@ func (g *actionSequenceGrader) Kind() models.GraderKind { return models.GraderKi
 func (g *actionSequenceGrader) Grade(ctx context.Context, gradingContext *Context) (*models.GraderResults, error) {
 	return measureTime(func() (*models.GraderResults, error) {
 		session := gradingContext.Session
-		if session == nil {
-			return &models.GraderResults{
-				Name:     g.name,
-				Type:     models.GraderKindActionSequence,
-				Score:    0.0,
-				Passed:   false,
-				Feedback: fmt.Sprintf("action_sequence grader '%s': no session digest available", g.name),
-			}, nil
+		if res := unavailableToolEvidenceResult(g.name, models.GraderKindActionSequence, session == nil, gradingContext.ToolEvidenceUnavailable, fmt.Sprintf("action_sequence grader '%s': no session digest available", g.name)); res != nil {
+			return res, nil
 		}
 
 		actual := session.ToolsUsed

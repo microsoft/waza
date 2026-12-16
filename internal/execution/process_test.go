@@ -365,6 +365,17 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"finalOutput": "adapter-backed",
 			"usage":       map[string]any{"inputTokens": 21, "outputTokens": 3, "turns": 1},
 		},
+		"output-only": map[string]any{
+			"finalOutput": "done",
+		},
+		"explicit-empty-toolcalls": map[string]any{
+			"finalOutput": "done",
+			"toolCalls":   []map[string]any{},
+		},
+		"explicit-empty-events": map[string]any{
+			"finalOutput": "done",
+			"events":      []map[string]any{},
+		},
 		"colliding-tool-ids": map[string]any{
 			"finalOutput": "no collision",
 			"events": []map[string]any{
@@ -437,6 +448,8 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 		"toolcall-case-alias":           `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","toolCalls":[{"name":"bash","success":false,"Success":true}]}}`,
 		"skill-case-alias":              `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","skillInvocations":[{"name":"demo","Name":""}]}}`,
 		"skill-empty-name":              `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","skillInvocations":[{"name":"  "}]}}`,
+		"null-events":                   `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","events":null}}`,
+		"null-toolcalls":                `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","toolCalls":null}}`,
 	}
 	if tmpl, ok := rawEnvelopes[p.Message]; ok {
 		_, _ = os.Stdout.WriteString(strings.ReplaceAll(tmpl, "__ID__", strconv.FormatInt(reqID, 10)) + "\n")
@@ -861,6 +874,24 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, literalResp.SessionID, resumedLiteral.SessionID)
 
+	// Output-only responses mark ToolEvidenceUnavailable=true; explicit empty events/toolCalls mark it false; null arrays are rejected.
+	outOnlyResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "output-only"})
+	require.NoError(t, err)
+	require.True(t, outOnlyResp.ToolEvidenceUnavailable)
+
+	emptyTCResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "explicit-empty-toolcalls"})
+	require.NoError(t, err)
+	require.False(t, emptyTCResp.ToolEvidenceUnavailable)
+
+	emptyEvResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "explicit-empty-events"})
+	require.NoError(t, err)
+	require.False(t, emptyEvResp.ToolEvidenceUnavailable)
+
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-events"})
+	require.ErrorContains(t, err, `field "events" must be an array, not null`)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-toolcalls"})
+	require.ErrorContains(t, err, `field "toolCalls" must be an array, not null`)
+
 	// Silent adapter during initialize times out even when caller provides a signal-only context with no deadline.
 	silent := newHelperProcessEngine(nil, map[string]string{"WAZA_TEST_SILENT_INIT": "1"})
 	silent.initTimeout = 150 * time.Millisecond
@@ -1275,6 +1306,21 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 		map[string]string{"dir/out.bin": "utf8"},
 		map[string]string{"./dir//out.bin": base64.StdEncoding.EncodeToString([]byte("raw"))},
 	), "duplicate workspace file destination")
+
+	// Case-folded collisions (for Windows and case-insensitive macOS workspaces) are also rejected before writing any file.
+	caseWS := t.TempDir()
+	require.ErrorContains(t, writeProcessWorkspaceFiles(caseWS, map[string]string{
+		"Report.txt": "upper",
+		"report.txt": "lower",
+		"other.txt":  "side-effect",
+	}, nil), "duplicate workspace file destination")
+	_, statErr = os.Stat(filepath.Join(caseWS, "other.txt"))
+	require.True(t, os.IsNotExist(statErr), "case-folded collision must abort before writing any file")
+
+	require.ErrorContains(t, writeProcessWorkspaceFiles(caseWS,
+		map[string]string{"Dir/Out.bin": "utf8"},
+		map[string]string{"dir/out.bin": base64.StdEncoding.EncodeToString([]byte("raw"))},
+	), "duplicate workspace file destination")
 	require.NotEmpty(t, bytes.TrimSpace([]byte("ok")))
 }
 
@@ -1354,6 +1400,51 @@ func TestProcessEngine_ShutdownCancelsUserInputCallbackAndReturnsRPCError(t *tes
 	require.ErrorContains(t, shutErr, "flush failed")
 	_, statErr = os.Stat(resp3.WorkspaceDir)
 	require.True(t, os.IsNotExist(statErr), "workspaces must still be cleaned up on shutdown RPC error")
+}
+
+func TestProcessEngine_CancelWatcherTerminatesAdapterDuringBlockedCallback(t *testing.T) {
+	eng := newHelperProcessEngine(nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, eng.Initialize(ctx))
+	defer func() { _ = eng.Shutdown(ctx) }()
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	script, err := NewUserInputScript(nil)
+	require.NoError(t, err)
+	script.SetFallback(func(_ context.Context, _ copilot.UserInputRequest) (string, error) {
+		close(entered)
+		// Deliberately ignore cbCtx to simulate a stalled responder callback.
+		<-release
+		return "", context.DeadlineExceeded
+	})
+
+	turnCtx, cancelTurn := context.WithCancel(ctx)
+	execDone := make(chan error, 1)
+	go func() {
+		_, execErr := eng.Execute(turnCtx, &ExecutionRequest{Message: "ask-user", UserInput: script})
+		execDone <- execErr
+	}()
+
+	<-entered
+	require.True(t, eng.hasRunningProcess())
+	cancelTurn()
+
+	// The turn-scoped cancellation watcher must terminate the subprocess promptly
+	// even while the callback is still blocked ignoring turnCtx.
+	require.Eventually(t, func() bool {
+		return !eng.hasRunningProcess()
+	}, 3*time.Second, 20*time.Millisecond, "subprocess must be terminated when turnCtx expires during a blocked callback")
+
+	close(release)
+	require.Error(t, <-execDone)
+
+	// Disarmed watcher from the canceled turn must never terminate a later healthy generation.
+	resp, err := eng.Execute(ctx, &ExecutionRequest{Message: "turn 1"})
+	require.NoError(t, err)
+	require.True(t, resp.Success)
+	require.True(t, eng.hasRunningProcess())
 }
 
 func TestProcessEngine_KillTerminatesOwnedProcessTree(t *testing.T) {

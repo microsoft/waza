@@ -514,6 +514,9 @@ type processExecuteResult struct {
 	WorkspaceFiles    map[string]string        `json:"workspaceFiles,omitempty"`
 	WorkspaceFilesB64 map[string]string        `json:"workspaceFilesBase64,omitempty"`
 	Usage             *processUsage            `json:"usage,omitempty"`
+
+	hasEvents    bool
+	hasToolCalls bool
 }
 
 func isJSONNull(raw json.RawMessage) bool {
@@ -536,29 +539,35 @@ func validateNonNullStringMap(fieldName string, raw json.RawMessage) error {
 	return nil
 }
 
-func validateExecuteResultRaw(data []byte) error {
+func validateExecuteResultRaw(data []byte) (map[string]json.RawMessage, error) {
 	fields, err := decodeStrictJSONObject(data, allowedExecuteResultFields)
 	if err != nil {
-		return fmt.Errorf("invalid execute result: %w", err)
+		return nil, fmt.Errorf("invalid execute result: %w", err)
 	}
 	if rawSuccess, present := fields["success"]; present && isJSONNull(rawSuccess) {
-		return fmt.Errorf("execute result field \"success\" must be a boolean, not null")
+		return nil, fmt.Errorf("execute result field \"success\" must be a boolean, not null")
 	}
 	if rawUsage, present := fields["usage"]; present && isJSONNull(rawUsage) {
-		return fmt.Errorf("execute result field \"usage\" must be an object, not null")
+		return nil, fmt.Errorf("execute result field \"usage\" must be an object, not null")
+	}
+	for _, key := range []string{"events", "toolCalls", "skillInvocations"} {
+		if rawArr, present := fields[key]; present && isJSONNull(rawArr) {
+			return nil, fmt.Errorf("execute result field %q must be an array, not null", key)
+		}
 	}
 	for _, key := range []string{"workspaceFiles", "workspaceFilesBase64"} {
 		if rawMap, present := fields[key]; present {
 			if err := validateNonNullStringMap(key, rawMap); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return nil
+	return fields, nil
 }
 
 func (r *processExecuteResult) UnmarshalJSON(data []byte) error {
-	if err := validateExecuteResultRaw(data); err != nil {
+	fields, err := validateExecuteResultRaw(data)
+	if err != nil {
 		return err
 	}
 	type wireExecuteResult processExecuteResult
@@ -568,6 +577,8 @@ func (r *processExecuteResult) UnmarshalJSON(data []byte) error {
 	if err := dec.Decode(&decoded); err != nil {
 		return err
 	}
+	_, decoded.hasEvents = fields["events"]
+	_, decoded.hasToolCalls = fields["toolCalls"]
 	*r = processExecuteResult(decoded)
 	return nil
 }
@@ -757,6 +768,11 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	if err != nil {
 		return nil, err
 	}
+	// Terminate the owned process tree if turnCtx expires even while a
+	// synchronous user_input callback is blocked ignoring ctx. Disarmed and
+	// joined before releasing turnSem so it cannot affect later generations.
+	stopCancelWatcher := p.startTurnCancelWatcher(turnCtx)
+	defer stopCancelWatcher()
 
 	start := time.Now()
 	workspaceDir, err := p.prepareWorkspace(turnCtx, req)
@@ -968,21 +984,22 @@ func (p *ProcessEngine) buildExecuteResponse(
 
 	usage := p.recordSessionState(sessionHandle, activeGen, resolvedAdapterID, res.Usage)
 	resp := &ExecutionResponse{
-		FinalOutput:        finalOutput,
-		Events:             events,
-		ModelID:            reportedModel,
-		SkillInvocations:   skills,
-		DurationMs:         durationMs,
-		ToolCalls:          toolCalls,
-		ErrorMsg:           errorMsg,
-		Success:            success,
-		ExecutionSucceeded: success,
-		WorkspaceDir:       workspaceDir,
-		WorkspaceFiles:     workspaceFiles,
-		JudgeFiles:         judgeFiles,
-		UserInputRequests:  req.UserInput.Records(),
-		SessionID:          sessionHandle,
-		Usage:              usage,
+		FinalOutput:             finalOutput,
+		Events:                  events,
+		ModelID:                 reportedModel,
+		SkillInvocations:        skills,
+		DurationMs:              durationMs,
+		ToolCalls:               toolCalls,
+		ToolEvidenceUnavailable: !res.hasEvents && !res.hasToolCalls,
+		ErrorMsg:                errorMsg,
+		Success:                 success,
+		ExecutionSucceeded:      success,
+		WorkspaceDir:            workspaceDir,
+		WorkspaceFiles:          workspaceFiles,
+		JudgeFiles:              judgeFiles,
+		UserInputRequests:       req.UserInput.Records(),
+		SessionID:               sessionHandle,
+		Usage:                   usage,
 	}
 	if !success && errorMsg != "" {
 		resp.ExecutionCause = errors.New(errorMsg)
@@ -1381,6 +1398,23 @@ func (p *ProcessEngine) readLineWithContext(ctx context.Context, reader *bufio.R
 	}
 }
 
+func (p *ProcessEngine) startTurnCancelWatcher(turnCtx context.Context) func() {
+	disarm := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-turnCtx.Done():
+			p.killProcess()
+		case <-disarm:
+		}
+	}()
+	return func() {
+		close(disarm)
+		<-done
+	}
+}
+
 func (p *ProcessEngine) killProcess() {
 	p.procMu.Lock()
 	stdin := p.stdin
@@ -1561,10 +1595,13 @@ func planProcessWorkspaceWrites(utf8Files map[string]string, b64Files map[string
 		if err != nil {
 			return err
 		}
-		if prev, dup := seen[clean]; dup {
+		// Fold case unconditionally so payloads cannot silently overwrite files
+		// on case-insensitive Windows or macOS workspaces.
+		folded := strings.ToLower(clean)
+		if prev, dup := seen[folded]; dup {
 			return fmt.Errorf("duplicate workspace file destination %q (from %q and %q)", clean, prev, rel)
 		}
-		seen[clean] = rel
+		seen[folded] = rel
 		planned = append(planned, plannedWorkspaceWrite{clean: clean, data: data})
 		return nil
 	}

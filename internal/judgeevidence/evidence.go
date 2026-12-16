@@ -173,14 +173,22 @@ func capturePolicy(selection models.PromptEvidenceContext) (*snapshot.Policy, er
 }
 
 type CaptureInput struct {
-	Origin        models.EvidenceOrigin
-	Task          string
-	Output        string
-	OutputPresent bool
-	Events        []copilot.SessionEvent
-	Files         *models.JudgeFileCapture
-	Selection     models.PromptEvidenceContext
-	ExecutionMode string
+	Origin                  models.EvidenceOrigin
+	Task                    string
+	Output                  string
+	OutputPresent           bool
+	Events                  []copilot.SessionEvent
+	ToolEvidenceUnavailable bool
+	Files                   *models.JudgeFileCapture
+	Selection               models.PromptEvidenceContext
+	ExecutionMode           string
+}
+
+func clearUnavailableToolEvidence(bundle *models.JudgeEvidence, toolUnavailable bool) {
+	if !toolUnavailable {
+		return
+	}
+	bundle.ToolEvents = unavailable[[]models.ToolEvent]("unobserved")
 }
 
 func complete[T any](items T) models.JudgeEvidenceSection[T] {
@@ -362,6 +370,7 @@ func Capture(input CaptureInput) *models.JudgeEvidence {
 	// Shorten before accounting, so the counts describe only saved evidence.
 	discardedPreserved := conversation.truncate(bundle, budget, copyValue, input.Selection,
 		accounting{matches: policy.MatchCount(), preserved: policy.PreservedCount(), rules: policy.MatchedRules()})
+	clearUnavailableToolEvidence(bundle, input.ToolEvidenceUnavailable)
 	bundle.Redaction.MatchCount += policy.MatchCount()
 	if bundle.FixtureLiterals != nil {
 		bundle.FixtureLiterals.PreservedMatches += policy.PreservedCount() - discardedPreserved

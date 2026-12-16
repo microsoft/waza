@@ -151,6 +151,27 @@ func TestProcessEvidenceContextHelperProcess(t *testing.T) {
 				SessionID string `json:"sessionId"`
 			}
 			_ = json.Unmarshal(req.Params, &p)
+			if p.Message == "output-only" {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{"finalOutput": "done"},
+				})
+				continue
+			}
+			if p.Message == "explicit-empty-tools" {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{"finalOutput": "done", "toolCalls": []map[string]any{}},
+				})
+				continue
+			}
+			if p.Message == "explicit-empty-events" {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{"finalOutput": "done", "events": []map[string]any{}},
+				})
+				continue
+			}
 			if p.SessionID == "" {
 				_ = enc.Encode(map[string]any{
 					"jsonrpc": "2.0", "id": req.ID,
@@ -252,4 +273,53 @@ func TestHelperEngine_MultiTurnEvidenceContextPromptGrading(t *testing.T) {
 	require.Contains(t, judgePrompt, "inspect_env", "evidence_context judge must see turn-1 tool events")
 	require.Contains(t, judgePrompt, "Which region should I deploy to?", "evidence_context judge must see turn-1 output")
 	require.Contains(t, judgePrompt, "Deployed to eu-west", "evidence_context judge must see final turn output")
+}
+
+func TestProcessEngine_ToolEvidenceAvailabilityVsEmptyTrace(t *testing.T) {
+	actor := execution.NewProcessEngine("external-alias", &models.ProcessConfig{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=^TestProcessEvidenceContextHelperProcess$"},
+		Env:     map[string]string{"WAZA_TEST_ORCH_PROCESS_HELPER": "1"},
+	})
+	require.NoError(t, actor.Initialize(t.Context()))
+	t.Cleanup(func() { _ = actor.Shutdown(t.Context()) })
+
+	zero := 0
+	emptyAllow := []models.ToolSpecParameters{}
+	spec := &models.EvalSpec{
+		Name:      "process-tool-evidence",
+		SkillName: "demo",
+		Config:    models.Config{EngineType: "process", ModelID: "external-alias", TrialsPerTask: 1, TimeoutSec: 30},
+		Graders: []models.GraderConfig{
+			{Identifier: "output_text", Kind: models.GraderKindText, Parameters: models.TextGraderParameters{Contains: []string{"done"}}},
+			{Identifier: "no_forbidden_tools", Kind: models.GraderKindToolCalls, Parameters: models.ToolCallsGraderParameters{ForbiddenTools: []string{"bash"}, MaxCalls: &zero}},
+			{Identifier: "allow_none", Kind: models.GraderKindToolConstraint, Parameters: models.ToolConstraintGraderParameters{AllowOnly: &emptyAllow}},
+			{Identifier: "behavior_tools", Kind: models.GraderKindBehavior, Parameters: models.BehaviorGraderParameters{ForbiddenTools: []string{"bash"}}},
+		},
+	}
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir())), actor)
+
+	// 1) Output-only response omits both events and toolCalls: output grader passes, tool-dependent graders fail closed.
+	outOnlyRun := runner.executeRun(t.Context(), &models.TestCase{
+		TestID:   "t-output-only",
+		Stimulus: models.TaskStimulus{Message: "output-only"},
+	}, 1)
+	require.Equal(t, models.StatusFailed, outOnlyRun.Status)
+	require.True(t, outOnlyRun.Validations["output_text"].Passed, "output-only graders must still pass")
+	for _, name := range []string{"no_forbidden_tools", "allow_none", "behavior_tools"} {
+		require.False(t, outOnlyRun.Validations[name].Passed, "grader %s must fail closed when tool evidence is unavailable", name)
+		require.Contains(t, outOnlyRun.Validations[name].Feedback, "tool evidence unavailable")
+	}
+
+	// 2) Explicitly empty toolCalls: [] or events: [] proves observed zero calls: all graders pass.
+	for _, prompt := range []string{"explicit-empty-tools", "explicit-empty-events"} {
+		emptyRun := runner.executeRun(t.Context(), &models.TestCase{
+			TestID:   "t-" + prompt,
+			Stimulus: models.TaskStimulus{Message: prompt},
+		}, 1)
+		require.Equal(t, models.StatusPassed, emptyRun.Status, "prompt=%s err=%s", prompt, emptyRun.ErrorMsg)
+		for _, name := range []string{"output_text", "no_forbidden_tools", "allow_none", "behavior_tools"} {
+			require.True(t, emptyRun.Validations[name].Passed, "prompt=%s grader=%s feedback=%s", prompt, name, emptyRun.Validations[name].Feedback)
+		}
+	}
 }

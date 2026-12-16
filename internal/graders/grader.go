@@ -61,6 +61,10 @@ type Context struct {
 	// legacy SessionDigest.ToolCalls only has typed built-in fields.
 	ToolEvents []models.ToolEvent
 
+	// ToolEvidenceUnavailable is true when the executor omitted tool observations
+	// altogether rather than reporting an observed empty tool trace.
+	ToolEvidenceUnavailable bool
+
 	// HostLifecycle holds model-turn and host shell evidence; nil means unavailable.
 	HostLifecycle *models.HostLifecycle
 

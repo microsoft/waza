@@ -43,14 +43,9 @@ func (bg *behaviorGrader) Kind() models.GraderKind { return models.GraderKindBeh
 func (bg *behaviorGrader) Grade(ctx context.Context, gradingContext *Context) (*models.GraderResults, error) {
 	return measureTime(func() (*models.GraderResults, error) {
 		session := gradingContext.Session
-		if session == nil {
-			return &models.GraderResults{
-				Name:     bg.name,
-				Type:     models.GraderKindBehavior,
-				Score:    0.0,
-				Passed:   false,
-				Feedback: "No session digest available for behavior grading",
-			}, nil
+		needsToolEvidence := bg.maxToolCalls > 0 || len(bg.requiredTools) > 0 || len(bg.forbiddenTools) > 0
+		if res := unavailableToolEvidenceResult(bg.name, models.GraderKindBehavior, session == nil, gradingContext.ToolEvidenceUnavailable && needsToolEvidence, "No session digest available for behavior grading"); res != nil {
+			return res, nil
 		}
 
 		var failures []string
