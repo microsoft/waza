@@ -14,10 +14,6 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 	if baseWorkspace == "" {
 		return fmt.Errorf("workspace is not set")
 	}
-	// A filesystem or volume root keeps a trailing separator after Clean,
-	// except a UNC share root (`\\server\share`), which equals its volume name.
-	rootWorkspace := strings.HasSuffix(baseWorkspace, string(os.PathSeparator)) ||
-		baseWorkspace == filepath.VolumeName(baseWorkspace)
 
 	// This cache is confined to one synchronous staging call. No reference
 	// escapes, and no caller or resource write can mutate it.
@@ -28,26 +24,9 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 			continue
 		}
 
-		relPath := filepath.Clean(res.Path)
-
-		if filepath.IsAbs(relPath) || filepath.VolumeName(relPath) != "" {
-			return fmt.Errorf("resource path %q must be relative", res.Path)
-		}
-
-		// A root workspace absorbs leading ".." during Join, so reject
-		// parent traversal before joining. On Windows, Clean also absorbs ".."
-		// under a leading separator (`\..\x` becomes `\x`), so a root
-		// workspace rejects rooted paths too.
-		if climbsParent(relPath) || (rootWorkspace && os.IsPathSeparator(relPath[0])) {
-			return fmt.Errorf("resource path %q escapes workspace", res.Path)
-		}
-
-		fullPath := filepath.Join(baseWorkspace, relPath)
-
-		fullPathClean := filepath.Clean(fullPath)
-
-		if !pathWithinWorkspace(baseWorkspace, fullPathClean) {
-			return fmt.Errorf("resource path %q escapes workspace", res.Path)
+		fullPathClean, err := resolveResourcePath(baseWorkspace, res.Path)
+		if err != nil {
+			return err
 		}
 
 		dir := filepath.Dir(fullPathClean)
@@ -65,6 +44,35 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 	}
 
 	return nil
+}
+
+// resolveResourcePath lexically validates a non-empty resource path against a
+// cleaned workspace and returns its cleaned destination. It performs no I/O.
+func resolveResourcePath(baseWorkspace, resourcePath string) (string, error) {
+	relPath := filepath.Clean(resourcePath)
+
+	if filepath.IsAbs(relPath) || filepath.VolumeName(relPath) != "" {
+		return "", fmt.Errorf("resource path %q must be relative", resourcePath)
+	}
+
+	// A filesystem or volume root keeps a trailing separator after Clean,
+	// except a UNC share root (`\\server\share`), which equals its volume name.
+	rootWorkspace := strings.HasSuffix(baseWorkspace, string(os.PathSeparator)) ||
+		baseWorkspace == filepath.VolumeName(baseWorkspace)
+
+	// A root workspace absorbs leading ".." during Join, so reject
+	// parent traversal before joining. On Windows, Clean also absorbs ".."
+	// under a leading separator (`\..\x` becomes `\x`), so a root
+	// workspace rejects rooted paths too.
+	if climbsParent(relPath) || (rootWorkspace && os.IsPathSeparator(relPath[0])) {
+		return "", fmt.Errorf("resource path %q escapes workspace", resourcePath)
+	}
+
+	fullPathClean := filepath.Clean(filepath.Join(baseWorkspace, relPath))
+	if !pathWithinWorkspace(baseWorkspace, fullPathClean) {
+		return "", fmt.Errorf("resource path %q escapes workspace", resourcePath)
+	}
+	return fullPathClean, nil
 }
 
 // pathWithinWorkspace reports whether the cleaned target lies lexically inside
