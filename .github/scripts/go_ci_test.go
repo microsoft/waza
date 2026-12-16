@@ -1553,6 +1553,45 @@ func checkWindowsGate(source []byte) error {
 			return fmt.Errorf("Windows gate missing %s", required)
 		}
 	}
+	return checkFastGate(source)
+}
+
+// checkFastGate requires both fast gates to report only suffixed names, so a
+// fast-tier result can never satisfy a required ubuntu-latest or
+// windows-latest context, and to fail unless their builds and affected tests passed.
+func checkFastGate(source []byte) error {
+	var workflow struct {
+		Jobs map[string]struct {
+			Name     string   `yaml:"name"`
+			Needs    []string `yaml:"needs"`
+			If       string   `yaml:"if"`
+			Strategy struct {
+				FailFast *bool `yaml:"fail-fast"`
+				Matrix   struct {
+					OS []string `yaml:"os"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
+			Steps []struct {
+				Env map[string]string `yaml:"env"`
+				Run string            `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(source, &workflow); err != nil {
+		return err
+	}
+	gate := workflow.Jobs["fast-gate"]
+	if gate.Name != "${{ "+goFastTier+" && format('{0} (fast)', matrix.os) || format('{0} (fast tier not selected)', matrix.os) }}" ||
+		gate.If != "${{ always() && "+goFastTier+" && "+goValidationIf+" }}" ||
+		!reflect.DeepEqual(gate.Needs, []string{"build-and-test", "build-and-test-windows", "affected-tests"}) ||
+		!reflect.DeepEqual(gate.Strategy.Matrix.OS, []string{"ubuntu-latest", "windows-latest"}) ||
+		gate.Strategy.FailFast == nil || *gate.Strategy.FailFast || len(gate.Steps) == 0 ||
+		gate.Steps[0].Env["BUILD_RESULT"] != "${{ matrix.os == 'windows-latest' && needs.build-and-test-windows.result || needs.build-and-test.result }}" ||
+		gate.Steps[0].Env["AFFECTED_RESULT"] != "${{ needs.affected-tests.result }}" ||
+		!strings.Contains(gate.Steps[0].Run, `test "$BUILD_RESULT" = success`) ||
+		!strings.Contains(gate.Steps[0].Run, `test "$AFFECTED_RESULT" = success`) {
+		return fmt.Errorf("fast gates must report suffixed names for both platforms and require their builds and affected tests even after failure")
+	}
 	return nil
 }
 func checkGoJobConditions(jobs []string, condition func(string) string, expected, skipped string) error {
@@ -1793,6 +1832,13 @@ func TestCanonicalGoWorkflow(t *testing.T) {
 		{"  native-test-shards:\n    if: " + goFullSuiteIf, "  native-test-shards:\n    if: " + goValidationIf},
 		{"'ubuntu-latest (full suite at merge-lane admission)' || 'ubuntu-latest' }}", "'ubuntu-latest' || 'ubuntu-latest' }}"},
 		{"'windows-latest (full suite at merge-lane admission)' || 'windows-latest' }}", "'windows-latest' || 'windows-latest' }}"},
+		{"format('{0} (fast)', matrix.os) ||", "matrix.os ||"},
+		{"    needs: [build-and-test, build-and-test-windows, affected-tests]\n", "    needs: [build-and-test, build-and-test-windows]\n"},
+		{"if: ${{ always() && " + goFastTier + " && " + goValidationIf + " }}", "if: ${{ " + goFastTier + " && " + goValidationIf + " }}"},
+		{"timeout-minutes: 10\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [ubuntu-latest, windows-latest]", "timeout-minutes: 10\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [ubuntu-latest]"},
+		{"timeout-minutes: 10\n    strategy:\n      fail-fast: false", "timeout-minutes: 10\n    strategy:\n      fail-fast: true"},
+		{"matrix.os == 'windows-latest' && needs.build-and-test-windows.result || needs.build-and-test.result", "needs.build-and-test.result"},
+		{`test "$AFFECTED_RESULT" = success`, ":"},
 		{`test "$NATIVE_RESULT" = success`, ":"},
 		{`test "$REMAINING_RESULT" = success`, ":"},
 		{`test "$MERGE_RESULT" = success`, ":"},

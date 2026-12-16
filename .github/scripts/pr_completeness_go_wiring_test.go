@@ -188,6 +188,10 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 			return fmt.Errorf("completeness must wait for %s", job)
 		}
 	}
+	return checkGoCompletenessCall(completeness, pr, plan)
+}
+
+func checkGoCompletenessCall(completeness releaseJob, pr, plan string) error {
 	if completeness.If != "${{ always() && "+pr+" && "+goValidationIf+" }}" ||
 		completeness.Uses != "./.github/workflows/pr-completeness-admission.yml" ||
 		completeness.With["pr_completeness_plan"] != plan ||

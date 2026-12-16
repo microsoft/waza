@@ -194,7 +194,7 @@
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
       "function": "checkGoCompletenessWiring",
-      "complexity": 20
+      "complexity": 16
     },
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
