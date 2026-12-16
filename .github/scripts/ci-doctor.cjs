@@ -145,6 +145,12 @@ const KNOWN_FLAKE_RULES = Object.freeze([
   },
 ]);
 
+const CRITICAL_FAILURE = new RegExp([
+  /--- FAIL:|FAIL\tgithub\.com\/microsoft\/waza\/|panic:|never reached|metadata awaits|Re-report|Merge parents|fatal error:|signal: killed|test timed out|infrastructure failure|runner lost|no space left on device|disk quota/.source,
+  ...KNOWN_FLAKE_RULES.flatMap(rule => rule.reportableSymptoms ?? [])
+    .map(token => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+].join('|'), 'i');
+
 const MERGE_RACE_MARKER = 'Merge parents do not match event base and head';
 
 const SUMMARY_ONLY_MARKERS = Object.freeze([
@@ -567,12 +573,11 @@ function selectLogEvidence(raw) {
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\r/g, '');
   const lines = redactPrivateKeyBlocks(normalized.split('\n'));
-  const criticalFailure = /--- FAIL:|FAIL\tgithub\.com\/microsoft\/waza\/|panic:|never reached|metadata awaits|Re-report|Merge parents|fatal error:|signal: killed|test timed out|infrastructure failure|runner lost|no space left on device|disk quota/i;
   const supportingFailure = /FAIL|Error|error:|failed\b|timed out|timeout/i;
   const criticalMatches = [];
   const supportingMatches = [];
   for (let index = 0; index < lines.length; index++) {
-    if (criticalFailure.test(lines[index])) criticalMatches.push(index);
+    if (CRITICAL_FAILURE.test(lines[index])) criticalMatches.push(index);
     else if (supportingFailure.test(lines[index])) supportingMatches.push(index);
   }
   const allMatches = [...criticalMatches];
@@ -582,7 +587,7 @@ function selectLogEvidence(raw) {
     allMatches.unshift(supportingMatches[index]);
   }
   allMatches.sort((left, right) => left - right);
-  const criticalMarkers = new RegExp(criticalFailure.source, 'gi');
+  const criticalMarkers = new RegExp(CRITICAL_FAILURE.source, 'gi');
   const markerCount = text => (text.match(criticalMarkers) ?? []).length;
   const criticalTruncated = criticalMatches.some(index =>
     markerCount(redactLine(lines[index].slice(0, MAX_LOG_LINE_CHARS))) < markerCount(lines[index]));

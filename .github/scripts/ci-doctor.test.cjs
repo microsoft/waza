@@ -792,6 +792,21 @@ test('bounded log extraction reaches the real late failure and enforces an expli
   assert.equal(capped.retained_bytes, 0);
 });
 
+test('bounded log extraction retains interleaved checkpoint stall diagnostics', () => {
+  for (const [subtest, operation] of [['dispatch', 'Distinct'], ['complete', 'Complete']]) {
+    const symptom = `creator ${operation} contender did not report the contended mutation gate before the package deadline: context deadline exceeded`;
+    const raw = [
+      `    before_concurrency_test.go:59: ${symptom}`,
+      ...Array.from({ length: 320 }, (_, index) => `--- PASS: TestOtherPackage/error_case_${index} (0.01s)`),
+      `--- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/${subtest} (89s)`,
+      'FAIL\tgithub.com/microsoft/waza/internal/executioncheckpoint\t89.0s',
+    ].join('\n');
+    const extracted = extractLogEvidence(raw);
+    assert.equal(extracted.complete, true, subtest);
+    assert(extracted.log.includes(symptom), `${subtest}: missing stall diagnostic`);
+  }
+});
+
 test('tracker-linked failure signatures require the observed symptom and platform', () => {
   const cases = [
     ['provenance-output-and-pipe-drain', 'ubuntu-latest', [
