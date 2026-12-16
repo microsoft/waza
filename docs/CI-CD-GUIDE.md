@@ -93,10 +93,11 @@ actual workflow sources. Shard and lint failure-handling checks use
 
 ### Fast PR tier and the full suite at merge-lane admission
 
-Ordinary PR pushes run a fast tier; the full sharded suite runs only on the
-head the merge lane admits. Required contexts, strict up-to-date status checks
-and review requirements are unchanged: a PR can merge only after its exact
-merging head has a green full-suite run.
+Ordinary PR pushes run a fast tier; on the merge-lane PR path, admission selects
+the full sharded suite for the merging head. PRs already labeled `ci:full-suite`,
+pushes and dispatches also run the full suite. Required contexts, strict
+up-to-date status checks and review requirements are unchanged: a PR can merge
+only after its exact merging head has a green full-suite run.
 
 ```mermaid
 flowchart LR
