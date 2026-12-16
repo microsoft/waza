@@ -183,6 +183,18 @@ func TestProcessEvidenceContextHelperProcess(t *testing.T) {
 				})
 				continue
 			}
+			if p.Message == "partial-workspace-error" {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{
+						"sessionId":      "proc-partial-err",
+						"finalOutput":    "attempted bad write",
+						"workspaceFiles": map[string]string{"../escape.txt": "nope"},
+						"usage":          map[string]any{"inputTokens": 17, "outputTokens": 6, "turns": 1},
+					},
+				})
+				continue
+			}
 			if p.SessionID == "" {
 				_ = enc.Encode(map[string]any{
 					"jsonrpc": "2.0", "id": req.ID,
@@ -365,4 +377,50 @@ func TestProcessEngine_ToolEvidenceAvailabilityVsEmptyTrace(t *testing.T) {
 	for _, name := range []string{"output_text", "no_forbidden_tools", "allow_none", "behavior_tools", "behavior_tokens", "no_forbidden_skills"} {
 		require.True(t, emptyEvRun.Validations[name].Passed, "grader=%s feedback=%s", name, emptyEvRun.Validations[name].Feedback)
 	}
+}
+
+func TestProcessEngine_FailedPartialResponseRetainsSessionDigestAndUsage(t *testing.T) {
+	actor := execution.NewProcessEngine("external-alias", &models.ProcessConfig{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=^TestProcessEvidenceContextHelperProcess$"},
+		Env:     map[string]string{"WAZA_TEST_ORCH_PROCESS_HELPER": "1"},
+	})
+	require.NoError(t, actor.Initialize(t.Context()))
+	t.Cleanup(func() { _ = actor.Shutdown(t.Context()) })
+
+	spec := &models.EvalSpec{
+		Name:      "process-partial-error",
+		SkillName: "demo",
+		Config:    models.Config{EngineType: "process", ModelID: "external-alias", TrialsPerTask: 1, TimeoutSec: 30},
+	}
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir())), actor)
+
+	run := runner.executeRun(t.Context(), &models.TestCase{
+		TestID:   "t-partial-err",
+		Stimulus: models.TaskStimulus{Message: "partial-workspace-error"},
+	}, 1)
+	require.Equal(t, models.StatusError, run.Status)
+	require.Contains(t, run.ErrorMsg, "invalid workspace file path")
+	require.Equal(t, "proc-1:proc-partial-err", run.SessionDigest.SessionID)
+	require.NotNil(t, run.SessionDigest.Usage)
+	require.Equal(t, 17, run.SessionDigest.Usage.InputTokens)
+	require.NotNil(t, run.Usage)
+	require.Equal(t, 17, run.Usage.InputTokens)
+
+	// UpdateOutcomeUsage must preserve/restore the observed session usage on failed attempts.
+	outcome := &models.EvaluationOutcome{
+		TestOutcomes: []models.TestOutcome{{
+			TestID: "t-partial-err",
+			Status: models.StatusError,
+			Runs:   []models.RunResult{run},
+		}},
+	}
+	outcome.TestOutcomes[0].Runs[0].Usage = nil
+	outcome.TestOutcomes[0].Runs[0].SessionDigest.Usage = nil
+	execution.UpdateOutcomeUsage(outcome, actor)
+	restored := outcome.TestOutcomes[0].Runs[0]
+	require.NotNil(t, restored.SessionDigest.Usage)
+	require.Equal(t, 17, restored.SessionDigest.Usage.InputTokens)
+	require.NotNil(t, restored.Usage)
+	require.Equal(t, 17, restored.Usage.InputTokens)
 }

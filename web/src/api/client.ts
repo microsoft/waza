@@ -88,6 +88,7 @@ export interface SessionDigest {
   totalTurns: number;
   toolCallCount: number;
   toolEvidenceUnavailable?: boolean;
+  usageEvidenceUnavailable?: boolean;
   tokensIn: number;
   tokensOut: number;
   tokensTotal: number;

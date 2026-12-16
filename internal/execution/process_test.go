@@ -396,6 +396,18 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"finalOutput": "done",
 			"events":      []map[string]any{},
 		},
+		"usage-empty-obj": map[string]any{
+			"finalOutput": "done",
+			"usage":       map[string]any{},
+		},
+		"usage-turns-only": map[string]any{
+			"finalOutput": "done",
+			"usage":       map[string]any{"turns": 1},
+		},
+		"usage-explicit-zero-tokens": map[string]any{
+			"finalOutput": "done",
+			"usage":       map[string]any{"inputTokens": 0, "outputTokens": 0},
+		},
 		"write-fifo": map[string]any{
 			"sessionId":      "conv-fifo-1",
 			"finalOutput":    "attempted fifo write",
@@ -921,6 +933,23 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, emptyEvResp.ToolEvidenceUnavailable)
 	require.False(t, emptyEvResp.SkillEvidenceUnavailable)
+	require.True(t, emptyEvResp.UsageEvidenceUnavailable)
+
+	// Incomplete usage objects ({} or turns-only) still mark usage evidence unavailable; explicit zero counters are valid and available.
+	emptyUsageResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "usage-empty-obj"})
+	require.NoError(t, err)
+	require.True(t, emptyUsageResp.UsageEvidenceUnavailable)
+
+	turnsOnlyResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "usage-turns-only"})
+	require.NoError(t, err)
+	require.True(t, turnsOnlyResp.UsageEvidenceUnavailable)
+
+	zeroTokensResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "usage-explicit-zero-tokens"})
+	require.NoError(t, err)
+	require.False(t, zeroTokensResp.UsageEvidenceUnavailable)
+	require.NotNil(t, zeroTokensResp.Usage)
+	require.Equal(t, 0, zeroTokensResp.Usage.InputTokens)
+	require.Equal(t, 0, zeroTokensResp.Usage.OutputTokens)
 
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-events"})
 	require.ErrorContains(t, err, `field "events" must be an array, not null`)

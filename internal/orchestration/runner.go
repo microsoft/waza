@@ -1717,6 +1717,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			run.ToolEvidenceUnavailable = resp.ToolEvidenceUnavailable
 			run.SkillEvidenceUnavailable = resp.SkillEvidenceUnavailable
 			run.UsageEvidenceUnavailable = resp.UsageEvidenceUnavailable
+			r.preserveResponseSessionDigest(&run, resp)
 			if run.HostLifecycle == nil {
 				run.HostLifecycle = buildHostLifecycle(copilotevents.ToSDK(resp.Events))
 			}
@@ -3484,6 +3485,15 @@ func markToolPolicyViolation(resp *execution.ExecutionResponse) {
 	resp.Success = false
 	if resp.ErrorMsg == "" {
 		resp.ErrorMsg = execution.ToolPolicyViolationMessage(len(resp.ToolPolicyDenials))
+	}
+}
+
+func (r *EvalRunner) preserveResponseSessionDigest(run *models.RunResult, resp *execution.ExecutionResponse) {
+	if run.SessionDigest.SessionID == "" && run.SessionDigest.Usage == nil && (resp.SessionID != "" || resp.Usage != nil) {
+		run.SessionDigest = r.buildSessionDigest(resp)
+	}
+	if run.Usage == nil && resp.Usage != nil {
+		run.Usage = resp.Usage
 	}
 }
 

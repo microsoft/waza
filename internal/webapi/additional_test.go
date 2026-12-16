@@ -342,18 +342,20 @@ func TestOutcomeToDetail_PropagatesToolEvidenceUnavailable(t *testing.T) {
 				DisplayName: "output-only",
 				Status:      models.StatusFailed,
 				Runs: []models.RunResult{{
-					RunNumber:               1,
-					ToolEvidenceUnavailable: true,
-					SessionDigest:           models.SessionDigest{ToolCallCount: 0},
+					RunNumber:                1,
+					ToolEvidenceUnavailable:  true,
+					UsageEvidenceUnavailable: true,
+					SessionDigest:            models.SessionDigest{ToolCallCount: 0},
 				}},
 			},
 			{
 				DisplayName: "observed-empty",
 				Status:      models.StatusPassed,
 				Runs: []models.RunResult{{
-					RunNumber:               1,
-					ToolEvidenceUnavailable: false,
-					SessionDigest:           models.SessionDigest{ToolCallCount: 0},
+					RunNumber:                1,
+					ToolEvidenceUnavailable:  false,
+					UsageEvidenceUnavailable: false,
+					SessionDigest:            models.SessionDigest{ToolCallCount: 0},
 				}},
 			},
 		},
@@ -363,25 +365,25 @@ func TestOutcomeToDetail_PropagatesToolEvidenceUnavailable(t *testing.T) {
 	if len(detail.Tasks) != 2 {
 		t.Fatalf("expected 2 tasks, got %d", len(detail.Tasks))
 	}
-	if detail.Tasks[0].SessionDigest == nil || !detail.Tasks[0].SessionDigest.ToolEvidenceUnavailable {
-		t.Fatalf("expected output-only task to report toolEvidenceUnavailable=true, got %+v", detail.Tasks[0].SessionDigest)
+	if detail.Tasks[0].SessionDigest == nil || !detail.Tasks[0].SessionDigest.ToolEvidenceUnavailable || !detail.Tasks[0].SessionDigest.UsageEvidenceUnavailable {
+		t.Fatalf("expected output-only task to report tool/usage unavailability, got %+v", detail.Tasks[0].SessionDigest)
 	}
-	if detail.Tasks[1].SessionDigest == nil || detail.Tasks[1].SessionDigest.ToolEvidenceUnavailable {
-		t.Fatalf("expected observed-empty task to report toolEvidenceUnavailable=false, got %+v", detail.Tasks[1].SessionDigest)
+	if detail.Tasks[1].SessionDigest == nil || detail.Tasks[1].SessionDigest.ToolEvidenceUnavailable || detail.Tasks[1].SessionDigest.UsageEvidenceUnavailable {
+		t.Fatalf("expected observed-empty task to report tool/usage available, got %+v", detail.Tasks[1].SessionDigest)
 	}
 	raw0, err := json.Marshal(detail.Tasks[0].SessionDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw0), `"toolEvidenceUnavailable":true`) {
-		t.Fatalf("expected toolEvidenceUnavailable in JSON, got %s", raw0)
+	if !strings.Contains(string(raw0), `"toolEvidenceUnavailable":true`) || !strings.Contains(string(raw0), `"usageEvidenceUnavailable":true`) {
+		t.Fatalf("expected unavailability flags in JSON, got %s", raw0)
 	}
 	raw1, err := json.Marshal(detail.Tasks[1].SessionDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw1), `"toolEvidenceUnavailable"`) {
-		t.Fatalf("expected toolEvidenceUnavailable omitted when false, got %s", raw1)
+	if strings.Contains(string(raw1), `"toolEvidenceUnavailable"`) || strings.Contains(string(raw1), `"usageEvidenceUnavailable"`) {
+		t.Fatalf("expected unavailability flags omitted when false, got %s", raw1)
 	}
 }
 

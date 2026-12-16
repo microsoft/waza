@@ -246,6 +246,13 @@ type processUsage struct {
 	InputTokens  int `json:"inputTokens,omitempty"`
 	OutputTokens int `json:"outputTokens,omitempty"`
 	Turns        int `json:"turns,omitempty"`
+
+	hasInputTokens  bool
+	hasOutputTokens bool
+}
+
+func (u *processUsage) hasCompleteTokens() bool {
+	return u != nil && u.hasInputTokens && u.hasOutputTokens
 }
 
 var (
@@ -503,6 +510,8 @@ func (u *processUsage) UnmarshalJSON(data []byte) error {
 	if decoded.InputTokens < 0 || decoded.OutputTokens < 0 || decoded.Turns < 0 {
 		return fmt.Errorf("invalid usage payload: token and turn counts must not be negative")
 	}
+	_, decoded.hasInputTokens = fields["inputTokens"]
+	_, decoded.hasOutputTokens = fields["outputTokens"]
 	*u = processUsage(decoded)
 	return nil
 }
@@ -851,17 +860,20 @@ func (p *ProcessEngine) buildFailedTurnResponse(
 	}
 	usage := p.recordSessionState(sessionHandle, activeGen, resolvedAdapterID, res.Usage)
 	return &ExecutionResponse{
-		FinalOutput:        finalOutput,
-		ModelID:            reportedModel,
-		DurationMs:         durationMs,
-		ErrorMsg:           turnErr.Error(),
-		ExecutionCause:     turnErr,
-		Success:            false,
-		ExecutionSucceeded: false,
-		WorkspaceDir:       workspaceDir,
-		UserInputRequests:  req.UserInput.Records(),
-		SessionID:          sessionHandle,
-		Usage:              usage,
+		FinalOutput:              finalOutput,
+		ModelID:                  reportedModel,
+		DurationMs:               durationMs,
+		ToolEvidenceUnavailable:  !res.hasEvents && !res.hasToolCalls,
+		SkillEvidenceUnavailable: !res.hasEvents && !res.hasSkillInvocations,
+		UsageEvidenceUnavailable: !res.Usage.hasCompleteTokens(),
+		ErrorMsg:                 turnErr.Error(),
+		ExecutionCause:           turnErr,
+		Success:                  false,
+		ExecutionSucceeded:       false,
+		WorkspaceDir:             workspaceDir,
+		UserInputRequests:        req.UserInput.Records(),
+		SessionID:                sessionHandle,
+		Usage:                    usage,
 	}
 }
 
@@ -995,7 +1007,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 		ToolCalls:                toolCalls,
 		ToolEvidenceUnavailable:  !res.hasEvents && !res.hasToolCalls,
 		SkillEvidenceUnavailable: !res.hasEvents && !res.hasSkillInvocations,
-		UsageEvidenceUnavailable: res.Usage == nil,
+		UsageEvidenceUnavailable: !res.Usage.hasCompleteTokens(),
 		ErrorMsg:                 errorMsg,
 		Success:                  success,
 		ExecutionSucceeded:       success,

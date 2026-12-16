@@ -49,7 +49,14 @@ function DigestComparison({ a, b }: { a: SessionDigest; b: SessionDigest }) {
         Session Digest Comparison
       </h4>
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-        <DigestDelta label="Turns" a={a.totalTurns} b={b.totalTurns} icon={MessageSquare} />
+        <DigestDelta
+          label="Turns"
+          a={a.totalTurns}
+          b={b.totalTurns}
+          aUnavailable={a.usageEvidenceUnavailable}
+          bUnavailable={b.usageEvidenceUnavailable}
+          icon={MessageSquare}
+        />
         <DigestDelta
           label="Tool Calls"
           a={a.toolCallCount}
@@ -58,9 +65,30 @@ function DigestComparison({ a, b }: { a: SessionDigest; b: SessionDigest }) {
           bUnavailable={b.toolEvidenceUnavailable}
           icon={Wrench}
         />
-        <DigestDelta label="Tokens In" a={a.tokensIn} b={b.tokensIn} icon={ArrowDownToLine} />
-        <DigestDelta label="Tokens Out" a={a.tokensOut} b={b.tokensOut} icon={ArrowUpFromLine} />
-        <DigestDelta label="Tokens Total" a={a.tokensTotal} b={b.tokensTotal} icon={Sigma} />
+        <DigestDelta
+          label="Tokens In"
+          a={a.tokensIn}
+          b={b.tokensIn}
+          aUnavailable={a.usageEvidenceUnavailable}
+          bUnavailable={b.usageEvidenceUnavailable}
+          icon={ArrowDownToLine}
+        />
+        <DigestDelta
+          label="Tokens Out"
+          a={a.tokensOut}
+          b={b.tokensOut}
+          aUnavailable={a.usageEvidenceUnavailable}
+          bUnavailable={b.usageEvidenceUnavailable}
+          icon={ArrowUpFromLine}
+        />
+        <DigestDelta
+          label="Tokens Total"
+          a={a.tokensTotal}
+          b={b.tokensTotal}
+          aUnavailable={a.usageEvidenceUnavailable}
+          bUnavailable={b.usageEvidenceUnavailable}
+          icon={Sigma}
+        />
       </div>
     </div>
   );

@@ -33,6 +33,8 @@ export default function SessionDigestCard({
 }: {
   digest: SessionDigest;
 }) {
+  const usageUnavailable = Boolean(digest.usageEvidenceUnavailable);
+
   return (
     <div className="rounded-lg border border-zinc-700 bg-zinc-800 p-4 space-y-4">
       <h4 className="text-xs font-medium uppercase tracking-wider text-zinc-400">
@@ -43,7 +45,7 @@ export default function SessionDigestCard({
         <StatItem
           icon={MessageSquare}
           label="Turns"
-          value={digest.totalTurns}
+          value={usageUnavailable ? "Unavailable" : digest.totalTurns}
         />
         <StatItem
           icon={Wrench}
@@ -53,17 +55,17 @@ export default function SessionDigestCard({
         <StatItem
           icon={ArrowDownToLine}
           label="Tokens In"
-          value={digest.tokensIn.toLocaleString()}
+          value={usageUnavailable ? "Unavailable" : digest.tokensIn.toLocaleString()}
         />
         <StatItem
           icon={ArrowUpFromLine}
           label="Tokens Out"
-          value={digest.tokensOut.toLocaleString()}
+          value={usageUnavailable ? "Unavailable" : digest.tokensOut.toLocaleString()}
         />
         <StatItem
           icon={Sigma}
           label="Tokens Total"
-          value={digest.tokensTotal.toLocaleString()}
+          value={usageUnavailable ? "Unavailable" : digest.tokensTotal.toLocaleString()}
         />
       </div>
 
