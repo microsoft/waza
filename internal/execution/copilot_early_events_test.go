@@ -63,7 +63,10 @@ func testCopilotSessionEventDelivery(t *testing.T) {
 				}
 				if turn < 5 {
 					callback := option
-					time.AfterFunc(100*time.Millisecond, func() { callback(marker) })
+					time.AfterFunc(50*time.Millisecond, func() { callback(marker) })
+				}
+				if turn == 4 {
+					return nil, nil // a no-output success need not drain callbacks
 				}
 				return nil, errors.New("failed send")
 			}
@@ -94,10 +97,11 @@ func testCopilotSessionEventDelivery(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 		resp, err := engine.Execute(ctx, req)
+		require.NoError(t, ctx.Err(), "an absent marker must not consume the attempt deadline")
 		cancel()
 		require.NoError(t, err)
-		require.Equal(t, i < 2, resp.Success, resp.ErrorMsg)
-		require.Equal(t, i >= 2, strings.Contains(resp.ErrorMsg, "failed send"), resp.ErrorMsg)
+		require.Equal(t, i < 2 || i == 3, resp.Success, resp.ErrorMsg)
+		require.Equal(t, i == 2 || i == 4, strings.Contains(resp.ErrorMsg, "failed send"), resp.ErrorMsg)
 		var got []string
 		for _, event := range resp.Events {
 			sdkEvent, ok := copilotevents.AsSDKEvent(event)

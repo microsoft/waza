@@ -71,7 +71,9 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			option(copilot.SessionEvent{Data: &copilot.SessionResumeData{}})
 			option(copilot.SessionEvent{Data: &copilot.SessionIdleData{}})
-			option(copilot.SessionEvent{Data: &copilot.SessionWarningData{}})
+			stale := "previous-message"
+			option(copilot.SessionEvent{Data: &copilot.SessionWarningData{WarningType: "policy_blocked", OriginatingMessageID: &stale}})
+			option(copilot.SessionEvent{Data: &copilot.SessionErrorData{OriginatingMessageID: &stale}})
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},

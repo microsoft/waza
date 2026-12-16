@@ -1074,7 +1074,6 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			}
 			if event.Type() == copilot.SessionEventTypeSessionError {
 				eventsMu.Lock()
-				turnStart.observe(event)
 				diagnosticEventMessage, _ = copilotevents.Message(event)
 				eventsMu.Unlock()
 				operationFrom(ctx).report(StageExecute, CodeSend, sessionID)
@@ -1211,7 +1210,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 	stopFirstEventWatchdog()
 	sendErr, sendCause := sendCtx.Err(), context.Cause(sendCtx)
-	turnStart.waitForFailedSend(sendCtx, err)
+	turnStart.waitForMarker(sendCtx, err != nil || sendAndWaitEvent == nil)
 	finishEvents()
 
 	var errMsg string

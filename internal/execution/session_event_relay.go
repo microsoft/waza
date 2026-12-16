@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 )
@@ -67,36 +68,30 @@ type turnStartSignal struct {
 }
 
 func (s *turnStartSignal) observe(event copilot.SessionEvent) {
-	switch d := event.Data.(type) {
+	switch event.Data.(type) {
 	case *copilot.SessionResumeData, *copilot.SessionStartData:
 		if (event.Type() == copilot.SessionEventTypeSessionResume) == s.resuming {
 			s.markerOnce.Do(func() { close(s.marker) })
 		}
-		return
-	case *copilot.SessionWarningData:
-		if d.WarningType != "policy_blocked" || d.OriginatingMessageID == nil || *d.OriginatingMessageID == "" {
-			return
-		}
-	case *copilot.SessionErrorData:
-		if d.OriginatingMessageID == nil || *d.OriginatingMessageID == "" {
-			return
-		}
+	// Warnings/errors are unbound (no send message ID); session.error ends the send.
 	case *copilot.UserMessageData, *copilot.AssistantTurnStartData, *copilot.AssistantMessageData,
 		*copilot.AssistantMessageDeltaData, *copilot.SkillInvokedData, *copilot.ToolExecutionStartData:
-	default:
-		return
-	}
-	if s.dispatched.Load() {
-		s.startOnce.Do(func() { close(s.started) })
+		if s.dispatched.Load() {
+			s.startOnce.Do(func() { close(s.started) })
+		}
 	}
 }
 
-// A failed send may lack a completion ID, so wait only a bounded time for its opening marker.
-func (s *turnStartSignal) waitForFailedSend(ctx context.Context, sendErr error) {
-	if sendErr == nil {
+// Undrained sends may queue the marker; wait for it within half the remaining deadline.
+func (s *turnStartSignal) waitForMarker(ctx context.Context, needed bool) {
+	if !needed {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, sendCancellationGrace)
+	wait := sendCancellationGrace
+	if deadline, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(deadline)/2)
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	select {
 	case <-s.marker:
