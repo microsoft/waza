@@ -339,8 +339,12 @@ selects the applicable validation families. [Completeness admission](.github/wor
 requires source-bound receipts from the same workflow run and attempt.
 Preserve this wiring when changing CI: an unrelated green job, a stale receipt,
 or a skipped applicable family is not evidence that the current PR is complete.
-With the native merge queue on hold, PR pushes without `ci:full-suite` use the
-interim fast tier (lint, builds and affected-package tests).
+Go CI also runs on `merge_group` (`checks_requested`): a queued group always
+runs the full tier and reports `Lint`, `ubuntu-latest`, `windows-latest` and
+`completeness / PR completeness` on the queue head, with a run-scoped
+concurrency group so one group never cancels another. Until the `merge_queue`
+rule is live, PR pushes without `ci:full-suite` use the interim fast tier
+(lint, builds and affected-package tests).
 `Lint` keeps its required name; platform and completeness results use suffixed
 names that cannot satisfy their required contexts. On PRs, a head labeled
 `ci:full-suite` runs the full sharded suite and reports those required names.
@@ -466,6 +470,11 @@ pushes without `ci:full-suite` run the fast tier; at merge-lane admission the
 lane adds the label and then makes its one refresh push, so the merging head
 runs the full suite (see
 [the fast tier guide](docs/CI-CD-GUIDE.md#fast-pr-tier-and-the-full-suite-at-merge-lane-admission)).
+Once the native merge queue is live on `main`, sessions enqueue an approved,
+green PR with `gh pr merge <n> --auto` and the label-based lane retires; the
+queue's full-tier run on the merge-group head gates the merge (see
+[the merge queue guide](docs/CI-CD-GUIDE.md#native-merge-queue)). Do not use
+`--admin` to skip the queue.
 Do not merge the base into a ready PR only to refresh it outside the lane.
 Refresh a stacked PR by merging the current base normally.
 Never rebase or force-push pushed history. Forward lag between the
