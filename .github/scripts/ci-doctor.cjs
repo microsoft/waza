@@ -528,7 +528,8 @@ function failureClass(workflowPath, stepName, diagnostic) {
   const goTest = /^(?:Test|Benchmark|Fuzz|Example)\w*(?:\/\S*)?$/;
   const sourcePath = /[\\/][^\\/]*\.\w+(?::\d+)*[^\w\\/]*$/;
   const mask = value => String(value).split(/(\s+)/).map(token => {
-    if (goTest.test(token.replace(/^\W+|[^\w/]+$/g, ''))) return token;
+    const identifier = token.replace(/^\W+|[^\w/]+$/g, '');
+    if (goTest.test(identifier)) return identifier;
     return (sourcePath.test(token) ? token.replace(/^.*[\\/]/, '') : token).replace(/\d+/g, 'N');
   }).join('');
   return fingerprint(JSON.stringify({ workflow: workflowPath, step: mask(stepName), failure: mask(diagnostic) }));

@@ -1500,6 +1500,8 @@ test('recurring failure classes require a prevention check and label each recurr
     failureClass(workflowPath, 'Tests', 'TestBatch2: timed out'), 'punctuated test names keep digits');
   assert.notEqual(failureClass(workflowPath, 'Tests', '{TestBatch1}'),
     failureClass(workflowPath, 'Tests', '{TestBatch2}'), 'wrapped test names keep digits');
+  assert.equal(failureClass(workflowPath, 'Tests', '--- FAIL: TestParse/item1'),
+    failureClass(workflowPath, 'Tests', '--- FAIL: {TestParse/item1}'), 'wrapping punctuation is not part of the class');
   assert.equal(failureClass(workflowPath, 'Site', 'one/styles.css:9 invalid'),
     failureClass(workflowPath, 'Site', 'two/styles.css:42 invalid'), 'any source path reduces to its file name');
   assert.equal(failureClass(workflowPath, 'Pack', 'a/archive.7z:1 bad'),
