@@ -9,6 +9,11 @@ on:
       dependency_results:
         type: string
         required: true
+      check_name:
+        description: Check run name; fast-tier runs use a suffixed name that never satisfies the required context
+        type: string
+        default: PR completeness
+        required: false
 
 permissions:
   # Checkout, same-run artifact reads and the fresh PR API snapshot only.
@@ -19,7 +24,7 @@ permissions:
 
 jobs:
   admission:
-    name: PR completeness
+    name: ${{ inputs.check_name }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
