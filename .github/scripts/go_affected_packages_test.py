@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Controls for go_affected_packages.py against a real temporary Go module."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "go_affected_packages.py")
+FILES = {
+    "go.mod": "module example.test/m\n\ngo 1.21\n",
+    "a/a.go": 'package a\n\nimport _ "embed"\n\n//go:embed embedded.txt\nvar Data string\n\nfunc A() int { return 1 }\n',
+    "a/embedded.txt": "data\n",
+    "a/testdata/fixture.json": "{}\n",
+    "b/b.go": 'package b\n\nimport "example.test/m/a"\n\nfunc B() int { return a.A() }\n',
+    "b/b_test.go": 'package b\n\nimport (\n\t"os"\n\t"path/filepath"\n\t"testing"\n)\n\n'
+                   'func TestDoc(t *testing.T) { _, _ = os.ReadFile(filepath.Join("..", `docs`, `guide.md`)) }\n',
+    "c/c.go": "package c\n\nfunc C() int { return 3 }\n",
+    "c/c_test.go": 'package c\n\nimport (\n\t"os"\n\t"testing"\n)\n\n'
+                   'func TestFixture(t *testing.T) { _, _ = os.ReadFile("../a/testdata/fixture.json") }\n',
+    "d/d.go": "package d\n",
+    "d/d_test.go": 'package d\n\nimport (\n\t"os"\n\t"path/filepath"\n\t"testing"\n)\n\n'
+                   'func TestDir(t *testing.T) { _, _ = os.ReadDir(filepath.Join("..", "a", "testdata")) }\n',
+    "cmd/tool/main.go": 'package main\n\nimport "example.test/m/a"\n\nfunc main() { _ = a.A() }\n',
+    "e/e.go": "package e\n",
+    "e/e_test.go": 'package e\n\nimport (\n\t"os/exec"\n\t"testing"\n)\n\n'
+                   'func TestCLI(t *testing.T) { _ = exec.Command("go", "build", `../cmd/tool`) }\n',
+    ".github/scripts/s.go": 'package scripts\n\nconst page = "site/page.md"\nconst docs = "../../docs/guide.md"\n',
+    "docs/guide.md": "# guide\n",
+    "site/page.md": "# site\n",
+}
+
+
+class AffectedPackagesTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="waza-affected-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        for name, text in FILES.items():
+            self.write(name, text)
+
+    def write(self, name, text):
+        path = os.path.join(self.root, *name.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+
+    def select(self, *paths):
+        plan = os.path.join(self.root, "plan.json")
+        with open(plan, "w", encoding="utf-8") as handle:
+            json.dump({"kind": "waza.pr-completeness", "paths": list(paths)}, handle)
+        out = os.path.join(self.root, "out")
+        shutil.rmtree(out, True)
+        subprocess.run([sys.executable, "-B", SCRIPT, plan, out], cwd=self.root, check=True, capture_output=True)
+        with open(os.path.join(out, "selection.json"), encoding="utf-8") as handle:
+            selection = json.load(handle)
+        with open(os.path.join(out, "packages.txt"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read().splitlines(), selection["packages"])
+        return selection["mode"], selection["packages"]
+
+    def test_go_change_selects_package_and_reverse_dependents(self):
+        self.assertEqual(self.select("a/a.go"),
+                         ("selected", ["example.test/m/a", "example.test/m/b", "example.test/m/c", "example.test/m/cmd/tool", "example.test/m/d", "example.test/m/e"]))
+        self.assertEqual(self.select("c/c.go"), ("selected", ["example.test/m/c"]))
+
+    def test_tests_that_build_a_command_depend_on_its_closure(self):
+        self.assertIn("example.test/m/e", self.select("cmd/tool/main.go")[1])
+        self.assertIn("example.test/m/e", self.select("a/a.go")[1])
+        self.assertNotIn("example.test/m/e", self.select("b/b.go")[1])
+
+    def test_command_consumers_propagate_to_importers(self):
+        for name, text in {
+            "helper/helper.go": 'package helper\n\nimport "path/filepath"\n\nvar command = filepath.Join("..", `cmd`, "tool")\n',
+            "consumer/consumer_test.go": 'package consumer\n\nimport _ "example.test/m/helper"\n',
+            "win/win_test.go": 'package win\n\nconst command = `..\\cmd\\tool`\n',
+        }.items():
+            self.write(name, text)
+        self.assertTrue({"example.test/m/consumer", "example.test/m/win"} <= set(self.select("a/a.go")[1]))
+
+    def test_go_readers_and_deleted_go_files(self):
+        self.write("c/reader_test.go", 'package c\n\nconst source = "../a/a.go"\n')
+        self.assertIn("example.test/m/c", self.select("a/a.go")[1])
+        os.remove(os.path.join(self.root, "a", "a.go"))
+        self.assertEqual(self.select("a/a.go"), ("full", ["./..."]))
+
+    def test_unowned_paths_match_basename_and_directory(self):
+        self.write("c/reader_test.go", 'package c\n\nconst template = "input.json"\n')
+        self.assertIn("example.test/m/c", self.select("assets/templates/input.json")[1])
+
+    def test_repository_walker_is_selected_for_hidden_and_unowned_inputs(self):
+        self.write("c/reader_test.go", 'package c\n\nimport ("os"; "path/filepath")\n\nfunc scan() { _ = filepath.WalkDir(os.Getenv("ROOT"), nil) }\n')
+        for path in (".docs/README.md", ".github/scripts/s.go", "a/a.go"):
+            self.assertIn("example.test/m/c", self.select(path)[1], path)
+        self.write("c/reader_test.go", 'package c\n\nimport ("io/fs"; "os")\n\nfunc scan() { _ = fs.WalkDir(os.DirFS(os.Getenv("ROOT")), ".", nil) }\n')
+        self.assertIn("example.test/m/c", self.select(".docs/README.md")[1])
+        self.write("c/reader_test.go", 'package c\n\nimport ("os"; fp "path/filepath")\n\nfunc scan() { _ = fp.WalkDir(os.Getenv("ROOT"), nil) }\n')
+        self.assertIn("example.test/m/c", self.select(".docs/README.md")[1])
+        self.write("c/reader_test.go", 'package c\n\nimport "path/filepath"\n\nconst assetRoot = "../assets" + "/.."\n'
+                   '\nfunc scan() { _ = filepath.WalkDir(assetRoot, nil) }\n')
+        self.assertIn("example.test/m/c", self.select(".docs/README.md")[1])
+
+    def test_static_walker_roots_limit_attribution(self):
+        for expression, declaration in (('"../assets"', ""), ("assetRoot", 'const assetRoot = "../assets"\n'),
+                                        ('filepath.Join("..", "assets")', ""), ('fp.Join("..", "assets")', "")):
+            qualifier = "fp" if expression.startswith("fp.") else "filepath"
+            self.write("c/reader_test.go", 'package c\n\nimport ' + ('fp ' if qualifier == "fp" else '') + '"path/filepath"\n' + declaration +
+                       '\nfunc scan() { _ = ' + qualifier + '.WalkDir(' + expression + ', nil) }\n')
+            self.assertIn("example.test/m/c", self.select("assets/input.json")[1], expression)
+            self.assertNotIn("example.test/m/c", self.select("elsewhere/unrelated.md")[1], expression)
+
+        self.write("c/reader_test.go", 'package c\n\nimport "path/filepath"\n\nfunc scan() { _ = filepath.WalkDir(".", nil) }\n')
+        self.write("c/chdir_test.go", 'package c\n\nimport "testing"\n\nfunc TestChdir(t *testing.T) { t.Chdir("..") }\n')
+        self.assertIn("example.test/m/c", self.select(".docs/README.md")[1])
+        self.write("helper/helper.go", 'package helper\n\nimport "os"\n\nfunc Chdir() { _ = os.Chdir("..") }\n')
+        self.write("c/chdir_test.go", 'package c\n\nimport ("testing"; "example.test/m/helper")\n\nfunc TestChdir(t *testing.T) { helper.Chdir() }\n')
+        self.assertIn("example.test/m/c", self.select(".docs/README.md")[1])
+
+    def test_imports_are_not_filesystem_references(self):
+        name = "web/testdata/external_test.go"
+        self.write(name, 'package external\n\nimport _ "example.test/m/a"\n')
+        self.assertEqual(self.select("a/a.go")[0], "selected")
+        self.write(name, 'package external\n\nimport _ "example.test/m/a"\n\nvar raw = `\nimport "example.test/m/a"\n`\n')
+        self.assertEqual(self.select("a/a.go"), ("full", ["./..."]))
+        self.write(name, 'package external\n\nimport ("testing"; "path/filepath")\n\nfunc TestWalk(t *testing.T) { t.Chdir("../../.."); _ = filepath.WalkDir(".", nil) }\n')
+        self.assertEqual(self.select(".docs/README.md"), ("full", ["./..."]))
+
+    def test_embedded_and_testdata_inputs_select_owners_and_readers(self):
+        readers = ["example.test/m/a", "example.test/m/b", "example.test/m/c", "example.test/m/cmd/tool",
+                   "example.test/m/d", "example.test/m/e"]
+        self.assertEqual(self.select("a/embedded.txt"), ("selected", readers))
+        self.assertEqual(self.select("a/testdata/fixture.json"), ("selected", readers))
+        self.assertEqual(self.select("a/testdata/ignored.go"), ("selected", readers))
+        self.assertIn("example.test/m/d", self.select("a/testdata/new.json")[1])
+
+    def test_unowned_inputs_read_by_go_select_everything(self):
+        self.assertIn("example.test/m/b", self.select("docs/guide.md")[1])
+        self.assertEqual(self.select("site/page.md"), ("none", []))
+        self.assertEqual(self.select(".github/scripts/s.go"), ("none", []))
+        self.assertEqual(self.select(".github/scripts/s.go", "c/c.go"), ("selected", ["example.test/m/c"]))
+        self.assertIn("example.test/m/b", self.select("site/page.md", "docs/guide.md")[1])
+
+    def test_build_inputs_removed_packages_and_broken_graphs_select_everything(self):
+        for path in ("go.mod", "go.sum", "Makefile", ".gitattributes", ".github/workflows/go-ci.yml", ".github/scripts/go_affected_packages.py"):
+            self.assertEqual(self.select(path), ("full", ["./..."]), path)
+        self.assertEqual(self.select("removed/gone.go"), ("full", ["./..."]))
+        with open(os.path.join(self.root, "c", "bad.go"), "w", encoding="utf-8") as handle:
+            handle.write('package c\n\nimport _ "example.test/m/missing"\n')
+        self.assertEqual(self.select("site/page.md"), ("full", ["./..."]))
+
+
+if __name__ == "__main__":
+    unittest.main()

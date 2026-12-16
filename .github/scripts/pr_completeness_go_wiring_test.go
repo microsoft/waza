@@ -22,6 +22,8 @@ var goReceiptSteps = map[string][]string{
 	"linux-remaining":      {"checkout", "verify_modules", "download", "guard", "web_dependencies", "remaining_tests", "coverage_sources", "no_launch", "coverage", "observation"},
 	"linux-coverage-merge": {"requirements", "checkout", "setup_go", "node", "sources", "download", "merge", "coverage"},
 	"linux-gate":           {"requirements", "checkout", "coverage", "inventory"},
+	"affected":             {"checkout", "verify_modules", "download", "guard", "web_build", "select", "affected_tests", "no_launch"},
+	"fast-gate":            {"requirements", "checkout"},
 }
 
 func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...string) error {
@@ -117,6 +119,15 @@ func checkGoReceiptStepInspection(run, label, unit string) error {
 	return nil
 }
 
+func checkGoPlanCall(condition, uses, tier string) error {
+	if condition != "github.event_name == 'pull_request' && "+goValidationIf ||
+		uses != "./.github/workflows/pr-completeness-plan.yml" ||
+		tier != "${{ "+goFastTier+" && 'fast' || 'full' }}" {
+		return fmt.Errorf("pull requests must determine a source-bound plan")
+	}
+	return nil
+}
+
 func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 	var workflow, shards, remainingShards, windowsShards releaseWorkflow
 	for _, document := range []struct {
@@ -142,6 +153,8 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 		checkGoReceiptJob(windowsShards.Jobs["windows-shard"], "windows-shard", "inputs.pr_completeness",
 			"windows-${{ matrix.shard }}", "windows-shard"),
 		checkGoReceiptJob(jobs["windows-gate"], "windows-gate", pr, "windows-gate", "windows-gate"),
+		checkGoReceiptJob(jobs["affected-tests"], "affected", pr, "affected-"+matrixUnit, "affected"),
+		checkGoReceiptJob(jobs["fast-gate"], "fast-gate", pr, matrixUnit+"-fast-gate", "fast-gate"),
 	} {
 		if check != nil {
 			return check
@@ -152,8 +165,8 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 			return fmt.Errorf("%s must capture receipts for pull requests", caller)
 		}
 	}
-	if jobs["pr-scope"].If != pr+" && "+goValidationIf || jobs["pr-scope"].Uses != "./.github/workflows/pr-completeness-plan.yml" {
-		return fmt.Errorf("pull requests must determine a source-bound plan")
+	if err := checkGoPlanCall(jobs["pr-scope"].If, jobs["pr-scope"].Uses, jobs["pr-scope"].With["tier"]); err != nil {
+		return err
 	}
 	plan := "${{ needs.pr-scope.outputs.plan_artifact }}"
 	callers := map[string]string{
@@ -169,7 +182,8 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 	}
 	completeness := jobs["completeness"]
 	required := []string{"pr-scope", "lint", "build-and-test", "build-and-test-windows", "windows-test-shards", "windows-gate",
-		"native-test-shards", "linux-remaining-shards", "linux-coverage-merge", "linux-gate"}
+		"native-test-shards", "linux-remaining-shards", "linux-coverage-merge", "linux-gate",
+		"affected-tests", "fast-gate"}
 	for job := range callers {
 		required = append(required, job)
 	}
@@ -178,11 +192,19 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 			return fmt.Errorf("completeness must wait for %s", job)
 		}
 	}
+	if err := checkFastGate(goCI); err != nil {
+		return err
+	}
+	return checkGoCompletenessCall(completeness, pr, plan)
+}
+
+func checkGoCompletenessCall(completeness releaseJob, pr, plan string) error {
 	if completeness.If != "${{ always() && "+pr+" && "+goValidationIf+" }}" ||
 		completeness.Uses != "./.github/workflows/pr-completeness-admission.yml" ||
 		completeness.With["pr_completeness_plan"] != plan ||
-		completeness.With["dependency_results"] != "${{ toJSON(needs) }}" {
-		return fmt.Errorf("completeness must always admit every dependency result for pull requests")
+		completeness.With["dependency_results"] != "${{ toJSON(needs) }}" ||
+		completeness.With["check_name"] != "${{ "+goFastTier+" && 'PR completeness (fast)' || 'PR completeness' }}" {
+		return fmt.Errorf("completeness must always admit every dependency result for pull requests under a tier-specific name")
 	}
 	return nil
 }
@@ -200,6 +222,20 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 	if err := checkGoCompletenessWiring([]byte(goCI), []byte(native), []byte(remaining), []byte(windows)); err != nil {
 		t.Fatal(err)
 	}
+	for _, mutation := range []struct{ job, next, old, replacement string }{
+		{"affected-tests", "fast-gate", "        id: affected_tests\n", ""},
+		{"affected-tests", "fast-gate", "if: always() && github.event_name == 'pull_request'\n        id: receipt", "if: github.event_name == 'pull_request'\n        id: receipt"},
+		{"fast-gate", "lint", "        id: requirements\n", ""},
+		{"fast-gate", "lint", "if: always() && github.event_name == 'pull_request'\n        id: receipt", "if: github.event_name == 'pull_request'\n        id: receipt"},
+		{"affected-tests", "fast-gate", "    needs: [pr-scope]", "    needs: []"},
+		{"affected-tests", "fast-gate", "    if: " + goFastTier + " && " + goValidationIf, "    if: " + goValidationIf},
+		{"affected-tests", "fast-gate", "        os: [ubuntu-latest, windows-latest]", "        os: [ubuntu-latest]"},
+	} {
+		mutated := mutateGoJob(t, goCI, mutation.job, mutation.next, mutation.old, mutation.replacement)
+		if err := checkGoCompletenessWiring([]byte(mutated), []byte(native), []byte(remaining), []byte(windows)); err == nil {
+			t.Fatalf("%s mutation was admitted: %q", mutation.job, mutation.old)
+		}
+	}
 	for _, mutation := range []struct {
 		native, remaining, windows bool
 		old, replacement           string
@@ -208,6 +244,8 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "          fetch-depth: 0\n\n      - name: Prepare complexity guard history", replacement: "          fetch-depth: 2\n\n      - name: Prepare complexity guard history"},
 		{old: "      - name: Prepare complexity guard history\n"},
 		{old: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}"},
+		{old: "      affected-tests, fast-gate,", replacement: "      affected-tests,"},
+		{old: "      tier: ${{ " + goFastTier + " && 'fast' || 'full' }}", replacement: "      tier: fast"},
 		{old: `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`},
 		{old: `git fetch --no-tags origin "main:refs/remotes/origin/main"`},
 		{old: `test -n "$WAZA_COMPLEXITY_BASE"`},
@@ -228,6 +266,7 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "if: always() && github.event_name == 'pull_request'\n        id: receipt", replacement: "if: github.event_name == 'pull_request'\n        id: receipt"},
 		{old: "      pr_completeness: ${{ github.event_name == 'pull_request' }}", replacement: "      pr_completeness: false"},
 		{old: "      dependency_results: ${{ toJSON(needs) }}", replacement: "      dependency_results: '{}'"},
+		{old: "&& 'PR completeness (fast)' ||", replacement: "&& 'PR completeness' ||"},
 		{old: "      dashboard, documentation,", replacement: "      documentation,"},
 		{old: "if: ${{ always() && github.event_name == 'pull_request' && " + goValidationIf + " }}", replacement: "if: ${{ always() && github.event_name == 'pull_request' }}"},
 		{old: "    if: github.event_name == 'pull_request' && " + goValidationIf + "\n", replacement: "    if: github.event_name == 'pull_request'\n"},
@@ -265,6 +304,16 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 			t.Fatalf("mutation was admitted: %q", mutation.old)
 		}
 	}
+}
+
+func mutateGoJob(t *testing.T, source, job, next, old, replacement string) string {
+	t.Helper()
+	start := strings.Index(source, "  "+job+":\n")
+	end := strings.Index(source, "  "+next+":\n")
+	if start < 0 || end <= start || !strings.Contains(source[start:end], old) {
+		t.Fatalf("%s mutation anchor missing: %q", job, old)
+	}
+	return source[:start] + strings.Replace(source[start:end], old, replacement, 1) + source[end:]
 }
 
 // TestGoLintComplexityBaseUsesTestedMerge runs the production base step on a
