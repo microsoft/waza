@@ -746,7 +746,6 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		memory = &copilot.MemoryConfiguration{Enabled: false}
 	}
 	sessionModel, inference := e.provider.session(modelID, req.ReasoningEffort)
-	// Subscribe before the RPC and replay once the session is known.
 	eventRelay := &sessionEventRelay{}
 
 	if req.SessionID == "" {
