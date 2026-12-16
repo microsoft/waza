@@ -14,8 +14,10 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 	if baseWorkspace == "" {
 		return fmt.Errorf("workspace is not set")
 	}
-	// Only a filesystem or volume root keeps a trailing separator after Clean.
-	rootWorkspace := strings.HasSuffix(baseWorkspace, string(os.PathSeparator))
+	// A filesystem or volume root keeps a trailing separator after Clean,
+	// except a UNC share root (`\\server\share`), which equals its volume name.
+	rootWorkspace := strings.HasSuffix(baseWorkspace, string(os.PathSeparator)) ||
+		baseWorkspace == filepath.VolumeName(baseWorkspace)
 
 	// This cache is confined to one synchronous staging call. No reference
 	// escapes, and no caller or resource write can mutate it.
