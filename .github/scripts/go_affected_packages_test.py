@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import go_affected_packages as selector
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "go_affected_packages.py")
 FILES = {
@@ -116,6 +119,80 @@ class AffectedPackagesTest(unittest.TestCase):
         self.write("helper/helper.go", 'package helper\n\nimport "os"\n\nfunc Chdir() { _ = os.Chdir("..") }\n')
         self.write("c/chdir_test.go", 'package c\n\nimport ("testing"; "example.test/m/helper")\n\nfunc TestChdir(t *testing.T) { helper.Chdir() }\n')
         self.assertIn("example.test/m/c", self.select(".docs/README.md")[1])
+
+    def test_walker_function_value(self):
+        self.write("c/reader_test.go", 'package c\n\nimport "path/filepath"\n\nvar walk = filepath.WalkDir\n')
+        self.assertIn("example.test/m/c", self.select("README.md")[1])
+
+    def test_walker_chained_receiver(self):
+        source = "c/reader_test.go"
+        self.write("c/reader_types_test.go", 'package c\n\nimport "io/fs"\n\n'
+                   'type walker struct { WalkDir func(string, fs.WalkDirFunc) error }\n'
+                   'type scanner struct { filepath walker }\n')
+        for separator in (".", ". /* comment */ ", ". // comment\n "):
+            with self.subTest(separator=separator):
+                text = ('package c\n\nimport "path/filepath"\n\nfunc scan(s scanner) {\n'
+                        ' _ = filepath.Separator\n'
+                        f' _ = s{separator}filepath.WalkDir("../assets", nil)\n}}\n')
+                self.assertIsNone(selector.traversal_roots(source, text))
+        self.write(source, text)
+        self.assertIn("example.test/m/c", self.select("README.md")[1])
+
+    def test_windows_drive_walk_roots(self):
+        for root in ("C:/", "C:assets"):
+            with self.subTest(root=root):
+                self.write("c/reader_test.go", 'package c\n\nimport "path/filepath"\n\n'
+                           f'func scan() {{ _ = filepath.WalkDir("{root}", nil) }}\n')
+                self.assertIn("example.test/m/c", self.select("README.md")[1])
+
+    def test_child_working_directory(self):
+        for command in ('cmd := exec.Command("child"); cmd.Dir = ".."',
+                        'cmd := &exec.Cmd{Path: "child", Dir: ".."}'):
+            with self.subTest(command=command):
+                self.write("c/reader_test.go", 'package c\n\nimport ("os/exec"; "path/filepath")\n\n'
+                           f'func scan() {{ {command}; _ = cmd; _ = filepath.WalkDir(".", nil) }}\n')
+                self.assertIn("example.test/m/c", self.select("README.md")[1])
+
+    def test_readdir_and_glob_readers(self):
+        for package, expression, target in (
+                ('"os"', 'os.ReadDir("..")', "README.md"),
+                ('files "os"', 'files.ReadDir("../assets")', "assets/input.json"),
+                ('"path/filepath"', 'filepath.Glob("../*.md")', "README.md"),
+                ('"path/filepath"', 'filepath.Glob("../assets/*.json")', "assets/input.json"),
+                ('"path/filepath"', 'filepath.Glob("../assets/*/../../*.md")', "README.md")):
+            with self.subTest(expression=expression):
+                self.write("c/reader_test.go", f'package c\n\nimport {package}\n\n'
+                           f'func scan() {{ _, _ = {expression} }}\n')
+                self.assertIn("example.test/m/c", self.select(target)[1])
+                if target == "assets/input.json":
+                    self.assertNotIn("example.test/m/c", self.select("elsewhere/unrelated.md")[1])
+
+    def test_shadowed_reader_is_not_a_package_call(self):
+        self.write("c/reader_test.go", 'package c\n\nimport ("io/fs"; "os")\n\nvar _ = os.ErrNotExist\n'
+                   'func scan(os fs.ReadDirFS) { _, _ = os.ReadDir("../assets") }\n')
+        self.assertIn("example.test/m/c", self.select("README.md")[1])
+
+    def test_root_package_owns_deleted_embed_matches(self):
+        self.write("root.go", 'package m\n\nimport "embed"\n\n//go:embed data/*.txt\nvar Data embed.FS\n')
+        self.write("data/one.txt", "one\n")
+        self.write("data/two.txt", "two\n")
+        self.assertIn("example.test/m", self.select("data/two.txt")[1])
+        os.remove(os.path.join(self.root, "data", "two.txt"))
+        self.assertIn("example.test/m", self.select("data/two.txt")[1])
+        self.assertNotIn("example.test/m", self.select("elsewhere/two.txt")[1])
+
+    def test_static_root_is_resolved_once_per_source(self):
+        text = 'package c\n\nimport "path/filepath"\n\nfunc scan() { _ = filepath.WalkDir("../assets", nil) }\n'
+        graph = selector.Graph(self.root, [
+            {"ImportPath": "example.test/m/c", "Dir": os.path.join(self.root, "c")},
+        ])
+        with mock.patch.object(selector.json, "loads", wraps=json.loads) as decode:
+            packages, reasons = selector.select(self.root, ["assets/in.json", "elsewhere/out.json", "other/file.json"], graph,
+                                                [("c/reader_test.go", "example.test/m/c", text)])
+        self.assertEqual(packages, ["example.test/m/c"])
+        self.assertEqual(reasons, ["assets/in.json: example.test/m/c", "elsewhere/out.json: unreferenced by Go sources",
+                                   "other/file.json: unreferenced by Go sources"])
+        decode.assert_called_once_with('"../assets"')
 
     def test_imports_are_not_filesystem_references(self):
         name = "web/testdata/external_test.go"
