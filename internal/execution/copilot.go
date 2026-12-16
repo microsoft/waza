@@ -1076,6 +1076,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			}
 			if event.Type() == copilot.SessionEventTypeSessionError {
 				eventsMu.Lock()
+				turnStart.observe(event)
 				diagnosticEventMessage, _ = copilotevents.Message(event)
 				eventsMu.Unlock()
 				operationFrom(ctx).report(StageExecute, CodeSend, sessionID)

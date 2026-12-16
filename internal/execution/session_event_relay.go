@@ -5,17 +5,12 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 )
 
-// sessionEventRelay delivers session events, including those emitted while the
-// create/resume RPC is in flight. onOption is registered through
-// SessionEventOptions.OnEvent before the RPC and buffers until attach. onSession
-// is a session.On fallback for clients that ignore that option; the SDK
-// dispatches serially in registration order, so once onOption has seen an
-// event, onSession drops events to avoid duplicates.
+// The SDK dispatches the option callback before session.On. Use the latter
+// only for clients that ignore the option.
 type sessionEventRelay struct {
 	mu           sync.Mutex // serializes replay and live delivery
 	attached     bool
@@ -55,7 +50,6 @@ func (r *sessionEventRelay) attach(handlers ...copilot.SessionEventHandler) {
 	r.pending = nil
 }
 
-// deliver requires mu.
 func (r *sessionEventRelay) deliver(events ...copilot.SessionEvent) {
 	for _, event := range events {
 		for _, fn := range r.handlers {
@@ -64,8 +58,6 @@ func (r *sessionEventRelay) deliver(events ...copilot.SessionEvent) {
 	}
 }
 
-// callSessionEventHandler matches the SDK's per-handler panic isolation, so one
-// handler cannot skip the others or escape a replay on the caller's goroutine.
 func callSessionEventHandler(fn copilot.SessionEventHandler, event copilot.SessionEvent) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -84,15 +76,25 @@ type turnStartSignal struct {
 }
 
 func (s *turnStartSignal) observe(event copilot.SessionEvent) {
-	switch event.Type() {
-	case copilot.SessionEventTypeSessionResume:
+	switch d := event.Data.(type) {
+	case *copilot.SessionResumeData:
 		s.markerOnce.Do(func() { close(s.marker) })
-	case copilot.SessionEventTypeUserMessage, copilot.SessionEventTypeAssistantTurnStart,
-		copilot.SessionEventTypeAssistantMessage, copilot.SessionEventTypeAssistantMessageDelta,
-		copilot.SessionEventTypeSkillInvoked, copilot.SessionEventTypeToolExecutionStart:
-		if s.dispatched.Load() {
-			s.startOnce.Do(func() { close(s.started) })
+		return
+	case *copilot.SessionWarningData:
+		if d.WarningType != "policy_blocked" || d.OriginatingMessageID == nil || *d.OriginatingMessageID == "" {
+			return
 		}
+	case *copilot.SessionErrorData:
+		if d.OriginatingMessageID == nil || *d.OriginatingMessageID == "" {
+			return
+		}
+	case *copilot.UserMessageData, *copilot.AssistantTurnStartData, *copilot.AssistantMessageData,
+		*copilot.AssistantMessageDeltaData, *copilot.SkillInvokedData, *copilot.ToolExecutionStartData:
+	default:
+		return
+	}
+	if s.dispatched.Load() {
+		s.startOnce.Do(func() { close(s.started) })
 	}
 }
 
@@ -102,7 +104,7 @@ func (s *turnStartSignal) waitForFailedResume(ctx context.Context, sessionID str
 	if sessionID == "" || sendErr == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendCancellationGrace)
 	defer cancel()
 	select {
 	case <-s.marker:

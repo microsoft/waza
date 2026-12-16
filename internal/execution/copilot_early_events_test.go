@@ -59,7 +59,7 @@ func testCopilotSessionEventDelivery(t *testing.T) {
 			turn++
 			if turn == 3 {
 				go func() {
-					time.Sleep(time.Millisecond) // advances after the failed send returns
+					time.Sleep(100 * time.Millisecond) // advances after the failed send returns
 					emit(copilot.SessionEvent{ID: "resume", Data: &copilot.SessionResumeData{}})
 				}()
 				return nil, errors.New("failed send")
