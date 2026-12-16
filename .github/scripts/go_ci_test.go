@@ -332,6 +332,7 @@ func TestGoLintExecutesReleaseAssetHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	source = normalizeWorkflowLineEndings(source)
 	check := func(source []byte) error {
 		var workflow struct {
 			Env  map[string]yaml.Node `yaml:"env"`
@@ -1004,12 +1005,7 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 				(continueOnError.Tag != "!!bool" || !strings.EqualFold(continueOnError.Value, "false")) {
 				return fmt.Errorf("%s: %s must not tolerate failure", jobName, name)
 			}
-			expectedCondition := ""
-			if workflowName == "go-ci.yml" {
-				if name == inventoryStep {
-					expectedCondition = "matrix.os == 'ubuntu-latest'"
-				}
-			}
+			expectedCondition := ordinaryExpectedCondition(workflowName, name)
 			if conditions[name] != expectedCondition {
 				return fmt.Errorf("%s: %s condition = %q; want %q", jobName, name, conditions[name], expectedCondition)
 			}
@@ -1070,6 +1066,104 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 	return nil
 }
 
+func ordinaryExpectedCondition(workflowName, stepName string) string {
+	if workflowName == "go-ci.yml" && stepName == "Verify uncached compatibility inventory" {
+		return "matrix.os == 'ubuntu-latest'"
+	}
+	return ""
+}
+
+// checkAffectedTestsOfflineValidation requires the fast tier's affected-package
+// tests to install the rejecting runtime guard first and fail on any launch.
+func checkAffectedTestsOfflineValidation(t *testing.T, steps []ordinaryExecutionStep, jobShell, workflowShell yaml.Node) error {
+	t.Helper()
+	previous := -1
+	for _, required := range []struct {
+		name string
+		run  []string
+	}{
+		{"Install and prove rejecting runtime guard", []string{`bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"`}},
+		{"Select affected packages", []string{".github/scripts/go_affected_packages.py"}},
+		{"Test affected packages", []string{`"$RUNNER_TEMP/affected/packages.txt"`, `go test -count=1 `, `"${packages[@]}"`}},
+		{"Reject tolerated runtime launches", []string{`"$COPILOT_CLI_PATH.invoked"`}},
+	} {
+		position := slices.IndexFunc(steps, func(step ordinaryExecutionStep) bool { return step.Name == required.name })
+		if position <= previous {
+			return fmt.Errorf("%s must follow every preceding guarded step", required.name)
+		}
+		previous = position
+		step := steps[position]
+		if step.If != "" || step.ContinueOnError.Kind != 0 &&
+			(step.ContinueOnError.Tag != "!!bool" || !strings.EqualFold(step.ContinueOnError.Value, "false")) {
+			return fmt.Errorf("%s must be unconditional and must not tolerate failure", required.name)
+		}
+		shell, err := ordinaryShellArguments("Windows", workflowShell, jobShell, step.Shell)
+		if err != nil {
+			return fmt.Errorf("%s: %w", required.name, err)
+		}
+		if required.name == "Reject tolerated runtime launches" {
+			if err := checkOrdinaryRuntimeMarker(t, step.Run, shell); err != nil {
+				return fmt.Errorf("%s: %w", required.name, err)
+			}
+		}
+		for _, fragment := range required.run {
+			if !strings.Contains(step.Run, fragment) {
+				return fmt.Errorf("%s must run %s", required.name, fragment)
+			}
+		}
+	}
+	return nil
+}
+
+func TestAffectedOfflineValidationControls(t *testing.T) {
+	var steps []ordinaryExecutionStep
+	if err := yaml.Unmarshal([]byte(`
+- name: Install and prove rejecting runtime guard
+  run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"
+- name: Select affected packages
+  run: .github/scripts/go_affected_packages.py
+- name: Test affected packages
+  run: go test -count=1 "$RUNNER_TEMP/affected/packages.txt" "${packages[@]}"
+- name: Reject tolerated runtime launches
+  run: if [ -e "$COPILOT_CLI_PATH.invoked" ]; then exit 1; fi
+`), &steps); err != nil {
+		t.Fatal(err)
+	}
+	bash := yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "bash"}
+	if err := checkAffectedTestsOfflineValidation(t, steps, bash, yaml.Node{}); err != nil {
+		t.Fatal(err)
+	}
+	weakened := slices.Clone(steps)
+	weakened[3].Run = strings.Replace(weakened[3].Run, "exit 1", ":", 1)
+	if checkAffectedTestsOfflineValidation(t, weakened, bash, yaml.Node{}) == nil {
+		t.Fatal("accepted a runtime marker check that succeeds on invocation")
+	}
+	if checkAffectedTestsOfflineValidation(t, steps, yaml.Node{}, yaml.Node{}) == nil {
+		t.Fatal("accepted the implicit Windows shell")
+	}
+}
+
+func checkGoJobConditions(jobs []string, condition func(string) string, expected, skipped string) error {
+	for _, job := range jobs {
+		if condition(job) != expected {
+			return fmt.Errorf("%s must skip only %s", job, skipped)
+		}
+	}
+	return nil
+}
+
+func TestGoJobConditionControls(t *testing.T) {
+	conditions := map[string]string{"first": "expected", "second": "expected"}
+	lookup := func(job string) string { return conditions[job] }
+	if err := checkGoJobConditions([]string{"first", "second"}, lookup, "expected", "the inactive tier"); err != nil {
+		t.Fatal(err)
+	}
+	conditions["second"] = "wrong"
+	if checkGoJobConditions([]string{"first", "second"}, lookup, "expected", "the inactive tier") == nil {
+		t.Fatal("accepted an unexpected job condition")
+	}
+}
+
 // ordinarySelectedSteps lists the guarded steps each ordinary workflow must
 // retain; go-ci build jobs leave broad test execution to the shard workflows.
 func ordinarySelectedSteps(workflowName string) []string {
@@ -1100,6 +1194,7 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			source = normalizeWorkflowLineEndings(source)
 			if err := checkOrdinaryOfflineValidation(t, source, name, packages); err != nil {
 				t.Fatal(err)
 			}
