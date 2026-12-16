@@ -304,8 +304,8 @@ increases, duplicate/malformed entries, and stale values fail
 command only prints measurements; neither command authorizes growth.
 
 Run `make complexity` before pushing any Go change. It runs the same exact
-check as the first step of the `Lint` job, which also runs on every fast-tier
-PR push, without requiring golangci-lint, so a stale or grown baseline fails
+complexity check as each platform lint worker, including on fast-tier PR
+pushes, without requiring golangci-lint. A stale or grown baseline fails
 locally before CI.
 
 The separate Git base guard rejects baseline additions or increases even if
