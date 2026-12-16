@@ -18,7 +18,7 @@ func TestWriteProcessWorkspaceFiles_RejectsFIFOWithoutBlocking(t *testing.T) {
 	fifoPath := filepath.Join(ws, "blocked.pipe")
 	require.NoError(t, syscall.Mkfifo(fifoPath, 0o600))
 
-	err := writeProcessWorkspaceFiles(ws, map[string]string{"blocked.pipe": "payload"}, nil)
+	err := writeProcessWorkspaceFiles(context.Background(), ws, map[string]string{"blocked.pipe": "payload"}, nil)
 	require.ErrorContains(t, err, "is not a regular file")
 }
 
@@ -51,7 +51,7 @@ func TestWriteProcessWorkspaceFiles_PreservesExistingExecutableMode(t *testing.T
 	require.NoError(t, os.WriteFile(scriptPath, []byte("#!/bin/sh\necho old\n"), 0o755))
 	require.NoError(t, os.Chmod(scriptPath, 0o755))
 
-	require.NoError(t, writeProcessWorkspaceFiles(ws, map[string]string{"run.sh": "#!/bin/sh\necho new\n"}, nil))
+	require.NoError(t, writeProcessWorkspaceFiles(context.Background(), ws, map[string]string{"run.sh": "#!/bin/sh\necho new\n"}, nil))
 	info, err := os.Stat(scriptPath)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o755), info.Mode().Perm(), "replacing an existing executable file must preserve its mode")

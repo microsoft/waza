@@ -817,7 +817,10 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, &res, missingErr), missingErr
 	}
 
-	if err := writeProcessWorkspaceFiles(workspaceDir, res.WorkspaceFiles, res.WorkspaceFilesB64); err != nil {
+	if err := writeProcessWorkspaceFiles(turnCtx, workspaceDir, res.WorkspaceFiles, res.WorkspaceFilesB64); err != nil {
+		if turnCtx.Err() != nil {
+			p.killProcess()
+		}
 		wrapped := fmt.Errorf("writing process workspace files: %w", err)
 		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, &res, wrapped), wrapped
 	}
@@ -975,15 +978,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 		return p.buildFailedTurnResponse(req, activeGen, adapterSessionID, workspaceDir, modelID, start, res, err), err
 	}
 
-	var workspaceFiles map[string][]byte
-	var workspaceCaptureErr error
-	if !req.SkipWorkspaceCapture {
-		workspaceFiles, workspaceCaptureErr = captureWorkspaceFiles(workspaceDir, req.WorkspaceCapturePaths)
-	}
-	var judgeFiles *models.JudgeFileCapture
-	if req.CaptureJudgeFiles != nil && workspaceCaptureErr == nil {
-		judgeFiles = req.CaptureJudgeFiles(workspaceDir)
-	}
+	workspaceFiles, judgeFiles, workspaceCaptureErr := captureProcessTurnWorkspace(turnCtx, req, workspaceDir)
 
 	durationMs := res.DurationMs
 	if durationMs <= 0 {
@@ -1000,6 +995,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 		ToolCalls:                toolCalls,
 		ToolEvidenceUnavailable:  !res.hasEvents && !res.hasToolCalls,
 		SkillEvidenceUnavailable: !res.hasEvents && !res.hasSkillInvocations,
+		UsageEvidenceUnavailable: res.Usage == nil,
 		ErrorMsg:                 errorMsg,
 		Success:                  success,
 		ExecutionSucceeded:       success,
@@ -1027,6 +1023,29 @@ func (p *ProcessEngine) buildExecuteResponse(
 		return resp, err
 	}
 	return resp, nil
+}
+
+func captureProcessTurnWorkspace(
+	turnCtx context.Context,
+	req *ExecutionRequest,
+	workspaceDir string,
+) (map[string][]byte, *models.JudgeFileCapture, error) {
+	if turnCtx.Err() != nil {
+		return nil, nil, nil
+	}
+	var workspaceFiles map[string][]byte
+	var workspaceCaptureErr error
+	if !req.SkipWorkspaceCapture {
+		workspaceFiles, workspaceCaptureErr = captureWorkspaceFiles(workspaceDir, req.WorkspaceCapturePaths)
+	}
+	if turnCtx.Err() != nil {
+		return workspaceFiles, nil, workspaceCaptureErr
+	}
+	var judgeFiles *models.JudgeFileCapture
+	if req.CaptureJudgeFiles != nil && workspaceCaptureErr == nil {
+		judgeFiles = req.CaptureJudgeFiles(workspaceDir)
+	}
+	return workspaceFiles, judgeFiles, workspaceCaptureErr
 }
 
 func (p *ProcessEngine) resolveProcessSessionHandle(gen uint64, requestedHandle, priorAdapterID, reportedAdapterID string) (string, string) {
@@ -1637,9 +1656,12 @@ func planProcessWorkspaceWrites(utf8Files map[string]string, b64Files map[string
 	return planned, nil
 }
 
-func writeProcessWorkspaceFiles(workspaceDir string, utf8Files map[string]string, b64Files map[string]string) error {
+func writeProcessWorkspaceFiles(ctx context.Context, workspaceDir string, utf8Files map[string]string, b64Files map[string]string) error {
 	if len(utf8Files) == 0 && len(b64Files) == 0 {
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	planned, err := planProcessWorkspaceWrites(utf8Files, b64Files)
 	if err != nil {
@@ -1652,6 +1674,9 @@ func writeProcessWorkspaceFiles(workspaceDir string, utf8Files map[string]string
 	defer func() { _ = root.Close() }()
 
 	for _, item := range planned {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := writeProcessWorkspaceFile(root, item.clean, item.data); err != nil {
 			return err
 		}

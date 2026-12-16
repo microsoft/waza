@@ -207,6 +207,9 @@ type ExecutionResponse struct {
 	// SkillEvidenceUnavailable is true when the executor omitted skill observations
 	// altogether (distinguished from an observed empty skill trace). Runtime-only.
 	SkillEvidenceUnavailable bool `json:"-"`
+	// UsageEvidenceUnavailable is true when the executor omitted token/turn usage
+	// altogether so token-budget checks do not treat missing usage as zero. Runtime-only.
+	UsageEvidenceUnavailable bool `json:"-"`
 	ErrorMsg                 string
 	// ExecutionCause retains the in-process failure without changing artifacts.
 	ExecutionCause error `json:"-"`

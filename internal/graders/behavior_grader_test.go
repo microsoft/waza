@@ -161,6 +161,21 @@ func TestBehaviorGrader_MaxTokens(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, results.Passed)
 	})
+
+	t.Run("fail when usage evidence is unavailable", func(t *testing.T) {
+		g, err := NewBehaviorGrader("test", models.BehaviorGraderParameters{
+			MaxTokens: 500,
+		})
+		require.NoError(t, err)
+
+		results, err := g.Grade(context.Background(), &Context{
+			Session:                  &models.SessionDigest{},
+			UsageEvidenceUnavailable: true,
+		})
+		require.NoError(t, err)
+		require.False(t, results.Passed)
+		require.Contains(t, results.Feedback, "Token usage unavailable")
+	})
 }
 
 func TestBehaviorGrader_RequiredTools(t *testing.T) {

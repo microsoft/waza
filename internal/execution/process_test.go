@@ -1337,15 +1337,15 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	require.Error(t, err)
 	_, err = validateWorkspaceRelPath(".")
 	require.Error(t, err)
-	require.Error(t, writeProcessWorkspaceFiles(filepath.Join(t.TempDir(), "missing-root"), map[string]string{"a": "b"}, nil))
+	require.Error(t, writeProcessWorkspaceFiles(context.Background(), filepath.Join(t.TempDir(), "missing-root"), map[string]string{"a": "b"}, nil))
 	dirWS := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dirWS, "existing-dir"), 0o755))
-	require.ErrorContains(t, writeProcessWorkspaceFiles(dirWS, map[string]string{"existing-dir": "data"}, nil), "is not a regular file")
+	require.ErrorContains(t, writeProcessWorkspaceFiles(context.Background(), dirWS, map[string]string{"existing-dir": "data"}, nil), "is not a regular file")
 
 	// Colliding normalized workspace file paths (within one map or across utf8/base64 maps)
 	// are rejected before writing any files.
 	dupWS := t.TempDir()
-	require.ErrorContains(t, writeProcessWorkspaceFiles(dupWS, map[string]string{
+	require.ErrorContains(t, writeProcessWorkspaceFiles(context.Background(), dupWS, map[string]string{
 		"report.txt":   "a",
 		"./report.txt": "b",
 		"other.txt":    "c",
@@ -1353,14 +1353,14 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	_, statErr := os.Stat(filepath.Join(dupWS, "other.txt"))
 	require.True(t, os.IsNotExist(statErr), "collision must abort before writing any file")
 
-	require.ErrorContains(t, writeProcessWorkspaceFiles(dupWS,
+	require.ErrorContains(t, writeProcessWorkspaceFiles(context.Background(), dupWS,
 		map[string]string{"dir/out.bin": "utf8"},
 		map[string]string{"./dir//out.bin": base64.StdEncoding.EncodeToString([]byte("raw"))},
 	), "duplicate workspace file destination")
 
 	// Case-folded collisions (for Windows and case-insensitive macOS workspaces) are also rejected before writing any file.
 	caseWS := t.TempDir()
-	require.ErrorContains(t, writeProcessWorkspaceFiles(caseWS, map[string]string{
+	require.ErrorContains(t, writeProcessWorkspaceFiles(context.Background(), caseWS, map[string]string{
 		"Report.txt": "upper",
 		"report.txt": "lower",
 		"other.txt":  "side-effect",
@@ -1368,10 +1368,34 @@ func TestProcessEngine_CallbacksMalformedRPCAndHelpers(t *testing.T) {
 	_, statErr = os.Stat(filepath.Join(caseWS, "other.txt"))
 	require.True(t, os.IsNotExist(statErr), "case-folded collision must abort before writing any file")
 
-	require.ErrorContains(t, writeProcessWorkspaceFiles(caseWS,
+	require.ErrorContains(t, writeProcessWorkspaceFiles(context.Background(), caseWS,
 		map[string]string{"Dir/Out.bin": "utf8"},
 		map[string]string{"dir/out.bin": base64.StdEncoding.EncodeToString([]byte("raw"))},
 	), "duplicate workspace file destination")
+
+	// Canceled context stops workspace materialization and workspace/judge capture immediately.
+	cancelWS := t.TempDir()
+	canceledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	require.ErrorIs(t, writeProcessWorkspaceFiles(canceledCtx, cancelWS, map[string]string{
+		"a.txt": "1",
+		"b.txt": "2",
+	}, nil), context.Canceled)
+	entries, err := os.ReadDir(cancelWS)
+	require.NoError(t, err)
+	require.Empty(t, entries, "canceled materialization must not write remaining files")
+
+	judgeCalled := false
+	capturedFiles, capturedJudge, capErr := captureProcessTurnWorkspace(canceledCtx, &ExecutionRequest{
+		CaptureJudgeFiles: func(string) *models.JudgeFileCapture {
+			judgeCalled = true
+			return &models.JudgeFileCapture{}
+		},
+	}, cancelWS)
+	require.NoError(t, capErr)
+	require.Nil(t, capturedFiles)
+	require.Nil(t, capturedJudge)
+	require.False(t, judgeCalled, "canceled context must skip workspace and judge capture")
 	require.NotEmpty(t, bytes.TrimSpace([]byte("ok")))
 }
 

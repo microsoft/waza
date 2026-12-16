@@ -87,6 +87,7 @@ export interface SessionDigest {
   toolPolicyDenials?: { tool: string; kind: string; reason: string }[];
   totalTurns: number;
   toolCallCount: number;
+  toolEvidenceUnavailable?: boolean;
   tokensIn: number;
   tokensOut: number;
   tokensTotal: number;

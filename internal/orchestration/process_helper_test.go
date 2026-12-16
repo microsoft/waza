@@ -175,7 +175,11 @@ func TestProcessEvidenceContextHelperProcess(t *testing.T) {
 			if p.Message == "explicit-empty-events" {
 				_ = enc.Encode(map[string]any{
 					"jsonrpc": "2.0", "id": req.ID,
-					"result": map[string]any{"finalOutput": "done", "events": []map[string]any{}},
+					"result": map[string]any{
+						"finalOutput": "done",
+						"events":      []map[string]any{},
+						"usage":       map[string]any{"inputTokens": 10, "outputTokens": 5, "turns": 1},
+					},
 				})
 				continue
 			}
@@ -302,12 +306,13 @@ func TestProcessEngine_ToolEvidenceAvailabilityVsEmptyTrace(t *testing.T) {
 			{Identifier: "no_forbidden_tools", Kind: models.GraderKindToolCalls, Parameters: models.ToolCallsGraderParameters{ForbiddenTools: []string{"bash"}, MaxCalls: &zero}},
 			{Identifier: "allow_none", Kind: models.GraderKindToolConstraint, Parameters: models.ToolConstraintGraderParameters{AllowOnly: &emptyAllow}},
 			{Identifier: "behavior_tools", Kind: models.GraderKindBehavior, Parameters: models.BehaviorGraderParameters{ForbiddenTools: []string{"bash"}}},
+			{Identifier: "behavior_tokens", Kind: models.GraderKindBehavior, Parameters: models.BehaviorGraderParameters{MaxTokens: 100}},
 			{Identifier: "no_forbidden_skills", Kind: models.GraderKindSkillInvocation, Parameters: models.SkillInvocationGraderParameters{ForbiddenSkills: []string{"danger-skill"}}},
 		},
 	}
 	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir())), actor)
 
-	// 1) Output-only response omits events, toolCalls, and skillInvocations: output grader passes, tool & skill graders fail closed.
+	// 1) Output-only response omits events, toolCalls, skillInvocations, and usage: output grader passes, tool/skill/token graders fail closed.
 	outOnlyRun := runner.executeRun(t.Context(), &models.TestCase{
 		TestID:   "t-output-only",
 		Stimulus: models.TaskStimulus{Message: "output-only"},
@@ -315,11 +320,14 @@ func TestProcessEngine_ToolEvidenceAvailabilityVsEmptyTrace(t *testing.T) {
 	require.Equal(t, models.StatusFailed, outOnlyRun.Status)
 	require.True(t, outOnlyRun.ToolEvidenceUnavailable)
 	require.True(t, outOnlyRun.SkillEvidenceUnavailable)
+	require.True(t, outOnlyRun.UsageEvidenceUnavailable)
 	require.True(t, outOnlyRun.Validations["output_text"].Passed, "output-only graders must still pass")
 	for _, name := range []string{"no_forbidden_tools", "allow_none", "behavior_tools"} {
 		require.False(t, outOnlyRun.Validations[name].Passed, "grader %s must fail closed when tool evidence is unavailable", name)
 		require.Contains(t, outOnlyRun.Validations[name].Feedback, "tool evidence unavailable")
 	}
+	require.False(t, outOnlyRun.Validations["behavior_tokens"].Passed)
+	require.Contains(t, outOnlyRun.Validations["behavior_tokens"].Feedback, "Token usage unavailable")
 	require.False(t, outOnlyRun.Validations["no_forbidden_skills"].Passed)
 	require.Contains(t, outOnlyRun.Validations["no_forbidden_skills"].Feedback, "skill evidence unavailable")
 
@@ -345,7 +353,7 @@ func TestProcessEngine_ToolEvidenceAvailabilityVsEmptyTrace(t *testing.T) {
 	require.True(t, emptySkillsRun.Validations["no_forbidden_skills"].Passed)
 	require.False(t, emptySkillsRun.Validations["no_forbidden_tools"].Passed)
 
-	// 4) Explicitly empty events: [] proves observed zero tools and zero skills: all graders pass.
+	// 4) Explicitly empty events: [] with reported usage proves observed zero tools/skills and measured tokens: all graders pass.
 	emptyEvRun := runner.executeRun(t.Context(), &models.TestCase{
 		TestID:   "t-explicit-empty-events",
 		Stimulus: models.TaskStimulus{Message: "explicit-empty-events"},
@@ -353,7 +361,8 @@ func TestProcessEngine_ToolEvidenceAvailabilityVsEmptyTrace(t *testing.T) {
 	require.Equal(t, models.StatusPassed, emptyEvRun.Status, "err=%s", emptyEvRun.ErrorMsg)
 	require.False(t, emptyEvRun.ToolEvidenceUnavailable)
 	require.False(t, emptyEvRun.SkillEvidenceUnavailable)
-	for _, name := range []string{"output_text", "no_forbidden_tools", "allow_none", "behavior_tools", "no_forbidden_skills"} {
+	require.False(t, emptyEvRun.UsageEvidenceUnavailable)
+	for _, name := range []string{"output_text", "no_forbidden_tools", "allow_none", "behavior_tools", "behavior_tokens", "no_forbidden_skills"} {
 		require.True(t, emptyEvRun.Validations[name].Passed, "grader=%s feedback=%s", name, emptyEvRun.Validations[name].Feedback)
 	}
 }

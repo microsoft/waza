@@ -334,6 +334,57 @@ func TestOutcomeToDetailMapsStatsTranscriptAndDigest(t *testing.T) {
 	}
 }
 
+func TestOutcomeToDetail_PropagatesToolEvidenceUnavailable(t *testing.T) {
+	outcome := &models.EvaluationOutcome{
+		BenchName: "process-tool-availability",
+		TestOutcomes: []models.TestOutcome{
+			{
+				DisplayName: "output-only",
+				Status:      models.StatusFailed,
+				Runs: []models.RunResult{{
+					RunNumber:               1,
+					ToolEvidenceUnavailable: true,
+					SessionDigest:           models.SessionDigest{ToolCallCount: 0},
+				}},
+			},
+			{
+				DisplayName: "observed-empty",
+				Status:      models.StatusPassed,
+				Runs: []models.RunResult{{
+					RunNumber:               1,
+					ToolEvidenceUnavailable: false,
+					SessionDigest:           models.SessionDigest{ToolCallCount: 0},
+				}},
+			},
+		},
+	}
+
+	detail := outcomeToDetail(outcome)
+	if len(detail.Tasks) != 2 {
+		t.Fatalf("expected 2 tasks, got %d", len(detail.Tasks))
+	}
+	if detail.Tasks[0].SessionDigest == nil || !detail.Tasks[0].SessionDigest.ToolEvidenceUnavailable {
+		t.Fatalf("expected output-only task to report toolEvidenceUnavailable=true, got %+v", detail.Tasks[0].SessionDigest)
+	}
+	if detail.Tasks[1].SessionDigest == nil || detail.Tasks[1].SessionDigest.ToolEvidenceUnavailable {
+		t.Fatalf("expected observed-empty task to report toolEvidenceUnavailable=false, got %+v", detail.Tasks[1].SessionDigest)
+	}
+	raw0, err := json.Marshal(detail.Tasks[0].SessionDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw0), `"toolEvidenceUnavailable":true`) {
+		t.Fatalf("expected toolEvidenceUnavailable in JSON, got %s", raw0)
+	}
+	raw1, err := json.Marshal(detail.Tasks[1].SessionDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw1), `"toolEvidenceUnavailable"`) {
+		t.Fatalf("expected toolEvidenceUnavailable omitted when false, got %s", raw1)
+	}
+}
+
 func TestOutcomeToDetailFallsBackToTranscriptPrompt(t *testing.T) {
 	outcome := &models.EvaluationOutcome{
 		RunID:     "legacy-run",

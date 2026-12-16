@@ -1716,6 +1716,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			}
 			run.ToolEvidenceUnavailable = resp.ToolEvidenceUnavailable
 			run.SkillEvidenceUnavailable = resp.SkillEvidenceUnavailable
+			run.UsageEvidenceUnavailable = resp.UsageEvidenceUnavailable
 			if run.HostLifecycle == nil {
 				run.HostLifecycle = buildHostLifecycle(copilotevents.ToSDK(resp.Events))
 			}
@@ -2102,6 +2103,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		ToolEvents:               buildToolEvents(sdkEvents),
 		ToolEvidenceUnavailable:  resp.ToolEvidenceUnavailable,
 		SkillEvidenceUnavailable: resp.SkillEvidenceUnavailable,
+		UsageEvidenceUnavailable: resp.UsageEvidenceUnavailable,
 		HostLifecycle:            buildHostLifecycle(sdkEvents),
 		CommandInvocations:       commandInvocations,
 	}
@@ -3065,6 +3067,7 @@ func mergeCompletedTurnResponse(resp, turn *execution.ExecutionResponse) {
 	resp.ToolEvidenceUnavailable = resp.ToolEvidenceUnavailable || turn.ToolEvidenceUnavailable
 	resp.SkillInvocations = append(resp.SkillInvocations, turn.SkillInvocations...)
 	resp.SkillEvidenceUnavailable = resp.SkillEvidenceUnavailable || turn.SkillEvidenceUnavailable
+	resp.UsageEvidenceUnavailable = resp.UsageEvidenceUnavailable || turn.UsageEvidenceUnavailable
 	resp.DurationMs += turn.DurationMs
 	resp.FinalOutput = turn.FinalOutput
 	execution.MergeResponseUsage(resp, turn)
@@ -3395,6 +3398,7 @@ func (r *EvalRunner) buildGraderContext(tc *models.TestCase, resp *execution.Exe
 		ToolEvents:               buildToolEvents(sdkEvents),
 		ToolEvidenceUnavailable:  resp.ToolEvidenceUnavailable,
 		SkillEvidenceUnavailable: resp.SkillEvidenceUnavailable,
+		UsageEvidenceUnavailable: resp.UsageEvidenceUnavailable,
 		HostLifecycle:            buildHostLifecycle(sdkEvents),
 		CommandInvocations:       resp.CommandInvocations,
 		UserInputRequests:        resp.UserInputRequests,

@@ -378,7 +378,7 @@ func outcomeToDetail(o *models.EvaluationOutcome) *RunDetail {
 				tr.PartialGraderResults = append(tr.PartialGraderResults, graderResultResponse(run.PartialValidations[name]))
 			}
 			tr.Transcript = mapTranscriptEvents(run.Transcript)
-			tr.SessionDigest = mapSessionDigest(&run.SessionDigest)
+			tr.SessionDigest = mapRunSessionDigest(run)
 			if run.Responder != nil {
 				outcome := run.Responder.Outcome
 				switch outcome {
@@ -592,6 +592,14 @@ func mapTranscriptEvents(events []models.TranscriptEvent) []TranscriptEventRespo
 		resp = append(resp, r)
 	}
 	return resp
+}
+
+func mapRunSessionDigest(run models.RunResult) *SessionDigestResponse {
+	res := mapSessionDigest(&run.SessionDigest)
+	if res != nil {
+		res.ToolEvidenceUnavailable = run.ToolEvidenceUnavailable
+	}
+	return res
 }
 
 func mapSessionDigest(d *models.SessionDigest) *SessionDigestResponse {

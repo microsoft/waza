@@ -69,6 +69,10 @@ type Context struct {
 	// altogether rather than reporting an observed empty skill trace.
 	SkillEvidenceUnavailable bool
 
+	// UsageEvidenceUnavailable is true when the executor omitted token/turn usage
+	// altogether rather than reporting measured token counts.
+	UsageEvidenceUnavailable bool
+
 	// HostLifecycle holds model-turn and host shell evidence; nil means unavailable.
 	HostLifecycle *models.HostLifecycle
 

@@ -48,7 +48,7 @@ export default function SessionDigestCard({
         <StatItem
           icon={Wrench}
           label="Tool Calls"
-          value={digest.toolCallCount}
+          value={digest.toolEvidenceUnavailable ? "Unavailable" : digest.toolCallCount}
         />
         <StatItem
           icon={ArrowDownToLine}

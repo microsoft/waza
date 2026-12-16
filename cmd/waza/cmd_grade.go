@@ -555,6 +555,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 		ToolEvents:               run.ToolEvents,
 		ToolEvidenceUnavailable:  run.ToolEvidenceUnavailable,
 		SkillEvidenceUnavailable: run.SkillEvidenceUnavailable,
+		UsageEvidenceUnavailable: run.UsageEvidenceUnavailable,
 		HostLifecycle:            run.HostLifecycle,
 		CommandInvocations:       run.CommandInvocations,
 		UserInputRequests:        models.UserInputRecordsOf(run.UserInputRequests),

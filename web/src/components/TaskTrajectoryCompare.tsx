@@ -9,13 +9,16 @@ import {
   ArrowUpFromLine,
 } from "lucide-react";
 
-function DigestDelta({ label, a, b, icon: Icon }: {
+function DigestDelta({ label, a, b, aUnavailable, bUnavailable, icon: Icon }: {
   label: string;
   a: number;
   b: number;
+  aUnavailable?: boolean;
+  bUnavailable?: boolean;
   icon: React.ComponentType<{ className?: string }>;
 }) {
-  const diff = b - a;
+  const canCompare = !aUnavailable && !bUnavailable;
+  const diff = canCompare ? b - a : 0;
   const color = diff === 0 ? "text-zinc-400" : diff > 0 ? "text-red-400" : "text-green-400";
   const arrow = diff > 0 ? "↑" : diff < 0 ? "↓" : "";
 
@@ -25,10 +28,10 @@ function DigestDelta({ label, a, b, icon: Icon }: {
       <div className="min-w-0">
         <p className="text-xs text-zinc-500">{label}</p>
         <div className="flex items-baseline gap-2">
-          <span className="text-sm font-medium text-zinc-200">{formatNumber(a)}</span>
+          <span className="text-sm font-medium text-zinc-200">{aUnavailable ? "Unavailable" : formatNumber(a)}</span>
           <span className="text-zinc-600">→</span>
-          <span className="text-sm font-medium text-zinc-200">{formatNumber(b)}</span>
-          {diff !== 0 && (
+          <span className="text-sm font-medium text-zinc-200">{bUnavailable ? "Unavailable" : formatNumber(b)}</span>
+          {canCompare && diff !== 0 && (
             <span className={`text-xs font-medium ${color}`}>
               {arrow}{formatNumber(Math.abs(diff))}
             </span>
@@ -47,7 +50,14 @@ function DigestComparison({ a, b }: { a: SessionDigest; b: SessionDigest }) {
       </h4>
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
         <DigestDelta label="Turns" a={a.totalTurns} b={b.totalTurns} icon={MessageSquare} />
-        <DigestDelta label="Tool Calls" a={a.toolCallCount} b={b.toolCallCount} icon={Wrench} />
+        <DigestDelta
+          label="Tool Calls"
+          a={a.toolCallCount}
+          b={b.toolCallCount}
+          aUnavailable={a.toolEvidenceUnavailable}
+          bUnavailable={b.toolEvidenceUnavailable}
+          icon={Wrench}
+        />
         <DigestDelta label="Tokens In" a={a.tokensIn} b={b.tokensIn} icon={ArrowDownToLine} />
         <DigestDelta label="Tokens Out" a={a.tokensOut} b={b.tokensOut} icon={ArrowUpFromLine} />
         <DigestDelta label="Tokens Total" a={a.tokensTotal} b={b.tokensTotal} icon={Sigma} />

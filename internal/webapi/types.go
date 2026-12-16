@@ -138,15 +138,16 @@ type TranscriptEventResponse struct {
 
 // SessionDigestResponse is the API representation of a session digest.
 type SessionDigestResponse struct {
-	ToolPolicyMode    string                    `json:"toolPolicyMode,omitempty"`
-	ToolPolicyDenials []models.ToolPolicyDenial `json:"toolPolicyDenials,omitempty"`
-	TotalTurns        int                       `json:"totalTurns"`
-	ToolCallCount     int                       `json:"toolCallCount"`
-	TokensIn          int                       `json:"tokensIn"`
-	TokensOut         int                       `json:"tokensOut"`
-	TokensTotal       int                       `json:"tokensTotal"`
-	ToolsUsed         []string                  `json:"toolsUsed"`
-	Errors            []string                  `json:"errors"`
+	ToolPolicyMode          string                    `json:"toolPolicyMode,omitempty"`
+	ToolPolicyDenials       []models.ToolPolicyDenial `json:"toolPolicyDenials,omitempty"`
+	TotalTurns              int                       `json:"totalTurns"`
+	ToolCallCount           int                       `json:"toolCallCount"`
+	ToolEvidenceUnavailable bool                      `json:"toolEvidenceUnavailable,omitempty"`
+	TokensIn                int                       `json:"tokensIn"`
+	TokensOut               int                       `json:"tokensOut"`
+	TokensTotal             int                       `json:"tokensTotal"`
+	ToolsUsed               []string                  `json:"toolsUsed"`
+	Errors                  []string                  `json:"errors"`
 }
 
 // ResponderInfoResponse is the API representation of a responder-driven run summary.
