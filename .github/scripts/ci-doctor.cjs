@@ -488,10 +488,12 @@ function fingerprint(value) {
 // another changed line, shard or head is recognized as a recurrence. Test and
 // subtest names are retained so unrelated failures stay distinct.
 function failureClass(workflowPath, stepName, failureKey) {
-  const mask = value => String(value)
-    .replace(/\S*\.(?:go|[cm]?[jt]sx?|py|ya?ml|json|sh|md)\b\S*/g,
-      token => /^(?:Test|Benchmark|Fuzz|Example)\w*\//.test(token) ? token : '<file>')
-    .replace(/\d+/g, 'N');
+  const goTest = /^(?:Test|Benchmark|Fuzz|Example)\w*(?:\/\S*)?$/;
+  const sourceFile = /\.(?:go|[cm]?[jt]sx?|py|ya?ml|json|sh|md)\b/;
+  const mask = value => String(value).split(/(\s+)/).map(token => {
+    if (goTest.test(token)) return token;
+    return sourceFile.test(token) ? '<file>' : token.replace(/\d+/g, 'N');
+  }).join('');
   return fingerprint(JSON.stringify({ workflow: workflowPath, step: mask(stepName), failure: mask(failureKey) }));
 }
 

@@ -1437,6 +1437,8 @@ test('recurring failure classes require a prevention check and label each recurr
   assert.notEqual(failureClass(workflowPath, 'Tests', '--- FAIL: TestParseSkillName/valid_SKILL.md'),
     failureClass(workflowPath, 'Tests', '--- FAIL: TestDiscover/finds_trigger_tests.yaml'),
     'subtest names containing file extensions are not masked');
+  assert.notEqual(failureClass(workflowPath, 'Tests', '--- FAIL: TestParse/item1'),
+    failureClass(workflowPath, 'Tests', '--- FAIL: TestParse/item2'), 'digits in test names are retained');
   assert.equal(failureClass(workflowPath, 'Tests', 'value_test.go:9: TestX failed'),
     failureClass(workflowPath, 'Tests', 'other_test.go:41: TestX failed'));
 });
