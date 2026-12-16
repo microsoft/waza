@@ -351,8 +351,9 @@ updated from 2026-11-14 to 2026-12-14. Counts are approximate because each
 comment was classified from its text.
 
 Checks marked "lint" run through `make lint`. Rules marked "review rule" live in
-`.github/scripts/review_rules_test.go`, `review_script_rules_test.go` and
-`review_api_rules_test.go` and run with `go test ./.github/scripts`. Their
+`.github/scripts/review_rules_test.go`,
+`.github/scripts/review_script_rules_test.go` and
+`.github/scripts/review_api_rules_test.go`, and run with `go test ./.github/scripts`. Their
 allowlists are shrink-only and key script findings by file and source line: a
 fixed entry fails until it is removed, and a new finding fails even in an
 allowlisted file.
@@ -361,7 +362,7 @@ allowlisted file.
 |---|---|---|---|
 | Swallowed error | 19 | #1316, #1278, #1271 | lint: `nilerr`. The existing deliberate skips carry `//nolint:nilerr` with a reason. |
 | Context, cancellation and lifecycle ordering | 25 | #1278, #1180, #1171 | lint: `bodyclose` covers unclosed HTTP bodies. `contextcheck` and `noctx` have 33 and 19 existing findings that need context plumbing, so they are not enabled yet. |
-| Truncated or unbounded input reported as complete | 15 | #1334, #1331, #1291 | review rule: every Go `bufio.Scanner` consumes `Err()` in its own function after its last scanning loop, with no earlier return and none after a failed `Scan()` without a check. Script GitHub list calls, including raw routes ending in a collection, must not be called directly: pass the uncalled method or route to `github.paginate`, since Octokit rejects a callback that makes the call itself. Unbounded `io.ReadAll` has 32 existing calls and is not yet banned. |
+| Truncated or unbounded input reported as complete | 15 | #1334, #1331, #1291 | review rule: every Go `bufio.Scanner` consumes `Err()` in its own function after its last scanning loop, with no earlier return and none after a failed `Scan()` without a check. Script GitHub list calls, including raw routes ending in a collection, must not be called directly: pass the uncalled method or route to `github.paginate`, since Octokit rejects a callback that makes the call itself. Unbounded `io.ReadAll` still has existing production calls and is not yet banned. |
 | Credential redaction gap | 10 | #1331, #1307, #1180 | review rule: a source that redacts `gh[pousr]_` tokens must also redact `github_pat_`. Both Go redactors now do. |
 | Case-sensitive identity | 5 | #1334, #1008, #997 | review rule: script SHA validators (regex literals, `RegExp` constructors and pattern strings, not comments) accept only lowercase hex, so inputs must be lowercased first. Script repository full-name comparisons, strict or loose, must be case-insensitive, except against a lowercase literal or a once-declared, unshadowed lowercase constant, since GitHub returns canonical names. |
 | Fixed-date fixtures and wall-clock reads | 3 | #1332, #1022 | review rule: scripts read the clock (`Date.now()`, `new Date`, `Date()`) only as the default of a `now` parameter, including a destructured `{ now = ... }`, or for `toISOString()` stamps. |
