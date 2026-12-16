@@ -92,12 +92,25 @@ func TestSetupWorkspaceResources_RootWorkspaceRejectsEscapes(t *testing.T) {
 	sep := string(os.PathSeparator)
 	// If traversal were accepted, Join would collapse each input back into
 	// test-owned storage rather than writing at the filesystem root.
-	for _, path := range []string{".." + sep + relOwned, "a" + sep + ".." + sep + ".." + sep + relOwned} {
+	inputs := []string{".." + sep + relOwned, "a" + sep + ".." + sep + ".." + sep + relOwned}
+	if runtime.GOOS == "windows" {
+		inputs = append(inputs, sep+".."+sep+relOwned, sep+relOwned)
+	}
+	for _, path := range inputs {
 		err := setupWorkspaceResources(root, []ResourceFile{{Path: path, Content: []byte("x")}})
 		require.Error(t, err, path)
 		assert.Contains(t, err.Error(), "escapes workspace", path)
 	}
 	assert.NoFileExists(t, filepath.Join(owned, "outside.txt"))
+}
+
+func TestSetupWorkspaceResources_NonRootWorkspaceKeepsRootedPaths(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("rooted relative paths exist only on Windows")
+	}
+	workspace := t.TempDir()
+	require.NoError(t, setupWorkspaceResources(workspace, []ResourceFile{{Path: `\..\nested\f.txt`, Content: []byte("x")}}))
+	assert.FileExists(t, filepath.Join(workspace, "nested", "f.txt"))
 }
 
 func TestSetupWorkspaceResources_RejectsVolumeQualifiedPath(t *testing.T) {

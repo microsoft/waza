@@ -14,6 +14,8 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 	if baseWorkspace == "" {
 		return fmt.Errorf("workspace is not set")
 	}
+	// Only a filesystem or volume root keeps a trailing separator after Clean.
+	rootWorkspace := strings.HasSuffix(baseWorkspace, string(os.PathSeparator))
 
 	// This cache is confined to one synchronous staging call. No reference
 	// escapes, and no caller or resource write can mutate it.
@@ -31,8 +33,10 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 		}
 
 		// A root workspace absorbs leading ".." during Join, so reject
-		// parent traversal before joining.
-		if climbsParent(relPath) {
+		// parent traversal before joining. On Windows, Clean also absorbs ".."
+		// under a leading separator (`\..\x` becomes `\x`), so a root
+		// workspace rejects rooted paths too.
+		if climbsParent(relPath) || (rootWorkspace && os.IsPathSeparator(relPath[0])) {
 			return fmt.Errorf("resource path %q escapes workspace", res.Path)
 		}
 
