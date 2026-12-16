@@ -74,6 +74,13 @@ class DocsOnlyClassifierTest(unittest.TestCase):
     def append(self, name, text):
         return lambda: self.write(name, FILES[name] + text)
 
+    def prose_edit_made_executable(self):
+        # Without core.filemode=false, commit()'s `git add -A` restores the working-tree mode on Unix.
+        self.append(EVIDENCE, "\nProse.\n")()
+        self.git("config", "core.filemode", "false")
+        self.git("add", EVIDENCE)
+        self.git("update-index", "--chmod=+x", EVIDENCE)
+
     def test_prose_edits_to_allowlisted_paths_are_docs_only(self):
         self.assertEqual(self.classify(self.merge(self.append(EVIDENCE, "- **missing**: unavailable.\n> Quoted prose.\n"))),
                          ("docs-only", [EVIDENCE]))
@@ -111,11 +118,14 @@ class DocsOnlyClassifierTest(unittest.TestCase):
         changes = {
             "delete": lambda: os.remove(os.path.join(self.root, *EVIDENCE.split("/"))),
             "rename": lambda: self.git("mv", EVIDENCE, "docs/EVIDENCE.md"),
-            "executable": lambda: self.git("update-index", "--chmod=+x", EVIDENCE),
+            "executable": self.prose_edit_made_executable,
         }
         for name, change in changes.items():
             with self.subTest(change=name):
-                self.assertEqual(self.classify(self.merge(change))[0], "full")
+                tested = self.merge(change)
+                self.assertNotEqual(self.git("diff", "--raw", f"{tested}^1", tested), "")
+                self.assertEqual(self.classify(tested)[0], "full")
+        self.assertTrue(self.git("ls-tree", "pr", EVIDENCE).startswith("100755 "))
         self.advance_base(lambda: self.git("rm", "-q", EVIDENCE))
         self.assertEqual(self.classify(self.merge(lambda: self.write(EVIDENCE, FILES[EVIDENCE])))[0], "full")
 
