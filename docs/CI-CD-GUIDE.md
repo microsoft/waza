@@ -113,7 +113,7 @@ The tier is chosen from the event payload and recorded in the source-bound plan:
 | Event | Tier | Runs |
 |---|---|---|
 | `pull_request` without the `ci:full-suite` label | fast | `Lint`, Linux/Windows build and support checks, affected-package tests on both platforms, and the selected non-Go families |
-| `pull_request` with `ci:full-suite` | full | Everything above plus the native, remaining and Windows shards, exhaustive selection and coverage verification |
+| `pull_request` with `ci:full-suite` | full | `Lint`, Linux/Windows build and support checks, the native, remaining and Windows shards with exhaustive selection and coverage verification, and the selected non-Go families (affected-package tests do not run) |
 | push, dispatch | full | `Lint`, both builds, and the native, remaining and Windows shards with coverage verification; Go CI's plan-selected family callers and completeness receipts are pull-request only |
 
 Only the full tier reports the required names `ubuntu-latest`,
@@ -145,10 +145,13 @@ builds still gate them. `.github/` sources do not widen selection because Lint
 runs those tests in every tier. An under-selection cannot merge untested code:
 it surfaces as a failure in the admitted head's full run.
 
-The fast tier tolerates a base that advanced after its plan was recorded, both
-in admission and in metadata-only carry-forward, where the full tier rejects it
-as stale. This is harmless because fast names never satisfy required contexts.
-Source binding of the tested merge commit still applies to both tiers.
+Both tiers accept forward lag between the payload base and the base GitHub
+merged, and a retarget must test its new base exactly. The fast tier also
+tolerates a live base that advanced past the tested merge, both in admission
+and in metadata-only carry-forward; the full tier requires the live base to be
+the payload base or the tested base. This is harmless because fast names never
+satisfy required contexts. Source binding of the tested merge commit still
+applies to both tiers.
 
 ### Dependency updates (Dependabot)
 
