@@ -386,7 +386,10 @@ function unresolvedKnownFlakeRules(failedJobs, verifiedReferences = null) {
       const signatureSeen = containsToken(job.log, test) && containsToken(job.log, packageName);
       const symptomsSeen = symptoms.every(token => containsToken(job.log, token));
       const referenceMissing = verifiedReferences !== null && !verifiedReferences[rule.id];
-      const reportable = (rule.reportableSymptoms ?? []).some(token => containsToken(job.log, token));
+      // A reportable symptom counts only alongside the test failure in the same failed step.
+      const stepLog = failedStepLog(job);
+      const reportable = containsToken(stepLog, test) &&
+        (rule.reportableSymptoms ?? []).some(token => containsToken(stepLog, token));
       if (signatureSeen && !(reportable && !symptomsSeen) && (!symptomsSeen || referenceMissing) &&
           !unresolved.includes(rule.id)) {
         unresolved.push(rule.id);

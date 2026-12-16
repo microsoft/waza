@@ -1866,10 +1866,14 @@ test('pre-review: flake completeness, candidate binding, redaction and diff evid
     const stallLog = [test, packageName,
       `creator ${operation} contender did not report the contended mutation gate before the package deadline: context deadline exceeded`,
     ].join('\n');
-    assert.deepEqual(unresolvedKnownFlakeRules([windowsJob({ log: stallLog })], {}), [],
+    assert.deepEqual(unresolvedKnownFlakeRules([stepScoped(windowsJob({ log: stallLog }))], {}), [],
       `${id}: an event-driven gate stall stays eligible for regression reporting`);
-    assert.deepEqual(unresolvedKnownFlakeRules([windowsJob({ log: [test, packageName, 'gate timeout'].join('\n') })], {}),
+    assert.deepEqual(unresolvedKnownFlakeRules([stepScoped(windowsJob({ log: [test, packageName, 'gate timeout'].join('\n') }))], {}),
       [id], `${id}: an unrecognized symptom remains an unresolved near-miss`);
+    const crossStep = stepScoped(windowsJob({ log: [test, packageName, 'gate timeout', stallLog.split('\n')[2]].join('\n') }));
+    crossStep.failed_steps = [{ ...crossStep.failed_steps[0], log_lines: { first: 1, last: 3 } }];
+    assert.deepEqual(unresolvedKnownFlakeRules([crossStep], {}), [id],
+      `${id}: a stall message outside the failed step cannot clear an unresolved failure`);
   }
 });
 
