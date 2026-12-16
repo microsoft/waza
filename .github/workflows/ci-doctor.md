@@ -312,7 +312,8 @@ preflight from authoritative APIs, independently:
   recorded for an admitted, publishable source even when the rest is summary-only;
 - revalidates every exact package/test/OS/signature and every proposed changed
   line, then computes the regression fingerprint itself; and
-- prepares a batch of at most one comment plus eight regression effects and
+- prepares a batch of at most one comment, eight regression effects and one
+  effect per fixed infrastructure rule, and
   performs only trusted `issues.createComment`, `issues.create` or fixed-label
   `issues.addLabels` calls.
 

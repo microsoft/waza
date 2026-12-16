@@ -1518,7 +1518,7 @@ test('infrastructure failure classes are recorded without a changed line', async
   assert.deepEqual(classifyInfraFailures([proxyJob, buildxJob], [lint(10)]).map(match => [match.id, match.jobId]),
     [['go-module-proxy-stream', 601], ['docker-buildx-setup', 602], ['lint-timeout', 603]]);
   assert.deepEqual(classifyInfraFailures([{ ...proxyJob, failed_steps: [{ ...proxyJob.failed_steps[0], log_lines: { first: 3, last: 3 } }] }],
-    [lint(4)]), [], 'out-of-step proxy lines and a superseded Lint cancellation are not infrastructure classes');
+    [lint(9.5)]), [], 'out-of-step proxy lines and a superseded Lint cancellation are not infrastructure classes');
 
   const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-finalize-infra-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -1567,6 +1567,15 @@ test('infrastructure failure classes are recorded without a changed line', async
 
   fs.writeFileSync(fixture.evidencePath, JSON.stringify(admittedEvidence({ infra_failures: [{ ...failure, id: 'toString' }] })));
   assert.equal((await finalize()).result.action, 'summary', 'only trusted rule IDs are recorded');
+
+  const writes = [];
+  const executor = { rest: { issues: { create: async request => writes.push(request) } } };
+  const bounded = Array.from({ length: MAX_REGRESSION_ISSUES + 4 }, (_, index) =>
+    ({ type: 'create_issue', repo: repository, title: `Effect ${index}`, body: 'verified' }));
+  await executeApprovedEffects(executor, { approvedItems: bounded }, bounded);
+  assert.equal(writes.length, MAX_REGRESSION_ISSUES + 4, 'every infrastructure rule fits beside a full batch');
+  const overflow = [...bounded, bounded[0]];
+  await assert.rejects(executeApprovedEffects(executor, { approvedItems: overflow }, overflow), /explicit bound/);
 });
 
 test('trusted executor labels only with the fixed prevention label', async () => {

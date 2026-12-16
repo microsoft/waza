@@ -78,6 +78,8 @@ const INFRA_RULES = Object.freeze({
 const GO_PROXY_STREAM_ERROR = /proxy\.golang\.org\S*: stream error: stream ID \d+; INTERNAL_ERROR/;
 const BUILDX_SETUP_STEP = 'Set up Docker Buildx';
 const LINT_TIMEOUT_MINUTES = 10;
+// One known-flake or race comment, the regression issues and one effect per infrastructure rule.
+const MAX_EFFECT_ITEMS = MAX_REGRESSION_ISSUES + 1 + Object.keys(INFRA_RULES).length;
 
 const SOURCE_ROUTES = Object.freeze({
   '.github/workflows/go-ci.yml': {
@@ -418,7 +420,7 @@ function classifyInfraFailures(failedJobs, cancelledJobs = []) {
   for (const job of cancelledJobs) {
     const minutes = (Date.parse(job.completed_at) - Date.parse(job.started_at)) / 60000;
     const lintStep = (job.steps ?? []).find(step => step.conclusion === 'cancelled' && /golangci-lint/.test(step.name));
-    if (/^Lint\b/.test(String(job.name)) && lintStep && minutes >= LINT_TIMEOUT_MINUTES - 1) {
+    if (/^Lint\b/.test(String(job.name)) && lintStep && minutes >= LINT_TIMEOUT_MINUTES - 0.25) {
       add('lint-timeout', job, lintStep.name);
     }
   }
@@ -1908,7 +1910,6 @@ async function finalizeEffects(
           deduplicated = true;
           continue;
         }
-        if (approvedItems.length > MAX_REGRESSION_ISSUES) break;
         const open = matching.find(issue => issue.open);
         const related = matching.filter(issue => issue !== open).map(issue => issue.number);
         if (!open) {
@@ -1967,7 +1968,7 @@ async function executeApprovedEffects(github, decision, suppliedItems, { beforeW
       decision.approvedItems.length === items.length &&
       JSON.stringify(decision.approvedItems) === JSON.stringify(items),
   'effect items differ from the trusted approval decision');
-  requireCondition(items.length >= 1 && items.length <= MAX_REGRESSION_ISSUES + 1,
+  requireCondition(items.length >= 1 && items.length <= MAX_EFFECT_ITEMS,
     'trusted output item count exceeds the explicit bound');
   for (const item of items) {
     requireCondition(item?.repo === REPOSITORY, 'trusted output repository is invalid');
@@ -2052,7 +2053,7 @@ async function applyEffects(
   if (!['comment', 'issue', 'effects'].includes(decision.action)) return decision;
   const { items } = readJsonFile(approvedOutputPath);
   requireCondition(Array.isArray(items) &&
-      items.length >= 1 && items.length <= MAX_REGRESSION_ISSUES + 1,
+      items.length >= 1 && items.length <= MAX_EFFECT_ITEMS,
   'trusted output validation produced an invalid item count');
   const evidence = readJsonFile(evidencePath);
   const beforeWrite = evidence.source?.event !== 'pull_request'
