@@ -741,55 +741,72 @@ func lifecycleSleepViolations(name string, src []byte) ([]string, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	timeName := ""
-	for _, spec := range file.Imports {
-		if spec.Path.Value == `"time"` {
-			timeName = "time"
-			if spec.Name != nil {
-				timeName = spec.Name.Name
+	timeName := importName(file, "time")
+	callbacks := lifecycleCallbacks(file)
+	var violations []string
+	for _, callback := range callbacks {
+		ast.Inspect(callback.Body, func(node ast.Node) bool {
+			if call, ok := node.(*ast.CallExpr); ok && timeName != "" && isPackageCall(call, timeName, "Sleep") {
+				violations = append(violations, fmt.Sprintf("%s:%d", name, fileSet.Position(call.Pos()).Line))
 			}
-		}
+			return true
+		})
 	}
+	return violations, len(callbacks), nil
+}
+
+func importName(file *ast.File, importPath string) string {
+	for _, spec := range file.Imports {
+		if spec.Path.Value != `"`+importPath+`"` {
+			continue
+		}
+		if spec.Name != nil {
+			return spec.Name.Name
+		}
+		return path.Base(importPath)
+	}
+	return ""
+}
+
+func isPackageCall(call *ast.CallExpr, pkg, function string) bool {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != function {
+		return false
+	}
+	ident, ok := selector.X.(*ast.Ident)
+	return ok && ident.Name == pkg
+}
+
+// lifecycleCallbacks finds function literals assigned to a dispatch or
+// lifecycleAppended field or passed to trackLifecycle.
+func lifecycleCallbacks(file *ast.File) []*ast.FuncLit {
 	var callbacks []*ast.FuncLit
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch node := node.(type) {
 		case *ast.AssignStmt:
 			for i, target := range node.Lhs {
 				field, ok := target.(*ast.SelectorExpr)
-				if !ok || (field.Sel.Name != "dispatch" && field.Sel.Name != "lifecycleAppended") || i >= len(node.Rhs) {
-					continue
-				}
-				if callback, ok := node.Rhs[i].(*ast.FuncLit); ok {
-					callbacks = append(callbacks, callback)
+				if ok && i < len(node.Rhs) && (field.Sel.Name == "dispatch" || field.Sel.Name == "lifecycleAppended") {
+					callbacks = appendFuncLit(callbacks, node.Rhs[i])
 				}
 			}
 		case *ast.CallExpr:
 			if function, ok := node.Fun.(*ast.Ident); ok && function.Name == "trackLifecycle" {
 				for _, argument := range node.Args {
-					if callback, ok := argument.(*ast.FuncLit); ok {
-						callbacks = append(callbacks, callback)
-					}
+					callbacks = appendFuncLit(callbacks, argument)
 				}
 			}
 		}
 		return true
 	})
-	var violations []string
-	for _, callback := range callbacks {
-		ast.Inspect(callback.Body, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Sleep" {
-				if pkg, ok := selector.X.(*ast.Ident); ok && timeName != "" && pkg.Name == timeName {
-					violations = append(violations, fmt.Sprintf("%s:%d", name, fileSet.Position(call.Pos()).Line))
-				}
-			}
-			return true
-		})
+	return callbacks
+}
+
+func appendFuncLit(callbacks []*ast.FuncLit, expr ast.Expr) []*ast.FuncLit {
+	if callback, ok := expr.(*ast.FuncLit); ok {
+		return append(callbacks, callback)
 	}
-	return violations, len(callbacks), nil
+	return callbacks
 }
 
 func TestReviewRuleLifecycleTestsWaitOnEvents(t *testing.T) {
