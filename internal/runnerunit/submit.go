@@ -283,6 +283,7 @@ func (s *Service) Submit(ctx context.Context, data []byte, backend artifactmanif
 		interval = executionlifecycle.DefaultHeartbeatInterval
 	}
 	recorder := newLifecycleRecorder(ctx, journal)
+	recorder.appended = s.lifecycleAppended
 	// Tracking observes the budgeted context, so the journal records the
 	// effective deadline and budget stops; it ends before the meter releases it.
 	attemptCtx, finishBudget := startBudget(ctx, input)

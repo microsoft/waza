@@ -499,6 +499,7 @@ allowlisted file.
 | Fixed-date fixtures and wall-clock reads | 3 | #1332, #1022 | review rule: scripts read the clock (`Date.now()`, `new Date`, `Date()`) only as the default of a `now` parameter, including a destructured `{ now = ... }`, or for `toISOString()` stamps. |
 | gh-aw permissions, trigger or timeout | 23 | #1336, #1331, #1330 | review rule: gh-aw sources declare `strict: true`, `timeout-minutes` and `permissions`. Existing `TestWorkflowSafetyDeclarations` covers hand-written workflows. |
 | `errors.Is`/`As`, function complexity, unused code, misspelling | 11 | #1154, #1086, #1333, #999 | lint: already enforced by `misspell`, `errorlint`, the gocyclo ratchet and `unused`. |
+| Fixed sleeps standing in for lifecycle events | 1 CI flake | runs 49692208777, 49603326573 | review rule: runner-unit `dispatch`, `lifecycleAppended` and `trackLifecycle` callbacks never call `time.Sleep`; they wait on a committed event through `Service.lifecycleAppended`. Simulated engine work stays in engine methods. |
 | Identity or dedup key collision | 15 | #1334, #1331, #1271 | Not mechanized: the right key is domain semantics. Add a near-duplicate fixture with the fix. |
 | Docs, version or fixture drift | 97 | #1331, #1337, #1300 | Not mechanized generically: covered by contract tests, `test:examples` and release metadata checks. |
 | Fail-open evidence, stale remote snapshots, source binding | 78 | #1334, #1332, #1331 | Not mechanized: requires per-validator negative controls; see [Regression evidence](../AGENTS.md#regression-evidence-and-required-checks). |

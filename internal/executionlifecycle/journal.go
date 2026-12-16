@@ -162,6 +162,19 @@ func (j *Journal) Append(ctx context.Context, event Event) error {
 	}
 }
 
+// Events reports how many events the journal has committed.
+func (j *Journal) Events() int {
+	if j == nil {
+		return 0
+	}
+	j.serial.Lock()
+	defer j.serial.Unlock()
+	if j.cursor == nil {
+		return 0
+	}
+	return int(j.cursor.Revision) + 1
+}
+
 func (j *Journal) fail(err error) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()

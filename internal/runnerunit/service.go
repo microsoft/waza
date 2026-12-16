@@ -14,6 +14,7 @@ import (
 	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/executionbudget"
+	"github.com/microsoft/waza/internal/executionlifecycle"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/runnercontract"
@@ -239,6 +240,10 @@ type Service struct {
 	// dispatch replaces admitted execution in tests whose fake runtimes cannot
 	// pass concrete-engine admission.
 	dispatch func(context.Context, Report, *admitted) Report
+	// lifecycleAppended observes each event the journal actually committed,
+	// so tests wait on recorded events instead of elapsed time. It runs on
+	// the recorder's drain goroutine and must return promptly.
+	lifecycleAppended func(executionlifecycle.Event)
 }
 
 func NewService(factory EngineFactory) *Service {

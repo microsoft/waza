@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,6 +61,27 @@ func lineageAttempt(t *testing.T, backend artifactmanifest.Backend, result Submi
 	return executionledger.LineageAttempt{}
 }
 
+// observeHeartbeat returns a wait that blocks until the service's journal has
+// committed a heartbeat. Timer granularity makes any fixed sleep insufficient,
+// notably on Windows.
+func observeHeartbeat(t *testing.T, service *Service) func() {
+	t.Helper()
+	heartbeat := make(chan struct{})
+	var observed sync.Once
+	service.lifecycleAppended = func(event executionlifecycle.Event) {
+		if event.Event == executionlifecycle.Heartbeat {
+			observed.Do(func() { close(heartbeat) })
+		}
+	}
+	return func() {
+		select {
+		case <-heartbeat:
+		case <-time.After(10 * time.Second):
+			t.Error("no heartbeat was committed before execution")
+		}
+	}
+}
+
 func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 	previous := runtimeShutdownBound
 	runtimeShutdownBound = 20 * time.Millisecond
@@ -80,7 +102,7 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 	}{
 		{name: "completed", state: "succeeded", cancellation: "none"},
 		{name: "caller cancellation", mode: "canceled", cancel: true, state: "cancelled", cancellation: "acknowledged", reason: "caller", retry: true, partial: true}, //nolint:misspell // wire value
-		{name: "deadline", mode: "timeout", timeoutMS: 30, state: "timed_out", cancellation: "acknowledged", reason: "deadline", retry: true, partial: true, deadline: true},
+		{name: "deadline", mode: "timeout", timeoutMS: 250, state: "timed_out", cancellation: "acknowledged", reason: "deadline", retry: true, partial: true, deadline: true},
 		// The shutdown bound surfaces as a timeout terminal before the
 		// execution deadline; the journal keeps only the forced stop.
 		{name: "forced without request", hang: true, state: "timed_out", cancellation: "forced", retry: true, partial: true},
@@ -98,9 +120,9 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 			defer cancel()
 			service := NewService(nil)
 			service.heartbeat = 2 * time.Millisecond
+			awaitHeartbeat := observeHeartbeat(t, service)
 			service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
-				// Let at least one heartbeat land before execution.
-				time.Sleep(10 * time.Millisecond)
+				awaitHeartbeat()
 				report.Mode = "mock"
 				base := &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: tc.mode}
 				var engine execution.AgentEngine = base
@@ -152,7 +174,6 @@ func TestLifecycleJournalFailureKeepsOutcome(t *testing.T) {
 	want := Report{Status: "completed", Calls: 1, Diagnostics: []runnercontract.Diagnostic{}}
 	recorder := newLifecycleRecorder(ctx, journal)
 	got := trackLifecycle(ctx, recorder, time.Millisecond, func(context.Context) Report {
-		time.Sleep(5 * time.Millisecond)
 		return want
 	})
 	finishLifecycle(recorder, runnerterminal.Success)

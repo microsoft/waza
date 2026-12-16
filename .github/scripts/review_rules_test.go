@@ -730,3 +730,113 @@ func TestReviewRuleAgenticWorkflowFrontmatterControls(t *testing.T) {
 		}
 	}
 }
+
+// lifecycleSleepViolations reports fixed sleeps inside runner dispatch,
+// lifecycle observer and trackLifecycle callbacks. Heartbeat timing varies
+// with timer granularity, so these tests must wait on committed lifecycle
+// events; simulated engine work belongs in engine methods.
+func lifecycleSleepViolations(name string, src []byte) ([]string, int, error) {
+	fileSet := token.NewFileSet()
+	file, err := parser.ParseFile(fileSet, name, src, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	timeName := ""
+	for _, spec := range file.Imports {
+		if spec.Path.Value == `"time"` {
+			timeName = "time"
+			if spec.Name != nil {
+				timeName = spec.Name.Name
+			}
+		}
+	}
+	var callbacks []*ast.FuncLit
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.AssignStmt:
+			for i, target := range node.Lhs {
+				field, ok := target.(*ast.SelectorExpr)
+				if !ok || (field.Sel.Name != "dispatch" && field.Sel.Name != "lifecycleAppended") || i >= len(node.Rhs) {
+					continue
+				}
+				if callback, ok := node.Rhs[i].(*ast.FuncLit); ok {
+					callbacks = append(callbacks, callback)
+				}
+			}
+		case *ast.CallExpr:
+			if function, ok := node.Fun.(*ast.Ident); ok && function.Name == "trackLifecycle" {
+				for _, argument := range node.Args {
+					if callback, ok := argument.(*ast.FuncLit); ok {
+						callbacks = append(callbacks, callback)
+					}
+				}
+			}
+		}
+		return true
+	})
+	var violations []string
+	for _, callback := range callbacks {
+		ast.Inspect(callback.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Sleep" {
+				if pkg, ok := selector.X.(*ast.Ident); ok && timeName != "" && pkg.Name == timeName {
+					violations = append(violations, fmt.Sprintf("%s:%d", name, fileSet.Position(call.Pos()).Line))
+				}
+			}
+			return true
+		})
+	}
+	return violations, len(callbacks), nil
+}
+
+func TestReviewRuleLifecycleTestsWaitOnEvents(t *testing.T) {
+	listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", "internal/runnerunit/*_test.go").Output()
+	if err != nil {
+		t.Fatalf("list runner unit tests: %v", err)
+	}
+	callbacks := 0
+	for name := range strings.SplitSeq(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
+		if name == "" {
+			continue
+		}
+		source, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		violations, inspected, err := lifecycleSleepViolations(name, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		callbacks += inspected
+		for _, violation := range violations {
+			t.Errorf("%s: lifecycle test callback sleeps; wait on a committed lifecycle event (Service.lifecycleAppended) instead", violation)
+		}
+	}
+	if callbacks == 0 {
+		t.Fatal("no runner dispatch or trackLifecycle callbacks found; the rule inspected nothing")
+	}
+}
+
+func TestReviewRuleLifecycleTestsWaitOnEventsControls(t *testing.T) {
+	for src, want := range map[string]int{
+		"package p\nimport \"time\"\nfunc f(s *S) { s.dispatch = func() { time.Sleep(1) } }":                  1,
+		"package p\nimport clock \"time\"\nfunc f(s *S) { s.dispatch = func() { clock.Sleep(1) } }":           1,
+		"package p\nimport \"time\"\nfunc f() { trackLifecycle(c, r, 1, func() { if x { time.Sleep(1) } }) }": 1,
+		"package p\nimport \"time\"\nfunc f(s *S) { s.lifecycleAppended = func() { time.Sleep(1) } }":         1,
+		"package p\nimport \"time\"\nfunc f(s *S) { s.dispatch = func() { <-time.After(1) } }":                0,
+		"package p\nimport \"time\"\nfunc f(s *S) { s.other = func() { time.Sleep(1) } }":                     0,
+		"package p\nimport \"time\"\nfunc (e *E) Shutdown() { time.Sleep(1) }":                                0,
+		"package p\nfunc f(s *S) { s.dispatch = func() { other.Sleep(1) } }":                                  0,
+	} {
+		violations, _, err := lifecycleSleepViolations("control.go", []byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(violations) != want {
+			t.Errorf("%q: got %v, want %d violations", src, violations, want)
+		}
+	}
+}

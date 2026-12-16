@@ -239,10 +239,16 @@ func forcedWithoutRequest(t *testing.T) *Observed {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if journal.Events() != 0 {
+		t.Fatalf("a fresh journal reported %d committed events", journal.Events())
+	}
 	for _, event := range []Event{started(time.Second, at(time.Minute)), {Event: Forced, At: epoch}} {
 		if err := journal.Append(ctx, event); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if journal.Events() != 2 {
+		t.Fatalf("journal reported %d committed events, want 2", journal.Events())
 	}
 	observed, err := Read(ctx, store, scope, nil)
 	if err != nil {

@@ -21,6 +21,9 @@ var runtimeShutdownBound = 5 * time.Second
 type lifecycleRecorder struct {
 	journal *executionlifecycle.Journal
 	ctx     context.Context
+	// appended, when set, observes events the journal committed; it is set
+	// before the first record and must return promptly.
+	appended func(executionlifecycle.Event)
 
 	mu      sync.Mutex
 	queue   []executionlifecycle.Event
@@ -64,8 +67,21 @@ func (r *lifecycleRecorder) drain() {
 		event := r.queue[0]
 		r.queue = r.queue[1:]
 		r.mu.Unlock()
+		r.append(event)
+	}
+}
+
+func (r *lifecycleRecorder) append(event executionlifecycle.Event) {
+	if r.appended == nil {
 		// Failures are retained by journal.Err and end later appends.
 		_ = r.journal.Append(r.ctx, event)
+		return
+	}
+	// Append also returns nil for a heartbeat skipped near capacity, so only
+	// an advanced journal proves the event was committed.
+	before := r.journal.Events()
+	if r.journal.Append(r.ctx, event) == nil && r.journal.Events() > before {
+		r.appended(event)
 	}
 }
 
