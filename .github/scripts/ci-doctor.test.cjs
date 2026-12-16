@@ -1874,6 +1874,12 @@ test('pre-review: flake completeness, candidate binding, redaction and diff evid
     crossStep.failed_steps = [{ ...crossStep.failed_steps[0], log_lines: { first: 1, last: 3 } }];
     assert.deepEqual(unresolvedKnownFlakeRules([crossStep], {}), [id],
       `${id}: a stall message outside the failed step cannot clear an unresolved failure`);
+    const twoFailedSteps = { ...crossStep, failed_steps: [
+      { ...crossStep.failed_steps[0], log_lines: { first: 1, last: 3 } },
+      { ...crossStep.failed_steps[0], number: 4, log_lines: { first: 4, last: 4 } },
+    ] };
+    assert.deepEqual(unresolvedKnownFlakeRules([twoFailedSteps], {}), [id],
+      `${id}: a stall in another failed step cannot clear an unresolved failure`);
   }
 });
 

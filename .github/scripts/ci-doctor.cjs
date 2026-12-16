@@ -353,6 +353,10 @@ function failedStepLog(job) {
   }).join('\n');
 }
 
+function failedStepLogs(job) {
+  return (job?.failed_steps ?? []).map(step => failedStepLog({ ...job, failed_steps: [step] }));
+}
+
 function classifyKnownFlakesFromReferences(failedJobs, verifiedReferences) {
   const matches = [];
   for (const rule of KNOWN_FLAKE_RULES) {
@@ -386,10 +390,10 @@ function unresolvedKnownFlakeRules(failedJobs, verifiedReferences = null) {
       const signatureSeen = containsToken(job.log, test) && containsToken(job.log, packageName);
       const symptomsSeen = symptoms.every(token => containsToken(job.log, token));
       const referenceMissing = verifiedReferences !== null && !verifiedReferences[rule.id];
-      // A reportable symptom counts only alongside the test failure in the same failed step.
-      const stepLog = failedStepLog(job);
-      const reportable = containsToken(stepLog, test) &&
-        (rule.reportableSymptoms ?? []).some(token => containsToken(stepLog, token));
+      // Exempt only when every failed step reporting this test also carries a reportable symptom.
+      const stepLogs = failedStepLogs(job).filter(stepLog => containsToken(stepLog, test));
+      const reportable = stepLogs.length > 0 && stepLogs.every(stepLog =>
+        (rule.reportableSymptoms ?? []).some(token => containsToken(stepLog, token)));
       if (signatureSeen && !(reportable && !symptomsSeen) && (!symptomsSeen || referenceMissing) &&
           !unresolved.includes(rule.id)) {
         unresolved.push(rule.id);
