@@ -485,11 +485,11 @@ func AICreditsFromNanoAIU(nanoAIU float64) float64 {
 	return nanoAIU / NanoAIUPerCredit
 }
 
-// IsZero returns true if no usage data has been recorded.
+// IsZero returns true if no usage data or unavailability sentinel has been recorded.
 func (u *UsageStats) IsZero() bool {
 	return u.InputTokens == 0 && u.OutputTokens == 0 &&
 		u.CacheReadTokens == 0 && u.CacheWriteTokens == 0 &&
-		u.PremiumRequests == 0 && u.Turns == 0 && u.AICredits == nil
+		u.PremiumRequests == 0 && u.Turns == 0 && u.AICredits == nil && !u.TokensUnavailable
 }
 
 // ModelUsage holds per-model token and request usage.

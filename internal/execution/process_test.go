@@ -1663,6 +1663,67 @@ func TestDecodeProcessUserInputParams_StrictKeysAndNulls(t *testing.T) {
 	}
 }
 
+type scriptedUsageExecutor struct {
+	responses []*ExecutionResponse
+	idx       int
+}
+
+func (s *scriptedUsageExecutor) Execute(context.Context, *ExecutionRequest) (*ExecutionResponse, error) {
+	resp := s.responses[s.idx]
+	s.idx++
+	return resp, nil
+}
+
+func TestUsageScopeAndMerge_RetainUnavailableWhenFirstTurnOmitsUsage(t *testing.T) {
+	// Named session: turn 1 omits usage (nil + UsageEvidenceUnavailable), turn 2 reports tokens.
+	ctx, scope := NewUsageScope(context.Background())
+	execNamed := &scriptedUsageExecutor{responses: []*ExecutionResponse{
+		{SessionID: "proc-1:s1", Success: true, UsageEvidenceUnavailable: true},
+		{SessionID: "proc-1:s1", Success: true, Usage: &models.UsageStats{InputTokens: 15, OutputTokens: 5, Provider: models.UsageProviderCustom}},
+	}}
+	r1, err := ExecuteRecorded(ctx, execNamed, &ExecutionRequest{Message: "t1"})
+	require.NoError(t, err)
+	r2, err := ExecuteRecorded(ctx, execNamed, &ExecutionRequest{Message: "t2", SessionID: "proc-1:s1"})
+	require.NoError(t, err)
+
+	MergeResponseUsage(r1, r2)
+	require.NotNil(t, r1.Usage)
+	require.True(t, r1.Usage.TokensUnavailable)
+	require.Equal(t, 0, r1.Usage.InputTokens)
+	require.Equal(t, 0, r1.Usage.OutputTokens)
+
+	scopeUsage := models.AggregateUsageStats([]*models.UsageStats{scope.Snapshot().Sessions[0].Usage})
+	require.NotNil(t, scopeUsage)
+	require.True(t, scopeUsage.TokensUnavailable)
+	require.Equal(t, 0, scopeUsage.InputTokens)
+	require.Equal(t, 0, scopeUsage.OutputTokens)
+
+	// Anonymous executions: first omits usage, second reports tokens.
+	ctxAnon, scopeAnon := NewUsageScope(context.Background())
+	execAnon := &scriptedUsageExecutor{responses: []*ExecutionResponse{
+		{Success: true, UsageEvidenceUnavailable: true},
+		{Success: true, Usage: &models.UsageStats{InputTokens: 20, OutputTokens: 8, Provider: models.UsageProviderCustom}},
+	}}
+	a1, err := ExecuteRecorded(ctxAnon, execAnon, &ExecutionRequest{Message: "a1"})
+	require.NoError(t, err)
+	a2, err := ExecuteRecorded(ctxAnon, execAnon, &ExecutionRequest{Message: "a2"})
+	require.NoError(t, err)
+
+	MergeResponseUsage(a1, a2)
+	require.NotNil(t, a1.Usage)
+	require.True(t, a1.Usage.TokensUnavailable)
+	require.Equal(t, 0, a1.Usage.InputTokens)
+
+	var anonStats []*models.UsageStats
+	for _, s := range scopeAnon.Snapshot().Sessions {
+		anonStats = append(anonStats, s.Usage)
+	}
+	anonAgg := models.AggregateUsageStats(anonStats)
+	require.NotNil(t, anonAgg)
+	require.True(t, anonAgg.TokensUnavailable)
+	require.Equal(t, 0, anonAgg.InputTokens)
+}
+
 func TestProcessEngine_KillTerminatesOwnedProcessTree(t *testing.T) {
 	eng := newHelperProcessEngine(nil, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
