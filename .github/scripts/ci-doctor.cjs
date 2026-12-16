@@ -484,10 +484,13 @@ function fingerprint(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 20);
 }
 
-// A failure class masks digits and path-like tokens, so the same failure on
-// another changed line, shard or head is recognized as a recurrence.
+// A failure class masks digits and source-file tokens, so the same failure on
+// another changed line, shard or head is recognized as a recurrence. Test and
+// subtest names are retained so unrelated failures stay distinct.
 function failureClass(workflowPath, stepName, failureKey) {
-  const mask = value => String(value).replace(/\S*[\\/]\S*/g, '<path>').replace(/\d+/g, 'N');
+  const mask = value => String(value)
+    .replace(/\S*\.(?:go|[cm]?[jt]sx?|py|ya?ml|json|sh|md)\b\S*/g, '<file>')
+    .replace(/\d+/g, 'N');
   return fingerprint(JSON.stringify({ workflow: workflowPath, step: mask(stepName), failure: mask(failureKey) }));
 }
 
@@ -1727,13 +1730,23 @@ async function finalizeEffects(
             ...(prior.length > 0 ? { labels: [PREVENTION_LABEL] } : {}),
           });
           existingBodies.push(report.body);
-        } else if (decision.action === 'skip' && exact && !exact.labels.includes(PREVENTION_LABEL)) {
+        } else if (decision.action === 'skip' && exact) {
+          const preventionMarker = `ci-doctor:v3:prevention:${validated.fingerprint}`;
+          const commented = (await listComments(github, exact.number))
+            .some(comment => String(comment.body ?? '').includes(preventionMarker));
+          const labeled = exact.labels.includes(PREVENTION_LABEL);
+          if (commented && labeled) {
+            deduplicated = true;
+            continue;
+          }
           const related = prior.filter(issue => issue !== exact).map(issue => issue.number);
           approvedItems.push({
             type: 'label_prevention',
             repo: REPOSITORY,
             item_number: exact.number,
-            body: withWorkflowAttribution(preventionCommentBody(evidence, validated, prior.length + 1, related), context),
+            ...(commented ? {} : {
+              body: withWorkflowAttribution(preventionCommentBody(evidence, validated, prior.length + 1, related), context),
+            }),
           });
         } else if (decision.action !== 'skip') {
           return summarize({ action: decision.action, reason: decision.reason });
@@ -1796,17 +1809,20 @@ async function executeApprovedEffects(github, decision, suppliedItems, { beforeW
       requireCondition(Number.isSafeInteger(Number(item.item_number)) && Number(item.item_number) > 0,
         'trusted prevention target is invalid');
       await beforeWrite(item);
+      // Comment before labeling: the label alone never proves the section was published.
+      if (item.body !== undefined) {
+        await github.rest.issues.createComment({
+          owner: 'microsoft',
+          repo: 'waza',
+          issue_number: Number(item.item_number),
+          body: item.body,
+        });
+      }
       await github.rest.issues.addLabels({
         owner: 'microsoft',
         repo: 'waza',
         issue_number: Number(item.item_number),
         labels: [PREVENTION_LABEL],
-      });
-      await github.rest.issues.createComment({
-        owner: 'microsoft',
-        repo: 'waza',
-        issue_number: Number(item.item_number),
-        body: item.body,
       });
       continue;
     }

@@ -1367,9 +1367,13 @@ test('recurring failure classes require a prevention check and label each recurr
     }],
   });
   let issues = [];
+  let comments = [];
+  const listComments = async () => { throw new Error('paginate should own listing'); };
   const github = {
-    paginate: async () => issues.map(issue => ({ title: '[ci-doctor] Earlier regression', labels: [], ...issue })),
-    rest: { issues: { listForRepo: async () => { throw new Error('paginate should own listing'); } } },
+    paginate: async method => method === listComments
+      ? comments
+      : issues.map(issue => ({ title: '[ci-doctor] Earlier regression', labels: [], ...issue })),
+    rest: { issues: { listComments, listForRepo: async () => { throw new Error('paginate should own listing'); } } },
   };
   const finalize = async () => {
     const result = await finalizeEffects(github, automaticContext, null, { ...fixture, workflowSha });
@@ -1402,6 +1406,17 @@ test('recurring failure classes require a prevention check and label each recurr
   assert.match(exactRecurrence.output[0].body, /Recurred in \[run 49169003316\]/);
   assert.match(exactRecurrence.output[0].body, /CI-Doctor-Key: `ci-doctor:v3:prevention:[0-9a-f]{20}`/);
 
+  const preventionComment = { body: exactRecurrence.output[0].body };
+  issues = [{ number: 88, body: `${otherRun}\n\n${keyLine}`, labels: [{ name: PREVENTION_LABEL }] }];
+  const labelOnly = await finalize();
+  assert.equal(labelOnly.output[0].type, 'label_prevention', 'a label without the comment is reconciled');
+  assert.match(labelOnly.output[0].body, /^## Prevention check\n/);
+  comments = [preventionComment];
+  issues = [{ number: 88, body: `${otherRun}\n\n${keyLine}` }];
+  const commentOnly = await finalize();
+  assert.equal(commentOnly.output[0].type, 'label_prevention', 'a comment without the label is reconciled');
+  assert.equal(commentOnly.output[0].body, undefined, 'the published comment is not repeated');
+
   for (const replay of [
     { number: 88, body: `${otherRun}\n\n${keyLine}`, labels: [{ name: PREVENTION_LABEL }] },
     { number: 89, body: `- Source: [run ${evidence.source.runId}](x)\n\n${keyLine}` },
@@ -1416,6 +1431,9 @@ test('recurring failure classes require a prevention check and label each recurr
     failureClass(workflowPath, 'Shard 2', 'other/b.go:12 failed 4 times'));
   assert.notEqual(failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 failed 3 times'),
     failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 passed 3 times'));
+  assert.notEqual(failureClass(workflowPath, 'Tests', '--- FAIL: TestParseConfig/invalid_yaml'),
+    failureClass(workflowPath, 'Tests', '--- FAIL: TestDeleteWorkspace/symlink_escape'),
+    'subtest names are not masked as paths');
 });
 
 test('trusted executor labels only with the fixed prevention label', async () => {
@@ -1433,10 +1451,14 @@ test('trusted executor labels only with the fixed prevention label', async () =>
   const labeled = { type: 'create_issue', repo: repository, title: 'Recurring', body: 'verified', labels: [PREVENTION_LABEL] };
   await executeApprovedEffects(github, { approvedItems: [prevention, labeled] }, [prevention, labeled]);
   assert.deepEqual(calls.map(([kind, request]) => [kind, request.issue_number, request.labels]), [
-    ['label', 88, [PREVENTION_LABEL]],
     ['comment', 88, undefined],
+    ['label', 88, [PREVENTION_LABEL]],
     ['issue', undefined, [PREVENTION_LABEL]],
   ]);
+  const labelOnly = { type: 'label_prevention', repo: repository, item_number: 88 };
+  await executeApprovedEffects(github, { approvedItems: [labelOnly] }, labelOnly);
+  assert.deepEqual(calls.slice(3).map(([kind]) => kind), ['label']);
+  calls.length = 3;
   for (const invalid of [
     { ...labeled, labels: ['go:yes'] },
     { ...labeled, labels: [PREVENTION_LABEL, 'go:yes'] },
