@@ -51,7 +51,10 @@ func startContendedCreatorMutation(ctx context.Context, t *testing.T, ledger *ex
 	case err := <-mutated:
 		t.Fatalf("creator mutation escaped blocked publication gate: %v", err)
 	case <-ctx.Done():
-		t.Fatalf("creator %s contender never reached the blocked mutation gate: %v", operation, ctx.Err())
+		// Distinct from the retired polling signature that CI Doctor classifies
+		// as the known #1295 flake, so a genuine stall stays reportable.
+		t.Fatalf("creator %s contender did not report the contended mutation gate before the package deadline: %v",
+			operation, ctx.Err())
 	}
 	return mutated
 }

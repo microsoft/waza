@@ -755,6 +755,9 @@ test('near-miss known flakes never route to #1295', () => {
     ['near test path', { ...base, log: base.log.replace('/dispatch', '/dispatching') }],
     ['missing package', { ...base, log: base.log.replace('FAIL github.com/microsoft/waza/internal/executioncheckpoint', '') }],
     ['missing gate evidence', { ...base, log: base.log.replace('creator Distinct contender never reached the blocked mutation gate', 'gate timeout') }],
+    // The event-driven wait's stall message must stay reportable, not absorbed by the retired polling signature.
+    ['event-driven gate stall', { ...base, log: base.log.replace('creator Distinct contender never reached the blocked mutation gate',
+      'creator Distinct contender did not report the contended mutation gate before the package deadline: context deadline exceeded') }],
     ['near reference evidence', { ...base, referenceOverride: { ...references,
       comments: { ...references.comments, 'issuecomment-7680559768':
         'internal/executioncheckpoint TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch on Linux' } } }],
