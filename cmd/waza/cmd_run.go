@@ -490,7 +490,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	for _, sp := range specPaths {
 		isolatedSpecs = append(isolatedSpecs, sp.evalSpecPath)
 	}
-	if err := admitIsolationSpecs(isolatedSpecs); err != nil {
+	if err := admitIsolationSpecs(cmd, isolatedSpecs); err != nil {
 		return err
 	}
 
@@ -3036,7 +3036,7 @@ func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfi
 		skillDirs = append(skillDirs, ds.Dir)
 		evalPaths = append(evalPaths, ds.EvalPath)
 	}
-	if err := admitIsolationSpecs(evalPaths); err != nil {
+	if err := admitIsolationSpecs(cmd, evalPaths); err != nil {
 		return err
 	}
 

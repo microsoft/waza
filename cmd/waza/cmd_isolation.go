@@ -392,12 +392,16 @@ func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath str
 // admitIsolationSpecs checks every selected eval spec against the admitted
 // isolation before the first one runs, then writes the pending report. It is
 // a no-op without an isolation request.
-func admitIsolationSpecs(specPaths []string) error {
+func admitIsolationSpecs(cmd *cobra.Command, specPaths []string) error {
 	if admittedIsolation == nil {
 		return nil
 	}
+	executorOverride, err := runCommandEngineOverride(cmd)
+	if err != nil {
+		return err
+	}
 	for _, path := range specPaths {
-		spec, err := models.LoadEvalSpec(path)
+		spec, err := models.LoadEvalSpecWithExecutorOverride(path, executorOverride)
 		if err != nil {
 			return fmt.Errorf("failed to load spec: %w", err)
 		}

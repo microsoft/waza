@@ -396,6 +396,12 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"finalOutput": "done",
 			"events":      []map[string]any{},
 		},
+		"write-fifo": map[string]any{
+			"sessionId":      "conv-fifo-1",
+			"finalOutput":    "attempted fifo write",
+			"workspaceFiles": map[string]string{"blocked.pipe": "payload"},
+			"usage":          map[string]any{"inputTokens": 7, "outputTokens": 2, "turns": 1},
+		},
 		"colliding-tool-ids": map[string]any{
 			"finalOutput": "no collision",
 			"events": []map[string]any{

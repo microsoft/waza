@@ -382,6 +382,21 @@ tasks:
 	require.NoError(t, json.Unmarshal(rawProc, &outcomeProc))
 	require.Equal(t, "process", outcomeProc.Setup.EngineType)
 
+	// 2b) Same --engine process override succeeds with an admitted isolation request
+	// (admitIsolationSpecs must honor the effective executor override).
+	resetRunGlobals()
+	isoReq := filepath.Join(dir, "isolation-request.json")
+	isoReport := filepath.Join(dir, "isolation-report.json")
+	outProcIso := filepath.Join(dir, "out-proc-iso.json")
+	require.NoError(t, os.WriteFile(isoReq, []byte(`{"kind":"waza.execution-isolation-request","schema_version":"1.0","dimensions":{}}`), 0o600))
+	cmd2Iso := newRootCommand()
+	cmd2Iso.SetArgs([]string{"run", mockWithProcSpec, "--engine", "process", "--isolation-request", isoReq, "--isolation-report", isoReport, "--output", outProcIso})
+	cmd2Iso.SetOut(io.Discard)
+	cmd2Iso.SetErr(io.Discard)
+	require.NoError(t, cmd2Iso.Execute())
+	_, statErr := os.Stat(isoReport)
+	require.NoError(t, statErr, "admitted isolation report must be written")
+
 	// 3) Mock YAML without config.process overridden to --engine process fails clearly.
 	resetRunGlobals()
 	plainMockSpec := filepath.Join(dir, "plain-mock.yaml")

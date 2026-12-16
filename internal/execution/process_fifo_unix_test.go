@@ -3,10 +3,12 @@
 package execution
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -18,6 +20,29 @@ func TestWriteProcessWorkspaceFiles_RejectsFIFOWithoutBlocking(t *testing.T) {
 
 	err := writeProcessWorkspaceFiles(ws, map[string]string{"blocked.pipe": "payload"}, nil)
 	require.ErrorContains(t, err, "is not a regular file")
+}
+
+func TestProcessEngine_ExecuteRejectsFIFOWorkspaceFileWithoutHanging(t *testing.T) {
+	ws := t.TempDir()
+	fifoPath := filepath.Join(ws, "blocked.pipe")
+	require.NoError(t, syscall.Mkfifo(fifoPath, 0o600))
+
+	eng := newHelperProcessEngine(nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, eng.Initialize(ctx))
+	defer func() { _ = eng.Shutdown(context.Background()) }()
+
+	resp, err := eng.Execute(ctx, &ExecutionRequest{
+		Message:      "write-fifo",
+		WorkspaceDir: ws,
+	})
+	require.ErrorContains(t, err, "is not a regular file")
+	require.NotNil(t, resp)
+	require.False(t, resp.Success)
+	require.NotEmpty(t, resp.SessionID)
+	require.NotNil(t, resp.Usage)
+	require.Equal(t, 7, resp.Usage.InputTokens)
 }
 
 func TestWriteProcessWorkspaceFiles_PreservesExistingExecutableMode(t *testing.T) {
