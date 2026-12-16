@@ -225,7 +225,7 @@ func TestCIEvidenceLintVisibilityContract(t *testing.T) {
 			return err
 		}
 		job := workflow.Jobs["lint"]
-		if job.Name != goRequiredName("Lint", "'Lint'") || job.If != goValidationIf {
+		if job.Name != goRequiredName("Lint", "'Lint'") || job.If != goLintAggregateIf {
 			return fmt.Errorf("existing lint job must run for every validation event")
 		}
 		selected := 0
@@ -255,7 +255,7 @@ func TestCIEvidenceLintVisibilityContract(t *testing.T) {
 		{command, strings.TrimSuffix(command, " ./.github/scripts/complexity")},
 		{"      - name: Test Go workflow trigger selection\n", "      - name: Test Go workflow trigger selection\n        if: false\n"},
 		{"      - name: Test Go workflow trigger selection\n", "      - name: Test Go workflow trigger selection\n        continue-on-error: true\n"},
-		{"'Lint' }}\n    if: " + goValidationIf + "\n", "'Lint' }}\n    if: false\n"},
+		{"    needs: [lint-platform]\n    if: " + goLintAggregateIf, "    needs: [lint-platform]\n    if: false"},
 		{"      - name: Test Go workflow trigger selection\n", "      # " + command + "\n      - name: Unselected contract decoy\n"},
 		{"      - name: Test Go workflow trigger selection\n", "      - name: Test Go workflow trigger selection\n        run: " + command + "\n      - name: Test Go workflow trigger selection\n"},
 	} {

@@ -30,8 +30,6 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 	ids := map[string]releaseStep{}
 	var receipt, upload *releaseStep
 	sourceCheckout := false
-	baselineHistory := false
-	lintContext := false
 	for i, step := range job.Steps {
 		if step.ID != "" {
 			if _, duplicate := ids[step.ID]; duplicate {
@@ -48,15 +46,8 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		if strings.HasPrefix(step.Uses, "actions/checkout@") {
 			sourceCheckout = step.With["fetch-depth"] == receiptCheckoutDepth(label)
 		}
-		baselineHistory = baselineHistory || complexityBaseHistory(step)
-		lintContext = lintContext || (step.Name == "Verify configuration and run golangci-lint" &&
-			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ steps.complexity_base.outputs.base }}")
 	}
-	if label == "lint" {
-		if !sourceCheckout || !baselineHistory || !lintContext {
-			return fmt.Errorf("%s must fetch full history and pass the authoritative complexity guard base", label)
-		}
-	} else if !sourceCheckout {
+	if !sourceCheckout {
 		return fmt.Errorf("%s must fetch both merge parents", label)
 	}
 	for _, contract := range contracts {
@@ -86,6 +77,32 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		return fmt.Errorf("%s must upload its exact receipt", label)
 	}
 	return checkGoReceiptStepInspection(receipt.Run, label, unit)
+}
+
+func checkLintPlatform(job releaseJob) error {
+	var fullHistory, base, invocation bool
+	for _, step := range job.Steps {
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			fullHistory = step.With["fetch-depth"] == "0"
+		}
+		base = base || complexityBaseHistory(step)
+		if step.Name == "Verify configuration and run golangci-lint" {
+			invocation = lintPlatformInvocation(step)
+		}
+	}
+	if !fullHistory || !base || !invocation {
+		return fmt.Errorf("lint workers must fetch full history and lint their target against the authoritative complexity base")
+	}
+	return nil
+}
+
+func lintPlatformInvocation(step releaseStep) bool {
+	return step.ID == "lint" && step.If == "" && !step.ContinueOnError &&
+		step.Env["WAZA_COMPLEXITY_BASE"] == "${{ steps.complexity_base.outputs.base }}" &&
+		step.Env["LINT_TARGET"] == "${{ matrix.target }}" &&
+		step.Run == `bash .github/scripts/lint.sh "$LINT_TARGET"
+echo "$LINT_TARGET=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+`
 }
 
 // complexityBaseHistory requires the lint guard base to be fetched and, for
@@ -143,6 +160,7 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 	jobs := workflow.Jobs
 	for _, check := range []error{
 		checkGoReceiptJob(jobs["lint"], "lint", pr, "lint", "lint"),
+		checkLintPlatform(jobs["lint-platform"]),
 		checkGoReceiptJob(jobs["build-and-test"], "linux", pr, matrixUnit, "linux", "windows"),
 		checkGoReceiptJob(jobs["build-and-test-windows"], "windows", pr, matrixUnit, "linux", "windows"),
 		checkGoReceiptJob(jobs["linux-gate"], "linux-gate", pr, "linux-gate", "linux-gate"),
@@ -329,7 +347,7 @@ func TestGoLintComplexityBaseUsesTestedMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := ""
-	for _, step := range workflow.Jobs["lint"].Steps {
+	for _, step := range workflow.Jobs["lint-platform"].Steps {
 		if step.ID == "complexity_base" {
 			script = step.Run
 		}

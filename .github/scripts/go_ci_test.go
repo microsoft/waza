@@ -1448,6 +1448,8 @@ func checkTriggers(source []byte, want workflowTriggers) error {
 // metadata-only PR edits skip.
 const goValidationIf = "(github.event.action != 'edited' || github.event.changes.base != null)"
 
+const goLintAggregateIf = "${{ always() && " + goValidationIf + " }}"
+
 // goMetadataIf selects only body and title edits, which re-report validation.
 const goMetadataIf = "github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null"
 
@@ -1749,7 +1751,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		return fmt.Errorf("required native and lint jobs must be retained")
 	}
 	condition := func(job string) string { return workflow.Jobs[job].If }
-	if err := checkGoJobConditions([]string{"lint", "build-and-test", "build-and-test-windows"},
+	if err := checkGoJobConditions([]string{"lint-platform", "build-and-test", "build-and-test-windows"},
 		condition, goValidationIf, "metadata-only PR edits"); err != nil {
 		return err
 	}
