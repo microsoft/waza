@@ -75,7 +75,7 @@ class DocsOnlyClassifierTest(unittest.TestCase):
         return lambda: self.write(name, FILES[name] + text)
 
     def test_prose_edits_to_allowlisted_paths_are_docs_only(self):
-        self.assertEqual(self.classify(self.merge(self.append(EVIDENCE, "- **missing**: unavailable.\n"))),
+        self.assertEqual(self.classify(self.merge(self.append(EVIDENCE, "- **missing**: unavailable.\n> Quoted prose.\n"))),
                          ("docs-only", [EVIDENCE]))
         both = self.merge(lambda: (self.append(COVERAGE, "| grade | partial |\n")(), self.append(EVIDENCE, "\nMore prose.\n")()))
         self.assertEqual(self.classify(both), ("docs-only", sorted([COVERAGE, EVIDENCE])))
@@ -93,7 +93,8 @@ class DocsOnlyClassifierTest(unittest.TestCase):
     def test_non_prose_content_in_either_blob_is_full(self):
         for text in ("```go\nx\n```\n", "~~~\nx\n~~~\n", "- item\n  ```sh\n  x\n  ```\n", "> ```\n", "    indented code\n",
                      "\tcode\n", "<details>open</details>\n", "<!-- comment -->\n", ":::note\n", "{expression}\n",
-                     "import X from 'y'\n", "$$\nmath\n$$\n"):
+                     "import X from 'y'\n", "$$\nmath\n$$\n", ">     print(1)\n", "- :::note\n", " \tcode\n",
+                     "Text {(() => 123)()}\n", "- import X from 'y'\n", "1.     code\n"):
             with self.subTest(text=text):
                 self.assertEqual(self.classify(self.merge(self.append(EVIDENCE, text)))[0], "full")
         self.assertEqual(self.classify(self.merge(lambda: self.write(EVIDENCE, "---\ntitle: x\n---\n" + FILES[EVIDENCE])))[0], "full")

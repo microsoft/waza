@@ -23,13 +23,16 @@ PILOT_ALLOWLIST = frozenset({
 PROSE_MODE = "100644"
 MAX_BLOB_BYTES = 1 << 20
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-# Line shapes whose meaning is code, markup or tooling input, not prose.
+CONTAINER = re.compile(r" {0,3}(?:(?:>|[-*+]|\d{1,9}[.)]) ?)*")
+# Content shapes whose meaning is code, markup or tooling input, not prose.
 NON_PROSE = (
-    (re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-*+][ \t]+|\d+[.)][ \t]+)*(?:```|~~~)"), "fenced code"),
-    (re.compile(r"^(?:\t| {4})"), "indented block"),
+    (re.compile(r"\t"), "a tab"),
+    (re.compile(r"(?:```|~~~)"), "fenced code"),
     (re.compile(r"<[A-Za-z/!?]"), "raw HTML"),
-    (re.compile(r"^[ \t]*(?::::|\{|\$\$|import[ \t]|export[ \t])"), "directive, expression or module syntax"),
+    (re.compile(r"[{}]"), "expression syntax"),
 )
+# Block shapes, checked both on the physical line and after blockquote/list markers.
+NON_PROSE_BLOCK = re.compile(r" {4}| *(?::::|\$\$|import |export )")
 FRONTMATTER = re.compile(r"(?:---|\+\+\+)[ \t]*")
 
 
@@ -70,6 +73,8 @@ def check_prose(path, sha):
     if lines and FRONTMATTER.fullmatch(lines[0]):
         raise Ineligible(f"{path} starts with frontmatter")
     for number, line in enumerate(lines, 1):
+        if NON_PROSE_BLOCK.match(line) or NON_PROSE_BLOCK.match(line, CONTAINER.match(line).end()):
+            raise Ineligible(f"{path}:{number} has indented code, directive or module syntax")
         for pattern, kind in NON_PROSE:
             if pattern.search(line):
                 raise Ineligible(f"{path}:{number} has {kind}")
@@ -93,7 +98,7 @@ def classify(event, tested):
             check_prose(paths[0], new_sha)
     except Ineligible as reason:
         return FULL, [str(reason)], []
-    except (subprocess.CalledProcessError, ValueError, IndexError) as error:
+    except (OSError, subprocess.CalledProcessError, ValueError, IndexError) as error:
         return FULL, [f"merge diff unavailable: {error}"], []
     paths = sorted(entry[5][0] for entry in entries)
     return DOCS_ONLY, [f"{path}: prose-only edit" for path in paths], paths
@@ -109,7 +114,7 @@ def main(argv):
         handle.write("\n")
     print(f"docs-only classification: {mode}")
     for reason in reasons:
-        print(f"  {reason}")
+        print("  " + reason.encode("ascii", "backslashreplace").decode("ascii"))
 
 
 if __name__ == "__main__":

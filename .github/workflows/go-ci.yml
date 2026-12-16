@@ -581,6 +581,7 @@ jobs:
           "$python" -B .github/scripts/go_affected_packages.py "$RUNNER_TEMP/affected-plan/plan.json" "$RUNNER_TEMP/affected"
       # Dormant pilot: records eligibility only; nothing consumes the result yet.
       - name: Classify docs-only eligibility (observe only)
+        continue-on-error: true
         run: |
           python=python3
           if [ "$RUNNER_OS" = Windows ]; then python=python; fi
