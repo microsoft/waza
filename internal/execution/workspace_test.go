@@ -147,6 +147,10 @@ func TestSetupWorkspaceResources_RejectsSiblingPrefixEscape(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "escapes workspace")
 	assert.NoFileExists(t, filepath.Join(parent, "ws2", "f.txt"))
+
+	// Re-entering the workspace through its parent stays valid, as before.
+	require.NoError(t, setupWorkspaceResources(workspace, []ResourceFile{{Path: filepath.Join("..", "ws", "f.txt"), Content: []byte("x")}}))
+	assert.FileExists(t, filepath.Join(workspace, "f.txt"))
 }
 
 func TestPathWithinWorkspace(t *testing.T) {

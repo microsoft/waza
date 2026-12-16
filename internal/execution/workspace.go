@@ -60,11 +60,12 @@ func resolveResourcePath(baseWorkspace, resourcePath string) (string, error) {
 	rootWorkspace := strings.HasSuffix(baseWorkspace, string(os.PathSeparator)) ||
 		baseWorkspace == filepath.VolumeName(baseWorkspace)
 
-	// A root workspace absorbs leading ".." during Join, so reject
-	// parent traversal before joining. On Windows, Clean also absorbs ".."
-	// under a leading separator (`\..\x` becomes `\x`), so a root
-	// workspace rejects rooted paths too.
-	if climbsParent(relPath) || (rootWorkspace && os.IsPathSeparator(relPath[0])) {
+	// A root workspace absorbs leading ".." during Join, so it rejects parent
+	// traversal before joining. On Windows, Clean also absorbs ".." under a
+	// leading separator (`\..\x` becomes `\x`), so it rejects rooted paths too.
+	// Elsewhere the Rel check below decides, which keeps re-entry such as
+	// `../ws/f.txt` from workspace `ws` valid.
+	if rootWorkspace && (climbsParent(relPath) || os.IsPathSeparator(relPath[0])) {
 		return "", fmt.Errorf("resource path %q escapes workspace", resourcePath)
 	}
 
