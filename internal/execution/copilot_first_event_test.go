@@ -44,8 +44,7 @@ func TestSessionEventsCollector_FirstEvent_ClosesOnFirstEvent(t *testing.T) {
 // A session that launches but never produces a first turn event is a
 // session-start hang. The first-event watchdog must abort it WELL before the
 // (necessarily large) overall turn deadline and surface a distinct, actionable
-// error. Creation lifecycle events, replayed or queued past dispatch, must not
-// disarm it.
+// error; lifecycle events must not disarm it but are still recorded.
 func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	clientMock := newClientMock(ctrl)
@@ -57,7 +56,6 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, cfg *copilot.CreateSessionOptions) (CopilotSession, error) {
 			option = cfg.Events.OnEvent
-			option(copilot.SessionEvent{Data: &copilot.SessionStartData{}})
 			return sessionMock, nil
 		})
 	clientMock.EXPECT().DeleteSession(gomock.Any(), gomock.Any()).AnyTimes()
@@ -75,6 +73,7 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 			option(copilot.SessionEvent{Data: &copilot.SessionWarningData{WarningType: "policy_blocked", OriginatingMessageID: &stale}})
 			option(copilot.SessionEvent{Data: &copilot.SessionErrorData{OriginatingMessageID: &stale}})
 			<-ctx.Done()
+			time.AfterFunc(50*time.Millisecond, func() { option(copilot.SessionEvent{Data: &copilot.SessionStartData{}}) })
 			return nil, ctx.Err()
 		},
 	)
@@ -102,6 +101,7 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 	require.False(t, resp.Success)
 	require.Contains(t, resp.ErrorMsg, "session start timeout")
 	require.Contains(t, resp.ErrorMsg, "no first turn")
+	require.Len(t, resp.Events, 5, "a creation marker queued past the watchdog is recorded")
 	require.Less(t, elapsed, 5*time.Second,
 		"first-event watchdog must fire near its 50ms budget, not the 30s overall deadline (took %s)", elapsed)
 }

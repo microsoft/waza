@@ -1210,7 +1210,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 	stopFirstEventWatchdog()
 	sendErr, sendCause := sendCtx.Err(), context.Cause(sendCtx)
-	turnStart.waitForMarker(sendCtx, err != nil || sendAndWaitEvent == nil)
+	turnStart.waitForMarker(ctx, err != nil || sendAndWaitEvent == nil)
 	finishEvents()
 
 	var errMsg string
