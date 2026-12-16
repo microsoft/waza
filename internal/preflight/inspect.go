@@ -12,6 +12,7 @@ import (
 
 	"github.com/microsoft/waza/internal/copilotconfig"
 	"github.com/microsoft/waza/internal/dataset"
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/judgeevidence"
 	"github.com/microsoft/waza/internal/mcpmock"
@@ -586,7 +587,7 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 			"Remove inputs.environment; configure any required environment outside Waza before starting the process.")
 	}
 	for _, ref := range task.Stimulus.Resources {
-		if !safeWorkspacePath(ref.Location) {
+		if !safeWorkspacePath(ref.Location) || !execution.IsRelativeResourcePath(ref.Location) {
 			r.add("resource.path", Invalid, source, task.TestID, "", "Resource destination is not a bounded relative path.", "Use a workspace-relative path without traversal segments.")
 		} else if ref.Body == "" && strings.Contains(filepath.Clean(ref.Location), "..") {
 			r.add("resource.path", Invalid, source, task.TestID, "", "File-backed resource path contains '..' and is rejected by the runtime loader.", "Rename the file or path segment to remove '..'; inline resource content does not use the file loader.")

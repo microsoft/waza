@@ -50,10 +50,7 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 // cleaned workspace and returns its cleaned destination. It performs no I/O.
 func resolveResourcePath(baseWorkspace, resourcePath string) (string, error) {
 	relPath := filepath.Clean(resourcePath)
-
-	// Windows Clean can preserve a leading ".\" that masks a volume name.
-	pathForVolumeCheck := strings.TrimPrefix(relPath, "."+string(filepath.Separator))
-	if filepath.IsAbs(relPath) || filepath.VolumeName(pathForVolumeCheck) != "" {
+	if !IsRelativeResourcePath(resourcePath) {
 		return "", fmt.Errorf("resource path %q must be relative", resourcePath)
 	}
 
@@ -76,6 +73,15 @@ func resolveResourcePath(baseWorkspace, resourcePath string) (string, error) {
 		return "", fmt.Errorf("resource path %q escapes workspace", resourcePath)
 	}
 	return fullPathClean, nil
+}
+
+// IsRelativeResourcePath reports whether staging treats resourcePath as
+// relative after cleaning. Preflight shares it so both reject the same paths.
+func IsRelativeResourcePath(resourcePath string) bool {
+	relPath := filepath.Clean(resourcePath)
+	// Windows Clean can preserve a leading ".\" that masks a volume name.
+	pathForVolumeCheck := strings.TrimPrefix(relPath, "."+string(filepath.Separator))
+	return !filepath.IsAbs(relPath) && filepath.VolumeName(pathForVolumeCheck) == ""
 }
 
 // pathWithinWorkspace reports whether the cleaned target lies lexically inside

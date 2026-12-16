@@ -209,6 +209,19 @@ func TestSafeWorkspacePathUsesHostVolumeRules(t *testing.T) {
 	}
 }
 
+func TestInspectRejectsNormalizedVolumeQualifiedInlineResource(t *testing.T) {
+	// Windows Clean keeps a leading ".\" before a drive-qualified element, which
+	// staging rejects; elsewhere these are ordinary relative names.
+	for _, location := range []string{`.\D:fixture.txt`, "./D:fixture.txt"} {
+		t.Run(location, func(t *testing.T) {
+			task := strings.ReplaceAll(validTask, "  prompt:", "  files: [{path: '"+location+"', content: '{}'}]\n  prompt:")
+			path, _ := writeSuite(t, validEval, task)
+			report := Inspect(path, Options{})
+			require.Equal(t, runtime.GOOS == "windows", hasDiagnostic(report, "resource.path", Invalid), "%+v", report.Diagnostics)
+		})
+	}
+}
+
 func TestInspectHostNativeResourceInstructionAndGraderPaths(t *testing.T) {
 	location := "reports/run:1.json"
 	if runtime.GOOS == "windows" {
