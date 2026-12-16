@@ -93,7 +93,7 @@ actual workflow sources. Shard and lint failure-handling checks use
 
 ### Fast PR tier and the full suite at merge-lane admission
 
-Until the native merge queue is live, PR pushes without `ci:full-suite` use
+PR pushes without `ci:full-suite` use
 the interim fast tier; merge-lane admission selects the full sharded suite for
 the merging head. The `WAZA_MERGE_QUEUE_ACTIVE` rollout gate in #1339 applies to the future
 native queue, not this label-based path. PRs already labeled `ci:full-suite`,
@@ -181,7 +181,9 @@ freshness. The lint complexity guard compares against the group's
 
 ```mermaid
 flowchart LR
-  PR[Approved PR, fast tier green] --> Enqueue[gh pr merge --auto]
+  PR[Approved PR, fast tier green] --> Promote[Add ci:full-suite and push]
+  Promote --> Head[Full tier green on PR head]
+  Head --> Enqueue[gh pr merge --auto]
   Enqueue --> Group[merge_group checks_requested]
   Group --> Full[Full tier and completeness on queue head]
   Full -->|all required contexts pass| Main[Squash onto main]
@@ -193,8 +195,11 @@ On 2026-12-16 it had reported a successful `license/cla` check on merge-group
 commits in `microsoft/vscode` and `microsoft/semantic-kernel`. The first live
 entry here must confirm it. Never self-post that context from a workflow.
 
-Enqueuing still requires the PR rules: approval, resolved threads and the
-other `pull_request` requirements. `gh pr merge <n> --auto` enables auto-merge, and
+Enqueuing still requires the PR rules: approval, resolved threads, the
+other `pull_request` requirements and every required status check on the PR
+head. Fast-tier heads never report `ubuntu-latest`, `windows-latest` or
+`completeness / PR completeness`, so a PR must first be promoted with
+`ci:full-suite` and one push; the queue then revalidates the combined group. `gh pr merge <n> --auto` enables auto-merge, and
 GitHub adds the PR to the queue once those requirements pass. The queue rule's merge
 method applies, so no strategy flag is needed. `gh pr merge --admin` merges
 directly and skips the queue's merge-group validation; do not use it. GitHub
@@ -203,8 +208,11 @@ approval. The `enqueuePullRequest` GraphQL mutation reports why an entry is refu
 
 Rollout: merge this workflow change, then add the `merge_queue` rule and turn
 off strict up-to-date checks in ruleset 15353552. Verify that the first queued
-group reports all five required contexts. After that, sessions enqueue and the
-`ci:full-suite` merge lane retires.
+group reports all five required contexts. After that, sessions enqueue
+instead of merging, and the lane's base-refresh step retires because the queue
+tests against the latest base. The `ci:full-suite` promotion remains until the
+fast tier can satisfy PR-head required checks without weakening the PR gate
+(the `WAZA_MERGE_QUEUE_ACTIVE` follow-up in #1339).
 
 ### Dependency updates (Dependabot)
 
