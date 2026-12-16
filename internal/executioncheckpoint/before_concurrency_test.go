@@ -11,8 +11,9 @@ import (
 )
 
 // startContendedCreatorMutation runs mutate concurrently and returns once the
-// ledger reports that operation found the creator gate held and is blocking on
-// it. The returned channel yields mutate's result after the gate is released.
+// ledger reports that operation's creator-gate acquisition failed because the
+// gate is held, just before it falls back to a blocking lock. The returned
+// channel yields mutate's result after the gate is released.
 func startContendedCreatorMutation(ctx context.Context, t *testing.T, ledger *executionledger.Ledger,
 	operation string, mutate func() error,
 ) <-chan error {
@@ -47,9 +48,8 @@ func TestBeforePublicationSerializesConcurrentCreatorMutations(t *testing.T) {
 			if _, err := artifactmanifest.NewStore(backend).Finalize(t.Context(), digest); err != nil {
 				t.Fatal(err)
 			}
-			// Waits are event-driven and bounded only by the test context, so
-			// scheduler delay cannot fail the test; a stuck gate fails at the
-			// go test -timeout with a goroutine dump.
+			// Waits are event-driven with no per-wait deadline, so scheduler delay
+			// cannot fail the test; a stuck wait is caught by go test -timeout.
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			entered, release := make(chan struct{}), make(chan struct{})
