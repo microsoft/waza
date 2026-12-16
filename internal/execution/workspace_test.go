@@ -104,13 +104,19 @@ func TestSetupWorkspaceResources_RootWorkspaceRejectsEscapes(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(owned, "outside.txt"))
 }
 
-func TestSetupWorkspaceResources_UNCShareRootRejectsRootedPaths(t *testing.T) {
+func TestResolveResourcePath_UNCShareRoot(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("UNC share roots exist only on Windows")
 	}
 	// Validation is pure, so the share is never contacted even if detection regresses.
-	for _, root := range []string{`\\waza-test.invalid\share`, `\\waza-test.invalid\share\`} {
-		_, err := resolveResourcePath(filepath.Clean(root), `\..\nested\f.txt`)
+	const share = `\\waza-test.invalid\share`
+	for _, root := range []string{share, share + `\`} {
+		cleanRoot := filepath.Clean(root)
+		dest, err := resolveResourcePath(cleanRoot, `nested\f.txt`)
+		require.NoError(t, err, root)
+		assert.Equal(t, share+`\nested\f.txt`, dest, root)
+
+		_, err = resolveResourcePath(cleanRoot, `\..\nested\f.txt`)
 		require.Error(t, err, root)
 		assert.Contains(t, err.Error(), "escapes workspace", root)
 	}
