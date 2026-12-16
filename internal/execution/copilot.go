@@ -746,8 +746,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		memory = &copilot.MemoryConfiguration{Enabled: false}
 	}
 	sessionModel, inference := e.provider.session(modelID, req.ReasoningEffort)
-	// Subscribed before the create/resume RPC so that events emitted while it
-	// is in flight are retained; handlers attach once the session is known.
+	// Subscribe before the RPC and replay once the session is known.
 	eventRelay := &sessionEventRelay{}
 
 	if req.SessionID == "" {
@@ -1098,7 +1097,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		}
 		defer finishEvents()
 	}
-	session.On(eventRelay.onSession)
+	session.On(func(event copilot.SessionEvent) { eventRelay.receive(event, false) })
 	eventRelay.attach(eventHandler, usageCollector.On)
 
 	if !req.EphemeralSession {
@@ -1212,6 +1211,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		e.retireClient(client)
 	}
 	stopFirstEventWatchdog()
+	sendErr, sendCause := sendCtx.Err(), context.Cause(sendCtx)
 	turnStart.waitForFailedSend(sendCtx, err)
 	finishEvents()
 
@@ -1226,7 +1226,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				op.report(StageExecute, CodeExpectedSkillCancellation, sessionID)
 			}
 			err = nil
-		} else if errors.Is(context.Cause(sendCtx), errFirstEventTimeout) {
+		} else if errors.Is(sendCause, errFirstEventTimeout) {
 			// Session-start hang: no first event arrived within the budget.
 			// Surface a distinct, actionable error rather than the opaque
 			// context-canceled / deadline message SendAndWait returns.
@@ -1234,7 +1234,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			errMsg = err.Error()
 		} else if turnEventsDrainFailed {
 			errMsg = err.Error()
-		} else if errors.Is(sendCtx.Err(), context.DeadlineExceeded) {
+		} else if errors.Is(sendErr, context.DeadlineExceeded) {
 			err = fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)
 			errMsg = err.Error()
 		} else {

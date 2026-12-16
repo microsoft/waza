@@ -3,21 +3,20 @@ package execution
 import (
 	"context"
 	"errors"
-	"sync/atomic"
-	"testing"
-	"testing/synctest"
-	"time"
-
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestCopilotExecuteRetainsEventsEmittedDuringCreateAndResume(t *testing.T) {
 	synctest.Test(t, testCopilotSessionEventDelivery)
 }
-
 func testCopilotSessionEventDelivery(t *testing.T) {
 	const sessionID = "early-event-session"
 	ctrl := gomock.NewController(t)
@@ -32,30 +31,28 @@ func testCopilotSessionEventDelivery(t *testing.T) {
 		}
 	}
 	var turn int
-	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Times(2).DoAndReturn(
-		func(_ context.Context, cfg *copilot.CreateSessionOptions) (CopilotSession, error) {
-			option, handlers = cfg.Events.OnEvent, nil
-			if turn == 0 {
-				emit(copilot.SessionEvent{ID: "start", Data: &copilot.SessionStartData{}})
-			}
-			return session, nil
-		})
-	client.EXPECT().ResumeSessionWithOptions(gomock.Any(), sessionID, gomock.Any()).Times(2).DoAndReturn(
-		func(_ context.Context, _ string, cfg *copilot.ResumeSessionOptions) (CopilotSession, error) {
-			option, handlers = cfg.Events.OnEvent, nil
-			if turn == 1 {
-				emit(copilot.SessionEvent{ID: "resume", Data: &copilot.SessionResumeData{}})
-			}
-			return session, nil
-		})
+	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Times(3).DoAndReturn(func(_ context.Context, cfg *copilot.CreateSessionOptions) (CopilotSession, error) {
+		option, handlers = cfg.Events.OnEvent, nil
+		if turn == 0 {
+			emit(copilot.SessionEvent{ID: "start", Data: &copilot.SessionStartData{}})
+		}
+		return session, nil
+	})
+	client.EXPECT().ResumeSessionWithOptions(gomock.Any(), sessionID, gomock.Any()).Times(2).DoAndReturn(func(_ context.Context, _ string, cfg *copilot.ResumeSessionOptions) (CopilotSession, error) {
+		option, handlers = cfg.Events.OnEvent, nil
+		if turn == 1 {
+			emit(copilot.SessionEvent{ID: "resume", Data: &copilot.SessionResumeData{}})
+		}
+		return session, nil
+	})
 	session.EXPECT().SessionID().Return(sessionID).AnyTimes()
 	client.EXPECT().DeleteSession(gomock.Any(), sessionID).AnyTimes()
-	session.EXPECT().Disconnect().Times(4)
-	session.EXPECT().On(gomock.Any()).Times(8).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
+	session.EXPECT().Disconnect().Times(5)
+	session.EXPECT().On(gomock.Any()).Times(10).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
 		handlers = append(handlers, handler)
 		return func() {}
 	})
-	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Times(4).DoAndReturn(
+	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Times(5).DoAndReturn(
 		func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			turn++
 			if turn >= 3 {
@@ -63,10 +60,9 @@ func testCopilotSessionEventDelivery(t *testing.T) {
 				if turn == 4 {
 					marker = copilot.SessionEvent{ID: "start", Data: &copilot.SessionStartData{}}
 				}
-				go func() {
-					time.Sleep(100 * time.Millisecond) // advances after the failed send returns
-					emit(marker)
-				}()
+				if turn < 5 {
+					time.AfterFunc(100*time.Millisecond, func() { emit(marker) })
+				}
 				return nil, errors.New("failed send")
 			}
 			prefix := []string{"", "first", "second"}[turn]
@@ -88,14 +84,18 @@ func testCopilotSessionEventDelivery(t *testing.T) {
 		{"resume", "second-turn", "second-usage", "second-message", "second-idle"},
 		{"resume"},
 		{"start"},
+		nil,
 	} {
 		req := &ExecutionRequest{Message: "hi", NoSkills: true, SkipWorkspaceCapture: true, SourceDir: t.TempDir()}
-		if want[0] == "resume" {
+		if i == 1 || i == 2 {
 			req.SessionID = sessionID
 		}
-		resp, err := engine.Execute(t.Context(), req)
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		resp, err := engine.Execute(ctx, req)
+		cancel()
 		require.NoError(t, err)
 		require.Equal(t, i < 2, resp.Success, resp.ErrorMsg)
+		require.Equal(t, i >= 2, strings.Contains(resp.ErrorMsg, "failed send"), resp.ErrorMsg)
 		var got []string
 		for _, event := range resp.Events {
 			sdkEvent, ok := copilotevents.AsSDKEvent(event)
