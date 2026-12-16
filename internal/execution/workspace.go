@@ -26,7 +26,7 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 
 		relPath := filepath.Clean(res.Path)
 
-		if filepath.IsAbs(relPath) {
+		if filepath.IsAbs(relPath) || filepath.VolumeName(relPath) != "" {
 			return fmt.Errorf("resource path %q must be relative", res.Path)
 		}
 
@@ -62,19 +62,16 @@ func setupWorkspaceResources(workspaceDir string, resources []ResourceFile) erro
 }
 
 // pathWithinWorkspace reports whether the cleaned target lies lexically inside
-// the cleaned workspace, including when the workspace is a filesystem or volume
-// root. It does not confine symlinks.
+// the cleaned workspace. A filesystem or volume root already ends in a
+// separator after cleaning, so no second separator is appended. It does not
+// confine symlinks.
 func pathWithinWorkspace(baseWorkspace, target string) bool {
-	// An unset workspace cleans to ".", which filepath.Join drops, so no
-	// resource can be attributed to it.
-	if baseWorkspace == "." {
-		return false
+	sep := string(os.PathSeparator)
+	baseWithSep := baseWorkspace
+	if !strings.HasSuffix(baseWithSep, sep) {
+		baseWithSep += sep
 	}
-	rel, err := filepath.Rel(baseWorkspace, target)
-	if err != nil || filepath.IsAbs(rel) {
-		return false
-	}
-	return !climbsParent(rel)
+	return strings.HasPrefix(target+sep, baseWithSep)
 }
 
 // climbsParent reports whether a cleaned relative path starts with "..".

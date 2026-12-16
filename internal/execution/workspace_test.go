@@ -85,12 +85,32 @@ func TestSetupWorkspaceResources_AcceptsFilesystemRootWorkspace(t *testing.T) {
 }
 
 func TestSetupWorkspaceResources_RootWorkspaceRejectsEscapes(t *testing.T) {
-	root := filesystemRoot(t, t.TempDir())
-	for _, path := range []string{"..", "../outside.txt", filepath.Join("a", "..", "..", "outside.txt")} {
+	owned := t.TempDir()
+	root := filesystemRoot(t, owned)
+	relOwned, err := filepath.Rel(root, filepath.Join(owned, "outside.txt"))
+	require.NoError(t, err)
+	sep := string(os.PathSeparator)
+	// If traversal were accepted, Join would collapse each input back into
+	// test-owned storage rather than writing at the filesystem root.
+	for _, path := range []string{".." + sep + relOwned, "a" + sep + ".." + sep + ".." + sep + relOwned} {
 		err := setupWorkspaceResources(root, []ResourceFile{{Path: path, Content: []byte("x")}})
 		require.Error(t, err, path)
 		assert.Contains(t, err.Error(), "escapes workspace", path)
 	}
+	assert.NoFileExists(t, filepath.Join(owned, "outside.txt"))
+}
+
+func TestSetupWorkspaceResources_RejectsVolumeQualifiedPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("volume-qualified relative paths exist only on Windows")
+	}
+	workspace := t.TempDir()
+	err := setupWorkspaceResources(workspace, []ResourceFile{{Path: "D:fixture.txt", Content: []byte("x")}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must be relative")
+	entries, err := os.ReadDir(workspace)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 }
 
 func TestSetupWorkspaceResources_RejectsSiblingPrefixEscape(t *testing.T) {
@@ -132,7 +152,12 @@ func TestPathWithinWorkspace(t *testing.T) {
 			base   string
 			target string
 			want   bool
-		}{"cross volume", root, `D:\f.txt`, false})
+		}{"cross volume", root, `D:\f.txt`, false}, struct {
+			name   string
+			base   string
+			target string
+			want   bool
+		}{"drive current directory", `C:`, `C:f.txt`, false})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
