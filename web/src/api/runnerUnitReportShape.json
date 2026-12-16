@@ -556,6 +556,11 @@
           "omitempty": true
         },
         {
+          "name": "turn_evidence_unavailable",
+          "type": "bool",
+          "omitempty": true
+        },
+        {
           "name": "host_lifecycle",
           "type": "ptr:models.HostLifecycle",
           "omitempty": true

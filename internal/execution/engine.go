@@ -210,7 +210,10 @@ type ExecutionResponse struct {
 	// UsageEvidenceUnavailable is true when the executor omitted token/turn usage
 	// altogether so token-budget checks do not treat missing usage as zero. Runtime-only.
 	UsageEvidenceUnavailable bool `json:"-"`
-	ErrorMsg                 string
+	// TurnEvidenceUnavailable is true when the executor omitted turn count
+	// observations so views do not display an invented zero turn count. Runtime-only.
+	TurnEvidenceUnavailable bool `json:"-"`
+	ErrorMsg                string
 	// ExecutionCause retains the in-process failure without changing artifacts.
 	ExecutionCause error `json:"-"`
 	Success        bool

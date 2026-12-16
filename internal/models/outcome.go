@@ -329,10 +329,15 @@ type RunResult struct {
 	// Omitted when false so legacy results default cleanly to available.
 	SkillEvidenceUnavailable bool `json:"skill_evidence_unavailable,omitempty"`
 
-	// UsageEvidenceUnavailable records that the executor omitted token/turn
+	// UsageEvidenceUnavailable records that the executor omitted token
 	// usage altogether rather than reporting measured usage.
 	// Omitted when false so legacy/mock results keep existing defaults.
 	UsageEvidenceUnavailable bool `json:"usage_evidence_unavailable,omitempty"`
+
+	// TurnEvidenceUnavailable records that the executor omitted turn count
+	// observations rather than reporting an observed turn count.
+	// Omitted when false so legacy/mock results keep existing defaults.
+	TurnEvidenceUnavailable bool `json:"turn_evidence_unavailable,omitempty"`
 
 	// HostLifecycle is ordered model-turn and host shell evidence projected
 	// from structured native session events. Nil means unavailable.

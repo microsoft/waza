@@ -53,8 +53,8 @@ function DigestComparison({ a, b }: { a: SessionDigest; b: SessionDigest }) {
           label="Turns"
           a={a.totalTurns}
           b={b.totalTurns}
-          aUnavailable={a.usageEvidenceUnavailable}
-          bUnavailable={b.usageEvidenceUnavailable}
+          aUnavailable={a.turnEvidenceUnavailable}
+          bUnavailable={b.turnEvidenceUnavailable}
           icon={MessageSquare}
         />
         <DigestDelta

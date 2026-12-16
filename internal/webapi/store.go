@@ -599,6 +599,7 @@ func mapRunSessionDigest(run models.RunResult) *SessionDigestResponse {
 	if res != nil {
 		res.ToolEvidenceUnavailable = run.ToolEvidenceUnavailable
 		res.UsageEvidenceUnavailable = run.UsageEvidenceUnavailable
+		res.TurnEvidenceUnavailable = run.TurnEvidenceUnavailable
 	}
 	return res
 }

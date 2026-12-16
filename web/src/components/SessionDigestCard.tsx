@@ -45,7 +45,7 @@ export default function SessionDigestCard({
         <StatItem
           icon={MessageSquare}
           label="Turns"
-          value={usageUnavailable ? "Unavailable" : digest.totalTurns}
+          value={digest.turnEvidenceUnavailable ? "Unavailable" : digest.totalTurns}
         />
         <StatItem
           icon={Wrench}

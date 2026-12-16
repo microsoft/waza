@@ -335,55 +335,83 @@ func TestOutcomeToDetailMapsStatsTranscriptAndDigest(t *testing.T) {
 }
 
 func TestOutcomeToDetail_PropagatesToolEvidenceUnavailable(t *testing.T) {
-	outcome := &models.EvaluationOutcome{
-		BenchName: "process-tool-availability",
-		TestOutcomes: []models.TestOutcome{
-			{
-				DisplayName: "output-only",
-				Status:      models.StatusFailed,
-				Runs: []models.RunResult{{
-					RunNumber:                1,
-					ToolEvidenceUnavailable:  true,
-					UsageEvidenceUnavailable: true,
-					SessionDigest:            models.SessionDigest{ToolCallCount: 0},
-				}},
+	cases := []struct {
+		name      string
+		run       models.RunResult
+		wantTool  bool
+		wantUsage bool
+		wantTurn  bool
+		wantTurns int
+	}{
+		{
+			name: "output-only",
+			run: models.RunResult{
+				RunNumber:                1,
+				ToolEvidenceUnavailable:  true,
+				UsageEvidenceUnavailable: true,
+				TurnEvidenceUnavailable:  true,
+				SessionDigest:            models.SessionDigest{ToolCallCount: 0},
 			},
-			{
-				DisplayName: "observed-empty",
-				Status:      models.StatusPassed,
-				Runs: []models.RunResult{{
-					RunNumber:                1,
-					ToolEvidenceUnavailable:  false,
-					UsageEvidenceUnavailable: false,
-					SessionDigest:            models.SessionDigest{ToolCallCount: 0},
-				}},
+			wantTool: true, wantUsage: true, wantTurn: true,
+		},
+		{
+			name: "observed-empty",
+			run: models.RunResult{
+				RunNumber:     1,
+				SessionDigest: models.SessionDigest{ToolCallCount: 0},
 			},
+		},
+		{
+			name: "tokens-only-no-turns",
+			run: models.RunResult{
+				RunNumber:               1,
+				TurnEvidenceUnavailable: true,
+				SessionDigest:           models.SessionDigest{Usage: &models.UsageStats{InputTokens: 12, OutputTokens: 4}},
+			},
+			wantTurn: true,
+		},
+		{
+			name: "turns-only-no-tokens",
+			run: models.RunResult{
+				RunNumber:                1,
+				UsageEvidenceUnavailable: true,
+				SessionDigest:            models.SessionDigest{Usage: &models.UsageStats{Turns: 2}},
+			},
+			wantUsage: true, wantTurns: 2,
 		},
 	}
 
+	outcome := &models.EvaluationOutcome{BenchName: "process-tool-availability"}
+	for _, tc := range cases {
+		outcome.TestOutcomes = append(outcome.TestOutcomes, models.TestOutcome{
+			DisplayName: tc.name,
+			Status:      models.StatusPassed,
+			Runs:        []models.RunResult{tc.run},
+		})
+	}
+
 	detail := outcomeToDetail(outcome)
-	if len(detail.Tasks) != 2 {
-		t.Fatalf("expected 2 tasks, got %d", len(detail.Tasks))
+	if len(detail.Tasks) != len(cases) {
+		t.Fatalf("expected %d tasks, got %d", len(cases), len(detail.Tasks))
 	}
-	if detail.Tasks[0].SessionDigest == nil || !detail.Tasks[0].SessionDigest.ToolEvidenceUnavailable || !detail.Tasks[0].SessionDigest.UsageEvidenceUnavailable {
-		t.Fatalf("expected output-only task to report tool/usage unavailability, got %+v", detail.Tasks[0].SessionDigest)
-	}
-	if detail.Tasks[1].SessionDigest == nil || detail.Tasks[1].SessionDigest.ToolEvidenceUnavailable || detail.Tasks[1].SessionDigest.UsageEvidenceUnavailable {
-		t.Fatalf("expected observed-empty task to report tool/usage available, got %+v", detail.Tasks[1].SessionDigest)
-	}
-	raw0, err := json.Marshal(detail.Tasks[0].SessionDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw0), `"toolEvidenceUnavailable":true`) || !strings.Contains(string(raw0), `"usageEvidenceUnavailable":true`) {
-		t.Fatalf("expected unavailability flags in JSON, got %s", raw0)
-	}
-	raw1, err := json.Marshal(detail.Tasks[1].SessionDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw1), `"toolEvidenceUnavailable"`) || strings.Contains(string(raw1), `"usageEvidenceUnavailable"`) {
-		t.Fatalf("expected unavailability flags omitted when false, got %s", raw1)
+	for i, tc := range cases {
+		sd := detail.Tasks[i].SessionDigest
+		if sd == nil {
+			t.Fatalf("%s: expected non-nil SessionDigest", tc.name)
+		}
+		if sd.ToolEvidenceUnavailable != tc.wantTool || sd.UsageEvidenceUnavailable != tc.wantUsage || sd.TurnEvidenceUnavailable != tc.wantTurn || sd.TotalTurns != tc.wantTurns {
+			t.Fatalf("%s: unexpected digest %+v", tc.name, sd)
+		}
+		raw, err := json.Marshal(sd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		js := string(raw)
+		if strings.Contains(js, `"toolEvidenceUnavailable":true`) != tc.wantTool ||
+			strings.Contains(js, `"usageEvidenceUnavailable":true`) != tc.wantUsage ||
+			strings.Contains(js, `"turnEvidenceUnavailable":true`) != tc.wantTurn {
+			t.Fatalf("%s: unexpected availability JSON %s", tc.name, js)
+		}
 	}
 }
 

@@ -144,6 +144,7 @@ type SessionDigestResponse struct {
 	ToolCallCount            int                       `json:"toolCallCount"`
 	ToolEvidenceUnavailable  bool                      `json:"toolEvidenceUnavailable,omitempty"`
 	UsageEvidenceUnavailable bool                      `json:"usageEvidenceUnavailable,omitempty"`
+	TurnEvidenceUnavailable  bool                      `json:"turnEvidenceUnavailable,omitempty"`
 	TokensIn                 int                       `json:"tokensIn"`
 	TokensOut                int                       `json:"tokensOut"`
 	TokensTotal              int                       `json:"tokensTotal"`

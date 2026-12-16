@@ -249,10 +249,15 @@ type processUsage struct {
 
 	hasInputTokens  bool
 	hasOutputTokens bool
+	hasTurns        bool
 }
 
 func (u *processUsage) hasCompleteTokens() bool {
 	return u != nil && u.hasInputTokens && u.hasOutputTokens
+}
+
+func (u *processUsage) hasTurnCount() bool {
+	return u != nil && u.hasTurns
 }
 
 var (
@@ -512,6 +517,7 @@ func (u *processUsage) UnmarshalJSON(data []byte) error {
 	}
 	_, decoded.hasInputTokens = fields["inputTokens"]
 	_, decoded.hasOutputTokens = fields["outputTokens"]
+	_, decoded.hasTurns = fields["turns"]
 	*u = processUsage(decoded)
 	return nil
 }
@@ -866,6 +872,7 @@ func (p *ProcessEngine) buildFailedTurnResponse(
 		ToolEvidenceUnavailable:  !res.hasEvents && !res.hasToolCalls,
 		SkillEvidenceUnavailable: !res.hasEvents && !res.hasSkillInvocations,
 		UsageEvidenceUnavailable: !res.Usage.hasCompleteTokens(),
+		TurnEvidenceUnavailable:  !res.Usage.hasTurnCount(),
 		ErrorMsg:                 turnErr.Error(),
 		ExecutionCause:           turnErr,
 		Success:                  false,
@@ -1008,6 +1015,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 		ToolEvidenceUnavailable:  !res.hasEvents && !res.hasToolCalls,
 		SkillEvidenceUnavailable: !res.hasEvents && !res.hasSkillInvocations,
 		UsageEvidenceUnavailable: !res.Usage.hasCompleteTokens(),
+		TurnEvidenceUnavailable:  !res.Usage.hasTurnCount(),
 		ErrorMsg:                 errorMsg,
 		Success:                  success,
 		ExecutionSucceeded:       success,

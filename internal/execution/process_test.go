@@ -404,9 +404,13 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"finalOutput": "done",
 			"usage":       map[string]any{"turns": 1},
 		},
+		"usage-tokens-only": map[string]any{
+			"finalOutput": "done",
+			"usage":       map[string]any{"inputTokens": 12, "outputTokens": 4},
+		},
 		"usage-explicit-zero-tokens": map[string]any{
 			"finalOutput": "done",
-			"usage":       map[string]any{"inputTokens": 0, "outputTokens": 0},
+			"usage":       map[string]any{"inputTokens": 0, "outputTokens": 0, "turns": 0},
 		},
 		"write-fifo": map[string]any{
 			"sessionId":      "conv-fifo-1",
@@ -935,21 +939,35 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.False(t, emptyEvResp.SkillEvidenceUnavailable)
 	require.True(t, emptyEvResp.UsageEvidenceUnavailable)
 
-	// Incomplete usage objects ({} or turns-only) still mark usage evidence unavailable; explicit zero counters are valid and available.
+	// Incomplete usage objects track token vs turn presence independently; explicit zero counters are valid and available.
 	emptyUsageResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "usage-empty-obj"})
 	require.NoError(t, err)
 	require.True(t, emptyUsageResp.UsageEvidenceUnavailable)
+	require.True(t, emptyUsageResp.TurnEvidenceUnavailable)
 
 	turnsOnlyResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "usage-turns-only"})
 	require.NoError(t, err)
 	require.True(t, turnsOnlyResp.UsageEvidenceUnavailable)
+	require.False(t, turnsOnlyResp.TurnEvidenceUnavailable)
+	require.NotNil(t, turnsOnlyResp.Usage)
+	require.Equal(t, 1, turnsOnlyResp.Usage.Turns)
+
+	tokensOnlyResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "usage-tokens-only"})
+	require.NoError(t, err)
+	require.False(t, tokensOnlyResp.UsageEvidenceUnavailable)
+	require.True(t, tokensOnlyResp.TurnEvidenceUnavailable)
+	require.NotNil(t, tokensOnlyResp.Usage)
+	require.Equal(t, 12, tokensOnlyResp.Usage.InputTokens)
+	require.Equal(t, 4, tokensOnlyResp.Usage.OutputTokens)
 
 	zeroTokensResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "usage-explicit-zero-tokens"})
 	require.NoError(t, err)
 	require.False(t, zeroTokensResp.UsageEvidenceUnavailable)
+	require.False(t, zeroTokensResp.TurnEvidenceUnavailable)
 	require.NotNil(t, zeroTokensResp.Usage)
 	require.Equal(t, 0, zeroTokensResp.Usage.InputTokens)
 	require.Equal(t, 0, zeroTokensResp.Usage.OutputTokens)
+	require.Equal(t, 0, zeroTokensResp.Usage.Turns)
 
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "null-events"})
 	require.ErrorContains(t, err, `field "events" must be an array, not null`)

@@ -1717,6 +1717,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			run.ToolEvidenceUnavailable = resp.ToolEvidenceUnavailable
 			run.SkillEvidenceUnavailable = resp.SkillEvidenceUnavailable
 			run.UsageEvidenceUnavailable = resp.UsageEvidenceUnavailable
+			run.TurnEvidenceUnavailable = resp.TurnEvidenceUnavailable
 			r.preserveResponseSessionDigest(&run, resp)
 			if run.HostLifecycle == nil {
 				run.HostLifecycle = buildHostLifecycle(copilotevents.ToSDK(resp.Events))
@@ -2105,6 +2106,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		ToolEvidenceUnavailable:  resp.ToolEvidenceUnavailable,
 		SkillEvidenceUnavailable: resp.SkillEvidenceUnavailable,
 		UsageEvidenceUnavailable: resp.UsageEvidenceUnavailable,
+		TurnEvidenceUnavailable:  resp.TurnEvidenceUnavailable,
 		HostLifecycle:            buildHostLifecycle(sdkEvents),
 		CommandInvocations:       commandInvocations,
 	}
@@ -3069,6 +3071,7 @@ func mergeCompletedTurnResponse(resp, turn *execution.ExecutionResponse) {
 	resp.SkillInvocations = append(resp.SkillInvocations, turn.SkillInvocations...)
 	resp.SkillEvidenceUnavailable = resp.SkillEvidenceUnavailable || turn.SkillEvidenceUnavailable
 	resp.UsageEvidenceUnavailable = resp.UsageEvidenceUnavailable || turn.UsageEvidenceUnavailable
+	resp.TurnEvidenceUnavailable = resp.TurnEvidenceUnavailable || turn.TurnEvidenceUnavailable
 	resp.DurationMs += turn.DurationMs
 	resp.FinalOutput = turn.FinalOutput
 	execution.MergeResponseUsage(resp, turn)
