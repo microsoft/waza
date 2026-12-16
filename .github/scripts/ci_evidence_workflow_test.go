@@ -218,6 +218,7 @@ func TestCIEvidenceLintVisibilityContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	source = normalizeWorkflowLineEndings(source)
 	const command = "go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper ./.github/scripts/complexity"
 	check := func(source []byte) error {
 		var workflow releaseWorkflow

@@ -2588,6 +2588,7 @@ func TestGoWorkflowTriggers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			source = normalizeWorkflowLineEndings(source)
 			want := workflowTriggers{
 				"push":         {Mapping: true, Filters: map[string][]string{"branches": tc.pushBranches}},
 				"pull_request": {Mapping: true, Filters: tc.prFilters},
