@@ -83,8 +83,8 @@ func (s *turnStartSignal) observe(event copilot.SessionEvent) {
 }
 
 // Undrained sends may queue the marker; wait for it within half the remaining deadline.
-func (s *turnStartSignal) waitForMarker(ctx context.Context, needed bool) {
-	if !needed {
+func (s *turnStartSignal) waitForMarker(ctx context.Context, sendErr error, response *copilot.SessionEvent) {
+	if sendErr == nil && response != nil {
 		return
 	}
 	wait := sendCancellationGrace
