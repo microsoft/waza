@@ -526,10 +526,10 @@ function failureClass(workflowPath, stepName, diagnostic) {
   const family = PREVENTION_HINTS.find(entry => entry.pattern.test(diagnostic));
   if (family) return fingerprint(JSON.stringify({ workflow: workflowPath, family: family.id }));
   const goTest = /^(?:Test|Benchmark|Fuzz|Example)\w*(?:\/\S*)?$/;
-  const sourceFile = /\.(?:go|[cm]?[jt]sx?|py|ya?ml|json|sh|md)\b/;
+  const sourcePath = /[\\/][^\\/]*\.[A-Za-z]\w*/;
   const mask = value => String(value).split(/(\s+)/).map(token => {
-    if (goTest.test(token)) return token;
-    return (sourceFile.test(token) ? token.replace(/^.*[\\/]/, '') : token).replace(/\d+/g, 'N');
+    if (goTest.test(token.replace(/^[("'[]+|[)"'\]:,;.]+$/g, ''))) return token;
+    return (sourcePath.test(token) ? token.replace(/^.*[\\/]/, '') : token).replace(/\d+/g, 'N');
   }).join('');
   return fingerprint(JSON.stringify({ workflow: workflowPath, step: mask(stepName), failure: mask(diagnostic) }));
 }

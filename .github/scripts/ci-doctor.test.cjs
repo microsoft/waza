@@ -1496,6 +1496,10 @@ test('recurring failure classes require a prevention check and label each recurr
     failureClass(workflowPath, 'Tests', '--- FAIL: TestParse/item2'), 'digits in test names are retained');
   assert.equal(failureClass(workflowPath, 'Tests', 'value_test.go:9: TestX failed'),
     failureClass(workflowPath, 'Tests', 'other/value_test.go:41: TestX failed'));
+  assert.notEqual(failureClass(workflowPath, 'Tests', 'TestBatch1: timed out'),
+    failureClass(workflowPath, 'Tests', 'TestBatch2: timed out'), 'punctuated test names keep digits');
+  assert.equal(failureClass(workflowPath, 'Site', 'one/styles.css:9 invalid'),
+    failureClass(workflowPath, 'Site', 'two/styles.css:42 invalid'), 'any source path reduces to its file name');
 });
 
 test('trusted executor labels only with the fixed prevention label', async () => {
