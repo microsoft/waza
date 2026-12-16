@@ -673,13 +673,13 @@ Compile these sources with
 `gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`
 using gh-aw v1.4.8, and keep both new generated locks with their sources.
 
-## Proposed PR completeness gate
+## PR completeness gate
 
 Issue #900 adds an **additive gate, not a replacement for native Go checks**.
-`go-ci.yml` now publishes a `completeness / PR completeness` check on ordinary
-pull requests. It is **not yet a required context**: do not require
-`PR completeness` in a ruleset until the migration below is reviewed and its
-actual workflow executions are verified.
+`go-ci.yml` publishes a `completeness / PR completeness` check on full-tier
+pull requests, and the `main` ruleset now requires it. Fast-tier runs report
+`completeness / PR completeness (fast)` instead; see
+[Fast PR tier and the full suite at merge-lane admission](#fast-pr-tier-and-the-full-suite-at-merge-lane-admission).
 
 ### Reusable plan/admission boundary
 
@@ -735,13 +735,14 @@ caller cannot cancel or be cancelled by a standalone run.
 
 On `pull_request` events `go-ci.yml` runs `pr-scope` (the plan workflow), then:
 
-- Every native Go job (`Lint`, Linux, Windows support, the nine native shards,
-  the four remaining and four Windows shards, and the `linux-gate` and
-  `windows-gate` jobs that report the required `ubuntu-latest` and
-  `windows-latest` checks) records its tested checkout and captures a `go` receipt
-  for its contract unit in an `always()` final step. Each job regenerates the
-  deterministic plan locally, so the required native jobs keep their existing
-  needs and run on every validation event; `go-native-shards.yml` captures receipts only
+- Every native Go job that runs in the selected tier records its tested
+  checkout and captures a `go` receipt for its contract unit in an `always()`
+  final step. In the full tier these are `Lint`, Linux, Windows support, the
+  nine native shards, the four remaining and four Windows shards, and the
+  `linux-gate` and `windows-gate` jobs that report the required `ubuntu-latest`
+  and `windows-latest` checks. The fast tier replaces the shards with
+  affected-package tests and reports suffixed gate names. Each job regenerates
+  the deterministic plan locally; `go-native-shards.yml` captures receipts only
   when its caller passes `pr_completeness: true`.
 - The `dashboard`, `documentation`, `assurance`, `container`, `tools` and
   `runtime` jobs call the auxiliary reusable workflows with the plan artifact
@@ -793,7 +794,7 @@ full-diff review:
 
 | Validation | Changed inputs |
 |---|---|
-| Go, lint, native Linux shards and Windows | Every ordinary PR, preserving the existing native gates. |
+| Go, lint, native Linux shards and Windows | Every ordinary PR: affected-package tests in the fast tier, and the native shards in the full tier. |
 | Dashboard Chromium | Dashboard files, backend `cmd/`, `internal/`, schemas, root Go inputs, module versions, runner examples, and `.github/scripts/ci-evidence*` collectors. |
 | Site Chromium | Site/docs, documented metadata, schemas, model/embedded-runtime inputs and frozen-reader fixtures; `Makefile`, web Playwright config, `package.json`, lockfile and screenshot specs read by documentation checks; registered serve flags in `cmd/waza/cmd_serve.go`; exact checked web/compatibility/interop and linked repository files; and `examples/` directory-existence dependencies. |
 | Offline documentation examples | Site/docs/examples, backend/schema/module inputs, dashboard inputs, `Makefile`, and `examples/runner/unit.json` consumed by the production-CLI release example. |
@@ -939,6 +940,9 @@ replace genuine retarget-event execution before adoption.
 
 ### Administrator migration plan
 
+The `main` ruleset has adopted `completeness / PR completeness`. These steps
+record that admission and apply again to any later change to the requirement.
+
 1. Review the final source and applicability matrix, including the admitted
    Docker measurement interface and CI capture changes. Preserve `Lint`,
    `ubuntu-latest`, `windows-latest`, `license/cla`, native nine-profile coverage
@@ -953,10 +957,10 @@ replace genuine retarget-event execution before adoption.
    the production caller and actual workflow-source mutation controls. Confirm
    each prevents ordinary completeness success.
 4. Re-read active branch rules and obtain explicit administrator authorization
-   for an additive `PR completeness` requirement from the verified GitHub Actions
+   before changing the `PR completeness` requirement or its GitHub Actions
    source. Do not rename/remove legacy requirements or self-approve the change.
    This implementation does not write repository protection settings.
-5. After authorized adoption, recheck current heads and stacked-base behavior.
+5. After any authorized change, recheck current heads and stacked-base behavior.
    Missing or pending checks block admission; do not treat a fallback, bypass or
    manually dispatched cohort as passing ordinary validation.
 
