@@ -827,9 +827,7 @@ func lifecycleCallbacks(file *ast.File) []ast.Node {
 	named := namedFunctions(file)
 	var callbacks []ast.Node
 	add := func(expr ast.Expr) {
-		if callback := resolveCallback(expr, named); callback != nil {
-			callbacks = append(callbacks, callback)
-		}
+		callbacks = append(callbacks, resolveCallback(expr, named)...)
 	}
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch node := node.(type) {
@@ -855,10 +853,12 @@ func lifecycleCallbacks(file *ast.File) []ast.Node {
 	return callbacks
 }
 
-func resolveCallback(expr ast.Expr, named map[string]ast.Node) ast.Node {
+// resolveCallback returns every same-named binding for an identifier, since
+// the rule does not track lexical scope; inspecting all is conservative.
+func resolveCallback(expr ast.Expr, named map[string][]ast.Node) []ast.Node {
 	switch expr := expr.(type) {
 	case *ast.FuncLit:
-		return expr.Body
+		return []ast.Node{expr.Body}
 	case *ast.Ident:
 		return named[expr.Name]
 	}
@@ -867,13 +867,13 @@ func resolveCallback(expr ast.Expr, named map[string]ast.Node) ast.Node {
 
 // namedFunctions maps same-file function declarations and variables bound to
 // function literals to their bodies.
-func namedFunctions(file *ast.File) map[string]ast.Node {
-	named := map[string]ast.Node{}
+func namedFunctions(file *ast.File) map[string][]ast.Node {
+	named := map[string][]ast.Node{}
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch node := node.(type) {
 		case *ast.FuncDecl:
 			if node.Recv == nil && node.Body != nil {
-				named[node.Name.Name] = node.Body
+				named[node.Name.Name] = append(named[node.Name.Name], node.Body)
 			}
 		case *ast.AssignStmt:
 			bindFunctions(named, node.Lhs, node.Rhs)
@@ -889,14 +889,14 @@ func namedFunctions(file *ast.File) map[string]ast.Node {
 	return named
 }
 
-func bindFunctions(named map[string]ast.Node, targets, values []ast.Expr) {
+func bindFunctions(named map[string][]ast.Node, targets, values []ast.Expr) {
 	for i, target := range targets {
 		ident, ok := target.(*ast.Ident)
 		if !ok || i >= len(values) {
 			continue
 		}
 		if literal, ok := values[i].(*ast.FuncLit); ok {
-			named[ident.Name] = literal.Body
+			named[ident.Name] = append(named[ident.Name], literal.Body)
 		}
 	}
 }
@@ -932,20 +932,22 @@ func TestReviewRuleLifecycleTestsWaitOnEvents(t *testing.T) {
 func TestReviewRuleLifecycleTestsWaitOnEventsControls(t *testing.T) {
 	const header = "package p\nimport \"time\"\n"
 	for src, want := range map[string]int{
-		header + "func f(s *S) { s.dispatch = func() { time.Sleep(1) } }":                              1,
-		"package p\nimport clock \"time\"\nfunc f(s *S) { s.dispatch = func() { clock.Sleep(1) } }":    1,
-		header + "func f() { trackLifecycle(c, r, 1, func() { if x { time.Sleep(1) } }) }":             1,
-		header + "func f(s *S) { s.lifecycleAppended = func() { time.Sleep(1) } }":                     1,
-		header + "func f(s *S) { s.dispatch = func() { <-time.After(1) } }":                            1,
-		header + "func f(s *S) { s.dispatch = func() { select { case <-c: <-time.After(1) } } }":       1,
-		header + "func f(s *S) { run := func() { time.Sleep(1) }; s.dispatch = run }":                  1,
-		header + "func run() { time.Sleep(1) }\nfunc f(s *S) { s.dispatch = run }":                     1,
-		header + "func f() { _ = &Service{dispatch: func() { time.Sleep(1) }} }":                       1,
-		header + "func f(s *S) { s.dispatch = func() { select { case <-c: case <-time.After(1): } } }": 0,
-		header + "func f(s *S) { s.other = func() { time.Sleep(1) } }":                                 0,
-		header + "func (e *E) Shutdown() { time.Sleep(1) }":                                            0,
-		header + "func run() { time.Sleep(1) }\nfunc f(s *S) { s.other = run }":                        0,
-		"package p\nfunc f(s *S) { s.dispatch = func() { other.Sleep(1) } }":                           0,
+		header + "func f(s *S) { s.dispatch = func() { time.Sleep(1) } }":                                                   1,
+		"package p\nimport clock \"time\"\nfunc f(s *S) { s.dispatch = func() { clock.Sleep(1) } }":                         1,
+		header + "func f() { trackLifecycle(c, r, 1, func() { if x { time.Sleep(1) } }) }":                                  1,
+		header + "func f(s *S) { s.lifecycleAppended = func() { time.Sleep(1) } }":                                          1,
+		header + "func f(s *S) { s.dispatch = func() { <-time.After(1) } }":                                                 1,
+		header + "func f(s *S) { s.dispatch = func() { select { case <-c: <-time.After(1) } } }":                            1,
+		header + "func f(s *S) { run := func() { time.Sleep(1) }; s.dispatch = run }":                                       1,
+		header + "func run() { time.Sleep(1) }\nfunc f(s *S) { s.dispatch = run }":                                          1,
+		header + "func f() { _ = &Service{dispatch: func() { time.Sleep(1) }} }":                                            1,
+		header + "func f(s *S) { run := func() { time.Sleep(1) }; s.dispatch = run }\nfunc g() { run := func() {}; run() }": 1,
+		header + "func f(s *S) { run := func() { time.Sleep(1) }; s.dispatch = run }\nfunc run() {}":                        1,
+		header + "func f(s *S) { s.dispatch = func() { select { case <-c: case <-time.After(1): } } }":                      0,
+		header + "func f(s *S) { s.other = func() { time.Sleep(1) } }":                                                      0,
+		header + "func (e *E) Shutdown() { time.Sleep(1) }":                                                                 0,
+		header + "func run() { time.Sleep(1) }\nfunc f(s *S) { s.other = run }":                                             0,
+		"package p\nfunc f(s *S) { s.dispatch = func() { other.Sleep(1) } }":                                                0,
 	} {
 		violations, _, err := lifecycleSleepViolations("control.go", []byte(src))
 		if err != nil {
