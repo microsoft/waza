@@ -52,8 +52,8 @@ func (r *sessionEventRelay) deliver(events ...copilot.SessionEvent) {
 
 func callSessionEventHandler(fn copilot.SessionEventHandler, event copilot.SessionEvent) {
 	defer func() {
-		if r := recover(); r != nil {
-			slog.Error("session event handler panicked", "panic", r)
+		if recover() != nil {
+			slog.Error("session event handler panicked")
 		}
 	}()
 	fn(event)
