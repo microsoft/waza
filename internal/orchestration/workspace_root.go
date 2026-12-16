@@ -27,9 +27,6 @@ func ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir string) error {
 	if err != nil {
 		return err
 	}
-	if differentVolumes {
-		return nil
-	}
 	overlaps, err := existingAncestorHasIdentity(canonicalRoot, canonicalFixture)
 	if err != nil {
 		return fmt.Errorf("comparing workspace root %q with fixture directory %q: %w", workspaceRoot, fixtureDir, err)
@@ -44,11 +41,15 @@ func ValidateWorkspaceRootOverlap(workspaceRoot, fixtureDir string) error {
 	if overlaps {
 		return fmt.Errorf("fixture directory %q cannot be inside workspace root %q", fixtureDir, workspaceRoot)
 	}
+	if differentVolumes {
+		return validateWorkspaceRootDifferentVolumeOverlap(canonicalRoot, canonicalFixture, workspaceRoot, fixtureDir)
+	}
 	return nil
 }
 
 // validateWorkspaceRootLexicalOverlap rejects paths placed under each other
-// before either directory must exist. Different volumes cannot overlap.
+// before either directory must exist. Different volumes require filesystem
+// identity comparison because Windows extended-length paths use another volume spelling.
 func validateWorkspaceRootLexicalOverlap(canonicalRoot, canonicalFixture, workspaceRoot, fixtureDir string) (bool, error) {
 	rel, err := filepath.Rel(canonicalFixture, canonicalRoot)
 	if err != nil {
@@ -68,6 +69,60 @@ func validateWorkspaceRootLexicalOverlap(canonicalRoot, canonicalFixture, worksp
 		return false, fmt.Errorf("fixture directory %q cannot be inside workspace root %q", fixtureDir, workspaceRoot)
 	}
 	return false, nil
+}
+
+// validateWorkspaceRootDifferentVolumeOverlap projects both missing tails onto
+// the same existing ancestor after verifying that the ancestors identify one
+// directory. This closes overlap gaps between ordinary and extended Windows
+// paths when neither complete path exists yet.
+func validateWorkspaceRootDifferentVolumeOverlap(canonicalRoot, canonicalFixture, workspaceRoot, fixtureDir string) error {
+	rootBase, rootTail, err := deepestExistingAncestor(canonicalRoot)
+	if err != nil {
+		return fmt.Errorf("finding existing ancestor of workspace root %q: %w", workspaceRoot, err)
+	}
+	fixBase, fixTail, err := deepestExistingAncestor(canonicalFixture)
+	if err != nil {
+		return fmt.Errorf("finding existing ancestor of fixture directory %q: %w", fixtureDir, err)
+	}
+	rootInfo, err := os.Stat(rootBase)
+	if err != nil {
+		return err
+	}
+	fixInfo, err := os.Stat(fixBase)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(rootInfo, fixInfo) {
+		return nil
+	}
+	projectedRoot := filepath.Join(append([]string{rootBase}, rootTail...)...)
+	projectedFixture := filepath.Join(append([]string{rootBase}, fixTail...)...)
+	_, err = validateWorkspaceRootLexicalOverlap(projectedRoot, projectedFixture, workspaceRoot, fixtureDir)
+	return err
+}
+
+// deepestExistingAncestor splits a path into the closest directory that exists
+// and the missing components below it in top-down order.
+func deepestExistingAncestor(path string) (existing string, rel []string, err error) {
+	current := path
+	for {
+		_, err = os.Stat(current)
+		if err == nil {
+			for left, right := 0, len(rel)-1; left < right; left, right = left+1, right-1 {
+				rel[left], rel[right] = rel[right], rel[left]
+			}
+			return current, rel, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", nil, err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", nil, err
+		}
+		rel = append(rel, filepath.Base(current))
+		current = parent
+	}
 }
 
 // existingAncestorHasIdentity compares an existing path with every existing

@@ -584,7 +584,11 @@ func appendWorkspaceAncestorSettingsInstructions(ancestor string, groupIndex int
 			Path:    fmt.Sprintf("ancestor-%d/%s", groupIndex, filepath.ToSlash(rel)),
 			Content: content,
 		})
-		if dirs, ok := workspaceInstructionDirectories(content); ok {
+		dirs, ok, err := workspaceInstructionDirectories(content)
+		if err != nil {
+			return fmt.Errorf("parsing workspace ancestor settings %q: %w", filepath.Join(ancestor, rel), err)
+		}
+		if ok {
 			effective = dirs
 		}
 	}
@@ -618,20 +622,20 @@ func appendWorkspaceAncestorSettingsInstructions(ancestor string, groupIndex int
 
 // workspaceInstructionDirectories extracts only the exact, case-sensitive
 // repository setting so a local file replaces inherited directories.
-func workspaceInstructionDirectories(content []byte) ([]string, bool) {
+func workspaceInstructionDirectories(content []byte) ([]string, bool, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(content, &obj); err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	raw, ok := obj["instructionDirectories"]
 	if !ok || strings.TrimSpace(string(raw)) == "null" {
-		return nil, false
+		return nil, false, nil
 	}
 	var dirs []string
 	if err := json.Unmarshal(raw, &dirs); err != nil {
-		return nil, false
+		return nil, false, fmt.Errorf("instructionDirectories must be an array of strings: %w", err)
 	}
-	return dirs, true
+	return dirs, true, nil
 }
 
 // readWorkspaceAncestorSettingsFile admits the same regular-file cases as
@@ -657,11 +661,8 @@ func readWorkspaceAncestorSettingsFile(path string) ([]byte, bool, error) {
 // resolveWorkspaceSettingsInstructionDirectory rejects ambient path features
 // and resolves only literal directories that remain inside the checkout.
 func resolveWorkspaceSettingsInstructionDirectory(ancestor, canonicalAncestor, rawDir string) (string, bool, error) {
-	if strings.TrimSpace(rawDir) == "" ||
-		filepath.IsAbs(rawDir) ||
-		strings.HasPrefix(rawDir, "~") ||
-		strings.ContainsAny(rawDir, "$%*?[]") {
-		return "", false, nil
+	if err := validateWorkspaceSettingsInstructionDirectory(rawDir); err != nil {
+		return "", false, err
 	}
 	joined := filepath.Join(ancestor, rawDir)
 	rel, err := filepath.Rel(ancestor, joined)
@@ -669,7 +670,7 @@ func resolveWorkspaceSettingsInstructionDirectory(ancestor, canonicalAncestor, r
 		return "", false, fmt.Errorf("comparing configured workspace instruction directory %q with ancestor %q: %w", rawDir, ancestor, err)
 	}
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false, nil
+		return "", false, fmt.Errorf("configured workspace instruction directory %q escapes ancestor %q", rawDir, ancestor)
 	}
 	info, err := os.Stat(joined)
 	if errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir() {
@@ -683,9 +684,29 @@ func resolveWorkspaceSettingsInstructionDirectory(ancestor, canonicalAncestor, r
 		return "", false, fmt.Errorf("resolving configured workspace instruction directory %q: %w", joined, err)
 	}
 	if !withinRoot(canonicalAncestor, walkRoot) {
-		return "", false, nil
+		return "", false, fmt.Errorf("configured workspace instruction directory %q resolves outside ancestor %q", rawDir, ancestor)
 	}
 	return walkRoot, true, nil
+}
+
+// validateWorkspaceSettingsInstructionDirectory rejects path syntax whose
+// interpretation could depend on the platform, shell, or current volume.
+func validateWorkspaceSettingsInstructionDirectory(rawDir string) error {
+	switch {
+	case strings.TrimSpace(rawDir) == "":
+		return fmt.Errorf("configured workspace instruction directory is empty")
+	case filepath.IsAbs(rawDir):
+		return fmt.Errorf("configured workspace instruction directory %q is absolute", rawDir)
+	case strings.HasPrefix(rawDir, "/"), strings.HasPrefix(rawDir, "\\"):
+		return fmt.Errorf("configured workspace instruction directory %q is rooted", rawDir)
+	case filepath.VolumeName(rawDir) != "", len(rawDir) >= 2 && rawDir[1] == ':':
+		return fmt.Errorf("configured workspace instruction directory %q has a volume prefix", rawDir)
+	case strings.HasPrefix(rawDir, "~"):
+		return fmt.Errorf("configured workspace instruction directory %q uses home expansion", rawDir)
+	case strings.ContainsAny(rawDir, "$%*?[]"):
+		return fmt.Errorf("configured workspace instruction directory %q uses unsupported expansion syntax", rawDir)
+	}
+	return nil
 }
 
 // appendWorkspaceSettingsInstructionDirectory records instruction files from
@@ -708,7 +729,7 @@ func appendWorkspaceSettingsInstructionDirectory(
 			return fmt.Errorf("resolving configured workspace instruction entry %q: %w", entryPath, err)
 		}
 		if !withinRoot(canonicalAncestor, resolvedEntry) {
-			return nil
+			return fmt.Errorf("configured workspace instruction entry %q resolves outside ancestor %q", entryPath, canonicalAncestor)
 		}
 		relToAncestor, err := filepath.Rel(canonicalAncestor, resolvedEntry)
 		if err != nil {

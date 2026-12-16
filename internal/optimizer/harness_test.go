@@ -210,6 +210,35 @@ func TestHarnessRejectsSettingsInstructionDirectoryDrift(t *testing.T) {
 	require.False(t, factoryCalled)
 }
 
+func TestPinSuiteRejectsAbsoluteSettingsInstructionDirectory(t *testing.T) {
+	parent := t.TempDir()
+	suite := filepath.Join(parent, "suite")
+	require.NoError(t, os.CopyFS(suite, os.DirFS(exampleDir)))
+	workspaceRoot := filepath.Join(parent, "workspaces")
+	externalDir := filepath.Join(parent, "external-rules")
+	require.NoError(t, os.Mkdir(workspaceRoot, 0o755))
+	require.NoError(t, os.Mkdir(externalDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(externalDir, "policy.instructions.md"),
+		[]byte("policy"),
+		0o600,
+	))
+	settingsPath := filepath.Join(parent, ".github", "copilot", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o755))
+	settings, err := json.Marshal(map[string]any{"instructionDirectories": []string{externalDir}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(settingsPath, settings, 0o600))
+
+	_, err = PinSuite(SuiteOptions{
+		SpecPath:          filepath.Join(suite, "eval.yaml"),
+		WorkspaceRoot:     workspaceRoot,
+		Target:            TargetContextOverlay,
+		OptimizationTags:  []string{"optimization"},
+		QualificationTags: []string{"qualification"},
+	})
+	require.ErrorContains(t, err, "is absolute")
+}
+
 func TestHarnessRejectsClearedWorkspaceRoot(t *testing.T) {
 	suite := copySuite(t)
 	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")

@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -268,7 +269,7 @@ func TestWorkspaceRootAncestorSettingsInstructionsHonorLocalOverride(t *testing.
 	}
 }
 
-func TestWorkspaceAncestorSettingsInstructionsIgnoreEscapingDirectory(t *testing.T) {
+func TestWorkspaceAncestorSettingsInstructionsRejectEscapingDirectory(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "checkout")
 	workspaceRoot := filepath.Join(root, "workspaces")
@@ -277,9 +278,94 @@ func TestWorkspaceAncestorSettingsInstructionsIgnoreEscapingDirectory(t *testing
 		`{"instructionDirectories":["../outside"]}`)
 	writeAncestorInstructionFile(t, parent, filepath.Join("outside", "secret.instructions.md"), "outside policy")
 
-	files, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+	_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+	require.ErrorContains(t, err, "escapes ancestor")
+}
+
+func TestResolveWorkspaceSettingsInstructionDirectoryRejectsRootedAndVolumePaths(t *testing.T) {
+	ancestor := t.TempDir()
+	canonicalAncestor, err := filepath.EvalSymlinks(ancestor)
 	require.NoError(t, err)
-	require.Empty(t, settingsInstructionContents(files))
+
+	for _, path := range []string{"/rules", `\rules`, "C:rules"} {
+		t.Run(path, func(t *testing.T) {
+			_, _, err := resolveWorkspaceSettingsInstructionDirectory(ancestor, canonicalAncestor, path)
+			require.ErrorContains(t, err, "configured workspace instruction directory")
+		})
+	}
+}
+
+func TestWorkspaceAncestorSettingsInstructionsRejectMalformedConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "invalid JSON", content: "{"},
+		{name: "wrong type", content: `{"instructionDirectories":"vendor/rules"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceRoot := filepath.Join(root, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"), tc.content)
+
+			_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+			require.ErrorContains(t, err, "parsing workspace ancestor settings")
+		})
+	}
+}
+
+func TestRunBenchmark_AbsoluteSettingsInstructionDirectoryBypassesCache(t *testing.T) {
+	parent := t.TempDir()
+	workspaceRoot := filepath.Join(parent, "checkout", "workspaces")
+	externalDir := filepath.Join(parent, "external-rules")
+	specDir := filepath.Join(parent, "suite")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.MkdirAll(externalDir, 0o755))
+	require.NoError(t, os.MkdirAll(specDir, 0o755))
+
+	policyPath := filepath.Join(externalDir, "policy.instructions.md")
+	require.NoError(t, os.WriteFile(policyPath, []byte("policy v1"), 0o600))
+	settings, err := json.Marshal(map[string]any{"instructionDirectories": []string{externalDir}})
+	require.NoError(t, err)
+	writeAncestorInstructionFile(t, filepath.Dir(workspaceRoot),
+		filepath.Join(".github", "copilot", "settings.json"), string(settings))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(specDir, "task.yaml"),
+		[]byte("id: cache-task\nname: Cache task\ninputs:\n  prompt: run\n"),
+		0o600,
+	))
+
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "absolute-instruction-cache"},
+		SkillName:    "example",
+		Tasks:        []string{"task.yaml"},
+		Config: models.Config{
+			EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+			DisabledSkills: []string{"*"},
+		},
+	}
+	engine := &hookCacheEngine{AgentEngine: execution.NewMockEngine("mock")}
+	t.Cleanup(func() { require.NoError(t, engine.Shutdown(t.Context())) })
+	resultCache := cache.New(t.TempDir())
+	cfg := config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(specDir),
+		config.WithFixtureDir(specDir),
+		config.WithWorkspaceRoot(workspaceRoot),
+	)
+	runner := NewEvalRunner(cfg, engine, WithCache(resultCache), WithSkipGraders())
+
+	first, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.False(t, first.TestOutcomes[0].Cached)
+	require.Equal(t, 1, engine.calls)
+
+	require.NoError(t, os.WriteFile(policyPath, []byte("policy v2"), 0o600))
+	second, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.False(t, second.TestOutcomes[0].Cached)
+	require.Equal(t, 2, engine.calls)
 }
 
 func writeAncestorInstructionFile(t *testing.T, root, rel, content string) {
