@@ -497,7 +497,7 @@ func TestNewTaskFromPromptCommand_EndToEndCreatesTaskFileWithoutSessionLog(t *te
 	session.EXPECT().On(gomock.Any()).DoAndReturn(func(handler func(copilot.SessionEvent)) func() {
 		handlers = append(handlers, handler)
 		return func() {}
-	}).Times(3)
+	}).Times(2)
 	session.EXPECT().SessionID().Return(sessionID)
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 		for event, err := range utils.NewCopilotLogIterator(fixturePath) {
@@ -595,7 +595,7 @@ func TestNewTaskFromPromptCommand_TextOnlyWithoutUserMessage(t *testing.T) {
 	session.EXPECT().On(gomock.Any()).DoAndReturn(func(handler func(copilot.SessionEvent)) func() {
 		handlers = append(handlers, handler)
 		return func() {}
-	}).Times(3)
+	}).Times(2)
 	session.EXPECT().SessionID().Return("text-only-session")
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, options copilot.MessageOptions) (*copilot.SessionEvent, error) {
 		require.Equal(t, "Respond exactly HELLO_SYNTHETIC. Do not use tools.", options.Prompt)
@@ -659,7 +659,7 @@ func TestNewTaskFromPromptCommand_FailedExecutionDoesNotCreateTask(t *testing.T)
 	client := newClientMock(ctrl)
 	session := newSessionMock(ctrl)
 	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
-	session.EXPECT().On(gomock.Any()).Return(func() {}).Times(3)
+	session.EXPECT().On(gomock.Any()).Return(func() {}).Times(2)
 	session.EXPECT().SessionID().Return("failed-session")
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(nil, errors.New("model request failed"))
 	session.EXPECT().Disconnect().Return(nil)
@@ -682,7 +682,7 @@ func TestNewTaskFromPromptCommand_MissingAssistantResponseDoesNotCreateTask(t *t
 	client := newClientMock(ctrl)
 	session := newSessionMock(ctrl)
 	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
-	session.EXPECT().On(gomock.Any()).Return(func() {}).Times(3)
+	session.EXPECT().On(gomock.Any()).Return(func() {}).Times(2)
 	session.EXPECT().SessionID().Return("missing-response-session")
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(nil, nil)
 	session.EXPECT().Disconnect().Return(nil)

@@ -22,7 +22,7 @@ func run() error {
 		return fmt.Errorf("locate complexity repository: %w", err)
 	}
 	if len(os.Args) < 2 {
-		return fmt.Errorf("usage: complexity check | snapshot | packages linux|windows | filter report.json")
+		return fmt.Errorf("usage: complexity check | shrink | snapshot | packages linux|windows | filter report.json")
 	}
 	if os.Args[1] == "snapshot" {
 		entries, err := lintbaseline.Measure(root)
@@ -53,6 +53,8 @@ func run() error {
 	switch os.Args[1] {
 	case "check":
 		return check(root, baseline)
+	case "shrink":
+		return shrink(root, baseline)
 	case "filter":
 		if len(os.Args) != 3 {
 			return fmt.Errorf("filter requires the structured lint report")
@@ -75,6 +77,30 @@ func check(root string, baseline lintbaseline.Baseline) error {
 		return err
 	}
 	return lintbaseline.CheckBase(root, baseline)
+}
+
+func shrink(root string, baseline lintbaseline.Baseline) error {
+	entries, err := lintbaseline.Measure(root)
+	if err != nil {
+		return err
+	}
+	proposed, err := lintbaseline.Shrink(entries, baseline)
+	if err != nil {
+		return err
+	}
+	if err := lintbaseline.CheckBase(root, proposed); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(proposed, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode complexity baseline: %w", err)
+	}
+	name := filepath.Join(root, filepath.FromSlash(lintbaseline.BaselinePath))
+	if err := os.WriteFile(name, append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("write complexity baseline: %w", err)
+	}
+	fmt.Printf("Complexity baseline now records %d entries (was %d).\n", len(proposed.Entries), len(baseline.Entries))
+	return nil
 }
 
 func loadBaseline(root string) (lintbaseline.Baseline, error) {

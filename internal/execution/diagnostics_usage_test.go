@@ -469,7 +469,7 @@ func TestDiagnosticConcurrentNewSessionsDoNotShareFailures(t *testing.T) {
 		})
 		session.EXPECT().SessionID().Return(id)
 		if i == 0 {
-			session.EXPECT().On(gomock.Any()).Times(2).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
+			session.EXPECT().On(gomock.Any()).Times(1).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
 				if originHandler == nil {
 					originHandler = handler
 				}
@@ -561,7 +561,7 @@ func TestDiagnosticNativeEventsAndExpectedSkillCancellation(t *testing.T) {
 			client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
 			session.EXPECT().SessionID().Return("event-id")
 			var handlers []copilot.SessionEventHandler
-			session.EXPECT().On(gomock.Any()).Times(2).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
+			session.EXPECT().On(gomock.Any()).Times(1).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
 				handlers = append(handlers, handler)
 				return func() {}
 			})
@@ -622,7 +622,7 @@ func TestDiagnosticDrainsInFlightEventObserverBeforeReturning(t *testing.T) {
 	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(session, nil)
 	session.EXPECT().SessionID().Return("observer-id")
 	var handlers []copilot.SessionEventHandler
-	session.EXPECT().On(gomock.Any()).Times(2).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
+	session.EXPECT().On(gomock.Any()).Times(1).DoAndReturn(func(handler copilot.SessionEventHandler) func() {
 		handlers = append(handlers, handler)
 		return func() {}
 	})
