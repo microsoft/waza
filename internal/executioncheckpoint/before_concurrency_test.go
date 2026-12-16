@@ -65,7 +65,7 @@ func startContendedCreatorMutation(ctx context.Context, t *testing.T, ledger *ex
 	})
 	go func() { mutated <- mutate() }()
 	if err := waitForCreatorContention(ctx, operation, contended, mutated); err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s: %v", t.Name(), err)
 	}
 	return mutated
 }
@@ -78,7 +78,11 @@ func waitForCreatorContention(ctx context.Context, operation string, contended <
 			result = fmt.Errorf("creator gate contended by %s, want %s", got, operation)
 		}
 	case err := <-mutated:
-		result = fmt.Errorf("creator mutation escaped blocked publication gate: %v", err)
+		if err == nil {
+			result = errors.New("creator mutation escaped blocked publication gate")
+		} else {
+			result = fmt.Errorf("creator mutation escaped blocked publication gate: %w", err)
+		}
 	case <-ctx.Done():
 	}
 	// A ready contender channel must not mask cancellation. Keep this
