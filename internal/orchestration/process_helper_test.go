@@ -305,6 +305,7 @@ func TestProcessEngine_ToolEvidenceAvailabilityVsEmptyTrace(t *testing.T) {
 		Stimulus: models.TaskStimulus{Message: "output-only"},
 	}, 1)
 	require.Equal(t, models.StatusFailed, outOnlyRun.Status)
+	require.True(t, outOnlyRun.ToolEvidenceUnavailable)
 	require.True(t, outOnlyRun.Validations["output_text"].Passed, "output-only graders must still pass")
 	for _, name := range []string{"no_forbidden_tools", "allow_none", "behavior_tools"} {
 		require.False(t, outOnlyRun.Validations[name].Passed, "grader %s must fail closed when tool evidence is unavailable", name)
@@ -318,6 +319,7 @@ func TestProcessEngine_ToolEvidenceAvailabilityVsEmptyTrace(t *testing.T) {
 			Stimulus: models.TaskStimulus{Message: prompt},
 		}, 1)
 		require.Equal(t, models.StatusPassed, emptyRun.Status, "prompt=%s err=%s", prompt, emptyRun.ErrorMsg)
+		require.False(t, emptyRun.ToolEvidenceUnavailable)
 		for _, name := range []string{"output_text", "no_forbidden_tools", "allow_none", "behavior_tools"} {
 			require.True(t, emptyRun.Validations[name].Passed, "prompt=%s grader=%s feedback=%s", prompt, name, emptyRun.Validations[name].Feedback)
 		}

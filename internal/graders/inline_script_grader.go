@@ -222,15 +222,16 @@ func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Co
 // (on stdin) and program graders (via WAZA_GRADING_CONTEXT). Nil tool_events
 // and command_invocations serialize as null: no evidence was recorded.
 type gradingContextPayload struct {
-	Output             string                     `json:"output"`
-	Outcome            map[string]any             `json:"outcome"`
-	Transcript         []models.TranscriptEvent   `json:"transcript"`
-	ToolCalls          []models.ToolCall          `json:"tool_calls"`
-	ToolEvents         []models.ToolEvent         `json:"tool_events"`
-	HostLifecycle      *models.HostLifecycle      `json:"host_lifecycle"`
-	CommandInvocations []models.CommandInvocation `json:"command_invocations"`
-	UserInputRequests  []models.UserInputRecord   `json:"user_input_requests"`
-	DurationMS         int64                      `json:"duration_ms"`
+	Output                  string                     `json:"output"`
+	Outcome                 map[string]any             `json:"outcome"`
+	Transcript              []models.TranscriptEvent   `json:"transcript"`
+	ToolCalls               []models.ToolCall          `json:"tool_calls"`
+	ToolEvents              []models.ToolEvent         `json:"tool_events"`
+	ToolEvidenceUnavailable bool                       `json:"tool_evidence_unavailable,omitempty"`
+	HostLifecycle           *models.HostLifecycle      `json:"host_lifecycle"`
+	CommandInvocations      []models.CommandInvocation `json:"command_invocations"`
+	UserInputRequests       []models.UserInputRecord   `json:"user_input_requests"`
+	DurationMS              int64                      `json:"duration_ms"`
 }
 
 func newGradingContextPayload(gradingContext *Context) gradingContextPayload {
@@ -252,22 +253,28 @@ func newGradingContextPayload(gradingContext *Context) gradingContextPayload {
 		transcriptEvents = []models.TranscriptEvent{}
 	}
 
-	toolCalls := models.FilterToolCalls(sessionEvents)
-
-	if toolCalls == nil {
-		toolCalls = []models.ToolCall{}
+	var toolCalls []models.ToolCall
+	toolEvents := gradingContext.ToolEvents
+	if gradingContext.ToolEvidenceUnavailable {
+		toolEvents = nil
+	} else {
+		toolCalls = models.FilterToolCalls(sessionEvents)
+		if toolCalls == nil {
+			toolCalls = []models.ToolCall{}
+		}
 	}
 
 	return gradingContextPayload{
-		Output:             gradingContext.Output,
-		Outcome:            outcome,
-		Transcript:         transcriptEvents,
-		ToolCalls:          toolCalls,
-		ToolEvents:         gradingContext.ToolEvents,
-		HostLifecycle:      gradingContext.HostLifecycle,
-		CommandInvocations: gradingContext.CommandInvocations,
-		UserInputRequests:  gradingContext.UserInputRequests,
-		DurationMS:         gradingContext.DurationMS,
+		Output:                  gradingContext.Output,
+		Outcome:                 outcome,
+		Transcript:              transcriptEvents,
+		ToolCalls:               toolCalls,
+		ToolEvents:              toolEvents,
+		ToolEvidenceUnavailable: gradingContext.ToolEvidenceUnavailable,
+		HostLifecycle:           gradingContext.HostLifecycle,
+		CommandInvocations:      gradingContext.CommandInvocations,
+		UserInputRequests:       gradingContext.UserInputRequests,
+		DurationMS:              gradingContext.DurationMS,
 	}
 }
 

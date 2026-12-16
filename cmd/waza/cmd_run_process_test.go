@@ -591,3 +591,102 @@ tasks:
 	cmd.SetErr(io.Discard)
 	require.ErrorContains(t, cmd.Execute(), "continue_session is not supported by executor process")
 }
+
+func TestGradeCommand_PreservesToolEvidenceUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tasks"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "t1.yaml"), []byte("id: t1\nname: T1\ninputs:\n  prompt: hi\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "t2.yaml"), []byte("id: t2\nname: T2\ninputs:\n  prompt: hi\n"), 0o600))
+
+	specYAML := `name: regrade-tool-evidence
+skill: demo
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  executor: process
+  model: external-model
+  process:
+    command: my-adapter
+graders:
+  - name: output_ok
+    type: text
+    config:
+      contains: ["done"]
+  - name: no_tools
+    type: tool_calls
+    config:
+      forbidden_tools: ["bash"]
+      max_calls: 0
+metrics:
+  - name: accuracy
+    weight: 1.0
+    threshold: 0.5
+tasks:
+  - tasks/*.yaml
+`
+	specPath := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(specYAML), 0o600))
+
+	// Save results with one output-only run (tool_evidence_unavailable: true)
+	// and one legacy/observed-empty run (field omitted -> defaults to false).
+	srcOutcome := models.EvaluationOutcome{
+		SchemaVersion: models.CurrentResultSchemaVersion,
+		BenchName:     "regrade-tool-evidence",
+		TestOutcomes: []models.TestOutcome{
+			{
+				TestID:      "t1",
+				DisplayName: "T1",
+				Status:      models.StatusFailed,
+				Runs: []models.RunResult{{
+					RunNumber:               1,
+					Status:                  models.StatusFailed,
+					FinalOutput:             "done",
+					ToolEvidenceUnavailable: true,
+					SessionDigest:           models.SessionDigest{ToolCalls: []models.ToolCall{}},
+					Validations:             map[string]models.GraderResults{},
+				}},
+			},
+			{
+				TestID:      "t2",
+				DisplayName: "T2",
+				Status:      models.StatusPassed,
+				Runs: []models.RunResult{{
+					RunNumber:     1,
+					Status:        models.StatusPassed,
+					FinalOutput:   "done",
+					SessionDigest: models.SessionDigest{ToolCalls: []models.ToolCall{}},
+					Validations:   map[string]models.GraderResults{},
+				}},
+			},
+		},
+	}
+	rawIn, err := json.Marshal(srcOutcome)
+	require.NoError(t, err)
+	inPath := filepath.Join(dir, "results.json")
+	outPath := filepath.Join(dir, "regraded.json")
+	require.NoError(t, os.WriteFile(inPath, rawIn, 0o600))
+
+	gradeCmd := newGradeCommand()
+	gradeCmd.SetArgs([]string{specPath, "--results", inPath, "--output", outPath})
+	gradeCmd.SetOut(io.Discard)
+	gradeCmd.SetErr(io.Discard)
+	require.NoError(t, gradeCmd.Execute())
+
+	rawOut, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+	var regraded models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(rawOut, &regraded))
+	require.Len(t, regraded.TestOutcomes, 2)
+
+	t1Run := regraded.TestOutcomes[0].Runs[0]
+	require.True(t, t1Run.ToolEvidenceUnavailable, "tool_evidence_unavailable must survive save/regrade")
+	require.True(t, t1Run.Validations["output_ok"].Passed)
+	require.False(t, t1Run.Validations["no_tools"].Passed, "output-only run must still fail tool_calls grader on waza grade")
+	require.Contains(t, t1Run.Validations["no_tools"].Feedback, "tool evidence unavailable")
+
+	t2Run := regraded.TestOutcomes[1].Runs[0]
+	require.False(t, t2Run.ToolEvidenceUnavailable)
+	require.True(t, t2Run.Validations["output_ok"].Passed)
+	require.True(t, t2Run.Validations["no_tools"].Passed, "legacy/observed-empty run must still pass max_calls: 0")
+}

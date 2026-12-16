@@ -319,6 +319,11 @@ type RunResult struct {
 	// backward compatibility; new consumers should prefer ToolEvents.
 	ToolEvents []ToolEvent `json:"tool_events,omitempty"`
 
+	// ToolEvidenceUnavailable records that the executor omitted tool
+	// observations altogether rather than reporting an observed empty trace.
+	// Omitted when false so legacy results default cleanly to available.
+	ToolEvidenceUnavailable bool `json:"tool_evidence_unavailable,omitempty"`
+
 	// HostLifecycle is ordered model-turn and host shell evidence projected
 	// from structured native session events. Nil means unavailable.
 	HostLifecycle *HostLifecycle `json:"host_lifecycle,omitempty"`

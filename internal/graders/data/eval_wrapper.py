@@ -17,12 +17,16 @@ def print_stderr(*args, **kwargs):
 if data.get('debug'):
     print_stderr(input_data)
 
+tool_evidence_unavailable = bool(data.get('tool_evidence_unavailable', False))
+
 eval_context = {
     "output": data['output'] or "",
     "outcome": data['outcome'],
     "transcript": data['transcript'],
-    "tool_calls": data['tool_calls'],
-    "tool_events": data.get('tool_events') or [],
+    # None when tool_evidence_unavailable is true so len(tool_calls) == 0 cannot vacuously pass.
+    "tool_calls": None if tool_evidence_unavailable else data['tool_calls'],
+    "tool_events": None if tool_evidence_unavailable else (data.get('tool_events') or []),
+    "tool_evidence_unavailable": tool_evidence_unavailable,
     "command_invocations": data.get('command_invocations') or [],
     # None means native user input was not enabled, not that nothing was asked.
     "user_input_requests": data.get('user_input_requests'),

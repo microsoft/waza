@@ -1714,6 +1714,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			if run.ToolEvents == nil {
 				run.ToolEvents = buildToolEvents(copilotevents.ToSDK(resp.Events))
 			}
+			run.ToolEvidenceUnavailable = resp.ToolEvidenceUnavailable
 			if run.HostLifecycle == nil {
 				run.HostLifecycle = buildHostLifecycle(copilotevents.ToSDK(resp.Events))
 			}
@@ -2083,23 +2084,24 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	transcript := transcript.BuildFromSessionEvents(sdkEvents)
 
 	run := models.RunResult{
-		RunNumber:          runNum,
-		Prompt:             req.Message,
-		Status:             status,
-		DurationMs:         resp.DurationMs,
-		Validations:        gradersResults,
-		SessionDigest:      r.buildSessionDigest(resp),
-		GraderSessions:     resp.GraderSessions,
-		Transcript:         transcript,
-		FinalOutput:        resp.FinalOutput,
-		ErrorMsg:           resp.ErrorMsg,
-		SkillInvocations:   buildSkillInvocations(resp.SkillInvocations),
-		WorkspaceDir:       resp.WorkspaceDir,
-		Responder:          responderInfo,
-		Checkpoints:        checkpointOutcomes,
-		ToolEvents:         buildToolEvents(sdkEvents),
-		HostLifecycle:      buildHostLifecycle(sdkEvents),
-		CommandInvocations: commandInvocations,
+		RunNumber:               runNum,
+		Prompt:                  req.Message,
+		Status:                  status,
+		DurationMs:              resp.DurationMs,
+		Validations:             gradersResults,
+		SessionDigest:           r.buildSessionDigest(resp),
+		GraderSessions:          resp.GraderSessions,
+		Transcript:              transcript,
+		FinalOutput:             resp.FinalOutput,
+		ErrorMsg:                resp.ErrorMsg,
+		SkillInvocations:        buildSkillInvocations(resp.SkillInvocations),
+		WorkspaceDir:            resp.WorkspaceDir,
+		Responder:               responderInfo,
+		Checkpoints:             checkpointOutcomes,
+		ToolEvents:              buildToolEvents(sdkEvents),
+		ToolEvidenceUnavailable: resp.ToolEvidenceUnavailable,
+		HostLifecycle:           buildHostLifecycle(sdkEvents),
+		CommandInvocations:      commandInvocations,
 	}
 	err = retainExecutionCause(resp, status, err)
 	return returnWithArtifacts(run, err)

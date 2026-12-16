@@ -271,6 +271,12 @@ var (
 		"name": true,
 		"path": true,
 	}
+	allowedUserInputParamsFields = map[string]bool{
+		"question":      true,
+		"choices":       true,
+		"allowFreeform": true,
+		"sessionId":     true,
+	}
 	allowedProcessUsageFields = map[string]bool{
 		"inputTokens":  true,
 		"outputTokens": true,
@@ -1124,12 +1130,17 @@ func (p *ProcessEngine) userInputCallback(req *ExecutionRequest) func(json.RawMe
 }
 
 func decodeProcessUserInputParams(raw json.RawMessage) (processUserInputParams, *rpcError) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return processUserInputParams{}, &rpcError{Code: -32602, Message: "invalid user_input params: expected JSON object"}
+	fields, err := decodeStrictJSONObject(raw, allowedUserInputParamsFields)
+	if err != nil {
+		return processUserInputParams{}, &rpcError{Code: -32602, Message: fmt.Sprintf("invalid user_input params: %v", err)}
+	}
+	for k, v := range fields {
+		if isJSONNull(v) {
+			return processUserInputParams{}, &rpcError{Code: -32602, Message: fmt.Sprintf("invalid user_input params: field %q must not be null", k)}
+		}
 	}
 	var params processUserInputParams
-	if err := json.Unmarshal(trimmed, &params); err != nil {
+	if err := json.Unmarshal(raw, &params); err != nil {
 		return processUserInputParams{}, &rpcError{Code: -32602, Message: fmt.Sprintf("invalid user_input params: %v", err)}
 	}
 	if params.Question == nil {

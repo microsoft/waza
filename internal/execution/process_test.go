@@ -1447,6 +1447,60 @@ func TestProcessEngine_CancelWatcherTerminatesAdapterDuringBlockedCallback(t *te
 	require.True(t, eng.hasRunningProcess())
 }
 
+func TestDecodeProcessUserInputParams_StrictKeysAndNulls(t *testing.T) {
+	// Valid params (including explicitly empty question string) succeed.
+	valid, rpcErr := decodeProcessUserInputParams(json.RawMessage(`{"question":"","choices":["prod"],"allowFreeform":false}`))
+	require.Nil(t, rpcErr)
+	require.NotNil(t, valid.Question)
+	require.Equal(t, "", *valid.Question)
+	require.NotNil(t, valid.AllowFreeform)
+	require.False(t, *valid.AllowFreeform)
+
+	for _, tc := range []struct {
+		name    string
+		payload string
+		wantMsg string
+	}{
+		{
+			name:    "case-alias allowFreeform",
+			payload: `{"question":"Env?","choices":["prod"],"allowFreeform":false,"AllowFreeform":true}`,
+			wantMsg: `unknown field "AllowFreeform"`,
+		},
+		{
+			name:    "duplicate key",
+			payload: `{"question":"Env?","allowFreeform":false,"allowFreeform":true}`,
+			wantMsg: `duplicate field "allowFreeform"`,
+		},
+		{
+			name:    "null allowFreeform",
+			payload: `{"question":"Env?","allowFreeform":null}`,
+			wantMsg: `field "allowFreeform" must not be null`,
+		},
+		{
+			name:    "null question",
+			payload: `{"question":null}`,
+			wantMsg: `field "question" must not be null`,
+		},
+		{
+			name:    "missing question",
+			payload: `{}`,
+			wantMsg: `missing required question string`,
+		},
+		{
+			name:    "null params",
+			payload: `null`,
+			wantMsg: `must be an object, not null`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errObj := decodeProcessUserInputParams(json.RawMessage(tc.payload))
+			require.NotNil(t, errObj)
+			require.Equal(t, -32602, errObj.Code)
+			require.Contains(t, errObj.Message, tc.wantMsg)
+		})
+	}
+}
+
 func TestProcessEngine_KillTerminatesOwnedProcessTree(t *testing.T) {
 	eng := newHelperProcessEngine(nil, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
