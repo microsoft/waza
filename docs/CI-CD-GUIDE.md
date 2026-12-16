@@ -113,7 +113,8 @@ The tier is chosen from the event payload and recorded in the source-bound plan:
 | Event | Tier | Runs |
 |---|---|---|
 | `pull_request` without the `ci:full-suite` label | fast | `Lint`, Linux/Windows build and support checks, affected-package tests on both platforms, and the selected non-Go families |
-| `pull_request` with `ci:full-suite`, push, dispatch | full | Everything above plus the native, remaining and Windows shards, exhaustive selection and coverage verification |
+| `pull_request` with `ci:full-suite` | full | Everything above plus the native, remaining and Windows shards, exhaustive selection and coverage verification |
+| push, dispatch | full | `Lint`, both builds, and the native, remaining and Windows shards with coverage verification; Go CI's plan-selected family callers and completeness receipts are pull-request only |
 
 Only the full tier reports the required names `ubuntu-latest`,
 `windows-latest` and `completeness / PR completeness`. Fast-tier results use
