@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Select the Go packages a pull request's fast tier must test.
 
-The fast tier runs only while the merge queue is active; the queue's
-merge_group run still executes the full sharded suite before anything merges.
-Selection is conservative: any change whose Go consumers cannot be attributed
-selects every package ("./..."), and nothing unresolved becomes an empty set.
+Fast-tier results do not replace the required full sharded suite. Unresolved
+Go package ownership and Go graph errors select every package ("./...").
 
 Usage: go_affected_packages.py PLAN.json OUT_DIR
 Writes OUT_DIR/packages.txt (one go test argument per line) and
@@ -13,14 +11,14 @@ OUT_DIR/selection.json (mode, reasons and packages).
 
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
 from pathlib import PurePosixPath
 
 FULL = "./..."
-# Inputs that change how every package builds or is tested.
-FULL_PATHS = ("go.mod", "go.sum", "go.work", "go.work.sum", "Makefile", ".golangci.yml", ".golangci.yaml")
+FULL_PATHS = ("go.mod", "go.sum", "go.work", "go.work.sum", "Makefile", ".gitattributes", ".golangci.yml", ".golangci.yaml")
 FULL_PREFIXES = (
     ".github/workflows/",
     ".github/scripts/go_",
@@ -98,14 +96,17 @@ class Graph:
         return self.dirs.get(directory or ".")
 
     def dependents(self, changed):
-        return sorted(owner for owner, reached in self.deps.items() if owner in self.dirs.values() and reached & changed)
+        changed = set(changed)
+        while True:
+            expanded = changed | {owner for owner, reached in self.deps.items() if reached & changed}
+            if expanded == changed:
+                return sorted(changed & set(self.dirs.values()))
+            changed = expanded
 
 
 def go_sources(root, graph):
     """Yield (relative path, owning package or None, text) for every Go file."""
     for current, directories, files in os.walk(root):
-        # The go tool ignores hidden and underscore directories, so their sources
-        # are never package tests; .github/ is tested by Lint in every tier.
         directories[:] = [d for d in directories if d != "node_modules" and not d.startswith((".", "_"))]
         for name in files:
             if name.endswith(".go"):
@@ -119,6 +120,47 @@ def token(segment):
     return re.compile(r'["/\\]' + re.escape(segment) + r'["/\\]')
 
 
+def walks_path(source, path, text, cwd_unstable=False):
+    aliases = {"filepath", *re.findall(r'\b(\w+)\s+"path/filepath"', text)}
+    literal = r'"(?:[^"\\]|\\.)*"'
+    constants = dict(re.findall(
+        r'(?m)^[ \t]*const[ \t]+(\w+)[ \t]*(?:string[ \t]*)?=[ \t]*(' + literal + r')[ \t]*(?://[^\r\n]*)?$',
+        text,
+    ))
+    for call in re.finditer(r'(?<![\w.])(?:(\w+)\s*\.\s*)?Walk(?:Dir)?\s*\(', text):
+        if call.group(1) not in aliases or not source.endswith("_test.go") or cwd_unstable:
+            return True
+        argument = text[call.end():].lstrip()
+        join = re.match(re.escape(call.group(1)) + r'\s*\.\s*Join\s*\(([^()]*)\)\s*,', argument)
+        parts = join.group(1).split(",") if join else [argument.split(",", 1)[0]]
+        resolved = []
+        for part in parts:
+            part = part.strip()
+            if part in constants and len(re.findall(r'\b' + re.escape(part) + r'\b', text)) == 2:
+                part = constants[part]
+            if not re.fullmatch(literal, part):
+                return True
+            try:
+                value = json.loads(part)
+            except json.JSONDecodeError:
+                return True
+            if "\\" in value or posixpath.isabs(value):
+                return True
+            resolved.append(value)
+        directory = PurePosixPath(source).parent.as_posix()
+        walk_root = posixpath.normpath(posixpath.join(directory, *resolved))
+        if walk_root in (".", "..") or walk_root.startswith("../") or path == walk_root or path.startswith(walk_root + "/"):
+            return True
+    return False
+
+
+def without_imports(text):
+    # Raw strings can contain import-like lines, which are not Go imports.
+    if "`" in text:
+        return text
+    return re.sub(r'(?m)^[ \t]*import[ \t]*(?:\([^)]*\)|(?:[\w.]+[ \t]+)?"[^"\n]*")', "", text)
+
+
 def nearest_package(graph, path):
     parent = PurePosixPath(path).parent
     while True:
@@ -130,60 +172,41 @@ def nearest_package(graph, path):
         parent = parent.parent
 
 
-# The Lint job runs these packages' tests in every tier, and ./... excludes them.
 LINT_TESTED_PREFIX = ".github/"
 
 
 def select(root, paths, graph, sources):
-    sources = [source for source in sources if not source[0].startswith(LINT_TESTED_PREFIX)]
+    sources = [(source, package, text, without_imports(text)) for source, package, text in sources
+               if not source.startswith(LINT_TESTED_PREFIX)]
+    changing_dirs = {package for _, package, text, _ in sources if re.search(r'\.\s*Chdir\s*\(', text)}
+    changing_dirs.update(graph.dependents(changing_dirs))
     reasons, changed = [], set()
     if graph.errors:
         return None, [f"go list reported errors: {', '.join(sorted(graph.errors)[:5])}"]
     for path in paths:
         if path in FULL_PATHS or path.startswith(FULL_PREFIXES):
             return None, [f"{path} affects every package"]
-        if path.startswith(LINT_TESTED_PREFIX) and path.endswith(".go"):
-            reasons.append(f"{path}: tested by Lint in every tier")
-            continue
         pure = PurePosixPath(path)
         direct = graph.package_for_dir(pure.parent.as_posix())
         hidden = any(part == "testdata" or part.startswith((".", "_")) for part in pure.parts[:-1])
-        if path.endswith(".go") and not hidden:
-            if direct is None:
-                return None, [f"{path} is not in a current package (removed or new layout)"]
-            changed.add(direct)
-            reasons.append(f"{path}: package {direct}")
-            continue
+        if path.endswith(".go") and not hidden and (direct is None or not os.path.isfile(os.path.join(root, *pure.parts))):
+            return None, [f"{path} is not in a current package (removed or new layout)"]
         owners = set(graph.embeds.get(path, ()))
-        # The repository root package only owns its direct files and embeds.
         nested = nearest_package(graph, path)
         if direct:
             owners.add(direct)
         elif nested:
             owners.add(nested)
-        # Readers may compute paths or read whole directories, so any source
-        # naming a directory or file on this path below the repository root
-        # is treated as a reader, alongside basename references.
-        segments = [part for part in pure.parts[:-1] if part not in (".", "..")]
-        if owners and segments:
-            tokens = [token(part) for part in segments]
-            for source, package, text in sources:
-                if any(pattern.search(text) for pattern in tokens):
-                    if package is None:
-                        return None, [f"{path} may be read by {source}, which is not in a package"]
-                    owners.add(package)
+        # Computed paths and directory reads may reference any path segment.
+        tokens = [token(part) for part in pure.parts if part not in (".", "..")]
+        for source, package, text, references in sources:
+            if any(pattern.search(references) for pattern in tokens) or walks_path(source, path, text, package in changing_dirs):
+                if package is None:
+                    return None, [f"{path} may be read by {source}, which is not in a package"]
+                owners.add(package)
         if not owners:
-            top = token(pure.parts[0])
-            if any(top.search(text) for _, _, text in sources):
-                return None, [f"{path} is unowned and Go sources reference {pure.parts[0]}/"]
             reasons.append(f"{path}: unreferenced by Go sources")
             continue
-        basename = re.compile(r'["/\\]' + re.escape(pure.name) + r'"')
-        for source, package, text in sources:
-            if basename.search(text):
-                if package is None:
-                    return None, [f"{path} is read by {source}, which is not in a package"]
-                owners.add(package)
         changed.update(owners)
         reasons.append(f"{path}: {', '.join(sorted(owners))}")
     return graph.dependents(changed), reasons
