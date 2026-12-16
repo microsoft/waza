@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"reflect"
@@ -86,7 +87,7 @@ func testLintPlatformResult(t *testing.T, step releaseStep) {
 	}{
 		{"success", "2", "2", true},
 		{"failure", "2", "2", false},
-		{"cancelled", "2", "2", false},
+		{"cancelled", "2", "2", false}, //nolint:misspell // GitHub's exact job result.
 		{"skipped", "2", "2", false},
 		{"", "2", "2", false},
 		{"success", "", "2", false},
@@ -99,7 +100,8 @@ func testLintPlatformResult(t *testing.T, step releaseStep) {
 		if control.pass && err == nil {
 			continue
 		}
-		if exit, ok := err.(*exec.ExitError); !control.pass && ok && exit.ExitCode() == 1 {
+		var exit *exec.ExitError
+		if !control.pass && errors.As(err, &exit) && exit.ExitCode() == 1 {
 			continue
 		}
 		t.Errorf("platform result %+v: %v: %s", control, err, output)
