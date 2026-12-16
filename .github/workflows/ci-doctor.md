@@ -342,8 +342,9 @@ unavailable.
 ## Recurring failures need a prevention check
 
 Each regression issue also carries a trusted `CI-Doctor-Class` field: the
-fingerprint of workflow, step and failure key with digits and path-like tokens
-masked, so the same class on another line, shard or head matches. When a new
+fingerprint of workflow, step and failure key with digits and source-file tokens
+masked (Go test and subtest names are kept verbatim), so the same class on
+another line, shard or head matches. When a new
 regression matches an earlier CI Doctor issue from another source run by class
 or exact fingerprint, trusted code adds a required `## Prevention check`
 section and the fixed `ci:prevention-check` label. An exact-fingerprint repeat
