@@ -100,6 +100,7 @@ func TestProductionComplexityMutations(t *testing.T) {
 	write("example.go", source("Existing", 18))
 	saveBaseline([]lintbaseline.Entry{high})
 	testHiddenPackageMutations(t, write, saveBaseline, high)
+	testProductionShrink(t, write, saveBaseline, high)
 	if err := run(); err != nil {
 		t.Fatalf("restored unchanged fixture: %v", err)
 	}
@@ -160,6 +161,76 @@ func testHiddenPackageMutations(t *testing.T, write func(string, string), saveBa
 		t.Fatal("production check admitted hidden-package baseline growth")
 	}
 	write(filepath.FromSlash(".github/scripts/workflow_test.go"), source("WorkflowControl", 15))
+	saveBaseline([]lintbaseline.Entry{high})
+}
+
+func testProductionShrink(t *testing.T, write func(string, string), saveBaseline func([]lintbaseline.Entry), high lintbaseline.Entry) {
+	t.Helper()
+	name := filepath.FromSlash(lintbaseline.BaselinePath)
+	read := func() string {
+		t.Helper()
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	runAs := func(command string) error {
+		t.Helper()
+		os.Args = []string{"complexity", command}
+		defer func() { os.Args = []string{"complexity", "check"} }()
+		return run()
+	}
+	for _, tc := range []struct {
+		name    string
+		code    string
+		entries []lintbaseline.Entry
+		want    []lintbaseline.Entry
+	}{
+		{"shrink-improved", source("Existing", 16), []lintbaseline.Entry{high}, []lintbaseline.Entry{{File: high.File, Function: high.Function, Complexity: 16}}},
+		{"retire-below-threshold", source("Existing", 15), []lintbaseline.Entry{high}, []lintbaseline.Entry{}},
+	} {
+		write("example.go", tc.code)
+		saveBaseline(tc.entries)
+		if err := runAs("check"); err == nil {
+			t.Fatalf("%s: stale baseline was admitted before shrinking", tc.name)
+		}
+		if err := runAs("shrink"); err != nil {
+			t.Fatalf("%s: shrink: %v", tc.name, err)
+		}
+		got, err := lintbaseline.Decode([]byte(read()))
+		if err != nil {
+			t.Fatalf("%s: shrunk baseline: %v", tc.name, err)
+		}
+		want := lintbaseline.Snapshot(tc.want)
+		if len(got.Entries) != len(want.Entries) || (len(want.Entries) == 1 && got.Entries[0] != want.Entries[0]) {
+			t.Fatalf("%s: shrunk entries %v, want %v", tc.name, got.Entries, want.Entries)
+		}
+		if err := runAs("check"); err != nil {
+			t.Fatalf("%s: check after shrink: %v", tc.name, err)
+		}
+	}
+	grown := lintbaseline.Entry{File: high.File, Function: high.Function, Complexity: 19}
+	for _, tc := range []struct {
+		name    string
+		code    string
+		entries []lintbaseline.Entry
+	}{
+		{"refuses-increase", source("Existing", 19), []lintbaseline.Entry{high}},
+		{"refuses-addition", source("Existing", 18) + function("New", 16), []lintbaseline.Entry{high}},
+		{"refuses-growth-over-base", source("Existing", 19), []lintbaseline.Entry{grown}},
+	} {
+		write("example.go", tc.code)
+		saveBaseline(tc.entries)
+		before := read()
+		if err := runAs("shrink"); err == nil {
+			t.Fatalf("%s: shrink admitted baseline growth", tc.name)
+		}
+		if read() != before {
+			t.Fatalf("%s: refused shrink rewrote the baseline", tc.name)
+		}
+	}
+	write("example.go", source("Existing", 18))
 	saveBaseline([]lintbaseline.Entry{high})
 }
 

@@ -1,5 +1,5 @@
 # Waza Build System
-.PHONY: all build build-web web-deps web-deps-force clean test test-compat test-compat-inventory test-compat-prereqs lint fmt install help
+.PHONY: all build build-web web-deps web-deps-force clean test test-compat test-compat-inventory test-compat-prereqs lint complexity complexity-shrink fmt install help
 
 # Build configuration
 BINARY_NAME=waza
@@ -64,6 +64,14 @@ lint:
 	@echo "Running linter..."
 	@bash .github/scripts/lint.sh
 
+# Fast gocyclo baseline check (also part of lint); no golangci-lint required.
+complexity:
+	@go run ./.github/scripts/complexity check
+
+# Regenerate the complexity baseline; refuses any addition or increase.
+complexity-shrink:
+	@go run ./.github/scripts/complexity shrink
+
 # Format code
 fmt:
 	@echo "Formatting code..."
@@ -92,6 +100,8 @@ help:
 	@echo "  test-compat - Run offline v1 compatibility corpus (see docs/COMPATIBILITY.md)"
 	@echo "  test-compat-inventory - Check prerequisites and list compatibility packages"
 	@echo "  lint     - Run golangci-lint"
+	@echo "  complexity - Check the shrink-only gocyclo baseline without golangci-lint"
+	@echo "  complexity-shrink - Regenerate the baseline after reducing complexity (never grows)"
 	@echo "  fmt      - Format Go code and tidy modules"
 	@echo "  install  - Install binary to GOPATH"
 	@echo "  build-web - Build the web dashboard (React SPA)"
