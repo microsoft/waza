@@ -12,6 +12,7 @@ import (
 
 	"github.com/microsoft/waza/internal/copilotconfig"
 	"github.com/microsoft/waza/internal/dataset"
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/judgeevidence"
 	"github.com/microsoft/waza/internal/mcpmock"
@@ -586,7 +587,7 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 			"Remove inputs.environment; configure any required environment outside Waza before starting the process.")
 	}
 	for _, ref := range task.Stimulus.Resources {
-		if !safeWorkspacePath(ref.Location) {
+		if !safeResourcePath(ref.Location) {
 			r.add("resource.path", Invalid, source, task.TestID, "", "Resource destination is not a bounded relative path.", "Use a workspace-relative path without traversal segments.")
 		} else if ref.Body == "" && strings.Contains(filepath.Clean(ref.Location), "..") {
 			r.add("resource.path", Invalid, source, task.TestID, "", "File-backed resource path contains '..' and is rejected by the runtime loader.", "Rename the file or path segment to remove '..'; inline resource content does not use the file loader.")
@@ -737,6 +738,11 @@ func resolveAndValidateAgentDirectories(r *Report, raw []string, base, source, t
 func addAgentDirectoryValidationDiagnostic(r *Report, err error, source, task string) {
 	r.add("agent.directory", Invalid, source, task, "", err.Error(),
 		"Remove leading or trailing whitespace from every raw and resolved agent_directories entry.")
+}
+
+// safeResourcePath also applies staging's relative-path rule to resources.
+func safeResourcePath(path string) bool {
+	return safeWorkspacePath(path) && execution.IsRelativeResourcePath(path)
 }
 
 func safeWorkspacePath(path string) bool {
