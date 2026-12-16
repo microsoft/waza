@@ -60,23 +60,58 @@ func lineageAttempt(t *testing.T, backend artifactmanifest.Backend, result Submi
 	return executionledger.LineageAttempt{}
 }
 
+type ownerLifecycleCase struct {
+	name         string
+	mode         string
+	timeoutMS    int
+	cancel       bool
+	hang         bool
+	native       bool
+	state        string
+	cancellation string
+	reason       string
+	retry        bool
+	partial      bool
+	deadline     bool
+}
+
+func (tc ownerLifecycleCase) engine(base *instrumented) execution.AgentEngine {
+	switch {
+	case tc.hang:
+		return &hangingShutdown{base}
+	case tc.native:
+		return &nativePending{instrumented: base}
+	}
+	return base
+}
+
+// journaledHeartbeat returns a wait that blocks until service journals a
+// heartbeat, bounded so a missing heartbeat fails instead of hanging.
+func journaledHeartbeat(t *testing.T, service *Service) func() {
+	t.Helper()
+	heartbeat := make(chan struct{}, 1)
+	service.lifecycleAppended = func(event executionlifecycle.Event) {
+		if event.Event != executionlifecycle.Heartbeat {
+			return
+		}
+		select {
+		case heartbeat <- struct{}{}:
+		default:
+		}
+	}
+	return func() {
+		select {
+		case <-heartbeat:
+		case <-time.After(10 * time.Second):
+			t.Error("no heartbeat was journaled before execution")
+		}
+	}
+}
+
 func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 	previous := runtimeShutdownBound
 	t.Cleanup(func() { runtimeShutdownBound = previous })
-	cases := []struct {
-		name         string
-		mode         string
-		timeoutMS    int
-		cancel       bool
-		hang         bool
-		native       bool
-		state        string
-		cancellation string
-		reason       string
-		retry        bool
-		partial      bool
-		deadline     bool
-	}{
+	cases := []ownerLifecycleCase{
 		{name: "completed", state: "succeeded", cancellation: "none"},
 		{name: "caller cancellation", mode: "canceled", cancel: true, state: "cancelled", cancellation: "acknowledged", reason: "caller", retry: true, partial: true}, //nolint:misspell // wire value
 		// The request deadline also bounds reservation, so it must outlast
@@ -105,32 +140,13 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 			defer cancel()
 			service := NewService(nil)
 			service.heartbeat = 2 * time.Millisecond
-			heartbeat := make(chan struct{}, 1)
-			service.lifecycleAppended = func(event executionlifecycle.Event) {
-				if event.Event == executionlifecycle.Heartbeat {
-					select {
-					case heartbeat <- struct{}{}:
-					default:
-					}
-				}
-			}
+			// Wait for a journaled heartbeat instead of assuming one lands
+			// within a fixed sleep; Windows timer granularity broke that.
+			awaitHeartbeat := journaledHeartbeat(t, service)
 			service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
-				// Wait for a journaled heartbeat instead of assuming one lands
-				// within a fixed sleep; Windows timer granularity broke that.
-				select {
-				case <-heartbeat:
-				case <-time.After(10 * time.Second):
-					t.Error("no heartbeat was journaled before execution")
-				}
+				awaitHeartbeat()
 				report.Mode = "mock"
-				base := &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: tc.mode}
-				var engine execution.AgentEngine = base
-				if tc.hang {
-					engine = &hangingShutdown{base}
-				}
-				if tc.native {
-					engine = &nativePending{instrumented: base}
-				}
+				engine := tc.engine(&instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: tc.mode})
 				if tc.cancel {
 					cancel()
 				}

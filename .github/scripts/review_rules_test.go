@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -744,7 +745,7 @@ var sleepSyncAllowlist = map[string]int{
 // timeImportName returns the file's local name for the standard time package.
 func timeImportName(file *ast.File) string {
 	for _, spec := range file.Imports {
-		if spec.Path.Value != `"time"` {
+		if path, err := strconv.Unquote(spec.Path.Value); err != nil || path != "time" {
 			continue
 		}
 		if spec.Name != nil {
@@ -827,6 +828,7 @@ func TestReviewRuleSleepCallControls(t *testing.T) {
 		"package p\nimport \"time\"\nfunc f() { go func() { time.Sleep(1) }() }":                                                 1,
 		"package p\nimport clock \"time\"\nfunc f() { clock.Sleep(1) }":                                                          1,
 		"package p\nimport . \"time\"\nfunc f() { Sleep(Millisecond) }":                                                          1,
+		"package p\nimport `time`\nfunc f() { time.Sleep(1) }":                                                                   1,
 		"package p\nimport \"time\"\nfunc f() { <-time.After(time.Millisecond) }":                                                0,
 		"package p\nimport \"time\"\ntype s struct{}\nfunc (s) Sleep(time.Duration) {}\nfunc f() { time := s{}; time.Sleep(1) }": 0,
 		"package p\nimport time \"example.com/clock\"\nfunc f() { time.Sleep(1) }":                                               0,
