@@ -199,7 +199,7 @@
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
       "function": "checkGoReceiptJob",
-      "complexity": 36
+      "complexity": 32
     },
     {
       "file": ".github/scripts/pr_completeness_test.go",

@@ -3,6 +3,7 @@ package scripts
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -45,17 +46,9 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		if strings.HasPrefix(step.Uses, "actions/checkout@") {
 			sourceCheckout = step.With["fetch-depth"] == receiptCheckoutDepth(label)
 		}
-		if step.Name == "Prepare complexity guard history" &&
-			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" &&
-			strings.Contains(step.Run, `test -n "$WAZA_COMPLEXITY_BASE"`) &&
-			strings.Contains(step.Run, `git fetch --no-tags origin "main:refs/remotes/origin/main"`) &&
-			strings.Contains(step.Run, `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`) {
-			baselineHistory = true
-		}
-		if step.Name == "Verify configuration and run golangci-lint" &&
-			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" {
-			lintContext = true
-		}
+		baselineHistory = baselineHistory || complexityBaseHistory(step)
+		lintContext = lintContext || (step.Name == "Verify configuration and run golangci-lint" &&
+			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ steps.complexity_base.outputs.base }}")
 	}
 	if label == "lint" {
 		if !sourceCheckout || !baselineHistory || !lintContext {
@@ -91,6 +84,28 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		return fmt.Errorf("%s must upload its exact receipt", label)
 	}
 	return checkGoReceiptStepInspection(receipt.Run, label, unit)
+}
+
+// complexityBaseHistory requires the lint guard base to be fetched and, for
+// pull requests, replaced by the first parent of the tested merge.
+func complexityBaseHistory(step releaseStep) bool {
+	if step.Name != "Prepare complexity guard history" || step.ID != "complexity_base" ||
+		step.Env["WAZA_COMPLEXITY_BASE"] != "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" {
+		return false
+	}
+	for _, required := range []string{
+		`test -n "$WAZA_COMPLEXITY_BASE"`,
+		`git fetch --no-tags origin "main:refs/remotes/origin/main"`,
+		`git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`,
+		`tested_base="$(git rev-parse HEAD^1)"`,
+		`git merge-base --is-ancestor "$WAZA_COMPLEXITY_BASE" "$tested_base"`,
+		`echo "base=$WAZA_COMPLEXITY_BASE" >> "$GITHUB_OUTPUT"`,
+	} {
+		if !strings.Contains(step.Run, required) {
+			return false
+		}
+	}
+	return true
 }
 
 func checkGoReceiptStepInspection(run, label, unit string) error {
@@ -196,6 +211,10 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`},
 		{old: `git fetch --no-tags origin "main:refs/remotes/origin/main"`},
 		{old: `test -n "$WAZA_COMPLEXITY_BASE"`},
+		{old: "        id: complexity_base\n"},
+		{old: `tested_base="$(git rev-parse HEAD^1)"`, replacement: `tested_base="$WAZA_COMPLEXITY_BASE"`},
+		{old: `git merge-base --is-ancestor "$WAZA_COMPLEXITY_BASE" "$tested_base"`},
+		{old: "          WAZA_COMPLEXITY_BASE: ${{ steps.complexity_base.outputs.base }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}"},
 		{old: "          fetch-depth: 2", replacement: "          fetch-depth: 0"},
 		{old: "        id: integration\n"},
 		{old: "        id: requirements\n"},
@@ -245,5 +264,73 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		if checkGoCompletenessWiring([]byte(g), []byte(n), []byte(r), []byte(w)) == nil {
 			t.Fatalf("mutation was admitted: %q", mutation.old)
 		}
+	}
+}
+
+// TestGoLintComplexityBaseUsesTestedMerge runs the production base step on a
+// merge GitHub built on a newer base than the payload: the guard must compare
+// against the tested base, never the lagging payload base.
+func TestGoLintComplexityBaseUsesTestedMerge(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(normalizeWorkflowLineEndings(source), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	script := ""
+	for _, step := range workflow.Jobs["lint"].Steps {
+		if step.ID == "complexity_base" {
+			script = step.Run
+		}
+	}
+	if script == "" {
+		t.Fatal("lint must resolve its complexity base in a complexity_base step")
+	}
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	git("init", "-q")
+	git("config", "uploadpack.allowAnySHA1InWant", "true")
+	git("remote", "add", "origin", repo)
+	git("commit", "-q", "--allow-empty", "-m", "payload base")
+	payload := git("rev-parse", "HEAD")
+	git("commit", "-q", "--allow-empty", "-m", "tested base")
+	tested := git("rev-parse", "HEAD")
+	head := git("commit-tree", "-p", payload, "-m", "head", payload+"^{tree}")
+	git("checkout", "-q", "--detach", git("commit-tree", "-p", tested, "-p", head, "-m", "merge", tested+"^{tree}"))
+	run := func(event, base string) (string, error) {
+		output := filepath.Join(t.TempDir(), "output")
+		cmd := exec.Command("bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GITHUB_EVENT_NAME="+event, "WAZA_COMPLEXITY_BASE="+base, "GITHUB_OUTPUT="+output)
+		if combined, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("%w: %s", err, combined)
+		}
+		recorded, err := os.ReadFile(output)
+		return strings.TrimSpace(string(recorded)), err
+	}
+	for _, control := range []struct{ event, base, want string }{
+		{"pull_request", payload, "base=" + tested},
+		{"pull_request", tested, "base=" + tested},
+		{"push", payload, "base=" + payload},
+	} {
+		if got, err := run(control.event, control.base); err != nil || got != control.want {
+			t.Fatalf("%s from %s: got %q, %v; want %q", control.event, control.base, got, err, control.want)
+		}
+	}
+	if got, err := run("pull_request", head); err == nil {
+		t.Fatalf("a payload base the tested base does not descend from was admitted as %q", got)
 	}
 }
