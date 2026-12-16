@@ -103,17 +103,13 @@ type ConsumedInputs struct {
 }
 
 // ExcludeEntry skips selected entries directly inside Dir, leaving other
-// content in Dir hashed. Selection uses a name pattern or the generated Waza
-// task workspace predicate.
+// content in Dir hashed.
 type ExcludeEntry struct {
 	Dir string
 	// NamePattern selects entries by filepath.Match within Dir.
 	NamePattern string
-	// DirOnly limits NamePattern and GeneratedWorkspaceOnly to directories.
+	// DirOnly limits NamePattern to directories.
 	DirOnly bool
-	// GeneratedWorkspaceOnly selects only task workspace names with the
-	// generated waza-<decimal> and waza-mock-<decimal> patterns.
-	GeneratedWorkspaceOnly bool
 }
 
 // treeExclusions are the resolved run outputs skipped while hashing skill trees.
@@ -130,7 +126,7 @@ func newTreeExclusions(inputs *ConsumedInputs) *treeExclusions {
 		}
 	}
 	for _, entry := range inputs.ExcludeEntries {
-		if entry.Dir != "" && (entry.NamePattern != "" || entry.GeneratedWorkspaceOnly) {
+		if entry.Dir != "" && entry.NamePattern != "" {
 			dir := canonicalPath(entry.Dir)
 			ex.entries[dir] = append(ex.entries[dir], entry)
 		}
@@ -146,33 +142,11 @@ func (ex *treeExclusions) skip(dir, name string, isDir bool) bool {
 		if entry.DirOnly && !isDir {
 			continue
 		}
-		if entry.GeneratedWorkspaceOnly && isGeneratedWorkspaceDirName(name) {
-			return true
-		}
 		if ok, err := filepath.Match(entry.NamePattern, name); err == nil && ok {
 			return true
 		}
 	}
 	return false
-}
-
-// isGeneratedWorkspaceDirName recognizes generated task workspace names while
-// preserving authored directories with a waza- prefix.
-func isGeneratedWorkspaceDirName(name string) bool {
-	suffix, ok := strings.CutPrefix(name, "waza-")
-	if !ok {
-		return false
-	}
-	suffix = strings.TrimPrefix(suffix, "mock-")
-	if suffix == "" {
-		return false
-	}
-	for i := range len(suffix) {
-		if suffix[i] < '0' || suffix[i] > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 // ConsumedFile is one file's content as consumed by request construction.

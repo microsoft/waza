@@ -787,6 +787,27 @@ func TestRunBenchmark_PairwiseRequiresBaselineBeforeEngineInitialization(t *test
 	require.Empty(t, engine.actorNoSkills)
 }
 
+func TestRunBenchmark_PairwiseRejectsDiscoveryOverlapBeforeExecution(t *testing.T) {
+	dir := t.TempDir()
+	writePairwiseTask(t, dir)
+	t.Chdir(dir)
+	spec := pairwiseTestSpec(true)
+	engine := &pairwiseCaptureEngine{MockEngine: execution.NewMockEngine("mock")}
+	runner := NewEvalRunner(config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(dir),
+		config.WithFixtureDir(t.TempDir()),
+		config.WithWorkspaceRoot(filepath.Join(dir, "workspaces")),
+	), engine)
+
+	_, err := runner.RunBenchmark(t.Context())
+	require.ErrorContains(t, err, "skill discovery working directory")
+	require.Zero(t, engine.initializeCalls)
+	require.Empty(t, engine.actorNoSkills)
+	require.Empty(t, engine.baselineOutputs)
+	require.Empty(t, engine.treatmentOutputs)
+}
+
 func TestRunBenchmark_PairwiseRejectsMissingBaselineOutputBeforeTreatment(t *testing.T) {
 	dir := t.TempDir()
 	writePairwiseTask(t, dir)

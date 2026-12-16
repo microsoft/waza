@@ -25,7 +25,6 @@ import (
 	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
-	"github.com/microsoft/waza/internal/cache"
 	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/executionisolation"
@@ -129,24 +128,19 @@ func (e *workspaceRootCaptureEngine) SetWorkspaceRoot(root string) {
 func TestRunWorkspaceRootFlagEnvironmentAndPrecedence(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		env  string
 		args []string
 		want func(string) string
 	}{
 		{
 			name: "environment",
-			env:  "environment-root",
 			want: func(parent string) string { return filepath.Join(parent, "environment-root") },
 		},
 		{
 			name: "flag overrides environment",
-			env:  "environment-root",
-			args: []string{"--workspace-root", "flag-root"},
 			want: func(parent string) string { return filepath.Join(parent, "flag-root") },
 		},
 		{
 			name: "explicit empty flag restores default",
-			env:  "environment-root",
 			args: []string{"--workspace-root", ""},
 			want: func(string) string { return "" },
 		},
@@ -155,8 +149,10 @@ func TestRunWorkspaceRootFlagEnvironmentAndPrecedence(t *testing.T) {
 			resetRunGlobals()
 			t.Cleanup(resetRunGlobals)
 			parent := t.TempDir()
-			t.Chdir(parent)
-			t.Setenv(workspaceRootEnv, tc.env)
+			cwd := filepath.Join(parent, "cwd")
+			require.NoError(t, os.Mkdir(cwd, 0o755))
+			t.Chdir(cwd)
+			t.Setenv(workspaceRootEnv, filepath.Join(parent, "environment-root"))
 			engine := &workspaceRootCaptureEngine{MockEngine: execution.NewMockEngine("mock")}
 			previous := newRunEngine
 			newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
@@ -164,6 +160,9 @@ func TestRunWorkspaceRootFlagEnvironmentAndPrecedence(t *testing.T) {
 
 			cmd := newRunCommand()
 			args := []string{createTestSpec(t, "mock")}
+			if tc.name == "flag overrides environment" {
+				tc.args = []string{"--workspace-root", filepath.Join(parent, "flag-root")}
+			}
 			args = append(args, tc.args...)
 			cmd.SetArgs(args)
 			cmd.SetOut(io.Discard)
@@ -280,17 +279,6 @@ func TestRunWorkspaceRootValidationAndUnsupportedModes(t *testing.T) {
 		cmd.SetArgs([]string{specPath, "--workspace-root", root})
 		require.ErrorContains(t, cmd.Execute(), "cannot be inside fixture directory")
 		require.NoDirExists(t, root)
-	})
-}
-
-func TestRunOutputCacheExclusionsCoverCustomWorkspaceChildren(t *testing.T) {
-	resetRunGlobals()
-	resolvedWorkspaceRoot = t.TempDir()
-	entries := runOutputCacheExclusions()
-	require.Contains(t, entries, cache.ExcludeEntry{
-		Dir:                    resolvedWorkspaceRoot,
-		DirOnly:                true,
-		GeneratedWorkspaceOnly: true,
 	})
 }
 

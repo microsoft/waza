@@ -3089,7 +3089,7 @@
     {
       "file": "internal/optimizer/suite.go",
       "function": "PinSuite",
-      "complexity": 31
+      "complexity": 30
     },
     {
       "file": "internal/orchestration/attempt_cleanup_test.go",

@@ -140,8 +140,10 @@ mcp_mocks:
 func TestRunCommandValidatesGeneratedTaskPlacementAfterSetup(t *testing.T) {
 	resetRunGlobals()
 	t.Cleanup(resetRunGlobals)
-	dir := t.TempDir()
-	workspaceRoot := filepath.Join(dir, "workspaces")
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "suite")
+	workspaceRoot := filepath.Join(parent, "workspaces")
+	require.NoError(t, os.Mkdir(dir, 0o755))
 	staged := filepath.Join(dir, "staged-task.yaml")
 	require.NoError(t, os.WriteFile(staged, []byte(fmt.Sprintf(
 		"id: generated\nname: Generated\ncontext_dir: %q\ninputs: {prompt: inspect}\n",
@@ -183,8 +185,10 @@ hooks:
 func TestRunCommandValidatesEachBaselinePassBeforeWorkspaceAllocation(t *testing.T) {
 	resetRunGlobals()
 	t.Cleanup(resetRunGlobals)
-	dir := t.TempDir()
-	workspaceRoot := filepath.Join(dir, "workspaces")
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "suite")
+	workspaceRoot := filepath.Join(parent, "workspaces")
+	require.NoError(t, os.Mkdir(dir, 0o755))
 	validTask := filepath.Join(dir, "valid-task.yaml")
 	invalidTask := filepath.Join(dir, "invalid-task.yaml")
 	require.NoError(t, os.WriteFile(validTask,

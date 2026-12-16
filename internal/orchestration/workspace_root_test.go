@@ -81,6 +81,133 @@ func TestValidateWorkspaceRootOverlapRejectsCaseVariantAncestor(t *testing.T) {
 	)
 }
 
+func TestValidateWorkspaceRootDiscoveryOverlapRejectsSkillWorkingDirectory(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	specDir := t.TempDir()
+	workspaceRoot := filepath.Join(cwd, "workspaces")
+	spec := &models.EvalSpec{}
+	task := &models.TestCase{TestID: "task"}
+
+	err := ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, []*models.TestCase{task})
+	require.ErrorContains(t, err, "skill discovery working directory")
+}
+
+func TestValidateWorkspaceRootDiscoveryOverlapRejectsConfiguredSkillDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	specDir := t.TempDir()
+	skillDir := filepath.Join(specDir, "skills")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	workspaceRoot := filepath.Join(skillDir, "workspaces")
+	spec := &models.EvalSpec{Config: models.Config{SkillPaths: []string{"skills"}}}
+
+	err := ValidateWorkspaceRootDiscoveryOverlap(
+		workspaceRoot,
+		spec,
+		specDir,
+		[]*models.TestCase{{TestID: "task"}},
+	)
+	require.ErrorContains(t, err, "skill discovery directory")
+}
+
+func TestValidateWorkspaceRootDiscoveryOverlapRejectsConfiguredAgentDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	specDir := t.TempDir()
+	agentDir := filepath.Join(specDir, "agents")
+	require.NoError(t, os.MkdirAll(agentDir, 0o755))
+	workspaceRoot := filepath.Join(agentDir, "workspaces")
+	spec := &models.EvalSpec{Config: models.Config{
+		AgentPaths:     models.AgentPathList{"agents"},
+		DisabledSkills: []string{"*"},
+	}}
+
+	err := ValidateWorkspaceRootDiscoveryOverlap(
+		workspaceRoot,
+		spec,
+		specDir,
+		[]*models.TestCase{{TestID: "task"}},
+	)
+	require.ErrorContains(t, err, "agent discovery directory")
+}
+
+func TestValidateWorkspaceRootDiscoveryOverlapAllowsWorkingDirectoryWhenSkillsDisabled(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	spec := &models.EvalSpec{Config: models.Config{DisabledSkills: []string{"*"}}}
+
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(
+		filepath.Join(cwd, "workspaces"),
+		spec,
+		t.TempDir(),
+		[]*models.TestCase{{TestID: "task"}},
+	))
+}
+
+func TestValidateWorkspaceRootDiscoveryOverlapRejectsSettingsSelectedAncestorRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	agentRoot := filepath.Join(root, "vendor", "agents")
+	workspaceRoot := filepath.Join(agentRoot, "workspaces")
+	settings := filepath.Join(root, ".github", "copilot", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o755))
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.WriteFile(
+		settings,
+		[]byte(`{"agentDirectories":["vendor/agents"]}`),
+		0o600,
+	))
+	spec := &models.EvalSpec{Config: models.Config{DisabledSkills: []string{"*"}}}
+
+	err := ValidateWorkspaceRootDiscoveryOverlap(
+		workspaceRoot,
+		spec,
+		t.TempDir(),
+		[]*models.TestCase{{TestID: "task"}},
+	)
+	require.ErrorContains(t, err, "workspace root")
+	require.ErrorContains(t, err, "repository discovery directory")
+}
+
+func TestValidateWorkspaceRootRepositoryDiscoveryOverlapRejectsNestedAlias(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	discoveryRoot := filepath.Join(root, ".agents", "skills")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.MkdirAll(discoveryRoot, 0o755))
+	alias := filepath.Join(discoveryRoot, "generated")
+	if err := os.Symlink(workspaceRoot, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+
+	err := ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot)
+	require.ErrorContains(t, err, "repository discovery directory symlink")
+	require.ErrorContains(t, err, workspaceRoot)
+}
+
+func TestValidateWorkspaceRootDiscoveryOverlapRejectsRetargetedSkillSymlink(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	skillRoot := filepath.Join(root, "skills")
+	workspaceRoot := filepath.Join(root, "workspaces")
+	safeTarget := filepath.Join(root, "safe")
+	require.NoError(t, os.MkdirAll(skillRoot, 0o755))
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.MkdirAll(safeTarget, 0o755))
+	link := filepath.Join(skillRoot, "helper")
+	if err := os.Symlink(safeTarget, link); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	spec := &models.EvalSpec{Config: models.Config{SkillPaths: []string{skillRoot}}}
+	tasks := []*models.TestCase{{TestID: "task"}}
+
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, root, tasks))
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(workspaceRoot, link))
+	err := ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, root, tasks)
+	require.ErrorContains(t, err, "discovery directory symlink")
+}
+
 func TestValidateTaskWorkspacePlacementAllowsExistingRegularFileFixture(t *testing.T) {
 	specDir := t.TempDir()
 	fixture := filepath.Join("fixtures", "input.txt")
@@ -162,6 +289,7 @@ func TestRunBenchmark_RevalidatesWorkspacePlacementAfterBeforeTaskSymlinkRetarge
 					t.Skipf("hook command argument %q contains whitespace", part)
 				}
 			}
+
 			require.NoError(t, os.WriteFile(filepath.Join(specDir, "task.yaml"), []byte(`id: placement
 name: Placement
 inputs:
@@ -228,4 +356,69 @@ inputs:
 			require.False(t, outcome.TestOutcomes[0].Cached)
 		})
 	}
+}
+
+func TestRunBenchmark_RevalidatesDiscoveryPlacementAfterBeforeTask(t *testing.T) {
+	root := t.TempDir()
+	specDir := filepath.Join(root, "suite")
+	skillRoot := filepath.Join(specDir, "skills")
+	safeTarget := filepath.Join(root, "safe-skill")
+	workspaceRoot := filepath.Join(root, "workspaces")
+	alias := filepath.Join(skillRoot, "helper")
+	require.NoError(t, os.MkdirAll(skillRoot, 0o755))
+	require.NoError(t, os.MkdirAll(safeTarget, 0o755))
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	if err := os.Symlink(safeTarget, alias); err != nil {
+		t.Skipf("directory symlinks are unavailable: %v", err)
+	}
+	marker := filepath.Join(root, "retarget-marker")
+	require.NoError(t, os.WriteFile(marker, []byte("retarget"), 0o600))
+	hookParts := []string{
+		os.Args[0],
+		"-test.run=^TestWorkspacePlacementHookHelperProcess$",
+		"--",
+		"retarget-if-marked",
+		marker,
+		workspaceRoot,
+		alias,
+	}
+	for _, part := range hookParts {
+		if strings.ContainsAny(part, " \t") {
+			t.Skipf("hook command argument %q contains whitespace", part)
+		}
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "task.yaml"), []byte(`id: placement
+name: Placement
+inputs:
+  prompt: run
+`), 0o600))
+	t.Chdir(t.TempDir())
+
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "discovery-placement"},
+		Tasks:        []string{"task.yaml"},
+		Config: models.Config{
+			EngineType: "mock", ModelID: "offline", TrialsPerTask: 1, TimeoutSec: 30,
+			SkillPaths: []string{"skills"},
+		},
+		Hooks: hooks.HooksConfig{
+			BeforeTask: []hooks.HookConfig{{
+				Command:     strings.Join(hookParts, " "),
+				ErrorOnFail: true,
+			}},
+		},
+	}
+	engine := &hookCacheEngine{AgentEngine: execution.NewMockEngine("offline")}
+	runner := NewEvalRunner(config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(specDir),
+		config.WithFixtureDir(specDir),
+		config.WithWorkspaceRoot(workspaceRoot),
+	), engine, WithSkipGraders())
+
+	outcome, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, models.StatusError, outcome.TestOutcomes[0].Status)
+	require.ErrorContains(t, runner.OperationalCause(), "discovery directory symlink")
+	require.Zero(t, engine.calls)
 }

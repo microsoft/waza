@@ -1060,7 +1060,7 @@ Run an evaluation benchmark from a spec file.
 | `--snapshot-env-allow <patterns>` | | Allow-list of env var name patterns embedded in snapshots (default-deny; supports `WAZA_*` wildcards). |
 | `--redact <path>` | | YAML redaction policy applied to snapshot output (replaces defaults unless `extend: true`). |
 
-`--workspace-root` selects only the parent directory. Waza still creates and owns a fresh private child such as `waza-*` for each task, and never removes the parent. This flag is not supported with `--runner-compat` or the Harbor engine.
+`--workspace-root` selects only the parent directory. Waza still creates and owns a fresh private child such as `waza-*` for each task, and never removes the parent. Keep it outside fixture directories and active skill or agent discovery directories; when skills are enabled, it must also stay outside the current working directory. This flag is not supported with `--runner-compat` or the Harbor engine.
 
 **Result Caching**
 

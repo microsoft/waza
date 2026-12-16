@@ -73,17 +73,19 @@ func TestOptimizeRunExample(t *testing.T) {
 func TestOptimizeRunWorkspaceRootFlagAndEnvironment(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		env  string
-		args []string
+		flag bool
 	}{
-		{name: "environment", env: "env-root"},
-		{name: "flag", env: "env-root", args: []string{"--workspace-root", "flag-root"}},
+		{name: "environment"},
+		{name: "flag", flag: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			suite := copyOptimizerExample(t)
 			parent := t.TempDir()
-			t.Chdir(parent)
-			t.Setenv(workspaceRootEnv, tc.env)
+			cwd := filepath.Join(parent, "cwd")
+			require.NoError(t, os.Mkdir(cwd, 0o755))
+			t.Chdir(cwd)
+			envRoot := filepath.Join(parent, "env-root")
+			t.Setenv(workspaceRootEnv, envRoot)
 			previous := newRunEngine
 			engine := &workspaceRootCaptureEngine{MockEngine: execution.NewMockEngine("mock")}
 			newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
@@ -96,13 +98,14 @@ func TestOptimizeRunWorkspaceRootFlagAndEnvironment(t *testing.T) {
 				"--target", "context-overlay", "--optimization-tag", "optimization", "--qualification-tag", "qualification",
 				"--output-dir", filepath.Join(t.TempDir(), "out"), "--adapter", "fake",
 				"--fake-script", filepath.Join(suite, "fake-script.json")}
-			_, err := executeOptimize(t, append(args, tc.args...)...)
-			require.NoError(t, err)
-			name := "env-root"
-			if len(tc.args) != 0 {
-				name = "flag-root"
+			expectedRoot := envRoot
+			if tc.flag {
+				expectedRoot = filepath.Join(parent, "flag-root")
+				args = append(args, "--workspace-root", expectedRoot)
 			}
-			require.Equal(t, filepath.Join(parent, name), engine.root)
+			_, err := executeOptimize(t, args...)
+			require.NoError(t, err)
+			require.Equal(t, expectedRoot, engine.root)
 		})
 	}
 }

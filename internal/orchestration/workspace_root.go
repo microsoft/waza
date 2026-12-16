@@ -3,11 +3,13 @@ package orchestration
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/utils"
 )
 
 // ValidateWorkspaceRootOverlap rejects overlap between workspace and fixture trees.
@@ -164,7 +166,316 @@ func ValidateTaskWorkspacePlacements(workspaceRoot, fixtureDir, specDir string, 
 			return err
 		}
 	}
+	return ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot)
+}
+
+// ValidateWorkspaceRootRepositoryDiscoveryOverlap rejects workspaces beneath
+// repository skill/agent roots visible while walking workspace ancestors.
+func ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot string) error {
+	if workspaceRoot == "" {
+		return nil
+	}
+	roots, err := workspaceAncestorSkillAgentRoots(workspaceRoot)
+	if err != nil {
+		return fmt.Errorf("inspecting ancestor repository discovery roots: %w", err)
+	}
+	for _, root := range roots {
+		if err := validateWorkspaceRootDiscoveryTreeOverlap(
+			workspaceRoot,
+			root,
+			"repository discovery directory",
+		); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// ValidateWorkspaceRootDiscoveryOverlap prevents generated task workspaces from
+// becoming ambient skill or agent discovery inputs in later tasks.
+func ValidateWorkspaceRootDiscoveryOverlap(
+	workspaceRoot string,
+	spec *models.EvalSpec,
+	specDir string,
+	tasks []*models.TestCase,
+) error {
+	if workspaceRoot == "" {
+		return nil
+	}
+	if err := ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot); err != nil {
+		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("resolving skill discovery working directory: %w", err)
+	}
+	checked := make(map[string]struct{})
+	if len(tasks) == 0 {
+		return validateWorkspaceRootTaskDiscoveryOverlap(workspaceRoot, cwd, spec, specDir, nil, checked)
+	}
+	for _, task := range tasks {
+		if err := validateWorkspaceRootTaskDiscoveryOverlap(workspaceRoot, cwd, spec, specDir, task, checked); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateWorkspaceRootTriggerDiscoveryOverlap validates the source and
+// spec-level discovery directories used by trigger requests without consulting
+// the caller's working directory.
+func ValidateWorkspaceRootTriggerDiscoveryOverlap(
+	workspaceRoot string,
+	spec *models.EvalSpec,
+	specDir string,
+) error {
+	if workspaceRoot == "" {
+		return nil
+	}
+	if err := ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot); err != nil {
+		return err
+	}
+	if !spec.Config.AllSkillsDisabled() {
+		if err := validateDiscoveryTreeOverlap(
+			workspaceRoot,
+			specDir,
+			"trigger skill discovery source directory",
+		); err != nil {
+			return err
+		}
+		for _, skillDir := range utils.ResolvePaths(spec.Config.FilteredSkillPaths(), specDir) {
+			if err := validateDiscoveryTreeOverlap(
+				workspaceRoot,
+				skillDir,
+				"trigger skill discovery directory",
+			); err != nil {
+				return err
+			}
+		}
+	}
+	agentPaths, err := models.ResolveAgentPaths(spec.EffectiveAgentPaths(nil), specDir)
+	if err != nil {
+		return fmt.Errorf("resolving trigger agent discovery directories: %w", err)
+	}
+	for _, agentDir := range agentPaths {
+		if err := validateDiscoveryTreeOverlap(
+			workspaceRoot,
+			agentDir,
+			"trigger agent discovery directory",
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateWorkspaceRootTaskDiscoveryOverlap applies one task's exact override
+// semantics for skill and agent discovery, deduplicating already-walked roots
+// within a single batch validation call.
+func validateWorkspaceRootTaskDiscoveryOverlap(
+	workspaceRoot, cwd string,
+	spec *models.EvalSpec,
+	specDir string,
+	task *models.TestCase,
+	checked map[string]struct{},
+) error {
+	validateOnce := func(dir, description string) error {
+		key := filepath.Clean(dir)
+		if _, seen := checked[key]; seen {
+			return nil
+		}
+		if err := validateDiscoveryTreeOverlap(workspaceRoot, dir, description); err != nil {
+			return err
+		}
+		checked[key] = struct{}{}
+		return nil
+	}
+	var taskSkillPaths []string
+	var taskAgentPaths *models.AgentPathList
+	if task != nil {
+		taskSkillPaths = task.SkillPaths
+		taskAgentPaths = task.AgentPaths
+	}
+	if !spec.SkillsDisabledForTask(taskSkillPaths) {
+		if err := validateOnce(cwd, "skill discovery working directory"); err != nil {
+			return err
+		}
+		effectiveSkills := spec.Config.FilteredSkillPaths()
+		if task != nil && (len(task.SkillPaths) > 0 || spec.Scenario != "" && task.SkillPaths != nil) {
+			effectiveSkills = task.SkillPaths
+		}
+		for _, skillDir := range utils.ResolvePaths(effectiveSkills, specDir) {
+			if err := validateOnce(skillDir, "skill discovery directory"); err != nil {
+				return err
+			}
+		}
+	}
+	agentPaths, err := models.ResolveAgentPaths(spec.EffectiveAgentPaths(taskAgentPaths), specDir)
+	if err != nil {
+		return fmt.Errorf("resolving agent discovery directories: %w", err)
+	}
+	for _, agentDir := range agentPaths {
+		if err := validateOnce(agentDir, "agent discovery directory"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateDiscoveryTreeOverlap adds discovery-specific context to the shared
+// bidirectional path overlap check.
+func validateDiscoveryTreeOverlap(workspaceRoot, discoveryDir, description string) error {
+	if err := validateDiscoveryTreeOverlapDirect(workspaceRoot, discoveryDir, description); err != nil {
+		return err
+	}
+	return validateDiscoveryTreeSymlinkOverlap(workspaceRoot, discoveryDir, description)
+}
+
+func validateDiscoveryTreeOverlapDirect(workspaceRoot, discoveryDir, description string) error {
+	if err := ValidateWorkspaceRootOverlap(workspaceRoot, discoveryDir); err != nil {
+		return fmt.Errorf("workspace root overlaps %s %q: %w", description, discoveryDir, err)
+	}
+	return nil
+}
+
+func validateWorkspaceRootDiscoveryTreeOverlap(
+	workspaceRoot, discoveryRoot, description string,
+) error {
+	if err := validateWorkspaceInsideDiscoveryRoot(
+		workspaceRoot,
+		discoveryRoot,
+		description,
+	); err != nil {
+		return err
+	}
+	return validateDiscoveryTreeSymlinkOverlap(workspaceRoot, discoveryRoot, description)
+}
+
+func validateWorkspaceInsideDiscoveryRoot(workspaceRoot, discoveryRoot, description string) error {
+	canonicalRoot, err := canonicalPlacementPath(workspaceRoot)
+	if err != nil {
+		return fmt.Errorf("resolving workspace root %q: %w", workspaceRoot, err)
+	}
+	canonicalDiscovery, err := canonicalPlacementPath(discoveryRoot)
+	if err != nil {
+		return fmt.Errorf("resolving %s %q: %w", description, discoveryRoot, err)
+	}
+	rel, err := filepath.Rel(canonicalDiscovery, canonicalRoot)
+	if err != nil {
+		return fmt.Errorf("comparing workspace root %q with %s %q: %w", workspaceRoot, description, discoveryRoot, err)
+	}
+	if rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("workspace root %q cannot be inside %s %q", workspaceRoot, description, discoveryRoot)
+	}
+	inside, err := existingAncestorHasIdentity(canonicalRoot, canonicalDiscovery)
+	if err != nil {
+		return fmt.Errorf("comparing workspace root %q with %s %q: %w", workspaceRoot, description, discoveryRoot, err)
+	}
+	if inside {
+		return fmt.Errorf("workspace root %q cannot be inside %s %q", workspaceRoot, description, discoveryRoot)
+	}
+	return nil
+}
+
+// maxDiscoveryTreeEntries bounds alias traversal before an adversarial tree can
+// make admission proportional to an unbounded generated workspace.
+const maxDiscoveryTreeEntries = 100000
+
+// discoverySymlinkValidator retains one admission traversal state so cycles and
+// repeated aliases share an identity set and entry budget.
+type discoverySymlinkValidator struct {
+	workspaceRoot string
+	root          string
+	description   string
+	visited       map[string]struct{}
+	entries       int
+}
+
+// validateDiscoveryTreeSymlinkOverlap follows directory symlinks under a
+// discovery root so aliases cannot hide a generated workspace from admission.
+// Identity tracking keeps cycles bounded without treating unrelated external
+// symlink targets as repository-local cache inputs.
+func validateDiscoveryTreeSymlinkOverlap(workspaceRoot, discoveryDir, description string) error {
+	info, err := os.Stat(discoveryDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("checking %s %q: %w", description, discoveryDir, err)
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	validator := discoverySymlinkValidator{
+		workspaceRoot: workspaceRoot,
+		root:          discoveryDir,
+		description:   description,
+		visited:       make(map[string]struct{}),
+	}
+	return validator.visit(discoveryDir, 0)
+}
+
+func (v *discoverySymlinkValidator) visit(path string, depth int) error {
+	// A depth limit complements cycle identity tracking for pathological alias
+	// chains whose resolution remains acyclic.
+	if depth > 128 {
+		return fmt.Errorf("%s %q exceeds maximum symlink traversal depth", v.description, v.root)
+	}
+	identityPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("resolving %s %q: %w", v.description, path, err)
+	}
+	info, err := os.Stat(identityPath)
+	if err != nil {
+		return fmt.Errorf("checking %s %q: %w", v.description, path, err)
+	}
+	identity := fmt.Sprintf("%d:%d:%s", info.ModTime().UnixNano(), info.Size(), identityPath)
+	if _, ok := v.visited[identity]; ok {
+		return nil
+	}
+	v.visited[identity] = struct{}{}
+	children, err := os.ReadDir(path)
+	if err != nil {
+		return fmt.Errorf("reading %s %q: %w", v.description, path, err)
+	}
+	for _, child := range children {
+		if err := v.visitChild(path, child, depth); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (v *discoverySymlinkValidator) visitChild(path string, child fs.DirEntry, depth int) error {
+	v.entries++
+	if v.entries > maxDiscoveryTreeEntries {
+		return fmt.Errorf("%s %q exceeds maximum entry count", v.description, v.root)
+	}
+	childPath := filepath.Join(path, child.Name())
+	childInfo, err := os.Stat(childPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s contains dangling symlink %q", v.description, childPath)
+	}
+	if err != nil {
+		return fmt.Errorf("checking %s entry %q: %w", v.description, childPath, err)
+	}
+	if !childInfo.IsDir() {
+		return nil
+	}
+	if child.Type()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(childPath)
+		if err != nil {
+			return fmt.Errorf("resolving %s symlink %q: %w", v.description, childPath, err)
+		}
+		if err := validateDiscoveryTreeOverlapDirect(
+			v.workspaceRoot,
+			target,
+			v.description+" symlink",
+		); err != nil {
+			return err
+		}
+	}
+	return v.visit(childPath, depth+1)
 }
 
 func validateTaskWorkspacePlacement(workspaceRoot, specDir string, task *models.TestCase) error {

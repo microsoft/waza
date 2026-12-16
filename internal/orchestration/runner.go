@@ -645,6 +645,14 @@ func (r *EvalRunner) selectTestCases(testCases []*models.TestCase) ([]*models.Te
 	if err := ValidateTaskWorkspacePlacements(r.cfg.WorkspaceRoot(), r.cfg.FixtureDir(), r.cfg.SpecDir(), testCases); err != nil {
 		return nil, err
 	}
+	if err := ValidateWorkspaceRootDiscoveryOverlap(
+		r.cfg.WorkspaceRoot(),
+		r.cfg.Spec(),
+		r.cfg.SpecDir(),
+		testCases,
+	); err != nil {
+		return nil, err
+	}
 	return testCases, nil
 }
 
@@ -1170,6 +1178,23 @@ func (r *EvalRunner) admitEvalMCPMocks() error {
 
 func (r *EvalRunner) admitMCPMocksForPhases(usesEvalMCP bool) error {
 	testCases, selectionErr := r.admissionTestCases()
+	var placementErr error
+	if selectionErr == nil {
+		placementErr = errors.Join(
+			ValidateTaskWorkspacePlacements(
+				r.cfg.WorkspaceRoot(),
+				r.cfg.FixtureDir(),
+				r.cfg.SpecDir(),
+				testCases,
+			),
+			ValidateWorkspaceRootDiscoveryOverlap(
+				r.cfg.WorkspaceRoot(),
+				r.cfg.Spec(),
+				r.cfg.SpecDir(),
+				testCases,
+			),
+		)
+	}
 	pairwiseErr := r.preparePairwiseTasksFor(testCases)
 	// Failed selection cannot establish task overrides, but must not hide
 	// independent eval mock errors or allow engine initialization.
@@ -1179,7 +1204,27 @@ func (r *EvalRunner) admitMCPMocksForPhases(usesEvalMCP bool) error {
 	if r.cfg.Spec().Config.WorkspaceCapture == "none" && len(r.snapshotWorkspacePaths) > 0 {
 		return errors.Join(selectionErr, pairwiseErr, fmt.Errorf("workspace_capture none cannot be used with workspace snapshot files"))
 	}
-	return errors.Join(selectionErr, pairwiseErr, models.ValidateWorkspaceCapture(r.cfg.Spec(), testCases))
+	return errors.Join(selectionErr, placementErr, pairwiseErr, models.ValidateWorkspaceCapture(r.cfg.Spec(), testCases))
+}
+
+// ValidateTriggerWorkspacePlacements applies the trigger request's source,
+// skill, and agent discovery inputs before any trigger prompt can execute.
+func ValidateTriggerWorkspacePlacements(
+	workspaceRoot, fixtureDir, specDir string,
+	spec *models.EvalSpec,
+) error {
+	if workspaceRoot == "" {
+		return nil
+	}
+	sourceErr := ValidateWorkspaceRootOverlap(workspaceRoot, specDir)
+	if sourceErr != nil {
+		sourceErr = fmt.Errorf("workspace root overlaps trigger source directory %q: %w", specDir, sourceErr)
+	}
+	return errors.Join(
+		sourceErr,
+		ValidateTaskWorkspacePlacements(workspaceRoot, fixtureDir, specDir, nil),
+		ValidateWorkspaceRootTriggerDiscoveryOverlap(workspaceRoot, spec, specDir),
+	)
 }
 
 // admissionTestCases selects the active tasks a run would execute, after task
@@ -2574,9 +2619,17 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 // validateTaskWorkspacePlacement rechecks one task after lifecycle hooks have
 // had an opportunity to change fixture paths.
 func (r *EvalRunner) validateTaskWorkspacePlacement(tc *models.TestCase) error {
-	return ValidateTaskWorkspacePlacements(
+	if err := ValidateTaskWorkspacePlacements(
 		r.cfg.WorkspaceRoot(),
 		r.cfg.FixtureDir(),
+		r.cfg.SpecDir(),
+		[]*models.TestCase{tc},
+	); err != nil {
+		return err
+	}
+	return ValidateWorkspaceRootDiscoveryOverlap(
+		r.cfg.WorkspaceRoot(),
+		r.cfg.Spec(),
 		r.cfg.SpecDir(),
 		[]*models.TestCase{tc},
 	)

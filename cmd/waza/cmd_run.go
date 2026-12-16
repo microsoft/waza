@@ -1153,6 +1153,13 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	if triggerErr != nil {
 		triggerErr = fmt.Errorf("loading trigger tests: %w", triggerErr)
 	}
+	triggerErr = errors.Join(triggerErr, validateTriggerSpecWorkspacePlacement(
+		triggerSpec,
+		resolvedWorkspaceRoot,
+		fixtureDir,
+		specDir,
+		spec,
+	))
 	usesEvalMCP := triggerErr != nil || trigger.UsesEvalMCP(triggerSpec, spec.Config.EngineType)
 	if spec.Config.WorkspaceCapture == "none" && len(snapshotFiles) > 0 {
 		return nil, fmt.Errorf("workspace_capture none cannot be used with --snapshot-file")
@@ -1434,6 +1441,22 @@ func printAgentDirectories(verbose bool, spec *models.EvalSpec, specDir string) 
 	}
 }
 
+func validateTriggerSpecWorkspacePlacement(
+	triggerSpec *trigger.TestSpec,
+	workspaceRoot, fixtureDir, specDir string,
+	spec *models.EvalSpec,
+) error {
+	if triggerSpec == nil {
+		return nil
+	}
+	return orchestration.ValidateTriggerWorkspacePlacements(
+		workspaceRoot,
+		fixtureDir,
+		specDir,
+		spec,
+	)
+}
+
 // runTriggerPhase executes supplemental trigger prompts after task completion.
 // Real-engine execution first rechecks fixture placement because after_run hooks
 // may have retargeted paths used to materialize retained task workspaces.
@@ -1446,6 +1469,14 @@ func runTriggerPhase(
 	fixtureDir string,
 	verbose bool,
 ) ([]models.TriggerResult, *models.TriggerMetrics, error) {
+	if err := orchestration.ValidateTriggerWorkspacePlacements(
+		cfg.WorkspaceRoot(),
+		fixtureDir,
+		cfg.SpecDir(),
+		cfg.Spec(),
+	); err != nil {
+		return nil, nil, err
+	}
 	if engineType == "mock" {
 		results := make([]models.TriggerResult, 0, len(spec.ShouldTriggerPrompts)+len(spec.ShouldNotTriggerPrompts))
 		for _, prompt := range spec.ShouldTriggerPrompts {
@@ -1465,9 +1496,6 @@ func runTriggerPhase(
 			})
 		}
 		return results, models.ComputeTriggerMetrics(results), nil
-	}
-	if err := workspaceRootOverlapsFixture(resolvedWorkspaceRoot, fixtureDir); err != nil {
-		return nil, nil, err
 	}
 	runner := trigger.NewRunner(spec, engine, cfg, os.Stdout)
 	if verbose {
@@ -2856,11 +2884,6 @@ func runOutputCacheExclusions() []cache.ExcludeEntry {
 			logDir = "."
 		}
 		entries = append(entries, cache.ExcludeEntry{Dir: logDir, NamePattern: session.LogFileGlob})
-	}
-	if resolvedWorkspaceRoot != "" {
-		entries = append(entries,
-			cache.ExcludeEntry{Dir: resolvedWorkspaceRoot, DirOnly: true, GeneratedWorkspaceOnly: true},
-		)
 	}
 	return entries
 }

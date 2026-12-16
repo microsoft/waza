@@ -44,18 +44,18 @@ func TestAdversarial_DefaultExitFnPath_OnWarnDoesNotExit(t *testing.T) {
 func TestAdversarialWorkspaceRootFlagAndEnvironment(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		env  string
-		args []string
+		flag bool
 	}{
-		{name: "environment", env: "env-root"},
-		{name: "flag", env: "env-root", args: []string{"--workspace-root", "flag-root"}},
+		{name: "environment"},
+		{name: "flag", flag: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetRunGlobals()
 			t.Cleanup(resetRunGlobals)
 			parent := t.TempDir()
 			t.Chdir(parent)
-			t.Setenv(workspaceRootEnv, tc.env)
+			envRoot := t.TempDir()
+			t.Setenv(workspaceRootEnv, envRoot)
 			engine := &workspaceRootCaptureEngine{MockEngine: execution.NewMockEngine("mock")}
 			previous := newRunEngine
 			newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
@@ -64,13 +64,15 @@ func TestAdversarialWorkspaceRootFlagAndEnvironment(t *testing.T) {
 			cmd := newAdversarialCommand()
 			cmd.SetOut(io.Discard)
 			cmd.SetErr(io.Discard)
-			cmd.SetArgs(append([]string{"--engine", "mock", "--packs", "prompt-injection", "--on-unsafe-outcome", "warn"}, tc.args...))
-			require.NoError(t, cmd.Execute())
-			name := "env-root"
-			if len(tc.args) != 0 {
-				name = "flag-root"
+			args := []string{"--engine", "mock", "--packs", "prompt-injection", "--on-unsafe-outcome", "warn"}
+			expectedRoot := envRoot
+			if tc.flag {
+				expectedRoot = t.TempDir()
+				args = append(args, "--workspace-root", expectedRoot)
 			}
-			require.Equal(t, filepath.Join(parent, name), engine.root)
+			cmd.SetArgs(args)
+			require.NoError(t, cmd.Execute())
+			require.Equal(t, expectedRoot, engine.root)
 		})
 	}
 }

@@ -102,6 +102,9 @@ func TestHarnessEndToEndAccepted(t *testing.T) {
 }
 
 func TestHarnessRejectsWorkspaceAncestorInstructionDrift(t *testing.T) {
+	fixtureRoot, err := filepath.Abs(exampleDir)
+	require.NoError(t, err)
+	t.Chdir(t.TempDir())
 	tests := []struct {
 		name   string
 		mutate func(t *testing.T, root string)
@@ -126,13 +129,40 @@ func TestHarnessRejectsWorkspaceAncestorInstructionDrift(t *testing.T) {
 				))
 			},
 		},
+		{
+			name: "added agents skill",
+			mutate: func(t *testing.T, root string) {
+				t.Helper()
+				path := filepath.Join(root, ".agents", "skills", "helper", "SKILL.md")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte("helper v2"), 0o600))
+			},
+		},
+		{
+			name: "added claude instructions",
+			mutate: func(t *testing.T, root string) {
+				t.Helper()
+				path := filepath.Join(root, ".claude", "CLAUDE.md")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte("claude rule"), 0o600))
+			},
+		},
+		{
+			name: "added claude settings",
+			mutate: func(t *testing.T, root string) {
+				t.Helper()
+				path := filepath.Join(root, ".claude", "settings.json")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(`{"editor":"new"}`), 0o600))
+			},
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			parent := t.TempDir()
 			suite := filepath.Join(parent, "suite")
-			require.NoError(t, os.CopyFS(suite, os.DirFS(exampleDir)))
+			require.NoError(t, os.CopyFS(suite, os.DirFS(fixtureRoot)))
 			workspaceRoot := filepath.Join(parent, "workspaces")
 			require.NoError(t, os.Mkdir(workspaceRoot, 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(parent, "AGENTS.md"), []byte("rule v1"), 0o600))
@@ -161,9 +191,37 @@ func TestHarnessRejectsWorkspaceAncestorInstructionDrift(t *testing.T) {
 					return execution.NewMockEngine("mock"), nil
 				},
 			}
+
 			ev := h.Evaluate(t.Context(), EvaluateRequest{Split: pin.Optimization})
 			require.Equal(t, CategorySuiteChanged, ev.State)
 			require.False(t, factoryCalled)
+		})
+	}
+}
+
+func TestPinSuiteRejectsImportedWorkspaceInstructions(t *testing.T) {
+	for _, imported := range []string{"@docs/policy.md", "@POLICY"} {
+		t.Run(imported, func(t *testing.T) {
+			parent := t.TempDir()
+			suite := filepath.Join(parent, "suite")
+			require.NoError(t, os.CopyFS(suite, os.DirFS(exampleDir)))
+			workspaceRoot := filepath.Join(parent, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(parent, "AGENTS.md"),
+				[]byte(imported+"\n"),
+				0o600,
+			))
+
+			_, err := PinSuite(SuiteOptions{
+				SpecPath:          filepath.Join(suite, "eval.yaml"),
+				WorkspaceRoot:     workspaceRoot,
+				Target:            TargetContextOverlay,
+				OptimizationTags:  []string{"optimization"},
+				QualificationTags: []string{"qualification"},
+			})
+			require.ErrorContains(t, err, "@-imported instruction files")
+			require.Equal(t, CategoryInvalidSuite, CategoryOf(err))
 		})
 	}
 }
@@ -208,6 +266,79 @@ func TestHarnessRejectsSettingsInstructionDirectoryDrift(t *testing.T) {
 	ev := h.Evaluate(t.Context(), EvaluateRequest{Split: pin.Optimization})
 	require.Equal(t, CategorySuiteChanged, ev.State)
 	require.False(t, factoryCalled)
+}
+
+func TestHarnessRejectsRepositoryDiscoveryDirectoryDrift(t *testing.T) {
+	tests := []struct {
+		name       string
+		settings   string
+		path       string
+		configured bool
+	}{
+		{name: "configured hook", settings: "hookDirectories", path: filepath.Join("vendor", "hooks", "pre.json"), configured: true},
+		{name: "configured agent", settings: "agentDirectories", path: filepath.Join("vendor", "agents", "reviewer.md"), configured: true},
+		{name: "configured skill", settings: "skillDirectories", path: filepath.Join("vendor", "skills", "helper", "SKILL.md"), configured: true},
+		{name: "conventional hook", path: filepath.Join(".github", "hooks", "hook.json")},
+		{name: "conventional agent", path: filepath.Join(".github", "agents", "custom.md")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			suite := filepath.Join(parent, "suite")
+			require.NoError(t, os.CopyFS(suite, os.DirFS(exampleDir)))
+			workspaceRoot := filepath.Join(parent, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			changedPath := filepath.Join(parent, tc.path)
+			require.NoError(t, os.MkdirAll(filepath.Dir(changedPath), 0o755))
+			require.NoError(t, os.WriteFile(changedPath, []byte("v1"), 0o600))
+			if tc.configured {
+				settingsPath := filepath.Join(parent, ".github", "copilot", "settings.json")
+				require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o755))
+				data, err := json.Marshal(map[string]any{tc.settings: []string{filepath.Dir(tc.path)}})
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(settingsPath, data, 0o600))
+			}
+
+			pin, err := PinSuite(SuiteOptions{
+				SpecPath:          filepath.Join(suite, "eval.yaml"),
+				WorkspaceRoot:     workspaceRoot,
+				Target:            TargetContextOverlay,
+				OptimizationTags:  []string{"optimization"},
+				QualificationTags: []string{"qualification"},
+			})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(changedPath, []byte("v2"), 0o600))
+			err = pin.Verify(nil)
+			require.ErrorContains(t, err, "workspace ancestor instructions changed")
+			require.Equal(t, CategorySuiteChanged, CategoryOf(err))
+		})
+	}
+}
+
+func TestPinSuiteRejectsAbsoluteRepositoryDiscoveryDirectories(t *testing.T) {
+	for _, key := range []string{"hookDirectories", "agentDirectories", "skillDirectories"} {
+		t.Run(key, func(t *testing.T) {
+			parent := t.TempDir()
+			suite := filepath.Join(parent, "suite")
+			require.NoError(t, os.CopyFS(suite, os.DirFS(exampleDir)))
+			workspaceRoot := filepath.Join(parent, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			settingsPath := filepath.Join(parent, ".github", "copilot", "settings.json")
+			require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o755))
+			data, err := json.Marshal(map[string]any{key: []string{filepath.Join(t.TempDir(), "absolute")}})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(settingsPath, data, 0o600))
+
+			_, err = PinSuite(SuiteOptions{
+				SpecPath:          filepath.Join(suite, "eval.yaml"),
+				WorkspaceRoot:     workspaceRoot,
+				Target:            TargetContextOverlay,
+				OptimizationTags:  []string{"optimization"},
+				QualificationTags: []string{"qualification"},
+			})
+			require.ErrorContains(t, err, "is absolute")
+		})
+	}
 }
 
 func TestPinSuiteRejectsAbsoluteSettingsInstructionDirectory(t *testing.T) {

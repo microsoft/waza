@@ -286,6 +286,16 @@ func (r *Runner) triggerExecutionRequest(spec *models.EvalSpec, prompt string) (
 	if err != nil {
 		return nil, fmt.Errorf("resolving trigger spec directory: %w", err)
 	}
+	// Recheck placement per trigger prompt so an alias retargeted during an
+	// earlier prompt cannot expose retained workspaces to subsequent prompts.
+	if err := orchestration.ValidateTriggerWorkspacePlacements(
+		r.cfg.WorkspaceRoot(),
+		r.cfg.FixtureDir(),
+		specDir,
+		spec,
+	); err != nil {
+		return nil, err
+	}
 	agentPaths, err := models.ResolveAgentPaths(spec.Config.AgentPaths, specDir)
 	if err != nil {
 		return nil, fmt.Errorf("trigger agent directories: %w", err)

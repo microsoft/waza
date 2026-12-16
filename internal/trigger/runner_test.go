@@ -559,6 +559,59 @@ func (e *noTriggerEngine) Initialize(context.Context) error       { return nil }
 func (e *noTriggerEngine) Shutdown(context.Context) error         { return nil }
 func (e *noTriggerEngine) SessionUsage(string) *models.UsageStats { return nil }
 
+type retargetingTriggerEngine struct {
+	aliasPath     string
+	workspaceRoot string
+	calls         int
+}
+
+func (e *retargetingTriggerEngine) Initialize(context.Context) error       { return nil }
+func (e *retargetingTriggerEngine) Shutdown(context.Context) error         { return nil }
+func (e *retargetingTriggerEngine) SessionUsage(string) *models.UsageStats { return nil }
+func (e *retargetingTriggerEngine) Execute(context.Context, *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	e.calls++
+	if e.calls == 1 {
+		if err := os.Symlink(e.workspaceRoot, e.aliasPath); err != nil {
+			return nil, err
+		}
+	}
+	return &execution.ExecutionResponse{Success: true}, nil
+}
+
+func TestRunDetailedRechecksDiscoveryAliasBetweenPrompts(t *testing.T) {
+	specDir := t.TempDir()
+	workspaceRoot := t.TempDir()
+	aliasPath := filepath.Join(specDir, "generated")
+	if err := os.Symlink(t.TempDir(), aliasPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	require.NoError(t, os.Remove(aliasPath))
+
+	eng := &retargetingTriggerEngine{
+		aliasPath:     aliasPath,
+		workspaceRoot: workspaceRoot,
+	}
+	spec := &TestSpec{
+		Skill: "my-skill",
+		ShouldTriggerPrompts: []TestPrompt{
+			{Prompt: "first prompt"},
+			{Prompt: "second prompt"},
+		},
+	}
+	cfg := config.NewEvalConfig(
+		&models.EvalSpec{},
+		config.WithSpecDir(specDir),
+		config.WithWorkspaceRoot(workspaceRoot),
+	)
+	runner := NewRunner(spec, eng, cfg, nil)
+	results, metrics, err := runner.RunDetailed(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 1, eng.calls, "second prompt must not reach engine after alias retarget")
+	require.Len(t, results, 2)
+	require.Equal(t, 1, metrics.Errors)
+	require.Contains(t, results[1].ErrorMsg, "workspace root")
+}
+
 func (e *noTriggerEngine) Execute(context.Context, *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
 	return &execution.ExecutionResponse{
 		FinalOutput: "no skill invoked",

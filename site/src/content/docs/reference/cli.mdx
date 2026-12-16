@@ -349,7 +349,7 @@ waza run code-explainer
 waza run eval.yaml --context-dir ./fixtures -v
 
 # Allocate task workspaces under a custom parent directory
-waza run eval.yaml --workspace-root ./workspaces
+waza run eval.yaml --workspace-root ../waza-workspaces
 
 # Save results
 waza run eval.yaml -o results.json
@@ -416,8 +416,11 @@ task workspaces. Relative paths resolve from the caller's current directory.
 When the flag is omitted, `WAZA_WORKSPACE_ROOT` supplies the parent; otherwise
 Waza uses the OS temp directory. An explicit `--workspace-root ""` restores the
 OS temp directory even when the environment variable is set. Waza never treats
-the parent itself as a task workspace or deletes it. The option is unavailable
-with `--runner-compat` and the Harbor engine.
+the parent itself as a task workspace or deletes it. Keep the workspace root
+outside fixture directories and active skill or agent discovery directories.
+When skills are enabled, it must also stay outside the current working
+directory. The option is unavailable with `--runner-compat` and the Harbor
+engine.
 
 JUnit publication is invocation-scoped: one suite is emitted for every
 finalized eval/model outcome and root counters are the sums. A multi-model

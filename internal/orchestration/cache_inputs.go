@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
@@ -11,7 +12,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/microsoft/waza/internal/cache"
@@ -445,8 +448,9 @@ func (r *EvalRunner) consumedCacheInputs(tc *models.TestCase) (*cache.ConsumedIn
 	return inputs, nil
 }
 
-// loadWorkspaceAncestorInstructions fingerprints the instruction files an
-// agent can discover by walking from a custom workspace toward the filesystem root.
+// loadWorkspaceAncestorInstructions fingerprints repository inputs visible from
+// a custom workspace. User-level inputs at the home directory are not part of
+// repository discovery and form the upper boundary.
 func loadWorkspaceAncestorInstructions(workspaceRoot string) ([]cache.ConsumedFile, error) {
 	canonicalRoot, err := canonicalPlacementPath(workspaceRoot)
 	if err != nil {
@@ -457,28 +461,44 @@ func loadWorkspaceAncestorInstructions(workspaceRoot string) ([]cache.ConsumedFi
 		"AGENTS.md",
 		"CLAUDE.md",
 		"GEMINI.md",
+		filepath.Join(".claude", "CLAUDE.md"),
 		filepath.Join(".github", "copilot-instructions.md"),
 		filepath.Join(".copilot", "instructions.md"),
+		filepath.Join(".claude", "settings.json"),
+		filepath.Join(".claude", "settings.local.json"),
 	}
-	instructionDirs := []string{
+	discoveryDirs := []string{
 		filepath.Join(".github", "instructions"),
 		filepath.Join(".copilot", "instructions"),
+		filepath.Join(".claude", "rules"),
+		filepath.Join(".agents", "skills"),
+		filepath.Join(".claude", "commands"),
+		filepath.Join(".github", "hooks"),
+		filepath.Join(".copilot", "hooks"),
+		filepath.Join(".github", "agents"),
+		filepath.Join(".copilot", "agents"),
+		filepath.Join(".claude", "agents"),
+		filepath.Join(".github", "skills"),
+		filepath.Join(".copilot", "skills"),
+		filepath.Join(".claude", "skills"),
 	}
 
 	var inputs []cache.ConsumedFile
 	groupIndex := 0
 	for dir := canonicalRoot; ; {
+		if workspaceAncestorDiscoveryBoundary(dir) {
+			break
+		}
 		info, statErr := os.Stat(dir)
 		switch {
 		case statErr == nil && info.IsDir():
-			var ancestorInputs []cache.ConsumedFile
-			if err := appendWorkspaceAncestorFiles(dir, groupIndex, candidates, &ancestorInputs); err != nil {
-				return nil, err
-			}
-			if err := appendWorkspaceAncestorDirectories(dir, groupIndex, instructionDirs, &ancestorInputs); err != nil {
-				return nil, err
-			}
-			if err := appendWorkspaceAncestorSettingsInstructions(dir, groupIndex, &ancestorInputs); err != nil {
+			ancestorInputs, err := loadWorkspaceAncestorDirectoryInputs(
+				dir,
+				groupIndex,
+				candidates,
+				discoveryDirs,
+			)
+			if err != nil {
 				return nil, err
 			}
 			if len(ancestorInputs) > 0 {
@@ -498,24 +518,54 @@ func loadWorkspaceAncestorInstructions(workspaceRoot string) ([]cache.ConsumedFi
 	return inputs, nil
 }
 
-// appendWorkspaceAncestorFiles adds fixed instruction filenames from one
-// effective ancestor while preserving the agent discovery order.
-func appendWorkspaceAncestorFiles(ancestor string, groupIndex int, candidates []string, inputs *[]cache.ConsumedFile) error {
+func loadWorkspaceAncestorDirectoryInputs(
+	ancestor string,
+	groupIndex int,
+	candidates, discoveryDirs []string,
+) ([]cache.ConsumedFile, error) {
+	canonicalAncestor, err := filepath.EvalSymlinks(ancestor)
+	if err != nil {
+		return nil, fmt.Errorf("resolving workspace ancestor %q: %w", ancestor, err)
+	}
+	ancestorRoot, err := os.OpenRoot(canonicalAncestor)
+	if err != nil {
+		return nil, fmt.Errorf("opening workspace ancestor %q: %w", canonicalAncestor, err)
+	}
+	var inputs []cache.ConsumedFile
+	if err = appendWorkspaceAncestorFiles(ancestorRoot, groupIndex, candidates, &inputs); err != nil {
+		return nil, errors.Join(err, ancestorRoot.Close())
+	}
+	if err = appendWorkspaceAncestorDirectories(ancestorRoot, groupIndex, discoveryDirs, &inputs); err != nil {
+		return nil, errors.Join(err, ancestorRoot.Close())
+	}
+	if err = appendWorkspaceAncestorSettingsInputs(ancestorRoot, groupIndex, &inputs); err != nil {
+		return nil, errors.Join(err, ancestorRoot.Close())
+	}
+	return inputs, ancestorRoot.Close()
+}
+
+// appendWorkspaceAncestorFiles fingerprints fixed repository inputs through one
+// root handle so every read remains confined to the effective ancestor.
+func appendWorkspaceAncestorFiles(
+	ancestorRoot *os.Root,
+	groupIndex int,
+	candidates []string,
+	inputs *[]cache.ConsumedFile,
+) error {
 	for _, candidate := range candidates {
-		path := filepath.Join(ancestor, candidate)
-		info, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) || err == nil && info.IsDir() {
+		var content []byte
+		var present bool
+		var err error
+		if isWorkspaceInstructionFile(candidate) {
+			content, present, err = hashWorkspaceInstructionFile(ancestorRoot, candidate)
+		} else {
+			content, present, err = hashWorkspaceDiscoveryFile(ancestorRoot, candidate, false)
+		}
+		if err != nil {
+			return fmt.Errorf("reading workspace ancestor instruction %q: %w", candidate, err)
+		}
+		if !present {
 			continue
-		}
-		if err != nil {
-			return fmt.Errorf("checking workspace ancestor instruction %q: %w", path, err)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("workspace ancestor instruction %q is not a regular file", path)
-		}
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("reading workspace ancestor instruction %q: %w", path, err)
 		}
 		*inputs = append(*inputs, cache.ConsumedFile{
 			Role:    "workspace_ancestor_instruction",
@@ -526,53 +576,61 @@ func appendWorkspaceAncestorFiles(ancestor string, groupIndex int, candidates []
 	return nil
 }
 
-// appendWorkspaceAncestorDirectories adds scoped instructions from one
-// ancestor without following directory symlinks during traversal.
-func appendWorkspaceAncestorDirectories(ancestor string, groupIndex int, instructionDirs []string, inputs *[]cache.ConsumedFile) error {
-	for _, instructionDir := range instructionDirs {
-		path := filepath.Join(ancestor, instructionDir)
-		info, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) {
+func isWorkspaceInstructionFile(rel string) bool {
+	return rel != filepath.Join(".claude", "settings.json") &&
+		rel != filepath.Join(".claude", "settings.local.json")
+}
+
+// workspaceDiscoveryDirectory names one configured repository discovery family.
+type workspaceDiscoveryDirectory struct {
+	key  string
+	dirs []string
+}
+
+// appendWorkspaceAncestorDirectories fingerprints every regular file in the
+// conventional SDK discovery trees rooted at one ancestor.
+func appendWorkspaceAncestorDirectories(
+	ancestorRoot *os.Root,
+	groupIndex int,
+	discoveryDirs []string,
+	inputs *[]cache.ConsumedFile,
+) error {
+	for _, discoveryDir := range discoveryDirs {
+		present, err := workspaceDiscoveryDirectoryPresent(ancestorRoot, discoveryDir)
+		if err != nil {
+			return err
+		}
+		if !present {
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("checking workspace ancestor instruction directory %q: %w", path, err)
-		}
-		if !info.IsDir() {
-			continue
-		}
-		walkRoot, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return fmt.Errorf("resolving workspace ancestor instruction directory %q: %w", path, err)
-		}
-		err = filepath.WalkDir(walkRoot, func(entryPath string, entry fs.DirEntry, walkErr error) error {
-			return appendWorkspaceInstructionEntry(
-				walkRoot,
-				instructionDir,
-				entryPath,
-				entry,
-				groupIndex,
-				walkErr,
-				inputs,
-			)
-		})
-		if err != nil {
-			return fmt.Errorf("walking workspace ancestor instruction directory %q: %w", path, err)
+		if err := appendWorkspaceDiscoveryDirectory(
+			ancestorRoot,
+			groupIndex,
+			discoveryDir,
+			discoveryDir,
+			inputs,
+			isInstructionDiscoveryDirectory(discoveryDir),
+		); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// appendWorkspaceAncestorSettingsInstructions fingerprints repository settings
-// and the effective instruction directories discovered through those settings.
-func appendWorkspaceAncestorSettingsInstructions(ancestor string, groupIndex int, inputs *[]cache.ConsumedFile) error {
-	var effective []string
+// appendWorkspaceAncestorSettingsInputs fingerprints raw repository settings
+// and every effective SDK discovery directory selected by those settings.
+func appendWorkspaceAncestorSettingsInputs(
+	ancestorRoot *os.Root,
+	groupIndex int,
+	inputs *[]cache.ConsumedFile,
+) error {
+	var effective []workspaceDiscoveryDirectory
 	settingsPaths := []string{
 		filepath.Join(".github", "copilot", "settings.json"),
 		filepath.Join(".github", "copilot", "settings.local.json"),
 	}
 	for _, rel := range settingsPaths {
-		content, present, err := readWorkspaceAncestorSettingsFile(filepath.Join(ancestor, rel))
+		content, digest, present, err := readWorkspaceAncestorSettingsFile(ancestorRoot, rel)
 		if err != nil {
 			return err
 		}
@@ -582,111 +640,346 @@ func appendWorkspaceAncestorSettingsInstructions(ancestor string, groupIndex int
 		*inputs = append(*inputs, cache.ConsumedFile{
 			Role:    "workspace_ancestor_instruction",
 			Path:    fmt.Sprintf("ancestor-%d/%s", groupIndex, filepath.ToSlash(rel)),
-			Content: content,
+			Content: digest,
 		})
-		dirs, ok, err := workspaceInstructionDirectories(content)
+		dirs, err := workspaceDiscoveryDirectories(content)
 		if err != nil {
-			return fmt.Errorf("parsing workspace ancestor settings %q: %w", filepath.Join(ancestor, rel), err)
+			return fmt.Errorf("parsing workspace ancestor settings %q: %w", rel, err)
 		}
-		if ok {
-			effective = dirs
-		}
+		effective = mergeWorkspaceDiscoveryDirectories(effective, dirs)
 	}
 	if len(effective) == 0 {
 		return nil
 	}
 
-	canonicalAncestor, err := filepath.EvalSymlinks(ancestor)
-	if err != nil {
-		return fmt.Errorf("resolving workspace ancestor %q for configured instructions: %w", ancestor, err)
-	}
-	ancestorRoot, err := os.OpenRoot(canonicalAncestor)
-	if err != nil {
-		return fmt.Errorf("opening workspace ancestor %q for configured instructions: %w", canonicalAncestor, err)
-	}
-	defer func() { _ = ancestorRoot.Close() }()
-	for dirIdx, rawDir := range effective {
-		walkRoot, ok, err := resolveWorkspaceSettingsInstructionDirectory(ancestor, canonicalAncestor, rawDir)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue
-		}
-		if err := appendWorkspaceSettingsInstructionDirectory(ancestorRoot, canonicalAncestor, walkRoot, groupIndex, dirIdx, inputs); err != nil {
-			return err
+	for _, family := range effective {
+		for dirIdx, rawDir := range family.dirs {
+			ok, err := workspaceSettingsDirectoryPresent(ancestorRoot, rawDir)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			if err := appendWorkspaceDiscoveryDirectory(
+				ancestorRoot,
+				groupIndex,
+				fmt.Sprintf("settings-%s-%d", family.key, dirIdx),
+				rawDir,
+				inputs,
+				family.key == "instructionDirectories",
+			); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// workspaceInstructionDirectories extracts only the exact, case-sensitive
-// repository setting so a local file replaces inherited directories.
-func workspaceInstructionDirectories(content []byte) ([]string, bool, error) {
+// mergeWorkspaceDiscoveryDirectories applies each non-null local override
+// independently so omitted families retain checked-in settings.
+func mergeWorkspaceDiscoveryDirectories(
+	effective, override []workspaceDiscoveryDirectory,
+) []workspaceDiscoveryDirectory {
+	if len(effective) == 0 {
+		return override
+	}
+	for idx := range effective {
+		if override[idx].dirs != nil {
+			effective[idx] = override[idx]
+		}
+	}
+	return effective
+}
+
+// workspaceDiscoveryDirectories parses all exact SDK repository directory keys.
+// A nil directory list means the setting was absent or null and therefore does
+// not override the corresponding inherited value.
+func workspaceDiscoveryDirectories(content []byte) ([]workspaceDiscoveryDirectory, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(content, &obj); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	raw, ok := obj["instructionDirectories"]
-	if !ok || strings.TrimSpace(string(raw)) == "null" {
-		return nil, false, nil
+	keys := []string{"instructionDirectories", "hookDirectories", "agentDirectories", "skillDirectories"}
+	result := make([]workspaceDiscoveryDirectory, 0, len(keys))
+	for _, key := range keys {
+		item := workspaceDiscoveryDirectory{key: key}
+		raw, ok := obj[key]
+		if !ok || strings.TrimSpace(string(raw)) == "null" {
+			result = append(result, item)
+			continue
+		}
+		if err := json.Unmarshal(raw, &item.dirs); err != nil {
+			return nil, fmt.Errorf("%s must be an array of strings: %w", key, err)
+		}
+		if item.dirs == nil {
+			item.dirs = []string{}
+		}
+		result = append(result, item)
 	}
-	var dirs []string
-	if err := json.Unmarshal(raw, &dirs); err != nil {
-		return nil, false, fmt.Errorf("instructionDirectories must be an array of strings: %w", err)
-	}
-	return dirs, true, nil
+	return result, nil
 }
 
-// readWorkspaceAncestorSettingsFile admits the same regular-file cases as
-// fixed ancestor instruction files while preserving bytes for cache identity.
-func readWorkspaceAncestorSettingsFile(path string) ([]byte, bool, error) {
-	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) || err == nil && info.IsDir() {
-		return nil, false, nil
-	}
+// maxWorkspaceSettingsBytes keeps malformed repository configuration from
+// making the cache admission parser retain an unbounded JSON payload.
+const maxWorkspaceSettingsBytes = 1 << 20
+
+// readWorkspaceAncestorSettingsFile bounds JSON parsing while fingerprinting
+// the exact settings bytes through the same ancestor root used for other reads.
+func readWorkspaceAncestorSettingsFile(
+	ancestorRoot *os.Root,
+	rel string,
+) (content, digest []byte, present bool, err error) {
+	file, present, err := openWorkspaceRegularFile(ancestorRoot, rel)
 	if err != nil {
-		return nil, false, fmt.Errorf("checking workspace ancestor settings %q: %w", path, err)
+		return nil, nil, present, fmt.Errorf("checking workspace ancestor settings %q: %w", rel, err)
 	}
-	if !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("workspace ancestor settings %q is not a regular file", path)
+	if !present {
+		return nil, nil, false, nil
 	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false, fmt.Errorf("reading workspace ancestor settings %q: %w", path, err)
+	content, readErr := io.ReadAll(io.LimitReader(file, maxWorkspaceSettingsBytes+1))
+	closeErr := file.Close()
+	if err := errors.Join(readErr, closeErr); err != nil {
+		return nil, nil, true, fmt.Errorf("reading workspace ancestor settings %q: %w", rel, err)
 	}
-	return content, true, nil
+	if len(content) > maxWorkspaceSettingsBytes {
+		return nil, nil, true, fmt.Errorf("workspace ancestor settings %q exceeds %d bytes", rel, maxWorkspaceSettingsBytes)
+	}
+	hash := sha256.Sum256(content)
+	return content, []byte("sha256:" + hex.EncodeToString(hash[:])), true, nil
 }
 
-// resolveWorkspaceSettingsInstructionDirectory rejects ambient path features
-// and resolves only literal directories that remain inside the checkout.
-func resolveWorkspaceSettingsInstructionDirectory(ancestor, canonicalAncestor, rawDir string) (string, bool, error) {
+func hashWorkspaceInstructionFile(ancestorRoot *os.Root, rel string) ([]byte, bool, error) {
+	file, present, err := openWorkspaceRegularFile(ancestorRoot, rel)
+	if err != nil || !present {
+		return nil, present, err
+	}
+	hash := sha256.New()
+	reader := bufio.NewReaderSize(io.TeeReader(file, hash), 32*1024)
+	fence := instructionFenceState{}
+	line := instructionLineProbe{}
+	for {
+		fragment, readErr := reader.ReadSlice('\n')
+		for _, value := range fragment {
+			if value == '\n' {
+				completeErr := line.complete(&fence)
+				line = instructionLineProbe{}
+				if completeErr != nil {
+					return nil, true, errors.Join(completeErr, file.Close())
+				}
+				continue
+			}
+			if feedErr := line.feed(value); feedErr != nil {
+				return nil, true, errors.Join(feedErr, file.Close())
+			}
+		}
+		if readErr != nil {
+			if !errors.Is(readErr, io.EOF) {
+				if errors.Is(readErr, bufio.ErrBufferFull) {
+					continue
+				}
+				return nil, true, errors.Join(readErr, file.Close())
+			}
+			if completeErr := line.complete(&fence); completeErr != nil {
+				return nil, true, errors.Join(completeErr, file.Close())
+			}
+			break
+		}
+	}
+	return workspaceFileDigest(hash.Sum(nil)), true, file.Close()
+}
+
+// maxInstructionImportBytes bounds retained import state while covering normal
+// repository paths; a longer whitespace-free @ token fails closed.
+const maxInstructionImportBytes = 4 * 1024
+
+// instructionFenceState tracks the active CommonMark fenced code block so a
+// shorter delimiter inside a longer fence cannot close it prematurely.
+type instructionFenceState struct {
+	marker byte
+	length int
+}
+
+// instructionLineProbe retains only the state needed to recognize a trimmed
+// fence or standalone import, even when the line itself is arbitrarily large.
+type instructionLineProbe struct {
+	started               bool
+	fenceByte             byte
+	fenceByteCount        int
+	fenceEnded            bool
+	fenceTrailingNonSpace bool
+	importCandidate       bool
+	importToken           [maxInstructionImportBytes]byte
+	importBytes           int
+	importTrailingSpace   bool
+	importInvalid         bool
+}
+
+func (p *instructionLineProbe) feed(value byte) error {
+	whitespace := value == ' ' || value == '\t' || value == '\r' || value == '\v' || value == '\f'
+	if !p.started {
+		return p.start(value, whitespace)
+	}
+
+	p.feedFence(value, whitespace)
+	return p.feedImport(value, whitespace)
+}
+
+// start records the first non-whitespace byte while ignoring indentation.
+func (p *instructionLineProbe) start(value byte, whitespace bool) error {
+	if whitespace {
+		return nil
+	}
+	p.started = true
+	if value == '`' || value == '~' {
+		p.fenceByte = value
+		p.fenceByteCount = 1
+	}
+	p.importCandidate = value == '@'
+	return nil
+}
+
+// feedFence counts consecutive leading fence characters and records whether
+// non-whitespace characters follow (valid for opening fences, invalid for
+// closing fences).
+func (p *instructionLineProbe) feedFence(value byte, whitespace bool) {
+	if p.fenceByteCount == 0 {
+		return
+	}
+	if !p.fenceEnded {
+		if value == p.fenceByte {
+			p.fenceByteCount++
+			return
+		}
+		p.fenceEnded = true
+	}
+	if !whitespace {
+		p.fenceTrailingNonSpace = true
+	}
+}
+
+// feedImport tracks whether an @-prefixed line remains a standalone token.
+func (p *instructionLineProbe) feedImport(value byte, whitespace bool) error {
+	if !p.importCandidate || p.importInvalid {
+		return nil
+	}
+	if whitespace {
+		p.importTrailingSpace = true
+		return nil
+	}
+	if p.importTrailingSpace || value == '@' {
+		p.importInvalid = true
+		return nil
+	}
+	p.importBytes++
+	if p.importBytes > maxInstructionImportBytes {
+		return fmt.Errorf("@-imported instruction files cannot be bound for caching/pinning: import token exceeds %d bytes", maxInstructionImportBytes)
+	}
+	p.importToken[p.importBytes-1] = value
+	return nil
+}
+
+func (p *instructionLineProbe) complete(fence *instructionFenceState) error {
+	if p.fenceByteCount >= 3 {
+		if fence.marker == 0 {
+			fence.marker = p.fenceByte
+			fence.length = p.fenceByteCount
+			return nil
+		}
+		if p.fenceByte == fence.marker && p.fenceByteCount >= fence.length && !p.fenceTrailingNonSpace {
+			fence.marker = 0
+			fence.length = 0
+		}
+		return nil
+	}
+	if fence.marker == 0 &&
+		p.importCandidate &&
+		!p.importInvalid &&
+		isStandaloneInstructionImport("@"+string(p.importToken[:p.importBytes])) {
+		return fmt.Errorf("@-imported instruction files cannot be bound for caching/pinning")
+	}
+	return nil
+}
+
+func isStandaloneInstructionImport(line string) bool {
+	return len(line) > 1 &&
+		line[0] == '@' &&
+		!strings.ContainsAny(line[1:], " \t\r\n@")
+}
+
+// workspaceSettingsDirectoryPresent validates ambient path features and admits
+// only an existing directory rooted at the retained ancestor handle.
+func workspaceSettingsDirectoryPresent(ancestorRoot *os.Root, rawDir string) (bool, error) {
+	rel, err := resolveWorkspaceSettingsDiscoveryDirectory(rawDir)
+	if err != nil {
+		return false, err
+	}
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return false, fmt.Errorf("configured workspace discovery directory %q escapes ancestor", rawDir)
+	}
+	return workspaceDiscoveryDirectoryPresent(ancestorRoot, rel)
+}
+
+func resolveWorkspaceSettingsDiscoveryDirectory(rawDir string) (string, error) {
 	if err := validateWorkspaceSettingsInstructionDirectory(rawDir); err != nil {
+		return "", err
+	}
+	rel := path.Clean(filepath.ToSlash(rawDir))
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", fmt.Errorf("configured workspace discovery directory %q escapes ancestor", rawDir)
+	}
+	if !fs.ValidPath(rel) {
+		return "", fmt.Errorf("configured workspace discovery directory %q is not a valid root-relative path", rawDir)
+	}
+	return rel, nil
+}
+
+func resolveWorkspaceSettingsInstructionDirectory(
+	ancestor, canonicalAncestor, rawDir string,
+) (string, bool, error) {
+	root, err := os.OpenRoot(canonicalAncestor)
+	if err != nil {
 		return "", false, err
 	}
-	joined := filepath.Join(ancestor, rawDir)
-	rel, err := filepath.Rel(ancestor, joined)
+	defer func() { _ = root.Close() }()
+	rel, err := resolveWorkspaceSettingsDiscoveryDirectory(rawDir)
 	if err != nil {
-		return "", false, fmt.Errorf("comparing configured workspace instruction directory %q with ancestor %q: %w", rawDir, ancestor, err)
+		return "", false, err
 	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false, fmt.Errorf("configured workspace instruction directory %q escapes ancestor %q", rawDir, ancestor)
+	present, err := workspaceSettingsDirectoryPresent(root, rel)
+	if err != nil || !present {
+		return "", present, err
 	}
-	info, err := os.Stat(joined)
-	if errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir() {
-		return "", false, nil
+	resolved, err := filepath.EvalSymlinks(filepath.Join(ancestor, filepath.FromSlash(rel)))
+	return resolved, err == nil, err
+}
+
+func workspaceDiscoveryDirectoryPresent(ancestorRoot *os.Root, rel string) (bool, error) {
+	leaf, err := ancestorRoot.Lstat(rel)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("checking configured workspace instruction directory %q: %w", joined, err)
+		return false, fmt.Errorf("checking workspace discovery directory %q: %w", rel, err)
 	}
-	walkRoot, err := filepath.EvalSymlinks(joined)
+	if leaf.Mode()&fs.ModeSymlink != 0 {
+		target, statErr := ancestorRoot.Stat(rel)
+		if statErr != nil {
+			return false, fmt.Errorf("resolving workspace discovery directory symlink %q: %w", rel, statErr)
+		}
+		if target.IsDir() {
+			return false, fmt.Errorf("workspace discovery directory %q is a directory symlink", rel)
+		}
+		return false, fmt.Errorf("workspace discovery directory %q is not a directory", rel)
+	}
+	info, err := ancestorRoot.Stat(rel)
 	if err != nil {
-		return "", false, fmt.Errorf("resolving configured workspace instruction directory %q: %w", joined, err)
+		return false, fmt.Errorf("checking workspace discovery directory %q: %w", rel, err)
 	}
-	if !withinRoot(canonicalAncestor, walkRoot) {
-		return "", false, fmt.Errorf("configured workspace instruction directory %q resolves outside ancestor %q", rawDir, ancestor)
+	if !info.IsDir() {
+		return false, fmt.Errorf("workspace discovery directory %q is not a directory", rel)
 	}
-	return walkRoot, true, nil
+	return true, nil
 }
 
 // validateWorkspaceSettingsInstructionDirectory rejects path syntax whose
@@ -709,49 +1002,54 @@ func validateWorkspaceSettingsInstructionDirectory(rawDir string) error {
 	return nil
 }
 
-// appendWorkspaceSettingsInstructionDirectory records instruction files from
-// one configured directory without admitting symlink targets outside checkout.
-func appendWorkspaceSettingsInstructionDirectory(
+// appendWorkspaceDiscoveryDirectory walks through the retained ancestor root.
+// Directory symlinks are rejected because their discovered subtree cannot be
+// represented by a stable rooted traversal.
+func appendWorkspaceDiscoveryDirectory(
 	ancestorRoot *os.Root,
-	canonicalAncestor, walkRoot string,
-	groupIndex, dirIndex int,
+	groupIndex int,
+	pathNamespace, walkRoot string,
 	inputs *[]cache.ConsumedFile,
+	scanImports bool,
 ) error {
-	err := filepath.WalkDir(walkRoot, func(entryPath string, entry fs.DirEntry, walkErr error) error {
+	normalizedRoot := path.Clean(filepath.ToSlash(walkRoot))
+	if !fs.ValidPath(normalizedRoot) {
+		return fmt.Errorf("workspace discovery directory %q is not a valid root-relative path", walkRoot)
+	}
+	err := fs.WalkDir(ancestorRoot.FS(), normalizedRoot, func(entryPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".instructions.md") {
+		if entry.IsDir() {
 			return nil
 		}
-		resolvedEntry, err := filepath.EvalSymlinks(entryPath)
+		info, err := ancestorRoot.Stat(entryPath)
 		if err != nil {
-			return fmt.Errorf("resolving configured workspace instruction entry %q: %w", entryPath, err)
+			return fmt.Errorf("checking workspace discovery entry %q: %w", entryPath, err)
 		}
-		if !withinRoot(canonicalAncestor, resolvedEntry) {
-			return fmt.Errorf("configured workspace instruction entry %q resolves outside ancestor %q", entryPath, canonicalAncestor)
+		if entry.Type()&fs.ModeSymlink != 0 && info.IsDir() {
+			return fmt.Errorf("workspace discovery entry %q is a directory symlink", entryPath)
 		}
-		relToAncestor, err := filepath.Rel(canonicalAncestor, resolvedEntry)
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("workspace discovery entry %q is not a regular file", entryPath)
+		}
+		content, present, err := hashWorkspaceDiscoveryFile(ancestorRoot, entryPath, scanImports)
 		if err != nil {
-			return fmt.Errorf("relating configured workspace instruction entry %q with ancestor %q: %w", entryPath, canonicalAncestor, err)
+			return fmt.Errorf("reading workspace discovery entry %q: %w", entryPath, err)
 		}
-		content, ok, err := readWorkspaceSettingsInstructionEntry(ancestorRoot, relToAncestor)
-		if err != nil {
-			return fmt.Errorf("reading configured workspace instruction entry %q: %w", entryPath, err)
-		}
-		if !ok {
+		if !present {
 			return nil
 		}
-		rel, err := filepath.Rel(walkRoot, entryPath)
+		rel, err := filepath.Rel(normalizedRoot, filepath.FromSlash(entryPath))
 		if err != nil {
-			return fmt.Errorf("relating configured workspace instruction entry %q: %w", entryPath, err)
+			return fmt.Errorf("relating workspace discovery entry %q: %w", entryPath, err)
 		}
 		*inputs = append(*inputs, cache.ConsumedFile{
 			Role: "workspace_ancestor_instruction",
 			Path: fmt.Sprintf(
-				"ancestor-%d/settings-instruction-dir-%d/%s",
+				"ancestor-%d/%s/%s",
 				groupIndex,
-				dirIndex,
+				filepath.ToSlash(pathNamespace),
 				filepath.ToSlash(rel),
 			),
 			Content: content,
@@ -759,85 +1057,197 @@ func appendWorkspaceSettingsInstructionDirectory(
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("walking configured workspace instruction directory %q: %w", walkRoot, err)
+		return fmt.Errorf("walking workspace ancestor discovery directory %q: %w", walkRoot, err)
 	}
 	return nil
 }
 
-// readWorkspaceSettingsInstructionEntry keeps file admission and reads tied to
-// the ancestor root so path replacement cannot escape the checkout.
-func readWorkspaceSettingsInstructionEntry(ancestorRoot *os.Root, relToAncestor string) ([]byte, bool, error) {
-	preInfo, err := ancestorRoot.Stat(relToAncestor)
-	if err != nil {
+func isInstructionDiscoveryDirectory(path string) bool {
+	return slices.Contains([]string{
+		filepath.Join(".github", "instructions"),
+		filepath.Join(".copilot", "instructions"),
+		filepath.Join(".claude", "rules"),
+		filepath.Join(".claude", "commands"),
+	}, path)
+}
+
+func hashWorkspaceDiscoveryFile(ancestorRoot *os.Root, rel string, scanImports bool) ([]byte, bool, error) {
+	if scanImports {
+		return hashWorkspaceInstructionFile(ancestorRoot, rel)
+	}
+	file, present, err := openWorkspaceRegularFile(ancestorRoot, rel)
+	if err != nil || !present {
+		return nil, present, err
+	}
+	hash := sha256.New()
+	_, copyErr := io.Copy(hash, file)
+	closeErr := file.Close()
+	if err := errors.Join(copyErr, closeErr); err != nil {
 		return nil, false, err
 	}
-	if preInfo.IsDir() {
+	return workspaceFileDigest(hash.Sum(nil)), true, nil
+}
+
+func workspaceFileDigest(sum []byte) []byte {
+	return []byte("sha256:" + hex.EncodeToString(sum))
+}
+
+func openWorkspaceRegularFile(ancestorRoot *os.Root, rel string) (*os.File, bool, error) {
+	_, err := ancestorRoot.Lstat(rel)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}
-	if !preInfo.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("configured workspace instruction entry is not a regular file")
-	}
-	file, err := ancestorRoot.Open(relToAncestor)
 	if err != nil {
 		return nil, false, err
 	}
-	info, statErr := file.Stat()
-	if statErr != nil {
-		return nil, false, errors.Join(statErr, file.Close())
-	}
-	if info.IsDir() {
-		return nil, false, file.Close()
+	info, err := ancestorRoot.Stat(rel)
+	if err != nil {
+		return nil, true, fmt.Errorf("resolving %q: %w", rel, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, false, errors.Join(
-			fmt.Errorf("configured workspace instruction entry is not a regular file"),
+		return nil, true, fmt.Errorf("%q is not a regular file", rel)
+	}
+	file, err := ancestorRoot.Open(rel)
+	if err != nil {
+		return nil, true, err
+	}
+	openedInfo, statErr := file.Stat()
+	if statErr != nil || !openedInfo.Mode().IsRegular() {
+		return nil, true, errors.Join(
+			statErr,
+			func() error {
+				if statErr == nil {
+					return fmt.Errorf("%q changed to a non-regular file", rel)
+				}
+				return nil
+			}(),
 			file.Close(),
 		)
 	}
-	content, readErr := io.ReadAll(file)
-	if err := errors.Join(readErr, file.Close()); err != nil {
-		return nil, false, err
-	}
-	return content, true, nil
+	return file, true, nil
 }
 
-// appendWorkspaceInstructionEntry records one regular scoped instruction file;
-// symbolic links to regular files are admitted through os.Stat.
-func appendWorkspaceInstructionEntry(walkRoot, instructionDir, entryPath string, entry fs.DirEntry, groupIndex int, walkErr error, inputs *[]cache.ConsumedFile) error {
-	if walkErr != nil {
-		return walkErr
-	}
-	if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".instructions.md") {
-		return nil
-	}
-	info, err := os.Stat(entryPath)
+// workspaceAncestorSkillAgentRoots returns every conventional and
+// settings-selected repository skill/agent root visible from a custom
+// workspace. Absent conventional roots still participate in lexical overlap
+// checks because creating the workspace would otherwise create a discovery
+// root that was not present during admission.
+func workspaceAncestorSkillAgentRoots(workspaceRoot string) ([]string, error) {
+	canonicalRoot, err := canonicalPlacementPath(workspaceRoot)
 	if err != nil {
-		return fmt.Errorf("checking workspace instruction entry %q: %w", entryPath, err)
+		return nil, err
 	}
-	if info.IsDir() {
-		return nil
+	conventional := []string{
+		filepath.Join(".github", "skills"),
+		filepath.Join(".copilot", "skills"),
+		filepath.Join(".claude", "skills"),
+		filepath.Join(".agents", "skills"),
+		filepath.Join(".github", "agents"),
+		filepath.Join(".copilot", "agents"),
+		filepath.Join(".claude", "agents"),
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("workspace instruction entry %q is not a regular file", entryPath)
+	var roots []string
+	for dir := canonicalRoot; ; {
+		if workspaceAncestorDiscoveryBoundary(dir) {
+			break
+		}
+		info, statErr := os.Stat(dir)
+		if statErr == nil && info.IsDir() {
+			ancestorRoots, err := loadWorkspaceAncestorSkillAgentRoots(dir, conventional)
+			if err != nil {
+				return nil, err
+			}
+			roots = append(roots, ancestorRoots...)
+		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("checking workspace ancestor %q: %w", dir, statErr)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
 	}
-	content, err := os.ReadFile(entryPath)
+	return roots, nil
+}
+
+func loadWorkspaceAncestorSkillAgentRoots(ancestor string, conventional []string) ([]string, error) {
+	canonicalAncestor, err := filepath.EvalSymlinks(ancestor)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("resolving workspace ancestor %q: %w", ancestor, err)
 	}
-	rel, err := filepath.Rel(walkRoot, entryPath)
+	ancestorRoot, err := os.OpenRoot(canonicalAncestor)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("opening workspace ancestor %q: %w", canonicalAncestor, err)
 	}
-	*inputs = append(*inputs, cache.ConsumedFile{
-		Role: "workspace_ancestor_instruction",
-		Path: fmt.Sprintf(
-			"ancestor-%d/%s",
-			groupIndex,
-			filepath.ToSlash(filepath.Join(instructionDir, rel)),
-		),
-		Content: content,
-	})
-	return nil
+	roots, err := validateWorkspaceAncestorSkillAgentRoots(ancestorRoot, canonicalAncestor, conventional)
+	return roots, errors.Join(err, ancestorRoot.Close())
+}
+
+func validateWorkspaceAncestorSkillAgentRoots(
+	ancestorRoot *os.Root,
+	canonicalAncestor string,
+	conventional []string,
+) ([]string, error) {
+	roots := make([]string, 0, len(conventional))
+	for _, rel := range conventional {
+		roots = append(roots, filepath.Join(canonicalAncestor, rel))
+		if _, err := workspaceDiscoveryDirectoryPresent(ancestorRoot, rel); err != nil {
+			return nil, err
+		}
+	}
+	effective, err := workspaceAncestorEffectiveDiscoveryDirectories(ancestorRoot)
+	if err != nil {
+		return nil, err
+	}
+	for _, family := range effective {
+		if family.key != "skillDirectories" && family.key != "agentDirectories" {
+			continue
+		}
+		for _, rawDir := range family.dirs {
+			if _, err := workspaceSettingsDirectoryPresent(ancestorRoot, rawDir); err != nil {
+				return nil, err
+			}
+			roots = append(roots, filepath.Join(canonicalAncestor, rawDir))
+		}
+	}
+	return roots, nil
+}
+
+func workspaceAncestorEffectiveDiscoveryDirectories(
+	ancestorRoot *os.Root,
+) ([]workspaceDiscoveryDirectory, error) {
+	var effective []workspaceDiscoveryDirectory
+	for _, rel := range []string{
+		filepath.Join(".github", "copilot", "settings.json"),
+		filepath.Join(".github", "copilot", "settings.local.json"),
+	} {
+		content, _, present, err := readWorkspaceAncestorSettingsFile(ancestorRoot, rel)
+		if err != nil {
+			return nil, err
+		}
+		if !present {
+			continue
+		}
+		dirs, err := workspaceDiscoveryDirectories(content)
+		if err != nil {
+			return nil, fmt.Errorf("parsing workspace ancestor settings %q: %w", rel, err)
+		}
+		effective = mergeWorkspaceDiscoveryDirectories(effective, dirs)
+	}
+	return effective, nil
+}
+
+func workspaceAncestorDiscoveryBoundary(path string) bool {
+	clean := filepath.Clean(path)
+	if filepath.Dir(clean) == clean {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(home, clean)
+	return err == nil && rel == "."
 }
 
 // runOutputPaths lists locations this run writes that may sit beneath a skill
@@ -862,13 +1272,4 @@ func withinAny(path string, roots []string) bool {
 		}
 	}
 	return false
-}
-
-// withinRoot reports whether a resolved path remains within a canonical root.
-func withinRoot(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil &&
-		rel != ".." &&
-		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
-		!filepath.IsAbs(rel)
 }

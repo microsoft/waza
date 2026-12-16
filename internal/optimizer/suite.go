@@ -142,10 +142,8 @@ func PinSuite(opts SuiteOptions) (*SuitePin, error) {
 	if err := admitDependencies(spec, cases, specDir, contextDir); err != nil {
 		return nil, err
 	}
-	if opts.Target == TargetSkillDirectory {
-		if err := admitNoAmbientSkill(spec.SkillName); err != nil {
-			return nil, err
-		}
+	if err := validateOptimizerWorkspaceAdmission(opts, spec, specDir, contextDir, selected); err != nil {
+		return nil, err
 	}
 	model := spec.Config.ModelID
 	if opts.ModelID != "" {
@@ -170,6 +168,51 @@ func PinSuite(opts SuiteOptions) (*SuitePin, error) {
 		return nil, err
 	}
 	return pin, nil
+}
+
+// validateOptimizerWorkspaceAdmission keeps optimizer candidate workspaces
+// outside pinned fixtures and every effective SDK discovery tree.
+func validateOptimizerWorkspaceAdmission(
+	opts SuiteOptions,
+	spec *models.EvalSpec,
+	specDir, contextDir string,
+	selected []*models.TestCase,
+) error {
+	if opts.Target == TargetSkillDirectory {
+		if err := admitNoAmbientSkill(spec.SkillName); err != nil {
+			return err
+		}
+	}
+	fixturePlacementDir := contextDir
+	if fixturePlacementDir == "" {
+		fixturePlacementDir = specDir
+	}
+	if err := orchestration.ValidateTaskWorkspacePlacements(
+		opts.WorkspaceRoot,
+		fixturePlacementDir,
+		specDir,
+		selected,
+	); err != nil {
+		return wrapError(CategoryInvalidSuite, err, "workspace placement admission")
+	}
+	if err := orchestration.ValidateWorkspaceRootDiscoveryOverlap(
+		opts.WorkspaceRoot,
+		spec,
+		specDir,
+		selected,
+	); err != nil {
+		return wrapError(CategoryInvalidSuite, err, "workspace discovery placement admission")
+	}
+	if opts.WorkspaceRoot != "" {
+		if err := orchestration.ValidateWorkspaceRootOverlap(opts.WorkspaceRoot, specDir); err != nil {
+			return wrapError(
+				CategoryInvalidSuite,
+				err,
+				"workspace root overlaps pinned spec directory",
+			)
+		}
+	}
+	return nil
 }
 
 // candidateSkillDisabled reports whether the suite's skill filtering would drop

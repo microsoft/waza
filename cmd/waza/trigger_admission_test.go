@@ -47,6 +47,8 @@ func TestRunCommandRechecksFixturePlacementAfterRunBeforeTrigger(t *testing.T) {
 	resetRunGlobals()
 	t.Cleanup(resetRunGlobals)
 	dir := t.TempDir()
+	specDir := filepath.Join(dir, "suite")
+	require.NoError(t, os.MkdirAll(specDir, 0o700))
 	shared := filepath.Join(dir, "shared")
 	workspaceRoot := filepath.Join(shared, "data", "workspaces")
 	safe := filepath.Join(dir, "safe")
@@ -72,13 +74,13 @@ hooks:
     - command: '` + cliHookCommand(t, "symlink", alias, shared) + `'
       error_on_fail: true
 `
-	specPath := filepath.Join(dir, "eval.yaml")
+	specPath := filepath.Join(specDir, "eval.yaml")
 	require.NoError(t, os.WriteFile(specPath, []byte(eval), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte(`id: probe
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "task.yaml"), []byte(`id: probe
 name: Probe
 inputs: {prompt: task probe}
 `), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "trigger_tests.yaml"), []byte(admissionTrigger), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "trigger_tests.yaml"), []byte(admissionTrigger), 0o600))
 
 	previous := newRunEngine
 	t.Cleanup(func() { newRunEngine = previous })
@@ -102,19 +104,117 @@ inputs: {prompt: task probe}
 	require.NoFileExists(t, filepath.Join(dir, "results.json"))
 }
 
+func TestRunCommandRejectsTriggerWorkspaceBelowSpecBeforeEngine(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	caller := t.TempDir()
+	specDir := t.TempDir()
+	fixtureDir := t.TempDir()
+	t.Chdir(caller)
+	workspaceRoot := filepath.Join(specDir, "workspaces")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o700))
+	specPath := filepath.Join(specDir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(triggerAdmissionEval), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "task.yaml"), []byte(triggerAdmissionTask), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "trigger_tests.yaml"), []byte(admissionTrigger), 0o600))
+
+	previous := newRunEngine
+	t.Cleanup(func() { newRunEngine = previous })
+	engine := &promptRecordingEngine{MockEngine: execution.NewMockEngine("test")}
+	newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
+
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{
+		specPath,
+		"--context-dir", fixtureDir,
+		"--workspace-root", workspaceRoot,
+		"--output", filepath.Join(caller, "results.json"),
+		"--skip-graders",
+		"--no-skills",
+		"--keep-workspace",
+	})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "trigger source directory")
+	require.Empty(t, engine.recordedPrompts(), "placement must be rejected before any engine request")
+	require.NoFileExists(t, filepath.Join(caller, "results.json"))
+}
+
+func TestRunCommandRechecksTriggerSpecDirectoryAliasesBeforeTrigger(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	parent := t.TempDir()
+	caller := filepath.Join(parent, "caller")
+	specDir := filepath.Join(parent, "suite")
+	workspaceRoot := filepath.Join(parent, "workspaces")
+	safeTarget := filepath.Join(parent, "safe")
+	require.NoError(t, os.MkdirAll(caller, 0o700))
+	require.NoError(t, os.MkdirAll(specDir, 0o700))
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o700))
+	require.NoError(t, os.MkdirAll(safeTarget, 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(specDir, "missing-host-fixtures"), 0o700))
+	alias := filepath.Join(specDir, "generated")
+	if err := os.Symlink(safeTarget, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	t.Chdir(caller)
+
+	specPath := filepath.Join(specDir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(triggerAdmissionEval), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "task.yaml"), []byte(triggerAdmissionTask), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "trigger_tests.yaml"), []byte(admissionTrigger), 0o600))
+
+	previous := newRunEngine
+	t.Cleanup(func() { newRunEngine = previous })
+	engine := &promptRecordingEngine{MockEngine: execution.NewMockEngine("test")}
+	engine.afterExecute = func(prompt string) error {
+		if prompt != "task probe" {
+			return nil
+		}
+		if err := os.Remove(alias); err != nil {
+			return err
+		}
+		return os.Symlink(workspaceRoot, alias)
+	}
+	newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
+
+	cmd := newRunCommand()
+	cmd.SetArgs([]string{
+		specPath,
+		"--context-dir", safeTarget,
+		"--workspace-root", workspaceRoot,
+		"--output", filepath.Join(caller, "results.json"),
+		"--skip-graders",
+		"--keep-workspace",
+	})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "trigger skill discovery source directory symlink")
+	require.Equal(t, []string{"task probe"}, engine.recordedPrompts(), "the trigger runner must not execute after alias retargeting")
+	require.NoFileExists(t, filepath.Join(caller, "results.json"))
+}
+
 // promptRecordingEngine exposes which benchmark and supplemental requests reached
 // the engine so placement admission can be asserted before trigger execution.
 type promptRecordingEngine struct {
 	*execution.MockEngine
-	mu      sync.Mutex
-	prompts []string
+	mu           sync.Mutex
+	prompts      []string
+	afterExecute func(string) error
 }
 
 func (e *promptRecordingEngine) Execute(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
 	e.mu.Lock()
 	e.prompts = append(e.prompts, req.Message)
+	afterExecute := e.afterExecute
 	e.mu.Unlock()
-	return e.MockEngine.Execute(ctx, req)
+	response, err := e.MockEngine.Execute(ctx, req)
+	if err == nil && afterExecute != nil {
+		err = afterExecute(req.Message)
+	}
+	return response, err
 }
 
 func (e *promptRecordingEngine) recordedPrompts() []string {
