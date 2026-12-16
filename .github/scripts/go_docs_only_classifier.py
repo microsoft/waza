@@ -23,7 +23,7 @@ PILOT_ALLOWLIST = frozenset({
 PROSE_MODE = "100644"
 MAX_BLOB_BYTES = 1 << 20
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-CONTAINER = re.compile(r" {0,3}(?:(?:>|[-*+]|\d{1,9}[.)]) ?)*")
+CONTAINER_MARKER = re.compile(r" {0,3}(?:>|[-*+]|\d{1,9}[.)]) ?")
 # Content shapes whose meaning is code, markup or tooling input, not prose.
 NON_PROSE = (
     (re.compile(r"\t"), "a tab"),
@@ -32,7 +32,7 @@ NON_PROSE = (
     (re.compile(r"[{}]"), "expression syntax"),
 )
 # Block shapes, checked both on the physical line and after blockquote/list markers.
-NON_PROSE_BLOCK = re.compile(r" {4}| *(?::::|\$\$|import |export )")
+NON_PROSE_BLOCK = re.compile(r" {4}| *(?::::|\$\$|(?:import|export)(?![\w$]))")
 FRONTMATTER = re.compile(r"(?:---|\+\+\+)[ \t]*")
 
 
@@ -60,12 +60,21 @@ def diff_entries(tested):
         index += 1 + count
 
 
+def block_starts(line):
+    """Yield the line start and the position after each nested blockquote/list marker."""
+    position = 0
+    yield position
+    while marker := CONTAINER_MARKER.match(line, position):
+        position = marker.end()
+        yield position
+
+
 def check_prose(path, sha):
     if int(git("cat-file", "-s", sha)) > MAX_BLOB_BYTES:
         raise Ineligible(f"{path} exceeds {MAX_BLOB_BYTES} bytes")
     data = git("cat-file", "blob", sha)
-    if b"\0" in data or b"\r" in data:
-        raise Ineligible(f"{path} contains NUL or carriage-return bytes")
+    if b"\0" in data or b"\r" in data or b"\xef\xbb\xbf" in data:
+        raise Ineligible(f"{path} contains NUL, carriage-return or byte-order-mark bytes")
     try:
         lines = data.decode("utf-8").split("\n")
     except UnicodeDecodeError as error:
@@ -73,7 +82,7 @@ def check_prose(path, sha):
     if lines and FRONTMATTER.fullmatch(lines[0]):
         raise Ineligible(f"{path} starts with frontmatter")
     for number, line in enumerate(lines, 1):
-        if NON_PROSE_BLOCK.match(line) or NON_PROSE_BLOCK.match(line, CONTAINER.match(line).end()):
+        if any(NON_PROSE_BLOCK.match(line, start) for start in block_starts(line)):
             raise Ineligible(f"{path}:{number} has indented code, directive or module syntax")
         for pattern, kind in NON_PROSE:
             if pattern.search(line):

@@ -94,7 +94,8 @@ class DocsOnlyClassifierTest(unittest.TestCase):
         for text in ("```go\nx\n```\n", "~~~\nx\n~~~\n", "- item\n  ```sh\n  x\n  ```\n", "> ```\n", "    indented code\n",
                      "\tcode\n", "<details>open</details>\n", "<!-- comment -->\n", ":::note\n", "{expression}\n",
                      "import X from 'y'\n", "$$\nmath\n$$\n", ">     print(1)\n", "- :::note\n", " \tcode\n",
-                     "Text {(() => 123)()}\n", "- import X from 'y'\n", "1.     code\n"):
+                     "Text {(() => 123)()}\n", "- import X from 'y'\n", "1.     code\n", ">  >     print(1)\n",
+                     "-   >     print(2)\n", ">  - :::note\n", "import\"x\";\n", "export*from \"x\";\n"):
             with self.subTest(text=text):
                 self.assertEqual(self.classify(self.merge(self.append(EVIDENCE, text)))[0], "full")
         self.assertEqual(self.classify(self.merge(lambda: self.write(EVIDENCE, "---\ntitle: x\n---\n" + FILES[EVIDENCE])))[0], "full")
@@ -102,7 +103,7 @@ class DocsOnlyClassifierTest(unittest.TestCase):
         self.assertEqual(self.classify(self.merge(lambda: self.write(EVIDENCE, "# Prose only\n")))[0], "full")
 
     def test_unsafe_bytes_are_full(self):
-        for data in (b"# Evidence\n\xff\n", b"# Evidence\r\n", b"# Evidence\0\n", b"#" * (1 << 20) + b"\n"):
+        for data in (b"# Evidence\n\xff\n", b"# Evidence\r\n", b"# Evidence\0\n", b"\xef\xbb\xbf---\ntitle: x\n---\n# Evidence\n", b"#" * (1 << 20) + b"\n"):
             with self.subTest(data=data[:20]):
                 self.assertEqual(self.classify(self.merge(lambda: self.write(EVIDENCE, data)))[0], "full")
 
