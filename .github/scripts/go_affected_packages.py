@@ -3,6 +3,8 @@
 
 Fast-tier results do not replace the required full sharded suite. Unresolved
 Go package ownership and Go graph errors select every package ("./...").
+Directory readers with uncertain roots are attributed conservatively. Deleted
+root-package embed matches use the static prefix of current embed patterns.
 
 Usage: go_affected_packages.py PLAN.json OUT_DIR
 Writes OUT_DIR/packages.txt (one go test argument per line) and
@@ -30,7 +32,8 @@ FULL_PREFIXES = (
 def go_list(root):
     command = [
         "go", "list", "-e", "-test",
-        "-json=ImportPath,Name,ForTest,Dir,Deps,EmbedFiles,TestEmbedFiles,XTestEmbedFiles,Incomplete,Error,DepsErrors",
+        "-json=ImportPath,Name,ForTest,Dir,Deps,EmbedFiles,TestEmbedFiles,XTestEmbedFiles,"
+        "EmbedPatterns,TestEmbedPatterns,XTestEmbedPatterns,Incomplete,Error,DepsErrors",
         "./...",
     ]
     output = subprocess.run(command, cwd=root, check=True, capture_output=True, text=True, encoding="utf-8").stdout
@@ -56,10 +59,19 @@ def owner_of(entry):
     return name[: -len(".test")] if name.endswith(".test") else name
 
 
+GLOB_META = re.compile(r'[*?\[\\]')
+
+
+def static_glob_prefix(path):
+    match = GLOB_META.search(path)
+    return path if match is None else path[:match.start()].rpartition("/")[0]
+
+
 class Graph:
     def __init__(self, root, entries):
         self.dirs = {}
         self.embeds = {}
+        self.root_embed_prefixes = set()
         self.deps = {}
         self.mains = {}
         self.errors = []
@@ -78,6 +90,10 @@ class Graph:
             for key in ("EmbedFiles", "TestEmbedFiles", "XTestEmbedFiles"):
                 for embedded in entry.get(key) or []:
                     self.embeds.setdefault((base / embedded).as_posix(), set()).add(owner)
+            if base == PurePosixPath("."):
+                for key in ("EmbedPatterns", "TestEmbedPatterns", "XTestEmbedPatterns"):
+                    self.root_embed_prefixes.update(static_glob_prefix(pattern.removeprefix("all:"))
+                                                    for pattern in entry.get(key) or ())
 
     def add_command_consumers(self, sources):
         """Tests that build or run a command depend on its whole closure."""
@@ -120,55 +136,96 @@ def token(segment):
     return re.compile(r'["`/\\]' + re.escape(segment) + r'["`/\\]')
 
 
-def walks_path(source, path, text, cwd_unstable=False):
-    aliases = {"filepath", *re.findall(r'\b(\w+)\s+"path/filepath"', text)}
+TRAVERSALS = {"Walk": {"path/filepath"}, "WalkDir": {"path/filepath"}, "Glob": {"path/filepath"},
+              "ReadDir": {"os", "io/ioutil"}}
+TRAVERSAL_NAMES = r'\b(?:' + "|".join(TRAVERSALS) + r')\b'
+TRAVERSAL_CALL = re.compile(r'\b(\w+)\s*\.\s*(' + TRAVERSAL_NAMES + r')\s*\(')
+CHAINED_RECEIVER = re.compile(r'\.\s*(?:(?://[^\n]*\n|/\*[\s\S]*?\*/)\s*)*$')
+CWD_CHANGE = re.compile(r'\.\s*Chdir\b|\.\s*Dir\s*(?:,|=(?!=))|\bDir\s*:')
+GO_IMPORT = re.compile(r'(?m)^[ \t]*import[ \t]*(?:\([^)]*\)|(?:[\w.]+[ \t]+)?"[^"\n]*")')
+IMPORT_SPEC = re.compile(r'(?:^|[;(])\s*(?:(\w+|\.)\s+)?"(path/filepath|os|io/ioutil)"', re.M)
+
+
+def traversal_roots(source, text, cwd_unstable=False):
+    """Return the repository roots a source traverses, or None if any root is unresolved."""
+    mentions = re.findall(TRAVERSAL_NAMES, text)
+    if not mentions:
+        return []
+    calls = list(TRAVERSAL_CALL.finditer(text))
+    # Function values, chained receivers and non-test callers are unresolved.
+    if len(calls) != len(mentions) or not source.endswith("_test.go") or cwd_unstable:
+        return None
+    aliases = {}
+    for statement in GO_IMPORT.findall(text):
+        for alias, package in IMPORT_SPEC.findall(statement.lstrip()[len("import"):]):
+            aliases[alias or package.rsplit("/", 1)[-1]] = package
+    body = GO_IMPORT.sub("", text)
+    aliases = {alias: package for alias, package in aliases.items()
+               if not re.search(r'\b' + re.escape(alias) + r'\b(?!\s*\.)', body)}
     literal = r'"(?:[^"\\]|\\.)*"'
     constants = dict(re.findall(
         r'(?m)^[ \t]*const[ \t]+(\w+)[ \t]*(?:string[ \t]*)?=[ \t]*(' + literal + r')[ \t]*(?://[^\r\n]*)?$',
         text,
     ))
-    for call in re.finditer(r'(?<![\w.])(?:(\w+)\s*\.\s*)?Walk(?:Dir)?\s*\(', text):
-        if call.group(1) not in aliases or not source.endswith("_test.go") or cwd_unstable:
-            return True
+    joins = "|".join(re.escape(alias) for alias, package in aliases.items() if package == "path/filepath")
+    roots = []
+    for call in calls:
+        receiver, operation = call.groups()
+        if CHAINED_RECEIVER.search(text, 0, call.start()) or aliases.get(receiver) not in TRAVERSALS[operation]:
+            return None
         argument = text[call.end():].lstrip()
-        join = re.match(re.escape(call.group(1)) + r'\s*\.\s*Join\s*\(([^()]*)\)\s*,', argument)
-        parts = join.group(1).split(",") if join else [argument.split(",", 1)[0]]
+        join = joins and re.match(r'(?:' + joins + r')\s*\.\s*Join\s*\(([^()]*)\)\s*[,)]', argument)
+        parts = join.group(1).split(",") if join else [re.split(r'[,)]', argument, maxsplit=1)[0]]
         resolved = []
         for part in parts:
             part = part.strip()
             if part in constants and len(re.findall(r'\b' + re.escape(part) + r'\b', text)) == 2:
                 part = constants[part]
             if not re.fullmatch(literal, part):
-                return True
+                return None
             try:
                 value = json.loads(part)
             except json.JSONDecodeError:
-                return True
-            if "\\" in value or posixpath.isabs(value):
-                return True
+                return None
+            if "\\" in value or posixpath.isabs(value) or re.match(r'[A-Za-z]:', value):
+                return None
             resolved.append(value)
-        directory = PurePosixPath(source).parent.as_posix()
-        walk_root = posixpath.normpath(posixpath.join(directory, *resolved))
-        if walk_root in (".", "..") or walk_root.startswith("../") or path == walk_root or path.startswith(walk_root + "/"):
-            return True
-    return False
+        # filepath.Join cleans the path before Glob interprets pattern syntax.
+        path = posixpath.normpath(posixpath.join(*resolved)) if join else resolved[0]
+        if not join and ".." in re.sub(r'^(?:\.\.?/)*', '', path).split("/") and path != "..":
+            return None
+        if operation == "Glob":
+            path = static_glob_prefix(path)
+        root = posixpath.normpath(posixpath.join(PurePosixPath(source).parent.as_posix(), path))
+        if root in (".", "..") or root.startswith("../"):
+            return None
+        roots.append(root)
+    return roots
+
+
+def includes_path(root, path):
+    return not root or path == root or path.startswith(root + "/")
+
+
+def traverses(roots, path):
+    return roots is None or any(includes_path(root, path) for root in roots)
 
 
 def without_imports(text):
     # Raw strings can contain import-like lines, which are not Go imports.
     if "`" in text:
         return text
-    return re.sub(r'(?m)^[ \t]*import[ \t]*(?:\([^)]*\)|(?:[\w.]+[ \t]+)?"[^"\n]*")', "", text)
+    return GO_IMPORT.sub("", text)
 
 
 def nearest_package(graph, path):
     parent = PurePosixPath(path).parent
     while True:
         directory = parent.as_posix()
-        if directory != "." and graph.package_for_dir(directory):
-            return graph.package_for_dir(directory)
         if directory == ".":
             return None
+        if graph.package_for_dir(directory):
+            return graph.package_for_dir(directory)
         parent = parent.parent
 
 
@@ -176,16 +233,23 @@ LINT_TESTED_PREFIX = ".github/"
 
 
 def select(root, paths, graph, sources):
-    sources = [(source, package, text, without_imports(text)) for source, package, text in sources
-               if not source.startswith(LINT_TESTED_PREFIX)]
-    changing_dirs = {package for _, package, text, _ in sources if re.search(r'\.\s*Chdir\s*\(', text)}
-    changing_dirs.update(graph.dependents(changing_dirs))
-    reasons, changed = [], set()
     if graph.errors:
         return None, [f"go list reported errors: {', '.join(sorted(graph.errors)[:5])}"]
     for path in paths:
         if path in FULL_PATHS or path.startswith(FULL_PREFIXES):
             return None, [f"{path} affects every package"]
+    if not paths:
+        return [], []
+
+    sources = [(source, package, text, without_imports(text)) for source, package, text in sources
+               if not source.startswith(LINT_TESTED_PREFIX)]
+    changing_dirs = {package for _, package, text, _ in sources if CWD_CHANGE.search(text)}
+    changing_dirs.update(graph.dependents(changing_dirs))
+    readers = [(source, package, references, traversal_roots(source, text, package in changing_dirs))
+               for source, package, text, references in sources]
+    root_package = graph.package_for_dir(".")
+    reasons, changed = [], set()
+    for path in paths:
         pure = PurePosixPath(path)
         direct = graph.package_for_dir(pure.parent.as_posix())
         hidden = any(part == "testdata" or part.startswith((".", "_")) for part in pure.parts[:-1])
@@ -197,10 +261,14 @@ def select(root, paths, graph, sources):
             owners.add(direct)
         elif nested:
             owners.add(nested)
+        if (root_package and root_package not in owners
+                and any(includes_path(prefix, path) for prefix in graph.root_embed_prefixes)
+                and not os.path.isfile(os.path.join(root, *pure.parts))):
+            owners.add(root_package)
         # Computed paths and directory reads may reference any path segment.
         tokens = [token(part) for part in pure.parts if part not in (".", "..")]
-        for source, package, text, references in sources:
-            if any(pattern.search(references) for pattern in tokens) or walks_path(source, path, text, package in changing_dirs):
+        for source, package, references, roots in readers:
+            if any(pattern.search(references) for pattern in tokens) or traverses(roots, path):
                 if package is None:
                     return None, [f"{path} may be read by {source}, which is not in a package"]
                 owners.add(package)
