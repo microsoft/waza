@@ -61,7 +61,8 @@ func testCopilotSessionEventDelivery(t *testing.T) {
 					marker = copilot.SessionEvent{ID: "start", Data: &copilot.SessionStartData{}}
 				}
 				if turn < 5 {
-					time.AfterFunc(100*time.Millisecond, func() { emit(marker) })
+					callback := option
+					time.AfterFunc(100*time.Millisecond, func() { callback(marker) })
 				}
 				return nil, errors.New("failed send")
 			}
