@@ -23,6 +23,11 @@ const POSITIVE_ID = /^[1-9][0-9]*$/;
 
 class CarryForwardError extends Error {}
 
+// Lint runs identically in both tiers and keeps its required name.
+function fastName(check, fast) {
+  return fast && check !== 'Lint' ? `${check} (fast)` : check;
+}
+
 function requireValue(condition, message) {
   if (!condition) throw new CarryForwardError(message);
 }
@@ -67,8 +72,8 @@ function editedSource(event) {
 }
 
 // stateChange reports why the fresh PR no longer matches the edited event.
-// Under the merge queue a fast-tier source tolerates base advance on the same
-// base ref, because the queue revalidates against the latest base.
+// A fast-tier source tolerates base advance on the same base ref: it re-reports
+// only suffixed checks that never satisfy required contexts.
 function stateChange(pr, source, allowBaseAdvance = false) {
   if (pr?.state !== 'open') return 'PR is no longer open';
   if (pr?.number !== source.number) return 'PR snapshot is for a different PR';
@@ -111,7 +116,10 @@ function decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }) {
       if (String(attested.run_id) !== String(run.id)) return result('failure', 'Latest validation run differs from the attested source', source);
       if (!fast && attested.base_sha !== edited.baseSha) return result('failure', 'Attested validation base differs from the current PR base', source);
     }
-    const job = jobs.find((candidate) => candidate.name === check);
+    // Fast-tier sources report suffixed check names that never satisfy the
+    // required contexts; an attested fast source is looked up only by them.
+    const sourceNames = attested ? [fastName(check, fast)] : [check, fastName(check, true)];
+    const job = jobs.find((candidate) => sourceNames.includes(candidate.name));
     if (!job) {
       return run.status === 'completed' ?
         result('failure', 'Latest validation run did not report this required check', source) :
@@ -310,4 +318,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { REQUIRED_CHECKS, VALIDATION_MARKER, attest, classifyRun, decide, main, planArtifact };
+module.exports = { REQUIRED_CHECKS, VALIDATION_MARKER, attest, classifyRun, decide, fastName, main, planArtifact };
