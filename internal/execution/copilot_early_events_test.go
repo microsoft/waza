@@ -3,15 +3,16 @@ package execution
 import (
 	"context"
 	"errors"
-	copilot "github.com/microsoft/copilot-sdk/go/v2"
-	"github.com/microsoft/waza/internal/copilotevents"
-	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/copilotevents"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 func TestCopilotExecuteRetainsEventsEmittedDuringCreateAndResume(t *testing.T) {
