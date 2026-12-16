@@ -544,6 +544,12 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
   assert.equal(cancelledOnly.cancelled_job_count, 1);
   assert.equal(cancelledOnly.evidence_complete, false);
   assert.equal(cancelledOnly.summary_only, true);
+  assert.deepEqual(cancelledOnly.infra_failures, [], 'a cancelled non-Lint job is not a timeout');
+  jobs = [{ ...cancelledJob, name: 'Lint', started_at: '2026-12-16T00:00:00Z', completed_at: '2026-12-16T00:10:00Z',
+    steps: [{ number: 3, name: 'Verify configuration and run golangci-lint', conclusion: 'cancelled' }] }];
+  const lintTimeout = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
+  assert.equal(lintTimeout.summary_only, true);
+  assert.deepEqual(lintTimeout.infra_failures.map(match => match.id), ['lint-timeout']);
 
   jobs = Array.from({ length: MAX_FAILED_JOBS + 1 }, (_, index) => failedJob(index));
   const overflow = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
@@ -1519,7 +1525,8 @@ test('infrastructure failure classes are recorded without a changed line', async
   const failure = { id: 'docker-buildx-setup', jobId: 602, job: 'Image', step: 'Set up Docker Buildx' };
   const request = { items: [{ type: 'ci_doctor_effect',
     proposal: JSON.stringify({ schema: 1, kind: 'waza.ci-doctor-evidence-request', classification: 'verify-evidence' }) }] };
-  const fixture = writeFinalizerFixture(directory, admittedEvidence({ infra_failures: [failure] }), request);
+  const fixture = writeFinalizerFixture(directory,
+    admittedEvidence({ infra_failures: [failure], summary_only: true, evidence_complete: false }), request);
   let issues = [];
   let comments = [];
   const listComments = async () => [];

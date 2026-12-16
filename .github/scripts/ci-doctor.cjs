@@ -1792,11 +1792,15 @@ async function finalizeEffects(
         approvedItems,
       });
     }
-    if (!evidence.admitted || !evidence.association?.publishable ||
-        evidence.evidence_complete === false || evidence.summary_only) {
+    if (!evidence.admitted || !evidence.association?.publishable) {
       return summarize({ action: 'summary', reason: 'deterministic source evidence is not publishable' });
     }
-    if (evidence.known_flakes.length > 0) {
+    // Trusted infrastructure rules need no failed-step completeness; everything else does.
+    const infraOnly = evidence.evidence_complete === false || evidence.summary_only === true;
+    if (infraOnly && (evidence.infra_failures ?? []).length === 0) {
+      return summarize({ action: 'summary', reason: 'deterministic source evidence is not publishable' });
+    }
+    if (!infraOnly && evidence.known_flakes.length > 0) {
       const derivedMatches = classifyKnownFlakesFromReferences(
         evidence.failed_jobs,
         evidence.known_flake_reference_evidence ?? {},
@@ -1828,7 +1832,7 @@ async function finalizeEffects(
         deduplicated = true;
       }
     }
-    if (candidates.length > 0) {
+    if (!infraOnly && candidates.length > 0) {
       const issues = await listIssues(github);
       // Closed issues are recurrence evidence, not deduplication targets: a fixed failure that returns gets a new issue.
       const existingBodies = issues.filter(issue => issue.open).map(issue => issue.body);
