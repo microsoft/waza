@@ -158,7 +158,7 @@ func evidenceJudgeTestExecutor(t *testing.T, plan evidenceJudgeTestPlan) (*Evide
 			return nil, plan.createErr
 		}
 		if plan.historyErr != nil {
-			return &evidenceJudgeTestHistorySession{CopilotSession: session, err: plan.historyErr}, nil
+			return &evidenceJudgeTestHistorySession{CopilotSession: session, err: plan.historyErr}, nil //nolint:nilerr // the planned error is deferred to the session history call
 		}
 		return session, nil
 	})

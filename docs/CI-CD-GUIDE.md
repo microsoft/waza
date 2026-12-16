@@ -120,6 +120,30 @@ worker builds the source-linked ledger and deterministic report from that
 contract; workflow behavior, schema, and artifact details are documented in
 [`docs/RELEASE.md`](RELEASE.md#merged-pr-feedback-reflection).
 
+### Hosted quality checks
+
+The [site build](../.github/workflows/site-ci.yml) crawls built pages, internal
+links, fragments, and images in the preview. It checks absolute
+`https://microsoft.github.io/waza/` destinations against that same build, not
+the deployed site. Other sites are not link-checked. Offline documentation
+examples run separately against a freshly built CLI.
+
+The [Go vulnerability scan](../.github/workflows/go-vulnerability-scan.yml)
+runs weekly or by manual dispatch only on the exact, case-sensitive
+`microsoft/waza` `refs/heads/main` ref. It reports known
+vulnerabilities reachable by the Linux/amd64 source build with Waza's
+`copilot_no_inprocess` tag. Dependabot security updates stay enabled: dependency
+alerts and source reachability are different signals. The scan uses the public
+Go vulnerability database and configured public package feeds; it has read-only
+repository access and posts no issues, PRs, or artifacts. Inspect the Actions
+log to distinguish findings from setup failures. This is not a required PR
+check, an all-platform scan, or a scan of released binaries.
+
+GitHub Copilot PR review is advisory. It does not replace a required approval
+or establish [Squad review independence](../.squad/model-policy.md): the
+author's actual model, permitted reviewer model, and reviewer identity must be
+verified for the specific change.
+
 ### Full-tree lint and shrinking complexity debt
 
 `bash .github/scripts/lint.sh` requires the exact v2.16.0 binary to validate
@@ -317,6 +341,42 @@ captured request imported by Lab selection validation. Keep its explicit
 `.dockerignore` admission, web-builder `COPY`, and Docker workflow path trigger
 in sync. `go test -count=1 ./.github/scripts` checks these build inputs; an
 actual Docker build is still required to verify container packaging.
+
+### Review findings mechanized
+
+Copilot reviews a PR once, when it is marked ready. A finding class that recurs
+should become a deterministic check, so it fails locally instead of reaching
+review. The table below comes from 699 Copilot inline comments on 115 PRs
+updated from 2026-11-14 to 2026-12-14. Counts are approximate because each
+comment was classified from its text.
+
+Checks marked "lint" run through `make lint`. Rules marked "review rule" live in
+`.github/scripts/review_rules_test.go`,
+`.github/scripts/review_script_rules_test.go` and
+`.github/scripts/review_api_rules_test.go`, and run with `go test ./.github/scripts`. Their
+allowlists are shrink-only and key script findings by file and source line: a
+fixed entry fails until it is removed, and a new finding fails even in an
+allowlisted file.
+
+| Class | Count | Example PRs | Check |
+|---|---|---|---|
+| Swallowed error | 19 | #1316, #1278, #1271 | lint: `nilerr`. The existing deliberate skips carry `//nolint:nilerr` with a reason. |
+| Context, cancellation and lifecycle ordering | 25 | #1278, #1180, #1171 | lint: `bodyclose` covers unclosed HTTP bodies. `contextcheck` and `noctx` have 33 and 19 existing findings that need context plumbing, so they are not enabled yet. |
+| Truncated or unbounded input reported as complete | 15 | #1334, #1331, #1291 | review rule: every Go `bufio.Scanner` consumes `Err()` in its own function after its last scanning loop, with no earlier return and none after a failed `Scan()` without a check. Script GitHub list calls, including raw routes ending in a collection, must not be called directly: pass the uncalled method or route to `github.paginate`, since Octokit rejects a callback that makes the call itself. Unbounded `io.ReadAll` still has existing production calls and is not yet banned. |
+| Credential redaction gap | 10 | #1331, #1307, #1180 | review rule: a source that redacts `gh[pousr]_` tokens must also redact `github_pat_`. Both Go redactors now do. |
+| Case-sensitive identity | 5 | #1334, #1008, #997 | review rule: script SHA validators (regex literals, `RegExp` constructors and pattern strings, not comments) accept only lowercase hex, so inputs must be lowercased first. Script repository full-name comparisons, strict or loose, must be case-insensitive, except against a lowercase literal or a once-declared, unshadowed lowercase constant, since GitHub returns canonical names. |
+| Fixed-date fixtures and wall-clock reads | 3 | #1332, #1022 | review rule: scripts read the clock (`Date.now()`, `new Date`, `Date()`) only as the default of a `now` parameter, including a destructured `{ now = ... }`, or for `toISOString()` stamps. |
+| gh-aw permissions, trigger or timeout | 23 | #1336, #1331, #1330 | review rule: gh-aw sources declare `strict: true`, `timeout-minutes` and `permissions`. Existing `TestWorkflowSafetyDeclarations` covers hand-written workflows. |
+| `errors.Is`/`As`, function complexity, unused code, misspelling | 11 | #1154, #1086, #1333, #999 | lint: already enforced by `misspell`, `errorlint`, the gocyclo ratchet and `unused`. |
+| Identity or dedup key collision | 15 | #1334, #1331, #1271 | Not mechanized: the right key is domain semantics. Add a near-duplicate fixture with the fix. |
+| Docs, version or fixture drift | 97 | #1331, #1337, #1300 | Not mechanized generically: covered by contract tests, `test:examples` and release metadata checks. |
+| Fail-open evidence, stale remote snapshots, source binding | 78 | #1334, #1332, #1331 | Not mechanized: requires per-validator negative controls; see [Regression evidence](../AGENTS.md#regression-evidence-and-required-checks). |
+| Configuration divergence, cache keys, path containment, filesystem races | 84 | #1242, #1279, #1293 | Not mechanized here: governed by the shared resolvers, `internal/cache` and rooted file helpers in [AGENTS.md](../AGENTS.md#review-derived-engineering-standards). |
+| Planner state machine, metrics, schema invariants, remaining classes | 314 | #1320, #1332, #1023 | Not mechanized: behavior-specific; each needs focused tests with the fix. |
+
+When review finds a class twice, add the cheapest deterministic check here: a
+golangci-lint setting, a review rule, or a test in an existing CI entry point.
+Update this table in the same PR.
 
 ### Container Go caches
 
@@ -638,12 +698,22 @@ and now covers stacked PRs on any base. Their `push`, `workflow_dispatch` and
 rule: pull requests run container validation once, through the `container`
 caller. Its path-filtered `push` trigger on `main` is unchanged.
 
-Receipt capture stays fail-closed. If GitHub builds the merge commit after
-`main` advanced, the payload `base.sha` is stale and source binding rejects it
-("Merge parents do not match event base and head"). An applicable `Capture PR
-completeness receipt` failure fails its producer job and therefore `PR
-completeness`, including when the same tested SHA has an older receipt. Update
-the PR head to refresh stale event-base evidence; do not mask capture errors.
+Receipt capture stays fail-closed. GitHub may build the merge commit on a newer
+base tip than the lazily updated payload `base.sha`. Discovery accepts that
+forward lag only when the merge has exactly two parents, the second is the PR
+head, and the payload base is an ancestor of the first parent (shallow
+checkouts deepen a bounded 256 commits, otherwise fail). Changed paths come
+from the base the merge actually tested; the recorded source keeps the payload
+base, and admission accepts a live PR base equal to either. A retarget
+(`edited` with a base change) must test its new base exactly, because the
+checkout can still carry the merge built for the previous base. Lint's
+complexity guard likewise compares against the merge's first parent, after
+checking that the payload base is its ancestor. A wrong head parent, a
+non-descending tested base, or a lagging retarget still fails with "Merge
+parents do not match event base and head". An applicable
+`Capture PR completeness receipt` failure fails its producer job and therefore
+`PR completeness`, including when the same tested SHA has an older receipt.
+Refresh the PR head for those failures; do not mask capture errors.
 The upload step still runs only on `steps.receipt.outcome == 'success'` and
 rejects missing files. Test failures inside the job continue to fail it.
 

@@ -368,6 +368,15 @@ admission and shrink-only baseline maintenance are documented in
 When upgrading golangci-lint, update the workflow version and the script's
 version check together; there is no separate schema pin.
 
+When the same Copilot review finding class recurs, turn it into the cheapest
+deterministic check: a linter setting (also update the pinned contract in
+`internal/lintbaseline/config.go`) or a rule in
+`.github/scripts/review_rules_test.go`,
+`.github/scripts/review_script_rules_test.go` or
+`.github/scripts/review_api_rules_test.go`.
+Record the change in
+[Review findings mechanized](docs/CI-CD-GUIDE.md#review-findings-mechanized).
+
 ### PR size and stacking
 
 The default PR size is **400 changed lines or fewer** (additions plus
@@ -396,6 +405,10 @@ It also fails, regardless of markers, when GitHub cannot list every changed
 file (over 3,000 files). The check runs the PR's own copy of the script, so it
 is self-attested guidance; run the checker from the base commit before ever
 making it required.
+The release planner (`waza-planner.md`) sizes each ready issue at design time
+and, above the limit, records the ordered stack layers in one comment on the
+issue. It keeps unsplittable work not ready until the issue's scope is split;
+`size:large` is a justified PR exception, not automatic planner readiness.
 
 ## Releasing
 
@@ -445,9 +458,12 @@ conditions are documented in [docs/RELEASE.md](docs/RELEASE.md).
 
 Main is squash-only; required checks must pass on the current PR head. When
 main advances, refresh a stale or stacked PR by merging the current base
-normally. Never rebase or force-push pushed history. A PR-scope error saying
-"Merge parents do not match event base and head" indicates stale event-base
-evidence; refresh the head rather than weakening admission.
+normally. Never rebase or force-push pushed history. Forward lag between the
+payload base and the base GitHub merged is accepted automatically, except on a
+retarget, which must test its new base exactly. A remaining
+"Merge parents do not match event base and head" error means a wrong head
+parent or a tested base that does not descend from the event base; refresh the
+head rather than weakening admission.
 
 On Windows, if documentation tests fail only on CRLF input, rerun them from an
 LF `git archive` export before attributing the failure to the source. Use
