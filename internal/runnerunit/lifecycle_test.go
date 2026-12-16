@@ -63,9 +63,12 @@ func lineageAttempt(t *testing.T, backend artifactmanifest.Backend, result Submi
 
 // observeHeartbeat returns a wait that blocks until the service's journal has
 // committed a heartbeat. Timer granularity makes any fixed sleep insufficient,
-// notably on Windows.
-func observeHeartbeat(t *testing.T, service *Service) func() {
+// notably on Windows. When not required, the wait returns immediately.
+func observeHeartbeat(t *testing.T, service *Service, required bool) func() {
 	t.Helper()
+	if !required {
+		return func() {}
+	}
 	heartbeat := make(chan struct{})
 	var observed sync.Once
 	service.lifecycleAppended = func(event executionlifecycle.Event) {
@@ -102,7 +105,7 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 	}{
 		{name: "completed", state: "succeeded", cancellation: "none"},
 		{name: "caller cancellation", mode: "canceled", cancel: true, state: "cancelled", cancellation: "acknowledged", reason: "caller", retry: true, partial: true}, //nolint:misspell // wire value
-		{name: "deadline", mode: "timeout", timeoutMS: 250, state: "timed_out", cancellation: "acknowledged", reason: "deadline", retry: true, partial: true, deadline: true},
+		{name: "deadline", mode: "timeout", timeoutMS: 30, state: "timed_out", cancellation: "acknowledged", reason: "deadline", retry: true, partial: true, deadline: true},
 		// The shutdown bound surfaces as a timeout terminal before the
 		// execution deadline; the journal keeps only the forced stop.
 		{name: "forced without request", hang: true, state: "timed_out", cancellation: "forced", retry: true, partial: true},
@@ -120,7 +123,9 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 			defer cancel()
 			service := NewService(nil)
 			service.heartbeat = 2 * time.Millisecond
-			awaitHeartbeat := observeHeartbeat(t, service)
+			// Deadline cancellation journals its own events; waiting for a
+			// heartbeat there would race the 30ms deadline.
+			awaitHeartbeat := observeHeartbeat(t, service, !tc.deadline)
 			service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
 				awaitHeartbeat()
 				report.Mode = "mock"

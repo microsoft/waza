@@ -731,10 +731,11 @@ func TestReviewRuleAgenticWorkflowFrontmatterControls(t *testing.T) {
 	}
 }
 
-// lifecycleSleepViolations reports fixed sleeps inside runner dispatch,
-// lifecycle observer and trackLifecycle callbacks. Heartbeat timing varies
-// with timer granularity, so these tests must wait on committed lifecycle
-// events; simulated engine work belongs in engine methods.
+// lifecycleSleepViolations reports fixed delays (time.Sleep or a bare
+// time.After receive) inside runner dispatch, lifecycle observer and
+// trackLifecycle callbacks, whether written inline or named. Heartbeat timing
+// varies with timer granularity, so these tests must wait on committed
+// lifecycle events; simulated engine work belongs in engine methods.
 func lifecycleSleepViolations(name string, src []byte) ([]string, int, error) {
 	fileSet := token.NewFileSet()
 	file, err := parser.ParseFile(fileSet, name, src, 0)
@@ -745,9 +746,9 @@ func lifecycleSleepViolations(name string, src []byte) ([]string, int, error) {
 	callbacks := lifecycleCallbacks(file)
 	var violations []string
 	for _, callback := range callbacks {
-		ast.Inspect(callback.Body, func(node ast.Node) bool {
-			if call, ok := node.(*ast.CallExpr); ok && timeName != "" && isPackageCall(call, timeName, "Sleep") {
-				violations = append(violations, fmt.Sprintf("%s:%d", name, fileSet.Position(call.Pos()).Line))
+		ast.Inspect(callback, func(node ast.Node) bool {
+			if timeName != "" && isFixedDelay(node, timeName) {
+				violations = append(violations, fmt.Sprintf("%s:%d", name, fileSet.Position(node.Pos()).Line))
 			}
 			return true
 		})
@@ -768,7 +769,11 @@ func importName(file *ast.File, importPath string) string {
 	return ""
 }
 
-func isPackageCall(call *ast.CallExpr, pkg, function string) bool {
+func isPackageCall(expr ast.Expr, pkg, function string) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
 	selector, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || selector.Sel.Name != function {
 		return false
@@ -777,23 +782,71 @@ func isPackageCall(call *ast.CallExpr, pkg, function string) bool {
 	return ok && ident.Name == pkg
 }
 
-// lifecycleCallbacks finds function literals assigned to a dispatch or
-// lifecycleAppended field or passed to trackLifecycle.
-func lifecycleCallbacks(file *ast.File) []*ast.FuncLit {
-	var callbacks []*ast.FuncLit
+// isFixedDelay matches time.Sleep and a time.After receive used as a
+// statement. A select case on time.After is a deadline bound, not a delay,
+// and is the CommClause's Comm rather than a statement in a body.
+func isFixedDelay(node ast.Node, timeName string) bool {
+	switch node := node.(type) {
+	case *ast.CallExpr:
+		return isPackageCall(node, timeName, "Sleep")
+	case *ast.BlockStmt:
+		return slices.ContainsFunc(node.List, func(stmt ast.Stmt) bool { return isAfterReceive(stmt, timeName) })
+	case *ast.CommClause:
+		return slices.ContainsFunc(node.Body, func(stmt ast.Stmt) bool { return isAfterReceive(stmt, timeName) })
+	case *ast.CaseClause:
+		return slices.ContainsFunc(node.Body, func(stmt ast.Stmt) bool { return isAfterReceive(stmt, timeName) })
+	}
+	return false
+}
+
+func isAfterReceive(stmt ast.Stmt, timeName string) bool {
+	expr, ok := stmt.(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	receive, ok := expr.X.(*ast.UnaryExpr)
+	return ok && receive.Op == token.ARROW && isPackageCall(receive.X, timeName, "After")
+}
+
+func isLifecycleField(expr ast.Expr) bool {
+	var name string
+	switch expr := expr.(type) {
+	case *ast.SelectorExpr:
+		name = expr.Sel.Name
+	case *ast.Ident:
+		name = expr.Name
+	}
+	return name == "dispatch" || name == "lifecycleAppended"
+}
+
+// lifecycleCallbacks finds callbacks assigned to a dispatch or
+// lifecycleAppended field (directly or in a keyed literal) or passed to
+// trackLifecycle, resolving names to same-file function literals and
+// declarations.
+func lifecycleCallbacks(file *ast.File) []ast.Node {
+	named := namedFunctions(file)
+	var callbacks []ast.Node
+	add := func(expr ast.Expr) {
+		if callback := resolveCallback(expr, named); callback != nil {
+			callbacks = append(callbacks, callback)
+		}
+	}
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch node := node.(type) {
 		case *ast.AssignStmt:
 			for i, target := range node.Lhs {
-				field, ok := target.(*ast.SelectorExpr)
-				if ok && i < len(node.Rhs) && (field.Sel.Name == "dispatch" || field.Sel.Name == "lifecycleAppended") {
-					callbacks = appendFuncLit(callbacks, node.Rhs[i])
+				if i < len(node.Rhs) && isLifecycleField(target) {
+					add(node.Rhs[i])
 				}
+			}
+		case *ast.KeyValueExpr:
+			if isLifecycleField(node.Key) {
+				add(node.Value)
 			}
 		case *ast.CallExpr:
 			if function, ok := node.Fun.(*ast.Ident); ok && function.Name == "trackLifecycle" {
 				for _, argument := range node.Args {
-					callbacks = appendFuncLit(callbacks, argument)
+					add(argument)
 				}
 			}
 		}
@@ -802,11 +855,50 @@ func lifecycleCallbacks(file *ast.File) []*ast.FuncLit {
 	return callbacks
 }
 
-func appendFuncLit(callbacks []*ast.FuncLit, expr ast.Expr) []*ast.FuncLit {
-	if callback, ok := expr.(*ast.FuncLit); ok {
-		return append(callbacks, callback)
+func resolveCallback(expr ast.Expr, named map[string]ast.Node) ast.Node {
+	switch expr := expr.(type) {
+	case *ast.FuncLit:
+		return expr.Body
+	case *ast.Ident:
+		return named[expr.Name]
 	}
-	return callbacks
+	return nil
+}
+
+// namedFunctions maps same-file function declarations and variables bound to
+// function literals to their bodies.
+func namedFunctions(file *ast.File) map[string]ast.Node {
+	named := map[string]ast.Node{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.FuncDecl:
+			if node.Recv == nil && node.Body != nil {
+				named[node.Name.Name] = node.Body
+			}
+		case *ast.AssignStmt:
+			bindFunctions(named, node.Lhs, node.Rhs)
+		case *ast.ValueSpec:
+			names := make([]ast.Expr, len(node.Names))
+			for i, name := range node.Names {
+				names[i] = name
+			}
+			bindFunctions(named, names, node.Values)
+		}
+		return true
+	})
+	return named
+}
+
+func bindFunctions(named map[string]ast.Node, targets, values []ast.Expr) {
+	for i, target := range targets {
+		ident, ok := target.(*ast.Ident)
+		if !ok || i >= len(values) {
+			continue
+		}
+		if literal, ok := values[i].(*ast.FuncLit); ok {
+			named[ident.Name] = literal.Body
+		}
+	}
 }
 
 func TestReviewRuleLifecycleTestsWaitOnEvents(t *testing.T) {
@@ -838,15 +930,22 @@ func TestReviewRuleLifecycleTestsWaitOnEvents(t *testing.T) {
 }
 
 func TestReviewRuleLifecycleTestsWaitOnEventsControls(t *testing.T) {
+	const header = "package p\nimport \"time\"\n"
 	for src, want := range map[string]int{
-		"package p\nimport \"time\"\nfunc f(s *S) { s.dispatch = func() { time.Sleep(1) } }":                  1,
-		"package p\nimport clock \"time\"\nfunc f(s *S) { s.dispatch = func() { clock.Sleep(1) } }":           1,
-		"package p\nimport \"time\"\nfunc f() { trackLifecycle(c, r, 1, func() { if x { time.Sleep(1) } }) }": 1,
-		"package p\nimport \"time\"\nfunc f(s *S) { s.lifecycleAppended = func() { time.Sleep(1) } }":         1,
-		"package p\nimport \"time\"\nfunc f(s *S) { s.dispatch = func() { <-time.After(1) } }":                0,
-		"package p\nimport \"time\"\nfunc f(s *S) { s.other = func() { time.Sleep(1) } }":                     0,
-		"package p\nimport \"time\"\nfunc (e *E) Shutdown() { time.Sleep(1) }":                                0,
-		"package p\nfunc f(s *S) { s.dispatch = func() { other.Sleep(1) } }":                                  0,
+		header + "func f(s *S) { s.dispatch = func() { time.Sleep(1) } }":                              1,
+		"package p\nimport clock \"time\"\nfunc f(s *S) { s.dispatch = func() { clock.Sleep(1) } }":    1,
+		header + "func f() { trackLifecycle(c, r, 1, func() { if x { time.Sleep(1) } }) }":             1,
+		header + "func f(s *S) { s.lifecycleAppended = func() { time.Sleep(1) } }":                     1,
+		header + "func f(s *S) { s.dispatch = func() { <-time.After(1) } }":                            1,
+		header + "func f(s *S) { s.dispatch = func() { select { case <-c: <-time.After(1) } } }":       1,
+		header + "func f(s *S) { run := func() { time.Sleep(1) }; s.dispatch = run }":                  1,
+		header + "func run() { time.Sleep(1) }\nfunc f(s *S) { s.dispatch = run }":                     1,
+		header + "func f() { _ = &Service{dispatch: func() { time.Sleep(1) }} }":                       1,
+		header + "func f(s *S) { s.dispatch = func() { select { case <-c: case <-time.After(1): } } }": 0,
+		header + "func f(s *S) { s.other = func() { time.Sleep(1) } }":                                 0,
+		header + "func (e *E) Shutdown() { time.Sleep(1) }":                                            0,
+		header + "func run() { time.Sleep(1) }\nfunc f(s *S) { s.other = run }":                        0,
+		"package p\nfunc f(s *S) { s.dispatch = func() { other.Sleep(1) } }":                           0,
 	} {
 		violations, _, err := lifecycleSleepViolations("control.go", []byte(src))
 		if err != nil {
