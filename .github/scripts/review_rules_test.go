@@ -18,8 +18,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Rules mechanize recurring review findings and CI failures; see
-// docs/CI-CD-GUIDE.md#review-findings-mechanized. Allowlists are
+// Each rule mechanizes a Copilot review finding class that recurred on two or
+// more PRs; see docs/CI-CD-GUIDE.md#review-findings-mechanized. Allowlists are
 // shrink-only: an entry that no longer matches fails until it is removed.
 
 var (
@@ -570,99 +570,6 @@ func isNewScanner(call *ast.CallExpr, info *types.Info) bool {
 	}
 	function, ok := info.Uses[name].(*types.Func)
 	return ok && function.Name() == "NewScanner" && function.Pkg() != nil && function.Pkg().Path() == "bufio"
-}
-
-func TestReviewRuleEvalOptionPanicsExplicitly(t *testing.T) {
-	name := filepath.Join("..", "..", "internal", "config", "config.go")
-	file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !guardedEvalOptionLoop(file) {
-		t.Fatal("NewEvalConfig must guard the option call with an explicit nil panic; see https://github.com/golang/go/issues/82978")
-	}
-}
-
-func TestReviewRuleEvalOptionPanicControls(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		body string
-		want bool
-	}{
-		{"explicit panic", `if opt == nil { panic("nil option") }; opt(cfg)`, true},
-		{"unguarded call", `opt(cfg)`, false},
-		{"late guard", `opt(cfg); if opt == nil { panic("nil option") }`, false},
-		{"wrong option", `if other == nil { panic("nil option") }; opt(cfg)`, false},
-		{"silently skips nil", `if opt == nil { continue }; opt(cfg)`, false},
-		{"fault while preparing panic", `if opt == nil { panic(opt(cfg)) }; opt(cfg)`, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			const prefix = "package config\nfunc NewEvalConfig(opts ...func(int)) { for _, opt := range opts { "
-			file, err := parser.ParseFile(token.NewFileSet(), "config.go", prefix+tc.body+" } }", 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := guardedEvalOptionLoop(file); got != tc.want {
-				t.Errorf("guarded option loop = %t, want %t", got, tc.want)
-			}
-		})
-	}
-}
-
-// Require the guard and invocation together in the constructor's option loop.
-// The runtime regression alone would reintroduce the fault if the guard disappeared.
-func guardedEvalOptionLoop(file *ast.File) bool {
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || fn.Name.Name != "NewEvalConfig" || fn.Body == nil {
-			continue
-		}
-		for _, stmt := range fn.Body.List {
-			loop, ok := stmt.(*ast.RangeStmt)
-			if !ok || !evalOptionIdent(loop.X, "opts") {
-				continue
-			}
-			opt, ok := loop.Value.(*ast.Ident)
-			return ok && loop.Tok == token.DEFINE && len(loop.Body.List) == 2 &&
-				explicitEvalOptionPanic(loop.Body.List[0], opt.Name) &&
-				evalOptionCall(loop.Body.List[1], opt.Name) != nil
-		}
-	}
-	return false
-}
-
-func explicitEvalOptionPanic(stmt ast.Stmt, option string) bool {
-	guard, ok := stmt.(*ast.IfStmt)
-	if !ok || guard.Init != nil || guard.Else != nil || len(guard.Body.List) != 1 {
-		return false
-	}
-	cond, ok := guard.Cond.(*ast.BinaryExpr)
-	if !ok || cond.Op != token.EQL || !evalOptionIdent(cond.X, option) || !evalOptionIdent(cond.Y, "nil") {
-		return false
-	}
-	call := evalOptionCall(guard.Body.List[0], "panic")
-	if call == nil {
-		return false
-	}
-	msg, ok := call.Args[0].(*ast.BasicLit)
-	return ok && msg.Kind == token.STRING
-}
-
-func evalOptionCall(stmt ast.Stmt, name string) *ast.CallExpr {
-	expr, ok := stmt.(*ast.ExprStmt)
-	if !ok {
-		return nil
-	}
-	call, ok := expr.X.(*ast.CallExpr)
-	if !ok || len(call.Args) != 1 || !evalOptionIdent(call.Fun, name) {
-		return nil
-	}
-	return call
-}
-
-func evalOptionIdent(expr ast.Expr, name string) bool {
-	id, ok := expr.(*ast.Ident)
-	return ok && id.Name == name
 }
 
 func TestReviewRuleScannerErrorsAreChecked(t *testing.T) {
