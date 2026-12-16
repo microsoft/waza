@@ -2632,9 +2632,6 @@ func TestGoWorkflowTriggers(t *testing.T) {
 			if !selects(triggers, "workflow_dispatch", "feature/frozen-source", "") {
 				t.Fatal("declared feature-only opt-in dispatch missing; default-branch activation is a separate prerequisite")
 			}
-			if !selects(triggers, "merge_group", "", "checks_requested") || selects(triggers, "merge_group", "", "destroyed") {
-				t.Fatal("merge queue groups must request every required check, and only on checks_requested")
-			}
 			for _, event := range []string{"pull_request_target", "release"} {
 				if selects(triggers, event, "main", "opened") {
 					t.Errorf("unexpected event selected: %s", event)
@@ -2680,20 +2677,29 @@ func TestGoWorkflowTriggers(t *testing.T) {
 					t.Fatal("push trigger regression was accepted")
 				}
 			})
-			for name, replacement := range map[string]string{
-				"dropped merge group": "",
-				"widened merge group": "  merge_group:\n    types: [checks_requested, destroyed]\n",
-			} {
-				t.Run("reject "+name, func(t *testing.T) {
-					mutated := strings.Replace(string(normalizeWorkflowLineEndings(source)), "  merge_group:\n    types: [checks_requested]\n", replacement, 1)
-					if mutated == string(normalizeWorkflowLineEndings(source)) {
-						t.Fatal("mutation did not change merge_group trigger")
-					}
-					if err := checkTriggers([]byte(mutated), want); err == nil {
-						t.Fatal("merge queue trigger regression was accepted")
-					}
-				})
-			}
+			checkMergeGroupTrigger(t, triggers, source, want)
 		})
+	}
+}
+
+// checkMergeGroupTrigger requires merge queue groups to request every
+// required check, and only on checks_requested.
+func checkMergeGroupTrigger(t *testing.T, triggers workflowTriggers, source []byte, want workflowTriggers) {
+	t.Helper()
+	if !selects(triggers, "merge_group", "", "checks_requested") || selects(triggers, "merge_group", "", "destroyed") {
+		t.Fatal("merge queue groups must request every required check, and only on checks_requested")
+	}
+	normalized := string(normalizeWorkflowLineEndings(source))
+	for name, replacement := range map[string]string{
+		"dropped merge group": "",
+		"widened merge group": "  merge_group:\n    types: [checks_requested, destroyed]\n",
+	} {
+		mutated := strings.Replace(normalized, "  merge_group:\n    types: [checks_requested]\n", replacement, 1)
+		if mutated == normalized {
+			t.Fatalf("%s mutation did not change merge_group trigger", name)
+		}
+		if err := checkTriggers([]byte(mutated), want); err == nil {
+			t.Fatalf("%s trigger regression was accepted", name)
+		}
 	}
 }
