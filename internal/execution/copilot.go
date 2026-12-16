@@ -1026,7 +1026,6 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}()
 	turnStart := &turnStartSignal{started: make(chan struct{})}
 	collectEvent := func(event copilot.SessionEvent) {
-		turnStart.observe(event)
 		if activity != nil {
 			switch event.Type() {
 			case copilot.SessionEventTypeAssistantTurnStart:
@@ -1037,6 +1036,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		}
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
+		turnStart.observe(event)
 		if modelEventsActive {
 			recordObservedModel(ctx, event)
 		}
