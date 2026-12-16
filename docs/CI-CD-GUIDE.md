@@ -148,9 +148,10 @@ it surfaces as a failure in the admitted head's full run.
 Both tiers accept forward lag between the payload base and the base GitHub
 merged, and a retarget must test its new base exactly. The fast tier also
 tolerates a live base that advanced past the tested merge, both in admission
-and in metadata-only carry-forward; the full tier requires the live base to be
-the payload base or the tested base. This is harmless because fast names never
-satisfy required contexts. Source binding of the tested merge commit still
+and in metadata-only carry-forward. Full-tier admission requires the live base
+to be the payload base or the tested base, and full-tier carry-forward requires
+the edit event's live base to equal the recorded payload base. This is harmless
+because fast names never satisfy required contexts. Source binding of the tested merge commit still
 applies to both tiers.
 
 ### Dependency updates (Dependabot)
