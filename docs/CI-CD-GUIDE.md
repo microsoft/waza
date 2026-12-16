@@ -393,6 +393,12 @@ package capture; the four-worker package assignment applies to ordinary Go CI.
 No tests, package inventory, per-package test parallelism, or native shard
 selection are dropped to meet timing targets.
 
+On Windows, if removal of the schema startup fixture's `waza.exe` fails with
+a sharing violation ([#1282](https://github.com/microsoft/waza/issues/1282)),
+the test logs candidate processes from Restart Manager. This is a snapshot,
+not proof of lock ownership; an empty list does not rule out a transient lock.
+The cleanup still fails with its original error and is not retried.
+
 Squad Release and Squad Insider Release run remaining-package validation in
 parallel with these shards. Publication waits for both branches to succeed,
 verifies all six coverage profiles and native selection, and downloads the
