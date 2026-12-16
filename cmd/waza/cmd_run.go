@@ -803,6 +803,13 @@ func loadRunSpecWithEngine(specPath, engineOverride string) (*models.EvalSpec, e
 	return spec, nil
 }
 
+func formatUsageTokenCount(printer *message.Printer, count int, unavailable bool) string {
+	if unavailable {
+		return "Unavailable"
+	}
+	return printer.Sprint(count)
+}
+
 func runCommandEngineOverride(cmd *cobra.Command) (string, error) {
 	if cmd == nil {
 		return "", nil
@@ -1682,7 +1689,7 @@ func printModelComparison(results []modelResult) {
 			durationMs = mr.outcome.Digest.DurationMs
 			if mr.outcome.Digest.Usage != nil && !mr.outcome.Digest.Usage.IsZero() {
 				printer := message.NewPrinter(language.English)
-				totalTokens = printer.Sprint(mr.outcome.Digest.Usage.InputTokens + mr.outcome.Digest.Usage.OutputTokens)
+				totalTokens = formatUsageTokenCount(printer, mr.outcome.Digest.Usage.InputTokens+mr.outcome.Digest.Usage.OutputTokens, mr.outcome.Digest.Usage.TokensUnavailable)
 				if mr.outcome.Digest.Usage.PremiumRequests > 0 {
 					premReqs = fmt.Sprintf("%.0f", mr.outcome.Digest.Usage.PremiumRequests)
 				}
@@ -2395,15 +2402,15 @@ func printUsageSummary(w *bytes.Buffer, usage *models.UsageStats) {
 	if usage.Turns > 0 {
 		fmt.Fprintf(w, "  Turns:                    %s\n", printer.Sprint(usage.Turns))
 	}
-	fmt.Fprintf(w, "  Input Tokens:             %s\n", printer.Sprint(usage.InputTokens))
-	fmt.Fprintf(w, "  Output Tokens:            %s\n", printer.Sprint(usage.OutputTokens))
+	fmt.Fprintf(w, "  Input Tokens:             %s\n", formatUsageTokenCount(printer, usage.InputTokens, usage.TokensUnavailable))
+	fmt.Fprintf(w, "  Output Tokens:            %s\n", formatUsageTokenCount(printer, usage.OutputTokens, usage.TokensUnavailable))
 	if usage.CacheReadTokens > 0 {
 		fmt.Fprintf(w, "  Cached Tokens Read:       %s\n", printer.Sprint(usage.CacheReadTokens))
 	}
 	if usage.CacheWriteTokens > 0 {
 		fmt.Fprintf(w, "  Cached Tokens Written:    %s\n", printer.Sprint(usage.CacheWriteTokens))
 	}
-	fmt.Fprintf(w, "  Total Tokens (in + out):  %s\n", printer.Sprint(usage.InputTokens+usage.OutputTokens))
+	fmt.Fprintf(w, "  Total Tokens (in + out):  %s\n", formatUsageTokenCount(printer, usage.InputTokens+usage.OutputTokens, usage.TokensUnavailable))
 
 	if len(usage.ModelMetrics) > 1 {
 		fmt.Fprintln(w)

@@ -897,6 +897,11 @@
           "omitempty": true
         },
         {
+          "name": "tokens_unavailable",
+          "type": "bool",
+          "omitempty": true
+        },
+        {
           "name": "model_metrics",
           "type": "map:models.ModelUsage",
           "omitempty": true

@@ -55,7 +55,9 @@ export function fromDetail(wire: RunDetailWire): LabRun {
             : task.outcome,
         score: task.weightedScore ?? null,
         duration: task.duration,
-        tokens: task.sessionDigest?.tokensTotal,
+        tokens: task.sessionDigest?.usageEvidenceUnavailable
+          ? undefined
+          : task.sessionDigest?.tokensTotal,
         graders: task.graderResults.map((grader) => ({
           name: grader.name,
           type: grader.type,

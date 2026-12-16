@@ -832,10 +832,12 @@ function Reports({
               String(run.summary?.taskCount ?? run.tasks.length),
               passRate(run)?.toFixed(2) ?? "",
               runScore(run)?.toFixed(2) ?? "",
-              String(
-                run.summary?.tokens ??
-                  run.tasks.reduce((sum, task) => sum + (task.tokens ?? 0), 0),
-              ),
+              run.summary?.tokensUnavailable
+                ? ""
+                : String(
+                    run.summary?.tokens ??
+                      run.tasks.reduce((sum, task) => sum + (task.tokens ?? 0), 0),
+                  ),
               run.aiCredits === undefined ? "" : String(run.aiCredits),
             ]),
           ),

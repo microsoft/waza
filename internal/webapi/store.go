@@ -172,7 +172,7 @@ func outcomeToSummary(o *models.EvaluationOutcome) RunSummary {
 		}
 	}
 
-	return RunSummary{
+	summary := RunSummary{
 		ID:              o.RunID,
 		Spec:            o.BenchName,
 		Model:           o.Setup.ModelID,
@@ -193,6 +193,40 @@ func outcomeToSummary(o *models.EvaluationOutcome) RunSummary {
 		Repetitions:     o.Setup.RunsPerTest,
 		WeightedScore:   weightedScore,
 	}
+	applySummaryTokenAvailability(&summary, o, costUsage)
+	return summary
+}
+
+func applySummaryTokenAvailability(summary *RunSummary, o *models.EvaluationOutcome, costUsage *models.UsageStats) {
+	if !summaryTokensUnavailable(o, costUsage) {
+		return
+	}
+	summary.TokensUnavailable = true
+	summary.Tokens = 0
+}
+
+func summaryTokensUnavailable(o *models.EvaluationOutcome, costUsage *models.UsageStats) bool {
+	if costUsage != nil && costUsage.TokensUnavailable {
+		return true
+	}
+	if o == nil {
+		return false
+	}
+	if o.EvaluationUsage != nil {
+		for _, s := range o.EvaluationUsage.Sessions {
+			if s.Usage == nil || s.Usage.TokensUnavailable {
+				return true
+			}
+		}
+	}
+	for _, t := range o.TestOutcomes {
+		for _, r := range t.Runs {
+			if r.UsageEvidenceUnavailable || (r.SessionDigest.Usage != nil && r.SessionDigest.Usage.TokensUnavailable) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func recordedSkill(o *models.EvaluationOutcome) *string {

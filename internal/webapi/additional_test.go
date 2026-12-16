@@ -415,6 +415,32 @@ func TestOutcomeToDetail_PropagatesToolEvidenceUnavailable(t *testing.T) {
 	}
 }
 
+func TestOutcomeToSummary_TokensUnavailable(t *testing.T) {
+	unavailSummary := outcomeToSummary(&models.EvaluationOutcome{
+		BenchName: "process-unavail",
+		TestOutcomes: []models.TestOutcome{{
+			Runs: []models.RunResult{{
+				UsageEvidenceUnavailable: true,
+				SessionDigest:            models.SessionDigest{Usage: &models.UsageStats{Turns: 1, TokensUnavailable: true}},
+			}},
+		}},
+	})
+	if !unavailSummary.TokensUnavailable || unavailSummary.Tokens != 0 {
+		t.Fatalf("expected tokensUnavailable=true and tokens=0, got %+v", unavailSummary)
+	}
+	availSummary := outcomeToSummary(&models.EvaluationOutcome{
+		BenchName: "process-avail",
+		TestOutcomes: []models.TestOutcome{{
+			Runs: []models.RunResult{{
+				SessionDigest: models.SessionDigest{Usage: &models.UsageStats{InputTokens: 10, OutputTokens: 5, Turns: 1}},
+			}},
+		}},
+	})
+	if availSummary.TokensUnavailable || availSummary.Tokens != 15 {
+		t.Fatalf("expected tokensUnavailable=false and tokens=15, got %+v", availSummary)
+	}
+}
+
 func TestOutcomeToDetailFallsBackToTranscriptPrompt(t *testing.T) {
 	outcome := &models.EvaluationOutcome{
 		RunID:     "legacy-run",

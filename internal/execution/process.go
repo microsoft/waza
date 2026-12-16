@@ -74,8 +74,9 @@ var windowsBaselineEnvKeys = map[string]bool{
 }
 
 type processSessionHandle struct {
-	gen       uint64
-	adapterID string
+	gen              uint64
+	adapterID        string
+	tokensIncomplete bool
 }
 
 // ProcessEngine executes agent turns by delegating to an external subprocess
@@ -825,7 +826,21 @@ func (p *ProcessEngine) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 
 	var res processExecuteResult
 	if err := p.call(turnCtx, "execute", buildProcessExecuteParams(req, adapterSessionID, workspaceDir, workDir, modelID, turnCtx), &res, p.userInputCallback(req)); err != nil {
-		return nil, fmt.Errorf("process engine execute: %w", err)
+		wrapped := fmt.Errorf("process engine execute: %w", err)
+		return &ExecutionResponse{
+			ModelID:                  modelID,
+			DurationMs:               time.Since(start).Milliseconds(),
+			ToolEvidenceUnavailable:  true,
+			SkillEvidenceUnavailable: true,
+			UsageEvidenceUnavailable: true,
+			TurnEvidenceUnavailable:  true,
+			ErrorMsg:                 wrapped.Error(),
+			ExecutionCause:           wrapped,
+			Success:                  false,
+			ExecutionSucceeded:       false,
+			WorkspaceDir:             workspaceDir,
+			UserInputRequests:        req.UserInput.Records(),
+		}, wrapped
 	}
 	if res.FinalOutput == nil {
 		missingErr := fmt.Errorf("process engine execute: missing required finalOutput string")
@@ -869,8 +884,8 @@ func (p *ProcessEngine) buildFailedTurnResponse(
 		FinalOutput:              finalOutput,
 		ModelID:                  reportedModel,
 		DurationMs:               durationMs,
-		ToolEvidenceUnavailable:  !res.hasEvents && !res.hasToolCalls,
-		SkillEvidenceUnavailable: !res.hasEvents && !res.hasSkillInvocations,
+		ToolEvidenceUnavailable:  true,
+		SkillEvidenceUnavailable: true,
 		UsageEvidenceUnavailable: !res.Usage.hasCompleteTokens(),
 		TurnEvidenceUnavailable:  !res.Usage.hasTurnCount(),
 		ErrorMsg:                 turnErr.Error(),
@@ -1104,25 +1119,49 @@ func normalizeProcessOutcome(reportedSuccess *bool, rawErrorMsg string) (bool, s
 func (p *ProcessEngine) recordSessionState(handle string, gen uint64, adapterID string, raw *processUsage) *models.UsageStats {
 	p.mtx.Lock()
 	defer p.mtx.Unlock()
-	p.sessions[handle] = processSessionHandle{gen: gen, adapterID: adapterID}
+	prevHandle := p.sessions[handle]
+	turnTokensUnavailable := !raw.hasCompleteTokens()
+	sessTokensIncomplete := prevHandle.tokensIncomplete || turnTokensUnavailable
+	p.sessions[handle] = processSessionHandle{
+		gen:              gen,
+		adapterID:        adapterID,
+		tokensIncomplete: sessTokensIncomplete,
+	}
 	if raw == nil {
+		if prev := p.usageBySess[handle]; prev != nil {
+			prev.TokensUnavailable = true
+			prev.InputTokens = 0
+			prev.OutputTokens = 0
+		}
 		return nil
 	}
 	turnUsage := &models.UsageStats{
-		InputTokens:  raw.InputTokens,
-		OutputTokens: raw.OutputTokens,
-		Turns:        raw.Turns,
-		Provider:     models.UsageProviderCustom,
+		Turns:             raw.Turns,
+		Provider:          models.UsageProviderCustom,
+		TokensUnavailable: turnTokensUnavailable,
+	}
+	if !turnTokensUnavailable {
+		turnUsage.InputTokens = raw.InputTokens
+		turnUsage.OutputTokens = raw.OutputTokens
 	}
 	if prev := p.usageBySess[handle]; prev != nil {
-		p.usageBySess[handle] = &models.UsageStats{
-			InputTokens:  prev.InputTokens + turnUsage.InputTokens,
-			OutputTokens: prev.OutputTokens + turnUsage.OutputTokens,
-			Turns:        prev.Turns + turnUsage.Turns,
-			Provider:     models.UsageProviderCustom,
+		merged := &models.UsageStats{
+			Turns:             prev.Turns + turnUsage.Turns,
+			Provider:          models.UsageProviderCustom,
+			TokensUnavailable: sessTokensIncomplete || prev.TokensUnavailable,
 		}
+		if !merged.TokensUnavailable {
+			merged.InputTokens = prev.InputTokens + turnUsage.InputTokens
+			merged.OutputTokens = prev.OutputTokens + turnUsage.OutputTokens
+		}
+		p.usageBySess[handle] = merged
 	} else {
 		copyUsage := *turnUsage
+		if sessTokensIncomplete {
+			copyUsage.TokensUnavailable = true
+			copyUsage.InputTokens = 0
+			copyUsage.OutputTokens = 0
+		}
 		p.usageBySess[handle] = &copyUsage
 	}
 	return turnUsage

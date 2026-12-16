@@ -213,7 +213,18 @@ func outcomeSpend(outcome *models.EvaluationOutcome) Spend {
 	if eu := outcome.EvaluationUsage; eu != nil {
 		for _, session := range eu.Sessions {
 			if session.Usage == nil {
-				sp.Status = SpendPartial
+				if sp.Status != SpendUnavailable {
+					sp.Status = SpendPartial
+				}
+				sp.AICredits = nil
+				break
+			}
+			if session.Usage.TokensUnavailable {
+				if sp.Status != SpendUnavailable {
+					sp.Status = SpendPartial
+				}
+				sp.InputTokens = 0
+				sp.OutputTokens = 0
 				sp.AICredits = nil
 				break
 			}
@@ -229,11 +240,22 @@ func outcomeSpend(outcome *models.EvaluationOutcome) Spend {
 // apart from Copilot premium requests.
 func statsSpend(u *models.UsageStats) Spend {
 	sp := Spend{Status: SpendMeasured, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, AICredits: u.AICredits}
+	if u.TokensUnavailable {
+		sp.InputTokens = 0
+		sp.OutputTokens = 0
+		if u.AICredits == nil && u.PremiumRequests == 0 {
+			sp.Status = SpendUnavailable
+		} else {
+			sp.Status = SpendPartial
+		}
+	}
 	switch u.Provider {
 	case models.UsageProviderMixed:
 		// Copilot premium and custom-provider requests cannot be added, so
 		// the combined count is dropped.
-		sp.Status = SpendPartial
+		if sp.Status != SpendUnavailable {
+			sp.Status = SpendPartial
+		}
 	case "":
 		sp.PremiumRequests = u.PremiumRequests
 	default:

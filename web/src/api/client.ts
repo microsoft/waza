@@ -22,6 +22,7 @@ export interface RunSummary {
   passCount: number;
   taskCount: number;
   tokens: number;
+  tokensUnavailable?: boolean;
   premiumRequests: number;
   /** Final AI-credit total reported by the Copilot SDK; omitted for legacy runs. */
   aiCredits?: number;

@@ -424,3 +424,43 @@ func TestProcessEngine_FailedPartialResponseRetainsSessionDigestAndUsage(t *test
 	require.NotNil(t, restored.Usage)
 	require.Equal(t, 17, restored.Usage.InputTokens)
 }
+
+func TestProcessEngine_TrustedExecutionCounterBounds(t *testing.T) {
+	actor := execution.NewProcessEngine("external-alias", &models.ProcessConfig{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=^TestProcessEvidenceContextHelperProcess$"},
+		Env:     map[string]string{"WAZA_TEST_ORCH_PROCESS_HELPER": "1"},
+	})
+	require.NoError(t, actor.Initialize(t.Context()))
+	t.Cleanup(func() { _ = actor.Shutdown(t.Context()) })
+
+	spec := &models.EvalSpec{
+		Name:      "process-usage-count",
+		SkillName: "demo",
+		Config:    models.Config{EngineType: "process", ModelID: "external-alias", TrialsPerTask: 1, TimeoutSec: 30},
+	}
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir())), actor)
+
+	// 1) Successful dispatch records exact lower=1, upper=1 (trusted concrete engine).
+	counterOK := &taskExecutionCounter{}
+	markerOK := &taskExecutionMarker{counter: counterOK}
+	ctxOK := context.WithValue(t.Context(), taskExecutionMarkerKey{}, markerOK)
+	resp, err := runner.executeActorRecorded(ctxOK, &execution.ExecutionRequest{Message: "output-only"})
+	require.NoError(t, err)
+	require.True(t, resp.Success)
+	markerOK.finish()
+	lo, hi := counterOK.bounds()
+	require.Equal(t, 1, lo)
+	require.Equal(t, 1, hi)
+
+	// 2) Pre-dispatch failure (invalid WorkDir) records exact lower=0, upper=0 (never unknown).
+	counterPre := &taskExecutionCounter{}
+	markerPre := &taskExecutionMarker{counter: counterPre}
+	ctxPre := context.WithValue(t.Context(), taskExecutionMarkerKey{}, markerPre)
+	_, err = runner.executeActorRecorded(ctxPre, &execution.ExecutionRequest{Message: "output-only", WorkDir: "../escape"})
+	require.Error(t, err)
+	markerPre.finish()
+	lo, hi = counterPre.bounds()
+	require.Equal(t, 0, lo)
+	require.Equal(t, 0, hi)
+}

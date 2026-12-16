@@ -287,3 +287,15 @@ func TestAggregateUsageStats_AICreditsUnavailable(t *testing.T) {
 	require.NotNil(t, agg)
 	require.Nil(t, agg.AICredits)
 }
+
+func TestAggregateUsageStats_TokensUnavailablePropagates(t *testing.T) {
+	agg := AggregateUsageStats([]*UsageStats{
+		{InputTokens: 100, OutputTokens: 50, Turns: 1, Provider: UsageProviderCustom},
+		{Turns: 2, TokensUnavailable: true, Provider: UsageProviderCustom},
+	})
+	require.NotNil(t, agg)
+	require.True(t, agg.TokensUnavailable)
+	require.Equal(t, 0, agg.InputTokens)
+	require.Equal(t, 0, agg.OutputTokens)
+	require.Equal(t, 3, agg.Turns)
+}

@@ -75,6 +75,7 @@ func ExecuteRecorded(ctx context.Context, executor usageExecutor, req *Execution
 	} else {
 		entry.Usage = models.AggregateUsageStats([]*models.UsageStats{entry.Usage, usage})
 	}
+	markUsageTokensUnavailable(entry.Usage, resp)
 	entry.Cumulative = cumulative
 	if resp != nil {
 		entry.UsageRevision = resp.UsageRevision
@@ -173,6 +174,15 @@ func (a *UsageAccumulator) Usage() *models.UsageStats {
 	return models.AggregateUsageStats(stats)
 }
 
+func markUsageTokensUnavailable(usage *models.UsageStats, resp *ExecutionResponse) {
+	if usage == nil || resp == nil || !resp.UsageEvidenceUnavailable {
+		return
+	}
+	usage.TokensUnavailable = true
+	usage.InputTokens = 0
+	usage.OutputTokens = 0
+}
+
 func MergeResponseUsage(resp, follow *ExecutionResponse) {
 	if resp.usageAccumulator == nil {
 		resp.usageAccumulator = &UsageAccumulator{}
@@ -180,6 +190,8 @@ func MergeResponseUsage(resp, follow *ExecutionResponse) {
 	}
 	resp.usageAccumulator.Add(follow)
 	resp.Usage = resp.usageAccumulator.Usage()
+	markUsageTokensUnavailable(resp.Usage, resp)
+	markUsageTokensUnavailable(resp.Usage, follow)
 }
 
 // EvaluationSessionStats removes a prior evaluation's cumulative counters.

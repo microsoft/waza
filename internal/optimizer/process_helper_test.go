@@ -310,3 +310,25 @@ tasks:
 	_, err = pinSuite(urlProgSpec)
 	require.NoError(t, err)
 }
+
+func TestOutcomeSpend_TokensUnavailableDoesNotReportMeasuredZero(t *testing.T) {
+	// Turns-only usage (TokensUnavailable=true) must report SpendUnavailable, not SpendMeasured with 0 tokens.
+	turnsOnly := &models.EvaluationOutcome{
+		Digest: models.OutcomeDigest{
+			Usage: &models.UsageStats{Turns: 2, TokensUnavailable: true, Provider: models.UsageProviderCustom},
+		},
+	}
+	sp := outcomeSpend(turnsOnly)
+	require.Equal(t, SpendUnavailable, sp.Status)
+	require.Zero(t, sp.InputTokens)
+	require.Zero(t, sp.OutputTokens)
+
+	// Explicitly measured zero tokens remains SpendMeasured.
+	measuredZero := &models.EvaluationOutcome{
+		Digest: models.OutcomeDigest{
+			Usage: &models.UsageStats{InputTokens: 0, OutputTokens: 0, Turns: 1, Provider: models.UsageProviderCustom},
+		},
+	}
+	spZero := outcomeSpend(measuredZero)
+	require.Equal(t, SpendMeasured, spZero.Status)
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -714,4 +715,12 @@ tasks:
 	require.True(t, t2Run.Validations["output_ok"].Passed)
 	require.True(t, t2Run.Validations["no_tools"].Passed, "legacy/observed-empty run must still pass max_calls: 0")
 	require.True(t, t2Run.Validations["no_skills"].Passed, "legacy/observed-empty run must still pass forbidden_skills")
+
+	// CLI usage summary prints "Unavailable" instead of "0" when TokensUnavailable is true.
+	var buf bytes.Buffer
+	printUsageSummary(&buf, &models.UsageStats{Turns: 2, TokensUnavailable: true, Provider: models.UsageProviderCustom})
+	require.Contains(t, buf.String(), "Turns:                    2")
+	require.Contains(t, buf.String(), "Input Tokens:             Unavailable")
+	require.Contains(t, buf.String(), "Output Tokens:            Unavailable")
+	require.Contains(t, buf.String(), "Total Tokens (in + out):  Unavailable")
 }

@@ -418,6 +418,14 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			"workspaceFiles": map[string]string{"blocked.pipe": "payload"},
 			"usage":          map[string]any{"inputTokens": 7, "outputTokens": 2, "turns": 1},
 		},
+		"escape-workspace-with-tools": map[string]any{
+			"sessionId":        "conv-escape-tools",
+			"finalOutput":      "attempted escape",
+			"toolCalls":        []map[string]any{{"name": "bash", "success": true}},
+			"skillInvocations": []map[string]any{{"name": "demo"}},
+			"workspaceFiles":   map[string]string{"../escape.txt": "bad"},
+			"usage":            map[string]any{"inputTokens": 5, "outputTokens": 2, "turns": 1},
+		},
 		"colliding-tool-ids": map[string]any{
 			"finalOutput": "no collision",
 			"events": []map[string]any{
@@ -588,17 +596,6 @@ func TestProcessEngine_ExecuteMultiTurnAndShutdown(t *testing.T) {
 	require.Equal(t, 12, eng.SessionUsage(resp1.SessionID).InputTokens)
 
 	// Follow-up turn reuses generation-scoped handle and forwards adapter's native sessionId.
-	echoedResume, err := eng.Execute(ctx, &ExecutionRequest{
-		Message:      "echo-params",
-		SessionID:    resp1.SessionID,
-		WorkspaceDir: resp1.WorkspaceDir,
-	})
-	require.NoError(t, err)
-	require.Equal(t, resp1.SessionID, echoedResume.SessionID)
-	var resumeParams processExecuteParams
-	require.NoError(t, json.Unmarshal([]byte(echoedResume.FinalOutput), &resumeParams))
-	require.Equal(t, "conv-test-1", resumeParams.SessionID, "adapter must receive its native sessionId")
-
 	resp2, err := eng.Execute(ctx, &ExecutionRequest{
 		Message:      "turn 2",
 		SessionID:    resp1.SessionID,
@@ -621,6 +618,17 @@ func TestProcessEngine_ExecuteMultiTurnAndShutdown(t *testing.T) {
 	require.True(t, strings.HasPrefix(resp1.ToolCalls[0].ID, "proc-tc-"))
 	require.True(t, strings.HasPrefix(resp2.ToolCalls[0].ID, "proc-tc-"))
 	require.NotEqual(t, resp1.ToolCalls[0].ID, resp2.ToolCalls[0].ID, "reused adapter toolCallId across turns must remap to distinct IDs")
+
+	echoedResume, err := eng.Execute(ctx, &ExecutionRequest{
+		Message:      "echo-params",
+		SessionID:    resp1.SessionID,
+		WorkspaceDir: resp1.WorkspaceDir,
+	})
+	require.NoError(t, err)
+	require.Equal(t, resp1.SessionID, echoedResume.SessionID)
+	var resumeParams processExecuteParams
+	require.NoError(t, json.Unmarshal([]byte(echoedResume.FinalOutput), &resumeParams))
+	require.Equal(t, "conv-test-1", resumeParams.SessionID, "adapter must receive its native sessionId")
 
 	// RPC error propagates cleanly.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "fail-rpc"})
@@ -950,7 +958,39 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.True(t, turnsOnlyResp.UsageEvidenceUnavailable)
 	require.False(t, turnsOnlyResp.TurnEvidenceUnavailable)
 	require.NotNil(t, turnsOnlyResp.Usage)
+	require.True(t, turnsOnlyResp.Usage.TokensUnavailable)
+	require.Equal(t, 0, turnsOnlyResp.Usage.InputTokens)
+	require.Equal(t, 0, turnsOnlyResp.Usage.OutputTokens)
 	require.Equal(t, 1, turnsOnlyResp.Usage.Turns)
+
+	// Mixed multi-turn session (complete tokens on turn 1, omitted usage on turn 2) marks cumulative session tokens unavailable.
+	mixed1, err := eng.Execute(ctx, &ExecutionRequest{Message: "turn 1"})
+	require.NoError(t, err)
+	require.False(t, eng.SessionUsage(mixed1.SessionID).TokensUnavailable)
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "output-only", SessionID: mixed1.SessionID})
+	require.NoError(t, err)
+	mixedUsage := eng.SessionUsage(mixed1.SessionID)
+	require.NotNil(t, mixedUsage)
+	require.True(t, mixedUsage.TokensUnavailable)
+	require.Equal(t, 0, mixedUsage.InputTokens)
+	require.Equal(t, 0, mixedUsage.OutputTokens)
+
+	// RPC error returns a failed partial response with all four availability flags marked unavailable.
+	rpcErrResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "fail-rpc"})
+	require.ErrorContains(t, err, "boom")
+	require.NotNil(t, rpcErrResp)
+	require.False(t, rpcErrResp.Success)
+	require.True(t, rpcErrResp.ToolEvidenceUnavailable)
+	require.True(t, rpcErrResp.SkillEvidenceUnavailable)
+	require.True(t, rpcErrResp.UsageEvidenceUnavailable)
+	require.True(t, rpcErrResp.TurnEvidenceUnavailable)
+
+	// Failed partial response (e.g. workspace path escape after tool/skill arrays in raw JSON) marks dropped tool/skill sections unavailable.
+	escapeResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "escape-workspace-with-tools"})
+	require.ErrorContains(t, err, "invalid workspace file path")
+	require.NotNil(t, escapeResp)
+	require.True(t, escapeResp.ToolEvidenceUnavailable)
+	require.True(t, escapeResp.SkillEvidenceUnavailable)
 
 	tokensOnlyResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "usage-tokens-only"})
 	require.NoError(t, err)

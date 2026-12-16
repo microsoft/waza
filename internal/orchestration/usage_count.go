@@ -50,7 +50,7 @@ func (r *EvalRunner) executeActorRecorded(ctx context.Context, req *execution.Ex
 	// when a wrapper overrides Execute without forwarding the observation.
 	trusted := false
 	switch r.engine.(type) {
-	case *execution.MockEngine, *execution.CopilotEngine:
+	case *execution.MockEngine, *execution.CopilotEngine, *execution.ProcessEngine:
 		trusted = true
 	}
 	var mu sync.Mutex

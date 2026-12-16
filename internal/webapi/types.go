@@ -9,15 +9,16 @@ import (
 
 // RunSummary is the API response for a single run in the list.
 type RunSummary struct {
-	ID              string  `json:"id"`
-	Spec            string  `json:"spec"`
-	Model           string  `json:"model"`
-	JudgeModel      string  `json:"judgeModel,omitempty"`
-	Outcome         string  `json:"outcome"`
-	PassCount       int     `json:"passCount"`
-	TaskCount       int     `json:"taskCount"`
-	Tokens          int     `json:"tokens"`
-	PremiumRequests float64 `json:"premiumRequests"`
+	ID                string  `json:"id"`
+	Spec              string  `json:"spec"`
+	Model             string  `json:"model"`
+	JudgeModel        string  `json:"judgeModel,omitempty"`
+	Outcome           string  `json:"outcome"`
+	PassCount         int     `json:"passCount"`
+	TaskCount         int     `json:"taskCount"`
+	Tokens            int     `json:"tokens"`
+	TokensUnavailable bool    `json:"tokensUnavailable,omitempty"`
+	PremiumRequests   float64 `json:"premiumRequests"`
 	// AICredits is the final AI-credit total reported by the Copilot SDK for the
 	// Copilot usage this run initiated. It is omitted for legacy artifacts and
 	// runtimes that do not report final AI-credit metrics; clients must render

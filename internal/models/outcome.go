@@ -469,10 +469,11 @@ type UsageStats struct {
 	// report a final credit total — for example artifacts produced by older
 	// runtimes, or custom providers — and consumers must render that as an
 	// explicit unavailable state rather than a computed estimate.
-	AICredits    *float64              `json:"ai_credits,omitempty"`
-	Provider     string                `json:"provider,omitempty"`
-	ProviderHost string                `json:"provider_host,omitempty"`
-	ModelMetrics map[string]ModelUsage `json:"model_metrics,omitempty"`
+	AICredits         *float64              `json:"ai_credits,omitempty"`
+	Provider          string                `json:"provider,omitempty"`
+	ProviderHost      string                `json:"provider_host,omitempty"`
+	TokensUnavailable bool                  `json:"tokens_unavailable,omitempty"`
+	ModelMetrics      map[string]ModelUsage `json:"model_metrics,omitempty"`
 }
 
 // NanoAIUPerCredit is the number of nano-AI units in one GitHub Copilot AI credit.
@@ -579,6 +580,7 @@ func AggregateUsageStats(stats []*UsageStats) *UsageStats {
 			agg.ModelMetrics[model] = mu
 		}
 	}
+	applyAggregateTokenCompleteness(agg, stats)
 	if agg.IsZero() && len(agg.ModelMetrics) == 0 {
 		return nil
 	}
@@ -589,6 +591,17 @@ func AggregateUsageStats(stats []*UsageStats) *UsageStats {
 		agg.Provider = UsageProviderMixed
 	}
 	return agg
+}
+
+func applyAggregateTokenCompleteness(agg *UsageStats, stats []*UsageStats) {
+	for _, s := range stats {
+		if s != nil && s.TokensUnavailable {
+			agg.TokensUnavailable = true
+			agg.InputTokens = 0
+			agg.OutputTokens = 0
+			return
+		}
+	}
 }
 
 type TestStats struct {

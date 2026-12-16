@@ -57,7 +57,7 @@ export function exportRunsToCSV(runs: RunSummary[]) {
     r.taskCount > 0
       ? `${Math.round((r.passCount / r.taskCount) * 100)}%`
       : "0%",
-    String(r.tokens),
+    r.tokensUnavailable ? "" : String(r.tokens),
     // Empty cell (not a placeholder glyph) so spreadsheets keep the column numeric.
     r.aiCredits != null ? String(r.aiCredits) : "",
     String(Math.round(r.duration)),
