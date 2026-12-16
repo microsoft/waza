@@ -986,7 +986,6 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 			executeStep     = "Execute Tests"
 			rejectStep      = "Reject tolerated runtime launches"
 			integrationStep = "Integration Test"
-			affectedStep    = "Test affected packages"
 		)
 		if jobName == "affected-tests" {
 			if err := checkAffectedTestsOfflineValidation(steps, job.Defaults.Run.Shell, workflow.Defaults.Run.Shell); err != nil {
