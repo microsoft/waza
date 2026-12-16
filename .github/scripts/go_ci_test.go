@@ -988,7 +988,7 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 			integrationStep = "Integration Test"
 		)
 		if jobName == "affected-tests" {
-			if err := checkAffectedTestsOfflineValidation(steps, job.Defaults.Run.Shell, workflow.Defaults.Run.Shell); err != nil {
+			if err := checkAffectedTestsOfflineValidation(t, steps, job.Defaults.Run.Shell, workflow.Defaults.Run.Shell); err != nil {
 				return fmt.Errorf("%s: %w", jobName, err)
 			}
 			continue
@@ -1081,7 +1081,8 @@ func ordinaryExpectedCondition(workflowName, stepName string) string {
 
 // checkAffectedTestsOfflineValidation requires the fast tier's affected-package
 // tests to install the rejecting runtime guard first and fail on any launch.
-func checkAffectedTestsOfflineValidation(steps []ordinaryExecutionStep, jobShell, workflowShell yaml.Node) error {
+func checkAffectedTestsOfflineValidation(t *testing.T, steps []ordinaryExecutionStep, jobShell, workflowShell yaml.Node) error {
+	t.Helper()
 	previous := -1
 	for _, required := range []struct {
 		name string
@@ -1102,8 +1103,14 @@ func checkAffectedTestsOfflineValidation(steps []ordinaryExecutionStep, jobShell
 			(step.ContinueOnError.Tag != "!!bool" || !strings.EqualFold(step.ContinueOnError.Value, "false")) {
 			return fmt.Errorf("%s must be unconditional and must not tolerate failure", required.name)
 		}
-		if _, err := ordinaryShellArguments("Linux", workflowShell, jobShell, step.Shell); err != nil {
+		shell, err := ordinaryShellArguments("Windows", workflowShell, jobShell, step.Shell)
+		if err != nil {
 			return fmt.Errorf("%s: %w", required.name, err)
+		}
+		if required.name == "Reject tolerated runtime launches" {
+			if err := checkOrdinaryRuntimeMarker(t, step.Run, shell); err != nil {
+				return fmt.Errorf("%s: %w", required.name, err)
+			}
 		}
 		for _, fragment := range required.run {
 			if !strings.Contains(step.Run, fragment) {
@@ -1112,6 +1119,55 @@ func checkAffectedTestsOfflineValidation(steps []ordinaryExecutionStep, jobShell
 		}
 	}
 	return nil
+}
+
+func TestAffectedOfflineValidationControls(t *testing.T) {
+	var steps []ordinaryExecutionStep
+	if err := yaml.Unmarshal([]byte(`
+- name: Install and prove rejecting runtime guard
+  run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"
+- name: Select affected packages
+  run: .github/scripts/go_affected_packages.py
+- name: Test affected packages
+  run: go test -count=1 "$RUNNER_TEMP/affected/packages.txt" "${packages[@]}"
+- name: Reject tolerated runtime launches
+  run: if [ -e "$COPILOT_CLI_PATH.invoked" ]; then exit 1; fi
+`), &steps); err != nil {
+		t.Fatal(err)
+	}
+	bash := yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "bash"}
+	if err := checkAffectedTestsOfflineValidation(t, steps, bash, yaml.Node{}); err != nil {
+		t.Fatal(err)
+	}
+	weakened := slices.Clone(steps)
+	weakened[3].Run = strings.Replace(weakened[3].Run, "exit 1", ":", 1)
+	if checkAffectedTestsOfflineValidation(t, weakened, bash, yaml.Node{}) == nil {
+		t.Fatal("accepted a runtime marker check that succeeds on invocation")
+	}
+	if checkAffectedTestsOfflineValidation(t, steps, yaml.Node{}, yaml.Node{}) == nil {
+		t.Fatal("accepted the implicit Windows shell")
+	}
+}
+
+func checkGoJobConditions(jobs []string, condition func(string) string, expected, skipped string) error {
+	for _, job := range jobs {
+		if condition(job) != expected {
+			return fmt.Errorf("%s must skip only %s", job, skipped)
+		}
+	}
+	return nil
+}
+
+func TestGoJobConditionControls(t *testing.T) {
+	conditions := map[string]string{"first": "expected", "second": "expected"}
+	lookup := func(job string) string { return conditions[job] }
+	if err := checkGoJobConditions([]string{"first", "second"}, lookup, "expected", "the inactive tier"); err != nil {
+		t.Fatal(err)
+	}
+	conditions["second"] = "wrong"
+	if checkGoJobConditions([]string{"first", "second"}, lookup, "expected", "the inactive tier") == nil {
+		t.Fatal("accepted an unexpected job condition")
+	}
 }
 
 // ordinarySelectedSteps lists the guarded steps each ordinary workflow must
@@ -1147,6 +1203,17 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 			source = normalizeWorkflowLineEndings(source)
 			if err := checkOrdinaryOfflineValidation(t, source, name, packages); err != nil {
 				t.Fatal(err)
+			}
+			if name == "go-ci.yml" {
+				for _, mutation := range [][2]string{
+					{"        shell: bash\n", ""},
+					{"echo \"Affected Go tests attempted to launch the Copilot runtime.\" >&2\n            exit 1", "echo \"Affected Go tests attempted to launch the Copilot runtime.\" >&2\n            :"},
+				} {
+					mutated := mutateGoJob(t, string(source), "affected-tests", "fast-gate", mutation[0], mutation[1])
+					if checkOrdinaryOfflineValidation(t, []byte(mutated), name, packages) == nil {
+						t.Fatalf("unsafe affected-job mutation admitted: %q", mutation[0])
+					}
+				}
 			}
 			selectedSteps := ordinarySelectedSteps(name)
 
@@ -1555,6 +1622,13 @@ func checkFastGate(source []byte) error {
 		return err
 	}
 	gate := workflow.Jobs["fast-gate"]
+	affected := workflow.Jobs["affected-tests"]
+	if affected.If != goFastTier+" && "+goValidationIf || affected.RunsOn != "${{ matrix.os }}" ||
+		!reflect.DeepEqual(affected.Needs, []string{"pr-scope"}) ||
+		!reflect.DeepEqual(affected.Strategy.Matrix.OS, []string{"ubuntu-latest", "windows-latest"}) ||
+		affected.Strategy.FailFast == nil || *affected.Strategy.FailFast {
+		return fmt.Errorf("affected tests must run only on the fast tier on both platforms after the PR plan")
+	}
 	if gate.Name != "${{ "+goFastTier+" && format('{0} (fast)', matrix.os) || format('{0} (fast tier not selected)', matrix.os) }}" ||
 		gate.If != "${{ always() && "+goFastTier+" && "+goValidationIf+" }}" ||
 		!reflect.DeepEqual(gate.Needs, []string{"build-and-test", "build-and-test-windows", "affected-tests"}) ||
@@ -1568,15 +1642,6 @@ func checkFastGate(source []byte) error {
 	}
 	return nil
 }
-func checkGoJobConditions(jobs []string, condition func(string) string, expected, skipped string) error {
-	for _, job := range jobs {
-		if condition(job) != expected {
-			return fmt.Errorf("%s must skip only %s", job, skipped)
-		}
-	}
-	return nil
-}
-
 func requiredGoJobsMatch(lint, windows, native, remaining string) bool {
 	return lint == goRequiredName("Lint", "'Lint'") &&
 		windows == "Windows build and support checks" &&

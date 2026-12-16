@@ -22,6 +22,8 @@ var goReceiptSteps = map[string][]string{
 	"linux-remaining":      {"checkout", "verify_modules", "download", "guard", "web_dependencies", "remaining_tests", "coverage_sources", "no_launch", "coverage", "observation"},
 	"linux-coverage-merge": {"requirements", "checkout", "setup_go", "node", "sources", "download", "merge", "coverage"},
 	"linux-gate":           {"requirements", "checkout", "coverage", "inventory"},
+	"affected":             {"checkout", "verify_modules", "download", "guard", "web_build", "select", "affected_tests", "no_launch"},
+	"fast-gate":            {"requirements", "checkout"},
 }
 
 func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...string) error {
@@ -151,6 +153,8 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 		checkGoReceiptJob(windowsShards.Jobs["windows-shard"], "windows-shard", "inputs.pr_completeness",
 			"windows-${{ matrix.shard }}", "windows-shard"),
 		checkGoReceiptJob(jobs["windows-gate"], "windows-gate", pr, "windows-gate", "windows-gate"),
+		checkGoReceiptJob(jobs["affected-tests"], "affected", pr, "affected-"+matrixUnit, "affected"),
+		checkGoReceiptJob(jobs["fast-gate"], "fast-gate", pr, matrixUnit+"-fast-gate", "fast-gate"),
 	} {
 		if check != nil {
 			return check
@@ -188,6 +192,9 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 			return fmt.Errorf("completeness must wait for %s", job)
 		}
 	}
+	if err := checkFastGate(goCI); err != nil {
+		return err
+	}
 	return checkGoCompletenessCall(completeness, pr, plan)
 }
 
@@ -214,6 +221,20 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 	windows := read("go-windows-shards.yml")
 	if err := checkGoCompletenessWiring([]byte(goCI), []byte(native), []byte(remaining), []byte(windows)); err != nil {
 		t.Fatal(err)
+	}
+	for _, mutation := range []struct{ job, next, old, replacement string }{
+		{"affected-tests", "fast-gate", "        id: affected_tests\n", ""},
+		{"affected-tests", "fast-gate", "if: always() && github.event_name == 'pull_request'\n        id: receipt", "if: github.event_name == 'pull_request'\n        id: receipt"},
+		{"fast-gate", "lint", "        id: requirements\n", ""},
+		{"fast-gate", "lint", "if: always() && github.event_name == 'pull_request'\n        id: receipt", "if: github.event_name == 'pull_request'\n        id: receipt"},
+		{"affected-tests", "fast-gate", "    needs: [pr-scope]", "    needs: []"},
+		{"affected-tests", "fast-gate", "    if: " + goFastTier + " && " + goValidationIf, "    if: " + goValidationIf},
+		{"affected-tests", "fast-gate", "        os: [ubuntu-latest, windows-latest]", "        os: [ubuntu-latest]"},
+	} {
+		mutated := mutateGoJob(t, goCI, mutation.job, mutation.next, mutation.old, mutation.replacement)
+		if err := checkGoCompletenessWiring([]byte(mutated), []byte(native), []byte(remaining), []byte(windows)); err == nil {
+			t.Fatalf("%s mutation was admitted: %q", mutation.job, mutation.old)
+		}
 	}
 	for _, mutation := range []struct {
 		native, remaining, windows bool
@@ -283,6 +304,16 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 			t.Fatalf("mutation was admitted: %q", mutation.old)
 		}
 	}
+}
+
+func mutateGoJob(t *testing.T, source, job, next, old, replacement string) string {
+	t.Helper()
+	start := strings.Index(source, "  "+job+":\n")
+	end := strings.Index(source, "  "+next+":\n")
+	if start < 0 || end <= start || !strings.Contains(source[start:end], old) {
+		t.Fatalf("%s mutation anchor missing: %q", job, old)
+	}
+	return source[:start] + strings.Replace(source[start:end], old, replacement, 1) + source[end:]
 }
 
 // TestGoLintComplexityBaseUsesTestedMerge runs the production base step on a
