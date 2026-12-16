@@ -31,6 +31,8 @@ type Ledger struct {
 	lifecycle   *artifactmanifest.Diagnostics
 	executionID func() (string, error)
 	decisionID  func() (string, error)
+
+	gateContended func(operation string)
 }
 
 // Creator is an invocation-retained capability. Its zero value is invalid;
@@ -299,7 +301,7 @@ func (l *Ledger) Complete(ctx context.Context, capability Creator, digest string
 	if err != nil {
 		return nil, err
 	}
-	capability.state.mu.Lock()
+	l.lockCreatorGate(capability.state, "Complete")
 	defer capability.state.mu.Unlock()
 	capability.state.attempted = true
 	if err := l.ValidateCreator(ctx, capability); err != nil {
@@ -367,7 +369,7 @@ func (l *Ledger) Distinct(ctx context.Context, capability Creator) (*executionat
 	if _, err := l.Reservation(capability); err != nil {
 		return nil, err
 	}
-	capability.state.mu.Lock()
+	l.lockCreatorGate(capability.state, "Distinct")
 	defer capability.state.mu.Unlock()
 	capability.state.attempted = true
 	if err := l.ValidateCreator(ctx, capability); err != nil {
