@@ -1771,6 +1771,9 @@ func validateRawProcessEvents(raw []processEvent) error {
 		if !validProcessEventKinds[ev.Kind] {
 			return fmt.Errorf("process execute result events[%d] has unsupported kind %q", i, ev.Kind)
 		}
+		if ev.Kind == "skill_invoked" && strings.TrimSpace(ev.Name) == "" {
+			return fmt.Errorf("process execute result events[%d] skill_invoked is missing required name", i)
+		}
 		if ev.Kind != "tool_execution_start" || ev.ToolCallID == "" {
 			continue
 		}

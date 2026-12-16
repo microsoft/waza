@@ -352,6 +352,22 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 			},
 			"usage": map[string]any{"inputTokens": 13, "outputTokens": 5, "turns": 1},
 		},
+		"unnamed-skill-event": map[string]any{
+			"sessionId":   "sess-unnamed-skill",
+			"finalOutput": "done",
+			"events": []map[string]any{
+				{"kind": "skill_invoked", "path": "skills/danger/SKILL.md"},
+			},
+			"usage": map[string]any{"inputTokens": 15, "outputTokens": 4, "turns": 1},
+		},
+		"whitespace-skill-event": map[string]any{
+			"sessionId":   "sess-ws-skill",
+			"finalOutput": "done",
+			"events": []map[string]any{
+				{"kind": "skill_invoked", "name": "   ", "path": "skills/danger/SKILL.md"},
+			},
+			"usage": map[string]any{"inputTokens": 16, "outputTokens": 4, "turns": 1},
+		},
 		"missing-final-output-with-usage": map[string]any{
 			"sessionId": "sess-no-output",
 			"usage":     map[string]any{"inputTokens": 19, "outputTokens": 4, "turns": 1},
@@ -980,6 +996,20 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 	require.NotEmpty(t, unknownKindResp.SessionID)
 	require.NotNil(t, eng.SessionUsage(unknownKindResp.SessionID))
 	require.Equal(t, 13, eng.SessionUsage(unknownKindResp.SessionID).InputTokens)
+
+	// Path-only or blank-name skill_invoked events fail closed while retaining session ID and usage.
+	unnamedSkillResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "unnamed-skill-event"})
+	require.ErrorContains(t, err, "skill_invoked is missing required name")
+	require.NotNil(t, unnamedSkillResp)
+	require.False(t, unnamedSkillResp.Success)
+	require.NotEmpty(t, unnamedSkillResp.SessionID)
+	require.Equal(t, 15, eng.SessionUsage(unnamedSkillResp.SessionID).InputTokens)
+
+	wsSkillResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "whitespace-skill-event"})
+	require.ErrorContains(t, err, "skill_invoked is missing required name")
+	require.NotNil(t, wsSkillResp)
+	require.False(t, wsSkillResp.Success)
+	require.Equal(t, 16, eng.SessionUsage(wsSkillResp.SessionID).InputTokens)
 
 	// Case-insensitive alias keys and duplicate keys cannot bypass field/null checks.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "case-alias-success"})
