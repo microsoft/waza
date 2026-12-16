@@ -10,7 +10,6 @@ import tempfile
 import unittest
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "go_affected_packages.py")
-
 FILES = {
     "go.mod": "module example.test/m\n\ngo 1.21\n",
     "a/a.go": 'package a\n\nimport _ "embed"\n\n//go:embed embedded.txt\nvar Data string\n\nfunc A() int { return 1 }\n',
@@ -18,7 +17,7 @@ FILES = {
     "a/testdata/fixture.json": "{}\n",
     "b/b.go": 'package b\n\nimport "example.test/m/a"\n\nfunc B() int { return a.A() }\n',
     "b/b_test.go": 'package b\n\nimport (\n\t"os"\n\t"path/filepath"\n\t"testing"\n)\n\n'
-                   'func TestDoc(t *testing.T) { _, _ = os.ReadFile(filepath.Join("..", "docs", "guide.md")) }\n',
+                   'func TestDoc(t *testing.T) { _, _ = os.ReadFile(filepath.Join("..", `docs`, `guide.md`)) }\n',
     "c/c.go": "package c\n\nfunc C() int { return 3 }\n",
     "c/c_test.go": 'package c\n\nimport (\n\t"os"\n\t"testing"\n)\n\n'
                    'func TestFixture(t *testing.T) { _, _ = os.ReadFile("../a/testdata/fixture.json") }\n',
@@ -28,7 +27,7 @@ FILES = {
     "cmd/tool/main.go": 'package main\n\nimport "example.test/m/a"\n\nfunc main() { _ = a.A() }\n',
     "e/e.go": "package e\n",
     "e/e_test.go": 'package e\n\nimport (\n\t"os/exec"\n\t"testing"\n)\n\n'
-                   'func TestCLI(t *testing.T) { _ = exec.Command("go", "build", "../cmd/tool") }\n',
+                   'func TestCLI(t *testing.T) { _ = exec.Command("go", "build", `../cmd/tool`) }\n',
     ".github/scripts/s.go": 'package scripts\n\nconst page = "site/page.md"\nconst docs = "../../docs/guide.md"\n',
     "docs/guide.md": "# guide\n",
     "site/page.md": "# site\n",
@@ -73,11 +72,12 @@ class AffectedPackagesTest(unittest.TestCase):
 
     def test_command_consumers_propagate_to_importers(self):
         for name, text in {
-            "helper/helper.go": 'package helper\n\nconst command = "../cmd/tool"\n',
+            "helper/helper.go": 'package helper\n\nimport "path/filepath"\n\nvar command = filepath.Join("..", `cmd`, "tool")\n',
             "consumer/consumer_test.go": 'package consumer\n\nimport _ "example.test/m/helper"\n',
+            "win/win_test.go": 'package win\n\nconst command = `..\\cmd\\tool`\n',
         }.items():
             self.write(name, text)
-        self.assertIn("example.test/m/consumer", self.select("a/a.go")[1])
+        self.assertTrue({"example.test/m/consumer", "example.test/m/win"} <= set(self.select("a/a.go")[1]))
 
     def test_go_readers_and_deleted_go_files(self):
         self.write("c/reader_test.go", 'package c\n\nconst source = "../a/a.go"\n')

@@ -99,7 +99,7 @@
     {
       "file": ".github/scripts/go_ci_test.go",
       "function": "checkOrdinaryOfflineValidation",
-      "complexity": 35
+      "complexity": 33
     },
     {
       "file": ".github/scripts/go_ci_test.go",
@@ -194,7 +194,7 @@
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
       "function": "checkGoCompletenessWiring",
-      "complexity": 16
+      "complexity": 17
     },
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
