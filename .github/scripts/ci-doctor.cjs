@@ -43,6 +43,18 @@ const MAX_PROPOSALS = 8;
 const MAX_DEDUP_ITEMS = 2000;
 const MAX_REGRESSION_ISSUES = 8;
 const EVIDENCE_SCHEMA = 3;
+const PREVENTION_LABEL = 'ci:prevention-check';
+// Trusted suggestions for failure classes that already have a deterministic check.
+const PREVENTION_HINTS = Object.freeze([
+  Object.freeze({
+    pattern: /^complexity\s/,
+    check: 'go run ./.github/scripts/complexity check (the first Lint step)',
+  }),
+  Object.freeze({
+    pattern: /proxy\.golang\.org.*(?:stream error|INTERNAL_ERROR)/,
+    check: 'bounded retry around go mod download in CI and the Dockerfile',
+  }),
+]);
 
 const SOURCE_ROUTES = Object.freeze({
   '.github/workflows/go-ci.yml': {
@@ -470,6 +482,17 @@ function marker(runId, attempt, headSha, fingerprintValue) {
 
 function fingerprint(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 20);
+}
+
+// A failure class masks digits and path-like tokens, so the same failure on
+// another changed line, shard or head is recognized as a recurrence.
+function failureClass(workflowPath, stepName, failureKey) {
+  const mask = value => String(value).replace(/\S*[\\/]\S*/g, '<path>').replace(/\d+/g, 'N');
+  return fingerprint(JSON.stringify({ workflow: workflowPath, step: mask(stepName), failure: mask(failureKey) }));
+}
+
+function classMarker(value) {
+  return `CI-Doctor-Class: \`ci-doctor:v3:class:${value}\``;
 }
 
 function publicationDecision({
@@ -1257,7 +1280,7 @@ async function listComments(github, itemNumber) {
   return comments;
 }
 
-async function listIssueBodies(github) {
+async function listIssues(github) {
   const issues = await paginateBounded(github, github.rest.issues.listForRepo, {
     owner: 'microsoft',
     repo: 'waza',
@@ -1268,7 +1291,11 @@ async function listIssueBodies(github) {
   requireCondition(issues.length <= MAX_DEDUP_ITEMS,
     'issue dedup inventory exceeds the explicit bound');
   return issues.filter(item => !item.pull_request && item.title?.startsWith('[ci-doctor] '))
-    .map(item => String(item.body ?? ''));
+    .map(item => ({
+      number: Number(item.number),
+      body: String(item.body ?? ''),
+      labels: (item.labels ?? []).map(label => typeof label === 'string' ? label : label?.name),
+    }));
 }
 
 async function verifyPullRequestHeadAtWriteBoundary(github, evidence) {
@@ -1428,7 +1455,15 @@ function validateRegressionCandidate(evidence, candidate) {
     changed_line: fingerprint(changedLine.text.trim()),
     occurrence,
   }));
-  return { candidate, job, step, link, failureKey, fingerprint: fingerprintValue };
+  return {
+    candidate,
+    job,
+    step,
+    link,
+    failureKey,
+    fingerprint: fingerprintValue,
+    failureClass: failureClass(evidence.route.path, step.name, failureKey),
+  };
 }
 
 function singleLine(value, maximumLength) {
@@ -1450,13 +1485,29 @@ function titleText(value, maximumLength = 120) {
   return singleLine(value, maximumLength).replace(/[@#<>[\]`]/g, '') || 'unnamed';
 }
 
-function regressionBody(evidence, validated) {
+function preventionSection(validated, occurrences, relatedIssues) {
+  const hint = PREVENTION_HINTS.find(entry => entry.pattern.test(validated.failureKey));
+  return [
+    '## Prevention check',
+    '',
+    `This failure class has recurred (${occurrences} CI Doctor occurrences). The fix PR must add or name ` +
+      'the deterministic lint, test or CI check that fails on this class, and link it here before this issue closes.',
+    '',
+    `- Related occurrences: ${relatedIssues.length ? relatedIssues.map(number => `#${number}`).join(', ') : '(this issue)'}`,
+    `- Required check: ${hint ? codeSpan(hint.check) : '(name the lint, test or check that prevents recurrence)'}`,
+  ];
+}
+
+function regressionBody(evidence, validated, priorIssues = []) {
   const source = evidence.source;
   const { job, step, link, failureKey, fingerprint: fingerprintValue } = validated;
   const diffUrl = `https://github.com/${REPOSITORY}/blob/${source.headSha}/${
     link.path.split('/').map(encodePathSegment).join('/')
   }#L${link.line}`;
   const runMarker = marker(source.runId, source.attempt, source.headSha, fingerprintValue);
+  const prevention = priorIssues.length > 0
+    ? ['', ...preventionSection(validated, priorIssues.length + 1, priorIssues)]
+    : [];
   return {
     marker: runMarker,
     title: `${titleText(evidence.route.name)}: ${titleText(step.name)} regression`,
@@ -1471,12 +1522,26 @@ function regressionBody(evidence, validated) {
       `- Diff: [${codeSpan(`${link.path}#L${link.line}`)}](${diffUrl})`,
       '',
       'The failed step and exact changed line were independently rebound at the trusted output boundary.',
+      ...prevention,
       '',
       `Fingerprint: \`${fingerprintValue}\``,
+      '',
+      classMarker(validated.failureClass),
       '',
       runMarker,
     ].join('\n'),
   };
+}
+
+function preventionCommentBody(evidence, validated, occurrences, relatedIssues) {
+  const source = evidence.source;
+  return [
+    ...preventionSection(validated, occurrences, relatedIssues),
+    '',
+    `Recurred in [run ${source.runId}](${source.runUrl}), attempt ${source.attempt}, head \`${source.headSha}\`.`,
+    '',
+    `CI-Doctor-Key: \`ci-doctor:v3:prevention:${validated.fingerprint}\``,
+  ].join('\n');
 }
 
 function knownFlakeBody(evidence, matches) {
@@ -1627,7 +1692,9 @@ async function finalizeEffects(
       }
     }
     if (candidates.length > 0) {
-      const existingBodies = await listIssueBodies(github);
+      const issues = await listIssues(github);
+      const existingBodies = issues.map(issue => issue.body);
+      const sourceRun = `[run ${evidence.source.runId}](`;
       const seenFingerprints = new Set();
       for (const candidate of candidates) {
         const validated = validateRegressionCandidate(evidence, candidate);
@@ -1636,7 +1703,12 @@ async function finalizeEffects(
         if (seenFingerprints.size > MAX_REGRESSION_ISSUES) {
           throw new Error(`CI Doctor admission rejected: more than ${MAX_REGRESSION_ISSUES} regressions`);
         }
-        const report = regressionBody(evidence, validated);
+        const runMarker = marker(evidence.source.runId, evidence.source.attempt,
+          evidence.source.headSha, validated.fingerprint);
+        // Earlier issues from other source runs with the same class or exact fingerprint are recurrences.
+        const prior = issues.filter(issue => !issue.body.includes(sourceRun) &&
+          (issue.body.includes(classMarker(validated.failureClass)) || issue.body.includes(runMarker)));
+        const report = regressionBody(evidence, validated, prior.map(issue => issue.number));
         const decision = publicationDecision({
           admission: evidence,
           failedJobs: evidence.failed_jobs,
@@ -1645,14 +1717,24 @@ async function finalizeEffects(
           dedupVerified: true,
           existingBodies,
         });
+        const exact = prior.find(issue => issue.body.includes(runMarker));
         if (decision.action === 'issue') {
           approvedItems.push({
             type: 'create_issue',
             repo: REPOSITORY,
             title: report.title,
             body: withWorkflowAttribution(report.body, context),
+            ...(prior.length > 0 ? { labels: [PREVENTION_LABEL] } : {}),
           });
           existingBodies.push(report.body);
+        } else if (decision.action === 'skip' && exact && !exact.labels.includes(PREVENTION_LABEL)) {
+          const related = prior.filter(issue => issue !== exact).map(issue => issue.number);
+          approvedItems.push({
+            type: 'label_prevention',
+            repo: REPOSITORY,
+            item_number: exact.number,
+            body: withWorkflowAttribution(preventionCommentBody(evidence, validated, prior.length + 1, related), context),
+          });
         } else if (decision.action !== 'skip') {
           return summarize({ action: decision.action, reason: decision.reason });
         } else {
@@ -1671,7 +1753,7 @@ async function finalizeEffects(
     writeAgentOutput(approvedItems, outputPath);
     return summarize({
       action: approvedItems.length === 1
-        ? approvedItems[0].type === 'add_comment' ? 'comment' : 'issue'
+        ? { add_comment: 'comment', create_issue: 'issue' }[approvedItems[0].type] ?? 'effects'
         : 'effects',
       reason: 'trusted effects approved after independent source and dedup validation',
       approvedItems,
@@ -1710,13 +1792,35 @@ async function executeApprovedEffects(github, decision, suppliedItems, { beforeW
       });
       continue;
     }
+    if (item.type === 'label_prevention') {
+      requireCondition(Number.isSafeInteger(Number(item.item_number)) && Number(item.item_number) > 0,
+        'trusted prevention target is invalid');
+      await beforeWrite(item);
+      await github.rest.issues.addLabels({
+        owner: 'microsoft',
+        repo: 'waza',
+        issue_number: Number(item.item_number),
+        labels: [PREVENTION_LABEL],
+      });
+      await github.rest.issues.createComment({
+        owner: 'microsoft',
+        repo: 'waza',
+        issue_number: Number(item.item_number),
+        body: item.body,
+      });
+      continue;
+    }
     requireCondition(item.type === 'create_issue', 'trusted output effect type is invalid');
+    requireCondition(item.labels === undefined ||
+        JSON.stringify(item.labels) === JSON.stringify([PREVENTION_LABEL]),
+    'trusted issue labels are invalid');
     await beforeWrite(item);
     await github.rest.issues.create({
       owner: 'microsoft',
       repo: 'waza',
       title: `[ci-doctor] ${item.title}`,
       body: item.body,
+      ...(item.labels ? { labels: [PREVENTION_LABEL] } : {}),
     });
   }
   return decision;
@@ -1773,6 +1877,7 @@ module.exports = {
   MAX_REGRESSION_ISSUES,
   KNOWN_FLAKE_ISSUE,
   KNOWN_FLAKE_RULES,
+  PREVENTION_LABEL,
   REPOSITORY,
   SOURCE_ROUTES,
   SUMMARY_ONLY_MARKERS,
@@ -1781,6 +1886,7 @@ module.exports = {
   classifyKnownFlakes,
   classifyKnownFlakesFromReferences,
   extractLogEvidence,
+  failureClass,
   executeApprovedEffects,
   finalizeEffects,
   fingerprint,
@@ -1799,7 +1905,7 @@ module.exports = {
   runnerOS,
   selectEvidenceLines,
   stepLogLineRange,
-  listIssueBodies,
+  listIssues,
   sourceId,
   validateRegressionCandidate,
   verifiedCurrentHeadRaceAssociation,

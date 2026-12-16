@@ -14,12 +14,14 @@ const {
   MAX_LOG_BYTES_PER_JOB,
   MAX_PROPOSALS,
   MAX_REGRESSION_ISSUES,
+  PREVENTION_LABEL,
   SOURCE_ROUTES,
   admitSourceRun,
   applyEffects,
   classifyKnownFlakes,
   executeApprovedEffects,
   extractLogEvidence,
+  failureClass,
   finalizeEffects,
   fingerprint,
   hasInfrastructureEvidence,
@@ -32,7 +34,7 @@ const {
   resolveSourceRequest,
   validateRegressionCandidate,
   stepLogLineRange,
-  listIssueBodies,
+  listIssues,
   verifiedCurrentHeadRaceAssociation,
   encodePathSegment,
   knownFlakesComplete,
@@ -1327,6 +1329,125 @@ test('trusted output boundary publishes a bounded set of distinct fingerprints a
   assert(MAX_PROPOSALS < 10);
 });
 
+test('recurring failure classes require a prevention check and label each recurrence once', async t => {
+  const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-finalize-prevention-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const failureKey = 'complexity internal/value.go:Fn: recorded 20, measured 18';
+  const patch = '@@ -1,1 +1,2 @@\n old\n+new';
+  const evidence = admittedEvidence({
+    failed_jobs: [{
+      id: 501,
+      name: 'Lint',
+      labels: ['ubuntu-latest'],
+      conclusion: 'failure',
+      failed_steps: [{ number: 3, name: 'Run lint', conclusion: 'failure', log_lines: { first: 1, last: 1 } }],
+      log: `[1] ${failureKey}`,
+    }],
+    diff_files: [{ path: 'internal/value.go', status: 'modified', patch, added_lines: patchAddedLines(patch) }],
+  });
+  const fixture = writeFinalizerFixture(directory, evidence, {
+    items: [{
+      type: 'ci_doctor_effect',
+      proposal: JSON.stringify({
+        schema: 1,
+        kind: 'waza.ci-doctor-diagnostic-candidate',
+        classification: 'novel-regression',
+        source: {
+          run_id: evidence.source.runId,
+          run_attempt: evidence.source.attempt,
+          head_sha: evidence.source.headSha,
+          workflow_path: evidence.route.path,
+        },
+        job_id: 501,
+        step_number: 3,
+        step: 'Run lint',
+        failure_key: failureKey,
+        diff: { path: 'internal/value.go', line: 2 },
+      }),
+    }],
+  });
+  let issues = [];
+  const github = {
+    paginate: async () => issues.map(issue => ({ title: '[ci-doctor] Earlier regression', labels: [], ...issue })),
+    rest: { issues: { listForRepo: async () => { throw new Error('paginate should own listing'); } } },
+  };
+  const finalize = async () => {
+    const result = await finalizeEffects(github, automaticContext, null, { ...fixture, workflowSha });
+    return { result, output: readFinalizerOutput(fixture.outputPath) };
+  };
+
+  const first = await finalize();
+  assert.equal(first.result.action, 'issue');
+  assert.equal(first.output[0].labels, undefined);
+  assert.doesNotMatch(first.output[0].body, /## Prevention check/);
+  const classLine = first.output[0].body.match(/^CI-Doctor-Class: `ci-doctor:v3:class:[0-9a-f]{20}`$/m)?.[0];
+  const keyLine = first.output[0].body.match(/^CI-Doctor-Key: `ci-doctor:v3:regression:[0-9a-f]{20}`$/m)?.[0];
+  assert(classLine && keyLine, 'new issues carry durable class and fingerprint markers');
+  const otherRun = '- Source: [run 1](https://github.com/microsoft/waza/actions/runs/1)';
+
+  issues = [{ number: 77, body: `${otherRun}\n\n${classLine}` }];
+  const classRecurrence = await finalize();
+  assert.equal(classRecurrence.result.action, 'issue');
+  assert.deepEqual(classRecurrence.output[0].labels, [PREVENTION_LABEL]);
+  assert.match(classRecurrence.output[0].body, /## Prevention check\n\nThis failure class has recurred \(2 CI Doctor occurrences\)/);
+  assert.match(classRecurrence.output[0].body, /- Related occurrences: #77\n- Required check: `go run \.\/\.github\/scripts\/complexity check/);
+
+  issues = [{ number: 88, body: `${otherRun}\n\n${keyLine}` }];
+  const exactRecurrence = await finalize();
+  assert.equal(exactRecurrence.result.action, 'effects');
+  assert.equal(exactRecurrence.output.length, 1);
+  assert.equal(exactRecurrence.output[0].type, 'label_prevention');
+  assert.equal(exactRecurrence.output[0].item_number, 88);
+  assert.match(exactRecurrence.output[0].body, /^## Prevention check\n/);
+  assert.match(exactRecurrence.output[0].body, /Recurred in \[run 49169003316\]/);
+  assert.match(exactRecurrence.output[0].body, /CI-Doctor-Key: `ci-doctor:v3:prevention:[0-9a-f]{20}`/);
+
+  for (const replay of [
+    { number: 88, body: `${otherRun}\n\n${keyLine}`, labels: [{ name: PREVENTION_LABEL }] },
+    { number: 89, body: `- Source: [run ${evidence.source.runId}](x)\n\n${keyLine}` },
+  ]) {
+    issues = [replay];
+    const skipped = await finalize();
+    assert.equal(skipped.result.action, 'skip', `issue #${replay.number} must not be labeled again`);
+    assert.deepEqual(skipped.output, []);
+  }
+
+  assert.equal(failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 failed 3 times'),
+    failureClass(workflowPath, 'Shard 2', 'other/b.go:12 failed 4 times'));
+  assert.notEqual(failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 failed 3 times'),
+    failureClass(workflowPath, 'Shard 1', 'pkg/a.go:9 passed 3 times'));
+});
+
+test('trusted executor labels only with the fixed prevention label', async () => {
+  const calls = [];
+  const github = {
+    rest: {
+      issues: {
+        addLabels: async request => calls.push(['label', request]),
+        createComment: async request => calls.push(['comment', request]),
+        create: async request => calls.push(['issue', request]),
+      },
+    },
+  };
+  const prevention = { type: 'label_prevention', repo: repository, item_number: 88, body: 'verified' };
+  const labeled = { type: 'create_issue', repo: repository, title: 'Recurring', body: 'verified', labels: [PREVENTION_LABEL] };
+  await executeApprovedEffects(github, { approvedItems: [prevention, labeled] }, [prevention, labeled]);
+  assert.deepEqual(calls.map(([kind, request]) => [kind, request.issue_number, request.labels]), [
+    ['label', 88, [PREVENTION_LABEL]],
+    ['comment', 88, undefined],
+    ['issue', undefined, [PREVENTION_LABEL]],
+  ]);
+  for (const invalid of [
+    { ...labeled, labels: ['go:yes'] },
+    { ...labeled, labels: [PREVENTION_LABEL, 'go:yes'] },
+    { ...prevention, item_number: 0 },
+  ]) {
+    await assert.rejects(() => executeApprovedEffects(github, { approvedItems: [invalid] }, invalid),
+      /labels are invalid|prevention target is invalid/);
+  }
+  assert.equal(calls.length, 3);
+});
+
 test('compiler-emitted custom safe-output path reruns validation before performing one real API effect in the mock', async t => {
   const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-apply-effects-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -1530,7 +1651,7 @@ test('review regressions: diff, flake, fingerprint, infrastructure and admission
   assert.equal(classifyKnownFlakes([{ ...flakeOnlyInSetup,
     failed_steps: [{ ...flakeOnlyInSetup.failed_steps[0], log_lines: { first: 1, last: 4 } }] }], references).length, 1);
   let issueQuery;
-  await listIssueBodies({
+  await listIssues({
     paginate: async (_method, query) => { issueQuery = query; return []; },
     rest: { issues: { listForRepo: async () => [] } },
   });
@@ -1976,9 +2097,9 @@ const evidenceFieldNames = value => {
 
 const PROMPT_NON_EVIDENCE_IDENTIFIERS = new Set([
   '.env', '.items', 'applyEffects', 'ci_doctor_effect', 'github.event_name', 'github.workflow_sha',
-  'issues.create', 'issues.createComment', 'jq', 'main', 'max', 'proposal', 'queue', 'workflow_run',
+  'issues.addLabels', 'issues.create', 'issues.createComment', 'jq', 'main', 'max', 'proposal', 'queue', 'workflow_run',
 ]);
-const PROMPT_NON_EVIDENCE_SPANS = new Set(['Admit and bound source evidence']);
+const PROMPT_NON_EVIDENCE_SPANS = new Set(['Admit and bound source evidence', PREVENTION_LABEL, '## Prevention check']);
 const JQ_LITERALS = new Set(['true', 'false', 'null']);
 const PROMPT_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 const PATH_REFERENCE = /(?<![\w./-])\.?[A-Za-z_]\w*(?:\[\]\??)?(?:\.[A-Za-z_]\w*(?:\[\]\??)?)*(?![\w/-])/g;
