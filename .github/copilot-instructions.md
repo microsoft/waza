@@ -15,6 +15,8 @@ the 400-line default PR size, and [Releasing](../AGENTS.md#releasing) plus
 Lint configuration verification uses the exact-version-gated binary's embedded
 schema. Upgrade the workflow version and `.github/scripts/lint.sh` version check
 together; there is no separate schema pin.
+Every repeated CI or review failure gets a lint, test or check linked from its
+fix PR; see [Repeated failures become checks](../AGENTS.md#repeated-failures-become-checks).
 
 ## Squad-specific Instructions
 
