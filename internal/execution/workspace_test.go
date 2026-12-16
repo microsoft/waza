@@ -153,6 +153,19 @@ func TestSetupWorkspaceResources_RejectsSiblingPrefixEscape(t *testing.T) {
 	assert.FileExists(t, filepath.Join(workspace, "f.txt"))
 }
 
+func TestResolveResourcePathRequiresExactWorkspaceSpelling(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("filepath.Rel folds case on Windows")
+	}
+	const workspace = `C:\ws`
+	target, err := resolveResourcePath(workspace, `..\ws\f.txt`)
+	require.NoError(t, err)
+	assert.Equal(t, `C:\ws\f.txt`, target)
+
+	_, err = resolveResourcePath(workspace, `..\WS\f.txt`)
+	require.ErrorContains(t, err, "escapes workspace")
+}
+
 func TestPathWithinWorkspace(t *testing.T) {
 	sep := string(os.PathSeparator)
 	root := sep

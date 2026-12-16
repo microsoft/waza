@@ -89,7 +89,8 @@ func pathWithinWorkspace(baseWorkspace, target string) bool {
 	if err != nil || filepath.IsAbs(rel) {
 		return false
 	}
-	return !climbsParent(rel)
+	// Rel folds case on Windows, but workspace directories can be case-sensitive.
+	return !climbsParent(rel) && filepath.Join(baseWorkspace, rel) == target
 }
 
 // climbsParent reports whether a cleaned relative path starts with "..".
