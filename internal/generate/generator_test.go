@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,6 +77,16 @@ func TestParseSkillMD_EmptyFile(t *testing.T) {
 	_, err := ParseSkillMD(path)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "empty")
+}
+
+func TestParseSkillMD_OversizedFirstLineIsReadError(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "SKILL.md")
+	require.NoError(t, os.WriteFile(path, make([]byte, 1024*1024+1), 0644))
+
+	_, err := ParseSkillMD(path)
+	require.ErrorIs(t, err, bufio.ErrTooLong)
+	assert.NotContains(t, err.Error(), "empty")
 }
 
 func TestParseSkillMD_FileNotFound(t *testing.T) {
