@@ -1024,15 +1024,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		modelEventsActive = false
 		eventsMu.Unlock()
 	}()
-	// Events replayed from session creation or resumption precede the turn,
-	// so only events after dispatch disarm the first-event watchdog.
-	var turnDispatched atomic.Bool
-	turnFirstEvent := make(chan struct{})
-	var turnFirstEventOnce sync.Once
+	turnStart := &turnStartSignal{started: make(chan struct{})}
 	collectEvent := func(event copilot.SessionEvent) {
-		if turnDispatched.Load() {
-			turnFirstEventOnce.Do(func() { close(turnFirstEvent) })
-		}
+		turnStart.observe(event)
 		if activity != nil {
 			switch event.Type() {
 			case copilot.SessionEventTypeAssistantTurnStart:
@@ -1160,7 +1154,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 
 		go func() {
 			select {
-			case <-turnFirstEvent:
+			case <-turnStart.started:
 				stopFirstEventWatchdog()
 			case <-sendCtx.Done():
 				stopFirstEventWatchdog()
@@ -1173,7 +1167,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	userInputCtx, cancelUserInput := context.WithCancel(sendCtx)
 	releaseUserInput := req.UserInput.BindTurn(userInputCtx)
 	var retireClient bool
-	turnDispatched.Store(true)
+	turnStart.dispatched.Store(true)
 	NotifyActorDispatch(ctx)
 	sendAndWaitEvent, sessionAbandoned, retireClient, err := sendAndWaitBounded(sendCtx, session, copilot.MessageOptions{
 		Prompt: req.Message,

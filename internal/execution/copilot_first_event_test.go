@@ -41,9 +41,11 @@ func TestSessionEventsCollector_FirstEvent_ClosesOnFirstEvent(t *testing.T) {
 	}
 }
 
-// A session that launches but never produces a first event is a session-start
-// hang. The first-event watchdog must abort it WELL before the (necessarily
-// large) overall turn deadline and surface a distinct, actionable error.
+// A session that launches but never produces a first turn event is a
+// session-start hang. The first-event watchdog must abort it WELL before the
+// (necessarily large) overall turn deadline and surface a distinct, actionable
+// error. Creation lifecycle events, replayed or queued past dispatch, must not
+// disarm it.
 func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	clientMock := newClientMock(ctrl)
@@ -51,7 +53,13 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 
 	sourceDir := t.TempDir()
 
-	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(sessionMock, nil)
+	var option copilot.SessionEventHandler
+	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, cfg *copilot.CreateSessionOptions) (CopilotSession, error) {
+			option = cfg.Events.OnEvent
+			option(copilot.SessionEvent{Data: &copilot.SessionStartData{}})
+			return sessionMock, nil
+		})
 	clientMock.EXPECT().DeleteSession(gomock.Any(), gomock.Any()).AnyTimes()
 	sessionMock.EXPECT().SessionID().Return("session-first-event").AnyTimes()
 	sessionMock.EXPECT().Disconnect().AnyTimes()
@@ -61,6 +69,7 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 	// (which the first-event watchdog must do) and returns that error.
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
+			option(copilot.SessionEvent{Data: &copilot.SessionResumeData{}})
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},
