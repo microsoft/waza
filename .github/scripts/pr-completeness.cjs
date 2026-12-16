@@ -28,11 +28,11 @@ const contracts = {
       'linux-fast-gate': ['requirements', 'checkout'],
       'windows-fast-gate': ['requirements', 'checkout'],
     },
-    // The fast tier runs on pull requests only while the merge queue is
-    // active; the queue's merge_group run must then pass the full tier.
+    // The fast tier runs on unlabeled pull requests and reports suffixed check
+    // names; only a full-tier run can satisfy the required contexts.
     tiers: {
       fast: {
-        needs: ['lint', 'build-and-test', 'build-and-test-windows', 'affected-tests', 'linux-fast-gate', 'windows-fast-gate'],
+        needs: ['lint', 'build-and-test', 'build-and-test-windows', 'affected-tests', 'fast-gate'],
         units: ['lint', 'linux', 'windows', 'affected-linux', 'affected-windows', 'linux-fast-gate', 'windows-fast-gate'],
       },
       full: {

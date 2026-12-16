@@ -54,6 +54,180 @@ func TestSetupWorkspaceResources_RejectsPathTraversal(t *testing.T) {
 	assert.Contains(t, err.Error(), "escapes workspace")
 }
 
+// filesystemRoot returns the root that contains dir: the volume root on
+// Windows and "/" elsewhere.
+func filesystemRoot(t *testing.T, dir string) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return string(os.PathSeparator)
+	}
+	volume := filepath.VolumeName(dir)
+	require.NotEmpty(t, volume, "temporary directory %q has no volume name", dir)
+	return volume + string(os.PathSeparator)
+}
+
+func TestSetupWorkspaceResources_AcceptsFilesystemRootWorkspace(t *testing.T) {
+	owned := t.TempDir()
+	root := filesystemRoot(t, owned)
+	target := filepath.Join(owned, "nested", "staged.txt")
+	relPath, err := filepath.Rel(root, target)
+	require.NoError(t, err)
+	require.False(t, filepath.IsAbs(relPath))
+	require.Equal(t, target, filepath.Join(root, relPath), "relative path must resolve inside test-owned storage")
+	require.Equal(t, root, filepath.Clean(root), "workspace must be a root whose clean form keeps its separator")
+
+	err = setupWorkspaceResources(root, []ResourceFile{{Path: relPath, Content: []byte("root")}})
+	require.NoError(t, err)
+
+	content, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "root", string(content))
+}
+
+func TestSetupWorkspaceResources_RootWorkspaceRejectsEscapes(t *testing.T) {
+	owned := t.TempDir()
+	root := filesystemRoot(t, owned)
+	relOwned, err := filepath.Rel(root, filepath.Join(owned, "outside.txt"))
+	require.NoError(t, err)
+	sep := string(os.PathSeparator)
+	// If traversal were accepted, Join would collapse each input back into
+	// test-owned storage rather than writing at the filesystem root.
+	inputs := []string{".." + sep + relOwned, "a" + sep + ".." + sep + ".." + sep + relOwned}
+	if runtime.GOOS == "windows" {
+		inputs = append(inputs, sep+".."+sep+relOwned, sep+relOwned)
+	}
+	for _, path := range inputs {
+		err := setupWorkspaceResources(root, []ResourceFile{{Path: path, Content: []byte("x")}})
+		require.Error(t, err, path)
+		assert.Contains(t, err.Error(), "escapes workspace", path)
+	}
+	assert.NoFileExists(t, filepath.Join(owned, "outside.txt"))
+}
+
+func TestResolveResourcePath_UNCShareRoot(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("UNC share roots exist only on Windows")
+	}
+	// Validation is pure, so the share is never contacted even if detection regresses.
+	const share = `\\waza-test.invalid\share`
+	for _, root := range []string{share, share + `\`} {
+		cleanRoot := filepath.Clean(root)
+		dest, err := resolveResourcePath(cleanRoot, `nested\f.txt`)
+		require.NoError(t, err, root)
+		assert.Equal(t, share+`\nested\f.txt`, dest, root)
+
+		_, err = resolveResourcePath(cleanRoot, `\..\nested\f.txt`)
+		require.Error(t, err, root)
+		assert.Contains(t, err.Error(), "escapes workspace", root)
+	}
+}
+
+func TestSetupWorkspaceResources_NonRootWorkspaceKeepsRootedPaths(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("rooted relative paths exist only on Windows")
+	}
+	workspace := t.TempDir()
+	require.NoError(t, setupWorkspaceResources(workspace, []ResourceFile{{Path: `\..\nested\f.txt`, Content: []byte("x")}}))
+	assert.FileExists(t, filepath.Join(workspace, "nested", "f.txt"))
+}
+
+func TestSetupWorkspaceResources_RejectsVolumeQualifiedPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("volume-qualified relative paths exist only on Windows")
+	}
+	workspace := t.TempDir()
+	err := setupWorkspaceResources(workspace, []ResourceFile{{Path: "D:fixture.txt", Content: []byte("x")}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must be relative")
+	entries, err := os.ReadDir(workspace)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+func TestResolveResourcePath_RejectsNormalizedVolumeQualifiedPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("volume-qualified relative paths exist only on Windows")
+	}
+	for _, root := range []string{`C:\`, `C:\ws`} {
+		for _, path := range []string{`.\D:fixture.txt`, `nested\..\D:fixture.txt`} {
+			// Check the lexical resolver so no resource can be written on failure.
+			_, err := resolveResourcePath(root, path)
+			assert.ErrorContains(t, err, "must be relative", "workspace %q, resource %q", root, path)
+		}
+	}
+}
+
+func TestSetupWorkspaceResources_RejectsSiblingPrefixEscape(t *testing.T) {
+	parent := t.TempDir()
+	workspace := filepath.Join(parent, "ws")
+	require.NoError(t, os.Mkdir(workspace, 0o755))
+
+	err := setupWorkspaceResources(workspace, []ResourceFile{{Path: filepath.Join("..", "ws2", "f.txt"), Content: []byte("x")}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "escapes workspace")
+	assert.NoFileExists(t, filepath.Join(parent, "ws2", "f.txt"))
+
+	// Re-entering the workspace through its parent stays valid, as before.
+	require.NoError(t, setupWorkspaceResources(workspace, []ResourceFile{{Path: filepath.Join("..", "ws", "f.txt"), Content: []byte("x")}}))
+	assert.FileExists(t, filepath.Join(workspace, "f.txt"))
+}
+
+func TestResolveResourcePathRequiresExactWorkspaceSpelling(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("filepath.Rel folds case on Windows")
+	}
+	const workspace = `C:\ws`
+	target, err := resolveResourcePath(workspace, `..\ws\f.txt`)
+	require.NoError(t, err)
+	assert.Equal(t, `C:\ws\f.txt`, target)
+
+	_, err = resolveResourcePath(workspace, `..\WS\f.txt`)
+	require.ErrorContains(t, err, "escapes workspace")
+}
+
+func TestPathWithinWorkspace(t *testing.T) {
+	sep := string(os.PathSeparator)
+	root := sep
+	base := filepath.Join(sep, "ws")
+	if runtime.GOOS == "windows" {
+		root = `C:\`
+		base = `C:\ws`
+	}
+	cases := []struct {
+		name   string
+		base   string
+		target string
+		want   bool
+	}{
+		{"child of root", root, filepath.Join(root, "tmp", "f.txt"), true},
+		{"root itself", root, root, true},
+		{"child of non-root", base, filepath.Join(base, "f.txt"), true},
+		{"dot-dot prefixed name", base, filepath.Join(base, "..f.txt"), true},
+		{"parent of non-root", base, root, false},
+		{"sibling prefix", base, base + "2" + sep + "f.txt", false},
+		{"unset workspace", ".", "f.txt", false},
+		{"unset workspace itself", ".", ".", true},
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases, struct {
+			name   string
+			base   string
+			target string
+			want   bool
+		}{"cross volume", root, `D:\f.txt`, false}, struct {
+			name   string
+			base   string
+			target string
+			want   bool
+		}{"drive current directory", `C:`, `C:f.txt`, false})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, pathWithinWorkspace(filepath.Clean(tc.base), filepath.Clean(tc.target)))
+		})
+	}
+}
+
 func TestSetupWorkspaceResources_EmptyWorkspace(t *testing.T) {
 	err := setupWorkspaceResources("", []ResourceFile{{Path: "file.txt", Content: []byte("x")}})
 	require.Error(t, err)

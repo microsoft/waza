@@ -91,6 +91,74 @@ actual workflow sources. Shard and lint failure-handling checks use
 `bash .github/scripts/go_remaining_shard_test.sh`, and
 `bash .github/scripts/lint_test.sh`.
 
+### Fast PR tier and the full suite at merge-lane admission
+
+While the native merge queue is on hold, PR pushes without `ci:full-suite` use
+the interim fast tier; merge-lane admission selects the full sharded suite for
+the merging head. The `WAZA_MERGE_QUEUE_ACTIVE` rollout gate in #1339 applies to the future
+native queue, not this label-based path. PRs already labeled `ci:full-suite`,
+pushes and dispatches also run the full suite. Required contexts, strict
+up-to-date status checks and review requirements are unchanged: a PR can merge
+only after its exact merging head has a green full-suite run.
+
+```mermaid
+flowchart LR
+  PR[PR head pushed] --> Fast[Fast tier: Lint, builds, affected tests]
+  Fast --> Review[Approval and resolved threads]
+  Review --> Admit[Lane admission: add ci:full-suite label]
+  Admit --> Refresh[Lane refresh push]
+  Refresh --> Full[Full sharded suite on the merging head]
+  Full -->|required checks pass| Main[Merge to main]
+```
+
+The tier is chosen from the event payload and recorded in the source-bound plan:
+
+| Event | Tier | Runs |
+|---|---|---|
+| `pull_request` without the `ci:full-suite` label | fast | `Lint`, Linux/Windows build and support checks, affected-package tests on both platforms, and the selected non-Go families |
+| `pull_request` with `ci:full-suite` | full | `Lint`, Linux/Windows build and support checks, the native, remaining and Windows shards with exhaustive selection and coverage verification, and the selected non-Go families (affected-package tests do not run) |
+| push, dispatch | full | `Lint`, both builds, and the native, remaining and Windows shards with coverage verification; Go CI's plan-selected family callers and completeness receipts are pull-request only |
+
+Only the full tier reports the required names `ubuntu-latest`,
+`windows-latest` and `completeness / PR completeness`. Fast-tier results use
+distinct names: `ubuntu-latest (fast)`, `windows-latest (fast)` and
+`completeness / PR completeness (fast)`, and the skipped full gates report as
+`... (full suite at merge-lane admission)`. Because a skipped job counts as a
+passing check and the newest run of a name wins, no fast or skipped job ever
+uses a required platform or completeness name, so a fast-tier head shows those
+contexts as expected and cannot merge. `Lint` is identical in both tiers. Metadata-only
+carry-forward re-reports the suffixed names for a fast-tier source, and
+completeness admission rejects a receipt from the other tier.
+
+The label is read from the event payload, and `labeled` is not a trigger.
+Lane admission therefore adds `ci:full-suite` first and then makes the one
+lane refresh push, and the coordinator verifies the plan's tier and exact head
+SHA rather than the live label. Removing the label returns later pushes to the
+fast tier; already reported full-suite results stay on their head.
+
+`.github/scripts/go_affected_packages.py` selects the affected packages
+conservatively: changed Go packages and their reverse test dependencies; for
+non-Go inputs, the owning or embedding package plus every package whose
+sources name the file or a directory on its path; tests that build or run a
+command (for example `go build ./cmd/waza`), which depend on that command's
+whole closure; and every package (`./...`) for `go.mod`, `go.sum`, `go.work`,
+`go.work.sum`, `Makefile`, `.gitattributes`, `.golangci.yml` or `.golangci.yaml`,
+paths under `.github/workflows/`, `.github/scripts/go_*`,
+`.github/scripts/complexity/` or `vendor/`, unresolved Go ownership, or a
+`go list` error. Other `.github/` paths do not widen selection because Lint
+runs those tests in every tier. Unreferenced paths can select no packages;
+lint and both builds still gate them. An under-selection cannot merge untested code:
+it surfaces as a failure in the admitted head's full run.
+
+Both tiers accept forward lag between the payload base and the base GitHub
+merged, and a retarget must test its new base exactly. The fast tier also
+tolerates a live base that advanced past the tested merge, both in admission
+and in metadata-only carry-forward. Full-tier admission requires the live base
+to be the payload base or the tested base, and full-tier carry-forward requires
+the edit event's live base to equal the recorded payload base. This is harmless
+because fast names never satisfy required contexts. Source binding of the tested merge commit still
+applies to both tiers.
+
 ### Dependency updates (Dependabot)
 
 Dependabot opens one native Monday `waza-dependencies` multi-ecosystem rollup
@@ -605,13 +673,13 @@ Compile these sources with
 `gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`
 using gh-aw v1.4.8, and keep both new generated locks with their sources.
 
-## Proposed PR completeness gate
+## PR completeness gate
 
 Issue #900 adds an **additive gate, not a replacement for native Go checks**.
-`go-ci.yml` now publishes a `completeness / PR completeness` check on ordinary
-pull requests. It is **not yet a required context**: do not require
-`PR completeness` in a ruleset until the migration below is reviewed and its
-actual workflow executions are verified.
+`go-ci.yml` publishes a `completeness / PR completeness` check on full-tier
+pull requests, and the `main` ruleset now requires it. Fast-tier runs report
+`completeness / PR completeness (fast)` instead; see
+[Fast PR tier and the full suite at merge-lane admission](#fast-pr-tier-and-the-full-suite-at-merge-lane-admission).
 
 ### Reusable plan/admission boundary
 
@@ -667,13 +735,14 @@ caller cannot cancel or be cancelled by a standalone run.
 
 On `pull_request` events `go-ci.yml` runs `pr-scope` (the plan workflow), then:
 
-- Every native Go job (`Lint`, Linux, Windows support, the nine native shards,
-  the four remaining and four Windows shards, and the `linux-gate` and
-  `windows-gate` jobs that report the required `ubuntu-latest` and
-  `windows-latest` checks) records its tested checkout and captures a `go` receipt
-  for its contract unit in an `always()` final step. Each job regenerates the
-  deterministic plan locally, so the required native jobs keep their existing
-  needs and run on every validation event; `go-native-shards.yml` captures receipts only
+- Every native Go job that runs in the selected tier records its tested
+  checkout and captures a `go` receipt for its contract unit in an `always()`
+  final step. In the full tier these are `Lint`, Linux, Windows support, the
+  nine native shards, the four remaining and four Windows shards, and the
+  `linux-gate` and `windows-gate` jobs that report the required `ubuntu-latest`
+  and `windows-latest` checks. The fast tier replaces the shards with
+  affected-package tests and reports suffixed gate names. Each job regenerates
+  the deterministic plan locally; `go-native-shards.yml` captures receipts only
   when its caller passes `pr_completeness: true`.
 - The `dashboard`, `documentation`, `assurance`, `container`, `tools` and
   `runtime` jobs call the auxiliary reusable workflows with the plan artifact
@@ -725,7 +794,7 @@ full-diff review:
 
 | Validation | Changed inputs |
 |---|---|
-| Go, lint, native Linux shards and Windows | Every ordinary PR, preserving the existing native gates. |
+| Go, lint, native Linux shards and Windows | Every ordinary PR: affected-package tests in the fast tier, and the native shards in the full tier. |
 | Dashboard Chromium | Dashboard files, backend `cmd/`, `internal/`, schemas, root Go inputs, module versions, runner examples, and `.github/scripts/ci-evidence*` collectors. |
 | Site Chromium | Site/docs, documented metadata, schemas, model/embedded-runtime inputs and frozen-reader fixtures; `Makefile`, web Playwright config, `package.json`, lockfile and screenshot specs read by documentation checks; registered serve flags in `cmd/waza/cmd_serve.go`; exact checked web/compatibility/interop and linked repository files; and `examples/` directory-existence dependencies. |
 | Offline documentation examples | Site/docs/examples, backend/schema/module inputs, dashboard inputs, `Makefile`, and `examples/runner/unit.json` consumed by the production-CLI release example. |
@@ -871,6 +940,9 @@ replace genuine retarget-event execution before adoption.
 
 ### Administrator migration plan
 
+The `main` ruleset has adopted `completeness / PR completeness`. These steps
+record that admission and apply again to any later change to the requirement.
+
 1. Review the final source and applicability matrix, including the admitted
    Docker measurement interface and CI capture changes. Preserve `Lint`,
    `ubuntu-latest`, `windows-latest`, `license/cla`, native nine-profile coverage
@@ -885,10 +957,10 @@ replace genuine retarget-event execution before adoption.
    the production caller and actual workflow-source mutation controls. Confirm
    each prevents ordinary completeness success.
 4. Re-read active branch rules and obtain explicit administrator authorization
-   for an additive `PR completeness` requirement from the verified GitHub Actions
+   before changing the `PR completeness` requirement or its GitHub Actions
    source. Do not rename/remove legacy requirements or self-approve the change.
    This implementation does not write repository protection settings.
-5. After authorized adoption, recheck current heads and stacked-base behavior.
+5. After any authorized change, recheck current heads and stacked-base behavior.
    Missing or pending checks block admission; do not treat a fallback, bypass or
    manually dispatched cohort as passing ordinary validation.
 
