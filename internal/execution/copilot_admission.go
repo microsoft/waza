@@ -1,0 +1,180 @@
+package execution
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+)
+
+const requestShutdownGrace = 30 * time.Second
+
+var errEngineShuttingDown = errors.New("copilot engine is shutting down")
+
+func (e *CopilotEngine) validateActorRequest(ctx context.Context, client CopilotClient, modelID, effort string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return validateReasoningEffort(ctx, client, modelID, effort, e.provider.enabled())
+}
+
+// admitRequest counts a request and registers its cancellation under the
+// admission lock, so shutdown closes admission and cancels it in one step.
+func (e *CopilotEngine) admitRequest(ctx context.Context) (context.Context, func(), error) {
+	requestCtx, cancel := context.WithCancelCause(ctx)
+	e.workspacesMu.Lock()
+	defer e.workspacesMu.Unlock()
+	if e.shuttingDown {
+		cancel(errEngineShuttingDown)
+		return nil, nil, errEngineShuttingDown
+	}
+	if e.requestCancels == nil {
+		e.requestCancels = make(map[*actorRequestContext]context.CancelCauseFunc)
+	}
+	admitted := &actorRequestContext{requestCtx, ctx}
+	e.requestCancels[admitted] = cancel
+	return admitted, func() { cancel(nil); e.releaseRequest(admitted) }, nil
+}
+
+func (e *CopilotEngine) releaseRequest(admitted *actorRequestContext) {
+	e.workspacesMu.Lock()
+	delete(e.requestCancels, admitted)
+	if len(e.requestCancels) == 0 && e.requestsDrained != nil {
+		close(e.requestsDrained)
+		e.requestsDrained = nil
+	}
+	e.workspacesMu.Unlock()
+}
+
+type actorRequestContext struct {
+	context.Context
+	parent context.Context
+}
+
+func (c *actorRequestContext) Err() error {
+	// Budget observers can cancel custom parent contexts synchronously.
+	if c.parent.Err() != nil {
+		<-c.Done()
+	}
+	return c.Context.Err()
+}
+
+// drainRequests returns teardown's context, or hands teardown to a late worker.
+func (e *CopilotEngine) drainRequests(ctx context.Context) (context.Context, func(), error) {
+	e.workspacesMu.Lock()
+	e.shuttingDown = true
+	for _, cancel := range e.requestCancels {
+		cancel(errEngineShuttingDown)
+	}
+	var drained chan struct{}
+	if len(e.requestCancels) != 0 {
+		drained = make(chan struct{})
+		e.requestsDrained = drained
+	}
+	e.workspacesMu.Unlock()
+
+	e.cancelPendingStartup()
+	if drained == nil {
+		return teardownContext(ctx)
+	}
+	waitCtx, stopWaiting := context.WithTimeout(ctx, requestShutdownGrace)
+	defer stopWaiting()
+	select {
+	case <-drained:
+	case <-waitCtx.Done():
+		select {
+		case <-drained:
+		default:
+			go e.lateTeardown(drained)
+			return nil, nil, fmt.Errorf("copilot shutdown cleanup deferred until admitted requests finish: %w", waitCtx.Err())
+		}
+	}
+	return teardownContext(ctx)
+}
+
+// teardownContext gives teardown its own bounded context when the caller's has
+// already ended, so client Stop and local cleanup still run.
+func teardownContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	if ctx.Err() == nil {
+		return ctx, func() {}, nil
+	}
+	fresh, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestShutdownGrace)
+	return fresh, cancel, nil
+}
+
+// lateTeardown force-stops the client, bounded, before cleaning up once the
+// remaining requests release.
+func (e *CopilotEngine) lateTeardown(drained <-chan struct{}) {
+	forced := make(chan struct{})
+	go func() { defer close(forced); e.ForceStop() }()
+	select {
+	case <-forced:
+	case <-time.After(sendCancellationGrace):
+	}
+	<-drained
+	ctx, cancel := context.WithTimeout(context.Background(), requestShutdownGrace)
+	defer cancel()
+	if err := e.teardown(ctx); err != nil {
+		slog.Warn("deferred Copilot shutdown cleanup failed", "error", err)
+	}
+}
+
+// stopClientBounded stops the client, returning when ctx ends even if a stuck
+// force stop still holds the SDK's start/stop lock.
+func stopClientBounded(ctx context.Context, client CopilotClient) error {
+	done := make(chan error, 1)
+	go func() { done <- client.Stop() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("failed to stop client: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("failed to stop client: %w", ctx.Err())
+	}
+}
+
+func (e *CopilotEngine) teardown(ctx context.Context) error {
+	if e.diagnostics != nil {
+		return e.shutdownDiagnostic(ctx)
+	}
+	return e.doShutdown(ctx)
+}
+
+func (e *CopilotEngine) checkActorAdmission(ctx context.Context, req *ExecutionRequest, workspace string, resources []GitResource) error {
+	e.workspacesMu.Lock()
+	closed := e.shuttingDown
+	e.workspacesMu.Unlock()
+	if !closed || e.diagnostics != nil {
+		return nil // diagnostics keep their own admission
+	}
+	if req.WorkspaceDir == "" {
+		return errors.Join(errEngineShuttingDown, e.cleanupPrecheckWorkspace(ctx, workspace, resources, true))
+	}
+	return errEngineShuttingDown
+}
+
+// callerCancellation ignores shutdown cancellation, which is not a cleanup failure.
+func callerCancellation(ctx context.Context) error {
+	if errors.Is(context.Cause(ctx), errEngineShuttingDown) {
+		return nil
+	}
+	return ctx.Err()
+}
+
+func eventDrainFailure(sendCtx context.Context, err error) error {
+	err = fmt.Errorf("session event callbacks did not finish: %w", err)
+	if errors.Is(context.Cause(sendCtx), errEngineShuttingDown) {
+		return fmt.Errorf("trial canceled by engine shutdown: %w", err)
+	}
+	return err
+}
+
+func cleanupCancellation(ctx context.Context) string {
+	if errors.Is(context.Cause(ctx), errEngineShuttingDown) {
+		return "trial canceled by engine shutdown during cleanup"
+	}
+	return "trial canceled during cleanup"
+}
