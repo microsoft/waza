@@ -746,6 +746,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		memory = &copilot.MemoryConfiguration{Enabled: false}
 	}
 	sessionModel, inference := e.provider.session(modelID, req.ReasoningEffort)
+	// Subscribed before the create/resume RPC so that events emitted while it
+	// is in flight are retained; handlers attach once the session is known.
+	eventRelay := &sessionEventRelay{}
 
 	if req.SessionID == "" {
 		// Create session with updated API
@@ -767,7 +770,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			Agents:                copilot.SessionAgentOptions{Directories: agentDirs},
 			WorkingDirectory:      workingDir,
 			SystemMessage:         systemMessage,
-			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming)},
+			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming), OnEvent: eventRelay.onOption},
 			MCP:                   copilot.SessionMCPOptions{Servers: req.MCPServers},
 			EnableConfigDiscovery: enableAmbientDiscovery,
 			Instructions: copilot.CreateSessionInstructionOptions{
@@ -811,7 +814,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			Agents:                copilot.SessionAgentOptions{Directories: agentDirs},
 			WorkingDirectory:      workingDir,
 			SystemMessage:         systemMessage,
-			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming)},
+			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming), OnEvent: eventRelay.onOption},
 			MCP:                   copilot.SessionMCPOptions{Servers: req.MCPServers},
 			EnableConfigDiscovery: enableAmbientDiscovery,
 			Instructions: copilot.SessionInstructionOptions{
@@ -1021,7 +1024,15 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		modelEventsActive = false
 		eventsMu.Unlock()
 	}()
+	// Events replayed from session creation or resumption precede the turn,
+	// so only events after dispatch disarm the first-event watchdog.
+	var turnDispatched atomic.Bool
+	turnFirstEvent := make(chan struct{})
+	var turnFirstEventOnce sync.Once
 	collectEvent := func(event copilot.SessionEvent) {
+		if turnDispatched.Load() {
+			turnFirstEventOnce.Do(func() { close(turnFirstEvent) })
+		}
 		if activity != nil {
 			switch event.Type() {
 			case copilot.SessionEventTypeAssistantTurnStart:
@@ -1052,7 +1063,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		var callbackGate sync.Mutex
 		var callbackActive sync.WaitGroup
 		callbackClosed := false
-		unsubscribe := session.On(func(event copilot.SessionEvent) {
+		unsubscribe := eventRelay.On(func(event copilot.SessionEvent) {
 			callbackGate.Lock()
 			if callbackClosed {
 				callbackGate.Unlock()
@@ -1092,9 +1103,11 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		}
 		defer finishEvents()
 	} else {
-		session.On(collectEvent)
+		eventRelay.On(collectEvent)
 	}
-	session.On(usageCollector.On)
+	eventRelay.On(usageCollector.On)
+	session.On(eventRelay.onSession)
+	eventRelay.attach()
 
 	if !req.EphemeralSession {
 		e.sessionsMu.Lock()
@@ -1147,7 +1160,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 
 		go func() {
 			select {
-			case <-eventsCollector.FirstEvent():
+			case <-turnFirstEvent:
 				stopFirstEventWatchdog()
 			case <-sendCtx.Done():
 				stopFirstEventWatchdog()
@@ -1160,6 +1173,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	userInputCtx, cancelUserInput := context.WithCancel(sendCtx)
 	releaseUserInput := req.UserInput.BindTurn(userInputCtx)
 	var retireClient bool
+	turnDispatched.Store(true)
 	NotifyActorDispatch(ctx)
 	sendAndWaitEvent, sessionAbandoned, retireClient, err := sendAndWaitBounded(sendCtx, session, copilot.MessageOptions{
 		Prompt: req.Message,

@@ -158,7 +158,7 @@ func TestCopilotExecute_FirstEventTimeoutBoundsBlockedCleanup(t *testing.T) {
 	sessionMock := NewMockCopilotSession(ctrl)
 	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(sessionMock, nil)
 	sessionMock.EXPECT().SessionID().Return("session-watchdog-cleanup")
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			<-ctx.Done()

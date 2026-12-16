@@ -29,7 +29,7 @@ func TestCopilotResumeToolPolicy(t *testing.T) {
 			client.EXPECT().DeleteSession(gomock.Any(), "session-1")
 			session.EXPECT().SessionID().Return("session-1")
 			session.EXPECT().Disconnect()
-			session.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+			session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 			session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
 					require.Equal(t, policy.SessionToolFilter(), cfg.Tools.AvailableTools)
@@ -89,7 +89,7 @@ func TestCopilotNewSessionDenyAllWithoutCallbacks(t *testing.T) {
 	client.EXPECT().DeleteSession(gomock.Any(), "session-1")
 	session.EXPECT().SessionID().Return("session-1")
 	session.EXPECT().Disconnect()
-	session.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			for _, request := range []copilot.PermissionRequest{
