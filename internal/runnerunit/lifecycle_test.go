@@ -85,6 +85,28 @@ func (tc ownerLifecycleCase) engine(base *instrumented) execution.AgentEngine {
 	return base
 }
 
+// heartbeat outlasts one journal commit plus execution, so exactly one
+// heartbeat lands before execution and none queue behind the terminal events
+// while submission publishes. The deadline case's interval exceeds its
+// deadline, so it can pass only by never waiting for a heartbeat.
+func (tc ownerLifecycleCase) heartbeat() time.Duration {
+	if tc.deadline {
+		return time.Minute
+	}
+	return time.Second
+}
+
+// heartbeatWait configures service's interval and returns the pre-execution
+// wait. The deadline case skips it: a slow write would spend its deadline.
+func (tc ownerLifecycleCase) heartbeatWait(t *testing.T, service *Service) func() {
+	t.Helper()
+	service.heartbeat = tc.heartbeat()
+	if tc.deadline {
+		return func() {}
+	}
+	return journaledHeartbeat(t, service)
+}
+
 // journaledHeartbeat returns a wait that blocks until service journals a
 // heartbeat, bounded so a missing heartbeat fails instead of hanging.
 func journaledHeartbeat(t *testing.T, service *Service) func() {
@@ -116,6 +138,8 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 		{name: "caller cancellation", mode: "canceled", cancel: true, state: "cancelled", cancellation: "acknowledged", reason: "caller", retry: true, partial: true}, //nolint:misspell // wire value
 		// The request deadline also bounds reservation, so it must outlast
 		// slow storage; the engine then blocks until the deadline fires.
+		// Its heartbeat outlasts the deadline, so it also controls that the
+		// case never waits for one.
 		{name: "deadline", mode: "timeout", timeoutMS: 2000, state: "timed_out", cancellation: "acknowledged", reason: "deadline", retry: true, partial: true, deadline: true},
 		// The shutdown bound surfaces as a timeout terminal before the
 		// execution deadline; the journal keeps only the forced stop.
@@ -139,10 +163,9 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			service := NewService(nil)
-			service.heartbeat = 2 * time.Millisecond
 			// Wait for a journaled heartbeat instead of assuming one lands
 			// within a fixed sleep; Windows timer granularity broke that.
-			awaitHeartbeat := journaledHeartbeat(t, service)
+			awaitHeartbeat := tc.heartbeatWait(t, service)
 			service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
 				awaitHeartbeat()
 				report.Mode = "mock"
@@ -159,7 +182,7 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 			lifecycle := lineageAttempt(t, backend, result).Lifecycle
 			if lifecycle.State != tc.state || lifecycle.Observation != "recorded" || lifecycle.Cancellation != tc.cancellation ||
 				lifecycle.CancellationReason != tc.reason || lifecycle.Retry.Eligible != tc.retry || lifecycle.Partial != tc.partial || lifecycle.DeadlineExceeded != tc.deadline ||
-				lifecycle.DeadlineAt == nil || lifecycle.HeartbeatIntervalMS != 2 || lifecycle.Events < 3 {
+				lifecycle.DeadlineAt == nil || lifecycle.HeartbeatIntervalMS != tc.heartbeat().Milliseconds() || lifecycle.Events < 3 {
 				t.Fatalf("lifecycle %+v", lifecycle)
 			}
 		})
@@ -202,6 +225,17 @@ func TestLifecycleJournalFailureKeepsOutcome(t *testing.T) {
 		errors.Is(failure, artifactmanifest.ErrInvalid) || errors.Is(failure, executionlifecycle.ErrUnauthorized) ||
 		!strings.Contains(failure.Error(), "recording lifecycle started event") {
 		t.Fatalf("journal failure changed outcome or was not a write failure: %+v %v", got, failure)
+	}
+}
+
+// A nil Append result is not a commit: a nil journal, like a heartbeat
+// skipped near capacity, returns nil without writing.
+func TestLifecycleObserverSeesOnlyCommittedEvents(t *testing.T) {
+	observed := 0
+	recorder := &lifecycleRecorder{ctx: context.Background(), appended: func(executionlifecycle.Event) { observed++ }}
+	recorder.append(executionlifecycle.Event{Event: executionlifecycle.Heartbeat, At: time.Now()})
+	if observed != 0 {
+		t.Fatalf("observer reported %d uncommitted events", observed)
 	}
 }
 

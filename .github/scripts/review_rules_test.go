@@ -756,23 +756,39 @@ func timeImportName(file *ast.File) string {
 	return ""
 }
 
-// isSleepCall reports whether call is time.Sleep under the local import name.
-// Unresolved identifiers (nil Obj) are package-level or imported names, so a
-// local variable shadowing the package does not match.
-func isSleepCall(call *ast.CallExpr, local string) bool {
-	switch fun := call.Fun.(type) {
+// markNonReferences records names that are not package-level references:
+// selector fields, function declarations and composite-literal keys.
+func markNonReferences(node ast.Node, skip map[*ast.Ident]bool) {
+	switch node := node.(type) {
 	case *ast.SelectorExpr:
-		pkg, ok := fun.X.(*ast.Ident)
-		return ok && local != "." && pkg.Name == local && pkg.Obj == nil && fun.Sel.Name == "Sleep"
+		skip[node.Sel] = true
+	case *ast.FuncDecl:
+		skip[node.Name] = true
+	case *ast.KeyValueExpr:
+		if key, ok := node.Key.(*ast.Ident); ok {
+			skip[key] = true
+		}
+	}
+}
+
+// isSleepReference reports whether node names time.Sleep under the local
+// import name. Unresolved identifiers (nil Obj) are package-level or imported
+// names, so a shadowing local does not match.
+func isSleepReference(node ast.Node, local string, skip map[*ast.Ident]bool) bool {
+	switch node := node.(type) {
+	case *ast.SelectorExpr:
+		pkg, ok := node.X.(*ast.Ident)
+		return ok && local != "." && pkg.Name == local && pkg.Obj == nil && node.Sel.Name == "Sleep"
 	case *ast.Ident:
-		return local == "." && fun.Name == "Sleep" && fun.Obj == nil
+		return local == "." && node.Name == "Sleep" && node.Obj == nil && !skip[node]
 	}
 	return false
 }
 
-// sleepCalls returns offsets of standard-library time.Sleep calls, resolving
-// import aliases, dot imports and local shadowing through parser scopes.
-func sleepCalls(name string, source []byte) ([]int, error) {
+// sleepReferences returns offsets of standard-library time.Sleep references,
+// called or used as function values, resolving import aliases, dot imports
+// and local shadowing through parser scopes.
+func sleepReferences(name string, source []byte) ([]int, error) {
 	fileSet := token.NewFileSet()
 	file, err := parser.ParseFile(fileSet, name, source, 0)
 	if err != nil {
@@ -782,10 +798,14 @@ func sleepCalls(name string, source []byte) ([]int, error) {
 	if local == "" || local == "_" {
 		return nil, nil
 	}
+	skip := map[*ast.Ident]bool{}
 	var offsets []int
+	// Inspect visits parents first, so a selector or key marks its child
+	// identifier before that identifier is checked.
 	ast.Inspect(file, func(node ast.Node) bool {
-		if call, ok := node.(*ast.CallExpr); ok && isSleepCall(call, local) {
-			offsets = append(offsets, fileSet.Position(call.Pos()).Offset)
+		markNonReferences(node, skip)
+		if isSleepReference(node, local, skip) {
+			offsets = append(offsets, fileSet.Position(node.Pos()).Offset)
 		}
 		return true
 	})
@@ -809,7 +829,7 @@ func TestReviewRuleRunnerUnitTestsDoNotSleepToSynchronize(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		offsets, err := sleepCalls(name, source)
+		offsets, err := sleepReferences(name, source)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -822,21 +842,25 @@ func TestReviewRuleRunnerUnitTestsDoNotSleepToSynchronize(t *testing.T) {
 	checkFindingAllowlist(t, "wait on an observed event with a deadline instead of time.Sleep", found, sleepSyncAllowlist)
 }
 
-func TestReviewRuleSleepCallControls(t *testing.T) {
+func TestReviewRuleSleepReferenceControls(t *testing.T) {
 	for source, want := range map[string]int{
-		"package p\nimport \"time\"\nfunc f() { time.Sleep(time.Millisecond) }":                                                  1,
-		"package p\nimport \"time\"\nfunc f() { go func() { time.Sleep(1) }() }":                                                 1,
-		"package p\nimport clock \"time\"\nfunc f() { clock.Sleep(1) }":                                                          1,
-		"package p\nimport . \"time\"\nfunc f() { Sleep(Millisecond) }":                                                          1,
-		"package p\nimport `time`\nfunc f() { time.Sleep(1) }":                                                                   1,
-		"package p\nimport \"time\"\nfunc f() { <-time.After(time.Millisecond) }":                                                0,
-		"package p\nimport \"time\"\ntype s struct{}\nfunc (s) Sleep(time.Duration) {}\nfunc f() { time := s{}; time.Sleep(1) }": 0,
-		"package p\nimport time \"example.com/clock\"\nfunc f() { time.Sleep(1) }":                                               0,
-		"package p\nfunc Sleep(int) {}\nfunc f() { Sleep(1) }":                                                                   0,
+		"package p\nimport \"time\"\nfunc f() { sleep := time.Sleep; sleep(1) }":                                                   1,
+		"package p\nimport \"time\"\nfunc f() { (time.Sleep)(1) }":                                                                 1,
+		"package p\nimport . \"time\"\nvar sleep = Sleep":                                                                          1,
+		"package p\nimport . \"time\"\ntype t struct{ Sleep int }\nfunc (t) Sleep() {}\nfunc f() { _ = t{Sleep: 1}; t{}.Sleep() }": 0,
+		"package p\nimport \"time\"\nfunc f() { time.Sleep(time.Millisecond) }":                                                    1,
+		"package p\nimport \"time\"\nfunc f() { go func() { time.Sleep(1) }() }":                                                   1,
+		"package p\nimport clock \"time\"\nfunc f() { clock.Sleep(1) }":                                                            1,
+		"package p\nimport . \"time\"\nfunc f() { Sleep(Millisecond) }":                                                            1,
+		"package p\nimport `time`\nfunc f() { time.Sleep(1) }":                                                                     1,
+		"package p\nimport \"time\"\nfunc f() { <-time.After(time.Millisecond) }":                                                  0,
+		"package p\nimport \"time\"\ntype s struct{}\nfunc (s) Sleep(time.Duration) {}\nfunc f() { time := s{}; time.Sleep(1) }":   0,
+		"package p\nimport time \"example.com/clock\"\nfunc f() { time.Sleep(1) }":                                                 0,
+		"package p\nfunc Sleep(int) {}\nfunc f() { Sleep(1) }":                                                                     0,
 	} {
-		offsets, err := sleepCalls("control.go", []byte(source))
+		offsets, err := sleepReferences("control.go", []byte(source))
 		if err != nil || len(offsets) != want {
-			t.Errorf("sleepCalls(%q) = %v %v, want %d", source, offsets, err, want)
+			t.Errorf("sleepReferences(%q) = %v %v, want %d", source, offsets, err, want)
 		}
 	}
 }

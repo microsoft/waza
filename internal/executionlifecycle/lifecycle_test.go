@@ -250,3 +250,21 @@ func forcedWithoutRequest(t *testing.T) *Observed {
 	}
 	return observed
 }
+
+// Events counts commits only: a heartbeat skipped near capacity returns nil
+// without advancing it, while a committed event does.
+func TestJournalEventsCountsCommitsOnly(t *testing.T) {
+	backend, _, scope := testScope(t)
+	journal, err := Open(backend, scope, allow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Append(context.Background(), started(time.Second, at(time.Minute))); err != nil || journal.Events() != 1 {
+		t.Fatalf("committed event not counted: %d %v", journal.Events(), err)
+	}
+	journal.cursor.Revision = MaxEvents - reservedFinalEvents - 1
+	heartbeat := Event{Event: Heartbeat, At: at(time.Second)}
+	if err := journal.Append(context.Background(), heartbeat); err != nil || journal.Events() != MaxEvents-reservedFinalEvents {
+		t.Fatalf("skipped heartbeat advanced the count: %d %v", journal.Events(), err)
+	}
+}
