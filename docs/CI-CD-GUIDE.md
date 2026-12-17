@@ -283,8 +283,9 @@ Missing or ambiguous evidence blocks; verify the binding with live
 single-member and multi-member canaries before requiring the context.
 
 **Human boundary.** Scope base-branch CODEOWNERS to workflows, local
-actions, the CODEOWNERS file itself, and the review publisher, verifier and
-prompt inputs they trust. Keep `require_code_owner_review=true` when general
+actions, CI scripts and the CODEOWNERS file itself. Keep review helpers
+and rubric inputs under `.github/independent-review/` or another already
+owned path. Keep `require_code_owner_review=true` when general
 approvals become zero. GitHub's [ruleset documentation](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-a-pull-request-before-merging)
 describes mandatory approval for owned paths. The controlled
 [Haven-AI test](https://github.com/d-hinders/Haven-AI/issues/2705#issuecomment-5584774813)

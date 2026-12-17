@@ -1,2 +1,7 @@
-# Default owner for everything in the repo
-* @spboyer
+# CI and review-gate changes retain human ownership even when general approvals are zero.
+# Keep CODEOWNERS itself covered; see docs/CI-CD-GUIDE.md#independent-review-check-pilot-planned.
+/.github/CODEOWNERS @spboyer
+/.github/actions/ @spboyer
+/.github/independent-review/ @spboyer
+/.github/scripts/ @spboyer
+/.github/workflows/ @spboyer
