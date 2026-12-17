@@ -554,6 +554,11 @@ When review finds a class twice, add the cheapest deterministic check here: a
 golangci-lint setting, a review rule, or a test in an existing CI entry point.
 Update this table in the same PR.
 
+The eval configuration and Copilot log iterator panic tests first check the
+source for an explicit nil guard. If the guard is missing, the test fails
+without exercising the runtime nil fault implicated in
+[golang/go#82978](https://github.com/golang/go/issues/82978).
+
 Recurring CI failures are mechanized the same way. On 2026-12-16, anonymous
 Docker Hub pulls of the default floating `moby/buildkit:buildx-stable-1`
 builder were rate-limited (HTTP 429) and failed `Set up Docker Buildx` on four
