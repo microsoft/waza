@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -329,13 +330,22 @@ func TestCopilotShutdownOutlivingCallerUsesFreshTeardownContext(t *testing.T) {
 		return nil
 	})
 	client.EXPECT().Stop().Do(func() { close(stopped) })
-	go engine.Execute(t.Context(), &ExecutionRequest{NoSkills: true, SkipWorkspaceCapture: true}) //nolint:errcheck // the response is irrelevant here
+	executed := make(chan *ExecutionResponse, 1)
+	go func() {
+		response, _ := engine.Execute(t.Context(), &ExecutionRequest{NoSkills: true, SkipWorkspaceCapture: true})
+		executed <- response
+	}()
 	awaitStartup(t, started)
 	caller, cancel := context.WithCancel(t.Context())
 	cancel()
 	require.ErrorIs(t, engine.Shutdown(caller), context.Canceled)
 	close(release)
 	awaitStartup(t, stopped)
+	response := <-executed
+	require.NotNil(t, response)
+	require.NotEmpty(t, response.WorkspaceDir)
+	// Workspace removal is the late worker's last step; waiting keeps it from outliving the test.
+	require.Eventually(t, func() bool { _, err := os.Stat(response.WorkspaceDir); return os.IsNotExist(err) }, 5*time.Second, time.Millisecond)
 	require.NoError(t, teardownErr, "teardown must not inherit the expired caller context")
 }
 
