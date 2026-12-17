@@ -78,18 +78,11 @@ func schemaCLICandidateHolders(path string) (holders []string, err error) {
 	if status != 0 {
 		return nil, fmt.Errorf("RmRegisterResources: %w", syscall.Errno(status))
 	}
-	var entries [16]restartManagerProcessInfo
-	var needed, reboot uint32
-	count := uint32(len(entries))
-	status, _, _ = list.Call(uintptr(session), uintptr(unsafe.Pointer(&needed)), uintptr(unsafe.Pointer(&count)),
-		uintptr(unsafe.Pointer(&entries[0])), uintptr(unsafe.Pointer(&reboot)))
-	if status != 0 {
-		return nil, fmt.Errorf("RmGetList (reported candidate count %d): %w", needed, syscall.Errno(status))
+	entries, err := restartManagerList(list, session)
+	if err != nil {
+		return nil, err
 	}
-	if count > uint32(len(entries)) {
-		return nil, fmt.Errorf("RmGetList returned invalid candidate count %d", count)
-	}
-	for _, entry := range entries[:count] {
+	for _, entry := range entries {
 		name := "<unknown>"
 		if app := windows.UTF16ToString(entry.name[:]); app != "" {
 			name = filepath.Base(app)
@@ -98,6 +91,35 @@ func schemaCLICandidateHolders(path string) (holders []string, err error) {
 	}
 	sort.Strings(holders)
 	return holders, nil
+}
+
+// restartManagerList sizes the buffer from RmGetList itself: the first call
+// passes no buffer, so any holder exercises the ERROR_MORE_DATA growth path.
+func restartManagerList(list *windows.LazyProc, session uint32) ([]restartManagerProcessInfo, error) {
+	const maxAttempts = 3
+	var entries []restartManagerProcessInfo
+	for range maxAttempts {
+		var needed, reboot uint32
+		count := uint32(len(entries))
+		var buffer uintptr
+		if count > 0 {
+			buffer = uintptr(unsafe.Pointer(&entries[0]))
+		}
+		status, _, _ := list.Call(uintptr(session), uintptr(unsafe.Pointer(&needed)),
+			uintptr(unsafe.Pointer(&count)), buffer, uintptr(unsafe.Pointer(&reboot)))
+		switch syscall.Errno(status) {
+		case 0:
+			if count > uint32(len(entries)) {
+				return nil, fmt.Errorf("RmGetList returned invalid candidate count %d", count)
+			}
+			return entries[:count], nil
+		case windows.ERROR_MORE_DATA:
+			entries = make([]restartManagerProcessInfo, needed)
+		default:
+			return nil, fmt.Errorf("RmGetList (reported candidate count %d): %w", needed, syscall.Errno(status))
+		}
+	}
+	return nil, fmt.Errorf("RmGetList candidate count kept growing after %d attempts", maxAttempts)
 }
 
 func TestSchemaCLICleanupReportsCandidateHolder(t *testing.T) {
