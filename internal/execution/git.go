@@ -188,12 +188,21 @@ func gitWorktreeAdd(ctx context.Context, sourceDir, commit, target string, owner
 	}
 
 	worktree := &gitWorktree{sourceDir: absSource, target: target}
+	adminErr := worktree.recordAdminDir(ctx)
 	worktree.targetIdentity, err = os.Lstat(target)
 	if err != nil {
-		return nil, fmt.Errorf("identifying git worktree target %q: %w", target, err)
+		return nil, rollbackGitWorktreeAdd(
+			ctx,
+			worktree,
+			owner,
+			errors.Join(
+				fmt.Errorf("identifying git worktree target %q: %w", target, err),
+				adminErr,
+			),
+		)
 	}
-	if err := worktree.recordAdminDir(ctx); err != nil {
-		return nil, rollbackGitWorktreeAdd(ctx, worktree, owner, err)
+	if adminErr != nil {
+		return nil, rollbackGitWorktreeAdd(ctx, worktree, owner, adminErr)
 	}
 	return worktree, nil
 }
@@ -244,7 +253,22 @@ func (g *gitWorktree) recordAdminDir(ctx context.Context) error {
 
 	gitFile, err := os.ReadFile(filepath.Join(g.target, ".git"))
 	if err != nil {
-		return fmt.Errorf("reading worktree administrative reference: %w", err)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("reading worktree administrative reference: %w", err)
+		}
+		adminDir, findErr := g.findAdminDirByBacklink(metadataRoot)
+		if findErr != nil {
+			return errors.Join(
+				fmt.Errorf("reading worktree administrative reference: %w", err),
+				findErr,
+			)
+		}
+		// Recover the registration for metadata-only rollback, but preserve
+		// the missing .git error so an unverified directory is never admitted.
+		return errors.Join(
+			fmt.Errorf("reading worktree administrative reference: %w", err),
+			g.recordAdminRegistration(adminDir, metadataRoot),
+		)
 	}
 	const prefix = "gitdir:"
 	line := strings.TrimSpace(string(gitFile))
@@ -261,6 +285,54 @@ func (g *gitWorktree) recordAdminDir(ctx context.Context) error {
 		return fmt.Errorf("worktree administrative directory %q is not a direct child of %q", adminDir, metadataRoot)
 	}
 	return g.recordAdminRegistration(adminDir, metadataRoot)
+}
+
+// findAdminDirByBacklink recovers a registration after workspace materialization
+// removed the target before its .git file could be recorded.
+func (g *gitWorktree) findAdminDirByBacklink(metadataRoot string) (string, error) {
+	entries, err := os.ReadDir(metadataRoot)
+	if err != nil {
+		return "", fmt.Errorf("listing git worktree administrative directories: %w", err)
+	}
+	expected, err := canonicalWorktreeBacklink(filepath.Join(g.target, ".git"))
+	if err != nil {
+		return "", fmt.Errorf("resolving git worktree target backlink: %w", err)
+	}
+
+	var match string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		adminDir := filepath.Join(metadataRoot, entry.Name())
+		gitdirPath := filepath.Join(adminDir, "gitdir")
+		content, err := os.ReadFile(gitdirPath)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("reading git worktree backlink %q: %w", gitdirPath, err)
+		}
+		backlink := strings.TrimSpace(string(content))
+		if !filepath.IsAbs(backlink) {
+			backlink = filepath.Join(adminDir, backlink)
+		}
+		backlink, err = canonicalWorktreeBacklink(backlink)
+		if err != nil {
+			return "", fmt.Errorf("resolving git worktree backlink %q: %w", gitdirPath, err)
+		}
+		if backlink != expected {
+			continue
+		}
+		if match != "" {
+			return "", fmt.Errorf("multiple git worktree administrative directories refer to %q", g.target)
+		}
+		match = adminDir
+	}
+	if match == "" {
+		return "", fmt.Errorf("git worktree administrative directory for %q was not found", g.target)
+	}
+	return match, nil
 }
 
 // recordAdminRegistration records a random ownership marker because filesystem

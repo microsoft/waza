@@ -64,6 +64,11 @@ type EvalRunner struct {
 	controlledOutput func(string)
 	usesEvalMCP      bool
 
+	// workspacePlacementValidator permits focused admission tests to count
+	// validation without replacing the underlying overlap checks.
+	workspacePlacementValidator func([]*models.TestCase) error
+	placementsAdmitted          bool
+
 	// newClassifier builds a responder classifier for a task. Overridable in
 	// tests; defaults to a responder backed by the runner's engine.
 	newClassifier func(cfg models.ResponderConfig, defaultModel string) responderClassifier
@@ -642,27 +647,11 @@ func (r *EvalRunner) selectTestCases(testCases []*models.TestCase) ([]*models.Te
 		fmt.Println()
 	}
 	testCases = r.filterExactTestIDs(testCases)
-	workspaceRoot := r.cfg.WorkspaceRoot()
-	if err := ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot); err != nil {
-		return nil, err
-	}
-	if err := validateTaskWorkspacePlacements(
-		workspaceRoot,
-		r.cfg.FixtureDir(),
-		r.cfg.SpecDir(),
-		testCases,
-		false,
-	); err != nil {
-		return nil, err
-	}
-	if err := validateWorkspaceRootDiscoveryOverlap(
-		workspaceRoot,
-		r.cfg.Spec(),
-		r.cfg.SpecDir(),
-		testCases,
-		false,
-	); err != nil {
-		return nil, err
+	if !r.placementsAdmitted {
+		if err := r.validateWorkspacePlacements(testCases); err != nil {
+			return nil, err
+		}
+		r.placementsAdmitted = true
 	}
 	return testCases, nil
 }
@@ -1188,26 +1177,11 @@ func (r *EvalRunner) admitEvalMCPMocks() error {
 }
 
 func (r *EvalRunner) admitMCPMocksForPhases(usesEvalMCP bool) error {
+	r.placementsAdmitted = false
 	testCases, selectionErr := r.admissionTestCases()
 	var placementErr error
 	if selectionErr == nil {
-		placementErr = errors.Join(
-			ValidateWorkspaceRootRepositoryDiscoveryOverlap(r.cfg.WorkspaceRoot()),
-			validateTaskWorkspacePlacements(
-				r.cfg.WorkspaceRoot(),
-				r.cfg.FixtureDir(),
-				r.cfg.SpecDir(),
-				testCases,
-				false,
-			),
-			validateWorkspaceRootDiscoveryOverlap(
-				r.cfg.WorkspaceRoot(),
-				r.cfg.Spec(),
-				r.cfg.SpecDir(),
-				testCases,
-				false,
-			),
-		)
+		placementErr = r.validateWorkspacePlacements(testCases)
 	}
 	pairwiseErr := r.preparePairwiseTasksFor(testCases)
 	// Failed selection cannot establish task overrides, but must not hide
@@ -1218,7 +1192,9 @@ func (r *EvalRunner) admitMCPMocksForPhases(usesEvalMCP bool) error {
 	if r.cfg.Spec().Config.WorkspaceCapture == "none" && len(r.snapshotWorkspacePaths) > 0 {
 		return errors.Join(selectionErr, pairwiseErr, fmt.Errorf("workspace_capture none cannot be used with workspace snapshot files"))
 	}
-	return errors.Join(selectionErr, placementErr, pairwiseErr, models.ValidateWorkspaceCapture(r.cfg.Spec(), testCases))
+	err := errors.Join(selectionErr, placementErr, pairwiseErr, models.ValidateWorkspaceCapture(r.cfg.Spec(), testCases))
+	r.placementsAdmitted = err == nil
+	return err
 }
 
 // ValidateTriggerWorkspacePlacements applies the trigger request's source,
@@ -1492,7 +1468,9 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 	})
 	defer taskSpan.End()
 
-	if err := r.validateTaskWorkspacePlacement(tc); err != nil {
+	// Admission already checked an unchanged tree. Lifecycle hooks are the
+	// boundary that can retarget a placement before this task starts.
+	if err := r.validateAdmittedTaskPlacement(tc); err != nil {
 		r.recordOperationalCause(err)
 		outcome := r.buildTestOutcome(tc, []models.RunResult{{
 			RunNumber: 1,
@@ -2511,7 +2489,7 @@ func (r *EvalRunner) captureFailureArtifacts(run *models.RunResult) {
 }
 
 func (r *EvalRunner) buildExecutionRequest(tc *models.TestCase) (*execution.ExecutionRequest, error) {
-	return r.buildExecutionRequestWithMCP(tc, func(spec *models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
+	return r.buildExecutionRequestWithMCP(tc, true, func(spec *models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
 		return copilotconfig.ResolveMCPServersWithVersion(spec.Config.ServerConfigs, models.EffectiveMCPMocks(spec, tc), r.cfg.SpecDir(), spec.SchemaVersion, warnStderr)
 	})
 }
@@ -2519,7 +2497,11 @@ func (r *EvalRunner) buildExecutionRequest(tc *models.TestCase) (*execution.Exec
 // buildAttemptExecutionRequest owns MCP mock state for every turn of one task attempt.
 func (r *EvalRunner) buildAttemptExecutionRequest(tc *models.TestCase) (*execution.ExecutionRequest, *copilotconfig.MCPMockAttempt, error) {
 	var attempt *copilotconfig.MCPMockAttempt
-	req, err := r.buildExecutionRequestWithMCP(tc, func(spec *models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
+	// Revalidate placement per attempt when task hooks can retarget aliases
+	// concurrently or between trials; hookless runs reuse admission validation.
+	specHooks := r.cfg.Spec().Hooks
+	revalidatePlacement := len(specHooks.BeforeTask) > 0 || len(specHooks.AfterTask) > 0
+	req, err := r.buildExecutionRequestWithMCP(tc, revalidatePlacement, func(spec *models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
 		servers, owned, err := copilotconfig.ResolveMCPServersForAttempt(spec.Config.ServerConfigs, models.EffectiveMCPMocks(spec, tc), r.cfg.SpecDir(), spec.SchemaVersion, warnStderr)
 		attempt = owned
 		return servers, err
@@ -2533,7 +2515,7 @@ func (r *EvalRunner) buildAttemptExecutionRequest(tc *models.TestCase) (*executi
 // buildTurnExecutionRequest reuses the initial MCP configuration so later turns
 // share the same attempt-owned mock state.
 func (r *EvalRunner) buildTurnExecutionRequest(tc *models.TestCase, initial *execution.ExecutionRequest) (*execution.ExecutionRequest, error) {
-	return r.buildExecutionRequestWithMCP(tc, func(*models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
+	return r.buildExecutionRequestWithMCP(tc, true, func(*models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
 		if initial == nil {
 			return nil, fmt.Errorf("follow-up request requires its initial attempt request")
 		}
@@ -2545,12 +2527,18 @@ func warnStderr(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format, args...)
 }
 
-func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMCP func(*models.EvalSpec) (map[string]copilot.MCPServerConfig, error)) (*execution.ExecutionRequest, error) {
+func (r *EvalRunner) buildExecutionRequestWithMCP(
+	tc *models.TestCase,
+	validatePlacement bool,
+	resolveMCP func(*models.EvalSpec) (map[string]copilot.MCPServerConfig, error),
+) (*execution.ExecutionRequest, error) {
 	if err := models.ValidateWorkspaceCapture(r.cfg.Spec(), []*models.TestCase{tc}); err != nil {
 		return nil, err
 	}
-	if err := r.validateTaskWorkspacePlacement(tc); err != nil {
-		return nil, err
+	if validatePlacement {
+		if err := r.validateWorkspacePlacements([]*models.TestCase{tc}); err != nil {
+			return nil, err
+		}
 	}
 	// Load resource files
 	r.setRequestInputRole("context_fixture")
@@ -2631,23 +2619,36 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 	}, nil
 }
 
-// validateTaskWorkspacePlacement rechecks one task after lifecycle hooks have
-// had an opportunity to change fixture paths.
-func (r *EvalRunner) validateTaskWorkspacePlacement(tc *models.TestCase) error {
+// validateAdmittedTaskPlacement avoids unchanged-tree walks but retains a check
+// when lifecycle hooks can mutate discovery aliases between tasks.
+func (r *EvalRunner) validateAdmittedTaskPlacement(tc *models.TestCase) error {
+	hooks := r.cfg.Spec().Hooks
+	if r.placementsAdmitted && len(hooks.BeforeTask) == 0 && len(hooks.AfterTask) == 0 {
+		return nil
+	}
+	return r.validateWorkspacePlacements([]*models.TestCase{tc})
+}
+
+// validateWorkspacePlacements applies all placement checks as one admission
+// unit so callers can avoid repeating an unchanged validation.
+func (r *EvalRunner) validateWorkspacePlacements(testCases []*models.TestCase) error {
+	if r.workspacePlacementValidator != nil {
+		return r.workspacePlacementValidator(testCases)
+	}
 	return errors.Join(
 		ValidateWorkspaceRootRepositoryDiscoveryOverlap(r.cfg.WorkspaceRoot()),
 		validateTaskWorkspacePlacements(
 			r.cfg.WorkspaceRoot(),
 			r.cfg.FixtureDir(),
 			r.cfg.SpecDir(),
-			[]*models.TestCase{tc},
+			testCases,
 			false,
 		),
 		validateWorkspaceRootDiscoveryOverlap(
 			r.cfg.WorkspaceRoot(),
 			r.cfg.Spec(),
 			r.cfg.SpecDir(),
-			[]*models.TestCase{tc},
+			testCases,
 			false,
 		),
 	)

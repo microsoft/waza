@@ -25,11 +25,15 @@ import (
 
 // WorkspaceAncestorInstructionsDigest fingerprints instruction files that an
 // agent can discover above a custom workspace root.
-func WorkspaceAncestorInstructionsDigest(workspaceRoot string) (string, error) {
+func WorkspaceAncestorInstructionsDigest(workspaceRoot string, excludePaths ...[]string) (string, error) {
 	if strings.TrimSpace(workspaceRoot) == "" {
 		return "", nil
 	}
-	files, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+	var excluded *agentInspectionExclusions
+	if len(excludePaths) > 0 {
+		excluded = newAgentInspectionExclusions(excludePaths[0], nil)
+	}
+	files, err := loadWorkspaceAncestorInstructions(workspaceRoot, excluded)
 	if err != nil {
 		return "", err
 	}
@@ -112,6 +116,11 @@ func newAgentInspectionExclusions(paths []string, entries []cache.ExcludeEntry) 
 }
 
 func (e *agentInspectionExclusions) matches(path string) bool {
+	info, err := os.Lstat(path)
+	return e.matchesEntry(path, err == nil && info.IsDir())
+}
+
+func (e *agentInspectionExclusions) matchesEntry(path string, isDir bool) bool {
 	if e == nil {
 		return false
 	}
@@ -131,6 +140,9 @@ func (e *agentInspectionExclusions) matches(path string) bool {
 			continue
 		}
 		name := strings.SplitN(rel, string(filepath.Separator), 2)[0]
+		if entry.DirOnly && !isDir {
+			continue
+		}
 		if matched, err := filepath.Match(entry.NamePattern, name); err == nil && matched {
 			return true
 		}
@@ -386,7 +398,10 @@ func (r *EvalRunner) taskCacheKey(spec *models.EvalSpec, tc *models.TestCase) (s
 func (r *EvalRunner) consumedCacheInputs(tc *models.TestCase) (*cache.ConsumedInputs, error) {
 	inputs := &cache.ConsumedInputs{CustomWorkspaceRoot: r.cfg.WorkspaceRoot() != ""}
 	if root := r.cfg.WorkspaceRoot(); root != "" {
-		ancestorInstructions, err := loadWorkspaceAncestorInstructions(root)
+		ancestorInstructions, err := loadWorkspaceAncestorInstructions(
+			root,
+			newAgentInspectionExclusions(r.runOutputPaths(), r.cache.RunOutputs()),
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -451,10 +466,17 @@ func (r *EvalRunner) consumedCacheInputs(tc *models.TestCase) (*cache.ConsumedIn
 // loadWorkspaceAncestorInstructions fingerprints repository inputs visible from
 // a custom workspace. User-level inputs at the home directory are not part of
 // repository discovery and form the upper boundary.
-func loadWorkspaceAncestorInstructions(workspaceRoot string) ([]cache.ConsumedFile, error) {
+func loadWorkspaceAncestorInstructions(
+	workspaceRoot string,
+	exclusions ...*agentInspectionExclusions,
+) ([]cache.ConsumedFile, error) {
 	canonicalRoot, err := canonicalPlacementPath(workspaceRoot)
 	if err != nil {
 		return nil, fmt.Errorf("resolving workspace root for ancestor instructions: %w", err)
+	}
+	var excluded *agentInspectionExclusions
+	if len(exclusions) > 0 {
+		excluded = exclusions[0]
 	}
 
 	candidates := []string{
@@ -497,6 +519,7 @@ func loadWorkspaceAncestorInstructions(workspaceRoot string) ([]cache.ConsumedFi
 				groupIndex,
 				candidates,
 				discoveryDirs,
+				excluded,
 			)
 			if err != nil {
 				return nil, err
@@ -522,6 +545,7 @@ func loadWorkspaceAncestorDirectoryInputs(
 	ancestor string,
 	groupIndex int,
 	candidates, discoveryDirs []string,
+	excluded *agentInspectionExclusions,
 ) ([]cache.ConsumedFile, error) {
 	canonicalAncestor, err := filepath.EvalSymlinks(ancestor)
 	if err != nil {
@@ -535,10 +559,23 @@ func loadWorkspaceAncestorDirectoryInputs(
 	if err = appendWorkspaceAncestorFiles(ancestorRoot, groupIndex, candidates, &inputs); err != nil {
 		return nil, errors.Join(err, ancestorRoot.Close())
 	}
-	if err = appendWorkspaceAncestorDirectories(ancestorRoot, groupIndex, discoveryDirs, &inputs); err != nil {
+	if err = appendWorkspaceAncestorDirectories(
+		ancestorRoot,
+		canonicalAncestor,
+		groupIndex,
+		discoveryDirs,
+		&inputs,
+		excluded,
+	); err != nil {
 		return nil, errors.Join(err, ancestorRoot.Close())
 	}
-	if err = appendWorkspaceAncestorSettingsInputs(ancestorRoot, groupIndex, &inputs); err != nil {
+	if err = appendWorkspaceAncestorSettingsInputs(
+		ancestorRoot,
+		canonicalAncestor,
+		groupIndex,
+		&inputs,
+		excluded,
+	); err != nil {
 		return nil, errors.Join(err, ancestorRoot.Close())
 	}
 	return inputs, ancestorRoot.Close()
@@ -591,9 +628,11 @@ type workspaceDiscoveryDirectory struct {
 // conventional SDK discovery trees rooted at one ancestor.
 func appendWorkspaceAncestorDirectories(
 	ancestorRoot *os.Root,
+	ancestorPath string,
 	groupIndex int,
 	discoveryDirs []string,
 	inputs *[]cache.ConsumedFile,
+	excluded *agentInspectionExclusions,
 ) error {
 	for _, discoveryDir := range discoveryDirs {
 		present, err := workspaceDiscoveryDirectoryPresent(ancestorRoot, discoveryDir)
@@ -608,9 +647,11 @@ func appendWorkspaceAncestorDirectories(
 			groupIndex,
 			discoveryDir,
 			discoveryDir,
+			ancestorPath,
 			inputs,
 			workspaceDiscoveryFileSuffix(discoveryDir),
 			isInstructionDiscoveryDirectory(discoveryDir),
+			excluded,
 		); err != nil {
 			return err
 		}
@@ -622,8 +663,10 @@ func appendWorkspaceAncestorDirectories(
 // and every effective SDK discovery directory selected by those settings.
 func appendWorkspaceAncestorSettingsInputs(
 	ancestorRoot *os.Root,
+	ancestorPath string,
 	groupIndex int,
 	inputs *[]cache.ConsumedFile,
+	excluded *agentInspectionExclusions,
 ) error {
 	var effective []workspaceDiscoveryDirectory
 	settingsPaths := []string{
@@ -667,9 +710,11 @@ func appendWorkspaceAncestorSettingsInputs(
 				groupIndex,
 				fmt.Sprintf("settings-%s-%d", family.key, dirIdx),
 				rawDir,
+				ancestorPath,
 				inputs,
 				workspaceSettingsDiscoveryFileSuffix(family.key),
 				family.key == "instructionDirectories",
+				excluded,
 			); err != nil {
 				return err
 			}
@@ -1018,39 +1063,41 @@ func appendWorkspaceDiscoveryDirectory(
 	ancestorRoot *os.Root,
 	groupIndex int,
 	pathNamespace, walkRoot string,
+	ancestorPath string,
 	inputs *[]cache.ConsumedFile,
 	fileSuffix string,
 	scanImports bool,
+	excluded *agentInspectionExclusions,
 ) error {
 	normalizedRoot := path.Clean(filepath.ToSlash(walkRoot))
 	if !fs.ValidPath(normalizedRoot) {
 		return fmt.Errorf("workspace discovery directory %q is not a valid root-relative path", walkRoot)
 	}
-	err := fs.WalkDir(ancestorRoot.FS(), normalizedRoot, func(entryPath string, entry fs.DirEntry, walkErr error) error {
+	resolvedRoot, err := filepath.EvalSymlinks(filepath.Join(ancestorPath, filepath.FromSlash(normalizedRoot)))
+	if err != nil {
+		return fmt.Errorf("resolving workspace discovery directory %q: %w", walkRoot, err)
+	}
+	err = fs.WalkDir(ancestorRoot.FS(), normalizedRoot, func(entryPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		rel, err := filepath.Rel(normalizedRoot, filepath.FromSlash(entryPath))
+		if err != nil {
+			return fmt.Errorf("relating workspace discovery entry %q: %w", entryPath, err)
+		}
+		resolvedEntry := filepath.Join(resolvedRoot, rel)
+		if skipWorkspaceDiscoveryEntry(excluded, resolvedEntry, entry) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if entry.IsDir() {
 			return nil
 		}
-		if entry.Type()&fs.ModeSymlink != 0 {
-			info, statErr := ancestorRoot.Stat(entryPath)
-			if statErr != nil {
-				return fmt.Errorf("checking workspace discovery entry %q: %w", entryPath, statErr)
-			}
-			if info.IsDir() {
-				return fmt.Errorf("workspace discovery entry %q is a directory symlink", entryPath)
-			}
-		}
-		if fileSuffix != "" && !strings.HasSuffix(entry.Name(), fileSuffix) {
-			return nil
-		}
-		info, err := ancestorRoot.Stat(entryPath)
-		if err != nil {
-			return fmt.Errorf("checking workspace discovery entry %q: %w", entryPath, err)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("workspace discovery entry %q is not a regular file", entryPath)
+		include, err := shouldIncludeWorkspaceDiscoveryEntry(ancestorRoot, entryPath, entry, fileSuffix)
+		if err != nil || !include {
+			return err
 		}
 		content, present, err := hashWorkspaceDiscoveryFile(ancestorRoot, entryPath, scanImports)
 		if err != nil {
@@ -1058,10 +1105,6 @@ func appendWorkspaceDiscoveryDirectory(
 		}
 		if !present {
 			return nil
-		}
-		rel, err := filepath.Rel(normalizedRoot, filepath.FromSlash(entryPath))
-		if err != nil {
-			return fmt.Errorf("relating workspace discovery entry %q: %w", entryPath, err)
 		}
 		*inputs = append(*inputs, cache.ConsumedFile{
 			Role: "workspace_ancestor_instruction",
@@ -1079,6 +1122,49 @@ func appendWorkspaceDiscoveryDirectory(
 		return fmt.Errorf("walking workspace ancestor discovery directory %q: %w", walkRoot, err)
 	}
 	return nil
+}
+
+// shouldIncludeWorkspaceDiscoveryEntry filters non-matching files while still
+// rejecting directory symlinks before suffix filtering.
+func shouldIncludeWorkspaceDiscoveryEntry(ancestorRoot *os.Root, entryPath string, entry fs.DirEntry, fileSuffix string) (bool, error) {
+	if fileSuffix != "" && !strings.HasSuffix(entry.Name(), fileSuffix) {
+		if entry.Type()&os.ModeSymlink != 0 {
+			if err := validateWorkspaceDiscoveryEntry(ancestorRoot, entryPath, entry); err != nil {
+				return false, err
+			}
+		}
+		return false, nil
+	}
+	if err := validateWorkspaceDiscoveryEntry(ancestorRoot, entryPath, entry); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// validateWorkspaceDiscoveryEntry confines file hashing to regular files and
+// rejects directory symlinks, whose subtree is not stable in a rooted walk.
+func validateWorkspaceDiscoveryEntry(ancestorRoot *os.Root, entryPath string, entry fs.DirEntry) error {
+	info, err := ancestorRoot.Stat(entryPath)
+	if err != nil {
+		return fmt.Errorf("checking workspace discovery entry %q: %w", entryPath, err)
+	}
+	if entry.Type()&fs.ModeSymlink != 0 && info.IsDir() {
+		return fmt.Errorf("workspace discovery entry %q is a directory symlink", entryPath)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("workspace discovery entry %q is not a regular file", entryPath)
+	}
+	return nil
+}
+
+// skipWorkspaceDiscoveryEntry applies the same run-owned output exclusions
+// used by regular skill and agent cache-tree hashing to one rooted walk entry.
+func skipWorkspaceDiscoveryEntry(
+	excluded *agentInspectionExclusions,
+	resolvedEntry string,
+	entry fs.DirEntry,
+) bool {
+	return excluded != nil && excluded.matchesEntry(resolvedEntry, entry.IsDir())
 }
 
 func isInstructionDiscoveryDirectory(path string) bool {

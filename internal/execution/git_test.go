@@ -170,6 +170,58 @@ func TestRollbackGitWorktreeAddIgnoresCanceledMaterializationContext(t *testing.
 	require.NoDirExists(t, adminDir)
 }
 
+func TestRollbackGitWorktreeAddUsesRecordedMetadataWithoutTargetIdentity(t *testing.T) {
+	source := initSourceRepo(t)
+	workspace := t.TempDir()
+	target := filepath.Join(workspace, "checkout")
+	worktree, err := gitWorktreeAdd(t.Context(), source, "", target, nil)
+	require.NoError(t, err)
+	adminDir := worktree.adminDir
+	worktree.targetIdentity = nil
+
+	err = rollbackGitWorktreeAdd(t.Context(), worktree, nil, errors.New("identify target"))
+	require.ErrorContains(t, err, "identify target")
+	require.NoDirExists(t, adminDir)
+	require.DirExists(t, target, "metadata-only rollback must not remove an unverified target")
+	output, gitErr := runGit(t.Context(), source, "worktree", "list", "--porcelain")
+	require.NoError(t, gitErr)
+	require.Equal(t, 1, strings.Count(output, "worktree "), output)
+}
+
+func TestRollbackGitWorktreeAddRecoversMetadataAfterTargetDisappears(t *testing.T) {
+	source := initSourceRepo(t)
+	workspace := t.TempDir()
+	unrelated, err := gitWorktreeAdd(
+		t.Context(),
+		source,
+		"",
+		filepath.Join(workspace, "unrelated"),
+		nil,
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = unrelated.Cleanup(context.Background()) })
+
+	target := filepath.Join(workspace, "checkout")
+	_, err = runGit(t.Context(), source, "worktree", "add", "--detach", target)
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(target))
+
+	worktree := &gitWorktree{sourceDir: source, target: target}
+	require.NoError(t, worktree.recordAdminDir(t.Context()))
+	recordedAdminDir := worktree.adminDir
+	_, err = os.Lstat(target)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	err = rollbackGitWorktreeAdd(t.Context(), worktree, nil, errors.New("identify target"))
+	require.ErrorContains(t, err, "identify target")
+	require.NoDirExists(t, recordedAdminDir)
+	require.DirExists(t, unrelated.adminDir)
+	output, gitErr := runGit(t.Context(), source, "worktree", "list", "--porcelain")
+	require.NoError(t, gitErr)
+	require.Equal(t, 2, strings.Count(output, "worktree "), output)
+	require.NotContains(t, output, "worktree "+filepath.ToSlash(target))
+}
+
 func TestRollbackGitWorktreeAddPropagatesCleanupFailure(t *testing.T) {
 	source := initSourceRepo(t)
 	workspace := t.TempDir()

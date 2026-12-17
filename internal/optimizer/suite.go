@@ -624,7 +624,7 @@ func (p *SuitePin) digest(exclude []string, verifying bool) error {
 		if verifying {
 			category, action = CategorySuiteChanged, "verifying workspace ancestor instructions"
 		}
-		if p.WorkspaceInstructionsDigest, err = orchestration.WorkspaceAncestorInstructionsDigest(p.WorkspaceRoot); err != nil {
+		if p.WorkspaceInstructionsDigest, err = orchestration.WorkspaceAncestorInstructionsDigest(p.WorkspaceRoot, abs); err != nil {
 			return wrapError(category, err, "%s", action)
 		}
 	}

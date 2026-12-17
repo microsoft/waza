@@ -62,6 +62,52 @@ func readTree(t *testing.T, root string) map[string]string {
 	return tree
 }
 
+func TestSuitePinExcludesOptimizerOutputFromWorkspaceDiscoveryDigest(t *testing.T) {
+	root := t.TempDir()
+	suite := filepath.Join(root, "suite")
+	require.NoError(t, os.CopyFS(suite, os.DirFS(exampleDir)))
+	workspaceRoot := filepath.Join(root, "workspaces")
+	hookRoot := filepath.Join(root, "vendor", "hooks")
+	outputDir := filepath.Join(hookRoot, "optimizer-output")
+	require.NoError(t, os.MkdirAll(hookRoot, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".github", "copilot"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, ".github", "copilot", "settings.json"),
+		[]byte(`{"hookDirectories":["vendor/hooks"]}`),
+		0o600,
+	))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(hookRoot, "policy.json"),
+		[]byte(`{"command":"hook"}`),
+		0o600,
+	))
+	pin, err := PinSuite(SuiteOptions{
+		SpecPath:          filepath.Join(suite, "eval.yaml"),
+		WorkspaceRoot:     workspaceRoot,
+		Target:            TargetContextOverlay,
+		OptimizationTags:  []string{"optimization"},
+		QualificationTags: []string{"qualification"},
+		ExcludeDirs:       []string{outputDir},
+		WazaVersion:       "test",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, os.MkdirAll(outputDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(outputDir, "candidate.json"),
+		[]byte(`{"candidate":1}`),
+		0o600,
+	))
+	require.NoError(t, pin.Verify([]string{outputDir}))
+
+	require.NoError(t, os.WriteFile(
+		filepath.Join(hookRoot, "policy.json"),
+		[]byte(`{"command":"changed"}`),
+		0o600,
+	))
+	require.ErrorContains(t, pin.Verify([]string{outputDir}), "suite_changed")
+}
+
 func TestHarnessEndToEndAccepted(t *testing.T) {
 	suite := copySuite(t)
 	before := readTree(t, suite)

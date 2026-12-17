@@ -96,6 +96,24 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsSkillWorkingDirectory(t *te
 	require.ErrorContains(t, err, "skill discovery working directory")
 }
 
+func TestValidateWorkspaceRootDiscoveryOverlapDoesNotWalkUnrelatedWorkingDirectoryTrees(t *testing.T) {
+	cwd := t.TempDir()
+	workspaceRoot := t.TempDir()
+	alias := filepath.Join(cwd, "unrelated", "deep", "alias")
+	require.NoError(t, os.MkdirAll(filepath.Dir(alias), 0o755))
+	if err := os.Symlink(workspaceRoot, alias); err != nil {
+		t.Skipf("directory symlinks are unavailable: %v", err)
+	}
+	t.Chdir(cwd)
+
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(
+		workspaceRoot,
+		&models.EvalSpec{},
+		t.TempDir(),
+		[]*models.TestCase{{TestID: "task"}},
+	))
+}
+
 func TestValidateWorkspaceRootDiscoveryOverlapRejectsConfiguredSkillDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
 	specDir := t.TempDir()
@@ -385,6 +403,25 @@ func TestValidateWorkspaceRootDiscoveryOverlapSkipsDanglingAndNoiseTrees(t *test
 	))
 }
 
+func TestValidateWorkspaceRootDiscoveryOverlapRejectsDanglingImmediateCwdAlias(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	workspaceRoot := filepath.Join(t.TempDir(), "custom-workspaces")
+	alias := filepath.Join(cwd, "generated")
+	if err := os.Symlink(workspaceRoot, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+
+	err := ValidateWorkspaceRootDiscoveryOverlap(
+		workspaceRoot,
+		&models.EvalSpec{},
+		t.TempDir(),
+		[]*models.TestCase{{TestID: "task"}},
+	)
+	require.ErrorContains(t, err, "immediate skill discovery alias")
+	require.ErrorContains(t, err, strconv.Quote(filepath.Clean(workspaceRoot)))
+}
+
 func TestValidateWorkspaceRootDiscoveryOverlapRejectsDanglingWorkspaceTarget(t *testing.T) {
 	t.Chdir(t.TempDir())
 	root := t.TempDir()
@@ -667,4 +704,105 @@ inputs:
 	require.Equal(t, models.StatusError, outcome.TestOutcomes[0].Status)
 	require.ErrorContains(t, runner.OperationalCause(), "discovery directory symlink")
 	require.Zero(t, engine.calls)
+}
+
+func TestRunBenchmark_RevalidatesPlacementAfterTaskHook(t *testing.T) {
+	specDir := t.TempDir()
+	safe := filepath.Join(specDir, "safe")
+	shared := filepath.Join(specDir, "shared")
+	workspaceRoot := filepath.Join(shared, "data", "workspaces")
+	require.NoError(t, os.MkdirAll(filepath.Join(safe, "data"), 0o755))
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	alias := filepath.Join(specDir, "alias")
+	if err := os.Symlink(safe, alias); err != nil {
+		t.Skipf("directory symlinks are unavailable: %v", err)
+	}
+	marker := filepath.Join(specDir, "retarget-marker")
+	require.NoError(t, os.WriteFile(marker, []byte("retarget"), 0o600))
+	hookParts := []string{
+		os.Args[0],
+		"-test.run=^TestWorkspacePlacementHookHelperProcess$",
+		"--",
+		"retarget-if-marked",
+		marker,
+		shared,
+		alias,
+	}
+	for _, part := range hookParts {
+		if strings.ContainsAny(part, " \t") {
+			t.Skipf("hook command argument %q contains whitespace", part)
+		}
+	}
+	for _, task := range []struct {
+		name, id string
+	}{
+		{name: "first.yaml", id: "first"},
+		{name: "second.yaml", id: "second"},
+	} {
+		require.NoError(t, os.WriteFile(
+			filepath.Join(specDir, task.name),
+			[]byte("id: "+task.id+"\nname: "+task.id+"\ninputs:\n  prompt: run\n  context:\n    fixture: alias/data\n"),
+			0o600,
+		))
+	}
+
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "after-task-placement"},
+		Tasks:        []string{"first.yaml", "second.yaml"},
+		Config: models.Config{
+			EngineType: "mock", ModelID: "offline", TrialsPerTask: 1, TimeoutSec: 30,
+		},
+		Hooks: hooks.HooksConfig{
+			AfterTask: []hooks.HookConfig{{
+				Command:     strings.Join(hookParts, " "),
+				ErrorOnFail: true,
+			}},
+		},
+	}
+	engine := &hookCacheEngine{AgentEngine: execution.NewMockEngine("offline")}
+	runner := NewEvalRunner(config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(specDir),
+		config.WithFixtureDir(safe),
+		config.WithWorkspaceRoot(workspaceRoot),
+	), engine, WithSkipGraders())
+
+	outcome, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Len(t, outcome.TestOutcomes, 2)
+	require.Equal(t, models.StatusSkipped, outcome.TestOutcomes[0].Status)
+	require.Equal(t, models.StatusError, outcome.TestOutcomes[1].Status)
+	require.Contains(t, outcome.TestOutcomes[1].Runs[0].ErrorMsg, "cannot be inside fixture directory")
+	require.Equal(t, 1, engine.calls)
+}
+
+func TestRunBenchmarkAvoidsRepeatedPlacementValidationWithoutBeforeTaskHook(t *testing.T) {
+	specDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "task.yaml"), []byte(`id: placement
+name: Placement
+inputs:
+  prompt: run
+`), 0o600))
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "placement-count"},
+		Tasks:        []string{"task.yaml"},
+		Config: models.Config{
+			EngineType: "mock", ModelID: "offline", TrialsPerTask: 1, TimeoutSec: 30,
+		},
+	}
+	validationCalls := 0
+	runner := NewEvalRunner(
+		config.NewEvalConfig(spec, config.WithSpecDir(specDir), config.WithFixtureDir(specDir)),
+		execution.NewMockEngine("offline"),
+		WithSkipGraders(),
+	)
+	runner.workspacePlacementValidator = func([]*models.TestCase) error {
+		validationCalls++
+		return nil
+	}
+
+	outcome, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Len(t, outcome.TestOutcomes, 1)
+	require.Equal(t, 2, validationCalls, "preflight and post-initialization admission should be the only unchanged-tree walks")
 }
