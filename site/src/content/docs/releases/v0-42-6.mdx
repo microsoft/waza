@@ -47,7 +47,7 @@ names unique so later history stays stable. See the
   ([#1317](https://github.com/microsoft/waza/issues/1317)).
 - **Evidence judge** - Refused verdicts count as failures, the judge runtime and
   host are pinned, `waza run --skip-graders` still records the bundle for a later
-  `waza grade`, and `truncate_tool_results: true` allows judging a bundle whose
+  `waza grade`, and `evidence_context.truncate_tool_results: true` allows judging a bundle whose
   largest tool results were shortened, with markers, to fit 256 KiB. Tool
   results record `result_sequence` (bundle `1.2`, or `1.3` with fixture
   declarations; older bundles stay readable).
@@ -80,7 +80,8 @@ names unique so later history stays stable. See the
   attribute in the upstream non-OTLP format. OTLP export is unchanged.
 - Usage telemetry adds closed `error_code` and `error_stage` fields (schema 1.2)
   only to classified failure events, with the same consent, opt-out, offline
-  and CI rules. All other events stay on schema 1.0. See the
+  and CI rules. Model events stay on schema 1.1 and all other events on schema
+  1.0. See the
   [usage telemetry guide](../../guides/usage-telemetry/).
 
 ## Source boundary

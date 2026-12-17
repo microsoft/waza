@@ -886,6 +886,12 @@ test('v0.42.6 release metadata preserves the published v0.42.5 download boundary
   }
   assert.match(article, /Patch release, December 17, 2026/);
   assert.doesNotMatch(article, /\b(?:candidate|pending)\b/i);
+  for (const path of ['README.md', 'docs/GUIDE.md', 'site/src/content/docs/guides/ci-cd.mdx',
+    'site/src/content/docs/reference/cli.mdx']) {
+    const doc = read(path).replace(/\s+/g, ' ');
+    assert.doesNotMatch(doc, /planned for v0\.42\.6|unreleased after v0\.42\.5/, path);
+    assert.match(doc, /introduced in v0\.42\.6/, path);
+  }
   assert.match(reference, /v0\.42\.6: complete JUnit reports and grading parity/);
   assert.match(reference, /Current published standalone release: v0\.42\.5/);
   assert.match(sidebar, /Waza v0\.42\.6.*releases\/v0-42-6/);

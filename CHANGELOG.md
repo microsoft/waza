@@ -22,7 +22,8 @@ Release tracking is [#1275](https://github.com/microsoft/waza/issues/1275).
   initial and resumed sessions, triggers and cache keys. A task can inherit,
   override or clear (`[]`) the eval list, and other executors reject the
   setting (#1274).
-- **Evidence judge tool-result truncation** - `truncate_tool_results: true`
+- **Evidence judge tool-result truncation** - Prompt grader
+  `evidence_context.truncate_tool_results: true`
   lets an evidence judge grade a run whose largest tool results were shortened,
   with explicit markers, to fit the 256 KiB bundle. Tool results now record
   `result_sequence` on the shared message/tool counter (bundle `1.2`, or `1.3`
@@ -157,12 +158,14 @@ Release tracking is [#1275](https://github.com/microsoft/waza/issues/1275).
 
 ### Compatibility
 
-- Eval/task YAML gains optional `agent_directories` and
-  `truncate_tool_results`; omitting them keeps the previous behavior.
+- Eval and task YAML gain optional `agent_directories`, and prompt grader
+  `evidence_context` gains optional `truncate_tool_results`; omitting them keeps
+  the previous behavior.
 - Results add `session_digest.tool_calls[].argument_projection` and evidence
   bundle versions `1.2`/`1.3`; older results and bundles remain readable.
 - Usage telemetry sends schema 1.2 only for classified failures, with the same
-  consent and opt-out rules; all other events remain schema 1.0.
+  consent and opt-out rules; model events stay on schema 1.1 and all other
+  events on schema 1.0.
 - JUnit testcase names and scenario classnames change once, as described above.
 
 ## [0.42.5] - 2026-12-10
