@@ -10,6 +10,7 @@ export interface SummaryResponse {
   /** Mean final AI-credit total across runs that reported one; omitted when none did. */
   avgAICredits?: number;
   avgCost: number;
+  avgCostUnavailable?: boolean;
   avgDuration: number;
   costSource?: CostSource;
 }
@@ -30,6 +31,7 @@ export interface RunSummary {
   /** Per-model usage breakdown, sorted by model ID. */
   modelUsage?: ModelUsage[];
   cost: number;
+  costUnavailable?: boolean;
   costSource?: CostSource;
   duration: number;
   timestamp: string;

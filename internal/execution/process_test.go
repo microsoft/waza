@@ -553,6 +553,8 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 		"null-events":                   `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","events":null}}`,
 		"null-toolcalls":                `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","toolCalls":null}}`,
 		"null-skills":                   `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","skillInvocations":null}}`,
+		"null-event-success":            `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","events":[{"kind":"tool_execution_start","toolCallId":"x","toolName":"bash"},{"kind":"tool_execution_complete","toolCallId":"x","success":null}]}}`,
+		"null-event-result":             `{"jsonrpc":"2.0","id":__ID__,"result":{"finalOutput":"done","events":[{"kind":"tool_execution_start","toolCallId":"x","toolName":"bash"},{"kind":"tool_execution_complete","toolCallId":"x","success":true,"result":null}]}}`,
 	}
 	if tmpl, ok := rawEnvelopes[p.Message]; ok {
 		_, _ = os.Stdout.WriteString(strings.ReplaceAll(tmpl, "__ID__", strconv.FormatInt(reqID, 10)) + "\n")
@@ -1888,4 +1890,43 @@ func TestProcessEngine_KillTerminatesOwnedProcessTree(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return !processPIDAlive(pidEOF)
 	}, 3*time.Second, 50*time.Millisecond, "descendant process %d of EOF-exiting adapter should be terminated on Shutdown", pidEOF)
+}
+
+func TestProcessEngine_ExecuteRejectsNullEventFields(t *testing.T) {
+	eng := newHelperProcessEngine(nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, eng.Initialize(ctx))
+	defer func() { _ = eng.Shutdown(context.Background()) }()
+
+	for _, tc := range []struct {
+		msg       string
+		wantField string
+	}{
+		{msg: "null-event-success", wantField: `"success"`},
+		{msg: "null-event-result", wantField: `"result"`},
+	} {
+		t.Run(tc.msg, func(t *testing.T) {
+			resp, err := eng.Execute(ctx, &ExecutionRequest{Message: tc.msg})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.wantField)
+			require.Contains(t, err.Error(), "must not be null")
+			require.NotNil(t, resp)
+			require.False(t, resp.Success)
+			require.True(t, resp.ToolEvidenceUnavailable)
+		})
+	}
+
+	// Unit check across additional typed event fields.
+	for _, raw := range []string{
+		`{"kind":null}`,
+		`{"kind":"assistant_message","content":null}`,
+		`{"kind":"tool_execution_start","toolCallId":"x","toolName":"bash","arguments":null}`,
+		`{"kind":"skill_invoked","name":null}`,
+	} {
+		var ev processEvent
+		err := json.Unmarshal([]byte(raw), &ev)
+		require.Error(t, err, "payload %s should be rejected", raw)
+		require.Contains(t, err.Error(), "must not be null")
+	}
 }

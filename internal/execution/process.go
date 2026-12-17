@@ -482,8 +482,14 @@ func (s *processSkillInvocation) UnmarshalJSON(data []byte) error {
 }
 
 func (e *processEvent) UnmarshalJSON(data []byte) error {
-	if _, err := decodeStrictJSONObject(data, allowedProcessEventFields); err != nil {
+	fields, err := decodeStrictJSONObject(data, allowedProcessEventFields)
+	if err != nil {
 		return fmt.Errorf("invalid event payload: %w", err)
+	}
+	for k, v := range fields {
+		if isJSONNull(v) {
+			return fmt.Errorf("invalid event payload: field %q must not be null", k)
+		}
 	}
 	type wireEvent processEvent
 	var decoded wireEvent

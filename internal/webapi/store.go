@@ -203,6 +203,11 @@ func applySummaryTokenAvailability(summary *RunSummary, o *models.EvaluationOutc
 	}
 	summary.TokensUnavailable = true
 	summary.Tokens = 0
+	if summary.CostSource != pricing.SourceSDK {
+		summary.CostUnavailable = true
+		summary.Cost = 0
+		summary.CostSource = ""
+	}
 }
 
 func summaryTokensUnavailable(o *models.EvaluationOutcome, costUsage *models.UsageStats) bool {
@@ -542,13 +547,33 @@ func (a tokenAccumulator) average() (float64, bool) {
 	return float64(a.total) / float64(a.count), false
 }
 
+type costAccumulator struct {
+	total float64
+	count int
+}
+
+func (a *costAccumulator) add(cost float64, unavailable bool) {
+	if unavailable {
+		return
+	}
+	a.total += cost
+	a.count++
+}
+
+func (a costAccumulator) average() (float64, bool) {
+	if a.count == 0 {
+		return 0, true
+	}
+	return a.total / float64(a.count), false
+}
+
 func projectRunSnapshot(runs map[string]*models.EvaluationOutcome) (map[string]RunSummary, SummaryResponse) {
 	summaries := make(map[string]RunSummary, len(runs))
 	resp := SummaryResponse{}
 	tokens := tokenAccumulator{}
 	totalPremium := 0.0
 	credits := aiCreditAccumulator{}
-	totalCost := 0.0
+	costs := costAccumulator{}
 	totalDuration := 0.0
 	totalPassed := 0
 	totalTasks := 0
@@ -564,7 +589,7 @@ func projectRunSnapshot(runs map[string]*models.EvaluationOutcome) (map[string]R
 		tokens.add(s.Tokens, s.TokensUnavailable)
 		totalPremium += s.PremiumRequests
 		credits.add(s.AICredits)
-		totalCost += s.Cost
+		costs.add(s.Cost, s.CostUnavailable)
 		totalDuration += s.Duration
 		costSources = append(costSources, s.CostSource)
 	}
@@ -577,7 +602,7 @@ func projectRunSnapshot(runs map[string]*models.EvaluationOutcome) (map[string]R
 		resp.AvgTokens, resp.AvgTokensUnavailable = tokens.average()
 		resp.AvgPremiumRequests = totalPremium / float64(resp.TotalRuns)
 		resp.AvgAICredits = credits.average()
-		resp.AvgCost = totalCost / float64(resp.TotalRuns)
+		resp.AvgCost, resp.AvgCostUnavailable = costs.average()
 		resp.AvgDuration = totalDuration / float64(resp.TotalRuns)
 	}
 	resp.CostSource = pricing.CombineSources(costSources)

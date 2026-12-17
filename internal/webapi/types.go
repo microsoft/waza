@@ -25,12 +25,13 @@ type RunSummary struct {
 	// that as an unavailable state rather than substituting an estimate.
 	AICredits *float64 `json:"aiCredits,omitempty"`
 	// ModelUsage is the per-model usage breakdown for the run, sorted by model ID.
-	ModelUsage []ModelUsageResponse `json:"modelUsage,omitempty"`
-	Cost       float64              `json:"cost"`
+	ModelUsage      []ModelUsageResponse `json:"modelUsage,omitempty"`
+	Cost            float64              `json:"cost"`
+	CostUnavailable bool                 `json:"costUnavailable,omitempty"`
 	// CostSource records how Cost was computed: "sdk" (reported by the Copilot
 	// SDK), "table" (priced from the embedded model rate table), or "estimate"
 	// (flat-rate fallback). Empty for legacy summaries that carry no token/cost
-	// data.
+	// data, or when cost is unavailable.
 	CostSource    string    `json:"costSource,omitempty"`
 	Duration      float64   `json:"duration"`
 	Timestamp     time.Time `json:"timestamp"`
@@ -180,8 +181,9 @@ type SummaryResponse struct {
 	AvgPremiumRequests   float64 `json:"avgPremiumRequests"`
 	// AvgAICredits is the mean final AI-credit total across the runs that
 	// reported one. It is omitted when no run carries AI-credit metrics.
-	AvgAICredits *float64 `json:"avgAICredits,omitempty"`
-	AvgCost      float64  `json:"avgCost"`
+	AvgAICredits       *float64 `json:"avgAICredits,omitempty"`
+	AvgCost            float64  `json:"avgCost"`
+	AvgCostUnavailable bool     `json:"avgCostUnavailable,omitempty"`
 	// CostSource records the source of AvgCost across runs: "sdk", "table",
 	// "estimate", or "mixed" when different runs were priced from different
 	// sources. Empty when there are no runs, or when every aggregated run lacks
