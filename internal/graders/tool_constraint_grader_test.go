@@ -598,8 +598,8 @@ func TestToolConstraintGrader_ExpectTools_MissingExtraArg(t *testing.T) {
 		Session: &models.SessionDigest{
 			ToolsUsed: []string{"search"},
 			ToolCalls: []models.ToolCall{
-				// Note: no Extra map → `query` arg absent → spec does not match.
-				{Name: "search", Arguments: models.ToolCallArgs{}},
+				// The empty live Extra map establishes that `query` was absent.
+				{Name: "search", Arguments: models.ToolCallArgs{Extra: map[string]any{}}},
 			},
 		},
 	})

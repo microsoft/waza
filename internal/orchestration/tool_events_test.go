@@ -11,10 +11,50 @@ import (
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/config"
+	"github.com/microsoft/waza/internal/graders"
+	"github.com/microsoft/waza/internal/graders/argmatcher"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/testutil/copilotfake"
 	"github.com/stretchr/testify/require"
 )
+
+func TestToolConstraintGradeWithNullOrOmittedLiveArguments(t *testing.T) {
+	grader, err := graders.NewToolConstraintGrader("query", models.ToolConstraintGraderParameters{
+		RejectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: map[string]argmatcher.Matcher{
+			"query": {Kind: argmatcher.KindEquals, Equals: "auth"},
+		}}},
+	})
+	require.NoError(t, err)
+	for _, args := range []string{`,"arguments":null`, ""} {
+		t.Run(args, func(t *testing.T) {
+			events := decodeEventLines(t, wireEvent("tool.execution_start", `{"toolCallId":"x","toolName":"search"`+args+`}`))
+			session := &models.SessionDigest{ToolCalls: models.FilterToolCalls(events)}
+			canonical := buildToolEvents(events)
+			require.Len(t, session.ToolCalls, 1)
+			require.Len(t, canonical, 1)
+			require.Nil(t, canonical[0].Args)
+			require.JSONEq(t, `{}`, string(session.ToolCalls[0].ArgumentProjection))
+
+			ctx := &graders.Context{Session: session, ToolEvents: canonical}
+			result, err := grader.Grade(t.Context(), ctx)
+			require.NoError(t, err)
+			require.True(t, result.Passed)
+
+			data, err := json.Marshal(session)
+			require.NoError(t, err)
+			ctx.Session = new(models.SessionDigest)
+			require.NoError(t, json.Unmarshal(data, ctx.Session))
+			result, err = grader.Grade(t.Context(), ctx)
+			require.NoError(t, err)
+			require.True(t, result.Passed)
+
+			ctx.Session.ToolCalls[0].ArgumentProjection = nil
+			result, err = grader.Grade(t.Context(), ctx)
+			require.ErrorContains(t, err, "insufficient argument evidence")
+			require.Nil(t, result)
+		})
+	}
+}
 
 func TestRunBenchmarkPreservesFreeformToolEvidence(t *testing.T) {
 	const patch = "*** Begin Patch\n*** Add File: report.txt\n+PRIVATE_PATCH_CANARY\n*** End Patch"

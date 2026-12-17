@@ -735,6 +735,11 @@
           "omitempty": true
         },
         {
+          "name": "argument_projection",
+          "type": "opaque",
+          "omitempty": true
+        },
+        {
           "name": "result",
           "type": "ptr:opaque",
           "omitempty": true

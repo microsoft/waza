@@ -16,6 +16,8 @@ import (
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/graders"
+	"github.com/microsoft/waza/internal/graders/argmatcher"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/require"
 )
@@ -85,6 +87,40 @@ func TestConvertTrajectoryClaudeFixture(t *testing.T) {
 	require.Equal(t, 380, ev.FinalUsage.InputTokens)
 	require.Equal(t, 60, ev.FinalUsage.OutputTokens)
 	require.Equal(t, 70, ev.FinalUsage.CacheReadTokens)
+}
+
+func TestConvertTrajectoryKeepsExactNumericToolArguments(t *testing.T) {
+	const exact = "9007199254740993"
+	for _, token := range []string{exact, "9007199254740992"} {
+		t.Run(token, func(t *testing.T) {
+			traj, err := parseTrajectory([]byte(`{"schema_version":"ATIF-v1.6","steps":[
+				{"step_id":1,"source":"agent","message":"done","tool_calls":[
+					{"tool_call_id":"x","function_name":"search","arguments":{"query":` + token + `,"command":7}}
+				]}]}`))
+			require.NoError(t, err)
+			ev, err := convertTrajectory(traj)
+			require.NoError(t, err)
+			require.Len(t, ev.ToolEvents, 1)
+			require.Len(t, ev.ToolCalls, 1)
+			args, ok := ev.ToolEvents[0].Args.(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, json.Number(token), args["query"])
+			require.JSONEq(t, `{"query":`+token+`}`, string(ev.ToolCalls[0].ArgumentProjection))
+			require.Empty(t, ev.ToolCalls[0].Arguments.Command, "numbers must not become typed strings")
+
+			grader, err := graders.NewToolConstraintGrader("query", models.ToolConstraintGraderParameters{
+				ExpectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: map[string]argmatcher.Matcher{
+					"query": {Kind: argmatcher.KindRegex, Regex: "^" + exact + "$"},
+				}}},
+			})
+			require.NoError(t, err)
+			result, err := grader.Grade(t.Context(), &graders.Context{
+				Session: &models.SessionDigest{ToolCalls: ev.ToolCalls}, ToolEvents: ev.ToolEvents,
+			})
+			require.NoError(t, err)
+			require.Equal(t, token == exact, result.Passed)
+		})
+	}
 }
 
 func TestParseTrajectoryRejectsUnsupportedShapes(t *testing.T) {

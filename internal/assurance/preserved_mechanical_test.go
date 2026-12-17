@@ -404,7 +404,7 @@ func TestPreservedMechanicalArgumentBoundariesAndNativeSemantics(t *testing.T) {
 		}, nil)
 		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
 	})
-	t.Run("canonical empty string differs from legacy digest", func(t *testing.T) {
+	t.Run("canonical empty known string follows each grader's matching rules", func(t *testing.T) {
 		matchers := map[string]argmatcher.Matcher{"path": {Kind: argmatcher.KindEquals, Equals: ""}}
 		f := newPreservedFixture(t, models.GraderKindToolCalls,
 			models.ToolCallsGraderParameters{Expect: []models.ToolExpectation{{Tool: "^write$", Args: matchers}}},
@@ -823,7 +823,7 @@ func TestPreservedMechanicalNativeEmptyStringNormalizationCompatibility(t *testi
 				pass   bool
 			}{
 				{"canonical tool_calls", models.ToolCallsGraderParameters{Expect: []models.ToolExpectation{{Tool: "^write$", Args: matchers}}}, true},
-				{"legacy digest tool_constraint", models.ToolConstraintGraderParameters{ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}}}, key == "mcp_extra"},
+				{"canonical tool_constraint", models.ToolConstraintGraderParameters{ExpectTools: []models.ToolSpecParameters{{Tool: "^write$", Args: matchers}}}, key == "mcp_extra"},
 			} {
 				t.Run(candidate.name, func(t *testing.T) {
 					f := newPreservedFixture(t, models.GraderKindToolCalls, candidate.params,
@@ -856,6 +856,58 @@ func TestPreservedMechanicalNativeEmptyStringNormalizationCompatibility(t *testi
 			delete(f.event(0), "args")
 			f.seal(t)
 			require.Equal(t, InsufficientEvidence, ObservePreservedMechanical(t.Context(), f.input).State)
+		})
+	}
+}
+
+func TestPreservedMechanicalToolConstraintConsumesKnownCaseAliases(t *testing.T) {
+	params := models.ToolConstraintGraderParameters{
+		ExpectTools: []models.ToolSpecParameters{{Tool: "^view$", PathPattern: `^report\.txt$`}},
+		RejectTools: []models.ToolSpecParameters{{Tool: "^view$", Args: map[string]argmatcher.Matcher{
+			"PATH": {Kind: argmatcher.KindEquals, Equals: "report.txt"},
+		}}},
+	}
+	f := newPreservedFixture(t, models.GraderKindToolConstraint, params,
+		[]any{preservedEvent("view", 1, map[string]any{"PATH": "report.txt"})}, nil)
+	requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
+
+	f.event(0)["args"] = map[string]any{"PATH": "report.txt", "path": "other.txt"}
+	f.seal(t)
+	observation := ObservePreservedMechanical(t.Context(), f.input)
+	require.Equal(t, OperationalError, observation.State)
+	require.ErrorContains(t, observation.Err, "competing aliases")
+}
+
+func TestPreservedMechanicalToolConstraintKeepsExactNumericArguments(t *testing.T) {
+	const exact = "9007199254740993"
+	const adjacent = "9007199254740992"
+	for _, tc := range []struct {
+		name     string
+		argument string
+		reject   bool
+		pass     bool
+	}{
+		{"expect exact", exact, false, true},
+		{"expect adjacent", adjacent, false, false},
+		{"reject exact", exact, true, false},
+		{"reject adjacent", adjacent, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := models.ToolSpecParameters{Tool: "^search$", Args: map[string]argmatcher.Matcher{
+				"query": {Kind: argmatcher.KindRegex, Regex: "^" + exact + "$"},
+			}}
+			params := models.ToolConstraintGraderParameters{}
+			if tc.reject {
+				params.RejectTools = []models.ToolSpecParameters{spec}
+			} else {
+				params.ExpectTools = []models.ToolSpecParameters{spec}
+			}
+			f := newPreservedFixture(t, models.GraderKindToolConstraint, params,
+				[]any{preservedEvent("search", 1, map[string]any{"query": json.Number(tc.argument)})}, nil)
+			observation := ObservePreservedMechanical(t.Context(), f.input)
+			require.Equal(t, Observed, observation.State, "%v", observation.Err)
+			require.NotNil(t, observation.Result)
+			require.Equal(t, tc.pass, observation.Result.Passed)
 		})
 	}
 }

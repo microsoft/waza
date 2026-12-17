@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"bytes"
 	"encoding/json"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -46,7 +47,7 @@ func buildToolEvents(events []copilot.SessionEvent) []models.ToolEvent {
 			if !ok || start.ToolCallID == "" || start.ToolName == "" {
 				continue
 			}
-			args := normalizeArgsValue(start.Arguments)
+			args := normalizeToolEventArgsValue(start.Arguments)
 			te := models.ToolEvent{
 				Turn:       turn,
 				ToolCallID: start.ToolCallID,
@@ -87,6 +88,26 @@ func buildToolEvents(events []copilot.SessionEvent) []models.ToolEvent {
 		p := pendingByID[id]
 		p.event.Sequence = i + 1
 		out = append(out, p.event)
+	}
+	return out
+}
+
+// Tool arguments are grading evidence. Preserve the JSON number tokens
+// emitted by the SDK instead of rounding them through float64 while building
+// the canonical tape. Other normalized event values retain their old format.
+func normalizeToolEventArgsValue(value any) any {
+	if value == nil {
+		return nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil
+	}
+	var out any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&out); err != nil {
+		return nil
 	}
 	return out
 }
