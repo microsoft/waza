@@ -208,6 +208,42 @@ func TestReleasePublicationMutations(t *testing.T) {
 	}
 }
 
+func TestReleaseExtensionsKitPinMutations(t *testing.T) {
+	source := strings.ReplaceAll(string(readReleaseWorkflow(t, "release.yml")), "\r\n", "\n")
+	if err := validateTagRelease([]byte(source)); err != nil {
+		t.Fatalf("positive production workflow: %v", err)
+	}
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal([]byte(source), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	version := workflow.Jobs["release-extension"].Env[extensionsKitVersionEnv]
+	pin := `AZD_EXTENSIONS_KIT_VERSION: "` + version + `"`
+	for _, tc := range []struct{ name, old, new, wantError string }{
+		{"reviewed-bump", pin, `AZD_EXTENSIONS_KIT_VERSION: "9` + version + `"`, ""},
+		{"floating-pin", pin, `AZD_EXTENSIONS_KIT_VERSION: latest`, "exact job-level version pin"},
+		{"unpinned-install", ` --version "$AZD_EXTENSIONS_KIT_VERSION"`, "", "install must use the job-level version pin"},
+		{"mismatched-install", ` --version "$AZD_EXTENSIONS_KIT_VERSION"`, ` --version 0.15.0`, "install must use the job-level version pin"},
+		{"mismatched-check", `!= "$AZD_EXTENSIONS_KIT_VERSION"`, `!= "0.15.0"`, "Verify selected Extensions Kit contract must retain"},
+		{"step-override", "      - name: Install azd Extensions Developer Kit\n", "      - name: Install azd Extensions Developer Kit\n        env:\n          AZD_EXTENSIONS_KIT_VERSION: \"0.15.0\"\n", "must not override"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := strings.Replace(source, tc.old, tc.new, 1)
+			if changed == source {
+				t.Fatal("mutation did not change production workflow")
+			}
+			err := validateTagRelease([]byte(changed))
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("shared version bump rejected: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("got %v, want error containing %q", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestReleaseRegistryHandoffWiringMutations(t *testing.T) {
 	source := string(readReleaseWorkflow(t, "release.yml"))
 	for _, mutation := range []struct{ name, old, new string }{
