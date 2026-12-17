@@ -156,7 +156,7 @@ func checkCompletenessControlSelection(source []byte) error {
 		return err
 	}
 	job := workflow.Jobs["lint"]
-	if job.If != goValidationIf || job.RunsOn != "ubuntu-latest" {
+	if job.If != goLintAggregateIf || job.RunsOn != "ubuntu-latest" {
 		return fmt.Errorf("Linux GoLint must select completeness controls on every validation event")
 	}
 	for _, step := range job.Steps {
