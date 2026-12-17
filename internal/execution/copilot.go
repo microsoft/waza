@@ -1470,12 +1470,29 @@ func (e *CopilotEngine) doShutdown(ctx context.Context) error {
 	// Clean up git resources first — `git worktree remove` needs the
 	// workspace directory to still exist so it can record the removal in
 	// the source repo's .git/worktrees/ bookkeeping.
+	return errors.Join(stopErr, e.cleanupShutdownResources(ctx, workspaces, gitResources))
+}
+
+// cleanupShutdownResources removes git resources, then workspaces. A failed git
+// cleanup keeps every workspace and failed resource registered, since removing
+// the workspace would strand the source repository's worktree bookkeeping.
+func (e *CopilotEngine) cleanupShutdownResources(ctx context.Context, workspaces []string, gitResources []GitResource) error {
 	gitCtx, cancelGit := cleanupContext(ctx, 30*time.Second) // a timed-out Stop must not skip git bookkeeping
 	defer cancelGit()
+	var gitErr error
+	var failed []GitResource
 	for _, gr := range gitResources {
 		if err := gr.Cleanup(gitCtx); err != nil {
-			slog.Warn("failed to cleanup git resource", "error", err)
+			gitErr = errors.Join(gitErr, err)
+			failed = append(failed, gr)
 		}
+	}
+	if gitErr != nil {
+		e.workspacesMu.Lock()
+		e.gitResources = append(e.gitResources, failed...)
+		e.workspaces = append(e.workspaces, workspaces...)
+		e.workspacesMu.Unlock()
+		return fmt.Errorf("git resource cleanup failed; workspaces retained: %w", gitErr)
 	}
 
 	for _, ws := range workspaces {
@@ -1489,8 +1506,7 @@ func (e *CopilotEngine) doShutdown(ctx context.Context) error {
 			}
 		}
 	}
-
-	return stopErr
+	return nil
 }
 
 func (e *CopilotEngine) captureUsage(parent context.Context, sessionID string, session CopilotSession, collector *SessionUsageCollector, final bool) {
@@ -1535,6 +1551,9 @@ func cleanupContext(parent context.Context, timeout time.Duration) (context.Cont
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), timeout)
 	stopParent := context.AfterFunc(parent, func() {
+		if errors.Is(context.Cause(parent), errEngineShuttingDown) {
+			return // shutdown began during cleanup; keep the full budget
+		}
 		timer := time.NewTimer(grace)
 		defer timer.Stop()
 		select {
@@ -2019,11 +2038,11 @@ func (e *CopilotEngine) cleanupPrecheckWorkspace(ctx context.Context, workspaceD
 
 // retainFailedCleanup returns resources that failed cleanup to engine ownership.
 func (e *CopilotEngine) retainFailedCleanup(retain bool, failed []GitResource, workspaceDir string, workspace bool) {
-	if !retain {
-		return
-	}
 	e.workspacesMu.Lock()
 	defer e.workspacesMu.Unlock()
+	if !retain && !e.shuttingDown {
+		return
+	}
 	e.gitResources = append(e.gitResources, failed...)
 	if workspace {
 		e.workspaces = append(e.workspaces, workspaceDir)

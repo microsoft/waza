@@ -300,22 +300,90 @@ func TestCopilotShutdownOutlivingCallerUsesFreshTeardownContext(t *testing.T) {
 
 func TestCleanupContextKeepsBudgetAfterShutdownCancel(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		cause error
-		live  bool
+		name         string
+		cause        error
+		afterCreated bool // shutdown begins while cleanup is already running
+		live         bool
 	}{
 		{name: "shutdown", cause: errEngineShuttingDown, live: true},
+		{name: "shutdown_during_cleanup", cause: errEngineShuttingDown, afterCreated: true, live: true},
 		{name: "caller", cause: context.Canceled},
+		{name: "caller_during_cleanup", cause: context.Canceled, afterCreated: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				parent, cancel := context.WithCancelCause(context.Background())
-				cancel(tc.cause)
+				if !tc.afterCreated {
+					cancel(tc.cause)
+				}
 				ctx, stop := cleanupContext(parent, 30*time.Second)
 				defer stop()
+				cancel(tc.cause)
 				time.Sleep(3 * sendCancellationGrace)
 				require.Equal(t, tc.live, ctx.Err() == nil)
 			})
 		})
 	}
+}
+
+func TestShutdownBoundsLiveTeardownStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		unblock, forced := make(chan struct{}), make(chan struct{})
+		mock := NewMockCopilotClient(gomock.NewController(t))
+		mock.EXPECT().Stop().DoAndReturn(func() error { <-unblock; return nil }) // needs a force stop
+		engine := &CopilotEngine{ownsClient: true, client: &forceStopTestClient{MockCopilotClient: mock, forceStop: func() {
+			close(forced)
+			close(unblock)
+		}}}
+		require.ErrorIs(t, engine.Shutdown(context.Background()), context.DeadlineExceeded, "a live caller still gets a bounded teardown")
+		select {
+		case <-forced:
+		default:
+			t.Fatal("a stuck Stop must be force-stopped before shutdown gives up")
+		}
+	})
+}
+
+func TestShutdownRetainsWorkspaceOnGitCleanupFailure(t *testing.T) {
+	workspace := t.TempDir()
+	failing := &hookedGitResource{func(context.Context) error { return errors.New("injected git failure") }}
+	engine := &CopilotEngine{workspaces: []string{workspace}, gitResources: []GitResource{failing}}
+	require.ErrorContains(t, engine.Shutdown(t.Context()), "injected git failure")
+	require.DirExists(t, workspace, "removing the workspace would strand worktree bookkeeping")
+	require.Equal(t, []string{workspace}, engine.workspaces)
+	require.Equal(t, []GitResource{failing}, engine.gitResources)
+}
+
+func TestPrecheckCleanupRetainsWhileEngineShutsDown(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // the caller canceled before shutdown began
+	failing := &hookedGitResource{func(context.Context) error { return errors.New("injected cleanup failure") }}
+	engine := &CopilotEngine{workspaces: []string{dir}, gitResources: []GitResource{failing}, shuttingDown: true}
+	require.Error(t, engine.cleanupPrecheckWorkspace(ctx, dir, []GitResource{failing}, false))
+	require.Equal(t, []string{dir}, engine.workspaces)
+	require.Equal(t, []GitResource{failing}, engine.gitResources)
+}
+
+func TestShutdownSharedClientJoinsLateTeardown(t *testing.T) {
+	resetSharedClientForTest()
+	t.Cleanup(resetSharedClientForTest)
+	synctest.Test(t, func(t *testing.T) {
+		mock := NewMockCopilotClient(gomock.NewController(t))
+		mock.EXPECT().Stop().Return(nil)
+		engine := &CopilotEngine{ownsClient: true, client: &forceStopTestClient{MockCopilotClient: mock, forceStop: func() {}}}
+		workspace := t.TempDir()
+		engine.workspaces = []string{workspace}
+		_, release, err := engine.admitRequest(t.Context())
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		require.Error(t, engine.Shutdown(ctx), "the drain times out and defers teardown")
+		go func() {
+			time.Sleep(10 * time.Second) // the request outlives the drain cap
+			release()
+		}()
+		require.NoError(t, ShutdownSharedClient(context.Background()))
+		require.NoDirExists(t, workspace, "process exit must not precede deferred cleanup")
+	})
 }

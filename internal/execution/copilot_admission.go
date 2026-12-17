@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 )
 
@@ -86,7 +87,7 @@ func (e *CopilotEngine) drainRequests(ctx context.Context) (context.Context, fun
 		select {
 		case <-drained:
 		default:
-			go e.lateTeardown(drained)
+			go e.lateTeardown(drained, trackLateTeardown())
 			return nil, nil, fmt.Errorf("copilot shutdown cleanup deferred until admitted requests finish: %w", waitCtx.Err())
 		}
 	}
@@ -96,16 +97,17 @@ func (e *CopilotEngine) drainRequests(ctx context.Context) (context.Context, fun
 // teardownContext gives teardown its own bounded context when the caller's has
 // already ended, so client Stop and local cleanup still run.
 func teardownContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
-	if ctx.Err() == nil {
-		return ctx, func() {}, nil
+	if ctx.Err() != nil {
+		ctx = context.WithoutCancel(ctx)
 	}
-	fresh, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestShutdownGrace)
-	return fresh, cancel, nil
+	bounded, cancel := context.WithTimeout(ctx, requestShutdownGrace) // keeps an earlier caller deadline
+	return bounded, cancel, nil
 }
 
 // lateTeardown force-stops the client, bounded, before cleaning up once the
 // remaining requests release.
-func (e *CopilotEngine) lateTeardown(drained <-chan struct{}) {
+func (e *CopilotEngine) lateTeardown(drained <-chan struct{}, finished func()) {
+	defer finished()
 	forced := make(chan struct{})
 	go func() { defer close(forced); e.ForceStop() }()
 	select {
@@ -123,17 +125,52 @@ func (e *CopilotEngine) lateTeardown(drained <-chan struct{}) {
 // stopClientBounded stops the client, returning when ctx ends even if a stuck
 // force stop still holds the SDK's start/stop lock.
 func stopClientBounded(ctx context.Context, client CopilotClient) error {
-	done := make(chan error, 1)
-	go func() { done <- client.Stop() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			return fmt.Errorf("failed to stop client: %w", err)
-		}
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("failed to stop client: %w", ctx.Err())
+	if err := stopSharedClient(ctx, client); err != nil { // force-stops after ctx ends
+		return fmt.Errorf("failed to stop client: %w", err)
 	}
+	return nil
+}
+
+var lateTeardowns struct {
+	sync.Mutex
+	pending map[chan struct{}]struct{}
+}
+
+func trackLateTeardown() func() {
+	done := make(chan struct{})
+	lateTeardowns.Lock()
+	if lateTeardowns.pending == nil {
+		lateTeardowns.pending = make(map[chan struct{}]struct{})
+	}
+	lateTeardowns.pending[done] = struct{}{}
+	lateTeardowns.Unlock()
+	return func() {
+		lateTeardowns.Lock()
+		delete(lateTeardowns.pending, done)
+		lateTeardowns.Unlock()
+		close(done)
+	}
+}
+
+// awaitLateTeardowns joins deferred engine teardowns so the process does not
+// exit before their workspace and git cleanup runs.
+func awaitLateTeardowns(timeout time.Duration) error {
+	lateTeardowns.Lock()
+	pending := make([]chan struct{}, 0, len(lateTeardowns.pending))
+	for done := range lateTeardowns.pending {
+		pending = append(pending, done)
+	}
+	lateTeardowns.Unlock()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-timer.C:
+			return errors.New("deferred Copilot shutdown cleanup did not finish")
+		}
+	}
+	return nil
 }
 
 func (e *CopilotEngine) teardown(ctx context.Context) error {
