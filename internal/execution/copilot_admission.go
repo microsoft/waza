@@ -147,8 +147,8 @@ func (e *CopilotEngine) checkActorAdmission(ctx context.Context, req *ExecutionR
 	e.workspacesMu.Lock()
 	closed := e.shuttingDown
 	e.workspacesMu.Unlock()
-	if !closed || e.diagnostics != nil {
-		return nil // diagnostics keep their own admission
+	if !closed {
+		return nil
 	}
 	if req.WorkspaceDir == "" {
 		return errors.Join(errEngineShuttingDown, e.cleanupPrecheckWorkspace(ctx, workspace, resources, true))

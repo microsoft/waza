@@ -246,11 +246,11 @@ func TestDiagnosticShutdownDrainsAndRejectsSameSession(t *testing.T) {
 	client.EXPECT().ResumeSessionWithOptions(gomock.Any(), req.SessionID, gomock.Any()).Return(session, nil)
 	session.EXPECT().SessionID().Return(req.SessionID)
 	session.EXPECT().On(gomock.Any()).Return(func() {}).AnyTimes()
-	sending, releaseSend, disconnecting, releaseDisconnect, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
-	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
+	sending, disconnecting, releaseDisconnect, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 		close(sending)
-		<-releaseSend
-		return nil, nil
+		<-ctx.Done()
+		return nil, ctx.Err()
 	})
 	session.EXPECT().UsageMetrics(gomock.Any()).Return(completeDiagnosticMetrics(), nil)
 	session.EXPECT().Disconnect().DoAndReturn(func() error { close(disconnecting); <-releaseDisconnect; return nil })
@@ -263,35 +263,25 @@ func TestDiagnosticShutdownDrainsAndRejectsSameSession(t *testing.T) {
 	shutdown := make(chan error, 1)
 	go func() { shutdown <- e.Shutdown(context.Background()) }()
 	deadline := time.After(5 * time.Second)
-	for {
-		e.diagnostics.mu.Lock()
-		closed := e.diagnostics.closed
-		e.diagnostics.mu.Unlock()
-		if closed {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatal("shutdown did not close admissions")
-		default:
-			time.Sleep(time.Millisecond)
-		}
+	select {
+	case <-disconnecting:
+	case <-deadline:
+		t.Fatal("shutdown did not cancel the active send")
 	}
 	_, err = e.Execute(t.Context(), diagnosticRequest(t))
 	require.ErrorContains(t, err, "engine_closed")
-	close(releaseSend)
-	<-disconnecting
 	select {
 	case <-stopped:
 		t.Fatal("client stopped before deferred cleanup")
 	default:
 	}
 	close(releaseDisconnect)
-	require.NoError(t, <-executed)
+	require.ErrorContains(t, <-executed, "execute/send_failed")
 	require.NoError(t, <-shutdown)
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, seen, 2)
+	require.Contains(t, seen, ExecutionDiagnostic{Stage: StageExecute, Code: CodeSessionBusy, SessionID: req.SessionID})
+	require.Contains(t, seen, ExecutionDiagnostic{Stage: StageExecute, Code: CodeClosed})
 	// No DeleteSession expectation: resumed ephemeral remote data is never owned.
 }
 

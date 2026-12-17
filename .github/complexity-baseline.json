@@ -2047,11 +2047,6 @@
       "complexity": 18
     },
     {
-      "file": "internal/execution/diagnostics_transport_test.go",
-      "function": "TestDiagnosticNativeTransportConcurrentLifetimeDrain",
-      "complexity": 19
-    },
-    {
       "file": "internal/execution/evidence_judge.go",
       "function": "(*EvidenceJudgeExecutor).Execute",
       "complexity": 40
