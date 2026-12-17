@@ -18,6 +18,8 @@ const {
   SOURCE_ROUTES,
   admitSourceRun,
   applyEffects,
+  classifyInfraFailures,
+  goProxyStreamStep,
   classifyKnownFlakes,
   executeApprovedEffects,
   extractLogEvidence,
@@ -494,6 +496,7 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
     steps: [{ number: 2, name: 'Execute Tests', conclusion: 'cancelled' }],
   };
   let jobs = [failedJob(0), cancelledJob];
+  const rawLogs = {};
   const github = {
     paginate: async () => jobs,
     rest: {
@@ -502,7 +505,7 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
         getWorkflow: async () => ({ data: workflow() }),
         listJobsForWorkflowRunAttempt: async () => { throw new Error('paginate should own listing'); },
         downloadJobLogsForWorkflowRun: async ({ job_id }) => ({
-          data: `--- FAIL: Novel${job_id}`,
+          data: rawLogs[job_id] ?? `--- FAIL: Novel${job_id}`,
         }),
       },
       issues: {
@@ -543,6 +546,26 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
   assert.equal(cancelledOnly.cancelled_job_count, 1);
   assert.equal(cancelledOnly.evidence_complete, false);
   assert.equal(cancelledOnly.summary_only, true);
+  assert.deepEqual(cancelledOnly.infra_failures, [], 'a cancelled non-Lint job is not a timeout');
+  jobs = [{ ...cancelledJob, name: 'Lint', started_at: '2026-12-16T00:00:00Z', completed_at: '2026-12-16T00:10:00Z',
+    steps: [{ number: 3, name: 'Verify configuration and run golangci-lint', conclusion: 'cancelled' }] }];
+  const lintTimeout = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
+  assert.equal(lintTimeout.summary_only, true);
+  assert.deepEqual(lintTimeout.infra_failures.map(match => match.id), ['lint-timeout']);
+
+  const proxyError = '2026-12-16T00:00:05.0000000Z go: google.golang.org/protobuf@v1.36.12: read ' +
+    '"https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.12.zip": stream error: stream ID 979; INTERNAL_ERROR; received from peer';
+  const proxyJob = { ...failedJob(0), id: 950, name: 'Docker', steps: [{ number: 4, name: 'Download modules', conclusion: 'failure',
+    started_at: '2026-12-16T00:00:04Z', completed_at: '2026-12-16T00:00:06Z' }] };
+  jobs = [proxyJob];
+  rawLogs[950] = `2026-12-16T00:00:03.0000000Z setup\n${proxyError}`;
+  const proxy = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
+  assert.deepEqual(proxy.infra_failures, [{ id: 'go-module-proxy-stream', jobId: 950, job: 'Docker', step: 'Download modules' }]);
+  assert.equal(JSON.stringify(proxy).includes('proxy.golang.org'), false, 'retained evidence keeps the URL redacted');
+  rawLogs[950] = `${proxyError.replace('00:00:05', '00:00:03')}\n2026-12-16T00:00:05.0000000Z failed`;
+  const outOfStep = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
+  assert.deepEqual(outOfStep.infra_failures, [], 'a proxy line outside the failed step is not attributed to it');
+  delete rawLogs[950];
 
   jobs = Array.from({ length: MAX_FAILED_JOBS + 1 }, (_, index) => failedJob(index));
   const overflow = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
@@ -1497,6 +1520,82 @@ test('recurring failure classes require a prevention check and label each recurr
   }
 });
 
+test('infrastructure failure classes are recorded without a changed line', async t => {
+  const proxyLine = 'go: google.golang.org/protobuf@v1.36.12: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.12.zip": stream error: stream ID 979; INTERNAL_ERROR; received from peer';
+  const proxySteps = [{ number: 4, name: 'Download modules', log_lines: { first: 2, last: 2 } }];
+  assert.equal(goProxyStreamStep(`setup\n${proxyLine}`, proxySteps), 'Download modules');
+  assert.equal(goProxyStreamStep(`${proxyLine}\nsetup`, proxySteps), undefined, 'lines outside the failed step do not match');
+  const proxyJob = { id: 601, name: 'Docker', failed_steps: proxySteps, log: '' };
+  const buildxJob = { id: 602, name: 'Image', failed_steps: [{ number: 2, name: 'Set up Docker Buildx' }], log: '' };
+  const lint = minutes => ({
+    id: 603, name: 'Lint', started_at: '2026-12-16T00:00:00Z',
+    completed_at: new Date(Date.parse('2026-12-16T00:00:00Z') + minutes * 60000).toISOString(),
+    steps: [{ name: 'Verify configuration and run golangci-lint', conclusion: 'cancelled' }],
+  });
+  assert.deepEqual(classifyInfraFailures([proxyJob, buildxJob], [lint(10)], new Map([[601, 'Download modules']]))
+    .map(match => [match.id, match.jobId]),
+    [['go-module-proxy-stream', 601], ['docker-buildx-setup', 602], ['lint-timeout', 603]]);
+  assert.deepEqual(classifyInfraFailures([proxyJob], [lint(9.5)]), [],
+    'an unmatched proxy job and a superseded Lint cancellation are not infrastructure classes');
+
+  const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-finalize-infra-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const failure = { id: 'docker-buildx-setup', jobId: 602, job: 'Image', step: 'Set up Docker Buildx' };
+  const request = { items: [{ type: 'ci_doctor_effect',
+    proposal: JSON.stringify({ schema: 1, kind: 'waza.ci-doctor-evidence-request', classification: 'verify-evidence' }) }] };
+  const fixture = writeFinalizerFixture(directory,
+    admittedEvidence({ infra_failures: [failure], summary_only: true, evidence_complete: false }), request);
+  let issues = [];
+  let comments = [];
+  const listComments = async () => [];
+  const github = {
+    paginate: async method => method === listComments ? comments
+      : issues.map(issue => ({ title: '[ci-doctor] Infrastructure', labels: [], ...issue })),
+    rest: { issues: { listComments, listForRepo: async () => [] } },
+  };
+  const finalize = async () => {
+    const result = await finalizeEffects(github, automaticContext, null, { ...fixture, workflowSha });
+    return { result, output: readFinalizerOutput(fixture.outputPath) };
+  };
+  const key = 'CI-Doctor-Key: `ci-doctor:v3:infra:docker-buildx-setup`';
+  const first = await finalize();
+  assert.equal(first.result.action, 'issue');
+  assert.equal(first.output[0].title, 'Infrastructure: Docker Buildx setup failure');
+  assert.equal(first.output[0].labels, undefined);
+  assert(first.output[0].body.split('\n').includes(key));
+
+  const otherRun = `- Source: [run 1](x)\n\n${key}`;
+  issues = [{ number: 70, body: otherRun }];
+  const repeat = await finalize();
+  assert.equal(repeat.output[0].type, 'label_prevention');
+  assert.equal(repeat.output[0].item_number, 70);
+  assert.match(repeat.output[0].body, /^## Prevention check\n[\s\S]*registry login[\s\S]*ci-doctor:v3:prevention:infra:docker-buildx-setup`/);
+
+  comments = [{ user: { login: 'github-actions[bot]' }, body: repeat.output[0].body }];
+  issues = [{ number: 70, body: otherRun, labels: [{ name: PREVENTION_LABEL }] }];
+  assert.equal((await finalize()).result.action, 'skip', 'a reconciled recurrence is not repeated');
+  issues = [{ number: 71, body: `- Source: [run 49169003316](x)\n\n${key}` }];
+  assert.equal((await finalize()).result.action, 'skip', 'a replay of the creating run is skipped');
+
+  issues = [{ number: 70, state: 'closed', body: otherRun }];
+  const reopened = await finalize();
+  assert.equal(reopened.result.action, 'issue');
+  assert.deepEqual(reopened.output[0].labels, [PREVENTION_LABEL]);
+  assert.match(reopened.output[0].body, /- Related occurrences: #70\n/);
+
+  fs.writeFileSync(fixture.evidencePath, JSON.stringify(admittedEvidence({ infra_failures: [{ ...failure, id: 'toString' }] })));
+  assert.equal((await finalize()).result.action, 'summary', 'only trusted rule IDs are recorded');
+
+  const writes = [];
+  const executor = { rest: { issues: { create: async request => writes.push(request) } } };
+  const bounded = Array.from({ length: MAX_REGRESSION_ISSUES + 4 }, (_, index) =>
+    ({ type: 'create_issue', repo: repository, title: `Effect ${index}`, body: 'verified' }));
+  await executeApprovedEffects(executor, { approvedItems: bounded }, bounded);
+  assert.equal(writes.length, MAX_REGRESSION_ISSUES + 4, 'every infrastructure rule fits beside a full batch');
+  const overflow = [...bounded, bounded[0]];
+  await assert.rejects(executeApprovedEffects(executor, { approvedItems: overflow }, overflow), /explicit bound/);
+});
+
 test('trusted executor labels only with the fixed prevention label', async () => {
   const calls = [];
   const github = {
@@ -2283,6 +2382,7 @@ test('prompt evidence summary and field names match the evidence schema', async 
           '2026-12-14T10:00:06.1000000Z --- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
           '2026-12-14T10:00:06.2000000Z FAIL github.com/microsoft/waza/internal/executioncheckpoint',
           '2026-12-14T10:00:06.3000000Z creator Distinct contender never reached the blocked mutation gate',
+          '2026-12-14T10:00:06.4000000Z proxy.golang.org/x: stream error: stream ID 3; INTERNAL_ERROR',
         ].join('\n')) }),
       },
       issues: {

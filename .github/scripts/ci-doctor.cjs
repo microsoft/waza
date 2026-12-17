@@ -26,6 +26,7 @@ const EVIDENCE_SUMMARY_JQ = `{
     failed_steps: [.failed_steps[]? | {number, name, log_lines}]}],
   known_flakes: [.known_flakes[]? | {id, jobId, test, os}],
   known_flakes_complete, unresolved_known_flake_rules,
+  infra_failures: [.infra_failures[]? | {id, jobId, job, step}],
   diff_evidence_complete,
   diff_files: [.diff_files[]? | {path, status, added_lines}]
 }
@@ -59,6 +60,26 @@ const PREVENTION_HINTS = Object.freeze([
     check: 'bounded retry around go mod download in CI and the Dockerfile',
   }),
 ]);
+// Infrastructure classes have no changed line; trusted code fingerprints them by rule ID.
+const INFRA_RULES = Object.freeze({
+  'go-module-proxy-stream': Object.freeze({
+    name: 'Go module proxy stream error',
+    check: 'bounded retry around go mod download in CI and the Dockerfile (#1385)',
+  }),
+  'docker-buildx-setup': Object.freeze({
+    name: 'Docker Buildx setup failure',
+    check: 'bounded retry or pinned setup for Docker Buildx and registry login, covered by a workflow contract test',
+  }),
+  'lint-timeout': Object.freeze({
+    name: 'Lint job timeout',
+    check: 'keep Lint within its job timeout and assert the budget in a workflow contract test',
+  }),
+});
+const GO_PROXY_STREAM_ERROR = /proxy\.golang\.org\S*: stream error: stream ID \d+; INTERNAL_ERROR/;
+const BUILDX_SETUP_STEP = 'Set up Docker Buildx';
+const LINT_TIMEOUT_MINUTES = 10;
+// One known-flake or race comment, the regression issues and one effect per infrastructure rule.
+const MAX_EFFECT_ITEMS = MAX_REGRESSION_ISSUES + 1 + Object.keys(INFRA_RULES).length;
 
 const SOURCE_ROUTES = Object.freeze({
   '.github/workflows/go-ci.yml': {
@@ -378,6 +399,39 @@ function failedStepLog(job) {
     return Boolean(numbered) && ranges.some(range =>
       Number(numbered[1]) >= range.first && Number(numbered[1]) <= range.last);
   }).join('\n');
+}
+
+// Matches at most one job per infrastructure rule from failed-job logs and
+// cancelled-job metadata. A cancelled Lint job whose lint step was cancelled
+// at its job timeout, inside a failed run, is a timeout rather than a superseded run.
+function classifyInfraFailures(failedJobs, cancelledJobs = [], proxyStepsByJob = new Map()) {
+  const matches = new Map();
+  const add = (id, job, step) => {
+    if (!matches.has(id)) matches.set(id, { id, jobId: job.id, job: redactLine(job.name), step: redactLine(step) });
+  };
+  for (const job of failedJobs) {
+    const steps = job.failed_steps ?? [];
+    const buildx = steps.find(step => step.name === BUILDX_SETUP_STEP);
+    if (buildx) add('docker-buildx-setup', job, buildx.name);
+    if (proxyStepsByJob.has(job.id)) add('go-module-proxy-stream', job, proxyStepsByJob.get(job.id));
+  }
+  for (const job of cancelledJobs) {
+    const minutes = (Date.parse(job.completed_at) - Date.parse(job.started_at)) / 60000;
+    const lintStep = (job.steps ?? []).find(step => step.conclusion === 'cancelled' && /golangci-lint/.test(step.name));
+    if (/^Lint\b/.test(String(job.name)) && lintStep && minutes >= LINT_TIMEOUT_MINUTES - 0.25) {
+      add('lint-timeout', job, lintStep.name);
+    }
+  }
+  return [...matches.values()];
+}
+
+// Reads the raw failed-step lines because URL redaction removes the proxy host;
+// only the step name leaves this function, so retained evidence stays redacted.
+function goProxyStreamStep(rawLog, failedSteps) {
+  const lines = String(rawLog ?? '').replace(/\r/g, '').split('\n');
+  return (failedSteps ?? []).find(step => validLogLineRange(step?.log_lines) &&
+    lines.slice(step.log_lines.first - 1, step.log_lines.last)
+      .some(line => GO_PROXY_STREAM_ERROR.test(line.slice(0, MAX_LOG_LINE_CHARS))))?.name;
 }
 
 function scopedFailedStepLogs(job) {
@@ -1097,6 +1151,7 @@ async function prepareEvidence(
       failed_job_count: 0,
       failed_job_limit: MAX_FAILED_JOBS,
       known_flakes: [],
+      infra_failures: [],
       summary_only: true,
       evidence_complete: false,
       known_flake_reference_unavailable: null,
@@ -1149,6 +1204,7 @@ async function prepareEvidence(
         })),
       }));
 
+    const proxyStepsByJob = new Map();
     for (const job of failed) {
       const logResponse = await github.rest.actions.downloadJobLogsForWorkflowRun({
         owner: 'microsoft',
@@ -1163,6 +1219,10 @@ async function prepareEvidence(
         delete step.completed_at;
       }
       delete job.step_windows;
+      const proxyStep = extraction.source_bytes <= MAX_LOG_DOWNLOAD_BYTES
+        ? goProxyStreamStep(rawLog, job.failed_steps)
+        : undefined;
+      if (proxyStep) proxyStepsByJob.set(job.id, proxyStep);
       job.log = extraction.log;
       job.log_evidence_complete = extraction.complete;
       job.log_source_bytes = extraction.source_bytes;
@@ -1217,6 +1277,7 @@ async function prepareEvidence(
       known_flake_reference_evidence: verifiedReferences,
       known_flakes_complete: knownFlakeCoverage,
       unresolved_known_flake_rules: unresolvedKnownFlakes,
+      infra_failures: classifyInfraFailures(failed, cancelled, proxyStepsByJob),
       diff_files: diff.files,
       diff_evidence_complete: diff.complete,
       diff_files_omitted: diff.omitted,
@@ -1253,6 +1314,7 @@ async function prepareEvidence(
       failed_job_limit: MAX_FAILED_JOBS,
       cancelled_job_count: 0,
       known_flakes: [],
+      infra_failures: [],
       summary_only: true,
       evidence_complete: false,
       dedup: { required: true, state: 'unavailable' },
@@ -1531,7 +1593,11 @@ function titleText(value, maximumLength = 120) {
 }
 
 function preventionSection(validated, occurrences, relatedIssues) {
-  const hint = PREVENTION_HINTS.find(entry => entry.pattern.test(validated.diagnostic));
+  return preventionLines(PREVENTION_HINTS.find(entry => entry.pattern.test(validated.diagnostic))?.check,
+    occurrences, relatedIssues);
+}
+
+function preventionLines(check, occurrences, relatedIssues) {
   return [
     '## Prevention check',
     '',
@@ -1539,8 +1605,48 @@ function preventionSection(validated, occurrences, relatedIssues) {
       'the deterministic lint, test or CI check that fails on this class, and link it here before this issue closes.',
     '',
     `- Related occurrences: ${relatedIssues.length ? relatedIssues.map(number => `#${number}`).join(', ') : '(this issue)'}`,
-    `- Required check: ${hint ? codeSpan(hint.check) : '(name the lint, test or check that prevents recurrence)'}`,
+    `- Required check: ${check ? codeSpan(check) : '(name the lint, test or check that prevents recurrence)'}`,
   ];
+}
+
+function infraKey(id) {
+  return `CI-Doctor-Key: \`ci-doctor:v3:infra:${id}\``;
+}
+
+function infraIssueBody(evidence, failure, occurrences, relatedIssues) {
+  const source = evidence.source;
+  return [
+    '## Recurring infrastructure failure class',
+    '',
+    `- Class: ${codeSpan(INFRA_RULES[failure.id].name)}`,
+    `- Source: [run ${source.runId}](${source.runUrl}), attempt ${source.attempt}`,
+    `- Workflow: ${codeSpan(evidence.route.path)} via ${codeSpan(source.event)} on ${codeSpan(source.branch)}`,
+    `- Job/step: ${codeSpan(failure.job)} / ${codeSpan(failure.step)}`,
+    '',
+    'Detected by a trusted rule from job metadata and logs; no changed line is required.',
+    ...(occurrences > 1
+      ? ['', ...preventionLines(INFRA_RULES[failure.id].check, occurrences, relatedIssues)]
+      : []),
+    '',
+    infraKey(failure.id),
+  ].join('\n');
+}
+
+function infraPreventionComment(evidence, failure, occurrences, relatedIssues) {
+  const source = evidence.source;
+  return [
+    ...preventionLines(INFRA_RULES[failure.id].check, occurrences, relatedIssues),
+    '',
+    `Recurred in [run ${source.runId}](${source.runUrl}), attempt ${source.attempt}, head \`${source.headSha}\`.`,
+    '',
+    `CI-Doctor-Key: \`ci-doctor:v3:prevention:infra:${failure.id}\``,
+  ].join('\n');
+}
+
+function hasPreventionComment(comments, preventionMarker) {
+  return comments.some(comment => comment.user?.login === CI_DOCTOR_ISSUE_CREATOR &&
+    /^## Prevention check\r?\n/.test(String(comment.body ?? '')) &&
+    String(comment.body ?? '').split(/\r?\n/).some(line => line === preventionMarker));
 }
 
 function regressionBody(evidence, validated, priorIssues = []) {
@@ -1670,7 +1776,7 @@ async function finalizeEffects(
     const approvedItems = [];
     let deduplicated = false;
     if (!hasVerifiedRaceNote(evidence.association) && evidence.source.event === 'pull_request' &&
-        (evidence.known_flakes.length > 0 || candidates.length > 0)) {
+        (evidence.known_flakes.length > 0 || candidates.length > 0 || (evidence.infra_failures ?? []).length > 0)) {
       await verifyPullRequestHeadAtWriteBoundary(github, evidence);
     }
     if (hasVerifiedRaceNote(evidence.association)) {
@@ -1700,11 +1806,15 @@ async function finalizeEffects(
         approvedItems,
       });
     }
-    if (!evidence.admitted || !evidence.association?.publishable ||
-        evidence.evidence_complete === false || evidence.summary_only) {
+    if (!evidence.admitted || !evidence.association?.publishable) {
       return summarize({ action: 'summary', reason: 'deterministic source evidence is not publishable' });
     }
-    if (evidence.known_flakes.length > 0) {
+    // Trusted infrastructure rules need no failed-step completeness; everything else does.
+    const infraOnly = evidence.evidence_complete === false || evidence.summary_only === true;
+    if (infraOnly && (evidence.infra_failures ?? []).length === 0) {
+      return summarize({ action: 'summary', reason: 'deterministic source evidence is not publishable' });
+    }
+    if (!infraOnly && evidence.known_flakes.length > 0) {
       const derivedMatches = classifyKnownFlakesFromReferences(
         evidence.failed_jobs,
         evidence.known_flake_reference_evidence ?? {},
@@ -1736,7 +1846,7 @@ async function finalizeEffects(
         deduplicated = true;
       }
     }
-    if (candidates.length > 0) {
+    if (!infraOnly && candidates.length > 0) {
       const issues = await listIssues(github);
       // Closed issues are recurrence evidence, not deduplication targets: a fixed failure that returns gets a new issue.
       const existingBodies = issues.filter(issue => issue.open).map(issue => issue.body);
@@ -1779,10 +1889,7 @@ async function finalizeEffects(
           existingBodies.push(report.body);
         } else if (decision.action === 'skip' && exact) {
           const preventionMarker = `CI-Doctor-Key: \`ci-doctor:v3:prevention:${validated.fingerprint}\``;
-          const commented = (await listComments(github, exact.number)).some(comment =>
-            comment.user?.login === CI_DOCTOR_ISSUE_CREATOR &&
-            /^## Prevention check\r?\n/.test(String(comment.body ?? '')) &&
-            String(comment.body ?? '').split(/\r?\n/).some(line => line === preventionMarker));
+          const commented = hasPreventionComment(await listComments(github, exact.number), preventionMarker);
           const labeled = exact.labels.includes(PREVENTION_LABEL);
           if (commented && labeled) {
             deduplicated = true;
@@ -1802,6 +1909,45 @@ async function finalizeEffects(
         } else {
           deduplicated = true;
         }
+      }
+    }
+    const infraFailures = evidence.infra_failures ?? [];
+    if (infraFailures.length > 0) {
+      const issues = await listIssues(github);
+      const sourceRun = `[run ${evidence.source.runId}](`;
+      for (const failure of infraFailures) {
+        requireCondition(Object.hasOwn(INFRA_RULES, failure.id), 'infrastructure rule is not trusted');
+        const matching = issues.filter(issue => issue.body.split(/\r?\n/).includes(infraKey(failure.id)));
+        if (matching.some(issue => issue.body.includes(sourceRun))) {
+          deduplicated = true;
+          continue;
+        }
+        const open = matching.find(issue => issue.open);
+        const related = matching.filter(issue => issue !== open).map(issue => issue.number);
+        if (!open) {
+          approvedItems.push({
+            type: 'create_issue',
+            repo: REPOSITORY,
+            title: `Infrastructure: ${INFRA_RULES[failure.id].name}`,
+            body: withWorkflowAttribution(infraIssueBody(evidence, failure, matching.length + 1, related), context),
+            ...(matching.length > 0 ? { labels: [PREVENTION_LABEL] } : {}),
+          });
+          continue;
+        }
+        const commented = hasPreventionComment(await listComments(github, open.number),
+          `CI-Doctor-Key: \`ci-doctor:v3:prevention:infra:${failure.id}\``);
+        if (commented && open.labels.includes(PREVENTION_LABEL)) {
+          deduplicated = true;
+          continue;
+        }
+        approvedItems.push({
+          type: 'label_prevention',
+          repo: REPOSITORY,
+          item_number: open.number,
+          ...(commented ? {} : {
+            body: withWorkflowAttribution(infraPreventionComment(evidence, failure, matching.length + 1, related), context),
+          }),
+        });
       }
     }
     if (approvedItems.length === 0) {
@@ -1834,7 +1980,7 @@ async function executeApprovedEffects(github, decision, suppliedItems, { beforeW
       decision.approvedItems.length === items.length &&
       JSON.stringify(decision.approvedItems) === JSON.stringify(items),
   'effect items differ from the trusted approval decision');
-  requireCondition(items.length >= 1 && items.length <= MAX_REGRESSION_ISSUES + 1,
+  requireCondition(items.length >= 1 && items.length <= MAX_EFFECT_ITEMS,
     'trusted output item count exceeds the explicit bound');
   for (const item of items) {
     requireCondition(item?.repo === REPOSITORY, 'trusted output repository is invalid');
@@ -1919,7 +2065,7 @@ async function applyEffects(
   if (!['comment', 'issue', 'effects'].includes(decision.action)) return decision;
   const { items } = readJsonFile(approvedOutputPath);
   requireCondition(Array.isArray(items) &&
-      items.length >= 1 && items.length <= MAX_REGRESSION_ISSUES + 1,
+      items.length >= 1 && items.length <= MAX_EFFECT_ITEMS,
   'trusted output validation produced an invalid item count');
   const evidence = readJsonFile(evidencePath);
   const beforeWrite = evidence.source?.event !== 'pull_request'
@@ -1949,6 +2095,8 @@ module.exports = {
   SUMMARY_ONLY_MARKERS,
   admitSourceRun,
   applyEffects,
+  classifyInfraFailures,
+  goProxyStreamStep,
   classifyKnownFlakes,
   classifyKnownFlakesFromReferences,
   extractLogEvidence,

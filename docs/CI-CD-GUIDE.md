@@ -267,7 +267,45 @@ or establish [Squad review independence](../.squad/model-policy.md): the
 author's actual model, permitted reviewer model, and reviewer identity must be
 verified for the specific change.
 
+### Required Go CI timeout budgets
+
+`TestRequiredJobTimeoutBudgets` pins the job budgets behind the repository's
+required Go CI contexts. These are execution budgets, not queue or end-to-end
+workflow budgets. The external `license/cla` check has no job budget here.
+
+| Workflow job IDs | Minutes |
+|---|---:|
+| `go-ci.yml`: `lint-platform` (each matrix worker), `lint`, `linux-gate`, `windows-gate`, `metadata-carry-forward` | 10 |
+| `go-ci.yml`: `metadata-validation-wait` (includes waiting for validation) | 110 |
+| `pr-completeness-admission.yml`: `admission` | 10 |
+
+On December 16, 2026, 12 successful validation `Lint` jobs from the recent
+Go CI PR runs took 6m27s–9m37s (nearest-rank p95: 9m37s). Metadata-only jobs
+were excluded. In [run 49885374604, attempt 1](https://github.com/microsoft/waza/actions/runs/49885374604/attempts/1),
+the controls took 5m08s and both lint targets printed success, but the job
+was cancelled before its lint step could report success and upload a receipt.
+The split gives the controls and each platform separate budgets; the old
+combined-job p95 is not a measurement of the new jobs.
+
+To revise a budget, use `gh run view <run-id> --attempt <n> --json jobs` on
+recent comparable Actions attempts. Record the run IDs, attempt numbers and
+selection criteria; compute p95 from successful `completedAt - startedAt`
+durations, and inspect cancelled or timed-out jobs separately as censored
+observations. Separate fast, full, metadata and merge-queue paths when they
+exercise different jobs. Aim for at least 50% headroom over the observed p95
+(rounded up to a whole minute), including normal setup and teardown. Split
+independent work rather than simply raising a timeout when the critical path
+is the problem. Update the workflow, this table and the test together.
+
 ### Full-tree lint and shrinking complexity debt
+
+Go CI runs the Linux/amd64 and Windows/amd64 lint targets in parallel on Ubuntu
+runners. The single required `Lint` job passes only if the entire matrix and
+the lint shell and workflow controls succeed. Both matrix jobs must succeed
+in the same workflow attempt; if lint needs a retry, rerun all jobs. `Lint`
+still publishes the same source-bound completeness receipt for validation PRs.
+Fast and full PR tiers both run lint; metadata-only edits use the existing
+carry-forward checks.
 
 `bash .github/scripts/lint.sh` requires the exact v2.16.0 binary to validate
 the configuration with its embedded schema, checks the complexity ratchet, and
@@ -292,7 +330,8 @@ conclusion; its one literal-scoped spelling exception does not admit other
 spellings or statuses. Native smoke tooling propagates resource-close,
 workspace-cleanup and reporting failures, and publishes a success receipt only
 after reporting and workspace cleanup succeed.
-`make lint` invokes this same entrypoint. A direct `golangci-lint run` emits
+`make lint` invokes this same entrypoint for both targets; CI passes either
+`linux` or `windows` to select one. A direct `golangci-lint run` emits
 the raw backlog and is not a substitute for exact baseline admission.
 
 The baseline at `.github/complexity-baseline.json` uses the exact
@@ -320,8 +359,8 @@ increases, duplicate/malformed entries, and stale values fail
 command only prints measurements; neither command authorizes growth.
 
 Run `make complexity` before pushing any Go change. It runs the same exact
-check as the first step of the `Lint` job, which also runs on every fast-tier
-PR push, without requiring golangci-lint, so a stale or grown baseline fails
+complexity check as each platform lint worker, including on fast-tier PR
+pushes, without requiring golangci-lint. A stale or grown baseline fails
 locally before CI.
 
 The separate Git base guard rejects baseline additions or increases even if
@@ -455,6 +494,12 @@ Squad Release and Squad Insider Release retain their existing single remaining
 package capture; the four-worker package assignment applies to ordinary Go CI.
 No tests, package inventory, per-package test parallelism, or native shard
 selection are dropped to meet timing targets.
+
+On Windows, if removal of the schema startup fixture's `waza.exe` fails with
+a sharing violation ([#1282](https://github.com/microsoft/waza/issues/1282)),
+the test logs candidate processes from Restart Manager. This is a snapshot,
+not proof of lock ownership; an empty list does not rule out a transient lock.
+The cleanup still fails with its original error and is not retried.
 
 Squad Release and Squad Insider Release run remaining-package validation in
 parallel with these shards. Publication waits for both branches to succeed,
