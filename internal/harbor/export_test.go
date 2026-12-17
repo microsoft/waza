@@ -545,6 +545,9 @@ func TestCopySkillsHonorsTaskOverride(t *testing.T) {
 	require.NoError(t, copySkills(spec, &models.TestCase{SkillPaths: []string{"task-skill"}}, base, dest, t.TempDir()))
 	require.FileExists(t, filepath.Join(dest, "task-skill", "SKILL.md"))
 	require.NoDirExists(t, filepath.Join(dest, "eval-skill"))
+	blank := t.TempDir()
+	require.NoError(t, copySkills(spec, &models.TestCase{SkillPaths: []string{" "}}, base, blank, t.TempDir()))
+	require.FileExists(t, filepath.Join(blank, "eval-skill", "SKILL.md"))
 	spec.Scenario = "without"
 	empty := t.TempDir()
 	require.NoError(t, copySkills(spec, &models.TestCase{SkillPaths: []string{}}, base, empty, t.TempDir()))

@@ -268,6 +268,42 @@ func TestHarnessRejectsSettingsInstructionDirectoryDrift(t *testing.T) {
 	require.False(t, factoryCalled)
 }
 
+func TestHarnessIgnoresUnrelatedFilesInBroadInstructionDirectory(t *testing.T) {
+	parent := t.TempDir()
+	suite := filepath.Join(parent, "suite")
+	require.NoError(t, os.CopyFS(suite, os.DirFS(exampleDir)))
+	workspaceRoot := filepath.Join(parent, "workspaces")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	settingsPath := filepath.Join(parent, ".github", "copilot", "settings.json")
+	policyPath := filepath.Join(parent, "sub", "policy.instructions.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(policyPath), 0o755))
+	require.NoError(t, os.WriteFile(settingsPath, []byte(`{"instructionDirectories":["."]}`), 0o600))
+	require.NoError(t, os.WriteFile(policyPath, []byte("policy v1"), 0o600))
+
+	pin, err := PinSuite(SuiteOptions{
+		SpecPath:          filepath.Join(suite, "eval.yaml"),
+		WorkspaceRoot:     workspaceRoot,
+		Target:            TargetContextOverlay,
+		OptimizationTags:  []string{"optimization"},
+		QualificationTags: []string{"qualification"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, pin.Verify(nil))
+
+	require.NoError(t, os.MkdirAll(filepath.Join(parent, "optimizer-output"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(parent, "optimizer-output", "candidate.json"),
+		[]byte(`{"candidate":1}`),
+		0o600,
+	))
+	require.NoError(t, os.WriteFile(filepath.Join(parent, "notes.txt"), []byte("unrelated"), 0o600))
+	require.NoError(t, pin.Verify(nil))
+
+	require.NoError(t, os.WriteFile(policyPath, []byte("policy v2"), 0o600))
+	require.ErrorContains(t, pin.Verify(nil), "workspace ancestor instructions changed")
+}
+
 func TestHarnessRejectsRepositoryDiscoveryDirectoryDrift(t *testing.T) {
 	tests := []struct {
 		name       string

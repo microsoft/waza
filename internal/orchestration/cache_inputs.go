@@ -609,6 +609,7 @@ func appendWorkspaceAncestorDirectories(
 			discoveryDir,
 			discoveryDir,
 			inputs,
+			workspaceDiscoveryFileSuffix(discoveryDir),
 			isInstructionDiscoveryDirectory(discoveryDir),
 		); err != nil {
 			return err
@@ -667,6 +668,7 @@ func appendWorkspaceAncestorSettingsInputs(
 				fmt.Sprintf("settings-%s-%d", family.key, dirIdx),
 				rawDir,
 				inputs,
+				workspaceSettingsDiscoveryFileSuffix(family.key),
 				family.key == "instructionDirectories",
 			); err != nil {
 				return err
@@ -715,6 +717,13 @@ func workspaceDiscoveryDirectories(content []byte) ([]workspaceDiscoveryDirector
 		if item.dirs == nil {
 			item.dirs = []string{}
 		}
+		normalized := item.dirs[:0]
+		for _, rawDir := range item.dirs {
+			if dir := strings.TrimSpace(rawDir); dir != "" {
+				normalized = append(normalized, dir)
+			}
+		}
+		item.dirs = normalized
 		result = append(result, item)
 	}
 	return result, nil
@@ -1010,6 +1019,7 @@ func appendWorkspaceDiscoveryDirectory(
 	groupIndex int,
 	pathNamespace, walkRoot string,
 	inputs *[]cache.ConsumedFile,
+	fileSuffix string,
 	scanImports bool,
 ) error {
 	normalizedRoot := path.Clean(filepath.ToSlash(walkRoot))
@@ -1023,12 +1033,21 @@ func appendWorkspaceDiscoveryDirectory(
 		if entry.IsDir() {
 			return nil
 		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			info, statErr := ancestorRoot.Stat(entryPath)
+			if statErr != nil {
+				return fmt.Errorf("checking workspace discovery entry %q: %w", entryPath, statErr)
+			}
+			if info.IsDir() {
+				return fmt.Errorf("workspace discovery entry %q is a directory symlink", entryPath)
+			}
+		}
+		if fileSuffix != "" && !strings.HasSuffix(entry.Name(), fileSuffix) {
+			return nil
+		}
 		info, err := ancestorRoot.Stat(entryPath)
 		if err != nil {
 			return fmt.Errorf("checking workspace discovery entry %q: %w", entryPath, err)
-		}
-		if entry.Type()&fs.ModeSymlink != 0 && info.IsDir() {
-			return fmt.Errorf("workspace discovery entry %q is a directory symlink", entryPath)
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("workspace discovery entry %q is not a regular file", entryPath)
@@ -1069,6 +1088,24 @@ func isInstructionDiscoveryDirectory(path string) bool {
 		filepath.Join(".claude", "rules"),
 		filepath.Join(".claude", "commands"),
 	}, path)
+}
+
+func workspaceDiscoveryFileSuffix(discoveryDir string) string {
+	switch discoveryDir {
+	case filepath.Join(".github", "instructions"), filepath.Join(".copilot", "instructions"):
+		return ".instructions.md"
+	case filepath.Join(".claude", "rules"), filepath.Join(".claude", "commands"):
+		return ".md"
+	default:
+		return ""
+	}
+}
+
+func workspaceSettingsDiscoveryFileSuffix(key string) string {
+	if key == "instructionDirectories" {
+		return ".instructions.md"
+	}
+	return ""
 }
 
 func hashWorkspaceDiscoveryFile(ancestorRoot *os.Root, rel string, scanImports bool) ([]byte, bool, error) {
@@ -1151,13 +1188,16 @@ func workspaceAncestorSkillAgentRoots(workspaceRoot string) ([]string, error) {
 		if workspaceAncestorDiscoveryBoundary(dir) {
 			break
 		}
+		for _, rel := range conventional {
+			roots = append(roots, filepath.Join(dir, rel))
+		}
 		info, statErr := os.Stat(dir)
 		if statErr == nil && info.IsDir() {
-			ancestorRoots, err := loadWorkspaceAncestorSkillAgentRoots(dir, conventional)
-			if err != nil {
-				return nil, err
+			selected, selectErr := workspaceAncestorPlacementSkillAgentRoots(dir)
+			if selectErr != nil {
+				return nil, selectErr
 			}
-			roots = append(roots, ancestorRoots...)
+			roots = append(roots, selected...)
 		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("checking workspace ancestor %q: %w", dir, statErr)
 		}
@@ -1170,52 +1210,44 @@ func workspaceAncestorSkillAgentRoots(workspaceRoot string) ([]string, error) {
 	return roots, nil
 }
 
-func loadWorkspaceAncestorSkillAgentRoots(ancestor string, conventional []string) ([]string, error) {
+// workspaceAncestorPlacementSkillAgentRoots inspects settings through the same
+// retained-root reader used for cache inputs. Placement admits absolute roots,
+// because those values can still select the custom workspace even when cache
+// fingerprinting must reject them.
+func workspaceAncestorPlacementSkillAgentRoots(ancestor string) ([]string, error) {
+	effective, err := workspaceAncestorPlacementEffectiveDiscoveryDirectories(ancestor)
+	if err != nil {
+		return nil, err
+	}
+	var roots []string
+	for _, family := range effective {
+		if family.key != "skillDirectories" && family.key != "agentDirectories" {
+			continue
+		}
+		for _, rawDir := range family.dirs {
+			discoveryDir, err := resolveWorkspaceSettingsPlacementDirectory(ancestor, rawDir)
+			if err != nil {
+				return nil, err
+			}
+			roots = append(roots, discoveryDir)
+		}
+	}
+	return roots, nil
+}
+
+func workspaceAncestorPlacementEffectiveDiscoveryDirectories(
+	ancestor string,
+) ([]workspaceDiscoveryDirectory, error) {
 	canonicalAncestor, err := filepath.EvalSymlinks(ancestor)
 	if err != nil {
 		return nil, fmt.Errorf("resolving workspace ancestor %q: %w", ancestor, err)
 	}
 	ancestorRoot, err := os.OpenRoot(canonicalAncestor)
 	if err != nil {
-		return nil, fmt.Errorf("opening workspace ancestor %q: %w", canonicalAncestor, err)
+		return nil, fmt.Errorf("opening workspace ancestor %q: %w", ancestor, err)
 	}
-	roots, err := validateWorkspaceAncestorSkillAgentRoots(ancestorRoot, canonicalAncestor, conventional)
-	return roots, errors.Join(err, ancestorRoot.Close())
-}
+	defer func() { _ = ancestorRoot.Close() }()
 
-func validateWorkspaceAncestorSkillAgentRoots(
-	ancestorRoot *os.Root,
-	canonicalAncestor string,
-	conventional []string,
-) ([]string, error) {
-	roots := make([]string, 0, len(conventional))
-	for _, rel := range conventional {
-		roots = append(roots, filepath.Join(canonicalAncestor, rel))
-		if _, err := workspaceDiscoveryDirectoryPresent(ancestorRoot, rel); err != nil {
-			return nil, err
-		}
-	}
-	effective, err := workspaceAncestorEffectiveDiscoveryDirectories(ancestorRoot)
-	if err != nil {
-		return nil, err
-	}
-	for _, family := range effective {
-		if family.key != "skillDirectories" && family.key != "agentDirectories" {
-			continue
-		}
-		for _, rawDir := range family.dirs {
-			if _, err := workspaceSettingsDirectoryPresent(ancestorRoot, rawDir); err != nil {
-				return nil, err
-			}
-			roots = append(roots, filepath.Join(canonicalAncestor, rawDir))
-		}
-	}
-	return roots, nil
-}
-
-func workspaceAncestorEffectiveDiscoveryDirectories(
-	ancestorRoot *os.Root,
-) ([]workspaceDiscoveryDirectory, error) {
 	var effective []workspaceDiscoveryDirectory
 	for _, rel := range []string{
 		filepath.Join(".github", "copilot", "settings.json"),
@@ -1230,11 +1262,26 @@ func workspaceAncestorEffectiveDiscoveryDirectories(
 		}
 		dirs, err := workspaceDiscoveryDirectories(content)
 		if err != nil {
-			return nil, fmt.Errorf("parsing workspace ancestor settings %q: %w", rel, err)
+			return nil, fmt.Errorf("parsing workspace ancestor settings %q for placement: %w", rel, err)
 		}
 		effective = mergeWorkspaceDiscoveryDirectories(effective, dirs)
 	}
 	return effective, nil
+}
+
+func resolveWorkspaceSettingsPlacementDirectory(ancestor, rawDir string) (string, error) {
+	trimmed := strings.TrimSpace(rawDir)
+	if strings.HasPrefix(trimmed, "~") || strings.ContainsAny(trimmed, "$%*?[]") {
+		return "", fmt.Errorf("configured workspace discovery directory %q uses unsupported expansion syntax", rawDir)
+	}
+	if filepath.IsAbs(trimmed) {
+		return canonicalPlacementPath(trimmed)
+	}
+	rel, err := resolveWorkspaceSettingsDiscoveryDirectory(trimmed)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(ancestor, filepath.FromSlash(rel)), nil
 }
 
 func workspaceAncestorDiscoveryBoundary(path string) bool {

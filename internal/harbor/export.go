@@ -20,6 +20,7 @@ import (
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/rootedfile"
 	"github.com/microsoft/waza/internal/skill"
+	"github.com/microsoft/waza/internal/utils"
 )
 
 type Options struct {
@@ -408,17 +409,12 @@ func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out st
 	if spec.SkillsDisabledForTask(task.SkillPaths) {
 		return nil
 	}
-	paths := spec.Config.FilteredSkillPaths()
-	override := len(task.SkillPaths) > 0 || (spec.Scenario != "" && task.SkillPaths != nil)
-	if override {
-		paths = task.SkillPaths
-	}
+	paths, override := spec.EffectiveSkillPathsForTask(task.SkillPaths)
 	if len(paths) == 0 && spec.SkillName != "" && !override {
 		paths = []string{"."}
 	}
 	copied := map[string]bool{}
-	for _, path := range paths {
-		path = resolve(base, path)
+	for _, path := range utils.ResolvePaths(paths, base) {
 		candidates, err := skill.SkillFileDirectories(path)
 		if err != nil {
 			return err

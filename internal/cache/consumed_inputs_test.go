@@ -77,6 +77,57 @@ func TestCacheKeyWithInputs_CustomWorkspaceRootUsesCoarseMode(t *testing.T) {
 	require.Equal(t, custom, other, "absolute workspace root paths are deliberately not fingerprinted")
 }
 
+func TestCacheKeyWithInputsNormalizesSkillPathWhitespace(t *testing.T) {
+	plainSpec := &models.EvalSpec{Config: models.Config{ModelID: "m", SkillPaths: []string{"skills"}}}
+	trimmedSpec := &models.EvalSpec{Config: models.Config{ModelID: "m", SkillPaths: []string{" skills "}}}
+	plainTask := &models.TestCase{TestID: "t", SkillPaths: []string{"task-skills"}}
+	trimmedTask := &models.TestCase{TestID: "t", SkillPaths: []string{" task-skills ", " "}}
+	inputs := &ConsumedInputs{SkillDirs: []string{"resolved-skills"}}
+
+	plain, err := CacheKeyWithInputs(plainSpec, plainTask, "", "", inputs)
+	require.NoError(t, err)
+	trimmed, err := CacheKeyWithInputs(trimmedSpec, trimmedTask, "", "", inputs)
+	require.NoError(t, err)
+	require.Equal(t, plain, trimmed)
+}
+
+func TestCacheKeyWithInputsBlankOnlyTaskOverrideUsesExplicitEmptyHit(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{ModelID: "m"}}
+	emptyTask := &models.TestCase{TestID: "t", SkillPaths: []string{}}
+	blankTask := &models.TestCase{TestID: "t", SkillPaths: []string{" "}}
+	emptyKey, err := CacheKeyWithInputs(spec, emptyTask, "", "", &ConsumedInputs{})
+	require.NoError(t, err)
+	blankKey, err := CacheKeyWithInputs(spec, blankTask, "", "", &ConsumedInputs{})
+	require.NoError(t, err)
+	require.Equal(t, emptyKey, blankKey)
+
+	store := New(t.TempDir())
+	outcome := &models.TestOutcome{TestID: "t"}
+	require.NoError(t, store.Put(emptyKey, outcome))
+	hit, found := store.Get(blankKey)
+	require.True(t, found)
+	require.Equal(t, outcome.TestID, hit.TestID)
+}
+
+func TestCacheKeyWithInputsNoSkillsChangesCacheIdentity(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{
+		ModelID:    "m",
+		SkillPaths: []string{" "},
+	}}
+	task := &models.TestCase{TestID: "t"}
+	enabled, err := CacheKeyWithInputs(spec, task, "", "", &ConsumedInputs{})
+	require.NoError(t, err)
+	store := New(t.TempDir())
+	require.NoError(t, store.Put(enabled, &models.TestOutcome{TestID: task.TestID}))
+
+	spec.Config.DisabledSkills = []string{"*"}
+	disabled, err := CacheKeyWithInputs(spec, task, "", "", &ConsumedInputs{})
+	require.NoError(t, err)
+	require.NotEqual(t, enabled, disabled)
+	_, found := store.Get(disabled)
+	require.False(t, found, "--no-skills must not reuse a skills-enabled result")
+}
+
 func TestCacheKeyWithInputs_MissingSkillDirChangesKey(t *testing.T) {
 	spec := &models.EvalSpec{Config: models.Config{ModelID: "m"}}
 	task := &models.TestCase{TestID: "t"}

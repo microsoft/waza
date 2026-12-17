@@ -219,7 +219,13 @@ func CacheKeyWithInputs(spec *models.EvalSpec, task *models.TestCase, fixtureDir
 	if err := writeInt(h, spec.Config.MaxAttempts); err != nil {
 		return "", err
 	}
-	if err := writeBool(h, spec.Config.TriggerSkillRouting); err != nil {
+	// Skill disabling changes request construction even when normalized skill
+	// declarations are otherwise identical.
+	if err := writeSkillRoutingFlags(
+		h,
+		spec.Config.TriggerSkillRouting,
+		spec.SkillsDisabledForTask(task.SkillPaths),
+	); err != nil {
 		return "", err
 	}
 	// Written only when enabled so existing cache keys stay unchanged.
@@ -269,7 +275,9 @@ func CacheKeyWithInputs(spec *models.EvalSpec, task *models.TestCase, fixtureDir
 	}
 
 	// Include task definition
-	taskJSON, err := json.Marshal(task)
+	cacheTask := *task
+	cacheTask.SkillPaths = models.NormalizeSkillPaths(task.SkillPaths)
+	taskJSON, err := json.Marshal(&cacheTask)
 	if err != nil {
 		return "", fmt.Errorf("marshaling task: %w", err)
 	}
@@ -371,7 +379,7 @@ func hashConsumedDirectories(h io.Writer, excluded *treeExclusions, dirs []strin
 // marshalDiscoveryPaths preserves the historical skill declaration bytes and
 // appends a versioned agent declaration only when agent discovery is enabled.
 func marshalDiscoveryPaths(skillPaths []string, agentPaths models.AgentPathList) ([]byte, error) {
-	encoded, err := json.Marshal(skillPaths)
+	encoded, err := json.Marshal(models.NormalizeSkillPaths(skillPaths))
 	if err != nil {
 		return nil, fmt.Errorf("marshaling skill paths: %w", err)
 	}
@@ -695,6 +703,15 @@ func writeInt(w io.Writer, i int) error {
 func writeBool(w io.Writer, value bool) error {
 	_, err := fmt.Fprintf(w, "%t\x00", value)
 	return err
+}
+
+// writeSkillRoutingFlags serializes execution policy flags as one cache-key
+// field without increasing the cache-key function's control-flow complexity.
+func writeSkillRoutingFlags(w io.Writer, triggerRouting, skillsDisabled bool) error {
+	if err := writeBool(w, triggerRouting); err != nil {
+		return err
+	}
+	return writeBool(w, skillsDisabled)
 }
 
 func hashFixtures(h io.Writer, fixtureDir string, fixtures []string) error {

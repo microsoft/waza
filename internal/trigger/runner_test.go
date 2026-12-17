@@ -18,6 +18,7 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/mcpmock"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/stretchr/testify/require"
 )
 
@@ -599,11 +600,19 @@ func TestRunDetailedRechecksDiscoveryAliasBetweenPrompts(t *testing.T) {
 		},
 	}
 	cfg := config.NewEvalConfig(
-		&models.EvalSpec{},
+		&models.EvalSpec{Config: models.Config{Workers: 1}},
 		config.WithSpecDir(specDir),
 		config.WithWorkspaceRoot(workspaceRoot),
 	)
 	runner := NewRunner(spec, eng, cfg, nil)
+	runner.SetPlacementValidator(func() error {
+		return orchestration.ValidateTriggerWorkspacePlacements(
+			cfg.WorkspaceRoot(),
+			cfg.FixtureDir(),
+			cfg.SpecDir(),
+			cfg.Spec(),
+		)
+	})
 	results, metrics, err := runner.RunDetailed(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, 1, eng.calls, "second prompt must not reach engine after alias retarget")

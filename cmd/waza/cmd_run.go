@@ -1498,6 +1498,14 @@ func runTriggerPhase(
 		return results, models.ComputeTriggerMetrics(results), nil
 	}
 	runner := trigger.NewRunner(spec, engine, cfg, os.Stdout)
+	runner.SetPlacementValidator(func() error {
+		return orchestration.ValidateTriggerWorkspacePlacements(
+			cfg.WorkspaceRoot(),
+			fixtureDir,
+			cfg.SpecDir(),
+			cfg.Spec(),
+		)
+	})
 	if verbose {
 		fmt.Println("Running trigger tests...")
 	}

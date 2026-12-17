@@ -2444,7 +2444,7 @@
     {
       "file": "internal/harbor/export.go",
       "function": "copySkills",
-      "complexity": 20
+      "complexity": 17
     },
     {
       "file": "internal/harbor/export.go",
@@ -3194,7 +3194,7 @@
     {
       "file": "internal/preflight/inspect.go",
       "function": "inspectTask",
-      "complexity": 39
+      "complexity": 38
     },
     {
       "file": "internal/preflight/offline_error_precedence_test.go",
@@ -3959,7 +3959,7 @@
     {
       "file": "internal/trigger/runner.go",
       "function": "(*Runner).RunDetailed",
-      "complexity": 25
+      "complexity": 24
     },
     {
       "file": "internal/usagetelemetry/policy.go",

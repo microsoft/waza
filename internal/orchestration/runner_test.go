@@ -109,6 +109,13 @@ func TestBuildExecutionRequest_SkillPaths(t *testing.T) {
 			expectedPaths: []string{absSkills, filepath.Join(specDir, "relative", "skills")},
 			description:   "mixed absolute and relative paths should be handled correctly",
 		},
+		{
+			name:          "trimmed paths",
+			specDir:       specDir,
+			skillPaths:    []string{" skills ", "\t", absSkills + " "},
+			expectedPaths: []string{filepath.Join(specDir, "skills"), absSkills},
+			description:   "skill paths should match the SDK-trimmed effective values",
+		},
 	}
 
 	for _, tt := range tests {

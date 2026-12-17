@@ -87,6 +87,25 @@ func TestRunTest_CacheHitsWithCacheDirBeneathSkillRoot(t *testing.T) {
 	require.True(t, cached, "cache entries beneath the skill root must not change the key")
 }
 
+func TestConsumedCacheInputsTrimSkillPaths(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "skills")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	spec := &models.EvalSpec{SkillName: "demo", Config: models.Config{
+		EngineType: "mock",
+		SkillPaths: []string{skillDir + " ", "\t"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+	runner := NewEvalRunner(
+		config.NewEvalConfig(spec, config.WithSpecDir(root)),
+		execution.NewMockEngine("mock"),
+	)
+
+	inputs, err := runner.consumedCacheInputs(task)
+	require.NoError(t, err)
+	require.Equal(t, []string{skillDir}, inputs.SkillDirs)
+}
+
 func TestTaskCacheKey_FingerprintsSkillDiscoveredFromWorkingDirectory(t *testing.T) {
 	writeSkill := func(root string) {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "demo", "references"), 0o755))
@@ -228,6 +247,48 @@ func TestTaskCacheKey_CustomWorkspaceRootFingerprintsSettingsInstructionDirector
 	editedContents := settingsInstructionContents(editedInputs.Files)
 	require.Len(t, editedContents, 1)
 	require.NotEqual(t, contents, editedContents)
+	editedKey, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NotEqual(t, originalKey, editedKey)
+}
+
+func TestTaskCacheKey_CustomWorkspaceRootSettingsInstructionDirectoryFiltersFiles(t *testing.T) {
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	specDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	writeAncestorInstructionFile(t, root,
+		filepath.Join(".github", "copilot", "settings.json"),
+		`{"instructionDirectories":["."]}`,
+	)
+	policyPath := filepath.Join(root, "sub", "policy.instructions.md")
+	writeAncestorInstructionFile(t, root, filepath.Join("sub", "policy.instructions.md"), "policy v1")
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+	runner := NewEvalRunner(config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(specDir),
+		config.WithFixtureDir(specDir),
+		config.WithWorkspaceRoot(workspaceRoot),
+	), execution.NewMockEngine("mock"))
+
+	originalKey, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "optimizer-output"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, "optimizer-output", "candidate.json"),
+		[]byte(`{"candidate":1}`),
+		0o600,
+	))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "notes.txt"), []byte("unrelated"), 0o600))
+	unrelatedKey, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.Equal(t, originalKey, unrelatedKey)
+
+	require.NoError(t, os.WriteFile(policyPath, []byte("policy v2"), 0o600))
 	editedKey, err := runner.taskCacheKey(spec, task)
 	require.NoError(t, err)
 	require.NotEqual(t, originalKey, editedKey)
@@ -424,7 +485,7 @@ func TestWorkspaceRootAncestorSettingsInstructionsHonorLocalOverride(t *testing.
 }
 
 func TestWorkspaceRootAncestorSettingsNormalizeDiscoveryDirectories(t *testing.T) {
-	for _, configured := range []string{"./policies", "policies/"} {
+	for _, configured := range []string{"./policies", "policies/", " policies "} {
 		t.Run(configured, func(t *testing.T) {
 			root := t.TempDir()
 			workspaceRoot := filepath.Join(root, "workspaces")

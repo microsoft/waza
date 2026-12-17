@@ -642,14 +642,25 @@ func (r *EvalRunner) selectTestCases(testCases []*models.TestCase) ([]*models.Te
 		fmt.Println()
 	}
 	testCases = r.filterExactTestIDs(testCases)
-	if err := ValidateTaskWorkspacePlacements(r.cfg.WorkspaceRoot(), r.cfg.FixtureDir(), r.cfg.SpecDir(), testCases); err != nil {
+	workspaceRoot := r.cfg.WorkspaceRoot()
+	if err := ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot); err != nil {
 		return nil, err
 	}
-	if err := ValidateWorkspaceRootDiscoveryOverlap(
-		r.cfg.WorkspaceRoot(),
+	if err := validateTaskWorkspacePlacements(
+		workspaceRoot,
+		r.cfg.FixtureDir(),
+		r.cfg.SpecDir(),
+		testCases,
+		false,
+	); err != nil {
+		return nil, err
+	}
+	if err := validateWorkspaceRootDiscoveryOverlap(
+		workspaceRoot,
 		r.cfg.Spec(),
 		r.cfg.SpecDir(),
 		testCases,
+		false,
 	); err != nil {
 		return nil, err
 	}
@@ -1181,17 +1192,20 @@ func (r *EvalRunner) admitMCPMocksForPhases(usesEvalMCP bool) error {
 	var placementErr error
 	if selectionErr == nil {
 		placementErr = errors.Join(
-			ValidateTaskWorkspacePlacements(
+			ValidateWorkspaceRootRepositoryDiscoveryOverlap(r.cfg.WorkspaceRoot()),
+			validateTaskWorkspacePlacements(
 				r.cfg.WorkspaceRoot(),
 				r.cfg.FixtureDir(),
 				r.cfg.SpecDir(),
 				testCases,
+				false,
 			),
-			ValidateWorkspaceRootDiscoveryOverlap(
+			validateWorkspaceRootDiscoveryOverlap(
 				r.cfg.WorkspaceRoot(),
 				r.cfg.Spec(),
 				r.cfg.SpecDir(),
 				testCases,
+				false,
 			),
 		)
 	}
@@ -1222,8 +1236,9 @@ func ValidateTriggerWorkspacePlacements(
 	}
 	return errors.Join(
 		sourceErr,
-		ValidateTaskWorkspacePlacements(workspaceRoot, fixtureDir, specDir, nil),
-		ValidateWorkspaceRootTriggerDiscoveryOverlap(workspaceRoot, spec, specDir),
+		ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot),
+		validateTaskWorkspacePlacements(workspaceRoot, fixtureDir, specDir, nil, false),
+		validateWorkspaceRootTriggerDiscoveryOverlap(workspaceRoot, spec, specDir, false),
 	)
 }
 
@@ -2619,19 +2634,22 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 // validateTaskWorkspacePlacement rechecks one task after lifecycle hooks have
 // had an opportunity to change fixture paths.
 func (r *EvalRunner) validateTaskWorkspacePlacement(tc *models.TestCase) error {
-	if err := ValidateTaskWorkspacePlacements(
-		r.cfg.WorkspaceRoot(),
-		r.cfg.FixtureDir(),
-		r.cfg.SpecDir(),
-		[]*models.TestCase{tc},
-	); err != nil {
-		return err
-	}
-	return ValidateWorkspaceRootDiscoveryOverlap(
-		r.cfg.WorkspaceRoot(),
-		r.cfg.Spec(),
-		r.cfg.SpecDir(),
-		[]*models.TestCase{tc},
+	return errors.Join(
+		ValidateWorkspaceRootRepositoryDiscoveryOverlap(r.cfg.WorkspaceRoot()),
+		validateTaskWorkspacePlacements(
+			r.cfg.WorkspaceRoot(),
+			r.cfg.FixtureDir(),
+			r.cfg.SpecDir(),
+			[]*models.TestCase{tc},
+			false,
+		),
+		validateWorkspaceRootDiscoveryOverlap(
+			r.cfg.WorkspaceRoot(),
+			r.cfg.Spec(),
+			r.cfg.SpecDir(),
+			[]*models.TestCase{tc},
+			false,
+		),
 	)
 }
 
@@ -2828,10 +2846,7 @@ func configuredDependencyModes(req *execution.ExecutionRequest, mcpMocks []model
 }
 
 func (r *EvalRunner) taskSkillPaths(tc *models.TestCase) []string {
-	skillPaths := r.cfg.Spec().Config.FilteredSkillPaths()
-	if len(tc.SkillPaths) > 0 || (r.cfg.Spec().Scenario != "" && tc.SkillPaths != nil) {
-		skillPaths = tc.SkillPaths
-	}
+	skillPaths, _ := r.cfg.Spec().EffectiveSkillPathsForTask(tc.SkillPaths)
 	return utils.ResolvePaths(skillPaths, r.cfg.SpecDir())
 }
 

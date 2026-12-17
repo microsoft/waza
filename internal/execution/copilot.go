@@ -1819,7 +1819,11 @@ func (e *CopilotEngine) getSkillDirs(cwd string, req *ExecutionRequest) []string
 	}
 
 	// Add skill directories from request, avoiding duplicates
-	for _, path := range req.SkillPaths {
+	for _, rawPath := range req.SkillPaths {
+		path := strings.TrimSpace(rawPath)
+		if path == "" {
+			continue
+		}
 		if !seen[path] {
 			seen[path] = true
 			skillDirs = append(skillDirs, path)
@@ -2050,44 +2054,11 @@ var errPrecheckWorkspaceAlreadyClaimed = errors.New("staged workspace cleanup wa
 
 // With retain, anything that fails to clean up stays owned by engine shutdown.
 func (e *CopilotEngine) cleanupPrecheckWorkspace(ctx context.Context, workspaceDir string, resources []GitResource, retain bool) error {
-	e.workspacesMu.Lock()
-	workspaceClaimed := false
-	var workspace *ownedWorkspace
-	for i, registered := range e.workspaces {
-		if registered.Path() == workspaceDir {
-			e.workspaces = append(e.workspaces[:i], e.workspaces[i+1:]...)
-			workspaceClaimed = true
-			workspace = registered
-			break
-		}
-	}
-	claimedResources := make([]GitResource, 0, len(resources))
-	for _, resource := range resources {
-		for i, registered := range e.gitResources {
-			if registered == resource {
-				e.gitResources = append(e.gitResources[:i], e.gitResources[i+1:]...)
-				claimedResources = append(claimedResources, resource)
-				break
-			}
-		}
-	}
-	e.workspacesMu.Unlock()
+	workspace, workspaceClaimed, claimedResources := e.claimPrecheckWorkspace(workspaceDir, resources)
 
 	cleanupCtx, cancel := cleanupContext(ctx, 30*time.Second)
 	defer cancel()
-	var cleanupErr error
-	var failed []GitResource
-	for _, resource := range claimedResources {
-		if !e.keepWorkspace {
-			if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); deferred {
-				continue
-			}
-		}
-		if err := cleanupGitResourceForWorkspace(cleanupCtx, resource, workspace); err != nil {
-			cleanupErr = errors.Join(cleanupErr, err)
-			failed = append(failed, resource)
-		}
-	}
+	failed, cleanupErr := e.cleanupPrecheckResources(cleanupCtx, workspace, claimedResources)
 	retain = retain || errors.Is(context.Cause(ctx), errEngineShuttingDown)
 	if cleanupErr != nil {
 		if retain || e.shuttingDown {
@@ -2120,6 +2091,60 @@ func (e *CopilotEngine) cleanupPrecheckWorkspace(ctx context.Context, workspaceD
 		}
 	}
 	return cleanupErr
+}
+
+// cleanupPrecheckResources cleans resources that do not depend on workspace
+// removal and retains the failed records for shutdown retry.
+func (e *CopilotEngine) cleanupPrecheckResources(
+	ctx context.Context,
+	workspace *ownedWorkspace,
+	resources []GitResource,
+) ([]GitResource, error) {
+	var cleanupErr error
+	var failed []GitResource
+	for _, resource := range resources {
+		if !e.keepWorkspace {
+			if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); deferred {
+				continue
+			}
+		}
+		if err := cleanupGitResourceForWorkspace(ctx, resource, workspace); err != nil {
+			cleanupErr = errors.Join(cleanupErr, err)
+			failed = append(failed, resource)
+		}
+	}
+	return failed, cleanupErr
+}
+
+// claimPrecheckWorkspace transfers matching cleanup records from the engine
+// registry to the current operation so only one cleanup attempt can own them.
+func (e *CopilotEngine) claimPrecheckWorkspace(
+	workspaceDir string,
+	resources []GitResource,
+) (*ownedWorkspace, bool, []GitResource) {
+	e.workspacesMu.Lock()
+	defer e.workspacesMu.Unlock()
+	workspaceClaimed := false
+	var workspace *ownedWorkspace
+	for i, registered := range e.workspaces {
+		if registered.Path() == workspaceDir {
+			e.workspaces = append(e.workspaces[:i], e.workspaces[i+1:]...)
+			workspaceClaimed = true
+			workspace = registered
+			break
+		}
+	}
+	claimedResources := make([]GitResource, 0, len(resources))
+	for _, resource := range resources {
+		for i, registered := range e.gitResources {
+			if registered == resource {
+				e.gitResources = append(e.gitResources[:i], e.gitResources[i+1:]...)
+				claimedResources = append(claimedResources, resource)
+				break
+			}
+		}
+	}
+	return workspace, workspaceClaimed, claimedResources
 }
 
 type gitResourceAfterWorkspaceRemoval interface {

@@ -1,9 +1,12 @@
 package orchestration
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -110,6 +113,20 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsConfiguredSkillDirectory(t 
 	require.ErrorContains(t, err, "skill discovery directory")
 }
 
+func TestValidateWorkspaceRootDiscoveryOverlapTrimsConfiguredSkillDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	specDir := t.TempDir()
+	workspaceRoot := t.TempDir()
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	spec := &models.EvalSpec{Config: models.Config{SkillPaths: []string{workspaceRoot + " "}}}
+	task := &models.TestCase{TestID: "task"}
+
+	err := ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, []*models.TestCase{task})
+	require.ErrorContains(t, err, "skill discovery directory")
+	err = ValidateWorkspaceRootTriggerDiscoveryOverlap(workspaceRoot, spec, specDir)
+	require.ErrorContains(t, err, "trigger skill discovery directory")
+}
+
 func TestValidateWorkspaceRootDiscoveryOverlapRejectsConfiguredAgentDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
 	specDir := t.TempDir()
@@ -168,6 +185,102 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsSettingsSelectedAncestorRoo
 	require.ErrorContains(t, err, "repository discovery directory")
 }
 
+func TestValidateWorkspaceRootDiscoveryOverlapTrimsSettingsSelectedAncestorRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "vendor", "skills", "workspaces")
+	settings := filepath.Join(root, ".github", "copilot", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o755))
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.WriteFile(
+		settings,
+		[]byte(`{"skillDirectories":["vendor/skills "]}`),
+		0o600,
+	))
+	spec := &models.EvalSpec{Config: models.Config{DisabledSkills: []string{"*"}}}
+
+	err := ValidateWorkspaceRootDiscoveryOverlap(
+		workspaceRoot,
+		spec,
+		t.TempDir(),
+		[]*models.TestCase{{TestID: "task"}},
+	)
+	require.ErrorContains(t, err, "repository discovery directory")
+}
+
+func TestValidateWorkspaceRootRepositoryDiscoveryOverlapRejectsMalformedSettings(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	settings := filepath.Join(root, ".github", "copilot", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o755))
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.WriteFile(settings, []byte("{"), 0o600))
+
+	require.ErrorContains(t,
+		ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot),
+		"parsing workspace ancestor settings",
+	)
+}
+
+func TestValidateWorkspaceRootRepositoryDiscoveryOverlapRejectsNonFileSettings(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	settings := filepath.Join(root, ".github", "copilot", "settings.json")
+	require.NoError(t, os.MkdirAll(settings, 0o755))
+
+	require.ErrorContains(t,
+		ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot),
+		"is not a regular file",
+	)
+}
+
+func TestValidateWorkspaceRootRepositoryDiscoveryOverlapFollowsSettingsSymlink(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "vendor", "skills", "workspaces")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	settingsDir := filepath.Join(root, ".github", "copilot")
+	require.NoError(t, os.MkdirAll(settingsDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(settingsDir, "team.json"),
+		[]byte(`{"skillDirectories":["vendor/skills"]}`),
+		0o600,
+	))
+	if err := os.Symlink("team.json", filepath.Join(settingsDir, "settings.json")); err != nil {
+		t.Skipf("file symlinks unavailable: %v", err)
+	}
+
+	require.ErrorContains(t,
+		ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot),
+		"repository discovery directory",
+	)
+}
+
+func TestValidateWorkspaceRootRepositoryDiscoveryOverlapChecksAbsoluteSettingsRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	content, err := json.Marshal(map[string]any{
+		"skillDirectories": []string{workspaceRoot},
+	})
+	require.NoError(t, err)
+	writeAncestorInstructionFile(
+		t,
+		root,
+		filepath.Join(".github", "copilot", "settings.json"),
+		string(content),
+	)
+
+	require.ErrorContains(t,
+		ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot),
+		"repository discovery directory",
+	)
+}
+
 func TestValidateWorkspaceRootRepositoryDiscoveryOverlapRejectsNestedAlias(t *testing.T) {
 	t.Chdir(t.TempDir())
 	root := t.TempDir()
@@ -182,7 +295,11 @@ func TestValidateWorkspaceRootRepositoryDiscoveryOverlapRejectsNestedAlias(t *te
 
 	err := ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot)
 	require.ErrorContains(t, err, "repository discovery directory symlink")
-	require.ErrorContains(t, err, workspaceRoot)
+	expectedRoot := filepath.Clean(workspaceRoot)
+	if canonical, canonicalErr := filepath.EvalSymlinks(workspaceRoot); canonicalErr == nil {
+		expectedRoot = canonical
+	}
+	require.ErrorContains(t, err, strconv.Quote(expectedRoot))
 }
 
 func TestValidateWorkspaceRootDiscoveryOverlapRejectsRetargetedSkillSymlink(t *testing.T) {
@@ -206,6 +323,135 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsRetargetedSkillSymlink(t *t
 	require.NoError(t, os.Symlink(workspaceRoot, link))
 	err := ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, root, tasks)
 	require.ErrorContains(t, err, "discovery directory symlink")
+}
+
+func TestValidateWorkspaceRootRepositoryDiscoveryOverlapRejectsMissingAncestor(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "new-checkout", ".github", "skills", "workspaces")
+
+	err := ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot)
+	require.ErrorContains(t, err, "workspace root")
+	require.ErrorContains(t, err, "repository discovery directory")
+}
+
+func TestPathVolumesAreDistinct(t *testing.T) {
+	require.True(t, pathVolumesAreDistinct(`C:`, `D:`))
+	require.True(t, pathVolumesAreDistinct(`C:`, `\\server\share`))
+	require.False(t, pathVolumesAreDistinct(`C:`, `c:`))
+	require.False(t, pathVolumesAreDistinct("", `D:`))
+	require.False(t, pathVolumesAreDistinct(`C:`, ""))
+}
+
+func TestValidateWorkspaceRootRepositoryDiscoveryOverlapAllowsConfinedSymlink(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	safeTarget := filepath.Join(root, "vendor", "skills")
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, ".github", "skills")), 0o755))
+	require.NoError(t, os.MkdirAll(safeTarget, 0o755))
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	link := filepath.Join(root, ".github", "skills")
+	relativeTarget, err := filepath.Rel(filepath.Dir(link), safeTarget)
+	require.NoError(t, err)
+	if err := os.Symlink(relativeTarget, link); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+
+	require.NoError(t, ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot))
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(workspaceRoot, link))
+	require.ErrorContains(t,
+		ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot),
+		"repository discovery directory",
+	)
+}
+
+func TestValidateWorkspaceRootDiscoveryOverlapSkipsDanglingAndNoiseTrees(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	workspaceRoot := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(cwd, ".git", "hooks"), 0o755))
+	if err := os.Symlink("missing", filepath.Join(cwd, "dangling-dir")); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	require.NoError(t, os.Symlink("missing", filepath.Join(cwd, ".git", "hooks", "unused")))
+
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(
+		workspaceRoot,
+		&models.EvalSpec{},
+		t.TempDir(),
+		[]*models.TestCase{{TestID: "task"}},
+	))
+}
+
+func TestValidateWorkspaceRootDiscoveryOverlapRejectsDanglingWorkspaceTarget(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	discoveryRoot := filepath.Join(root, ".github", "skills")
+	workspaceRoot := filepath.Join(root, "custom-workspaces")
+	require.NoError(t, os.MkdirAll(discoveryRoot, 0o755))
+	link := filepath.Join(discoveryRoot, "generated")
+	if err := os.Symlink(workspaceRoot, link); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	spec := &models.EvalSpec{Config: models.Config{SkillPaths: []string{discoveryRoot}}}
+
+	err := ValidateWorkspaceRootDiscoveryOverlap(
+		workspaceRoot,
+		spec,
+		root,
+		[]*models.TestCase{{TestID: "task"}},
+	)
+	require.ErrorContains(t, err, "discovery directory symlink")
+	require.ErrorContains(t, err, strconv.Quote(filepath.Clean(workspaceRoot)))
+}
+
+func TestValidateWorkspaceRootDiscoveryOverlapRejectsDanglingRootSymlink(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	githubDir := filepath.Join(root, ".github")
+	discoveryRoot := filepath.Join(githubDir, "skills")
+	workspaceRoot := filepath.Join(root, "custom-workspaces")
+	require.NoError(t, os.MkdirAll(githubDir, 0o755))
+	if err := os.Symlink(workspaceRoot, discoveryRoot); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+
+	err := ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot)
+	require.ErrorContains(t, err, "repository discovery directory symlink")
+	require.ErrorContains(t, err, strconv.Quote(filepath.Clean(workspaceRoot)))
+}
+
+func TestDiscoverySymlinkTraversalBoundsAliasesNotOrdinaryEntries(t *testing.T) {
+	root := t.TempDir()
+	workspaceRoot := t.TempDir()
+	for i := range 200 {
+		require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%d", i)), []byte("x"), 0o600))
+	}
+	validator := discoverySymlinkValidator{
+		workspaceRoot: workspaceRoot,
+		root:          root,
+		description:   "test discovery directory",
+		visited:       make(map[string]struct{}),
+		aliasLimit:    1,
+	}
+	require.NoError(t, validator.visit(root, 0))
+
+	target := t.TempDir()
+	for i := range 2 {
+		if err := os.Symlink(target, filepath.Join(root, fmt.Sprintf("alias-%d", i))); err != nil {
+			t.Skipf("directory symlinks unavailable: %v", err)
+		}
+	}
+	validator = discoverySymlinkValidator{
+		workspaceRoot: workspaceRoot,
+		root:          root,
+		description:   "test discovery directory",
+		visited:       make(map[string]struct{}),
+		aliasLimit:    1,
+	}
+	require.ErrorContains(t, validator.visit(root, 0), "maximum symlink alias expansions")
 }
 
 func TestValidateTaskWorkspacePlacementAllowsExistingRegularFileFixture(t *testing.T) {
