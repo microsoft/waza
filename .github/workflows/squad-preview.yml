@@ -29,7 +29,7 @@ jobs:
         run: go mod verify
 
       - name: Download Dependencies
-        run: go mod download
+        run: sh .github/scripts/go_mod_download.sh
 
       - name: Setup Node.js (for web UI build)
         id: node

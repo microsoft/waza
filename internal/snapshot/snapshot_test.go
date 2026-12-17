@@ -78,6 +78,18 @@ func TestDefaultPolicyRedactsKnownSecrets(t *testing.T) {
 	}
 }
 
+func TestDefaultPolicyRedactsWholeFineGrainedToken(t *testing.T) {
+	for _, token := range []string{
+		"github_pat_" + strings.Repeat("A", 22) + "_" + strings.Repeat("b", 59),
+		"github_pat_" + strings.Repeat("A", 19) + "ghp_" + strings.Repeat("b", 59),
+	} {
+		out := DefaultPolicy().RedactString("token=" + token + " end")
+		if out != "token="+RedactionPlaceholder+" end" {
+			t.Fatalf("expected the whole fine-grained token redacted, got %q", out)
+		}
+	}
+}
+
 func TestPolicyIsSensitiveKey(t *testing.T) {
 	p := DefaultPolicy()
 	want := map[string]bool{

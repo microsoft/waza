@@ -38,6 +38,16 @@ class ShardPlanTests(unittest.TestCase):
         self.assertEqual(plans[0], [names[0], names[-1]])
         self.assertEqual(plans[1:], [[name] for name in names[1:-1]])
 
+    def test_unknown_cost_uses_only_positive_timings_for_discovered_tests(self):
+        names = [f"TestMeasured{i}" for i in range(8)] + ["TestNew", "TestSkipped"]
+        rows = [f"TestMeasured{i} {10 * (i + 1)}" for i in range(8)]
+        rows += ["TestSkipped 0"] + [f"TestRemoved{i} 1000" for i in range(9)]
+        plans = self.plans("\n".join(names), "\n".join(rows))
+        self.assertEqual(plans[4], ["TestNew"])
+        self.assertEqual(plans[8], ["TestMeasured0", "TestSkipped"])
+        self.assertCountEqual([name for group in plans for name in group], names)
+        self.assertEqual(plans, self.plans("\n".join(reversed(names)), "\n".join(reversed(rows))))
+
     def test_equal_loads_use_test_count_then_shard_index(self):
         names = [f"Test{index:02d}" for index in range(SHARD_COUNT + 2)]
         history = "".join(f"{name} {1 if index < SHARD_COUNT else 0}\n" for index, name in enumerate(names))

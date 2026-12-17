@@ -254,7 +254,7 @@ func TestAggregateHTTPUnsupportedDeliveryHasNoSuccessResponse(t *testing.T) {
 		mux.ServeHTTP(aggregateUnsupportedOutput{w}, r)
 	}))
 	defer server.Close()
-	response, err := server.Client().Post(server.URL+"/api/v1/aggregates", "application/json",
+	response, err := server.Client().Post(server.URL+"/api/v1/aggregates", "application/json", //nolint:bodyclose // the request must fail with a nil response
 		strings.NewReader(`[{"manifest_sha256":"`+strings.Repeat("a", 64)+`"}]`))
 	require.Error(t, err, "unsupported delivery must abort instead of returning an implicit 200")
 	require.Nil(t, response)

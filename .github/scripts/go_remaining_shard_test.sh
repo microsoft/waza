@@ -5,6 +5,9 @@ scripts="$(cd "$(dirname "$0")" && pwd)"
 repository="$(cd "$scripts/../.." && pwd)"
 python3 -B "$scripts/go_remaining_shard_plan_test.py"
 python3 -B "$scripts/go_remaining_shard_verify_test.py"
+python3 -B "$scripts/go_affected_packages_test.py"
+(cd "$repository" && python3 -B "$scripts/go_affected_packages.py" --check-read-roots)
+python3 -B "$scripts/go_docs_only_classifier_test.py"
 
 scratch="$repository/.ci-go-remaining-script-test-${GITHUB_RUN_ID:-local}-${BASHPID}"
 if [ -e "$scratch" ]; then

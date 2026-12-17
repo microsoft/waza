@@ -25,6 +25,10 @@ import (
 const (
 	runnerTerminalTimingPrefix = "waza-runner-terminal-timing "
 
+	runnerTerminalPreEmissionLimit = 15 * time.Second
+	// Covers the five-second production timer and natural child exit.
+	runnerTerminalDeliveryLimit = 6 * time.Second
+
 	// Serialized UnixNano markers omit Go's monotonic clock component. Limit
 	// this tolerance to marker deltas, never the reported emission duration.
 	runnerTerminalWallClockMarkerTolerance = time.Millisecond
@@ -161,6 +165,24 @@ func TestRunnerTerminalTimingOverlay(t *testing.T) {
 	require.ErrorContains(t, err, "lowercase hex nonce")
 }
 
+func checkRunnerTerminalPhaseLimits(preEmission, deliveryToExit time.Duration) error {
+	if preEmission >= runnerTerminalPreEmissionLimit {
+		return fmt.Errorf("emission started after its %s budget: %s", runnerTerminalPreEmissionLimit, preEmission)
+	}
+	if deliveryToExit >= runnerTerminalDeliveryLimit {
+		return fmt.Errorf("delivery and natural exit exceeded their %s budget: %s", runnerTerminalDeliveryLimit, deliveryToExit)
+	}
+	return nil
+}
+
+func TestRunnerTerminalPhaseLimits(t *testing.T) {
+	lateStart := 14*time.Second + 740*time.Millisecond
+	require.NoError(t, checkRunnerTerminalPhaseLimits(lateStart, 5*time.Second+10*time.Millisecond),
+		"a timely delivery must not fail just because startup used most of its own budget")
+	require.ErrorContains(t, checkRunnerTerminalPhaseLimits(15*time.Second, 5*time.Second), "emission started")
+	require.ErrorContains(t, checkRunnerTerminalPhaseLimits(time.Second, 6*time.Second), "delivery and natural exit")
+}
+
 func TestRunnerTerminalWindowsFullUndrainedStdoutPipe(t *testing.T) {
 	binary, nonce := buildRunnerTerminalTimingCLI(t)
 	request, err := os.ReadFile("../../examples/runner/unit.json")
@@ -178,20 +200,26 @@ func TestRunnerTerminalWindowsFullUndrainedStdoutPipe(t *testing.T) {
 	require.NoError(t, windows.SetNamedPipeHandleState(write, &mode, nil, nil))
 	require.Equal(t, mode, runnerWindowsPipeState(t, write)&windows.PIPE_NOWAIT)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	workDir := t.TempDir()
+	// This watchdog is for cleanup, not timing admission. A natural exit
+	// must still satisfy both independent phase limits below.
+	started := time.Now()
+	deadline := started.Add(runnerTerminalPreEmissionLimit + runnerTerminalDeliveryLimit)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
 	defer cancel()
 	command := exec.CommandContext(ctx, binary, "runner", "run")
-	command.Dir = t.TempDir()
+	command.Dir = workDir
 	command.Stdin = bytes.NewReader(request)
 	command.Stdout = childOutput
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
-	started := time.Now()
+	startCalling := time.Now()
 	require.NoError(t, command.Start())
 	startReturned := time.Now()
 	waitErr := command.Wait()
 	finished := time.Now()
-	require.NoError(t, ctx.Err(), "watchdog cleanup is not a natural exit: %v; %s", waitErr, stderr.String())
+	require.True(t, finished.Before(deadline), "watchdog cleanup is not a natural exit: %v; start_call=%s total=%s; %s",
+		waitErr, startReturned.Sub(startCalling), finished.Sub(started), stderr.String())
 
 	t.Run("exit", func(t *testing.T) {
 		exit, ok := errors.AsType[*exec.ExitError](waitErr)
@@ -211,7 +239,7 @@ func TestRunnerTerminalWindowsFullUndrainedStdoutPipe(t *testing.T) {
 		postEmission := finished.Sub(events[1].at)
 		total := finished.Sub(started)
 		t.Logf("native production-caller phases: start_call=%s pre_emission=%s emission=%s marker_elapsed=%s post_emission_exit_wait=%s total=%s",
-			startReturned.Sub(started), preEmission, emission, markerElapsed, postEmission, total)
+			startReturned.Sub(startCalling), preEmission, emission, markerElapsed, postEmission, total)
 		require.False(t, events[0].at.Before(started))
 		require.False(t, events[1].at.Before(events[0].at))
 		require.False(t, finished.Before(events[1].at))
@@ -219,6 +247,7 @@ func TestRunnerTerminalWindowsFullUndrainedStdoutPipe(t *testing.T) {
 			"the production emission allowance must remain five seconds")
 		require.GreaterOrEqual(t, markerElapsed, 5*time.Second-runnerTerminalWallClockMarkerTolerance,
 			"wall-clock marker delta may under-report by at most %s", runnerTerminalWallClockMarkerTolerance)
+		require.NoError(t, checkRunnerTerminalPhaseLimits(preEmission, finished.Sub(events[0].at)))
 	})
 	t.Run("stderr", func(t *testing.T) {
 		require.Contains(t, stderr.String(), "i/o timeout")

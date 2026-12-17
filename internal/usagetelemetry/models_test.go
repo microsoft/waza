@@ -141,13 +141,43 @@ func settleModels(t *testing.T) {
 	}, 5*time.Second, time.Millisecond)
 }
 
+func startModelHandoffWithSettingsLock(t *testing.T, path string) func() error {
+	t.Helper()
+	workDir := t.TempDir()
+	lock := path + ".lock"
+	writeFile(t, lock, "")
+	release := sync.OnceValue(func() error { return os.Remove(lock) })
+
+	Start(Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: workDir}), "1.2.3")
+	c := current()
+	t.Cleanup(func() {
+		assert.NoError(t, release(), "release settings lock")
+		Shutdown(0)
+		if c == nil {
+			return
+		}
+		// Shutdown detaches the client before waiting, and t.Context is canceled before cleanup.
+		deadline, ok := t.Deadline()
+		if !ok {
+			deadline = time.Now().Add(5 * time.Second)
+		}
+		ctx, cancel := context.WithDeadline(context.WithoutCancel(t.Context()), deadline)
+		defer cancel()
+		select {
+		case <-c.modelDone:
+		case <-ctx.Done():
+			t.Errorf("model handoff worker did not exit after settings lock release: %v", ctx.Err())
+		}
+	})
+	require.NotNil(t, c, "model handoff requires an active client")
+	return release
+}
+
 func TestModelHandoffShutdownHonorsTimeoutUnderContention(t *testing.T) {
 	collector := newFakeCollector(t)
 	activate(t, collector, false)
 	path := settingsPath(t)
-	writeFile(t, path+".lock", "")
-	Start(Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()}), "1.2.3")
-	t.Cleanup(func() { Shutdown(0) })
+	startModelHandoffWithSettingsLock(t, path)
 	start := time.Now()
 	RecordModel(t.Context(), "gpt-4.1")
 	require.Less(t, time.Since(start), 100*time.Millisecond, "recording never waits on the settings lock")
@@ -161,16 +191,14 @@ func TestModelObservedBeforeResetIsDroppedWhileInitializationBlocked(t *testing.
 	activate(t, collector, false)
 	path := settingsPath(t)
 	writeFile(t, path, `{"collection":"enabled"}`)
-	writeFile(t, path+".lock", "")
-	Start(Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()}), "1.2.3")
-	t.Cleanup(func() { Shutdown(0) })
+	release := startModelHandoffWithSettingsLock(t, path)
 
 	RecordModel(WithModelRole(t.Context(), ModelRoleActor), "gpt-4.1")
 	// Another process holding the lock runs reset-id while no ID exists.
 	time.Sleep(20 * time.Millisecond)
 	require.NoError(t, markRevoked(path))
 	afterClockTick(time.Now())
-	require.NoError(t, os.Remove(path+".lock"))
+	require.NoError(t, release(), "release settings lock")
 	settleModels(t)
 	s, err := LoadSettings(path)
 	require.NoError(t, err)

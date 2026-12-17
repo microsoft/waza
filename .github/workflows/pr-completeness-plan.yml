@@ -2,6 +2,12 @@ name: PR completeness plan
 
 on:
   workflow_call:
+    inputs:
+      tier:
+        description: Validation tier; fast is admitted only for pull requests
+        type: string
+        default: full
+        required: false
     outputs:
       plan_artifact:
         value: ${{ jobs.plan.outputs.plan_artifact }}
@@ -54,6 +60,8 @@ jobs:
       - name: Discover complete tested-merge applicability
         id: plan
         shell: bash
+        env:
+          WAZA_COMPLETENESS_TIER: ${{ inputs.tier }}
         run: node .github/scripts/pr-completeness-admission.cjs plan "$RUNNER_TEMP/pr-completeness-plan"
       - name: Upload source-bound plan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

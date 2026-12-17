@@ -12,7 +12,8 @@ FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb910
 WORKDIR /build
 ARG WAZA_VERSION=dev
 COPY go.mod go.sum ./
-RUN go mod download
+COPY .github/scripts/go_mod_download.sh .github/scripts/
+RUN sh .github/scripts/go_mod_download.sh
 COPY . .
 COPY --from=web /build/web/dist/ web/dist/
 RUN CGO_ENABLED=0 GOTOOLCHAIN=local go build -tags copilot_no_inprocess -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${WAZA_VERSION}" -o /waza ./cmd/waza

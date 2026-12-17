@@ -36,6 +36,10 @@ func NewCopilotLogIterator(path string) iter.Seq2[copilot.SessionEvent, error] {
 					return err
 				}
 
+				// Avoid a runtime nil-dereference fault on Windows: https://github.com/golang/go/issues/82978.
+				if event == nil {
+					panic("copilot log: null event")
+				}
 				if !yield(*event, nil) {
 					stopped = true
 					return nil
