@@ -529,7 +529,7 @@ type processExecuteResult struct {
 	ModelID           string                   `json:"modelId,omitempty"`
 	Success           *bool                    `json:"success,omitempty"`
 	ErrorMsg          string                   `json:"errorMsg,omitempty"`
-	DurationMs        int64                    `json:"durationMs,omitempty"`
+	DurationMs        *int64                   `json:"durationMs,omitempty"`
 	Events            []processEvent           `json:"events,omitempty"`
 	ToolCalls         []processToolCall        `json:"toolCalls,omitempty"`
 	SkillInvocations  []processSkillInvocation `json:"skillInvocations,omitempty"`
@@ -567,15 +567,19 @@ func validateExecuteResultRaw(data []byte) (map[string]json.RawMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid execute result: %w", err)
 	}
-	if rawSuccess, present := fields["success"]; present && isJSONNull(rawSuccess) {
-		return nil, fmt.Errorf("execute result field \"success\" must be a boolean, not null")
-	}
-	if rawUsage, present := fields["usage"]; present && isJSONNull(rawUsage) {
-		return nil, fmt.Errorf("execute result field \"usage\" must be an object, not null")
-	}
-	for _, key := range []string{"events", "toolCalls", "skillInvocations"} {
-		if rawArr, present := fields[key]; present && isJSONNull(rawArr) {
-			return nil, fmt.Errorf("execute result field %q must be an array, not null", key)
+	for _, spec := range []struct {
+		key string
+		typ string
+	}{
+		{"success", "a boolean"},
+		{"usage", "an object"},
+		{"durationMs", "an integer"},
+		{"events", "an array"},
+		{"toolCalls", "an array"},
+		{"skillInvocations", "an array"},
+	} {
+		if rawVal, present := fields[spec.key]; present && isJSONNull(rawVal) {
+			return nil, fmt.Errorf("execute result field %q must be %s, not null", spec.key, spec.typ)
 		}
 	}
 	for _, key := range []string{"workspaceFiles", "workspaceFilesBase64"} {
@@ -600,11 +604,21 @@ func (r *processExecuteResult) UnmarshalJSON(data []byte) error {
 	if err := dec.Decode(&decoded); err != nil {
 		return err
 	}
+	if decoded.DurationMs != nil && *decoded.DurationMs < 0 {
+		return fmt.Errorf("execute result field \"durationMs\" must not be negative")
+	}
 	_, decoded.hasEvents = fields["events"]
 	_, decoded.hasToolCalls = fields["toolCalls"]
 	_, decoded.hasSkillInvocations = fields["skillInvocations"]
 	*r = processExecuteResult(decoded)
 	return nil
+}
+
+func resolveProcessDurationMs(reported *int64, start time.Time) int64 {
+	if reported != nil {
+		return *reported
+	}
+	return time.Since(start).Milliseconds()
 }
 
 func (p *ProcessEngine) acquireTurn(ctx context.Context) error {
@@ -869,10 +883,7 @@ func (p *ProcessEngine) buildFailedTurnResponse(
 	if reportedModel == "" {
 		reportedModel = modelID
 	}
-	durationMs := res.DurationMs
-	if durationMs <= 0 {
-		durationMs = time.Since(start).Milliseconds()
-	}
+	durationMs := resolveProcessDurationMs(res.DurationMs, start)
 	finalOutput := ""
 	if res.FinalOutput != nil {
 		finalOutput = *res.FinalOutput
@@ -1012,10 +1023,7 @@ func (p *ProcessEngine) buildExecuteResponse(
 
 	captured := captureProcessTurnWorkspace(turnCtx, req, workspaceDir)
 
-	durationMs := res.DurationMs
-	if durationMs <= 0 {
-		durationMs = time.Since(start).Milliseconds()
-	}
+	durationMs := resolveProcessDurationMs(res.DurationMs, start)
 
 	usage := p.recordSessionState(sessionHandle, activeGen, resolvedAdapterID, res.Usage)
 	resp := &ExecutionResponse{
@@ -1950,6 +1958,7 @@ func validateRawProcessEvents(raw []processEvent) error {
 
 func validateToolEventPairing(sdkEvents []copilot.SessionEvent) error {
 	started := make(map[string]bool)
+	var startedOrder []string
 	completed := make(map[string]bool)
 	for _, ev := range sdkEvents {
 		if start, ok := copilotevents.ToolStart(ev); ok {
@@ -1963,6 +1972,7 @@ func validateToolEventPairing(sdkEvents []copilot.SessionEvent) error {
 				return fmt.Errorf("process execute result contains duplicate tool_execution_start toolCallId %q", start.ToolCallID)
 			}
 			started[start.ToolCallID] = true
+			startedOrder = append(startedOrder, start.ToolCallID)
 			continue
 		}
 		if complete, ok := copilotevents.ToolComplete(ev); ok {
@@ -1973,6 +1983,11 @@ func validateToolEventPairing(sdkEvents []copilot.SessionEvent) error {
 				return fmt.Errorf("process execute result contains duplicate tool_execution_complete toolCallId %q", complete.ToolCallID)
 			}
 			completed[complete.ToolCallID] = true
+		}
+	}
+	for _, id := range startedOrder {
+		if !completed[id] {
+			return fmt.Errorf("process execute result contains dangling tool_execution_start toolCallId %q without a matching tool_execution_complete", id)
 		}
 	}
 	return nil

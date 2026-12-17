@@ -507,8 +507,34 @@ func helperHandleExtraExecute(scanner *bufio.Scanner, enc *json.Encoder, reqID i
 				{"kind": "tool_execution_complete", "toolCallId": "never-started", "success": true, "result": "ok"},
 			},
 		},
+		"dangling-tool-start": map[string]any{
+			"sessionId":   "conv-dangling-start",
+			"finalOutput": "done",
+			"events": []map[string]any{
+				{"kind": "tool_execution_start", "toolCallId": "d1", "toolName": "bash"},
+			},
+			"usage": map[string]any{"inputTokens": 8, "outputTokens": 3, "turns": 1},
+		},
+		"duration-delayed-omitted": map[string]any{
+			"finalOutput": "omitted-duration",
+		},
+		"duration-delayed-zero": map[string]any{
+			"finalOutput": "zero-duration",
+			"durationMs":  0,
+		},
+		"duration-negative": map[string]any{
+			"finalOutput": "neg-duration",
+			"durationMs":  -5,
+		},
+		"duration-null": map[string]any{
+			"finalOutput": "null-duration",
+			"durationMs":  nil,
+		},
 	}
 	if res, ok := staticResults[p.Message]; ok {
+		if strings.HasPrefix(p.Message, "duration-delayed-") {
+			time.Sleep(25 * time.Millisecond)
+		}
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": res})
 		return true
 	}
@@ -1119,6 +1145,30 @@ func TestProcessEngine_ProtocolStrictnessAndEventDerivation(t *testing.T) {
 
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "orphan-explicit-complete"})
 	require.ErrorContains(t, err, "unmatched tool_execution_complete")
+
+	// Start-only tool_execution_start without a completion must fail closed and surface unavailable tool evidence.
+	danglingResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "dangling-tool-start"})
+	require.ErrorContains(t, err, "dangling tool_execution_start")
+	require.NotNil(t, danglingResp)
+	require.False(t, danglingResp.Success)
+	require.True(t, danglingResp.ToolEvidenceUnavailable)
+	require.NotEmpty(t, danglingResp.SessionID)
+	require.Equal(t, 8, eng.SessionUsage(danglingResp.SessionID).InputTokens)
+
+	// durationMs presence: omitted synthesizes elapsed time, explicit 0 is preserved, negative and null are rejected.
+	omittedDurResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "duration-delayed-omitted"})
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, omittedDurResp.DurationMs, int64(15), "omitted durationMs must synthesize elapsed time")
+
+	zeroDurResp, err := eng.Execute(ctx, &ExecutionRequest{Message: "duration-delayed-zero"})
+	require.NoError(t, err)
+	require.Equal(t, int64(0), zeroDurResp.DurationMs, "explicit durationMs: 0 must be preserved, not replaced with elapsed time")
+
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "duration-negative"})
+	require.ErrorContains(t, err, `field "durationMs" must not be negative`)
+
+	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "duration-null"})
+	require.ErrorContains(t, err, `field "durationMs" must be an integer, not null`)
 
 	// Completion-only tool events paired with aggregate toolCalls must fail closed.
 	_, err = eng.Execute(ctx, &ExecutionRequest{Message: "completion-only-with-toolcalls"})
