@@ -94,18 +94,18 @@ async function authorProof({ pr, head, commentId }, get = api) {
   if (!Number.isSafeInteger(pr) || pr <= 0 || !/^[a-f0-9]{40}$/.test(head)) throw new Error('Invalid author subject');
   const pages = await get(`${repo}/issues/${pr}/comments?per_page=100`, '--paginate', '--slurp');
   const approved = [];
-  let unauthorized = false;
+  let forged = false;
+  // Any non-writer or malformed attestation fails; a writer's attestation for an earlier head is skipped.
   for (const comment of pages.flat()) {
     if (typeof comment?.body !== 'string' || !comment.body.startsWith(attestationPrefix)) continue;
     const [, claimed, model] = attestationPattern.exec(comment.body) ?? [];
-    if (claimed && claimed !== head) continue; // An earlier head's attestation is not yet valid for this head.
-    if (!await writer(comment.user, get)) unauthorized = true;
-    else if (!claimed || !modelFamily(model) || !Number.isSafeInteger(comment.id) || comment.id <= 0)
-      throw new Error(`PR ${pr} has a malformed author attestation for ${head}`);
-    else approved.push({ pr, head, model, attestation: comment.id });
+    const wellFormed = claimed && modelFamily(model) && Number.isSafeInteger(comment.id) && comment.id > 0;
+    if (!await writer(comment.user, get)) forged = true;
+    else if (!wellFormed) throw new Error(`PR ${pr} has a malformed author attestation`);
+    else if (claimed === head) approved.push({ pr, head, model, attestation: comment.id });
   }
+  if (forged) throw new Error(`PR ${pr} has an author attestation from a non-writer`);
   if (approved.length > 1) throw new Error(`PR ${pr} has conflicting author attestations for ${head}`);
-  if (!approved.length && unauthorized) throw new Error(`PR ${pr} has an author attestation from a non-writer for ${head}`);
   if (commentId !== undefined && approved[0]?.attestation !== commentId)
     throw new Error('Triggering comment is not the verified author attestation');
   if (!approved.length) return null;

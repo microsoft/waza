@@ -89,14 +89,16 @@ test('author evidence requires a live writer and this exact head', async () => {
   assert.deepEqual(await authorProof({ ...pull, commentId: 11 }, get('write')), { ...pull, model: 'human', attestation: 11 });
   await assert.rejects(authorProof({ ...pull, commentId: 12 }, get('write')), /not the verified author attestation/);
   await assert.rejects(authorProof(pull, get('read')), /from a non-writer/);
-  await assert.rejects(authorProof(pull, get('write', [forged])), /from a non-writer/);
-  assert.deepEqual(await authorProof(pull, get('write', [forged, comment])), { ...pull, model: 'human', attestation: 11 });
+  for (const comments of [[forged], [forged, comment], [comment, forged]])
+    await assert.rejects(authorProof(pull, get('write', comments)), /from a non-writer/);
   assert.equal(await authorProof(pull, get('write', [])), null);
-  assert.equal(await authorProof({ ...pull, head: 'b'.repeat(40) }, get('write', [comment, { ...forged, body: comment.body }])), null);
-  await assert.rejects(authorProof({ ...pull, head: 'b'.repeat(40), commentId: 11 }, get('write')), /not the verified author attestation/);
+  const next = { ...pull, head: 'b'.repeat(40) };
+  assert.equal(await authorProof(next, get('write')), null);
+  await assert.rejects(authorProof(next, get('write', [comment, forged])), /from a non-writer/);
+  await assert.rejects(authorProof({ ...next, commentId: 11 }, get('write')), /not the verified author attestation/);
   await assert.rejects(authorProof(pull, get('write', [comment, { ...comment, id: 12 }])), /conflicting/);
   for (const body of [comment.body.replace('human', 'auto'), `waza-review-author-v1 ${head}`, `${comment.body}\n`])
-    await assert.rejects(authorProof(pull, get('write', [{ ...comment, body }])), /malformed/);
+    for (const subject of [pull, next]) await assert.rejects(authorProof(subject, get('write', [{ ...comment, body }])), /malformed/);
   for (const model of ['hydrafusion', 'hydrafusion-max']) {
     const fusion = { ...comment, body: comment.body.replace('human', model) };
     assert.deepEqual(await authorProof(pull, get('write', [fusion])), { ...pull, model, attestation: 11 });
@@ -126,6 +128,8 @@ test('an unattested PR head succeeds with a notice and no review input or diff',
   assert.deepEqual(notices.mock.calls.map(call => call.arguments),
     [[`::notice title=Independent review::PR #42 awaiting author attestation for ${head}`]]);
   comments.push({ id: 12, user: stranger, body: `waza-review-author-v1 ${head} human` });
+  await assert.rejects(main(env, get, git), /from a non-writer/);
+  comments.push({ id: 13, user: operator, body: `waza-review-author-v1 ${head} human` });
   await assert.rejects(main(env, get, git), /from a non-writer/);
 });
 
