@@ -45,18 +45,17 @@ test('preserves bounded findings and distinguishes incomplete from findings', ()
   assert.throws(() => run({ verdict: 'findings', findings: [] }), /Invalid review findings/);
 });
 
-test('routes Fusion authors only to mai-code-2 and rejects a Fusion reviewer', () => {
+test('withholds every reviewer from routed Fusion authors, including MAI', () => {
   const fusion = [{ ...authors[0], model: 'hydrafusion-max' }], requested = [];
-  const bytes = review({ ...snapshot, authors: fusion }, model => { requested.push(model); return success(model); });
-  const reviewer = { requested: 'mai-code-2', model: 'mai-code-2', family: 'mai', responseId: 'native-response' };
-  assert.deepEqual([requested, validatePassingVerdict(bytes, source, fusion).attempts], [['mai-code-2'], [reviewer]]);
+  assert.throws(() => review({ ...snapshot, authors: fusion }, model => { requested.push(model); return success(model); }),
+    /No independent reviewer/);
+  assert.deepEqual(requested, []);
   const forge = attempts => Buffer.from(`${JSON.stringify({ version: 1, source, authors: fusion, attempts, verdict: 'pass' })}\n`);
-  for (const attempts of [
-    [{ requested: 'hydrafusion', model: 'claude-opus-5.5', family: 'claude', responseId: 'native-response' }],
-    [{ requested: 'hydrafusion', outcome: 'unavailable' }, reviewer],
-  ]) assert.throws(() => validatePassingVerdict(forge(attempts), source, fusion), /reviewer/);
+  const mai = { requested: 'mai-code-2', model: 'mai-code-2', family: 'mai', responseId: 'native-response' };
+  for (const attempts of [[mai], [{ requested: 'hydrafusion', model: 'claude-opus-5.5', family: 'claude', responseId: 'native-response' }]])
+    assert.throws(() => validatePassingVerdict(forge(attempts), source, fusion), /reviewer attempts/);
   const author = model => ({ ...authors[0], model });
-  assert.deepEqual(candidates([author('hydrafusion')]), ['mai-code-2']);
+  for (const model of ['hydrafusion', 'hydrafusion-max']) assert.deepEqual(candidates([author(model)]), []);
   assert.deepEqual(candidates([author('mai-code-2')]), ['gpt-6.1-sol']);
   assert.deepEqual(candidates([author('mai-code-2'), { ...author('hydrafusion'), pr: 124 }]), []);
 });

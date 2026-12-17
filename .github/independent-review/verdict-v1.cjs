@@ -33,9 +33,10 @@ function candidates(authors) {
     modelFamily(author.model) && positiveInt(author.attestation)) &&
     new Set(authors.map(author => author.pr)).size === authors.length, 'Unknown or duplicate author evidence');
   const families = new Set(authors.map(author => modelFamily(author.model)).filter(f => !['human', 'dependabot'].includes(f)));
+  // Fusion may route to any family, including MAI, so no reviewer is confirmed independent of a routed author.
+  if (families.has('fusion')) return [];
   if (families.has('mai')) return families.size === 1 ? ['gpt-6.1-sol'] : [];
-  // Fusion routes across families, so a Fusion author is never reviewed by Fusion.
-  return families.has('fusion') ? ['mai-code-2'] : ['hydrafusion', 'mai-code-2'];
+  return ['hydrafusion', 'mai-code-2'];
 }
 function decode(bytes) {
   requireValue(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= 64 * 1024,
