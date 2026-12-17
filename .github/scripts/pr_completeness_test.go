@@ -109,7 +109,7 @@ func TestCompletenessProductionCLIControls(t *testing.T) {
 
 func TestMetadataCarryForwardControls(t *testing.T) {
 	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-metadata-carry-forward.test.cjs")
-	for metric, count := range map[string]int{"tests": 15, "pass": 15, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+	for metric, count := range map[string]int{"tests": 16, "pass": 16, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
 		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
 		if !pattern.Match(output) {
 			t.Fatalf("metadata carry-forward controls lack expected %s=%d evidence:\n%s", metric, count, output)
@@ -129,7 +129,7 @@ func TestPRFeedbackReflectionControls(t *testing.T) {
 
 func TestCIDoctorControls(t *testing.T) {
 	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "ci-doctor.test.cjs")
-	for metric, count := range map[string]int{"tests": 32, "pass": 32, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+	for metric, count := range map[string]int{"tests": 36, "pass": 36, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
 		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
 		if !pattern.Match(output) {
 			t.Fatalf("CI Doctor controls lack expected %s=%d evidence:\n%s", metric, count, output)
@@ -156,7 +156,7 @@ func checkCompletenessControlSelection(source []byte) error {
 		return err
 	}
 	job := workflow.Jobs["lint"]
-	if job.If != goValidationIf || job.RunsOn != "ubuntu-latest" {
+	if job.If != goLintAggregateIf || job.RunsOn != "ubuntu-latest" {
 		return fmt.Errorf("Linux GoLint must select completeness controls on every validation event")
 	}
 	for _, step := range job.Steps {

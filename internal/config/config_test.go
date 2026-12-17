@@ -1,10 +1,16 @@
 package config
 
 import (
+	_ "embed"
 	"testing"
 
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
+
+//go:embed config.go
+var configSource string
 
 func TestNewEvalConfig_DefaultValues(t *testing.T) {
 	spec := &models.EvalSpec{SpecIdentity: models.SpecIdentity{Name: "test-spec"}}
@@ -126,11 +132,9 @@ func TestNewEvalConfig_NilSpecAllowed(t *testing.T) {
 }
 
 func TestNewEvalConfig_NilOptionPanics(t *testing.T) {
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("expected panic for nil option, got none")
-		}
-	}()
-
-	_ = NewEvalConfig(&models.EvalSpec{}, nil)
+	const message = "config: nil eval option"
+	testutil.RequireExplicitNilPanic(t, configSource, "NewEvalConfig", "opt", message, "opt(cfg)")
+	require.PanicsWithValue(t, message, func() {
+		_ = NewEvalConfig(&models.EvalSpec{}, nil)
+	})
 }

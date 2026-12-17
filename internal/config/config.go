@@ -21,7 +21,7 @@ type EvalConfig struct {
 // Option is a functional option for EvalConfig
 type Option func(*EvalConfig)
 
-// NewEvalConfig creates a new configuration with options
+// NewEvalConfig creates a new configuration with options. A nil option panics.
 func NewEvalConfig(spec *models.EvalSpec, opts ...Option) *EvalConfig {
 	cfg := &EvalConfig{
 		spec:    spec,
@@ -29,6 +29,10 @@ func NewEvalConfig(spec *models.EvalSpec, opts ...Option) *EvalConfig {
 	}
 
 	for _, opt := range opts {
+		// Avoid a runtime nil-call fault on Windows: https://github.com/golang/go/issues/82978.
+		if opt == nil {
+			panic("config: nil eval option")
+		}
 		opt(cfg)
 	}
 

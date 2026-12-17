@@ -262,7 +262,7 @@ func TestCopilotEngine_Execute_PassesGraderRequestOptionsAndDeletesEphemeralSess
 			require.NotEmpty(t, cfg.WorkingDirectory)
 			return sessionMock, nil
 		})
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SessionID().Return("grader-session")
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, opts copilot.MessageOptions) (*copilot.SessionEvent, error) {
@@ -311,7 +311,7 @@ func TestCopilotEngine_Execute_ResumedEphemeralSessionIsNotDeletedOrTracked(t *t
 			require.Equal(t, "judge-tool", cfg.Tools.Definitions[0].Name)
 			return sessionMock, nil
 		})
-	sessionMock.EXPECT().On(gomock.Any()).Times(3).Return(func() {})
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SessionID().Return("existing-session")
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().Disconnect()

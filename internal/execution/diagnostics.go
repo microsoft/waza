@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/microsoft/waza/internal/models"
 )
@@ -80,8 +81,6 @@ type diagnosticState struct {
 	mu           sync.Mutex
 	observerMu   sync.Mutex
 	observer     func(ExecutionDiagnostic) error
-	active       sync.WaitGroup
-	closed       bool
 	busy         map[string]bool
 	pending      map[string]bool
 	initMu       initializationMutex
@@ -141,24 +140,26 @@ func (o *diagnosticOperation) recordModelFailure(err error, eventMessage, reques
 	o.mu.Unlock()
 }
 
-func (s *diagnosticState) admit(id string) (func(), DiagnosticCode) {
+func (e *CopilotEngine) admitDiagnostic(ctx context.Context, id string) (context.Context, func(), DiagnosticCode) {
+	ctx, release, err := e.admitRequest(ctx)
+	if err != nil {
+		return nil, nil, CodeClosed
+	}
+	s := e.diagnostics
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return nil, CodeClosed
-	}
 	if id != "" && s.busy[id] {
-		return nil, CodeSessionBusy
+		release()
+		return nil, nil, CodeSessionBusy
 	}
 	if id != "" {
 		s.busy[id] = true
 	}
-	s.active.Add(1)
-	return func() {
+	return ctx, func() {
 		s.mu.Lock()
 		delete(s.busy, id)
 		s.mu.Unlock()
-		s.active.Done()
+		release()
 	}, ""
 }
 
@@ -205,7 +206,8 @@ func (e *CopilotEngine) SessionEventModelObservation(id string) SessionEventMode
 
 func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 	s := e.diagnostics
-	done, code := s.admit("")
+	// Admission only tracks Initialize; deriving from ctx would observe its Done early.
+	_, done, code := e.admitDiagnostic(context.WithoutCancel(ctx), "")
 	op := &diagnosticOperation{state: s}
 	if code != "" {
 		op.report(StageInitialize, code, "")
@@ -269,7 +271,7 @@ func (e *CopilotEngine) executeDiagnostic(ctx context.Context, req *ExecutionReq
 		id = req.SessionID
 	}
 	op := &diagnosticOperation{state: s}
-	done, code := s.admit(id)
+	ctx, done, code := e.admitDiagnostic(ctx, id)
 	if code != "" {
 		op.report(StageExecute, code, id)
 		return nil, op.err()
@@ -278,7 +280,10 @@ func (e *CopilotEngine) executeDiagnostic(ctx context.Context, req *ExecutionReq
 	ctx = context.WithValue(ctx, diagnosticOperationKey{}, op)
 	resp, err = e.execute(ctx, req, e.currentClient())
 	if err != nil && op.err() == nil {
-		op.report(StageExecute, CodeExecute, id)
+		op.report(StageExecute, shutdownCode(ctx, err, CodeExecute), id)
+	}
+	if errors.Is(err, errPrecheckCleanup) {
+		op.report(StageWorkspaceCleanup, CodeCleanup, id)
 	}
 	err = op.err()
 	if resp != nil && err != nil {
@@ -286,6 +291,15 @@ func (e *CopilotEngine) executeDiagnostic(ctx context.Context, req *ExecutionReq
 		resp.ErrorMsg = err.Error()
 	}
 	return resp, err
+}
+
+// shutdownCode reports a failure caused by engine shutdown as engine_closed
+// rather than as the failing step.
+func shutdownCode(ctx context.Context, err error, code DiagnosticCode) DiagnosticCode {
+	if errors.Is(err, errEngineShuttingDown) || errors.Is(context.Cause(ctx), errEngineShuttingDown) {
+		return CodeClosed
+	}
+	return code
 }
 
 func reportUsageObservation(op *diagnosticOperation, stage DiagnosticStage, id string, observation SessionUsageObservation) {
@@ -302,12 +316,6 @@ func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) (result error) {
 		result = errors.Join(result, e.workspaceParents.Close())
 	}()
 	s := e.diagnostics
-	s.mu.Lock()
-	s.closed = true
-	s.mu.Unlock()
-	// Admission and Add are atomic under mu, so Wait includes the entire
-	// execution, including deferred disconnect/delete and observer delivery.
-	s.active.Wait()
 	op := &diagnosticOperation{state: s}
 	ctx = context.WithValue(ctx, diagnosticOperationKey{}, op)
 	e.sessionsMu.Lock()
@@ -336,7 +344,7 @@ func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) (result error) {
 		}
 	}
 	if e.ownsClient {
-		if err := e.client.Stop(); err != nil {
+		if err := stopClientBounded(ctx, e.client); err != nil {
 			op.report(StageClientStop, CodeCleanup, "")
 		}
 	}
@@ -353,17 +361,34 @@ func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) (result error) {
 	workspaces, gitResources := e.workspaces, e.gitResources
 	e.workspaces, e.gitResources = nil, nil
 	e.workspacesMu.Unlock()
-	e.shutdownDiagnosticWorkspaces(ctx, op, workspaces, gitResources)
+	e.cleanupDiagnosticResources(ctx, op, workspaces, gitResources)
 	return op.err()
 }
 
-func (e *CopilotEngine) shutdownDiagnosticWorkspaces(ctx context.Context, op *diagnosticOperation, workspaces []*ownedWorkspace, gitResources []GitResource) {
-	if e.keepWorkspace {
-		for _, resource := range gitResources {
-			if err := cleanupGitResourceForWorkspace(ctx, resource, workspaceForGitResource(workspaces, resource)); err != nil {
-				op.report(StageGitCleanup, CodeCleanup, "")
+// cleanupDiagnosticResources mirrors cleanupShutdownResources with diagnostic reporting.
+func (e *CopilotEngine) cleanupDiagnosticResources(ctx context.Context, op *diagnosticOperation, workspaces []*ownedWorkspace, gitResources []GitResource) {
+	// An expired teardown context (e.g. after a timed-out Stop) must not cut git bookkeeping short.
+	gitCtx, cancelGit := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancelGit()
+	var failed []GitResource
+	for _, resource := range gitResources {
+		if !e.keepWorkspace {
+			if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); deferred {
+				continue
 			}
 		}
+		if err := cleanupGitResourceForWorkspace(gitCtx, resource, workspaceForGitResource(workspaces, resource)); err != nil {
+			op.report(StageGitCleanup, CodeCleanup, "")
+			failed = append(failed, resource)
+		}
+	}
+	if len(failed) != 0 {
+		// Removing workspaces would strand the source repository's worktree bookkeeping.
+		e.workspacesMu.Lock()
+		e.gitResources = append(e.gitResources, failed...)
+		e.workspaces = append(e.workspaces, workspaces...)
+		e.workspacesMu.Unlock()
+		return
 	}
 	for _, workspace := range workspaces {
 		if e.keepWorkspace {
@@ -376,7 +401,10 @@ func (e *CopilotEngine) shutdownDiagnosticWorkspaces(ctx context.Context, op *di
 	}
 	if !e.keepWorkspace {
 		for _, resource := range gitResources {
-			if err := cleanupGitResourceAfterWorkspaceRemoval(ctx, resource); err != nil {
+			if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); !deferred {
+				continue
+			}
+			if err := cleanupGitResourceAfterWorkspaceRemoval(gitCtx, resource); err != nil {
 				op.report(StageGitCleanup, CodeCleanup, "")
 			}
 		}
@@ -388,7 +416,7 @@ func (e *CopilotEngine) deleteSessionDiagnostic(ctx context.Context, id string) 
 		return nil
 	}
 	op := &diagnosticOperation{state: e.diagnostics}
-	done, code := e.diagnostics.admit(id)
+	ctx, done, code := e.admitDiagnostic(ctx, id)
 	if code != "" {
 		op.report(StageShutdownDelete, code, id)
 		return op.err()
@@ -404,7 +432,7 @@ func (e *CopilotEngine) deleteSessionDiagnostic(ctx context.Context, id string) 
 
 func (e *CopilotEngine) finalizeCommandMocksDiagnostic(workspace string) ([]models.CommandInvocation, error) {
 	op := &diagnosticOperation{state: e.diagnostics}
-	done, code := e.diagnostics.admit("")
+	_, done, code := e.admitDiagnostic(context.Background(), "")
 	if code != "" {
 		op.report(StageCommandMockCleanup, code, "")
 		return nil, op.err()

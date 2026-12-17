@@ -1571,7 +1571,7 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 			displaySuggestionReport(cmd.OutOrStdout(), spec.Config.ModelID, report)
 		}
 	default:
-		return nil, fmt.Errorf("unknown output format: %s (supported: default, github-comment)", format)
+		return nil, validateOutputFormat()
 	}
 
 	// Save output for single-model runs (multi-model saves are handled by the caller)
@@ -2680,6 +2680,15 @@ func writeInvocationReports(stdout, stderr io.Writer, paths []string, report *re
 	return writeErr
 }
 
+func validateOutputFormat() error {
+	switch format {
+	case "default", "github-comment":
+		return nil
+	default:
+		return fmt.Errorf("unknown output format: %s (supported: default, github-comment)", format)
+	}
+}
+
 func validateReporters() error {
 	for _, reporter := range reporters {
 		switch {
@@ -2692,7 +2701,7 @@ func validateReporters() error {
 			return fmt.Errorf("unknown reporter: %s (supported: json, junit:<path>)", reporter)
 		}
 	}
-	return nil
+	return validateOutputFormat()
 }
 
 func uniqueStrings(values []string) []string {
