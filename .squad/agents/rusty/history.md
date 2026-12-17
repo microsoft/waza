@@ -92,7 +92,6 @@
 - `.github/workflows/go-release.yml` — Standalone CLI release (builds 6 platform matrix, creates GitHub Release on `v*` tag) — **ACTIVE, currently used**
 - `.github/workflows/azd-ext-release.yml` — Extension release (triggers on version.txt/extension.yaml changes, publishes to azd registry via `azd x publish`) — **ACTIVE, currently used**
 - `.github/workflows/release.yml` — NEW unified workflow (both CLI + extension from single trigger, includes version sync job) — **PREPARED BUT NOT YET ACTIVATED**
-- `.github/workflows/squad-release.yml` — Package.json-based release (NOT relevant to waza-go)
 - `Makefile` — Local build with `VERSION?=0.1.0` (default, overridable)
 - `build.sh` — Cross-platform binary builder for extension (VERSION env var driven)
 - `cmd/waza/root.go` — Version variable: `var version = "dev"` (overwritten at build-time)

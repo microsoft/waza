@@ -45,8 +45,8 @@ issues nor authorizes publication.
 ## Verify the installation
 
 Squad automation is retired pending removal. The retired Squad workflows are
-dispatch-only (`squad-release.yml` and `squad-insider-release.yml` remain active
-release publishers, and `squad-tools-ci.yml` now runs only non-Squad repository tools CI), and no Squad regression, SDK, CRLF or linked-worktree check in
+dispatch-only (`squad-insider-release.yml` remains an active prerelease
+publisher, and `squad-tools-ci.yml` now runs only non-Squad repository tools CI), and no Squad regression, SDK, CRLF or linked-worktree check in
 this file runs in CI. The checks below are manual reference only.
 
 Use the pinned CLI rather than assuming a shared/global `squad` installation is

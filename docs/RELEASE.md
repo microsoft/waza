@@ -302,12 +302,14 @@ Different or unprovable registry state fails closed.
    that Pages deployment waits on.
 7. **pages.yml** — Deploys the documentation site after the `Release` workflow completes successfully, ensuring release notes and download links published to `site/` are pushed to GitHub Pages.
 
-The retained `Squad Release` (`main`) and `Squad Insider Release` (`insider`)
-publishers first perform a lightweight exact-tag check. Untagged branch pushes
+Only `release.yml` publishes stable GitHub releases or sets Latest; the Go CI
+`Lint` workflow controls enforce this. `Squad Insider Release` (`insider`)
+publishes only prereleases. It first performs a lightweight exact-tag check:
+untagged branch pushes
 stop there and rely on ordinary push CI instead of repeating the full release
 suite. A tagged branch head calls the same reusable validation workflow and
-publishes only its downloaded, digest-verified tested binary. Stable and insider
-release assets include `waza.sha256` and `source-sha.txt`.
+publishes only its downloaded, digest-verified tested binary, with its
+`waza.sha256` and `source-sha.txt` sidecars.
 Generated `-insider` tags are excluded from candidate detection so retries still
 select the single base tag. New insider tags explicitly target the validated SHA.
 Tag lookup failures stop admission instead of being interpreted as an untagged

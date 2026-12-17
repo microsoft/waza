@@ -627,7 +627,7 @@ The remaining-package tests include long, independent CLI tests. Mark expensive
 top-level tests parallel only when they use isolated fixtures and do not mutate
 process-wide environment, working directory, or shared state; keep tests that do
 so sequential. Validate concurrency changes with the race-enabled CI suite.
-Squad Release and Squad Insider Release retain their existing single remaining
+Squad Insider Release retains its existing single remaining
 package capture; the four-worker package assignment applies to ordinary Go CI.
 No tests, package inventory, per-package test parallelism, or native shard
 selection are dropped to meet timing targets.
@@ -638,7 +638,7 @@ the test logs candidate processes from Restart Manager. This is a snapshot,
 not proof of lock ownership; an empty list does not rule out a transient lock.
 The cleanup still fails with its original error and is not retried.
 
-Squad Release and Squad Insider Release run remaining-package validation in
+Squad Insider Release runs remaining-package validation in
 parallel with these shards. Publication waits for both branches to succeed,
 verifies all six coverage profiles and native selection, and downloads the
 binary produced by the validated build rather than rebuilding it. Failed,
@@ -1831,6 +1831,9 @@ waza run evals/my-skill/eval.yaml \
 ## Advanced Workflows
 
 ### Approval-Based Releases
+
+The fast `Lint` job enforces [`release.yml`](../.github/workflows/release.yml)
+as the only stable GitHub release publisher.
 
 ```yaml
 - name: Check score before release
