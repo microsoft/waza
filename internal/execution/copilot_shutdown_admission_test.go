@@ -284,7 +284,11 @@ func synctestStuckStopCleanup(t *testing.T, diagnostic bool) {
 		workspace := t.TempDir()
 		engine.workspaces = []string{workspace}
 		gitErr := errors.New("git cleanup did not run")
-		engine.gitResources = []GitResource{&hookedGitResource{func(ctx context.Context) error { gitErr = ctx.Err(); return nil }}}
+		engine.gitResources = []GitResource{&hookedGitResource{func(ctx context.Context) error {
+			time.Sleep(3 * sendCancellationGrace) // slower than the caller-cancel grace
+			gitErr = ctx.Err()
+			return nil
+		}}}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		if err := engine.teardown(ctx); diagnostic {
