@@ -20,16 +20,19 @@ import (
 func TestSessionEventsCollectorToolArgumentProjection(t *testing.T) {
 	const patch = "*** Begin Patch\n*** Add File: report.txt\n+PRIVATE_PATCH_CANARY\n*** End Patch"
 	for _, tc := range []struct {
-		name string
-		args any
-		want models.ToolCallArgs
-		warn bool
+		name       string
+		args       any
+		want       models.ToolCallArgs
+		projection string
+		warn       bool
 	}{
 		{name: "freeform", args: patch},
 		{name: "empty freeform", args: ""},
-		{name: "absent"},
+		{name: "omitted", projection: `{}`},
+		{name: "null", projection: `{}`},
 		{name: "structured", args: map[string]any{"path": "report.txt", "query": "PRIVATE_QUERY_CANARY"},
-			want: models.ToolCallArgs{Path: "report.txt", Extra: map[string]any{"query": "PRIVATE_QUERY_CANARY"}}},
+			want:       models.ToolCallArgs{Path: "report.txt", Extra: map[string]any{"query": "PRIVATE_QUERY_CANARY"}},
+			projection: `{"query":"PRIVATE_QUERY_CANARY"}`},
 		{name: "malformed structured", args: map[string]any{"path": "PRIVATE_PATH_CANARY", "command": []any{"PRIVATE_COMMAND_CANARY"}},
 			want: models.ToolCallArgs{Path: "PRIVATE_PATH_CANARY"}, warn: true},
 		{name: "unexpected array", args: []any{"PRIVATE_ARRAY_CANARY"}, warn: true},
@@ -41,9 +44,13 @@ func TestSessionEventsCollectorToolArgumentProjection(t *testing.T) {
 			t.Cleanup(func() { slog.SetDefault(previous) })
 			coll := NewSessionEventsCollector()
 			var start copilot.SessionEvent
+			data := map[string]any{"toolCallId": "patch-call", "toolName": "apply_patch"}
+			if tc.name != "omitted" {
+				data["arguments"] = tc.args
+			}
 			wire, err := json.Marshal(map[string]any{
 				"type": "tool.execution_start",
-				"data": map[string]any{"toolCallId": "patch-call", "toolName": "apply_patch", "arguments": tc.args},
+				"data": data,
 			})
 			require.NoError(t, err)
 			require.NoError(t, json.Unmarshal(wire, &start), "exercise SDK event decoding")
@@ -59,6 +66,7 @@ func TestSessionEventsCollectorToolArgumentProjection(t *testing.T) {
 			require.True(t, calls[0].Success)
 			require.Equal(t, "applied", calls[0].Result.Content)
 			require.Equal(t, tc.want, calls[0].Arguments)
+			require.Equal(t, tc.projection, string(calls[0].ArgumentProjection))
 			if tc.warn {
 				require.Contains(t, logs.String(), "could not be projected")
 				require.Contains(t, logs.String(), "tool_call_id=patch-call")
@@ -72,9 +80,9 @@ func TestSessionEventsCollectorToolArgumentProjection(t *testing.T) {
 			require.NoError(t, err)
 			var restored models.TranscriptEvent
 			require.NoError(t, json.Unmarshal(persisted, &restored))
-			data, ok := copilotevents.ToolStart(restored.SessionEvent)
+			restoredData, ok := copilotevents.ToolStart(restored.SessionEvent)
 			require.True(t, ok)
-			require.Equal(t, tc.args, data.Arguments, "canonical argument evidence must survive projection and serialization unchanged")
+			require.Equal(t, tc.args, restoredData.Arguments, "canonical argument evidence must survive projection and serialization unchanged")
 		})
 	}
 }

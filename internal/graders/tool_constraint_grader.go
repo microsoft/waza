@@ -219,7 +219,7 @@ func (tc *toolConstraintGrader) Grade(ctx context.Context, gradingContext *Conte
 		// Saved digests omit tool-specific argument keys. Prefer the canonical
 		// event for a call only when its identity can be established safely.
 		if tc.usesArgumentConstraints() {
-			calls, err := resolveConstraintToolCalls(session.ToolCalls, gradingContext.ToolEvents, tc.needsExtraEvidenceForCall)
+			calls, err := resolveConstraintToolCalls(session.ToolCalls, gradingContext.ToolEvents, tc.argumentEvidenceForCall)
 			if err != nil {
 				return nil, fmt.Errorf("tool_constraint grader %q: %w", tc.name, err)
 			}

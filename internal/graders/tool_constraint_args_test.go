@@ -135,11 +135,17 @@ func TestToolConstraintUnrelatedCallNeedsNoArgumentEvidence(t *testing.T) {
 		}}},
 	})
 	require.NoError(t, err)
-	result, err := grader.Grade(context.Background(), &Context{Session: &models.SessionDigest{
-		ToolCalls: []models.ToolCall{{Name: "bash"}}, ToolsUsed: []string{"bash"},
-	}})
-	require.NoError(t, err)
-	require.True(t, result.Passed)
+	for _, args := range []any{nil, map[string]any{"command": "contradicts digest"}} {
+		ctx := &Context{Session: &models.SessionDigest{
+			ToolCalls: []models.ToolCall{{ID: "x", Name: "bash"}}, ToolsUsed: []string{"bash"},
+		}}
+		if args != nil {
+			ctx.ToolEvents = []models.ToolEvent{{ToolCallID: "x", ToolName: "bash", Args: args}}
+		}
+		result, err := grader.Grade(t.Context(), ctx)
+		require.NoError(t, err)
+		require.True(t, result.Passed)
+	}
 }
 
 func TestToolConstraintMissingAliasEvidenceDoesNotScore(t *testing.T) {

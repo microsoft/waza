@@ -1282,8 +1282,9 @@ score: { range: { gt: 0.0 } }
 
 Argument matchers apply on top of the existing required/forbidden checks — a tool must still be present (or absent) and *also* satisfy its matchers to count as a pass.
 
-Saved-result `waza grade --results` uses recorded `tool_events[].args` only
-when it can bind an event to one digest call and the event's typed projection
+Saved-result `waza grade --results` checks recorded `tool_events[].args` only
+for calls matching an argument-bearing constraint's tool name. It uses those
+arguments only when it can bind an event to one digest call and the event's typed projection
 agrees with the digest. New results also save the live decoder's extra-key view
 under `session_digest.tool_calls[].argument_projection`, preserving value types
 that the raw event cannot determine by itself. The decoder consumes known keys

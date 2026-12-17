@@ -49,7 +49,8 @@ At least one option must be configured.
 `args` supports the same structured matchers used by the `tool_calls` grader:
 
 For argument checks, saved-result regrading correlates `tool_events[].args` with
-the typed digest by a unique call ID, or by sequence when an ID is absent. Built-in
+the typed digest by a unique call ID, or by sequence when an ID is absent. Only
+calls that match an argument-bearing constraint's tool name require this check. Built-in
 aliases such as `view` and `fileRead` are accepted. The event arguments are decoded
 with the same typed-field rules as live grading: for example, `PATH` is consumed
 as `path` and is not available as an extra argument named `PATH`. The decoded

@@ -18,7 +18,7 @@ func (tc *toolConstraintGrader) usesArgumentConstraints() bool {
 	}
 	for _, group := range groups {
 		for _, spec := range group {
-			if len(spec.raw.Args) > 0 || spec.commandPattern != nil || spec.pathPattern != nil || spec.skillPattern != nil {
+			if argumentEvidenceForSpec(spec) != noArgumentEvidence {
 				return true
 			}
 		}
@@ -26,25 +26,41 @@ func (tc *toolConstraintGrader) usesArgumentConstraints() bool {
 	return false
 }
 
-// Unknown argument keys disappear from the saved typed digest. Only calls
-// that can match an argument-bearing tool spec require that extra evidence;
-// an unrelated tool name cannot change that spec's verdict.
-func (tc *toolConstraintGrader) needsExtraEvidenceForCall(call models.ToolCall) bool {
+type argumentEvidence uint8
+
+const (
+	noArgumentEvidence argumentEvidence = iota
+	typedArgumentEvidence
+	extraArgumentEvidence
+)
+
+func argumentEvidenceForSpec(spec compiledToolSpec) argumentEvidence {
+	if hasUnknownArgKey(spec) {
+		return extraArgumentEvidence
+	}
+	if len(spec.raw.Args) > 0 || spec.commandPattern != nil || spec.pathPattern != nil || spec.skillPattern != nil {
+		return typedArgumentEvidence
+	}
+	return noArgumentEvidence
+}
+
+func (tc *toolConstraintGrader) argumentEvidenceForCall(call models.ToolCall) argumentEvidence {
+	var evidence argumentEvidence
 	for _, group := range [][]compiledToolSpec{tc.compiledExpect, tc.compiledReject} {
 		for _, spec := range group {
-			if (spec.tool == nil || spec.tool.MatchString(call.Name)) && hasUnknownArgKey(spec) {
-				return true
+			if spec.tool == nil || spec.tool.MatchString(call.Name) {
+				evidence = max(evidence, argumentEvidenceForSpec(spec))
 			}
 		}
 	}
 	if tc.compiledAllowOnly != nil {
 		for _, spec := range *tc.compiledAllowOnly {
-			if models.MatchesToolCallName(spec.raw.Tool, call.Name) && hasUnknownArgKey(spec) {
-				return true
+			if models.MatchesToolCallName(spec.raw.Tool, call.Name) {
+				evidence = max(evidence, argumentEvidenceForSpec(spec))
 			}
 		}
 	}
-	return false
+	return evidence
 }
 
 func hasUnknownArgKey(spec compiledToolSpec) bool {
@@ -67,18 +83,25 @@ func isTypedArgumentKey(key string) bool {
 // resolveConstraintToolCalls restores only extras that the live decoder would
 // have retained. The typed digest is checked independently before event data
 // can affect a verdict. Ambiguous evidence is an error rather than a guess.
-func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEvent, needsExtra ...func(models.ToolCall) bool) ([]models.ToolCall, error) {
+func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEvent, classify ...func(models.ToolCall) argumentEvidence) ([]models.ToolCall, error) {
 	index := newConstraintEventIndex(calls, events)
 	resolved := make([]models.ToolCall, len(calls))
 	copy(resolved, calls)
 	for i, call := range calls {
+		evidence := extraArgumentEvidence
+		if len(classify) != 0 {
+			evidence = classify[0](call)
+		}
+		if evidence == noArgumentEvidence {
+			continue
+		}
 		event, err := index.bind(call, i)
 		if err != nil {
 			return nil, err
 		}
-		inspectExtras := len(needsExtra) == 0 || needsExtra[0](call)
+		inspectExtras := evidence == extraArgumentEvidence
 		if event == nil || event.Args == nil {
-			if len(needsExtra) > 0 && inspectExtras && call.Arguments.Extra == nil && !hasRecordedEmptyArguments(call, event) {
+			if len(classify) > 0 && inspectExtras && call.Arguments.Extra == nil && !hasRecordedEmptyArguments(call, event) {
 				return nil, fmt.Errorf("insufficient argument evidence for call %q", call.ID)
 			}
 			continue
