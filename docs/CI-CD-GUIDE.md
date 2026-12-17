@@ -245,21 +245,20 @@ without weakening the PR gate (the `WAZA_MERGE_QUEUE_ACTIVE` follow-up in
 
 #### Independent review check pilot (planned)
 
-The queue rule is already active. The rollout in [#1339](https://github.com/microsoft/waza/issues/1339)
-replaces the general GitHub approval with a required `independent-review`
-check, not a bot approval. Pin that context to `waza-review-pilot` (GitHub App
-integration ID `6234645`). A check written by `GITHUB_TOKEN` would share the
-GitHub Actions identity with other workflows. Giving the App PR write access
-instead would let it approve reviews, which the check protocol doesn't need.
+The [#1339](https://github.com/microsoft/waza/issues/1339) pilot replaces the
+general approval with `independent-review`, pinned to App `6234645`
+(`waza-review-pilot`). `GITHUB_TOKEN` would share the Actions identity with
+other workflows; PR write access for the App would be unnecessary.
 
 **Review and publication.** A read-only reviewer examines the immutable PR
 diff and returns a structured verdict. Require a known author family and an
 independent reviewer selected under [the repository's model policy](../AGENTS.md#squad-team),
 with evidence of the actual reviewer model, family and any fallback. A
-requested model or an `Auto` label alone is not evidence. If actual model
-provenance cannot be established, the pilot must not report success. The
-review run and result carry the PR number, exact head and base, run ID and
-attempt. The model never gets the App key or token.
+requested model or an `Auto` label alone is not evidence. Before activation,
+add a separate non-model route: verify GitHub's Dependabot provenance or
+require an authorized maintainer to attest human authorship for the exact
+head. Both still get an independent pinned model review; an unknown agent
+does not qualify. Review evidence binds the PR, head, base, run and attempt.
 The default-branch publisher verifies the workflow identity, completed run
 and attempt, and the workflow, prompt and imported review inputs at the exact
 run source against the trusted default-branch versions. It reads the live PR
@@ -273,24 +272,22 @@ current test-merge commit after verifying its base and head parents. A
 check run is tied to a commit, not a PR or ref; recording the base in a
 head-only check's output does not make GitHub enforce that base. A
 retarget, new head or new test-merge commit needs a fresh review before
-enqueue, even when a base advance leaves the textual PR diff unchanged.
-On `merge_group`, report the same context on the synthetic queue head. The
-default-branch publisher
-must establish the exact live group membership from GitHub and revalidate
-an App receipt for every member's PR, head and base. A queue branch name or
-an earlier green head check alone proves neither membership nor eligibility.
-Missing or ambiguous evidence blocks; verify the binding with live
-single-member and multi-member canaries before requiring the context.
+enqueue. Ship a maintainer-only `workflow_dispatch` on `main` taking a PR
+number; on base-only advance dispatch once for its latest test-merge SHA.
+Deduplicate by PR and SHA; do not fan out on every push to `main`.
+On `merge_group`, publish to the synthetic queue head only after GitHub
+metadata establishes exact membership and every member's App receipt binds
+its PR, head and base. Missing or ambiguous evidence blocks.
 The [PR check helper](../.github/independent-review/pull-check.cjs) takes
 already verified review evidence. It does not authenticate review runs or
 observe the queue itself. Do not wire it until the workflow proves provenance
 and supersedes any earlier success when reviewing the same merge object again.
 
-**Human boundary.** Scope base-branch CODEOWNERS to workflows, local
-actions, CI scripts and the CODEOWNERS file itself. Keep review helpers
-and rubric inputs under `.github/independent-review/` or another already
-owned path. Keep `require_code_owner_review=true` when general
-approvals become zero. GitHub's [ruleset documentation](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-a-pull-request-before-merging)
+**Human boundary.** CODEOWNERS covers workflows, local actions, CI scripts
+(including release helpers), and external gate inputs such as the strict
+JSON parser and triage helper. Keep review helpers, rubric inputs and new
+transitive CI policy dependencies owned. Keep `require_code_owner_review=true`
+when general approvals become zero. GitHub's [ruleset documentation](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-a-pull-request-before-merging)
 describes mandatory approval for owned paths. The controlled
 [Haven-AI test](https://github.com/d-hinders/Haven-AI/issues/2705#issuecomment-5584774813)
 observed a blocked owned-path PR without approval while unowned controls
@@ -318,9 +315,11 @@ proving the pilot:
    installation token is scoped to `waza` and used only to write checks.
 3. With current rules still in force, prove that valid PR and queue results
    come from App `6234645` on the right SHAs and that stale, mismatched and
-   missing evidence never produces a passing check. Check required-context
-   visibility on the PR test-merge commit and the full CI contexts on both
-   types of queue group. Test base advance, retarget and new push.
+   missing evidence never produces a passing check. Posting on the test merge
+   can change which SHA GitHub evaluates. With the App check present, verify
+   all existing contexts and enqueue eligibility on the PR, then all
+   contexts on single- and multi-member groups. Test base advance, retarget
+   and new push.
 4. In ruleset `15353552`, append the required check with
    `context: independent-review` and `integration_id: 6234645` without
    replacing existing checks. Review the existing `always` bypasses for
@@ -334,8 +333,9 @@ proving the pilot:
    cannot enqueue until an eligible owner approves.
 
 To roll back without blocking merges, restore the previous approval rules
-and remove the required App context before disabling the publisher or
-uninstalling the App. If the key is compromised, revoke it first: until the
+and ownership scope with eligible owners, and remove the required App
+context before disabling the publisher or uninstalling the App.
+If the key is compromised, revoke it first: until the
 rule is restored missing App checks block. Revoking the key does not retract
 checks already written: stop new enqueues, clear suspect entries and restore
 the previous approval rules before resuming. A leaked key can falsify checks

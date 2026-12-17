@@ -5,3 +5,7 @@
 /.github/independent-review/ @spboyer
 /.github/scripts/ @spboyer
 /.github/workflows/ @spboyer
+/.golangci.yml @spboyer
+/.squad/templates/ralph-triage.js @spboyer
+/Makefile @spboyer
+/web/src/lib/strictJson.ts @spboyer

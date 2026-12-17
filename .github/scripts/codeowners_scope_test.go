@@ -33,6 +33,10 @@ func TestCodeOwnersScopeCIPrivilegedPaths(t *testing.T) {
 		"/.github/independent-review/",
 		"/.github/scripts/",
 		"/.github/workflows/",
+		"/.golangci.yml",
+		"/.squad/templates/ralph-triage.js",
+		"/Makefile",
+		"/web/src/lib/strictJson.ts",
 	}
 	slices.Sort(paths)
 	if !slices.Equal(paths, want) {
