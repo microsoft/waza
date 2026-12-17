@@ -570,6 +570,13 @@ step now sets a digest-pinned `mirror.gcr.io/moby/buildkit` image and mirrors
 `.github/scripts/buildx_pin_test.go` enforces this for every workflow. To bump
 BuildKit, update all workflows to the same new version and index digest.
 
+On native Windows, [#928](https://github.com/microsoft/waza/issues/928) tracks
+slow pre-emission startup exhausting the full-undrained-stdout test's command
+watchdog before the five-second production timer can expire. The test now
+checks separate pre-emission and delivery-to-exit budgets; the combined
+watchdog is cleanup-only. `TestRunnerTerminalPhaseLimits` accepts a late but
+in-budget start and rejects each phase's overrun independently.
+
 ### Container Go caches
 
 The `Dockerfile` reuses Go module and build caches through BuildKit cache mounts
