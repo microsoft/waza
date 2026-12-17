@@ -1477,7 +1477,8 @@ func (e *CopilotEngine) doShutdown(ctx context.Context) error {
 // cleanup keeps every workspace and failed resource registered, since removing
 // the workspace would strand the source repository's worktree bookkeeping.
 func (e *CopilotEngine) cleanupShutdownResources(ctx context.Context, workspaces []string, gitResources []GitResource) error {
-	gitCtx, cancelGit := cleanupContext(ctx, 30*time.Second) // a timed-out Stop must not skip git bookkeeping
+	// An expired teardown context (e.g. after a timed-out Stop) must not cut git bookkeeping short.
+	gitCtx, cancelGit := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancelGit()
 	var gitErr error
 	var failed []GitResource
