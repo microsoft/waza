@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+targets=(linux windows)
+if (( $# > 0 )); then
+  if (( $# != 1 )) || [[ "$1" != linux && "$1" != windows ]]; then
+    echo "Usage: lint.sh [linux|windows]" >&2
+    exit 2
+  fi
+  targets=("$1")
+fi
+
 if ! golangci-lint version | grep -Eq '^golangci-lint has version 2[.]16[.]0( |$)'; then
   echo "Expected golangci-lint v2.16.0; the workflow version and this version check move together, with no separate schema pin." >&2
   exit 1
@@ -13,7 +22,7 @@ trap 'rm -rf -- "$directory"' EXIT
 golangci-lint config verify --config .golangci.yml
 
 go run ./.github/scripts/complexity check
-for target in linux windows; do
+for target in "${targets[@]}"; do
   inventory="$(go run ./.github/scripts/complexity packages "$target")"
   mapfile -t packages <<< "$inventory"
   status=0
