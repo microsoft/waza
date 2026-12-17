@@ -370,3 +370,27 @@ func TestCleanupContextKeepsBudgetAfterShutdownCancel(t *testing.T) {
 		})
 	}
 }
+
+func TestDiagnosticShutdownCancelsActiveDelete(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mock := NewMockCopilotClient(gomock.NewController(t))
+		engine := &CopilotEngine{ownsClient: true, client: mock, sessions: map[string]CopilotSession{"s": nil}, diagnostics: &diagnosticState{
+			observer: func(ExecutionDiagnostic) error { return nil }, busy: map[string]bool{}, pending: map[string]bool{},
+		}}
+		entered := make(chan struct{})
+		gomock.InOrder(
+			mock.EXPECT().DeleteSession(gomock.Any(), "s").DoAndReturn(func(ctx context.Context, _ string) error {
+				close(entered)
+				<-ctx.Done()
+				return ctx.Err()
+			}),
+			mock.EXPECT().DeleteSession(gomock.Any(), "s").Return(nil), // teardown retries the still-registered session
+		)
+		mock.EXPECT().Stop().Return(nil)
+		deleted := make(chan error, 1)
+		go func() { deleted <- engine.DeleteSession(t.Context(), "s") }()
+		<-entered
+		require.NoError(t, engine.Shutdown(t.Context()), "shutdown must cancel the delete instead of waiting out the drain cap")
+		require.Error(t, <-deleted)
+	})
+}

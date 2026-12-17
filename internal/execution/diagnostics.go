@@ -372,7 +372,7 @@ func (e *CopilotEngine) deleteSessionDiagnostic(ctx context.Context, id string) 
 		return nil
 	}
 	op := &diagnosticOperation{state: e.diagnostics}
-	_, done, code := e.admitDiagnostic(ctx, id)
+	ctx, done, code := e.admitDiagnostic(ctx, id)
 	if code != "" {
 		op.report(StageShutdownDelete, code, id)
 		return op.err()
