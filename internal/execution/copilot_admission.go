@@ -154,7 +154,7 @@ func trackLateTeardown() func() {
 
 // awaitLateTeardowns joins deferred engine teardowns so the process does not
 // exit before their workspace and git cleanup runs.
-func awaitLateTeardowns(timeout time.Duration) error {
+func awaitLateTeardowns(ctx context.Context, timeout time.Duration) error {
 	lateTeardowns.Lock()
 	pending := make([]chan struct{}, 0, len(lateTeardowns.pending))
 	for done := range lateTeardowns.pending {
@@ -168,6 +168,8 @@ func awaitLateTeardowns(timeout time.Duration) error {
 		case <-done:
 		case <-timer.C:
 			return errors.New("deferred Copilot shutdown cleanup did not finish")
+		case <-ctx.Done():
+			return fmt.Errorf("deferred Copilot shutdown cleanup did not finish: %w", ctx.Err())
 		}
 	}
 	return nil

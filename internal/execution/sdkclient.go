@@ -232,7 +232,7 @@ func ShutdownSharedClient(ctx context.Context) error {
 	sharedMu.Unlock()
 
 	if len(clients) == 0 {
-		return awaitLateTeardowns(2 * requestShutdownGrace)
+		return awaitLateTeardowns(ctx, 2*requestShutdownGrace)
 	}
 	sharedShutdown.Do(func() {
 		var errs []error
@@ -248,7 +248,7 @@ func ShutdownSharedClient(ctx context.Context) error {
 			}
 		}
 		// Stopped transports release requests that deferred engine teardown.
-		if err := awaitLateTeardowns(2 * requestShutdownGrace); err != nil {
+		if err := awaitLateTeardowns(ctx, 2*requestShutdownGrace); err != nil {
 			errs = append(errs, err)
 		}
 		if err := commandmock.CloseRuntime(); err != nil {

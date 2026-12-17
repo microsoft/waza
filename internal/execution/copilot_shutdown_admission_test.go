@@ -387,3 +387,17 @@ func TestShutdownSharedClientJoinsLateTeardown(t *testing.T) {
 		require.NoDirExists(t, workspace, "process exit must not precede deferred cleanup")
 	})
 }
+
+func TestShutdownSharedClientJoinHonorsCallerDeadline(t *testing.T) {
+	resetSharedClientForTest()
+	t.Cleanup(resetSharedClientForTest)
+	synctest.Test(t, func(t *testing.T) {
+		finished := trackLateTeardown() // a deferred teardown that outlives the caller
+		defer finished()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start := time.Now()
+		require.ErrorIs(t, ShutdownSharedClient(ctx), context.DeadlineExceeded)
+		require.Equal(t, time.Second, time.Since(start))
+	})
+}
