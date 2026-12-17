@@ -151,6 +151,22 @@ runs those tests in every tier. Unreferenced paths can select no packages;
 lint and both builds still gate them. An under-selection cannot merge untested code:
 it surfaces as a failure in the admitted head's full run.
 
+Declare directory walkers in `.github/scripts/go_read_roots.json`. A source
+entry with only `walkers` records the fingerprint of its walker references
+without changing default attribution. For a reviewed bound, add `roots`
+(repository-relative paths, or `[]` for test-only walkers confined to temporary
+files), `package` (a fingerprint of the Go files in the source directory), and
+`evidence` explaining why **all** directory traversals in the source stay in
+bounds. Review same-package callers too; keep repository-wide, externally
+configurable, or ambiguous readers conservative. Non-traversal attribution
+(Go ownership, imports, embeds, command consumers and source path references)
+still applies. Unverifiable declarations never narrow selection.
+
+Run `python -B .github/scripts/go_affected_packages.py --check-read-roots`
+from the repository root. CI runs the same check; it reports the observed
+fingerprint for missing or changed entries. Review the root and callers before
+refreshing a fingerprint, and add positive and negative consumer controls.
+
 Both tiers accept forward lag between the payload base and the base GitHub
 merged, and a retarget must test its new base exactly. The fast tier also
 tolerates a live base that advanced past the tested merge, both in admission
