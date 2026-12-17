@@ -352,9 +352,10 @@ names that cannot satisfy their required contexts. On PRs, a head labeled
 The [independent review check pilot](docs/CI-CD-GUIDE.md#independent-review-check-pilot-planned)
 is not active until its App checks are verified on both the PR test-merge
 commit and the synthetic queue head. Keep native human ownership of
-CI-privileged paths. The App writes checks only; it does not approve, push
-or merge, and no reviewer receives its key. Do not drop the general approval
-and last-push requirements before the coordinator verifies the rollout.
+CI-privileged paths. The pilot requires changing the App to checks-only
+write access; it must not approve, push or merge, and no reviewer receives
+its key. Do not drop the general approval and last-push requirements before
+the coordinator verifies the rollout.
 
 When changing sharding or release wiring, preserve exhaustive, exactly-once
 selection, same-run receipts and source restoration, atomic coverage, rejecting

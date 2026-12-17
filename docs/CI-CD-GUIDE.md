@@ -254,9 +254,12 @@ instead would let it approve reviews, which the check protocol doesn't need.
 
 **Review and publication.** A read-only reviewer examines the immutable PR
 diff and returns a structured verdict. Require a known author family and an
-observed, different reviewer family; a requested model or an `Auto` label
-alone is not evidence. The review run and result carry the PR number, exact
-head and base, run ID and attempt. The model never gets the App key or token.
+independent reviewer selected under [the repository's model policy](../AGENTS.md#squad-team),
+with evidence of the actual reviewer model, family and any fallback. A
+requested model or an `Auto` label alone is not evidence. If actual model
+provenance cannot be established, the pilot must not report success. The
+review run and result carry the PR number, exact head and base, run ID and
+attempt. The model never gets the App key or token.
 The default-branch publisher verifies the workflow identity, completed run
 and attempt, and the workflow, prompt and imported review inputs at the exact
 run source against the trusted default-branch versions. It reads the live PR
@@ -269,10 +272,10 @@ review, not proof of correctness.
 current test-merge commit after verifying its base and head parents. A
 check run is tied to a commit, not a PR or ref; recording the base in a
 head-only check's output does not make GitHub enforce that base. A
-retarget, new head or new test-merge commit needs a fresh result before
-enqueue. If `main` advances, refresh the result only with evidence that the
-reviewed diff is unchanged, or run the review again. On `merge_group`, report
-the same context on the synthetic queue head. The default-branch publisher
+retarget, new head or new test-merge commit needs a fresh review before
+enqueue, even when a base advance leaves the textual PR diff unchanged.
+On `merge_group`, report the same context on the synthetic queue head. The
+default-branch publisher
 must establish the exact live group membership from GitHub and revalidate
 an App receipt for every member's PR, head and base. A queue branch name or
 an earlier green head check alone proves neither membership nor eligibility.
@@ -328,9 +331,10 @@ proving the pilot:
 To roll back without blocking merges, restore the previous approval rules
 and remove the required App context before disabling the publisher or
 uninstalling the App. If the key is compromised, revoke it first: until the
-rule is restored the missing App check is intentionally blocking. A leaked
-key can falsify checks in the installed repository; it cannot push, approve
-or merge.
+rule is restored missing App checks block. Revoking the key does not retract
+checks already written: stop new enqueues, clear suspect entries and restore
+the previous approval rules before resuming. A leaked key can falsify checks
+in the installed repository; it cannot push, approve or merge.
 
 ### Dependency updates (Dependabot)
 
