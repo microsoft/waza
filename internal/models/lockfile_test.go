@@ -3,6 +3,8 @@ package models
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 )
 
@@ -69,7 +71,54 @@ graders:
 	}
 }
 
-func TestWriteLockfileKeepsLookupIndexInSortedOrder(t *testing.T) {
+func TestLockfileGraderConcurrentLookups(t *testing.T) {
+	entry := LockfileGrader{Ref: "github.com/waza-evals/fact#factuality@v1.0.0", Commit: testLockCommitA}
+	other := LockfileGrader{Ref: "github.com/waza-evals/other#grader@v1.0.0", Commit: testLockCommitB}
+	lock := &Lockfile{SchemaVersion: 1, Graders: []LockfileGrader{entry, other}}
+
+	var readers sync.WaitGroup
+	start := make(chan struct{})
+	for range 2 {
+		readers.Go(func() {
+			<-start
+			if got, ok := lock.Grader(entry.Ref); !ok || got != entry {
+				t.Errorf("Grader(%q) = (%+v, %t), want (%+v, true)", entry.Ref, got, ok, entry)
+			}
+			if got, ok := lock.Grader("missing"); ok || got != (LockfileGrader{}) {
+				t.Errorf("Grader(missing) = (%+v, %t), want zero value and false", got, ok)
+			}
+		})
+	}
+	close(start)
+	readers.Wait()
+}
+
+func TestLockfileGraderAndUpsertUseLastDuplicate(t *testing.T) {
+	first := LockfileGrader{Ref: "github.com/waza-evals/fact#factuality@v1.0.0", Commit: testLockCommitA}
+	last := first
+	last.Commit = testLockCommitB
+	other := LockfileGrader{Ref: "github.com/waza-evals/other#grader@v1.0.0"}
+	lock := &Lockfile{SchemaVersion: 1, Graders: []LockfileGrader{first, last, other}}
+
+	if got, ok := lock.Grader(first.Ref); !ok || got != last {
+		t.Fatalf("Grader(%q) = (%+v, %t), want (%+v, true)", first.Ref, got, ok, last)
+	}
+	replacement := last
+	replacement.Trusted = true
+	lock.UpsertGrader(replacement)
+	added := LockfileGrader{Ref: "github.com/waza-evals/new#grader@v1.0.0"}
+	lock.UpsertGrader(added)
+
+	want := []LockfileGrader{first, replacement, other, added}
+	if !slices.Equal(lock.Graders, want) {
+		t.Fatalf("Graders after upserts = %+v, want %+v", lock.Graders, want)
+	}
+	if got, ok := lock.Grader(first.Ref); !ok || got != replacement {
+		t.Fatalf("Grader(%q) after upserts = (%+v, %t), want (%+v, true)", first.Ref, got, ok, replacement)
+	}
+}
+
+func TestWriteLockfilePreservesLookupAfterSorting(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, LockfileName)
 	lock := NewLockfile()
