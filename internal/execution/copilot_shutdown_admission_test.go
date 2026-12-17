@@ -420,13 +420,26 @@ func TestShutdownBoundsLiveTeardownStop(t *testing.T) {
 }
 
 func TestShutdownRetainsWorkspaceOnGitCleanupFailure(t *testing.T) {
-	workspace := t.TempDir()
-	failing := &hookedGitResource{func(context.Context) error { return errors.New("injected git failure") }}
-	engine := &CopilotEngine{workspaces: []string{workspace}, gitResources: []GitResource{failing}}
-	require.ErrorContains(t, engine.Shutdown(t.Context()), "injected git failure")
-	require.DirExists(t, workspace, "removing the workspace would strand worktree bookkeeping")
-	require.Equal(t, []string{workspace}, engine.workspaces)
-	require.Equal(t, []GitResource{failing}, engine.gitResources)
+	for _, diagnostic := range []bool{false, true} {
+		t.Run(fmt.Sprintf("diagnostic=%t", diagnostic), func(t *testing.T) {
+			workspace := t.TempDir()
+			var failing GitResource = &hookedGitResource{func(context.Context) error { return errors.New("injected git failure") }}
+			want := "injected git failure"
+			if diagnostic {
+				failing, want = diagnosticFailingGitResource{}, "git_cleanup/cleanup_failed"
+			}
+			engine := &CopilotEngine{workspaces: []string{workspace}, gitResources: []GitResource{failing}}
+			if diagnostic {
+				engine.diagnostics = &diagnosticState{observer: func(ExecutionDiagnostic) error { return nil }}
+			}
+			err := engine.Shutdown(t.Context())
+			require.ErrorContains(t, err, want)
+			require.NotContains(t, err.Error(), privateDiagnosticSentinel)
+			require.DirExists(t, workspace, "removing the workspace would strand worktree bookkeeping")
+			require.Equal(t, []string{workspace}, engine.workspaces)
+			require.Equal(t, []GitResource{failing}, engine.gitResources)
+		})
+	}
 }
 
 func TestPrecheckCleanupRetainsWhileEngineShutsDown(t *testing.T) {

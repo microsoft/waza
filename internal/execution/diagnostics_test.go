@@ -334,7 +334,8 @@ func TestDiagnosticShutdownNativeCleanupFailures(t *testing.T) {
 	invalidWorkspace := parentFile + "\x00impossible-child"
 	require.Error(t, os.RemoveAll(invalidWorkspace))
 	e.workspaces = []string{invalidWorkspace}
-	e.gitResources = []GitResource{diagnosticFailingGitResource{}}
+	// A git failure retains workspaces (see TestShutdownRetainsWorkspaceOnGitCleanupFailure),
+	// so workspace removal is exercised without one.
 	session, err := commandmock.NewSession(t.TempDir(), []models.CommandMockConfig{{
 		Name: "diagnostic-mock", ExpectCalls: utils.Ptr(1),
 		Responses: []models.CommandMockResponse{{Args: []string{"test"}, Stdout: "not called"}},
@@ -344,7 +345,6 @@ func TestDiagnosticShutdownNativeCleanupFailures(t *testing.T) {
 	client.EXPECT().Stop().Return(nil)
 	err = e.Shutdown(t.Context())
 	require.ErrorContains(t, err, "commandmock_cleanup/cleanup_failed")
-	require.ErrorContains(t, err, "git_cleanup/cleanup_failed")
 	require.ErrorContains(t, err, "workspace_cleanup/cleanup_failed")
 	require.ErrorContains(t, err, "observer_failed")
 	require.NotContains(t, err.Error(), privateDiagnosticSentinel)

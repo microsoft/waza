@@ -350,12 +350,28 @@ func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) error {
 	workspaces, gitResources := e.workspaces, e.gitResources
 	e.workspaces, e.gitResources = nil, nil
 	e.workspacesMu.Unlock()
+	e.cleanupDiagnosticResources(ctx, op, workspaces, gitResources)
+	return op.err()
+}
+
+// cleanupDiagnosticResources mirrors cleanupShutdownResources with diagnostic reporting.
+func (e *CopilotEngine) cleanupDiagnosticResources(ctx context.Context, op *diagnosticOperation, workspaces []string, gitResources []GitResource) {
 	gitCtx, cancelGit := cleanupContext(ctx, 30*time.Second) // a timed-out Stop must not skip git bookkeeping
 	defer cancelGit()
+	var failed []GitResource
 	for _, resource := range gitResources {
 		if err := resource.Cleanup(gitCtx); err != nil {
 			op.report(StageGitCleanup, CodeCleanup, "")
+			failed = append(failed, resource)
 		}
+	}
+	if len(failed) != 0 {
+		// Removing workspaces would strand the source repository's worktree bookkeeping.
+		e.workspacesMu.Lock()
+		e.gitResources = append(e.gitResources, failed...)
+		e.workspaces = append(e.workspaces, workspaces...)
+		e.workspacesMu.Unlock()
+		return
 	}
 	for _, workspace := range workspaces {
 		if workspace != "" && !e.keepWorkspace {
@@ -364,7 +380,6 @@ func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) error {
 			}
 		}
 	}
-	return op.err()
 }
 
 func (e *CopilotEngine) deleteSessionDiagnostic(ctx context.Context, id string) error {
