@@ -793,7 +793,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		if err != nil {
 			if op := operationFrom(ctx); op != nil {
 				op.recordModelFailure(err, "", modelID, sessionModel, e.provider.enabled())
-				op.report(StageExecute, CodeCreate, "")
+				op.report(StageExecute, shutdownCode(ctx, err, CodeCreate), "")
 				return nil, op.err()
 			}
 			return nil, fmt.Errorf("failed to create session: %w",
@@ -837,7 +837,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		if err != nil {
 			if op := operationFrom(ctx); op != nil {
 				op.recordModelFailure(err, "", modelID, sessionModel, e.provider.enabled())
-				op.report(StageExecute, CodeResume, req.SessionID)
+				op.report(StageExecute, shutdownCode(ctx, err, CodeResume), req.SessionID)
 				return nil, op.err()
 			}
 			return nil, fmt.Errorf("failed to resume session (%s): %w", req.SessionID,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -109,6 +110,62 @@ func TestDiagnosticShutdownRejectsCreateAfterWorkspaceHandoff(t *testing.T) {
 	require.NoError(t, startupResult(t, shutdown))
 	require.NoDirExists(t, workspace)
 	require.Contains(t, seen, ExecutionDiagnostic{Stage: StageExecute, Code: CodeClosed})
+}
+
+func TestDiagnosticShutdownReportsHandoffCleanupFailure(t *testing.T) {
+	engine, _ := precheckMockEngine(t)
+	var seen []ExecutionDiagnostic
+	engine.diagnostics = &diagnosticState{observer: func(d ExecutionDiagnostic) error { seen = append(seen, d); return nil }}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var requestCtx context.Context
+	engine.checkWorkspace = func(ctx context.Context, dir string, paths []string) error {
+		requestCtx = ctx
+		t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
+		engine.workspacesMu.Lock()
+		engine.workspaces = slices.DeleteFunc(engine.workspaces, func(w string) bool { return w == dir }) // claimed elsewhere: cleanup fails
+		engine.workspacesMu.Unlock()
+		close(entered)
+		<-release
+		return precheckWorkspaceFiles(dir, paths)
+	}
+	executed := make(chan error, 1)
+	go func() {
+		_, err := engine.Execute(t.Context(), &ExecutionRequest{NoSkills: true, WorkspaceCapturePrecheck: true})
+		executed <- err
+	}()
+	awaitStartup(t, entered)
+	shutdown := make(chan error, 1)
+	go func() { shutdown <- engine.Shutdown(t.Context()) }()
+	awaitStartup(t, requestCtx.Done())
+	close(release)
+	err := startupResult(t, executed)
+	require.ErrorContains(t, err, "execute/engine_closed")
+	require.ErrorContains(t, err, "workspace_cleanup/cleanup_failed")
+	require.NoError(t, startupResult(t, shutdown))
+	require.Contains(t, seen, ExecutionDiagnostic{Stage: StageWorkspaceCleanup, Code: CodeCleanup})
+}
+
+func TestDiagnosticShutdownDuringCreateReportsClosed(t *testing.T) {
+	engine, client := precheckMockEngine(t)
+	var seen []ExecutionDiagnostic
+	engine.diagnostics = &diagnosticState{observer: func(d ExecutionDiagnostic) error { seen = append(seen, d); return nil }}
+	entered := make(chan struct{})
+	client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ *copilot.CreateSessionOptions) (CopilotSession, error) {
+		close(entered)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	executed := make(chan error, 1)
+	go func() {
+		_, err := engine.Execute(t.Context(), &ExecutionRequest{NoSkills: true})
+		executed <- err
+	}()
+	awaitStartup(t, entered)
+	require.NoError(t, engine.Shutdown(t.Context()))
+	err := startupResult(t, executed)
+	require.ErrorContains(t, err, "execute/engine_closed")
+	require.NotContains(t, err.Error(), "create_failed")
+	require.NotContains(t, seen, ExecutionDiagnostic{Stage: StageExecute, Code: CodeCreate})
 }
 
 func TestCopilotShutdownCancelsAndDrainsActiveSend(t *testing.T) {
@@ -406,21 +463,30 @@ func TestDiagnosticShutdownCancelsActiveDelete(t *testing.T) {
 }
 
 func TestShutdownBoundsLiveTeardownStop(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		unblock, forced := make(chan struct{}), make(chan struct{})
-		mock := NewMockCopilotClient(gomock.NewController(t))
-		mock.EXPECT().Stop().DoAndReturn(func() error { <-unblock; return nil }) // needs a force stop
-		engine := &CopilotEngine{ownsClient: true, client: &forceStopTestClient{MockCopilotClient: mock, forceStop: func() {
-			close(forced)
-			close(unblock)
-		}}}
-		require.ErrorIs(t, engine.Shutdown(context.Background()), context.DeadlineExceeded, "a live caller still gets a bounded teardown")
-		select {
-		case <-forced:
-		default:
-			t.Fatal("a stuck Stop must be force-stopped before shutdown gives up")
-		}
-	})
+	for _, diagnostic := range []bool{false, true} {
+		t.Run(fmt.Sprintf("diagnostic=%t", diagnostic), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				unblock, forced := make(chan struct{}), make(chan struct{})
+				mock := NewMockCopilotClient(gomock.NewController(t))
+				mock.EXPECT().Stop().DoAndReturn(func() error { <-unblock; return nil }) // needs a force stop
+				engine := &CopilotEngine{ownsClient: true, client: &forceStopTestClient{MockCopilotClient: mock, forceStop: func() {
+					close(forced)
+					close(unblock)
+				}}}
+				if diagnostic {
+					engine.diagnostics = &diagnosticState{observer: func(ExecutionDiagnostic) error { return nil }}
+					require.ErrorContains(t, engine.Shutdown(context.Background()), "client_stop/cleanup_failed")
+				} else {
+					require.ErrorIs(t, engine.Shutdown(context.Background()), context.DeadlineExceeded, "a live caller still gets a bounded teardown")
+				}
+				select {
+				case <-forced:
+				default:
+					t.Fatal("a stuck Stop must be force-stopped before shutdown gives up")
+				}
+			})
+		})
+	}
 }
 
 func TestShutdownRetainsWorkspaceOnGitCleanupFailure(t *testing.T) {

@@ -280,11 +280,11 @@ func (e *CopilotEngine) executeDiagnostic(ctx context.Context, req *ExecutionReq
 	defer done()
 	ctx = context.WithValue(ctx, diagnosticOperationKey{}, op)
 	resp, err = e.execute(ctx, req, e.currentClient())
-	if errors.Is(err, errEngineShuttingDown) && op.err() == nil {
-		op.report(StageExecute, CodeClosed, id)
-	}
 	if err != nil && op.err() == nil {
-		op.report(StageExecute, CodeExecute, id)
+		op.report(StageExecute, shutdownCode(ctx, err, CodeExecute), id)
+	}
+	if errors.Is(err, errPrecheckCleanup) {
+		op.report(StageWorkspaceCleanup, CodeCleanup, id)
 	}
 	err = op.err()
 	if resp != nil && err != nil {
@@ -292,6 +292,15 @@ func (e *CopilotEngine) executeDiagnostic(ctx context.Context, req *ExecutionReq
 		resp.ErrorMsg = err.Error()
 	}
 	return resp, err
+}
+
+// shutdownCode reports a failure caused by engine shutdown as engine_closed
+// rather than as the failing step.
+func shutdownCode(ctx context.Context, err error, code DiagnosticCode) DiagnosticCode {
+	if errors.Is(err, errEngineShuttingDown) || errors.Is(context.Cause(ctx), errEngineShuttingDown) {
+		return CodeClosed
+	}
+	return code
 }
 
 func reportUsageObservation(op *diagnosticOperation, stage DiagnosticStage, id string, observation SessionUsageObservation) {
@@ -356,7 +365,8 @@ func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) error {
 
 // cleanupDiagnosticResources mirrors cleanupShutdownResources with diagnostic reporting.
 func (e *CopilotEngine) cleanupDiagnosticResources(ctx context.Context, op *diagnosticOperation, workspaces []string, gitResources []GitResource) {
-	gitCtx, cancelGit := cleanupContext(ctx, 30*time.Second) // a timed-out Stop must not skip git bookkeeping
+	// An expired teardown context (e.g. after a timed-out Stop) must not cut git bookkeeping short.
+	gitCtx, cancelGit := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancelGit()
 	var failed []GitResource
 	for _, resource := range gitResources {
