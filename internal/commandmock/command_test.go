@@ -76,6 +76,11 @@ func TestSanitizeArgsSensitiveNames(t *testing.T) {
 			want: []string{redactedArg},
 		},
 		{
+			name: "fine-grained token positional value",
+			args: []string{"github_pat_" + strings.Repeat("B", 22) + "_" + strings.Repeat("c", 59)},
+			want: []string{redactedArg},
+		},
+		{
 			name: "empty and malformed environment values",
 			args: []string{"ordinary"},
 			env:  []string{"TOKEN=", "SECRET"},

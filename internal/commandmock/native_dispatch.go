@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -194,10 +193,9 @@ func RunNativeCommand(ctx context.Context, root, sessionID, name string, args []
 			Args:     sanitizeArgs(args, os.Environ()),
 			ExitCode: new(output.ExitCode), ResponseIndex: output.ResponseIndex,
 		}
-		record := invocationRecord{RecordedAt: time.Now().UTC(), Invocation: invocation}
-		data, err := json.Marshal(record)
+		data, err := encodeNativeReceipt(config.LogDir, invocation)
 		if err != nil {
-			return fail(fmt.Errorf("encoding native command receipt: %w", err))
+			return fail(err)
 		}
 		// A unique attempt ID also identifies its receipt. No retry can publish
 		// a second receipt or emit output again for this dispatch.
@@ -305,24 +303,62 @@ func parseNativeReceipt(data []byte) (invocationRecord, error) {
 	if err != nil || index < 0 || int64(int(index)) != index {
 		return invocationRecord{}, errors.New("native receipt response_index must be a nonnegative integer")
 	}
-	var args []string
-	if value := invocation["args"]; value != nil {
-		values, ok := value.([]any)
-		if !ok {
-			return invocationRecord{}, errors.New("native receipt args must be an array")
-		}
-		args = make([]string, len(values))
-		for i, value := range values {
-			arg, ok := value.(string)
-			if !ok {
-				return invocationRecord{}, errors.New("native receipt args must contain strings")
-			}
-			args[i] = arg
-		}
+	args, err := parseNativeReceiptArgs(invocation["args"])
+	if err != nil {
+		return invocationRecord{}, err
 	}
-	return invocationRecord{RecordedAt: recordedAt, Invocation: models.CommandInvocation{
+	sequence, err := parseNativeReceiptSequence(object)
+	if err != nil {
+		return invocationRecord{}, err
+	}
+	return invocationRecord{RecordedAt: recordedAt, Sequence: sequence, Invocation: models.CommandInvocation{
 		Command: command, Args: args, ExitCode: new(int(exitCode)), ResponseIndex: int(index),
 	}}, nil
+}
+
+func parseNativeReceiptArgs(value any) ([]string, error) {
+	if value == nil {
+		return nil, nil
+	}
+	values, ok := value.([]any)
+	if !ok {
+		return nil, errors.New("native receipt args must be an array")
+	}
+	args := make([]string, len(values))
+	for i, value := range values {
+		arg, ok := value.(string)
+		if !ok {
+			return nil, errors.New("native receipt args must contain strings")
+		}
+		args[i] = arg
+	}
+	return args, nil
+}
+
+// parseNativeReceiptSequence returns nil for historical receipts without one.
+func parseNativeReceiptSequence(object map[string]any) (*int, error) {
+	value, present := object["sequence"]
+	if !present {
+		return nil, nil
+	}
+	token, ok := value.(json.Number)
+	parsed, err := token.Int64()
+	if !ok || err != nil || parsed < 0 || int64(int(parsed)) != parsed {
+		return nil, errors.New("native receipt sequence must be a nonnegative integer")
+	}
+	return new(int(parsed)), nil
+}
+
+func encodeNativeReceipt(logDir string, invocation models.CommandInvocation) ([]byte, error) {
+	record, err := newInvocationRecord(logDir, invocation)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return nil, fmt.Errorf("encoding native command receipt: %w", err)
+	}
+	return data, nil
 }
 
 func (s *Session) isNativeCommand(name string) bool {
@@ -422,9 +458,7 @@ func (s *Session) nativeCapture() ([]models.CommandInvocation, map[string]int, e
 			countsComplete = false
 		}
 	}
-	sort.SliceStable(records, func(i, j int) bool {
-		return records[i].RecordedAt.Before(records[j].RecordedAt)
-	})
+	sortInvocationRecords(records)
 	invocations := make([]models.CommandInvocation, len(records))
 	for i, record := range records {
 		invocations[i] = record.Invocation

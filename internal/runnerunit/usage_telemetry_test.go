@@ -2,6 +2,8 @@ package runnerunit
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -63,6 +65,55 @@ func TestRunnerUnitCountsOneUsageExecutionPerAdmittedUnit(t *testing.T) {
 	require.Equal(t, "mock", events[0]["execution_mode"])
 	require.Equal(t, "passed", events[0]["outcome"])
 	require.Equal(t, "1", events[0]["task_count_bucket"])
+}
+
+func TestClassifyFailureAdmitsOnlyOneExactTypedDiagnostic(t *testing.T) {
+	diag := func(stage execution.DiagnosticStage, code execution.DiagnosticCode) error {
+		return &execution.DiagnosticError{Diagnostic: execution.ExecutionDiagnostic{Stage: stage, Code: code, SessionID: "secret-session"}}
+	}
+	auth := diag(execution.StageInitialize, execution.CodeAuth)
+	send := diag(execution.StageExecute, execution.CodeSend)
+	cases := map[string]struct {
+		err  error
+		want usagetelemetry.ErrorCode
+	}{
+		"nil":                          {nil, usagetelemetry.NoErrorCode},
+		"untyped text naming a code":   {errors.New("initialize: auth_failed"), usagetelemetry.NoErrorCode},
+		"admitted":                     {auth, usagetelemetry.ErrorCopilotAuthFailed},
+		"wrapped":                      {fmt.Errorf("local runner execution: %w", send), usagetelemetry.ErrorCopilotSessionSendFailed},
+		"joined duplicate":             {errors.Join(auth, fmt.Errorf("again: %w", auth)), usagetelemetry.ErrorCopilotAuthFailed},
+		"joined distinct is ambiguous": {errors.Join(auth, send), usagetelemetry.NoErrorCode},
+		"joined with non-admitted":     {errors.Join(send, diag(execution.StageDisconnect, execution.CodeCleanup)), usagetelemetry.ErrorCopilotSessionSendFailed},
+		"non-admitted pair":            {diag(execution.StageExecute, execution.CodeAuth), usagetelemetry.NoErrorCode},
+		"cleanup only":                 {diag(execution.StageWorkspaceCleanup, execution.CodeCleanup), usagetelemetry.NoErrorCode},
+		"formatted not wrapped":        {fmt.Errorf("budget: %v", auth), usagetelemetry.NoErrorCode}, //nolint:errorlint // Text must never be classified.
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, classifyFailure(tc.err))
+		})
+	}
+}
+
+// Classification needs typed CLI provenance: without it the shared service
+// (HTTP, run --runner-compat) keeps the unchanged 1.0 event.
+func TestRunnerUnitErrorProvenanceComesOnlyFromContext(t *testing.T) {
+	t.Cleanup(usagetelemetry.OverrideErrorCollectionForTesting(true))
+	flush := startUsageCollector(t)
+	failure := &execution.DiagnosticError{Diagnostic: execution.ExecutionDiagnostic{Stage: execution.StageInitialize, Code: execution.CodeAuth}}
+	report := Report{Status: "execution_error", Mode: "live", failure: failure}
+
+	recordUsage(t.Context(), report, time.Second)
+	recordUsage(usagetelemetry.WithErrorSource(t.Context(), usagetelemetry.SourceRunnerRun), report, time.Second)
+	events := flush()
+
+	require.Len(t, events, 2)
+	require.Equal(t, "1.0", events[0]["schema_version"])
+	require.NotContains(t, events[0], "error_code")
+	require.Equal(t, "1.2", events[1]["schema_version"])
+	require.Equal(t, "runner run", events[1]["command"])
+	require.Equal(t, "copilot_auth_failed", events[1]["error_code"])
+	require.Equal(t, "initialize", events[1]["error_stage"])
 }
 
 func TestSubmitCountsOneUsageExecutionAndNoneForReuse(t *testing.T) {

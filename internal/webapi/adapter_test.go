@@ -34,7 +34,7 @@ func TestAdapterTranslateRoute(t *testing.T) {
 		require.NoError(t, err)
 		return data
 	}
-	ok := post(descriptor, "application/json")
+	ok := post(descriptor, "application/json") //nolint:bodyclose // post registers a t.Cleanup body close
 	body := read(ok)
 	require.Equal(t, http.StatusOK, ok.StatusCode, string(body))
 	translation, err := runneradapter.ParseTranslation(body)
@@ -42,11 +42,11 @@ func TestAdapterTranslateRoute(t *testing.T) {
 	require.Equal(t, "/api/v1/submissions", translation.Call.HTTP.Path)
 	require.Contains(t, translation.Call.Input, string(request), "the request is forwarded byte-for-byte")
 
-	rejected := post(strings.Replace(descriptor, `"work_id"`, `"queue":"gpu","work_id"`, 1), "application/json")
+	rejected := post(strings.Replace(descriptor, `"work_id"`, `"queue":"gpu","work_id"`, 1), "application/json") //nolint:bodyclose // post registers a t.Cleanup body close
 	require.Equal(t, http.StatusUnprocessableEntity, rejected.StatusCode)
 	translation, err = runneradapter.ParseTranslation(read(rejected))
 	require.NoError(t, err)
 	require.Equal(t, runneradapter.CodeDescriptorUnsupported, translation.Diagnostics[0].Code)
 
-	require.Equal(t, http.StatusUnsupportedMediaType, post(descriptor, "text/plain").StatusCode)
+	require.Equal(t, http.StatusUnsupportedMediaType, post(descriptor, "text/plain").StatusCode) //nolint:bodyclose // post registers a t.Cleanup body close
 }

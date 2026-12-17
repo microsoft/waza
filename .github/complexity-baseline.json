@@ -14,12 +14,12 @@
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
       "function": "TestCIEvidenceWorkflowContracts",
-      "complexity": 25
+      "complexity": 23
     },
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
       "function": "checkColdWorkflow",
-      "complexity": 39
+      "complexity": 33
     },
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
@@ -29,12 +29,7 @@
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
       "function": "checkOrdinaryEvidence",
-      "complexity": 30
-    },
-    {
-      "file": ".github/scripts/ci_evidence_workflow_test.go",
-      "function": "checkRemainingShardEvidence",
-      "complexity": 25
+      "complexity": 27
     },
     {
       "file": ".github/scripts/ci_go_capture_test.go",
@@ -99,12 +94,12 @@
     {
       "file": ".github/scripts/go_ci_test.go",
       "function": "checkCanonicalGoWorkflow",
-      "complexity": 70
+      "complexity": 67
     },
     {
       "file": ".github/scripts/go_ci_test.go",
       "function": "checkOrdinaryOfflineValidation",
-      "complexity": 35
+      "complexity": 33
     },
     {
       "file": ".github/scripts/go_ci_test.go",
@@ -194,17 +189,17 @@
     {
       "file": ".github/scripts/pr_completeness_admission_test.go",
       "function": "checkAdmissionWorkflow",
-      "complexity": 65
+      "complexity": 57
     },
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
       "function": "checkGoCompletenessWiring",
-      "complexity": 22
+      "complexity": 17
     },
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
       "function": "checkGoReceiptJob",
-      "complexity": 36
+      "complexity": 25
     },
     {
       "file": ".github/scripts/pr_completeness_test.go",
@@ -484,7 +479,7 @@
     {
       "file": ".github/scripts/runner_native_test.go",
       "function": "TestRunnerNativeProductionProcess",
-      "complexity": 30
+      "complexity": 25
     },
     {
       "file": ".github/scripts/site_ci_test.go",
@@ -1649,7 +1644,7 @@
     {
       "file": "internal/commandmock/native_dispatch.go",
       "function": "parseNativeReceipt",
-      "complexity": 21
+      "complexity": 19
     },
     {
       "file": "internal/commandmock/native_dispatch_test.go",
@@ -2037,11 +2032,6 @@
       "complexity": 18
     },
     {
-      "file": "internal/execution/diagnostics.go",
-      "function": "(*CopilotEngine).shutdownDiagnostic",
-      "complexity": 17
-    },
-    {
       "file": "internal/execution/diagnostics_policy_transport_test.go",
       "function": "TestDiagnosticNativeTransportCallbackPolicy",
       "complexity": 31
@@ -2050,11 +2040,6 @@
       "file": "internal/execution/diagnostics_test.go",
       "function": "TestDiagnosticOperationFailuresAreInvocationLocal",
       "complexity": 18
-    },
-    {
-      "file": "internal/execution/diagnostics_transport_test.go",
-      "function": "TestDiagnosticNativeTransportConcurrentLifetimeDrain",
-      "complexity": 19
     },
     {
       "file": "internal/execution/evidence_judge.go",
@@ -2184,7 +2169,7 @@
     {
       "file": "internal/executioncheckpoint/before_concurrency_test.go",
       "function": "TestBeforePublicationSerializesConcurrentCreatorMutations",
-      "complexity": 20
+      "complexity": 18
     },
     {
       "file": "internal/executioncheckpoint/before_test.go",
@@ -3704,7 +3689,7 @@
     {
       "file": "internal/runnerunit/lifecycle_test.go",
       "function": "TestSubmitRecordsOwnerLifecycle",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "internal/runnerunit/report_shape_test.go",

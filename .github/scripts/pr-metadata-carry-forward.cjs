@@ -9,7 +9,7 @@
 // completeness plan to have validated this PR against its current base.
 
 const fs = require('node:fs');
-const { prEventMode, validatePlan } = require('./pr-completeness.cjs');
+const { planTier, prEventMode, validatePlan } = require('./pr-completeness.cjs');
 
 const REQUIRED_CHECKS = Object.freeze(['Lint', 'ubuntu-latest', 'windows-latest', 'completeness / PR completeness']);
 // Only validation runs execute the plan job; metadata runs record it skipped
@@ -22,6 +22,11 @@ const SHA = /^[0-9a-f]{40}$/;
 const POSITIVE_ID = /^[1-9][0-9]*$/;
 
 class CarryForwardError extends Error {}
+
+// Lint runs identically in both tiers and keeps its required name.
+function fastName(check, fast) {
+  return fast && check !== 'Lint' ? `${check} (fast)` : check;
+}
 
 function requireValue(condition, message) {
   if (!condition) throw new CarryForwardError(message);
@@ -67,23 +72,28 @@ function editedSource(event) {
 }
 
 // stateChange reports why the fresh PR no longer matches the edited event.
-function stateChange(pr, source) {
+// A fast-tier source tolerates base advance on the same base ref: it re-reports
+// only suffixed checks that never satisfy required contexts.
+function stateChange(pr, source, allowBaseAdvance = false) {
   if (pr?.state !== 'open') return 'PR is no longer open';
   if (pr?.number !== source.number) return 'PR snapshot is for a different PR';
   if (pr?.head?.sha !== source.headSha) return 'PR head moved after the edit; the new head must validate';
   if (pr?.base?.ref !== source.baseRef) return 'PR base changed after the edit; the retarget must validate';
-  if (pr?.base?.sha !== source.baseSha) return 'PR base advanced after the edit; validation must cover the current base';
+  if (!allowBaseAdvance && pr?.base?.sha !== source.baseSha) return 'PR base advanced after the edit; validation must cover the current base';
   return null;
 }
 
 // decide is pure: it receives the event, a fresh PR snapshot, the workflow's
 // runs for the head and each run's latest-attempt jobs. When attested is
 // given, the source must be the run whose plan was attested for this PR/base.
+// Without attestation (source selection) base advance is deferred to attest,
+// which knows the source tier.
 function decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }) {
   requireValue(REQUIRED_CHECKS.includes(check), `Unknown required check ${JSON.stringify(check)}`);
   const edited = editedSource(event);
   const result = (outcome, reason, extra = {}) => ({ outcome, check, reason, pr: edited.number, head_sha: edited.headSha, base_ref: edited.baseRef, base_sha: edited.baseSha, ...extra });
-  const changed = stateChange(pr, edited);
+  const fast = attested?.tier === 'fast';
+  const changed = stateChange(pr, edited, !attested || fast);
   if (changed) return result('failure', changed);
 
   const ordered = newestFirst(runs, edited.headSha, currentRunId);
@@ -104,9 +114,12 @@ function decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }) {
     if (kind === 'unknown') return result('pending', 'Newest run has not yet reported whether it validates', source);
     if (attested) {
       if (String(attested.run_id) !== String(run.id)) return result('failure', 'Latest validation run differs from the attested source', source);
-      if (attested.base_sha !== edited.baseSha) return result('failure', 'Attested validation base differs from the current PR base', source);
+      if (!fast && attested.base_sha !== edited.baseSha) return result('failure', 'Attested validation base differs from the current PR base', source);
     }
-    const job = jobs.find((candidate) => candidate.name === check);
+    // Fast-tier sources report suffixed check names that never satisfy the
+    // required contexts; an attested fast source is looked up only by them.
+    const sourceNames = attested ? [fastName(check, fast)] : [check, fastName(check, true)];
+    const job = jobs.find((candidate) => sourceNames.includes(candidate.name));
     if (!job) {
       return run.status === 'completed' ?
         result('failure', 'Latest validation run did not report this required check', source) :
@@ -151,24 +164,25 @@ function planArtifact(run, artifacts) {
 // the source-bound plan that run's applicability job uploaded.
 function attest({ event, pr, plan, sourceRunId, planAttempt, repository, workflow }) {
   const edited = editedSource(event);
-  const changed = stateChange(pr, edited);
+  validatePlan(plan);
+  const tier = planTier(plan);
+  const changed = stateChange(pr, edited, tier === 'fast');
   requireValue(!changed, changed);
   requireValue(POSITIVE_ID.test(String(sourceRunId)) && POSITIVE_ID.test(String(planAttempt)), 'Missing selected validation source');
-  validatePlan(plan);
   const source = plan.source;
   for (const [actual, expected, label] of [
     [source.repository, repository, 'repository'],
     [source.workflow, workflow, 'workflow'],
     [source.pr, edited.number, 'PR number'],
     [source.head_sha, edited.headSha, 'head SHA'],
-    [source.base_sha, edited.baseSha, 'base SHA'],
+    ...(tier === 'fast' ? [] : [[source.base_sha, edited.baseSha, 'base SHA']]),
     [source.base_ref, edited.baseRef, 'base ref'],
     [source.run_id, String(sourceRunId), 'run'],
     [source.run_attempt, String(planAttempt), 'run attempt'],
   ]) {
     requireValue(actual === expected, `Validation source ${label} does not match this PR edit`);
   }
-  return { run_id: source.run_id, base_sha: source.base_sha };
+  return { run_id: source.run_id, base_sha: source.base_sha, tier };
 }
 
 async function github(path, { token, api = 'https://api.github.com' }) {
@@ -275,9 +289,9 @@ async function attestCommand(planPath, env) {
 }
 
 async function verify(checks, env) {
-  const attested = { run_id: env.ATTESTED_RUN_ID, base_sha: env.ATTESTED_BASE_SHA };
+  const attested = { run_id: env.ATTESTED_RUN_ID, base_sha: env.ATTESTED_BASE_SHA, tier: env.ATTESTED_TIER || 'full' };
   let results;
-  if (!POSITIVE_ID.test(attested.run_id ?? '') || !SHA.test(attested.base_sha ?? '')) {
+  if (!POSITIVE_ID.test(attested.run_id ?? '') || !SHA.test(attested.base_sha ?? '') || !['fast', 'full'].includes(attested.tier)) {
     const { edited } = context(env);
     results = checks.map((check) => ({ outcome: 'failure', check, reason: 'No attested validation source for this PR and base', pr: edited.number, head_sha: edited.headSha, base_ref: edited.baseRef, base_sha: edited.baseSha }));
   } else {
@@ -304,4 +318,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { REQUIRED_CHECKS, VALIDATION_MARKER, attest, classifyRun, decide, main, planArtifact };
+module.exports = { REQUIRED_CHECKS, VALIDATION_MARKER, attest, classifyRun, decide, fastName, main, planArtifact };

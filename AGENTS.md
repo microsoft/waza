@@ -17,12 +17,19 @@ See [Meet the Squad](meet-the-squad.md) for current owners, the pinned Squad
 tooling, and upgrade/verification procedures. `.squad/team.md` and
 `.squad/routing.md` define the active team; `.squad/governance.md` defines bounded
 collaboration and independent review. Persisted Fusion/MAI role assignments live
-in `.squad/config.json`, with code-review and fallback rules in
-`.squad/model-policy.md`. For Squad delegation, one explicit `hydrafusion`
-availability probe is allowed per session/host; cache only confirmed rejection
-of that exact ID, then use explicit `mai-code-2` for later delegation in that
-session/host; do not probe `hydrafusion` again there. Clear on session/host change. Do not retry unrelated task, tool,
-permission, test, or execution errors. Historical model directives are superseded.
+in `.squad/config.json`.
+
+Implement work directly: do not invoke the Squad agent or role-play Squad
+charters. Use at most one general-purpose subagent, with a stated goal, success
+criteria, exact files, and a 30-minute budget (45 minutes maximum); if it has not
+handed off by 45 minutes, take over and never reuse it. Every PR gets exactly one
+independent agent-run code review from a different model family than the author,
+in addition to any reviews the repository ruleset requires (Copilot pull request
+review does not count as that review): a MAI-authored PR gets a `gpt-6*`
+reviewer, a Fusion-authored PR gets `mai-code-2`, and any other author gets
+Fusion (`hydrafusion`), then `mai-code-2`. Count the review only when the author's and reviewer's actual model families are confirmed to differ; if either is routed and unconfirmed, use the next option. Never use the author's model, and record the author and reviewer models in the PR. Do not
+retry unrelated task, tool, permission, test, or execution errors. Historical
+model directives are superseded.
 
 ## Project Tracking
 
@@ -332,6 +339,15 @@ selects the applicable validation families. [Completeness admission](.github/wor
 requires source-bound receipts from the same workflow run and attempt.
 Preserve this wiring when changing CI: an unrelated green job, a stale receipt,
 or a skipped applicable family is not evidence that the current PR is complete.
+Go CI also runs on `merge_group` (`checks_requested`): a queued group always
+runs the full tier and reports `Lint`, `ubuntu-latest`, `windows-latest` and
+`completeness / PR completeness` on the queue head, with a run-scoped
+concurrency group so one group never cancels another. PR pushes without
+`ci:full-suite` use the interim fast tier (lint, builds and affected-package
+tests), which cannot satisfy the required contexts on its own.
+`Lint` keeps its required name; platform and completeness results use suffixed
+names that cannot satisfy their required contexts. On PRs, a head labeled
+`ci:full-suite` runs the full sharded suite and reports those required names.
 
 When changing sharding or release wiring, preserve exhaustive, exactly-once
 selection, same-run receipts and source restoration, atomic coverage, rejecting
@@ -360,6 +376,68 @@ admission and shrink-only baseline maintenance are documented in
 [the contributor lint procedure](docs/CI-CD-GUIDE.md#full-tree-lint-and-shrinking-complexity-debt).
 When upgrading golangci-lint, update the workflow version and the script's
 version check together; there is no separate schema pin.
+Run `make complexity` before pushing Go changes; after reducing complexity,
+regenerate the baseline with the shrink-only `make complexity-shrink`.
+
+### Repeated failures become checks
+
+Every repeated CI or review failure gets a deterministic lint, test or check
+that would have caught it, delivered with its fix or in a linked follow-up.
+"Repeated" means the same failure class seen twice, across PRs, heads, shards or
+reviews. Fixing the instance alone is not done.
+
+- Choose the cheapest check that fails before review or the full suite: a
+  linter setting (also update the pinned contract in
+  `internal/lintbaseline/config.go`), a rule in
+  `.github/scripts/review_rules_test.go`,
+  `.github/scripts/review_script_rules_test.go` or
+  `.github/scripts/review_api_rules_test.go`, a focused regression test, a
+  workflow contract test, or a fast-tier step.
+- Name the check in the fix PR and link it from the failure's issue. For
+  infrastructure or flaky failures, the check can be a bounded retry or
+  diagnostic guard, provided a test proves it is wired in.
+- For recurring regressions it admits (failures tied to a changed line), CI
+  Doctor applies `ci:prevention-check` and adds a required `Prevention check`
+  section; do not close such an issue until that section names a merged check.
+  Failures without a changed line, such as module-proxy stream errors, never
+  get that label; add their check directly, as
+  [#1385](https://github.com/microsoft/waza/issues/1385) does with a bounded
+  module-download retry.
+- Record mechanized review findings in
+  [Review findings mechanized](docs/CI-CD-GUIDE.md#review-findings-mechanized).
+
+### PR size and stacking
+
+The default PR size is **400 changed lines or fewer** (additions plus
+deletions). Generated files (gh-aw `*.lock.yml`, `web/dist/`), dependency
+lockfiles (`package-lock.json`, `go.sum` and similar) and golden/fixture data
+(`testdata/`, `fixtures/`, `golden/`, `*.golden`) are excluded; source code in
+those directories (`.go`, `.ts`, `.js`, `.sh`, `.py`, `.html`, `.sql` and
+similar) still counts,
+and a rename counts unless both paths are excluded. Larger work ships as a stack of layers, each
+independently reviewable and passing CI:
+
+1. Branch layer N from layer N-1's pushed branch and target that parent branch
+   (layer 1 targets `main`). Add a `stack: N/M` line to each PR body and link
+   the other layers.
+2. Land bottom-up. After a lower layer merges, retarget the next layer to the
+   new base and refresh it by merging that base normally; never rebase or
+   force-push pushed history.
+
+Work that genuinely cannot be split instead carries a `size:large: <reason>`
+line. The non-required `PR size` workflow (`.github/scripts/pr-size.cjs`)
+applies these rules and fails, with guidance, above the limit when neither
+marker is present. A marker must be a whole line (up to three leading spaces)
+outside fenced code blocks and outside HTML comments that begin a line, such as
+the PR template's examples; inline code and mid-line comments are not parsed.
+It also fails, regardless of markers, when GitHub cannot list every changed
+file (over 3,000 files). The check runs the PR's own copy of the script, so it
+is self-attested guidance; run the checker from the base commit before ever
+making it required.
+The release planner (`waza-planner.md`) sizes each ready issue at design time
+and, above the limit, records the ordered stack layers in one comment on the
+issue. It keeps unsplittable work not ready until the issue's scope is split;
+`size:large` is a justified PR exception, not automatic planner readiness.
 
 ## Releasing
 
@@ -407,11 +485,25 @@ release article only after publication is verified. Record source/tag SHA,
 asset details, and relevant run IDs. The Pages fallback and its trigger
 conditions are documented in [docs/RELEASE.md](docs/RELEASE.md).
 
-Main is squash-only; required checks must pass on the current PR head. When
-main advances, refresh a stale or stacked PR by merging the current base
-normally. Never rebase or force-push pushed history. A PR-scope error saying
-"Merge parents do not match event base and head" indicates stale event-base
-evidence; refresh the head rather than weakening admission.
+Main is squash-only; required checks must pass on the current PR head. PR
+pushes without `ci:full-suite` run the fast tier; at merge-lane admission the
+lane adds the label and then makes its one refresh push, so the merging head
+runs the full suite (see
+[the fast tier guide](docs/CI-CD-GUIDE.md#fast-pr-tier-and-the-full-suite-at-merge-lane-admission)).
+Once the native merge queue is live on `main`, sessions enqueue an approved PR
+whose head is green on the full tier (still promoted with `ci:full-suite`)
+using `gh pr merge <n> --auto`, instead of merging after a base refresh; the
+queue's full-tier run on the merge-group head gates the merge (see
+[the merge queue guide](docs/CI-CD-GUIDE.md#native-merge-queue)). Do not use
+`--admin` to skip the queue.
+Do not merge the base into a ready PR only to refresh it outside the lane.
+Refresh a stacked PR by merging the current base normally.
+Never rebase or force-push pushed history. Forward lag between the
+payload base and the base GitHub merged is accepted automatically, except on a
+retarget, which must test its new base exactly. A remaining
+"Merge parents do not match event base and head" error means a wrong head
+parent or a tested base that does not descend from the event base; refresh the
+head rather than weakening admission.
 
 On Windows, if documentation tests fail only on CRLF input, rerun them from an
 LF `git archive` export before attributing the failure to the source. Use

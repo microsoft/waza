@@ -26,9 +26,7 @@ network:
 tools:
   edit: false
   bash:
-    - cat .squad/team.md
-    - cat .squad/routing.md
-    - cat .squad/agents/*/charter.md
+    - echo
   github:
     github-token: ${{ secrets.GITHUB_TOKEN }}
     mode: gh-proxy
@@ -99,9 +97,18 @@ classified and is not a workflow gating issue (described below). Support
 closed issues for backtesting only: treat their current routing labels as
 reference answers, not as evidence for the recommendation.
 
-Use the issue's evidence and current Squad routing to recommend one active
-`squad:*` owner, one `type:*` label, and applicable existing area labels. Do
-not propose replacing existing labels on open issues. Recommend
+Use the issue's evidence to recommend labels from this allowlist only. The
+safe job rejects the whole proposal if any label is outside it, if it has more
+than one type label, or if it has more than five labels:
+
+- Type, at most one: `type:bug`, `type:feature`, `type:enhancement`, `type:docs`, `type:chore`, `type:spike`, `type:infrastructure`
+- Area: `area:cli`, `web`, `dashboard`, `graders`, `mcp`, `observability`, `security`, `ci-cd`, `developer-experience`, `documentation`
+- Flags: `needs-author-feedback`, `agent:needs-decision`
+
+Copy label names exactly as listed. Only `area:cli` has the `area:` prefix;
+the other area labels are bare names, so propose `graders`, not `area:graders`.
+Do not propose `epic:*`, owner, `squad:*` or any other label, even when it
+exists in the repository. Do not propose replacing existing labels on open issues. Recommend
 `needs-author-feedback` only when essential details are missing; read prior
 comments and draft at most one question that has not already been asked.
 Recommend `agent:needs-decision` only for an explicit maintainer decision.

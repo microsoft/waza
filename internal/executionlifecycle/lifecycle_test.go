@@ -99,6 +99,32 @@ func TestJournalRoundTripAndOrder(t *testing.T) {
 	}
 }
 
+// writeJournalFixture seeds persisted events without Append's production write bound.
+func writeJournalFixture(t *testing.T, scope *artifactmanifest.DiagnosticScope, events []Event) {
+	t.Helper()
+	var cursor *artifactmanifest.Cursor
+	for _, event := range events {
+		payload, err := EncodeEvent(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pending artifactmanifest.Pending
+		if cursor == nil {
+			pending, err = scope.PrepareStart(payload)
+		} else {
+			pending, err = scope.PrepareAdvance(*cursor, payload)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := scope.Commit(t.Context(), pending)
+		if err != nil || result.Created == nil {
+			t.Fatalf("seeding lifecycle %s event: outcome=%s error=%v", event.Event, result.Outcome, err)
+		}
+		cursor = &result.Created.Cursor
+	}
+}
+
 func TestJournalOutOfOrderIsInvalid(t *testing.T) {
 	for name, sequence := range map[string][]Event{
 		"heartbeat first":     {{Event: Heartbeat, At: epoch}},
@@ -111,18 +137,13 @@ func TestJournalOutOfOrderIsInvalid(t *testing.T) {
 			{Event: CancelAcknowledged, At: epoch}, {Event: Forced, At: epoch}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
 			backend, store, scope := testScope(t)
 			journal, err := Open(backend, scope, allow)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, event := range sequence {
-				if err := journal.Append(ctx, event); err != nil {
-					t.Fatal(err)
-				}
-			}
-			observed, err := Read(ctx, store, scope, nil)
+			writeJournalFixture(t, journal.scope, sequence)
+			observed, err := Read(t.Context(), store, scope, nil)
 			if err != nil || !observed.Invalid || len(observed.Events) != 0 {
 				t.Fatalf("out-of-order journal was trusted: %+v %v", observed, err)
 			}
@@ -228,4 +249,22 @@ func forcedWithoutRequest(t *testing.T) *Observed {
 		t.Fatal(err)
 	}
 	return observed
+}
+
+// Events counts commits only: a heartbeat skipped near capacity returns nil
+// without advancing it, while a committed event does.
+func TestJournalEventsCountsCommitsOnly(t *testing.T) {
+	backend, _, scope := testScope(t)
+	journal, err := Open(backend, scope, allow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Append(context.Background(), started(time.Second, at(time.Minute))); err != nil || journal.Events() != 1 {
+		t.Fatalf("committed event not counted: %d %v", journal.Events(), err)
+	}
+	journal.cursor.Revision = MaxEvents - reservedFinalEvents - 1
+	heartbeat := Event{Event: Heartbeat, At: at(time.Second)}
+	if err := journal.Append(context.Background(), heartbeat); err != nil || journal.Events() != MaxEvents-reservedFinalEvents {
+		t.Fatalf("skipped heartbeat advanced the count: %d %v", journal.Events(), err)
+	}
 }

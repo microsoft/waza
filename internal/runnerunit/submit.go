@@ -270,7 +270,7 @@ func (s *Service) Submit(ctx context.Context, data []byte, backend artifactmanif
 	result.Decision = decision
 	executor := s
 	if hooks.Factory != nil {
-		executor = &Service{factory: NewService(hooks.Factory).factory, heartbeat: s.heartbeat, dispatch: s.dispatch}
+		executor = &Service{factory: NewService(hooks.Factory).factory, heartbeat: s.heartbeat, dispatch: s.dispatch, lifecycleAppended: s.lifecycleAppended}
 	}
 	journal, err := openLifecycle(backend, reserved, decision.DecisionID, func(ctx context.Context) error {
 		return ledger.ValidateCreator(ctx, creator)
@@ -283,6 +283,7 @@ func (s *Service) Submit(ctx context.Context, data []byte, backend artifactmanif
 		interval = executionlifecycle.DefaultHeartbeatInterval
 	}
 	recorder := newLifecycleRecorder(ctx, journal)
+	recorder.appended = s.lifecycleAppended
 	// Tracking observes the budgeted context, so the journal records the
 	// effective deadline and budget stops; it ends before the meter releases it.
 	attemptCtx, finishBudget := startBudget(ctx, input)

@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 
 const REPO = { owner: 'microsoft', repo: 'waza' };
-const OWNERS = ['rusty', 'linus', 'basher', 'livingston', 'saul', 'turk', 'yen', 'danny', 'tess', 'virgil', 'reuben', 'frank'].map(s => `squad:${s}`);
 const TYPES = ['bug', 'feature', 'enhancement', 'docs', 'chore', 'spike', 'infrastructure'].map(s => `type:${s}`);
 const AREAS = ['area:cli', 'web', 'dashboard', 'graders', 'mcp', 'observability', 'security', 'ci-cd', 'developer-experience', 'documentation'];
 const FLAGS = ['needs-author-feedback', 'agent:needs-decision'];
@@ -13,6 +12,11 @@ const FEEDBACK = '<!-- waza-author-feedback:v1 -->';
 const PLAN_TITLE = 'Release plan (maintained by release planner)';
 const GATING_HEADING = '### Workflow gating issues';
 const GATING_MARKER = /gh-aw-workflow-id:\s*([a-z0-9][a-z0-9-]*)/gi;
+// Default PR size in changed lines (AGENTS.md "PR size and stacking"); larger work is planned as a stack.
+const PR_SIZE_LIMIT = 400;
+const MAX_STACK_LAYERS = 8;
+const STACK_PLAN = '<!-- waza-stack-plan:v1 -->';
+const STACK_DEFERRED = '<!-- waza-stack-deferred:v1 -->';
 
 // Review workflows that skip while an issue carrying their marker is open, read from their skip-if-match.
 function gatingWorkflowIds(dir = require('node:path').join(__dirname, '..', 'workflows')) {
@@ -142,13 +146,13 @@ async function triage(github, context, proposal, enabled) {
   const workflow = editable(issue) ? gatingWorkflow(issue, gatingWorkflowIds()) : null;
   if (!editable(issue) || (!workflow && /^\[(go-fan|typist|functional-pragmatist|repository-quality)\]/i.test(issue.title))) return 'Issue is outside live intake scope.';
   if (!Array.isArray(proposal.labels) || proposal.labels.length > 5 ||
-      proposal.labels.some(label => ![...OWNERS, ...TYPES, ...AREAS, ...FLAGS].includes(label)) ||
-      [OWNERS, TYPES].some(group => proposal.labels.filter(label => group.includes(label)).length > 1)) {
+      proposal.labels.some(label => ![...TYPES, ...AREAS, ...FLAGS].includes(label)) ||
+      proposal.labels.filter(label => TYPES.includes(label)).length > 1) {
     throw new Error('Triage proposed labels outside its ownership or limits.');
   }
   const existing = labels(issue);
   const additions = [...new Set(proposal.labels)].filter(label => !existing.includes(label) &&
-    !['squad:', 'type:'].some(prefix => label.startsWith(prefix) && existing.some(value => value.startsWith(prefix))));
+    !(label.startsWith('type:') && existing.some(value => value.startsWith('type:'))));
   const canAdvance = workflow && !(await gatingScopeHeld(github, issue_number, [...existing, ...additions]));
   if (canAdvance && !existing.some(label => ['priority:p0', 'priority:p1'].includes(label))) {
     additions.push('priority:p1');
@@ -177,18 +181,27 @@ async function triage(github, context, proposal, enabled) {
   return `Triaged #${issue_number}${workflow ? ` as a ${workflow} gating issue` : ''}; planner dispatch accepted.`;
 }
 
-async function decide(github, context, enabled) {
+// Relayed receipts from the local producer; any attribute order or spacing still marks a relay, never a direct command.
+const RELAYED = /<!--[^>]*?\b(?:squad|human)-decision:v1\b/i;
+
+// Both events resolve to the same exact issue and comment. Comment intake is limited to issue comments by spboyer.
+function decisionTarget(context) {
   scope(context);
-  const issue_number = Number(context.payload.inputs?.issue_number);
-  const commentID = Number(context.payload.inputs?.comment_id);
-  if (context.eventName !== 'workflow_dispatch' || context.actor !== 'spboyer' || (process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1' ||
-      !positive(issue_number) || !positive(commentID)) throw new Error('Invalid decision attestation dispatch.');
-  const approvals = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals',
-    { ...REPO, run_id: context.runId });
-  if (!approvals.data.some(review => review.state.toLowerCase() === 'approved' && review.user?.login === 'spboyer' &&
-      review.environments.some(environment => environment.name === 'waza-decision-attestation'))) {
-    throw new Error('No independent human approval for this run.');
+  if (context.actor !== 'spboyer' || (process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1') throw new Error('Invalid decision attestation run.');
+  if (context.eventName === 'workflow_dispatch') {
+    const target = { issue_number: Number(context.payload.inputs?.issue_number), commentID: Number(context.payload.inputs?.comment_id) };
+    if (positive(target.issue_number) && positive(target.commentID)) return target;
+  } else if (context.eventName === 'issue_comment' && context.payload.action === 'created' &&
+      !context.payload.issue?.pull_request && context.payload.comment?.user?.login === 'spboyer') {
+    const target = { issue_number: Number(context.payload.issue?.number), commentID: Number(context.payload.comment?.id) };
+    if (positive(target.issue_number) && positive(target.commentID)) return target;
   }
+  throw new Error('Invalid decision attestation event.');
+}
+
+// Reads live state and returns the exact command, brief revision and a hash binding both, without writing.
+async function decisionSnapshot(github, context) {
+  const { issue_number, commentID } = decisionTarget(context);
   const { data: issue } = await github.rest.issues.get({ ...REPO, issue_number });
   if (!editable(issue) || !labels(issue).some(label => ['agent:blocked', 'agent:needs-decision'].includes(label))) {
     throw new Error('Issue does not have a pending decision.');
@@ -211,17 +224,57 @@ async function decide(github, context, enabled) {
     const candidate = parse(entry);
     return candidate && (!candidate[1] || offered(brief.comment.body, candidate[1]));
   })) throw new Error('An earlier eligible command needs to be resolved first.');
+  if (RELAYED.test(comment.body ?? '')) throw new Error('Relayed decision receipts are not direct commands; the trusted producer must record them.');
+  const hash = require('node:crypto').createHash('sha256').update(JSON.stringify([issue_number, comment.id, comment.body,
+    comment.created_at, brief.id, brief.rev, brief.comment.id, brief.comment.body])).digest('hex');
+  return { issue, brief, comment, parsed, hash };
+}
+
+const commandKind = parsed => parsed[1] || parsed[2];
+
+// Read-only: reports what an approved run would bind to. Raw reasons and comment text stay out of the summary.
+async function decisionPreflight(github, context) {
+  const { issue, brief, comment, parsed, hash } = await decisionSnapshot(github, context);
+  const state = recordedDecision(brief) ? 'already recorded' :
+    brief.comment.user?.login !== 'github-actions[bot]' ? 'legacy human-owned brief (not recordable here)' : 'pending approval';
+  return { hash, summary: `Decision preflight for #${issue.number}: comment ${comment.id}, brief ${brief.id} revision ${brief.rev}, ` +
+    `command ${commandKind(parsed)}, snapshot sha256 ${hash}, ${state}.` };
+}
+
+async function decide(github, context, enabled, expectedHash) {
+  const approvals = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals',
+    { ...REPO, run_id: context.runId });
+  if (!approvals.data.some(review => review.state.toLowerCase() === 'approved' && review.user?.login === 'spboyer' &&
+      review.environments.some(environment => environment.name === 'waza-decision-attestation'))) {
+    throw new Error('No independent human approval for this run.');
+  }
+  const { issue, brief, comment, parsed, hash } = await decisionSnapshot(github, context);
+  if (!/^[0-9a-f]{64}$/.test(expectedHash ?? '') || hash !== expectedHash) {
+    throw new Error('Command or brief changed after preflight; the approval does not cover this state.');
+  }
   const marker = decisionRecord(brief);
   if (recordedDecision(brief)) return 'Decision already recorded for this revision.';
   if (brief.comment.user?.login !== 'github-actions[bot]') throw new Error('The Actions token cannot append to a legacy human-owned brief.');
-  if (!enabled) return `Cutover disabled: would record ${parsed[1] || parsed[2]} for ${brief.id} revision ${brief.rev}.`;
+  if (!enabled) return `Cutover disabled: would record ${commandKind(parsed)} for ${brief.id} revision ${brief.rev}.`;
   const choice = parsed[1] || `${parsed[2]}: ${bodyText(parsed[3], 500)}`;
-  await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id,
-    body: `${brief.comment.body}\n\n**Decision record:** ${choice}\n\nSource: Human-attested [command](${comment.html_url}) at ${comment.created_at} (UTC).\n\n${marker}` });
-  const updated = (await commentsFor(github, issue_number)).find(entry => entry.id === brief.comment.id);
-  if (!updated?.body?.includes(marker)) throw new Error('Decision record write could not be verified.');
+  const original = brief.comment.body;
+  const recorded = `${original}\n\n**Decision record:** ${choice}\n\nSource: Human-attested [command](${comment.html_url}) at ${comment.created_at} (UTC).\n\n${marker}`;
+  await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id, body: recorded });
+  // GitHub has no conditional comment write, so verify the exact final state before any side effect.
+  const after = await commentsFor(github, issue.number);
+  const still = after.find(entry => entry.id === comment.id);
+  const final = currentBrief(after, issue.number);
+  if (still?.body !== comment.body || still.updated_at !== comment.created_at ||
+      final?.comment.id !== brief.comment.id || final.rev !== brief.rev || final.comment.body !== recorded) {
+    // Withdraw only the record this run wrote, re-read immediately so a newer edit is not overwritten.
+    const latest = (await commentsFor(github, issue.number)).find(entry => entry.id === brief.comment.id)?.body;
+    const ours = latest === recorded;
+    if (ours) await github.rest.issues.updateComment({ ...REPO, comment_id: brief.comment.id, body: original });
+    throw new Error(`Command or brief changed during recording; ${ours ? 'the record was withdrawn' :
+      'the brief was edited concurrently and needs manual review'}. Labels and planner were left untouched.`);
+  }
   if (parsed[1]) await clearDecisionLabels(github, issue, brief);
-  await dispatchPlanner(github, issue_number, 'main');
+  await dispatchPlanner(github, issue.number, 'main');
   return `Decision recorded for ${brief.id} revision ${brief.rev}; planner dispatch accepted.`;
 }
 
@@ -247,6 +300,47 @@ async function clearDecisionLabels(github, issue, brief) {
   }
 }
 
+const REVIEW_ASSESSMENTS = ['ready-for-decision', 'needs-clarification'];
+
+// Advisory only: one replaceable bot comment per brief. It never records a choice, changes labels or dispatches.
+async function reviewDecision(github, context, proposal, enabled) {
+  scope(context);
+  const issue_number = context.eventName === 'issues' ? context.payload.issue?.number : Number(context.payload.inputs?.issue_number);
+  if (!positive(issue_number) || proposal?.issue !== issue_number) throw new Error('Review must target its triggering issue.');
+  if (!REVIEW_ASSESSMENTS.includes(proposal.assessment) || !Array.isArray(proposal.findings) ||
+      proposal.findings.length < 1 || proposal.findings.length > 5) throw new Error('Invalid decision review proposal.');
+  const findings = proposal.findings.map(text => bodyText(text, 400));
+  if (findings.some(text => /@[a-z\d]/i.test(text))) throw new Error('Advisory review findings cannot mention users.');
+  if (findings.some(text => /\/decide\b|decision record/i.test(text))) throw new Error('Advisory review cannot issue or record a decision.');
+  const { data: issue } = await github.rest.issues.get({ ...REPO, issue_number });
+  if (!editable(issue) || !labels(issue).includes('agent:needs-decision')) return 'Issue has no pending decision to review.';
+  const history = await commentsFor(github, issue_number);
+  const brief = currentBrief(history, issue_number);
+  if (!brief || brief.id !== proposal.brief || brief.rev !== proposal.rev) throw new Error('Review does not match the current brief revision.');
+  if (recordedDecision(brief)) return 'Decision already recorded; no review needed.';
+  // Findings were formed from the brief as it stood when the run started; an in-place edit since then makes them obsolete.
+  // A rerun reuses the original proposal but advances run_started_at, so only the first attempt may write.
+  if ((process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1') throw new Error('Advisory review reruns reuse a stale proposal; dispatch a fresh review.');
+  const { data: run } = await github.rest.actions.getWorkflowRun({ ...REPO, run_id: context.runId });
+  if (Date.parse(brief.comment.updated_at ?? brief.comment.created_at) > Date.parse(run.run_started_at)) {
+    throw new Error('Brief was edited after this review started; dispatch a fresh review.');
+  }
+  const marker = `<!-- waza-decision-review:v1 id=${brief.id} rev=${brief.rev} -->`;
+  const body = `**Advisory brief review** for [revision ${brief.rev}](${brief.comment.html_url}): ${proposal.assessment}.\n\n` +
+    `${findings.map(text => `- ${text}`).join('\n')}\n\nThis review is not a decision and cannot record one.\n\n${marker}${notes(context)}`;
+  const prior = history.find(c => c.user?.login === 'github-actions[bot]' && /<!-- waza-decision-review:v1 /.test(c.body ?? ''));
+  const content = body.slice(0, body.indexOf(marker) + marker.length);
+  if (prior?.body?.startsWith(content)) return 'Advisory review unchanged.';
+  if (!enabled) return `Review writes disabled: would ${prior ? 'replace' : 'post'} the advisory review for ${brief.id} revision ${brief.rev}.`;
+  if (prior) await github.rest.issues.updateComment({ ...REPO, comment_id: prior.id, body });
+  else await github.rest.issues.createComment({ ...REPO, issue_number, body });
+  const latest = currentBrief(await commentsFor(github, issue_number), issue_number);
+  if (latest?.comment.id !== brief.comment.id || latest.rev !== brief.rev || latest.comment.body !== brief.comment.body) {
+    throw new Error(`Brief changed during review; the posted review describes revision ${brief.rev} as read before the change.`);
+  }
+  return `Advisory review ${prior ? 'replaced' : 'posted'} for ${brief.id} revision ${brief.rev}.`;
+}
+
 function issueProblem(item, focus, seen) {
   if (!positive(item.number)) return 'number must be a positive integer';
   if (seen.has(item.number)) return 'duplicate issue';
@@ -259,6 +353,30 @@ function issueProblem(item, focus, seen) {
       item.dependencies.some(n => !positive(n) || n === item.number))) return 'dependencies must list up to 12 other issues';
   if (item.blocked_on !== undefined && (!Array.isArray(item.blocked_on) || item.blocked_on.length > 12 ||
       item.blocked_on.some(n => !positive(n) || n === item.number))) return 'blocked_on must list up to 12 other issues';
+  if (item.size?.deferred === true && item.readiness !== 'not-ready') return 'only not-ready proposals may defer a stack plan';
+  return sizeProblem(item.size, item.readiness === 'ready');
+}
+
+// Work is sized at design time: a change over the default PR size is planned as ordered stack layers.
+function sizeProblem(size, ready) {
+  if (size === undefined) return ready ? 'ready proposals need a size estimate' : null;
+  if (!size || typeof size !== 'object' || !positive(size.lines)) return 'size.lines must be a positive integer';
+  const { layers } = size;
+  if (size.deferred !== undefined) {
+    if (size.deferred !== true || ready || layers !== undefined || size.lines <= PR_SIZE_LIMIT) {
+      return 'only oversized not-ready work may defer its stack plan';
+    }
+    return null;
+  }
+  if (size.lines <= PR_SIZE_LIMIT) return layers === undefined ? null : `size.layers is only for changes over ${PR_SIZE_LIMIT} lines`;
+  if (!Array.isArray(layers) || layers.length < 2 || layers.length > MAX_STACK_LAYERS) {
+    return `changes over ${PR_SIZE_LIMIT} lines need 2 to ${MAX_STACK_LAYERS} stack layers`;
+  }
+  if (layers.some(layer => typeof layer?.title !== 'string' || /[\r\n\u2028\u2029]|@[a-z\d]/i.test(layer.title) ||
+      !positive(layer.lines) || layer.lines > PR_SIZE_LIMIT)) {
+    return `each stack layer needs a one-line title without mentions and at most ${PR_SIZE_LIMIT} lines`;
+  }
+  if (layers.reduce((sum, layer) => sum + layer.lines, 0) < size.lines) return 'stack layers must cover the size estimate';
   return null;
 }
 
@@ -297,6 +415,7 @@ function validatePlan(plan, focus) {
     if (item.release !== null || item.priority !== null) bodyText(item.evidence, 1500);
     if (item.readiness === 'ready' && !Array.isArray(item.dependencies)) throw new Error('Missing dependency inventory.');
     if (item.readiness === 'ready') bodyText(item.acceptance, 1500);
+    item.size?.layers?.forEach(layer => bodyText(layer.title, 60));
     if ((item.release !== null || item.priority !== null) && item.verified !== true) {
       throw new Error(`Scope or priority change for #${item.number} lacks verified evidence.`);
     }
@@ -345,6 +464,37 @@ function unreleasedScope(issue, releases) {
   return labels(issue).map(label => /^release:(v\d+\.\d+\.\d+)$/.exec(label)?.[1])
     .find(version => version && releases.get(version)?.state !== 'closed');
 }
+
+function stackPlanBody(number, size) {
+  if (size.deferred) {
+    return `**Stack plan superseded** for #${number}: about ${size.lines} changed lines. The issue is not ready; ` +
+      `split its scope into independently reviewable work before planning PR layers.\n\n${STACK_PLAN}\n${STACK_DEFERRED}`;
+  }
+  if (!size.layers) {
+    return `**Stack plan superseded** for #${number}: now about ${size.lines} changed lines, within the ${PR_SIZE_LIMIT}-line default PR size, ` +
+      `so it ships as one PR.\n\n${STACK_PLAN}`;
+  }
+  const layers = size.layers.map((layer, i) => `${i + 1}. ${layer.title.trim()} (about ${layer.lines} lines)`).join('\n');
+  return `**Planned stack** for #${number}: about ${size.lines} changed lines, over the ${PR_SIZE_LIMIT}-line default PR size.\n\n${layers}\n\n` +
+    'Open one PR per layer in this order: branch layer N from layer N-1\'s pushed branch, target that branch, add `stack: N/M` ' +
+    'to each PR body, and land bottom-up. See [PR size and stacking](https://github.com/microsoft/waza/blob/main/AGENTS.md#pr-size-and-stacking).' +
+    `\n\n${STACK_PLAN}`;
+}
+
+// One bot comment per issue records the stack order; it is edited in place and only when its content changes.
+async function recordStackPlan(github, context, number, size) {
+  const existing = (await commentsFor(github, number))
+    .filter(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN)).at(-1);
+  if (!size.layers && !size.deferred && !existing) return;
+  const body = stackPlanBody(number, size);
+  if (existing?.body.split('\n\nGenerated by [Waza planning]')[0] === body) return;
+  if (existing) await github.rest.issues.updateComment({ ...REPO, comment_id: existing.id, body: body + notes(context) });
+  else await github.rest.issues.createComment({ ...REPO, issue_number: number, body: body + notes(context) });
+}
+
+const stackLines = plan => plan.issues.filter(item => item.size?.layers)
+  .map(item => `- #${item.number}: ${item.size.layers.length} layers (about ${item.size.lines} lines)`);
+const stackSection = plan => stackLines(plan).length ? `\n\n### Planned stacks\n${stackLines(plan).join('\n')}` : '';
 
 async function planRelease(github, context, proposal, enabled) {
   scope(context);
@@ -400,6 +550,7 @@ async function planRelease(github, context, proposal, enabled) {
     .filter(title => VERSION.test(title) && !published.has(title)).sort(versionOrder)[0] ?? null;
   // Issues whose gating schedule is enforced here; readiness is derived from this set, never from proposal fields.
   const enforced = new Set();
+  const deferredGating = new Set();
   for (const item of plan.issues) {
     const workflow = gating.get(item.number);
     if (!workflow) continue;
@@ -419,9 +570,13 @@ async function planRelease(github, context, proposal, enabled) {
     item.release = earliest;
     proposedRelease.set(item.number, earliest);
     if (!['p0', 'p1'].includes(item.priority ?? priority)) item.priority = 'p1';
-    Object.assign(item, { readiness: 'ready', verified: true, dependencies: item.dependencies ?? [],
+    const recorded = item.size === undefined && (await commentsFor(github, item.number))
+      .filter(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN)).at(-1);
+    const deferred = item.size?.deferred || recorded?.body?.includes(STACK_DEFERRED);
+    if (deferred) deferredGating.add(item.number);
+    Object.assign(item, { readiness: deferred ? 'not-ready' : 'ready', verified: true, dependencies: item.dependencies ?? [],
       evidence: item.evidence ?? `Workflow gating issue: blocks ${workflow} while open.` });
-    enforced.add(item.number);
+    if (!deferred) enforced.add(item.number);
   }
   // Checked after gating assignment, so a focused pass may plan the gating issue's automatic destination.
   if (focus && plan.releases.some(({ version }) => byIssue.get(focus)?.milestone?.title !== version &&
@@ -509,7 +664,7 @@ async function planRelease(github, context, proposal, enabled) {
   }
   if (!enabled) {
     return `Cutover disabled: preflight passed for ${plan.issues.length} issue proposals, ${plan.releases.length} release proposals, ` +
-      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}${gatingSection([...gating.keys()])}\n\n### Closure candidates (human review)\n` +
+      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}${gatingSection([...gating.keys()])}${stackSection(plan)}\n\n### Closure candidates (human review)\n` +
       `${plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.'}`;
   }
   for (const { version } of plan.releases) {
@@ -575,16 +730,20 @@ async function planRelease(github, context, proposal, enabled) {
     const blocked = next.some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l));
     const prerequisites = VERSION.test(version) && releases.get(version)?.state === 'open' &&
       next.includes(`release:${version}`) && next.some(l => /^priority:p[012]$/.test(l)) &&
-      next.some(l => l.startsWith('type:')) && next.some(l => OWNERS.includes(l)) &&
+      next.some(l => l.startsWith('type:')) &&
       next.some(l => AREAS.includes(l) || l.startsWith('epic:')) && !blocked;
     const ready = item.readiness === 'ready' && item.verified === true && dependenciesCovered &&
       (enforced.has(item.number) ? !blocked : prerequisites);
     if (ready) next.push('agent:ready');
     else if (item.readiness !== 'keep' || changedScope.has(version) || !prerequisites) {
       readinessFailed.add(item.number);
-      if (!started) next = next.filter(l => l !== 'agent:ready');
+      if (!started || item.size?.deferred || deferredGating.has(item.number)) next = next.filter(l => l !== 'agent:ready');
     }
-    await setLabels(issue, next);
+    // Only a new agent:ready waits for the recorded layer order; every other label change is applied first.
+    const promotes = next.includes('agent:ready') && !labels(issue).includes('agent:ready');
+    await setLabels(issue, promotes ? next.filter(label => label !== 'agent:ready') : next);
+    if (item.size) await recordStackPlan(github, context, item.number, item.size);
+    if (promotes) await api.addLabels({ ...REPO, issue_number: item.number, labels: ['agent:ready'] });
   }
   for (const brief of plan.briefs) {
     const { data: issue } = await api.get({ ...REPO, issue_number: brief.number });
@@ -686,7 +845,7 @@ async function planRelease(github, context, proposal, enabled) {
     const body = `${head.replace(/\n+$/, '')}${heldSection(heldFor(text, refreshed))}${rest.length ? `\n\n### Release trackers${rest.join('\n\n### Release trackers')}` : ''}`;
     if (body !== text) await updateTracker(plan0, PLAN_TITLE, body, labels(plan0), undefined);
   }
-  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}\n\n### Closure candidates (human review)\n${closureLines}`;
+  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}${stackSection(plan)}\n\n### Closure candidates (human review)\n${closureLines}`;
 }
 
 const DIGEST_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
@@ -723,12 +882,30 @@ function markerMetadata(comment) {
   const pointer = /<!-- decision-pointer:v1 brief=(\S+) -->/.exec(body);
   const label = /<!-- waza-decision-label:v1 id=(\S+) rev=(\d+) label=(\S+) event=(\d+) -->/.exec(body);
   const parsedBrief = brief ? { comment, id: brief[1], rev: Number(brief[2]) } : null;
+  const isStack = comment.user?.login === 'github-actions[bot]' && body.includes(STACK_PLAN);
+  let stackPlan = null;
+  if (isStack) {
+    const estimate = /about (\d+) changed lines/.exec(body);
+    const layers = [...body.matchAll(/^(\d+)\. (.+) \(about (\d+) lines\)\r?$/gm)];
+    if ([...body.matchAll(/^[ \t]*\d+\..*\r?$/gm)].length !== layers.length) {
+      throw new Error(`Invalid layer lines on comment ${comment.id}.`);
+    }
+    stackPlan = estimate ? { lines: Number(estimate[1]),
+      ...(body.includes(STACK_DEFERRED) ? { deferred: true } :
+        layers.length ? { layers: layers.map((match, index) => {
+          if (Number(match[1]) !== index + 1) throw new Error(`Invalid layer order on comment ${comment.id}.`);
+          return { title: bodyText(match[2], 60), lines: Number(match[3]) };
+        }) } : {}) } : null;
+    const problem = sizeProblem(stackPlan, false);
+    if (problem) throw new Error(`Invalid recorded stack plan on comment ${comment.id}: ${problem}.`);
+  }
   return {
     brief: brief ? { id: brief[1], rev: Number(brief[2]), blocks: (brief[3]?.match(/\d+/g) ?? []).map(Number) } : null,
     recorded_choice: parsedBrief ? recordedChoice(parsedBrief) : null,
     pointer: pointer ? pointer[1] : null,
     label: label ? { id: label[1], rev: Number(label[2]), label: label[3], event: Number(label[4]) } : null,
     author_feedback: body.includes(FEEDBACK),
+    stack_plan: stackPlan,
   };
 }
 
@@ -765,7 +942,8 @@ async function buildDigest(github, now = new Date()) {
     const workflow = editable(issue) ? gatingWorkflow(issue, gatingIds) : null;
     const comments = issue.comments ? await pages(github, 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments',
       { issue_number: issue.number }) : [];
-    const markers = comments.filter(c => trustedAuthor(c) && DIGEST_MARKERS.test(c.body ?? ''));
+    const markers = comments.filter(c => trustedAuthor(c) && (DIGEST_MARKERS.test(c.body ?? '') ||
+      (c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN))));
     const recent = comments.filter(c => trustedAuthor(c) && !markers.includes(c)).slice(-2);
     const authorReplies = comments.filter(c => c.user?.login === issue.user?.login && !markers.includes(c) && !recent.includes(c));
     const body = compact(issue.body, 1500);
@@ -840,8 +1018,15 @@ async function apply(type, github, context) {
   const { items } = JSON.parse(fs.readFileSync(process.env.GH_AW_AGENT_OUTPUT, 'utf8'));
   const selected = items.filter(item => item.type === type);
   if (selected.length !== 1 || typeof selected[0].proposal !== 'string') throw new Error('Exactly one structured planning request is required.');
-  const enabled = process.env.WAZA_PLANNING_WRITES === 'true' && process.env.GH_AW_SAFE_OUTPUTS_STAGED !== 'true';
+  const staged = process.env.GH_AW_SAFE_OUTPUTS_STAGED === 'true';
+  // Decision review has its own gate, so enabling planning writes never enables it.
+  if (type === 'apply_decision_review') {
+    return reviewDecision(github, context, JSON.parse(selected[0].proposal), process.env.WAZA_DECISION_REVIEW_WRITES === 'true' && !staged);
+  }
+  const enabled = process.env.WAZA_PLANNING_WRITES === 'true' && !staged;
   return (type === 'apply_triage' ? triage : planRelease)(github, context, JSON.parse(selected[0].proposal), enabled);
 }
 
-module.exports = { apply, buildDigest, decide, gatingWorkflowIds, planRelease, triage, writeDigest };
+const TRIAGE_LABELS = Object.freeze({ types: Object.freeze([...TYPES]), areas: Object.freeze([...AREAS]), flags: Object.freeze([...FLAGS]) });
+
+module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, reviewDecision, triage, TRIAGE_LABELS, writeDigest };

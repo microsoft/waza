@@ -52,6 +52,23 @@ func terminalProtocolServer(t *testing.T, handler http.Handler, protocol int) *h
 	return server
 }
 
+// terminalWaitContext bounds scheduler-dependent test progress only by the
+// package test deadline, ending shortly before it so a stuck wait reports its
+// own diagnostics instead of the runtime's timeout panic.
+func terminalWaitContext(t *testing.T) context.Context {
+	t.Helper()
+	deadline, ok := t.Deadline()
+	if !ok {
+		return t.Context()
+	}
+	grace := min(terminalDiagnosticGrace, time.Until(deadline)/2)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline.Add(-grace))
+	t.Cleanup(cancel)
+	return ctx
+}
+
+const terminalDiagnosticGrace = 10 * time.Second
+
 // Hold the concrete mock's existing serialization mutex inside a separate,
 // synthetic Execute using its public capture callback. The admitted invocation
 // must then enter its own real Execute before waiting for this contention.
@@ -83,8 +100,8 @@ func terminalContendedMock(t *testing.T) (*execution.MockEngine, func()) {
 	case <-holding:
 	case err := <-finished:
 		t.Fatalf("synthetic Execute exited before the capture barrier: %v", err)
-	case <-time.After(2 * time.Second):
-		t.Fatal("synthetic Execute did not reach the lock-held capture barrier")
+	case <-terminalWaitContext(t).Done():
+		t.Fatal("synthetic Execute did not reach the lock-held capture barrier before the test deadline")
 	}
 	var joined sync.Once
 	return engine, func() {
@@ -278,6 +295,9 @@ func TestRunnerTerminalExecutionDeadlinePhases(t *testing.T) {
 						mux.ServeHTTP(trace, r.WithContext(ctx))
 						finished <- trace.writes
 					}), protocol)
+					// Only the test deadline bounds the exchange: a fixed client cap
+					// races admission and the synthetic hold on a loaded runner.
+					server.Client().Timeout = 0
 					t.Cleanup(release)
 					type reply struct {
 						response *http.Response
@@ -285,14 +305,14 @@ func TestRunnerTerminalExecutionDeadlinePhases(t *testing.T) {
 					}
 					replies := make(chan reply, 1)
 					completed := make(chan struct{})
-					requestCtx, stopRequest := context.WithTimeout(t.Context(), server.Client().Timeout)
+					requestCtx, stopRequest := context.WithCancel(terminalWaitContext(t))
 					defer stopRequest()
 					httpRequest, err := http.NewRequestWithContext(requestCtx, http.MethodPost, server.URL+"/api/v1/runner/run", bytes.NewReader(data))
 					require.NoError(t, err)
 					httpRequest.Header.Set("Content-Type", "application/json")
 					go func() {
 						defer close(completed)
-						response, err := server.Client().Do(httpRequest)
+						response, err := server.Client().Do(httpRequest) //nolint:bodyclose // the receiver closes the body after reading it
 						replies <- reply{response, err}
 					}()
 					active := <-started
@@ -314,8 +334,10 @@ func TestRunnerTerminalExecutionDeadlinePhases(t *testing.T) {
 						require.Greater(t, elapsed, 5*time.Second, "real production Execute must span the original write deadline")
 						t.Logf("concrete production Execute still contended after %s (> original 5s deadline)", elapsed)
 					}
+					released := time.Now()
 					release()
 					got := <-replies
+					received := time.Now()
 					require.NoError(t, got.err, "terminal delivery after %s inside real Execute", elapsed)
 					require.Equal(t, protocol, got.response.ProtoMajor)
 					if protocol == 2 {
@@ -354,7 +376,12 @@ func TestRunnerTerminalExecutionDeadlinePhases(t *testing.T) {
 					deadlines := <-finished
 					require.Len(t, deadlines, 2, "one support probe and one output deadline")
 					require.True(t, deadlines[0].IsZero(), "capability admission must not arm a stream timer")
-					require.WithinDuration(t, insideExecute.Add(elapsed+5*time.Second), deadlines[1], time.Second)
+					// The delivery deadline is armed after the contended Execute is
+					// released and before the reply arrives; bracket it by those
+					// recorded instants rather than a scheduling tolerance.
+					armed := deadlines[1].Add(-5 * time.Second)
+					require.False(t, armed.Before(released), "output deadline armed %s before Execute was released", released.Sub(armed))
+					require.False(t, armed.After(received), "output deadline armed %s after the reply arrived", armed.Sub(received))
 				})
 			}
 		})

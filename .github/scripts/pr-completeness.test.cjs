@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, planOutputs, prEventMode, prRouting, producerTitle, receiptArtifactName, releaseMediaFile, releaseMediaTitle, runtimeInputs, verifyBrowser } = require('./pr-completeness.cjs');
+const { applicability, captureReceipt, contracts, createPlan, discoverPlan, evaluate, planOutputs, planTier, prEventMode, prRouting, producerTitle, receiptArtifactName, releaseMediaFile, releaseMediaTitle, runtimeInputs, tierContract, verifyBrowser } = require('./pr-completeness.cjs');
 
 const cli = path.join(__dirname, 'pr-completeness.cjs');
 const consumedLeafInputs = [
@@ -64,14 +64,16 @@ function releaseMediaBrowser(title = releaseMediaTitle, status = 'passed', file 
   return browser(title, status, file);
 }
 
-function fixture(paths = ['internal/models/outcome.go', '.squad/routing.md'], observedSource = source) {
-  const plan = createPlan(observedSource, paths);
+function fixture(paths = ['internal/models/outcome.go', '.squad/routing.md'], observedSource = source, tier = 'full') {
+  const plan = createPlan(observedSource, paths, tier);
   const needs = { 'pr-scope': { result: 'success' } };
   const receipts = [];
-  for (const [family, contract] of Object.entries(contracts)) {
+  for (const family of Object.keys(contracts)) {
     if (!plan.applicable[family]) continue;
+    const contract = tierContract(family, tier);
     for (const dependency of contract.needs) needs[dependency] = { result: 'success' };
-    for (const [unit, steps] of Object.entries(contract.units)) {
+    for (const unit of contract.units) {
+      const steps = contracts[family].units[unit];
       const receipt = {
         kind: 'waza.pr-completeness-receipt', schema: 1, family, unit,
         artifact_name: receiptArtifactName(observedSource, family, unit),
@@ -141,7 +143,12 @@ test('actual API/model/schema and container paths select production consumers; u
     assert.equal(Object.values(applicability([file])).every(Boolean), true, file);
   }
   assert.equal(applicability(['.squad/routing.md']).tools, true);
-  for (const file of ['.github/scripts/waza-planning.cjs', '.github/scripts/waza-planning.test.cjs']) {
+  for (const file of [
+    '.github/scripts/waza-planning.cjs', '.github/scripts/waza-planning.test.cjs',
+    '.github/scripts/waza-watchdog.cjs', '.github/scripts/waza-watchdog.test.cjs',
+    '.github/scripts/waza-ci-coach.cjs', '.github/scripts/waza-ci-coach.test.cjs',
+    '.github/scripts/waza-automation-report.cjs',
+  ]) {
     assert.equal(applicability([file]).tools, true, file);
   }
   for (const file of [
@@ -979,11 +986,39 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
   const wrongEvent = structuredClone(event);
   wrongEvent.pull_request.base.sha = initialMain;
   fs.writeFileSync(eventPath, JSON.stringify(wrongEvent));
+  const lagging = invoke();
+  assert.equal(lagging.status, 0, lagging.stderr);
+  const laggingPlan = JSON.parse(lagging.stdout);
+  assert.equal(laggingPlan.source.base_sha, initialMain, 'the event base remains the recorded source identity');
+  assert.deepEqual(laggingPlan.paths, plan.paths, 'paths must come from the tested base, excluding parent-only history');
+  const laggingEvaluation = fixture(laggingPlan.paths, laggingPlan.source);
+  for (const [liveBase, passed] of [[base, true], [initialMain, true], [head, false]]) {
+    laggingEvaluation.current_pr.base.sha = liveBase;
+    fs.writeFileSync(evaluationPath, JSON.stringify(laggingEvaluation));
+    const lagResult = evaluateCLI();
+    assert.equal(lagResult.status, passed ? 0 : 1, lagResult.stderr);
+    assert.equal(JSON.parse(lagResult.stdout).passed, passed, `live base ${liveBase} admission`);
+  }
+  fs.writeFileSync(evaluationPath, JSON.stringify(evaluation));
   const wrongParents = capture();
   assert.equal(wrongParents.status, 1);
   assert.equal(wrongParents.stdout, '');
-  assert.match(wrongParents.stderr, /Merge parents do not match event base and head/);
-  assert.equal(evaluateCLI().status, 1, 'evaluation must reject mismatched event merge parents');
+  assert.match(wrongParents.stderr, /Source mismatch: base_sha/);
+  assert.equal(evaluateCLI().status, 1, 'evaluation must reject a source whose event base differs from the plan');
+  wrongEvent.pull_request.base.sha = git('commit-tree', '-p', initialMain, '-m', 'unrelated sibling', `${base}^{tree}`);
+  fs.writeFileSync(eventPath, JSON.stringify(wrongEvent));
+  const unrelated = invoke();
+  assert.equal(unrelated.status, 1);
+  assert.equal(unrelated.stdout, '');
+  assert.match(unrelated.stderr, /Merge parents do not match event base and head; the tested base does not descend from the event base/);
+  wrongEvent.pull_request.base.sha = base;
+  wrongEvent.pull_request.head.sha = initialMain;
+  fs.writeFileSync(eventPath, JSON.stringify(wrongEvent));
+  const wrongHead = invoke();
+  assert.equal(wrongHead.status, 1);
+  assert.equal(wrongHead.stdout, '');
+  assert.match(wrongHead.stderr, /Merge parents do not match event base and head; fetch depth must include both parents/);
+  wrongEvent.pull_request.head.sha = head;
   wrongEvent.pull_request.base.sha = base;
   wrongEvent.pull_request.base.ref = 'feature/different-parent';
   fs.writeFileSync(eventPath, JSON.stringify(wrongEvent));
@@ -1009,9 +1044,6 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
   assert.equal(mismatch.stdout, '');
   env.GITHUB_SHA = tested;
   event.pull_request.base.sha = 'f'.repeat(40);
-  fs.writeFileSync(eventPath, JSON.stringify(event));
-  assert.equal(invoke().status, 1);
-  event.pull_request.base.sha = initialMain;
   fs.writeFileSync(eventPath, JSON.stringify(event));
   assert.equal(invoke().status, 1);
   event.pull_request.base.sha = base;
@@ -1042,6 +1074,15 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
   const retargetEvaluation = evaluateCLI();
   assert.equal(retargetEvaluation.status, 0, retargetEvaluation.stderr);
   assert.equal(JSON.parse(retargetEvaluation.stdout).passed, true);
+  // The tested merge descends from this new base, as a stale pre-retarget merge would.
+  event.pull_request.base.sha = initialMain;
+  fs.writeFileSync(eventPath, JSON.stringify(event));
+  const staleRetarget = invoke();
+  assert.equal(staleRetarget.status, 1);
+  assert.equal(staleRetarget.stdout, '');
+  assert.match(staleRetarget.stderr, /a retargeted PR must test its new base exactly/);
+  event.pull_request.base.sha = base;
+  fs.writeFileSync(eventPath, JSON.stringify(event));
   let leafControl = 0;
   const leafCases = consumedLeafInputs.flatMap(([file, family, nearMiss = false]) => [
     [file, family, true], [`${file}-near-miss`, family, nearMiss],
@@ -1102,4 +1143,149 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
       assert.equal(leafPlan.applicable[family], applicable, changedFile);
     }
   }
+});
+
+test('merge_group sources bind the queued head, base ancestry and queue ref without a PR snapshot', (t) => {
+  const directory = scratch(t);
+  const git = (...args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'core.autocrlf', 'false');
+  git('config', 'user.name', 'Offline Control');
+  git('config', 'user.email', 'offline-control@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+  fs.writeFileSync(path.join(directory, 'README.md'), 'base\n');
+  git('add', '.');
+  git('commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD');
+  // A two-PR queue group stacks squashed commits on the base; neither is a merge.
+  fs.mkdirSync(path.join(directory, 'internal/models'), { recursive: true });
+  fs.writeFileSync(path.join(directory, 'internal/models/outcome.go'), 'package models\n');
+  git('add', '.');
+  git('commit', '-qm', 'first queued PR');
+  fs.mkdirSync(path.join(directory, 'web'), { recursive: true });
+  fs.writeFileSync(path.join(directory, 'web/app.ts'), 'export {};\n');
+  git('add', '.');
+  git('commit', '-qm', 'second queued PR');
+  const head = git('rev-parse', 'HEAD');
+  const queued = (overrides = {}) => ({
+    action: 'checks_requested',
+    merge_group: { head_sha: head, base_sha: base, base_ref: 'refs/heads/main', head_ref: `refs/heads/gh-readonly-queue/main/pr-1339-${base}`, ...overrides },
+  });
+  const env = {
+    ...process.env, GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: 'merge_group',
+    GITHUB_WORKFLOW: 'Go Build and Test', GITHUB_SHA: head, GITHUB_RUN_ID: '321', GITHUB_RUN_ATTEMPT: '1', WAZA_COMPLETENESS_TIER: '',
+  };
+  const plan = discoverPlan(queued(), env, directory);
+  assert.equal(plan.tier, 'full');
+  assert.deepEqual(plan.source, {
+    repository: 'microsoft/waza', event: 'merge_group', workflow: 'Go Build and Test', action: 'checks_requested', pr: 1339,
+    head_sha: head, base_sha: base, base_ref: 'main', tested_sha: head, run_id: '321', run_attempt: '1', base_changed: false,
+  });
+  assert.deepEqual(plan.paths, ['internal/models/outcome.go', 'web/app.ts']);
+  assert.equal(plan.applicable.dashboard, true);
+  // Queue checkouts are shallow; discovery deepens only as far as a full group.
+  const shallow = path.join(directory, 'shallow');
+  execFileSync('git', ['clone', '--quiet', '--depth', '1', `file://${directory.replace(/\\/g, '/')}`, shallow]);
+  assert.equal(execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: shallow, encoding: 'utf8' }).trim(), 'true');
+  assert.deepEqual(discoverPlan(queued(), env, shallow).paths, plan.paths);
+  assert.throws(() => discoverPlan(queued({ base_sha: 'f'.repeat(40) }), env, shallow), /not an ancestor/);
+  for (const [overrides, extra, message] of [
+    [{ base_sha: 'f'.repeat(40) }, {}, /not an ancestor/],
+    [{ head_ref: 'refs/heads/feature/pr-1339' }, {}, /merge queue head or base ref/],
+    [{ head_ref: `refs/heads/gh-readonly-queue/release/pr-1339-${base}` }, {}, /merge queue head or base ref/],
+    [{ base_ref: 'main' }, {}, /merge queue head or base ref/],
+    [{ head_ref: `refs/heads/gh-readonly-queue/main/pr-0-${base}` }, {}, /merge queue head or base ref/],
+    [{}, { GITHUB_SHA: base }, /queued head|Checkout/],
+    [{}, { WAZA_COMPLETENESS_TIER: 'fast' }, /Only pull requests may use the fast tier/],
+    [{}, { GITHUB_REPOSITORY: 'other/repository' }, /Not ordinary Waza PR evidence/],
+  ]) {
+    assert.throws(() => discoverPlan(queued(overrides), { ...env, ...extra }, directory), message, JSON.stringify([overrides, extra]));
+  }
+  assert.throws(() => discoverPlan({ ...queued(), action: 'destroyed' }, env, directory), /Unsupported PR action/);
+  assert.throws(() => createPlan(plan.source, plan.paths, 'fast'), /Invalid validation tier/);
+  const evaluation = fixture(plan.paths, plan.source);
+  assert.match(evaluate(evaluation.plan, evaluation.needs, evaluation.receipts, evaluation.current_pr).diagnostics.join('\n'),
+    /must not carry a PR snapshot/);
+});
+
+test('fast tier requires affected-package and fast-gate receipts, rejects full-tier shards, and tolerates base advance', () => {
+  const paths = ['internal/models/outcome.go'];
+  const fast = fixture(paths, source, 'fast');
+  assert.equal(planTier(fast.plan), 'fast');
+  assert.equal(evaluate(fast.plan, fast.needs, fast.receipts, fast.current_pr).passed, true);
+  const advanced = structuredClone(fast.current_pr);
+  advanced.base.sha = 'f'.repeat(40);
+  assert.equal(evaluate(fast.plan, fast.needs, fast.receipts, advanced).passed, true, 'base advance is revalidated by the queue');
+  const full = fixture(paths, source, 'full');
+  assert.equal(evaluate(full.plan, full.needs, full.receipts, advanced).passed, false, 'the full PR tier keeps strict base binding');
+  for (const field of [['ref', 'other'], ['repo', { full_name: 'other/repository' }]]) {
+    const moved = structuredClone(fast.current_pr);
+    moved.base[field[0]] = field[1];
+    assert.equal(evaluate(fast.plan, fast.needs, fast.receipts, moved).passed, false, field[0]);
+  }
+  const headMoved = structuredClone(fast.current_pr);
+  headMoved.head.sha = 'f'.repeat(40);
+  assert.equal(evaluate(fast.plan, fast.needs, fast.receipts, headMoved).passed, false);
+  for (const unit of ['affected-linux', 'affected-windows', 'linux-fast-gate', 'windows-fast-gate']) {
+    const without = fast.receipts.filter((receipt) => receipt.unit !== unit);
+    assert.equal(evaluate(fast.plan, fast.needs, without, fast.current_pr).passed, false, unit);
+  }
+  const needs = structuredClone(fast.needs);
+  needs['affected-tests'].result = 'skipped';
+  assert.equal(evaluate(fast.plan, needs, fast.receipts, fast.current_pr).passed, false);
+  const shard = full.receipts.find((receipt) => receipt.unit === 'native-0');
+  assert.equal(evaluate(fast.plan, fast.needs, [...fast.receipts, shard], fast.current_pr).passed, false);
+  const legacy = structuredClone(full.plan);
+  delete legacy.tier;
+  assert.equal(planTier(legacy), 'full');
+  assert.equal(evaluate(legacy, full.needs, full.receipts, full.current_pr).passed, true, 'pre-tier plans remain full-suite plans');
+  assert.throws(() => planTier({ ...full.plan, tier: 'quick' }), /Invalid validation tier/);
+  assert.throws(() => evaluate({ ...full.plan, tier: null }, full.needs, full.receipts, full.current_pr), /Invalid validation tier/);
+});
+test('shallow PR checkouts deepen a bounded history to prove forward base lag', (t) => {
+  const origin = scratch(t);
+  const run = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  run(origin, 'init', '-q');
+  for (const [key, value] of [['core.autocrlf', 'false'], ['user.name', 'Offline Control'],
+    ['user.email', 'offline-control@example.invalid'], ['commit.gpgsign', 'false'], ['uploadpack.allowAnySHA1InWant', 'true']]) {
+    run(origin, 'config', key, value);
+  }
+  fs.writeFileSync(path.join(origin, 'baseline'), 'base\n');
+  run(origin, 'add', '.');
+  run(origin, 'commit', '-qm', 'base 0');
+  const chain = [run(origin, 'rev-parse', 'HEAD')];
+  const tree = run(origin, 'rev-parse', 'HEAD^{tree}');
+  for (let index = 1; index <= 257; index += 1) chain.push(run(origin, 'commit-tree', '-p', chain[index - 1], '-m', `base ${index}`, tree));
+  run(origin, 'update-ref', 'refs/heads/main', chain[257]);
+  run(origin, 'checkout', '-qb', 'feature', chain[0]);
+  fs.writeFileSync(path.join(origin, 'feature-input'), 'head\n');
+  run(origin, 'add', '.');
+  run(origin, 'commit', '-qm', 'head');
+  const head = run(origin, 'rev-parse', 'HEAD');
+  const tested = run(origin, 'commit-tree', '-p', chain[257], '-p', head, '-m', 'tested merge', `${head}^{tree}`);
+  run(origin, 'update-ref', 'refs/pull/1/merge', tested);
+  const discover = (eventBase) => {
+    const clone = scratch(t);
+    run(clone, 'init', '-q');
+    run(clone, 'remote', 'add', 'origin', `file://${origin.replace(/\\/g, '/')}`);
+    run(clone, 'fetch', '-q', '--no-tags', '--depth=2', 'origin', tested);
+    run(clone, 'checkout', '-q', tested);
+    assert.equal(run(clone, 'rev-parse', '--is-shallow-repository'), 'true');
+    assert.notEqual(spawnSync('git', ['cat-file', '-e', `${eventBase}^{commit}`], { cwd: clone }).status, 0, 'the event base must start unavailable');
+    const eventPath = path.join(clone, 'event.json');
+    fs.writeFileSync(eventPath, JSON.stringify({ action: 'synchronize', number: 1, pull_request: { head: { sha: head }, base: { sha: eventBase, ref: 'main' } } }));
+    return spawnSync(process.execPath, [cli, 'plan'], { cwd: clone, encoding: 'utf8', env: {
+      ...process.env, GITHUB_EVENT_PATH: eventPath, GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_WORKFLOW: 'Go Build and Test', GITHUB_SHA: tested, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1',
+    } });
+  };
+  const withinBound = discover(chain[255]);
+  assert.equal(withinBound.status, 0, withinBound.stderr);
+  const plan = JSON.parse(withinBound.stdout);
+  assert.equal(plan.source.base_sha, chain[255]);
+  assert.deepEqual(plan.paths, ['feature-input']);
+  const beyondBound = discover(chain[0]);
+  assert.equal(beyondBound.status, 1);
+  assert.equal(beyondBound.stdout, '');
+  assert.match(beyondBound.stderr, /the tested base does not descend from the event base/);
 });

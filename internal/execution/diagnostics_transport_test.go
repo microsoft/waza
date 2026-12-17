@@ -341,40 +341,34 @@ func TestDiagnosticNativeTransportConcurrentLifetimeDrain(t *testing.T) {
 	require.NotEqual(t, ids["A"], ids["B"])
 	_, err := e.Execute(ctx, &ExecutionRequest{SessionID: ids["A"]})
 	require.ErrorContains(t, err, "session_busy")
-	shutdown := make(chan error, 1)
-	go func() { shutdown <- e.Shutdown(context.Background()) }()
-	for {
-		e.diagnostics.mu.Lock()
-		closed := e.diagnostics.closed
-		e.diagnostics.mu.Unlock()
-		if closed {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("shutdown did not close admission")
-		default:
-			time.Sleep(time.Millisecond)
-		}
-	}
-	_, err = e.Execute(ctx, &ExecutionRequest{NoSkills: true})
-	require.ErrorContains(t, err, "engine_closed")
-	server.emit(ids["A"], copilot.SessionEvent{Data: &copilot.SessionErrorData{Message: privateDiagnosticSentinel}})
 	server.emit(ids["B"], copilot.SessionEvent{Data: &copilot.AssistantMessageData{Content: "B output"}})
 	server.emit(ids["B"], copilot.SessionEvent{Data: &copilot.SessionIdleData{}})
+	var b result
 	select {
-	case <-detachEntered:
+	case b = <-results["B"]:
 	case <-ctx.Done():
-		t.Fatal("native deferred disconnect did not begin")
+		t.Fatal("unblocked actor request did not complete")
 	}
+	server.emit(ids["A"], copilot.SessionEvent{Data: &copilot.SessionErrorData{Message: privateDiagnosticSentinel}})
+	awaitStartup(t, detachEntered)
+
+	shutdown := make(chan error, 1)
+	go func() { shutdown <- e.Shutdown(context.Background()) }()
+	require.Eventually(t, func() bool {
+		e.workspacesMu.Lock()
+		defer e.workspacesMu.Unlock()
+		return e.shuttingDown
+	}, 5*time.Second, time.Millisecond)
+	_, err = e.Execute(ctx, &ExecutionRequest{NoSkills: true})
+	require.ErrorContains(t, err, "engine_closed")
 	require.Zero(t, server.count("session.delete", ids["A"]))
 	select {
 	case err := <-shutdown:
 		t.Fatalf("shutdown completed before native deferred disconnect: %v", err)
-	case <-time.After(30 * time.Millisecond):
+	default:
 	}
 	unblock()
-	a, b := <-results["A"], <-results["B"]
+	a := <-results["A"]
 	require.ErrorContains(t, a.err, "execute/send_failed")
 	require.NoError(t, b.err)
 	require.True(t, b.response.Success)

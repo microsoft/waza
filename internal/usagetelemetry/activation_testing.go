@@ -2,6 +2,15 @@ package usagetelemetry
 
 import "net/http"
 
+// OverrideErrorCollectionForTesting enables or disables schema 1.2 error
+// classification for tests. It is not reachable from any CLI flag, environment
+// variable, or configuration file.
+func OverrideErrorCollectionForTesting(on bool) (restore func()) {
+	prev := errorCollectionOn
+	errorCollectionOn = on
+	return func() { errorCollectionOn = prev }
+}
+
 // OverrideActivationForTesting replaces the build-time activation decisions so
 // tests can drive a local fake collector. It is not reachable from any CLI
 // flag, environment variable, or configuration file. The returned function

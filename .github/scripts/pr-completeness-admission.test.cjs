@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { captureReceipt, contracts, producerTitle, releaseMediaFile, releaseMediaTitle } = require('./pr-completeness.cjs');
+const { captureReceipt, contracts, planTier, producerTitle, releaseMediaFile, releaseMediaTitle, tierContract } = require('./pr-completeness.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const planWorkflow = fs.readFileSync(path.join(root, '.github/workflows/pr-completeness-plan.yml'), 'utf8');
@@ -30,7 +30,7 @@ function browser(title = 'selected assertion', file = 'feature.spec.ts') {
   };
 }
 
-function fixture(t, changed = 'AGENTS.md', retarget = false, selectedCommands = commands) {
+function fixture(t, changed = 'AGENTS.md', retarget = false, selectedCommands = commands, { queued = false, tier = '' } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'waza-admission-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const write = (file, value) => {
@@ -63,7 +63,13 @@ function fixture(t, changed = 'AGENTS.md', retarget = false, selectedCommands = 
   git('checkout', '-q', 'feature/stack-parent');
   git('merge', '--no-ff', '-qm', 'tested merge', 'feature/child');
   const tested = git('rev-parse', 'HEAD');
-  json('event.json', {
+  json('event.json', queued ? {
+    action: 'checks_requested',
+    merge_group: {
+      head_sha: tested, base_sha: base, base_ref: 'refs/heads/feature/stack-parent',
+      head_ref: `refs/heads/gh-readonly-queue/feature/stack-parent/pr-900-${base}`,
+    },
+  } : {
     action: retarget ? 'edited' : 'synchronize', number: 900,
     ...(retarget ? { changes: { base: { ref: { from: 'feature/old-parent' }, sha: { from: 'a'.repeat(40) } } } } : {}),
     pull_request: { head: { sha: head }, base: { sha: base, ref: 'feature/stack-parent' } },
@@ -102,7 +108,7 @@ func main() {
   const env = {
     ...process.env,
     PATH: `${path.join(directory, 'bin')}${path.delimiter}${process.env.PATH}`,
-    GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_EVENT_NAME: queued ? 'merge_group' : 'pull_request',
     GITHUB_WORKFLOW: 'Go Build and Test', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2',
     GITHUB_SHA: tested, GITHUB_EVENT_PATH: path.join(directory, 'event.json'),
     GITHUB_OUTPUT: path.join(directory, 'output'), GITHUB_STEP_SUMMARY: path.join(directory, 'summary'),
@@ -110,6 +116,8 @@ func main() {
     GH_TOKEN: 'offline-placeholder',
     ADMISSION_API_PR: path.join(directory, 'pr.json'), ADMISSION_API_LOG: path.join(directory, 'api.log'),
   };
+  env.WAZA_COMPLETENESS_TIER = tier;
+  if (queued) env.ADMISSION_API_FAIL = '1';
   const run = (command) => spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', command], {
     cwd: directory, env, encoding: 'utf8',
   });
@@ -121,11 +129,12 @@ func main() {
   const admissionEnvironment = { ...env };
   const needs = { 'pr-scope': { result: 'success' } };
   const receipts = [];
-  for (const [family, contract] of Object.entries(contracts)) {
+  for (const family of Object.keys(contracts)) {
     if (!plan.applicable[family]) continue;
+    const contract = tierContract(family, planTier(plan));
     for (const dependency of contract.needs) needs[dependency] = { result: 'success' };
-    for (const [unit, commands] of Object.entries(contract.units)) {
-      const steps = Object.fromEntries(commands.map((command) => [command, { outcome: 'success', conclusion: 'success' }]));
+    for (const unit of contract.units) {
+      const steps = Object.fromEntries(contracts[family].units[unit].map((command) => [command, { outcome: 'success', conclusion: 'success' }]));
       steps.checkout.outputs = { commit: tested };
       const reports = family === 'assurance' ? { browser: browser(producerTitle, 'assurance.spec.ts') } :
         family === 'site' ? { browser: browser() } :
@@ -200,7 +209,7 @@ test('real plan and admission callers validate a stacked merge and expose legiti
   const result = control.admit();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.result.passed, true);
-  assert.deepEqual(result.input.receipts.map(({ unit }) => unit).sort(), Object.keys(contracts.go.units).sort(),
+  assert.deepEqual(result.input.receipts.map(({ unit }) => unit).sort(), [...tierContract('go', 'full').units].sort(),
     'all required Go workflow units must be exercised');
   assert.deepEqual(result.result.scopes, {
     go: 'validated', dashboard: 'not_applicable', site: 'not_applicable', examples: 'not_applicable',
@@ -230,6 +239,26 @@ test('real plan and admission callers validate a stacked merge and expose legiti
   assert.equal(crlfResult.result.scopes.go, 'validated');
 });
 
+test('merge-group production callers require full shard evidence without a PR API request', (t) => {
+  const control = fixture(t, 'AGENTS.md', false, commands, { queued: true });
+  assert.equal(control.plan.source.event, 'merge_group');
+  assert.equal(control.plan.tier, 'full');
+  const result = control.admit(() => {}, () => {}, () => {});
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.result.scopes.go, 'validated');
+  assert.equal(result.downloads.length, tierContract('go', 'full').units.length);
+  const input = JSON.parse(fs.readFileSync(path.join(control.directory, 'attempt-1/pr-completeness-result/input.json')));
+  assert.equal(input.current_pr, null);
+  const missing = control.admit(() => {}, () => {}, (artifacts) => {
+    const index = artifacts.findIndex(({ receipt }) => receipt.family === 'go' && receipt.unit === 'native-0');
+    assert.notEqual(index, -1, 'negative control must remove an actual required shard');
+    artifacts.splice(index, 1);
+  });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /Missing required receipt artifact: go\/native-0/);
+  assert.equal(fs.existsSync(path.join(control.directory, 'api.log')), false, 'failure must not query the PR API');
+});
+
 test('selection skips broken superseded blobs on a full rerun and retains mixed-attempt partial evidence', (t) => {
   const control = fixture(t);
   const older = (artifact, id, downloadStatus) => {
@@ -245,7 +274,7 @@ test('selection skips broken superseded blobs on a full rerun and retains mixed-
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.result.scopes.go, 'validated');
     assert.equal(result.downloads.includes(900), false, 'broken superseded artifact must never be fetched');
-    assert.equal(result.downloads.length, Object.keys(contracts.go.units).length);
+    assert.equal(result.downloads.length, tierContract('go', 'full').units.length);
     for (const id of result.downloads) {
       assert.match(result.selection.stderr, new RegExp(`Selected receipt artifact ID=${id} name=pr-completeness-receipt-go-.+-123-2 attempt=2`));
     }
@@ -259,21 +288,54 @@ test('selection skips broken superseded blobs on a full rerun and retains mixed-
   assert.match(partial.selection.stderr, /ID=900 name=.+-123-1 attempt=1/);
 });
 
+test('tier changes ignore only earlier-attempt receipts unique to the other tier', (t) => {
+  const full = fixture(t);
+  const fast = fixture(t, 'AGENTS.md', false, commands, { tier: 'fast' });
+  for (const [current, previous] of [[fast, full], [full, fast]]) {
+    const currentUnits = tierContract('go', planTier(current.plan)).units;
+    const obsolete = previous.receipts.find((receipt) => receipt.family === 'go' && !currentUnits.includes(receipt.unit));
+    assert.ok(obsolete, 'each tier must have an exclusive receipt unit');
+    const addObsolete = (attempt) => (artifacts) => {
+      const receipt = structuredClone(obsolete);
+      receipt.source = { ...current.plan.source, run_attempt: attempt };
+      receipt.tested_sha = receipt.steps.checkout.outputs.commit = receipt.source.tested_sha;
+      receipt.artifact_name = receipt.artifact_name.replace(/-2$/, `-${attempt}`);
+      artifacts.push({ id: 10000, name: receipt.artifact_name, expired: false, workflow_run: { id: 123 }, receipt });
+    };
+    const valid = current.admit(() => {}, () => {}, addObsolete('1'));
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.equal(valid.result.scopes.go, 'validated');
+    assert.equal(valid.downloads.includes(10000), false, 'obsolete tier receipt must not be downloaded');
+    const invalid = current.admit(() => {}, () => {}, addObsolete('2'));
+    assert.equal(invalid.status, 1, 'unexpected receipts from the current attempt must fail');
+    assert.ok(invalid.result.diagnostics.includes('Unexpected or inapplicable execution receipt'));
+    const rerun = (_input, env) => { env.GITHUB_RUN_ATTEMPT = '3'; };
+    const retry = current.admit(rerun, () => {}, addObsolete('2'));
+    assert.equal(current.plan.source.run_attempt, '2');
+    assert.equal(retry.status, 1, 'retrying admission without a new plan must not hide unexpected receipts');
+  }
+});
+
 test('producer capture failures reject older valid receipts without forbidding partial reruns', (t) => {
-  const control = fixture(t);
-  const environment = { ...control.env };
-  const sources = ['go-ci.yml', 'go-native-shards.yml', 'go-remaining-shards.yml'];
+  const fullControl = fixture(t);
+  const fastControl = fixture(t, undefined, undefined, undefined, { tier: 'fast' });
+  assert.equal(planTier(fullControl.plan), 'full');
+  assert.equal(planTier(fastControl.plan), 'fast');
+  const environments = new Map([[fullControl, { ...fullControl.env }], [fastControl, { ...fastControl.env }]]);
+  const fullUnits = tierContract('go', 'full').units;
+  const sources = ['go-ci.yml', 'go-native-shards.yml', 'go-remaining-shards.yml', 'go-windows-shards.yml'];
   const captures = sources.flatMap((file) => {
     const source = fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8').replace(/\r\n/g, '\n');
     return [...source.matchAll(/^      - name: Capture PR completeness receipt\n([\s\S]+?)^      - name: Upload PR completeness receipt\n        if: (.+)$/gm)]
       .map((match) => ({ file, source: match[1], uploadIf: match[2] }));
   });
-  assert.equal(captures.length, 6, 'exercise every production Go capture block');
+  assert.equal(captures.length, 10, 'exercise every production Go capture block');
   // The production caller hands every producer job result to admission.
   const goCI = fs.readFileSync(path.join(root, '.github/workflows/go-ci.yml'), 'utf8').replace(/\r\n/g, '\n');
   const caller = goCI.match(/^  completeness:\n    needs: \[([^\]]+)\][\s\S]+?^      dependency_results: (.+)$/m);
   assert.ok(caller, 'go-ci.yml must call admission from its completeness job');
   const callerNeeds = caller[1].split(',').map((name) => name.trim());
+  const exercisedTiers = new Set();
   assert.equal(caller[2], '${{ toJSON(needs) }}');
   assert.match(admissionWorkflow.replace(/\r\n/g, '\n'), /^          WAZA_COMPLETENESS_NEEDS: \$\{\{ inputs\.dependency_results \}\}$/m);
   for (const [index, capture] of captures.entries()) {
@@ -285,9 +347,15 @@ test('producer capture failures reject older valid receipts without forbidding p
       assert.equal(command.includes('${{'), false, 'all runner expressions must be resolved');
       const unit = command.match(/"\$receipt_dir\/plan.json" go "([^"]+)"/)?.[1];
       assert.ok(Object.hasOwn(contracts.go.units, unit), `known production receipt unit: ${unit}`);
+      const control = fullUnits.includes(unit) ? fullControl : fastControl;
+      assert.ok(tierContract('go', planTier(control.plan)).units.includes(unit), `${unit} belongs to its control tier`);
+      exercisedTiers.add(planTier(control.plan));
+      const environment = environments.get(control);
       const dependency = unit.startsWith('native-') ? 'native-test-shards' :
         unit.startsWith('linux-remaining-') ? 'linux-remaining-shards' :
-          unit === 'linux' ? 'build-and-test' : unit === 'windows' ? 'build-and-test-windows' : unit;
+          /^windows-[0-9]+$/.test(unit) ? 'windows-test-shards' :
+          unit.startsWith('affected-') ? 'affected-tests' : unit.endsWith('-fast-gate') ? 'fast-gate' :
+            unit === 'linux' ? 'build-and-test' : unit === 'windows' ? 'build-and-test-windows' : unit;
       assert.ok(Object.hasOwn(control.needs, dependency));
       assert.ok(callerNeeds.includes(dependency), `completeness must receive ${dependency}'s result`);
       assert.equal(capture.uploadIf, "always() && steps.receipt.outcome == 'success'", 'a failed capture must not upload');
@@ -347,6 +415,7 @@ test('producer capture failures reject older valid receipts without forbidding p
       assert.equal(admitted.selection.stderr.includes(`go-${unit}-123-1 attempt=1`), false);
     }
   }
+  assert.deepEqual([...exercisedTiers].sort(), ['fast', 'full'], 'exercise producers of both tiers');
 });
 
 test('newest selection never falls back after transfer or content failure', (t) => {
@@ -404,7 +473,7 @@ test('all-family caller consumes individual native and actual-producer browser r
   assert.equal(Object.values(result.result.scopes).every((scope) => scope === 'validated'), true);
   for (const family of Object.keys(contracts)) {
     assert.equal(result.input.receipts.filter((receipt) => receipt.family === family).length,
-      Object.keys(contracts[family].units).length, family);
+      tierContract(family, 'full').units.length, family);
   }
   const producer = result.input.receipts.find((receipt) => receipt.family === 'assurance');
   assert.equal(producer.browser_reports.browser.suites[0].specs[0].title, producerTitle);

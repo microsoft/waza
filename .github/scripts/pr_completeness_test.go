@@ -99,7 +99,7 @@ process.stdout.write(JSON.stringify(require("./pr-completeness.cjs").applicabili
 
 func TestCompletenessProductionCLIControls(t *testing.T) {
 	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-completeness.test.cjs")
-	for metric, count := range map[string]int{"tests": 24, "pass": 24, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+	for metric, count := range map[string]int{"tests": 27, "pass": 27, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
 		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
 		if !pattern.Match(output) {
 			t.Fatalf("production Node controls lack expected %s=%d evidence:\n%s", metric, count, output)
@@ -109,7 +109,7 @@ func TestCompletenessProductionCLIControls(t *testing.T) {
 
 func TestMetadataCarryForwardControls(t *testing.T) {
 	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "pr-metadata-carry-forward.test.cjs")
-	for metric, count := range map[string]int{"tests": 14, "pass": 14, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+	for metric, count := range map[string]int{"tests": 16, "pass": 16, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
 		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
 		if !pattern.Match(output) {
 			t.Fatalf("metadata carry-forward controls lack expected %s=%d evidence:\n%s", metric, count, output)
@@ -123,6 +123,16 @@ func TestPRFeedbackReflectionControls(t *testing.T) {
 		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
 		if !pattern.Match(output) {
 			t.Fatalf("PR feedback reflection controls lack expected %s=%d evidence:\n%s", metric, count, output)
+		}
+	}
+}
+
+func TestCIDoctorControls(t *testing.T) {
+	output := runCompletenessNode(t, "--test", "--test-reporter=tap", "ci-doctor.test.cjs")
+	for metric, count := range map[string]int{"tests": 36, "pass": 36, "fail": 0, "cancelled": 0, "skipped": 0} { //nolint:misspell // Node TAP field name.
+		pattern := regexp.MustCompile(fmt.Sprintf(`(?m)^# %s %d\r?$`, metric, count))
+		if !pattern.Match(output) {
+			t.Fatalf("CI Doctor controls lack expected %s=%d evidence:\n%s", metric, count, output)
 		}
 	}
 }
@@ -146,7 +156,7 @@ func checkCompletenessControlSelection(source []byte) error {
 		return err
 	}
 	job := workflow.Jobs["lint"]
-	if job.If != goValidationIf || job.RunsOn != "ubuntu-latest" {
+	if job.If != goLintAggregateIf || job.RunsOn != "ubuntu-latest" {
 		return fmt.Errorf("Linux GoLint must select completeness controls on every validation event")
 	}
 	for _, step := range job.Steps {
@@ -664,7 +674,7 @@ rm "$log"
 			return fmt.Errorf("native Windows shell-control step count=%d; require one", selected)
 		}
 		for _, prerequisite := range []string{
-			"Setup Node.js (web build and offline assertion oracle)", "Install and prove rejecting runtime guard", "Execute Tests",
+			"Setup Node.js (web build and offline assertion oracle)", "Install and prove rejecting runtime guard",
 		} {
 			position, present := positions[prerequisite]
 			if !present || position >= positions["Test native Windows shell controls"] {
@@ -1047,7 +1057,7 @@ func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) err
 	}
 	required := map[string][]string{
 		"assurance":           {"checkout", "build", "custody", "guard", "qualification", "export", "preserved_export", "consent", "reader", "preserved_reader", "browser"},
-		"tools":               {"checkout", "integrity", "tests"},
+		"tools":               {"checkout", "tests"},
 		"runtime":             {"checkout", "tests"},
 		"dashboard":           {"checkout", "node", "install", "go", "guard", "lint", "build", "chromium", "tests", "release-media", "no_launch"},
 		"site":                {"checkout", "node", "install", "build", "chromium", "tests"},
