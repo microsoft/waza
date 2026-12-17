@@ -281,6 +281,10 @@ an App receipt for every member's PR, head and base. A queue branch name or
 an earlier green head check alone proves neither membership nor eligibility.
 Missing or ambiguous evidence blocks; verify the binding with live
 single-member and multi-member canaries before requiring the context.
+The [PR check helper](../.github/independent-review/pull-check.cjs) takes
+already verified review evidence. It does not authenticate review runs or
+observe the queue itself. Do not wire it until the workflow proves provenance
+and supersedes any earlier success when reviewing the same merge object again.
 
 **Human boundary.** Scope base-branch CODEOWNERS to workflows, local
 actions, CI scripts and the CODEOWNERS file itself. Keep review helpers
