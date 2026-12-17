@@ -317,20 +317,25 @@ test('tier changes ignore only earlier-attempt receipts unique to the other tier
 });
 
 test('producer capture failures reject older valid receipts without forbidding partial reruns', (t) => {
-  const control = fixture(t);
-  const environment = { ...control.env };
+  const fullControl = fixture(t);
+  const fastControl = fixture(t, undefined, undefined, undefined, { tier: 'fast' });
+  assert.equal(planTier(fullControl.plan), 'full');
+  assert.equal(planTier(fastControl.plan), 'fast');
+  const environments = new Map([[fullControl, { ...fullControl.env }], [fastControl, { ...fastControl.env }]]);
+  const fullUnits = tierContract('go', 'full').units;
   const sources = ['go-ci.yml', 'go-native-shards.yml', 'go-remaining-shards.yml', 'go-windows-shards.yml'];
   const captures = sources.flatMap((file) => {
     const source = fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8').replace(/\r\n/g, '\n');
     return [...source.matchAll(/^      - name: Capture PR completeness receipt\n([\s\S]+?)^      - name: Upload PR completeness receipt\n        if: (.+)$/gm)]
       .map((match) => ({ file, source: match[1], uploadIf: match[2] }));
   });
-  assert.equal(captures.length, 8, 'exercise every production Go capture block');
+  assert.equal(captures.length, 10, 'exercise every production Go capture block');
   // The production caller hands every producer job result to admission.
   const goCI = fs.readFileSync(path.join(root, '.github/workflows/go-ci.yml'), 'utf8').replace(/\r\n/g, '\n');
   const caller = goCI.match(/^  completeness:\n    needs: \[([^\]]+)\][\s\S]+?^      dependency_results: (.+)$/m);
   assert.ok(caller, 'go-ci.yml must call admission from its completeness job');
   const callerNeeds = caller[1].split(',').map((name) => name.trim());
+  const exercisedTiers = new Set();
   assert.equal(caller[2], '${{ toJSON(needs) }}');
   assert.match(admissionWorkflow.replace(/\r\n/g, '\n'), /^          WAZA_COMPLETENESS_NEEDS: \$\{\{ inputs\.dependency_results \}\}$/m);
   for (const [index, capture] of captures.entries()) {
@@ -342,10 +347,15 @@ test('producer capture failures reject older valid receipts without forbidding p
       assert.equal(command.includes('${{'), false, 'all runner expressions must be resolved');
       const unit = command.match(/"\$receipt_dir\/plan.json" go "([^"]+)"/)?.[1];
       assert.ok(Object.hasOwn(contracts.go.units, unit), `known production receipt unit: ${unit}`);
+      const control = fullUnits.includes(unit) ? fullControl : fastControl;
+      assert.ok(tierContract('go', planTier(control.plan)).units.includes(unit), `${unit} belongs to its control tier`);
+      exercisedTiers.add(planTier(control.plan));
+      const environment = environments.get(control);
       const dependency = unit.startsWith('native-') ? 'native-test-shards' :
         unit.startsWith('linux-remaining-') ? 'linux-remaining-shards' :
           /^windows-[0-9]+$/.test(unit) ? 'windows-test-shards' :
-          unit === 'linux' ? 'build-and-test' : unit === 'windows' ? 'build-and-test-windows' : unit;
+          unit.startsWith('affected-') ? 'affected-tests' : unit.endsWith('-fast-gate') ? 'fast-gate' :
+            unit === 'linux' ? 'build-and-test' : unit === 'windows' ? 'build-and-test-windows' : unit;
       assert.ok(Object.hasOwn(control.needs, dependency));
       assert.ok(callerNeeds.includes(dependency), `completeness must receive ${dependency}'s result`);
       assert.equal(capture.uploadIf, "always() && steps.receipt.outcome == 'success'", 'a failed capture must not upload');
@@ -405,6 +415,7 @@ test('producer capture failures reject older valid receipts without forbidding p
       assert.equal(admitted.selection.stderr.includes(`go-${unit}-123-1 attempt=1`), false);
     }
   }
+  assert.deepEqual([...exercisedTiers].sort(), ['fast', 'full'], 'exercise producers of both tiers');
 });
 
 test('newest selection never falls back after transfer or content failure', (t) => {

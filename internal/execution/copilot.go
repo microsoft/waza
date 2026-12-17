@@ -32,7 +32,7 @@ import (
 // engine launched but never started the agent's first turn. It is distinct from
 // the overall turn deadline (context.DeadlineExceeded) so callers can tell a
 // session-start hang apart from a genuinely long-running turn that timed out.
-var errFirstEventTimeout = errors.New("no first session event within first-event timeout")
+var errFirstEventTimeout = errors.New("no first turn event within first-event timeout")
 
 var sendCancellationGrace = 2 * time.Second
 
@@ -751,6 +751,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		memory = &copilot.MemoryConfiguration{Enabled: false}
 	}
 	sessionModel, inference := e.provider.session(modelID, req.ReasoningEffort)
+	eventRelay := &sessionEventRelay{}
 
 	if err := e.checkActorAdmission(ctx, req, workspaceDir, workspaceGitResources); err != nil {
 		return nil, err
@@ -775,7 +776,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			Agents:                copilot.SessionAgentOptions{Directories: agentDirs},
 			WorkingDirectory:      workingDir,
 			SystemMessage:         systemMessage,
-			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming)},
+			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming), OnEvent: eventRelay.onOption},
 			MCP:                   copilot.SessionMCPOptions{Servers: req.MCPServers},
 			EnableConfigDiscovery: enableAmbientDiscovery,
 			Instructions: copilot.CreateSessionInstructionOptions{
@@ -819,7 +820,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			Agents:                copilot.SessionAgentOptions{Directories: agentDirs},
 			WorkingDirectory:      workingDir,
 			SystemMessage:         systemMessage,
-			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming)},
+			Events:                copilot.SessionEventOptions{Streaming: streamingPtr(req.Streaming), OnEvent: eventRelay.onOption},
 			MCP:                   copilot.SessionMCPOptions{Servers: req.MCPServers},
 			EnableConfigDiscovery: enableAmbientDiscovery,
 			Instructions: copilot.SessionInstructionOptions{
@@ -1029,6 +1030,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		modelEventsActive = false
 		eventsMu.Unlock()
 	}()
+	turnStart := &turnStartSignal{started: make(chan struct{}), marker: make(chan struct{}), resuming: req.SessionID != ""}
 	collectEvent := func(event copilot.SessionEvent) {
 		if activity != nil {
 			switch event.Type() {
@@ -1040,6 +1042,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		}
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
+		turnStart.observe(event)
 		if modelEventsActive {
 			recordObservedModel(ctx, event)
 		}
@@ -1056,11 +1059,12 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 	var sendDiagnostic atomic.Bool
 	finishEvents := func() {}
+	eventHandler := collectEvent
 	if e.diagnostics != nil {
 		var callbackGate sync.Mutex
 		var callbackActive sync.WaitGroup
 		callbackClosed := false
-		unsubscribe := session.On(func(event copilot.SessionEvent) {
+		eventHandler = func(event copilot.SessionEvent) {
 			callbackGate.Lock()
 			if callbackClosed {
 				callbackGate.Unlock()
@@ -1085,7 +1089,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				event.Data = &copilot.SessionErrorData{Message: (&DiagnosticError{Diagnostic: ExecutionDiagnostic{Stage: StageExecute, Code: CodeSend}}).Error()}
 			}
 			collectEvent(event)
-		})
+		}
 		var finishOnce sync.Once
 		finishEvents = func() {
 			finishOnce.Do(func() {
@@ -1094,15 +1098,13 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				callbackGate.Lock()
 				callbackClosed = true
 				callbackGate.Unlock()
-				unsubscribe()
 				callbackActive.Wait()
 			})
 		}
 		defer finishEvents()
-	} else {
-		session.On(collectEvent)
 	}
-	session.On(usageCollector.On)
+	session.On(func(event copilot.SessionEvent) { eventRelay.receive(event, false) })
+	eventRelay.attach(eventHandler, usageCollector.On)
 
 	if !req.EphemeralSession {
 		e.sessionsMu.Lock()
@@ -1155,7 +1157,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 
 		go func() {
 			select {
-			case <-eventsCollector.FirstEvent():
+			case <-turnStart.started:
 				stopFirstEventWatchdog()
 			case <-sendCtx.Done():
 				stopFirstEventWatchdog()
@@ -1168,6 +1170,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	userInputCtx, cancelUserInput := context.WithCancel(sendCtx)
 	releaseUserInput := req.UserInput.BindTurn(userInputCtx)
 	var retireClient bool
+	turnStart.dispatched.Store(true)
 	NotifyActorDispatch(ctx)
 	sendAndWaitEvent, sessionAbandoned, retireClient, err := sendAndWaitBounded(sendCtx, session, copilot.MessageOptions{
 		Prompt: req.Message,
@@ -1214,6 +1217,8 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		e.retireClient(client)
 	}
 	stopFirstEventWatchdog()
+	sendErr, sendCause := sendCtx.Err(), context.Cause(sendCtx)
+	turnStart.waitForMarker(ctx, err, sendAndWaitEvent)
 	finishEvents()
 
 	var errMsg string
@@ -1227,15 +1232,15 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				op.report(StageExecute, CodeExpectedSkillCancellation, sessionID)
 			}
 			err = nil
-		} else if errors.Is(context.Cause(sendCtx), errFirstEventTimeout) {
-			// Session-start hang: no first event arrived within the budget.
+		} else if errors.Is(sendCause, errFirstEventTimeout) {
+			// Session-start hang: no turn event arrived within the budget.
 			// Surface a distinct, actionable error rather than the opaque
 			// context-canceled / deadline message SendAndWait returns.
-			err = fmt.Errorf("session start timeout: no first turn within %s (engine launched but produced no events): %w", req.FirstEventTimeout, errFirstEventTimeout)
+			err = fmt.Errorf("session start timeout: no first turn within %s (no turn event arrived): %w", req.FirstEventTimeout, errFirstEventTimeout)
 			errMsg = err.Error()
 		} else if turnEventsDrainFailed {
 			errMsg = err.Error()
-		} else if errors.Is(sendCtx.Err(), context.DeadlineExceeded) {
+		} else if errors.Is(sendErr, context.DeadlineExceeded) {
 			err = fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)
 			errMsg = err.Error()
 		} else {

@@ -204,6 +204,20 @@ func (j *Journal) Err() error {
 	return j.err
 }
 
+// Events reports how many events the journal has committed. A nil Append
+// result does not prove a write: heartbeats near capacity are skipped.
+func (j *Journal) Events() int {
+	if j == nil {
+		return 0
+	}
+	j.serial.Lock()
+	defer j.serial.Unlock()
+	if j.cursor == nil {
+		return 0
+	}
+	return int(j.cursor.Revision) + 1
+}
+
 // Observed is a read-only view of one attempt's journal. Invalid journals keep
 // no events: a broken chain cannot support liveness or cancellation claims.
 type Observed struct {
