@@ -188,12 +188,9 @@ func NewNativeSession(ctx context.Context, workspace string, mocks []models.Comm
 			return nil, fmt.Errorf("creating command-mock attempt directory: %w", err)
 		}
 	}
-	logDir := filepath.Join(dir, "calls")
-	if err := os.Mkdir(logDir, 0700); err != nil {
-		return nil, fmt.Errorf("creating command-mock history directory: %w", err)
-	}
-	if err := os.Mkdir(callOrderDir(logDir), 0700); err != nil {
-		return nil, fmt.Errorf("creating command-mock call order directory: %w", err)
+	logDir, err := createHistoryDirectories(dir)
+	if err != nil {
+		return nil, err
 	}
 	config := storedConfig{
 		Workspace: workspace,
@@ -626,6 +623,17 @@ func newInvocationRecord(logDir string, invocation models.CommandInvocation) (in
 }
 
 func callOrderDir(logDir string) string { return filepath.Join(filepath.Dir(logDir), "call-order") }
+
+func createHistoryDirectories(dir string) (string, error) {
+	logDir := filepath.Join(dir, "calls")
+	if err := os.Mkdir(logDir, 0700); err != nil {
+		return "", fmt.Errorf("creating command-mock history directory: %w", err)
+	}
+	if err := os.Mkdir(callOrderDir(logDir), 0700); err != nil {
+		return "", fmt.Errorf("creating command-mock call order directory: %w", err)
+	}
+	return logDir, nil
+}
 
 // reserveCallSequence exclusively creates the first absent marker. Markers are
 // never removed and each creator targets an index whose predecessor exists, so

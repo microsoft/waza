@@ -1644,7 +1644,7 @@
     {
       "file": "internal/commandmock/native_dispatch.go",
       "function": "parseNativeReceipt",
-      "complexity": 21
+      "complexity": 19
     },
     {
       "file": "internal/commandmock/native_dispatch_test.go",
