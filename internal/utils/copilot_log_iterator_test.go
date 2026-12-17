@@ -1,6 +1,7 @@
 package utils
 
 import (
+	_ "embed"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,9 +9,13 @@ import (
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/copilotevents"
+	"github.com/microsoft/waza/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+//go:embed copilot_log_iterator.go
+var logIteratorSource string
 
 // collectEvents drains the iterator and returns all events and the first error (if any).
 func collectEvents(t *testing.T, path string) ([]copilot.SessionEvent, error) {
@@ -242,16 +247,13 @@ func TestLogIterator_MixedValidAndBareStrings(t *testing.T) {
 }
 
 func TestLogIterator_NullLiteral(t *testing.T) {
-	// json null decodes to a nil pointer; the iterator dereferences *event,
-	// so this tests the null-to-zero-value path.
+	const message = "copilot log: null event"
+	testutil.RequireExplicitNilPanic(t, logIteratorSource, "NewCopilotLogIterator", "event", message, "!yield(*event, nil)")
 	tmp := filepath.Join(t.TempDir(), "null_literal.jsonl")
 	content := "null\n"
 	require.NoError(t, os.WriteFile(tmp, []byte(content), 0o644))
 
-	// The iterator does `var event *copilot.SessionEvent` then `Decode(&event)`.
-	// A JSON `null` sets event to nil. Dereferencing nil => panic.
-	// This documents the current behavior: null lines cause a panic.
-	assert.Panics(t, func() {
+	require.PanicsWithValue(t, message, func() {
 		for _, err := range NewCopilotLogIterator(tmp) {
 			_ = err
 		}

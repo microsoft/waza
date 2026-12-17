@@ -31,6 +31,7 @@ case "$name" in
       run)
         if [ "$GOARCH" != amd64 ] || [ "$CGO_ENABLED" != 0 ]; then exit 99; fi
         case "$GOOS" in linux|windows) ;; *) exit 99 ;; esac
+        if [ -n "${EXPECTED_TARGET:-}" ] && [ "$GOOS" != "$EXPECTED_TARGET" ]; then exit 99; fi
         report=
         text=
         for argument in "$@"; do
@@ -126,14 +127,16 @@ assert_config_command_rejected extra-schema \
 assert_config_command_rejected missing-config \
   config verify
 
-while IFS='|' read -r scenario expected_status expected_calls; do
+while IFS='|' read -r scenario expected_status expected_calls target; do
   : > "$test_dir/calls"
   runner_temp="$test_dir/runtime"
   if [ "$scenario" = missing-directory ]; then runner_temp=""; fi
   if [ "$scenario" = unavailable-directory ]; then runner_temp="$test_dir/missing"; fi
   status=0
-  PATH="$test_dir/bin:$PATH" RUNNER_TEMP="$runner_temp" CASE="$scenario" CALLS="$test_dir/calls" \
-    bash "$helper" > "$test_dir/output" 2>&1 || status=$?
+  args=()
+  if [ -n "$target" ]; then args+=("$target"); fi
+  PATH="$test_dir/bin:$PATH" RUNNER_TEMP="$runner_temp" CASE="$scenario" CALLS="$test_dir/calls" EXPECTED_TARGET="$target" \
+    bash "$helper" "${args[@]}" > "$test_dir/output" 2>&1 || status=$?
   calls="$(paste -sd, "$test_dir/calls")"
   if [ "$status" -ne "$expected_status" ] || [ "$calls" != "$expected_calls" ]; then
     cat "$test_dir/output" >&2
@@ -147,6 +150,9 @@ while IFS='|' read -r scenario expected_status expected_calls; do
   echo "$scenario: PASS"
 done <<'EOF'
 full-tree|0|golangci-lint,golangci-lint,go,go,golangci-lint,go,go,golangci-lint,go
+linux-only|0|golangci-lint,golangci-lint,go,go,golangci-lint,go|linux
+windows-only|0|golangci-lint,golangci-lint,go,go,golangci-lint,go|windows
+invalid-target|2||darwin
 admitted-gocyclo|0|golangci-lint,golangci-lint,go,go,golangci-lint,go,go,golangci-lint,go
 non-gocyclo|1|golangci-lint,golangci-lint,go,go,golangci-lint,go
 ratchet-error|1|golangci-lint,golangci-lint,go

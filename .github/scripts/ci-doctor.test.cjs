@@ -14,12 +14,16 @@ const {
   MAX_LOG_BYTES_PER_JOB,
   MAX_PROPOSALS,
   MAX_REGRESSION_ISSUES,
+  PREVENTION_LABEL,
   SOURCE_ROUTES,
   admitSourceRun,
   applyEffects,
+  classifyInfraFailures,
+  goProxyStreamStep,
   classifyKnownFlakes,
   executeApprovedEffects,
   extractLogEvidence,
+  failureClass,
   finalizeEffects,
   fingerprint,
   hasInfrastructureEvidence,
@@ -32,7 +36,7 @@ const {
   resolveSourceRequest,
   validateRegressionCandidate,
   stepLogLineRange,
-  listIssueBodies,
+  listIssues,
   verifiedCurrentHeadRaceAssociation,
   encodePathSegment,
   knownFlakesComplete,
@@ -492,6 +496,7 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
     steps: [{ number: 2, name: 'Execute Tests', conclusion: 'cancelled' }],
   };
   let jobs = [failedJob(0), cancelledJob];
+  const rawLogs = {};
   const github = {
     paginate: async () => jobs,
     rest: {
@@ -500,7 +505,7 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
         getWorkflow: async () => ({ data: workflow() }),
         listJobsForWorkflowRunAttempt: async () => { throw new Error('paginate should own listing'); },
         downloadJobLogsForWorkflowRun: async ({ job_id }) => ({
-          data: `--- FAIL: Novel${job_id}`,
+          data: rawLogs[job_id] ?? `--- FAIL: Novel${job_id}`,
         }),
       },
       issues: {
@@ -541,6 +546,26 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
   assert.equal(cancelledOnly.cancelled_job_count, 1);
   assert.equal(cancelledOnly.evidence_complete, false);
   assert.equal(cancelledOnly.summary_only, true);
+  assert.deepEqual(cancelledOnly.infra_failures, [], 'a cancelled non-Lint job is not a timeout');
+  jobs = [{ ...cancelledJob, name: 'Lint', started_at: '2026-12-16T00:00:00Z', completed_at: '2026-12-16T00:10:00Z',
+    steps: [{ number: 3, name: 'Verify configuration and run golangci-lint', conclusion: 'cancelled' }] }];
+  const lintTimeout = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
+  assert.equal(lintTimeout.summary_only, true);
+  assert.deepEqual(lintTimeout.infra_failures.map(match => match.id), ['lint-timeout']);
+
+  const proxyError = '2026-12-16T00:00:05.0000000Z go: google.golang.org/protobuf@v1.36.12: read ' +
+    '"https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.12.zip": stream error: stream ID 979; INTERNAL_ERROR; received from peer';
+  const proxyJob = { ...failedJob(0), id: 950, name: 'Docker', steps: [{ number: 4, name: 'Download modules', conclusion: 'failure',
+    started_at: '2026-12-16T00:00:04Z', completed_at: '2026-12-16T00:00:06Z' }] };
+  jobs = [proxyJob];
+  rawLogs[950] = `2026-12-16T00:00:03.0000000Z setup\n${proxyError}`;
+  const proxy = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
+  assert.deepEqual(proxy.infra_failures, [{ id: 'go-module-proxy-stream', jobId: 950, job: 'Docker', step: 'Download modules' }]);
+  assert.equal(JSON.stringify(proxy).includes('proxy.golang.org'), false, 'retained evidence keeps the URL redacted');
+  rawLogs[950] = `${proxyError.replace('00:00:05', '00:00:03')}\n2026-12-16T00:00:05.0000000Z failed`;
+  const outOfStep = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
+  assert.deepEqual(outOfStep.infra_failures, [], 'a proxy line outside the failed step is not attributed to it');
+  delete rawLogs[950];
 
   jobs = Array.from({ length: MAX_FAILED_JOBS + 1 }, (_, index) => failedJob(index));
   const overflow = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
@@ -1347,6 +1372,273 @@ test('trusted output boundary publishes a bounded set of distinct fingerprints a
   assert(MAX_PROPOSALS < 10);
 });
 
+test('recurring failure classes require a prevention check and label each recurrence once', async t => {
+  const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-finalize-prevention-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const failureKey = 'complexity internal/value.go:Fn: recorded 20, measured 18';
+  const patch = '@@ -1,1 +1,2 @@\n old\n+new';
+  const evidence = admittedEvidence({
+    failed_jobs: [{
+      id: 501,
+      name: 'Lint',
+      labels: ['ubuntu-latest'],
+      conclusion: 'failure',
+      failed_steps: [{ number: 3, name: 'Run lint', conclusion: 'failure', log_lines: { first: 1, last: 1 } }],
+      log: `[1] ${failureKey}`,
+    }],
+    diff_files: [{ path: 'internal/value.go', status: 'modified', patch, added_lines: patchAddedLines(patch) }],
+  });
+  const fixture = writeFinalizerFixture(directory, evidence, {
+    items: [{
+      type: 'ci_doctor_effect',
+      proposal: JSON.stringify({
+        schema: 1,
+        kind: 'waza.ci-doctor-diagnostic-candidate',
+        classification: 'novel-regression',
+        source: {
+          run_id: evidence.source.runId,
+          run_attempt: evidence.source.attempt,
+          head_sha: evidence.source.headSha,
+          workflow_path: evidence.route.path,
+        },
+        job_id: 501,
+        step_number: 3,
+        step: 'Run lint',
+        failure_key: failureKey,
+        diff: { path: 'internal/value.go', line: 2 },
+      }),
+    }],
+  });
+  let issues = [];
+  let comments = [];
+  const listComments = async () => { throw new Error('paginate should own listing'); };
+  const github = {
+    paginate: async method => method === listComments
+      ? comments
+      : issues.map(issue => ({ title: '[ci-doctor] Earlier regression', labels: [], ...issue })),
+    rest: { issues: { listComments, listForRepo: async () => { throw new Error('paginate should own listing'); } } },
+  };
+  const finalize = async () => {
+    const result = await finalizeEffects(github, automaticContext, null, { ...fixture, workflowSha });
+    return { result, output: readFinalizerOutput(fixture.outputPath) };
+  };
+
+  const first = await finalize();
+  assert.equal(first.result.action, 'issue');
+  assert.equal(first.output[0].labels, undefined);
+  assert.doesNotMatch(first.output[0].body, /## Prevention check/);
+  const classLine = first.output[0].body.match(/^CI-Doctor-Class: `ci-doctor:v3:class:[0-9a-f]{20}`$/m)?.[0];
+  const keyLine = first.output[0].body.match(/^CI-Doctor-Key: `ci-doctor:v3:regression:[0-9a-f]{20}`$/m)?.[0];
+  assert(classLine && keyLine, 'new issues carry durable class and fingerprint markers');
+  const otherRun = '- Source: [run 1](https://github.com/microsoft/waza/actions/runs/1)';
+
+  issues = [{ number: 77, body: `${otherRun}\n\n${classLine}` }];
+  const classRecurrence = await finalize();
+  assert.equal(classRecurrence.result.action, 'issue');
+  assert.deepEqual(classRecurrence.output[0].labels, [PREVENTION_LABEL]);
+  assert.match(classRecurrence.output[0].body, /## Prevention check\n\nThis failure class has recurred \(2 CI Doctor occurrences\)/);
+  assert.match(classRecurrence.output[0].body, /- Related occurrences: #77\n- Required check: `go run \.\/\.github\/scripts\/complexity check/);
+
+  issues = [{ number: 88, body: `${otherRun}\n\n${keyLine}` }];
+  const exactRecurrence = await finalize();
+  assert.equal(exactRecurrence.result.action, 'effects');
+  assert.equal(exactRecurrence.output.length, 1);
+  assert.equal(exactRecurrence.output[0].type, 'label_prevention');
+  assert.equal(exactRecurrence.output[0].item_number, 88);
+  assert.match(exactRecurrence.output[0].body, /^## Prevention check\n/);
+  assert.match(exactRecurrence.output[0].body, /Recurred in \[run 49169003316\]/);
+  assert.match(exactRecurrence.output[0].body, /CI-Doctor-Key: `ci-doctor:v3:prevention:[0-9a-f]{20}`/);
+
+  issues = [{ number: 90, state: 'closed', body: `${otherRun}\n\n${keyLine}` }];
+  const closedRecurrence = await finalize();
+  assert.equal(closedRecurrence.result.action, 'issue', 'a closed issue does not absorb a returning failure');
+  assert.deepEqual(closedRecurrence.output[0].labels, [PREVENTION_LABEL]);
+  assert.match(closedRecurrence.output[0].body, /- Related occurrences: #90\n/);
+
+  const preventionBody = exactRecurrence.output[0].body;
+  const preventionComment = { user: { login: 'github-actions[bot]' }, body: preventionBody };
+  issues = [{ number: 88, body: `${otherRun}\n\n${keyLine}`, labels: [{ name: PREVENTION_LABEL }] }];
+  for (const untrusted of [
+    { user: { login: 'someone' }, body: preventionBody },
+    { user: { login: 'github-actions[bot]' }, body: `quoted: ${preventionBody}` },
+  ]) {
+    comments = [untrusted];
+    const spoofed = await finalize();
+    assert.equal(spoofed.output[0].type, 'label_prevention', 'untrusted or quoted markers do not count');
+    assert.match(spoofed.output[0].body, /^## Prevention check\n/);
+  }
+  comments = [];
+  const labelOnly = await finalize();
+  assert.equal(labelOnly.output[0].type, 'label_prevention', 'a label without the comment is reconciled');
+  assert.match(labelOnly.output[0].body, /^## Prevention check\n/);
+  comments = [{ ...preventionComment, body: preventionBody.replace(/\n/g, '\r\n') }];
+  issues = [{ number: 88, body: `${otherRun}\n\n${keyLine}`, labels: [{ name: PREVENTION_LABEL }] }];
+  assert.equal((await finalize()).result.action, 'skip', 'a CRLF prevention comment is recognized');
+  comments = [preventionComment];
+  issues = [{ number: 88, body: `${otherRun}\n\n${keyLine}` }];
+  const commentOnly = await finalize();
+  assert.equal(commentOnly.output[0].type, 'label_prevention', 'a comment without the label is reconciled');
+  assert.equal(commentOnly.output[0].body, undefined, 'the published comment is not repeated');
+
+  for (const replay of [
+    { number: 88, body: `${otherRun}\n\n${keyLine}`, labels: [{ name: PREVENTION_LABEL }] },
+    { number: 89, body: `- Source: [run ${evidence.source.runId}](x)\n\n${keyLine}` },
+  ]) {
+    issues = [replay];
+    const skipped = await finalize();
+    assert.equal(skipped.result.action, 'skip', `issue #${replay.number} must not be labeled again`);
+    assert.deepEqual(skipped.output, []);
+  }
+
+  issues = [];
+  const proposal = JSON.parse(JSON.parse(fs.readFileSync(fixture.proposalsPath, 'utf8')).items[0].proposal);
+  fs.writeFileSync(fixture.proposalsPath, JSON.stringify({
+    items: [{ type: 'ci_doctor_effect', proposal: JSON.stringify({ ...proposal, failure_key: 'recorded 20, measured 18' }) }],
+  }));
+  const substring = await finalize();
+  assert.equal(substring.output[0].body.match(/^CI-Doctor-Class: .*$/m)?.[0], classLine,
+    'the class comes from the trusted log line, not the selected substring');
+
+  for (const [same, left, right] of [
+    [true, ['Shard 1', 'pkg/a.go:9 failed 3 times'], ['Shard 2', 'other/a.go:12 failed 4 times']],
+    [false, ['Tests', 'config_test.go:42: expected 3, got 4'], ['Tests', 'runner/cache_test.go:100: expected 1, got 2']],
+    [true, ['Lint', 'complexity internal/a.go:Fn: recorded 20, measured 18'], ['Lint', 'complexity cmd/b.go:G: recorded 39, measured 40']],
+    [false, ['Shard 1', 'pkg/a.go:9 failed 3 times'], ['Shard 1', 'pkg/a.go:9 passed 3 times']],
+    [false, ['Tests', '--- FAIL: TestParseConfig/invalid_yaml'], ['Tests', '--- FAIL: TestDeleteWorkspace/symlink_escape']],
+    [false, ['Tests', '--- FAIL: TestParseSkillName/valid_SKILL.md'], ['Tests', '--- FAIL: TestDiscover/finds_trigger_tests.yaml']],
+    [false, ['Tests', '--- FAIL: TestParse/item1'], ['Tests', '--- FAIL: TestParse/item2']],
+    [true, ['Tests', 'value_test.go:9: TestX failed'], ['Tests', 'other/value_test.go:41: TestX failed']],
+    [false, ['Tests', 'TestBatch1: timed out'], ['Tests', 'TestBatch2: timed out']],
+    [false, ['Tests', '{TestBatch1}'], ['Tests', '{TestBatch2}']],
+    [true, ['Tests', '--- FAIL: TestParse/item1'], ['Tests', '--- FAIL: {TestParse/item1}']],
+    [true, ['Site', 'one/styles.css:9 invalid'], ['Site', 'two/styles.css:42 invalid']],
+    [true, ['Pack', 'a/archive.7z:1 bad'], ['Pack', 'b/archive.7z:2 bad']],
+    [false, ['Pack', 'a/file.css/target1'], ['Pack', 'b/file.css/target2']],
+  ]) {
+    assert.equal(failureClass(workflowPath, ...left) === failureClass(workflowPath, ...right), same,
+      `${left[1]} vs ${right[1]}`);
+  }
+});
+
+test('infrastructure failure classes are recorded without a changed line', async t => {
+  const proxyLine = 'go: google.golang.org/protobuf@v1.36.12: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.12.zip": stream error: stream ID 979; INTERNAL_ERROR; received from peer';
+  const proxySteps = [{ number: 4, name: 'Download modules', log_lines: { first: 2, last: 2 } }];
+  assert.equal(goProxyStreamStep(`setup\n${proxyLine}`, proxySteps), 'Download modules');
+  assert.equal(goProxyStreamStep(`${proxyLine}\nsetup`, proxySteps), undefined, 'lines outside the failed step do not match');
+  const proxyJob = { id: 601, name: 'Docker', failed_steps: proxySteps, log: '' };
+  const buildxJob = { id: 602, name: 'Image', failed_steps: [{ number: 2, name: 'Set up Docker Buildx' }], log: '' };
+  const lint = minutes => ({
+    id: 603, name: 'Lint', started_at: '2026-12-16T00:00:00Z',
+    completed_at: new Date(Date.parse('2026-12-16T00:00:00Z') + minutes * 60000).toISOString(),
+    steps: [{ name: 'Verify configuration and run golangci-lint', conclusion: 'cancelled' }],
+  });
+  assert.deepEqual(classifyInfraFailures([proxyJob, buildxJob], [lint(10)], new Map([[601, 'Download modules']]))
+    .map(match => [match.id, match.jobId]),
+    [['go-module-proxy-stream', 601], ['docker-buildx-setup', 602], ['lint-timeout', 603]]);
+  assert.deepEqual(classifyInfraFailures([proxyJob], [lint(9.5)]), [],
+    'an unmatched proxy job and a superseded Lint cancellation are not infrastructure classes');
+
+  const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-finalize-infra-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const failure = { id: 'docker-buildx-setup', jobId: 602, job: 'Image', step: 'Set up Docker Buildx' };
+  const request = { items: [{ type: 'ci_doctor_effect',
+    proposal: JSON.stringify({ schema: 1, kind: 'waza.ci-doctor-evidence-request', classification: 'verify-evidence' }) }] };
+  const fixture = writeFinalizerFixture(directory,
+    admittedEvidence({ infra_failures: [failure], summary_only: true, evidence_complete: false }), request);
+  let issues = [];
+  let comments = [];
+  const listComments = async () => [];
+  const github = {
+    paginate: async method => method === listComments ? comments
+      : issues.map(issue => ({ title: '[ci-doctor] Infrastructure', labels: [], ...issue })),
+    rest: { issues: { listComments, listForRepo: async () => [] } },
+  };
+  const finalize = async () => {
+    const result = await finalizeEffects(github, automaticContext, null, { ...fixture, workflowSha });
+    return { result, output: readFinalizerOutput(fixture.outputPath) };
+  };
+  const key = 'CI-Doctor-Key: `ci-doctor:v3:infra:docker-buildx-setup`';
+  const first = await finalize();
+  assert.equal(first.result.action, 'issue');
+  assert.equal(first.output[0].title, 'Infrastructure: Docker Buildx setup failure');
+  assert.equal(first.output[0].labels, undefined);
+  assert(first.output[0].body.split('\n').includes(key));
+
+  const otherRun = `- Source: [run 1](x)\n\n${key}`;
+  issues = [{ number: 70, body: otherRun }];
+  const repeat = await finalize();
+  assert.equal(repeat.output[0].type, 'label_prevention');
+  assert.equal(repeat.output[0].item_number, 70);
+  assert.match(repeat.output[0].body, /^## Prevention check\n[\s\S]*registry login[\s\S]*ci-doctor:v3:prevention:infra:docker-buildx-setup`/);
+
+  comments = [{ user: { login: 'github-actions[bot]' }, body: repeat.output[0].body }];
+  issues = [{ number: 70, body: otherRun, labels: [{ name: PREVENTION_LABEL }] }];
+  assert.equal((await finalize()).result.action, 'skip', 'a reconciled recurrence is not repeated');
+  issues = [{ number: 71, body: `- Source: [run 49169003316](x)\n\n${key}` }];
+  assert.equal((await finalize()).result.action, 'skip', 'a replay of the creating run is skipped');
+
+  issues = [{ number: 70, state: 'closed', body: otherRun }];
+  const reopened = await finalize();
+  assert.equal(reopened.result.action, 'issue');
+  assert.deepEqual(reopened.output[0].labels, [PREVENTION_LABEL]);
+  assert.match(reopened.output[0].body, /- Related occurrences: #70\n/);
+
+  fs.writeFileSync(fixture.evidencePath, JSON.stringify(admittedEvidence({ infra_failures: [{ ...failure, id: 'toString' }] })));
+  assert.equal((await finalize()).result.action, 'summary', 'only trusted rule IDs are recorded');
+
+  const writes = [];
+  const executor = { rest: { issues: { create: async request => writes.push(request) } } };
+  const bounded = Array.from({ length: MAX_REGRESSION_ISSUES + 4 }, (_, index) =>
+    ({ type: 'create_issue', repo: repository, title: `Effect ${index}`, body: 'verified' }));
+  await executeApprovedEffects(executor, { approvedItems: bounded }, bounded);
+  assert.equal(writes.length, MAX_REGRESSION_ISSUES + 4, 'every infrastructure rule fits beside a full batch');
+  const overflow = [...bounded, bounded[0]];
+  await assert.rejects(executeApprovedEffects(executor, { approvedItems: overflow }, overflow), /explicit bound/);
+});
+
+test('trusted executor labels only with the fixed prevention label', async () => {
+  const calls = [];
+  const github = {
+    rest: {
+      issues: {
+        addLabels: async request => calls.push(['label', request]),
+        createComment: async request => calls.push(['comment', request]),
+        create: async request => calls.push(['issue', request]),
+      },
+    },
+  };
+  const prevention = { type: 'label_prevention', repo: repository, item_number: 88, body: 'verified' };
+  const labeled = { type: 'create_issue', repo: repository, title: 'Recurring', body: 'verified', labels: [PREVENTION_LABEL] };
+  await executeApprovedEffects(github, { approvedItems: [prevention, labeled] }, [prevention, labeled]);
+  assert.deepEqual(calls.map(([kind, request]) => [kind, request.issue_number, request.labels]), [
+    ['comment', 88, undefined],
+    ['label', 88, [PREVENTION_LABEL]],
+    ['issue', undefined, [PREVENTION_LABEL]],
+  ]);
+  const labelOnly = { type: 'label_prevention', repo: repository, item_number: 88 };
+  await executeApprovedEffects(github, { approvedItems: [labelOnly] }, labelOnly);
+  assert.deepEqual(calls.slice(3).map(([kind]) => kind), ['label']);
+  calls.length = 3;
+  let stale = false;
+  await assert.rejects(() => executeApprovedEffects(github, { approvedItems: [prevention] }, prevention, {
+    beforeWrite: async () => {
+      if (stale) throw new Error('PR head changed');
+      stale = true;
+    },
+  }), /PR head changed/);
+  assert.deepEqual(calls.slice(3).map(([kind]) => kind), ['comment'], 'the label write rechecks the boundary');
+  calls.length = 3;
+  for (const invalid of [
+    { ...labeled, labels: ['go:yes'] },
+    { ...labeled, labels: [PREVENTION_LABEL, 'go:yes'] },
+    { ...prevention, item_number: 0 },
+  ]) {
+    await assert.rejects(() => executeApprovedEffects(github, { approvedItems: [invalid] }, invalid),
+      /labels are invalid|prevention target is invalid/);
+  }
+  assert.equal(calls.length, 3);
+});
+
 test('compiler-emitted custom safe-output path reruns validation before performing one real API effect in the mock', async t => {
   const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-apply-effects-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -1550,7 +1842,7 @@ test('review regressions: diff, flake, fingerprint, infrastructure and admission
   assert.equal(classifyKnownFlakes([{ ...flakeOnlyInSetup,
     failed_steps: [{ ...flakeOnlyInSetup.failed_steps[0], log_lines: { first: 1, last: 4 } }] }], references).length, 1);
   let issueQuery;
-  await listIssueBodies({
+  await listIssues({
     paginate: async (_method, query) => { issueQuery = query; return []; },
     rest: { issues: { listForRepo: async () => [] } },
   });
@@ -2038,9 +2330,9 @@ const evidenceFieldNames = value => {
 
 const PROMPT_NON_EVIDENCE_IDENTIFIERS = new Set([
   '.env', '.items', 'applyEffects', 'ci_doctor_effect', 'github.event_name', 'github.workflow_sha',
-  'issues.create', 'issues.createComment', 'jq', 'main', 'max', 'proposal', 'queue', 'workflow_run',
+  'issues.addLabels', 'issues.create', 'issues.createComment', 'jq', 'main', 'max', 'proposal', 'queue', 'workflow_run',
 ]);
-const PROMPT_NON_EVIDENCE_SPANS = new Set(['Admit and bound source evidence']);
+const PROMPT_NON_EVIDENCE_SPANS = new Set(['Admit and bound source evidence', PREVENTION_LABEL, '## Prevention check']);
 const JQ_LITERALS = new Set(['true', 'false', 'null']);
 const PROMPT_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 const PATH_REFERENCE = /(?<![\w./-])\.?[A-Za-z_]\w*(?:\[\]\??)?(?:\.[A-Za-z_]\w*(?:\[\]\??)?)*(?![\w/-])/g;
@@ -2090,6 +2382,7 @@ test('prompt evidence summary and field names match the evidence schema', async 
           '2026-12-14T10:00:06.1000000Z --- FAIL: TestBeforePublicationSerializesConcurrentCreatorMutations/dispatch',
           '2026-12-14T10:00:06.2000000Z FAIL github.com/microsoft/waza/internal/executioncheckpoint',
           '2026-12-14T10:00:06.3000000Z creator Distinct contender never reached the blocked mutation gate',
+          '2026-12-14T10:00:06.4000000Z proxy.golang.org/x: stream error: stream ID 3; INTERNAL_ERROR',
         ].join('\n')) }),
       },
       issues: {

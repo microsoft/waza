@@ -26,6 +26,7 @@ const EVIDENCE_SUMMARY_JQ = `{
     failed_steps: [.failed_steps[]? | {number, name, log_lines}]}],
   known_flakes: [.known_flakes[]? | {id, jobId, test, os}],
   known_flakes_complete, unresolved_known_flake_rules,
+  infra_failures: [.infra_failures[]? | {id, jobId, job, step}],
   diff_evidence_complete,
   diff_files: [.diff_files[]? | {path, status, added_lines}]
 }
@@ -43,6 +44,42 @@ const MAX_PROPOSALS = 8;
 const MAX_DEDUP_ITEMS = 2000;
 const MAX_REGRESSION_ISSUES = 8;
 const EVIDENCE_SCHEMA = 3;
+const PREVENTION_LABEL = 'ci:prevention-check';
+// Trusted suggestions for failure classes that already have a deterministic check.
+// A matching family also defines the failure class, so drift in any function or
+// shard of that family is one recurring class.
+const PREVENTION_HINTS = Object.freeze([
+  Object.freeze({
+    id: 'complexity-baseline',
+    pattern: /complexity (?:baseline|\S+: recorded \d+, measured \d+)|new over-threshold function/,
+    check: 'go run ./.github/scripts/complexity check (the first Lint step)',
+  }),
+  Object.freeze({
+    id: 'go-module-proxy',
+    pattern: /proxy\.golang\.org.*(?:stream error|INTERNAL_ERROR)/,
+    check: 'bounded retry around go mod download in CI and the Dockerfile',
+  }),
+]);
+// Infrastructure classes have no changed line; trusted code fingerprints them by rule ID.
+const INFRA_RULES = Object.freeze({
+  'go-module-proxy-stream': Object.freeze({
+    name: 'Go module proxy stream error',
+    check: 'bounded retry around go mod download in CI and the Dockerfile (#1385)',
+  }),
+  'docker-buildx-setup': Object.freeze({
+    name: 'Docker Buildx setup failure',
+    check: 'bounded retry or pinned setup for Docker Buildx and registry login, covered by a workflow contract test',
+  }),
+  'lint-timeout': Object.freeze({
+    name: 'Lint job timeout',
+    check: 'keep Lint within its job timeout and assert the budget in a workflow contract test',
+  }),
+});
+const GO_PROXY_STREAM_ERROR = /proxy\.golang\.org\S*: stream error: stream ID \d+; INTERNAL_ERROR/;
+const BUILDX_SETUP_STEP = 'Set up Docker Buildx';
+const LINT_TIMEOUT_MINUTES = 10;
+// One known-flake or race comment, the regression issues and one effect per infrastructure rule.
+const MAX_EFFECT_ITEMS = MAX_REGRESSION_ISSUES + 1 + Object.keys(INFRA_RULES).length;
 
 const SOURCE_ROUTES = Object.freeze({
   '.github/workflows/go-ci.yml': {
@@ -364,6 +401,39 @@ function failedStepLog(job) {
   }).join('\n');
 }
 
+// Matches at most one job per infrastructure rule from failed-job logs and
+// cancelled-job metadata. A cancelled Lint job whose lint step was cancelled
+// at its job timeout, inside a failed run, is a timeout rather than a superseded run.
+function classifyInfraFailures(failedJobs, cancelledJobs = [], proxyStepsByJob = new Map()) {
+  const matches = new Map();
+  const add = (id, job, step) => {
+    if (!matches.has(id)) matches.set(id, { id, jobId: job.id, job: redactLine(job.name), step: redactLine(step) });
+  };
+  for (const job of failedJobs) {
+    const steps = job.failed_steps ?? [];
+    const buildx = steps.find(step => step.name === BUILDX_SETUP_STEP);
+    if (buildx) add('docker-buildx-setup', job, buildx.name);
+    if (proxyStepsByJob.has(job.id)) add('go-module-proxy-stream', job, proxyStepsByJob.get(job.id));
+  }
+  for (const job of cancelledJobs) {
+    const minutes = (Date.parse(job.completed_at) - Date.parse(job.started_at)) / 60000;
+    const lintStep = (job.steps ?? []).find(step => step.conclusion === 'cancelled' && /golangci-lint/.test(step.name));
+    if (/^Lint\b/.test(String(job.name)) && lintStep && minutes >= LINT_TIMEOUT_MINUTES - 0.25) {
+      add('lint-timeout', job, lintStep.name);
+    }
+  }
+  return [...matches.values()];
+}
+
+// Reads the raw failed-step lines because URL redaction removes the proxy host;
+// only the step name leaves this function, so retained evidence stays redacted.
+function goProxyStreamStep(rawLog, failedSteps) {
+  const lines = String(rawLog ?? '').replace(/\r/g, '').split('\n');
+  return (failedSteps ?? []).find(step => validLogLineRange(step?.log_lines) &&
+    lines.slice(step.log_lines.first - 1, step.log_lines.last)
+      .some(line => GO_PROXY_STREAM_ERROR.test(line.slice(0, MAX_LOG_LINE_CHARS))))?.name;
+}
+
 function scopedFailedStepLogs(job) {
   const steps = job?.failed_steps ?? [];
   if (!steps.every(step => validLogLineRange(step?.log_lines))) return [];
@@ -501,6 +571,26 @@ function marker(runId, attempt, headSha, fingerprintValue) {
 
 function fingerprint(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 20);
+}
+
+// The class is derived from the trusted diagnostic log line, not the model's
+// substring. Known families group by family; otherwise digits are masked and
+// source paths reduced to their file name, while Go test identifiers are kept.
+function failureClass(workflowPath, stepName, diagnostic) {
+  const family = PREVENTION_HINTS.find(entry => entry.pattern.test(diagnostic));
+  if (family) return fingerprint(JSON.stringify({ workflow: workflowPath, family: family.id }));
+  const goTest = /^(?:Test|Benchmark|Fuzz|Example)\w*(?:\/\S*)?$/;
+  const sourcePath = /[\\/][^\\/]*\.\w+(?::\d+)*[^\w\\/]*$/;
+  const mask = value => String(value).split(/(\s+)/).map(token => {
+    const identifier = token.replace(/^\W+|[^\w/]+$/g, '');
+    if (goTest.test(identifier)) return identifier;
+    return (sourcePath.test(token) ? token.replace(/^.*[\\/]/, '') : token).replace(/\d+/g, 'N');
+  }).join('');
+  return fingerprint(JSON.stringify({ workflow: workflowPath, step: mask(stepName), failure: mask(diagnostic) }));
+}
+
+function classMarker(value) {
+  return `CI-Doctor-Class: \`ci-doctor:v3:class:${value}\``;
 }
 
 function publicationDecision({
@@ -1061,6 +1151,7 @@ async function prepareEvidence(
       failed_job_count: 0,
       failed_job_limit: MAX_FAILED_JOBS,
       known_flakes: [],
+      infra_failures: [],
       summary_only: true,
       evidence_complete: false,
       known_flake_reference_unavailable: null,
@@ -1113,6 +1204,7 @@ async function prepareEvidence(
         })),
       }));
 
+    const proxyStepsByJob = new Map();
     for (const job of failed) {
       const logResponse = await github.rest.actions.downloadJobLogsForWorkflowRun({
         owner: 'microsoft',
@@ -1127,6 +1219,10 @@ async function prepareEvidence(
         delete step.completed_at;
       }
       delete job.step_windows;
+      const proxyStep = extraction.source_bytes <= MAX_LOG_DOWNLOAD_BYTES
+        ? goProxyStreamStep(rawLog, job.failed_steps)
+        : undefined;
+      if (proxyStep) proxyStepsByJob.set(job.id, proxyStep);
       job.log = extraction.log;
       job.log_evidence_complete = extraction.complete;
       job.log_source_bytes = extraction.source_bytes;
@@ -1181,6 +1277,7 @@ async function prepareEvidence(
       known_flake_reference_evidence: verifiedReferences,
       known_flakes_complete: knownFlakeCoverage,
       unresolved_known_flake_rules: unresolvedKnownFlakes,
+      infra_failures: classifyInfraFailures(failed, cancelled, proxyStepsByJob),
       diff_files: diff.files,
       diff_evidence_complete: diff.complete,
       diff_files_omitted: diff.omitted,
@@ -1217,6 +1314,7 @@ async function prepareEvidence(
       failed_job_limit: MAX_FAILED_JOBS,
       cancelled_job_count: 0,
       known_flakes: [],
+      infra_failures: [],
       summary_only: true,
       evidence_complete: false,
       dedup: { required: true, state: 'unavailable' },
@@ -1287,7 +1385,7 @@ async function listComments(github, itemNumber) {
   return comments;
 }
 
-async function listIssueBodies(github) {
+async function listIssues(github) {
   const issues = await paginateBounded(github, github.rest.issues.listForRepo, {
     owner: 'microsoft',
     repo: 'waza',
@@ -1298,7 +1396,12 @@ async function listIssueBodies(github) {
   requireCondition(issues.length <= MAX_DEDUP_ITEMS,
     'issue dedup inventory exceeds the explicit bound');
   return issues.filter(item => !item.pull_request && item.title?.startsWith('[ci-doctor] '))
-    .map(item => String(item.body ?? ''));
+    .map(item => ({
+      number: Number(item.number),
+      body: String(item.body ?? ''),
+      labels: (item.labels ?? []).map(label => typeof label === 'string' ? label : label?.name),
+      open: item.state !== 'closed',
+    }));
 }
 
 async function verifyPullRequestHeadAtWriteBoundary(github, evidence) {
@@ -1456,7 +1559,18 @@ function validateRegressionCandidate(evidence, candidate) {
     changed_line: fingerprint(changedLine.text.trim()),
     occurrence,
   }));
-  return { candidate, job, step, link, failureKey, fingerprint: fingerprintValue };
+  const diagnostic = keyLines[0].replace(/^\[\d+\] /, '')
+    .replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z\s+/, '').trim().slice(0, 500);
+  return {
+    candidate,
+    job,
+    step,
+    link,
+    failureKey,
+    diagnostic,
+    fingerprint: fingerprintValue,
+    failureClass: failureClass(evidence.route.path, step.name, diagnostic),
+  };
 }
 
 function singleLine(value, maximumLength) {
@@ -1478,13 +1592,73 @@ function titleText(value, maximumLength = 120) {
   return singleLine(value, maximumLength).replace(/[@#<>[\]`]/g, '') || 'unnamed';
 }
 
-function regressionBody(evidence, validated) {
+function preventionSection(validated, occurrences, relatedIssues) {
+  return preventionLines(PREVENTION_HINTS.find(entry => entry.pattern.test(validated.diagnostic))?.check,
+    occurrences, relatedIssues);
+}
+
+function preventionLines(check, occurrences, relatedIssues) {
+  return [
+    '## Prevention check',
+    '',
+    `This failure class has recurred (${occurrences} CI Doctor occurrences). The fix PR must add or name ` +
+      'the deterministic lint, test or CI check that fails on this class, and link it here before this issue closes.',
+    '',
+    `- Related occurrences: ${relatedIssues.length ? relatedIssues.map(number => `#${number}`).join(', ') : '(this issue)'}`,
+    `- Required check: ${check ? codeSpan(check) : '(name the lint, test or check that prevents recurrence)'}`,
+  ];
+}
+
+function infraKey(id) {
+  return `CI-Doctor-Key: \`ci-doctor:v3:infra:${id}\``;
+}
+
+function infraIssueBody(evidence, failure, occurrences, relatedIssues) {
+  const source = evidence.source;
+  return [
+    '## Recurring infrastructure failure class',
+    '',
+    `- Class: ${codeSpan(INFRA_RULES[failure.id].name)}`,
+    `- Source: [run ${source.runId}](${source.runUrl}), attempt ${source.attempt}`,
+    `- Workflow: ${codeSpan(evidence.route.path)} via ${codeSpan(source.event)} on ${codeSpan(source.branch)}`,
+    `- Job/step: ${codeSpan(failure.job)} / ${codeSpan(failure.step)}`,
+    '',
+    'Detected by a trusted rule from job metadata and logs; no changed line is required.',
+    ...(occurrences > 1
+      ? ['', ...preventionLines(INFRA_RULES[failure.id].check, occurrences, relatedIssues)]
+      : []),
+    '',
+    infraKey(failure.id),
+  ].join('\n');
+}
+
+function infraPreventionComment(evidence, failure, occurrences, relatedIssues) {
+  const source = evidence.source;
+  return [
+    ...preventionLines(INFRA_RULES[failure.id].check, occurrences, relatedIssues),
+    '',
+    `Recurred in [run ${source.runId}](${source.runUrl}), attempt ${source.attempt}, head \`${source.headSha}\`.`,
+    '',
+    `CI-Doctor-Key: \`ci-doctor:v3:prevention:infra:${failure.id}\``,
+  ].join('\n');
+}
+
+function hasPreventionComment(comments, preventionMarker) {
+  return comments.some(comment => comment.user?.login === CI_DOCTOR_ISSUE_CREATOR &&
+    /^## Prevention check\r?\n/.test(String(comment.body ?? '')) &&
+    String(comment.body ?? '').split(/\r?\n/).some(line => line === preventionMarker));
+}
+
+function regressionBody(evidence, validated, priorIssues = []) {
   const source = evidence.source;
   const { job, step, link, failureKey, fingerprint: fingerprintValue } = validated;
   const diffUrl = `https://github.com/${REPOSITORY}/blob/${source.headSha}/${
     link.path.split('/').map(encodePathSegment).join('/')
   }#L${link.line}`;
   const runMarker = marker(source.runId, source.attempt, source.headSha, fingerprintValue);
+  const prevention = priorIssues.length > 0
+    ? ['', ...preventionSection(validated, priorIssues.length + 1, priorIssues)]
+    : [];
   return {
     marker: runMarker,
     title: `${titleText(evidence.route.name)}: ${titleText(step.name)} regression`,
@@ -1499,12 +1673,26 @@ function regressionBody(evidence, validated) {
       `- Diff: [${codeSpan(`${link.path}#L${link.line}`)}](${diffUrl})`,
       '',
       'The failed step and exact changed line were independently rebound at the trusted output boundary.',
+      ...prevention,
       '',
       `Fingerprint: \`${fingerprintValue}\``,
+      '',
+      classMarker(validated.failureClass),
       '',
       runMarker,
     ].join('\n'),
   };
+}
+
+function preventionCommentBody(evidence, validated, occurrences, relatedIssues) {
+  const source = evidence.source;
+  return [
+    ...preventionSection(validated, occurrences, relatedIssues),
+    '',
+    `Recurred in [run ${source.runId}](${source.runUrl}), attempt ${source.attempt}, head \`${source.headSha}\`.`,
+    '',
+    `CI-Doctor-Key: \`ci-doctor:v3:prevention:${validated.fingerprint}\``,
+  ].join('\n');
 }
 
 function knownFlakeBody(evidence, matches) {
@@ -1588,7 +1776,7 @@ async function finalizeEffects(
     const approvedItems = [];
     let deduplicated = false;
     if (!hasVerifiedRaceNote(evidence.association) && evidence.source.event === 'pull_request' &&
-        (evidence.known_flakes.length > 0 || candidates.length > 0)) {
+        (evidence.known_flakes.length > 0 || candidates.length > 0 || (evidence.infra_failures ?? []).length > 0)) {
       await verifyPullRequestHeadAtWriteBoundary(github, evidence);
     }
     if (hasVerifiedRaceNote(evidence.association)) {
@@ -1618,11 +1806,15 @@ async function finalizeEffects(
         approvedItems,
       });
     }
-    if (!evidence.admitted || !evidence.association?.publishable ||
-        evidence.evidence_complete === false || evidence.summary_only) {
+    if (!evidence.admitted || !evidence.association?.publishable) {
       return summarize({ action: 'summary', reason: 'deterministic source evidence is not publishable' });
     }
-    if (evidence.known_flakes.length > 0) {
+    // Trusted infrastructure rules need no failed-step completeness; everything else does.
+    const infraOnly = evidence.evidence_complete === false || evidence.summary_only === true;
+    if (infraOnly && (evidence.infra_failures ?? []).length === 0) {
+      return summarize({ action: 'summary', reason: 'deterministic source evidence is not publishable' });
+    }
+    if (!infraOnly && evidence.known_flakes.length > 0) {
       const derivedMatches = classifyKnownFlakesFromReferences(
         evidence.failed_jobs,
         evidence.known_flake_reference_evidence ?? {},
@@ -1654,8 +1846,11 @@ async function finalizeEffects(
         deduplicated = true;
       }
     }
-    if (candidates.length > 0) {
-      const existingBodies = await listIssueBodies(github);
+    if (!infraOnly && candidates.length > 0) {
+      const issues = await listIssues(github);
+      // Closed issues are recurrence evidence, not deduplication targets: a fixed failure that returns gets a new issue.
+      const existingBodies = issues.filter(issue => issue.open).map(issue => issue.body);
+      const sourceRun = `[run ${evidence.source.runId}](`;
       const seenFingerprints = new Set();
       for (const candidate of candidates) {
         const validated = validateRegressionCandidate(evidence, candidate);
@@ -1664,7 +1859,16 @@ async function finalizeEffects(
         if (seenFingerprints.size > MAX_REGRESSION_ISSUES) {
           throw new Error(`CI Doctor admission rejected: more than ${MAX_REGRESSION_ISSUES} regressions`);
         }
-        const report = regressionBody(evidence, validated);
+        const runMarker = marker(evidence.source.runId, evidence.source.attempt,
+          evidence.source.headSha, validated.fingerprint);
+        if (issues.some(issue => issue.body.includes(sourceRun) && issue.body.includes(runMarker))) {
+          deduplicated = true;
+          continue;
+        }
+        // Earlier issues from other source runs with the same class or exact fingerprint are recurrences.
+        const prior = issues.filter(issue => !issue.body.includes(sourceRun) &&
+          (issue.body.includes(classMarker(validated.failureClass)) || issue.body.includes(runMarker)));
+        const report = regressionBody(evidence, validated, prior.map(issue => issue.number));
         const decision = publicationDecision({
           admission: evidence,
           failedJobs: evidence.failed_jobs,
@@ -1673,19 +1877,77 @@ async function finalizeEffects(
           dedupVerified: true,
           existingBodies,
         });
+        const exact = prior.find(issue => issue.open && issue.body.includes(runMarker));
         if (decision.action === 'issue') {
           approvedItems.push({
             type: 'create_issue',
             repo: REPOSITORY,
             title: report.title,
             body: withWorkflowAttribution(report.body, context),
+            ...(prior.length > 0 ? { labels: [PREVENTION_LABEL] } : {}),
           });
           existingBodies.push(report.body);
+        } else if (decision.action === 'skip' && exact) {
+          const preventionMarker = `CI-Doctor-Key: \`ci-doctor:v3:prevention:${validated.fingerprint}\``;
+          const commented = hasPreventionComment(await listComments(github, exact.number), preventionMarker);
+          const labeled = exact.labels.includes(PREVENTION_LABEL);
+          if (commented && labeled) {
+            deduplicated = true;
+            continue;
+          }
+          const related = prior.filter(issue => issue !== exact).map(issue => issue.number);
+          approvedItems.push({
+            type: 'label_prevention',
+            repo: REPOSITORY,
+            item_number: exact.number,
+            ...(commented ? {} : {
+              body: withWorkflowAttribution(preventionCommentBody(evidence, validated, prior.length + 1, related), context),
+            }),
+          });
         } else if (decision.action !== 'skip') {
           return summarize({ action: decision.action, reason: decision.reason });
         } else {
           deduplicated = true;
         }
+      }
+    }
+    const infraFailures = evidence.infra_failures ?? [];
+    if (infraFailures.length > 0) {
+      const issues = await listIssues(github);
+      const sourceRun = `[run ${evidence.source.runId}](`;
+      for (const failure of infraFailures) {
+        requireCondition(Object.hasOwn(INFRA_RULES, failure.id), 'infrastructure rule is not trusted');
+        const matching = issues.filter(issue => issue.body.split(/\r?\n/).includes(infraKey(failure.id)));
+        if (matching.some(issue => issue.body.includes(sourceRun))) {
+          deduplicated = true;
+          continue;
+        }
+        const open = matching.find(issue => issue.open);
+        const related = matching.filter(issue => issue !== open).map(issue => issue.number);
+        if (!open) {
+          approvedItems.push({
+            type: 'create_issue',
+            repo: REPOSITORY,
+            title: `Infrastructure: ${INFRA_RULES[failure.id].name}`,
+            body: withWorkflowAttribution(infraIssueBody(evidence, failure, matching.length + 1, related), context),
+            ...(matching.length > 0 ? { labels: [PREVENTION_LABEL] } : {}),
+          });
+          continue;
+        }
+        const commented = hasPreventionComment(await listComments(github, open.number),
+          `CI-Doctor-Key: \`ci-doctor:v3:prevention:infra:${failure.id}\``);
+        if (commented && open.labels.includes(PREVENTION_LABEL)) {
+          deduplicated = true;
+          continue;
+        }
+        approvedItems.push({
+          type: 'label_prevention',
+          repo: REPOSITORY,
+          item_number: open.number,
+          ...(commented ? {} : {
+            body: withWorkflowAttribution(infraPreventionComment(evidence, failure, matching.length + 1, related), context),
+          }),
+        });
       }
     }
     if (approvedItems.length === 0) {
@@ -1699,7 +1961,7 @@ async function finalizeEffects(
     writeAgentOutput(approvedItems, outputPath);
     return summarize({
       action: approvedItems.length === 1
-        ? approvedItems[0].type === 'add_comment' ? 'comment' : 'issue'
+        ? { add_comment: 'comment', create_issue: 'issue' }[approvedItems[0].type] ?? 'effects'
         : 'effects',
       reason: 'trusted effects approved after independent source and dedup validation',
       approvedItems,
@@ -1718,7 +1980,7 @@ async function executeApprovedEffects(github, decision, suppliedItems, { beforeW
       decision.approvedItems.length === items.length &&
       JSON.stringify(decision.approvedItems) === JSON.stringify(items),
   'effect items differ from the trusted approval decision');
-  requireCondition(items.length >= 1 && items.length <= MAX_REGRESSION_ISSUES + 1,
+  requireCondition(items.length >= 1 && items.length <= MAX_EFFECT_ITEMS,
     'trusted output item count exceeds the explicit bound');
   for (const item of items) {
     requireCondition(item?.repo === REPOSITORY, 'trusted output repository is invalid');
@@ -1738,13 +2000,39 @@ async function executeApprovedEffects(github, decision, suppliedItems, { beforeW
       });
       continue;
     }
+    if (item.type === 'label_prevention') {
+      requireCondition(Number.isSafeInteger(Number(item.item_number)) && Number(item.item_number) > 0,
+        'trusted prevention target is invalid');
+      await beforeWrite(item);
+      // Comment before labeling: the label alone never proves the section was published.
+      if (item.body !== undefined) {
+        await github.rest.issues.createComment({
+          owner: 'microsoft',
+          repo: 'waza',
+          issue_number: Number(item.item_number),
+          body: item.body,
+        });
+        await beforeWrite(item);
+      }
+      await github.rest.issues.addLabels({
+        owner: 'microsoft',
+        repo: 'waza',
+        issue_number: Number(item.item_number),
+        labels: [PREVENTION_LABEL],
+      });
+      continue;
+    }
     requireCondition(item.type === 'create_issue', 'trusted output effect type is invalid');
+    requireCondition(item.labels === undefined ||
+        JSON.stringify(item.labels) === JSON.stringify([PREVENTION_LABEL]),
+    'trusted issue labels are invalid');
     await beforeWrite(item);
     await github.rest.issues.create({
       owner: 'microsoft',
       repo: 'waza',
       title: `[ci-doctor] ${item.title}`,
       body: item.body,
+      ...(item.labels ? { labels: [PREVENTION_LABEL] } : {}),
     });
   }
   return decision;
@@ -1777,7 +2065,7 @@ async function applyEffects(
   if (!['comment', 'issue', 'effects'].includes(decision.action)) return decision;
   const { items } = readJsonFile(approvedOutputPath);
   requireCondition(Array.isArray(items) &&
-      items.length >= 1 && items.length <= MAX_REGRESSION_ISSUES + 1,
+      items.length >= 1 && items.length <= MAX_EFFECT_ITEMS,
   'trusted output validation produced an invalid item count');
   const evidence = readJsonFile(evidencePath);
   const beforeWrite = evidence.source?.event !== 'pull_request'
@@ -1801,14 +2089,18 @@ module.exports = {
   MAX_REGRESSION_ISSUES,
   KNOWN_FLAKE_ISSUE,
   KNOWN_FLAKE_RULES,
+  PREVENTION_LABEL,
   REPOSITORY,
   SOURCE_ROUTES,
   SUMMARY_ONLY_MARKERS,
   admitSourceRun,
   applyEffects,
+  classifyInfraFailures,
+  goProxyStreamStep,
   classifyKnownFlakes,
   classifyKnownFlakesFromReferences,
   extractLogEvidence,
+  failureClass,
   executeApprovedEffects,
   finalizeEffects,
   fingerprint,
@@ -1827,7 +2119,7 @@ module.exports = {
   runnerOS,
   selectEvidenceLines,
   stepLogLineRange,
-  listIssueBodies,
+  listIssues,
   sourceId,
   validateRegressionCandidate,
   verifiedCurrentHeadRaceAssociation,
