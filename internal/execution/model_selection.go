@@ -79,6 +79,9 @@ func (e *CopilotEngine) annotateModelSendFailure(ctx context.Context, err error,
 		op.recordModelFailure(err, eventMessage, requested, sessionModel, e.provider.enabled())
 		return err
 	}
+	if errors.Is(context.Cause(ctx), errEngineShuttingDown) {
+		return fmt.Errorf("trial canceled by engine shutdown: %w", err)
+	}
 	return addModelUnavailableHint(err, eventMessage, requested, sessionModel, e.provider.enabled())
 }
 

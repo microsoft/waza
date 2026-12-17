@@ -147,6 +147,9 @@ func TestShutdownSharedClientBoundsRetiredClientCleanup(t *testing.T) {
 
 	retired := SharedClient(SharedClientOptions{})
 	retireSharedClient(retired)
+	// Earlier tests may leave the process-wide command-mock runtime behind; its
+	// removal is not part of the client bound measured here.
+	require.NoError(t, commandmock.CloseRuntime())
 	start := time.Now()
 	err := ShutdownSharedClient(context.Background())
 

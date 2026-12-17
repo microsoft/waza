@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/microsoft/waza/internal/models"
 )
@@ -198,6 +199,8 @@ func runGit(ctx context.Context, repoDir string, args ...string) (string, error)
 // cleanupAll runs Cleanup on each resource, logging (but not returning)
 // per-resource errors. Used to roll back partial setups.
 func cleanupAll(ctx context.Context, resources []GitResource) {
+	ctx, cancel := cleanupContext(ctx, 30*time.Second) // roll back even after cancellation
+	defer cancel()
 	for _, r := range resources {
 		if err := r.Cleanup(ctx); err != nil {
 			slog.Warn("failed to cleanup partial git resource", "error", err)
