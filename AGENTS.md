@@ -396,9 +396,13 @@ reviews. Fixing the instance alone is not done.
 - Name the check in the fix PR and link it from the failure's issue. For
   infrastructure or flaky failures, the check can be a bounded retry or
   diagnostic guard, provided a test proves it is wired in.
-- CI Doctor labels recurring failure classes `ci:prevention-check` and adds a
-  required `Prevention check` section; do not close such an issue until that
-  section names a merged check.
+- For recurring regressions it admits (failures tied to a changed line), CI
+  Doctor applies `ci:prevention-check` and adds a required `Prevention check`
+  section; do not close such an issue until that section names a merged check.
+  Failures without a changed line, such as module-proxy stream errors, never
+  get that label; add their check directly, as
+  [#1385](https://github.com/microsoft/waza/issues/1385) does with a bounded
+  module-download retry.
 - Record mechanized review findings in
   [Review findings mechanized](docs/CI-CD-GUIDE.md#review-findings-mechanized).
 
