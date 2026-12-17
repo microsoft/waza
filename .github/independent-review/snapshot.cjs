@@ -3,7 +3,7 @@ const { execFileSync } = require('node:child_process');
 const { appendFileSync, readFileSync } = require('node:fs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { candidates, modelFamily, validateSource } = require('./verdict-v1.cjs');
-const attestationPrefix = 'waza-review-author-v1 ';
+const attestationPrefix = /^waza-review-author-v1 /i; // Matches the workflow trigger's case-insensitive startsWith.
 const attestationPattern = /^waza-review-author-v1 ([a-f0-9]{40}) ([a-z0-9.-]+)$/;
 const readyEvents = new Set(['opened', 'reopened', 'ready_for_review', 'synchronize']);
 const diffOptions = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
@@ -103,7 +103,7 @@ async function authorProof({ pr, head, commentId }, get = api) {
   let forged = false;
   // Any non-writer or malformed attestation fails; a writer's attestation for an earlier head is skipped.
   for (const comment of pages.flat()) {
-    if (typeof comment?.body !== 'string' || !comment.body.startsWith(attestationPrefix)) continue;
+    if (typeof comment?.body !== 'string' || !attestationPrefix.test(comment.body)) continue;
     const [, claimed, model] = attestationPattern.exec(comment.body) ?? [];
     const wellFormed = claimed && modelFamily(model) && Number.isSafeInteger(comment.id) && comment.id > 0;
     if (!await writer(comment.user, get)) forged = true;
@@ -124,20 +124,19 @@ async function authorProof({ pr, head, commentId }, get = api) {
 async function reviewInput(event, env, get, git, wait = delay) {
   const commentId = env.GITHUB_EVENT_NAME === 'issue_comment' ? event.comment.id : undefined;
   const prove = pull => authorProof({ ...pull, commentId }, get);
-  let authors, awaiting;
+  let awaiting;
   const source = await sourceFromEvent(event, env, get, wait, async pull => {
-    authors = [await prove(pull)];
-    if (!authors[0] || !candidates(authors).length) awaiting = { ...pull, routed: authors[0]?.model };
+    const proof = await prove(pull);
+    if (!proof || !candidates([proof]).length) awaiting = { ...pull, routed: proof?.model };
     return !awaiting;
   });
   if (!source) return { awaiting };
   git('fetch', '--no-tags', source.event === 'pull_request' ? '--depth=2' : '--depth=101', 'origin', source.target);
-  if (source.event === 'merge_group') {
-    const pulls = await reviewedPulls(source, git, get);
-    authors = await Promise.all(pulls.map(prove));
-    const missing = pulls.find((_, index) => !authors[index]);
-    if (missing) throw new Error(`Queued PR ${missing.pr} needs one authorized author attestation for its head`);
-  }
+  const pulls = await reviewedPulls(source, git, get);
+  // Proving again once the test merge is ready catches attestations that changed while it was polled.
+  const authors = await Promise.all(pulls.map(prove));
+  const missing = pulls.find((_, index) => !authors[index]);
+  if (missing) throw new Error(`PR ${missing.pr} needs one authorized author attestation for its head`);
   return { source, authors, diff: captureSnapshot(source, git) };
 }
 async function main(env = process.env, get = api, git = localGit(process.cwd()), wait = delay) {

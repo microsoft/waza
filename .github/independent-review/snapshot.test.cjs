@@ -37,6 +37,9 @@ test('captures immutable test-merge and queue diffs without checking out the rev
   const input = await reviewInput(event, env, attested, fetching);
   assert.deepEqual([input.source, input.authors, fetches.length], [source, [{ pr: 42, head, model: 'human', attestation: 11 }], 1]);
   assert.ok(input.diff.includes(`+${text}\n`));
+  let commentReads = 0;
+  const racing = url => url.includes('/comments') && commentReads++ ? [[attestation, { ...attestation, id: 12 }]] : attested(url);
+  await assert.rejects(reviewInput(event, env, racing, fetching), /conflicting/);
   const pending = { ...live, mergeable: null, merge_commit_sha: base };
   let waited = 0;
   assert.deepEqual(await sourceFromEvent(event, env, () => waited ? live : pending, () => { waited++; }), source);
@@ -73,7 +76,7 @@ test('captures immutable test-merge and queue diffs without checking out the rev
   const queued = { action: 'checks_requested', merge_group: { head_sha: head, base_sha: base, base_ref: 'refs/heads/main', head_ref: queueRef } };
   const queueEnv = { ...env, GITHUB_EVENT_NAME: 'merge_group', GITHUB_SHA: head, GITHUB_REF: queueRef };
   attestation.body = `waza-review-author-v1 ${base} human`;
-  await assert.rejects(reviewInput(queued, queueEnv, attested, fetching), /Queued PR 42 needs one authorized author attestation/);
+  await assert.rejects(reviewInput(queued, queueEnv, attested, fetching), /PR 42 needs one authorized author attestation/);
   entries.nodes.push(entry);
   await assert.rejects(reviewedPulls(group, git, get), /not bound/);
   assert.throws(() => captureSnapshot({ ...group, base: target }, git));
@@ -94,7 +97,7 @@ test('author evidence requires a live writer and this exact head', async () => {
   assert.deepEqual(await authorProof({ ...pull, commentId: 11 }, get('write')), { ...pull, model: 'human', attestation: 11 });
   await assert.rejects(authorProof({ ...pull, commentId: 12 }, get('write')), /not the verified author attestation/);
   await assert.rejects(authorProof(pull, get('read')), /from a non-writer/);
-  for (const comments of [[forged], [forged, comment], [comment, forged]])
+  for (const comments of [[forged], [forged, comment], [comment, forged], [{ ...forged, body: forged.body.toUpperCase() }]])
     await assert.rejects(authorProof(pull, get('write', comments)), /from a non-writer/);
   assert.equal(await authorProof(pull, get('write', [])), null);
   const next = { ...pull, head: 'b'.repeat(40) };
@@ -102,7 +105,7 @@ test('author evidence requires a live writer and this exact head', async () => {
   await assert.rejects(authorProof(next, get('write', [comment, forged])), /from a non-writer/);
   await assert.rejects(authorProof({ ...next, commentId: 11 }, get('write')), /not the verified author attestation/);
   await assert.rejects(authorProof(pull, get('write', [comment, { ...comment, id: 12 }])), /conflicting/);
-  for (const body of [comment.body.replace('human', 'auto'), `waza-review-author-v1 ${head}`, `${comment.body}\n`])
+  for (const body of [comment.body.replace('human', 'auto'), `waza-review-author-v1 ${head}`, `${comment.body}\n`, comment.body.toUpperCase()])
     for (const subject of [pull, next]) await assert.rejects(authorProof(subject, get('write', [{ ...comment, body }])), /malformed/);
   for (const model of ['hydrafusion', 'hydrafusion-max']) {
     const fusion = { ...comment, body: comment.body.replace('human', model) };
