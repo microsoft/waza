@@ -2348,7 +2348,7 @@ func validateReleaseWindowsDashboardSteps(steps map[string]releaseStep) error {
 		dashboardBuild.WorkingDirectory != "web" || dashboardBuild.Run != "npm ci && npm run build" ||
 		dashboardAdmission.If != "" || dashboardAdmission.ContinueOnError || dashboardAdmission.WorkingDirectory != "" ||
 		dashboardAdmission.Run != releaseDashboardCheck ||
-		steps["Download Dependencies"].Run != "go mod download" ||
+		steps["Download Dependencies"].Run != goModDownloadCommand ||
 		steps["Execute complete Windows tests"].Run != "bash .github/scripts/ci_go_test_capture.sh all coverage.txt\ngo test -v -race -count=1 -timeout=5m ./.github/scripts/release-dashboard-check\n" {
 		return fmt.Errorf("release Windows branch must build and admit genuine dashboard assets before complete guarded tests")
 	}
@@ -2482,7 +2482,7 @@ func validateReleaseDashboard(job releaseJob) error {
 	if steps["Require clean packaged source"].Run != "bash .github/scripts/release_source_check.sh" {
 		return fmt.Errorf("release builds must admit clean committed dashboard and source metadata")
 	}
-	if steps["Download dashboard checker dependency"].Run != "go mod download golang.org/x/net golang.org/x/sys" {
+	if steps["Download dashboard checker dependency"].Run != goModDownloadCommand+" golang.org/x/net golang.org/x/sys" {
 		return fmt.Errorf("dashboard checker dependency setup must precede offline host execution")
 	}
 	return nil

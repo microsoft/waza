@@ -34,6 +34,9 @@ func TestDockerRunnerBuildInputs(t *testing.T) {
 	if !strings.Contains(dockerfile, "AS native-reference") || !strings.Contains(dockerfile, "AS native-bundle-test") {
 		t.Fatal("runner Dockerfile must distinguish the native reference from its test-only harness")
 	}
+	if !strings.Contains(dockerfile, "COPY .github/scripts/go_mod_download.sh .github/scripts/\nRUN "+goModDownloadCommand+"\n") {
+		t.Fatal("runner Dockerfile must copy and use the shared Go module download helper")
+	}
 	if err := checkNativeFreeGoCommands(dockerfile); err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +50,9 @@ func TestDockerRunnerBuildInputs(t *testing.T) {
 		}
 	})
 	ignore := read(".dockerignore")
+	if !strings.Contains(ignore, "\n!.github/scripts/go_mod_download.sh\n") {
+		t.Fatal("Docker context must admit the Go module download helper")
+	}
 	admission := "!examples/\nexamples/*\n!examples/runner/\nexamples/runner/*\n!examples/runner/unit.json\n!examples/runner/copilot-unit.json\n"
 	if !strings.Contains(ignore, admission) {
 		t.Fatal("Docker context must admit the runner example and its parents without including other examples")
@@ -82,6 +88,7 @@ func TestDockerRunnerBuildInputs(t *testing.T) {
 			"examples/runner/copilot-unit.json",
 			".github/scripts/testdata/runner-runtime/**",
 			".github/scripts/testdata/native-bundle-probe/**",
+			".github/scripts/go_mod_download.sh",
 		} {
 			if !slices.Contains(triggers[event].Filters["paths"], path) {
 				t.Errorf("%s must select native container input %s", event, path)

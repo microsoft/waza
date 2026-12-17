@@ -65,7 +65,7 @@ jobs:
         run: go mod verify
       - name: Download Dependencies
         id: download
-        run: go mod download
+        run: sh .github/scripts/go_mod_download.sh
       - name: Install and prove rejecting runtime guard
         id: guard
         run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"

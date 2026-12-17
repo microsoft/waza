@@ -174,6 +174,8 @@ test('actual API/model/schema and container paths select production consumers; u
   assert.equal(applicability(['.gitattributes']).runtime, true);
   assert.equal(applicability(['.dockerignore']).container, true);
   assert.equal(applicability(['examples/runner/container/Dockerfile']).container, true);
+  assert.equal(applicability(['.github/scripts/go_mod_download.sh']).container, true);
+  assert.equal(applicability(['.github/scripts/go_mod_download_test.sh']).container, false);
   assert.deepEqual(applicability(['AGENTS.md']), {
     go: true, dashboard: false, site: false, examples: false, assurance: false, container: false, tools: false, runtime: false,
   });
