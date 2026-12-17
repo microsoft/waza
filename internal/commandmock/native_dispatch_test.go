@@ -49,6 +49,27 @@ func emitNative(output NativeOutput) NativeDispatch {
 	}
 }
 
+func TestNativeCaptureKeepsCallOrderWhenTimestampsTie(t *testing.T) {
+	freezeInvocationClock(t)
+	const calls = 8
+	root, s := nativeTestSession(t, calls)
+	for exitCode := range calls {
+		if _, err := RunNativeCommand(context.Background(), root, s.ID(), "az", nil, s.workspace,
+			NativeDispatchOptions{Dispatch: emitNative(NativeOutput{ExitCode: exitCode}), Stdout: io.Discard, Stderr: io.Discard}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	records, err := s.Close()
+	if err != nil || len(records) != calls {
+		t.Fatalf("records = %d, error = %v", len(records), err)
+	}
+	for i, record := range records {
+		if record.ExitCode == nil || *record.ExitCode != i {
+			t.Fatalf("native receipt %d out of call order: %+v", i, records)
+		}
+	}
+}
+
 func TestNativeNilCompatibility(t *testing.T) {
 	root := commandMockTestRoot(t)
 	s, err := NewNativeSession(context.Background(), t.TempDir(), []models.CommandMockConfig{{

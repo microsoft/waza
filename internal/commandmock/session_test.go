@@ -436,18 +436,32 @@ func TestNilSessionInvocations(t *testing.T) {
 	}
 }
 
-func TestInvocationsKeepCallOrderWhenTimestampsTie(t *testing.T) {
-	frozen := time.Now()
-	original := invocationClock
+func freezeInvocationClock(t *testing.T) {
+	t.Helper()
+	frozen, original := time.Now(), invocationClock
 	invocationClock = func() time.Time { return frozen }
 	t.Cleanup(func() { invocationClock = original })
+}
+
+func TestInvocationsKeepCallOrderWhenTimestampsTie(t *testing.T) {
+	freezeInvocationClock(t)
 	session, err := NewSession(t.TempDir(), nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	const calls = 8
 	for exitCode := range calls {
-		if err := recordInvocation(session.logDir, "az", nil, exitCode, 0); err != nil {
+		if exitCode%2 == 0 {
+			if err := recordInvocation(session.logDir, "az", nil, exitCode, 0); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		path, attempt, err := startInvocation(session.logDir, "az", nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runStartedSequence(t.Context(), storedResponse{Sequence: []storedResponse{{ExitCode: exitCode}}, SequenceDir: t.TempDir()}, path, attempt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -458,6 +472,16 @@ func TestInvocationsKeepCallOrderWhenTimestampsTie(t *testing.T) {
 	for i, invocation := range invocations {
 		if invocation.ExitCode == nil || *invocation.ExitCode != i {
 			t.Fatalf("invocation %d recorded out of call order: %+v", i, invocations)
+		}
+	}
+}
+
+func TestReserveCallSequenceIsDenseAndExclusive(t *testing.T) {
+	dir := t.TempDir()
+	for want := range 37 {
+		got, err := reserveCallSequence(dir)
+		if err != nil || got != want {
+			t.Fatalf("reserve = %d, %v; want %d", got, err, want)
 		}
 	}
 }

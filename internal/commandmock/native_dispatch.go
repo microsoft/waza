@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -194,7 +193,10 @@ func RunNativeCommand(ctx context.Context, root, sessionID, name string, args []
 			Args:     sanitizeArgs(args, os.Environ()),
 			ExitCode: new(output.ExitCode), ResponseIndex: output.ResponseIndex,
 		}
-		record := invocationRecord{RecordedAt: time.Now().UTC(), Invocation: invocation}
+		record, err := newInvocationRecord(config.LogDir, invocation)
+		if err != nil {
+			return fail(err)
+		}
 		data, err := json.Marshal(record)
 		if err != nil {
 			return fail(fmt.Errorf("encoding native command receipt: %w", err))
@@ -320,7 +322,16 @@ func parseNativeReceipt(data []byte) (invocationRecord, error) {
 			args[i] = arg
 		}
 	}
-	return invocationRecord{RecordedAt: recordedAt, Invocation: models.CommandInvocation{
+	var sequence *int
+	if value, present := object["sequence"]; present {
+		token, ok := value.(json.Number)
+		parsed, err := token.Int64()
+		if !ok || err != nil || parsed < 0 || int64(int(parsed)) != parsed {
+			return invocationRecord{}, errors.New("native receipt sequence must be a nonnegative integer")
+		}
+		sequence = new(int(parsed))
+	}
+	return invocationRecord{RecordedAt: recordedAt, Sequence: sequence, Invocation: models.CommandInvocation{
 		Command: command, Args: args, ExitCode: new(int(exitCode)), ResponseIndex: int(index),
 	}}, nil
 }
@@ -422,9 +433,7 @@ func (s *Session) nativeCapture() ([]models.CommandInvocation, map[string]int, e
 			countsComplete = false
 		}
 	}
-	sort.SliceStable(records, func(i, j int) bool {
-		return records[i].RecordedAt.Before(records[j].RecordedAt)
-	})
+	sortInvocationRecords(records)
 	invocations := make([]models.CommandInvocation, len(records))
 	for i, record := range records {
 		invocations[i] = record.Invocation

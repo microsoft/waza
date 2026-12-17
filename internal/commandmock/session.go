@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,8 @@ type invocationRecord struct {
 	RecordedAt time.Time                `json:"recorded_at"`
 	Invocation models.CommandInvocation `json:"invocation"`
 	Started    bool                     `json:"started,omitempty"`
+	// Sequence is the session-wide call order; absent in historical records.
+	Sequence *int `json:"sequence,omitempty"`
 }
 
 // Session owns the temporary configuration and invocation history for a task.
@@ -275,11 +278,7 @@ func (s *Session) readInvocations() ([]models.CommandInvocation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading command-mock history: %w", err)
 	}
-	type orderedRecord struct {
-		invocationRecord
-		sequence int // -1 for records published without a call sequence
-	}
-	var records []orderedRecord
+	var records []invocationRecord
 	var captureErr error
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
@@ -290,24 +289,9 @@ func (s *Session) readInvocations() ([]models.CommandInvocation, error) {
 			captureErr = errors.Join(captureErr, err)
 			continue
 		}
-		sequence := -1
-		if _, err := fmt.Sscanf(entry.Name(), callRecordName, &sequence); err != nil {
-			sequence = -1
-		}
-		records = append(records, orderedRecord{record, sequence})
+		records = append(records, record)
 	}
-	// Coarse wall clocks, as on Windows, tie back-to-back calls, so the
-	// reserved call sequence, not RecordedAt, orders sequenced records.
-	sort.SliceStable(records, func(i, j int) bool {
-		a, b := records[i], records[j]
-		if (a.sequence < 0) != (b.sequence < 0) {
-			return a.sequence < 0
-		}
-		if a.sequence >= 0 {
-			return a.sequence < b.sequence
-		}
-		return a.RecordedAt.Before(b.RecordedAt)
-	})
+	sortInvocationRecords(records)
 	invocations := make([]models.CommandInvocation, len(records))
 	for i, record := range records {
 		invocations[i] = record.Invocation
@@ -607,17 +591,101 @@ func startInvocation(logDir, name string, args []string, responseIndex int) (str
 		Args:          sanitizeArgs(args, os.Environ()),
 		ResponseIndex: responseIndex,
 	}
-	record := invocationRecord{RecordedAt: invocationClock().UTC(), Invocation: invocation, Started: true}
+	record, err := newInvocationRecord(logDir, invocation)
+	if err != nil {
+		return "", record, err
+	}
+	record.Started = true
 	path, err := writeInvocation(logDir, record)
 	return path, record, err
 }
 
 func recordInvocation(logDir, name string, args []string, exitCode, responseIndex int) error {
-	record := invocationRecord{RecordedAt: invocationClock().UTC(), Invocation: models.CommandInvocation{
+	record, err := newInvocationRecord(logDir, models.CommandInvocation{
 		Command: name, Args: sanitizeArgs(args, os.Environ()), ExitCode: new(exitCode), ResponseIndex: responseIndex,
-	}}
-	_, err := writeInvocation(logDir, record)
+	})
+	if err != nil {
+		return err
+	}
+	_, err = writeInvocation(logDir, record)
 	return err
+}
+
+// invocationClock stamps records; tests freeze it to force timestamp ties.
+var invocationClock = time.Now
+
+// newInvocationRecord stamps a record with the next session-wide call sequence.
+// Coarse wall clocks, as on Windows, tie back-to-back calls, so RecordedAt
+// alone cannot order records written by concurrent shim processes.
+func newInvocationRecord(logDir string, invocation models.CommandInvocation) (invocationRecord, error) {
+	sequence, err := reserveCallSequence(callOrderDir(logDir))
+	if err != nil {
+		return invocationRecord{}, fmt.Errorf("ordering command-mock invocation: %w", err)
+	}
+	return invocationRecord{RecordedAt: invocationClock().UTC(), Invocation: invocation, Sequence: &sequence}, nil
+}
+
+func callOrderDir(logDir string) string { return filepath.Join(filepath.Dir(logDir), "call-order") }
+
+// reserveCallSequence exclusively creates the first absent marker. Markers are
+// never removed and each creator targets an index whose predecessor exists, so
+// markers stay dense and the first absent index is found by binary search.
+func reserveCallSequence(dir string) (int, error) {
+	exists := func(index int) (bool, error) {
+		_, err := os.Lstat(filepath.Join(dir, strconv.Itoa(index)))
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	low, high := 0, 1
+	for {
+		present, err := exists(high - 1)
+		if err != nil {
+			return 0, err
+		}
+		if !present {
+			break
+		}
+		low, high = high, high*2
+	}
+	for low < high {
+		mid := low + (high-low)/2
+		present, err := exists(mid)
+		if err != nil {
+			return 0, err
+		}
+		if present {
+			low = mid + 1
+		} else {
+			high = mid
+		}
+	}
+	for index := low; ; index++ {
+		file, err := os.OpenFile(filepath.Join(dir, strconv.Itoa(index)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		return index, file.Close()
+	}
+}
+
+// sortInvocationRecords orders sequenced records by call sequence after any
+// historical unsequenced records, which keep their timestamp order.
+func sortInvocationRecords(records []invocationRecord) {
+	sort.SliceStable(records, func(i, j int) bool {
+		a, b := records[i].Sequence, records[j].Sequence
+		if (a == nil) != (b == nil) {
+			return a == nil
+		}
+		if a != nil {
+			return *a < *b
+		}
+		return records[i].RecordedAt.Before(records[j].RecordedAt)
+	})
 }
 
 func writeInvocation(logDir string, record invocationRecord) (_ string, resultErr error) {
@@ -637,22 +705,9 @@ func writeInvocation(logDir string, record invocationRecord) (_ string, resultEr
 	if err := errors.Join(writeNative(file, data), file.Close()); err != nil {
 		return "", fmt.Errorf("recording command-mock invocation: %w", err)
 	}
-	// Shim processes record concurrently; exclusive reservation gives each call
-	// a unique, chronological sequence that a wall-clock tie cannot reorder.
-	sequence, err := faultsequence.Reserve(context.Background(), callOrderDir(logDir), math.MaxInt32)
-	if err != nil {
-		return "", fmt.Errorf("ordering command-mock invocation: %w", err)
-	}
-	path := filepath.Join(logDir, fmt.Sprintf(callRecordName, sequence))
+	path := file.Name() + ".json"
 	if err := os.Rename(file.Name(), path); err != nil {
 		return "", fmt.Errorf("publishing command-mock invocation: %w", err)
 	}
 	return path, nil
 }
-
-// invocationClock stamps records; tests freeze it to force timestamp ties.
-var invocationClock = time.Now
-
-const callRecordName = "call-%010d.json"
-
-func callOrderDir(logDir string) string { return filepath.Join(filepath.Dir(logDir), "call-order") }
