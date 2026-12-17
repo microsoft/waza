@@ -104,6 +104,58 @@ class AffectedPackagesTest(unittest.TestCase):
                    '\nfunc scan() { _ = filepath.WalkDir(assetRoot, nil) }\n')
         self.assertIn("example.test/m/c", self.select(".docs/README.md")[1])
 
+    def test_declared_roots_narrow_only_while_source_evidence_matches(self):
+        source = "c/reader_test.go"
+        self.write(source, 'package c\n\nimport "path/filepath"\n\n'
+                   'func scan() { root, _ := filepath.Abs("../assets"); _ = filepath.WalkDir(root, nil) }\n')
+        sources = list(selector.go_sources(self.root))
+        declaration = {
+            "walkers": selector.walker_inventory(sources)[source],
+            "roots": ["assets"],
+            "package": selector.package_fingerprint(source, sources),
+            "evidence": "scan resolves the assets directory before walking it",
+        }
+        self.write(selector.WALK_INVENTORY, json.dumps({source: declaration}))
+
+        self.assertIn("example.test/m/c", self.select("ASSETS/input.json")[1])
+        self.assertNotIn("example.test/m/c", self.select("assets-extra/input.json")[1])
+        self.assertIn("example.test/m/c", self.select("c/c.go")[1])
+        self.write(selector.WALK_INVENTORY, json.dumps({source: {**declaration, "roots": ["../assets"]}}))
+        self.assertIn("example.test/m/c", self.select("assets-extra/input.json")[1])
+        self.write(selector.WALK_INVENTORY, json.dumps({source: declaration}))
+        self.write("c/c.go", "package c\n\nfunc C() int { return 4 }\n")
+        self.assertIn("example.test/m/c", self.select("assets-extra/input.json")[1])
+
+    def test_new_walker_fails_the_inventory_check(self):
+        source = "c/reader_test.go"
+        text = ('package c\n\nimport fp "path/filepath"\n\n'
+                'func scan(root string) { _ = fp.WalkDir(root, nil) }\n')
+        self.write(source, text)
+        self.write(selector.WALK_INVENTORY, json.dumps({source: {"walkers": selector.walker_signature(text)}}))
+        command = [sys.executable, "-B", SCRIPT, "--check-read-roots"]
+        subprocess.run(command, cwd=self.root, check=True, capture_output=True)
+        self.write(source, text + "var walker = fp.Walk\n")
+        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"{source}: declare reviewed walkers", result.stderr)
+        self.assertIn("example.test/m/c", self.select("elsewhere/unrelated.md")[1])
+
+    def test_temporary_walk_does_not_hide_other_reads(self):
+        source = "c/reader_test.go"
+        self.write(source, 'package c\n\nimport ("os"; "path/filepath"; "testing")\n\n'
+                   'func TestScan(t *testing.T) { _, _ = os.ReadFile("../assets/seed.json");'
+                   ' _ = filepath.WalkDir(t.TempDir(), nil) }\n')
+        sources = list(selector.go_sources(self.root))
+        declaration = {
+            "walkers": selector.walker_inventory(sources)[source],
+            "roots": [],
+            "package": selector.package_fingerprint(source, sources),
+            "evidence": "TestScan walks its temporary directory",
+        }
+        self.write(selector.WALK_INVENTORY, json.dumps({source: declaration}))
+        self.assertIn("example.test/m/c", self.select("assets/seed.json")[1])
+        self.assertNotIn("example.test/m/c", self.select("elsewhere/unrelated.md")[1])
+
     def test_static_walker_roots_limit_attribution(self):
         for expression, declaration in (('"../assets"', ""), ("assetRoot", 'const assetRoot = "../assets"\n'),
                                         ('filepath.Join("..", "assets")', ""), ('fp.Join("..", "assets")', "")):
