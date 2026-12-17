@@ -3010,6 +3010,8 @@ func mergeLaterTurnResponse(resp, turn *execution.ExecutionResponse, executionEr
 	mergeToolPolicyResult(resp, turn)
 	if turn.ErrorMsg == "" || turn.WorkspaceCaptureError != "" {
 		mergeCompletedTurnResponse(resp, turn)
+	} else {
+		mergeTurnObservations(resp, turn)
 	}
 	return true
 }
@@ -3033,13 +3035,19 @@ func captureHasExecutionFailure(resp *execution.ExecutionResponse, executionErr 
 	return resp.ErrorMsg != "" && resp.ErrorMsg != resp.WorkspaceCaptureError
 }
 
-func mergeCompletedTurnResponse(resp, turn *execution.ExecutionResponse) {
+// mergeTurnObservations aggregates what a later turn observed without
+// replacing the last completed turn's output or captured files.
+func mergeTurnObservations(resp, turn *execution.ExecutionResponse) {
 	resp.Events = append(resp.Events, turn.Events...)
 	resp.ToolCalls = append(resp.ToolCalls, turn.ToolCalls...)
 	resp.SkillInvocations = append(resp.SkillInvocations, turn.SkillInvocations...)
 	resp.DurationMs += turn.DurationMs
-	resp.FinalOutput = turn.FinalOutput
 	execution.MergeResponseUsage(resp, turn)
+}
+
+func mergeCompletedTurnResponse(resp, turn *execution.ExecutionResponse) {
+	mergeTurnObservations(resp, turn)
+	resp.FinalOutput = turn.FinalOutput
 	if turn.WorkspaceCaptureError != "" {
 		resp.Success = false
 		resp.WorkspaceCaptureError = turn.WorkspaceCaptureError
