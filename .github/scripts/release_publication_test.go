@@ -195,19 +195,6 @@ func publicationGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(output))
 }
 
-func installReleaseTagCheck(t *testing.T, dir string) {
-	t.Helper()
-	content, err := os.ReadFile("release_tag_check.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, ".github", "scripts", "release_tag_check.sh")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeReleaseFile(t, path, content)
-}
-
 func publicationRepository(t *testing.T) (dir, remote, source, other string) {
 	t.Helper()
 	dir, remote = t.TempDir(), t.TempDir()
