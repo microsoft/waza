@@ -21,7 +21,6 @@ var (
 type Lockfile struct {
 	SchemaVersion int              `yaml:"schema_version"`
 	Graders       []LockfileGrader `yaml:"graders"`
-	byRef         map[string]int   `yaml:"-"`
 }
 
 type LockfileGrader struct {
@@ -113,7 +112,6 @@ func (l *Lockfile) Validate() error {
 		}
 		seen[g.Ref] = true
 	}
-	l.rebuildIndex()
 	return nil
 }
 
@@ -137,27 +135,28 @@ func (l *Lockfile) UpsertGrader(entry LockfileGrader) {
 	if l.SchemaVersion == 0 {
 		l.SchemaVersion = 1
 	}
-	l.rebuildIndex()
-	if i, ok := l.byRef[entry.Ref]; ok {
+	if i := graderIndex(l.Graders, entry.Ref); i >= 0 {
 		l.Graders[i] = entry
 		return
 	}
 	l.Graders = append(l.Graders, entry)
-	l.byRef[entry.Ref] = len(l.Graders) - 1
 }
 
+// Grader looks up a ref without modifying the lockfile.
 func (l *Lockfile) Grader(ref string) (LockfileGrader, bool) {
-	l.rebuildIndex()
-	i, ok := l.byRef[ref]
-	if !ok {
+	i := graderIndex(l.Graders, ref)
+	if i < 0 {
 		return LockfileGrader{}, false
 	}
 	return l.Graders[i], true
 }
 
-func (l *Lockfile) rebuildIndex() {
-	l.byRef = make(map[string]int, len(l.Graders))
-	for i, g := range l.Graders {
-		l.byRef[g.Ref] = i
+// graderIndex preserves last-match behavior for unvalidated lockfiles.
+func graderIndex(entries []LockfileGrader, ref string) int {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Ref == ref {
+			return i
+		}
 	}
+	return -1
 }

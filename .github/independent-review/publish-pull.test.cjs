@@ -12,7 +12,6 @@ const author = { pr: 42, head, model: 'human', attestation: 9 };
 const user = { login: 'operator', id: 8, type: 'User' };
 const verdict = { version: 1, source, authors: [author],
   attempts: [{ requested: 'hydrafusion', model: 'gpt-6.2-sol', family: 'gpt', responseId: 'message' }], verdict: 'pass' };
-
 function fixture() {
   const repository = { id: 42, full_name: 'microsoft/waza' };
   const run = { id: 56, run_attempt: 2, run_number: 14, workflow_id: 7, path: dispatcher, status: 'completed',
@@ -65,6 +64,9 @@ test('only the current bound main attempt and its exact artifact can pass', asyn
   f.latest.run_attempt++;
   await assert.rejects(f.verify(), /no longer current/);
   await assert.rejects(publish(f.get, () => assert.fail('obsolete write'), identity, check), /changed before publication/);
+  f.latest.run_attempt--;
+  f.run.event = f.latest.event = 'issue_comment';
+  await assert.rejects(f.verify(), /Not a completed main dispatch/);
 });
 
 test('untrusted source, malformed verdict and wrong test-merge parents cannot pass', async () => {

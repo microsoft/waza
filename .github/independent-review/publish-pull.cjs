@@ -71,7 +71,6 @@ async function publish(get, write, identity, check) {
   }));
   return ids.at(-1);
 }
-
 async function main(mode, env) {
   const { workflow_run: event } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
   const identity = await verifyRun(api, event.id, event.run_attempt, env.GITHUB_SHA);
@@ -98,6 +97,5 @@ async function main(mode, env) {
   const id = await publish(api, write, identity, check);
   console.log(id ? `Published independent review check ${id}.` : 'A newer check already superseded this attempt.');
 }
-
 if (require.main === module) main(process.argv[2], process.env).catch(error => { console.error(error.message); process.exitCode = 1; });
 module.exports = { planCheck, publish };

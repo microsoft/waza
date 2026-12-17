@@ -27,14 +27,14 @@ function modelFamily(model) {
     /^(gpt|claude|gemini|grok|mai|deepseek|mistral)-[a-z0-9]/.exec(model)?.[1];
 }
 
+const authorFamily = model => modelFamily(model) === 'fusion' ? undefined : modelFamily(model);
 function candidates(authors) {
   requireValue(Array.isArray(authors) && authors.length > 0 && authors.every(author =>
     record(author, ['pr', 'head', 'model', 'attestation']) && positiveInt(author.pr) && sha(author.head) &&
-    modelFamily(author.model) && positiveInt(author.attestation)) &&
+    authorFamily(author.model) && positiveInt(author.attestation)) &&
     new Set(authors.map(author => author.pr)).size === authors.length, 'Unknown or duplicate author evidence');
   const families = new Set(authors.map(author => modelFamily(author.model)).filter(f => !['human', 'dependabot'].includes(f)));
   if (families.has('mai')) return families.size === 1 ? ['gpt-6.1-sol'] : [];
-  if (families.has('fusion')) return ['mai-code-2'];
   return ['hydrafusion', 'mai-code-2'];
 }
 function decode(bytes) {
@@ -49,8 +49,16 @@ function decode(bytes) {
 
 function validateVerdict(bytes, expectedSource, expectedAuthors) {
   const verdict = decode(bytes);
-  requireValue(record(verdict, ['version', 'source', 'authors', 'attempts', 'verdict']) &&
-    verdict.version === 1 && ['pass', 'findings'].includes(verdict.verdict), 'Invalid v1 verdict');
+  const fields = ['version', 'source', 'authors', 'attempts', 'verdict'];
+  if (verdict?.verdict === 'findings') fields.push('findings');
+  requireValue(record(verdict, fields) &&
+    verdict.version === 1 && ['pass', 'findings', 'incomplete'].includes(verdict.verdict), 'Invalid v1 verdict');
+  const oneLine = (text, max) => typeof text === 'string' && text.trim().length > 0 &&
+    text.length <= max && !/[\u0000-\u001f\u007f]/u.test(text);
+  if (verdict.verdict === 'findings') requireValue(Array.isArray(verdict.findings) &&
+    verdict.findings.length > 0 && verdict.findings.length <= 10 && verdict.findings.every(finding =>
+      record(finding, ['severity', 'path', 'line', 'message']) && ['high', 'medium'].includes(finding.severity) &&
+      oneLine(finding.path, 300) && positiveInt(finding.line) && oneLine(finding.message, 500)), 'Invalid review findings');
   const keys = validateSource(expectedSource);
   validateSource(verdict.source);
   requireValue(keys.every(key => verdict.source[key] === expectedSource[key]), 'Stale or mismatched review source');
@@ -81,7 +89,7 @@ function validateVerdict(bytes, expectedSource, expectedAuthors) {
 }
 function validatePassingVerdict(...args) {
   const verdict = validateVerdict(...args);
-  requireValue(verdict.verdict === 'pass', 'The reviewer reported blocking findings');
+  requireValue(verdict.verdict === 'pass', `Nonpassing review: ${verdict.verdict}`);
   return verdict;
 }
-module.exports = { candidates, modelFamily, validatePassingVerdict, validateSource, validateVerdict };
+module.exports = { authorFamily, candidates, modelFamily, validatePassingVerdict, validateSource, validateVerdict };

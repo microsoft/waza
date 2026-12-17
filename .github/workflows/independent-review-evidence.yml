@@ -5,11 +5,19 @@ on:
     types: [opened, reopened, ready_for_review, synchronize, edited]
   merge_group:
     types: [checks_requested]
+  issue_comment:
+    types: [created]
   workflow_call:
 permissions: {}
 jobs:
   review:
-    if: github.repository == 'microsoft/waza' && (github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base.ref.from != null)))
+    if: >-
+      github.repository == 'microsoft/waza' &&
+      (github.event_name == 'merge_group' ||
+      (github.ref == 'refs/heads/main' && !github.event.pull_request.draft &&
+      (github.event.action != 'edited' || github.event.changes.base.ref.from != null) &&
+      (github.event_name != 'issue_comment' || (github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, 'waza-review-author-v1 ')))))
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
