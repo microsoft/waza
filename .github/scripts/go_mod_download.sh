@@ -8,10 +8,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 transient_download_failure() {
-    # Retry only if every nonblank diagnostic is a recognized HTTP transfer failure.
+    # Ignore Go's download progress; every diagnostic must be a recognized HTTP transfer failure.
     LC_ALL=C awk '
         { sub(/\r$/, "") }
         /^[[:space:]]*$/ { next }
+        /^go: downloading [^[:space:]]+ v[0-9][^[:space:]]*$/ { next }
         /^go: [^[:space:]]+: ((Get|Head|read) "https?:\/\/[^"]+": |(reading|Get) https?:\/\/[^[:space:]]+: )/ {
             sub(/^go: [^[:space:]]+: ((Get|Head|read) "https?:\/\/[^"]+": |(reading|Get) https?:\/\/[^[:space:]]+: )/, "")
             if ($0 ~ /^(stream error: stream ID [0-9]+; (INTERNAL_ERROR|REFUSED_STREAM); received from peer|unexpected EOF|EOF|net\/http: TLS handshake timeout|context deadline exceeded( \(Client.Timeout exceeded while awaiting headers\))?)$/ ||

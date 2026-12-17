@@ -34,9 +34,6 @@ func TestDockerRunnerBuildInputs(t *testing.T) {
 	if !strings.Contains(dockerfile, "AS native-reference") || !strings.Contains(dockerfile, "AS native-bundle-test") {
 		t.Fatal("runner Dockerfile must distinguish the native reference from its test-only harness")
 	}
-	if !strings.Contains(dockerfile, "COPY .github/scripts/go_mod_download.sh .github/scripts/\nRUN "+goModDownloadCommand+"\n") {
-		t.Fatal("runner Dockerfile must copy and use the shared Go module download helper")
-	}
 	if err := checkNativeFreeGoCommands(dockerfile); err != nil {
 		t.Fatal(err)
 	}
@@ -50,13 +47,12 @@ func TestDockerRunnerBuildInputs(t *testing.T) {
 		}
 	})
 	ignore := read(".dockerignore")
-	if !strings.Contains(ignore, "\n!.github/scripts/go_mod_download.sh\n") {
-		t.Fatal("Docker context must admit the Go module download helper")
-	}
+	checkDockerGoDownloadInput(t, dockerfile, ignore)
 	admission := "!examples/\nexamples/*\n!examples/runner/\nexamples/runner/*\n!examples/runner/unit.json\n!examples/runner/copilot-unit.json\n"
 	if !strings.Contains(ignore, admission) {
 		t.Fatal("Docker context must admit the runner example and its parents without including other examples")
 	}
+
 	if !strings.Contains(ignore, "!.github/scripts/testdata/native-bundle-probe/harness/main.go") ||
 		!strings.Contains(ignore, "!.github/scripts/testdata/native-bundle-probe/positive/main.go") {
 		t.Fatal("Docker context must explicitly admit both native bundle probe sources")
@@ -122,6 +118,16 @@ func TestDockerRunnerBuildInputs(t *testing.T) {
 	})
 	if !strings.Contains(workflow, "run: node --test examples/runner/container/native-test.mjs") {
 		t.Fatal("Docker CI must execute native production-boundary controls")
+	}
+}
+
+func checkDockerGoDownloadInput(t *testing.T, dockerfile, ignore string) {
+	t.Helper()
+	if !strings.Contains(dockerfile, "COPY .github/scripts/go_mod_download.sh .github/scripts/\nRUN "+goModDownloadCommand+"\n") {
+		t.Fatal("runner Dockerfile must copy and use the shared Go module download helper")
+	}
+	if !strings.Contains(ignore, "\n!.github/scripts/go_mod_download.sh\n") {
+		t.Fatal("Docker context must admit the Go module download helper")
 	}
 }
 
