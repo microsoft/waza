@@ -479,7 +479,7 @@
     {
       "file": ".github/scripts/runner_native_test.go",
       "function": "TestRunnerNativeProductionProcess",
-      "complexity": 30
+      "complexity": 25
     },
     {
       "file": ".github/scripts/site_ci_test.go",
