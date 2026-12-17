@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Controls for go_docs_only_classifier.py against real temporary merge commits."""
 
+import importlib.util
 import json
 import os
 import shutil
@@ -96,6 +97,30 @@ class DocsOnlyClassifierTest(unittest.TestCase):
             with self.subTest(extra=extra):
                 tested = self.merge(lambda: (self.append(EVIDENCE, "\nProse.\n")(), self.write(extra, "changed\n")))
                 self.assertEqual(self.classify(tested), ("full", []))
+
+    def test_code_test_workflow_and_deployment_paths_are_never_docs_only(self):
+        # In-place prose edits with an unchanged 100644 mode, so only the path decides.
+        paths = ("main.go", "internal/cache/cache_test.go", ".github/workflows/go-ci.yml",
+                 ".github/scripts/go_docs_only_classifier.py", "web/src/App.tsx", "Dockerfile",
+                 "infra/main.bicep", "azure.yaml", "extension.yaml", "version.txt", "docs/graders/grader.md",
+                 "docs/EVIDENCE-STATES.md.go", "docs/EVIDENCE-STATES.txt")
+        self.advance_base(lambda: [self.write(path, "Prose.\n") for path in paths])
+        for path in paths:
+            for mixed in (False, True):
+                with self.subTest(path=path, mixed=mixed):
+                    tested = self.merge(lambda: (mixed and self.append(EVIDENCE, "\nProse.\n")(),
+                                                 self.write(path, "Prose.\n\nMore prose.\n")))
+                    entry = self.git("diff", "--raw", "--no-abbrev", f"{tested}^1", tested, "--", path)
+                    self.assertRegex(entry, r"^:100644 100644 [0-9a-f]{40} [0-9a-f]{40} M\t")
+                    self.assertEqual(self.classify(tested), ("full", []))
+
+    def test_pilot_allowlist_names_only_top_level_markdown_docs(self):
+        spec = importlib.util.spec_from_file_location("classifier", SCRIPT)
+        classifier = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(classifier)
+        self.assertEqual(classifier.PILOT_ALLOWLIST, {COVERAGE, EVIDENCE})
+        for path in classifier.PILOT_ALLOWLIST:
+            self.assertRegex(path, r"\Adocs/[A-Z0-9-]+\.md\Z")
 
     def test_non_prose_content_in_either_blob_is_full(self):
         for text in ("```go\nx\n```\n", "~~~\nx\n~~~\n", "- item\n  ```sh\n  x\n  ```\n", "> ```\n", "    indented code\n",
