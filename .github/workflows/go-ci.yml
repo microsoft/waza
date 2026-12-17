@@ -7,6 +7,9 @@ on:
   # re-report the required checks of the latest validation run on the same head.
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  # Queued groups always run the full tier and report every required check.
+  merge_group:
+    types: [checks_requested]
   # Inactive until workflow_dispatch is independently enabled on the default branch.
   workflow_dispatch:
     inputs:
@@ -25,7 +28,7 @@ concurrency:
 
 jobs:
   pr-scope:
-    if: github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null)
+    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event.action != 'edited' || github.event.changes.base != null)
     uses: ./.github/workflows/pr-completeness-plan.yml
     with:
       tier: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'fast' || 'full' }}
@@ -35,20 +38,20 @@ jobs:
     uses: ./.github/workflows/go-native-shards.yml
     with:
       cold_observation: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_observation }}
-      pr_completeness: ${{ github.event_name == 'pull_request' }}
+      pr_completeness: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
 
   linux-remaining-shards:
     if: (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
     uses: ./.github/workflows/go-remaining-shards.yml
     with:
       cold_observation: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_observation }}
-      pr_completeness: ${{ github.event_name == 'pull_request' }}
+      pr_completeness: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
 
   windows-test-shards:
     if: (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
     uses: ./.github/workflows/go-windows-shards.yml
     with:
-      pr_completeness: ${{ github.event_name == 'pull_request' }}
+      pr_completeness: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
 
   build-and-test:
     name: Linux build and support checks
@@ -76,7 +79,7 @@ jobs:
           fetch-depth: 2
 
       - name: Record receipt checkout
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: checkout
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -225,7 +228,7 @@ jobs:
           bash .github/scripts/release_integration_test.sh "./$BINARY_NAME"
 
       - name: Capture PR completeness receipt
-        if: always() && github.event_name == 'pull_request'
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: receipt
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
@@ -285,7 +288,7 @@ jobs:
         with:
           fetch-depth: 2
       - name: Record receipt checkout
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: checkout
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Setup Go Environment
@@ -295,7 +298,7 @@ jobs:
           go-version: '1.27'
           cache: false
       - name: Setup Node for coverage verification and PR completeness receipt
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -336,7 +339,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Capture PR completeness receipt
-        if: always() && github.event_name == 'pull_request'
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: receipt
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
@@ -388,11 +391,11 @@ jobs:
         with:
           fetch-depth: 2
       - name: Record receipt checkout
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: checkout
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Setup Node for PR completeness receipt
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
@@ -414,7 +417,7 @@ jobs:
           flags: go-implementation
           name: waza
       - name: Capture PR completeness receipt
-        if: always() && github.event_name == 'pull_request'
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: receipt
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
@@ -462,11 +465,11 @@ jobs:
         with:
           fetch-depth: 2
       - name: Record receipt checkout
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: checkout
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Setup Node for PR completeness receipt
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
@@ -493,7 +496,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Capture PR completeness receipt
-        if: always() && github.event_name == 'pull_request'
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: receipt
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
@@ -541,7 +544,7 @@ jobs:
           lfs: true
           fetch-depth: 2
       - name: Record receipt checkout
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: checkout
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Setup Go Environment
@@ -579,6 +582,13 @@ jobs:
           python=python3
           if [ "$RUNNER_OS" = Windows ]; then python=python; fi
           "$python" -B .github/scripts/go_affected_packages.py "$RUNNER_TEMP/affected-plan/plan.json" "$RUNNER_TEMP/affected"
+      # Dormant pilot: records eligibility only; nothing consumes the result yet.
+      - name: Classify docs-only eligibility (observe only)
+        continue-on-error: true
+        run: |
+          python=python3
+          if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+          "$python" -B .github/scripts/go_docs_only_classifier.py "$GITHUB_EVENT_NAME" "$(git rev-parse HEAD)" "$RUNNER_TEMP/docs-only.json"
       - name: Test affected packages
         id: affected_tests
         run: |
@@ -596,7 +606,7 @@ jobs:
             exit 1
           fi
       - name: Capture PR completeness receipt
-        if: always() && github.event_name == 'pull_request'
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: receipt
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
@@ -648,7 +658,7 @@ jobs:
         with:
           fetch-depth: 2
       - name: Record receipt checkout
-        if: github.event_name == 'pull_request'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: checkout
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Setup Node for PR completeness receipt
@@ -656,7 +666,7 @@ jobs:
         with:
           node-version: '22'
       - name: Capture PR completeness receipt
-        if: always() && github.event_name == 'pull_request'
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: receipt
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
@@ -684,15 +694,18 @@ jobs:
           path: ${{ runner.temp }}/pr-completeness-receipt-${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}-fast-gate/receipt.json
           if-no-files-found: error
 
-  lint:
-    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (Lint not selected)' || 'Lint' }}
+  lint-platform:
+    name: Lint (${{ matrix.target }}/amd64)
     if: (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-
-    defaults:
-      run:
-        working-directory: ./
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, windows]
+    outputs:
+      linux-attempt: ${{ steps.lint.outputs.linux }}
+      windows-attempt: ${{ steps.lint.outputs.windows }}
 
     steps:
       - name: Checkout Repository
@@ -704,7 +717,7 @@ jobs:
       - name: Prepare complexity guard history
         id: complexity_base
         env:
-          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}
+          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || 'refs/remotes/origin/main' }}
         run: |
           test -n "$WAZA_COMPLEXITY_BASE"
           if [ "$WAZA_COMPLEXITY_BASE" = refs/remotes/origin/main ]; then
@@ -720,17 +733,6 @@ jobs:
             WAZA_COMPLEXITY_BASE="$tested_base"
           fi
           echo "base=$WAZA_COMPLEXITY_BASE" >> "$GITHUB_OUTPUT"
-
-      - name: Record receipt checkout
-        if: github.event_name == 'pull_request'
-        id: checkout
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Node for PR completeness receipt
-        if: github.event_name == 'pull_request'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
 
       - name: Setup Go Environment
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -753,6 +755,49 @@ jobs:
           working-directory: ./
           install-only: true
 
+      - name: Verify configuration and run golangci-lint
+        id: lint
+        env:
+          WAZA_COMPLEXITY_BASE: ${{ steps.complexity_base.outputs.base }}
+          LINT_TARGET: ${{ matrix.target }}
+        run: |
+          bash .github/scripts/lint.sh "$LINT_TARGET"
+          echo "$LINT_TARGET=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  lint:
+    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (Lint not selected)' || 'Lint' }}
+    needs: [lint-platform]
+    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: ./
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 0
+
+      - name: Record receipt checkout
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        id: checkout
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node for PR completeness receipt
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Setup Go Environment
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+
       - name: Test lint script failure handling
         id: lint_controls
         run: bash .github/scripts/lint_test.sh
@@ -761,14 +806,24 @@ jobs:
         id: workflow_controls
         run: go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper ./.github/scripts/complexity
 
-      - name: Verify configuration and run golangci-lint
+      - name: Require both platform lint jobs
         id: lint
         env:
-          WAZA_COMPLEXITY_BASE: ${{ steps.complexity_base.outputs.base }}
-        run: bash .github/scripts/lint.sh
+          PLATFORM_RESULT: ${{ needs.lint-platform.result }}
+          LINUX_ATTEMPT: ${{ needs.lint-platform.outputs.linux-attempt }}
+          WINDOWS_ATTEMPT: ${{ needs.lint-platform.outputs.windows-attempt }}
+        run: |
+          if [ "$PLATFORM_RESULT" != success ]; then
+            echo "Platform lint must succeed for both targets; result: $PLATFORM_RESULT" >&2
+            exit 1
+          fi
+          if [ -z "$GITHUB_RUN_ATTEMPT" ] || [ "$LINUX_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ] || [ "$WINDOWS_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo "Both platform lint jobs must run in attempt $GITHUB_RUN_ATTEMPT; rerun all jobs." >&2
+            exit 1
+          fi
 
       - name: Capture PR completeness receipt
-        if: always() && github.event_name == 'pull_request'
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: receipt
         env:
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
@@ -852,7 +907,7 @@ jobs:
       native-test-shards, linux-remaining-shards, linux-coverage-merge, linux-gate,
       affected-tests, fast-gate,
       dashboard, documentation, assurance, container, tools, runtime]
-    if: ${{ always() && github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     permissions:
       actions: read
       contents: read

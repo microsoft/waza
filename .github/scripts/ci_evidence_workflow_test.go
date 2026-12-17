@@ -138,7 +138,7 @@ func checkColdWorkflow(source []byte, file string) error {
 	for _, step := range job.Steps[:prepare] {
 		// Completeness receipt bookkeeping runs only for PR completeness callers, never cold dispatches.
 		if step.Run != "" && !map[string]bool{"inputs.pr_completeness_plan != ''": true,
-			"github.event_name == 'pull_request'": true, "inputs.pr_completeness": true}[step.If] {
+			goCompletenessEvent: true, "inputs.pr_completeness": true}[step.If] {
 			return fmt.Errorf("initial empty observation must precede dependencies, offline guard, discovery and tests")
 		}
 	}
@@ -218,6 +218,7 @@ func TestCIEvidenceLintVisibilityContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	source = normalizeWorkflowLineEndings(source)
 	const command = "go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper ./.github/scripts/complexity"
 	check := func(source []byte) error {
 		var workflow releaseWorkflow
@@ -225,7 +226,7 @@ func TestCIEvidenceLintVisibilityContract(t *testing.T) {
 			return err
 		}
 		job := workflow.Jobs["lint"]
-		if job.Name != goRequiredName("Lint", "'Lint'") || job.If != goValidationIf {
+		if job.Name != goRequiredName("Lint", "'Lint'") || job.If != goLintAggregateIf {
 			return fmt.Errorf("existing lint job must run for every validation event")
 		}
 		selected := 0
@@ -255,7 +256,7 @@ func TestCIEvidenceLintVisibilityContract(t *testing.T) {
 		{command, strings.TrimSuffix(command, " ./.github/scripts/complexity")},
 		{"      - name: Test Go workflow trigger selection\n", "      - name: Test Go workflow trigger selection\n        if: false\n"},
 		{"      - name: Test Go workflow trigger selection\n", "      - name: Test Go workflow trigger selection\n        continue-on-error: true\n"},
-		{"'Lint' }}\n    if: " + goValidationIf + "\n", "'Lint' }}\n    if: false\n"},
+		{"    needs: [lint-platform]\n    if: " + goLintAggregateIf, "    needs: [lint-platform]\n    if: false"},
 		{"      - name: Test Go workflow trigger selection\n", "      # " + command + "\n      - name: Unselected contract decoy\n"},
 		{"      - name: Test Go workflow trigger selection\n", "      - name: Test Go workflow trigger selection\n        run: " + command + "\n      - name: Test Go workflow trigger selection\n"},
 	} {

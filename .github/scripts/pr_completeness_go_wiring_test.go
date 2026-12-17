@@ -30,8 +30,6 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 	ids := map[string]releaseStep{}
 	var receipt, upload *releaseStep
 	sourceCheckout := false
-	baselineHistory := false
-	lintContext := false
 	for i, step := range job.Steps {
 		if step.ID != "" {
 			if _, duplicate := ids[step.ID]; duplicate {
@@ -48,15 +46,8 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 		if strings.HasPrefix(step.Uses, "actions/checkout@") {
 			sourceCheckout = step.With["fetch-depth"] == receiptCheckoutDepth(label)
 		}
-		baselineHistory = baselineHistory || complexityBaseHistory(step)
-		lintContext = lintContext || (step.Name == "Verify configuration and run golangci-lint" &&
-			step.Env["WAZA_COMPLEXITY_BASE"] == "${{ steps.complexity_base.outputs.base }}")
 	}
-	if label == "lint" {
-		if !sourceCheckout || !baselineHistory || !lintContext {
-			return fmt.Errorf("%s must fetch full history and pass the authoritative complexity guard base", label)
-		}
-	} else if !sourceCheckout {
+	if !sourceCheckout {
 		return fmt.Errorf("%s must fetch both merge parents", label)
 	}
 	for _, contract := range contracts {
@@ -88,11 +79,37 @@ func checkGoReceiptJob(job releaseJob, label, guard, unit string, contracts ...s
 	return checkGoReceiptStepInspection(receipt.Run, label, unit)
 }
 
+func checkLintPlatform(job releaseJob) error {
+	var fullHistory, base, invocation bool
+	for _, step := range job.Steps {
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			fullHistory = step.With["fetch-depth"] == "0"
+		}
+		base = base || complexityBaseHistory(step)
+		if step.Name == "Verify configuration and run golangci-lint" {
+			invocation = lintPlatformInvocation(step)
+		}
+	}
+	if !fullHistory || !base || !invocation {
+		return fmt.Errorf("lint workers must fetch full history and lint their target against the authoritative complexity base")
+	}
+	return nil
+}
+
+func lintPlatformInvocation(step releaseStep) bool {
+	return step.ID == "lint" && step.If == "" && !step.ContinueOnError &&
+		step.Env["WAZA_COMPLEXITY_BASE"] == "${{ steps.complexity_base.outputs.base }}" &&
+		step.Env["LINT_TARGET"] == "${{ matrix.target }}" &&
+		step.Run == `bash .github/scripts/lint.sh "$LINT_TARGET"
+echo "$LINT_TARGET=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+`
+}
+
 // complexityBaseHistory requires the lint guard base to be fetched and, for
 // pull requests, replaced by the first parent of the tested merge.
 func complexityBaseHistory(step releaseStep) bool {
 	if step.Name != "Prepare complexity guard history" || step.ID != "complexity_base" ||
-		step.Env["WAZA_COMPLEXITY_BASE"] != "${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}" {
+		step.Env["WAZA_COMPLEXITY_BASE"] != "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || 'refs/remotes/origin/main' }}" {
 		return false
 	}
 	for _, required := range []string{
@@ -120,10 +137,10 @@ func checkGoReceiptStepInspection(run, label, unit string) error {
 }
 
 func checkGoPlanCall(condition, uses, tier string) error {
-	if condition != "github.event_name == 'pull_request' && "+goValidationIf ||
+	if condition != goCompletenessEvent+" && "+goValidationIf ||
 		uses != "./.github/workflows/pr-completeness-plan.yml" ||
 		tier != "${{ "+goFastTier+" && 'fast' || 'full' }}" {
-		return fmt.Errorf("pull requests must determine a source-bound plan")
+		return fmt.Errorf("pull requests and merge groups must determine a source-bound plan")
 	}
 	return nil
 }
@@ -138,11 +155,12 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 			return err
 		}
 	}
-	pr := "github.event_name == 'pull_request'"
+	pr := goCompletenessEvent
 	matrixUnit := "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}"
 	jobs := workflow.Jobs
 	for _, check := range []error{
 		checkGoReceiptJob(jobs["lint"], "lint", pr, "lint", "lint"),
+		checkLintPlatform(jobs["lint-platform"]),
 		checkGoReceiptJob(jobs["build-and-test"], "linux", pr, matrixUnit, "linux", "windows"),
 		checkGoReceiptJob(jobs["build-and-test-windows"], "windows", pr, matrixUnit, "linux", "windows"),
 		checkGoReceiptJob(jobs["linux-gate"], "linux-gate", pr, "linux-gate", "linux-gate"),
@@ -161,8 +179,8 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 		}
 	}
 	for _, caller := range []string{"native-test-shards", "linux-remaining-shards", "windows-test-shards"} {
-		if jobs[caller].With["pr_completeness"] != "${{ github.event_name == 'pull_request' }}" {
-			return fmt.Errorf("%s must capture receipts for pull requests", caller)
+		if jobs[caller].With["pr_completeness"] != "${{ "+goCompletenessEvent+" }}" {
+			return fmt.Errorf("%s must capture receipts for pull requests and merge groups", caller)
 		}
 	}
 	if err := checkGoPlanCall(jobs["pr-scope"].If, jobs["pr-scope"].Uses, jobs["pr-scope"].With["tier"]); err != nil {
@@ -204,7 +222,7 @@ func checkGoCompletenessCall(completeness releaseJob, pr, plan string) error {
 		completeness.With["pr_completeness_plan"] != plan ||
 		completeness.With["dependency_results"] != "${{ toJSON(needs) }}" ||
 		completeness.With["check_name"] != "${{ "+goFastTier+" && 'PR completeness (fast)' || 'PR completeness' }}" {
-		return fmt.Errorf("completeness must always admit every dependency result for pull requests under a tier-specific name")
+		return fmt.Errorf("completeness must always admit every dependency result for pull requests and merge groups under a tier-specific name")
 	}
 	return nil
 }
@@ -224,9 +242,9 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 	}
 	for _, mutation := range []struct{ job, next, old, replacement string }{
 		{"affected-tests", "fast-gate", "        id: affected_tests\n", ""},
-		{"affected-tests", "fast-gate", "if: always() && github.event_name == 'pull_request'\n        id: receipt", "if: github.event_name == 'pull_request'\n        id: receipt"},
+		{"affected-tests", "fast-gate", "if: always() && " + goCompletenessEvent + "\n        id: receipt", "if: " + goCompletenessEvent + "\n        id: receipt"},
 		{"fast-gate", "lint", "        id: requirements\n", ""},
-		{"fast-gate", "lint", "if: always() && github.event_name == 'pull_request'\n        id: receipt", "if: github.event_name == 'pull_request'\n        id: receipt"},
+		{"fast-gate", "lint", "if: always() && " + goCompletenessEvent + "\n        id: receipt", "if: " + goCompletenessEvent + "\n        id: receipt"},
 		{"affected-tests", "fast-gate", "    needs: [pr-scope]", "    needs: []"},
 		{"affected-tests", "fast-gate", "    if: " + goFastTier + " && " + goValidationIf, "    if: " + goValidationIf},
 		{"affected-tests", "fast-gate", "        os: [ubuntu-latest, windows-latest]", "        os: [ubuntu-latest]"},
@@ -243,7 +261,8 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "        id: lint_controls\n"},
 		{old: "          fetch-depth: 0\n\n      - name: Prepare complexity guard history", replacement: "          fetch-depth: 2\n\n      - name: Prepare complexity guard history"},
 		{old: "      - name: Prepare complexity guard history\n"},
-		{old: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}"},
+		{old: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || 'refs/remotes/origin/main' }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.sha }}"},
+		{old: " || github.event.merge_group.base_sha"},
 		{old: "      affected-tests, fast-gate,", replacement: "      affected-tests,"},
 		{old: "      tier: ${{ " + goFastTier + " && 'fast' || 'full' }}", replacement: "      tier: fast"},
 		{old: `git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"`},
@@ -252,7 +271,7 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "        id: complexity_base\n"},
 		{old: `tested_base="$(git rev-parse HEAD^1)"`, replacement: `tested_base="$WAZA_COMPLEXITY_BASE"`},
 		{old: `git merge-base --is-ancestor "$WAZA_COMPLEXITY_BASE" "$tested_base"`},
-		{old: "          WAZA_COMPLEXITY_BASE: ${{ steps.complexity_base.outputs.base }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'refs/remotes/origin/main' }}"},
+		{old: "          WAZA_COMPLEXITY_BASE: ${{ steps.complexity_base.outputs.base }}", replacement: "          WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || 'refs/remotes/origin/main' }}"},
 		{old: "          fetch-depth: 2", replacement: "          fetch-depth: 0"},
 		{old: "        id: integration\n"},
 		{old: "        id: requirements\n"},
@@ -263,13 +282,18 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "      native-test-shards, linux-remaining-shards,", replacement: "      native-test-shards,"},
 		{old: "build-and-test-windows, windows-test-shards, windows-gate,", replacement: "build-and-test-windows,"},
 		{native: true, old: "        if: always() && inputs.pr_completeness\n", replacement: "        if: inputs.pr_completeness\n"},
-		{old: "if: always() && github.event_name == 'pull_request'\n        id: receipt", replacement: "if: github.event_name == 'pull_request'\n        id: receipt"},
-		{old: "      pr_completeness: ${{ github.event_name == 'pull_request' }}", replacement: "      pr_completeness: false"},
+		{old: "if: always() && " + goCompletenessEvent + "\n        id: receipt", replacement: "if: " + goCompletenessEvent + "\n        id: receipt"},
+		{old: "if: always() && " + goCompletenessEvent + "\n        id: receipt", replacement: "if: always() && github.event_name == 'pull_request'\n        id: receipt"},
+		{old: "        if: " + goCompletenessEvent + "\n        id: checkout", replacement: "        if: github.event_name == 'pull_request'\n        id: checkout"},
+		{old: "      pr_completeness: ${{ " + goCompletenessEvent + " }}", replacement: "      pr_completeness: false"},
+		{old: "      pr_completeness: ${{ " + goCompletenessEvent + " }}", replacement: "      pr_completeness: ${{ github.event_name == 'pull_request' }}"},
 		{old: "      dependency_results: ${{ toJSON(needs) }}", replacement: "      dependency_results: '{}'"},
 		{old: "&& 'PR completeness (fast)' ||", replacement: "&& 'PR completeness' ||"},
 		{old: "      dashboard, documentation,", replacement: "      documentation,"},
-		{old: "if: ${{ always() && github.event_name == 'pull_request' && " + goValidationIf + " }}", replacement: "if: ${{ always() && github.event_name == 'pull_request' }}"},
-		{old: "    if: github.event_name == 'pull_request' && " + goValidationIf + "\n", replacement: "    if: github.event_name == 'pull_request'\n"},
+		{old: "if: ${{ always() && " + goCompletenessEvent + " && " + goValidationIf + " }}", replacement: "if: ${{ always() && " + goCompletenessEvent + " }}"},
+		{old: "if: ${{ always() && " + goCompletenessEvent + " && " + goValidationIf + " }}", replacement: "if: ${{ always() && github.event_name == 'pull_request' && " + goValidationIf + " }}"},
+		{old: "    if: " + goCompletenessEvent + " && " + goValidationIf + "\n", replacement: "    if: " + goCompletenessEvent + "\n"},
+		{old: "    if: " + goCompletenessEvent + " && " + goValidationIf + "\n", replacement: "    if: github.event_name == 'pull_request' && " + goValidationIf + "\n"},
 		{old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
 		{native: true, old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
 		{remaining: true, old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
@@ -329,7 +353,7 @@ func TestGoLintComplexityBaseUsesTestedMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := ""
-	for _, step := range workflow.Jobs["lint"].Steps {
+	for _, step := range workflow.Jobs["lint-platform"].Steps {
 		if step.ID == "complexity_base" {
 			script = step.Run
 		}
@@ -374,6 +398,7 @@ func TestGoLintComplexityBaseUsesTestedMerge(t *testing.T) {
 		{"pull_request", payload, "base=" + tested},
 		{"pull_request", tested, "base=" + tested},
 		{"push", payload, "base=" + payload},
+		{"merge_group", payload, "base=" + payload},
 	} {
 		if got, err := run(control.event, control.base); err != nil || got != control.want {
 			t.Fatalf("%s from %s: got %q, %v; want %q", control.event, control.base, got, err, control.want)

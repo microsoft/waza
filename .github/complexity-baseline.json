@@ -199,7 +199,7 @@
     {
       "file": ".github/scripts/pr_completeness_go_wiring_test.go",
       "function": "checkGoReceiptJob",
-      "complexity": 32
+      "complexity": 25
     },
     {
       "file": ".github/scripts/pr_completeness_test.go",
@@ -479,7 +479,7 @@
     {
       "file": ".github/scripts/runner_native_test.go",
       "function": "TestRunnerNativeProductionProcess",
-      "complexity": 30
+      "complexity": 25
     },
     {
       "file": ".github/scripts/site_ci_test.go",
@@ -1644,7 +1644,7 @@
     {
       "file": "internal/commandmock/native_dispatch.go",
       "function": "parseNativeReceipt",
-      "complexity": 21
+      "complexity": 19
     },
     {
       "file": "internal/commandmock/native_dispatch_test.go",

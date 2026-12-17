@@ -1448,10 +1448,16 @@ func checkTriggers(source []byte, want workflowTriggers) error {
 // metadata-only PR edits skip.
 const goValidationIf = "(github.event.action != 'edited' || github.event.changes.base != null)"
 
+const goLintAggregateIf = "${{ always() && " + goValidationIf + " }}"
+
 // goMetadataIf selects only body and title edits, which re-report validation.
 const goMetadataIf = "github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null"
 
 const goFastTier = "(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))"
+
+// goCompletenessEvent selects the events that produce completeness evidence:
+// pull requests and merge-queue groups, which always run the full tier.
+const goCompletenessEvent = "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
 
 // goCarryName re-reports a fast-tier source only under suffixed names.
 const goCarryName = "${{ needs.metadata-validation-wait.outputs.tier == 'fast' && matrix.check != 'Lint' && format('{0} (fast)', matrix.check) || matrix.check }}"
@@ -1525,6 +1531,8 @@ func TestGoWorkflowConcurrency(t *testing.T) {
 		{"PR base retarget", workflow.Name, "pull_request", "refs/pull/829/merge", "109", "Go Build and Test-pull_request-refs/pull/829/merge", false, "829"},
 		{"PR body edit", workflow.Name, "pull_request", "refs/pull/829/merge", "110", "Go Build and Test-pull_request-110", true, ""},
 		{"PR title edit", workflow.Name, "pull_request", "refs/pull/829/merge", "111", "Go Build and Test-pull_request-111", true, ""},
+		{"merge group", workflow.Name, "merge_group", "refs/heads/gh-readonly-queue/main/pr-829-" + strings.Repeat("a", 40), "112", "Go Build and Test-merge_group-112", false, ""},
+		{"next merge group", workflow.Name, "merge_group", "refs/heads/gh-readonly-queue/main/pr-830-" + strings.Repeat("b", 40), "113", "Go Build and Test-merge_group-113", false, ""},
 	}
 	for i, older := range runs {
 		t.Run(older.name, func(t *testing.T) {
@@ -1563,6 +1571,9 @@ func selects(triggers workflowTriggers, event, branch, action string) bool {
 			types = []string{"opened", "synchronize", "reopened"}
 		}
 		return slices.Contains(types, action)
+	}
+	if event == "merge_group" {
+		return slices.Equal(trigger.Filters["types"], []string{"checks_requested"}) && action == "checks_requested"
 	}
 	return event == "push" || event == "workflow_dispatch"
 }
@@ -1749,7 +1760,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		return fmt.Errorf("required native and lint jobs must be retained")
 	}
 	condition := func(job string) string { return workflow.Jobs[job].If }
-	if err := checkGoJobConditions([]string{"lint", "build-and-test", "build-and-test-windows"},
+	if err := checkGoJobConditions([]string{"lint-platform", "build-and-test", "build-and-test-windows"},
 		condition, goValidationIf, "metadata-only PR edits"); err != nil {
 		return err
 	}
@@ -1767,7 +1778,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		for _, step := range merge.Steps {
 			if step.ID == stepID {
 				found = true
-				if step.If != "github.event_name == 'pull_request'" {
+				if step.If != goCompletenessEvent {
 					return fmt.Errorf("coverage merger %s setup must not extend main-push critical path", stepID)
 				}
 			}
@@ -2586,9 +2597,11 @@ func TestGoWorkflowTriggers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			source = normalizeWorkflowLineEndings(source)
 			want := workflowTriggers{
 				"push":         {Mapping: true, Filters: map[string][]string{"branches": tc.pushBranches}},
 				"pull_request": {Mapping: true, Filters: tc.prFilters},
+				"merge_group":  {Mapping: true, Filters: map[string][]string{"types": {"checks_requested"}}},
 				"workflow_dispatch": {Mapping: true, Inputs: map[string]workflowInput{
 					"cold_observation": {
 						Type: "boolean", Description: "Observe initially empty isolated Linux dependency stores",
@@ -2667,6 +2680,29 @@ func TestGoWorkflowTriggers(t *testing.T) {
 					t.Fatal("push trigger regression was accepted")
 				}
 			})
+			checkMergeGroupTrigger(t, triggers, source, want)
 		})
+	}
+}
+
+// checkMergeGroupTrigger requires merge queue groups to request every
+// required check, and only on checks_requested.
+func checkMergeGroupTrigger(t *testing.T, triggers workflowTriggers, source []byte, want workflowTriggers) {
+	t.Helper()
+	if !selects(triggers, "merge_group", "", "checks_requested") || selects(triggers, "merge_group", "", "destroyed") {
+		t.Fatal("merge queue groups must request every required check, and only on checks_requested")
+	}
+	normalized := string(normalizeWorkflowLineEndings(source))
+	for name, replacement := range map[string]string{
+		"dropped merge group": "",
+		"widened merge group": "  merge_group:\n    types: [checks_requested, destroyed]\n",
+	} {
+		mutated := strings.Replace(normalized, "  merge_group:\n    types: [checks_requested]\n", replacement, 1)
+		if mutated == normalized {
+			t.Fatalf("%s mutation did not change merge_group trigger", name)
+		}
+		if err := checkTriggers([]byte(mutated), want); err == nil {
+			t.Fatalf("%s trigger regression was accepted", name)
+		}
 	}
 }
