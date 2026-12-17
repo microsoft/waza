@@ -238,7 +238,7 @@ jobs:
           path: ${{ env.RELEASE_DASHBOARD_ARTIFACT }}
 
       - name: Download dashboard checker dependency
-        run: go mod download golang.org/x/net golang.org/x/sys
+        run: sh .github/scripts/go_mod_download.sh golang.org/x/net golang.org/x/sys
 
       - name: Install exact-source dashboard
         run: bash .github/scripts/release_dashboard_handoff.sh install

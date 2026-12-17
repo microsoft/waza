@@ -21,7 +21,7 @@ func TestDockerGoCacheContract(t *testing.T) {
 			return fmt.Errorf("Dockerfile must select the cache-mount frontend")
 		}
 		for _, command := range []string{
-			"RUN --mount=type=cache,id=waza-go-mod,target=/go/pkg/mod \\\n    go mod download\n",
+			"COPY .github/scripts/go_mod_download.sh .github/scripts/\nRUN --mount=type=cache,id=waza-go-mod,target=/go/pkg/mod \\\n    " + goModDownloadCommand + "\n",
 			"RUN --mount=type=cache,id=waza-go-mod,target=/go/pkg/mod \\\n    --mount=type=cache,id=waza-go-build,target=/root/.cache/go-build \\\n    CGO_ENABLED=0 GOOS=linux go build -tags copilot_no_inprocess -ldflags '-s -w' -o waza ./cmd/waza\n",
 			`RUN test "$(od -An -tx1 -N4 ./waza | tr -d ' \n')" = 7f454c46`,
 			"ldd /bin/sh && ./waza --version && \\\n    if ldd ./waza >/tmp/waza-ldd.txt 2>&1; then",

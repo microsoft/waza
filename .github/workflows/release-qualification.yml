@@ -153,7 +153,7 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
       - name: Download dashboard checker dependency
-        run: go mod download golang.org/x/net golang.org/x/sys
+        run: sh .github/scripts/go_mod_download.sh golang.org/x/net golang.org/x/sys
       - name: Install exact-source dashboard
         run: bash .github/scripts/release_dashboard_handoff.sh install
       - name: Require built dashboard output

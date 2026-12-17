@@ -47,10 +47,12 @@ func TestDockerRunnerBuildInputs(t *testing.T) {
 		}
 	})
 	ignore := read(".dockerignore")
+	checkDockerGoDownloadInput(t, dockerfile, ignore)
 	admission := "!examples/\nexamples/*\n!examples/runner/\nexamples/runner/*\n!examples/runner/unit.json\n!examples/runner/copilot-unit.json\n"
 	if !strings.Contains(ignore, admission) {
 		t.Fatal("Docker context must admit the runner example and its parents without including other examples")
 	}
+
 	if !strings.Contains(ignore, "!.github/scripts/testdata/native-bundle-probe/harness/main.go") ||
 		!strings.Contains(ignore, "!.github/scripts/testdata/native-bundle-probe/positive/main.go") {
 		t.Fatal("Docker context must explicitly admit both native bundle probe sources")
@@ -82,6 +84,7 @@ func TestDockerRunnerBuildInputs(t *testing.T) {
 			"examples/runner/copilot-unit.json",
 			".github/scripts/testdata/runner-runtime/**",
 			".github/scripts/testdata/native-bundle-probe/**",
+			".github/scripts/go_mod_download.sh",
 		} {
 			if !slices.Contains(triggers[event].Filters["paths"], path) {
 				t.Errorf("%s must select native container input %s", event, path)
@@ -115,6 +118,16 @@ func TestDockerRunnerBuildInputs(t *testing.T) {
 	})
 	if !strings.Contains(workflow, "run: node --test examples/runner/container/native-test.mjs") {
 		t.Fatal("Docker CI must execute native production-boundary controls")
+	}
+}
+
+func checkDockerGoDownloadInput(t *testing.T, dockerfile, ignore string) {
+	t.Helper()
+	if !strings.Contains(dockerfile, "COPY .github/scripts/go_mod_download.sh .github/scripts/\nRUN "+goModDownloadCommand+"\n") {
+		t.Fatal("runner Dockerfile must copy and use the shared Go module download helper")
+	}
+	if !strings.Contains(ignore, "\n!.github/scripts/go_mod_download.sh\n") {
+		t.Fatal("Docker context must admit the Go module download helper")
 	}
 }
 

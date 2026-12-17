@@ -195,7 +195,7 @@ function applicability(paths) {
     assurance: all || backend || modules || matches('web', 'scripts', 'docs/graders', 'examples', 'testdata/frozen-assurance-readers', '.gitattributes'),
     container: all || backend || modules || paths.some((file) => /^[^/]+\.go$/.test(file)) ||
       matches('Dockerfile', '.dockerignore', '.gitattributes', 'version.txt', 'web', 'examples/runner', 'docs/graders',
-        '.github/scripts/testdata/runner-runtime', '.github/scripts/testdata/native-bundle-probe'),
+        '.github/scripts/testdata/runner-runtime', '.github/scripts/testdata/native-bundle-probe', '.github/scripts/go_mod_download.sh'),
     tools: all || matches('.squad', '.github/skills', '.github/agents', '.github/PR_REQUIREMENTS.md', '.gitattributes',
       '.github/pr-feedback-taxonomy.json') ||
       paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-(?:planning|watchdog|ci-coach|automation-report)|pr-feedback-reflection|regression_proof)[^/]*\.(?:cjs|mjs|sh)$/.test(file)),

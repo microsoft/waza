@@ -62,6 +62,9 @@ func validateDashboardAcceptance(source []byte) error {
 	checkout := action("Checkout accepted source",
 		"actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
 		map[string]string{"ref": acceptanceSource, "persist-credentials": "false"})
+	controlCheckout := action("Checkout control workflow source", checkout.Uses,
+		map[string]string{"ref": "${{ github.workflow_sha }}", "persist-credentials": "false"})
+	stageHelper := releaseStep{Name: "Stage Go module download helper outside accepted source"}
 	goSetup := action("Setup Go", "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
 		map[string]string{"go-version": "1.27", "cache-dependency-path": "go.sum"})
 	dependencies := releaseStep{Name: "Prepare offline checker dependencies"}
@@ -88,7 +91,7 @@ func validateDashboardAcceptance(source []byte) error {
 			RunsOn: "ubuntu-latest", TimeoutMinutes: 15,
 			Outputs: map[string]string{"manifest-sha256": "${{ steps.dashboard.outputs.manifest_sha256 }}"},
 			Steps: []releaseStep{
-				checkout, run("Record control and admit accepted source"), goSetup, dependencies,
+				controlCheckout, stageHelper, checkout, run("Record control and admit accepted source"), goSetup, dependencies,
 				action("Setup Node", "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
 					map[string]string{"node-version": "22", "cache": "npm", "cache-dependency-path": "web/package-lock.json"}),
 				{Name: "Build genuine dashboard", WorkingDirectory: "web"},
@@ -98,7 +101,7 @@ func validateDashboardAcceptance(source []byte) error {
 		"consumer-bootstrap": {
 			Needs: []string{"producer"}, RunsOn: "ubuntu-latest", TimeoutMinutes: 15,
 			Steps: []releaseStep{
-				checkout, run("Record control and admit accepted source"), goSetup, dependencies,
+				controlCheckout, stageHelper, checkout, run("Record control and admit accepted source"), goSetup, dependencies,
 				action("Download same-run dashboard", "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
 					map[string]string{"name": acceptanceArtifact, "path": acceptancePath}),
 				install,
@@ -110,13 +113,14 @@ func validateDashboardAcceptance(source []byte) error {
 	// Freeze reviewed shell bodies as well as the parsed graph. This rejects added
 	// commands, identity exports and error masking, not just missing substrings.
 	shellDigests := map[string]string{
-		"Record control and admit accepted source":   "2f9f726abf6d21a635125d4ff994dfa6c766530eb273538e7177bff8231fef3d",
-		"Prepare offline checker dependencies":       "67d61c8e8a6f1e315d3b9377c5a69512f62e26c08e20bd1a34a675cba9a65075",
-		"Build genuine dashboard":                    "9bfb1061990883c7d344a85f66e06d1ea0d0b596effe66fe9f0019534fd96b8e",
-		"Pack accepted-source dashboard":             "52e753824abdf2f204c1ed6737ffcca5b1980d57c65ff80fc60a2f615d20648e",
-		"Record observed producer evidence":          "a8b9e82e4f256935f79ac060cbeeadef5c6669812f19410987762442824f1329",
-		"Install and verify actual hosted handoff":   "574907f9c2022d4ad120b0bd2cbcf08c8bcd57be0dbe7e3e4c9dd6401bd7bda9",
-		"Exercise original configured Kit bootstrap": "1d45ae25834e235f47e5469e9f9489931915c12afc5ed8475ab0aaf477789819",
+		"Record control and admit accepted source":                "2f9f726abf6d21a635125d4ff994dfa6c766530eb273538e7177bff8231fef3d",
+		"Stage Go module download helper outside accepted source": "7c6f989087b5e22d5e98971498fe742c465169b7ffb678f17216f6592c64fbd7",
+		"Prepare offline checker dependencies":                    "5fd1651853aba04dd5cd9fc68fc29b4a8915988028230207b8ea50a19bd29e65",
+		"Build genuine dashboard":                                 "9bfb1061990883c7d344a85f66e06d1ea0d0b596effe66fe9f0019534fd96b8e",
+		"Pack accepted-source dashboard":                          "52e753824abdf2f204c1ed6737ffcca5b1980d57c65ff80fc60a2f615d20648e",
+		"Record observed producer evidence":                       "a8b9e82e4f256935f79ac060cbeeadef5c6669812f19410987762442824f1329",
+		"Install and verify actual hosted handoff":                "574907f9c2022d4ad120b0bd2cbcf08c8bcd57be0dbe7e3e4c9dd6401bd7bda9",
+		"Exercise original configured Kit bootstrap":              "1d45ae25834e235f47e5469e9f9489931915c12afc5ed8475ab0aaf477789819",
 	}
 	for key, job := range workflow.Jobs {
 		for i, step := range job.Steps {
@@ -150,6 +154,9 @@ func TestDashboardAcceptanceContract(t *testing.T) {
 		{"CONTROL_EVENT_SHA: ${{ github.sha }}", "CONTROL_EVENT_SHA: stale"},
 		{"ACCEPTED_SOURCE_SHA: " + acceptanceSource, "ACCEPTED_SOURCE_SHA: main"},
 		{"ref: " + acceptanceSource, "ref: main"},
+		{"ref: ${{ github.workflow_sha }}", "ref: ${{ github.sha }}"},
+		{`"$RUNNER_TEMP/go_mod_download.sh"`, `.github/scripts/go_mod_download.sh`},
+		{`run: sh "$RUNNER_TEMP/go_mod_download.sh"`, `run: sh .github/scripts/go_mod_download.sh`},
 		{"persist-credentials: false", "persist-credentials: true"},
 		{"needs: [producer]", "needs: []"},
 		{"needs: [producer]", "needs: [producer]\n    if: always()"},
@@ -199,8 +206,9 @@ func TestDashboardAcceptanceContract(t *testing.T) {
 		}
 		for _, jobName := range []string{"producer", "consumer-bootstrap"} {
 			for _, field := range []string{"ref", "persist-credentials"} {
-				original := workflow.Jobs[jobName].Steps[0].With[field]
-				workflow.Jobs[jobName].Steps[0].With[field] = "untrusted"
+				with := releaseSteps(workflow.Jobs[jobName])["Checkout accepted source"].With
+				original := with[field]
+				with[field] = "untrusted"
 				changed, err := yaml.Marshal(workflow)
 				if err != nil {
 					t.Fatal(err)
@@ -208,10 +216,10 @@ func TestDashboardAcceptanceContract(t *testing.T) {
 				if err := validateDashboardAcceptance(changed); err == nil {
 					t.Fatalf("%s checkout %s substitution admitted", jobName, field)
 				}
-				workflow.Jobs[jobName].Steps[0].With[field] = original
+				with[field] = original
 			}
 		}
-		workflow.Jobs["consumer-bootstrap"].Steps[4].With["run-id"] = "904"
+		releaseSteps(workflow.Jobs["consumer-bootstrap"])["Download same-run dashboard"].With["run-id"] = "904"
 		changed, err := yaml.Marshal(workflow)
 		if err != nil {
 			t.Fatal(err)

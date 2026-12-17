@@ -550,6 +550,13 @@ allowlists are shrink-only and key script findings by file and source line: a
 fixed entry fails until it is removed, and a new finding fails even in an
 allowlisted file.
 
+For Go module downloads in workflows or Docker builds, use
+`.github/scripts/go_mod_download.sh` ([#1385](https://github.com/microsoft/waza/issues/1385)).
+It allows three attempts (2s and 4s delays) only when all diagnostics match
+known transient HTTP transfer errors. It logs each attempt's diagnostics and
+returns the original failure status for permanent or unrecognized errors.
+`TestGoModDownloadCallSites` rejects raw downloads in workflow and Docker commands.
+
 | Class | Count | Example PRs | Check |
 |---|---|---|---|
 | Swallowed error | 19 | #1316, #1278, #1271 | lint: `nilerr`. The existing deliberate skips carry `//nolint:nilerr` with a reason. |

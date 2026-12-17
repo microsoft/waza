@@ -110,7 +110,7 @@ jobs:
 
       - name: Download Dependencies
         id: download
-        run: go mod download
+        run: sh .github/scripts/go_mod_download.sh
 
       - name: Install and prove rejecting runtime guard
         id: guard
@@ -563,7 +563,7 @@ jobs:
         run: go mod verify
       - name: Download Dependencies
         id: download
-        run: go mod download
+        run: sh .github/scripts/go_mod_download.sh
       - name: Install and prove rejecting runtime guard
         id: guard
         run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"
@@ -801,6 +801,9 @@ jobs:
       - name: Test lint script failure handling
         id: lint_controls
         run: bash .github/scripts/lint_test.sh
+
+      - name: Test Go module download retry behavior
+        run: sh .github/scripts/go_mod_download_test.sh
 
       - name: Test Go workflow trigger selection
         id: workflow_controls
