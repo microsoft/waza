@@ -34,13 +34,13 @@ async function sourceFromEvent(event, env, get = api, wait = delay) {
       const live = await get(`${repo}/pulls/${pr}`);
       if (live.number !== pr || live.state !== 'open' || live.draft !== false ||
         live.base?.ref !== 'main' || live.base.repo?.full_name !== source.repository ||
+        (dispatch && live.head?.sha !== event.inputs?.head) ||
         (comment && live.head?.sha !== assertedHead) ||
         (!dispatch && !comment && (live.base.sha !== original.base?.sha || live.head?.sha !== original.head?.sha))) {
         throw new Error('PR no longer matches the review event');
       }
       if (live.mergeable === false) throw new Error('PR has merge conflicts');
       if (live.mergeable === true && live.merge_commit_sha) {
-        if (dispatch && live.merge_commit_sha !== event.inputs?.target) throw new Error('PR no longer matches the review event');
         Object.assign(source, { pr, head: live.head?.sha, base: live.base.sha, target: live.merge_commit_sha });
         break;
       }

@@ -5,11 +5,14 @@ const producer = '.github/workflows/independent-review-evidence.yml';
 const main = 'refs/heads/main';
 const sha = value => typeof value === 'string' && value.length === 40 && /^[a-f0-9]+$/.test(value);
 const positiveInt = value => Number.isSafeInteger(value) && value > 0;
+const firstTimestamp = Date.UTC(2008, 0, 1);
 const reviewedPaths = [producer, ...['snapshot', 'review', 'verdict-v1'].map(name => `.github/independent-review/${name}.cjs`)];
+const pinnedPaths = [dispatcher, ...reviewedPaths];
+const treeFilter = `{sha,truncated,tree:[.tree[] | select(.path as $p | ${pinnedPaths.map(path => `$p == ${JSON.stringify(path)}`).join(' or ')})]}`;
 async function tree(get, commitSha) {
   const commit = await get(`${repo}/git/commits/${commitSha}`);
   if (commit.sha !== commitSha || !sha(commit.tree?.sha)) throw new Error('Invalid review commit');
-  const listing = await get(`${repo}/git/trees/${commit.tree.sha}?recursive=1`);
+  const listing = await get(`${repo}/git/trees/${commit.tree.sha}?recursive=1`, '--jq', treeFilter);
   if (listing.sha !== commit.tree.sha || listing.truncated !== false) throw new Error('Incomplete review tree');
   return new Map(listing.tree.map(blob => [blob.path, blob]));
 }
@@ -21,8 +24,9 @@ async function verifyRun(get, id, attempt, trustedSha) {
   ]);
   if (current.run_attempt !== attempt) throw new Error('Review attempt is no longer current');
   const name = /^waza-review-v1 ([1-9][0-9]*) ([a-f0-9]{40})$/.exec(run.display_title);
+  const sequence = Date.parse(run.run_started_at);
   if (!name || name[0] !== run.display_title || !positiveInt(Number(name[1])) ||
-    workflow.path !== dispatcher || !positiveInt(workflow.id) || !positiveInt(run.run_number) || !sha(run.head_sha) ||
+    workflow.path !== dispatcher || !positiveInt(workflow.id) || !(sequence >= firstTimestamp) || !sha(run.head_sha) ||
     [current, run].some(item => item.id !== id || item.run_attempt !== attempt ||
       item.workflow_id !== workflow.id || item.path !== dispatcher || item.status !== 'completed' ||
       item.event !== 'workflow_dispatch' || item.head_branch !== 'main' || item.head_sha !== run.head_sha ||
@@ -39,9 +43,8 @@ async function verifyRun(get, id, attempt, trustedSha) {
     return blob?.type === 'blob' && blob.mode === '100644' && sha(blob.sha) &&
       blob.type === pin?.type && blob.mode === pin.mode && blob.sha === pin.sha;
   };
-  if (!pinned(dispatcher)) throw new Error('Review dispatcher does not match trusted main');
-  return { run, pr: Number(name[1]), target: name[2],
-    eligible: reusable && run.conclusion === 'success' && reviewedPaths.every(pinned) };
+  return { run, pr: Number(name[1]), head: name[2], sequence,
+    eligible: reusable && run.conclusion === 'success' && pinnedPaths.every(pinned) };
 }
 async function artifactId(get, { run, eligible }) {
   if (!eligible) return;
@@ -53,4 +56,4 @@ async function artifactId(get, { run, eligible }) {
     a.workflow_run?.id === run.id && a.workflow_run.head_sha === run.head_sha &&
     a.workflow_run.repository_id === run.repository.id && a.workflow_run.head_repository_id === run.repository.id) return a.id;
 }
-module.exports = { artifactId, positiveInt, repo, verifyRun };
+module.exports = { artifactId, firstTimestamp, positiveInt, repo, sha, verifyRun };

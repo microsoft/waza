@@ -276,21 +276,18 @@ over 96 KiB or LFS pointer changes. An incomplete review and a review with
 blocking findings are distinct nonpassing artifacts. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
 
-**Two commits, one required context.** Publish the PR result on GitHub's
-current test-merge commit after verifying its base and head parents. A
-check run is tied to a commit, not a PR or ref; recording the base in a
-head-only check's output does not make GitHub enforce that base. A
-retarget, new head or new test-merge commit needs a fresh review before
-enqueue. The [maintainer dispatch](../.github/workflows/independent-review-dispatch.yml)
-takes a PR number and its current test-merge SHA on `main`; the dispatch name
+**Two commits, one required context.** Publish the PR result on its head SHA.
+A December 17, 2026 probe found GitHub rejected test-merge-only checks and
+accepted head checks; it also regenerated test merges with unchanged parents.
+As with human approval, a push needs a new review but a base advance does not.
+The base is for audit; merge-group CI tests the combination. The [maintainer dispatch](../.github/workflows/independent-review-dispatch.yml)
+takes a PR number and its current head SHA on `main`; the dispatch name
 binds even artifactless failures. Automatic PR and queue runs produce evidence only.
-Deduplicate by PR and SHA; do not fan out on every push to `main`.
 On `merge_group`, publish to the synthetic queue head only after GitHub
 metadata establishes exact membership and every member's App receipt binds
 its PR, head and base. Missing or ambiguous evidence blocks.
 The [dispatch publisher](../.github/independent-review/publish-pull.cjs) verifies
-the resolved reusable workflow, validates the v1 verdict and supersedes older
-checks on the same test merge. The legacy PR helper is not a verdict consumer.
+provenance and the v1 verdict, then updates the head check by attempt start time.
 
 **Human boundary.** CODEOWNERS covers workflows, local actions, CI scripts
 (including release helpers), and external gate inputs such as the strict
@@ -323,9 +320,8 @@ proving the pilot:
    installation token is scoped to `waza` and used only to write checks.
 3. With current rules still in force, prove that valid PR and queue results
    come from App `6234645` on the right SHAs and that stale, mismatched and
-   missing evidence never produces a passing check. Posting on the test merge
-   can change which SHA GitHub evaluates. With the App check present, verify
-   all existing contexts and enqueue eligibility on the PR, then all
+   missing evidence never produces a passing check. With the App check on the head,
+   verify all existing contexts and enqueue eligibility on the PR, then all
    contexts on single- and multi-member groups. Test base advance, retarget
    and new push.
 4. In ruleset `15353552`, append the required check with

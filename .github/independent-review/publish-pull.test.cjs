@@ -14,13 +14,12 @@ const verdict = { version: 1, source, authors: [author],
   attempts: [{ requested: 'hydrafusion', model: 'gpt-6.2-sol', family: 'gpt', responseId: 'message' }], verdict: 'pass' };
 function fixture() {
   const repository = { id: 42, full_name: 'microsoft/waza' };
-  const run = { id: 56, run_attempt: 2, run_number: 14, workflow_id: 7, path: dispatcher, status: 'completed',
+  const run = { id: 56, run_attempt: 2, run_started_at: '2026-12-17T22:00:00Z', workflow_id: 7, path: dispatcher, status: 'completed',
     conclusion: 'success', event: 'workflow_dispatch', head_branch: 'main', head_sha: executed,
-    display_title: `waza-review-v1 42 ${target}`, repository, head_repository: repository,
+    display_title: `waza-review-v1 42 ${head}`, repository, head_repository: repository,
     referenced_workflows: [{ path: `microsoft/waza/${producer}@${executed}`, ref: 'refs/heads/main', sha: executed }] };
   const latest = { ...run }, live = { number: 42, state: 'open', draft: false, merge_commit_sha: target,
     head: { sha: head }, base: { sha: base, ref: 'main', repo: repository }, user };
-  const merge = { sha: target, parents: [{ sha: base }, { sha: head }] };
   const blobs = [dispatcher, producer, ...['snapshot', 'review', 'verdict-v1'].map(n => `.github/independent-review/${n}.cjs`)]
     .map(path => ({ path, mode: '100644', type: 'blob', sha: base }));
   const name = 'independent-review-v1-56-2';
@@ -35,26 +34,31 @@ function fixture() {
     [`git/commits/${trusted}`]: { sha: trusted, tree: { sha: updated } },
     [`git/trees/${root}?recursive=1`]: { sha: root, truncated: false, tree: structuredClone(blobs) },
     [`git/trees/${updated}?recursive=1`]: { sha: updated, truncated: false, tree: blobs },
-    'pulls/42': live, [`git/commits/${target}`]: merge,
+    'pulls/42': live,
     'issues/42/comments?per_page=100': [[{ id: 9, user, body: `waza-review-author-v1 ${head} human` }]],
     'collaborators/operator/permission': role,
-    [`commits/${target}/check-runs?check_name=independent-review&app_id=6234645&filter=all&per_page=100`]: [checks],
+    [`commits/${head}/check-runs?check_name=independent-review&app_id=6234645&filter=all&per_page=100`]: [checks],
   };
-  const get = path => { assert.ok(path.startsWith(`${repo}/`)); return routes[path.slice(repo.length + 1)] ?? assert.fail(path); };
-  return { get, run, latest, live, merge, blobs, checks, artifact, role, verify: () => verifyRun(get, 56, 2, trusted) };
+  const get = (path, flag, filter) => {
+    if (path.includes('/git/trees/')) {
+      assert.equal(flag, '--jq');
+      for (const { path: file } of blobs) assert.ok(filter.includes(JSON.stringify(file)));
+    }
+    return routes[path.slice(repo.length + 1)] ?? assert.fail(path);
+  };
+  return { get, run, latest, live, blobs, checks, artifact, role, verify: () => verifyRun(get, 56, 2, trusted) };
 }
 const bytes = value => () => Buffer.from(`${JSON.stringify(value)}\n`);
-
 test('only the current bound main attempt and its exact artifact can pass', async () => {
-  const f = fixture();
-  const identity = await f.verify();
+  const f = fixture(), identity = await f.verify();
   assert.equal(await artifactId(f.get, identity), 234);
+  f.live.base.sha = root;
+  f.live.merge_commit_sha = updated;
   const check = await planCheck(f.get, identity, bytes(verdict));
   assert.equal(await publish(f.get, (route, method, body) => {
-    assert.equal(route, `${repo}/check-runs`);
-    assert.equal(method, 'POST');
-    assert.equal(body.conclusion, 'success');
-    assert.equal(body.head_sha, target);
+    assert.deepEqual([route, method, body.conclusion, body.head_sha], [`${repo}/check-runs`, 'POST', 'success', head]);
+    assert.deepEqual(JSON.parse(body.external_id), { v: 1, pr: 42, ref: 'main', base, head, run: 56, attempt: 2,
+      sequence: Date.parse(f.run.run_started_at) });
     return { ...body, id: 19, app: { id: 6234645 } };
   }, identity, check), 19);
   f.artifact.workflow_run.id++;
@@ -69,46 +73,46 @@ test('only the current bound main attempt and its exact artifact can pass', asyn
   await assert.rejects(f.verify(), /Not a completed main dispatch/);
 });
 
-test('untrusted source, malformed verdict and wrong test-merge parents cannot pass', async () => {
-  const f = fixture();
-  const identity = await f.verify();
+test('untrusted source, malformed verdict and a newer PR head cannot pass', async () => {
+  const f = fixture(), identity = await f.verify();
   for (const data of [() => Buffer.from('{'), bytes({ ...verdict, source: { ...source, head: base } })]) {
     assert.equal((await planCheck(f.get, identity, data)).conclusion, 'failure');
   }
-  f.blobs[2].sha = head;
-  assert.equal((await f.verify()).eligible, false);
-  f.run.referenced_workflows[0].ref = 'refs/heads/feature';
-  assert.equal((await f.verify()).eligible, false);
-  f.blobs[0].sha = head;
-  await assert.rejects(f.verify(), /does not match trusted main/);
-  f.merge.parents.reverse();
-  await assert.rejects(planCheck(f.get, identity, bytes(verdict)), /does not bind/);
+  for (const [obj, key, bad] of [[f.blobs[2], 'sha', head],
+    [f.run.referenced_workflows[0], 'ref', 'refs/heads/feature'], [f.blobs[0], 'sha', head]]) {
+    const pinned = obj[key];
+    obj[key] = bad;
+    assert.equal((await planCheck(f.get, await f.verify(), bytes(verdict))).conclusion, 'failure');
+    obj[key] = pinned;
+  }
+  f.live.head.sha = target;
+  await assert.rejects(planCheck(f.get, identity, bytes(verdict)), /no longer matches/);
 });
 
-test('artifactless retry supersedes an older passing check, never a newer attempt', async () => {
-  const f = fixture(), check = await planCheck(f.get, await f.verify(), null);
+test('artifactless rerun on a draft supersedes an older pass from a later dispatch', async () => {
+  const f = fixture(), identity = await f.verify();
+  f.live.draft = true;
+  const check = await planCheck(f.get, identity, null);
+  assert.equal((await planCheck(f.get, identity, bytes(verdict))).conclusion, 'failure');
   const old = { ...check, id: 19, app: { id: 6234645 }, conclusion: 'success' };
   const prior = JSON.parse(old.external_id);
   Object.assign(f.checks, { total_count: 1, check_runs: [old] });
-  old.external_id = JSON.stringify({ ...prior, attempt: 1 });
+  old.external_id = JSON.stringify({ ...prior, run: 57, sequence: prior.sequence - 1000 });
   assert.equal(await publish(f.get, (route, method, body) => {
-    assert.equal(route, `${repo}/check-runs/19`);
-    assert.equal(method, 'PATCH');
-    assert.equal(body.conclusion, 'failure');
+    assert.deepEqual([route, method, body.conclusion], [`${repo}/check-runs/19`, 'PATCH', 'failure']);
     return { ...old, ...body };
-  }, await f.verify(), check), 19);
-  old.external_id = JSON.stringify({ ...prior, attempt: 3 });
-  assert.equal(await publish(f.get, () => assert.fail('superseded write'), await f.verify(), check), undefined);
+  }, identity, check), 19);
+  old.external_id = JSON.stringify({ ...prior, sequence: prior.sequence + 1000 });
+  assert.equal(await publish(f.get, () => assert.fail('superseded write'), identity, check), undefined);
   old.external_id = JSON.stringify({ ...prior, sequence: undefined });
   f.checks.check_runs.push({ ...old, id: 20 });
   f.checks.total_count++;
   const patched = [];
   await publish(f.get, (route, method, body) => {
     const previous = f.checks.check_runs.find(item => route === `${repo}/check-runs/${item.id}`);
-    assert.equal(method, 'PATCH');
-    assert.equal(body.conclusion, 'failure');
+    assert.deepEqual([method, body.conclusion], ['PATCH', 'failure']);
     patched.push(previous.id);
     return { ...previous, ...body };
-  }, await f.verify(), { ...check, conclusion: 'success' });
+  }, identity, { ...check, conclusion: 'success' });
   assert.deepEqual(patched, [19, 20]);
 });

@@ -42,11 +42,11 @@ test('captures immutable test-merge and queue diffs without checking out the rev
   assert.deepEqual(await onComment(commentEvent), source);
   await assert.rejects(onComment(commentEvent, 'read'), /Invalid review trigger/);
   await assert.rejects(onComment({ ...commentEvent, comment: { ...comment, body: comment.body.replace(head, base) } }), /no longer matches/);
-  const dispatch = (permission, expected = target) => sourceFromEvent({ inputs: { pr: '42', target: expected }, sender: operator },
+  const dispatch = (permission, expected = head) => sourceFromEvent({ inputs: { pr: '42', head: expected }, sender: operator },
     { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, url => url.includes('/pulls/') ? live : { user: operator, permission });
   assert.deepEqual(await dispatch('write'), source);
   await assert.rejects(dispatch('read'), /Invalid review trigger/);
-  await assert.rejects(dispatch('write', head), /no longer matches/);
+  await assert.rejects(dispatch('write', target), /no longer matches/);
   assert.ok(captureSnapshot(source, git).includes(`+${text}\n`));
   assert.throws(() => captureSnapshot({ ...source, head: 'a'.repeat(40) }, git), /Test-merge parents/);
   await assert.rejects(sourceFromEvent(event, env, () => ({ ...live, draft: true })), /no longer matches/);
