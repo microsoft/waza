@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -360,8 +361,17 @@ func TestGradeCommand_SingleTask_Passing(t *testing.T) {
 }
 
 func TestGradeCommand_PreservesPartialToolProjectionFromExecution(t *testing.T) {
-	for _, path := range []string{"report.txt", "notes.txt"} {
-		t.Run(path, func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		path    string
+		pathKey string
+	}{
+		{"ordinary path", "report.txt", "path"},
+		{"different path", "notes.txt", "path"},
+		{"case-insensitive consumed path", "report.txt", "PATH"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := tc.path
 			dir := t.TempDir()
 			specPath := gradeSpec(t, dir, minimalSpec)
 			writeTaskFile(t, dir, "task.yaml", `id: partial-tool
@@ -380,11 +390,55 @@ graders:
       reject_tools:
         - tool: ^view$
           path_pattern: ^report[.]txt$
+  - name: expected_query
+    type: tool_constraint
+    config:
+      expect_tools:
+        - tool: ^view$
+          args:
+            query:
+              equals: auth
+  - name: rejected_query
+    type: tool_constraint
+    config:
+      reject_tools:
+        - tool: ^view$
+          args:
+            query:
+              equals: auth
+  - name: uppercase_path_is_consumed
+    type: tool_constraint
+    config:
+      expect_tools:
+        - tool: ^view$
+          args:
+            PATH:
+              equals: report.txt
+  - name: expected_exact_limit
+    type: tool_constraint
+    config:
+      expect_tools:
+        - tool: ^view$
+          args:
+            limit:
+              regex: ^9007199254740993$
+  - name: rejected_adjacent_limit
+    type: tool_constraint
+    config:
+      reject_tools:
+        - tool: ^view$
+          args:
+            limit:
+              regex: ^9007199254740992$
 `)
 			spec, err := models.LoadEvalSpec(specPath)
 			require.NoError(t, err)
 			spec.Config.EngineType = "copilot-sdk"
-			args := map[string]any{"path": path, "command": []any{"PRIVATE_COMMAND_CANARY"}}
+			query := "other"
+			if path == "report.txt" {
+				query = "auth"
+			}
+			args := map[string]any{tc.pathKey: path, "query": query, "command": []any{"PRIVATE_COMMAND_CANARY"}, "limit": json.Number("9007199254740993")}
 			client := &copilotfake.Client{Send: func(*copilot.CreateSessionOptions, copilot.MessageOptions) ([]copilot.SessionEvent, error) {
 				return []copilot.SessionEvent{
 					{Data: &copilot.ToolExecutionStartData{ToolCallID: "read-call", ToolName: "view", Arguments: args}},
@@ -399,9 +453,15 @@ graders:
 			require.Len(t, outcome.TestOutcomes[0].Runs, 1)
 			run := outcome.TestOutcomes[0].Runs[0]
 			require.Len(t, run.SessionDigest.ToolCalls, 1)
-			require.Equal(t, models.ToolCallArgs{Path: path}, run.SessionDigest.ToolCalls[0].Arguments)
+			require.Equal(t, models.ToolCallArgs{Path: path, Extra: map[string]any{"query": query, "limit": json.Number("9007199254740993")}}, run.SessionDigest.ToolCalls[0].Arguments)
+			require.JSONEq(t, `{"query":"`+query+`","limit":9007199254740993}`, string(run.SessionDigest.ToolCalls[0].ArgumentProjection))
 			require.Equal(t, path == "report.txt", run.Validations["expected_path"].Passed)
 			require.Equal(t, path != "report.txt", run.Validations["rejected_path"].Passed)
+			require.Equal(t, query == "auth", run.Validations["expected_query"].Passed)
+			require.Equal(t, query != "auth", run.Validations["rejected_query"].Passed)
+			require.False(t, run.Validations["uppercase_path_is_consumed"].Passed)
+			require.True(t, run.Validations["expected_exact_limit"].Passed)
+			require.True(t, run.Validations["rejected_adjacent_limit"].Passed)
 
 			results := gradeResultsFile(t, dir, outcome)
 			outputPath := filepath.Join(dir, "regraded.json")
@@ -414,13 +474,18 @@ graders:
 			require.Len(t, regraded.TestOutcomes, 1)
 			require.Len(t, regraded.TestOutcomes[0].Runs, 1)
 			saved := regraded.TestOutcomes[0].Runs[0]
-			require.Equal(t, run.SessionDigest.ToolCalls, saved.SessionDigest.ToolCalls)
+			require.Equal(t, models.ToolCallArgs{Path: path}, saved.SessionDigest.ToolCalls[0].Arguments)
 			require.Len(t, saved.ToolEvents, 1)
 			require.Equal(t, args, saved.ToolEvents[0].Args)
 			require.Contains(t, saved.Validations, "expected_path")
 			require.Contains(t, saved.Validations, "rejected_path")
 			require.Equal(t, path == "report.txt", saved.Validations["expected_path"].Passed)
 			require.Equal(t, path != "report.txt", saved.Validations["rejected_path"].Passed)
+			require.Equal(t, run.Validations["expected_query"].Passed, saved.Validations["expected_query"].Passed)
+			require.Equal(t, run.Validations["rejected_query"].Passed, saved.Validations["rejected_query"].Passed)
+			require.False(t, saved.Validations["uppercase_path_is_consumed"].Passed)
+			require.True(t, saved.Validations["expected_exact_limit"].Passed)
+			require.True(t, saved.Validations["rejected_adjacent_limit"].Passed)
 		})
 	}
 }
@@ -478,6 +543,55 @@ graders:
 	require.NoError(t, json.Unmarshal([]byte(output), &parsed))
 	require.Equal(t, true, parsed["passed"])
 	require.Equal(t, 1.0, parsed["overall_score"])
+}
+
+func TestGradeCommand_ToolConstraintUsesCanonicalSavedArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		field   string
+		query   string
+		passing bool
+	}{
+		{"expect matching", "expect_tools", "auth", true},
+		{"reject matching", "reject_tools", "auth", false},
+		{"expect different", "expect_tools", "other", false},
+		{"reject different", "reject_tools", "other", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			specPath := gradeSpec(t, dir, minimalSpec)
+			writeTaskFile(t, dir, "task.yaml", fmt.Sprintf(`id: task-tool-constraint
+name: Tool Constraint
+inputs:
+  prompt: "Call search"
+graders:
+  - name: search_argument
+    type: tool_constraint
+    config:
+      %s:
+        - tool: ^search$
+          args:
+            query:
+              equals: auth
+`, tc.field))
+			results := gradeResultsFile(t, dir, outcomeWithTasks(models.TestOutcome{
+				TestID: "task-tool-constraint",
+				Runs: []models.RunResult{{
+					RunNumber: 1,
+					SessionDigest: models.SessionDigest{SessionID: "s-search", ToolCallCount: 1,
+						ToolsUsed: []string{"search"}, ToolCalls: []models.ToolCall{{ID: "call-1", Name: "search",
+							Arguments: models.ToolCallArgs{Extra: map[string]any{"query": tc.query}}, Success: true}}},
+					ToolEvents: []models.ToolEvent{{ToolCallID: "call-1", ToolName: "search",
+						Args: map[string]any{"query": tc.query, "command": []string{"invalid"}}, Success: true}},
+				}},
+			}))
+			output, err := executeGrade(t, specPath, "--task", "task-tool-constraint", "--results", results)
+			require.NoError(t, err)
+			var parsed map[string]any
+			require.NoError(t, json.Unmarshal([]byte(output), &parsed))
+			require.Equal(t, tc.passing, parsed["passed"])
+		})
+	}
 }
 
 func TestGradeCommand_CodeGraderReadsHostLifecycleFromResults(t *testing.T) {

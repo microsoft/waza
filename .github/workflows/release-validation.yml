@@ -65,10 +65,10 @@ jobs:
         run: go mod verify
 
       - name: Download Dependencies
-        run: go mod download
+        run: sh .github/scripts/go_mod_download.sh
 
       - name: Download dashboard checker dependency
-        run: go mod download golang.org/x/net golang.org/x/sys
+        run: sh .github/scripts/go_mod_download.sh golang.org/x/net golang.org/x/sys
 
       - name: Setup Node.js (for web UI build)
         id: node
@@ -191,7 +191,7 @@ jobs:
         run: go mod verify
 
       - name: Download Dependencies
-        run: go mod download
+        run: sh .github/scripts/go_mod_download.sh
 
       - name: Build Web UI
         working-directory: web

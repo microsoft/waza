@@ -1096,7 +1096,7 @@ For forbidden-only configs, unrelated skill invocations are allowed and the grad
 
 ## Tool Constraint (`tool_constraint`)
 
-Validates which tools an agent should or shouldn't use. Reads from the **session digest** to check tool usage.
+Validates which tools an agent should or shouldn't use. Reads tool calls from the **session digest** and, for argument checks, uses matching canonical `tool_events` when available.
 
 ```yaml
 - type: tool_constraint
@@ -1281,6 +1281,23 @@ score: { range: { gt: 0.0 } }
 ```
 
 Argument matchers apply on top of the existing required/forbidden checks — a tool must still be present (or absent) and *also* satisfy its matchers to count as a pass.
+
+Saved-result `waza grade --results` checks recorded `tool_events[].args` only
+for calls matching an argument-bearing constraint's tool name. It uses those
+arguments only when it can bind an event to one digest call and the event's typed projection
+agrees with the digest. New results also save the live decoder's extra-key view
+under `session_digest.tool_calls[].argument_projection`, preserving value types
+that the raw event cannot determine by itself. The decoder consumes known keys
+case-insensitively: `PATH` becomes typed `path`, not an extra argument named
+`PATH`. Competing aliases and conflicting values or identities produce a
+grading error. Explicit free-form or array arguments have no named keys.
+A live call with null or omitted arguments also has no named keys; its empty
+recorded projection and matching event preserve that fact for regrading.
+Historical results can use typed fields and unambiguous string extras; missing
+event evidence or numeric extras without a saved projection cannot produce a
+verdict when the constraint needs those extras. Saved tool events, including
+Harbor imports, retain number tokens for stringified matching;
+exact large-integer `equals` comparison is tracked separately in #1241.
 
 ---
 

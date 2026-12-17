@@ -151,6 +151,36 @@ runs those tests in every tier. Unreferenced paths can select no packages;
 lint and both builds still gate them. An under-selection cannot merge untested code:
 it surfaces as a failure in the admitted head's full run.
 
+Declare directory walkers in `.github/scripts/go_read_roots.json`. A source
+entry with only `walkers` records the fingerprint of its walker references
+without changing default attribution. For a reviewed bound, add `roots`
+(repository-relative paths, or `[]` for test-only walkers confined to temporary
+files), `package` (a fingerprint of the Go files in the source directory), and
+`evidence` explaining why **all** directory traversals in the source stay in
+bounds. Review same-package callers too; keep repository-wide, externally
+configurable, or ambiguous readers conservative. Non-traversal attribution
+(Go ownership, imports, embeds, command consumers and source path references)
+still applies. Unverifiable declarations never narrow selection.
+
+Run `python -B .github/scripts/go_affected_packages.py --check-read-roots`
+from the repository root. CI runs the same check; it reports the observed
+fingerprint for missing or changed entries. Review the root and callers before
+refreshing a fingerprint, and add positive and negative consumer controls.
+
+A docs-only pilot narrows this further. `.github/scripts/go_docs_only_classifier.py`
+classifies the exact tested merge diff of a `pull_request`. The affected-tests
+job then skips its Go package tests only when the classifier succeeds and
+reports `docs-only`. That verdict requires every changed entry to be an
+in-place 100644 edit of an allowlisted file, currently
+`docs/EVIDENCE-STATES.md` and `docs/FEATURE-COVERAGE-2026-10-05-19.md`, with
+prose-only old and new content. Any other path, mode, status or content, or a
+classifier error, keeps the normal selection; Lint, both builds and the
+documentation checks still run.
+
+Merge groups and `ci:full-suite` heads never run this job, so they always run
+the full suite. Widening the allowlist requires confirming that no Go source
+reads the added file.
+
 Both tiers accept forward lag between the payload base and the base GitHub
 merged, and a retarget must test its new base exactly. The fast tier also
 tolerates a live base that advanced past the tested merge, both in admission
@@ -380,13 +410,14 @@ race/atomic durations and their source runs. Record run, attempt, and checkout
 SHA for every sample; document any aggregation and apply it consistently rather
 than cherry-picking runs. When independent cases are promoted from a parent,
 use each case's disjoint child PASS span, never both parent and child durations.
-The table records one historical PR run for the bundled CLI 1.0.112 payload
-(Copilot SDK v1); it has not been re-measured for any later bundled runtime. Its
-header identifies the shard that reached its deadline and the single projected
-cost, which should be replaced by successful main-push samples.
+Refresh from successful `main` push jobs when native tests split, the bundled
+runtime changes, or observed shard balance regresses. The current table uses
+the median of three complete native job sets from GitHub Actions, taking one
+top-level PASS or SKIP duration per discovered name per run.
 Timing history affects placement only: discovery still determines the complete
-inventory, new tests receive the median historical duration, and removed tests
-are never resurrected. Python 3 (provided by the
+inventory. Unmeasured tests receive the median positive cost among discovered
+tests, or one second if none exists. Known zero costs remain valid placements;
+removed tests do not influence the fallback. Python 3 (provided by the
 Ubuntu runner) computes the plan. Every shard still retains its 30-minute test
 deadline, atomic coverage, full discovery inventory, and selected test names;
 the aggregate gate verifies identical inventories and exactly-once selection.
@@ -397,7 +428,7 @@ seconds; four shards then averaged about 1,600 seconds against the
 1,800-second deadline, so a runner only 13% slower timed out. Five shards kept
 the planned maximum near 1,300 seconds, but the measured critical path stayed
 near 25 minutes (run 49375768937: native shards took 1,027 to 1,507 seconds).
-Nine shards now keep the planned maximum near 700 seconds without raising the
+Nine shards now keep the planned maximum under 780 seconds without raising the
 deadline or dropping tests. Add shards rather than relaxing the deadline when
 measured totals grow again.
 The planner places whole top-level tests, so a single long test bounds every
@@ -407,8 +438,8 @@ cases (as the frozen 15c parity, observed-failure, and public-payload tests are)
 rather than relying on subtests. Preserve every case once when regrouping.
 Native source-currentness, late-failure, observed-failure, and public-payload
 cases are now separate serial top-level tests; each retains its own fixture,
-planning, collection, and assertions. Their cost rows average disjoint child
-PASS spans from main-push runs 44123339679 attempt 1
+planning, collection, and assertions. Before the split, projections used
+disjoint child PASS spans from main-push runs 44123339679 attempt 1
 (`719c9326a7e72ad7237ff1f986476e3e80ab28de`) and 44137275613 attempt 1
 (`fc993836f6ea06ac95fa970e5cc5cda103a3e45b`), before promotion. The first
 sample's counterfactual was about 24:50; including the second sample gives
@@ -534,6 +565,13 @@ allowlists are shrink-only and key script findings by file and source line: a
 fixed entry fails until it is removed, and a new finding fails even in an
 allowlisted file.
 
+For Go module downloads in workflows or Docker builds, use
+`.github/scripts/go_mod_download.sh` ([#1385](https://github.com/microsoft/waza/issues/1385)).
+It allows three attempts (2s and 4s delays) only when all diagnostics match
+known transient HTTP transfer errors. It logs each attempt's diagnostics and
+returns the original failure status for permanent or unrecognized errors.
+`TestGoModDownloadCallSites` rejects raw downloads in workflow and Docker commands.
+
 | Class | Count | Example PRs | Check |
 |---|---|---|---|
 | Swallowed error | 19 | #1316, #1278, #1271 | lint: `nilerr`. The existing deliberate skips carry `//nolint:nilerr` with a reason. |
@@ -568,6 +606,13 @@ step now sets a digest-pinned `mirror.gcr.io/moby/buildkit` image and mirrors
 `docker.io` pulls through `mirror.gcr.io`; `TestBuildxBuilderImagesPinned` in
 `.github/scripts/buildx_pin_test.go` enforces this for every workflow. To bump
 BuildKit, update all workflows to the same new version and index digest.
+
+On native Windows, [#928](https://github.com/microsoft/waza/issues/928) tracks
+slow pre-emission startup exhausting the full-undrained-stdout test's command
+watchdog before the five-second production timer can expire. The test now
+checks separate pre-emission and delivery-to-exit budgets; the combined
+watchdog is cleanup-only. `TestRunnerTerminalPhaseLimits` accepts a late but
+in-budget start and rejects each phase's overrun independently.
 
 ### Container Go caches
 
@@ -624,6 +669,16 @@ and `detection` jobs. The `pre_activation`, `activation`, `conclusion` and custo
 declares them. Steps generated by the compiler, such as artifact downloads, use
 the platform default. A stalled job could hold the serialized queue until the
 platform limit.
+
+[#1341](https://github.com/microsoft/waza/issues/1341) tracks the compiler
+limitation. The [v1.4.14 schema](https://github.com/github/gh-aw/blob/v1.4.14/pkg/parser/schemas/main_workflow_schema.json)
+still does not accept a timeout for a custom safe-output job, and its
+[emitter](https://github.com/github/gh-aw/blob/v1.4.14/pkg/workflow/safe_jobs.go)
+still injects the artifact download without a timeout. Do not edit the locks
+by hand. `TestGHAWLockJobTimeouts` scans every workflow lock and rejects new
+jobs without a literal timeout on the job or on every step. Its fixed
+baseline lists the existing compiler omissions; remove entries as gh-aw
+learns to bound those jobs.
 
 GitHub `queue: max` queues runs per head SHA at the trigger; the reusable
 workflow serializes across heads for deduplication. Each group can hold up to

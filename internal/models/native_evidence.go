@@ -69,8 +69,29 @@ func (run *RunResult) unmarshalJSON(data []byte, exact bool) error {
 				decoded.Transcript[i] = TranscriptEvent(event)
 			}
 		}
-	} else if err := decoder.Decode(&decoded); err != nil {
-		return err
+	} else {
+		if err := decoder.Decode(&decoded); err != nil {
+			return err
+		}
+		// Keep ordinary result readers' dynamic values unchanged. Only tool
+		// event arguments need their original JSON number tokens for regrading.
+		var wire struct {
+			ToolEvents []struct {
+				Args json.RawMessage `json:"args"`
+			} `json:"tool_events"`
+		}
+		if err := json.Unmarshal(data, &wire); err != nil {
+			return err
+		}
+		for i, event := range wire.ToolEvents {
+			if len(event.Args) > 0 {
+				args := json.NewDecoder(bytes.NewReader(event.Args))
+				args.UseNumber()
+				if err := args.Decode(&decoded.ToolEvents[i].Args); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if decoded.Evidence != nil {
 		if err := ValidateNativeEvidenceProfile(decoded.Evidence); err != nil {

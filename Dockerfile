@@ -26,8 +26,9 @@ COPY go.mod go.sum ./
 
 # Download dependencies
 # Cache mounts persist on the same BuildKit builder, not in exported image layers.
+COPY .github/scripts/go_mod_download.sh .github/scripts/
 RUN --mount=type=cache,id=waza-go-mod,target=/go/pkg/mod \
-    go mod download
+    sh .github/scripts/go_mod_download.sh
 
 # Copy source code
 COPY . .

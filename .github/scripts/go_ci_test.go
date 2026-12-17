@@ -1649,7 +1649,59 @@ func checkFastGate(source []byte) error {
 		gate.Strategy.FailFast == nil || *gate.Strategy.FailFast || !fastGateRequiresResults(gate.Steps) {
 		return fmt.Errorf("fast gates must report suffixed names for both platforms and require their builds and affected tests even after failure")
 	}
+	return checkDocsOnlyPilot(source, affected.Steps)
+}
+
+const docsOnlyModeExpression = "${{ steps.docs_only.outcome == 'success' && steps.docs_only.outputs.mode || 'full' }}"
+
+// checkDocsOnlyPilot confines the docs-only skip to fast-tier affected tests:
+// a classifier failure or any verdict other than docs-only runs the selection.
+func checkDocsOnlyPilot(source []byte, steps []releaseStep) error {
+	classify := slices.IndexFunc(steps, func(step releaseStep) bool { return step.ID == "docs_only" })
+	test := slices.IndexFunc(steps, func(step releaseStep) bool { return step.ID == "affected_tests" })
+	if classify < 0 || test < classify {
+		return fmt.Errorf("the docs-only classifier must run before the affected tests")
+	}
+	if step := steps[classify]; step.If != "" || !step.ContinueOnError ||
+		!strings.Contains(step.Run, `go_docs_only_classifier.py "$GITHUB_EVENT_NAME" "$(git rev-parse HEAD)"`) {
+		return fmt.Errorf("the docs-only classifier must classify the tested merge on every run without failing the job")
+	}
+	run := steps[test].Run
+	skip := strings.Index(run, `if [ "$DOCS_ONLY_MODE" = docs-only ]; then`)
+	if steps[test].If != "" || steps[test].Env["DOCS_ONLY_MODE"] != docsOnlyModeExpression ||
+		skip < 0 || skip > strings.Index(run, "mapfile -t packages") {
+		return fmt.Errorf("affected tests may skip only on a successful docs-only verdict")
+	}
+	if strings.Count(string(source), "steps.docs_only.") != 2 || strings.Count(string(source), "DOCS_ONLY_MODE") != 2 {
+		return fmt.Errorf("only the affected tests may consume the docs-only verdict")
+	}
 	return nil
+}
+
+func TestDocsOnlyPilotControls(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "workflows", "go-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source = normalizeWorkflowLineEndings(source)
+	if err := checkFastGate(source); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutation := range [][2]string{
+		{docsOnlyModeExpression, "${{ steps.docs_only.outputs.mode }}"},
+		{`if [ "$DOCS_ONLY_MODE" = docs-only ]; then`, `if [ "$DOCS_ONLY_MODE" != full ]; then`},
+		{"        id: docs_only\n        continue-on-error: true\n", "        id: docs_only\n"},
+		{"      - name: Reject tolerated runtime launches\n", "      - name: Reject tolerated runtime launches\n        if: steps.docs_only.outputs.mode != 'docs-only'\n"},
+		{"    if: " + goFastTier + " && " + goValidationIf + "\n    runs-on: ${{ matrix.os }}", "    if: " + goValidationIf + "\n    runs-on: ${{ matrix.os }}"},
+	} {
+		mutated := strings.Replace(string(source), mutation[0], mutation[1], 1)
+		if mutated == string(source) {
+			t.Fatalf("mutation did not apply: %q", mutation[0])
+		}
+		if checkFastGate([]byte(mutated)) == nil {
+			t.Fatalf("unsafe docs-only mutation admitted: %q", mutation[0])
+		}
+	}
 }
 func fastGateRequiresResults(steps []releaseStep) bool {
 	return len(steps) != 0 &&

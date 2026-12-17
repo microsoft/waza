@@ -110,7 +110,7 @@ jobs:
 
       - name: Download Dependencies
         id: download
-        run: go mod download
+        run: sh .github/scripts/go_mod_download.sh
 
       - name: Install and prove rejecting runtime guard
         id: guard
@@ -563,7 +563,7 @@ jobs:
         run: go mod verify
       - name: Download Dependencies
         id: download
-        run: go mod download
+        run: sh .github/scripts/go_mod_download.sh
       - name: Install and prove rejecting runtime guard
         id: guard
         run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"
@@ -582,16 +582,25 @@ jobs:
           python=python3
           if [ "$RUNNER_OS" = Windows ]; then python=python; fi
           "$python" -B .github/scripts/go_affected_packages.py "$RUNNER_TEMP/affected-plan/plan.json" "$RUNNER_TEMP/affected"
-      # Dormant pilot: records eligibility only; nothing consumes the result yet.
-      - name: Classify docs-only eligibility (observe only)
+      # Docs-only pilot: a verdict skips affected Go tests only for audited prose edits to
+      # allowlisted files. Any failure or other verdict keeps the normal fast tier.
+      - name: Classify docs-only eligibility
+        id: docs_only
         continue-on-error: true
         run: |
           python=python3
           if [ "$RUNNER_OS" = Windows ]; then python=python; fi
           "$python" -B .github/scripts/go_docs_only_classifier.py "$GITHUB_EVENT_NAME" "$(git rev-parse HEAD)" "$RUNNER_TEMP/docs-only.json"
+          "$python" -B -c 'import json, sys; print("mode=" + json.load(open(sys.argv[1], encoding="utf-8"))["mode"])' "$RUNNER_TEMP/docs-only.json" >> "$GITHUB_OUTPUT"
       - name: Test affected packages
         id: affected_tests
+        env:
+          DOCS_ONLY_MODE: ${{ steps.docs_only.outcome == 'success' && steps.docs_only.outputs.mode || 'full' }}
         run: |
+          if [ "$DOCS_ONLY_MODE" = docs-only ]; then
+            echo "Docs-only pilot: prose-only edits to allowlisted files; build, vet, lint and docs checks still gate this change."
+            exit 0
+          fi
           mapfile -t packages < "$RUNNER_TEMP/affected/packages.txt"
           if [ "${#packages[@]}" -eq 0 ]; then
             echo "No Go package is affected; build, vet and lint still gate this change."
@@ -801,6 +810,9 @@ jobs:
       - name: Test lint script failure handling
         id: lint_controls
         run: bash .github/scripts/lint_test.sh
+
+      - name: Test Go module download retry behavior
+        run: sh .github/scripts/go_mod_download_test.sh
 
       - name: Test Go workflow trigger selection
         id: workflow_controls

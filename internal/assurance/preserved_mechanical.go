@@ -521,24 +521,8 @@ func projectPreservedTape(raw any, parameters models.GraderParameters, target *g
 		}
 		call := models.ToolCall{ID: canonical.ToolCallID, Name: name, Success: success}
 		if object {
-			call.Arguments.Extra = make(map[string]any)
-			known := map[string]*string{
-				"path": &call.Arguments.Path, "file_text": &call.Arguments.FileText,
-				"command": &call.Arguments.Command, "description": &call.Arguments.Description, "skill": &call.Arguments.Skill,
-			}
-			for key, value := range args {
-				if field, known := known[key]; known {
-					text, stringValue := value.(string)
-					if !stringValue {
-						if preservedConsumesKnownField(parameters, name, key) {
-							return OperationalError, fmt.Errorf("native tool %q argument %q must be a string without coercion", name, key)
-						}
-						continue
-					}
-					*field = text
-				} else {
-					call.Arguments.Extra[key] = value
-				}
+			if state, err := projectPreservedArguments(&call, args, parameters, name); err != nil {
+				return state, err
 			}
 		}
 		events = append(events, canonical)
@@ -546,6 +530,48 @@ func projectPreservedTape(raw any, parameters models.GraderParameters, target *g
 		session.ToolsUsed = append(session.ToolsUsed, name)
 	}
 	target.Session, target.ToolEvents = session, events
+	return Observed, nil
+}
+
+func projectPreservedArguments(call *models.ToolCall, args map[string]any, parameters models.GraderParameters, name string) (ObservationState, error) {
+	call.Arguments.Extra = make(map[string]any)
+	known := map[string]*string{
+		"path": &call.Arguments.Path, "file_text": &call.Arguments.FileText,
+		"command": &call.Arguments.Command, "description": &call.Arguments.Description, "skill": &call.Arguments.Skill,
+	}
+	_, constraint := parameters.(models.ToolConstraintGraderParameters)
+	consumes := constraint && preservedConsumesArguments(parameters, name)
+	seen := make(map[string]bool)
+	for key, value := range args {
+		fieldKey := key
+		if constraint {
+			for candidate := range known {
+				if strings.EqualFold(candidate, key) {
+					fieldKey = candidate
+					break
+				}
+			}
+		}
+		if field, typed := known[fieldKey]; typed {
+			if seen[fieldKey] && consumes {
+				return OperationalError, fmt.Errorf("native tool %q has competing aliases for consumed key %q", name, fieldKey)
+			}
+			seen[fieldKey] = true
+			text, stringValue := value.(string)
+			if !stringValue {
+				if preservedConsumesKnownField(parameters, name, fieldKey) {
+					return OperationalError, fmt.Errorf("native tool %q argument %q must be a string without coercion", name, key)
+				}
+				continue
+			}
+			*field = text
+		} else {
+			call.Arguments.Extra[key] = value
+		}
+	}
+	if err := call.CaptureArgumentProjection(); err != nil {
+		return Invalid, fmt.Errorf("capturing native tool argument projection: %w", err)
+	}
 	return Observed, nil
 }
 

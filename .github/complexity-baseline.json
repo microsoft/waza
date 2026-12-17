@@ -1319,7 +1319,7 @@
     {
       "file": "internal/assurance/preserved_mechanical.go",
       "function": "projectPreservedTape",
-      "complexity": 33
+      "complexity": 30
     },
     {
       "file": "internal/assurance/preserved_mechanical.go",
@@ -2469,7 +2469,7 @@
     {
       "file": "internal/harborimport/atif.go",
       "function": "(*trajectoryEvidence).addToolCalls",
-      "complexity": 25
+      "complexity": 21
     },
     {
       "file": "internal/harborimport/atif.go",

@@ -48,6 +48,27 @@ At least one option must be configured.
 
 `args` supports the same structured matchers used by the `tool_calls` grader:
 
+For argument checks, saved-result regrading correlates `tool_events[].args` with
+the typed digest by a unique call ID, or by sequence when an ID is absent. Only
+calls that match an argument-bearing constraint's tool name require this check. Built-in
+aliases such as `view` and `fileRead` are accepted. The event arguments are decoded
+with the same typed-field rules as live grading: for example, `PATH` is consumed
+as `path` and is not available as an extra argument named `PATH`. The decoded
+typed fields must agree with the digest before extra keys are used. New results
+also save `session_digest.tool_calls[].argument_projection`, the live decoder's
+extra-key view; this preserves its value types when the canonical event alone
+cannot reveal them. Conflicting fields or projections, competing aliases, and
+duplicate identities stop grading rather than producing a score. Explicit
+free-form or array arguments have no named keys, matching the live decoder.
+For a live call with null or omitted arguments, an empty recorded projection
+and its matching tool event establish that no named arguments were supplied.
+Historical results can use supported typed fields and unambiguous string extras;
+unknown keys without event evidence, and numeric extras without the saved
+projection, report insufficient evidence when the constraint needs those extras.
+Saved `tool_events`, including Harbor imports, retain JSON number tokens for
+argument regrading. Exact large-integer `equals` comparison is tracked
+separately in #1241; numeric range matching continues to use floating-point bounds.
+
 | Matcher | Meaning |
 |---------|---------|
 | `equals` | Deep equality with the supplied value |

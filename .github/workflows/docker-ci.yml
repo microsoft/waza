@@ -19,6 +19,7 @@ on:
       - 'examples/runner/container/**'
       - '.github/scripts/testdata/runner-runtime/**'
       - '.github/scripts/testdata/native-bundle-probe/**'
+      - '.github/scripts/go_mod_download.sh'
       - 'docs.go'
       - 'docs/graders/**'
       - '.gitattributes'

@@ -30,6 +30,7 @@ web/playwright-report/
 .github/*
 !.github/scripts/
 .github/scripts/*
+!.github/scripts/go_mod_download.sh
 !.github/scripts/testdata/
 .github/scripts/testdata/*
 !.github/scripts/testdata/runner-runtime/
