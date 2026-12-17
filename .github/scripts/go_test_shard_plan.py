@@ -22,7 +22,8 @@ def select(inventory, history, shard):
     names = [line.strip() for line in inventory if line.strip()]
     if not names or len(set(names)) != len(names):
         raise ValueError("inventory must be nonempty and unique")
-    default = statistics.median(durations.values()) if durations else 1.0
+    measured = [durations[name] for name in names if durations.get(name, 0) > 0]
+    default = statistics.median(measured) if measured else 1.0
     loads = [0.0] * SHARD_COUNT
     assignments = [[] for _ in loads]
     for name in sorted(names, key=lambda name: (-durations.get(name, default), name)):
