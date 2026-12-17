@@ -308,12 +308,14 @@ preflight from authoritative APIs, independently:
   cancelled-only, invalid-candidate, missing-diff and missing-dedup evidence;
 - revalidates every exact package/test/OS/signature and every proposed changed
   line, then computes the regression fingerprint itself; and
-- prepares a batch of at most one comment plus eight issues and performs only
-  trusted `issues.createComment` or `issues.create` calls.
+- prepares a batch of at most one comment plus eight regression effects and
+  performs only trusted `issues.createComment`, `issues.create` or fixed-label
+  `issues.addLabels` calls.
 
 Thus `ci_doctor_effect` is proposal transport, not a persistent output type.
 The only persistent effects are a fixed comment (issue or PR number selected by
-trusted code) or an unlabeled issue. The safe job is independently
+trusted code), an issue, or the fixed `ci:prevention-check` label on an
+existing CI Doctor issue. The safe job is independently
 gated to `workflow_run`, and deterministic validation independently rejects
 manual dispatch. Standard `create-issue` and `add-comment` agent tools are not
 enabled, so unvalidated model output cannot bypass this boundary.
@@ -337,9 +339,28 @@ bounded `[ci-doctor]` issue inventory, extracts exact `CI-Doctor-Key` fields, an
 withholds if the 2,000-item inventory bound is exceeded or the listing is
 unavailable.
 
-Use no persistent effect other than issue creation or issue/PR commenting.
-Never request a rerun, label, edit, close, merge, dispatch, push, or another
-write. The global workflow concurrency group serializes source heads, so one
+## Recurring failures need a prevention check
+
+Each regression issue also carries a trusted `CI-Doctor-Class` field derived
+from the cited log line, not the selected substring. Known families such as
+complexity-baseline drift form one class per workflow; otherwise it fingerprints
+workflow, step and that line with digits masked and source paths reduced to
+their file name (Go test and subtest names are kept verbatim), so the same class
+on another line, shard or head matches. When a new
+regression matches an earlier CI Doctor issue from another source run by class
+or exact fingerprint, trusted code adds a required `## Prevention check`
+section and the fixed `ci:prevention-check` label. An exact-fingerprint repeat
+of an open issue instead labels it once and comments with that section; a
+closed match counts as a recurrence and gets a new labeled issue. Only a CI
+Doctor-authored comment beginning with that heading and carrying the exact
+prevention key line counts as published. The
+section names the deterministic lint, test or check the fix PR must add;
+known classes get a trusted suggestion. Failures without a changed line, such
+as module-proxy stream errors, never reach this path.
+
+Use no persistent effect other than issue creation, issue/PR commenting or
+that fixed label. Never request a rerun, other labels, edit, close, merge,
+dispatch, push, or another write. The global workflow concurrency group serializes source heads, so one
 trusted custom job performs the dedup check and API batch before the next
 workflow starts. This removes the CI Doctor cross-head check-then-create race
 within the bounded queue. It is not a GitHub-global transactional uniqueness
@@ -354,4 +375,5 @@ deduplication transactional. A custom safe job cannot use the standard
 `create-issue` or `add-comment` names: validation reports `custom safe-output
 "create-issue" collides with reserved or normalized name "create-issue"`.
 `ci_doctor_effect` is therefore proposal transport only; the persistent API
-surface remains exclusively issue creation and issue/PR commenting.
+surface remains issue creation, issue/PR commenting and the fixed
+prevention label.
