@@ -13,6 +13,9 @@ const requestShutdownGrace = 30 * time.Second
 
 var errEngineShuttingDown = errors.New("copilot engine is shutting down")
 
+// errPrecheckCleanup marks a workspace cleanup failure behind a shutdown rejection.
+var errPrecheckCleanup = errors.New("workspace cleanup failed")
+
 func (e *CopilotEngine) validateActorRequest(ctx context.Context, client CopilotClient, modelID, effort string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -186,11 +189,13 @@ func (e *CopilotEngine) checkActorAdmission(ctx context.Context, req *ExecutionR
 	e.workspacesMu.Lock()
 	closed := e.shuttingDown
 	e.workspacesMu.Unlock()
-	if !closed || e.diagnostics != nil {
-		return nil // diagnostics keep their own admission
+	if !closed {
+		return nil
 	}
 	if req.WorkspaceDir == "" {
-		return errors.Join(errEngineShuttingDown, e.cleanupPrecheckWorkspace(ctx, workspace, resources, true))
+		if err := e.cleanupPrecheckWorkspace(ctx, workspace, resources, true); err != nil {
+			return errors.Join(errEngineShuttingDown, fmt.Errorf("%w: %w", errPrecheckCleanup, err))
+		}
 	}
 	return errEngineShuttingDown
 }
