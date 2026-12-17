@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { review } = require('./review.cjs');
-const { validatePassingVerdict, validateVerdict } = require('./verdict-v1.cjs');
+const { candidates, validatePassingVerdict, validateVerdict } = require('./verdict-v1.cjs');
 
 const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 123,
   head: 'a'.repeat(40), base: 'b'.repeat(40), target: 'c'.repeat(40), run: '456', attempt: '2' };
@@ -45,9 +45,25 @@ test('preserves bounded findings and distinguishes incomplete from findings', ()
   assert.throws(() => run({ verdict: 'findings', findings: [] }), /Invalid review findings/);
 });
 
-test('rejects unknown runtime models, routed author aliases, and unrelated failures', () => {
+test('routes Fusion authors only to mai-code-2 and rejects a Fusion reviewer', () => {
+  const fusion = [{ ...authors[0], model: 'hydrafusion-max' }], requested = [];
+  const bytes = review({ ...snapshot, authors: fusion }, model => { requested.push(model); return success(model); });
+  const reviewer = { requested: 'mai-code-2', model: 'mai-code-2', family: 'mai', responseId: 'native-response' };
+  assert.deepEqual([requested, validatePassingVerdict(bytes, source, fusion).attempts], [['mai-code-2'], [reviewer]]);
+  const forge = attempts => Buffer.from(`${JSON.stringify({ version: 1, source, authors: fusion, attempts, verdict: 'pass' })}\n`);
+  for (const attempts of [
+    [{ requested: 'hydrafusion', model: 'claude-opus-5.5', family: 'claude', responseId: 'native-response' }],
+    [{ requested: 'hydrafusion', outcome: 'unavailable' }, reviewer],
+  ]) assert.throws(() => validatePassingVerdict(forge(attempts), source, fusion), /reviewer/);
+  const author = model => ({ ...authors[0], model });
+  assert.deepEqual(candidates([author('hydrafusion')]), ['mai-code-2']);
+  assert.deepEqual(candidates([author('mai-code-2')]), ['gpt-6.1-sol']);
+  assert.deepEqual(candidates([author('mai-code-2'), { ...author('hydrafusion'), pr: 124 }]), []);
+});
+
+test('rejects unknown runtime models, unknown author models, and unrelated failures', () => {
   assert.throws(() => review(snapshot, () => success('auto')), /No independent reviewer/);
-  assert.throws(() => review({ ...snapshot, authors: [{ ...authors[0], model: 'hydrafusion-max' }] }, invoke), /Unknown or duplicate author/);
+  assert.throws(() => review({ ...snapshot, authors: [{ ...authors[0], model: 'auto' }] }, invoke), /Unknown or duplicate author/);
   let calls = 0;
   assert.throws(() => review(snapshot, () => {
     calls += 1;

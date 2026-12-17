@@ -270,7 +270,13 @@ review, not proof of correctness.
 **Evidence (v1).** A writer comments
 `waza-review-author-v1 <head-sha> <model-id-or-human-or-dependabot>`. Both jobs
 must verify it live. Posting a valid exact-head attestation triggers a new
-review; routed aliases such as `hydrafusion` do not attest an effective model.
+review. Fusion authors attest `hydrafusion` or `hydrafusion-max` and get only
+`mai-code-2`, never a Fusion reviewer; MAI authors get `gpt-6.1-sol`. Until the
+current head has one writer attestation, the PR job succeeds with an
+"awaiting author attestation" notice and uploads no evidence, so no receipt is
+posted. Malformed, conflicting or wrong-head triggering attestations fail the
+job, as does a non-writer attestation while no writer has attested that head
+and a queued PR without an attestation.
 The reviewer fetches the target without checking it out and rejects patches
 over 96 KiB or LFS pointer changes. An incomplete review and a review with
 blocking findings are distinct nonpassing artifacts. See the

@@ -27,15 +27,15 @@ function modelFamily(model) {
     /^(gpt|claude|gemini|grok|mai|deepseek|mistral)-[a-z0-9]/.exec(model)?.[1];
 }
 
-const authorFamily = model => modelFamily(model) === 'fusion' ? undefined : modelFamily(model);
 function candidates(authors) {
   requireValue(Array.isArray(authors) && authors.length > 0 && authors.every(author =>
     record(author, ['pr', 'head', 'model', 'attestation']) && positiveInt(author.pr) && sha(author.head) &&
-    authorFamily(author.model) && positiveInt(author.attestation)) &&
+    modelFamily(author.model) && positiveInt(author.attestation)) &&
     new Set(authors.map(author => author.pr)).size === authors.length, 'Unknown or duplicate author evidence');
   const families = new Set(authors.map(author => modelFamily(author.model)).filter(f => !['human', 'dependabot'].includes(f)));
   if (families.has('mai')) return families.size === 1 ? ['gpt-6.1-sol'] : [];
-  return ['hydrafusion', 'mai-code-2'];
+  // Fusion routes across families, so a Fusion author is never reviewed by Fusion.
+  return families.has('fusion') ? ['mai-code-2'] : ['hydrafusion', 'mai-code-2'];
 }
 function decode(bytes) {
   requireValue(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= 64 * 1024,
@@ -92,4 +92,4 @@ function validatePassingVerdict(...args) {
   requireValue(verdict.verdict === 'pass', `Nonpassing review: ${verdict.verdict}`);
   return verdict;
 }
-module.exports = { authorFamily, candidates, modelFamily, validatePassingVerdict, validateSource, validateVerdict };
+module.exports = { candidates, modelFamily, validatePassingVerdict, validateSource, validateVerdict };

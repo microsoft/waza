@@ -1,8 +1,9 @@
 'use strict';
 const { execFileSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
+const { appendFileSync, readFileSync } = require('node:fs');
 const { setTimeout: delay } = require('node:timers/promises');
-const { authorFamily, validateSource } = require('./verdict-v1.cjs');
+const { modelFamily, validateSource } = require('./verdict-v1.cjs');
+const attestationPrefix = 'waza-review-author-v1 ';
 const attestationPattern = /^waza-review-author-v1 ([a-f0-9]{40}) ([a-z0-9.-]+)$/;
 const readyEvents = new Set(['opened', 'reopened', 'ready_for_review', 'synchronize']);
 const diffOptions = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
@@ -93,29 +94,46 @@ async function authorProof({ pr, head, commentId }, get = api) {
   if (!Number.isSafeInteger(pr) || pr <= 0 || !/^[a-f0-9]{40}$/.test(head)) throw new Error('Invalid author subject');
   const pages = await get(`${repo}/issues/${pr}/comments?per_page=100`, '--paginate', '--slurp');
   const approved = [];
+  let unauthorized = false;
   for (const comment of pages.flat()) {
-    const match = /^waza-review-author-v1 ([a-f0-9]{40}) ([a-z0-9.-]+)$/.exec(comment.body);
-    if (match?.[1] === head && authorFamily(match[2]) && Number.isSafeInteger(comment.id) && comment.id > 0 &&
-      await writer(comment.user, get)) approved.push({ pr, head, model: match[2], attestation: comment.id });
+    if (typeof comment?.body !== 'string' || !comment.body.startsWith(attestationPrefix)) continue;
+    const [, claimed, model] = attestationPattern.exec(comment.body) ?? [];
+    if (claimed && claimed !== head) continue; // An earlier head's attestation is not yet valid for this head.
+    if (!await writer(comment.user, get)) unauthorized = true;
+    else if (!claimed || !modelFamily(model) || !Number.isSafeInteger(comment.id) || comment.id <= 0)
+      throw new Error(`PR ${pr} has a malformed author attestation for ${head}`);
+    else approved.push({ pr, head, model, attestation: comment.id });
   }
-  if (approved.length !== 1) throw new Error(`PR ${pr} needs one authorized author attestation for this head`);
-  if (commentId !== undefined && approved[0].attestation !== commentId)
+  if (approved.length > 1) throw new Error(`PR ${pr} has conflicting author attestations for ${head}`);
+  if (!approved.length && unauthorized) throw new Error(`PR ${pr} has an author attestation from a non-writer for ${head}`);
+  if (commentId !== undefined && approved[0]?.attestation !== commentId)
     throw new Error('Triggering comment is not the verified author attestation');
+  if (!approved.length) return null;
   const live = await get(`${repo}/pulls/${pr}`);
   if (live.head?.sha !== head || (live.user?.id === 49699333) !== (approved[0].model === 'dependabot'))
     throw new Error('Author attribution did not match the live GitHub PR');
   return approved[0];
 }
-async function main() {
-  const env = process.env;
-  const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-  const source = await sourceFromEvent(event, env);
-  const git = localGit(process.cwd());
-  git('fetch', '--no-tags', source.event === 'pull_request' ? '--depth=2' : '--depth=101', 'origin', source.target);
-  const diff = captureSnapshot(source, git);
+// A PR without an attestation for its current head yields no evidence, so no receipt is ever posted for it.
+async function reviewInput(event, env, get, git) {
+  const source = await sourceFromEvent(event, env, get);
+  const fetch = () => git('fetch', '--no-tags', source.event === 'pull_request' ? '--depth=2' : '--depth=101', 'origin', source.target);
+  if (source.event === 'merge_group') fetch(); // Queue membership walks the fetched commits.
+  const pulls = await reviewedPulls(source, git, get);
   const commentId = env.GITHUB_EVENT_NAME === 'issue_comment' ? event.comment.id : undefined;
-  const authors = await Promise.all((await reviewedPulls(source, git)).map(pull => authorProof({ ...pull, commentId })));
-  process.stdout.write(`${JSON.stringify({ source, authors, diff })}\n`);
+  const authors = await Promise.all(pulls.map(pull => authorProof({ ...pull, commentId }, get)));
+  const missing = pulls.find((_, index) => !authors[index]);
+  if (missing && source.event === 'pull_request') return { awaiting: missing };
+  if (missing) throw new Error(`Queued PR ${missing.pr} needs one authorized author attestation for its head`);
+  if (source.event === 'pull_request') fetch();
+  return { source, authors, diff: captureSnapshot(source, git) };
+}
+async function main(env = process.env, get = api, git = localGit(process.cwd())) {
+  const input = await reviewInput(JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')), env, get, git);
+  if (input.awaiting) {
+    console.error(`::notice title=Independent review::PR #${input.awaiting.pr} awaiting author attestation for ${input.awaiting.head}`);
+    appendFileSync(env.GITHUB_OUTPUT, 'awaiting=true\n');
+  } else process.stdout.write(`${JSON.stringify(input)}\n`);
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { authorProof, captureSnapshot, localGit, reviewedPulls, sourceFromEvent };
+module.exports = { authorProof, captureSnapshot, localGit, main, reviewedPulls, reviewInput, sourceFromEvent };
