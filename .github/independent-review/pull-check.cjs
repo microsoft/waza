@@ -38,20 +38,30 @@ async function preparePullCheck(github, review, verdict) {
     throw new Error('Verdict is not clean or does not bind to the reviewed PR');
   }
 
-  const { data: pull } = await github.rest.pulls.get({ ...REPO, pull_number: review.pr });
-  if (pull.number !== review.pr || pull.state !== 'open' || pull.draft !== false ||
+  await livePull(review.pr, review.merge_sha,
+    async pr => (await github.rest.pulls.get({ ...REPO, pull_number: pr })).data,
+    async sha => (await github.rest.git.getCommit({ ...REPO, commit_sha: sha })).data, review);
+  return receipt(review);
+}
+
+async function livePull(pr, target, readPull, readCommit, expected) {
+  const pull = await readPull(pr);
+  const base = pull.base?.sha, head = pull.head?.sha;
+  if (pull.number !== pr || pull.state !== 'open' || pull.draft !== false ||
       pull.base?.repo?.full_name !== `${REPO.owner}/${REPO.repo}` ||
-      pull.base.ref !== BASE_REF || pull.base.sha !== review.base_sha ||
-      pull.head?.sha !== review.head_sha || pull.merge_commit_sha !== review.merge_sha) {
+      pull.base.ref !== BASE_REF || pull.merge_commit_sha !== target ||
+      (expected && (base !== expected.base_sha || head !== expected.head_sha))) {
     throw new Error('Review is no longer for the live PR and test-merge commit');
   }
-
-  const { data: commit } = await github.rest.git.getCommit({ ...REPO, commit_sha: review.merge_sha });
-  if (commit.sha !== review.merge_sha || commit.parents?.length !== 2 ||
-      commit.parents[0].sha !== review.base_sha || commit.parents[1].sha !== review.head_sha) {
+  const commit = await readCommit(target);
+  if (commit.sha !== target || commit.parents?.length !== 2 ||
+      commit.parents[0]?.sha !== base || commit.parents[1]?.sha !== head) {
     throw new Error('Test-merge commit does not bind the reviewed base and head');
   }
+  return { base, head };
+}
 
+function receipt(review) {
   return {
     ...REPO,
     name: CHECK_NAME,
@@ -85,4 +95,4 @@ async function postPullCheck(github, review, verdict, getApp) {
   return data.id;
 }
 
-module.exports = { preparePullCheck, postPullCheck };
+module.exports = { APP_ID, CHECK_NAME, livePull, preparePullCheck, postPullCheck };

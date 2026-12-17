@@ -5,8 +5,7 @@ on:
     types: [opened, reopened, ready_for_review, synchronize, edited]
   merge_group:
     types: [checks_requested]
-  workflow_dispatch:
-    inputs: {pr: {description: 'PR number to re-review on main', required: true, type: number}}
+  workflow_call:
 permissions: {}
 jobs:
   review:
@@ -29,6 +28,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node .github/independent-review/snapshot.cjs > "$RUNNER_TEMP/review-input.json"
       - run: npm install --prefix "$RUNNER_TEMP/waza-copilot" @github/copilot@1.0.125-1 --no-audit --no-fund
+        working-directory: ${{ runner.temp }}
       - name: Run the tool-free review
         env:
           COPILOT_GITHUB_TOKEN: ${{ github.token }}

@@ -27,6 +27,7 @@ async function sourceFromEvent(event, env, get = api) {
     const live = await get(`${repo}/pulls/${pr}`);
     if (live.number !== pr || live.state !== 'open' || live.draft !== false ||
       live.base?.ref !== 'main' || live.base.repo?.full_name !== source.repository ||
+      (dispatch && live.merge_commit_sha !== event.inputs?.target) ||
       (!dispatch && (live.base.sha !== original.base?.sha || live.head?.sha !== original.head?.sha))) throw new Error('PR no longer matches the review event');
     Object.assign(source, { pr, head: live.head?.sha, base: live.base.sha, target: live.merge_commit_sha });
   } else {
@@ -94,4 +95,4 @@ async function main() {
   process.stdout.write(`${JSON.stringify({ source, authors, diff })}\n`);
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { authorProof, captureSnapshot, localGit, reviewedPulls, sourceFromEvent };
+module.exports = { api, authorProof, captureSnapshot, localGit, reviewedPulls, sourceFromEvent, writer };
