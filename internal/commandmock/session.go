@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -188,6 +189,9 @@ func NewNativeSession(ctx context.Context, workspace string, mocks []models.Comm
 	if err := os.Mkdir(logDir, 0700); err != nil {
 		return nil, fmt.Errorf("creating command-mock history directory: %w", err)
 	}
+	if err := os.Mkdir(callOrderDir(logDir), 0700); err != nil {
+		return nil, fmt.Errorf("creating command-mock call order directory: %w", err)
+	}
 	config := storedConfig{
 		Workspace: workspace,
 		LogDir:    logDir,
@@ -271,7 +275,11 @@ func (s *Session) readInvocations() ([]models.CommandInvocation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading command-mock history: %w", err)
 	}
-	var records []invocationRecord
+	type orderedRecord struct {
+		invocationRecord
+		sequence int // -1 for records published without a call sequence
+	}
+	var records []orderedRecord
 	var captureErr error
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
@@ -282,11 +290,23 @@ func (s *Session) readInvocations() ([]models.CommandInvocation, error) {
 			captureErr = errors.Join(captureErr, err)
 			continue
 		}
-		records = append(records, record)
+		sequence := -1
+		if _, err := fmt.Sscanf(entry.Name(), callRecordName, &sequence); err != nil {
+			sequence = -1
+		}
+		records = append(records, orderedRecord{record, sequence})
 	}
-	// ReadDir orders filenames, so stable sorting also makes timestamp ties deterministic.
+	// Coarse wall clocks, as on Windows, tie back-to-back calls, so the
+	// reserved call sequence, not RecordedAt, orders sequenced records.
 	sort.SliceStable(records, func(i, j int) bool {
-		return records[i].RecordedAt.Before(records[j].RecordedAt)
+		a, b := records[i], records[j]
+		if (a.sequence < 0) != (b.sequence < 0) {
+			return a.sequence < 0
+		}
+		if a.sequence >= 0 {
+			return a.sequence < b.sequence
+		}
+		return a.RecordedAt.Before(b.RecordedAt)
 	})
 	invocations := make([]models.CommandInvocation, len(records))
 	for i, record := range records {
@@ -587,13 +607,13 @@ func startInvocation(logDir, name string, args []string, responseIndex int) (str
 		Args:          sanitizeArgs(args, os.Environ()),
 		ResponseIndex: responseIndex,
 	}
-	record := invocationRecord{RecordedAt: time.Now().UTC(), Invocation: invocation, Started: true}
+	record := invocationRecord{RecordedAt: invocationClock().UTC(), Invocation: invocation, Started: true}
 	path, err := writeInvocation(logDir, record)
 	return path, record, err
 }
 
 func recordInvocation(logDir, name string, args []string, exitCode, responseIndex int) error {
-	record := invocationRecord{RecordedAt: time.Now().UTC(), Invocation: models.CommandInvocation{
+	record := invocationRecord{RecordedAt: invocationClock().UTC(), Invocation: models.CommandInvocation{
 		Command: name, Args: sanitizeArgs(args, os.Environ()), ExitCode: new(exitCode), ResponseIndex: responseIndex,
 	}}
 	_, err := writeInvocation(logDir, record)
@@ -617,9 +637,22 @@ func writeInvocation(logDir string, record invocationRecord) (_ string, resultEr
 	if err := errors.Join(writeNative(file, data), file.Close()); err != nil {
 		return "", fmt.Errorf("recording command-mock invocation: %w", err)
 	}
-	path := file.Name() + ".json"
+	// Shim processes record concurrently; exclusive reservation gives each call
+	// a unique, chronological sequence that a wall-clock tie cannot reorder.
+	sequence, err := faultsequence.Reserve(context.Background(), callOrderDir(logDir), math.MaxInt32)
+	if err != nil {
+		return "", fmt.Errorf("ordering command-mock invocation: %w", err)
+	}
+	path := filepath.Join(logDir, fmt.Sprintf(callRecordName, sequence))
 	if err := os.Rename(file.Name(), path); err != nil {
 		return "", fmt.Errorf("publishing command-mock invocation: %w", err)
 	}
 	return path, nil
 }
+
+// invocationClock stamps records; tests freeze it to force timestamp ties.
+var invocationClock = time.Now
+
+const callRecordName = "call-%010d.json"
+
+func callOrderDir(logDir string) string { return filepath.Join(filepath.Dir(logDir), "call-order") }

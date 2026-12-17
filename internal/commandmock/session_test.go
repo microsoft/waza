@@ -436,6 +436,32 @@ func TestNilSessionInvocations(t *testing.T) {
 	}
 }
 
+func TestInvocationsKeepCallOrderWhenTimestampsTie(t *testing.T) {
+	frozen := time.Now()
+	original := invocationClock
+	invocationClock = func() time.Time { return frozen }
+	t.Cleanup(func() { invocationClock = original })
+	session, err := NewSession(t.TempDir(), nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const calls = 8
+	for exitCode := range calls {
+		if err := recordInvocation(session.logDir, "az", nil, exitCode, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invocations, err := session.Close()
+	if err != nil || len(invocations) != calls {
+		t.Fatalf("invocations = %d, error = %v", len(invocations), err)
+	}
+	for i, invocation := range invocations {
+		if invocation.ExitCode == nil || *invocation.ExitCode != i {
+			t.Fatalf("invocation %d recorded out of call order: %+v", i, invocations)
+		}
+	}
+}
+
 func TestInvocationsStableOrderForEqualTimestamps(t *testing.T) {
 	session := &Session{logDir: t.TempDir()}
 	for _, item := range []struct {
