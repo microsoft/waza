@@ -1021,8 +1021,8 @@ truncated. These warnings do not change the command's exit policy.
 Missing or repeated task IDs and duplicate `(eval, skill, model)` suites receive
 deterministic `;occurrence=N` and `;suite=N` suffixes plus one warning. Keep
 eval namespaces and task IDs unique for durable CI history; fallback ordinals
-cannot be promised stable across filtering or reordering. This unreleased
-change, planned for v0.42.6 and not included in v0.42.5, intentionally
+cannot be promised stable across filtering or reordering. This change,
+introduced in v0.42.6, intentionally
 changes testcase names and scenario classnames, so expect a one-time CI baseline
 reset. Per-model JSON filenames and JSON contents do not change.
 

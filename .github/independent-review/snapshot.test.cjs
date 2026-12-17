@@ -1,11 +1,12 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { authorProof, captureSnapshot, localGit, reviewedPulls, sourceFromEvent } = require('./snapshot.cjs');
+const { authorProof, captureSnapshot, localGit, main, reviewedPulls, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
 const operator = { login: 'operator', id: 7, type: 'User' };
+const stranger = { login: 'stranger', id: 9, type: 'User' };
 
 test('captures immutable test-merge and queue diffs without checking out the review target', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
@@ -29,6 +30,16 @@ test('captures immutable test-merge and queue diffs without checking out the rev
   const event = { number: 42, action: 'ready_for_review', pull_request: live };
   const env = { GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: '12', GITHUB_RUN_ATTEMPT: '3' };
   const source = await sourceFromEvent(event, env, () => live);
+  const attestation = { id: 11, user: operator, body: `waza-review-author-v1 ${head} human` };
+  const attested = url => url === 'graphql' ? get() : url.includes('/comments') ? [[attestation]] :
+    url.includes('/pulls/') ? live : { user: operator, permission: 'write' };
+  const fetches = [], fetching = (...args) => args[0] === 'fetch' ? fetches.push(args) : git(...args);
+  const input = await reviewInput(event, env, attested, fetching);
+  assert.deepEqual([input.source, input.authors, fetches.length], [source, [{ pr: 42, head, model: 'human', attestation: 11 }], 1]);
+  assert.ok(input.diff.includes(`+${text}\n`));
+  let commentReads = 0;
+  const racing = url => url.includes('/comments') && commentReads++ ? [[attestation, { ...attestation, id: 12 }]] : attested(url);
+  await assert.rejects(reviewInput(event, env, racing, fetching), /conflicting/);
   const pending = { ...live, mergeable: null, merge_commit_sha: base };
   let waited = 0;
   assert.deepEqual(await sourceFromEvent(event, env, () => waited ? live : pending, () => { waited++; }), source);
@@ -47,6 +58,11 @@ test('captures immutable test-merge and queue diffs without checking out the rev
   assert.deepEqual(await dispatch('write'), source);
   await assert.rejects(dispatch('read'), /Invalid review trigger/);
   await assert.rejects(dispatch('write', target), /no longer matches/);
+  let reads = 0;
+  const moved = url => !url.includes('/pulls/') ? { user: operator, permission: 'write' } :
+    reads++ ? { ...live, head: { sha: base } } : { ...live, mergeable: null };
+  await assert.rejects(sourceFromEvent({ inputs: { pr: '42', head }, sender: operator },
+    { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, moved, () => {}), /no longer matches/);
   assert.ok(captureSnapshot(source, git).includes(`+${text}\n`));
   assert.throws(() => captureSnapshot({ ...source, head: 'a'.repeat(40) }, git), /Test-merge parents/);
   await assert.rejects(sourceFromEvent(event, env, () => ({ ...live, draft: true })), /no longer matches/);
@@ -57,6 +73,11 @@ test('captures immutable test-merge and queue diffs without checking out the rev
   const entries = { pageInfo: { hasNextPage: false }, nodes: [entry] };
   const get = () => ({ data: { repository: { mergeQueue: { entries } } } });
   assert.deepEqual(await reviewedPulls(group, git, get), [{ pr: 42, head }]);
+  const queueRef = 'refs/heads/gh-readonly-queue/main/pr-42';
+  const queued = { action: 'checks_requested', merge_group: { head_sha: head, base_sha: base, base_ref: 'refs/heads/main', head_ref: queueRef } };
+  const queueEnv = { ...env, GITHUB_EVENT_NAME: 'merge_group', GITHUB_SHA: head, GITHUB_REF: queueRef };
+  attestation.body = `waza-review-author-v1 ${base} human`;
+  await assert.rejects(reviewInput(queued, queueEnv, attested, fetching), /PR 42 needs one authorized author attestation/);
   entries.nodes.push(entry);
   await assert.rejects(reviewedPulls(group, git, get), /not bound/);
   assert.throws(() => captureSnapshot({ ...group, base: target }, git));
@@ -69,17 +90,70 @@ test('captures immutable test-merge and queue diffs without checking out the rev
 test('author evidence requires a live writer and this exact head', async () => {
   const head = 'a'.repeat(40), pull = { pr: 42, head };
   const comment = { id: 11, user: operator, body: `waza-review-author-v1 ${head} human` };
-  const get = (permission, comments = [comment], id = 8) => endpoint => endpoint.includes('comments') ?
-    [comments] : endpoint.includes('/pulls/') ? { head: { sha: head }, user: { id } } : { user: operator, permission };
+  const forged = { ...comment, id: 13, user: stranger };
+  const get = (permission, comments = [comment], id = 8) => endpoint => endpoint.includes('comments') ? [comments] :
+    endpoint.includes('/pulls/') ? { head: { sha: head }, user: { id } } :
+    endpoint.includes('/operator/') ? { user: operator, permission } : { user: stranger, permission: 'read' };
   assert.deepEqual(await authorProof(pull, get('write')), { ...pull, model: 'human', attestation: 11 });
   assert.deepEqual(await authorProof({ ...pull, commentId: 11 }, get('write')), { ...pull, model: 'human', attestation: 11 });
   await assert.rejects(authorProof({ ...pull, commentId: 12 }, get('write')), /not the verified author attestation/);
-  await assert.rejects(authorProof(pull, get('read')));
-  await assert.rejects(authorProof({ ...pull, head: 'b'.repeat(40) }, get('write')));
-  await assert.rejects(authorProof(pull, get('write', [comment, { ...comment, id: 12 }])));
-  await assert.rejects(authorProof(pull, get('write', [{ ...comment, body: comment.body.replace('human', 'hydrafusion') }])), /needs one authorized/);
+  await assert.rejects(authorProof(pull, get('read')), /from a non-writer/);
+  for (const comments of [[forged], [forged, comment], [comment, forged], [{ ...forged, body: forged.body.toUpperCase() }]])
+    await assert.rejects(authorProof(pull, get('write', comments)), /from a non-writer/);
+  assert.equal(await authorProof(pull, get('write', [])), null);
+  const next = { ...pull, head: 'b'.repeat(40) };
+  assert.equal(await authorProof(next, get('write')), null);
+  await assert.rejects(authorProof(next, get('write', [comment, forged])), /from a non-writer/);
+  await assert.rejects(authorProof({ ...next, commentId: 11 }, get('write')), /not the verified author attestation/);
+  await assert.rejects(authorProof(pull, get('write', [comment, { ...comment, id: 12 }])), /conflicting/);
+  for (const body of [comment.body.replace('human', 'auto'), `waza-review-author-v1 ${head}`, `${comment.body}\n`, comment.body.toUpperCase()])
+    for (const subject of [pull, next]) await assert.rejects(authorProof(subject, get('write', [{ ...comment, body }])), /malformed/);
+  for (const model of ['hydrafusion', 'hydrafusion-max']) {
+    const fusion = { ...comment, body: comment.body.replace('human', model) };
+    assert.deepEqual(await authorProof(pull, get('write', [fusion])), { ...pull, model, attestation: 11 });
+  }
   const bot = { ...comment, body: comment.body.replace('human', 'dependabot') };
   assert.deepEqual(await authorProof(pull, get('write', [bot], 49699333)), { ...pull, model: 'dependabot', attestation: 11 });
   await assert.rejects(authorProof(pull, get('write', [bot])), /did not match the live GitHub PR/);
   await assert.rejects(authorProof(pull, get('write', [comment], 49699333)), /did not match the live GitHub PR/);
+});
+
+test('an unattested or routed PR head succeeds with a notice before its test merge is ready', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repository = 'microsoft/waza';
+  const live = { number: 42, state: 'open', draft: false, mergeable: true, head: { sha: head },
+    base: { ref: 'main', sha: base, repo: { full_name: repository } }, merge_commit_sha: 'c'.repeat(40) };
+  const env = { GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: repository,
+    GITHUB_RUN_ID: '12', GITHUB_RUN_ATTEMPT: '3', GITHUB_EVENT_PATH: join(cwd, 'event.json'), GITHUB_OUTPUT: join(cwd, 'output') };
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ number: 42, action: 'synchronize', pull_request: live }));
+  const comments = [{ id: 11, user: operator, body: `waza-review-author-v1 ${base} human` }];
+  const get = url => url.includes('/comments') ? [comments] : url.includes('/pulls/') ? live :
+    url.includes('/operator/') ? { user: operator, permission: 'write' } : { user: stranger, permission: 'read' };
+  const git = () => assert.fail('An awaiting review must not fetch or capture a diff');
+  const wait = () => assert.fail('An awaiting review must not wait for the test merge');
+  const notices = t.mock.method(console, 'error', () => {});
+  for (const mergeable of [true, null, false]) {
+    live.mergeable = mergeable;
+    await main(env, get, git, wait);
+  }
+  comments[0].body = `waza-review-author-v1 ${head} hydrafusion`;
+  await main(env, get, git, wait);
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'awaiting=true\n'.repeat(4));
+  const notice = '::notice title=Independent review::PR #42 awaiting';
+  assert.deepEqual(notices.mock.calls.map(call => call.arguments), [...Array(3).fill([`${notice} author attestation for ${head}`]),
+    [`${notice} an effective author model attestation for ${head}; hydrafusion is routed`]]);
+  comments[0].body = `waza-review-author-v1 ${head} human`;
+  await assert.rejects(main(env, get, git, wait), /merge conflicts/);
+  comments.push({ id: 12, user: stranger, body: `waza-review-author-v1 ${head} human` });
+  await assert.rejects(main(env, get, git, wait), /from a non-writer/);
+  comments[0].body = `waza-review-author-v1 ${base} human`;
+  await assert.rejects(main(env, get, git, wait), /from a non-writer/);
+});
+
+test('every evidence step after the snapshot is skipped while the head awaits attestation', () => {
+  const workflow = readFileSync(join(__dirname, '..', 'workflows', 'independent-review-evidence.yml'), 'utf8');
+  const steps = workflow.split('\n      - '), capture = steps.findIndex(step => /^\s*id: snapshot\r?$/m.test(step));
+  assert.deepEqual([capture, steps.length], [3, 7]);
+  for (const step of steps.slice(capture + 1)) assert.match(step, /^\s*if: steps\.snapshot\.outputs\.awaiting != 'true'\r?$/m);
 });

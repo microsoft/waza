@@ -72,7 +72,6 @@ test('only the current bound main attempt and its exact artifact can pass', asyn
   f.run.event = f.latest.event = 'issue_comment';
   await assert.rejects(f.verify(), /Not a completed main dispatch/);
 });
-
 test('untrusted source, malformed verdict and a newer PR head cannot pass', async () => {
   const f = fixture(), identity = await f.verify();
   for (const data of [() => Buffer.from('{'), bytes({ ...verdict, source: { ...source, head: base } })]) {
@@ -88,7 +87,6 @@ test('untrusted source, malformed verdict and a newer PR head cannot pass', asyn
   f.live.head.sha = target;
   await assert.rejects(planCheck(f.get, identity, bytes(verdict)), /no longer matches/);
 });
-
 test('artifactless rerun on a draft supersedes an older pass from a later dispatch', async () => {
   const f = fixture(), identity = await f.verify();
   f.live.draft = true;
