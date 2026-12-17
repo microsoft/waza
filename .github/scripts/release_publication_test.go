@@ -44,7 +44,7 @@ func TestCLIReleaseHasOnePublisher(t *testing.T) {
 
 var releasePublishCommand = regexp.MustCompile(
 	`\bgh[ \t]+release[ \t]+(create|upload)\b|` +
-		`(?m)^[ \t]*uses:[ \t]*["']?(softprops/action-gh-release|ncipollo/release-action|actions/(create-release|upload-release-asset))@|` +
+		`(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?(softprops/action-gh-release|ncipollo/release-action|actions/(create-release|upload-release-asset))@|` +
 		`\bgh[ \t]+api\b[^\n]*(/releases[^\n]*[ \t](--method|-X)[= \t]+(POST|PATCH)|[ \t](--method|-X)[= \t]+(POST|PATCH)[^\n]*/releases)\b|` +
 		`\b(?:repos|releases)\.(createRelease|uploadReleaseAsset|updateRelease)\(`)
 
@@ -63,6 +63,7 @@ func TestReleasePublisherGuardDetectsWrites(t *testing.T) {
 		{`gh api "repos/owner/name/releases/10" --method PATCH`, true},
 		{`github.rest.repos.uploadReleaseAsset({release_id: id})`, true},
 		{`  uses: softprops/action-gh-release@version`, true},
+		{`- uses: softprops/action-gh-release@version`, true},
 		{`gh api "repos/owner/name/releases/tags/v1.2.3"`, false},
 		{`gh release view "$TAG" --json assets`, false},
 	} {
