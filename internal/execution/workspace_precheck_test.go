@@ -414,6 +414,7 @@ func TestWorkspaceCapturePrecheckShutdownDuringGitStaging(t *testing.T) {
 			client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Times(0)
 
 			entered := make(chan string)
+			var stagingCtx context.Context
 			release := make(chan struct{})
 			observations := make(chan precheckCleanupObservation, 1)
 			engine.cloneGitResources = func(ctx context.Context, resources []models.GitResource, workspace string) ([]GitResource, error) {
@@ -429,6 +430,7 @@ func TestWorkspaceCapturePrecheckShutdownDuringGitStaging(t *testing.T) {
 						observations: observations,
 					}
 				}
+				stagingCtx = ctx
 				entered <- workspace
 				<-release
 				return wrapped, nil
@@ -453,13 +455,16 @@ func TestWorkspaceCapturePrecheckShutdownDuringGitStaging(t *testing.T) {
 			workspace := <-entered
 			precheckErr := precheckWorkspaceFiles(workspace, nil)
 			require.NoError(t, precheckErr, "the staged workspace must otherwise pass the configured precheck")
-			require.NoError(t, engine.Shutdown(t.Context()))
+			shutdown := make(chan error, 1)
+			go func() { shutdown <- engine.Shutdown(t.Context()) }()
+			awaitStartup(t, stagingCtx.Done())
 			require.DirExists(t, workspace, "shutdown must not remove a staging-owned workspace")
 			close(release)
 
 			result := <-executed
 			require.Nil(t, result.response)
 			require.ErrorIs(t, result.err, errEngineShutdownDuringWorkspaceStaging)
+			require.NoError(t, <-shutdown)
 			require.Empty(t, engine.sessions)
 			observation := <-observations
 			require.NoError(t, observation.err)

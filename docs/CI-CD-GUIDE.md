@@ -495,6 +495,12 @@ package capture; the four-worker package assignment applies to ordinary Go CI.
 No tests, package inventory, per-package test parallelism, or native shard
 selection are dropped to meet timing targets.
 
+On Windows, if removal of the schema startup fixture's `waza.exe` fails with
+a sharing violation ([#1282](https://github.com/microsoft/waza/issues/1282)),
+the test logs candidate processes from Restart Manager. This is a snapshot,
+not proof of lock ownership; an empty list does not rule out a transient lock.
+The cleanup still fails with its original error and is not retried.
+
 Squad Release and Squad Insider Release run remaining-package validation in
 parallel with these shards. Publication waits for both branches to succeed,
 verifies all six coverage profiles and native selection, and downloads the
@@ -537,6 +543,7 @@ allowlisted file.
 | Case-sensitive identity | 5 | #1334, #1008, #997 | review rule: script SHA validators (regex literals, `RegExp` constructors and pattern strings, not comments) accept only lowercase hex, so inputs must be lowercased first. Script repository full-name comparisons, strict or loose, must be case-insensitive, except against a lowercase literal or a once-declared, unshadowed lowercase constant, since GitHub returns canonical names. |
 | Fixed-date fixtures and wall-clock reads | 3 | #1332, #1022 | review rule: scripts read the clock (`Date.now()`, `new Date`, `Date()`) only as the default of a `now` parameter, including a destructured `{ now = ... }`, or for `toISOString()` stamps. |
 | gh-aw permissions, trigger or timeout | 23 | #1336, #1331, #1330 | review rule: gh-aw sources declare `strict: true`, `timeout-minutes` and `permissions`. Existing `TestWorkflowSafetyDeclarations` covers hand-written workflows. |
+| Sleep-based test synchronization | CI flake | runs 49692208777, 49603326573 | review rule: `internal/runnerunit` tests wait on an observed event with a deadline instead of `time.Sleep` (aliases, dot imports and function values included). Existing sleeps that model engine work or journal aging are allowlisted by source line. |
 | `errors.Is`/`As`, function complexity, unused code, misspelling | 11 | #1154, #1086, #1333, #999 | lint: already enforced by `misspell`, `errorlint`, the gocyclo ratchet and `unused`. |
 | Identity or dedup key collision | 15 | #1334, #1331, #1271 | Not mechanized: the right key is domain semantics. Add a near-duplicate fixture with the fix. |
 | Docs, version or fixture drift | 97 | #1331, #1337, #1300 | Not mechanized generically: covered by contract tests, `test:examples` and release metadata checks. |
@@ -547,6 +554,11 @@ allowlisted file.
 When review finds a class twice, add the cheapest deterministic check here: a
 golangci-lint setting, a review rule, or a test in an existing CI entry point.
 Update this table in the same PR.
+
+The eval configuration and Copilot log iterator panic tests first check the
+source for an explicit nil guard. If the guard is missing, the test fails
+without exercising the runtime nil fault implicated in
+[golang/go#82978](https://github.com/golang/go/issues/82978).
 
 Recurring CI failures are mechanized the same way. On 2026-12-16, anonymous
 Docker Hub pulls of the default floating `moby/buildkit:buildx-stable-1`
