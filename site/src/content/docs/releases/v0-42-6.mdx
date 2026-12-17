@@ -1,0 +1,95 @@
+---
+title: "Waza v0.42.6: complete JUnit reports and grading parity"
+description: Release notes for the v0.42.6 patch release.
+---
+
+**Patch release, December 17, 2026.** Waza v0.42.6 makes JUnit reports keep
+every selected outcome, aligns saved-result grading with live grading, and adds
+custom agent directories for Copilot SDK sessions. The verified standalone
+downloads and onboarding instructions still identify
+[v0.42.5](../../reference/releases/).
+
+Release scope and handoff are tracked in
+[#1275](https://github.com/microsoft/waza/issues/1275).
+
+## JUnit reports keep every outcome
+
+`waza run --reporter junit:<path>` now writes one invocation-wide report with a
+suite for each finalized eval/model outcome. Multi-model runs no longer keep
+only the last model's results
+([#1253](https://github.com/microsoft/waza/issues/1253)).
+
+Testcase names are now stable authored identities rather than display labels
+([#1254](https://github.com/microsoft/waza/issues/1254)):
+
+```text
+eval=<eval>;skill=<skill>;[model=<model>;]task=<task-id>
+```
+
+- Each segment is escaped with `net/url.QueryEscape`. The model segment appears
+  when more than one model was requested.
+- Scenario evals use the eval name as classname.
+- Duplicate or empty task IDs, and duplicate eval/skill/model suites, get
+  deterministic `;occurrence=N` or `;suite=N` suffixes and a warning.
+- An abort keeps completed outcomes and does not invent placeholder cases.
+
+This identity change resets CI testcase history once. Keep task IDs and eval
+names unique so later history stays stable. See the
+[CI/CD guide](../../guides/ci-cd/) for the full reporting contract.
+
+## Grading fixes
+
+- **`tool_constraint` live/saved parity** - Saved-result regrading decodes
+  tool arguments with the same rules as live grading, checks canonical
+  `tool_events` against the typed digest, and keeps JSON number tokens. New
+  results save `session_digest.tool_calls[].argument_projection`. Conflicting or
+  insufficient evidence stops grading instead of guessing
+  ([#1317](https://github.com/microsoft/waza/issues/1317)).
+- **Evidence judge** - Refused verdicts count as failures, the judge runtime and
+  host are pinned, `waza run --skip-graders` still records the bundle for a later
+  `waza grade`, and `truncate_tool_results: true` allows judging a bundle whose
+  largest tool results were shortened, with markers, to fit 256 KiB. Tool
+  results record `result_sequence` (bundle `1.2`, or `1.3` with fixture
+  declarations; older bundles stay readable).
+- **`waza gate`** - Every format lists per-task regressions, and a new
+  comparability check reports when baseline and current differ in eval, skill,
+  model or runs per test. `--on-task-regression` defaults to `allow` and
+  `--on-incomparable` defaults to `warn`, so existing exit codes do not change.
+
+## Configuration and execution
+
+- `agent_directories`, at eval or task level, exposes custom-agent profiles to
+  `copilot-sdk` sessions. Relative paths resolve from the eval YAML directory.
+  A task can inherit, override or clear (`[]`) the eval list, and other
+  executors reject the setting
+  ([#1274](https://github.com/microsoft/waza/issues/1274)).
+- `waza run --format` rejects an unsupported value before any task runs.
+- Result transcripts retain runtime `session.start` and `session.resume`
+  events.
+- Workspaces at a filesystem, drive or UNC share root accept valid relative
+  resources.
+- Engine shutdown drains in-flight requests within a bounded time and rejects
+  new sessions once shutdown begins.
+- `waza replay` and `waza replay --bisect` no longer start the update check.
+
+## Compatibility
+
+- The minimum Go toolchain for source builds is now 1.27.4.
+- The Copilot Go SDK is 2.0.10. The bundled CLI stays at 1.0.114.
+- With OpenTelemetry Go 1.48, `--otel-exporter stdout` and `file` write each
+  attribute in the upstream non-OTLP format. OTLP export is unchanged.
+- Usage telemetry adds closed `error_code` and `error_stage` fields (schema 1.2)
+  only to classified failure events, with the same consent, opt-out, offline
+  and CI rules. All other events stay on schema 1.0. See the
+  [usage telemetry guide](../../guides/usage-telemetry/).
+
+## Source boundary
+
+This release covers published v0.42.5 tag commit
+`c63dc2efcc545063297347a1e1e3052a6f878337` through pre-metadata `main`
+`19fc8933ba3e5204cf659fa5abdfc17ee0e626b4`, plus this release-metadata commit.
+CI, workflow and repository-automation changes in that interval are not
+product release scope.
+
+Read [Waza v0.42.5](../v0-42-5/) for the preceding published release and its
+verified downloads.
