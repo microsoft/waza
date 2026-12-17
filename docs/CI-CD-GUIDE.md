@@ -627,8 +627,8 @@ The remaining-package tests include long, independent CLI tests. Mark expensive
 top-level tests parallel only when they use isolated fixtures and do not mutate
 process-wide environment, working directory, or shared state; keep tests that do
 so sequential. Validate concurrency changes with the race-enabled CI suite.
-Squad Release and Squad Insider Release retain their existing single remaining
-package capture; the four-worker package assignment applies to ordinary Go CI.
+Release validation retains a single remaining-package capture; the four-worker
+package assignment applies to ordinary Go CI.
 No tests, package inventory, per-package test parallelism, or native shard
 selection are dropped to meet timing targets.
 
@@ -638,11 +638,10 @@ the test logs candidate processes from Restart Manager. This is a snapshot,
 not proof of lock ownership; an empty list does not rule out a transient lock.
 The cleanup still fails with its original error and is not retried.
 
-Squad Release and Squad Insider Release run remaining-package validation in
-parallel with these shards. Publication waits for both branches to succeed,
-verifies all six coverage profiles and native selection, and downloads the
-binary produced by the validated build rather than rebuilding it. Failed,
-cancelled, skipped, or missing evidence must prevent publication.
+Release qualification runs remaining-package validation in parallel with the
+native shards. The tag-triggered `Release` workflow waits for qualification
+and publishes the platform binaries from that run's qualification evidence.
+Failed, cancelled, skipped, or missing evidence must prevent publication.
 
 Site change detection is a short prerequisite job. Site browser validation and
 offline documentation examples then run independently. Dashboard Chromium tests
