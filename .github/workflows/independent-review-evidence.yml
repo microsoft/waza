@@ -1,0 +1,42 @@
+name: Independent review evidence
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, synchronize, edited]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+    inputs: {pr: {description: 'PR number to re-review on main', required: true, type: number}}
+permissions: {}
+jobs:
+  review:
+    if: github.repository == 'microsoft/waza' && (github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base.ref.from != null)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      pull-requests: read
+      copilot-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.merge_group.base_sha || github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: {node-version: '24', package-manager-cache: false}
+      - name: Capture the review input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/independent-review/snapshot.cjs > "$RUNNER_TEMP/review-input.json"
+      - run: npm install --prefix "$RUNNER_TEMP/waza-copilot" @github/copilot@1.0.125-1 --no-audit --no-fund
+      - name: Run the tool-free review
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="$RUNNER_TEMP/waza-copilot/node_modules/.bin:$PATH"
+          node .github/independent-review/review.cjs "$RUNNER_TEMP/review-input.json" > "$RUNNER_TEMP/verdict.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: independent-review-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verdict.json
+          if-no-files-found: error
