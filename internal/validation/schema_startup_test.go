@@ -142,12 +142,20 @@ func isolatedSchemaCLIDir(t *testing.T) string {
 	dir, err := os.MkdirTemp(base, "waza-schema-cli-")
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		require.NoError(t, os.RemoveAll(dir), "removing owned schema CLI fixture")
+		require.NoError(t, removeSchemaCLIFixture(dir), "removing owned schema CLI fixture")
 	})
 	physical, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
 	require.NoError(t, validateSchemaCLIAncestry(physical))
 	return physical
+}
+
+func removeSchemaCLIFixture(dir string) error {
+	err := os.RemoveAll(dir)
+	if detail := schemaCLILockDetail(dir, err); detail != "" {
+		return fmt.Errorf("%w; %s", err, detail)
+	}
+	return err
 }
 
 func validateSchemaCLIAncestry(dir string) error {
