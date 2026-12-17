@@ -267,6 +267,15 @@ content and artifacts as data and never executes them. Prompt injection and
 incorrect model verdicts remain possible; this is evidence of a separate
 review, not proof of correctness.
 
+**Evidence (v1).** A writer comments
+`waza-review-author-v1 <head-sha> <model-id-or-human-or-dependabot>`. Both jobs
+must verify it live. Posting a valid exact-head attestation triggers a new
+review; routed aliases such as `hydrafusion` do not attest an effective model.
+The reviewer fetches the target without checking it out and rejects patches
+over 96 KiB or LFS pointer changes. An incomplete review and a review with
+blocking findings are distinct nonpassing artifacts. See the
+[v1 validator](../.github/independent-review/verdict-v1.cjs).
+
 **Two commits, one required context.** Publish the PR result on GitHub's
 current test-merge commit after verifying its base and head parents. A
 check run is tied to a commit, not a PR or ref; recording the base in a

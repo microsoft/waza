@@ -1,0 +1,80 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { review } = require('./review.cjs');
+const { validatePassingVerdict, validateVerdict } = require('./verdict-v1.cjs');
+
+const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 123,
+  head: 'a'.repeat(40), base: 'b'.repeat(40), target: 'c'.repeat(40), run: '456', attempt: '2' };
+const authors = [{ pr: source.pr, head: source.head, model: 'gpt-6.2-sol', attestation: 789 }];
+const snapshot = { source, authors, diff: `+${'new feature'.repeat(7 * 1024)}\n` };
+const event = (type, data, status = 0) => ({ status, stdout: JSON.stringify({ type, data }) });
+const success = (model, result = { verdict: 'pass' }, extra = {}) =>
+  event('assistant.message', { model, content: JSON.stringify(result), messageId: 'native-response', ...extra });
+const unavailable = event('session.error', { message: 'Execution failed: Model "hydrafusion" is not available.' }, 1);
+const invoke = (model, diff) => {
+  assert.equal(diff, snapshot.diff);
+  return model === 'hydrafusion' ? unavailable : success(model);
+};
+const admit = bytes => validatePassingVerdict(bytes, source, authors);
+
+test('uses runtime model, records the permitted fallback and rejects stale or malformed evidence', () => {
+  const bytes = review(snapshot, invoke);
+  assert.deepEqual(admit(bytes).attempts, [
+    { requested: 'hydrafusion', outcome: 'unavailable' },
+    { requested: 'mai-code-2', model: 'mai-code-2', family: 'mai', responseId: 'native-response' },
+  ]);
+  for (const [key, value] of Object.entries({ pr: 124, head: 'd'.repeat(40), base: 'd'.repeat(40), target: 'd'.repeat(40), run: '455', attempt: '1' })) {
+    assert.throws(() => validatePassingVerdict(bytes, { ...source, [key]: value }, authors), /mismatched review source/, key);
+  }
+  assert.throws(() => validatePassingVerdict(bytes, source, [{ ...authors[0], attestation: 790 }]), /Mismatched authors/);
+  for (const malformed of [undefined, Buffer.from([255]), Buffer.from(bytes.toString().replace('"version":1', '"version":0,"version":1'))]) {
+    assert.throws(() => admit(malformed));
+  }
+  assert.equal(admit(review(snapshot, () => success('claude-opus-5.5'))).attempts.length, 1);
+});
+
+test('preserves bounded findings and distinguishes incomplete from findings', () => {
+  const findings = [{ severity: 'medium', path: 'example.cjs', line: 12, message: 'Respect explicit zero.' }];
+  const run = result => review(snapshot, () => success('claude-opus-5.5', result));
+  for (const result of [{ verdict: 'findings', findings }, { verdict: 'incomplete' }]) {
+    const bytes = run(result);
+    assert.deepEqual(validateVerdict(bytes, source, authors).findings, result.findings);
+    assert.throws(() => admit(bytes), new RegExp(`Nonpassing review: ${result.verdict}`));
+  }
+  assert.throws(() => run({ verdict: 'findings', findings: [] }), /Invalid review findings/);
+});
+
+test('rejects unknown runtime models, routed author aliases, and unrelated failures', () => {
+  assert.throws(() => review(snapshot, () => success('auto')), /No independent reviewer/);
+  assert.throws(() => review({ ...snapshot, authors: [{ ...authors[0], model: 'hydrafusion-max' }] }, invoke), /Unknown or duplicate author/);
+  let calls = 0;
+  assert.throws(() => review(snapshot, () => {
+    calls += 1;
+    return event('session.error', { message: 'authentication failed' }, 1);
+  }), /inference failed/);
+  assert.equal(calls, 1);
+});
+
+test('rejects server capabilities and reconciles usage model observations before falling back', () => {
+  const claude = 'claude-opus-5.5';
+  const withServerTools = serverTools => () => success(claude, undefined, { serverTools });
+  assert.equal(admit(review(snapshot, withServerTools({ provider: 'anthropic', items: [] }))).attempts.length, 1);
+  for (const serverTools of [{ items: [{ type: 'web_search_call' }] }, { advisorModel: 'advisor' }]) {
+    assert.throws(() => review(snapshot, withServerTools(serverTools)), /Invalid read-only review response/);
+  }
+  for (const scenario of ['usage conflict', 'same family', 'matching usage']) {
+    const bytes = review(snapshot, requested => {
+      if (requested === 'mai-code-2') return success(requested);
+      if (scenario === 'same family') return success(authors[0].model);
+      const observed = scenario === 'usage conflict' ? authors[0].model : claude;
+      return { status: 0, stdout: `${success(claude).stdout}\n${event('assistant.usage', { model: observed }).stdout}` };
+    });
+    const attempts = admit(bytes).attempts;
+    if (scenario === 'matching usage') assert.equal(attempts.length, 1);
+    else {
+      assert.deepEqual(attempts[0], { requested: 'hydrafusion', outcome: 'unconfirmed' });
+      assert.equal(attempts[1].model, 'mai-code-2');
+    }
+  }
+});
