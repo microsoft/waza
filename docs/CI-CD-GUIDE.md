@@ -93,11 +93,11 @@ actual workflow sources. Shard and lint failure-handling checks use
 
 ### Fast PR tier and the full suite at merge-lane admission
 
-While the native merge queue is on hold, PR pushes without `ci:full-suite` use
+PR pushes without `ci:full-suite` use
 the interim fast tier; merge-lane admission selects the full sharded suite for
 the merging head. The `WAZA_MERGE_QUEUE_ACTIVE` rollout gate in #1339 applies to the future
 native queue, not this label-based path. PRs already labeled `ci:full-suite`,
-pushes and dispatches also run the full suite. Required contexts, strict
+merge groups, pushes and dispatches also run the full suite. Required contexts, strict
 up-to-date status checks and review requirements are unchanged: a PR can merge
 only after its exact merging head has a green full-suite run.
 
@@ -117,7 +117,8 @@ The tier is chosen from the event payload and recorded in the source-bound plan:
 |---|---|---|
 | `pull_request` without the `ci:full-suite` label | fast | `Lint`, Linux/Windows build and support checks, affected-package tests on both platforms, and the selected non-Go families |
 | `pull_request` with `ci:full-suite` | full | `Lint`, Linux/Windows build and support checks, the native, remaining and Windows shards with exhaustive selection and coverage verification, and the selected non-Go families (affected-package tests do not run) |
-| push, dispatch | full | `Lint`, both builds, and the native, remaining and Windows shards with coverage verification; Go CI's plan-selected family callers and completeness receipts are pull-request only |
+| `merge_group` (`checks_requested`) | full | The same jobs as a `ci:full-suite` PR, planned against the queue head and its base, plus completeness admission |
+| push, dispatch | full | `Lint`, both builds, and the native, remaining and Windows shards with coverage verification; Go CI's plan-selected family callers and completeness receipts run only for pull requests and merge groups |
 
 Only the full tier reports the required names `ubuntu-latest`,
 `windows-latest` and `completeness / PR completeness`. Fast-tier results use
@@ -158,6 +159,60 @@ to be the payload base or the tested base, and full-tier carry-forward requires
 the edit event's live base to equal the recorded payload base. This is harmless
 because fast names never satisfy required contexts. Source binding of the tested merge commit still
 applies to both tiers.
+
+### Native merge queue
+
+Go CI subscribes to `merge_group` with `types: [checks_requested]`, so every
+GitHub Actions required context reports on the queue head
+(`gh-readonly-queue/main/pr-<n>-<base>`): `Lint`, `ubuntu-latest`,
+`windows-latest` and `completeness / PR completeness`. The fast-tier predicate
+requires a `pull_request` event, so a merge group always runs the full sharded
+suite and never reports a suffixed name. Its concurrency group is scoped to the
+run ID and never cancels, so one queued group cannot cancel another. PR and push
+behavior are unchanged.
+
+Completeness does not reuse the PR's earlier admission: the queue head is a new
+commit. The merge group runs the same plan, receipts and admission in its own
+run. The source binds the queue head and base SHAs, reads the PR number from the
+queue ref, and requires the base to be an ancestor of the head instead of the
+two-parent check. No PR API snapshot is admitted because the queue owns group
+freshness. The lint complexity guard compares against the group's
+`merge_group.base_sha`.
+
+```mermaid
+flowchart LR
+  PR[Approved PR, fast tier green] --> Promote[Add ci:full-suite and push]
+  Promote --> Head[Full tier green on PR head]
+  Head --> Enqueue[gh pr merge --auto]
+  Enqueue --> Group[merge_group checks_requested]
+  Group --> Full[Full tier and completeness on queue head]
+  Full -->|all required contexts pass| Main[Squash onto main]
+  Full -->|any failure| Removed[Removed from queue]
+```
+
+`license/cla` comes from the `microsoft-github-policy-service` app, not Actions.
+On 2026-12-16 it had reported a successful `license/cla` check on merge-group
+commits in `microsoft/vscode` and `microsoft/semantic-kernel`. The first live
+entry here must confirm it. Never self-post that context from a workflow.
+
+Enqueuing still requires the PR rules: approval, resolved threads, the
+other `pull_request` requirements and every required status check on the PR
+head. Fast-tier heads never report `ubuntu-latest`, `windows-latest` or
+`completeness / PR completeness`, so a PR must first be promoted with
+`ci:full-suite` and one push; the queue then revalidates the combined group. `gh pr merge <n> --auto` enables auto-merge, and
+GitHub adds the PR to the queue once those requirements pass. The queue rule's merge
+method applies, so no strategy flag is needed. `gh pr merge --admin` merges
+directly and skips the queue's merge-group validation; do not use it. GitHub
+documents bypass only as that direct merge, not as enqueuing a PR that lacks
+approval. The `enqueuePullRequest` GraphQL mutation reports why an entry is refused.
+
+Rollout: merge this workflow change, then add the `merge_queue` rule and turn
+off strict up-to-date checks in ruleset 15353552. Verify that the first queued
+group reports all five required contexts. After that, sessions enqueue
+instead of merging, and the lane's base-refresh step retires because the queue
+tests against the latest base. The `ci:full-suite` promotion remains until the
+fast tier can satisfy PR-head required checks without weakening the PR gate
+(the `WAZA_MERGE_QUEUE_ACTIVE` follow-up in #1339).
 
 ### Dependency updates (Dependabot)
 
@@ -254,12 +309,20 @@ nested modules, vendored packages, and installed `node_modules` dependencies
 are excluded. Infrastructure controls also retain their separate execution gates.
 
 To shrink debt, refactor the existing function, then run
-`go run ./.github/scripts/complexity snapshot` and replace the baseline with
-that output. Review the baseline diff: still-high improvements must reduce
-their recorded complexity; removed or at-most-15 functions must lose their
-entry. New over-threshold functions, increases, duplicate/malformed entries,
-and stale values fail `go test ./internal/lintbaseline` and the lint entrypoint.
-The snapshot command only prints measurements; it does not authorize growth.
+`make complexity-shrink` (`go run ./.github/scripts/complexity shrink`). It
+rewrites the baseline from current measurements only when no entry is added or
+increased relative to either the current baseline or the Git base below;
+otherwise it fails and leaves the file unchanged. Review the baseline diff:
+still-high improvements must reduce their recorded complexity; removed or
+at-most-15 functions must lose their entry. New over-threshold functions,
+increases, duplicate/malformed entries, and stale values fail
+`go test ./internal/lintbaseline` and the lint entrypoint. The `snapshot`
+command only prints measurements; neither command authorizes growth.
+
+Run `make complexity` before pushing any Go change. It runs the same exact
+check as the first step of the `Lint` job, which also runs on every fast-tier
+PR push, without requiring golangci-lint, so a stale or grown baseline fails
+locally before CI.
 
 The separate Git base guard rejects baseline additions or increases even if
 source and snapshot change together. Local checks use `origin/main`;
@@ -450,6 +513,15 @@ The eval configuration and Copilot log iterator panic tests first check the
 source for an explicit nil guard. If the guard is missing, the test fails
 without exercising the runtime nil fault implicated in
 [golang/go#82978](https://github.com/golang/go/issues/82978).
+
+Recurring CI failures are mechanized the same way. On 2026-12-16, anonymous
+Docker Hub pulls of the default floating `moby/buildkit:buildx-stable-1`
+builder were rate-limited (HTTP 429) and failed `Set up Docker Buildx` on four
+unrelated PR runs, including #1383 and #1384. Every `docker/setup-buildx-action`
+step now sets a digest-pinned `mirror.gcr.io/moby/buildkit` image and mirrors
+`docker.io` pulls through `mirror.gcr.io`; `TestBuildxBuilderImagesPinned` in
+`.github/scripts/buildx_pin_test.go` enforces this for every workflow. To bump
+BuildKit, update all workflows to the same new version and index digest.
 
 ### Container Go caches
 
@@ -704,7 +776,8 @@ These are checks of the downloaded workflow evidence, not a race-resistant
 filesystem confinement or independent attestation guarantee.
 
 Only after assembling local evidence does admission read the current PR using
-the job's read-only GitHub token. `contents: read` permits checkout; admission
+the job's read-only GitHub token (merge groups skip this snapshot because the
+queue owns their freshness). `contents: read` permits checkout; admission
 also declares `pull-requests: read` for this fresh snapshot. Other permissions
 are none, existing workflow defaults are unchanged, and reusable calls cannot
 raise the caller's permission ceiling. Tokens are never written to plans,
@@ -738,7 +811,7 @@ caller cannot cancel or be cancelled by a standalone run.
 
 ### Go caller wiring
 
-On `pull_request` events `go-ci.yml` runs `pr-scope` (the plan workflow), then:
+On `pull_request` and `merge_group` events `go-ci.yml` runs `pr-scope` (the plan workflow), then:
 
 - Every native Go job that runs in the selected tier records its tested
   checkout and captures a `go` receipt for its contract unit in an `always()`
