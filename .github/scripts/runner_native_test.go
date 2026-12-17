@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -193,29 +195,7 @@ func TestRunnerNativeProductionProcess(t *testing.T) {
 					require.Equal(t, "hello", entry.Params["prompt"])
 				}
 			}
-			expectedCounts := map[string]int{"fixture.start": 1}
-			if control.mode != "startup-failure" {
-				expectedCounts["connect"] = 1
-			}
-			if control.calls == 1 {
-				expectedCounts["auth.getStatus"] = 1
-				expectedCounts["session.create"] = 1
-				expectedCounts["session.options.update"] = 1
-				if control.mode == "options-failure" {
-					expectedCounts["session.detach"] = 1
-					expectedCounts["runtime.shutdown"] = 1
-				} else {
-					expectedCounts["session.send"] = 1
-					expectedCounts["session.sendAndWait"] = 1
-				}
-				if control.mode != "timeout" && control.mode != "options-failure" {
-					expectedCounts["session.usage.getMetrics"] = 1
-					expectedCounts["session.detach"] = 1
-					expectedCounts["session.delete"] = 1
-					expectedCounts["runtime.shutdown"] = 1
-				}
-			}
-			require.Equal(t, expectedCounts, counts, "no adjacent session, retry, resume or other RPC is permitted")
+			require.NoError(t, checkRunnerRPCCounts(control.mode, control.calls, counts), "no adjacent session, retry, resume or other RPC is permitted")
 			if control.mode == "options-failure" {
 				require.Contains(t, terminal.Diagnostics[0].Message, "execute/create_failed")
 				require.NotContains(t, terminal.Diagnostics[0].Message, "synthetic options update rejection")
@@ -232,6 +212,98 @@ func TestRunnerNativeProductionProcess(t *testing.T) {
 				require.Equal(t, request.Selection.Attempt, terminal.Observation.Attempts)
 			}
 			t.Logf("synthetic subprocess only: outcome=%s selection=%+v calls=%d RPC=%v", terminal.Outcome, request.Selection, terminal.EngineCalls, counts)
+		})
+	}
+}
+
+// timeoutFinalMetricsMethod is the runner's bounded final usage capture. After a
+// timeout the runner may exit before that request reaches the synthetic runtime,
+// so the log holds zero or one call (run 49929880078); nothing else may follow.
+const timeoutFinalMetricsMethod = "session.usage.getMetrics"
+
+func expectedRunnerRPCCounts(mode string, calls int) map[string]int {
+	expected := map[string]int{"fixture.start": 1}
+	if mode != "startup-failure" {
+		expected["connect"] = 1
+	}
+	if calls != 1 {
+		return expected
+	}
+	expected["auth.getStatus"] = 1
+	expected["session.create"] = 1
+	expected["session.options.update"] = 1
+	switch mode {
+	case "options-failure":
+		expected["session.detach"] = 1
+		expected["runtime.shutdown"] = 1
+	case "timeout":
+		expected["session.send"] = 1
+		expected["session.sendAndWait"] = 1
+	default:
+		expected["session.send"] = 1
+		expected["session.sendAndWait"] = 1
+		expected[timeoutFinalMetricsMethod] = 1
+		expected["session.detach"] = 1
+		expected["session.delete"] = 1
+		expected["runtime.shutdown"] = 1
+	}
+	return expected
+}
+
+// checkRunnerRPCCounts requires exact RPC counts, except that a timeout permits
+// at most one final usage-metrics request.
+func checkRunnerRPCCounts(mode string, calls int, counts map[string]int) error {
+	expected := expectedRunnerRPCCounts(mode, calls)
+	observed := maps.Clone(counts)
+	if mode == "timeout" && calls == 1 {
+		switch metrics := observed[timeoutFinalMetricsMethod]; metrics {
+		case 0:
+		case 1:
+			delete(observed, timeoutFinalMetricsMethod)
+		default:
+			return fmt.Errorf("timeout permits at most one final %s, observed %d", timeoutFinalMetricsMethod, metrics)
+		}
+	}
+	if !maps.Equal(expected, observed) {
+		return fmt.Errorf("RPC counts: expected %v, observed %v", expected, counts)
+	}
+	return nil
+}
+
+func TestCheckRunnerRPCCountsControls(t *testing.T) {
+	timeout := expectedRunnerRPCCounts("timeout", 1)
+	require.NotContains(t, timeout, timeoutFinalMetricsMethod)
+	require.Contains(t, timeout, "session.sendAndWait", "timeout control must inspect a started session")
+	with := func(base map[string]int, method string, count int) map[string]int {
+		counts := maps.Clone(base)
+		counts[method] = count
+		return counts
+	}
+	for _, tc := range []struct {
+		name   string
+		mode   string
+		counts map[string]int
+		ok     bool
+	}{
+		{"timeout-no-final-metrics", "timeout", timeout, true},
+		{"timeout-one-final-metrics", "timeout", with(timeout, timeoutFinalMetricsMethod, 1), true},
+		{"timeout-two-final-metrics", "timeout", with(timeout, timeoutFinalMetricsMethod, 2), false},
+		{"timeout-detach", "timeout", with(timeout, "session.detach", 1), false},
+		{"timeout-delete", "timeout", with(with(timeout, timeoutFinalMetricsMethod, 1), "session.delete", 1), false},
+		{"timeout-retried-send", "timeout", with(timeout, "session.send", 2), false},
+		{"timeout-missing-send", "timeout", with(timeout, "session.send", 0), false},
+		{"success-exact", "success", expectedRunnerRPCCounts("success", 1), true},
+		{"success-missing-metrics", "success", with(expectedRunnerRPCCounts("success", 1), timeoutFinalMetricsMethod, 0), false},
+		{"success-extra-metrics", "success", with(expectedRunnerRPCCounts("success", 1), timeoutFinalMetricsMethod, 2), false},
+		{"options-failure-metrics", "options-failure", with(expectedRunnerRPCCounts("options-failure", 1), timeoutFinalMetricsMethod, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkRunnerRPCCounts(tc.mode, 1, tc.counts)
+			if tc.ok {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
 		})
 	}
 }

@@ -694,15 +694,18 @@ jobs:
           path: ${{ runner.temp }}/pr-completeness-receipt-${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}-fast-gate/receipt.json
           if-no-files-found: error
 
-  lint:
-    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (Lint not selected)' || 'Lint' }}
+  lint-platform:
+    name: Lint (${{ matrix.target }}/amd64)
     if: (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-
-    defaults:
-      run:
-        working-directory: ./
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, windows]
+    outputs:
+      linux-attempt: ${{ steps.lint.outputs.linux }}
+      windows-attempt: ${{ steps.lint.outputs.windows }}
 
     steps:
       - name: Checkout Repository
@@ -731,17 +734,6 @@ jobs:
           fi
           echo "base=$WAZA_COMPLEXITY_BASE" >> "$GITHUB_OUTPUT"
 
-      - name: Record receipt checkout
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
-        id: checkout
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Node for PR completeness receipt
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-
       - name: Setup Go Environment
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -763,6 +755,49 @@ jobs:
           working-directory: ./
           install-only: true
 
+      - name: Verify configuration and run golangci-lint
+        id: lint
+        env:
+          WAZA_COMPLEXITY_BASE: ${{ steps.complexity_base.outputs.base }}
+          LINT_TARGET: ${{ matrix.target }}
+        run: |
+          bash .github/scripts/lint.sh "$LINT_TARGET"
+          echo "$LINT_TARGET=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  lint:
+    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (Lint not selected)' || 'Lint' }}
+    needs: [lint-platform]
+    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: ./
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 0
+
+      - name: Record receipt checkout
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        id: checkout
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node for PR completeness receipt
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Setup Go Environment
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+
       - name: Test lint script failure handling
         id: lint_controls
         run: bash .github/scripts/lint_test.sh
@@ -771,11 +806,21 @@ jobs:
         id: workflow_controls
         run: go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper ./.github/scripts/complexity
 
-      - name: Verify configuration and run golangci-lint
+      - name: Require both platform lint jobs
         id: lint
         env:
-          WAZA_COMPLEXITY_BASE: ${{ steps.complexity_base.outputs.base }}
-        run: bash .github/scripts/lint.sh
+          PLATFORM_RESULT: ${{ needs.lint-platform.result }}
+          LINUX_ATTEMPT: ${{ needs.lint-platform.outputs.linux-attempt }}
+          WINDOWS_ATTEMPT: ${{ needs.lint-platform.outputs.windows-attempt }}
+        run: |
+          if [ "$PLATFORM_RESULT" != success ]; then
+            echo "Platform lint must succeed for both targets; result: $PLATFORM_RESULT" >&2
+            exit 1
+          fi
+          if [ -z "$GITHUB_RUN_ATTEMPT" ] || [ "$LINUX_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ] || [ "$WINDOWS_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo "Both platform lint jobs must run in attempt $GITHUB_RUN_ATTEMPT; rerun all jobs." >&2
+            exit 1
+          fi
 
       - name: Capture PR completeness receipt
         if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
