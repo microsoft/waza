@@ -404,7 +404,7 @@ function failedStepLog(job) {
 // Matches at most one job per infrastructure rule from failed-job logs and
 // cancelled-job metadata. A cancelled Lint job whose lint step was cancelled
 // at its job timeout, inside a failed run, is a timeout rather than a superseded run.
-function classifyInfraFailures(failedJobs, cancelledJobs = []) {
+function classifyInfraFailures(failedJobs, cancelledJobs = [], proxyStepsByJob = new Map()) {
   const matches = new Map();
   const add = (id, job, step) => {
     if (!matches.has(id)) matches.set(id, { id, jobId: job.id, job: redactLine(job.name), step: redactLine(step) });
@@ -413,9 +413,7 @@ function classifyInfraFailures(failedJobs, cancelledJobs = []) {
     const steps = job.failed_steps ?? [];
     const buildx = steps.find(step => step.name === BUILDX_SETUP_STEP);
     if (buildx) add('docker-buildx-setup', job, buildx.name);
-    const proxyStep = steps.find(step => failedStepLog({ ...job, failed_steps: [step] })
-      .split('\n').some(line => GO_PROXY_STREAM_ERROR.test(line)));
-    if (proxyStep) add('go-module-proxy-stream', job, proxyStep.name);
+    if (proxyStepsByJob.has(job.id)) add('go-module-proxy-stream', job, proxyStepsByJob.get(job.id));
   }
   for (const job of cancelledJobs) {
     const minutes = (Date.parse(job.completed_at) - Date.parse(job.started_at)) / 60000;
@@ -425,6 +423,15 @@ function classifyInfraFailures(failedJobs, cancelledJobs = []) {
     }
   }
   return [...matches.values()];
+}
+
+// Reads the raw failed-step lines because URL redaction removes the proxy host;
+// only the step name leaves this function, so retained evidence stays redacted.
+function goProxyStreamStep(rawLog, failedSteps) {
+  const lines = String(rawLog ?? '').replace(/\r/g, '').split('\n');
+  return (failedSteps ?? []).find(step => validLogLineRange(step?.log_lines) &&
+    lines.slice(step.log_lines.first - 1, step.log_lines.last)
+      .some(line => GO_PROXY_STREAM_ERROR.test(line.slice(0, MAX_LOG_LINE_CHARS))))?.name;
 }
 
 function scopedFailedStepLogs(job) {
@@ -1197,6 +1204,7 @@ async function prepareEvidence(
         })),
       }));
 
+    const proxyStepsByJob = new Map();
     for (const job of failed) {
       const logResponse = await github.rest.actions.downloadJobLogsForWorkflowRun({
         owner: 'microsoft',
@@ -1211,6 +1219,10 @@ async function prepareEvidence(
         delete step.completed_at;
       }
       delete job.step_windows;
+      const proxyStep = extraction.source_bytes <= MAX_LOG_DOWNLOAD_BYTES
+        ? goProxyStreamStep(rawLog, job.failed_steps)
+        : undefined;
+      if (proxyStep) proxyStepsByJob.set(job.id, proxyStep);
       job.log = extraction.log;
       job.log_evidence_complete = extraction.complete;
       job.log_source_bytes = extraction.source_bytes;
@@ -1265,7 +1277,7 @@ async function prepareEvidence(
       known_flake_reference_evidence: verifiedReferences,
       known_flakes_complete: knownFlakeCoverage,
       unresolved_known_flake_rules: unresolvedKnownFlakes,
-      infra_failures: classifyInfraFailures(failed, cancelled),
+      infra_failures: classifyInfraFailures(failed, cancelled, proxyStepsByJob),
       diff_files: diff.files,
       diff_evidence_complete: diff.complete,
       diff_files_omitted: diff.omitted,
@@ -2084,6 +2096,7 @@ module.exports = {
   admitSourceRun,
   applyEffects,
   classifyInfraFailures,
+  goProxyStreamStep,
   classifyKnownFlakes,
   classifyKnownFlakesFromReferences,
   extractLogEvidence,

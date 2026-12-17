@@ -19,6 +19,7 @@ const {
   admitSourceRun,
   applyEffects,
   classifyInfraFailures,
+  goProxyStreamStep,
   classifyKnownFlakes,
   executeApprovedEffects,
   extractLogEvidence,
@@ -495,6 +496,7 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
     steps: [{ number: 2, name: 'Execute Tests', conclusion: 'cancelled' }],
   };
   let jobs = [failedJob(0), cancelledJob];
+  const rawLogs = {};
   const github = {
     paginate: async () => jobs,
     rest: {
@@ -503,7 +505,7 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
         getWorkflow: async () => ({ data: workflow() }),
         listJobsForWorkflowRunAttempt: async () => { throw new Error('paginate should own listing'); },
         downloadJobLogsForWorkflowRun: async ({ job_id }) => ({
-          data: `--- FAIL: Novel${job_id}`,
+          data: rawLogs[job_id] ?? `--- FAIL: Novel${job_id}`,
         }),
       },
       issues: {
@@ -550,6 +552,20 @@ test('failed-job evidence is explicit for mixed cancellation, cancellation-only 
   const lintTimeout = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
   assert.equal(lintTimeout.summary_only, true);
   assert.deepEqual(lintTimeout.infra_failures.map(match => match.id), ['lint-timeout']);
+
+  const proxyError = '2026-12-16T00:00:05.0000000Z go: google.golang.org/protobuf@v1.36.12: read ' +
+    '"https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.12.zip": stream error: stream ID 979; INTERNAL_ERROR; received from peer';
+  const proxyJob = { ...failedJob(0), id: 950, name: 'Docker', steps: [{ number: 4, name: 'Download modules', conclusion: 'failure',
+    started_at: '2026-12-16T00:00:04Z', completed_at: '2026-12-16T00:00:06Z' }] };
+  jobs = [proxyJob];
+  rawLogs[950] = `2026-12-16T00:00:03.0000000Z setup\n${proxyError}`;
+  const proxy = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
+  assert.deepEqual(proxy.infra_failures, [{ id: 'go-module-proxy-stream', jobId: 950, job: 'Docker', step: 'Download modules' }]);
+  assert.equal(JSON.stringify(proxy).includes('proxy.golang.org'), false, 'retained evidence keeps the URL redacted');
+  rawLogs[950] = `${proxyError.replace('00:00:05', '00:00:03')}\n2026-12-16T00:00:05.0000000Z failed`;
+  const outOfStep = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
+  assert.deepEqual(outOfStep.infra_failures, [], 'a proxy line outside the failed step is not attributed to it');
+  delete rawLogs[950];
 
   jobs = Array.from({ length: MAX_FAILED_JOBS + 1 }, (_, index) => failedJob(index));
   const overflow = await prepareEvidence(github, context, {}, { outputDirectory, workflowSha });
@@ -1505,20 +1521,22 @@ test('recurring failure classes require a prevention check and label each recurr
 });
 
 test('infrastructure failure classes are recorded without a changed line', async t => {
-  const proxyJob = {
-    id: 601, name: 'Docker', failed_steps: [{ number: 4, name: 'Download modules', log_lines: { first: 2, last: 2 } }],
-    log: '[1] proxy.golang.org/x: stream error: stream ID 9; INTERNAL_ERROR\n[2] proxy.golang.org/x: stream error: stream ID 7; INTERNAL_ERROR',
-  };
+  const proxyLine = 'go: google.golang.org/protobuf@v1.36.12: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.12.zip": stream error: stream ID 979; INTERNAL_ERROR; received from peer';
+  const proxySteps = [{ number: 4, name: 'Download modules', log_lines: { first: 2, last: 2 } }];
+  assert.equal(goProxyStreamStep(`setup\n${proxyLine}`, proxySteps), 'Download modules');
+  assert.equal(goProxyStreamStep(`${proxyLine}\nsetup`, proxySteps), undefined, 'lines outside the failed step do not match');
+  const proxyJob = { id: 601, name: 'Docker', failed_steps: proxySteps, log: '' };
   const buildxJob = { id: 602, name: 'Image', failed_steps: [{ number: 2, name: 'Set up Docker Buildx' }], log: '' };
   const lint = minutes => ({
     id: 603, name: 'Lint', started_at: '2026-12-16T00:00:00Z',
     completed_at: new Date(Date.parse('2026-12-16T00:00:00Z') + minutes * 60000).toISOString(),
     steps: [{ name: 'Verify configuration and run golangci-lint', conclusion: 'cancelled' }],
   });
-  assert.deepEqual(classifyInfraFailures([proxyJob, buildxJob], [lint(10)]).map(match => [match.id, match.jobId]),
+  assert.deepEqual(classifyInfraFailures([proxyJob, buildxJob], [lint(10)], new Map([[601, 'Download modules']]))
+    .map(match => [match.id, match.jobId]),
     [['go-module-proxy-stream', 601], ['docker-buildx-setup', 602], ['lint-timeout', 603]]);
-  assert.deepEqual(classifyInfraFailures([{ ...proxyJob, failed_steps: [{ ...proxyJob.failed_steps[0], log_lines: { first: 3, last: 3 } }] }],
-    [lint(9.5)]), [], 'out-of-step proxy lines and a superseded Lint cancellation are not infrastructure classes');
+  assert.deepEqual(classifyInfraFailures([proxyJob], [lint(9.5)]), [],
+    'an unmatched proxy job and a superseded Lint cancellation are not infrastructure classes');
 
   const directory = fs.mkdtempSync(path.join(__dirname, '.ci-doctor-finalize-infra-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
