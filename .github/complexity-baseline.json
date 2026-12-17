@@ -3699,7 +3699,7 @@
     {
       "file": "internal/runnerunit/lifecycle_test.go",
       "function": "TestSubmitRecordsOwnerLifecycle",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "internal/runnerunit/report_shape_test.go",
