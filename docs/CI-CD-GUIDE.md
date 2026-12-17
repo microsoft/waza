@@ -509,6 +509,15 @@ When review finds a class twice, add the cheapest deterministic check here: a
 golangci-lint setting, a review rule, or a test in an existing CI entry point.
 Update this table in the same PR.
 
+Recurring CI failures are mechanized the same way. On 2026-12-16, anonymous
+Docker Hub pulls of the default floating `moby/buildkit:buildx-stable-1`
+builder were rate-limited (HTTP 429) and failed `Set up Docker Buildx` on four
+unrelated PR runs, including #1383 and #1384. Every `docker/setup-buildx-action`
+step now sets a digest-pinned `mirror.gcr.io/moby/buildkit` image and mirrors
+`docker.io` pulls through `mirror.gcr.io`; `TestBuildxBuilderImagesPinned` in
+`.github/scripts/buildx_pin_test.go` enforces this for every workflow. To bump
+BuildKit, update all workflows to the same new version and index digest.
+
 ### Container Go caches
 
 The `Dockerfile` reuses Go module and build caches through BuildKit cache mounts
