@@ -7,10 +7,12 @@ Directory readers with uncertain roots are attributed conservatively. Deleted
 root-package embed matches use the static prefix of current embed patterns.
 
 Usage: go_affected_packages.py PLAN.json OUT_DIR
+       go_affected_packages.py --check-read-roots
 Writes OUT_DIR/packages.txt (one go test argument per line) and
 OUT_DIR/selection.json (mode, reasons and packages).
 """
 
+import hashlib
 import json
 import os
 import posixpath
@@ -120,7 +122,7 @@ class Graph:
             changed = expanded
 
 
-def go_sources(root, graph):
+def go_sources(root, graph=None):
     """Yield (relative path, owning package or None, text) for every Go file."""
     for current, directories, files in os.walk(root):
         directories[:] = [d for d in directories if d != "node_modules" and not d.startswith((".", "_"))]
@@ -129,7 +131,7 @@ def go_sources(root, graph):
                 path = os.path.join(current, name)
                 with open(path, encoding="utf-8", errors="replace") as handle:
                     rel = relative(root, path)
-                    yield rel, graph.package_for_dir(str(PurePosixPath(rel).parent)), handle.read()
+                    yield rel, graph.package_for_dir(posixpath.dirname(rel)) if graph else None, handle.read()
 
 
 def token(segment):
@@ -144,6 +146,90 @@ CHAINED_RECEIVER = re.compile(r'\.\s*(?:(?://[^\n]*\n|/\*[\s\S]*?\*/)\s*)*$')
 CWD_CHANGE = re.compile(r'\.\s*Chdir\b|\.\s*Dir\s*(?:,|=(?!=))|\bDir\s*:')
 GO_IMPORT = re.compile(r'(?m)^[ \t]*import[ \t]*(?:\([^)]*\)|(?:[\w.]+[ \t]+)?"[^"\n]*")')
 IMPORT_SPEC = re.compile(r'(?:^|[;(])\s*(?:(\w+|\.)\s+)?"(path/filepath|os|io/ioutil)"', re.M)
+WALK_INVENTORY = ".github/scripts/go_read_roots.json"
+GO_NONCODE = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|`[^`]*`|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'')
+WALK_NAME = re.compile(r"\bWalk(?:Dir)?\b")
+
+
+def digest(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def walker_signature(text):
+    if not WALK_NAME.search(text):
+        return None
+    # Keep offsets and newlines so each lexical mention binds its source line.
+    code = GO_NONCODE.sub(lambda match: re.sub(r"[^\n]", " ", match[0]), text)
+    lines = [line.strip() for raw, line in zip(code.split("\n"), text.split("\n"))
+             for _ in WALK_NAME.finditer(raw)]
+    return digest("\n".join(lines)) if lines else None
+
+
+def walker_inventory(sources):
+    return {source: signature for source, _, text in sources if not source.startswith(LINT_TESTED_PREFIX)
+            if (signature := walker_signature(text))}
+
+
+def package_fingerprint(source, sources):
+    directory = posixpath.dirname(source)
+    return digest(json.dumps(sorted((name, digest(text)) for name, _, text in sources
+                                    if posixpath.dirname(name) == directory)))
+
+
+def repo_read_root(value):
+    return isinstance(value, str) and all(re.fullmatch(r"[a-zA-Z0-9._-]+", part) and part not in (".", "..")
+                                          for part in value.split("/"))
+
+
+def declared_roots(sources, inventory):
+    """Only apply audited bounds to the exact package sources that were reviewed."""
+    roots = {}
+    for source, _, text in sources:
+        declaration = inventory.get(source)
+        if not isinstance(declaration, dict) or set(declaration) != {"walkers", "roots", "package", "evidence"}:
+            continue
+        signature = walker_signature(text)
+        bound = declaration.get("roots")
+        evidence = declaration.get("evidence")
+        if (signature and declaration["walkers"] == signature and not source.startswith(LINT_TESTED_PREFIX)
+                and isinstance(bound, list) and all(repo_read_root(path) for path in bound)
+                and isinstance(evidence, str) and evidence.strip() and (bound or source.endswith("_test.go"))
+                and declaration.get("package") == package_fingerprint(source, sources)):
+            roots[source] = [path.lower() for path in bound]
+    return roots
+
+
+def unique_declarations(pairs):
+    inventory = dict(pairs)
+    if len(inventory) != len(pairs):
+        raise ValueError("duplicate read-root declaration key")
+    return inventory
+
+
+def read_walker_inventory(root):
+    try:
+        with open(os.path.join(root, WALK_INVENTORY), encoding="utf-8") as handle:
+            inventory = json.load(handle, object_pairs_hook=unique_declarations)
+        if not isinstance(inventory, dict):
+            raise ValueError("expected a source-to-declaration object")
+        return inventory
+    except (OSError, ValueError) as error:
+        print(f"Read-root declarations unavailable; using conservative selection: {error}", file=sys.stderr)
+        return {}
+
+
+def check_walker_inventory(sources, inventory):
+    observed = walker_inventory(sources)
+    verified = declared_roots(sources, inventory)
+    for source in sorted(observed.keys() | inventory.keys()):
+        entry = inventory.get(source)
+        if source not in observed:
+            yield f"{source}: remove stale walker entry"
+        elif not isinstance(entry, dict) or entry.get("walkers") != observed[source]:
+            yield f"{source}: declare reviewed walkers ({observed[source]})"
+        elif set(entry) != {"walkers"} and (set(entry) != {"walkers", "roots", "package", "evidence"}
+                                           or source not in verified):
+            yield f"{source}: recheck the read roots or use conservative selection ({package_fingerprint(source, sources)})"
 
 
 def traversal_roots(source, text, cwd_unstable=False):
@@ -232,7 +318,7 @@ def nearest_package(graph, path):
 LINT_TESTED_PREFIX = ".github/"
 
 
-def select(root, paths, graph, sources):
+def select(root, paths, graph, sources, inventory=None):
     if graph.errors:
         return None, [f"go list reported errors: {', '.join(sorted(graph.errors)[:5])}"]
     for path in paths:
@@ -241,6 +327,7 @@ def select(root, paths, graph, sources):
     if not paths:
         return [], []
 
+    bounds = declared_roots(sources, inventory) if inventory else {}
     sources = [(source, package, text, without_imports(text)) for source, package, text in sources
                if not source.startswith(LINT_TESTED_PREFIX)]
     changing_dirs = {package for _, package, text, _ in sources if CWD_CHANGE.search(text)}
@@ -268,7 +355,9 @@ def select(root, paths, graph, sources):
         # Computed paths and directory reads may reference any path segment.
         tokens = [token(part) for part in pure.parts if part not in (".", "..")]
         for source, package, references, roots in readers:
-            if any(pattern.search(references) for pattern in tokens) or traverses(roots, path):
+            read = (traverses(bounds[source], path.lower()) if package and source in bounds
+                    else traverses(roots, path))
+            if read or any(pattern.search(references) for pattern in tokens):
                 if package is None:
                     return None, [f"{path} may be read by {source}, which is not in a package"]
                 owners.add(package)
@@ -281,6 +370,12 @@ def select(root, paths, graph, sources):
 
 
 def main(argv):
+    root = os.getcwd()
+    if argv[1:] == ["--check-read-roots"]:
+        issues = list(check_walker_inventory(list(go_sources(root)), read_walker_inventory(root)))
+        if issues:
+            raise SystemExit("\n".join(issues))
+        return
     if len(argv) != 3:
         raise SystemExit("Usage: go_affected_packages.py PLAN.json OUT_DIR")
     with open(argv[1], encoding="utf-8") as handle:
@@ -288,12 +383,11 @@ def main(argv):
     paths = plan.get("paths")
     if plan.get("kind") != "waza.pr-completeness" or not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
         raise SystemExit("Invalid completeness plan")
-    root = os.getcwd()
     try:
         graph = Graph(root, go_list(root))
         sources = list(go_sources(root, graph))
         graph.add_command_consumers(sources)
-        packages, reasons = select(root, paths, graph, sources)
+        packages, reasons = select(root, paths, graph, sources, read_walker_inventory(root))
     except (subprocess.CalledProcessError, json.JSONDecodeError, KeyError) as error:
         packages, reasons = None, [f"package graph unavailable: {error}"]
     mode = "full" if packages is None else ("selected" if packages else "none")
