@@ -1,6 +1,7 @@
 package harborimport
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/models"
 )
@@ -64,10 +64,18 @@ func (s atifStep) syntheticStep() bool {
 }
 
 type atifToolCall struct {
-	ToolCallID   string         `json:"tool_call_id"`
-	FunctionName string         `json:"function_name"`
-	Arguments    map[string]any `json:"arguments"`
-	Extra        map[string]any `json:"extra"`
+	ToolCallID   string            `json:"tool_call_id"`
+	FunctionName string            `json:"function_name"`
+	Arguments    atifToolArguments `json:"arguments"`
+	Extra        map[string]any    `json:"extra"`
+}
+
+type atifToolArguments map[string]any
+
+func (args *atifToolArguments) UnmarshalJSON(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*map[string]any)(args))
 }
 
 type atifObservation struct {
@@ -172,21 +180,24 @@ func toolSuccess(extras ...map[string]any) (success bool, ok bool) {
 	return false, false
 }
 
-// typedArgs decodes raw arguments into the typed fields graders read while
+// project decodes raw arguments into the typed fields graders read while
 // keeping unknown keys in Extra. Claude-style file_path maps to Path so
 // path-based tool constraints see the same field as Copilot's view/edit.
-func typedArgs(args map[string]any) models.ToolCallArgs {
-	var typed models.ToolCallArgs
-	if len(args) == 0 {
-		return typed
+func (call atifToolCall) project(args map[string]any) (models.ToolCall, error) {
+	typed, err := models.ProjectCanonicalToolArguments(args)
+	if err != nil {
+		return models.ToolCall{}, fmt.Errorf("projecting arguments: %w", err)
 	}
-	_ = mapstructure.Decode(args, &typed) // raw args are preserved in ToolEvents, so undecodable fields stay zero
 	if typed.Path == "" {
 		if p, ok := args["file_path"].(string); ok {
 			typed.Path = p
 		}
 	}
-	return typed
+	result := models.ToolCall{ID: call.ToolCallID, Name: call.FunctionName, Arguments: typed}
+	if err := result.CaptureArgumentProjection(); err != nil {
+		return models.ToolCall{}, fmt.Errorf("capturing argument projection: %w", err)
+	}
+	return result, nil
 }
 
 func isSkillTool(name string) bool {
@@ -374,9 +385,9 @@ func (ev *trajectoryEvidence) addToolCalls(step atifStep, turn int, sequence *in
 			ToolName:   call.FunctionName,
 			Arguments:  args,
 		}))
-		toolCall := models.ToolCall{ID: call.ToolCallID, Name: call.FunctionName, Arguments: typedArgs(args)}
-		if err := toolCall.CaptureArgumentProjection(); err != nil {
-			return fmt.Errorf("step %d tool call %q: capturing argument projection: %w", step.StepID, call.ToolCallID, err)
+		toolCall, err := call.project(args)
+		if err != nil {
+			return fmt.Errorf("step %d tool call %q: %w", step.StepID, call.ToolCallID, err)
 		}
 		toolEvent := models.ToolEvent{
 			Turn:       turn,

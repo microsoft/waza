@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"reflect"
 
 	"github.com/go-viper/mapstructure/v2"
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -30,7 +31,7 @@ type ToolCall struct {
 // CaptureArgumentProjection persists the exact extra-key view used by live
 // argument matchers. A nil projection means this evidence was not recorded.
 func (call *ToolCall) CaptureArgumentProjection() error {
-	if len(call.Arguments.Extra) == 0 {
+	if call.Arguments.Extra == nil {
 		return nil
 	}
 	projection, err := json.Marshal(call.Arguments.Extra)
@@ -39,6 +40,29 @@ func (call *ToolCall) CaptureArgumentProjection() error {
 	}
 	call.ArgumentProjection = projection
 	return nil
+}
+
+// ProjectCanonicalToolArguments reconstructs typed fields without interpreting
+// a canonical JSON number as a string. As in live capture, an invalid typed
+// field stays zero without discarding the other fields or the extra keys.
+func ProjectCanonicalToolArguments(args map[string]any) (ToolCallArgs, error) {
+	var projection ToolCallArgs
+	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+		Result: &projection,
+		DecodeHook: mapstructure.DecodeHookFuncValue(func(from, to reflect.Value) (any, error) {
+			if number, ok := from.Interface().(json.Number); ok && to.Kind() == reflect.String {
+				// Pass a non-string value to retain the decoder's existing
+				// type handling for numeric inputs to a typed string field.
+				return number.Float64()
+			}
+			return from.Interface(), nil
+		}),
+	})
+	if err != nil {
+		return ToolCallArgs{}, err
+	}
+	_ = decoder.Decode(args)
+	return projection, nil
 }
 
 type ToolCallArgs struct {
@@ -221,7 +245,9 @@ func FilterToolCalls(sessionEvents []copilot.SessionEvent) []ToolCall {
 			// Free-form tools have no structured projection. Their original
 			// arguments remain in the transcript and canonical ToolEvents.
 			if _, freeform := start.Arguments.(string); !freeform {
-				if err := mapstructure.Decode(start.Arguments, &tc.Arguments); err != nil {
+				if start.Arguments == nil {
+					tc.Arguments.Extra = map[string]any{}
+				} else if err := mapstructure.Decode(start.Arguments, &tc.Arguments); err != nil {
 					// Decode errors can embed argument values as well as keys.
 					slog.Warn("tool arguments could not be projected into the session digest", "name", start.ToolName, "tool_call_id", start.ToolCallID)
 				}

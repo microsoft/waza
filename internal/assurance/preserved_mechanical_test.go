@@ -860,6 +860,24 @@ func TestPreservedMechanicalNativeEmptyStringNormalizationCompatibility(t *testi
 	}
 }
 
+func TestPreservedMechanicalToolConstraintConsumesKnownCaseAliases(t *testing.T) {
+	params := models.ToolConstraintGraderParameters{
+		ExpectTools: []models.ToolSpecParameters{{Tool: "^view$", PathPattern: `^report\.txt$`}},
+		RejectTools: []models.ToolSpecParameters{{Tool: "^view$", Args: map[string]argmatcher.Matcher{
+			"PATH": {Kind: argmatcher.KindEquals, Equals: "report.txt"},
+		}}},
+	}
+	f := newPreservedFixture(t, models.GraderKindToolConstraint, params,
+		[]any{preservedEvent("view", 1, map[string]any{"PATH": "report.txt"})}, nil)
+	requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
+
+	f.event(0)["args"] = map[string]any{"PATH": "report.txt", "path": "other.txt"}
+	f.seal(t)
+	observation := ObservePreservedMechanical(t.Context(), f.input)
+	require.Equal(t, OperationalError, observation.State)
+	require.ErrorContains(t, observation.Err, "competing aliases")
+}
+
 func TestPreservedMechanicalToolConstraintKeepsExactNumericArguments(t *testing.T) {
 	const exact = "9007199254740993"
 	const adjacent = "9007199254740992"

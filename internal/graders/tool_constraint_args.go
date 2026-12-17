@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/microsoft/waza/internal/models"
 )
 
@@ -69,9 +68,6 @@ func isTypedArgumentKey(key string) bool {
 // have retained. The typed digest is checked independently before event data
 // can affect a verdict. Ambiguous evidence is an error rather than a guess.
 func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEvent, needsExtra ...func(models.ToolCall) bool) ([]models.ToolCall, error) {
-	requiresEvidence := func(call models.ToolCall) bool {
-		return len(needsExtra) > 0 && needsExtra[0](call) && call.Arguments.Extra == nil
-	}
 	index := newConstraintEventIndex(calls, events)
 	resolved := make([]models.ToolCall, len(calls))
 	copy(resolved, calls)
@@ -80,13 +76,14 @@ func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEve
 		if err != nil {
 			return nil, err
 		}
+		inspectExtras := len(needsExtra) == 0 || needsExtra[0](call)
 		if event == nil || event.Args == nil {
-			if requiresEvidence(call) {
+			if len(needsExtra) > 0 && inspectExtras && call.Arguments.Extra == nil && !hasRecordedEmptyArguments(call, event) {
 				return nil, fmt.Errorf("insufficient argument evidence for call %q", call.ID)
 			}
 			continue
 		}
-		extra, err := constraintEventExtras(call, *event)
+		extra, err := constraintEventExtras(call, *event, inspectExtras)
 		if err != nil {
 			return nil, err
 		}
@@ -95,6 +92,14 @@ func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEve
 		}
 	}
 	return resolved, nil
+}
+
+func hasRecordedEmptyArguments(call models.ToolCall, event *models.ToolEvent) bool {
+	if event == nil || !sameTypedArguments(models.ToolCallArgs{}, call.Arguments) {
+		return false
+	}
+	var projection map[string]json.RawMessage
+	return json.Unmarshal(call.ArgumentProjection, &projection) == nil && projection != nil && len(projection) == 0
 }
 
 type constraintEventIndex struct {
@@ -169,7 +174,7 @@ func (idx *constraintEventIndex) bind(call models.ToolCall, position int) (*mode
 	return event, nil
 }
 
-func constraintEventExtras(call models.ToolCall, event models.ToolEvent) (map[string]any, error) {
+func constraintEventExtras(call models.ToolCall, event models.ToolEvent, inspectExtras bool) (map[string]any, error) {
 	args, err := decodeConstraintEventArgs(event)
 	if err != nil {
 		if isExplicitNonObject(event.Args) && sameTypedArguments(models.ToolCallArgs{}, call.Arguments) && len(call.Arguments.Extra) == 0 {
@@ -180,7 +185,7 @@ func constraintEventExtras(call models.ToolCall, event models.ToolEvent) (map[st
 	if err := rejectCompetingKnownAliases(args); err != nil {
 		return nil, fmt.Errorf("canonical arguments for call %q: %w", call.ID, err)
 	}
-	projection, err := projectConstraintArguments(args)
+	projection, err := models.ProjectCanonicalToolArguments(args)
 	if err != nil {
 		return nil, fmt.Errorf("canonical arguments for call %q: %w", call.ID, err)
 	}
@@ -194,29 +199,10 @@ func constraintEventExtras(call models.ToolCall, event models.ToolEvent) (map[st
 	if !sameTypedArguments(projection, call.Arguments) {
 		return nil, fmt.Errorf("canonical arguments conflict with typed digest for call %q", call.ID)
 	}
-	return verifiedConstraintExtras(call, projection.Extra)
+	return verifiedConstraintExtras(call, projection.Extra, inspectExtras)
 }
 
-func projectConstraintArguments(args map[string]any) (models.ToolCallArgs, error) {
-	// The live decoder consumes known keys case-insensitively and retains a
-	// partial projection even if another known field has an invalid type.
-	data, err := json.Marshal(args)
-	if err != nil {
-		return models.ToolCallArgs{}, err
-	}
-	var input map[string]any
-	if err := json.Unmarshal(data, &input); err != nil {
-		return models.ToolCallArgs{}, err
-	}
-	var projection models.ToolCallArgs
-	_ = mapstructure.Decode(input, &projection)
-	for key := range projection.Extra {
-		projection.Extra[key] = args[key]
-	}
-	return projection, nil
-}
-
-func verifiedConstraintExtras(call models.ToolCall, extra map[string]any) (map[string]any, error) {
+func verifiedConstraintExtras(call models.ToolCall, extra map[string]any, inspectExtras bool) (map[string]any, error) {
 	if len(call.ArgumentProjection) > 0 {
 		recorded, err := decodeRecordedArgumentProjection(call.ArgumentProjection)
 		if err != nil {
@@ -230,7 +216,7 @@ func verifiedConstraintExtras(call models.ToolCall, extra map[string]any) (map[s
 		}
 		return recorded, nil
 	}
-	if hasNumericArgument(extra) && call.Arguments.Extra == nil {
+	if inspectExtras && call.Arguments.Extra == nil && hasNumericArgument(extra) {
 		return nil, fmt.Errorf("insufficient original argument representation for call %q", call.ID)
 	}
 	if call.Arguments.Extra != nil && !sameJSONArguments(call.Arguments.Extra, extra) {

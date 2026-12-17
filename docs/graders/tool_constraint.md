@@ -59,10 +59,13 @@ extra-key view; this preserves its value types when the canonical event alone
 cannot reveal them. Conflicting fields or projections, competing aliases, and
 duplicate identities stop grading rather than producing a score. Explicit
 free-form or array arguments have no named keys, matching the live decoder.
+For a live call with null or omitted arguments, an empty recorded projection
+and its matching tool event establish that no named arguments were supplied.
 Historical results can use supported typed fields and unambiguous string extras;
 unknown keys without event evidence, and numeric extras without the saved
-projection, report insufficient evidence. Saved `tool_events` retain JSON number
-tokens for argument regrading. Exact large-integer `equals` comparison is tracked
+projection, report insufficient evidence when the constraint needs those extras.
+Saved `tool_events`, including Harbor imports, retain JSON number tokens for
+argument regrading. Exact large-integer `equals` comparison is tracked
 separately in #1241; numeric range matching continues to use floating-point bounds.
 
 | Matcher | Meaning |

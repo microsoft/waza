@@ -89,6 +89,31 @@ func TestToolConstraintSavedNumberKeepsOriginalToken(t *testing.T) {
 	require.Equal(t, json.Number("9007199254740993"), resolved[0].Arguments.Extra["limit"])
 }
 
+func TestToolConstraintTypedPatternIgnoresUnverifiedNumericExtra(t *testing.T) {
+	grader, err := NewToolConstraintGrader("command", models.ToolConstraintGraderParameters{
+		ExpectTools: []models.ToolSpecParameters{{Tool: "^bash$", CommandPattern: "^safe$"}},
+	})
+	require.NoError(t, err)
+	ctx := &Context{
+		Session: &models.SessionDigest{ToolCalls: []models.ToolCall{{ID: "x", Name: "bash", Arguments: models.ToolCallArgs{Command: "safe"}}}},
+		ToolEvents: []models.ToolEvent{{ToolCallID: "x", ToolName: "bash",
+			Args: map[string]any{"command": "safe", "timeout": json.Number("1000")}}},
+	}
+	result, err := grader.Grade(t.Context(), ctx)
+	require.NoError(t, err)
+	require.True(t, result.Passed)
+
+	grader, err = NewToolConstraintGrader("timeout", models.ToolConstraintGraderParameters{
+		ExpectTools: []models.ToolSpecParameters{{Tool: "^bash$", Args: map[string]argmatcher.Matcher{
+			"timeout": {Kind: argmatcher.KindRegex, Regex: "^1000$"},
+		}}},
+	})
+	require.NoError(t, err)
+	result, err = grader.Grade(t.Context(), ctx)
+	require.ErrorContains(t, err, "insufficient original argument representation")
+	require.Nil(t, result)
+}
+
 func TestToolConstraintRejectsContradictoryLiveExtra(t *testing.T) {
 	calls := []models.ToolCall{{ID: "x", Name: "search", Arguments: models.ToolCallArgs{Extra: map[string]any{"query": "auth"}}}}
 	events := []models.ToolEvent{{ToolCallID: "x", ToolName: "search", Args: map[string]any{"query": "other"}}}

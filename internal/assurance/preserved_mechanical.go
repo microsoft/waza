@@ -539,11 +539,27 @@ func projectPreservedArguments(call *models.ToolCall, args map[string]any, param
 		"path": &call.Arguments.Path, "file_text": &call.Arguments.FileText,
 		"command": &call.Arguments.Command, "description": &call.Arguments.Description, "skill": &call.Arguments.Skill,
 	}
+	_, constraint := parameters.(models.ToolConstraintGraderParameters)
+	consumes := constraint && preservedConsumesArguments(parameters, name)
+	seen := make(map[string]bool)
 	for key, value := range args {
-		if field, typed := known[key]; typed {
+		fieldKey := key
+		if constraint {
+			for candidate := range known {
+				if strings.EqualFold(candidate, key) {
+					fieldKey = candidate
+					break
+				}
+			}
+		}
+		if field, typed := known[fieldKey]; typed {
+			if seen[fieldKey] && consumes {
+				return OperationalError, fmt.Errorf("native tool %q has competing aliases for consumed key %q", name, fieldKey)
+			}
+			seen[fieldKey] = true
 			text, stringValue := value.(string)
 			if !stringValue {
-				if preservedConsumesKnownField(parameters, name, key) {
+				if preservedConsumesKnownField(parameters, name, fieldKey) {
 					return OperationalError, fmt.Errorf("native tool %q argument %q must be a string without coercion", name, key)
 				}
 				continue

@@ -1290,9 +1290,12 @@ that the raw event cannot determine by itself. The decoder consumes known keys
 case-insensitively: `PATH` becomes typed `path`, not an extra argument named
 `PATH`. Competing aliases and conflicting values or identities produce a
 grading error. Explicit free-form or array arguments have no named keys.
+A live call with null or omitted arguments also has no named keys; its empty
+recorded projection and matching event preserve that fact for regrading.
 Historical results can use typed fields and unambiguous string extras; missing
 event evidence or numeric extras without a saved projection cannot produce a
-verdict. Saved tool event number tokens are retained for stringified matching;
+verdict when the constraint needs those extras. Saved tool events, including
+Harbor imports, retain number tokens for stringified matching;
 exact large-integer `equals` comparison is tracked separately in #1241.
 
 ---
