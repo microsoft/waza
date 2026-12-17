@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Classify an exact tested merge diff as docs-only or full (dormant pilot).
+"""Classify an exact tested merge diff as docs-only or full (pilot).
 
 A change is docs-only only when every entry of the exact first-parent merge
 diff is an in-place edit of an allowlisted prose file, and both the old and

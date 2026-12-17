@@ -167,6 +167,20 @@ from the repository root. CI runs the same check; it reports the observed
 fingerprint for missing or changed entries. Review the root and callers before
 refreshing a fingerprint, and add positive and negative consumer controls.
 
+A docs-only pilot narrows this further. `.github/scripts/go_docs_only_classifier.py`
+classifies the exact tested merge diff of a `pull_request`. The affected-tests
+job then skips its Go package tests only when the classifier succeeds and
+reports `docs-only`. That verdict requires every changed entry to be an
+in-place 100644 edit of an allowlisted file, currently
+`docs/EVIDENCE-STATES.md` and `docs/FEATURE-COVERAGE-2026-10-05-19.md`, with
+prose-only old and new content. Any other path, mode, status or content, or a
+classifier error, keeps the normal selection; Lint, both builds and the
+documentation checks still run.
+
+Merge groups and `ci:full-suite` heads never run this job, so they always run
+the full suite. Widening the allowlist requires confirming that no Go source
+reads the added file.
+
 Both tiers accept forward lag between the payload base and the base GitHub
 merged, and a retarget must test its new base exactly. The fast tier also
 tolerates a live base that advanced past the tested merge, both in admission
