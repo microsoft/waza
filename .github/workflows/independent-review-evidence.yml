@@ -3,8 +3,6 @@ on:
   pull_request_target:
     branches: [main]
     types: [opened, reopened, ready_for_review, synchronize, edited]
-  merge_group:
-    types: [checks_requested]
   issue_comment:
     types: [created]
   workflow_call:
