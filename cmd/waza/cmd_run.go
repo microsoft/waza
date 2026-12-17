@@ -348,9 +348,6 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	if err := validateReporters(); err != nil {
 		return err
 	}
-	if err := validateOutputFormat(); err != nil {
-		return err
-	}
 	if err := runIsolationGate(cmd.Context(), isolationRequestPath, isolationHostPath, isolationReportPath, cmd.ErrOrStderr(), append(slices.Clone(args), outputPath, telemetryFilePath())...); err != nil {
 		return err
 	}
@@ -2687,7 +2684,7 @@ func validateReporters() error {
 			return fmt.Errorf("unknown reporter: %s (supported: json, junit:<path>)", reporter)
 		}
 	}
-	return nil
+	return validateOutputFormat()
 }
 
 func uniqueStrings(values []string) []string {
