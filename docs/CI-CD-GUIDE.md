@@ -270,7 +270,17 @@ review, not proof of correctness.
 **Evidence (v1).** A writer comments
 `waza-review-author-v1 <head-sha> <model-id-or-human-or-dependabot>`. Both jobs
 must verify it live. Posting a valid exact-head attestation triggers a new
-review; routed aliases such as `hydrafusion` do not attest an effective model.
+review. Attest the effective author model. Fusion may route to any family,
+including MAI, so a `hydrafusion` or `hydrafusion-max` attestation gets no
+reviewer; MAI authors get `gpt-6.1-sol`. To replace a routed attestation,
+delete it, then post the effective model. Until the current head has one writer
+attestation of a model with an eligible reviewer, the PR job succeeds with an
+"awaiting" notice and uploads no evidence, so no receipt is posted. It checks
+attestation before waiting for GitHub's test merge, so conflicts or a slow
+merge do not fail an unattested PR. Any attestation from a non-writer fails
+the job, even beside a valid writer attestation, until a maintainer deletes
+it. Malformed or conflicting attestations, a wrong-head triggering comment
+and a queued PR without a qualifying attestation also fail.
 The reviewer fetches the target without checking it out and rejects patches
 over 96 KiB or LFS pointer changes. An incomplete review and a review with
 blocking findings are distinct nonpassing artifacts. See the
