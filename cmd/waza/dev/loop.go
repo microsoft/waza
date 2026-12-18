@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/scaffold"
@@ -430,10 +429,12 @@ type frontmatterSuggestion struct {
 func collectFrontmatterSuggestions(skill *skill.Skill, score *scoring.ScoreResult) []frontmatterSuggestion {
 	var suggestions []frontmatterSuggestion
 	if score.DescriptionLen < 150 {
-		suggestions = append(suggestions, frontmatterSuggestion{
-			Section:    "description-length",
-			Suggestion: suggestExpandedDescription(skill),
-		})
+		if suggestion := suggestExpandedDescription(skill); suggestion != "" {
+			suggestions = append(suggestions, frontmatterSuggestion{
+				Section:    "description-length",
+				Suggestion: suggestion,
+			})
+		}
 	}
 	if !score.HasTriggers {
 		suggestions = append(suggestions, frontmatterSuggestion{
@@ -456,35 +457,78 @@ func collectFrontmatterSuggestions(skill *skill.Skill, score *scoring.ScoreResul
 	return suggestions
 }
 
-// suggestExpandedDescription builds a longer description from the skill body.
+// suggestExpandedDescription builds a longer description from the skill body
+// without generic filler or placing text inside routing/trigger clauses.
 func suggestExpandedDescription(skill *skill.Skill) string {
 	existing := strings.TrimSpace(skill.Frontmatter.Description)
-	if existing == "" {
-		existing = "Skill for " + skill.Frontmatter.Name + " functionality."
-	}
 
-	// Extract keywords from the body for context
+	var addition string
 	keywords := extractKeywords(skill.Body)
 	if len(keywords) > 5 {
 		keywords = keywords[:5]
 	}
-
-	var b strings.Builder
-	b.WriteString(existing)
-	if !strings.HasSuffix(existing, ".") {
-		b.WriteString(".")
-	}
 	if len(keywords) > 0 {
-		b.WriteString(" This skill handles ")
-		b.WriteString(strings.Join(keywords, ", "))
-		b.WriteString(".")
+		addition = "This skill handles " + strings.Join(keywords, ", ") + "."
+	} else {
+		addition = extractBodySummary(skill.Body)
 	}
-	result := b.String()
-	// May need multiple appends for very short descriptions
-	for utf8.RuneCountInString(result) < 150 {
-		result += " Provides comprehensive support for common use cases and edge cases."
+	if existing == "" && addition == "" {
+		addition = "Skill for " + skill.Frontmatter.Name + " functionality."
 	}
-	return result
+	if addition == "" || strings.Contains(strings.ToLower(existing), strings.ToLower(addition)) {
+		return ""
+	}
+	return insertDescriptionAddition(existing, addition)
+}
+
+// extractBodySummary returns the first non-heading prose line from the skill body.
+func extractBodySummary(body string) string {
+	inCodeFence := false
+	for line := range strings.SplitSeq(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inCodeFence = !inCodeFence
+			continue
+		}
+		if inCodeFence || trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if !strings.HasSuffix(trimmed, ".") {
+			trimmed += "."
+		}
+		return trimmed
+	}
+	return ""
+}
+
+// insertDescriptionAddition places addition before any trigger/routing clause
+// so it never lands inside USE FOR: or DO NOT USE FOR:.
+func insertDescriptionAddition(existing, addition string) string {
+	if existing == "" {
+		return addition
+	}
+	upper := strings.ToUpper(existing)
+	clauseIdx := -1
+	for _, marker := range []string{"USE FOR:", "DO NOT USE FOR:", "INVOKES:", "FOR SINGLE OPERATIONS:"} {
+		if idx := strings.Index(upper, marker); idx >= 0 && (clauseIdx < 0 || idx < clauseIdx) {
+			clauseIdx = idx
+		}
+	}
+	if clauseIdx < 0 {
+		if !strings.HasSuffix(existing, ".") {
+			existing += "."
+		}
+		return existing + " " + addition
+	}
+	prefix := strings.TrimSpace(existing[:clauseIdx])
+	suffix := strings.TrimSpace(existing[clauseIdx:])
+	if prefix == "" {
+		return addition + " " + suffix
+	}
+	if !strings.HasSuffix(prefix, ".") {
+		prefix += "."
+	}
+	return prefix + " " + addition + " " + suffix
 }
 
 // suggestTriggers generates a USE FOR: block from skill content.

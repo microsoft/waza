@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/scaffold"
 	"github.com/microsoft/waza/internal/scoring"
+	"github.com/microsoft/waza/internal/skill"
 	"github.com/stretchr/testify/require"
 )
 
@@ -312,9 +314,9 @@ Issues:
   ✅ progressive-disclosure: Content structure supports progressive disclosure
   ⚠️ scope-reduction: Low capability scope: 0 signal(s) detected (minimum 2 recommended) — possible token-limit compression loss
 
-📝 Suggested improvement (description-length):
+📝 Suggested improvement (triggers):
 ────────────────────────────────────────
-Short. Provides comprehensive support for common use cases and edge cases. Provides comprehensive support for common use cases and edge cases. Provides comprehensive support for common use cases and edge cases.
+USE FOR: low-skill, low-skill help, use low-skill, how to low-skill, low-skill guide.
 ────────────────────────────────────────
 
   Verified: score is now Low
@@ -327,7 +329,7 @@ Short. Provides comprehensive support for common use cases and edge cases. Provi
 ║  ──────                          ─────                           ║
 ║  Score: Low                      Score: Low                      ║
 ║  Tokens: 15                      Tokens: 66                      ║
-║  Triggers: 0                     Triggers: 0                     ║
+║  Triggers: 0                     Triggers: 5                     ║
 ║  Anti-triggers: 0                Anti-triggers: 0                ║
 ║                                                                  ║
 ║  TOKEN STATUS: ✅ Under budget (66 < 500)                         ║
@@ -429,7 +431,7 @@ Issues:
 
 📝 Suggested improvement (description-length):
 ────────────────────────────────────────
-Short. This skill handles data processing, file management, report generation. Provides comprehensive support for common use cases and edge cases. Provides comprehensive support for common use cases and edge cases.
+Short. This skill handles data processing, file management, report generation.
 ────────────────────────────────────────
 
   Verified: score is now Low
@@ -439,9 +441,12 @@ Short. This skill handles data processing, file management, report generation. P
 Skill: auto-skill
 Score: Low
 Tokens: 83
-Description: 214 chars
+Description: 78 chars
 Triggers: 0
 Anti-triggers: 0
+
+Issues:
+  ❌ Description is 78 chars (need 150+)
 
 ── Spec Compliance ──
   ✅ spec-frontmatter: Frontmatter structure valid with required fields
@@ -479,7 +484,7 @@ USE FOR: auto-skill, data processing, file management, report generation, auto-s
 Skill: auto-skill
 Score: Medium
 Tokens: 106
-Description: 305 chars
+Description: 169 chars
 Triggers: 5
 Anti-triggers: 0
 
@@ -519,7 +524,7 @@ DO NOT USE FOR: general coding questions unrelated to auto-skill, creating new p
 Skill: auto-skill
 Score: Medium-High
 Tokens: 132
-Description: 407 chars
+Description: 271 chars
 Triggers: 5
 Anti-triggers: 2
 
@@ -649,11 +654,6 @@ Issues:
   ✅ progressive-disclosure: Content structure supports progressive disclosure
   ⚠️ scope-reduction: Low capability scope: 0 signal(s) detected (minimum 2 recommended) — possible token-limit compression loss
 
-📝 Suggested improvement (description-length):
-────────────────────────────────────────
-Short. Provides comprehensive support for common use cases and edge cases. Provides comprehensive support for common use cases and edge cases. Provides comprehensive support for common use cases and edge cases.
-────────────────────────────────────────
-
 📝 Suggested improvement (triggers):
 ────────────────────────────────────────
 USE FOR: declined-skill, declined-skill help, use declined-skill, how to declined-skill, declined-skill guide.
@@ -662,4 +662,58 @@ USE FOR: declined-skill, declined-skill help, use declined-skill, how to decline
 No improvements applied.
 `
 	requireOutputMatch(t, expected, buf.String(), initialSkill.Tokens)
+}
+
+func TestSuggestExpandedDescription_PreservesTriggerClauses(t *testing.T) {
+	t.Run("minimal fixture places body summary before USE FOR without generic filler", func(t *testing.T) {
+		sk := &skill.Skill{
+			Frontmatter: skill.Frontmatter{
+				Name:        "greeter",
+				Description: "USE FOR: greeting users by name. DO NOT USE FOR: math questions.",
+			},
+			Body: "# Greeter\n\nGreet the user by name.\n",
+		}
+
+		got := suggestExpandedDescription(sk)
+		require.NotContains(t, got, "Provides comprehensive support")
+		require.True(t, strings.Index(got, "Greet the user by name.") < strings.Index(got, "USE FOR:"), "expected added text before USE FOR:, got: %q", got)
+
+		useFor, doNotUseFor := scaffold.ParseTriggerPhrases(got)
+		require.Len(t, useFor, 1)
+		require.Equal(t, "greeting users by name", useFor[0].Prompt)
+		require.Len(t, doNotUseFor, 1)
+		require.Equal(t, "math questions", doNotUseFor[0].Prompt)
+	})
+
+	t.Run("headings summary placed before USE FOR and not inside DO NOT USE FOR", func(t *testing.T) {
+		sk := &skill.Skill{
+			Frontmatter: skill.Frontmatter{
+				Name:        "greeter",
+				Description: "USE FOR: greeter tasks. DO NOT USE FOR: unrelated tasks.",
+			},
+			Body: "# Greeter\n\n## Overview\n\n## Usage\n\n## References\n",
+		}
+
+		got := suggestExpandedDescription(sk)
+		require.NotContains(t, got, "Provides comprehensive support")
+		require.Contains(t, got, "This skill handles overview, usage, references.")
+		require.True(t, strings.Index(got, "This skill handles") < strings.Index(got, "USE FOR:"), "expected added text before USE FOR:, got: %q", got)
+
+		_, doNotUseFor := scaffold.ParseTriggerPhrases(got)
+		require.Len(t, doNotUseFor, 1)
+		require.Equal(t, "unrelated tasks", doNotUseFor[0].Prompt)
+	})
+
+	t.Run("no generic filler when body has no extra content", func(t *testing.T) {
+		sk := &skill.Skill{
+			Frontmatter: skill.Frontmatter{
+				Name:        "low-skill",
+				Description: "Short",
+			},
+			Body: "# Low Skill\n",
+		}
+
+		got := suggestExpandedDescription(sk)
+		require.Empty(t, got)
+	})
 }
