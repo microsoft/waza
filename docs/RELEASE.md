@@ -87,12 +87,15 @@ network or model inference:
 node --test .github/scripts/pr-feedback-reflection.test.cjs
 ```
 
-After a successful stable-tag `Release` workflow run,
-`.github/workflows/pr-feedback-reflection.yml` collects the tag range from the
-preceding stable tag with a successful `Release` workflow run through the new
-tag. Failed releases do not advance the automatic predecessor. Manual dispatch
-accepts an explicit `to_tag` and optional `from_tag`; without `from_tag`, it
-uses the preceding successful release tag. It uploads
+After any completed stable-tag `Release` workflow run whose release is
+published, `.github/workflows/pr-feedback-reflection.yml` collects the tag range
+from the newest earlier published stable release through the new tag. A release
+is published when `.github/scripts/release_published.sh` finds a non-draft,
+non-prerelease GitHub release with every asset in
+`.github/release-published-assets.txt`; a late Release job failure does not
+matter, and an unpublished tag skips collection. Manual dispatch accepts an
+explicit `to_tag` and optional `from_tag`; without `from_tag`, it uses the newest
+earlier published stable release. It uploads
 `pr-feedback-evidence-<tag>-run-<run_id>-attempt-<run_attempt>` containing
 `pr-feedback-evidence.json` with `kind: waza.pr-feedback-evidence` and
 `schema: 1`, plus the `taxonomy.json` snapshot used for the retro. The release
