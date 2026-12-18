@@ -284,8 +284,8 @@ and a queued PR without a qualifying attestation also fail.
 The reviewer fetches the target without checking it out and rejects patches
 over 96 KiB or LFS pointer changes. An incomplete review and a review with
 blocking findings are distinct nonpassing artifacts. The reviewer accepts one
-tool-free response: a single message, or commentary chunks of one API call
-ending in its final answer. See the
+tool-free response: a single answer message, or commentary chunks of one API
+request ending in its final answer. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
 
 **Two commits, one required context.** Publish the PR result on its head SHA.

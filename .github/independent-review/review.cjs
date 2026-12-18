@@ -13,10 +13,11 @@ function serverToolsUsed(tools) {
 // One API response may stream commentary chunks before its final answer; any other multi-message shape is ambiguous.
 function finalMessage(messages) {
   const last = messages.at(-1);
-  if (messages.length <= 1) return last;
-  return typeof last.apiCallId === 'string' && last.apiCallId && messages.every((message, index) =>
-    message.apiCallId === last.apiCallId && message.chunkIndex === index && message.chunkCount === messages.length &&
-    message.phase === (index === messages.length - 1 ? 'final_answer' : 'commentary')) ? last : undefined;
+  if (!last || last.phase === 'commentary') return undefined;
+  if (messages.length === 1 && last.chunkIndex === undefined && last.chunkCount === undefined) return last;
+  return [last.apiCallId, last.requestId].every(id => typeof id === 'string' && id) && messages.every((message, index) =>
+    message.apiCallId === last.apiCallId && message.requestId === last.requestId && message.chunkIndex === index &&
+    message.chunkCount === messages.length && message.phase === (message === last ? 'final_answer' : 'commentary')) ? last : undefined;
 }
 function outcome(run, requested, authorFamilies) {
   if (run.error || run.signal) throw new Error('Review process did not complete');
@@ -29,8 +30,8 @@ function outcome(run, requested, authorFamilies) {
     throw new Error('Copilot review inference failed');
   }
   const message = finalMessage(messages);
-  if (!message || messages.some(item => item.toolRequests?.length || serverToolsUsed(item.serverTools)) ||
-    events.some(event => event.type.startsWith('tool.'))) throw new Error('Invalid read-only review response');
+  if (!message || messages.some(item => item.toolRequests != null && (!Array.isArray(item.toolRequests) || item.toolRequests.length) ||
+    serverToolsUsed(item.serverTools)) || events.some(event => event.type.startsWith('tool.'))) throw new Error('Invalid read-only review response');
   const { model, messageId: responseId } = message, family = modelFamily(model);
   if (!family || ['fusion', 'human', 'dependabot'].includes(family) || !responseId || messages.some(item => item.model !== model) ||
     events.some(event => event.type === 'assistant.usage' && event.data?.model != null && event.data.model !== model) ||
