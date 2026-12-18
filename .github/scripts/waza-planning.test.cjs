@@ -418,6 +418,77 @@ test('planner validates the whole batch before any mutation', async () => {
   assert.deepEqual(f.writes, []);
 });
 
+test('focused planner applies only the focused proposal and reports all skipped entries', async () => {
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const assignment = (number, release) => ({ ...keep(number), release, evidence: 'Verified release scope.' });
+  const plan = fullPlan([assignment(42, 'v0.42.7'), assignment(43, 'v0.42.9'), assignment(47, 'v0.42.7')], {
+    keep: [44],
+    releases: [{ version: 'v0.42.7', summary: 'In scope.' }, { version: 'v0.42.9', summary: 'Out of scope.' }],
+    briefs: [{ number: 45, question: 'Which path?', options: ['First', 'Second'], recommendation: 'A', blocks: [42] }],
+    closures: [{ number: 46, evidence: 'Obsolete.' }],
+  });
+  const make = () => fake({ issues: [issue(42), issue(43)], repoLabels: plannerLabels() });
+  const skipped = /\n### Skipped out-of-focus entries\n- Issue proposal #43\n- Issue proposal #47\n- Keep entry #44\n- Decision brief #45\n- Closure candidate #46(?:\n|$)/;
+  const dry = make();
+  assert.match(await planRelease(dry.github, run, plan, false), skipped);
+  assert.deepEqual(dry.writes, []);
+  const live = make();
+  assert.match(await planRelease(live.github, run, plan, true), skipped);
+  assert.equal(live.issues[0].milestone?.title, 'v0.42.7');
+  assert.deepEqual(live.issues[1], issue(43));
+  assert.deepEqual(live.writes.filter(([verb]) => verb === 'milestone').map(([, data]) => data.title), ['v0.42.7']);
+  assert(!live.issues.some(item => item.title === 'Release v0.42.9'));
+  assert(!live.writes.some(([, data]) => [43, 44, 45, 46, 47].includes(data.issue_number)));
+
+  for (const release of plan.releases) {
+    const missing = make();
+    await assert.rejects(planRelease(missing.github, run, { ...plan, releases: [release] }, true),
+      /Release mapping is missing its release summary/);
+    assert.deepEqual(missing.writes, []);
+  }
+});
+
+test('focused planner still accepts in-focus briefs and closure-only coverage', async () => {
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const f = fake({ issues: [issue(42, ['agent:needs-decision'])], repoLabels: plannerLabels() });
+  const brief = { question: 'Which path?', options: ['First', 'Second'], recommendation: 'A', blocks: [] };
+  const result = await planRelease(f.github, run, fullPlan([], {
+    briefs: [{ number: 42, ...brief }, { number: 43, ...brief }],
+    closures: [{ number: 42, evidence: 'Retired.' }, { number: 43, evidence: 'Duplicate.' }],
+  }), true);
+  assert.match(result, /### Closure candidates \(human review\)\n- #42: Retired\.(?:\n|$)/);
+  assert.doesNotMatch(result, /#43: Duplicate|Issue proposal #43/);
+  assert(f.writes.some(([verb, data]) => verb === 'comment' && data.issue_number === 42 && data.body.includes(brief.question)));
+});
+
+test('focused planner retains a release summary for the focused issue current milestone', async () => {
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const f = fake({ issues: [issue(42, [], { milestone })], repoLabels: plannerLabels(), milestones: [milestone] });
+  const summary = 'Current focused release.';
+  await planRelease(f.github, run, fullPlan([keep(42), { ...keep(43), release: milestone.title, evidence: 'Verified.' }],
+    { releases: [{ version: milestone.title, summary }] }), true);
+  const tracker = f.issues.find(item => item.title === `Release ${milestone.title}`);
+  assert(tracker?.body.includes(summary));
+});
+
+test('focused planner rejects malformed entries even when they would not be applied', async () => {
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  for (const [extra, pattern] of [
+    [{ keep: [0] }, /keep must list issue numbers/],
+    [{ issues: [keep(42), keep('43')] }, /number must be a positive integer/],
+    [{ issues: [keep(42), { ...keep(43), readiness: 'unknown' }] }, /readiness must be/],
+    [{ briefs: [null] }, /Invalid decision brief/],
+    [{ briefs: [{ number: 43, blocks: [], options: ['Only one'], recommendation: 'A' }] }, /options must have/],
+    [{ closures: [{ evidence: 'No number.' }] }, /Invalid closure candidates/],
+    [{ closures: [{ number: 43, evidence: 'Obsolete.', gating_disposition: 'unknown' }] }, /Invalid closure candidates/],
+  ]) {
+    const f = fake({ issues: [issue(42)], repoLabels: plannerLabels() });
+    await assert.rejects(planRelease(f.github, run, fullPlan([keep(42)], extra), true), pattern);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
 test('planner opens a new revision when a decided brief changes', async () => {
   const history = [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?') + record('A') }];
   const f = fake({ issues: [issue(42, ['agent:needs-decision'])], repoLabels: plannerLabels(), history });

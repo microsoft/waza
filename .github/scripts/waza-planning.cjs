@@ -341,12 +341,15 @@ async function reviewDecision(github, context, proposal, enabled) {
   return `Advisory review ${prior ? 'replaced' : 'posted'} for ${brief.id} revision ${brief.rev}.`;
 }
 
-function issueProblem(item, focus, seen) {
+function issueProblem(item, seen) {
   if (!positive(item.number)) return 'number must be a positive integer';
   if (seen.has(item.number)) return 'duplicate issue';
-  if (focus && item.number !== focus) return `outside focused issue #${focus}`;
-  if (!(item.release === null || item.release === 'backlog' || VERSION.test(item.release))) return 'release must be null, backlog or vX.Y.Z';
-  if (!(item.priority === null || /^p[012]$/.test(item.priority))) return 'priority must be null, p0, p1 or p2';
+  if (!(item.release === null || (typeof item.release === 'string' && (item.release === 'backlog' || VERSION.test(item.release))))) {
+    return 'release must be null, backlog or vX.Y.Z';
+  }
+  if (!(item.priority === null || (typeof item.priority === 'string' && /^p[012]$/.test(item.priority)))) {
+    return 'priority must be null, p0, p1 or p2';
+  }
   if (!['keep', 'ready', 'not-ready'].includes(item.readiness)) return 'readiness must be keep, ready or not-ready';
   if (item.author_response !== undefined && !positive(item.author_response)) return 'author_response must be a comment ID';
   if (item.dependencies !== undefined && (!Array.isArray(item.dependencies) || item.dependencies.length > 12 ||
@@ -403,13 +406,13 @@ function normalizePlan(plan) {
   } : item), ...kept] };
 }
 
-function validatePlan(plan, focus) {
-  if (!Array.isArray(plan.issues) || plan.issues.length > 200 ||
+function validatePlan(plan) {
+  if (!Array.isArray(plan?.issues) || plan.issues.length > 200 ||
       !Array.isArray(plan.releases) || plan.releases.length > 12 ||
       !Array.isArray(plan.briefs) || plan.briefs.length > 15) throw new Error('Invalid or over-limit planning batch.');
   const unique = new Set();
   for (const item of plan.issues) {
-    const problem = item && typeof item === 'object' ? issueProblem(item, focus, unique) : 'not an object';
+    const problem = item && typeof item === 'object' ? issueProblem(item, unique) : 'not an object';
     if (problem) throw new Error(`Invalid issue proposal #${item?.number ?? '?'}: ${problem}.`);
     if (item.readiness !== 'keep') bodyText(item.evidence, 1500);
     if (item.release !== null || item.priority !== null) bodyText(item.evidence, 1500);
@@ -423,23 +426,24 @@ function validatePlan(plan, focus) {
   }
   const versions = new Set();
   for (const release of plan.releases) {
-    if (!VERSION.test(release.version) || versions.has(release.version)) throw new Error('Invalid or duplicate release version.');
+    if (typeof release?.version !== 'string' || !VERSION.test(release.version) || versions.has(release.version)) {
+      throw new Error('Invalid or duplicate release version.');
+    }
     bodyText(release.summary, 3000);
     versions.add(release.version);
   }
-  for (const item of plan.issues) {
-    if (VERSION.test(item.release) && !versions.has(item.release)) throw new Error('Release mapping is missing its release summary.');
+  if (plan.issues.some(item => VERSION.test(item.release) && !versions.has(item.release))) {
+    throw new Error('Release mapping is missing its release summary.');
   }
   const briefIssues = new Set();
   for (const brief of plan.briefs) {
-    const problem = !positive(brief.number) ? 'number must be a positive integer' :
+    const problem = !positive(brief?.number) ? 'number must be a positive integer' :
       briefIssues.has(brief.number) ? 'duplicate brief' :
-      focus && brief.number !== focus ? `outside focused issue #${focus}` :
       !Array.isArray(brief.blocks) || brief.blocks.length > 10 || brief.blocks.some(n => !positive(n)) ? 'blocks must list up to 10 issue numbers' :
       brief.blocks.includes(brief.number) ? 'blocks must not include the deciding issue' :
       !Array.isArray(brief.options) || brief.options.length < 2 || brief.options.length > 3 ? 'options must have two or three entries' :
       !['A', 'B', 'C'].slice(0, brief.options.length).includes(brief.recommendation) ? 'recommendation must name an offered letter' : null;
-    if (problem) throw new Error(`Invalid decision brief #${brief.number ?? '?'}: ${problem}.`);
+    if (problem) throw new Error(`Invalid decision brief #${brief?.number ?? '?'}: ${problem}.`);
     bodyText(brief.question, 500);
     brief.options.forEach(option => bodyText(option, 500));
     briefIssues.add(brief.number);
@@ -447,7 +451,7 @@ function validatePlan(plan, focus) {
   const closures = new Set();
   if (!Array.isArray(plan.closures) || plan.closures.length > 30) throw new Error('Invalid closure candidates.');
   for (const closure of plan.closures) {
-    if (!positive(closure.number) || closures.has(closure.number) || (focus && closure.number !== focus) ||
+    if (!positive(closure?.number) || closures.has(closure.number) ||
         (closure.gating_disposition !== undefined && !['disputed', 'obsolete'].includes(closure.gating_disposition))) {
       throw new Error('Invalid closure candidates.');
     }
@@ -456,6 +460,21 @@ function validatePlan(plan, focus) {
   }
   if (typeof plan.snapshot !== 'string' || Number.isNaN(Date.parse(plan.snapshot))) throw new Error('Missing digest snapshot time.');
   bodyText(plan.summary, 5000);
+}
+
+function focusPlan(plan, proposal, focus) {
+  const skipped = [
+    ['Issue proposal', proposal.issues.map(item => item.number)],
+    ['Keep entry', proposal.keep ?? []],
+    ['Decision brief', proposal.briefs.map(item => item.number)],
+    ['Closure candidate', proposal.closures.map(item => item.number)],
+  ].flatMap(([kind, numbers]) => numbers.filter(number => number !== focus).map(number => `- ${kind} #${number}`));
+  const droppedVersions = new Set(plan.issues.filter(item => item.number !== focus && VERSION.test(item.release))
+    .map(item => item.release));
+  plan.issues = plan.issues.filter(item => item.number === focus);
+  plan.briefs = plan.briefs.filter(item => item.number === focus);
+  plan.closures = plan.closures.filter(item => item.number === focus);
+  return { droppedVersions, skippedSection: skipped.length ? `\n\n### Skipped out-of-focus entries\n${skipped.join('\n')}` : '' };
 }
 
 // A fix is not shipped until its release milestone is closed after publication.
@@ -502,8 +521,9 @@ async function planRelease(github, context, proposal, enabled) {
   const focus = input === undefined || input === '' ? null : Number(input);
   if (focus !== null && !positive(focus)) throw new Error('Invalid planner issue number.');
   const plan = normalizePlan(proposal);
-  validatePlan(plan, focus);
+  validatePlan(plan);
   if (plan.complete !== true) throw new Error('Incomplete planning batch: nothing was applied.');
+  const { droppedVersions, skippedSection } = focus ? focusPlan(plan, proposal, focus) : { skippedSection: '' };
   const api = github.rest.issues;
   const inventory = () => github.paginate(api.listForRepo, { ...REPO, state: 'open', per_page: 100 });
   const open = await inventory();
@@ -521,6 +541,12 @@ async function planRelease(github, context, proposal, enabled) {
     [...byIssue.values()].filter(issue => !covered.has(issue.number) && Date.parse(issue.created_at) <= Date.parse(plan.snapshot))
       .map(issue => issue.number);
   if (omitted.length) throw new Error(`Complete planning batch omits open issues: ${omitted.map(n => `#${n}`).join(', ')}.`);
+  if (droppedVersions?.size) {
+    // A discarded assignment must not seed a release or steer the automatic gating destination.
+    const currentVersion = byIssue.get(focus).milestone?.title;
+    plan.releases = plan.releases.filter(({ version }) => !droppedVersions.has(version) ||
+      version === currentVersion || plan.issues.some(item => item.release === version));
+  }
   const repoLabels = await github.paginate(api.listLabelsForRepo, { ...REPO, per_page: 100 });
   const known = new Set(repoLabels.map(label => label.name));
   const milestones = await github.paginate(api.listMilestones, { ...REPO, state: 'all', per_page: 100 });
@@ -664,7 +690,7 @@ async function planRelease(github, context, proposal, enabled) {
   }
   if (!enabled) {
     return `Cutover disabled: preflight passed for ${plan.issues.length} issue proposals, ${plan.releases.length} release proposals, ` +
-      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}${gatingSection([...gating.keys()])}${stackSection(plan)}\n\n### Closure candidates (human review)\n` +
+      `${plan.briefs.length} briefs and ${plan.closures.length} closure candidates.\n\n${plan.summary}${heldSection(held.map(heldLine))}${gatingSection([...gating.keys()])}${stackSection(plan)}${skippedSection}\n\n### Closure candidates (human review)\n` +
       `${plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.'}`;
   }
   for (const { version } of plan.releases) {
@@ -845,7 +871,7 @@ async function planRelease(github, context, proposal, enabled) {
     const body = `${head.replace(/\n+$/, '')}${heldSection(heldFor(text, refreshed))}${rest.length ? `\n\n### Release trackers${rest.join('\n\n### Release trackers')}` : ''}`;
     if (body !== text) await updateTracker(plan0, PLAN_TITLE, body, labels(plan0), undefined);
   }
-  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}${stackSection(plan)}\n\n### Closure candidates (human review)\n${closureLines}`;
+  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}${stackSection(plan)}${skippedSection}\n\n### Closure candidates (human review)\n${closureLines}`;
 }
 
 const DIGEST_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
