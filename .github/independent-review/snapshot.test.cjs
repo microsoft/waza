@@ -126,6 +126,8 @@ test('captures immutable test-merge and queue diffs without checking out the rev
     { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, moved, () => {}), /no longer matches/);
   assert.ok(captureSnapshot(source, git).includes(`+${text}\n`));
   assert.throws(() => captureSnapshot({ ...source, head: 'a'.repeat(40) }, git), /Test-merge parents/);
+  assert.equal(captureSnapshot({ ...source, base: advanced, target: regenerated }, git), input.diff);
+  assert.throws(() => captureSnapshot({ ...source, target: regenerated }, git), /Test-merge parents/);
   await assert.rejects(sourceFromEvent(event, env, () => ({ ...live, draft: true })), /no longer matches/);
   const { pr: _pr, head: _head, ...binding } = source;
   const group = { ...binding, event: 'merge_group', target: head };
