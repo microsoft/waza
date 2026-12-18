@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Fake gh for release_published.sh tests: serves $FAKE_GH_DIR/<tag>.json,
+# fails with HTTP 500 when <tag>.error exists, and returns HTTP 404 otherwise.
+printf '%s\n' "$*" >> "$FAKE_GH_DIR/calls"
+tag="${2##*/}"
+if [ -f "$FAKE_GH_DIR/$tag.error" ]; then
+  echo 'gh: Server Error (HTTP 500)' >&2
+  exit 1
+fi
+if [ -f "$FAKE_GH_DIR/$tag.json" ]; then
+  cat "$FAKE_GH_DIR/$tag.json"
+  exit 0
+fi
+echo 'gh: Not Found (HTTP 404)' >&2
+exit 1
