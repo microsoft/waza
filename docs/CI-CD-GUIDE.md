@@ -292,12 +292,25 @@ accepted head checks; it also regenerated test merges with unchanged parents.
 As with human approval, a push needs a new review but a base advance does not.
 The base is for audit; merge-group CI tests the combination. The [maintainer dispatch](../.github/workflows/independent-review-dispatch.yml)
 takes a PR number and its current head SHA on `main`; the dispatch name
-binds even artifactless failures. Automatic PR and queue runs produce evidence only.
-On `merge_group`, publish to the synthetic queue head only after GitHub
-metadata establishes exact membership and every member's App receipt binds
-its PR, head and base. Missing or ambiguous evidence blocks.
+binds even artifactless failures. Automatic PR runs produce evidence only.
 The [dispatch publisher](../.github/independent-review/publish-pull.cjs) verifies
 provenance and the v1 verdict, then updates the head check by attempt start time.
+
+On `merge_group`, the pinned [queue workflow](../.github/workflows/independent-review-queue.yml)
+runs the evidence producer, and its completion triggers the
+[queue publisher](../.github/independent-review/publish-queue.cjs). The
+publisher trusts only the current attempt of that workflow on a
+`gh-readonly-queue/main/pr-<n>-<base>` ref, with exactly that producer at
+the queue head. It reads membership from the live GraphQL queue entries,
+never from squash commits or run metadata. Starting at the group head, it
+walks each entry's base back to live `main` and requires each squash commit's
+only parent to be that base. For each member, the PR must still be open,
+non-draft and on `main` at the queued head. Every App check on that head must
+carry a v1 binding for that PR and head, and the newest by attempt start time
+must pass. Its recorded base must be an ancestor of live `main`. Before writing, the publisher repeats the
+evaluation. It writes `success` only if nothing changed, and otherwise
+`failure`. It never overwrites a newer attempt. All reads use `GITHUB_TOKEN`;
+the App token only writes the check.
 
 **Human boundary.** CODEOWNERS covers workflows, local actions, CI scripts
 (including release helpers), and external gate inputs such as the strict
