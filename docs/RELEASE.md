@@ -302,17 +302,11 @@ Different or unprovable registry state fails closed.
    that Pages deployment waits on.
 7. **pages.yml** — Deploys the documentation site after the `Release` workflow completes successfully, ensuring release notes and download links published to `site/` are pushed to GitHub Pages.
 
-The retained `Squad Release` (`main`) and `Squad Insider Release` (`insider`)
-publishers first perform a lightweight exact-tag check. Untagged branch pushes
-stop there and rely on ordinary push CI instead of repeating the full release
-suite. A tagged branch head calls the same reusable validation workflow and
-publishes only its downloaded, digest-verified tested binary. Stable and insider
-release assets include `waza.sha256` and `source-sha.txt`.
-Generated `-insider` tags are excluded from candidate detection so retries still
-select the single base tag. New insider tags explicitly target the validated SHA.
-Tag lookup failures stop admission instead of being interpreted as an untagged
-head. Tested-binary sidecars must match both the digest and the `waza` filename
-before the binary can execute or publish.
+Only the tag-triggered `Release` workflow publishes CLI releases and assets.
+Branch pushes, including `main` and `insider`, do not publish even if the
+checked-out commit already has a release tag. The generic Linux `waza`,
+`waza.sha256`, and `source-sha.txt` produced by release validation are internal
+workflow evidence, not the public CLI package.
 
 The six CLI matrix binaries and azd packages are release builds from the
 validated source, with recorded digests; they are not the Linux binary exercised
@@ -438,11 +432,6 @@ GitHub's create-ref endpoint before invoking Kit. Existing or concurrently
 created tags are rejected without replacement. CLI publication verifies its
 existing remote tag (including annotated tags), passes the exact target SHA,
 and forbids default-branch tag creation.
-The stable branch publisher checks out only the validated source before
-downloading its tested binary and uses the same remote tag guard immediately
-before publication. A moved, missing or failed-to-read candidate tag cannot
-redirect publication or be recreated from the default branch. This checkout
-provides admission scripts; it does not rebuild or replace the tested binary.
 Target metadata admission explicitly selects Bash with pipeline failure
 propagation; matching output from a failed manifest read cannot pass.
 
@@ -585,14 +574,6 @@ an earlier external write, rerun the same tag workflow only after inspecting the
 existing release/registry state. The workflow never treats a partially published
 release as proof that remaining publishers succeeded, and the registry-sync PR is
 still subject to normal review and CI.
-The branch publishers fail closed on an existing release rather than assuming
-its tag and assets match validation or silently repairing partial publication.
-A maintainer must inspect the existing source and assets before retrying; these
-workflows never turn an existing or partially uploaded release into success.
-Insider publication also rejects any pre-existing synthesized tag, even when
-its GitHub Release is missing, and rejects remote tag lookup failures. Only a
-confirmed absent synthesized tag is created with the validated SHA as target;
-this check is not an atomic reservation against concurrent tag writers.
 
 An existing extension tag, failed package publication, failed registry update,
 or failed provenance upload remains explicit partial state requiring inspection;

@@ -338,23 +338,8 @@
     },
     {
       "file": ".github/scripts/release_ci_test.go",
-      "function": "TestReleasePublishersRequireValidation",
-      "complexity": 18
-    },
-    {
-      "file": ".github/scripts/release_ci_test.go",
       "function": "TestReleaseWorkflowGates",
       "complexity": 16
-    },
-    {
-      "file": ".github/scripts/release_ci_test.go",
-      "function": "testBranchReleaseCreation",
-      "complexity": 18
-    },
-    {
-      "file": ".github/scripts/release_ci_test.go",
-      "function": "testBranchVersionPropagation",
-      "complexity": 28
     },
     {
       "file": ".github/scripts/release_ci_test.go",
@@ -375,11 +360,6 @@
       "file": ".github/scripts/release_ci_test.go",
       "function": "testReleaseBinaryHandoff",
       "complexity": 24
-    },
-    {
-      "file": ".github/scripts/release_ci_test.go",
-      "function": "testReleaseCandidateDetection",
-      "complexity": 19
     },
     {
       "file": ".github/scripts/release_ci_test.go",
@@ -410,11 +390,6 @@
       "file": ".github/scripts/release_ci_test.go",
       "function": "testTagVersionPropagation",
       "complexity": 27
-    },
-    {
-      "file": ".github/scripts/release_ci_test.go",
-      "function": "validateBranchPublisher",
-      "complexity": 54
     },
     {
       "file": ".github/scripts/release_ci_test.go",
@@ -452,11 +427,6 @@
       "complexity": 53
     },
     {
-      "file": ".github/scripts/release_publication_mutation_test.go",
-      "function": "TestReleaseStableTagGateMutations",
-      "complexity": 19
-    },
-    {
       "file": ".github/scripts/release_publication_test.go",
       "function": "TestReleaseExtensionPublicationBoundary",
       "complexity": 28
@@ -465,11 +435,6 @@
       "file": ".github/scripts/release_publication_test.go",
       "function": "TestReleaseRegistryBranchExclusive",
       "complexity": 49
-    },
-    {
-      "file": ".github/scripts/release_publication_test.go",
-      "function": "TestReleaseStableCandidateTagAdmission",
-      "complexity": 17
     },
     {
       "file": ".github/scripts/release_publication_test.go",

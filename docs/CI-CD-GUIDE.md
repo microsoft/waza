@@ -270,7 +270,17 @@ review, not proof of correctness.
 **Evidence (v1).** A writer comments
 `waza-review-author-v1 <head-sha> <model-id-or-human-or-dependabot>`. Both jobs
 must verify it live. Posting a valid exact-head attestation triggers a new
-review; routed aliases such as `hydrafusion` do not attest an effective model.
+review. Attest the effective author model. Fusion may route to any family,
+including MAI, so a `hydrafusion` or `hydrafusion-max` attestation gets no
+reviewer; MAI authors get `gpt-6.1-sol`. To replace a routed attestation,
+delete it, then post the effective model. Until the current head has one writer
+attestation of a model with an eligible reviewer, the PR job succeeds with an
+"awaiting" notice and uploads no evidence, so no receipt is posted. It checks
+attestation before waiting for GitHub's test merge, so conflicts or a slow
+merge do not fail an unattested PR. Any attestation from a non-writer fails
+the job, even beside a valid writer attestation, until a maintainer deletes
+it. Malformed or conflicting attestations, a wrong-head triggering comment
+and a queued PR without a qualifying attestation also fail.
 The reviewer fetches the target without checking it out and rejects patches
 over 96 KiB or LFS pointer changes. An incomplete review and a review with
 blocking findings are distinct nonpassing artifacts. See the
@@ -635,8 +645,8 @@ The remaining-package tests include long, independent CLI tests. Mark expensive
 top-level tests parallel only when they use isolated fixtures and do not mutate
 process-wide environment, working directory, or shared state; keep tests that do
 so sequential. Validate concurrency changes with the race-enabled CI suite.
-Squad Release and Squad Insider Release retain their existing single remaining
-package capture; the four-worker package assignment applies to ordinary Go CI.
+Release validation retains a single remaining-package capture; the four-worker
+package assignment applies to ordinary Go CI.
 No tests, package inventory, per-package test parallelism, or native shard
 selection are dropped to meet timing targets.
 
@@ -646,11 +656,10 @@ the test logs candidate processes from Restart Manager. This is a snapshot,
 not proof of lock ownership; an empty list does not rule out a transient lock.
 The cleanup still fails with its original error and is not retried.
 
-Squad Release and Squad Insider Release run remaining-package validation in
-parallel with these shards. Publication waits for both branches to succeed,
-verifies all six coverage profiles and native selection, and downloads the
-binary produced by the validated build rather than rebuilding it. Failed,
-cancelled, skipped, or missing evidence must prevent publication.
+Release qualification runs remaining-package validation in parallel with the
+native shards. The tag-triggered `Release` workflow waits for qualification
+and publishes the platform binaries from that run's qualification evidence.
+Failed, cancelled, skipped, or missing evidence must prevent publication.
 
 Site change detection is a short prerequisite job. Site browser validation and
 offline documentation examples then run independently. Dashboard Chromium tests
