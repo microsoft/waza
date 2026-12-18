@@ -85,4 +85,4 @@ async function postPullCheck(github, review, verdict, getApp) {
   return data.id;
 }
 
-module.exports = { preparePullCheck, postPullCheck };
+module.exports = { APP_ID, CHECK_NAME, preparePullCheck, postPullCheck };

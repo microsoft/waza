@@ -7,8 +7,7 @@ on:
     types: [checks_requested]
   issue_comment:
     types: [created]
-  workflow_dispatch:
-    inputs: {pr: {description: 'PR number to re-review on main', required: true, type: number}}
+  workflow_call:
 permissions: {}
 jobs:
   review:
@@ -39,6 +38,7 @@ jobs:
         run: node .github/independent-review/snapshot.cjs > "$RUNNER_TEMP/review-input.json"
       - if: steps.snapshot.outputs.awaiting != 'true'
         run: npm install --prefix "$RUNNER_TEMP/waza-copilot" @github/copilot@1.0.125-1 --no-audit --no-fund
+        working-directory: ${{ runner.temp }}
       - name: Run the tool-free review
         if: steps.snapshot.outputs.awaiting != 'true'
         env:
