@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `waza new skill` now rejects new skill names that `waza check` would flag as
+  violating the agentskills.io naming rule, instead of scaffolding them.
 - Go Fan now specifies plain guarded REST commands and in-command response
   projection, avoiding shell loops and pipelines that stopped dependency reviews.
 

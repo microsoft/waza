@@ -105,12 +105,13 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 	var existingSkill bool
 	var overwriteSkillMD bool
 
+	if err := checkNewSkillName(projectRoot, inProject, initialName); err != nil {
+		return err
+	}
+
 	// Check TTY
 	inReader := cmd.InOrStdin()
-	isTTY := false
-	if f, ok := inReader.(*os.File); ok {
-		isTTY = term.IsTerminal(int(f.Fd()))
-	}
+	isTTY := isTerminalReader(inReader)
 
 	if isTTY {
 		// If skill name was provided, check for existing SKILL.md
@@ -181,6 +182,23 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 		return scaffoldInProject(cmd, projectRoot, skillName, skillMDContent, existingSkill, overwriteSkillMD)
 	}
 	return scaffoldStandalone(cmd, skillName, skillMDContent, existingSkill, overwriteSkillMD)
+}
+
+// checkNewSkillName rejects names that waza check would fail, unless the skill
+// already has a SKILL.md.
+func checkNewSkillName(projectRoot string, inProject bool, name string) error {
+	if name == "" {
+		return nil
+	}
+	if _, status := detectExistingSkillMD(projectRoot, inProject, name); status != skillMDNotFound {
+		return nil
+	}
+	return scaffold.ValidateNewName(name)
+}
+
+func isTerminalReader(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 // skillMDStatus describes the state of an existing SKILL.md file.

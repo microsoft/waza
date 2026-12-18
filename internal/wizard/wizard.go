@@ -61,7 +61,12 @@ func RunSkillWizard(in io.Reader, out io.Writer, initialName string) (*SkillSpec
 				Placeholder("my-skill").
 				Value(&name).
 				Validate(func(s string) error {
-					return scaffold.ValidateName(strings.TrimSpace(s))
+					s = strings.TrimSpace(s)
+					// A pre-filled name was already checked by the caller.
+					if s != "" && s == initialName {
+						return scaffold.ValidateName(s)
+					}
+					return scaffold.ValidateNewName(s)
 				}),
 			huh.NewInput().
 				Title("Description").

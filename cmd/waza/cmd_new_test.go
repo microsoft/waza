@@ -890,3 +890,33 @@ func TestExtensionExamplesUseSupportedCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestNewCommand_RejectsNonSpecNames(t *testing.T) {
+	for _, name := range []string{"Bad Name!", "My-Skill", "my_skill", "-skill", "a--b", strings.Repeat("a", 65)} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			cmd := newNewSkillCommand()
+			cmd.SetIn(strings.NewReader(""))
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetArgs([]string{"--", name})
+			require.ErrorContains(t, cmd.Execute(), "Name violates spec rules")
+			assert.NoDirExists(t, name)
+		})
+	}
+}
+
+func TestNewCommand_ExistingSkillWithNonSpecName(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "skills", "My_Skill"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "skills", "My_Skill", "SKILL.md"),
+		[]byte("---\nname: My_Skill\ndescription: An existing skill.\n---\n\n# My Skill\n"), 0o644))
+
+	cmd := newNewSkillCommand()
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"My_Skill"})
+	require.NoError(t, cmd.Execute())
+	assert.FileExists(t, filepath.Join(dir, "evals", "My_Skill", "eval.yaml"))
+}
