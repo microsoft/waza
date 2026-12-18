@@ -13,7 +13,7 @@ function serverToolsUsed(tools) {
 // One API response may stream commentary chunks before its final answer; any other multi-message shape is ambiguous.
 function finalMessage(messages) {
   const last = messages.at(-1);
-  if (!last || last.phase === 'commentary') return undefined;
+  if (!last || ![undefined, 'final_answer'].includes(last.phase)) return undefined;
   if (messages.length === 1 && last.chunkIndex === undefined && last.chunkCount === undefined) return last;
   return [last.apiCallId, last.requestId].every(id => typeof id === 'string' && id) && messages.every((message, index) =>
     message.apiCallId === last.apiCallId && message.requestId === last.requestId && message.chunkIndex === index &&

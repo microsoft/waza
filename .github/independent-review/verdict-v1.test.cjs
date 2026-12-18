@@ -90,8 +90,10 @@ test('accepts commentary chunks only before the final answer of the same respons
     edit(0, { serverTools: { items: [{ type: 'web_search_call' }] } }), ...ids, chunks.slice(1), chunks.slice(2)]) {
     assert.throws(() => run(events), /Invalid read-only review response/);
   }
-  const lone = { phase: 'commentary', chunkIndex: undefined, chunkCount: undefined };
-  assert.throws(() => run(edit(2, lone).slice(2)), /Invalid read-only review response/);
+  const lone = { chunkIndex: undefined, chunkCount: undefined };
+  for (const phase of ['commentary', 'analysis', 'final_answer ']) {
+    assert.throws(() => run(edit(2, { ...lone, phase }).slice(2)), /Invalid read-only review response/);
+  }
   assert.throws(() => run(edit(0, { model: authors[0].model })), /No independent reviewer/);
 });
 
