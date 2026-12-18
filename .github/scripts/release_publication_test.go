@@ -36,14 +36,14 @@ func TestCLIReleaseHasOnePublisher(t *testing.T) {
 		switch filepath.Ext(name) {
 		case ".yml", ".yaml":
 			if name != "release.yml" && publishesGitHubRelease(readReleaseWorkflow(t, name)) {
-				t.Errorf("%s publishes GitHub release assets outside release.yml", name)
+				t.Errorf("%s writes GitHub releases outside release.yml", name)
 			}
 		}
 	}
 }
 
 var releasePublishCommand = regexp.MustCompile(
-	`\bgh[ \t]+release[ \t]+(create|upload)\b|` +
+	`\bgh["']?[ \t]+release[ \t]+(create|new|upload|edit)\b|` +
 		`(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?(softprops/action-gh-release|ncipollo/release-action|actions/(create-release|upload-release-asset))@|` +
 		`\bgh[ \t]+api\b[^\n]*(/releases[^\n]*[ \t](--method|-X)[= \t]+(POST|PATCH)|[ \t](--method|-X)[= \t]+(POST|PATCH)[^\n]*/releases)\b|` +
 		`\b(?:repos|releases)\.(createRelease|uploadReleaseAsset|updateRelease)\(`)
@@ -59,6 +59,15 @@ func TestReleasePublisherGuardDetectsWrites(t *testing.T) {
 	}{
 		{`gh release create "$VERSION" ./waza ./waza.sha256 ./source-sha.txt`, true},
 		{`gh release upload "$TAG" artifacts/*`, true},
+		{`"gh" release create "$VERSION" ./waza`, true},
+		{`'gh' release create "$VERSION" ./waza`, true},
+		{`gh release new "$VERSION" ./waza`, true},
+		{`gh release edit "$TAG" --latest`, true},
+		{`gh release edit "$TAG" --notes-file notes.md`, true},
+		{`"gh" release view "$TAG"`, false},
+		{`gh release list --limit 5`, false},
+		{`gh release newest`, false},
+		{`gh release editor`, false},
 		{"gh api -X POST \\\n  repos/owner/name/releases", true},
 		{`gh api "repos/owner/name/releases/10" --method PATCH`, true},
 		{`github.rest.repos.uploadReleaseAsset({release_id: id})`, true},
