@@ -1104,12 +1104,12 @@ Never hardcode API keys. Use CI secrets:
 
 If you enable auto-merge for low-risk changes, gate it with explicit safeguards:
 
-- Require a dedicated label (for example, `agent-merge`)
+- Require a dedicated opt-in label
 - Restrict to trusted author associations (owner/member/collaborator)
 - Restrict to your protected default branch (`main`)
 - Keep branch protection and required checks enabled
 
-In this repository, those boundaries are enforced in [`.github/workflows/auto-merge.yml`](https://github.com/microsoft/waza/blob/main/.github/workflows/auto-merge.yml).
+Waza uses the [native merge queue](https://github.com/microsoft/waza/blob/main/docs/CI-CD-GUIDE.md#native-merge-queue) for ordinary PRs. CI-privileged paths retain human ownership; a label alone does not authorize a merge.
 
 ## Troubleshooting
 
