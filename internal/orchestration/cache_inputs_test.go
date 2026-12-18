@@ -1,9 +1,11 @@
 package orchestration
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/cache"
@@ -85,6 +87,25 @@ func TestRunTest_CacheHitsWithCacheDirBeneathSkillRoot(t *testing.T) {
 	require.True(t, cached, "cache entries beneath the skill root must not change the key")
 }
 
+func TestConsumedCacheInputsTrimSkillPaths(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "skills")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	spec := &models.EvalSpec{SkillName: "demo", Config: models.Config{
+		EngineType: "mock",
+		SkillPaths: []string{skillDir + " ", "\t"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+	runner := NewEvalRunner(
+		config.NewEvalConfig(spec, config.WithSpecDir(root)),
+		execution.NewMockEngine("mock"),
+	)
+
+	inputs, err := runner.consumedCacheInputs(task)
+	require.NoError(t, err)
+	require.Equal(t, []string{skillDir}, inputs.SkillDirs)
+}
+
 func TestTaskCacheKey_FingerprintsSkillDiscoveredFromWorkingDirectory(t *testing.T) {
 	writeSkill := func(root string) {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "demo", "references"), 0o755))
@@ -114,6 +135,740 @@ func TestTaskCacheKey_FingerprintsSkillDiscoveredFromWorkingDirectory(t *testing
 	require.NoError(t, os.WriteFile(filepath.Join(second, "demo", "references", "guide.md"), []byte("v2"), 0o644))
 	t.Chdir(second)
 	require.NotEqual(t, edited, key(), "an identical skill at a different injected directory must miss")
+}
+
+func TestConsumedCacheInputsMarksCustomWorkspaceRootMode(t *testing.T) {
+	spec := &models.EvalSpec{Config: models.Config{EngineType: "mock", DisabledSkills: []string{"*"}}}
+	task := &models.TestCase{TestID: "task"}
+	cfg := config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir()), config.WithWorkspaceRoot(t.TempDir()))
+	runner := NewEvalRunner(cfg, execution.NewMockEngine("mock"))
+	inputs, err := runner.consumedCacheInputs(task)
+	require.NoError(t, err)
+	require.True(t, inputs.CustomWorkspaceRoot)
+}
+
+func TestTaskCacheKey_CustomWorkspaceRootFingerprintsAncestorInstructions(t *testing.T) {
+	rootA, rootB := t.TempDir(), t.TempDir()
+	workspaceA := filepath.Join(rootA, "not-created", "workspaces")
+	workspaceB := filepath.Join(rootB, "not-created", "workspaces")
+	specDir := t.TempDir()
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{
+		TestID: "task", DisplayName: "Task",
+		Stimulus: models.TaskStimulus{Message: "go"},
+	}
+	runner := func(root string, resultCache *cache.Cache) *EvalRunner {
+		return NewEvalRunner(config.NewEvalConfig(
+			spec,
+			config.WithSpecDir(specDir),
+			config.WithFixtureDir(specDir),
+			config.WithWorkspaceRoot(root),
+		), execution.NewMockEngine("mock"), WithCache(resultCache))
+	}
+	key := func(root string) string {
+		t.Helper()
+		value, err := runner(root, nil).taskCacheKey(spec, task)
+		require.NoError(t, err)
+		return value
+	}
+	write := func(root, rel, content string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+
+	require.Equal(t, key(workspaceA), key(workspaceB), "absolute custom roots must not affect cache identity")
+
+	write(rootA, "AGENTS.md", "A instructions")
+	originalA := key(workspaceA)
+	write(rootB, "AGENTS.md", "B instructions")
+	require.NotEqual(t, originalA, key(workspaceB))
+	write(rootA, "AGENTS.md", "edited A instructions")
+	require.NotEqual(t, originalA, key(workspaceA), "editing ancestor instructions must invalidate the key")
+
+	require.NoError(t, os.Remove(filepath.Join(rootA, "AGENTS.md")))
+	require.NoError(t, os.Remove(filepath.Join(rootB, "AGENTS.md")))
+	write(rootA, filepath.Join(".github", "copilot-instructions.md"), "copilot A")
+	write(rootB, filepath.Join(".github", "copilot-instructions.md"), "copilot B")
+	require.NotEqual(t, key(workspaceA), key(workspaceB))
+
+	require.NoError(t, os.RemoveAll(filepath.Join(rootA, ".github")))
+	require.NoError(t, os.RemoveAll(filepath.Join(rootB, ".github")))
+	write(rootA, filepath.Join(".github", "instructions", "style.instructions.md"), "style A")
+	write(rootB, filepath.Join(".github", "instructions", "style.instructions.md"), "style B")
+	require.NotEqual(t, key(workspaceA), key(workspaceB))
+
+	resultCache := cache.New(t.TempDir())
+	runnerA := runner(workspaceA, resultCache)
+	runnerB := runner(workspaceB, resultCache)
+	_, cached := runnerA.runTest(t.Context(), task, 1, 1)
+	require.False(t, cached)
+	_, cached = runnerB.runTest(t.Context(), task, 1, 1)
+	require.False(t, cached, "different effective ancestor instructions must not share a cache entry")
+}
+
+func TestTaskCacheKey_CustomWorkspaceRootFingerprintsSettingsInstructionDirectories(t *testing.T) {
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	specDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"),
+		`{"instructionDirectories":["vendor/rules"]}`)
+	policy := filepath.Join(root, "vendor", "rules", "policy.instructions.md")
+	writeAncestorInstructionFile(t, root, filepath.Join("vendor", "rules", "policy.instructions.md"), "policy v1")
+
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+	runner := NewEvalRunner(config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(specDir),
+		config.WithFixtureDir(specDir),
+		config.WithWorkspaceRoot(workspaceRoot),
+	), execution.NewMockEngine("mock"))
+
+	inputs, err := runner.consumedCacheInputs(task)
+	require.NoError(t, err)
+	contents := settingsInstructionContents(inputs.Files)
+	require.Len(t, contents, 1)
+	require.Regexp(t, `^sha256:[0-9a-f]{64}$`, contents[0])
+	originalKey, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(policy, []byte("policy v2"), 0o644))
+	editedInputs, err := runner.consumedCacheInputs(task)
+	require.NoError(t, err)
+	editedContents := settingsInstructionContents(editedInputs.Files)
+	require.Len(t, editedContents, 1)
+	require.NotEqual(t, contents, editedContents)
+	editedKey, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NotEqual(t, originalKey, editedKey)
+}
+
+func TestTaskCacheKey_CustomWorkspaceRootSettingsInstructionDirectoryFiltersFiles(t *testing.T) {
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	specDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	writeAncestorInstructionFile(t, root,
+		filepath.Join(".github", "copilot", "settings.json"),
+		`{"instructionDirectories":["."]}`,
+	)
+	policyPath := filepath.Join(root, "sub", "policy.instructions.md")
+	writeAncestorInstructionFile(t, root, filepath.Join("sub", "policy.instructions.md"), "policy v1")
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+	runner := NewEvalRunner(config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(specDir),
+		config.WithFixtureDir(specDir),
+		config.WithWorkspaceRoot(workspaceRoot),
+	), execution.NewMockEngine("mock"))
+
+	originalKey, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "optimizer-output"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, "optimizer-output", "candidate.json"),
+		[]byte(`{"candidate":1}`),
+		0o600,
+	))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "notes.txt"), []byte("unrelated"), 0o600))
+	unrelatedKey, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.Equal(t, originalKey, unrelatedKey)
+
+	require.NoError(t, os.WriteFile(policyPath, []byte("policy v2"), 0o600))
+	editedKey, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NotEqual(t, originalKey, editedKey)
+}
+
+func TestTaskCacheKey_CustomWorkspaceRootExcludesRunOutputsFromHookDiscovery(t *testing.T) {
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	hookRoot := filepath.Join(root, "vendor", "hooks")
+	specDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	writeAncestorInstructionFile(t, root,
+		filepath.Join(".github", "copilot", "settings.json"),
+		`{"hookDirectories":["vendor/hooks"]}`,
+	)
+	writeAncestorInstructionFile(t, root, filepath.Join("vendor", "hooks", "policy.json"), `{"command":"hook"}`)
+
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+	resultCache := cache.New(filepath.Join(hookRoot, "result-cache"))
+	resultCache.ExcludeRunOutputs(cache.ExcludeEntry{
+		Dir:         hookRoot,
+		NamePattern: "session-*",
+		DirOnly:     true,
+	})
+	runner := NewEvalRunner(config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(specDir),
+		config.WithFixtureDir(specDir),
+		config.WithWorkspaceRoot(workspaceRoot),
+		config.WithOutputPath(filepath.Join(hookRoot, "results.json")),
+		config.WithTranscriptDir(filepath.Join(hookRoot, "transcripts")),
+	), execution.NewMockEngine("mock"), WithCache(resultCache))
+
+	original, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(hookRoot, "result-cache"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(hookRoot, "result-cache", "entry.json"), []byte("{}"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(hookRoot, "transcripts"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(hookRoot, "transcripts", "task.jsonl"), []byte("{}"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(hookRoot, "results.json"), []byte("{}"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(hookRoot, "session-output"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(hookRoot, "session-output", "event.json"), []byte("{}"), 0o600))
+
+	afterOutputs, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.Equal(t, original, afterOutputs)
+
+	require.NoError(t, os.WriteFile(filepath.Join(hookRoot, "policy.json"), []byte(`{"command":"changed"}`), 0o600))
+	afterHookEdit, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NotEqual(t, original, afterHookEdit)
+}
+
+func TestTaskCacheKey_CustomWorkspaceRootExcludesRunOutputsThroughSymlinkedParent(t *testing.T) {
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	sharedRoot := filepath.Join(root, "shared")
+	hookRoot := filepath.Join(sharedRoot, "hooks")
+	vendor := filepath.Join(root, "vendor")
+	specDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.MkdirAll(hookRoot, 0o755))
+	relativeTarget, err := filepath.Rel(filepath.Dir(vendor), sharedRoot)
+	require.NoError(t, err)
+	if err := os.Symlink(relativeTarget, vendor); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	writeAncestorInstructionFile(t, root,
+		filepath.Join(".github", "copilot", "settings.json"),
+		`{"hookDirectories":["vendor/hooks"]}`,
+	)
+	writeAncestorInstructionFile(t, root, filepath.Join("shared", "hooks", "policy.json"), `{"command":"hook"}`)
+
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+	resultCache := cache.New(filepath.Join(hookRoot, "result-cache"))
+	runner := NewEvalRunner(config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(specDir),
+		config.WithFixtureDir(specDir),
+		config.WithWorkspaceRoot(workspaceRoot),
+		config.WithOutputPath(filepath.Join(hookRoot, "results.json")),
+	), execution.NewMockEngine("mock"), WithCache(resultCache))
+
+	original, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(hookRoot, "results.json"), []byte("{}"), 0o600))
+	afterOutput, err := runner.taskCacheKey(spec, task)
+	require.NoError(t, err)
+	require.Equal(t, original, afterOutput)
+}
+
+func TestTaskCacheKey_CustomWorkspaceRootFingerprintsAllDiscoveryFamilies(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings string
+		path     string
+	}{
+		{name: "configured hooks", settings: "hookDirectories", path: filepath.Join("vendor", "hooks", "pre.json")},
+		{name: "configured agents", settings: "agentDirectories", path: filepath.Join("vendor", "agents", "reviewer.md")},
+		{name: "configured skills", settings: "skillDirectories", path: filepath.Join("vendor", "skills", "helper", "SKILL.md")},
+		{name: "conventional hooks", path: filepath.Join(".github", "hooks", "hook.json")},
+		{name: "conventional agents", path: filepath.Join(".github", "agents", "custom.md")},
+		{name: "conventional claude rules", path: filepath.Join(".claude", "rules", "policy.md")},
+		{name: "conventional skill bundle", path: filepath.Join(".github", "skills", "helper", "references", "notes.txt")},
+		{name: "conventional agents skills", path: filepath.Join(".agents", "skills", "helper", "SKILL.md")},
+		{name: "conventional claude commands", path: filepath.Join(".claude", "commands", "review.md")},
+		{name: "fixed claude instructions", path: filepath.Join(".claude", "CLAUDE.md")},
+		{name: "fixed claude settings", path: filepath.Join(".claude", "settings.json")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceRoot := filepath.Join(root, "workspaces")
+			specDir := t.TempDir()
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			if tc.settings != "" {
+				dir := filepath.Dir(filepath.FromSlash(tc.path))
+				settings, err := json.Marshal(map[string]any{tc.settings: []string{dir}})
+				require.NoError(t, err)
+				writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"), string(settings))
+			}
+			writeAncestorInstructionFile(t, root, tc.path, "v1")
+
+			spec := &models.EvalSpec{Config: models.Config{
+				EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+				DisabledSkills: []string{"*"},
+			}}
+			task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+			runner := NewEvalRunner(config.NewEvalConfig(
+				spec,
+				config.WithSpecDir(specDir),
+				config.WithFixtureDir(specDir),
+				config.WithWorkspaceRoot(workspaceRoot),
+			), execution.NewMockEngine("mock"))
+
+			original, err := runner.taskCacheKey(spec, task)
+			require.NoError(t, err)
+			writeAncestorInstructionFile(t, root, tc.path, "v2")
+			edited, err := runner.taskCacheKey(spec, task)
+			require.NoError(t, err)
+			require.NotEqual(t, original, edited)
+		})
+	}
+}
+
+func TestWorkspaceAncestorInputsFailClosedForUnsupportedEntries(t *testing.T) {
+	t.Run("escaping AGENTS symlink", func(t *testing.T) {
+		root := t.TempDir()
+		workspaceRoot := filepath.Join(root, "workspaces")
+		require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+		external := filepath.Join(t.TempDir(), "AGENTS.md")
+		require.NoError(t, os.WriteFile(external, []byte("external"), 0o600))
+		if err := os.Symlink(external, filepath.Join(root, "AGENTS.md")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+		require.Error(t, err)
+	})
+
+	t.Run("dangling settings symlink", func(t *testing.T) {
+		root := t.TempDir()
+		workspaceRoot := filepath.Join(root, "workspaces")
+		settings := filepath.Join(root, ".github", "copilot", "settings.json")
+		require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o755))
+		require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+		if err := os.Symlink("missing.json", settings); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+		require.Error(t, err)
+	})
+
+	t.Run("file at discovery root", func(t *testing.T) {
+		root := t.TempDir()
+		workspaceRoot := filepath.Join(root, "workspaces")
+		discovery := filepath.Join(root, ".github", "skills")
+		require.NoError(t, os.MkdirAll(filepath.Dir(discovery), 0o755))
+		require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+		require.NoError(t, os.WriteFile(discovery, []byte("not a directory"), 0o600))
+
+		_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+		require.ErrorContains(t, err, "not a directory")
+	})
+
+	t.Run("directory symlink in discovery root", func(t *testing.T) {
+		root := t.TempDir()
+		workspaceRoot := filepath.Join(root, "workspaces")
+		shared := filepath.Join(root, "shared", "reviewer")
+		link := filepath.Join(root, ".github", "skills", "reviewer")
+		require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+		require.NoError(t, os.MkdirAll(shared, 0o755))
+		require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(shared, "SKILL.md"), []byte("skill"), 0o600))
+		relativeTarget, err := filepath.Rel(filepath.Dir(link), shared)
+		require.NoError(t, err)
+		if err := os.Symlink(relativeTarget, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		_, err = loadWorkspaceAncestorInstructions(workspaceRoot)
+		require.ErrorContains(t, err, "directory symlink")
+	})
+
+	t.Run("directory symlink without instruction suffix", func(t *testing.T) {
+		root := t.TempDir()
+		workspaceRoot := filepath.Join(root, "workspaces")
+		shared := filepath.Join(root, "shared")
+		link := filepath.Join(root, ".github", "instructions", "shared")
+		require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+		require.NoError(t, os.MkdirAll(shared, 0o755))
+		require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+		relativeTarget, err := filepath.Rel(filepath.Dir(link), shared)
+		require.NoError(t, err)
+		if err := os.Symlink(relativeTarget, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		_, err = loadWorkspaceAncestorInstructions(workspaceRoot)
+		require.ErrorContains(t, err, "directory symlink")
+	})
+}
+
+func TestWorkspaceAncestorInstructionsRejectImportedPolicy(t *testing.T) {
+	for _, imported := range []string{"@docs/policy.md", "@POLICY"} {
+		t.Run(imported, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceRoot := filepath.Join(root, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(root, "AGENTS.md"),
+				[]byte("base instructions\n"+imported+"\n"),
+				0o600,
+			))
+
+			_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+			require.ErrorContains(t, err, "@-imported instruction files")
+
+			spec := &models.EvalSpec{Config: models.Config{
+				EngineType: "mock", ModelID: "mock", DisabledSkills: []string{"*"},
+			}}
+			task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+			runner := NewEvalRunner(config.NewEvalConfig(
+				spec,
+				config.WithSpecDir(t.TempDir()),
+				config.WithWorkspaceRoot(workspaceRoot),
+			), execution.NewMockEngine("mock"))
+			_, err = runner.taskCacheKey(spec, task)
+			require.ErrorContains(t, err, "@-imported instruction files")
+		})
+	}
+}
+
+func TestWorkspaceRootAncestorSettingsInstructionsHonorLocalOverride(t *testing.T) {
+	tests := []struct {
+		name     string
+		local    string
+		included bool
+	}{
+		{
+			name:     "empty list clears checked-in directories",
+			local:    `{"instructionDirectories":[]}`,
+			included: false,
+		},
+		{
+			name:     "omitted key inherits checked-in directories",
+			local:    `{"editor":"vscode"}`,
+			included: true,
+		},
+		{
+			name:     "null key inherits checked-in directories",
+			local:    `{"instructionDirectories":null}`,
+			included: true,
+		},
+		{
+			name:     "wrong-case key inherits checked-in directories",
+			local:    `{"InstructionDirectories":[]}`,
+			included: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceRoot := filepath.Join(root, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"),
+				`{"instructionDirectories":["vendor/rules"]}`)
+			writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.local.json"), tc.local)
+			writeAncestorInstructionFile(t, root, filepath.Join("vendor", "rules", "policy.instructions.md"), "policy")
+
+			files, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+			require.NoError(t, err)
+			require.Equal(t, tc.included, len(settingsInstructionContents(files)) > 0)
+		})
+	}
+}
+
+func TestWorkspaceRootAncestorSettingsNormalizeDiscoveryDirectories(t *testing.T) {
+	for _, configured := range []string{"./policies", "policies/", " policies "} {
+		t.Run(configured, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceRoot := filepath.Join(root, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			writeAncestorInstructionFile(
+				t,
+				root,
+				filepath.Join(".github", "copilot", "settings.json"),
+				`{"instructionDirectories":["`+configured+`"]}`,
+			)
+			writeAncestorInstructionFile(
+				t,
+				root,
+				filepath.Join("policies", "policy.instructions.md"),
+				"policy",
+			)
+
+			files, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+			require.NoError(t, err)
+			contents := settingsInstructionContents(files)
+			require.Len(t, contents, 1)
+			require.Regexp(t, `^sha256:[0-9a-f]{64}$`, contents[0])
+		})
+	}
+}
+
+func TestWorkspaceAncestorSettingsAndNonInstructionFilesAreHashedWithoutImportScanning(t *testing.T) {
+	for _, rel := range []string{
+		filepath.Join(".claude", "settings.json"),
+		filepath.Join(".github", "hooks", "hook.json"),
+		filepath.Join(".github", "agents", "reviewer.md"),
+		filepath.Join(".github", "skills", "helper", "SKILL.md"),
+	} {
+		t.Run(rel, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceRoot := filepath.Join(root, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			writeAncestorInstructionFile(t, root, rel, "@POLICY\n")
+
+			_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestWorkspaceAncestorInstructionsBoundStandaloneImportToken(t *testing.T) {
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, "AGENTS.md"),
+		[]byte("@"+strings.Repeat("p", maxInstructionImportBytes+1)),
+		0o600,
+	))
+
+	_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+	require.ErrorContains(t, err, "import token exceeds")
+}
+
+func TestWorkspaceAncestorInstructionsRejectImportAfterLongerFence(t *testing.T) {
+	root := t.TempDir()
+	workspaceRoot := filepath.Join(root, "workspaces")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, "AGENTS.md"),
+		[]byte("````md\n```\n````\n@POLICY\n"),
+		0o600,
+	))
+
+	_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+	require.ErrorContains(t, err, "@-imported instruction files")
+}
+
+func TestWorkspaceRootAncestorSettingsApplyDiscoveryOverridesIndependently(t *testing.T) {
+	keys := []string{"instructionDirectories", "hookDirectories", "agentDirectories", "skillDirectories"}
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceRoot := filepath.Join(root, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			basePath := strings.ReplaceAll(key, "Directories", "-base")
+			baseSettings := map[string]any{}
+			localSettings := map[string]any{}
+			baseSettings[key] = []string{basePath}
+			localSettings[key] = []string{}
+			base, err := json.Marshal(baseSettings)
+			require.NoError(t, err)
+			local, err := json.Marshal(localSettings)
+			require.NoError(t, err)
+			writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"), string(base))
+			writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.local.json"), string(local))
+			writeAncestorInstructionFile(t, root, filepath.Join(basePath, "input.json"), "base")
+
+			files, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+			require.NoError(t, err)
+			require.NotContains(t, settingsInstructionContents(files), "base")
+		})
+	}
+}
+
+func TestWorkspaceAncestorSettingsInstructionsRejectEscapingDirectory(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "checkout")
+	workspaceRoot := filepath.Join(root, "workspaces")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"),
+		`{"instructionDirectories":["../outside"]}`)
+	writeAncestorInstructionFile(t, parent, filepath.Join("outside", "secret.instructions.md"), "outside policy")
+
+	_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+	require.ErrorContains(t, err, "escapes ancestor")
+}
+
+func TestResolveWorkspaceSettingsInstructionDirectoryRejectsRootedAndVolumePaths(t *testing.T) {
+	ancestor := t.TempDir()
+	canonicalAncestor, err := filepath.EvalSymlinks(ancestor)
+	require.NoError(t, err)
+
+	for _, path := range []string{"/rules", `\rules`, "C:rules"} {
+		t.Run(path, func(t *testing.T) {
+			_, _, err := resolveWorkspaceSettingsInstructionDirectory(ancestor, canonicalAncestor, path)
+			require.ErrorContains(t, err, "configured workspace instruction directory")
+		})
+	}
+}
+
+func TestWorkspaceAncestorSettingsInstructionsRejectMalformedConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "invalid JSON", content: "{"},
+		{name: "wrong instruction type", content: `{"instructionDirectories":"vendor/rules"}`},
+		{name: "wrong hook type", content: `{"hookDirectories":"vendor/hooks"}`},
+		{name: "wrong agent type", content: `{"agentDirectories":"vendor/agents"}`},
+		{name: "wrong skill type", content: `{"skillDirectories":"vendor/skills"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceRoot := filepath.Join(root, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"), tc.content)
+
+			_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+			require.ErrorContains(t, err, "parsing workspace ancestor settings")
+		})
+	}
+}
+
+func TestWorkspaceAncestorSettingsRejectsAbsoluteDiscoveryDirectories(t *testing.T) {
+	for _, key := range []string{
+		"hookDirectories",
+		"agentDirectories",
+		"skillDirectories",
+	} {
+		t.Run(key, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceRoot := filepath.Join(root, "workspaces")
+			require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+			content, err := json.Marshal(map[string]any{key: []string{filepath.Join(t.TempDir(), "absolute")}})
+			require.NoError(t, err)
+			writeAncestorInstructionFile(t, root, filepath.Join(".github", "copilot", "settings.json"), string(content))
+
+			_, err = loadWorkspaceAncestorInstructions(workspaceRoot)
+			require.ErrorContains(t, err, "is absolute")
+		})
+	}
+}
+
+func TestRunBenchmark_AbsoluteSettingsInstructionDirectoryBypassesCache(t *testing.T) {
+	parent := t.TempDir()
+	workspaceRoot := filepath.Join(parent, "checkout", "workspaces")
+	externalDir := filepath.Join(parent, "external-rules")
+	specDir := filepath.Join(parent, "suite")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.MkdirAll(externalDir, 0o755))
+	require.NoError(t, os.MkdirAll(specDir, 0o755))
+
+	policyPath := filepath.Join(externalDir, "policy.instructions.md")
+	require.NoError(t, os.WriteFile(policyPath, []byte("policy v1"), 0o600))
+	settings, err := json.Marshal(map[string]any{"instructionDirectories": []string{externalDir}})
+	require.NoError(t, err)
+	writeAncestorInstructionFile(t, filepath.Dir(workspaceRoot),
+		filepath.Join(".github", "copilot", "settings.json"), string(settings))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(specDir, "task.yaml"),
+		[]byte("id: cache-task\nname: Cache task\ninputs:\n  prompt: run\n"),
+		0o600,
+	))
+
+	spec := &models.EvalSpec{
+		SpecIdentity: models.SpecIdentity{Name: "absolute-instruction-cache"},
+		SkillName:    "example",
+		Tasks:        []string{"task.yaml"},
+		Config: models.Config{
+			EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+			DisabledSkills: []string{"*"},
+		},
+	}
+	engine := &hookCacheEngine{AgentEngine: execution.NewMockEngine("mock")}
+	t.Cleanup(func() { require.NoError(t, engine.Shutdown(t.Context())) })
+	resultCache := cache.New(t.TempDir())
+	cfg := config.NewEvalConfig(
+		spec,
+		config.WithSpecDir(specDir),
+		config.WithFixtureDir(specDir),
+		config.WithWorkspaceRoot(workspaceRoot),
+	)
+	runner := NewEvalRunner(cfg, engine, WithCache(resultCache), WithSkipGraders())
+
+	first, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.False(t, first.TestOutcomes[0].Cached)
+	require.Equal(t, 1, engine.calls)
+
+	require.NoError(t, os.WriteFile(policyPath, []byte("policy v2"), 0o600))
+	second, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.False(t, second.TestOutcomes[0].Cached)
+	require.Equal(t, 2, engine.calls)
+}
+
+func writeAncestorInstructionFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	path := filepath.Join(root, rel)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+}
+
+func settingsInstructionContents(files []cache.ConsumedFile) []string {
+	var contents []string
+	for _, file := range files {
+		if strings.Contains(file.Path, "/settings-") {
+			contents = append(contents, string(file.Content))
+		}
+	}
+	return contents
+}
+
+func TestTaskCacheKey_CustomWorkspaceRootIgnoresEmptyAncestorDepth(t *testing.T) {
+	base := t.TempDir()
+	rootA := filepath.Join(base, "rootA")
+	rootB := filepath.Join(base, "rootB")
+	workspaceA := filepath.Join(rootA, "sub", "ws")
+	workspaceB := filepath.Join(rootB, "a", "b", "ws")
+	for _, ancestor := range []string{rootA, rootB} {
+		require.NoError(t, os.MkdirAll(ancestor, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(ancestor, "AGENTS.md"), []byte("same instructions"), 0o644))
+	}
+
+	specDir := t.TempDir()
+	spec := &models.EvalSpec{Config: models.Config{
+		EngineType: "mock", ModelID: "mock", TrialsPerTask: 1, TimeoutSec: 30,
+		DisabledSkills: []string{"*"},
+	}}
+	task := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
+	key := func(root string) string {
+		t.Helper()
+		runner := NewEvalRunner(config.NewEvalConfig(
+			spec,
+			config.WithSpecDir(specDir),
+			config.WithFixtureDir(specDir),
+			config.WithWorkspaceRoot(root),
+		), execution.NewMockEngine("mock"))
+		value, err := runner.taskCacheKey(spec, task)
+		require.NoError(t, err)
+		return value
+	}
+
+	require.Equal(t, key(workspaceA), key(workspaceB),
+		"equal instruction precedence must not depend on the number of empty ancestor directories")
 }
 
 func TestTaskCacheKeyAgentTreeChangesWithoutSkills(t *testing.T) {

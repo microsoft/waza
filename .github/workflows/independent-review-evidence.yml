@@ -10,12 +10,10 @@ permissions: {}
 jobs:
   review:
     if: >-
-      github.repository == 'microsoft/waza' &&
-      (github.event_name == 'merge_group' ||
-      (github.ref == 'refs/heads/main' && !github.event.pull_request.draft &&
+      github.repository == 'microsoft/waza' && github.ref == 'refs/heads/main' && !github.event.pull_request.draft &&
       (github.event.action != 'edited' || github.event.changes.base.ref.from != null) &&
       (github.event_name != 'issue_comment' || (github.event.issue.pull_request &&
-      startsWith(github.event.comment.body, 'waza-review-author-v1 ')))))
+      startsWith(github.event.comment.body, 'waza-review-author-v1 ')))
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -25,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.merge_group.base_sha || github.workflow_sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: '24', package-manager-cache: false}

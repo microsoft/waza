@@ -50,6 +50,18 @@ func TestResolvePaths(t *testing.T) {
 			baseDir:  baseSub,
 			expected: []string{abs1, filepath.Join(baseSub, "rel"), filepath.Join(root, "base", "parent")},
 		},
+		{
+			name:     "trimmed paths and blanks",
+			paths:    []string{" rel1 ", "\t", abs2 + " ", "  "},
+			baseDir:  baseDir,
+			expected: []string{filepath.Join(baseDir, "rel1"), abs2},
+		},
+		{
+			name:     "cleaning exposes trailing whitespace",
+			paths:    []string{"../workspaces /."},
+			baseDir:  baseSub,
+			expected: []string{filepath.Join(root, "base", "workspaces")},
+		},
 	}
 
 	for _, tt := range tests {

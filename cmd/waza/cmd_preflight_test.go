@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -114,6 +115,7 @@ func TestPreflightExactlyZeroEngineAndLiveCalls(t *testing.T) {
 		constructions.Add(1)
 		return engine, nil
 	}
+
 	newSpecVerifyEngine = func(string) execution.AgentEngine {
 		constructions.Add(1)
 		return engine
@@ -320,6 +322,18 @@ tasks: [unsupported-task.yaml]
 	triggerAfter, err := os.ReadFile(triggerPath)
 	require.NoError(t, err)
 	require.Equal(t, admissionTrigger, string(triggerAfter), "trigger discovery must remain read-only")
+}
+
+func TestPreflightDoesNotCreateEnvironmentWorkspaceRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "not-created")
+	t.Setenv(workspaceRootEnv, root)
+	spec := createTestSpec(t, "mock")
+	cmd := newPreflightCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{spec, "--format", "json"})
+	_ = cmd.Execute()
+	require.NoDirExists(t, root)
 }
 
 func TestPreflightHumanAndErrors(t *testing.T) {

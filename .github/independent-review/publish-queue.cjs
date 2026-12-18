@@ -5,7 +5,6 @@ const { APP_ID, CHECK_NAME } = require('./pull-check.cjs');
 const { api } = require('./snapshot.cjs');
 const { firstTimestamp, positiveInt, repo, sha } = require('./run-source.cjs');
 const queueWorkflow = '.github/workflows/independent-review-queue.yml';
-const producer = '.github/workflows/independent-review-evidence.yml';
 const receiptKeys = ['v', 'pr', 'ref', 'base', 'head', 'run', 'attempt', 'sequence'];
 const entriesQuery = 'query{repository(owner:"microsoft",name:"waza"){mergeQueue(branch:"main"){entries(first:100){' +
   'pageInfo{hasNextPage} nodes{headCommit{oid} baseCommit{oid} pullRequest{number headRefOid}}}}}}';
@@ -16,11 +15,8 @@ async function verifyQueueRun(get, id, attempt) {
     get(path), get(`${path}/attempts/${attempt}`), get(`${repo}/actions/workflows/${queueWorkflow.split('/').at(-1)}`),
   ]);
   const ref = /^gh-readonly-queue\/main\/pr-([1-9][0-9]*)-([a-f0-9]{40})$/.exec(run.head_branch);
-  const refs = run.referenced_workflows;
   if (current.run_attempt !== attempt || !ref || workflow.path !== queueWorkflow || !positiveInt(workflow.id) ||
     !positiveInt(run.run_number) || !sha(run.head_sha) || run.display_title !== `waza-queue-v1 ${run.head_sha}` ||
-    !Array.isArray(refs) || refs.length !== 1 || refs[0]?.sha !== run.head_sha ||
-    refs[0].ref !== `refs/heads/${run.head_branch}` || refs[0].path !== `microsoft/waza/${producer}@${run.head_sha}` ||
     [current, run].some(item => item.id !== id || item.run_attempt !== attempt || item.workflow_id !== workflow.id ||
       item.path !== queueWorkflow || item.event !== 'merge_group' || item.status !== 'completed' ||
       item.head_branch !== run.head_branch || item.head_sha !== run.head_sha ||

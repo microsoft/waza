@@ -54,6 +54,7 @@ func TestNewEvalConfig_AppliesFunctionalOptions(t *testing.T) {
 		WithOutputPath("results.json"),
 		WithLogPath("logs/run.log"),
 		WithTranscriptDir("transcripts"),
+		WithWorkspaceRoot("workspaces"),
 	)
 
 	if cfg.SpecDir() != "/tmp/specs" {
@@ -76,6 +77,9 @@ func TestNewEvalConfig_AppliesFunctionalOptions(t *testing.T) {
 	}
 	if cfg.TranscriptDir() != "transcripts" {
 		t.Fatalf("TranscriptDir() = %q, want %q", cfg.TranscriptDir(), "transcripts")
+	}
+	if cfg.WorkspaceRoot() != "workspaces" {
+		t.Fatalf("WorkspaceRoot() = %q, want %q", cfg.WorkspaceRoot(), "workspaces")
 	}
 }
 

@@ -934,7 +934,6 @@ var rawRemovalAllowlist = map[string]int{
 	"cmd/waza/program_context_lock_windows_test.go: {\"os.RemoveAll(dir)\", func() error { return os.RemoveAll(dir) }},":                             1,
 	"cmd/waza/workspace_capture_precheck_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(run.WorkspaceDir)) })":                          1,
 	"internal/execution/copilot_shutdown_admission_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })":                             1,
-	"internal/execution/diagnostics_test.go: require.Error(t, os.RemoveAll(invalidWorkspace))":                                                       1,
 	"internal/execution/engine_shutdown_test.go: _ = os.RemoveAll(wsDir)":                                                                            1,
 	"internal/execution/workspace_precheck_test.go: require.NoError(t, os.RemoveAll(workspace))":                                                     1,
 	"internal/execution/workspace_precheck_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(resp.WorkspaceDir)) })":                       1,

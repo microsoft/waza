@@ -38,6 +38,7 @@
   "internal/nativesnapshot/projection_reconstruction.go": {"walkers": "90e34f1499ef0fd23f72e75eeb2acd6e3166bbfdaa99eeae89a347c1e201e146"},
   "internal/optimizer/candidate.go": {"walkers": "71eb63c8a0412ee9b4386138262868e2c0e3224e373179b51708fcdfdca7ed22"},
   "internal/optimizer/harness_test.go": {"walkers": "55ae042548c3704ce0468ebb62f571ec58fff3da7fc1681c07e1c68c25948c27"},
+  "internal/orchestration/cache_inputs.go": {"walkers": "19829cb6bc790d75ebdd814853439d8a685bac6dde6e3757c9bb51fdf496aa27"},
   "internal/orchestration/g2_original_constructor_test.go": {"walkers": "20f7f5bb7fbc97ba51f8ddd2d3e1d88a91511900444f41f3d1f80e1aae22e95e"},
   "internal/orchestration/request_files.go": {"walkers": "1abe3b3dddc911b2452a4e70651b16a5eb548de0c1a431ac16ea34ec1051c4e8"},
   "internal/orchestration/request_files_test.go": {"walkers": "122fd2b0b5f4b3f69a6a5eb186bfa255892edfdd878f7d3bf12bcab00ad8c94f"},

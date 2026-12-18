@@ -67,11 +67,28 @@ function localGit(cwd) {
   return (...args) => execFileSync('git', ['--no-replace-objects', ...args],
     { cwd, timeout: 15_000, maxBuffer: 96 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 }
+function testMergeBase(source, git) {
+  const parents = git('show', '-s', '--format=%P', source.target).toString().trim().split(' ');
+  if (parents.length !== 2 || parents[1] !== source.head) throw new Error('Test-merge parents do not match the pull request');
+  return parents[0];
+}
+async function bindTestMergeBase(source, git, get) {
+  // GitHub can regenerate a test merge while the PR API still reports its old base SHA.
+  const reviewed = { ...source, base: testMergeBase(source, git) };
+  validateSource(reviewed);
+  const ref = await get(`${repo}/git/ref/heads/main`);
+  const main = ref?.object?.sha;
+  if (ref?.ref !== 'refs/heads/main' || ref.object?.type !== 'commit' ||
+    typeof main !== 'string' || main.length !== 40 || !/^[a-f0-9]+$/.test(main)) throw new Error('Invalid main ref');
+  const compare = await get(`${repo}/compare/${main}...${reviewed.base}?per_page=1`);
+  if (!['behind', 'identical'].includes(compare?.status) || compare.base_commit?.sha !== main ||
+    compare.merge_base_commit?.sha !== reviewed.base) throw new Error('Test-merge base is not on main');
+  return reviewed;
+}
 function captureSnapshot(source, git) {
   validateSource(source);
   if (source.event === 'pull_request') {
-    const parents = git('show', '-s', '--format=%P', source.target).toString().trim();
-    if (parents !== `${source.base} ${source.head}`) throw new Error('Test-merge parents do not match the pull request');
+    if (testMergeBase(source, git) !== source.base) throw new Error('Test-merge parents do not match the pull request');
   } else git('merge-base', '--is-ancestor', source.base, source.target);
   const range = [source.base, source.target, '--'];
   const changes = git(...diffOptions, '--numstat', '-z', ...range);
@@ -126,13 +143,14 @@ async function reviewInput(event, env, get, git, wait = delay) {
   const commentId = env.GITHUB_EVENT_NAME === 'issue_comment' ? event.comment.id : undefined;
   const prove = pull => authorProof({ ...pull, commentId }, get);
   let awaiting;
-  const source = await sourceFromEvent(event, env, get, wait, async pull => {
+  let source = await sourceFromEvent(event, env, get, wait, async pull => {
     const proof = await prove(pull);
     if (!proof || !candidates([proof]).length) awaiting = { ...pull, routed: proof?.model };
     return !awaiting;
   });
   if (!source) return { awaiting };
   git('fetch', '--no-tags', source.event === 'pull_request' ? '--depth=2' : '--depth=101', 'origin', source.target);
+  if (source.event === 'pull_request') source = await bindTestMergeBase(source, git, get);
   const pulls = await reviewedPulls(source, git, get);
   // Proving again once the test merge is ready catches attestations that changed while it was polled.
   const authors = await Promise.all(pulls.map(prove));

@@ -211,6 +211,7 @@ func TestScenarioTaskDiscovery(t *testing.T) {
 		{name: "explicit-skill", scenario: "inventory", skill: "reader"},
 		{name: "explicit-directories", scenario: "inventory", evalPaths: []string{"skills"}},
 		{name: "explicit-task", scenario: "inventory", taskPaths: []string{"skills"}},
+		{name: "blank-task-override", scenario: "inventory", taskPaths: []string{" "}, want: true},
 		{name: "last-eval-path-disabled", scenario: "inventory", evalPaths: []string{"skills/foo"}, disabled: []string{"foo"}, want: true},
 		{name: "path-disabled-by-full-name", scenario: "inventory", evalPaths: []string{"skills/foo"}, disabled: []string{"skills/foo"}, want: true},
 		{name: "remaining-eval-path", scenario: "inventory", evalPaths: []string{"skills/foo", "skills/bar"}, disabled: []string{"foo"}},

@@ -44,6 +44,8 @@ import (
 // resetRunGlobals zeroes the package-level flag vars so prior tests don't leak.
 func resetRunGlobals() {
 	contextDir = ""
+	workspaceRoot = ""
+	resolvedWorkspaceRoot = ""
 	outputPath = ""
 	plannedOutputFiles = nil
 	outputDir = ""
@@ -111,6 +113,173 @@ func (l failingSessionLogger) Close() error            { return l.closeErr }
 
 type sequentialFailingSessionLogger struct {
 	calls atomic.Int32
+}
+
+type workspaceRootCaptureEngine struct {
+	*execution.MockEngine
+	root string
+}
+
+func (e *workspaceRootCaptureEngine) SetWorkspaceRoot(root string) {
+	e.root = root
+	e.MockEngine.SetWorkspaceRoot(root)
+}
+
+func TestRunWorkspaceRootFlagEnvironmentAndPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want func(string) string
+	}{
+		{
+			name: "environment",
+			want: func(parent string) string { return filepath.Join(parent, "environment-root") },
+		},
+		{
+			name: "flag overrides environment",
+			want: func(parent string) string { return filepath.Join(parent, "flag-root") },
+		},
+		{
+			name: "explicit empty flag restores default",
+			args: []string{"--workspace-root", ""},
+			want: func(string) string { return "" },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRunGlobals()
+			t.Cleanup(resetRunGlobals)
+			parent := t.TempDir()
+			cwd := filepath.Join(parent, "cwd")
+			require.NoError(t, os.Mkdir(cwd, 0o755))
+			t.Chdir(cwd)
+			t.Setenv(workspaceRootEnv, filepath.Join(parent, "environment-root"))
+			engine := &workspaceRootCaptureEngine{MockEngine: execution.NewMockEngine("mock")}
+			previous := newRunEngine
+			newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
+			t.Cleanup(func() { newRunEngine = previous })
+
+			cmd := newRunCommand()
+			args := []string{createTestSpec(t, "mock")}
+			if tc.name == "flag overrides environment" {
+				tc.args = []string{"--workspace-root", filepath.Join(parent, "flag-root")}
+			}
+			args = append(args, tc.args...)
+			cmd.SetArgs(args)
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			require.NoError(t, cmd.Execute())
+			require.Equal(t, tc.want(parent), engine.root)
+		})
+	}
+}
+
+func TestRunWorkspaceRootValidationAndUnsupportedModes(t *testing.T) {
+	t.Run("whitespace flag", func(t *testing.T) {
+		resetRunGlobals()
+		cmd := newRunCommand()
+		cmd.SetArgs([]string{createTestSpec(t, "mock"), "--workspace-root", "   "})
+		require.ErrorContains(t, cmd.Execute(), "whitespace-only")
+	})
+	t.Run("whitespace environment", func(t *testing.T) {
+		resetRunGlobals()
+		t.Setenv(workspaceRootEnv, "   ")
+		cmd := newRunCommand()
+		cmd.SetArgs([]string{createTestSpec(t, "mock")})
+		require.ErrorContains(t, cmd.Execute(), "whitespace-only")
+	})
+	t.Run("file", func(t *testing.T) {
+		resetRunGlobals()
+		root := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(root, nil, 0o600))
+		cmd := newRunCommand()
+		cmd.SetArgs([]string{createTestSpec(t, "mock"), "--workspace-root", root})
+		require.ErrorContains(t, cmd.Execute(), "not a directory")
+	})
+	t.Run("inside fixture directory", func(t *testing.T) {
+		resetRunGlobals()
+		fixture := t.TempDir()
+		root := filepath.Join(fixture, "waza")
+		cmd := newRunCommand()
+		cmd.SetArgs([]string{createTestSpec(t, "mock"), "--context-dir", fixture, "--workspace-root", root})
+		require.ErrorContains(t, cmd.Execute(), "cannot be inside fixture directory")
+		require.NoDirExists(t, root)
+	})
+	t.Run("runner compatibility", func(t *testing.T) {
+		resetRunGlobals()
+		cmd := newRunCommand()
+		cmd.SetArgs([]string{createTestSpec(t, "mock"), "--runner-compat", "--workspace-root", t.TempDir()})
+		require.ErrorContains(t, cmd.Execute(), "--workspace-root")
+	})
+	t.Run("harbor", func(t *testing.T) {
+		resetRunGlobals()
+		root := filepath.Join(t.TempDir(), "missing-workspaces")
+		cmd := newRunCommand()
+		cmd.SetArgs([]string{createTestSpec(t, "mock"), "--engine", "harbor", "--workspace-root", root})
+		require.ErrorContains(t, cmd.Execute(), "Harbor engine")
+		require.NoDirExists(t, root)
+	})
+	t.Run("task context directory", func(t *testing.T) {
+		resetRunGlobals()
+		specPath := createTestSpec(t, "mock")
+		specDir := filepath.Dir(specPath)
+		cwd := t.TempDir()
+		t.Chdir(cwd)
+		fixture := filepath.Join(cwd, "task-fixtures")
+		require.NoError(t, os.Mkdir(fixture, 0o755))
+		taskPath := filepath.Join(specDir, "tasks", "task.yaml")
+		task, err := os.ReadFile(taskPath)
+		require.NoError(t, err)
+		task = append(task, []byte("context_dir: task-fixtures\n")...)
+		require.NoError(t, os.WriteFile(taskPath, task, 0o644))
+		root := filepath.Join(fixture, "waza")
+
+		cmd := newRunCommand()
+		cmd.SetArgs([]string{specPath, "--workspace-root", root})
+		require.ErrorContains(t, cmd.Execute(), "cannot be inside fixture directory")
+		require.NoDirExists(t, root)
+	})
+	t.Run("task context directory resolves from cwd like runtime", func(t *testing.T) {
+		resetRunGlobals()
+		specPath := createTestSpec(t, "mock")
+		specDir := filepath.Dir(specPath)
+		cwd := t.TempDir()
+		t.Chdir(cwd)
+		runtimeFixture := filepath.Join(cwd, "task-fixtures")
+		require.NoError(t, os.Mkdir(runtimeFixture, 0o755))
+		decoyFixture := filepath.Join(specDir, "task-fixtures")
+		require.NoError(t, os.Mkdir(decoyFixture, 0o755))
+		taskPath := filepath.Join(specDir, "tasks", "task.yaml")
+		task, err := os.ReadFile(taskPath)
+		require.NoError(t, err)
+		task = append(task, []byte("context_dir: task-fixtures\n")...)
+		require.NoError(t, os.WriteFile(taskPath, task, 0o644))
+		root := filepath.Join(decoyFixture, "waza")
+
+		cmd := newRunCommand()
+		cmd.SetArgs([]string{specPath, "--workspace-root", root})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		require.NoError(t, cmd.Execute())
+		require.DirExists(t, root)
+	})
+	t.Run("directory context fixture", func(t *testing.T) {
+		resetRunGlobals()
+		specPath := createTestSpec(t, "mock")
+		specDir := filepath.Dir(specPath)
+		fixture := filepath.Join(specDir, "context-fixture")
+		require.NoError(t, os.Mkdir(fixture, 0o755))
+		taskPath := filepath.Join(specDir, "tasks", "task.yaml")
+		task, err := os.ReadFile(taskPath)
+		require.NoError(t, err)
+		task = bytes.Replace(task, []byte("  prompt: \"Explain this code\"\n"), []byte("  prompt: \"Explain this code\"\n  context:\n    fixture: context-fixture\n"), 1)
+		require.NoError(t, os.WriteFile(taskPath, task, 0o644))
+		root := filepath.Join(fixture, "waza")
+
+		cmd := newRunCommand()
+		cmd.SetArgs([]string{specPath, "--workspace-root", root})
+		require.ErrorContains(t, cmd.Execute(), "cannot be inside fixture directory")
+		require.NoDirExists(t, root)
+	})
 }
 
 func (l *sequentialFailingSessionLogger) Log(session.Event) error {
@@ -263,6 +432,120 @@ tasks:
 `
 	specPath := filepath.Join(dir, "eval.yaml")
 	require.NoError(t, os.WriteFile(specPath, []byte(spec), 0o644))
+	return specPath
+}
+
+func TestRunCommand_DefaultWorkspaceRootRetainsTaskFixtureErrorsInReports(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createWorkspacePlacementSpec(t)
+	dir := t.TempDir()
+	outputPath := filepath.Join(dir, "results.json")
+	junitPath := filepath.Join(dir, "results.xml")
+
+	cmd := newRunCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{
+		specPath,
+		"--output", outputPath,
+		"--reporter", "junit:" + junitPath,
+	})
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "benchmark completed: 0 failed and 1 error(s)")
+	require.ErrorContains(t, err, "must not contain path traversal")
+
+	raw, err := os.ReadFile(outputPath)
+	require.NoError(t, err)
+	var outcome models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(raw, &outcome))
+	require.Len(t, outcome.TestOutcomes, 2)
+	byID := make(map[string]models.TestOutcome, len(outcome.TestOutcomes))
+	for _, result := range outcome.TestOutcomes {
+		byID[result.TestID] = result
+	}
+	require.Equal(t, models.StatusPassed, byID["good"].Status)
+	invalid := byID["invalid"]
+	require.Equal(t, models.StatusError, invalid.Status)
+	require.Len(t, invalid.Runs, 1)
+	require.ErrorContains(t, errors.New(invalid.Runs[0].ErrorMsg), "must not contain path traversal")
+
+	raw, err = os.ReadFile(junitPath)
+	require.NoError(t, err)
+	var report reporting.JUnitTestSuites
+	require.NoError(t, xml.Unmarshal(raw, &report))
+	require.Equal(t, 2, report.Tests)
+	require.Equal(t, 1, report.Errors)
+	require.Len(t, report.TestSuites, 1)
+	require.Len(t, report.TestSuites[0].TestCases, 2)
+	var invalidCase *reporting.JUnitTestCase
+	for i := range report.TestSuites[0].TestCases {
+		if strings.Contains(report.TestSuites[0].TestCases[i].Name, "invalid") {
+			invalidCase = &report.TestSuites[0].TestCases[i]
+			break
+		}
+	}
+	require.NotNil(t, invalidCase)
+	require.NotNil(t, invalidCase.Error)
+	require.Contains(t, invalidCase.Error.Message, "must not contain path traversal")
+}
+
+func TestRunCommand_CustomWorkspaceRootRejectsInvalidTaskFixtureDuringAdmission(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createWorkspacePlacementSpec(t)
+	dir := t.TempDir()
+	workspaceRoot := filepath.Join(dir, "workspaces")
+	require.NoError(t, os.Mkdir(workspaceRoot, 0o700))
+	outputPath := filepath.Join(dir, "results.json")
+	junitPath := filepath.Join(dir, "results.xml")
+
+	cmd := newRunCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{
+		specPath,
+		"--workspace-root", workspaceRoot,
+		"--output", outputPath,
+		"--reporter", "junit:" + junitPath,
+	})
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "inputs.context.fixture path")
+	require.ErrorContains(t, err, "must not contain path traversal")
+	require.NoFileExists(t, outputPath)
+	require.NoFileExists(t, junitPath)
+}
+
+func createWorkspacePlacementSpec(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	taskDir := filepath.Join(dir, "tasks")
+	require.NoError(t, os.MkdirAll(taskDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(taskDir, "good.yaml"), []byte(`id: good
+name: Good task
+inputs:
+  prompt: "Explain this code"
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(taskDir, "invalid.yaml"), []byte(`id: invalid
+name: Invalid task
+inputs:
+  prompt: "Explain this code"
+  context:
+    fixture: ../outside
+`), 0o600))
+	specPath := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(`name: workspace-placement
+skill: test-skill
+version: "1.0"
+config:
+  trials_per_task: 1
+  timeout_seconds: 30
+  parallel: false
+  executor: mock
+  model: test-model
+tasks:
+  - "tasks/*.yaml"
+`), 0o600))
 	return specPath
 }
 
@@ -960,6 +1243,55 @@ func TestRunCommand_ReporterJUnitNoOutcomeReportsAbortAndUnstartedSelections(t *
 	data, readErr := os.ReadFile(junitPath)
 	require.NoError(t, readErr)
 	assert.Equal(t, stale, data)
+}
+
+func TestRunCommand_ReporterJUnitEngineValidationRetainsSpecIdentity(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createTestSpec(t, "mock")
+	junitPath := filepath.Join(t.TempDir(), "junit.xml")
+	var stderr bytes.Buffer
+
+	cmd := newRunCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{
+		specPath,
+		"--engine", "mock",
+		"--agent", "invalid-with-mock",
+		"--model", "model-a",
+		"--reporter", "junit:" + junitPath,
+	})
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "--agent requires --engine harbor")
+	assert.Contains(t, stderr.String(), "test-eval aborted")
+	assert.Contains(t, stderr.String(), "unstarted selections: test-eval / model=model-a")
+}
+
+func TestRunCommand_ReporterJUnitPreAdmissionHarborValidationRetainsSpecIdentity(t *testing.T) {
+	resetRunGlobals()
+	t.Cleanup(resetRunGlobals)
+	specPath := createTestSpec(t, "mock")
+	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+	junitPath := filepath.Join(t.TempDir(), "junit.xml")
+	var stderr bytes.Buffer
+
+	cmd := newRunCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{
+		specPath,
+		"--engine", "harbor",
+		"--workspace-root", workspaceRoot,
+		"--model", "model-a",
+		"--reporter", "junit:" + junitPath,
+	})
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "Harbor engine")
+	assert.Contains(t, stderr.String(), "test-eval aborted")
+	assert.Contains(t, stderr.String(), "unstarted selections: test-eval / model=model-a")
 }
 
 func TestRunCommand_ReporterJUnitAggregatesMultiSkillSelectionOnce(t *testing.T) {

@@ -54,6 +54,8 @@
           "spec_dir_digest": {"$ref": "#/$defs/digest"},
           "context_dir": {"type": "string"},
           "context_dir_digest": {"$ref": "#/$defs/digest"},
+          "workspace_root": {"type": "string"},
+          "workspace_instructions_digest": {"$ref": "#/$defs/digest"},
           "config": {
             "type": "object", "additionalProperties": false,
             "required": ["executor", "model", "trials_per_task", "timeout_seconds"],

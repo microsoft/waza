@@ -469,7 +469,7 @@
     {
       "file": "cmd/waza/cmd_adversarial.go",
       "function": "runAdversarial",
-      "complexity": 38
+      "complexity": 36
     },
     {
       "file": "cmd/waza/cmd_assure.go",
@@ -704,12 +704,12 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runCommandE",
-      "complexity": 81
+      "complexity": 76
     },
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runCommandForSpec",
-      "complexity": 44
+      "complexity": 39
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -719,7 +719,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runSingleModelWithPartialPath",
-      "complexity": 88
+      "complexity": 82
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -1589,7 +1589,7 @@
     {
       "file": "internal/cache/cache.go",
       "function": "hashSkillDir",
-      "complexity": 23
+      "complexity": 21
     },
     {
       "file": "internal/checks/spec_checks.go",
@@ -1973,11 +1973,6 @@
     },
     {
       "file": "internal/execution/copilot.go",
-      "function": "NewCopilotEngineBuilder",
-      "complexity": 16
-    },
-    {
-      "file": "internal/execution/copilot.go",
       "function": "loadSkillDefinitionWithReader",
       "complexity": 18
     },
@@ -2050,11 +2045,6 @@
       "file": "internal/execution/evidence_judge_transport_test.go",
       "function": "TestEvidenceJudgeSDKWireAndBoundedDisconnect",
       "complexity": 57
-    },
-    {
-      "file": "internal/execution/mock.go",
-      "function": "(*MockEngine).Execute",
-      "complexity": 26
     },
     {
       "file": "internal/execution/runner_text_test.go",
@@ -2419,7 +2409,7 @@
     {
       "file": "internal/harbor/export.go",
       "function": "copySkills",
-      "complexity": 20
+      "complexity": 17
     },
     {
       "file": "internal/harbor/export.go",
@@ -3048,11 +3038,6 @@
     },
     {
       "file": "internal/optimizer/evaluator.go",
-      "function": "(*HarnessEvaluator).Evaluate",
-      "complexity": 16
-    },
-    {
-      "file": "internal/optimizer/evaluator.go",
       "function": "(*HarnessEvaluator).run",
       "complexity": 21
     },
@@ -3064,7 +3049,7 @@
     {
       "file": "internal/optimizer/suite.go",
       "function": "PinSuite",
-      "complexity": 31
+      "complexity": 30
     },
     {
       "file": "internal/orchestration/attempt_cleanup_test.go",
@@ -3114,7 +3099,7 @@
     {
       "file": "internal/orchestration/runner.go",
       "function": "loadContextFixtureResources",
-      "complexity": 28
+      "complexity": 19
     },
     {
       "file": "internal/orchestration/task_selection.go",
@@ -3174,7 +3159,7 @@
     {
       "file": "internal/preflight/inspect.go",
       "function": "inspectTask",
-      "complexity": 39
+      "complexity": 38
     },
     {
       "file": "internal/preflight/offline_error_precedence_test.go",
@@ -3939,7 +3924,7 @@
     {
       "file": "internal/trigger/runner.go",
       "function": "(*Runner).RunDetailed",
-      "complexity": 25
+      "complexity": 24
     },
     {
       "file": "internal/usagetelemetry/policy.go",
