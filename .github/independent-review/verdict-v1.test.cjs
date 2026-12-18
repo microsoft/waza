@@ -71,6 +71,24 @@ test('rejects unknown runtime models, unknown author models, and unrelated failu
   assert.equal(calls, 1);
 });
 
+test('accepts commentary chunks only before the final answer of the same response', () => {
+  const chunk = (phase, chunkIndex, content) => ({ type: 'assistant.message', data: { model: 'mai-code-2', content,
+    messageId: `chunk-${chunkIndex}`, phase, chunkIndex, chunkCount: 3, apiCallId: 'call', toolRequests: [],
+    serverTools: { provider: 'openai-responses' } } });
+  const preamble = 'I will verify the referenced workflow and job.';
+  const chunks = [chunk('commentary', 0, preamble), chunk('commentary', 1, preamble), chunk('final_answer', 2, '{"verdict":"pass"}')];
+  const run = events => review(snapshot, model => model === 'hydrafusion' ? unavailable :
+    { status: 0, stdout: events.map(item => JSON.stringify(item)).join('\n') });
+  assert.deepEqual(admit(run(chunks)).attempts[1],
+    { requested: 'mai-code-2', model: 'mai-code-2', family: 'mai', responseId: 'chunk-2' });
+  const edit = (index, data) => chunks.map((item, i) => i === index ? { ...item, data: { ...item.data, ...data } } : item);
+  for (const events of [edit(2, { phase: 'commentary' }), edit(0, { phase: 'final_answer' }), edit(1, { apiCallId: 'other' }),
+    edit(1, { chunkIndex: 2 }), edit(2, { chunkCount: 4 }), edit(0, { toolRequests: [{ name: 'view' }] }), chunks.slice(1)]) {
+    assert.throws(() => run(events), /Invalid read-only review response/);
+  }
+  assert.throws(() => run(edit(0, { model: authors[0].model })), /No independent reviewer/);
+});
+
 test('rejects server capabilities and reconciles usage model observations before falling back', () => {
   const claude = 'claude-opus-5.5';
   const withServerTools = serverTools => () => success(claude, undefined, { serverTools });
