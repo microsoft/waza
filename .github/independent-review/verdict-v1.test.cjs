@@ -57,8 +57,8 @@ test('withholds every reviewer from routed Fusion authors, including MAI', () =>
   const author = model => ({ ...authors[0], model });
   for (const model of ['hydrafusion', 'hydrafusion-max']) assert.deepEqual(candidates([author(model)]), []);
   assert.deepEqual(candidates([author('mai-code-2')]), ['gpt-6.1-sol']);
-  for (const extra of [[], [author('mai-code-2'), { ...author('claude-opus-5.5'), pr: 124 }]])
-    assert.throws(() => candidates(extra), /Unknown or extra author evidence/);
+  for (const extra of [[], [null], [author('mai-code-2'), { ...author('claude-opus-5.5'), pr: 124 }]])
+    assert.throws(() => candidates(extra), /^Error: Expected exactly one valid author attestation$/);
 });
 
 test('accepts only pull request review sources', () => {
@@ -69,7 +69,7 @@ test('accepts only pull request review sources', () => {
 
 test('rejects unknown runtime models, unknown author models, and unrelated failures', () => {
   assert.throws(() => review(snapshot, () => success('auto')), /No independent reviewer/);
-  assert.throws(() => review({ ...snapshot, authors: [{ ...authors[0], model: 'auto' }] }, invoke), /Unknown or extra author/);
+  assert.throws(() => review({ ...snapshot, authors: [{ ...authors[0], model: 'auto' }] }, invoke), /exactly one valid author/);
   let calls = 0;
   assert.throws(() => review(snapshot, () => {
     calls += 1;

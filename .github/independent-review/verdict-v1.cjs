@@ -28,7 +28,7 @@ function modelFamily(model) {
 function candidates(authors) {
   const [author] = Array.isArray(authors) && authors.length === 1 ? authors : [];
   requireValue(record(author, ['pr', 'head', 'model', 'attestation']) && positiveInt(author.pr) && sha(author.head) &&
-    modelFamily(author.model) && positiveInt(author.attestation), 'Unknown or extra author evidence');
+    modelFamily(author.model) && positiveInt(author.attestation), 'Expected exactly one valid author attestation');
   const family = modelFamily(author.model);
   // Fusion may route to any family, including MAI, so no reviewer is confirmed independent of a routed author.
   if (family === 'fusion') return [];
