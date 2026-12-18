@@ -166,6 +166,9 @@ func validateExtensionTail(job releaseJob) error {
 			`extension_version="$(sed -n -e 's/^version:[[:space:]]*//p' extension.yaml | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//')"`,
 			`if [ "$file_version" != "$VERSION" ] || [ "$extension_version" != "$VERSION" ]; then`,
 		},
+		"Prepare extension release notes": {
+			`bash .github/scripts/release_notes.sh "$VERSION" CHANGELOG.md "` + extensionReleaseNotes + `"`,
+		},
 		"Create exact extension tag exclusively": {
 			`extension_tag="azd-ext-microsoft-azd-waza_${VERSION}"`,
 			`created_sha="$(gh api --method POST "repos/${{ github.repository }}/git/refs"`,
@@ -213,6 +216,9 @@ func validateExtensionTail(job releaseJob) error {
 	}
 	if steps["Prepare registry-sync handoff"].Shell != "bash" {
 		return fmt.Errorf("registry-sync preparation must retain Bash failure semantics")
+	}
+	if err := validateExtensionReleaseNotes(job); err != nil {
+		return err
 	}
 	if steps["Update registry guidance"].Shell != "bash" {
 		return fmt.Errorf("registry guidance generation must retain Bash failure semantics")
@@ -572,6 +578,12 @@ azd() {
       ;;
     release)
       test "$(git --git-dir="$REMOTE" rev-parse refs/tags/azd-ext-microsoft-azd-waza_1.2.3)" = "$GITHUB_SHA"
+      local previous='' notes=''
+      for arg in "$@"; do
+        if [ "$previous" = --notes-file ]; then notes="$arg"; fi
+        previous="$arg"
+      done
+      test "$notes" = "$RUNNER_TEMP/extension-release-notes.md"
       printf package > package-released
       ;;
     publish)
@@ -585,7 +597,7 @@ azd() {
 }
 `
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", wrappers+script.String())
-			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+source,
+			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+source, "RUNNER_TEMP="+t.TempDir(),
 				"REMOTE="+remote, "OTHER="+other, "STATE="+state, extensionsKitVersionEnv+"="+job.Env[extensionsKitVersionEnv])
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != (state == "valid") {

@@ -286,6 +286,10 @@ jobs:
             exit 1
           fi
 
+      # Bounded notes are prepared before the irreversible extension tag.
+      - name: Prepare extension release notes
+        run: bash .github/scripts/release_notes.sh "$VERSION" CHANGELOG.md "$RUNNER_TEMP/extension-release-notes.md"
+
       # ── Build & pack ──
       - name: Build Extension
         env:
@@ -340,7 +344,7 @@ jobs:
             --repo ${{ github.repository }} \
             --version "$VERSION" \
             --title "Waza azd Extension v${VERSION}" \
-            --notes-file "./CHANGELOG.md" \
+            --notes-file "$RUNNER_TEMP/extension-release-notes.md" \
             --artifacts "./artifacts/*.zip,./artifacts/*.tar.gz" \
             --confirm
 
