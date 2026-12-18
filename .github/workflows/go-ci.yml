@@ -275,7 +275,7 @@ jobs:
     name: Merge Linux remaining coverage
     runs-on: ubuntu-latest
     needs: [linux-remaining-shards]
-    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
     timeout-minutes: 10
     steps:
       - name: Require every remaining-package shard
@@ -371,7 +371,7 @@ jobs:
     name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (ubuntu-latest not selected)' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'ubuntu-latest (full suite at merge-lane admission)' || 'ubuntu-latest' }}
     runs-on: ubuntu-latest
     needs: [build-and-test, native-test-shards, linux-remaining-shards, linux-coverage-merge]
-    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
     timeout-minutes: 10
     steps:
       - name: Require every build and native test shard
@@ -449,7 +449,7 @@ jobs:
     name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (windows-latest not selected)' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'windows-latest (full suite at merge-lane admission)' || 'windows-latest' }}
     runs-on: ubuntu-latest
     needs: [build-and-test-windows, windows-test-shards]
-    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
     timeout-minutes: 10
     steps:
       - name: Require Windows support checks and every Windows test shard
@@ -647,7 +647,7 @@ jobs:
     name: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && format('{0} (fast)', matrix.os) || format('{0} (fast tier not selected)', matrix.os) }}
     runs-on: ubuntu-latest
     needs: [build-and-test, build-and-test-windows, affected-tests]
-    if: ${{ always() && (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -776,7 +776,7 @@ jobs:
   lint:
     name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (Lint not selected)' || 'Lint' }}
     needs: [lint-platform]
-    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -919,7 +919,7 @@ jobs:
       native-test-shards, linux-remaining-shards, linux-coverage-merge, linux-gate,
       affected-tests, fast-gate,
       dashboard, documentation, assurance, container, tools, runtime]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     permissions:
       actions: read
       contents: read
@@ -979,7 +979,7 @@ jobs:
   metadata-carry-forward:
     name: ${{ needs.metadata-validation-wait.outputs.tier == 'fast' && matrix.check != 'Lint' && format('{0} (fast)', matrix.check) || matrix.check }}
     needs: [metadata-validation-wait]
-    if: ${{ always() && github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -1448,7 +1448,10 @@ func checkTriggers(source []byte, want workflowTriggers) error {
 // metadata-only PR edits skip.
 const goValidationIf = "(github.event.action != 'edited' || github.event.changes.base != null)"
 
-const goLintAggregateIf = "${{ always() && " + goValidationIf + " }}"
+// goNotCancelled lets gates run after a dependency fails but not after the run is superseded.
+const goNotCancelled = "!cancelled()" //nolint:misspell // GitHub's exact status function.
+
+const goLintAggregateIf = "${{ " + goNotCancelled + " && " + goValidationIf + " }}"
 
 // goMetadataIf selects only body and title edits, which re-report validation.
 const goMetadataIf = "github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null"
@@ -1600,7 +1603,7 @@ func checkWindowsGate(source []byte) error {
 	}
 	windowsGate := workflow.Jobs["windows-gate"]
 	if windowsGate.Name != goRequiredName("windows-latest", goFastTier+" && 'windows-latest (full suite at merge-lane admission)' || 'windows-latest'") ||
-		windowsGate.If != "${{ always() && "+goFullSuiteIf+" }}" ||
+		windowsGate.If != "${{ "+goNotCancelled+" && "+goFullSuiteIf+" }}" ||
 		!reflect.DeepEqual(windowsGate.Needs, []string{"build-and-test-windows", "windows-test-shards"}) {
 		return fmt.Errorf("required Windows gate must inspect support checks and every Windows shard even after failure")
 	}
@@ -1643,7 +1646,7 @@ func checkFastGate(source []byte) error {
 		return fmt.Errorf("affected tests must run only on the fast tier on both platforms after the PR plan")
 	}
 	if gate.Name != "${{ "+goFastTier+" && format('{0} (fast)', matrix.os) || format('{0} (fast tier not selected)', matrix.os) }}" ||
-		gate.If != "${{ always() && "+goFastTier+" && "+goValidationIf+" }}" ||
+		gate.If != "${{ "+goNotCancelled+" && "+goFastTier+" && "+goValidationIf+" }}" ||
 		!reflect.DeepEqual(gate.Needs, []string{"build-and-test", "build-and-test-windows", "affected-tests"}) ||
 		!reflect.DeepEqual(gate.Strategy.Matrix.OS, []string{"ubuntu-latest", "windows-latest"}) ||
 		gate.Strategy.FailFast == nil || *gate.Strategy.FailFast || !fastGateRequiresResults(gate.Steps) {
@@ -1782,7 +1785,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		return fmt.Errorf("metadata-only edits must attest the validated PR, head and base")
 	}
 	carry := workflow.Jobs["metadata-carry-forward"]
-	if carry.Name != goCarryName || carry.If != "${{ always() && "+goMetadataIf+" }}" ||
+	if carry.Name != goCarryName || carry.If != "${{ "+goNotCancelled+" && "+goMetadataIf+" }}" ||
 		!reflect.DeepEqual(carry.Needs, []string{"metadata-validation-wait"}) ||
 		!reflect.DeepEqual(carry.Permissions, metadataPermissions) ||
 		carry.Strategy.FailFast == nil || *carry.Strategy.FailFast ||
@@ -1821,7 +1824,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 		return err
 	}
 	merge := workflow.Jobs["linux-coverage-merge"]
-	if merge.If != "${{ always() && "+goFullSuiteIf+" }}" ||
+	if merge.If != "${{ "+goNotCancelled+" && "+goFullSuiteIf+" }}" ||
 		!reflect.DeepEqual(merge.Needs, []string{"linux-remaining-shards"}) {
 		return fmt.Errorf("coverage merger must inspect remaining shards even after failure")
 	}
@@ -1881,7 +1884,7 @@ func checkCanonicalGoWorkflow(source []byte) error {
 	}
 	gate := workflow.Jobs["linux-gate"]
 	if gate.Name != goRequiredName("ubuntu-latest", goFastTier+" && 'ubuntu-latest (full suite at merge-lane admission)' || 'ubuntu-latest'") ||
-		gate.If != "${{ always() && "+goFullSuiteIf+" }}" ||
+		gate.If != "${{ "+goNotCancelled+" && "+goFullSuiteIf+" }}" ||
 		!reflect.DeepEqual(gate.Needs, []string{
 			"build-and-test", "native-test-shards", "linux-remaining-shards", "linux-coverage-merge",
 		}) {
@@ -1939,13 +1942,13 @@ func TestCanonicalGoWorkflow(t *testing.T) {
 		{"    name: Linux build and support checks\n    if: " + goValidationIf, "    name: Linux build and support checks\n    if: github.event_name != 'pull_request'"},
 		{"  native-test-shards:\n    if: " + goValidationIf, "  native-test-shards:\n    if: github.event.action != 'edited'"},
 		{"needs: [build-and-test, native-test-shards, linux-remaining-shards, linux-coverage-merge]", "needs: [build-and-test]"},
-		{"if: ${{ always() && " + goFullSuiteIf + " }}", "if: ${{ always() && " + goValidationIf + " }}"},
+		{"if: ${{ " + goNotCancelled + " && " + goFullSuiteIf + " }}", "if: ${{ " + goNotCancelled + " && " + goValidationIf + " }}"},
 		{"  native-test-shards:\n    if: " + goFullSuiteIf, "  native-test-shards:\n    if: " + goValidationIf},
 		{"'ubuntu-latest (full suite at merge-lane admission)' || 'ubuntu-latest' }}", "'ubuntu-latest' || 'ubuntu-latest' }}"},
 		{"'windows-latest (full suite at merge-lane admission)' || 'windows-latest' }}", "'windows-latest' || 'windows-latest' }}"},
 		{"format('{0} (fast)', matrix.os) ||", "matrix.os ||"},
 		{"    needs: [build-and-test, build-and-test-windows, affected-tests]\n", "    needs: [build-and-test, build-and-test-windows]\n"},
-		{"if: ${{ always() && " + goFastTier + " && " + goValidationIf + " }}", "if: ${{ " + goFastTier + " && " + goValidationIf + " }}"},
+		{"if: ${{ " + goNotCancelled + " && " + goFastTier + " && " + goValidationIf + " }}", "if: ${{ " + goFastTier + " && " + goValidationIf + " }}"},
 		{"timeout-minutes: 10\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [ubuntu-latest, windows-latest]", "timeout-minutes: 10\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [ubuntu-latest]"},
 		{"timeout-minutes: 10\n    strategy:\n      fail-fast: false", "timeout-minutes: 10\n    strategy:\n      fail-fast: true"},
 		{"matrix.os == 'windows-latest' && needs.build-and-test-windows.result || needs.build-and-test.result", "needs.build-and-test.result"},
@@ -1959,8 +1962,8 @@ func TestCanonicalGoWorkflow(t *testing.T) {
 		{"tier: ${{ steps.attest.outputs.tier }}", "tier: fast"},
 		{"    name: " + goCarryName, "    name: ${{ matrix.check }}"},
 		{"&& format('{0} (fast)', matrix.check) ||", "&& matrix.check ||"},
-		{"if: ${{ always() && " + goMetadataIf + " }}", "if: ${{ " + goMetadataIf + " }}"},
-		{"if: ${{ always() && " + goMetadataIf + " }}", "if: ${{ always() && github.event.action == 'edited' }}"},
+		{"if: ${{ " + goNotCancelled + " && " + goMetadataIf + " }}", "if: ${{ " + goMetadataIf + " }}"},
+		{"if: ${{ " + goNotCancelled + " && " + goMetadataIf + " }}", "if: ${{ " + goNotCancelled + " && github.event.action == 'edited' }}"},
 		{"    if: " + goMetadataIf, "    if: github.event.action == 'edited'"},
 		{`verify "$REQUIRED_CHECK"`, `verify Lint`},
 		{`run: node .github/scripts/pr-metadata-carry-forward.cjs verify "$REQUIRED_CHECK"`, "run: true"},
