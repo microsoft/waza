@@ -372,7 +372,7 @@ in the installed repository; it cannot push, approve or merge.
 
 Dependabot opens one native Monday `waza-dependencies` multi-ecosystem rollup
 each week for root Go, `.adc-sdk` Go, site npm, web npm, and GitHub Actions.
-GitHub Actions retains a seven-day cooldown. Security updates remain separate
+GitHub Actions keeps a seven-day cooldown. Security updates remain separate
 from that weekly rollup. These PRs use the normal read-only CI token: there is no
 auto-merge, so failed bumps are repaired, independently reviewed, and merged
 only under branch protection. The `.github/scripts/dependabot_config_test.go`
