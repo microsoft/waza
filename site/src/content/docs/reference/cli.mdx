@@ -436,8 +436,8 @@ reports unstarted selections, and does not create placeholder cases. No
 finalized outcome means no new report and an explicit stale-file warning.
 Repeated/empty authored IDs get deterministic occurrence/suite suffixes and a
 warning; keep eval namespaces and task IDs unique for stable CI history. This
-identity migration is a one-time testcase-history reset, unreleased after
-v0.42.5 and planned for v0.42.6.
+identity migration is a one-time testcase-history reset introduced in
+v0.42.6.
 
 If session-log writing or closing fails, the command emits a stderr warning
 for each affected session log (one per model in multi-model runs), naming the

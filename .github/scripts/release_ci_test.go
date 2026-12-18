@@ -16,7 +16,6 @@ import (
 
 const releaseSourceCheck = "source_sha=\"$(git rev-parse HEAD)\"\ntest \"$source_sha\" = \"$GITHUB_SHA\"\n"
 const releaseDigestCheck = "recorded_digest=\"$(cat waza.sha256)\"\nactual_digest=\"$(sha256sum waza)\"\ntest \"$recorded_digest\" = \"$actual_digest\"\n"
-const releaseRecordedSourceCheck = "source_sha=\"$(cat source-sha.txt)\"\ntest \"$source_sha\" = \"$GITHUB_SHA\"\n"
 const releaseDashboardCheck = "GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check"
 
 type releaseStep struct {
@@ -941,198 +940,6 @@ func testReleaseDashboardBuildOrderMutation(t *testing.T, source []byte, jobName
 	})
 }
 
-func TestReleasePublishersRequireValidation(t *testing.T) {
-	for _, file := range []string{"squad-release.yml", "squad-insider-release.yml"} {
-		t.Run(file, func(t *testing.T) {
-			source := readReleaseWorkflow(t, file)
-			if err := validateBranchPublisher(source, file); err != nil {
-				t.Fatal(err)
-			}
-			testReleaseRunnerContracts(t, source, map[string]string{
-				"release-candidate": "ubuntu-latest", "release": "ubuntu-latest", "validation": "",
-			}, func(changed []byte) error { return validateBranchPublisher(changed, file) })
-			var workflow releaseWorkflow
-			if err := yaml.Unmarshal(source, &workflow); err != nil {
-				t.Fatal(err)
-			}
-			candidateName := "Detect exact stable tag"
-			if file == "squad-insider-release.yml" {
-				candidateName = "Detect exact insider tag"
-			}
-			testReleaseCandidateDetection(t, releaseSteps(workflow.Jobs["release-candidate"])[candidateName].Run, file)
-			testReleaseBinaryHandoff(t, "sha256sum waza > waza.sha256",
-				releaseSteps(workflow.Jobs["release"])["Require exact validated source and tested binary"].Run)
-			createName := "Create Release"
-			if file == "squad-insider-release.yml" {
-				createName = "Create Insider Pre-Release"
-			}
-			testBranchReleaseCreation(t, releaseSteps(workflow.Jobs["release"])[createName].Run, file)
-			testBranchVersionPropagation(t, workflow, candidateName, createName, file)
-			testReleaseVersionMutations(t, source, "release", createName,
-				func(changed []byte) error { return validateBranchPublisher(changed, file) })
-			for _, condition := range []string{"if: 'false'", "continue-on-error: true"} {
-				t.Run("detector-"+condition, func(t *testing.T) {
-					old := "      - name: " + candidateName + "\n"
-					changed := strings.Replace(string(source), old, old+"        "+condition+"\n", 1)
-					if changed == string(source) {
-						t.Fatal("mutation did not change production detector")
-					}
-					if err := validateBranchPublisher([]byte(changed), file); err == nil {
-						t.Fatal("unsafe detector mutation was admitted")
-					}
-				})
-			}
-			for _, mutation := range []struct{ name, old, new string }{
-				{"shallow-candidate-checkout", "          fetch-depth: 0", "          fetch-depth: 1"},
-				{"missing-candidate-history", "          fetch-depth: 0\n", ""},
-				{"disabled-candidate-tags", "          fetch-tags: true", "          fetch-tags: false"},
-				{"missing-candidate-tags", "          fetch-tags: true\n", ""},
-				{"wrong-candidate-ref", "          ref: ${{ github.sha }}", "          ref: main"},
-				{"unverified-candidate-source", `test "$source_sha" = "$GITHUB_SHA"`, ":"},
-				{"unchecked-candidate-source", `source_sha="$(git rev-parse HEAD)"`, `source_sha="$(git rev-parse HEAD)" || true`},
-				{"missing-detector-id", "        id: tag\n", ""},
-				{"wrong-detector-id", "        id: tag", "        id: other"},
-				{"unbound-publish-output", "publish: ${{ steps.tag.outputs.publish }}", "publish: ${{ steps.other.outputs.publish }}"},
-				{"missing-publish-output", "      publish: ${{ steps.tag.outputs.publish }}\n", ""},
-				{"unbound-tag-output", "tag: ${{ steps.tag.outputs.tag }}", "tag: ${{ steps.other.outputs.tag }}"},
-				{"missing-tag-output", "      tag: ${{ steps.tag.outputs.tag }}\n", ""},
-				{"untagged-validation", "if: needs.release-candidate.outputs.publish == 'true'", "if: always()"},
-				{"tolerated-candidate-job", "  release-candidate:\n", "  release-candidate:\n    continue-on-error: true\n"},
-				{"skipped-candidate-job", "  release-candidate:\n", "  release-candidate:\n    if: 'false'\n"},
-				{"tolerated-publication-job", "  release:\n", "  release:\n    continue-on-error: true\n"},
-				{"missing-validation-dependency", "needs: [release-candidate, validation]", "needs: [release-candidate]"},
-				{"cancellation-bypass", "&& !cancelled()", "&& always()"}, //nolint:misspell // GitHub expression.
-				{"unbound-validation-result", "${{ needs.validation.result }}", "success"},
-				{"ignored-validation-result", `test "$VALIDATION_RESULT" = success`, ":"},
-				{"unbound-validation-artifact-name", "${{ needs.validation.outputs.release_validation_artifact_name }}", "release-validation-wrong"},
-				{"unbound-validation-attempt", "${{ needs.validation.outputs.release_validation_run_attempt }}", "1"},
-				{"unchecked-validation-artifact-identity", `test "$VALIDATION_ARTIFACT_NAME" = "release-validation-$VALIDATION_SOURCE_SHA-$VALIDATION_RUN_ATTEMPT"`, ":"},
-				{"unchecked-validation-attempt", `''|*[!0-9]*) exit 1 ;;`, `''*) exit 1 ;;`},
-				{"stale-source", `test "$source_sha" = "$GITHUB_SHA"`, ":"},
-				{"missing-digest", `test "$recorded_digest" = "$actual_digest"`, ":"},
-				{"unchecked-binary-hash", `actual_digest="$(sha256sum waza)"`, `actual_digest="$(sha256sum waza)" || true`},
-				{"unchecked-sidecar-read", `recorded_digest="$(cat waza.sha256)"`, `recorded_digest="$(cat waza.sha256)" || true`},
-				{"unchecked-recorded-source", `source_sha="$(cat source-sha.txt)"`, `source_sha="$(cat source-sha.txt)" || true`},
-				{"unchecked-tag-lookup", `tag_output="$(git tag --points-at "$GITHUB_SHA" --list 'v*.*.*')"`, `mapfile -t candidates < <(git tag --points-at "$GITHUB_SHA" --list 'v*.*.*')`},
-				{"different-evidence", "name: ${{ needs.validation.outputs.release_validation_artifact_name }}", "name: release-validation-other"},
-				{"rebuild-before-publication", "run: |\n          if gh release view", "run: |\n          go build -o waza ./cmd/waza\n          if gh release view"},
-				{"included-generated-insider-tag", `if [[ "$tag" != *-insider ]]; then`, "if true; then"},
-				{"existing-release-success", "            exit 1\n          else\n", "            exit 0\n          else\n"},
-			} {
-				t.Run(mutation.name, func(t *testing.T) {
-					changed := strings.Replace(string(source), mutation.old, mutation.new, 1)
-					if changed == string(source) {
-						t.Fatal("mutation did not change production workflow")
-					}
-					var parsed releaseWorkflow
-					if err := yaml.Unmarshal([]byte(changed), &parsed); err != nil {
-						t.Fatalf("mutation must reach semantic validation: %v", err)
-					}
-					if err := validateBranchPublisher([]byte(changed), file); err == nil {
-						t.Fatal("unsafe branch publisher mutation was admitted")
-					}
-				})
-			}
-			if file == "squad-insider-release.yml" {
-				t.Run("existing-insider-tag-bypass", func(t *testing.T) {
-					changed := strings.Replace(string(source), `if [ "$tag_status" -ne 2 ] || [ -n "$remote_tag" ]; then`, "if false; then", 1)
-					if changed == string(source) {
-						t.Fatal("mutation did not change production workflow")
-					}
-					if err := validateBranchPublisher([]byte(changed), file); err == nil {
-						t.Fatal("unsafe existing insider tag mutation was admitted")
-					}
-				})
-				t.Run("missing-insider-target", func(t *testing.T) {
-					changed := strings.Replace(string(source), "              --target \"$GITHUB_SHA\" \\\n", "", 1)
-					if changed == string(source) {
-						t.Fatal("mutation did not change production workflow")
-					}
-					if err := validateBranchPublisher([]byte(changed), file); err == nil {
-						t.Fatal("unsafe branch publisher mutation was admitted")
-					}
-				})
-			}
-		})
-	}
-}
-
-func testBranchReleaseCreation(t *testing.T, run, file string) {
-	t.Helper()
-	for _, state := range []string{"missing", "complete", "partial", "stale-source", "wrong-tag-target"} {
-		t.Run("existing-release-"+state, func(t *testing.T) {
-			dir := t.TempDir()
-			gh := filepath.Join(dir, "gh")
-			writeReleaseFile(t, gh, []byte(`#!/bin/sh
-set -eu
-case "$1 $2" in
-  "release view") test "$RELEASE_STATE" != missing ;;
-  "release create") printf '%s\n' "$@" > "$CREATED_RELEASE" ;;
-  *) exit 99 ;;
-esac
-`))
-			if err := os.Chmod(gh, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			writeRejectingTagLookup(t, dir)
-			remoteState := "missing"
-			if file == "squad-release.yml" {
-				installReleaseTagCheck(t, dir)
-				remoteState = "matching"
-			}
-			created := filepath.Join(dir, "created-release")
-			script := strings.ReplaceAll(strings.ReplaceAll(run, "${{ github.repository }}", "microsoft/waza"), "${{ github.server_url }}", "https://github.com")
-			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", script)
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"RELEASE_STATE="+state, "REMOTE_TAG_STATE="+remoteState, "CREATED_RELEASE="+created, "VERSION=v1.2.3", "GITHUB_SHA=validated-source")
-			output, err := cmd.CombinedOutput()
-			if (err == nil) != (state == "missing") {
-				t.Fatalf("release state %s: error = %v\n%s", state, err, output)
-			}
-			args, readErr := os.ReadFile(created)
-			if state != "missing" {
-				if !os.IsNotExist(readErr) || !strings.Contains(string(output), "inspect its source and assets") {
-					t.Fatalf("existing release must fail without publication: %q, %v\n%s", args, readErr, output)
-				}
-				return
-			}
-			if readErr != nil || !strings.Contains(string(args), "./waza\n./waza.sha256\n./source-sha.txt\n") {
-				t.Fatalf("fresh release must publish all validated assets: %q, %v", args, readErr)
-			}
-			if file == "squad-insider-release.yml" && !strings.Contains(string(args), "--target\nvalidated-source\n") {
-				t.Fatalf("fresh insider tag must target the validated SHA: %q", args)
-			}
-		})
-	}
-	if file == "squad-insider-release.yml" {
-		for _, state := range []string{"matching", "wrong-source", "annotated", "lookup-error"} {
-			t.Run("tag-exists-release-missing-"+state, func(t *testing.T) {
-				dir := t.TempDir()
-				writeRejectingTagLookup(t, dir)
-				gh := filepath.Join(dir, "gh")
-				writeReleaseFile(t, gh, []byte("#!/bin/sh\nif [ \"$2\" = view ]; then exit 1; fi\nprintf '%s\\n' \"$@\" > \"$CREATED_RELEASE\"\n"))
-				if err := os.Chmod(gh, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				created := filepath.Join(dir, "created-release")
-				script := strings.ReplaceAll(strings.ReplaceAll(run, "${{ github.repository }}", "microsoft/waza"), "${{ github.server_url }}", "https://github.com")
-				cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", script)
-				cmd.Dir = dir
-				cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
-					"REMOTE_TAG_STATE="+state, "CREATED_RELEASE="+created, "VERSION=v1.2.3-insider", "GITHUB_SHA=validated-source")
-				output, err := cmd.CombinedOutput()
-				if err == nil || !strings.Contains(string(output), "tag exists or remote tag lookup failed") {
-					t.Fatalf("existing tag or lookup failure admitted: %v\n%s", err, output)
-				}
-				if _, err := os.Stat(created); !os.IsNotExist(err) {
-					t.Fatalf("release created despite existing tag or failed lookup: %v", err)
-				}
-			})
-		}
-	}
-}
-
 func testReleaseVersionMutations(t *testing.T, source []byte, jobName, stepName string, validate func([]byte) error) {
 	t.Helper()
 	for _, version := range []*string{nil, new(""), new("v9.9.9"), new("${{ needs.other.outputs.tag }}")} {
@@ -1200,209 +1007,6 @@ func testReleaseVersionMutations(t *testing.T, source []byte, jobName, stepName 
 			}
 			if err := validate(changed); err == nil {
 				t.Fatal("wrong publication VERSION binding admitted")
-			}
-		})
-	}
-}
-
-func testBranchVersionPropagation(t *testing.T, workflow releaseWorkflow, candidateName, createName, file string) {
-	t.Helper()
-	candidate := releaseSteps(workflow.Jobs["release-candidate"])[candidateName]
-	create := releaseSteps(workflow.Jobs["release"])[createName]
-	if create.Env["VERSION"] != "${{ needs.release-candidate.outputs.tag }}" {
-		t.Fatal("production release version must come from candidate tag")
-	}
-	for _, state := range []string{"v1.2.3", "v2.4.6", "untagged", "source-error", "wrong-source", "tag-lookup-error"} {
-		t.Run("candidate-to-release-"+state, func(t *testing.T) {
-			dir := t.TempDir()
-			var tags []string
-			if state != "untagged" {
-				tag := state
-				if !strings.HasPrefix(state, "v") {
-					tag = "v1.2.3"
-				}
-				tags = []string{tag, tag + "-insider"}
-			}
-			sha := initReleaseTestRepository(t, dir, tags)
-			run := candidate.Run
-			if state == "source-error" {
-				run = failingReleaseCommand("git", "rev-parse") + run
-			}
-			if state == "tag-lookup-error" {
-				run = failingReleaseCommand("git", "tag") + run
-			}
-			eventSHA := sha
-			if state == "wrong-source" {
-				eventSHA = strings.Repeat("0", len(sha))
-			}
-			outputPath := filepath.Join(dir, "candidate-output")
-			created := filepath.Join(dir, "created-release")
-			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", run)
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GITHUB_SHA="+eventSHA, "GITHUB_OUTPUT="+outputPath)
-			output, err := cmd.CombinedOutput()
-			valid := strings.HasPrefix(state, "v")
-			if (err == nil) != (valid || state == "untagged") {
-				t.Fatalf("candidate propagation %s: %v\n%s", state, err, output)
-			}
-			if !valid {
-				if state == "source-error" || state == "tag-lookup-error" {
-					assertReleaseFailureObserved(t, dir)
-				}
-				if state == "untagged" {
-					got, err := os.ReadFile(outputPath)
-					if err != nil || string(got) != "publish=false\n" {
-						t.Fatalf("untagged candidate output: %q, %v", got, err)
-					}
-				} else if _, err := os.Stat(outputPath); !os.IsNotExist(err) {
-					t.Fatalf("failed candidate emitted publication outputs: %v", err)
-				}
-				if _, err := os.Stat(created); !os.IsNotExist(err) {
-					t.Fatalf("non-admitted candidate created release: %v", err)
-				}
-				return
-			}
-			wire, err := os.ReadFile(outputPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tag := state
-			if file == "squad-insider-release.yml" {
-				tag += "-insider"
-			}
-			if string(wire) != "publish=true\ntag="+tag+"\n" {
-				t.Fatalf("candidate tag propagation: %q", wire)
-			}
-			version := strings.TrimSuffix(strings.TrimPrefix(string(wire), "publish=true\ntag="), "\n")
-			gh := filepath.Join(dir, "gh")
-			writeReleaseFile(t, gh, []byte("#!/bin/sh\nif [ \"$2\" = view ]; then exit 1; fi\nprintf '%s\\n' \"$@\" > \"$CREATED_RELEASE\"\n"))
-			if err := os.Chmod(gh, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			writeRejectingTagLookup(t, dir)
-			remoteState := "missing"
-			if file == "squad-release.yml" {
-				installReleaseTagCheck(t, dir)
-				remoteState = "matching"
-			}
-			run = strings.ReplaceAll(strings.ReplaceAll(create.Run, "${{ github.repository }}", "microsoft/waza"), "${{ github.server_url }}", "https://github.com")
-			cmd = exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", run)
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"CREATED_RELEASE="+created, "REMOTE_TAG_STATE="+remoteState, "VERSION="+version, "GITHUB_SHA="+sha)
-			if output, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("publish detected version: %v\n%s", err, output)
-			}
-			args, err := os.ReadFile(created)
-			if err != nil || !strings.HasPrefix(string(args), "release\ncreate\n"+tag+"\n") {
-				t.Fatalf("published tag differs from production detector: %q, %v", args, err)
-			}
-			if file == "squad-insider-release.yml" && !strings.Contains(string(args), "--target\n"+sha+"\n") {
-				t.Fatalf("detected insider tag lost source binding: %q", args)
-			}
-		})
-	}
-}
-
-func writeRejectingTagLookup(t *testing.T, dir string) {
-	t.Helper()
-	path := filepath.Join(dir, "git")
-	writeReleaseFile(t, path, []byte(`#!/bin/sh
-set -eu
-test "$1" = ls-remote
-test "$2" = --exit-code
-test "$3" = origin || test "$3" = https://github.com/microsoft/waza.git
-test "$4" = "refs/tags/$VERSION"
-test "$5" = "refs/tags/$VERSION^{}"
-case "$REMOTE_TAG_STATE" in
-  missing) exit 2 ;;
-  matching) printf '%s\trefs/tags/%s\n' "$GITHUB_SHA" "$VERSION" ;;
-  wrong-source) printf 'other-source\trefs/tags/%s\n' "$VERSION" ;;
-  annotated) printf 'tag-object\trefs/tags/%s\nother-source\trefs/tags/%s^{}\n' "$VERSION" "$VERSION" ;;
-  lookup-error) exit 73 ;;
-  *) exit 99 ;;
-esac
-`))
-	if err := os.Chmod(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func testReleaseCandidateDetection(t *testing.T, run, file string) {
-	t.Helper()
-	for _, tc := range []struct {
-		name        string
-		tags        []string
-		lookupError bool
-		wrongSource bool
-		sourceError bool
-		wantSuccess bool
-		wantOutput  string
-	}{
-		{name: "untagged", wantSuccess: true, wantOutput: "publish=false\n"},
-		{name: "base-tag", tags: []string{"v1.2.3"}, wantSuccess: true, wantOutput: "publish=true\ntag=v1.2.3\n"},
-		{name: "base-and-insider-tags", tags: []string{"v1.2.3", "v1.2.3-insider"}, wantSuccess: true, wantOutput: "publish=true\ntag=v1.2.3\n"},
-		{name: "multiple-base-tags", tags: []string{"v1.2.3", "v1.2.4"}, wantSuccess: false},
-		{name: "failed-tag-lookup", lookupError: true, wantSuccess: false},
-		{name: "wrong-checkout-source", tags: []string{"v1.2.3"}, wrongSource: true, wantSuccess: false},
-		{name: "matching-source-lookup-error", tags: []string{"v1.2.3"}, sourceError: true, wantSuccess: false},
-	} {
-		t.Run("candidate-"+tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			sha := initReleaseTestRepository(t, dir, tc.tags)
-			if tc.wrongSource {
-				sha = strings.Repeat("0", len(sha))
-			}
-			outputPath := filepath.Join(dir, "github-output")
-			script := run
-			if tc.sourceError {
-				script = failingReleaseCommand("git", "rev-parse") + script
-			}
-			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", script)
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GITHUB_SHA="+sha, "GITHUB_OUTPUT="+outputPath)
-			if tc.lookupError {
-				realGit, err := exec.LookPath("git")
-				if err != nil {
-					t.Fatal(err)
-				}
-				wrapper := filepath.Join(dir, "git")
-				writeReleaseFile(t, wrapper, []byte("#!/bin/sh\nset -eu\nif [ \"$1\" = rev-parse ]; then exec \"$REAL_GIT\" \"$@\"; fi\ntest \"$1\" = tag\nprintf 'tag lookup failed\\n' >&2\nexit 73\n"))
-				if err := os.Chmod(wrapper, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				cmd.Env = append(cmd.Env, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "REAL_GIT="+realGit)
-			}
-			output, err := cmd.CombinedOutput()
-			if (err == nil) != tc.wantSuccess {
-				t.Fatalf("%s candidate error = %v\n%s", file, err, output)
-			}
-			if !tc.wantSuccess {
-				if tc.lookupError {
-					if !strings.Contains(string(output), "tag lookup failed") {
-						t.Fatal("failed lookup control did not execute")
-					}
-				}
-				if tc.sourceError {
-					assertReleaseFailureObserved(t, dir)
-				}
-				if tc.lookupError || tc.wrongSource || tc.sourceError {
-					if _, err := os.Stat(outputPath); !os.IsNotExist(err) {
-						t.Fatalf("failed candidate admission emitted outputs: %v", err)
-					}
-				}
-				return
-			}
-			got, err := os.ReadFile(outputPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := tc.wantOutput
-			if file == "squad-insider-release.yml" {
-				want = strings.Replace(want, "tag=v1.2.3\n", "tag=v1.2.3-insider\n", 1)
-			}
-			if string(got) != want {
-				t.Fatalf("candidate output = %q; want %q", got, want)
 			}
 		})
 	}
@@ -1791,7 +1395,7 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 	if err := validateReleaseDashboard(extension); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateExtensionTail(releaseSteps(extension)); err != nil {
+	if err := validateExtensionTail(extension); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateRegistrySync(workflow); err != nil {
@@ -2008,7 +1612,7 @@ func readNormalizedReleaseWorkflow(t *testing.T, path string) []byte {
 }
 
 func TestReleaseWorkflowLineEndings(t *testing.T) {
-	for _, file := range []string{"release-validation.yml", "release.yml", "squad-release.yml", "squad-insider-release.yml"} {
+	for _, file := range []string{"release-validation.yml", "release.yml"} {
 		t.Run(file, func(t *testing.T) {
 			source := readReleaseWorkflow(t, file)
 			for _, ending := range []string{"\n", "\r\n"} {
@@ -2023,15 +1627,11 @@ func TestReleaseWorkflowLineEndings(t *testing.T) {
 					if string(normalized) != string(source) {
 						t.Fatal("workflow reader changed more than line endings")
 					}
-					mutated := strings.Replace(string(normalized), "if: needs.release-candidate.outputs.publish == 'true'", "if: always()", 1)
-					validate := func(input []byte) error { return validateBranchPublisher(input, file) }
-					switch file {
-					case "release-validation.yml":
+					validate := validateTagRelease
+					mutated := strings.Replace(string(normalized), "  qualification:\n", "  qualification:\n    if: always()\n", 1)
+					if file == "release-validation.yml" {
 						validate = validateReleaseValidation
 						mutated = strings.Replace(string(normalized), "  windows-test:\n", "  windows-test:\n    if: 'false'\n", 1)
-					case "release.yml":
-						validate = validateTagRelease
-						mutated = strings.Replace(string(normalized), "  qualification:\n", "  qualification:\n    if: always()\n", 1)
 					}
 					if err := validate(normalized); err != nil {
 						t.Fatalf("valid normalized workflow: %v", err)
@@ -2355,118 +1955,6 @@ func validateReleaseWindowsDashboardSteps(steps map[string]releaseStep) error {
 	return nil
 }
 
-func validateBranchPublisher(source []byte, file string) error {
-	var workflow releaseWorkflow
-	if err := yaml.Unmarshal(source, &workflow); err != nil {
-		return err
-	}
-	if err := validateReleaseRunners(workflow, map[string]string{
-		"release-candidate": "ubuntu-latest", "release": "ubuntu-latest", "validation": "",
-	}); err != nil {
-		return err
-	}
-	candidate := workflow.Jobs["release-candidate"]
-	validation := workflow.Jobs["validation"]
-	publish := workflow.Jobs["release"]
-	if workflow.Permissions["contents"] != "write" || candidate.TimeoutMinutes != 5 || publish.TimeoutMinutes != 15 ||
-		candidate.If != "" || candidate.ContinueOnError || publish.ContinueOnError {
-		return fmt.Errorf("publisher permissions and bounded deadlines must be preserved")
-	}
-	if validation.Uses != "./.github/workflows/release-validation.yml" ||
-		!reflect.DeepEqual(validation.Needs, []string{"release-candidate"}) ||
-		validation.If != "needs.release-candidate.outputs.publish == 'true'" ||
-		validation.Permissions["contents"] != "read" {
-		return fmt.Errorf("tagged branch publication must invoke the canonical validation workflow")
-	}
-	if !reflect.DeepEqual(publish.Needs, []string{"release-candidate", "validation"}) ||
-		publish.If != "needs.release-candidate.outputs.publish == 'true' && !cancelled()" { //nolint:misspell // GitHub expression.
-		return fmt.Errorf("publication must require a tag, validation and non-canceled run")
-	}
-	candidateSteps := releaseSteps(candidate)
-	checkout := candidateSteps["Checkout Repository"]
-	if !strings.HasPrefix(checkout.Uses, "actions/checkout@") ||
-		checkout.With["ref"] != "${{ github.sha }}" ||
-		checkout.With["fetch-depth"] != "0" || checkout.With["fetch-tags"] != "true" {
-		return fmt.Errorf("candidate checkout must bind exact source and fetch complete tag history")
-	}
-	if !reflect.DeepEqual(candidate.Outputs, map[string]string{
-		"publish": "${{ steps.tag.outputs.publish }}",
-		"tag":     "${{ steps.tag.outputs.tag }}",
-	}) {
-		return fmt.Errorf("candidate outputs must bind the production detector")
-	}
-	tagStep := candidateSteps["Detect exact stable tag"]
-	createName := "Create Release"
-	if file == "squad-insider-release.yml" {
-		tagStep = candidateSteps["Detect exact insider tag"]
-		createName = "Create Insider Pre-Release"
-	}
-	if tagStep.ID != "tag" || !strings.HasPrefix(tagStep.Run, releaseSourceCheck) ||
-		!strings.Contains(tagStep.Run, `tag_output="$(git tag --points-at "$GITHUB_SHA" --list 'v*.*.*')"`) ||
-		!strings.Contains(tagStep.Run, `if [[ "$tag" != *-insider ]]; then`) ||
-		!strings.Contains(tagStep.Run, `echo "publish=false" >> "$GITHUB_OUTPUT"`) ||
-		!strings.Contains(tagStep.Run, `if [ "${#tags[@]}" -gt 1 ]`) {
-		return fmt.Errorf("candidate detection must fail closed and skip untagged branch pushes")
-	}
-	if err := orderedReleaseSteps(candidate, []string{"Checkout Repository", tagStep.Name}); err != nil {
-		return err
-	}
-	publicationOrder := []string{"Require successful complete validation",
-		"Download complete validation evidence", "Require exact validated source and tested binary", createName}
-	if file == "squad-release.yml" {
-		publicationOrder = slices.Insert(publicationOrder, 1, "Checkout validated publisher source")
-		publisherCheckout := releaseSteps(publish)["Checkout validated publisher source"]
-		if !strings.HasPrefix(publisherCheckout.Uses, "actions/checkout@") ||
-			publisherCheckout.With["ref"] != "${{ github.sha }}" || publisherCheckout.With["fetch-depth"] != "0" {
-			return fmt.Errorf("stable publisher must checkout exact-source tag admission before downloading tested evidence")
-		}
-	}
-	if err := orderedReleaseSteps(publish, publicationOrder); err != nil {
-		return err
-	}
-	steps := releaseSteps(publish)
-	if steps[createName].Env["VERSION"] != "${{ needs.release-candidate.outputs.tag }}" {
-		return fmt.Errorf("publication version must bind the detected candidate tag")
-	}
-	gate := steps["Require successful complete validation"]
-	if gate.Env["VALIDATION_RESULT"] != "${{ needs.validation.result }}" ||
-		gate.Env["VALIDATION_ARTIFACT_NAME"] != "${{ needs.validation.outputs.release_validation_artifact_name }}" ||
-		gate.Env["VALIDATION_RUN_ATTEMPT"] != "${{ needs.validation.outputs.release_validation_run_attempt }}" ||
-		gate.Env["VALIDATION_SOURCE_SHA"] != "${{ github.sha }}" ||
-		gate.Run != "test \"$VALIDATION_RESULT\" = success\ncase \"$VALIDATION_RUN_ATTEMPT\" in\n  ''|*[!0-9]*) exit 1 ;;\nesac\ntest \"$VALIDATION_ARTIFACT_NAME\" = \"release-validation-$VALIDATION_SOURCE_SHA-$VALIDATION_RUN_ATTEMPT\"\n" {
-		return fmt.Errorf("publisher must reject missing, failed, canceled or skipped validation")
-	}
-	download := steps["Download complete validation evidence"]
-	if download.With["name"] != "${{ needs.validation.outputs.release_validation_artifact_name }}" || download.With["path"] != "." ||
-		steps["Require exact validated source and tested binary"].Run != releaseRecordedSourceCheck+releaseDigestCheck+"chmod +x waza\n./waza --version\n" {
-		return fmt.Errorf("publisher must consume complete exact-source tested evidence")
-	}
-	if !strings.Contains(steps[createName].Run, "./waza ./waza.sha256 ./source-sha.txt") {
-		return fmt.Errorf("publisher must publish source and digest evidence with the tested binary")
-	}
-	if file == "squad-release.yml" &&
-		(!strings.Contains(steps[createName].Run, "bash .github/scripts/release_tag_check.sh \"$VERSION\"\n  gh release create") ||
-			!strings.Contains(steps[createName].Run, `--verify-tag --target "$GITHUB_SHA"`)) {
-		return fmt.Errorf("stable publication must verify the current remote candidate and forbid missing-tag creation")
-	}
-	if !strings.Contains(steps[createName].Run, "before retrying publication.\" >&2\n  exit 1\nelse\n") {
-		return fmt.Errorf("publisher must reject unverified existing releases instead of succeeding")
-	}
-	for _, step := range publish.Steps {
-		if strings.Contains(step.Run, "go build") {
-			return fmt.Errorf("publisher must not rebuild its validated binary")
-		}
-	}
-	if file == "squad-insider-release.yml" &&
-		(!strings.Contains(steps[createName].Run, `--target "$GITHUB_SHA"`) ||
-			!strings.Contains(steps[createName].Run, `remote_tag="$(git ls-remote --exit-code`) ||
-			!strings.Contains(steps[createName].Run, `if [ "$tag_status" -ne 2 ] || [ -n "$remote_tag" ]; then`) ||
-			!strings.Contains(steps[createName].Run, "\"refs/tags/$VERSION\" \"refs/tags/$VERSION^{}\")\" || tag_status=$?")) {
-		return fmt.Errorf("insider release tag must target the validated source")
-	}
-	return nil
-}
-
 func validateReleaseDashboard(job releaseJob) error {
 	steps := releaseSteps(job)
 	if _, consumer := steps["Install exact-source dashboard"]; consumer {
@@ -2619,7 +2107,7 @@ bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qua
 	if err := validateReleaseDashboard(extension); err != nil {
 		return err
 	}
-	if err := validateExtensionTail(extensionSteps); err != nil {
+	if err := validateExtensionTail(extension); err != nil {
 		return err
 	}
 	if err := validateRegistrySync(workflow); err != nil {
@@ -2749,7 +2237,7 @@ func validateTagRelease(source []byte) error {
 		!strings.Contains(buildSteps["Build Binary"].Run, `bash .github/scripts/release_binary_check.sh "${BINARY_NAME}"`) {
 		return fmt.Errorf("all published binaries must retain clean exact-source build metadata admission")
 	}
-	if err := validateExtensionTail(extensionSteps); err != nil {
+	if err := validateExtensionTail(extension); err != nil {
 		return err
 	}
 	if !strings.HasPrefix(buildSteps["Build Binary"].Run, "VERSION=\"${{ needs.setup-version.outputs.version }}\"\n") ||

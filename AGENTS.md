@@ -349,6 +349,14 @@ tests), which cannot satisfy the required contexts on its own.
 names that cannot satisfy their required contexts. On PRs, a head labeled
 `ci:full-suite` runs the full sharded suite and reports those required names.
 
+The [independent review check pilot](docs/CI-CD-GUIDE.md#independent-review-check-pilot-planned)
+is not active until its App checks are verified on both the PR test-merge
+commit and the synthetic queue head. Keep native human ownership of
+CI-privileged paths. The pilot requires changing the App to checks-only
+write access; it must not approve, push or merge, and no reviewer receives
+its key. Do not drop the general approval and last-push requirements before
+the coordinator verifies the rollout.
+
 When changing sharding or release wiring, preserve exhaustive, exactly-once
 selection, same-run receipts and source restoration, atomic coverage, rejecting
 runtime checks, native Windows execution, and failure on missing, skipped or
@@ -522,6 +530,9 @@ CLI tests additionally allocate their temporary storage outside project ancestry
 even when `TMPDIR` points into a checkout. Their `TestMain` fails closed if the
 canonical fixture path inherits `skills/`, `.waza.yaml`, or `.git`. Tests that
 exercise default discovery must also change into their fixture directory.
+Remove any fixture allocated with `os.MkdirTemp` through
+`internal/testutil/fixturedir.RemoveAll`, which keeps `t.TempDir`'s tolerance
+for transient external Windows holders (enforced by a review rule).
 `ENABLE_COPILOT_TESTS=false` only disables explicitly gated integration tests;
 it does not disable the production SDK execution path. Deterministic CLI gates
 must also use an absolute, verified `COPILOT_CLI_PATH` that rejects runtime launch.

@@ -5,13 +5,153 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
 
-func validateExtensionTail(steps map[string]releaseStep) error {
+const extensionsKitVersionEnv = "AZD_EXTENSIONS_KIT_VERSION"
+
+var extensionsKitVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+func validateExtensionsKitPin(job releaseJob, steps map[string]releaseStep) error {
+	const install = "Install azd Extensions Developer Kit"
+	const verify = "Verify selected Extensions Kit contract"
+	if err := orderedReleaseSteps(job, []string{install, verify, "Sync Version Files"}); err != nil {
+		return err
+	}
+	if !extensionsKitVersionPattern.MatchString(job.Env[extensionsKitVersionEnv]) {
+		return fmt.Errorf("Extensions Kit must have an exact job-level version pin")
+	}
+	for _, name := range []string{install, verify} {
+		if _, override := steps[name].Env[extensionsKitVersionEnv]; override {
+			return fmt.Errorf("%s must not override the job-level Extensions Kit version pin", name)
+		}
+	}
+	if steps[install].Run != `azd extension install microsoft.azd.extensions --source azd --version "$AZD_EXTENSIONS_KIT_VERSION"` {
+		return fmt.Errorf("Extensions Kit install must use the job-level version pin")
+	}
+	return nil
+}
+
+func TestCLIReleaseHasOnePublisher(t *testing.T) {
+	var trigger struct {
+		On map[string]map[string][]string `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &trigger); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(trigger.On, map[string]map[string][]string{
+		"push": {"tags": {"v*.*.*"}},
+	}) {
+		t.Fatalf("Release must run only on version tag pushes, got %v", trigger.On)
+	}
+
+	workflows := filepath.Join("..", "workflows")
+	entries, err := os.ReadDir(workflows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		switch filepath.Ext(name) {
+		case ".yml", ".yaml":
+			if name != "release.yml" && publishesGitHubRelease(readReleaseWorkflow(t, name)) {
+				t.Errorf("%s writes GitHub releases outside release.yml", name)
+			}
+		}
+	}
+}
+
+// shellWordPart matches one quoted span or unquoted character of a shell word, so
+// quoted values such as "${{ github.repository }}" stay a single token.
+const shellWordPart = `(?:"[^"\n]*"|'[^'\n]*'|[^\s"'])`
+
+// ghFlags matches flags with optional separate values, as in --repo "o/r" or -R=o/r.
+const ghFlags = `(?:[ \t]+-` + shellWordPart + `+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|[^\s"'-])` + shellWordPart + `*)?)*`
+
+// ghCommand matches gh, quoted or with .exe, followed by global flags.
+const ghCommand = `\bgh(?:\.exe)?["']?` + ghFlags + `[ \t]+`
+
+// apiWrite matches an explicit write method or a body flag, which makes gh api default to POST.
+// Short options may carry attached values, as in -XDELETE or -ftag_name=v1.
+const apiWrite = `(?:(?:--method[= \t]+|-X[= \t]*)["']?(?i:POST|PATCH|DELETE)\b|-[fF]|(?:--field|--raw-field|--input)[= \t])`
+
+var releasePublishCommand = regexp.MustCompile(
+	ghCommand + `release` + ghFlags + `[ \t]+(create|new|upload|edit|delete|delete-asset)\b|` +
+		`(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?(softprops/action-gh-release|ncipollo/release-action|actions/(create-release|upload-release-asset))@|` +
+		ghCommand + `api\b[^\n]*(/releases[^\n]*[ \t]` + apiWrite + `|[ \t]` + apiWrite + `[^\n]*/releases)|` +
+		`\b(?:repos|releases)\.(createRelease|uploadReleaseAsset|updateRelease|deleteRelease|deleteReleaseAsset)\(`)
+
+func publishesGitHubRelease(source []byte) bool {
+	return releasePublishCommand.MatchString(strings.ReplaceAll(string(source), "\\\n", " "))
+}
+
+func TestReleasePublisherGuardDetectsWrites(t *testing.T) {
+	for _, tt := range []struct {
+		run   string
+		write bool
+	}{
+		{`gh release create "$VERSION" ./waza ./waza.sha256 ./source-sha.txt`, true},
+		{`gh release upload "$TAG" artifacts/*`, true},
+		{`"gh" release create "$VERSION" ./waza`, true},
+		{`'gh' release create "$VERSION" ./waza`, true},
+		{`gh release new "$VERSION" ./waza`, true},
+		{`gh release edit "$TAG" --latest`, true},
+		{`gh release edit "$TAG" --notes-file notes.md`, true},
+		{`gh release delete "$TAG" --yes`, true},
+		{`gh release delete-asset "$TAG" waza`, true},
+		{`gh --repo owner/name release create "$TAG"`, true},
+		{`gh release --repo owner/name edit "$TAG" --latest`, true},
+		{`gh.exe release create "$TAG"`, true},
+		{`gh api -X DELETE repos/owner/name/releases/10`, true},
+		{`github.rest.repos.deleteRelease({release_id: id})`, true},
+		{`"gh" api -X DELETE repos/owner/name/releases/10`, true},
+		{`gh.exe api --method PATCH repos/owner/name/releases/10`, true},
+		{`gh api repos/owner/name/releases -f tag_name=v1.2.3`, true},
+		{`gh api repos/owner/name/releases --input release.json`, true},
+		{`gh api repos/owner/name/releases --jq '.[].tag_name'`, false},
+		{`gh --repo "${{ github.repository }}" release create "$TAG"`, true},
+		{`gh --repo="${{ github.repository }}" release create "$TAG"`, true},
+		{`gh release --repo "${{ github.repository }}" edit "$TAG" --latest`, true},
+		{`gh release --repo '${{ github.repository }}' delete "$TAG" --yes`, true},
+		{`gh release --repo "${{ github.repository }}" view "$TAG"`, false},
+		{`gh release view "$TAG" --repo "${{ github.repository }}" --json assets`, false},
+		{`gh api repos/owner/name/releases -ftag_name=v1.2.3`, true},
+		{`gh api -Ftag_name=v1.2.3 repos/owner/name/releases`, true},
+		{`gh api -XDELETE repos/owner/name/releases/10`, true},
+		{`gh api -X "PATCH" repos/owner/name/releases/10`, true},
+		{`gh --repo "${{ github.repository }}" api -XPOST repos/owner/name/releases`, true},
+		{`gh api -XGET repos/owner/name/releases`, false},
+		{`gh release --repo owner/name view "$TAG"`, false},
+		{`gh release download "$TAG" --repo owner/name --dir out`, false},
+		{`gh release deleted`, false},
+		{`"gh" release view "$TAG"`, false},
+		{`gh release list --limit 5`, false},
+		{`gh release newest`, false},
+		{`gh release editor`, false},
+		{"gh api -X POST \\\n  repos/owner/name/releases", true},
+		{`gh api "repos/owner/name/releases/10" --method PATCH`, true},
+		{`github.rest.repos.uploadReleaseAsset({release_id: id})`, true},
+		{`  uses: softprops/action-gh-release@version`, true},
+		{`- uses: softprops/action-gh-release@version`, true},
+		{`gh api "repos/owner/name/releases/tags/v1.2.3"`, false},
+		{`gh release view "$TAG" --json assets`, false},
+	} {
+		if got := publishesGitHubRelease([]byte(tt.run)); got != tt.write {
+			t.Errorf("%q: detected release write = %t, want %t", tt.run, got, tt.write)
+		}
+	}
+}
+
+func validateExtensionTail(job releaseJob) error {
+	steps := releaseSteps(job)
+	if err := validateExtensionsKitPin(job, steps); err != nil {
+		return err
+	}
 	if steps["Sync Version Files"].Shell != "bash" {
 		return fmt.Errorf("manifest admission must use explicit Bash pipefail semantics")
 	}
@@ -19,7 +159,7 @@ func validateExtensionTail(steps map[string]releaseStep) error {
 		"Verify selected Extensions Kit contract": {
 			`kit_info="$(azd x version)" || {`,
 			`kit_version="$(printf '%s\n' "$kit_info" | sed -n 's/^Version: //p')"`,
-			`if [ "$kit_version" != "0.14.0" ]; then`,
+			"\n" + `if [ "$kit_version" != "$AZD_EXTENSIONS_KIT_VERSION" ]; then` + "\n",
 		},
 		"Sync Version Files": {
 			`file_version="$(cat version.txt)"`,
@@ -134,19 +274,6 @@ func publicationGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(output))
 }
 
-func installReleaseTagCheck(t *testing.T, dir string) {
-	t.Helper()
-	content, err := os.ReadFile("release_tag_check.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, ".github", "scripts", "release_tag_check.sh")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeReleaseFile(t, path, content)
-}
-
 func publicationRepository(t *testing.T) (dir, remote, source, other string) {
 	t.Helper()
 	dir, remote = t.TempDir(), t.TempDir()
@@ -211,70 +338,6 @@ git() {
 			}
 			if after := publicationGit(t, dir, "ls-remote", "origin", "refs/tags/v1.2.3", "refs/tags/v1.2.3^{}"); before != after {
 				t.Fatal("remote tag admission changed existing/absent tag")
-			}
-		})
-	}
-}
-
-func TestReleaseStableCandidateTagAdmission(t *testing.T) {
-	var workflow releaseWorkflow
-	if err := yaml.Unmarshal(readReleaseWorkflow(t, "squad-release.yml"), &workflow); err != nil {
-		t.Fatal(err)
-	}
-	script := strings.ReplaceAll(releaseSteps(workflow.Jobs["release"])["Create Release"].Run, "${{ github.repository }}", "microsoft/waza")
-	for _, state := range []string{"unchanged", "annotated", "moved", "removed", "lookup-output-error"} {
-		t.Run(state, func(t *testing.T) {
-			dir, remote, source, other := publicationRepository(t)
-			publicationGit(t, dir, "tag", "v1.2.3", source)
-			publicationGit(t, dir, "push", "-q", "origin", "refs/tags/v1.2.3")
-			if got := publicationGit(t, dir, "--git-dir="+remote, "rev-parse", "refs/tags/v1.2.3"); got != source {
-				t.Fatal("remote candidate must initially identify the validated source")
-			}
-			switch state {
-			case "annotated":
-				publicationGit(t, dir, "tag", "-a", "-m", "candidate", "annotated-candidate", source)
-				publicationGit(t, dir, "push", "-q", "origin", "refs/tags/annotated-candidate")
-				tagObject := publicationGit(t, dir, "rev-parse", "annotated-candidate")
-				publicationGit(t, dir, "--git-dir="+remote, "update-ref", "refs/tags/v1.2.3", tagObject, source)
-			case "moved":
-				publicationGit(t, dir, "--git-dir="+remote, "update-ref", "refs/tags/v1.2.3", other, source)
-			case "removed":
-				publicationGit(t, dir, "--git-dir="+remote, "update-ref", "-d", "refs/tags/v1.2.3", source)
-			}
-			if got := publicationGit(t, dir, "rev-parse", "v1.2.3"); got != source {
-				t.Fatal("local candidate must remain at validated source despite remote mutation")
-			}
-			before := publicationGit(t, dir, "ls-remote", "origin", "refs/tags/v1.2.3", "refs/tags/v1.2.3^{}")
-			installReleaseTagCheck(t, dir)
-			wrappers := `
-gh() {
-  if [ "$2" = view ]; then return 1; fi
-  test "$1" = release
-  test "$2" = create
-  printf '%s\n' "$@" > published-arguments
-}
-git() {
-  command git "$@" || return
-  if [ "$1" = ls-remote ] && [ "$STATE" = lookup-output-error ]; then return 73; fi
-}
-export -f git
-`
-			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", wrappers+script)
-			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=v1.2.3", "GITHUB_SHA="+source, "STATE="+state)
-			output, err := cmd.CombinedOutput()
-			valid := state == "unchanged" || state == "annotated"
-			if (err == nil) != valid {
-				t.Fatalf("actual stable candidate admission %s: %v\n%s", state, err, output)
-			}
-			args, readErr := os.ReadFile(filepath.Join(dir, "published-arguments"))
-			if valid && readErr != nil || !valid && !os.IsNotExist(readErr) {
-				t.Fatalf("stable publication did not honor mutated remote tag: %q, %v", args, readErr)
-			}
-			if valid && !strings.Contains(string(args), "--verify-tag\n--target\n"+source+"\n") {
-				t.Fatalf("stable publication must consume existing exact-source tag: %q", args)
-			}
-			if after := publicationGit(t, dir, "ls-remote", "origin", "refs/tags/v1.2.3", "refs/tags/v1.2.3^{}"); before != after {
-				t.Fatal("admission changed the moved/removed/valid remote tag")
 			}
 		})
 	}
@@ -450,7 +513,8 @@ func TestReleaseExtensionPublicationBoundary(t *testing.T) {
 	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &workflow); err != nil {
 		t.Fatal(err)
 	}
-	steps := releaseSteps(workflow.Jobs["release-extension"])
+	job := workflow.Jobs["release-extension"]
+	steps := releaseSteps(job)
 	names := []string{"Verify selected Extensions Kit contract", "Create exact extension tag exclusively", "Release Extension",
 		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance"}
 	var script strings.Builder
@@ -503,7 +567,7 @@ azd() {
   test "$1" = x
   case "$2" in
     version)
-      if [ "$STATE" = kit-unknown ]; then printf 'Version: unknown\n'; else printf 'Version: 0.14.0\nCommit: recorded\nBuild Date: recorded\n'; fi
+      if [ "$STATE" = kit-unknown ]; then printf 'Version: unknown\n'; else printf 'Version: %s\nCommit: recorded\nBuild Date: recorded\n' "$AZD_EXTENSIONS_KIT_VERSION"; fi
       if [ "$STATE" = kit-output-error ]; then return 73; fi
       ;;
     release)
@@ -522,7 +586,7 @@ azd() {
 `
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", wrappers+script.String())
 			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+source,
-				"REMOTE="+remote, "OTHER="+other, "STATE="+state)
+				"REMOTE="+remote, "OTHER="+other, "STATE="+state, extensionsKitVersionEnv+"="+job.Env[extensionsKitVersionEnv])
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != (state == "valid") {
 				t.Fatalf("actual publication tail %s: %v\n%s", state, err, output)

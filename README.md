@@ -1165,8 +1165,7 @@ use the eval name; legacy outcomes without either use `waza`. Duplicate/empty
 task IDs and duplicate eval/skill/model suites receive deterministic
 `;occurrence=N` / `;suite=N` suffixes and an actionable warning. Keep authored
 IDs unique because filtering or reordering cannot promise identical fallback
-history. This identity migration, unreleased after v0.42.5 and planned for
-v0.42.6, intentionally resets CI baselines
+history. This identity migration, introduced in v0.42.6, intentionally resets CI baselines
 once, including scenario classname history.
 
 Use `waza new` to scaffold skills and evaluations; there is no `waza generate`

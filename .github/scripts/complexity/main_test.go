@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/microsoft/waza/internal/lintbaseline"
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 )
 
 func TestProductionComplexityMutations(t *testing.T) {
@@ -22,7 +23,7 @@ func TestProductionComplexityMutations(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(root); err != nil {
+		if err := fixturedir.RemoveAll(root); err != nil {
 			t.Errorf("remove owned command fixture: %v", err)
 		}
 	})

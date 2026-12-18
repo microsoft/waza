@@ -6,8 +6,66 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.42.7] - 2026-12-18
+
+**Waza v0.42.7 patch release.** This is the first release with the azd
+extension since v0.42.5, and it carries the v0.42.6 product changes to azd
+users. The v0.42.6 standalone CLI was published, but its azd extension was not:
+the Release Extension job rejected Extensions Kit 0.15.0 at its 0.14.0 contract
+gate, so no azd extension 0.42.6 exists. This entry covers changes merged to
+`main` since published v0.42.6 (`a9df9c4826084270c78eda0a7ba97b22ed38fb16`)
+through `08cf4c148ef450608519ff11d3a1fe2a3638b88c`, plus this release-metadata
+commit. Release tracking is
+[#1275](https://github.com/microsoft/waza/issues/1275).
+
+### Fixed
+
+- The release workflow installs exactly Extensions Kit 0.14.0 and checks
+  `azd x version` against the same pin, so a new kit release no longer fails
+  extension publication (#1420).
+- Only the tag-triggered Release workflow publishes CLI GitHub releases. The
+  Squad branch-push release workflows, one of which uploaded a Linux validation
+  binary to v0.42.6 before the six-platform set, are removed, and a workflow
+  contract rejects release publishing from any other workflow (#1419).
+
+### Changed
+
+- The independent-review evidence pilot waits for a qualifying author
+  attestation instead of failing PR heads without one (#1417), verified
+  `main` dispatches can publish the `independent-review` check on the live PR
+  head (#1414), and merge-group heads get one `independent-review` check that
+  passes only when every queued PR's newest receipt passes (#1416). The pilot
+  is evidence-only and does not gate merges yet; the ruleset still requires
+  one human approval. This is repository automation, not product scope.
+
+### Compatibility
+
+- No CLI behavior, schema, result, telemetry or usage-accounting contract
+  changed since v0.42.6. azd extension users upgrading from 0.42.5 receive the
+  v0.42.6 changes below, including the one-time JUnit testcase identity reset.
+
+## [0.42.6] - 2026-12-17
+
+**Waza v0.42.6 patch release.** This entry covers changes merged to `main`
+since published v0.42.5 (`c63dc2efcc545063297347a1e1e3052a6f878337`) through
+`19fc8933ba3e5204cf659fa5abdfc17ee0e626b4`, plus this release-metadata commit.
+Release tracking is [#1275](https://github.com/microsoft/waza/issues/1275).
+
 ### Added
 
+- **Custom agent directories** - `config.agent_directories` and task-level
+  `agent_directories` expose configured custom-agent profiles to `copilot-sdk`
+  sessions. Relative paths resolve from the eval YAML directory and apply to
+  initial and resumed sessions, triggers and cache keys. A task can inherit,
+  override or clear (`[]`) the eval list, and other executors reject the
+  setting (#1274).
+- **Evidence judge tool-result truncation** - Prompt grader
+  `evidence_context.truncate_tool_results: true`
+  lets an evidence judge grade a run whose largest tool results were shortened,
+  with explicit markers, to fit the 256 KiB bundle. Tool results now record
+  `result_sequence` on the shared message/tool counter (bundle `1.2`, or `1.3`
+  with fixture declarations; saved `1.0`/`1.1` bundles stay readable) (#1307).
 - Add report-only machine watchdog and CI coach gh-aw workflows for bounded
   automation health evidence and successful-main-CI runner-minute trends.
   Deterministic custom safe jobs sanitize agent annotations, verify 90-day
@@ -83,6 +141,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **JUnit results for every selected outcome** - `--reporter junit:<path>` now
+  writes one suite per finalized eval/model outcome, so multi-model runs no
+  longer keep only the last model's results (#1253). Testcase names are stable
+  authored identities (`eval=...;skill=...;[model=...;]task=...`), scenario
+  evals use the eval name as classname, and duplicate or empty IDs get
+  deterministic suffixes with a warning (#1254). Aborts keep completed outcomes
+  without placeholder cases. This identity change resets CI testcase history
+  once.
+- **`tool_constraint` live/saved parity** - Saved-result regrading now uses the
+  same argument decoding as live grading, verifies canonical `tool_events`
+  against the typed digest, and keeps JSON number tokens. New results save
+  `session_digest.tool_calls[].argument_projection`; conflicting or
+  insufficient evidence stops grading instead of guessing a verdict (#1317).
+- **Evidence judge** - Refused verdicts count as failures, the judge runtime
+  and host are pinned (`WAZA_EVIDENCE_JUDGE_CLI=embedded` keeps the embedded
+  runtime when the actor pins `COPILOT_CLI_PATH`), and `waza run
+  --skip-graders` still records the bundle for a later `waza grade` (#1307).
+- Result transcripts now retain runtime `session.start` and `session.resume`
+  events, because the executor subscribes before creating or resuming a
+  session (#1152).
+- Relative workspace resources are accepted when the workspace sits at a
+  filesystem, drive or UNC share root, while absolute, traversal, sibling and
+  volume-qualified resources are still rejected (#950).
+- Engine shutdown now cancels and drains in-flight actor and diagnostic
+  requests within a bounded time, rejects new sessions after shutdown begins
+  (`execute/engine_closed`), and reports cleanup failures (#1239).
+- Command-mock invocation records and native receipts are ordered by call
+  sequence rather than wall-clock time, so back-to-back calls on Windows keep
+  their order.
+- Grader lockfile lookup is read-only, so concurrent reads of an unchanged
+  lockfile are safe (#1323).
 - **`waza run --format` validation** — An unsupported value such as `json` is
   now rejected before any task executes, instead of after the whole evaluation
   has run, which also discarded the `--output` results.
@@ -104,6 +193,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Recommendation reasons now report the winning outcome's aggregate score and
   pass rate when several outcomes share a model ID; previously the first outcome
   with that ID was quoted (#1270).
+
+### Compatibility
+
+- Eval and task YAML gain optional `agent_directories`, and prompt grader
+  `evidence_context` gains optional `truncate_tool_results`; omitting them keeps
+  the previous behavior.
+- Results add `session_digest.tool_calls[].argument_projection` and evidence
+  bundle versions `1.2`/`1.3`; older results and bundles remain readable.
+- Usage telemetry sends schema 1.2 only for classified failures, with the same
+  consent and opt-out rules; model events stay on schema 1.1 and all other
+  events on schema 1.0.
+- JUnit testcase names and scenario classnames change once, as described above.
 
 ## [0.42.5] - 2026-12-10
 
@@ -1765,7 +1866,9 @@ pip install waza
 - YAML escaping for regex patterns with backslashes
 - Progress bar now shows 100% on completion
 
-[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.5...HEAD
+[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.7...HEAD
+[0.42.7]: https://github.com/microsoft/waza/compare/v0.42.6...v0.42.7
+[0.42.6]: https://github.com/microsoft/waza/compare/v0.42.5...v0.42.6
 [0.42.5]: https://github.com/microsoft/waza/compare/v0.42.4...v0.42.5
 [0.42.4]: https://github.com/microsoft/waza/compare/v0.42.3...v0.42.4
 [0.42.3]: https://github.com/microsoft/waza/compare/v0.42.2...v0.42.3

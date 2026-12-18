@@ -208,6 +208,42 @@ func TestReleasePublicationMutations(t *testing.T) {
 	}
 }
 
+func TestReleaseExtensionsKitPinMutations(t *testing.T) {
+	source := strings.ReplaceAll(string(readReleaseWorkflow(t, "release.yml")), "\r\n", "\n")
+	if err := validateTagRelease([]byte(source)); err != nil {
+		t.Fatalf("positive production workflow: %v", err)
+	}
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal([]byte(source), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	version := workflow.Jobs["release-extension"].Env[extensionsKitVersionEnv]
+	pin := `AZD_EXTENSIONS_KIT_VERSION: "` + version + `"`
+	for _, tc := range []struct{ name, old, new, wantError string }{
+		{"reviewed-bump", pin, `AZD_EXTENSIONS_KIT_VERSION: "9` + version + `"`, ""},
+		{"floating-pin", pin, `AZD_EXTENSIONS_KIT_VERSION: latest`, "exact job-level version pin"},
+		{"unpinned-install", ` --version "$AZD_EXTENSIONS_KIT_VERSION"`, "", "install must use the job-level version pin"},
+		{"mismatched-install", ` --version "$AZD_EXTENSIONS_KIT_VERSION"`, ` --version 0.15.0`, "install must use the job-level version pin"},
+		{"mismatched-check", `!= "$AZD_EXTENSIONS_KIT_VERSION"`, `!= "0.15.0"`, "Verify selected Extensions Kit contract must retain"},
+		{"step-override", "      - name: Install azd Extensions Developer Kit\n", "      - name: Install azd Extensions Developer Kit\n        env:\n          AZD_EXTENSIONS_KIT_VERSION: \"0.15.0\"\n", "must not override"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := strings.Replace(source, tc.old, tc.new, 1)
+			if changed == source {
+				t.Fatal("mutation did not change production workflow")
+			}
+			err := validateTagRelease([]byte(changed))
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("shared version bump rejected: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("got %v, want error containing %q", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestReleaseRegistryHandoffWiringMutations(t *testing.T) {
 	source := string(readReleaseWorkflow(t, "release.yml"))
 	for _, mutation := range []struct{ name, old, new string }{
@@ -232,59 +268,6 @@ func TestReleaseRegistryHandoffWiringMutations(t *testing.T) {
 			}
 			if err := validateTagRelease([]byte(changed)); err == nil {
 				t.Fatal("unsafe registry handoff wiring admitted")
-			}
-		})
-	}
-}
-
-func TestReleaseStableTagGateMutations(t *testing.T) {
-	source := readReleaseWorkflow(t, "squad-release.yml")
-	for _, mutation := range []string{"missing-checkout", "wrong-checkout-source", "skipped-checkout", "tolerated-checkout",
-		"missing-tag-admission", "tolerated-tag-admission", "missing-verify-tag", "wrong-tag-target"} {
-		t.Run(mutation, func(t *testing.T) {
-			var workflow releaseWorkflow
-			if err := yaml.Unmarshal(source, &workflow); err != nil {
-				t.Fatal(err)
-			}
-			baseline, err := yaml.Marshal(workflow)
-			if err != nil || validateBranchPublisher(baseline, "squad-release.yml") != nil {
-				t.Fatalf("positive stable YAML round trip: %v", err)
-			}
-			job := workflow.Jobs["release"]
-			for i := range job.Steps {
-				step := &job.Steps[i]
-				if step.Name == "Checkout validated publisher source" {
-					switch mutation {
-					case "missing-checkout":
-						step.Name = "Removed publisher checkout"
-					case "wrong-checkout-source":
-						step.With["ref"] = "main"
-					case "skipped-checkout":
-						step.If = "false"
-					case "tolerated-checkout":
-						step.ContinueOnError = true
-					}
-				}
-				if step.Name == "Create Release" {
-					switch mutation {
-					case "missing-tag-admission":
-						step.Run = strings.ReplaceAll(step.Run, `bash .github/scripts/release_tag_check.sh "$VERSION"`, ":")
-					case "tolerated-tag-admission":
-						step.Run = strings.ReplaceAll(step.Run, `bash .github/scripts/release_tag_check.sh "$VERSION"`, `bash .github/scripts/release_tag_check.sh "$VERSION" || true`)
-					case "missing-verify-tag":
-						step.Run = strings.ReplaceAll(step.Run, "--verify-tag ", "")
-					case "wrong-tag-target":
-						step.Run = strings.ReplaceAll(step.Run, `--target "$GITHUB_SHA"`, "--target main")
-					}
-				}
-			}
-			workflow.Jobs["release"] = job
-			changed, err := yaml.Marshal(workflow)
-			if err != nil || string(changed) == string(baseline) {
-				t.Fatalf("valid YAML mutation must actually change selected stable gate: %v", err)
-			}
-			if err := validateBranchPublisher(changed, "squad-release.yml"); err == nil {
-				t.Fatal("unsafe stable tag publication admitted")
 			}
 		})
 	}
