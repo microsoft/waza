@@ -520,10 +520,18 @@ func canonicalWorktreeBacklink(path string) (string, error) {
 		return "", err
 	}
 	abs = filepath.Clean(abs)
-	if canonical, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(canonical), nil
+	existing, rest := abs, ""
+	for {
+		if canonical, err := filepath.EvalSymlinks(existing); err == nil {
+			return filepath.Clean(filepath.Join(canonical, rest)), nil
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return abs, nil
+		}
+		rest = filepath.Join(filepath.Base(existing), rest)
+		existing = parent
 	}
-	return abs, nil
 }
 
 // runGit executes a git command and returns its stdout on success, or an

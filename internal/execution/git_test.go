@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -207,8 +208,9 @@ func TestRollbackGitWorktreeAddRecoversMetadataAfterTargetDisappears(t *testing.
 	require.NoError(t, os.RemoveAll(target))
 
 	worktree := &gitWorktree{sourceDir: source, target: target}
-	require.NoError(t, worktree.recordAdminDir(t.Context()))
+	require.ErrorIs(t, worktree.recordAdminDir(t.Context()), fs.ErrNotExist)
 	recordedAdminDir := worktree.adminDir
+	require.NotEmpty(t, recordedAdminDir)
 	_, err = os.Lstat(target)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
@@ -220,6 +222,22 @@ func TestRollbackGitWorktreeAddRecoversMetadataAfterTargetDisappears(t *testing.
 	require.NoError(t, gitErr)
 	require.Equal(t, 2, strings.Count(output, "worktree "), output)
 	require.NotContains(t, output, "worktree "+filepath.ToSlash(target))
+}
+
+func TestCanonicalWorktreeBacklinkResolvesAliasedAncestorForMissingLeaf(t *testing.T) {
+	root := t.TempDir()
+	realDir := filepath.Join(root, "real")
+	require.NoError(t, os.MkdirAll(realDir, 0o755))
+	aliasDir := filepath.Join(root, "alias")
+	if err := os.Symlink(realDir, aliasDir); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+
+	got, err := canonicalWorktreeBacklink(filepath.Join(aliasDir, "missing", ".git"))
+	require.NoError(t, err)
+	want, err := canonicalWorktreeBacklink(filepath.Join(realDir, "missing", ".git"))
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }
 
 func TestRollbackGitWorktreeAddPropagatesCleanupFailure(t *testing.T) {
