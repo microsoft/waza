@@ -16,6 +16,20 @@ const roster = parseRoster(fs.readFileSync(path.join(root, '.squad/team.md'), 'u
 const rules = parseRoutingRules(routing);
 const modules = parseModuleOwnership(routing);
 
+test('delivered roster and routing no longer define a coding-agent member', () => {
+  const team = fs.readFileSync(path.join(root, '.squad/team.md'), 'utf8');
+  assert.doesNotMatch(team, /## Coding Agent|🤖 Coding Agent|copilot-auto-assign|### Capabilities/);
+  assert.doesNotMatch(routing, /\| `squad:copilot` \||\| @copilot 🤖 \||Lead Triage Guidance for @copilot/);
+  assert.doesNotMatch(routing, /Review all PRs/);
+  assert.match(routing, /\| Code review \| Rusty \| Selected independent code gate \(rule 10\)/);
+});
+
+test('label sync does not create squad:copilot or assign the coding agent', () => {
+  const source = fs.readFileSync(path.join(root, '.github/workflows/sync-squad-labels.yml'), 'utf8');
+  assert.doesNotMatch(source,
+    /squad:copilot|COPILOT_ASSIGN_TOKEN|copilot-swe-agent|addAssignees|\/assignees|copilot-auto-assign|🤖 Coding Agent/);
+});
+
 for (const [title, owner, source] of [
   ['web/src/components/RunDetail.tsx keyboard navigation', 'Yen', 'module-ownership'],
   ['web/e2e/evidence.spec.ts regression cases', 'Basher', 'module-ownership'],

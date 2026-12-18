@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { review } = require('./review.cjs');
-const { candidates, validatePassingVerdict, validateVerdict } = require('./verdict-v1.cjs');
+const { candidates, validatePassingVerdict, validateSource, validateVerdict } = require('./verdict-v1.cjs');
 
 const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 123,
   head: 'a'.repeat(40), base: 'b'.repeat(40), target: 'c'.repeat(40), run: '456', attempt: '2' };
@@ -57,12 +57,19 @@ test('withholds every reviewer from routed Fusion authors, including MAI', () =>
   const author = model => ({ ...authors[0], model });
   for (const model of ['hydrafusion', 'hydrafusion-max']) assert.deepEqual(candidates([author(model)]), []);
   assert.deepEqual(candidates([author('mai-code-2')]), ['gpt-6.1-sol']);
-  assert.deepEqual(candidates([author('mai-code-2'), { ...author('hydrafusion'), pr: 124 }]), []);
+  for (const extra of [[], [null], [author('mai-code-2'), { ...author('claude-opus-5.5'), pr: 124 }]])
+    assert.throws(() => candidates(extra), /^Error: Expected exactly one valid author attestation$/);
+});
+
+test('accepts only pull request review sources', () => {
+  const { pr: _pr, head: _head, ...group } = source;
+  for (const queued of [{ ...group, event: 'merge_group' }, { ...source, event: 'merge_group' }])
+    assert.throws(() => validateSource(queued), /Unsupported review event/);
 });
 
 test('rejects unknown runtime models, unknown author models, and unrelated failures', () => {
   assert.throws(() => review(snapshot, () => success('auto')), /No independent reviewer/);
-  assert.throws(() => review({ ...snapshot, authors: [{ ...authors[0], model: 'auto' }] }, invoke), /Unknown or duplicate author/);
+  assert.throws(() => review({ ...snapshot, authors: [{ ...authors[0], model: 'auto' }] }, invoke), /exactly one valid author/);
   let calls = 0;
   assert.throws(() => review(snapshot, () => {
     calls += 1;
