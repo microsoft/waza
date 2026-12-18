@@ -470,7 +470,9 @@ test('focused planner skips unrelated release summaries and still applies the fo
   const brief = { number: 42, question: 'Which path?', options: ['First', 'Second'], recommendation: 'A', blocks: [] };
   const plan = fullPlan([], { keep: [42, 43], briefs: [brief],
     releases: [{ version: closed.title, summary: 'Unpublished hotfix.' }, { version: 'v0.43.0', summary: 'Next minor.' }] });
-  const make = () => fake({ issues: [issue(42, ['agent:needs-decision']), issue(43)], repoLabels: plannerLabels(), milestones: [closed] });
+  const tracker = number => issue(number, ['agent:tracking'], { title: 'Release v0.43.0' });
+  const make = () => fake({ issues: [issue(42, ['agent:needs-decision']), issue(43), tracker(90), tracker(91)],
+    repoLabels: plannerLabels(), milestones: [closed] });
   const skipped = /\n### Skipped out-of-focus entries\n- Keep entry #43\n- Release summary v0\.42\.8\n- Release summary v0\.43\.0(?:\n|$)/;
   const dry = make();
   assert.match(await planRelease(dry.github, run, plan, false), /preflight passed for 1 issue proposals, 0 release proposals/);
@@ -479,8 +481,8 @@ test('focused planner skips unrelated release summaries and still applies the fo
   assert.match(await planRelease(live.github, run, plan, true), skipped);
   assert(live.writes.some(([verb, data]) => verb === 'comment' && data.issue_number === 42 && data.body.includes(brief.question)));
   assert(!live.writes.some(([verb]) => verb === 'milestone'));
-  assert(!live.issues.some(item => /^Release v/.test(item.title)));
-  assert(!live.writes.some(([, data]) => data.issue_number === 43));
+  assert(!live.issues.some(item => /^Release v/.test(item.title) && ![90, 91].includes(item.number)));
+  assert(!live.writes.some(([, data]) => [43, 90, 91].includes(data.issue_number)));
 
   // A release the focused issue is actually assigned to must still be open.
   const scoped = make();

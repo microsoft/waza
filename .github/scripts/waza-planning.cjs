@@ -562,9 +562,9 @@ async function planRelease(github, context, proposal, enabled) {
   };
   const oldPlan = trackerFor(open, PLAN_TITLE);
   const assertOpenReleases = () => plan.releases.forEach(({ version }) => {
+    trackerFor(open, `Release ${version}`);
     if (releases.get(version)?.state === 'closed') throw new Error(`Cannot plan work into closed milestone ${version}.`);
   });
-  for (const { version } of plan.releases) trackerFor(open, `Release ${version}`);
   // A focused pass checks only the releases it keeps, after unrelated summaries are skipped below.
   if (!focus) assertOpenReleases();
   // An open review-workflow issue blocks that workflow's next run, so it is scheduled now and never backlogged.
