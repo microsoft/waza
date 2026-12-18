@@ -42,14 +42,22 @@ func TestCLIReleaseHasOnePublisher(t *testing.T) {
 	}
 }
 
-// ghCommand matches gh, quoted or with .exe, followed by global flags with optional values.
-const ghCommand = `\bgh(?:\.exe)?["']?(?:[ \t]+-[^\s]+(?:[ \t]+[^\s-][^\s]*)?)*[ \t]+`
+// shellWordPart matches one quoted span or unquoted character of a shell word, so
+// quoted values such as "${{ github.repository }}" stay a single token.
+const shellWordPart = `(?:"[^"\n]*"|'[^'\n]*'|[^\s"'])`
+
+// ghFlags matches flags with optional separate values, as in --repo "o/r" or -R=o/r.
+const ghFlags = `(?:[ \t]+-` + shellWordPart + `+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|[^\s"'-])` + shellWordPart + `*)?)*`
+
+// ghCommand matches gh, quoted or with .exe, followed by global flags.
+const ghCommand = `\bgh(?:\.exe)?["']?` + ghFlags + `[ \t]+`
 
 // apiWrite matches an explicit write method or a body flag, which makes gh api default to POST.
-const apiWrite = `(?:(?:--method|-X)[= \t]+(?:POST|PATCH|DELETE)|(?:-f|-F|--field|--raw-field|--input)[= \t])`
+// Short options may carry attached values, as in -XDELETE or -ftag_name=v1.
+const apiWrite = `(?:(?:--method[= \t]+|-X[= \t]*)["']?(?i:POST|PATCH|DELETE)\b|-[fF]|(?:--field|--raw-field|--input)[= \t])`
 
 var releasePublishCommand = regexp.MustCompile(
-	ghCommand + `release(?:[ \t]+-[^\s]+(?:[ \t]+[^\s-][^\s]*)?)*[ \t]+(create|new|upload|edit|delete|delete-asset)\b|` +
+	ghCommand + `release` + ghFlags + `[ \t]+(create|new|upload|edit|delete|delete-asset)\b|` +
 		`(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?(softprops/action-gh-release|ncipollo/release-action|actions/(create-release|upload-release-asset))@|` +
 		ghCommand + `api\b[^\n]*(/releases[^\n]*[ \t]` + apiWrite + `|[ \t]` + apiWrite + `[^\n]*/releases)|` +
 		`\b(?:repos|releases)\.(createRelease|uploadReleaseAsset|updateRelease|deleteRelease|deleteReleaseAsset)\(`)
@@ -82,6 +90,18 @@ func TestReleasePublisherGuardDetectsWrites(t *testing.T) {
 		{`gh api repos/owner/name/releases -f tag_name=v1.2.3`, true},
 		{`gh api repos/owner/name/releases --input release.json`, true},
 		{`gh api repos/owner/name/releases --jq '.[].tag_name'`, false},
+		{`gh --repo "${{ github.repository }}" release create "$TAG"`, true},
+		{`gh --repo="${{ github.repository }}" release create "$TAG"`, true},
+		{`gh release --repo "${{ github.repository }}" edit "$TAG" --latest`, true},
+		{`gh release --repo '${{ github.repository }}' delete "$TAG" --yes`, true},
+		{`gh release --repo "${{ github.repository }}" view "$TAG"`, false},
+		{`gh release view "$TAG" --repo "${{ github.repository }}" --json assets`, false},
+		{`gh api repos/owner/name/releases -ftag_name=v1.2.3`, true},
+		{`gh api -Ftag_name=v1.2.3 repos/owner/name/releases`, true},
+		{`gh api -XDELETE repos/owner/name/releases/10`, true},
+		{`gh api -X "PATCH" repos/owner/name/releases/10`, true},
+		{`gh --repo "${{ github.repository }}" api -XPOST repos/owner/name/releases`, true},
+		{`gh api -XGET repos/owner/name/releases`, false},
 		{`gh release --repo owner/name view "$TAG"`, false},
 		{`gh release download "$TAG" --repo owner/name --dir out`, false},
 		{`gh release deleted`, false},
