@@ -2380,8 +2380,13 @@ func warnAutoIssue(cmd *cobra.Command, format string, args ...any) {
 
 // formatRequestCount renders a request count with up to two decimals, since
 // premium request multipliers can be fractional (for example 0.33).
+// Nonzero values that would round to 0 at two decimals keep additional precision.
 func formatRequestCount(n float64) string {
-	return strconv.FormatFloat(math.Round(n*100)/100, 'f', -1, 64)
+	rounded := math.Round(n*100) / 100
+	if rounded == 0 && n != 0 {
+		return strconv.FormatFloat(n, 'g', 2, 64)
+	}
+	return strconv.FormatFloat(rounded, 'f', -1, 64)
 }
 
 func printUsageSummary(w *bytes.Buffer, usage *models.UsageStats) {
