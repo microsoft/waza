@@ -823,32 +823,38 @@ func sleepReferences(name string, source []byte) ([]int, error) {
 	return offsets["Sleep"], err
 }
 
-// TestReviewRuleRunnerUnitTestsDoNotSleepToSynchronize keeps lifecycle tests
-// event-driven: a fixed sleep assumed a heartbeat would land and flaked on
-// Windows timer granularity (TestSubmitRecordsOwnerLifecycle).
+// TestReviewRuleRunnerUnitTestsDoNotSleepToSynchronize keeps runner lifecycle
+// and runner-adapter tests event-driven: a fixed sleep assumed a heartbeat
+// would land and flaked on Windows timer granularity
+// (TestSubmitRecordsOwnerLifecycle), and a sleeping grandchild assumed it
+// would outlive its race-enabled parent's exit
+// (TestCommandProvenanceVerifierBoundsOutputAndPipeDrain, #1295).
 func TestReviewRuleRunnerUnitTestsDoNotSleepToSynchronize(t *testing.T) {
-	listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", "internal/runnerunit/*_test.go").Output()
-	if err != nil {
-		t.Fatalf("list runnerunit tests: %v", err)
-	}
-	found, inspected := map[string]int{}, 0
-	for name := range strings.SplitSeq(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
-		if name == "" {
-			continue
-		}
-		source, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name)))
+	found := map[string]int{}
+	for _, scope := range []string{"internal/runnerunit/*_test.go", "cmd/waza/cmd_runner_adapter*_test.go"} {
+		listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", scope).Output()
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("list %s: %v", scope, err)
 		}
-		offsets, err := sleepReferences(name, source)
-		if err != nil {
-			t.Fatal(err)
+		inspected := 0
+		for name := range strings.SplitSeq(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
+			if name == "" {
+				continue
+			}
+			source, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			offsets, err := sleepReferences(name, source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			inspected++
+			recordFindings(found, name, string(source), offsets)
 		}
-		inspected++
-		recordFindings(found, name, string(source), offsets)
-	}
-	if inspected == 0 {
-		t.Fatal("no runnerunit tests found; the rule inspected nothing")
+		if inspected == 0 {
+			t.Fatalf("no tests match %s; the rule inspected nothing there", scope)
+		}
 	}
 	checkFindingAllowlist(t, "wait on an observed event with a deadline instead of time.Sleep", found, sleepSyncAllowlist)
 }
