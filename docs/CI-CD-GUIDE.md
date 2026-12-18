@@ -363,7 +363,8 @@ proving the pilot:
 
 To roll back without blocking merges, restore the previous approval rules
 and ownership scope with eligible owners, and remove the required App
-context before disabling the publisher or uninstalling the App.
+context before disabling the publisher or uninstalling the App. Record the
+rollback on [#1339](https://github.com/microsoft/waza/issues/1339).
 If the key is compromised, revoke it first: until the
 rule is restored missing App checks block. Revoking the key does not retract
 checks already written: stop new enqueues, clear suspect entries and restore
