@@ -42,11 +42,16 @@ func TestCLIReleaseHasOnePublisher(t *testing.T) {
 	}
 }
 
+// ghCommand matches gh, quoted or with .exe, followed by global flags with optional values.
+const ghCommand = `\bgh(?:\.exe)?["']?(?:[ \t]+-[^\s]+(?:[ \t]+[^\s-][^\s]*)?)*[ \t]+`
+
+// apiWrite matches an explicit write method or a body flag, which makes gh api default to POST.
+const apiWrite = `(?:(?:--method|-X)[= \t]+(?:POST|PATCH|DELETE)|(?:-f|-F|--field|--raw-field|--input)[= \t])`
+
 var releasePublishCommand = regexp.MustCompile(
-	`\bgh(?:\.exe)?["']?(?:[ \t]+-[^\s]+(?:[ \t]+[^\s-][^\s]*)?)*[ \t]+release` +
-		`(?:[ \t]+-[^\s]+(?:[ \t]+[^\s-][^\s]*)?)*[ \t]+(create|new|upload|edit|delete|delete-asset)\b|` +
+	ghCommand + `release(?:[ \t]+-[^\s]+(?:[ \t]+[^\s-][^\s]*)?)*[ \t]+(create|new|upload|edit|delete|delete-asset)\b|` +
 		`(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?(softprops/action-gh-release|ncipollo/release-action|actions/(create-release|upload-release-asset))@|` +
-		`\bgh[ \t]+api\b[^\n]*(/releases[^\n]*[ \t](--method|-X)[= \t]+(POST|PATCH|DELETE)|[ \t](--method|-X)[= \t]+(POST|PATCH|DELETE)[^\n]*/releases)\b|` +
+		ghCommand + `api\b[^\n]*(/releases[^\n]*[ \t]` + apiWrite + `|[ \t]` + apiWrite + `[^\n]*/releases)|` +
 		`\b(?:repos|releases)\.(createRelease|uploadReleaseAsset|updateRelease|deleteRelease|deleteReleaseAsset)\(`)
 
 func publishesGitHubRelease(source []byte) bool {
@@ -72,6 +77,11 @@ func TestReleasePublisherGuardDetectsWrites(t *testing.T) {
 		{`gh.exe release create "$TAG"`, true},
 		{`gh api -X DELETE repos/owner/name/releases/10`, true},
 		{`github.rest.repos.deleteRelease({release_id: id})`, true},
+		{`"gh" api -X DELETE repos/owner/name/releases/10`, true},
+		{`gh.exe api --method PATCH repos/owner/name/releases/10`, true},
+		{`gh api repos/owner/name/releases -f tag_name=v1.2.3`, true},
+		{`gh api repos/owner/name/releases --input release.json`, true},
+		{`gh api repos/owner/name/releases --jq '.[].tag_name'`, false},
 		{`gh release --repo owner/name view "$TAG"`, false},
 		{`gh release download "$TAG" --repo owner/name --dir out`, false},
 		{`gh release deleted`, false},
