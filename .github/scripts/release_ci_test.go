@@ -1395,7 +1395,7 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 	if err := validateReleaseDashboard(extension); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateExtensionTail(releaseSteps(extension)); err != nil {
+	if err := validateExtensionTail(extension); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateRegistrySync(workflow); err != nil {
@@ -2107,7 +2107,7 @@ bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qua
 	if err := validateReleaseDashboard(extension); err != nil {
 		return err
 	}
-	if err := validateExtensionTail(extensionSteps); err != nil {
+	if err := validateExtensionTail(extension); err != nil {
 		return err
 	}
 	if err := validateRegistrySync(workflow); err != nil {
@@ -2237,7 +2237,7 @@ func validateTagRelease(source []byte) error {
 		!strings.Contains(buildSteps["Build Binary"].Run, `bash .github/scripts/release_binary_check.sh "${BINARY_NAME}"`) {
 		return fmt.Errorf("all published binaries must retain clean exact-source build metadata admission")
 	}
-	if err := validateExtensionTail(extensionSteps); err != nil {
+	if err := validateExtensionTail(extension); err != nil {
 		return err
 	}
 	if !strings.HasPrefix(buildSteps["Build Binary"].Run, "VERSION=\"${{ needs.setup-version.outputs.version }}\"\n") ||
