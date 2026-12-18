@@ -8,8 +8,9 @@ const FILE = '/tmp/gh-aw/standup.json';
 const TITLE = 'Waza daily standup (living report)';
 const URL = 'https://github.com/microsoft/waza';
 const DAY = 86_400_000;
-const LIMIT = 20;
+const PR_LIMIT = 12, ISSUE_LIMIT = 8, CI_DAYS = 7;
 const ISO = '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ', time = new RegExp(`^${ISO}$`);
+const iso = ms => new Date(ms).toISOString().replace('.000', '');
 const checkpoint = new RegExp(`^<!-- waza-standup:v1 run=(\\d+) attempt=(\\d+) cutoff=(${ISO}) report=([a-f0-9]{64}) since=(${ISO}) previous=(\\d+)/(\\d+) -->\\r?$`, 'm');
 const issueRoute = 'GET /repos/{owner}/{repo}/issues/{issue_number}';
 const commentsRoute = `${issueRoute}/comments`;
@@ -40,13 +41,13 @@ async function windowFor(get, context, comment) {
   const run = await lookup(context.runId, attempt);
   const cutoff = run.run_started_at;
   const markers = comment?.body.match(/<!-- waza-standup:v1\b/g) ?? [];
-  const baseline = date => new Date(Date.parse(date) - DAY).toISOString().replace('.000', '');
+  const baseline = date => iso(Date.parse(date) - DAY);
   if (!markers.length) return { cutoff, since: baseline(cutoff), attempt, previous: '0/0' };
   const prior = comment.body.match(checkpoint);
   if (markers.length !== 1 || !prior || prior[5] >= prior[3] || prior[3] >= cutoff) throw new Error('Ambiguous or non-earlier standup checkpoint.');
   const completed = await lookup(Number(prior[1]), Number(prior[2]));
   if (completed.run_started_at !== prior[3] || completed.status !== 'completed') throw new Error('Previous standup attempt is not settled.');
-  if (completed.conclusion === 'success') return { cutoff, since: prior[3], attempt, digest: prior[4], previous: `${prior[1]}/${prior[2]}` };
+  if (completed.conclusion === 'success') return { cutoff, since: prior[3], attempt, previous: `${prior[1]}/${prior[2]}` };
   const previous = `${prior[6]}/${prior[7]}`;
   const valid = previous === '0/0' ? prior[5] <= baseline(prior[3]) : await lookup(Number(prior[6]), Number(prior[7])).then(run =>
     run.run_started_at === prior[5] && run.status === 'completed' && run.conclusion === 'success');
@@ -54,13 +55,13 @@ async function windowFor(get, context, comment) {
   return { cutoff, since: prior[5], attempt, previous };
 }
 
-async function closedWindow(get, since, cutoff) {
+async function closedWindow(raw, since, cutoff) {
   const rows = [];
   for (let page = 1; page <= 30; page += 1) {
-    const items = await get(prRoute, { state: 'closed', sort: 'updated', direction: 'desc', per_page: 100, page });
+    const { data: items, headers } = await raw(prRoute, { state: 'closed', sort: 'updated', direction: 'desc', per_page: 100, page });
     if (!Array.isArray(items) || items.some(item => !time.test(item.updated_at))) throw new Error('Incomplete closed PR window.');
     rows.push(...items.filter(item => item.updated_at > since));
-    if (items.length < 100 || items.at(-1).updated_at <= since) {
+    if (!items.length || items.at(-1).updated_at <= since || !/rel="next"/.test(headers?.link ?? '')) {
       return unique(rows).filter(item => item.merged_at > since && item.merged_at <= cutoff);
     }
   }
@@ -110,7 +111,8 @@ async function prEvidence(github, budget, get, list, pr, branch) {
 
 async function collect(github, context) {
   const budget = createRequestBudget();
-  const get = async (route, params = {}) => (await request(github, budget, route, { ...REPO, ...params })).data;
+  const raw = (route, params = {}) => request(github, budget, route, { ...REPO, ...params });
+  const get = async (route, params) => (await raw(route, params)).data;
   const list = (route, params = {}, transform, cap = 1000) => paginateWithCap(github, budget, route, { ...REPO, ...params }, cap, transform);
   const repo = await get('GET /repos/{owner}/{repo}');
   if (repo.id !== 1168847385 || repo.full_name !== 'microsoft/waza' || repo.default_branch !== 'main') throw new Error('Unexpected standup repository or default branch.');
@@ -120,7 +122,7 @@ async function collect(github, context) {
   const branch = repo.default_branch;
   const issues = unique((await list('GET /repos/{owner}/{repo}/issues', { state: 'open' })).filter(issue => !issue.pull_request));
   const pulls = unique(await list(prRoute, { state: 'open', sort: 'updated', direction: 'asc' }));
-  const merged = await closedWindow(get, since, cutoff);
+  const merged = await closedWindow(raw, since, cutoff);
   unique([...pulls, ...merged]);
   const releases = (await get('GET /repos/{owner}/{repo}/releases', { per_page: 100 })).filter(release =>
     !release.draft && time.test(release.published_at) && release.published_at <= cutoff && /^(?:azd-ext-microsoft-azd-waza_)?v?\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(release.tag_name))
@@ -128,54 +130,61 @@ async function collect(github, context) {
     .map(release => ({ tag: release.tag_name, preview: release.prerelease }));
   const milestones = (await list('GET /repos/{owner}/{repo}/milestones', { state: 'open' })).filter(item => /^v\d+\.\d+\.\d+$/.test(item.title));
   const ci = {};
-  const runs = await list('GET /repos/{owner}/{repo}/actions/runs', { branch, event: 'push', created: `${since}..${cutoff}` }, res => res.data.workflow_runs);
-  if (new Set(runs.map(run => run.id)).size !== runs.length) throw new Error('Duplicate CI run inventory.');
-  for (const run of runs.filter(run => run.created_at > since && run.created_at <= cutoff)) {
+  const ciSince = iso(Math.max(Date.parse(since), Date.parse(cutoff) - CI_DAYS * DAY));
+  const runs = new Map();
+  for (let end = Date.parse(cutoff); end > Date.parse(ciSince); end -= DAY) {
+    const created = `${iso(Math.max(end - DAY, Date.parse(ciSince)))}..${iso(end)}`;
+    const page = await list('GET /repos/{owner}/{repo}/actions/runs', { branch, event: 'push', created }, res => res.data.workflow_runs);
+    for (const run of page) runs.set(run.id, run);
+  }
+  for (const run of [...runs.values()].filter(run => run.created_at > ciSince && run.created_at <= cutoff)) {
     const key = /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(run.path) ? run.path.split('/').at(-1) : 'other';
     const counts = ci[key] ??= [0, 0, 0];
     counts[0] += Number(run.status === 'completed' && run.conclusion === 'success');
     counts[1] += 1;
     counts[2] += Number(run.run_attempt > 1);
   }
-  const rank = item => (item.milestone ? 0 : 8) + (labels(item).includes('priority:p0') ? 0 : labels(item).includes('priority:p1') ? 1 : 2);
+  const isRelease = item => item.milestone?.state === 'open' && /^v\d+\.\d+\.\d+$/.test(item.milestone.title);
+  const facts = item => ({ milestone: item.milestone ? `${item.milestone.title}${item.milestone.state === 'open' ? '' : ' (closed)'}` : null,
+    release: isRelease(item), priority: labels(item).find(label => /^priority:p[0-3]$/.test(label)) ?? 'untriaged', created: item.created_at.slice(0, 10) });
+  const pick = (row, type, ...keys) => Object.fromEntries([['type', type], ...['number', 'milestone', 'release', 'priority', 'created', ...keys].map(key => [key, row[key]])]);
+  const rank = item => (isRelease(item) ? 0 : 8) + (labels(item).includes('priority:p0') ? 0 : labels(item).includes('priority:p1') ? 1 : 2);
   const ordered = issues.filter(issue => issue.number !== ISSUE).sort((a, b) => rank(a) - rank(b) || a.updated_at.localeCompare(b.updated_at));
   const counts = Object.fromEntries(['Product', 'Non-product', 'Unknown'].map(name => [name, [0, 0, 0, 0]]));
   const open = [];
   for (const pr of [...pulls, ...merged]) {
     const kind = classify(await list(`${prRoute}/{pull_number}/files`, { pull_number: pr.number }, undefined, 3001));
     if (pr.merged_at) { counts[kind][0] += 1; continue; }
-    const detail = open.length < LIMIT ? await prEvidence(github, budget, get, list, pr, branch) : { readiness: 'Unknown (deferred)', approvals: null, decision: 'unknown' };
-    const row = { number: pr.number, kind, draft: pr.draft, head: pr.head.sha, owner: login(pr.user?.login), ...detail };
+    const detail = open.length < PR_LIMIT ? await prEvidence(github, budget, get, list, pr, branch) : { readiness: 'Unknown (deferred)', approvals: null, decision: 'unknown' };
+    const row = { number: pr.number, kind, draft: pr.draft, head: pr.head.sha, owner: login(pr.user?.login), ...facts(pr), ...detail };
     counts[kind][1] += Number(row.readiness === 'Checks-ready');
     counts[kind][2] += Number(row.readiness.startsWith('Unknown'));
     counts[kind][3] += 1;
     open.push(row);
   }
-  const issueRows = ordered.slice(0, Math.max(0, LIMIT - open.length)).map(issue => ({
-    number: issue.number, owner: login(issue.assignee?.login), milestone: milestones.find(item => item.number === issue.milestone?.number)?.title ?? null,
+  const issueRows = ordered.slice(0, ISSUE_LIMIT).map(issue => ({
+    number: issue.number, owner: login(issue.assignee?.login), ...facts(issue),
     blocked: labels(issue).some(label => ['agent:blocked', 'agent:needs-decision', 'go:needs-research'].includes(label)),
     ready: labels(issue).includes('agent:ready'),
-    priority: labels(issue).find(label => /^priority:p[0-3]$/.test(label)) ?? 'untriaged',
   }));
   const candidates = [...open.filter(pr => !pr.draft && !pr.readiness.startsWith('Unknown') && !pr.readiness.startsWith('Blocked'))
-    .map(({ number, readiness, approvals }) => ({ number, readiness, approvals })),
-  ...issueRows.filter(issue => issue.ready && !issue.blocked).map(({ number, milestone, priority }) => ({ number, milestone, priority }))];
+    .map(row => pick(row, 'pr', 'readiness', 'approvals')), ...issueRows.filter(issue => issue.ready && !issue.blocked).map(row => pick(row, 'issue'))];
   const data = { releases, milestones: milestones.map(({ title, open_issues, closed_issues }) => [title, open_issues, closed_issues]),
-    merged: merged.map(pr => [pr.number, login(pr.user?.login)]), open, issueRows, issueCount: issues.length, counts, ci, candidates,
+    merged: merged.map(pr => [pr.number, login(pr.user?.login)]), open, issueRows, issueCount: issues.length, counts, ci, ciSince, candidates,
     deferred: ordered.slice(issueRows.length).map(issue => issue.number) };
   const revision = comment => comment && [comment.id, comment.updated_at, comment.body];
-  return { data, ...window, target, evidence: sha256(JSON.stringify([revision(target), cutoff])),
+  return { data, ...window, target, evidence: sha256(JSON.stringify([cutoff, candidates])),
     reread: async () => JSON.stringify(revision(await reportComment(get, list))) === JSON.stringify(revision(target)) };
 }
 
-function render({ releases, milestones, merged, open, issueRows, issueCount, counts, ci, deferred }, numbers) {
+function render({ releases, milestones, merged, open, issueRows, issueCount, counts, ci, ciSince, deferred }, numbers) {
   const links = rows => rows.map(number => `#${number}`).join(', ') || 'none';
   const table = (...lines) => lines.join('\n');
   const pullRows = draft => open.filter(row => row.draft === draft).map(row =>
     `| #${row.number} | ${row.kind} | \`${row.head}\` | ${row.owner} | ${row.readiness} | ${row.decision} / ${row.approvals ?? 'unknown'} |`);
   const heading = '| PR | Class | Head | Author | Check/review evidence | Review decision / exact-head approvals |\n|---|---|---|---|---|---|';
   return [
-    '### Coverage and definitions', `${issueCount} open issues, ${open.length} open PRs; ${merged.length} merged PRs (all authors). Open metadata is observed during collection; at most ${LIMIT} PR/issue rows receive review or planning detail.`,
+    '### Coverage and definitions', `${issueCount} open issues, ${open.length} open PRs; ${merged.length} merged PRs (all authors). Open metadata is observed during collection; at most ${PR_LIMIT} PRs and ${ISSUE_LIMIT} issues receive review or planning detail.`,
     '### Releases and acceptance gaps', ...(releases.length ? releases.map(row => `- [${row.tag}](${URL}/releases/tag/${row.tag}): ${row.preview ? 'preview' : 'published'}`) : ['No publication evidenced in the recent release listing.']),
     ...milestones.map(([title, pending, closed]) => `- ${title} milestone: ${pending} open, ${closed} closed; milestone counts do not establish release acceptance or a commitment.`),
     '### PR classification', table('| Class | Merged | Open checks-ready | Open readiness unknown | Total open |\n|---|---:|---:|---:|---:|',
@@ -185,14 +194,14 @@ function render({ releases, milestones, merged, open, issueRows, issueCount, cou
     'Independent verifier history is unavailable; no PR is called merge-eligible. Unproven or missing checks are not passes.',
     '### Issue rows', table('| Issue | Owner | Milestone | Priority | Next action |\n|---|---|---|---|---|',
       ...issueRows.map(row => `| #${row.number} | ${row.owner} | ${row.milestone ?? 'none'} | ${row.priority} | ${row.blocked ? 'Resolve owner or research gate' : row.ready ? 'Confirm next action and reviewer' : 'Review readiness'} |`)),
-    '### CI health', 'Default-branch push runs created in the evidence window; one latest observed attempt per run, not an all-attempt denominator. Pending, cancelled and skipped are not passes.',
+    '### CI health', `Default-branch push runs created in (${ciSince}, cutoff], at most ${CI_DAYS} days; one latest observed attempt per run, not an all-attempt denominator. Pending, cancelled and skipped are not passes.`,
     ...Object.entries(ci).sort().map(([workflow, [pass, total, rerun]]) => `- \`${workflow}\`: ${pass}/${total} successful; ${rerun} latest attempts were reruns.`),
     '### Evidenced worker activity', `Merged PRs by observed author: ${merged.map(([number, owner]) => `#${number} (${owner})`).join(', ') || 'none'}. App worker claims, automation attribution and seven-day outcome measures are unavailable.`,
     '### Owner decisions and proposed next tasks', 'Unreviewed recommendations, not assignments or commitments. Review capacity and dependencies require owner confirmation.',
     ...numbers.map(number => open.some(row => row.number === number)
       ? `- #${number}: current author to verify missing checks or exact-head review; acceptance requires current-head CI and review evidence.`
       : `- #${number}: existing owner (or unassigned) to confirm acceptance evidence, dependencies and review capacity before admission.`),
-    '### Deferred continuation', `Issues not detailed: ${links(deferred.slice(0, LIMIT))} (${deferred.length} total; [open issues](${URL}/issues)). Reobserve on next run. No metadata changes applied.`,
+    '### Deferred continuation', `Issues not detailed: ${links(deferred.slice(0, 20))} (${deferred.length} total; [open issues](${URL}/issues)). Reobserve on next run. No metadata changes applied.`,
   ].join('\n\n');
 }
 
@@ -207,16 +216,17 @@ async function publish(github, context, items = safeOutputItems(), enabled = wri
   const output = items.filter(item => item.type === 'publish_standup_report');
   if (output.length !== 1 || typeof output[0].selection !== 'string' || output[0].selection.length > 512) throw new Error('Expected one bounded standup selection.');
   const { evidence: selectedEvidence, numbers } = JSON.parse(output[0].selection);
-  if (selectedEvidence !== evidence || !Array.isArray(numbers) || numbers.length > 3 || new Set(numbers).size !== numbers.length ||
-      numbers.some(number => !Number.isSafeInteger(number) || number < 1)) throw new Error('Standup selection is stale or invalid; no update.');
-  const selected = numbers.filter(number => data.candidates.some(candidate => candidate.number === number));
-  const report = render(data, selected);
-  const omitted = selected.length < numbers.length ? '\n\nCandidate selections not supported by refreshed evidence were omitted.' : '';
+  if (!/^[a-f0-9]{64}$/.test(selectedEvidence ?? '') || !Array.isArray(numbers) || numbers.length > 3 || new Set(numbers).size !== numbers.length ||
+      numbers.some(number => !Number.isSafeInteger(number) || number < 1)) throw new Error('Standup selection is invalid; no update.');
+  const fresh = selectedEvidence === evidence;
+  const selected = fresh ? numbers.filter(number => data.candidates.some(candidate => candidate.number === number)) : [];
+  const note = !fresh ? 'Ranking withheld: candidate evidence changed after the agent ranked it.'
+    : selected.length < numbers.length ? 'Candidate selections not supported by refreshed evidence were omitted.' : '';
+  const report = render(data, selected) + (note && `\n\n${note}`);
   const digest = sha256(report);
   const eastern = new Date(cutoff).toLocaleString('en-US', { timeZone: 'America/New_York', timeZoneName: 'short' });
   const content = `## Automation-owned standup\n\nLast updated (cutoff): ${cutoff} UTC / ${eastern}. Window: (${since}, ${cutoff}] (${previous === '0/0' ? 'from initial 24-hour baseline' : 'prior verified cutoff'}).\n\n${report}`;
-  if (!enabled) return `## Standup preview (writes disabled)\n\n${content}${omitted}`;
-  if (snapshot.digest === digest) return 'No substantive standup change; checkpoint unchanged.';
+  if (!enabled) return `## Standup preview (writes disabled)\n\n${content}`;
   if (!await snapshot.reread()) throw new Error('Standup comment changed during collection; no update.');
   const body = `${content}\n\n<!-- waza-standup:v1 run=${context.runId} attempt=${attempt} cutoff=${cutoff} report=${digest} since=${since} previous=${previous} -->`;
   if (body.length > 65_536) throw new Error('Standup comment exceeds GitHub limit.');
@@ -225,7 +235,7 @@ async function publish(github, context, items = safeOutputItems(), enabled = wri
     : await issues.createComment({ ...REPO, issue_number: ISSUE, body });
   const { data: saved } = await issues.getComment({ ...REPO, comment_id: written.id });
   if (saved.body !== body || saved.user?.login !== BOT) throw new Error('Standup readback did not match; inspect comment before retrying.');
-  return `Published and verified [standup comment](${URL}/issues/${ISSUE}#issuecomment-${saved.id}) at ${cutoff}.${omitted}`;
+  return `Published and verified [standup comment](${URL}/issues/${ISSUE}#issuecomment-${saved.id}) at ${cutoff}.`;
 }
 
 module.exports = { collect, publish, writeDigest };
