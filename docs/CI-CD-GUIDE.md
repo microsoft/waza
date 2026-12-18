@@ -292,7 +292,10 @@ request ending in its final answer. See the
 A December 17, 2026 probe found GitHub rejected test-merge-only checks and
 accepted head checks; it also regenerated test merges with unchanged parents.
 As with human approval, a push needs a new review but a base advance does not.
-The base is for audit; merge-group CI tests the combination. The [maintainer dispatch](../.github/workflows/independent-review-dispatch.yml)
+The recorded base is the test merge's first parent, which must be reachable
+from `main` even when the PR API reports an older base SHA. The second parent
+must be the PR head. The base is for audit; merge-group CI tests the
+combination. The [maintainer dispatch](../.github/workflows/independent-review-dispatch.yml)
 takes a PR number and its current head SHA on `main`; the dispatch name
 binds even artifactless failures. Automatic PR runs produce evidence only.
 The [dispatch publisher](../.github/independent-review/publish-pull.cjs) verifies
