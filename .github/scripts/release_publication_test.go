@@ -13,6 +13,30 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const extensionsKitVersionEnv = "AZD_EXTENSIONS_KIT_VERSION"
+
+var extensionsKitVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+func validateExtensionsKitPin(job releaseJob, steps map[string]releaseStep) error {
+	const install = "Install azd Extensions Developer Kit"
+	const verify = "Verify selected Extensions Kit contract"
+	if err := orderedReleaseSteps(job, []string{install, verify, "Sync Version Files"}); err != nil {
+		return err
+	}
+	if !extensionsKitVersionPattern.MatchString(job.Env[extensionsKitVersionEnv]) {
+		return fmt.Errorf("Extensions Kit must have an exact job-level version pin")
+	}
+	for _, name := range []string{install, verify} {
+		if _, override := steps[name].Env[extensionsKitVersionEnv]; override {
+			return fmt.Errorf("%s must not override the job-level Extensions Kit version pin", name)
+		}
+	}
+	if steps[install].Run != `azd extension install microsoft.azd.extensions --source azd --version "$AZD_EXTENSIONS_KIT_VERSION"` {
+		return fmt.Errorf("Extensions Kit install must use the job-level version pin")
+	}
+	return nil
+}
+
 func TestCLIReleaseHasOnePublisher(t *testing.T) {
 	var trigger struct {
 		On map[string]map[string][]string `yaml:"on"`
@@ -123,7 +147,11 @@ func TestReleasePublisherGuardDetectsWrites(t *testing.T) {
 	}
 }
 
-func validateExtensionTail(steps map[string]releaseStep) error {
+func validateExtensionTail(job releaseJob) error {
+	steps := releaseSteps(job)
+	if err := validateExtensionsKitPin(job, steps); err != nil {
+		return err
+	}
 	if steps["Sync Version Files"].Shell != "bash" {
 		return fmt.Errorf("manifest admission must use explicit Bash pipefail semantics")
 	}
@@ -131,7 +159,7 @@ func validateExtensionTail(steps map[string]releaseStep) error {
 		"Verify selected Extensions Kit contract": {
 			`kit_info="$(azd x version)" || {`,
 			`kit_version="$(printf '%s\n' "$kit_info" | sed -n 's/^Version: //p')"`,
-			`if [ "$kit_version" != "0.14.0" ]; then`,
+			"\n" + `if [ "$kit_version" != "$AZD_EXTENSIONS_KIT_VERSION" ]; then` + "\n",
 		},
 		"Sync Version Files": {
 			`file_version="$(cat version.txt)"`,
@@ -485,7 +513,8 @@ func TestReleaseExtensionPublicationBoundary(t *testing.T) {
 	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &workflow); err != nil {
 		t.Fatal(err)
 	}
-	steps := releaseSteps(workflow.Jobs["release-extension"])
+	job := workflow.Jobs["release-extension"]
+	steps := releaseSteps(job)
 	names := []string{"Verify selected Extensions Kit contract", "Create exact extension tag exclusively", "Release Extension",
 		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance"}
 	var script strings.Builder
@@ -538,7 +567,7 @@ azd() {
   test "$1" = x
   case "$2" in
     version)
-      if [ "$STATE" = kit-unknown ]; then printf 'Version: unknown\n'; else printf 'Version: 0.14.0\nCommit: recorded\nBuild Date: recorded\n'; fi
+      if [ "$STATE" = kit-unknown ]; then printf 'Version: unknown\n'; else printf 'Version: %s\nCommit: recorded\nBuild Date: recorded\n' "$AZD_EXTENSIONS_KIT_VERSION"; fi
       if [ "$STATE" = kit-output-error ]; then return 73; fi
       ;;
     release)
@@ -557,7 +586,7 @@ azd() {
 `
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", wrappers+script.String())
 			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+source,
-				"REMOTE="+remote, "OTHER="+other, "STATE="+state)
+				"REMOTE="+remote, "OTHER="+other, "STATE="+state, extensionsKitVersionEnv+"="+job.Env[extensionsKitVersionEnv])
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != (state == "valid") {
 				t.Fatalf("actual publication tail %s: %v\n%s", state, err, output)

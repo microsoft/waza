@@ -286,21 +286,31 @@ over 96 KiB or LFS pointer changes. An incomplete review and a review with
 blocking findings are distinct nonpassing artifacts. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
 
-**Two commits, one required context.** Publish the PR result on GitHub's
-current test-merge commit after verifying its base and head parents. A
-check run is tied to a commit, not a PR or ref; recording the base in a
-head-only check's output does not make GitHub enforce that base. A
-retarget, new head or new test-merge commit needs a fresh review before
-enqueue. Ship a maintainer-only `workflow_dispatch` on `main` taking a PR
-number; on base-only advance dispatch once for its latest test-merge SHA.
-Deduplicate by PR and SHA; do not fan out on every push to `main`.
-On `merge_group`, publish to the synthetic queue head only after GitHub
-metadata establishes exact membership and every member's App receipt binds
-its PR, head and base. Missing or ambiguous evidence blocks.
-The [PR check helper](../.github/independent-review/pull-check.cjs) takes
-already verified review evidence. It does not authenticate review runs or
-observe the queue itself. Do not wire it until the workflow proves provenance
-and supersedes any earlier success when reviewing the same merge object again.
+**Two commits, one required context.** Publish the PR result on its head SHA.
+A December 17, 2026 probe found GitHub rejected test-merge-only checks and
+accepted head checks; it also regenerated test merges with unchanged parents.
+As with human approval, a push needs a new review but a base advance does not.
+The base is for audit; merge-group CI tests the combination. The [maintainer dispatch](../.github/workflows/independent-review-dispatch.yml)
+takes a PR number and its current head SHA on `main`; the dispatch name
+binds even artifactless failures. Automatic PR runs produce evidence only.
+The [dispatch publisher](../.github/independent-review/publish-pull.cjs) verifies
+provenance and the v1 verdict, then updates the head check by attempt start time.
+
+On `merge_group`, the pinned [queue workflow](../.github/workflows/independent-review-queue.yml)
+runs the evidence producer, and its completion triggers the
+[queue publisher](../.github/independent-review/publish-queue.cjs). The
+publisher trusts only the current attempt of that workflow on a
+`gh-readonly-queue/main/pr-<n>-<base>` ref, with exactly that producer at
+the queue head. It reads membership from the live GraphQL queue entries,
+never from squash commits or run metadata. Starting at the group head, it
+walks each entry's base back to live `main` and requires each squash commit's
+only parent to be that base. For each member, the PR must still be open,
+non-draft and on `main` at the queued head. Every App check on that head must
+carry a v1 binding for that PR and head, and the newest by attempt start time
+must pass. Its recorded base must be an ancestor of live `main`. Before writing, the publisher repeats the
+evaluation. It writes `success` only if nothing changed, and otherwise
+`failure`. It never overwrites a newer attempt. All reads use `GITHUB_TOKEN`;
+the App token only writes the check.
 
 **Human boundary.** CODEOWNERS covers workflows, local actions, CI scripts
 (including release helpers), and external gate inputs such as the strict
@@ -325,18 +335,16 @@ proving the pilot:
    `microsoft/github-operations` with `repositories: [waza]` and
    `expected_permissions: "checks=write, metadata=read"`.
 2. Set up the `independent-review` Actions environment with a deployment
-   branch policy allowing only `main`. Store the client ID as
-   `INDEPENDENT_REVIEW_APP_CLIENT_ID` and the private key in the
-   `INDEPENDENT_REVIEW_APP_PRIVATE_KEY` environment secret. Only the trusted
-   publisher uses them, after evidence validation. Use the job's
+   branch policy allowing only `main`. For pinned App `6234645`, store the key
+   as `INDEPENDENT_REVIEW_APP_PRIVATE_KEY` in that environment. Without it the
+   publisher logs a notice and writes no check. Use the job's
    `GITHUB_TOKEN` with `actions: read`, `contents: read`, `pull-requests: read`
    and `checks: read` for run, commit, PR and receipt lookups. The App
    installation token is scoped to `waza` and used only to write checks.
 3. With current rules still in force, prove that valid PR and queue results
    come from App `6234645` on the right SHAs and that stale, mismatched and
-   missing evidence never produces a passing check. Posting on the test merge
-   can change which SHA GitHub evaluates. With the App check present, verify
-   all existing contexts and enqueue eligibility on the PR, then all
+   missing evidence never produces a passing check. With the App check on the head,
+   verify all existing contexts and enqueue eligibility on the PR, then all
    contexts on single- and multi-member groups. Test base advance, retarget
    and new push.
 4. In ruleset `15353552`, append the required check with

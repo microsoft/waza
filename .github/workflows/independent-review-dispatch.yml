@@ -1,0 +1,16 @@
+name: Independent review dispatch
+run-name: waza-review-v1 ${{ inputs.pr }} ${{ inputs.head }}
+on:
+  workflow_dispatch:
+    inputs:
+      pr: {description: 'PR number to re-review on main', required: true, type: number}
+      head: {description: 'Current PR head SHA', required: true, type: string}
+permissions: {}
+jobs:
+  review:
+    if: github.repository == 'microsoft/waza' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      pull-requests: read
+      copilot-requests: write
+    uses: ./.github/workflows/independent-review-evidence.yml
