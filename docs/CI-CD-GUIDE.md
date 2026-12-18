@@ -312,7 +312,8 @@ carry a v1 binding for that PR and head, and the newest by attempt start time
 must pass. Its recorded base must be an ancestor of live `main`. Before writing, the publisher repeats the
 evaluation. It writes `success` only if nothing changed, and otherwise
 `failure`. It never overwrites a newer attempt. All reads use `GITHUB_TOKEN`;
-the App token only writes the check.
+the App token only writes the check. The `queue` job in
+`independent-review-publish.yml` runs this publisher.
 
 **Human boundary.** CODEOWNERS covers workflows, local actions, CI scripts
 (including release helpers), and external gate inputs such as the strict
@@ -348,7 +349,8 @@ proving the pilot:
    missing evidence never produces a passing check. With the App check on the head,
    verify all existing contexts and enqueue eligibility on the PR, then all
    contexts on single- and multi-member groups. Test base advance, retarget
-   and new push.
+   and new push. Record each run ID, check-run ID and SHA on
+   [#1339](https://github.com/microsoft/waza/issues/1339).
 4. In ruleset `15353552`, append the required check with
    `context: independent-review` and `integration_id: 6234645` without
    replacing existing checks. Review the existing `always` bypasses for
@@ -363,7 +365,8 @@ proving the pilot:
 
 To roll back without blocking merges, restore the previous approval rules
 and ownership scope with eligible owners, and remove the required App
-context before disabling the publisher or uninstalling the App.
+context before disabling the publisher or uninstalling the App. Record the
+rollback on [#1339](https://github.com/microsoft/waza/issues/1339).
 If the key is compromised, revoke it first: until the
 rule is restored missing App checks block. Revoking the key does not retract
 checks already written: stop new enqueues, clear suspect entries and restore

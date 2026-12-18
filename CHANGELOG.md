@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.7] - 2026-12-18
+
+**Waza v0.42.7 patch release.** This is the first release with the azd
+extension since v0.42.5, and it carries the v0.42.6 product changes to azd
+users. The v0.42.6 standalone CLI was published, but its azd extension was not:
+the Release Extension job rejected Extensions Kit 0.15.0 at its 0.14.0 contract
+gate, so no azd extension 0.42.6 exists. This entry covers changes merged to
+`main` since published v0.42.6 (`a9df9c4826084270c78eda0a7ba97b22ed38fb16`)
+through `08cf4c148ef450608519ff11d3a1fe2a3638b88c`, plus this release-metadata
+commit. Release tracking is
+[#1275](https://github.com/microsoft/waza/issues/1275).
+
+### Fixed
+
+- The release workflow installs exactly Extensions Kit 0.14.0 and checks
+  `azd x version` against the same pin, so a new kit release no longer fails
+  extension publication (#1420).
+- Only the tag-triggered Release workflow publishes CLI GitHub releases. The
+  Squad branch-push release workflows, one of which uploaded a Linux validation
+  binary to v0.42.6 before the six-platform set, are removed, and a workflow
+  contract rejects release publishing from any other workflow (#1419).
+
+### Changed
+
+- The independent-review evidence pilot waits for a qualifying author
+  attestation instead of failing PR heads without one (#1417), verified
+  `main` dispatches can publish the `independent-review` check on the live PR
+  head (#1414), and merge-group heads get one `independent-review` check that
+  passes only when every queued PR's newest receipt passes (#1416). The pilot
+  is evidence-only and does not gate merges yet; the ruleset still requires
+  one human approval. This is repository automation, not product scope.
+
+### Compatibility
+
+- No CLI behavior, schema, result, telemetry or usage-accounting contract
+  changed since v0.42.6. azd extension users upgrading from 0.42.5 receive the
+  v0.42.6 changes below, including the one-time JUnit testcase identity reset.
+
 ## [0.42.6] - 2026-12-17
 
 **Waza v0.42.6 patch release.** This entry covers changes merged to `main`
@@ -1828,7 +1866,8 @@ pip install waza
 - YAML escaping for regex patterns with backslashes
 - Progress bar now shows 100% on completion
 
-[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.6...HEAD
+[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.7...HEAD
+[0.42.7]: https://github.com/microsoft/waza/compare/v0.42.6...v0.42.7
 [0.42.6]: https://github.com/microsoft/waza/compare/v0.42.5...v0.42.6
 [0.42.5]: https://github.com/microsoft/waza/compare/v0.42.4...v0.42.5
 [0.42.4]: https://github.com/microsoft/waza/compare/v0.42.3...v0.42.4
