@@ -742,16 +742,16 @@ var sleepSyncAllowlist = map[string]int{
 	"internal/runnerunit/lifecycle_process_test.go: time.Sleep(150 * time.Millisecond)": 1,
 }
 
-// timeImportName returns the file's local name for the standard time package.
-func timeImportName(file *ast.File) string {
+// importName returns the file's local name for a standard-library import.
+func importName(file *ast.File, importPath string) string {
 	for _, spec := range file.Imports {
-		if path, err := strconv.Unquote(spec.Path.Value); err != nil || path != "time" {
+		if path, err := strconv.Unquote(spec.Path.Value); err != nil || path != importPath {
 			continue
 		}
 		if spec.Name != nil {
 			return spec.Name.Name
 		}
-		return "time"
+		return importPath
 	}
 	return ""
 }
@@ -771,45 +771,56 @@ func markNonReferences(node ast.Node, skip map[*ast.Ident]bool) {
 	}
 }
 
-// isSleepReference reports whether node names time.Sleep under the local
-// import name. Unresolved identifiers (nil Obj) are package-level or imported
-// names, so a shadowing local does not match.
-func isSleepReference(node ast.Node, local string, skip map[*ast.Ident]bool) bool {
+// packageReference returns which of names node references from the
+// package imported as local. Unresolved identifiers (nil Obj) are
+// package-level or imported names, so a shadowing local does not match.
+func packageReference(node ast.Node, local string, skip map[*ast.Ident]bool, names []string) string {
+	var ident *ast.Ident
 	switch node := node.(type) {
 	case *ast.SelectorExpr:
-		pkg, ok := node.X.(*ast.Ident)
-		return ok && local != "." && pkg.Name == local && pkg.Obj == nil && node.Sel.Name == "Sleep"
+		if pkg, ok := node.X.(*ast.Ident); ok && local != "." && pkg.Name == local && pkg.Obj == nil {
+			ident = node.Sel
+		}
 	case *ast.Ident:
-		return local == "." && node.Name == "Sleep" && node.Obj == nil && !skip[node]
+		if local == "." && node.Obj == nil && !skip[node] {
+			ident = node
+		}
 	}
-	return false
+	if ident != nil && slices.Contains(names, ident.Name) {
+		return ident.Name
+	}
+	return ""
 }
 
-// sleepReferences returns offsets of standard-library time.Sleep references,
-// called or used as function values, resolving import aliases, dot imports
-// and local shadowing through parser scopes.
-func sleepReferences(name string, source []byte) ([]int, error) {
+// packageReferences returns offsets of references to names in the standard
+// package importPath, called or used as values, resolving import aliases, dot
+// imports and local shadowing through parser scopes.
+func packageReferences(name string, source []byte, importPath string, names ...string) (map[string][]int, error) {
 	fileSet := token.NewFileSet()
 	file, err := parser.ParseFile(fileSet, name, source, 0)
 	if err != nil {
 		return nil, err
 	}
-	local := timeImportName(file)
+	local := importName(file, importPath)
 	if local == "" || local == "_" {
 		return nil, nil
 	}
-	skip := map[*ast.Ident]bool{}
-	var offsets []int
+	skip, offsets := map[*ast.Ident]bool{}, map[string][]int{}
 	// Inspect visits parents first, so a selector or key marks its child
 	// identifier before that identifier is checked.
 	ast.Inspect(file, func(node ast.Node) bool {
 		markNonReferences(node, skip)
-		if isSleepReference(node, local, skip) {
-			offsets = append(offsets, fileSet.Position(node.Pos()).Offset)
+		if ref := packageReference(node, local, skip, names); ref != "" {
+			offsets[ref] = append(offsets[ref], fileSet.Position(node.Pos()).Offset)
 		}
 		return true
 	})
 	return offsets, nil
+}
+
+func sleepReferences(name string, source []byte) ([]int, error) {
+	offsets, err := packageReferences(name, source, "time", "Sleep")
+	return offsets["Sleep"], err
 }
 
 // TestReviewRuleRunnerUnitTestsDoNotSleepToSynchronize keeps lifecycle tests
@@ -953,72 +964,9 @@ func TestReviewRuleOSFixtureReferenceControls(t *testing.T) {
 	}
 }
 
-// osFixtureReferences returns offsets of standard os.RemoveAll references and
-// whether the file references os.MkdirTemp. Object resolution excludes local
-// bindings that shadow the os import name.
-func osFixtureReferences(name string, src []byte) ([]int, bool, error) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, name, src, 0)
-	if err != nil {
-		return nil, false, err
-	}
-	local := ""
-	for _, spec := range file.Imports {
-		if importPath, err := strconv.Unquote(spec.Path.Value); err == nil && importPath == "os" {
-			local = "os"
-			if spec.Name != nil {
-				local = spec.Name.Name
-			}
-		}
-	}
-	if local == "" || local == "_" {
-		return nil, false, nil
-	}
-	allocates, removals := false, []int(nil)
-	record := func(ident *ast.Ident) {
-		switch ident.Name {
-		case "MkdirTemp":
-			allocates = true
-		case "RemoveAll":
-			removals = append(removals, fset.Position(ident.Pos()).Offset)
-		}
-	}
-	if local != "." {
-		ast.Inspect(file, func(node ast.Node) bool {
-			if selector, ok := node.(*ast.SelectorExpr); ok {
-				if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == local && pkg.Obj == nil {
-					record(selector.Sel)
-				}
-			}
-			return true
-		})
-		return removals, allocates, nil
-	}
-	// A dot import makes os names bare; skip selector fields, composite keys
-	// and declarations, which never refer to the package.
-	skip := map[*ast.Ident]bool{}
-	ast.Inspect(file, func(node ast.Node) bool {
-		switch node := node.(type) {
-		case *ast.SelectorExpr:
-			skip[node.Sel] = true
-		case *ast.KeyValueExpr:
-			if key, ok := node.Key.(*ast.Ident); ok {
-				skip[key] = true
-			}
-		case *ast.FuncDecl:
-			skip[node.Name] = true
-		case *ast.Field:
-			for _, name := range node.Names {
-				skip[name] = true
-			}
-		}
-		return true
-	})
-	ast.Inspect(file, func(node ast.Node) bool {
-		if ident, ok := node.(*ast.Ident); ok && ident.Obj == nil && !skip[ident] {
-			record(ident)
-		}
-		return true
-	})
-	return removals, allocates, nil
+// osFixtureReferences returns os.RemoveAll reference offsets and whether the
+// file references os.MkdirTemp.
+func osFixtureReferences(name string, source []byte) ([]int, bool, error) {
+	offsets, err := packageReferences(name, source, "os", "RemoveAll", "MkdirTemp")
+	return offsets["RemoveAll"], len(offsets["MkdirTemp"]) > 0, err
 }
