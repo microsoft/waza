@@ -742,16 +742,16 @@ var sleepSyncAllowlist = map[string]int{
 	"internal/runnerunit/lifecycle_process_test.go: time.Sleep(150 * time.Millisecond)": 1,
 }
 
-// timeImportName returns the file's local name for the standard time package.
-func timeImportName(file *ast.File) string {
+// importName returns the file's local name for a standard-library import.
+func importName(file *ast.File, importPath string) string {
 	for _, spec := range file.Imports {
-		if path, err := strconv.Unquote(spec.Path.Value); err != nil || path != "time" {
+		if path, err := strconv.Unquote(spec.Path.Value); err != nil || path != importPath {
 			continue
 		}
 		if spec.Name != nil {
 			return spec.Name.Name
 		}
-		return "time"
+		return importPath
 	}
 	return ""
 }
@@ -771,45 +771,56 @@ func markNonReferences(node ast.Node, skip map[*ast.Ident]bool) {
 	}
 }
 
-// isSleepReference reports whether node names time.Sleep under the local
-// import name. Unresolved identifiers (nil Obj) are package-level or imported
-// names, so a shadowing local does not match.
-func isSleepReference(node ast.Node, local string, skip map[*ast.Ident]bool) bool {
+// packageReference returns which of names node references from the
+// package imported as local. Unresolved identifiers (nil Obj) are
+// package-level or imported names, so a shadowing local does not match.
+func packageReference(node ast.Node, local string, skip map[*ast.Ident]bool, names []string) string {
+	var ident *ast.Ident
 	switch node := node.(type) {
 	case *ast.SelectorExpr:
-		pkg, ok := node.X.(*ast.Ident)
-		return ok && local != "." && pkg.Name == local && pkg.Obj == nil && node.Sel.Name == "Sleep"
+		if pkg, ok := node.X.(*ast.Ident); ok && local != "." && pkg.Name == local && pkg.Obj == nil {
+			ident = node.Sel
+		}
 	case *ast.Ident:
-		return local == "." && node.Name == "Sleep" && node.Obj == nil && !skip[node]
+		if local == "." && node.Obj == nil && !skip[node] {
+			ident = node
+		}
 	}
-	return false
+	if ident != nil && slices.Contains(names, ident.Name) {
+		return ident.Name
+	}
+	return ""
 }
 
-// sleepReferences returns offsets of standard-library time.Sleep references,
-// called or used as function values, resolving import aliases, dot imports
-// and local shadowing through parser scopes.
-func sleepReferences(name string, source []byte) ([]int, error) {
+// packageReferences returns offsets of references to names in the standard
+// package importPath, called or used as values, resolving import aliases, dot
+// imports and local shadowing through parser scopes.
+func packageReferences(name string, source []byte, importPath string, names ...string) (map[string][]int, error) {
 	fileSet := token.NewFileSet()
 	file, err := parser.ParseFile(fileSet, name, source, 0)
 	if err != nil {
 		return nil, err
 	}
-	local := timeImportName(file)
+	local := importName(file, importPath)
 	if local == "" || local == "_" {
 		return nil, nil
 	}
-	skip := map[*ast.Ident]bool{}
-	var offsets []int
+	skip, offsets := map[*ast.Ident]bool{}, map[string][]int{}
 	// Inspect visits parents first, so a selector or key marks its child
 	// identifier before that identifier is checked.
 	ast.Inspect(file, func(node ast.Node) bool {
 		markNonReferences(node, skip)
-		if isSleepReference(node, local, skip) {
-			offsets = append(offsets, fileSet.Position(node.Pos()).Offset)
+		if ref := packageReference(node, local, skip, names); ref != "" {
+			offsets[ref] = append(offsets[ref], fileSet.Position(node.Pos()).Offset)
 		}
 		return true
 	})
 	return offsets, nil
+}
+
+func sleepReferences(name string, source []byte) ([]int, error) {
+	offsets, err := packageReferences(name, source, "time", "Sleep")
+	return offsets["Sleep"], err
 }
 
 // TestReviewRuleRunnerUnitTestsDoNotSleepToSynchronize keeps lifecycle tests
@@ -863,4 +874,99 @@ func TestReviewRuleSleepReferenceControls(t *testing.T) {
 			t.Errorf("sleepReferences(%q) = %v %v, want %d", source, offsets, err, want)
 		}
 	}
+}
+
+// TestReviewRuleMkdirTempFixturesUseBoundedRemoval keeps hand-allocated test
+// fixtures on fixturedir.RemoveAll, which tolerates a transient external
+// Windows holder that a bare os.RemoveAll turns into a failure (#1282). The
+// scope is the package directory, so allocation helpers in another test file
+// are covered.
+func TestReviewRuleMkdirTempFixturesUseBoundedRemoval(t *testing.T) {
+	listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", "*_test.go").Output()
+	if err != nil {
+		t.Fatalf("list Go tests: %v", err)
+	}
+	type testFile struct {
+		name, source string
+		removals     []int
+	}
+	files, allocating, inspected := []testFile{}, map[string]bool{}, false
+	for name := range strings.SplitSeq(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
+		if name == "" || slices.Contains(strings.Split(path.Dir(name), "/"), "testdata") {
+			continue
+		}
+		source, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		removals, allocates, err := osFixtureReferences(name, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		allocating[path.Dir(name)] = allocating[path.Dir(name)] || allocates
+		inspected = inspected || allocates
+		files = append(files, testFile{name, string(source), removals})
+	}
+	if !inspected {
+		t.Fatal("no os.MkdirTemp test fixtures found; the rule inspected nothing")
+	}
+	found := map[string]int{}
+	for _, file := range files {
+		if allocating[path.Dir(file.name)] {
+			recordFindings(found, file.name, file.source, file.removals)
+		}
+	}
+	checkFindingAllowlist(t, "remove os.MkdirTemp test fixtures with fixturedir.RemoveAll", found, rawRemovalAllowlist)
+}
+
+// rawRemovalAllowlist records raw os.RemoveAll calls that predate the rule in
+// packages that allocate os.MkdirTemp fixtures: deliberate os.RemoveAll
+// behavior checks and product-created directories. Shrink-only.
+var rawRemovalAllowlist = map[string]int{
+	".github/scripts/release_assets_workflow_test.go: if err := os.RemoveAll(artifact); err != nil {":                                                1,
+	".github/scripts/release_assets_workflow_test.go: if err := os.RemoveAll(filepath.Join(dir, \"web\", \"dist\", \"assets\")); err != nil {":       1,
+	".github/scripts/release_builder_test.go: t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(line)) })":                                            1,
+	"cmd/waza/cmd_grade_program_context_test.go: require.NoError(t, os.RemoveAll(contextDir))":                                                       1,
+	"cmd/waza/cmd_run_test.go: require.NoError(t, os.RemoveAll(junitPath))":                                                                          1,
+	"cmd/waza/mcp_attempt_runtime_test.go: require.NoError(t, os.RemoveAll(filepath.Dir(leaked)), \"removing planted MCP residue beneath %s\", key)": 1,
+	"cmd/waza/program_context_lock_windows_test.go: require.NoError(t, os.RemoveAll(dir))":                                                           1,
+	"cmd/waza/program_context_lock_windows_test.go: require.True(t, deletionDenied(os.RemoveAll(dir)))":                                              1,
+	"cmd/waza/program_context_lock_windows_test.go: {\"os.RemoveAll(dir)\", func() error { return os.RemoveAll(dir) }},":                             1,
+	"cmd/waza/workspace_capture_precheck_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(run.WorkspaceDir)) })":                          1,
+	"internal/execution/copilot_shutdown_admission_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })":                             1,
+	"internal/execution/diagnostics_test.go: require.Error(t, os.RemoveAll(invalidWorkspace))":                                                       1,
+	"internal/execution/engine_shutdown_test.go: _ = os.RemoveAll(wsDir)":                                                                            1,
+	"internal/execution/workspace_precheck_test.go: require.NoError(t, os.RemoveAll(workspace))":                                                     1,
+	"internal/execution/workspace_precheck_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(resp.WorkspaceDir)) })":                       1,
+	"internal/execution/workspace_test.go: if err := os.RemoveAll(workspace); err != nil {":                                                          1,
+	"internal/graders/program_context_file_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir+\".moved\")) })":                          1,
+	"internal/graders/program_context_file_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(filepath.Dir(p))) })":                         1,
+	"internal/nativesnapshot/capture_associations_test.go: require.NoError(t, os.RemoveAll(base))":                                                   1,
+	"internal/nativesnapshot/slots_test.go: require.NoError(t, os.RemoveAll(f.base))":                                                                1,
+}
+
+func TestReviewRuleOSFixtureReferenceControls(t *testing.T) {
+	for source, want := range map[string][2]int{
+		"package p\nimport \"os\"\nfunc f() { d, _ := os.MkdirTemp(\"\", \"x\"); os.RemoveAll(d) }":                                       {1, 1},
+		"package p\nimport \"os\"\nfunc b(d string) { defer os.RemoveAll(d) }":                                                            {1, 0},
+		"package p\nimport \"os\"\nvar remove = os.RemoveAll":                                                                             {1, 0},
+		"package p\nimport stdos \"os\"\nfunc f() { d, _ := stdos.MkdirTemp(\"\", \"x\"); stdos.RemoveAll(d) }":                           {1, 1},
+		"package p\nimport . \"os\"\nfunc f() { d, _ := MkdirTemp(\"\", \"x\"); RemoveAll(d) }":                                           {1, 1},
+		"package p\nimport \"os\"\ntype fs struct{}\nfunc (fs) RemoveAll(string) {}\nfunc f() { os := fs{}; os.RemoveAll(\"x\") }":        {0, 0},
+		"package p\nimport . \"os\"\ntype s struct{ RemoveAll int }\nfunc f() { _ = s{RemoveAll: 1}; _ = s{}.RemoveAll }":                 {0, 0},
+		"package p\nimport (\"os\"; \"example.com/fixturedir\")\nfunc f() { d, _ := os.MkdirTemp(\"\", \"x\"); fixturedir.RemoveAll(d) }": {0, 1},
+		"package p\nimport os \"example.com/fs\"\nfunc f() { d, _ := os.MkdirTemp(\"\", \"x\"); os.RemoveAll(d) }":                        {0, 0},
+	} {
+		removals, allocates, err := osFixtureReferences("control_test.go", []byte(source))
+		if err != nil || len(removals) != want[0] || allocates != (want[1] == 1) {
+			t.Errorf("osFixtureReferences(%q) = %v %v %v, want %v", source, removals, allocates, err, want)
+		}
+	}
+}
+
+// osFixtureReferences returns os.RemoveAll reference offsets and whether the
+// file references os.MkdirTemp.
+func osFixtureReferences(name string, source []byte) ([]int, bool, error) {
+	offsets, err := packageReferences(name, source, "os", "RemoveAll", "MkdirTemp")
+	return offsets["RemoveAll"], len(offsets["MkdirTemp"]) > 0, err
 }

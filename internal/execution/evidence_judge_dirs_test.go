@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,7 +19,7 @@ func evidenceJudgeLocalFixture(t *testing.T) string {
 	require.NoError(t, err)
 	dir, err = filepath.Abs(dir)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
+	t.Cleanup(func() { require.NoError(t, fixturedir.RemoveAll(dir)) })
 	return dir
 }
 
@@ -87,8 +88,8 @@ func TestEvidenceJudgeDirectoriesPreserveCompetingLeafAndParent(t *testing.T) {
 				return
 			}
 			t.Cleanup(func() {
-				require.NoError(t, os.RemoveAll(moved))
-				require.NoError(t, os.RemoveAll(replacedPath))
+				require.NoError(t, fixturedir.RemoveAll(moved))
+				require.NoError(t, fixturedir.RemoveAll(replacedPath))
 			})
 			require.NoError(t, os.Mkdir(replacedPath, 0o700))
 			competitor := filepath.Join(replacedPath, "competing")

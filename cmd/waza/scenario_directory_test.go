@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 )
 
@@ -359,7 +360,7 @@ func TestScenarioDarwinSystemOutputAlias(t *testing.T) {
 	for _, alias := range []string{"/tmp", "/var/tmp"} {
 		dir, err := os.MkdirTemp(alias, "waza-scenario-parent-")
 		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
+		t.Cleanup(func() { require.NoError(t, fixturedir.RemoveAll(dir)) })
 		root, err := openScenarioDirectory(filepath.Join(dir, "new", "nested"), true)
 		require.NoError(t, err)
 		file, err := writeScenarioFileAt(root, "report.txt", "report.txt", "system alias")

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 
 	"github.com/microsoft/waza/internal/evidence"
@@ -994,7 +995,7 @@ func TestPreservedMechanicalAdditionalNativeEvidenceBoundaries(t *testing.T) {
 			[]any{}, []snapshot.WorkspaceFile{preservedFile("state.txt", "ready")})
 		sentinel, err := os.MkdirTemp(".", ".preserved-source-")
 		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, os.RemoveAll(sentinel)) })
+		t.Cleanup(func() { require.NoError(t, fixturedir.RemoveAll(sentinel)) })
 		require.NoError(t, os.Symlink("unavailable-original", filepath.Join(sentinel, "state.txt")))
 		requirePreservedResult(t, ObservePreservedMechanical(t.Context(), f.input), true, 1, "passed")
 		info, err := os.Lstat(filepath.Join(sentinel, "state.txt"))

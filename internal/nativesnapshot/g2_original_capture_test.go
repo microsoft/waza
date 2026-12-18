@@ -17,6 +17,7 @@ import (
 	"github.com/microsoft/waza/internal/controlledprojection"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/releasepolicy"
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,7 +49,7 @@ func TestMain(m *testing.M) {
 	}
 	originalCaptureHarness.directory = directory
 	code := m.Run()
-	if err := os.RemoveAll(directory); err != nil {
+	if err := fixturedir.RemoveAll(directory); err != nil {
 		fmt.Fprintln(os.Stderr, "cleaning original capture harness:", err)
 		code = 1
 	}

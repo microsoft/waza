@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 )
 
@@ -151,7 +152,7 @@ func isolatedSchemaCLIDir(t *testing.T) string {
 }
 
 func removeSchemaCLIFixture(dir string) error {
-	err := os.RemoveAll(dir)
+	err := fixturedir.RemoveAll(dir)
 	if detail := schemaCLILockDetail(dir, err); detail != "" {
 		return fmt.Errorf("%w; %s", err, detail)
 	}
