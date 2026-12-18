@@ -15,7 +15,7 @@ users. The v0.42.6 standalone CLI was published, but its azd extension was not:
 the Release Extension job rejected Extensions Kit 0.15.0 at its 0.14.0 contract
 gate, so no azd extension 0.42.6 exists. This entry covers changes merged to
 `main` since published v0.42.6 (`a9df9c4826084270c78eda0a7ba97b22ed38fb16`)
-through `20b9d3904a92dd177b6531d5730bb112d35faa3c`, plus this release-metadata
+through `08cf4c148ef450608519ff11d3a1fe2a3638b88c`, plus this release-metadata
 commit. Release tracking is
 [#1275](https://github.com/microsoft/waza/issues/1275).
 
@@ -32,11 +32,12 @@ commit. Release tracking is
 ### Changed
 
 - The independent-review evidence pilot waits for a qualifying author
-  attestation instead of failing PR heads without one (#1417), and verified
+  attestation instead of failing PR heads without one (#1417), verified
   `main` dispatches can publish the `independent-review` check on the live PR
-  head (#1414). The pilot is evidence-only and does not gate merges yet; the
-  ruleset still requires one human approval. This is repository automation,
-  not product scope.
+  head (#1414), and merge-group heads get one `independent-review` check that
+  passes only when every queued PR's newest receipt passes (#1416). The pilot
+  is evidence-only and does not gate merges yet; the ruleset still requires
+  one human approval. This is repository automation, not product scope.
 
 ### Compatibility
 

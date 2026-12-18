@@ -908,13 +908,18 @@ test('v0.42.7 release metadata ships the missing azd extension and keeps the dow
   assert.ok(entry, 'CHANGELOG must contain a dated 0.42.7 entry');
   for (const text of [entry, article]) {
     assert.match(text, /a9df9c4826084270c78eda0a7ba97b22ed38fb16/);
-    assert.match(text, /20b9d3904a92dd177b6531d5730bb112d35faa3c/);
+    assert.match(text, /08cf4c148ef450608519ff11d3a1fe2a3638b88c/);
     assert.match(text, /first release with the azd extension since v0\.42\.5/);
     assert.match(text, /#1420|pull\/1420/);
     assert.match(text, /#1419|pull\/1419/);
+    for (const pilot of ['1414', '1416', '1417']) {
+      assert.match(text, new RegExp(`#${pilot}\\b|pull/${pilot}\\b`));
+    }
+    assert.match(text, /evidence-only/);
+    assert.match(text, /does not gate merges yet/);
   }
-  assert.match(entry, /#1417/);
-  assert.match(entry, /#1414/);
+  assert.match(entry, /merge-group heads get one `independent-review` check that passes only when every queued PR's newest receipt passes \(#1416\)/);
+  assert.match(entry, /ruleset still requires one human approval/);
   assert.match(article, /Patch release, December 18, 2026/);
   assert.doesNotMatch(article, /\b(?:candidate|pending)\b/i);
   assert.match(reference, /v0\.42\.7: publish the azd extension for v0\.42\.6/);
