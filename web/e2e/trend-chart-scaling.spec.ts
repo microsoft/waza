@@ -163,3 +163,50 @@ test("y-axis clamps pass rate to 0%–100% and avoids duplicate or negative tick
     expect(tick).not.toContain("-");
   }
 });
+
+test("constant 1,000 tokens, all-zero duration, and constant credits have unique non-negative ticks", async ({
+  page,
+}) => {
+  const runs = makeRuns(3, () => 50).map((run) => ({
+    ...run,
+    tokens: 1_000,
+    aiCredits: 2.5,
+    duration: 0,
+  }));
+  await mockRuns(page, runs);
+  await page.goto("/#/trends");
+
+  const charts = page.getByTestId("trend-points");
+  await expect(charts).toHaveCount(4);
+
+  for (const index of [1, 2, 3]) {
+    const chart = charts.nth(index).locator("xpath=..");
+    await expect(chart).toBeVisible();
+    const ticks = await chart.locator("g > text").allTextContents();
+    expect(ticks.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(ticks).size).toBe(ticks.length);
+    for (const tick of ticks) {
+      expect(tick).not.toContain("-");
+    }
+  }
+});
+
+test("constant sub-second duration avoids duplicate <1s ticks", async ({
+  page,
+}) => {
+  const runs = makeRuns(3, () => 50).map((run) => ({
+    ...run,
+    duration: 0.5,
+  }));
+  await mockRuns(page, runs);
+  await page.goto("/#/trends");
+
+  const durationChart = page.getByTestId("trend-points").nth(3).locator("xpath=..");
+  await expect(durationChart).toBeVisible();
+  const durationTicks = await durationChart.locator("g > text").allTextContents();
+  expect(durationTicks.length).toBeGreaterThanOrEqual(1);
+  expect(new Set(durationTicks).size).toBe(durationTicks.length);
+  for (const tick of durationTicks) {
+    expect(tick).not.toContain("-");
+  }
+});
