@@ -11,20 +11,21 @@ const iso = ms => new Date(ms).toISOString().replace('.000', '');
 const started = id => iso(START + (id - 42) * DAY);
 const bot = { login: 'github-actions[bot]' };
 function fakeApi({ comment, runsPerDay = 0 } = {}) {
+  const dayRuns = end => typeof runsPerDay === 'function' ? runsPerDay(end) : runsPerDay;
   const api = { target: structuredClone(fixture.target), comment, writes: 0, failReadback: false };
   const pulls = Array.from({ length: 22 }, (_, i) => ({ number: 101 + i, draft: false, labels: [], milestone: null, base: { ref: 'main' },
     head: { sha: `sha${101 + i}` }, user: { login: 'dev' }, created_at: '2026-12-02T00:00:00Z', updated_at: '2026-12-03T00:00:00Z' }));
   const page = (items, n) => ({ data: items.slice((n - 1) * 100, n * 100) });
   api.github = {
-    async request(route, { issue_number, owner, repo, state, run_id, pull_number, ref, page: n = 1, created } = {}) {
+    async request(route, { issue_number, owner, repo, state, run_id, pull_number, ref, page: n = 1, per_page: size = 100, created } = {}) {
       assert.deepEqual([owner, repo], ['microsoft', 'waza']);
       if (route.endsWith('/comments')) return { data: n === 1 && api.comment ? [api.comment] : [] };
       if (issue_number) return { data: { ...api.target } };
       if (run_id) return { data: { id: run_id, path: '.github/workflows/waza-standup.lock.yml', head_branch: 'main', run_attempt: 1,
         run_started_at: started(run_id), status: 'completed', conclusion: run_id === 42 ? 'failure' : 'success' } };
       if (route.endsWith('/actions/runs')) {
-        const end = Date.parse(created.split('..')[1]), from = (n - 1) * 100, count = Math.max(0, Math.min(100, runsPerDay - from));
-        return { data: { total_count: runsPerDay, workflow_runs: Array.from({ length: count }, (_, i) => ({ id: end + from + i,
+        const end = Date.parse(created.split('..')[1]), total = dayRuns(end), from = (n - 1) * size, count = Math.max(0, Math.min(size, total - from));
+        return { data: { total_count: total, workflow_runs: Array.from({ length: count }, (_, i) => ({ id: end + from + i,
           created_at: iso(end - (from + i + 1) * 1000), path: '.github/workflows/go-ci.yml', status: 'completed', conclusion: 'success', run_attempt: 1 })) } };
       }
       if (route.endsWith('/pulls') && state === 'closed') return { data: fixture.closedPages[n - 1], headers: n === 1 ? { link: '<x?page=2>; rel="next"' } : {} };
@@ -95,4 +96,19 @@ test('standup samples CI from bounded daily ranges after a long outage', async (
   assert.equal(since, prior);
   assert.equal(data.ciSince, started(35));
   assert.deepEqual(data.ci, { 'go-ci.yml': [4200, 4200, 0] });
+});
+
+test('standup reports an over-limit CI day as unavailable and still advances the checkpoint', async () => {
+  const prior = started(41);
+  const comment = { id: 7, user: bot, updated_at: prior, body: `x\n<!-- waza-standup:v1 run=41 attempt=1 cutoff=${prior} report=${'a'.repeat(64)} since=${started(40)} previous=0/0 -->` };
+  const busy = Date.parse(started(42));
+  const api = fakeApi({ comment, runsPerDay: end => (end === busy ? 1200 : 300) });
+  const context = { runId: 42 };
+  const { data, evidence } = await collect(api.github, context);
+  assert.deepEqual(data.ci, {});
+  assert.deepEqual(data.ciIncomplete, [[`${prior}..${started(42)}`, 1200]]);
+  const result = await publish(api.github, context, select(evidence, []), true);
+  assert.match(result, /Published and verified/);
+  assert.match(api.comment.body, /Unavailable for .*: 1200 runs exceed the 1000-run API listing limit/);
+  assert.match(api.comment.body, new RegExp(`standup:v1 run=42 attempt=1 cutoff=${started(42)}`));
 });

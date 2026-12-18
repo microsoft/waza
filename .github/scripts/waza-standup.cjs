@@ -8,7 +8,7 @@ const FILE = '/tmp/gh-aw/standup.json';
 const TITLE = 'Waza daily standup (living report)';
 const URL = 'https://github.com/microsoft/waza';
 const DAY = 86_400_000;
-const PR_LIMIT = 12, ISSUE_LIMIT = 8, CI_DAYS = 7;
+const PR_LIMIT = 12, ISSUE_LIMIT = 8, CI_DAYS = 7, RUN_LIST_LIMIT = 1000;
 const ISO = '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ', time = new RegExp(`^${ISO}$`);
 const iso = ms => new Date(ms).toISOString().replace('.000', '');
 const checkpoint = new RegExp(`^<!-- waza-standup:v1 run=(\\d+) attempt=(\\d+) cutoff=(${ISO}) report=([a-f0-9]{64}) since=(${ISO}) previous=(\\d+)/(\\d+) -->\\r?$`, 'm');
@@ -130,11 +130,17 @@ async function collect(github, context) {
     .map(release => ({ tag: release.tag_name, preview: release.prerelease }));
   const milestones = (await list('GET /repos/{owner}/{repo}/milestones', { state: 'open' })).filter(item => /^v\d+\.\d+\.\d+$/.test(item.title));
   const ci = {};
+  const ciIncomplete = [];
   const ciSince = iso(Math.max(Date.parse(since), Date.parse(cutoff) - CI_DAYS * DAY));
   const runs = new Map();
+  const runsRoute = 'GET /repos/{owner}/{repo}/actions/runs';
   for (let end = Date.parse(cutoff); end > Date.parse(ciSince); end -= DAY) {
     const created = `${iso(Math.max(end - DAY, Date.parse(ciSince)))}..${iso(end)}`;
-    const page = await list('GET /repos/{owner}/{repo}/actions/runs', { branch, event: 'push', created }, res => res.data.workflow_runs);
+    // GitHub lists at most 1,000 runs per query, so an over-limit range is reported unavailable rather than partially counted.
+    const total = (await get(runsRoute, { branch, event: 'push', created, per_page: 1 })).total_count;
+    if (!Number.isSafeInteger(total) || total < 0) throw new Error(`Invalid CI run total for ${created}.`);
+    if (total >= RUN_LIST_LIMIT) { ciIncomplete.push([created, total]); continue; }
+    const page = await list(runsRoute, { branch, event: 'push', created }, res => res.data.workflow_runs);
     for (const run of page) runs.set(run.id, run);
   }
   for (const run of [...runs.values()].filter(run => run.created_at > ciSince && run.created_at <= cutoff)) {
@@ -170,14 +176,14 @@ async function collect(github, context) {
   const candidates = [...open.filter(pr => !pr.draft && !pr.readiness.startsWith('Unknown') && !pr.readiness.startsWith('Blocked'))
     .map(row => pick(row, 'pr', 'readiness', 'approvals')), ...issueRows.filter(issue => issue.ready && !issue.blocked).map(row => pick(row, 'issue'))];
   const data = { releases, milestones: milestones.map(({ title, open_issues, closed_issues }) => [title, open_issues, closed_issues]),
-    merged: merged.map(pr => [pr.number, login(pr.user?.login)]), open, issueRows, issueCount: issues.length, counts, ci, ciSince, candidates,
+    merged: merged.map(pr => [pr.number, login(pr.user?.login)]), open, issueRows, issueCount: issues.length, counts, ci, ciSince, ciIncomplete, candidates,
     deferred: ordered.slice(issueRows.length).map(issue => issue.number) };
   const revision = comment => comment && [comment.id, comment.updated_at, comment.body];
   return { data, ...window, target, evidence: sha256(JSON.stringify([cutoff, candidates])),
     reread: async () => JSON.stringify(revision(await reportComment(get, list))) === JSON.stringify(revision(target)) };
 }
 
-function render({ releases, milestones, merged, open, issueRows, issueCount, counts, ci, ciSince, deferred }, numbers) {
+function render({ releases, milestones, merged, open, issueRows, issueCount, counts, ci, ciSince, ciIncomplete, deferred }, numbers) {
   const links = rows => rows.map(number => `#${number}`).join(', ') || 'none';
   const table = (...lines) => lines.join('\n');
   const pullRows = draft => open.filter(row => row.draft === draft).map(row =>
@@ -196,6 +202,7 @@ function render({ releases, milestones, merged, open, issueRows, issueCount, cou
       ...issueRows.map(row => `| #${row.number} | ${row.owner} | ${row.milestone ?? 'none'} | ${row.priority} | ${row.blocked ? 'Resolve owner or research gate' : row.ready ? 'Confirm next action and reviewer' : 'Review readiness'} |`)),
     '### CI health', `Default-branch push runs created in (${ciSince}, cutoff], at most ${CI_DAYS} days; one latest observed attempt per run, not an all-attempt denominator. Pending, cancelled and skipped are not passes.`,
     ...Object.entries(ci).sort().map(([workflow, [pass, total, rerun]]) => `- \`${workflow}\`: ${pass}/${total} successful; ${rerun} latest attempts were reruns.`),
+    ...ciIncomplete.map(([range, total]) => `- Unavailable for ${range}: ${total} runs exceed the ${RUN_LIST_LIMIT}-run API listing limit and are excluded from the totals above.`),
     '### Evidenced worker activity', `Merged PRs by observed author: ${merged.map(([number, owner]) => `#${number} (${owner})`).join(', ') || 'none'}. App worker claims, automation attribution and seven-day outcome measures are unavailable.`,
     '### Owner decisions and proposed next tasks', 'Unreviewed recommendations, not assignments or commitments. Review capacity and dependencies require owner confirmation.',
     ...numbers.map(number => open.some(row => row.number === number)
