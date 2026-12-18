@@ -346,7 +346,8 @@ proving the pilot:
    missing evidence never produces a passing check. With the App check on the head,
    verify all existing contexts and enqueue eligibility on the PR, then all
    contexts on single- and multi-member groups. Test base advance, retarget
-   and new push.
+   and new push. Record each run ID, check-run ID and SHA on
+   [#1339](https://github.com/microsoft/waza/issues/1339).
 4. In ruleset `15353552`, append the required check with
    `context: independent-review` and `integration_id: 6234645` without
    replacing existing checks. Review the existing `always` bypasses for
