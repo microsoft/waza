@@ -41,6 +41,12 @@ type WorkspaceKeeper interface {
 	SetKeepWorkspace(keep bool)
 }
 
+// WorkspaceRootSetter configures the parent directory used for per-run
+// private workspaces without transferring ownership of that parent.
+type WorkspaceRootSetter interface {
+	SetWorkspaceRoot(root string)
+}
+
 // MessageMode controls how a prompt is submitted to an existing session.
 type MessageMode string
 

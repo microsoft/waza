@@ -83,6 +83,11 @@ func CacheKeyWithSpecDir(spec *models.EvalSpec, task *models.TestCase, fixtureDi
 // declarations hashed by CacheKeyWithSpecDir: context fixtures, instruction
 // files, the selected skill or agent definition, and skill/agent directory trees.
 type ConsumedInputs struct {
+	// CustomWorkspaceRoot separates custom-root runs from default temp runs
+	// without exposing or fingerprinting the selected absolute path. Callers
+	// also populate Files with effective workspace_ancestor_instruction entries
+	// for custom roots.
+	CustomWorkspaceRoot bool
 	// Files are fingerprinted in order, since order can change the request.
 	Files []ConsumedFile
 	// SkillDirs are hashed recursively, in precedence order.
@@ -97,21 +102,24 @@ type ConsumedInputs struct {
 	ExcludeEntries []ExcludeEntry
 }
 
-// ExcludeEntry skips entries directly inside Dir whose base name matches the
-// filepath.Match pattern NamePattern, leaving other content in Dir hashed.
+// ExcludeEntry skips selected entries directly inside Dir, leaving other
+// content in Dir hashed.
 type ExcludeEntry struct {
-	Dir         string
+	Dir string
+	// NamePattern selects entries by filepath.Match within Dir.
 	NamePattern string
+	// DirOnly limits NamePattern to directories.
+	DirOnly bool
 }
 
 // treeExclusions are the resolved run outputs skipped while hashing skill trees.
 type treeExclusions struct {
 	paths   map[string]bool
-	entries map[string][]string
+	entries map[string][]ExcludeEntry
 }
 
 func newTreeExclusions(inputs *ConsumedInputs) *treeExclusions {
-	ex := &treeExclusions{paths: map[string]bool{}, entries: map[string][]string{}}
+	ex := &treeExclusions{paths: map[string]bool{}, entries: map[string][]ExcludeEntry{}}
 	for _, path := range inputs.ExcludePaths {
 		if path != "" {
 			ex.paths[canonicalPath(path)] = true
@@ -120,18 +128,21 @@ func newTreeExclusions(inputs *ConsumedInputs) *treeExclusions {
 	for _, entry := range inputs.ExcludeEntries {
 		if entry.Dir != "" && entry.NamePattern != "" {
 			dir := canonicalPath(entry.Dir)
-			ex.entries[dir] = append(ex.entries[dir], entry.NamePattern)
+			ex.entries[dir] = append(ex.entries[dir], entry)
 		}
 	}
 	return ex
 }
 
-func (ex *treeExclusions) skip(dir, name string) bool {
+func (ex *treeExclusions) skip(dir, name string, isDir bool) bool {
 	if ex.paths[filepath.Join(dir, name)] {
 		return true
 	}
-	for _, pattern := range ex.entries[dir] {
-		if ok, err := filepath.Match(pattern, name); err == nil && ok {
+	for _, entry := range ex.entries[dir] {
+		if entry.DirOnly && !isDir {
+			continue
+		}
+		if ok, err := filepath.Match(entry.NamePattern, name); err == nil && ok {
 			return true
 		}
 	}
@@ -208,7 +219,13 @@ func CacheKeyWithInputs(spec *models.EvalSpec, task *models.TestCase, fixtureDir
 	if err := writeInt(h, spec.Config.MaxAttempts); err != nil {
 		return "", err
 	}
-	if err := writeBool(h, spec.Config.TriggerSkillRouting); err != nil {
+	// Skill disabling changes request construction even when normalized skill
+	// declarations are otherwise identical.
+	if err := writeSkillRoutingFlags(
+		h,
+		spec.Config.TriggerSkillRouting,
+		spec.SkillsDisabledForTask(task.SkillPaths),
+	); err != nil {
 		return "", err
 	}
 	// Written only when enabled so existing cache keys stay unchanged.
@@ -258,7 +275,9 @@ func CacheKeyWithInputs(spec *models.EvalSpec, task *models.TestCase, fixtureDir
 	}
 
 	// Include task definition
-	taskJSON, err := json.Marshal(task)
+	cacheTask := *task
+	cacheTask.SkillPaths = models.NormalizeSkillPaths(task.SkillPaths)
+	taskJSON, err := json.Marshal(&cacheTask)
 	if err != nil {
 		return "", fmt.Errorf("marshaling task: %w", err)
 	}
@@ -318,6 +337,13 @@ func hashConsumedInputs(h io.Writer, inputs *ConsumedInputs) error {
 	if inputs == nil {
 		return nil
 	}
+	if inputs.CustomWorkspaceRoot {
+		for _, s := range []string{"workspace-root-mode-v1", "custom"} {
+			if err := writeString(h, s); err != nil {
+				return err
+			}
+		}
+	}
 	for _, file := range inputs.Files {
 		sum := sha256.Sum256(file.Content)
 		for _, s := range []string{"file", file.Role, file.Path, hex.EncodeToString(sum[:])} {
@@ -327,26 +353,24 @@ func hashConsumedInputs(h io.Writer, inputs *ConsumedInputs) error {
 		}
 	}
 	excluded := newTreeExclusions(inputs)
-	for i, dir := range inputs.SkillDirs {
-		if err := writeString(h, "skill-dir"); err != nil {
-			return err
-		}
-		if err := writeInt(h, i); err != nil {
-			return err
-		}
-		if err := hashSkillTree(h, dir, excluded); err != nil {
-			return fmt.Errorf("skill directory %s: %w", dir, err)
-		}
+	if err := hashConsumedDirectories(h, excluded, inputs.SkillDirs, "skill"); err != nil {
+		return err
 	}
-	for i, dir := range inputs.AgentDirs {
-		if err := writeString(h, "agent-dir"); err != nil {
+	return hashConsumedDirectories(h, excluded, inputs.AgentDirs, "agent")
+}
+
+// hashConsumedDirectories fingerprints one ordered discovery tree kind while
+// keeping skill and agent hash ordering distinct in cache input bytes.
+func hashConsumedDirectories(h io.Writer, excluded *treeExclusions, dirs []string, kind string) error {
+	for i, dir := range dirs {
+		if err := writeString(h, kind+"-dir"); err != nil {
 			return err
 		}
 		if err := writeInt(h, i); err != nil {
 			return err
 		}
 		if err := hashSkillTree(h, dir, excluded); err != nil {
-			return fmt.Errorf("agent directory %s: %w", dir, err)
+			return fmt.Errorf("%s directory %s: %w", kind, dir, err)
 		}
 	}
 	return nil
@@ -355,7 +379,7 @@ func hashConsumedInputs(h io.Writer, inputs *ConsumedInputs) error {
 // marshalDiscoveryPaths preserves the historical skill declaration bytes and
 // appends a versioned agent declaration only when agent discovery is enabled.
 func marshalDiscoveryPaths(skillPaths []string, agentPaths models.AgentPathList) ([]byte, error) {
-	encoded, err := json.Marshal(skillPaths)
+	encoded, err := json.Marshal(models.NormalizeSkillPaths(skillPaths))
 	if err != nil {
 		return nil, fmt.Errorf("marshaling skill paths: %w", err)
 	}
@@ -419,7 +443,7 @@ func hashSkillDir(h io.Writer, dir, rel string, active map[string]bool, excluded
 		if rel != "" {
 			entryRel = rel + "/" + entry.Name()
 		}
-		if excluded.skip(dir, entry.Name()) {
+		if excluded.skip(dir, entry.Name(), entry.IsDir()) {
 			continue
 		}
 		target := path
@@ -437,15 +461,12 @@ func hashSkillDir(h io.Writer, dir, rel string, active map[string]bool, excluded
 			if err != nil {
 				return err
 			}
-			if excluded.skip(filepath.Dir(target), filepath.Base(target)) {
-				continue
-			}
 		}
 		info, err := os.Stat(target)
 		if err != nil {
 			return err
 		}
-		if info.IsDir() && skipSkillTreeDir(entry.Name()) {
+		if skipResolvedHashEntry(excluded, dir, entry, target, info.IsDir()) {
 			continue
 		}
 		// Directories are not recorded on their own: run outputs may create
@@ -484,6 +505,18 @@ func hashSkillDir(h io.Writer, dir, rel string, active map[string]bool, excluded
 		}
 	}
 	return nil
+}
+
+// skipResolvedHashEntry applies exclusions that require the resolved file kind
+// and preserves the VCS-directory omission for direct and symlinked entries.
+func skipResolvedHashEntry(excluded *treeExclusions, dir string, entry fs.DirEntry, target string, isDir bool) bool {
+	if excluded.skip(dir, entry.Name(), isDir) {
+		return true
+	}
+	if entry.Type()&fs.ModeSymlink != 0 && excluded.skip(filepath.Dir(target), filepath.Base(target), isDir) {
+		return true
+	}
+	return isDir && skipSkillTreeDir(entry.Name())
 }
 
 func hashFileDigest(h io.Writer, path string) error {
@@ -670,6 +703,15 @@ func writeInt(w io.Writer, i int) error {
 func writeBool(w io.Writer, value bool) error {
 	_, err := fmt.Fprintf(w, "%t\x00", value)
 	return err
+}
+
+// writeSkillRoutingFlags serializes execution policy flags as one cache-key
+// field without increasing the cache-key function's control-flow complexity.
+func writeSkillRoutingFlags(w io.Writer, triggerRouting, skillsDisabled bool) error {
+	if err := writeBool(w, triggerRouting); err != nil {
+		return err
+	}
+	return writeBool(w, skillsDisabled)
 }
 
 func hashFixtures(h io.Writer, fixtureDir string, fixtures []string) error {

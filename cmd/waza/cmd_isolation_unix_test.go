@@ -13,6 +13,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIsolationProbeCleanupUsesRetainedParentIdentity(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "parent")
+	require.NoError(t, os.Mkdir(parent, 0o700))
+	probe, cleanup, err := allocateIsolationProbeWorkspace(parent)
+	require.NoError(t, err)
+	name := filepath.Base(probe)
+	moved := parent + "-original"
+	require.NoError(t, os.Rename(parent, moved))
+	require.NoError(t, os.Mkdir(parent, 0o700))
+
+	require.NoError(t, cleanup())
+	require.NoDirExists(t, filepath.Join(moved, name))
+	require.DirExists(t, parent)
+	entries, err := os.ReadDir(parent)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
 func TestRunGateRefusesFIFOReportWithoutBlocking(t *testing.T) {
 	t.Cleanup(resetRunGlobals)
 	dir := t.TempDir()

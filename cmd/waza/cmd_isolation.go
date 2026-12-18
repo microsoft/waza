@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/microsoft/waza/internal/copilotconfig"
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/executionisolation"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/telemetry"
@@ -51,7 +52,7 @@ discovery only. Exit code 1 means a requested boundary is unavailable; exit
 code 2 means invalid input.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			report, err := isolationPreflight(cmd.Context(), requestPath, hostPath, workspace)
+			report, err := isolationPreflight(cmd.Context(), requestPath, hostPath, workspace, "")
 			if err != nil {
 				return &ExitCodeError{Code: ExitError, Err: err}
 			}
@@ -94,7 +95,7 @@ func readIsolationDocument(path, label string) ([]byte, error) {
 // isolationPreflight loads the request and host declaration and runs the
 // preflight against the default providers. An empty workspace is replaced by
 // a fresh temporary directory, matching how task workspaces are created.
-func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace string) (*executionisolation.Report, error) {
+func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace, workspaceRoot string) (result *executionisolation.Report, resultErr error) {
 	request := executionisolation.Request{Kind: executionisolation.RequestKind, SchemaVersion: executionisolation.Version}
 	if requestPath != "" {
 		data, err := readIsolationDocument(requestPath, "request")
@@ -116,11 +117,18 @@ func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace st
 		}
 	}
 	if workspace == "" {
-		dir, err := os.MkdirTemp("", "waza-isolation-")
+		dir, cleanup, err := allocateIsolationProbeWorkspace(workspaceRoot)
 		if err != nil {
-			return nil, fmt.Errorf("creating isolation probe workspace: %w", err)
+			return nil, err
 		}
-		defer os.RemoveAll(dir) //nolint:errcheck // best-effort removal of the empty probe workspace
+		defer func() {
+			if cleanupErr := cleanup(); cleanupErr != nil {
+				resultErr = errors.Join(
+					resultErr,
+					fmt.Errorf("cleaning isolation probe workspace %q: %w", dir, cleanupErr),
+				)
+			}
+		}()
 		workspace = dir
 	}
 	if ctx == nil {
@@ -130,57 +138,185 @@ func isolationPreflight(ctx context.Context, requestPath, hostPath, workspace st
 	return executionisolation.Preflight(ctx, request, providers, isolationPreflightNow()), nil
 }
 
-// distinctReportPath refuses a report path that names one of the run's
-// inputs or outputs, so writing the report never truncates an input and a
-// later writer never replaces the report. Paths are compared after resolving
-// symlinks in their existing ancestors, so an aliased parent cannot hide a
-// collision with a file that does not exist yet.
-func distinctReportPath(reportPath string, others ...string) error {
-	report, err := canonicalPath(reportPath)
+// allocateIsolationProbeWorkspace creates only the temporary probe. A missing
+// custom root remains absent until execution passes admission and lazily
+// creates it.
+func allocateIsolationProbeWorkspace(workspaceRoot string) (string, func() error, error) {
+	parentDir, err := isolationProbeParent(workspaceRoot)
 	if err != nil {
-		return fmt.Errorf("resolving isolation report path: %w", err)
+		return "", nil, fmt.Errorf("locating isolation workspace root: %w", err)
 	}
-	reportInfo, reportErr := os.Stat(report)
+	dir, cleanup, err := execution.AllocateOwnedTempDir(parentDir, "waza-isolation-")
+	if err != nil {
+		return "", nil, fmt.Errorf("creating isolation probe workspace: %w", err)
+	}
+	return dir, cleanup, nil
+}
+
+// isolationProbeParent finds the deepest existing directory on the requested
+// workspace-root path without creating any missing ancestors. Admission probes
+// therefore never mutate the execution layout they are intended to validate.
+func isolationProbeParent(workspaceRoot string) (string, error) {
+	if workspaceRoot == "" {
+		return "", nil
+	}
+	current := workspaceRoot
+	for {
+		info, err := os.Stat(current)
+		if err == nil {
+			if !info.IsDir() {
+				return "", fmt.Errorf("%q is not a directory", current)
+			}
+			return current, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", err
+		}
+		current = parent
+	}
+}
+
+// distinctDestinationPath refuses a destination that aliases another run path.
+func distinctDestinationPath(destLabel, destPath string, others ...string) error {
+	destInfo, destStatErr := os.Stat(destPath)
+	for _, other := range others {
+		if other == "" {
+			continue
+		}
+		otherInfo, otherStatErr := os.Stat(other)
+		if destStatErr == nil && otherStatErr == nil && os.SameFile(destInfo, otherInfo) {
+			return fmt.Errorf("%s %s must not be the same file as %s", destLabel, destPath, other)
+		}
+	}
+
+	dest, err := canonicalPath(destPath)
+	if err != nil {
+		return fmt.Errorf("resolving %s: %w", destLabel, err)
+	}
 	for _, other := range others {
 		if other == "" {
 			continue
 		}
 		abs, err := canonicalPath(other)
 		if err != nil {
-			continue
+			return fmt.Errorf("resolving path %s compared with %s: %w", other, destLabel, err)
 		}
-		same := strings.EqualFold(abs, report)
-		if !same && reportErr == nil {
-			if info, err := os.Stat(abs); err == nil {
-				same = os.SameFile(reportInfo, info)
-			}
+		same := abs == dest
+		if !same &&
+			filepath.Dir(abs) == filepath.Dir(dest) &&
+			strings.EqualFold(filepath.Base(abs), filepath.Base(dest)) &&
+			existingAncestorCaseInsensitive(filepath.Dir(dest)) {
+			same = true
 		}
 		if same {
-			return fmt.Errorf("isolation report path %s must not be the same file as %s", reportPath, other)
+			return fmt.Errorf("%s %s must not be the same file as %s", destLabel, destPath, other)
 		}
 	}
 	return nil
 }
 
+// existingAncestorCaseInsensitive reports whether the directory resolves an
+// alternate-case child spelling to the same existing child entry.
+func existingAncestorCaseInsensitive(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		alternate := swapASCIICase(entry.Name())
+		if alternate == entry.Name() {
+			continue
+		}
+		originalInfo, originalErr := os.Stat(filepath.Join(dir, entry.Name()))
+		alternateInfo, alternateErr := os.Stat(filepath.Join(dir, alternate))
+		return originalErr == nil && alternateErr == nil && os.SameFile(originalInfo, alternateInfo)
+	}
+	return false
+}
+
+// swapASCIICase provides an alternate spelling without creating an entry.
+func swapASCIICase(path string) string {
+	bytes := []byte(path)
+	for index, value := range bytes {
+		switch {
+		case value >= 'a' && value <= 'z':
+			bytes[index] = value - ('a' - 'A')
+		case value >= 'A' && value <= 'Z':
+			bytes[index] = value + ('a' - 'A')
+		}
+	}
+	return string(bytes)
+}
+
+// distinctReportPath protects an isolation report from colliding with a run
+// input or output.
+func distinctReportPath(reportPath string, others ...string) error {
+	return distinctDestinationPath("isolation report path", reportPath, others...)
+}
+
 // canonicalPath returns the absolute path with symlinks resolved in its
 // longest existing ancestor; the missing remainder is appended unchanged.
 func canonicalPath(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
+	abs := path
+	if !filepath.IsAbs(abs) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		abs = appendRawPath(cwd, abs)
 	}
 	existing, rest := abs, ""
 	for {
 		if resolved, err := filepath.EvalSymlinks(existing); err == nil {
-			return filepath.Join(resolved, rest), nil
+			return appendRawPath(resolved, rest), nil
 		}
-		parent := filepath.Dir(existing)
+		parent, base := splitRawPath(existing)
 		if parent == existing {
 			return abs, nil
 		}
-		rest = filepath.Join(filepath.Base(existing), rest)
+		rest = appendRawPath(base, rest)
 		existing = parent
 	}
+}
+
+// appendRawPath joins path components without cleaning dot segments whose
+// meaning can change after an earlier symlink is resolved.
+func appendRawPath(parent, child string) string {
+	if child == "" {
+		return parent
+	}
+	if parent == "" {
+		return child
+	}
+	if os.IsPathSeparator(parent[len(parent)-1]) {
+		return parent + child
+	}
+	return parent + string(filepath.Separator) + child
+}
+
+// splitRawPath removes one final component without cleaning earlier dot
+// segments. canonicalPath uses it to preserve symlink traversal semantics.
+func splitRawPath(path string) (string, string) {
+	volumeEnd := len(filepath.VolumeName(path))
+	end := len(path)
+	for end > volumeEnd+1 && os.IsPathSeparator(path[end-1]) {
+		end--
+	}
+	for index := end - 1; index >= volumeEnd; index-- {
+		if !os.IsPathSeparator(path[index]) {
+			continue
+		}
+		parentEnd := index
+		if index == volumeEnd {
+			parentEnd++
+		}
+		return path[:parentEnd], path[index+1 : end]
+	}
+	return path[:end], ""
 }
 
 // isolationProviders discovers the capability providers; tests replace it.
@@ -193,6 +329,16 @@ func telemetryFilePath() string {
 		return otelFile
 	}
 	return ""
+}
+
+// validateTelemetryFileDestination prevents the telemetry exporter from
+// truncating an isolation request or host declaration.
+func validateTelemetryFileDestination() error {
+	spanFile := telemetryFilePath()
+	if spanFile == "" {
+		return nil
+	}
+	return distinctDestinationPath("--otel-file", spanFile, isolationRequestPath, isolationHostPath, isolationReportPath)
 }
 
 // writeIsolationReport publishes a report by exclusive creation only. An
@@ -336,12 +482,29 @@ var pendingIsolationReport *struct {
 	data []byte
 }
 
+// validateIsolationReportDestinationBeforeSetup prevents earlier writers such
+// as the telemetry file exporter from truncating a requested report path.
+func validateIsolationReportDestinationBeforeSetup(args []string) error {
+	if isolationReportPath == "" {
+		return nil
+	}
+	if isolationRequestPath == "" && isolationHostPath == "" {
+		return &ExitCodeError{Code: ExitError, Err: errors.New("--isolation-report requires --isolation-request or --isolation-host")}
+	}
+	protected := append(slices.Clone(args), outputPath, telemetryFilePath(), isolationRequestPath, isolationHostPath)
+	if err := distinctReportPath(isolationReportPath, protected...); err != nil {
+		return &ExitCodeError{Code: ExitError, Err: err}
+	}
+	if err := reportAbsent(isolationReportPath); err != nil {
+		return &ExitCodeError{Code: ExitError, Err: err}
+	}
+	return nil
+}
+
 // runIsolationGate runs the preflight for `waza run` before any execution.
 // It writes the report when requested and refuses to continue on rejection.
 // protected lists the run's inputs and outputs the report must not replace.
-func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath string, stderr io.Writer, protected ...string) error {
-	admittedIsolation = nil
-	pendingIsolationReport = nil
+func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath string, stderr io.Writer, workspaceRoot string, protected ...string) error {
 	if requestPath == "" && hostPath == "" {
 		if reportPath != "" {
 			return &ExitCodeError{Code: ExitError, Err: errors.New("--isolation-report requires --isolation-request or --isolation-host")}
@@ -356,7 +519,7 @@ func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath str
 			return &ExitCodeError{Code: ExitError, Err: err}
 		}
 	}
-	report, err := isolationPreflight(ctx, requestPath, hostPath, "")
+	report, err := isolationPreflight(ctx, requestPath, hostPath, "", workspaceRoot)
 	if err != nil {
 		return &ExitCodeError{Code: ExitError, Err: err}
 	}
@@ -389,6 +552,31 @@ func runIsolationGate(ctx context.Context, requestPath, hostPath, reportPath str
 	return nil
 }
 
+// admitRunSelection validates engine and fixture placement before isolation
+// probing can allocate a workspace, then admits every selected spec as one run.
+func admitRunSelection(cmd *cobra.Command, args, specPaths []string) error {
+	resetIsolationState()
+	if err := validateTelemetryFileDestination(); err != nil {
+		return &ExitCodeError{Code: ExitError, Err: err}
+	}
+	if err := validateRunWorkspacePlacements(cmd, specPaths); err != nil {
+		return err
+	}
+	protected := append(slices.Clone(args), outputPath, telemetryFilePath())
+	if err := runIsolationGate(cmd.Context(), isolationRequestPath, isolationHostPath, isolationReportPath, cmd.ErrOrStderr(), resolvedWorkspaceRoot, protected...); err != nil {
+		return err
+	}
+	return admitIsolationSpecs(specPaths)
+}
+
+// resetIsolationState prevents an earlier invocation's admission from
+// influencing the current read-only placement pass.
+func resetIsolationState() {
+	admittedIsolation = nil
+	pendingIsolationReport = nil
+	publishedIsolationReport = nil
+}
+
 // admitIsolationSpecs checks every selected eval spec against the admitted
 // isolation before the first one runs, then writes the pending report. It is
 // a no-op without an isolation request.
@@ -397,12 +585,24 @@ func admitIsolationSpecs(specPaths []string) error {
 		return nil
 	}
 	for _, path := range specPaths {
+		inspectedSpec, inspectErr := models.InspectEvalSpecForAdmission(path)
+		if inspectErr != nil {
+			return recordPreModelRunAbort(
+				fmt.Errorf("failed to inspect spec: %w", inspectErr),
+				skillSpecPath{evalSpecPath: path},
+				inspectedSpec,
+			)
+		}
 		spec, err := models.LoadEvalSpec(path)
 		if err != nil {
-			return fmt.Errorf("failed to load spec: %w", err)
+			return recordPreModelRunAbort(
+				fmt.Errorf("failed to load spec: %w", err),
+				skillSpecPath{evalSpecPath: path},
+				inspectedSpec,
+			)
 		}
 		if err := checkSpecIsolation(spec); err != nil {
-			return err
+			return recordPreModelRunAbort(err, skillSpecPath{evalSpecPath: path}, inspectedSpec)
 		}
 	}
 	if pending := pendingIsolationReport; pending != nil {
@@ -414,6 +614,9 @@ func admitIsolationSpecs(specPaths []string) error {
 			return &ExitCodeError{Code: ExitError, Err: err}
 		}
 		if err := writeIsolationReport(pending.path, pending.data); err != nil {
+			return &ExitCodeError{Code: ExitError, Err: err}
+		}
+		if err := reportClearOfRunOutputs(pending.path); err != nil {
 			return &ExitCodeError{Code: ExitError, Err: err}
 		}
 		publishedIsolationReport = pending

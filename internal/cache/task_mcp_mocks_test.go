@@ -15,9 +15,9 @@ func answerMock(name, answer string) models.MCPMockConfig {
 	}}
 }
 
-// The workspace capture and consumed-input key versions intentionally
-// invalidate the historical key even for tasks without MCP mocks.
-const frozenNoMCPKey = "bb85327597538c3e8a58f220dc11f4b573cdda35a356c19476cf26249b4b72a5"
+// The workspace capture, consumed-input, and effective skill-disable key
+// versions intentionally invalidate the historical key without MCP mocks.
+const frozenNoMCPKey = "40e63a6d564d51ed3fe099a4ee3f91d568de951ed4bb8d915d7561818ae6c361"
 
 func TestCacheKey_NoMCPMocksKeepFrozenKey(t *testing.T) {
 	spec := &models.EvalSpec{SchemaVersion: "1.1", SpecIdentity: models.SpecIdentity{Name: "frozen"},

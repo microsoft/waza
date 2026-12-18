@@ -33,6 +33,9 @@ type Runner struct {
 	fixtures  []execution.ResourceFile // cached fixture files, loaded once
 	mcpConfig map[string]copilot.MCPServerConfig
 	mcpError  error
+	// placementValidator rechecks mutable placement state immediately before
+	// each prompt without coupling the trigger package to one orchestration API.
+	placementValidator func() error
 }
 
 type task struct {
@@ -66,6 +69,12 @@ func (r *Runner) Run(ctx context.Context) (*models.TriggerMetrics, error) {
 	return m, err
 }
 
+// SetPlacementValidator installs the admission check repeated before each
+// trigger request.
+func (r *Runner) SetPlacementValidator(fn func() error) {
+	r.placementValidator = fn
+}
+
 func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *models.TriggerMetrics, error) {
 	if err := models.ValidateWorkspaceCapture(r.cfg.Spec(), nil); err != nil {
 		return nil, nil, err
@@ -86,65 +95,57 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 	// unset, clamp to job count when over-requested, and log if capped.
 	workers = orchestration.ResolveWorkers(workers, len(tasks), "trigger tests", r.out)
 	outcomes := make([]taskResult, len(tasks))
-	sem := make(chan struct{}, workers)
-	var wg sync.WaitGroup
-	for i, t := range tasks {
-		wg.Add(1)
-		go func(i int, t task) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			resp, err := r.testTrigger(ctx, t.prompt)
-			if err != nil {
-				outcomes[i] = taskResult{err: err}
-				if resp != nil {
-					// Retain observed evidence so failed probes remain diagnosable.
-					outcomes[i].response = resp.FinalOutput
-					outcomes[i].transcript = transcript.BuildFromSessionEvents(copilotevents.ToSDK(resp.Events))
-					outcomes[i].toolCalls = resp.ToolCalls
-					outcomes[i].sessionID = resp.SessionID
-				}
+	runTask := func(i int, t task) {
+		resp, err := r.testTrigger(ctx, t.prompt)
+		if err != nil {
+			outcomes[i] = taskResult{err: err}
+			if resp != nil {
+				// Retain observed evidence so failed probes remain diagnosable.
+				outcomes[i].response = resp.FinalOutput
+				outcomes[i].transcript = transcript.BuildFromSessionEvents(copilotevents.ToSDK(resp.Events))
+				outcomes[i].toolCalls = resp.ToolCalls
+				outcomes[i].sessionID = resp.SessionID
+			}
+			return
+		}
+		sdkEvents := copilotevents.ToSDK(resp.Events)
+		// Preserve completed probe evidence even when its classification
+		// is indeterminate.
+		evidence := taskResult{
+			response:   resp.FinalOutput,
+			transcript: transcript.BuildFromSessionEvents(sdkEvents),
+			toolCalls:  resp.ToolCalls,
+			sessionID:  resp.SessionID,
+		}
+		triggered := slices.ContainsFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
+			return si.MatchesName(r.spec.Skill)
+		})
+		if !triggered {
+			// The collector drops SkillInvoked events with neither Name
+			// nor Path; any such event may have been the target.
+			if slices.ContainsFunc(sdkEvents, isIdentitylessSkillInvocation) {
+				evidence.err = fmt.Errorf(
+					"trigger evidence incomplete: skill invocation without name or path; cannot determine whether target %q was invoked",
+					r.spec.Skill)
+				outcomes[i] = evidence
 				return
 			}
-			sdkEvents := copilotevents.ToSDK(resp.Events)
-			// Preserve completed probe evidence even when its classification
-			// is indeterminate.
-			evidence := taskResult{
-				response:   resp.FinalOutput,
-				transcript: transcript.BuildFromSessionEvents(sdkEvents),
-				toolCalls:  resp.ToolCalls,
-				sessionID:  resp.SessionID,
+			// A Path-only invocation may have been the target; absence
+			// of the target cannot be concluded from it.
+			if j := slices.IndexFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
+				return si.Name == ""
+			}); j >= 0 {
+				evidence.err = fmt.Errorf(
+					"trigger evidence incomplete: unresolved skill identity for invocation at path %q; cannot determine whether target %q was invoked",
+					resp.SkillInvocations[j].Path, r.spec.Skill)
+				outcomes[i] = evidence
+				return
 			}
-			triggered := slices.ContainsFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
-				return si.MatchesName(r.spec.Skill)
-			})
-			if !triggered {
-				// The collector drops SkillInvoked events with neither Name
-				// nor Path; any such event may have been the target.
-				if slices.ContainsFunc(sdkEvents, isIdentitylessSkillInvocation) {
-					evidence.err = fmt.Errorf(
-						"trigger evidence incomplete: skill invocation without name or path; cannot determine whether target %q was invoked",
-						r.spec.Skill)
-					outcomes[i] = evidence
-					return
-				}
-				// A Path-only invocation may have been the target; absence
-				// of the target cannot be concluded from it.
-				if j := slices.IndexFunc(resp.SkillInvocations, func(si execution.SkillInvocation) bool {
-					return si.Name == ""
-				}); j >= 0 {
-					evidence.err = fmt.Errorf(
-						"trigger evidence incomplete: unresolved skill identity for invocation at path %q; cannot determine whether target %q was invoked",
-						resp.SkillInvocations[j].Path, r.spec.Skill)
-					outcomes[i] = evidence
-					return
-				}
-			}
-			evidence.triggered = triggered
-			outcomes[i] = evidence
-		}(i, t)
+		}
+		evidence.triggered = triggered
+		outcomes[i] = evidence
 	}
-	wg.Wait()
+	runTriggerTasks(workers, tasks, runTask)
 
 	var results []models.TriggerResult
 	var errorCount int
@@ -216,6 +217,29 @@ func (r *Runner) RunDetailed(ctx context.Context) ([]models.TriggerResult, *mode
 	return results, m, nil
 }
 
+// runTriggerTasks preserves prompt order with one worker while retaining
+// bounded concurrency for the default multi-worker mode.
+func runTriggerTasks(workers int, tasks []task, run func(int, task)) {
+	if workers == 1 {
+		for i, t := range tasks {
+			run(i, t)
+		}
+		return
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i, t := range tasks {
+		wg.Add(1)
+		go func(i int, t task) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			run(i, t)
+		}(i, t)
+	}
+	wg.Wait()
+}
+
 func (r *Runner) validateDependencies() error {
 	if _, err := models.ResolveAgentPaths(r.cfg.Spec().Config.AgentPaths, r.cfg.SpecDir()); err != nil {
 		return fmt.Errorf("trigger agent directories: %w", err)
@@ -285,6 +309,13 @@ func (r *Runner) triggerExecutionRequest(spec *models.EvalSpec, prompt string) (
 	specDir, err := filepath.Abs(r.cfg.SpecDir())
 	if err != nil {
 		return nil, fmt.Errorf("resolving trigger spec directory: %w", err)
+	}
+	// Recheck placement per trigger prompt so an alias retargeted during an
+	// earlier prompt cannot expose retained workspaces to subsequent prompts.
+	if r.placementValidator != nil {
+		if err := r.placementValidator(); err != nil {
+			return nil, err
+		}
 	}
 	agentPaths, err := models.ResolveAgentPaths(spec.Config.AgentPaths, specDir)
 	if err != nil {

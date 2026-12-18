@@ -199,6 +199,7 @@ func TestScenarioExecutionRequest(t *testing.T) {
 		{name: "explicit-eval", evalPaths: []string{"../"}, want: false},
 		{name: "last-eval-path-disabled", evalPaths: []string{"skills/foo"}, disabled: []string{"foo"}, want: true},
 		{name: "empty-task", evalPaths: []string{"../"}, taskPaths: []string{}, want: true},
+		{name: "blank-task", evalPaths: []string{"../"}, taskPaths: []string{" "}, want: true},
 		{name: "explicit-task", taskPaths: []string{"../"}, want: false},
 		{name: "no-skills-override", taskPaths: []string{"../"}, disabled: []string{"*"}, want: true},
 	} {
@@ -227,7 +228,7 @@ func TestScenarioExecutionRequest(t *testing.T) {
 			if tt.taskPaths != nil && len(tt.taskPaths) == 0 {
 				require.Empty(t, req.SkillPaths)
 			}
-			if len(tt.taskPaths) > 0 {
+			if len(models.NormalizeSkillPaths(tt.taskPaths)) > 0 {
 				require.Equal(t, []string{filepath.Clean(dir)}, req.SkillPaths)
 			}
 		})
