@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { decide, decisionPreflight, gatingWorkflowIds, planRelease, reviewDecision, triage, TRIAGE_LABELS } = require('./waza-planning.cjs');
+const { apply, decide, decisionPreflight, gatingWorkflowIds, planRelease, triage, TRIAGE_LABELS } = require('./waza-planning.cjs');
 
 // The hash a read-only preflight binds; a state the preflight rejects gets a hash that can never match.
 const snapshotOf = async (github, run) => (await decisionPreflight(github, run).catch(() => ({ hash: '0'.repeat(64) }))).hash;
@@ -84,6 +84,10 @@ function fake({ issues, history = [], approvals = [], repoLabels = [], events = 
   };
   return { github, writes, issues };
 }
+
+test('safe output rejects unsupported requests rather than routing them to planning', async () => {
+  await assert.rejects(apply('unsupported', null, null), { message: 'Unsupported structured planning request type.' });
+});
 
 test('triage adds only missing type and area labels, never Squad owners, and hands off after label changes', async () => {
   const f = fake({ issues: [issue(42, ['area:cli'])], repoLabels: names(['type:bug']) });
@@ -276,73 +280,6 @@ test('relayed Squad and ask_user receipts are never direct commands and hold lat
   }
 });
 
-test('advisory review posts one replaceable comment for the exact brief and never decides or relabels', async () => {
-  const brief = { id: 10, issue: 42, user: bot, created_at: '2026-01-01T10:00:00Z', html_url: 'https://github.com/microsoft/waza/issues/42#issuecomment-10',
-    body: '**Options:**\nA. First\nB. Second\n\n<!-- decision-brief:v1 id=42-planning rev=2 blocks= -->' };
-  const proposal = { issue: 42, brief: '42-planning', rev: 2, assessment: 'needs-clarification', findings: ['Option B lacks a cost estimate.'] };
-  const history = [structuredClone(brief)];
-  const f = fake({ issues: [issue(42, ['agent:needs-decision'])], history });
-  const run = context('issues', { issue: { number: 42 } });
-  for (const [name, bad, pattern] of [
-    ['decision text', { ...proposal, findings: ['Recommend /decide A now.'] }, /cannot issue or record/],
-    ['stale revision', { ...proposal, rev: 1 }, /current brief revision/],
-    ['other issue', { ...proposal, issue: 43 }, /triggering issue/],
-    ['unknown assessment', { ...proposal, assessment: 'approve' }, /Invalid decision review/],
-    ['mention', { ...proposal, findings: ['Ask @someone.'] }, /mention/],
-    ['punctuated mention', { ...proposal, findings: ['Escalate (@someone) first.'] }, /mention/],
-  ]) {
-    await assert.rejects(reviewDecision(f.github, run, bad, true), pattern, name);
-  }
-  assert.match(await reviewDecision(f.github, run, proposal, false), /Review writes disabled/);
-  assert.deepEqual(f.writes, []);
-  await reviewDecision(f.github, run, proposal, true);
-  assert.match(await reviewDecision(f.github, { ...run, runId: 8 }, proposal, true), /unchanged/);
-  await reviewDecision(f.github, run, { ...proposal, assessment: 'ready-for-decision' }, true);
-  assert.deepEqual(f.writes.map(([verb]) => verb), ['comment', 'update-comment']);
-  const reviews = history.filter(c => /waza-decision-review:v1 id=42-planning rev=2/.test(c.body ?? ''));
-  assert.equal(reviews.length, 1);
-  assert.match(reviews[0].body, /^\*\*Advisory brief review\*\* for \[revision 2\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/42#issuecomment-10\): ready-for-decision\./);
-  assert(!/^\/decide/m.test(reviews[0].body));
-  assert(f.issues[0].labels.some(label => label.name === 'agent:needs-decision'));
-
-  // A planner revision landing during the write is reported rather than presented as current.
-  const raced = fake({ issues: [issue(42, ['agent:needs-decision'])], history: [structuredClone(brief)] });
-  const create = raced.github.rest.issues.createComment;
-  raced.github.rest.issues.createComment = async data => {
-    const result = await create(data);
-    raced.github.rest.issues.createComment = create;
-    await create({ issue_number: 42, body: brief.body.replace('rev=2', 'rev=3') });
-    return result;
-  };
-  await assert.rejects(reviewDecision(raced.github, run, proposal, true), /Brief changed during review/);
-
-  // A decision appended in place keeps the comment id and revision but must still be reported.
-  const appended = fake({ issues: [issue(42, ['agent:needs-decision'])], history: [structuredClone(brief)] });
-  const post = appended.github.rest.issues.createComment;
-  appended.github.rest.issues.createComment = async data => {
-    const result = await post(data);
-    appended.github.rest.issues.listComments = async () => [{ ...structuredClone(brief), body: `${brief.body}\n\n**Decision record:** A` }];
-    return result;
-  };
-  await assert.rejects(reviewDecision(appended.github, run, proposal, true), /Brief changed during review/);
-
-  // A brief edited in place after the run started (during inference) is rejected before any write.
-  const stale = fake({ issues: [issue(42, ['agent:needs-decision'])],
-    history: [{ ...structuredClone(brief), updated_at: '2026-12-11T00:00:00Z' }] });
-  await assert.rejects(reviewDecision(stale.github, run, proposal, true), /edited after this review started/);
-  assert.deepEqual(stale.writes, []);
-
-  // A rerun of only the failed apply job reuses the original proposal, so it never writes.
-  process.env.GITHUB_RUN_ATTEMPT = '2';
-  try {
-    const rerun = fake({ issues: [issue(42, ['agent:needs-decision'])], history: [structuredClone(brief)] });
-    await assert.rejects(reviewDecision(rerun.github, run, proposal, true), /reruns reuse a stale proposal/);
-    assert.deepEqual(rerun.writes, []);
-  } finally {
-    process.env.GITHUB_RUN_ATTEMPT = '1';
-  }
-});
-
 test('a command edited while the record is written stops before labels or planner dispatch', async () => {
   const approval = { state: 'approved', user: { login: 'spboyer' }, environments: [{ name: 'waza-decision-attestation' }] };
   const history = [
@@ -461,6 +398,34 @@ test('focused planner still accepts in-focus briefs and closure-only coverage', 
   assert(f.writes.some(([verb, data]) => verb === 'comment' && data.issue_number === 42 && data.body.includes('blocks=#43')));
   // The blocked issue's pointer is left for the next full sweep, so a focused run writes only to its focus.
   assert(!f.writes.some(([, data]) => data.issue_number === 43));
+});
+
+test('focused planner skips unrelated release summaries and still applies the focused brief', async () => {
+  // Replays run 50326366821: a focused brief arrived with unassigned summaries, one for a closed milestone.
+  const closed = { number: 1, title: 'v0.42.8', state: 'closed' };
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const brief = { number: 42, question: 'Which path?', options: ['First', 'Second'], recommendation: 'A', blocks: [] };
+  const plan = fullPlan([], { keep: [42, 43], briefs: [brief],
+    releases: [{ version: closed.title, summary: 'Unpublished hotfix.' }, { version: 'v0.43.0', summary: 'Next minor.' }] });
+  const tracker = number => issue(number, ['agent:tracking'], { title: 'Release v0.43.0' });
+  const make = () => fake({ issues: [issue(42, ['agent:needs-decision']), issue(43), tracker(90), tracker(91)],
+    repoLabels: plannerLabels(), milestones: [closed] });
+  const skipped = /\n### Skipped out-of-focus entries\n- Keep entry #43\n- Release summary v0\.42\.8\n- Release summary v0\.43\.0(?:\n|$)/;
+  const dry = make();
+  assert.match(await planRelease(dry.github, run, plan, false), /preflight passed for 1 issue proposals, 0 release proposals/);
+  assert.deepEqual(dry.writes, []);
+  const live = make();
+  assert.match(await planRelease(live.github, run, plan, true), skipped);
+  assert(live.writes.some(([verb, data]) => verb === 'comment' && data.issue_number === 42 && data.body.includes(brief.question)));
+  assert(!live.writes.some(([verb]) => verb === 'milestone'));
+  assert(!live.issues.some(item => /^Release v/.test(item.title) && ![90, 91].includes(item.number)));
+  assert(!live.writes.some(([, data]) => [43, 90, 91].includes(data.issue_number)));
+
+  // A release the focused issue is actually assigned to must still be open.
+  const scoped = make();
+  await assert.rejects(planRelease(scoped.github, run, { ...plan,
+    issues: [{ ...keep(42), release: closed.title, evidence: 'Verified.' }], keep: [43] }, true), /closed milestone v0\.42\.8/);
+  assert.deepEqual(scoped.writes, []);
 });
 
 test('focused planner retains a release summary for the focused issue current milestone', async () => {
@@ -1221,9 +1186,12 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   await planRelease(focused.github, focusedRun, fullPlan([], { keep: [1267], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
   assert.equal(focused.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.6', 'a focused pass may create the gating destination');
   const unrelated = lone({ milestones: [{ number: 1, title: 'v0.42.6', state: 'open' }] });
-  await assert.rejects(planRelease(unrelated.github, focusedRun, fullPlan([], { keep: [1267],
-    releases: [{ version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true), /Focused plan proposed an unrelated release/);
-  assert.deepEqual(unrelated.writes, []);
+  assert.match(await planRelease(unrelated.github, focusedRun, fullPlan([], { keep: [1267],
+    releases: [{ version: 'v0.42.5', summary: 'Stray.' }, { version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true),
+  /\n### Skipped out-of-focus entries\n- Release summary v0\.42\.5\n- Release summary v0\.42\.7(?:\n|$)/);
+  assert.equal(unrelated.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.6', 'a stray earlier summary does not steer gating');
+  assert(!unrelated.writes.some(([verb, data]) => verb === 'milestone' && /v0\.42\.[57]/.test(data.title)));
+  assert(!unrelated.issues.some(i => /^Release v0\.42\.[57]$/.test(i.title)));
   const scheduled = lone({ milestones: [{ number: 1, title: 'v0.42.6', state: 'open' }] });
   Object.assign(scheduled.issues[0], { milestone: { number: 1, title: 'v0.42.6', state: 'open' },
     labels: names(['squad:virgil', 'type:infrastructure', 'ci-cd', 'release:v0.42.6', 'priority:p1', 'agent:ready']) });

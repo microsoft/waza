@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Go Fan now specifies plain guarded REST commands and in-command response
+  projection, avoiding shell loops and pipelines that stopped dependency reviews.
+
 ## [0.42.8] - 2026-12-18
 
 **Waza v0.42.8 patch release.** The v0.42.7 standalone CLI was published, but

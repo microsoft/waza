@@ -44,7 +44,7 @@ issues nor authorizes publication.
 
 ## Verify the installation
 
-Squad automation is retired pending removal. The retired Squad workflows are
+Squad automation is retired. The remaining legacy workflows are
 dispatch-only (`squad-tools-ci.yml` runs only non-Squad repository tools CI).
 CLI releases are published only by the tag-triggered Release workflow. No
 Squad regression, SDK, CRLF or linked-worktree check in

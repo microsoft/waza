@@ -948,7 +948,7 @@ func duplicatesShardedExecution(steps []ordinaryExecutionStep) bool {
 			(strings.Contains(step.Run, "go test") && strings.Contains(step.Run, " ./..."))
 	})
 }
-func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName string, packages []string) error {
+func checkOrdinaryOfflineValidation(t *testing.T, source []byte) error {
 	t.Helper()
 	var workflow struct {
 		Defaults ordinaryRunDefaults `yaml:"defaults"`
@@ -960,11 +960,7 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 	if err := yaml.Unmarshal(source, &workflow); err != nil {
 		return err
 	}
-	jobs := []string{"validate"}
-	if workflowName == "go-ci.yml" {
-		jobs = []string{"build-and-test", "build-and-test-windows", "affected-tests"}
-	}
-	for _, jobName := range jobs {
+	for _, jobName := range []string{"build-and-test", "build-and-test-windows", "affected-tests"} {
 		job := workflow.Jobs[jobName]
 		steps := job.Steps
 		platform := "Linux"
@@ -983,7 +979,6 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 		const (
 			guardStep       = "Install and prove rejecting runtime guard"
 			inventoryStep   = "Verify uncached compatibility inventory"
-			executeStep     = "Execute Tests"
 			rejectStep      = "Reject tolerated runtime launches"
 			integrationStep = "Integration Test"
 		)
@@ -993,14 +988,9 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 			}
 			continue
 		}
-		required := []string{guardStep, inventoryStep, executeStep, rejectStep, integrationStep}
-		if workflowName == "go-ci.yml" {
-			// Broad Go execution moved to the native, remaining and Windows shard
-			// workflows, whose own contracts verify selection and offline guards.
-			required = []string{guardStep, inventoryStep, rejectStep, integrationStep}
-			if duplicatesShardedExecution(steps) {
-				return fmt.Errorf("%s: build jobs must not duplicate sharded Go test execution", jobName)
-			}
+		required := []string{guardStep, inventoryStep, rejectStep, integrationStep}
+		if duplicatesShardedExecution(steps) {
+			return fmt.Errorf("%s: build jobs must not duplicate sharded Go test execution", jobName)
 		}
 		for _, name := range required {
 			if _, ok := positions[name]; !ok {
@@ -1009,7 +999,10 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 			if ordinaryToleratesFailure(steps[positions[name]].ContinueOnError) {
 				return fmt.Errorf("%s: %s must not tolerate failure", jobName, name)
 			}
-			expectedCondition := ordinaryExpectedCondition(workflowName, name)
+			expectedCondition := ""
+			if name == inventoryStep {
+				expectedCondition = "matrix.os == 'ubuntu-latest'"
+			}
 			if conditions[name] != expectedCondition {
 				return fmt.Errorf("%s: %s condition = %q; want %q", jobName, name, conditions[name], expectedCondition)
 			}
@@ -1033,15 +1026,6 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 		if commands[inventoryStep] != "make test-compat-inventory" {
 			return fmt.Errorf("%s: compatibility inventory must use the canonical Make target", jobName)
 		}
-		if workflowName != "go-ci.yml" {
-			testCommand := commands[executeStep]
-			if !strings.Contains(testCommand, "bash .github/scripts/ci_go_test_capture.sh ") {
-				return fmt.Errorf("%s: broad Go tests must use the verified uncached capture caller", jobName)
-			}
-			if err := checkOrdinaryTestSelection(t, testCommand, platform, packages, false, shells[executeStep]); err != nil {
-				return fmt.Errorf("%s: %w", jobName, err)
-			}
-		}
 		if !strings.Contains(commands[rejectStep], `"$COPILOT_CLI_PATH.invoked"`) {
 			return fmt.Errorf("%s: tolerated runtime launches must fail validation", jobName)
 		}
@@ -1052,29 +1036,12 @@ func checkOrdinaryOfflineValidation(t *testing.T, source []byte, workflowName st
 		if !strings.Contains(integration, "bash .github/scripts/release_integration_test.sh") {
 			return fmt.Errorf("%s: integration must use the production artifact gate", jobName)
 		}
-		if conditions[integrationStep] != "" {
-			return fmt.Errorf("%s: integration must execute on every job platform", jobName)
-		}
-		if workflowName == "go-ci.yml" {
-			if conditions[inventoryStep] != "matrix.os == 'ubuntu-latest'" {
-				return fmt.Errorf("%s: compatibility inventory should execute once without duplicating Windows", jobName)
-			}
-			if !strings.Contains(integration, `if [ "$RUNNER_OS" = Windows ]`) ||
-				!strings.Contains(integration, "BINARY_NAME=waza.exe") {
-				return fmt.Errorf("%s: Windows integration must invoke the native executable", jobName)
-			}
-		} else if conditions[inventoryStep] != "" {
-			return fmt.Errorf("%s: preview compatibility inventory must execute", jobName)
+		if !strings.Contains(integration, `if [ "$RUNNER_OS" = Windows ]`) ||
+			!strings.Contains(integration, "BINARY_NAME=waza.exe") {
+			return fmt.Errorf("%s: Windows integration must invoke the native executable", jobName)
 		}
 	}
 	return nil
-}
-
-func ordinaryExpectedCondition(workflowName, stepName string) string {
-	if workflowName == "go-ci.yml" && stepName == "Verify uncached compatibility inventory" {
-		return "matrix.os == 'ubuntu-latest'"
-	}
-	return ""
 }
 
 // checkAffectedTestsOfflineValidation requires the fast tier's affected-package
@@ -1169,59 +1136,34 @@ func TestGoJobConditionControls(t *testing.T) {
 	}
 }
 
-// ordinarySelectedSteps lists the guarded steps each ordinary workflow must
-// retain; go-ci build jobs leave broad test execution to the shard workflows.
-func ordinarySelectedSteps(workflowName string) []string {
-	steps := []string{
-		"Install and prove rejecting runtime guard", "Verify uncached compatibility inventory",
-		"Execute Tests", "Reject tolerated runtime launches", "Integration Test",
-	}
-	if workflowName == "go-ci.yml" {
-		return slices.DeleteFunc(steps, func(step string) bool { return step == "Execute Tests" })
-	}
-	return steps
-}
-func checkAffectedOfflineMutations(t *testing.T, source []byte, name string, packages []string) {
+func checkAffectedOfflineMutations(t *testing.T, source []byte) {
 	t.Helper()
-	if name != "go-ci.yml" {
-		return
-	}
 	for _, mutation := range [][2]string{
 		{"        shell: bash\n", ""},
 		{`mapfile -t packages < "$RUNNER_TEMP/affected/packages.txt"`, `mapfile -t packages < <(cat "$RUNNER_TEMP/affected/packages.txt")`},
 		{"echo \"Affected Go tests attempted to launch the Copilot runtime.\" >&2\n            exit 1", "echo \"Affected Go tests attempted to launch the Copilot runtime.\" >&2\n            :"},
 	} {
 		mutated := mutateGoJob(t, string(source), "affected-tests", "fast-gate", mutation[0], mutation[1])
-		if checkOrdinaryOfflineValidation(t, []byte(mutated), name, packages) == nil {
+		if checkOrdinaryOfflineValidation(t, []byte(mutated)) == nil {
 			t.Fatalf("unsafe affected-job mutation admitted: %q", mutation[0])
 		}
 	}
 }
 
 func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
-	list := exec.Command("go", "list", "./...")
-	list.Dir = filepath.Join("..", "..")
-	output, err := list.Output()
-	if err != nil {
-		t.Fatalf("discover ordinary package inventory: %v", err)
-	}
-	packages := strings.Fields(string(output))
-	if !slices.Contains(packages, "github.com/microsoft/waza/cmd/waza") ||
-		!slices.Contains(packages, "github.com/microsoft/waza/internal/controlledcomparison") {
-		t.Fatalf("package discovery omitted required CLI/native packages: %v", packages)
-	}
-	for _, name := range []string{"go-ci.yml", "squad-preview.yml"} {
+	for _, name := range []string{"go-ci.yml"} {
 		t.Run(name, func(t *testing.T) {
 			source, err := os.ReadFile(filepath.Join("..", "workflows", name))
 			if err != nil {
 				t.Fatal(err)
 			}
 			source = normalizeWorkflowLineEndings(source)
-			if err := checkOrdinaryOfflineValidation(t, source, name, packages); err != nil {
+			if err := checkOrdinaryOfflineValidation(t, source); err != nil {
 				t.Fatal(err)
 			}
-			checkAffectedOfflineMutations(t, source, name, packages)
-			selectedSteps := ordinarySelectedSteps(name)
+			checkAffectedOfflineMutations(t, source)
+			selectedSteps := []string{"Install and prove rejecting runtime guard", "Verify uncached compatibility inventory",
+				"Reject tolerated runtime launches", "Integration Test"}
 
 			for _, step := range selectedSteps {
 				anchor := "      - name: " + step + "\n"
@@ -1229,7 +1171,7 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 				if mutated == string(source) {
 					t.Fatalf("selected-step shell mutation did not change %s", step)
 				}
-				if err := checkOrdinaryOfflineValidation(t, []byte(mutated), name, packages); err == nil {
+				if err := checkOrdinaryOfflineValidation(t, []byte(mutated)); err == nil {
 					t.Fatalf("%s shell bypass was admitted", step)
 				}
 			}
@@ -1246,7 +1188,7 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 					offset += position + len(anchor)
 					for _, value := range []string{"false", "FALSE", "true", "null", "''", "\"false\"", "[]", "{}", "${{ always() }}"} {
 						mutated := string(source[:offset]) + "        continue-on-error: " + value + "\n" + string(source[offset:])
-						err := checkOrdinaryOfflineValidation(t, []byte(mutated), name, packages)
+						err := checkOrdinaryOfflineValidation(t, []byte(mutated))
 						if (err == nil) != strings.EqualFold(value, "false") {
 							t.Fatalf("%s at offset %d: continue-on-error=%s: validation error = %v", step, offset, value, err)
 						}
@@ -1258,38 +1200,20 @@ func TestOrdinaryWorkflowsUseFailClosedOfflineValidation(t *testing.T) {
 				{"make test-compat-inventory", ":"},
 				{`"$COPILOT_CLI_PATH.invoked"`, `"$COPILOT_CLI_PATH.unchecked"`},
 				{"bash .github/scripts/release_integration_test.sh", "./waza run"},
+				{"      - name: Integration Test\n        id: integration\n        run:", "      - name: Execute Tests\n        run: bash .github/scripts/ci_go_test_capture.sh all coverage.txt\n      - name: Integration Test\n        id: integration\n        run:"},
+				{"      - name: Integration Test\n        id: integration\n        run:", "      - name: Run everything\n        run: go test -race -count=1 ./...\n      - name: Integration Test\n        id: integration\n        run:"},
+				{"      - name: Integration Test\n        id: integration\n        run:", "      - name: Integration Test\n        id: integration\n        if: matrix.os == 'ubuntu-latest'\n        run:"},
+				{"BINARY_NAME=waza.exe", "BINARY_NAME=waza"},
+				{`if [ -e "$COPILOT_CLI_PATH.invoked" ]; then`, "if true; then"},
+				{"echo \"Ordinary Go tests attempted to launch the Copilot runtime.\" >&2\n            exit 1",
+					"echo \"Ordinary Go tests attempted to launch the Copilot runtime.\" >&2\n            :"},
 			}
-			if name != "go-ci.yml" {
-				mutations = append(mutations,
-					[2]string{"bash .github/scripts/ci_go_test_capture.sh", ":"},
-					[2]string{"      - name: Execute Tests\n", "      - name: Execute Tests\n        if: false\n"},
-					[2]string{"ci_go_test_capture.sh all coverage.txt", "ci_go_test_capture.sh all unexpected.txt"},
-				)
-			} else {
-				mutations = append(mutations,
-					[2]string{"      - name: Integration Test\n        id: integration\n        run:", "      - name: Execute Tests\n        run: bash .github/scripts/ci_go_test_capture.sh all coverage.txt\n      - name: Integration Test\n        id: integration\n        run:"},
-					[2]string{"      - name: Integration Test\n        id: integration\n        run:", "      - name: Run everything\n        run: go test -race -count=1 ./...\n      - name: Integration Test\n        id: integration\n        run:"},
-					[2]string{"      - name: Integration Test\n        id: integration\n        run:", "      - name: Integration Test\n        id: integration\n        if: matrix.os == 'ubuntu-latest'\n        run:"},
-					[2]string{"BINARY_NAME=waza.exe", "BINARY_NAME=waza"},
-				)
-			}
-			mutations = append(mutations,
-				[2]string{`if [ -e "$COPILOT_CLI_PATH.invoked" ]; then`, "if true; then"},
-			)
-			message := "Preview Go tests attempted to launch the Copilot runtime."
-			if name == "go-ci.yml" {
-				message = "Ordinary Go tests attempted to launch the Copilot runtime."
-			}
-			mutations = append(mutations, [2]string{
-				`echo "` + message + "\" >&2\n            exit 1",
-				`echo "` + message + "\" >&2\n            :",
-			})
 			for _, mutation := range mutations {
 				mutated := strings.Replace(string(source), mutation[0], mutation[1], 1)
 				if mutated == string(source) {
 					t.Fatalf("mutation did not change workflow: %s", mutation[0])
 				}
-				if err := checkOrdinaryOfflineValidation(t, []byte(mutated), name, packages); err == nil {
+				if err := checkOrdinaryOfflineValidation(t, []byte(mutated)); err == nil {
 					t.Fatalf("mutation was accepted: %s", mutation[0])
 				}
 			}
@@ -1334,8 +1258,7 @@ func TestOrdinaryCICaptureRejectsWeakenedDiscoveryExecutionAndInventory(t *testi
 }
 
 func TestOrdinaryShellOverridesAndDisabledPaths(t *testing.T) {
-	packages := []string{"github.com/microsoft/waza/cmd/waza", "github.com/microsoft/waza/internal/controlledcomparison"}
-	for _, name := range []string{"go-ci.yml", "squad-preview.yml"} {
+	for _, name := range []string{"go-ci.yml"} {
 		t.Run(name, func(t *testing.T) {
 			source, err := os.ReadFile(filepath.Join("..", "workflows", name))
 			if err != nil {
@@ -1347,9 +1270,8 @@ func TestOrdinaryShellOverridesAndDisabledPaths(t *testing.T) {
 			if rootUnsafe == string(source) {
 				t.Fatal("workflow-default mutation did not change actual source")
 			}
-			err = checkOrdinaryOfflineValidation(t, []byte(rootUnsafe), name, packages)
-			if (err == nil) != (name == "go-ci.yml") {
-				t.Fatalf("explicit Go job Bash must override root shell; implicit preview must not: %v", err)
+			if err := checkOrdinaryOfflineValidation(t, []byte(rootUnsafe)); err != nil {
+				t.Fatalf("explicit Go job Bash must override root shell: %v", err)
 			}
 			var document map[string]yaml.Node
 			if err := yaml.Unmarshal(source, &document); err != nil {
@@ -1360,10 +1282,7 @@ func TestOrdinaryShellOverridesAndDisabledPaths(t *testing.T) {
 			if err := jobsNode.Decode(&jobs); err != nil {
 				t.Fatal(err)
 			}
-			jobName := "validate"
-			if name == "go-ci.yml" {
-				jobName = "build-and-test-windows"
-			}
+			jobName := "build-and-test-windows"
 			var job map[string]yaml.Node
 			jobNode := jobs[jobName]
 			if err := jobNode.Decode(&job); err != nil {
@@ -1412,9 +1331,8 @@ func TestOrdinaryShellOverridesAndDisabledPaths(t *testing.T) {
 			if string(mutated) == string(source) {
 				t.Fatal("inventory shell control did not change actual source")
 			}
-			err = checkOrdinaryOfflineValidation(t, mutated, name, packages)
-			if (err == nil) != (name == "go-ci.yml") {
-				t.Fatalf("disabled Windows inventory must stay outside Bash policy; selected preview inventory must reject: %v", err)
+			if err := checkOrdinaryOfflineValidation(t, mutated); err != nil {
+				t.Fatalf("disabled Windows inventory must stay outside Bash policy: %v", err)
 			}
 		})
 	}
@@ -2478,20 +2396,8 @@ func checkDashboardWorkflow(source []byte, jobNames ...string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", jobName, err)
 		}
-		build, buildIDFound := byID["web_build"]
-		buildPosition, buildNameFound := positions["Build Web UI"]
-		buildFound := buildIDFound
-		if jobName == "validate" {
-			buildFound = buildNameFound
-			if buildFound {
-				build = job.Steps[buildPosition]
-			}
-		}
-		requiredID := "web_build"
-		if jobName == "validate" {
-			requiredID = ""
-		}
-		if err := validateDashboardBuildStep(build, buildFound, requiredID, "Build Web UI"); err != nil {
+		build, buildFound := byID["web_build"]
+		if err := validateDashboardBuildStep(build, buildFound, "web_build", "Build Web UI"); err != nil {
 			return fmt.Errorf("%s: %w", jobName, err)
 		}
 		verifyPosition, verifyFound := positions["Verify embedded dashboard asset tests"]
@@ -2501,12 +2407,8 @@ func checkDashboardWorkflow(source []byte, jobNames ...string) error {
 		if err := validateDashboardAdmissionStep(job.Steps[verifyPosition], verifyFound); err != nil {
 			return fmt.Errorf("%s: %w", jobName, err)
 		}
-		// go-ci build jobs leave Go execution to the shard workflows; the
-		// preview job still executes tests after dashboard admission.
-		execute, executeFound := positions["Execute Tests"]
-		if positions["Build Web UI"] >= verifyPosition || executeFound != (jobName == "validate") ||
-			(executeFound && verifyPosition >= execute) {
-			return fmt.Errorf("%s: genuine dashboard build and admission must precede Go test execution, which only the preview job runs", jobName)
+		if _, executeFound := positions["Execute Tests"]; positions["Build Web UI"] >= verifyPosition || executeFound {
+			return fmt.Errorf("%s: build must precede dashboard admission and leave Go test execution to shards", jobName)
 		}
 	}
 	return nil
@@ -2556,22 +2458,12 @@ func testDashboardBuildOrderMutation(t *testing.T, source []byte, jobNames ...st
 
 func testGoCIDashboardControls(t *testing.T, goCI []byte) {
 	t.Helper()
-	preview, err := os.ReadFile(filepath.Join("..", "workflows", "squad-preview.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	preview = normalizeWorkflowLineEndings(preview)
 	goJobs := []string{"build-and-test", "build-and-test-windows"}
 	if err := checkDashboardWorkflow(goCI, goJobs...); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkDashboardWorkflow(preview, "validate"); err != nil {
-		t.Fatal(err)
-	}
 	testDashboardWorkflowMutations(t, goCI, goJobs...)
-	testDashboardWorkflowMutations(t, preview, "validate")
 	testDashboardBuildOrderMutation(t, goCI, goJobs...)
-	testDashboardBuildOrderMutation(t, preview, "validate")
 }
 
 func TestGoCIRequiresEmbeddedDashboardAssetTests(t *testing.T) {
