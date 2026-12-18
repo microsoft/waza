@@ -300,47 +300,6 @@ async function clearDecisionLabels(github, issue, brief) {
   }
 }
 
-const REVIEW_ASSESSMENTS = ['ready-for-decision', 'needs-clarification'];
-
-// Advisory only: one replaceable bot comment per brief. It never records a choice, changes labels or dispatches.
-async function reviewDecision(github, context, proposal, enabled) {
-  scope(context);
-  const issue_number = context.eventName === 'issues' ? context.payload.issue?.number : Number(context.payload.inputs?.issue_number);
-  if (!positive(issue_number) || proposal?.issue !== issue_number) throw new Error('Review must target its triggering issue.');
-  if (!REVIEW_ASSESSMENTS.includes(proposal.assessment) || !Array.isArray(proposal.findings) ||
-      proposal.findings.length < 1 || proposal.findings.length > 5) throw new Error('Invalid decision review proposal.');
-  const findings = proposal.findings.map(text => bodyText(text, 400));
-  if (findings.some(text => /@[a-z\d]/i.test(text))) throw new Error('Advisory review findings cannot mention users.');
-  if (findings.some(text => /\/decide\b|decision record/i.test(text))) throw new Error('Advisory review cannot issue or record a decision.');
-  const { data: issue } = await github.rest.issues.get({ ...REPO, issue_number });
-  if (!editable(issue) || !labels(issue).includes('agent:needs-decision')) return 'Issue has no pending decision to review.';
-  const history = await commentsFor(github, issue_number);
-  const brief = currentBrief(history, issue_number);
-  if (!brief || brief.id !== proposal.brief || brief.rev !== proposal.rev) throw new Error('Review does not match the current brief revision.');
-  if (recordedDecision(brief)) return 'Decision already recorded; no review needed.';
-  // Findings were formed from the brief as it stood when the run started; an in-place edit since then makes them obsolete.
-  // A rerun reuses the original proposal but advances run_started_at, so only the first attempt may write.
-  if ((process.env.GITHUB_RUN_ATTEMPT ?? '1') !== '1') throw new Error('Advisory review reruns reuse a stale proposal; dispatch a fresh review.');
-  const { data: run } = await github.rest.actions.getWorkflowRun({ ...REPO, run_id: context.runId });
-  if (Date.parse(brief.comment.updated_at ?? brief.comment.created_at) > Date.parse(run.run_started_at)) {
-    throw new Error('Brief was edited after this review started; dispatch a fresh review.');
-  }
-  const marker = `<!-- waza-decision-review:v1 id=${brief.id} rev=${brief.rev} -->`;
-  const body = `**Advisory brief review** for [revision ${brief.rev}](${brief.comment.html_url}): ${proposal.assessment}.\n\n` +
-    `${findings.map(text => `- ${text}`).join('\n')}\n\nThis review is not a decision and cannot record one.\n\n${marker}${notes(context)}`;
-  const prior = history.find(c => c.user?.login === 'github-actions[bot]' && /<!-- waza-decision-review:v1 /.test(c.body ?? ''));
-  const content = body.slice(0, body.indexOf(marker) + marker.length);
-  if (prior?.body?.startsWith(content)) return 'Advisory review unchanged.';
-  if (!enabled) return `Review writes disabled: would ${prior ? 'replace' : 'post'} the advisory review for ${brief.id} revision ${brief.rev}.`;
-  if (prior) await github.rest.issues.updateComment({ ...REPO, comment_id: prior.id, body });
-  else await github.rest.issues.createComment({ ...REPO, issue_number, body });
-  const latest = currentBrief(await commentsFor(github, issue_number), issue_number);
-  if (latest?.comment.id !== brief.comment.id || latest.rev !== brief.rev || latest.comment.body !== brief.comment.body) {
-    throw new Error(`Brief changed during review; the posted review describes revision ${brief.rev} as read before the change.`);
-  }
-  return `Advisory review ${prior ? 'replaced' : 'posted'} for ${brief.id} revision ${brief.rev}.`;
-}
-
 function issueProblem(item, seen) {
   if (!positive(item.number)) return 'number must be a positive integer';
   if (seen.has(item.number)) return 'duplicate issue';
@@ -1052,18 +1011,15 @@ async function writeDigest(github, directory) {
 }
 
 async function apply(type, github, context) {
+  if (type !== 'apply_triage' && type !== 'apply_release_plan') throw new Error('Unsupported structured planning request type.');
   const { items } = JSON.parse(fs.readFileSync(process.env.GH_AW_AGENT_OUTPUT, 'utf8'));
   const selected = items.filter(item => item.type === type);
   if (selected.length !== 1 || typeof selected[0].proposal !== 'string') throw new Error('Exactly one structured planning request is required.');
   const staged = process.env.GH_AW_SAFE_OUTPUTS_STAGED === 'true';
-  // Decision review has its own gate, so enabling planning writes never enables it.
-  if (type === 'apply_decision_review') {
-    return reviewDecision(github, context, JSON.parse(selected[0].proposal), process.env.WAZA_DECISION_REVIEW_WRITES === 'true' && !staged);
-  }
   const enabled = process.env.WAZA_PLANNING_WRITES === 'true' && !staged;
   return (type === 'apply_triage' ? triage : planRelease)(github, context, JSON.parse(selected[0].proposal), enabled);
 }
 
 const TRIAGE_LABELS = Object.freeze({ types: Object.freeze([...TYPES]), areas: Object.freeze([...AREAS]), flags: Object.freeze([...FLAGS]) });
 
-module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, reviewDecision, triage, TRIAGE_LABELS, writeDigest };
+module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, triage, TRIAGE_LABELS, writeDigest };

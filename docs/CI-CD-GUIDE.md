@@ -894,16 +894,8 @@ Comment-triggered recording is off unless the repository variable
 only the preflight and no approval is requested. `WAZA_PLANNING_WRITES` does
 not turn it on, and manual dispatch behaves as before.
 
-**Waza Decision Brief Review** gives advisory feedback on a brief. It runs
-when `agent:needs-decision` is added to an issue, or by dispatch with an issue
-number; it has no schedule. Labels added by the Actions token do not start
-other workflows, so briefs the planner labels need a manual dispatch. The
-agent proposes an assessment and up to five findings, and a separate job
-validates them against the current brief revision before posting. That job
-keeps a single replaceable comment per issue and rejects findings that
-contain `/decide` or a decision record. It cannot record a decision, change
-labels or dispatch the planner. It writes only when the repository variable
-`WAZA_DECISION_REVIEW_WRITES` is exactly `true`.
+The Project's daily **Waza decision review** automation gives advisory
+feedback on decision briefs. It is separate from the decision recorder.
 
 ### Cutover gates
 
@@ -933,7 +925,7 @@ Keep `WAZA_PLANNING_WRITES` unset until every gate is closed:
 - **Ownership:** Release Delivery and Decision Review remain enabled.
 
 Compile changes to the Markdown sources with
-`gh aw compile waza-triage waza-planner waza-decision-review --strict` using
+`gh aw compile waza-triage waza-planner --strict` using
 gh-aw v1.4.8, and keep the generated locks with their sources.
 
 ### Machine watchdog and CI coach
