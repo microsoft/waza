@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -61,7 +62,7 @@ func TestCopilotShutdownStopFailureCleansWorkspaceAndReleasesRoot(t *testing.T) 
 	}
 
 	moved := root + "-moved"
-	t.Cleanup(func() { _ = os.RemoveAll(moved) })
+	t.Cleanup(func() { _ = fixturedir.RemoveAll(moved) })
 	require.NoError(t, os.Rename(root, moved))
 }
 
@@ -376,7 +377,7 @@ func TestOwnedWorkspaceCleanupDetectsReplacementAfterChildClose(t *testing.T) {
 	workspace, err := allocateOwnedWorkspace(&pool, root, "trial-")
 	require.NoError(t, err)
 	moved := workspace.Path() + "-original"
-	t.Cleanup(func() { _ = os.RemoveAll(moved) })
+	t.Cleanup(func() { _ = fixturedir.RemoveAll(moved) })
 	workspace.beforeRemoveChild = func() {
 		require.NoError(t, os.Rename(workspace.Path(), moved))
 		require.NoError(t, os.Mkdir(workspace.Path(), 0o700))
@@ -454,7 +455,7 @@ func TestMockEngineRejectsReplacementFileDuringCleanup(t *testing.T) {
 	require.NotNil(t, workspace)
 	parent := workspace.parent
 
-	require.NoError(t, os.RemoveAll(response.WorkspaceDir))
+	require.NoError(t, fixturedir.RemoveAll(response.WorkspaceDir))
 	require.NoError(t, os.WriteFile(response.WorkspaceDir, []byte("replacement"), 0o600))
 
 	err = engine.Shutdown(t.Context())
@@ -576,7 +577,7 @@ func TestWorkspaceGitKeepDoesNotRemoveReplacedCheckout(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	checkout := filepath.Join(workspace, "checkout")
-	require.NoError(t, os.RemoveAll(checkout))
+	require.NoError(t, fixturedir.RemoveAll(checkout))
 	require.NoError(t, os.WriteFile(checkout, []byte("replacement"), 0o600))
 
 	require.NoError(t, engine.Shutdown(t.Context()))
@@ -587,7 +588,7 @@ func TestWorkspaceGitKeepDoesNotRemoveReplacedCheckout(t *testing.T) {
 	output, err := runGit(t.Context(), repo, "worktree", "list", "--porcelain")
 	require.NoError(t, err)
 	require.NotContains(t, output, checkout)
-	t.Cleanup(func() { _ = os.RemoveAll(workspace) })
+	t.Cleanup(func() { _ = fixturedir.RemoveAll(workspace) })
 }
 
 func TestOwnedWorkspaceKeepWorkspaceClosesHandles(t *testing.T) {
@@ -619,7 +620,7 @@ func TestOwnedWorkspaceKeepWorkspaceClosesHandles(t *testing.T) {
 			require.NoError(t, shutdown(t.Context()))
 			require.DirExists(t, allocated)
 			require.Nil(t, owned.parent)
-			require.NoError(t, os.RemoveAll(allocated))
+			require.NoError(t, fixturedir.RemoveAll(allocated))
 		})
 	}
 }

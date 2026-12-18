@@ -15,6 +15,7 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,7 +59,7 @@ func TestRunHookHelperProcess(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(args[3], data, 0o600))
 	case "symlink":
-		require.NoError(t, os.RemoveAll(args[1]))
+		require.NoError(t, fixturedir.RemoveAll(args[1]))
 		require.NoError(t, os.Symlink(args[2], args[1]))
 	default:
 		t.Fatalf("unknown hook helper action %q", args[0])

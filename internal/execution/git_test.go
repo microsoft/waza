@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -205,7 +206,7 @@ func TestRollbackGitWorktreeAddRecoversMetadataAfterTargetDisappears(t *testing.
 	target := filepath.Join(workspace, "checkout")
 	_, err = runGit(t.Context(), source, "worktree", "add", "--detach", target)
 	require.NoError(t, err)
-	require.NoError(t, os.RemoveAll(target))
+	require.NoError(t, fixturedir.RemoveAll(target))
 
 	worktree := &gitWorktree{sourceDir: source, target: target}
 	require.ErrorIs(t, worktree.recordAdminDir(t.Context()), fs.ErrNotExist)
