@@ -7,6 +7,7 @@ package models
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -739,6 +740,7 @@ func TestConfig_FilteredSkillPaths(t *testing.T) {
 		{name: "filter full path", config: Config{SkillPaths: []string{"./skills/a", "./skills/b"}, DisabledSkills: []string{"./skills/a"}}, expected: []string{"./skills/b"}},
 		{name: "no skill paths", config: Config{DisabledSkills: []string{"a"}}, expected: nil},
 		{name: "empty disabled", config: Config{SkillPaths: []string{"./a"}, DisabledSkills: []string{}}, expected: []string{"./a"}},
+		{name: "trim paths", config: Config{SkillPaths: []string{" ./a ", " ", "./b"}, DisabledSkills: []string{" b "}}, expected: []string{"./a"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -752,6 +754,26 @@ func TestConfig_FilteredSkillPaths(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEffectiveSkillPathsForTaskNormalizesOverrideSelection(t *testing.T) {
+	spec := &EvalSpec{Config: Config{SkillPaths: []string{" skills "}}}
+	paths, override := spec.EffectiveSkillPathsForTask([]string{" "})
+	if !slices.Equal(paths, []string{"skills"}) {
+		t.Fatalf("EffectiveSkillPathsForTask() = %v, want [skills]", paths)
+	}
+	if override {
+		t.Fatal("blank legacy task override unexpectedly replaced eval paths")
+	}
+
+	spec.Scenario = "example"
+	paths, override = spec.EffectiveSkillPathsForTask([]string{" "})
+	if paths == nil || len(paths) != 0 {
+		t.Fatalf("scenario override = %#v, want explicit empty list", paths)
+	}
+	if !override {
+		t.Fatal("scenario blank task override did not preserve explicit empty intent")
 	}
 }
 

@@ -1,0 +1,14 @@
+name: Independent review queue
+run-name: waza-queue-v1 ${{ github.event.merge_group.head_sha }}
+on:
+  merge_group:
+    types: [checks_requested]
+permissions: {}
+jobs:
+  # The queue publisher reads member receipts from live queue entries, so this run makes no model call.
+  trigger:
+    if: github.repository == 'microsoft/waza'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "The queue publisher on main checks each member's receipt."

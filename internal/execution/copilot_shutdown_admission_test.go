@@ -122,7 +122,7 @@ func TestDiagnosticShutdownReportsHandoffCleanupFailure(t *testing.T) {
 		requestCtx = ctx
 		t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
 		engine.workspacesMu.Lock()
-		engine.workspaces = slices.DeleteFunc(engine.workspaces, func(w string) bool { return w == dir }) // claimed elsewhere: cleanup fails
+		engine.workspaces = slices.DeleteFunc(engine.workspaces, func(w *ownedWorkspace) bool { return w.Path() == dir }) // claimed elsewhere: cleanup fails
 		engine.workspacesMu.Unlock()
 		close(entered)
 		<-release
@@ -286,7 +286,7 @@ func TestCopilotShutdownBoundsRequestDrain(t *testing.T) {
 				require.ErrorIs(t, context.Cause(request), errEngineShuttingDown)
 				mock.EXPECT().Stop().Return(errors.New("injected stop failure")).Times(1)
 				workspace := t.TempDir()
-				engine.workspaces = []string{workspace}
+				engine.workspaces = []*ownedWorkspace{testOwnedWorkspace(t, workspace)}
 				release() // the late worker tears down exactly once, after a bounded force stop
 				time.Sleep(sendCancellationGrace)
 				synctest.Wait()
@@ -309,10 +309,11 @@ func TestPrecheckFailureDuringShutdownRetainsFailedCleanup(t *testing.T) {
 		return errors.New("injected cleanup failure")
 	}}
 	engine := NewCopilotEngineBuilder("actor-model", nil).Build()
-	engine.workspaces, engine.gitResources = []string{dir}, []GitResource{failing}
+	owned := testOwnedWorkspace(t, dir)
+	engine.workspaces, engine.gitResources = []*ownedWorkspace{owned}, []GitResource{failing}
 	resp := engine.precheckFailureResponse(ctx, dir, []GitResource{failing}, "actor-model", time.Now(), errors.New("too large"))
 	require.True(t, resp.AdditionalInfrastructureFailure)
-	require.Equal(t, []string{dir}, engine.workspaces, "shutdown must still own the uncleaned workspace")
+	require.Equal(t, []*ownedWorkspace{owned}, engine.workspaces, "shutdown must still own the uncleaned workspace")
 	require.Equal(t, []GitResource{failing}, engine.gitResources)
 }
 
@@ -320,7 +321,7 @@ func TestShutdownCleanupOutlivesCancellation(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	var rollbackErr error
-	cleanupAll(canceled, []GitResource{&hookedGitResource{func(ctx context.Context) error { rollbackErr = ctx.Err(); return nil }}})
+	require.NoError(t, cleanupAll(canceled, []GitResource{&hookedGitResource{func(ctx context.Context) error { rollbackErr = ctx.Err(); return nil }}}, nil))
 	require.NoError(t, rollbackErr, "staging rollback must not inherit the canceled request context")
 
 	for _, diagnostic := range []bool{false, true} {
@@ -339,7 +340,7 @@ func synctestStuckStopCleanup(t *testing.T, diagnostic bool) {
 			engine.diagnostics = &diagnosticState{observer: func(ExecutionDiagnostic) error { return nil }}
 		}
 		workspace := t.TempDir()
-		engine.workspaces = []string{workspace}
+		engine.workspaces = []*ownedWorkspace{testOwnedWorkspace(t, workspace)}
 		gitErr := errors.New("git cleanup did not run")
 		engine.gitResources = []GitResource{&hookedGitResource{func(ctx context.Context) error {
 			time.Sleep(3 * sendCancellationGrace) // slower than the caller-cancel grace
@@ -498,7 +499,8 @@ func TestShutdownRetainsWorkspaceOnGitCleanupFailure(t *testing.T) {
 			if diagnostic {
 				failing, want = diagnosticFailingGitResource{}, "git_cleanup/cleanup_failed"
 			}
-			engine := &CopilotEngine{workspaces: []string{workspace}, gitResources: []GitResource{failing}}
+			owned := testOwnedWorkspace(t, workspace)
+			engine := &CopilotEngine{workspaces: []*ownedWorkspace{owned}, gitResources: []GitResource{failing}}
 			if diagnostic {
 				engine.diagnostics = &diagnosticState{observer: func(ExecutionDiagnostic) error { return nil }}
 			}
@@ -506,7 +508,7 @@ func TestShutdownRetainsWorkspaceOnGitCleanupFailure(t *testing.T) {
 			require.ErrorContains(t, err, want)
 			require.NotContains(t, err.Error(), privateDiagnosticSentinel)
 			require.DirExists(t, workspace, "removing the workspace would strand worktree bookkeeping")
-			require.Equal(t, []string{workspace}, engine.workspaces)
+			require.Equal(t, []*ownedWorkspace{owned}, engine.workspaces)
 			require.Equal(t, []GitResource{failing}, engine.gitResources)
 		})
 	}
@@ -517,9 +519,10 @@ func TestPrecheckCleanupRetainsWhileEngineShutsDown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // the caller canceled before shutdown began
 	failing := &hookedGitResource{func(context.Context) error { return errors.New("injected cleanup failure") }}
-	engine := &CopilotEngine{workspaces: []string{dir}, gitResources: []GitResource{failing}, shuttingDown: true}
+	owned := testOwnedWorkspace(t, dir)
+	engine := &CopilotEngine{workspaces: []*ownedWorkspace{owned}, gitResources: []GitResource{failing}, shuttingDown: true}
 	require.Error(t, engine.cleanupPrecheckWorkspace(ctx, dir, []GitResource{failing}, false))
-	require.Equal(t, []string{dir}, engine.workspaces)
+	require.Equal(t, []*ownedWorkspace{owned}, engine.workspaces)
 	require.Equal(t, []GitResource{failing}, engine.gitResources)
 }
 
@@ -531,7 +534,7 @@ func TestShutdownSharedClientJoinsLateTeardown(t *testing.T) {
 		mock.EXPECT().Stop().Return(nil)
 		engine := &CopilotEngine{ownsClient: true, client: &forceStopTestClient{MockCopilotClient: mock, forceStop: func() {}}}
 		workspace := t.TempDir()
-		engine.workspaces = []string{workspace}
+		engine.workspaces = []*ownedWorkspace{testOwnedWorkspace(t, workspace)}
 		_, release, err := engine.admitRequest(t.Context())
 		require.NoError(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)

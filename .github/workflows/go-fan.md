@@ -58,6 +58,15 @@ Review one direct Go dependency at a time. Produce at most one issue, and only
 when version-specific upstream evidence identifies a concrete Waza improvement.
 Never mutate repository state or run repository tests.
 
+## Keep upstream reads within the declared shell permissions
+
+Use literal endpoints in plain `gh api --method GET` commands through the
+guarded GitHub tool. Use `--jq` to select or decode fields in the response;
+compare and sort the returned values during analysis, not in a shell pipeline.
+Do not wrap upstream GETs in pipelines, loops, variable or command substitutions,
+or scripts. The only compound form is a serial, GET-only `&&` chain for
+repository metadata; make selected-module evidence reads standalone.
+
 ## Select one direct dependency
 
 1. Read `go.mod` and extract only direct requirements. Exclude `// indirect`.
@@ -99,6 +108,12 @@ For the selected module:
    documentation citations to an immutable tag or commit revision. Match the
    exact Go module tag, prefix, and version, and retain prerelease filtering;
    a Go monorepo's root `releases/latest` may belong to a different module.
+   For example, list candidate tags with a standalone
+   `gh api --method GET 'repos/OWNER/REPO/git/matching-refs/tags/MODULE_PREFIXv' --jq '.[].ref'`.
+   Compare stable major, minor, and patch numbers numerically; a lexical tail
+   is not evidence of the latest version. For a permitted contents response,
+   decode with `--jq '.content | @base64d'` rather than an external decoder.
+   A filtered, empty, or otherwise unusable required response is not evidence.
 4. Compare the exact version Waza uses with version-specific upstream API,
    release, migration, Go-version, peer-dependency, and changelog evidence.
 5. On an actual permission denial, transport failure, or unavailable required

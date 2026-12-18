@@ -11,7 +11,10 @@ examples/harbor-run/** text eol=lf
 internal/harbor/testdata/** text eol=lf
 # Shared release admission is executed directly by Bash on every test host.
 .github/scripts/release_version_check.sh text eol=lf
+.github/scripts/release_published.sh text eol=lf
+.github/scripts/fixtures/release-published/gh text eol=lf
 .github/scripts/go_mod_download*.sh text eol=lf
+.github/scripts/release_notes.sh text eol=lf
 # Squad commits hash these exact bytes; Windows checkout must retain LF.
 .squad/casting/registry.json text eol=lf
 .squad/casting/history.json text eol=lf

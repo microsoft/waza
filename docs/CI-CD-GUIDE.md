@@ -28,6 +28,15 @@ Superseded PR runs are cancelled within the same workflow/event/ref. Push
 validations use independent run-ID groups, so they neither serialize nor replace
 pending push runs. Release publication is not cancelled by that PR policy.
 
+Gate and aggregate jobs that must run after a dependency fails use a job-level
+`!cancelled()` condition, never `always()`, in any workflow with
+`cancel-in-progress` and in the local reusable workflows it calls. `always()`
+jobs still start after the run is cancelled, so a superseded run keeps its
+concurrency group and the new head's run stays pending (#1441).
+`TestCancellableWorkflowJobsDoNotUseAlways` in
+`.github/scripts/cancellable_job_conditions_test.go` enforces this. Step-level
+`always()` receipt and upload steps are unaffected.
+
 An `edited` event that changes the base (`github.event.changes.base`) is a full
 validation run in the PR group, so retargeting a PR reruns the gate and cancels
 the superseded run. A body- or title-only edit uses its own run-ID group and
@@ -279,28 +288,44 @@ attestation of a model with an eligible reviewer, the PR job succeeds with an
 attestation before waiting for GitHub's test merge, so conflicts or a slow
 merge do not fail an unattested PR. Any attestation from a non-writer fails
 the job, even beside a valid writer attestation, until a maintainer deletes
-it. Malformed or conflicting attestations, a wrong-head triggering comment
-and a queued PR without a qualifying attestation also fail.
+it. Malformed or conflicting attestations and a wrong-head triggering comment
+also fail.
 The reviewer fetches the target without checking it out and rejects patches
 over 96 KiB or LFS pointer changes. An incomplete review and a review with
-blocking findings are distinct nonpassing artifacts. See the
+blocking findings are distinct nonpassing artifacts. The reviewer accepts one
+tool-free response: a single answer message, or commentary chunks of one API
+request ending in its final answer. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
 
-**Two commits, one required context.** Publish the PR result on GitHub's
-current test-merge commit after verifying its base and head parents. A
-check run is tied to a commit, not a PR or ref; recording the base in a
-head-only check's output does not make GitHub enforce that base. A
-retarget, new head or new test-merge commit needs a fresh review before
-enqueue. Ship a maintainer-only `workflow_dispatch` on `main` taking a PR
-number; on base-only advance dispatch once for its latest test-merge SHA.
-Deduplicate by PR and SHA; do not fan out on every push to `main`.
-On `merge_group`, publish to the synthetic queue head only after GitHub
-metadata establishes exact membership and every member's App receipt binds
-its PR, head and base. Missing or ambiguous evidence blocks.
-The [PR check helper](../.github/independent-review/pull-check.cjs) takes
-already verified review evidence. It does not authenticate review runs or
-observe the queue itself. Do not wire it until the workflow proves provenance
-and supersedes any earlier success when reviewing the same merge object again.
+**Two commits, one required context.** Publish the PR result on its head SHA.
+A December 17, 2026 probe found GitHub rejected test-merge-only checks and
+accepted head checks; it also regenerated test merges with unchanged parents.
+As with human approval, a push needs a new review but a base advance does not.
+The recorded base is the test merge's first parent, which must be reachable
+from `main` even when the PR API reports an older base SHA. The second parent
+must be the PR head. The base is for audit; merge-group CI tests the
+combination. The [maintainer dispatch](../.github/workflows/independent-review-dispatch.yml)
+takes a PR number and its current head SHA on `main`; the dispatch name
+binds even artifactless failures. Automatic PR runs produce evidence only.
+The [dispatch publisher](../.github/independent-review/publish-pull.cjs) verifies
+provenance and the v1 verdict, then updates the head check by attempt start time.
+
+On `merge_group`, the [queue workflow](../.github/workflows/independent-review-queue.yml)
+runs one job with no checkout, token permissions or model call, and its
+completion triggers the
+[queue publisher](../.github/independent-review/publish-queue.cjs). The
+publisher trusts only the current attempt of that workflow on a
+`gh-readonly-queue/main/pr-<n>-<base>` ref. It reads membership from the live GraphQL queue entries,
+never from squash commits or run metadata. Starting at the group head, it
+walks each entry's base back to live `main` and requires each squash commit's
+only parent to be that base. For each member, the PR must still be open,
+non-draft and on `main` at the queued head. Every App check on that head must
+carry a v1 binding for that PR and head, and the newest by attempt start time
+must pass. Its recorded base must be an ancestor of live `main`. Before writing, the publisher repeats the
+evaluation. It writes `success` only if nothing changed, and otherwise
+`failure`. It never overwrites a newer attempt. All reads use `GITHUB_TOKEN`;
+the App token only writes the check. The `queue` job in
+`independent-review-publish.yml` runs this publisher.
 
 **Human boundary.** CODEOWNERS covers workflows, local actions, CI scripts
 (including release helpers), and external gate inputs such as the strict
@@ -325,20 +350,19 @@ proving the pilot:
    `microsoft/github-operations` with `repositories: [waza]` and
    `expected_permissions: "checks=write, metadata=read"`.
 2. Set up the `independent-review` Actions environment with a deployment
-   branch policy allowing only `main`. Store the client ID as
-   `INDEPENDENT_REVIEW_APP_CLIENT_ID` and the private key in the
-   `INDEPENDENT_REVIEW_APP_PRIVATE_KEY` environment secret. Only the trusted
-   publisher uses them, after evidence validation. Use the job's
+   branch policy allowing only `main`. For pinned App `6234645`, store the key
+   as `INDEPENDENT_REVIEW_APP_PRIVATE_KEY` in that environment. Without it the
+   publisher logs a notice and writes no check. Use the job's
    `GITHUB_TOKEN` with `actions: read`, `contents: read`, `pull-requests: read`
    and `checks: read` for run, commit, PR and receipt lookups. The App
    installation token is scoped to `waza` and used only to write checks.
 3. With current rules still in force, prove that valid PR and queue results
    come from App `6234645` on the right SHAs and that stale, mismatched and
-   missing evidence never produces a passing check. Posting on the test merge
-   can change which SHA GitHub evaluates. With the App check present, verify
-   all existing contexts and enqueue eligibility on the PR, then all
+   missing evidence never produces a passing check. With the App check on the head,
+   verify all existing contexts and enqueue eligibility on the PR, then all
    contexts on single- and multi-member groups. Test base advance, retarget
-   and new push.
+   and new push. Record each run ID, check-run ID and SHA on
+   [#1339](https://github.com/microsoft/waza/issues/1339).
 4. In ruleset `15353552`, append the required check with
    `context: independent-review` and `integration_id: 6234645` without
    replacing existing checks. Review the existing `always` bypasses for
@@ -353,7 +377,8 @@ proving the pilot:
 
 To roll back without blocking merges, restore the previous approval rules
 and ownership scope with eligible owners, and remove the required App
-context before disabling the publisher or uninstalling the App.
+context before disabling the publisher or uninstalling the App. Record the
+rollback on [#1339](https://github.com/microsoft/waza/issues/1339).
 If the key is compromised, revoke it first: until the
 rule is restored missing App checks block. Revoking the key does not retract
 checks already written: stop new enqueues, clear suspect entries and restore
@@ -637,8 +662,8 @@ The remaining-package tests include long, independent CLI tests. Mark expensive
 top-level tests parallel only when they use isolated fixtures and do not mutate
 process-wide environment, working directory, or shared state; keep tests that do
 so sequential. Validate concurrency changes with the race-enabled CI suite.
-Squad Release and Squad Insider Release retain their existing single remaining
-package capture; the four-worker package assignment applies to ordinary Go CI.
+Release validation retains a single remaining-package capture; the four-worker
+package assignment applies to ordinary Go CI.
 No tests, package inventory, per-package test parallelism, or native shard
 selection are dropped to meet timing targets.
 
@@ -646,13 +671,14 @@ On Windows, if removal of the schema startup fixture's `waza.exe` fails with
 a sharing violation ([#1282](https://github.com/microsoft/waza/issues/1282)),
 the test logs candidate processes from Restart Manager. This is a snapshot,
 not proof of lock ownership; an empty list does not rule out a transient lock.
-The cleanup still fails with its original error and is not retried.
+Cleanup retries only that sharing violation, through
+`internal/testutil/fixturedir.RemoveAll`, for up to 10 seconds. If the file is
+still held, the test fails with the original error and the holder snapshot.
 
-Squad Release and Squad Insider Release run remaining-package validation in
-parallel with these shards. Publication waits for both branches to succeed,
-verifies all six coverage profiles and native selection, and downloads the
-binary produced by the validated build rather than rebuilding it. Failed,
-cancelled, skipped, or missing evidence must prevent publication.
+Release qualification runs remaining-package validation in parallel with the
+native shards. The tag-triggered `Release` workflow waits for qualification
+and publishes the platform binaries from that run's qualification evidence.
+Failed, cancelled, skipped, or missing evidence must prevent publication.
 
 Site change detection is a short prerequisite job. Site browser validation and
 offline documentation examples then run independently. Dashboard Chromium tests
@@ -698,6 +724,7 @@ returns the original failure status for permanent or unrecognized errors.
 | Fixed-date fixtures and wall-clock reads | 3 | #1332, #1022 | review rule: scripts read the clock (`Date.now()`, `new Date`, `Date()`) only as the default of a `now` parameter, including a destructured `{ now = ... }`, or for `toISOString()` stamps. |
 | gh-aw permissions, trigger or timeout | 23 | #1336, #1331, #1330 | review rule: gh-aw sources declare `strict: true`, `timeout-minutes` and `permissions`. Existing `TestWorkflowSafetyDeclarations` covers hand-written workflows. |
 | Sleep-based test synchronization | CI flake | runs 49692208777, 49603326573 | review rule: `internal/runnerunit` tests wait on an observed event with a deadline instead of `time.Sleep` (aliases, dot imports and function values included). Existing sleeps that model engine work or journal aging are allowlisted by source line. |
+| Windows fixture cleanup sharing violation | CI flake | #1282, runs 49844852875, 50204774502 | review rule: test packages that allocate fixtures with `os.MkdirTemp` remove them with `internal/testutil/fixturedir.RemoveAll`, never `os.RemoveAll`. The rule resolves aliases, dot imports and shadowing. Existing deliberate removal checks and product-created directories are allowlisted by source line. The helper waits up to 10s only for a Windows sharing violation, like `t.TempDir`, and reports a holder that outlasts the bound. |
 | `errors.Is`/`As`, function complexity, unused code, misspelling | 11 | #1154, #1086, #1333, #999 | lint: already enforced by `misspell`, `errorlint`, the gocyclo ratchet and `unused`. |
 | Identity or dedup key collision | 15 | #1334, #1331, #1271 | Not mechanized: the right key is domain semantics. Add a near-duplicate fixture with the fix. |
 | Docs, version or fixture drift | 97 | #1331, #1337, #1300 | Not mechanized generically: covered by contract tests, `test:examples` and release metadata checks. |
@@ -867,16 +894,8 @@ Comment-triggered recording is off unless the repository variable
 only the preflight and no approval is requested. `WAZA_PLANNING_WRITES` does
 not turn it on, and manual dispatch behaves as before.
 
-**Waza Decision Brief Review** gives advisory feedback on a brief. It runs
-when `agent:needs-decision` is added to an issue, or by dispatch with an issue
-number; it has no schedule. Labels added by the Actions token do not start
-other workflows, so briefs the planner labels need a manual dispatch. The
-agent proposes an assessment and up to five findings, and a separate job
-validates them against the current brief revision before posting. That job
-keeps a single replaceable comment per issue and rejects findings that
-contain `/decide` or a decision record. It cannot record a decision, change
-labels or dispatch the planner. It writes only when the repository variable
-`WAZA_DECISION_REVIEW_WRITES` is exactly `true`.
+The Project's daily **Waza decision review** automation gives advisory
+feedback on decision briefs. It is separate from the decision recorder.
 
 ### Cutover gates
 
@@ -906,7 +925,7 @@ Keep `WAZA_PLANNING_WRITES` unset until every gate is closed:
 - **Ownership:** Release Delivery and Decision Review remain enabled.
 
 Compile changes to the Markdown sources with
-`gh aw compile waza-triage waza-planner waza-decision-review --strict` using
+`gh aw compile waza-triage waza-planner --strict` using
 gh-aw v1.4.8, and keep the generated locks with their sources.
 
 ### Machine watchdog and CI coach
@@ -966,6 +985,15 @@ flake workflow is added.
 Compile these sources with
 `gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`
 using gh-aw v1.4.8, and keep both new generated locks with their sources.
+
+### Living standup
+
+[Waza Living Standup](../.github/workflows/waza-standup.md) runs at 15:00
+America/New_York daily. Verify one hosted preview before setting
+`WAZA_STANDUP_WRITES=true` to publish the dedicated bot comment on #963. The
+workflow never edits the issue body. Retire the app writer after the first
+verified write; unset the variable to stop writes.
+Compile with `gh aw compile waza-standup --strict` using v1.4.8.
 
 ## PR completeness gate
 
@@ -1043,7 +1071,7 @@ On `pull_request` and `merge_group` events `go-ci.yml` runs `pr-scope` (the plan
   `runtime` jobs call the auxiliary reusable workflows with the plan artifact
   only when the plan selects them; unselected families remain visible as
   `not_applicable`.
-- `completeness` calls `pr-completeness-admission.yml` with `always()` and
+- `completeness` calls `pr-completeness-admission.yml` with `!cancelled()` and
   `toJSON(needs)` over every job above, so a failed, cancelled or missing
   producer fails the check.
 

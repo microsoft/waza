@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -312,7 +311,10 @@ func reportUsageObservation(op *diagnosticOperation, stage DiagnosticStage, id s
 	}
 }
 
-func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) error {
+func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) (result error) {
+	defer func() {
+		result = errors.Join(result, e.workspaceParents.Close())
+	}()
 	s := e.diagnostics
 	op := &diagnosticOperation{state: s}
 	ctx = context.WithValue(ctx, diagnosticOperationKey{}, op)
@@ -364,13 +366,18 @@ func (e *CopilotEngine) shutdownDiagnostic(ctx context.Context) error {
 }
 
 // cleanupDiagnosticResources mirrors cleanupShutdownResources with diagnostic reporting.
-func (e *CopilotEngine) cleanupDiagnosticResources(ctx context.Context, op *diagnosticOperation, workspaces []string, gitResources []GitResource) {
+func (e *CopilotEngine) cleanupDiagnosticResources(ctx context.Context, op *diagnosticOperation, workspaces []*ownedWorkspace, gitResources []GitResource) {
 	// An expired teardown context (e.g. after a timed-out Stop) must not cut git bookkeeping short.
 	gitCtx, cancelGit := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancelGit()
 	var failed []GitResource
 	for _, resource := range gitResources {
-		if err := resource.Cleanup(gitCtx); err != nil {
+		if !e.keepWorkspace {
+			if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); deferred {
+				continue
+			}
+		}
+		if err := cleanupGitResourceForWorkspace(gitCtx, resource, workspaceForGitResource(workspaces, resource)); err != nil {
 			op.report(StageGitCleanup, CodeCleanup, "")
 			failed = append(failed, resource)
 		}
@@ -384,9 +391,21 @@ func (e *CopilotEngine) cleanupDiagnosticResources(ctx context.Context, op *diag
 		return
 	}
 	for _, workspace := range workspaces {
-		if workspace != "" && !e.keepWorkspace {
-			if err := os.RemoveAll(workspace); err != nil {
+		if e.keepWorkspace {
+			if err := workspace.Preserve(); err != nil {
 				op.report(StageWorkspaceCleanup, CodeCleanup, "")
+			}
+		} else if err := workspace.CleanupAndRelease(); err != nil {
+			op.report(StageWorkspaceCleanup, CodeCleanup, "")
+		}
+	}
+	if !e.keepWorkspace {
+		for _, resource := range gitResources {
+			if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); !deferred {
+				continue
+			}
+			if err := cleanupGitResourceAfterWorkspaceRemoval(gitCtx, resource); err != nil {
+				op.report(StageGitCleanup, CodeCleanup, "")
 			}
 		}
 	}

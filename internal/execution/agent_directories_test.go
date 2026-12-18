@@ -127,3 +127,15 @@ func TestCopilotAgentDirectoriesRejectSDKTrimmedPaths(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "leading or trailing whitespace")
 }
+
+func TestCopilotSkillDirectoriesNormalizeSDKTrimmedPaths(t *testing.T) {
+	engine := &CopilotEngine{}
+	cwd := t.TempDir()
+	plain := filepath.Join(t.TempDir(), "skills")
+
+	dirs := engine.getSkillDirs(cwd, &ExecutionRequest{
+		SkillPaths: []string{" " + plain + " ", "", "\t"},
+	})
+
+	require.Equal(t, []string{cwd, plain}, dirs)
+}

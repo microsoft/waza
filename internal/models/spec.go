@@ -463,12 +463,12 @@ func (g *GraderConfig) Validate() error {
 // AllSkillsDisabled returns true when skills should be completely disabled.
 func (c *Config) AllSkillsDisabled() bool {
 	for _, s := range c.DisabledSkills {
-		if s == "*" {
+		if strings.TrimSpace(s) == "*" {
 			return true
 		}
 	}
 	for _, s := range c.SkillPaths {
-		if s == "none" {
+		if strings.TrimSpace(s) == "none" {
 			return true
 		}
 	}
@@ -480,17 +480,18 @@ func (c *Config) FilteredSkillPaths() []string {
 	if c.AllSkillsDisabled() {
 		return nil
 	}
-	if len(c.DisabledSkills) == 0 {
-		return c.SkillPaths
-	}
 	disabled := make(map[string]bool, len(c.DisabledSkills))
 	for _, s := range c.DisabledSkills {
-		disabled[s] = true
+		name := strings.TrimSpace(s)
+		if name != "" {
+			disabled[name] = true
+		}
 	}
 	var filtered []string
-	for _, p := range c.SkillPaths {
-		if !disabled[p] && !disabled[filepath.Base(p)] {
-			filtered = append(filtered, p)
+	for _, rawPath := range c.SkillPaths {
+		path := strings.TrimSpace(rawPath)
+		if path != "" && !disabled[path] && !disabled[filepath.Base(path)] {
+			filtered = append(filtered, path)
 		}
 	}
 	return filtered
@@ -780,12 +781,41 @@ func (s *EvalSpec) EffectiveAgentPaths(taskPaths *AgentPathList) []string {
 	return []string(s.Config.AgentPaths)
 }
 
+// EffectiveSkillPathsForTask selects task skill directories after applying the
+// SDK's trimming semantics. The override result preserves explicit non-scenario
+// blank declarations as inheritance while retaining scenario empty-list intent.
+func (s *EvalSpec) EffectiveSkillPathsForTask(taskPaths []string) (paths []string, override bool) {
+	normalized := NormalizeSkillPaths(taskPaths)
+	override = len(normalized) > 0 || (s.Scenario != "" && normalized != nil)
+	if override {
+		return normalized, true
+	}
+	return s.Config.FilteredSkillPaths(), false
+}
+
 // SkillsDisabledForTask keeps scenario-only runs independent of ambient skills.
 // Legacy suites retain discovery; explicit scenario context opts back in.
 func (s *EvalSpec) SkillsDisabledForTask(taskPaths []string) bool {
+	taskPaths = NormalizeSkillPaths(taskPaths)
 	return s.Config.AllSkillsDisabled() ||
 		(s.Scenario != "" && taskPaths != nil && len(taskPaths) == 0) ||
 		(s.Scenario != "" && strings.TrimSpace(s.SkillName) == "" && len(s.Config.FilteredSkillPaths()) == 0 && len(taskPaths) == 0)
+}
+
+// NormalizeSkillPaths applies the SDK's directory-argument trimming while
+// preserving an omitted list as nil and an explicitly declared blank list as
+// non-nil and empty.
+func NormalizeSkillPaths(paths []string) []string {
+	if paths == nil {
+		return nil
+	}
+	normalized := make([]string, 0, len(paths))
+	for _, rawPath := range paths {
+		if path := strings.TrimSpace(rawPath); path != "" {
+			normalized = append(normalized, path)
+		}
+	}
+	return normalized
 }
 
 func validateGraderReasoningEffort(name string, parameters GraderParameters, executor string) error {

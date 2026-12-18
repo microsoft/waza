@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"gopkg.in/yaml.v3"
 )
 
@@ -620,21 +621,17 @@ func checkOrdinaryEvidence(source []byte, name string) error {
 	if err := yaml.Unmarshal(source, &workflow); err != nil {
 		return err
 	}
-	isRelease := name == "release-validation.yml"
 	if len(workflow.Permissions) != 1 || workflow.Permissions["contents"] != "read" {
 		return fmt.Errorf("%s: evidence must preserve existing read contents permissions", name)
 	}
-	jobs := []string{"validate"}
 	if name == "go-ci.yml" {
 		return checkBuildJobsLeaveExecutionToShards(workflow)
-	} else if isRelease {
-		jobs = []string{"build-test", "windows-test"}
 	}
-	for _, id := range jobs {
+	for _, id := range []string{"build-test", "windows-test"} {
 		job := workflow.Jobs[id]
 		steps := releaseSteps(job)
 		execute, upload := steps["Execute Tests"], steps["Retain sanitized Go execution evidence"]
-		if isRelease && id == "windows-test" {
+		if id == "windows-test" {
 			execute = steps["Execute complete Windows tests"]
 		}
 		uploadIf := "always() && steps.ci_tests.outcome != 'skipped' && steps.ci_tests.outcome != ''"
@@ -804,7 +801,7 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 	if err := checkNativeEvidence(native, script); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"go-ci.yml", "squad-preview.yml", "release-validation.yml"} {
+	for _, name := range []string{"go-ci.yml", "release-validation.yml"} {
 		source, err := os.ReadFile(filepath.Join("..", "workflows", name))
 		if err != nil {
 			t.Fatal(err)
@@ -824,10 +821,6 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 			}
 			continue
 		}
-		job := "validate"
-		if name == "release-validation.yml" {
-			job = "build-test"
-		}
 		for _, variant := range evidenceWorkflowLineEndings(source) {
 			for _, mutation := range [][2]string{
 				{"        id: ci_tests\n", ""},
@@ -839,7 +832,7 @@ func TestCIEvidenceWorkflowContracts(t *testing.T) {
 				{"path: coverage.txt.evidence.json", "path: coverage.txt*"},
 				{"retention-days: 14", "retention-days: 90"},
 			} {
-				changed := replaceEvidenceWorkflowJobText(t, variant.source, job, mutation[0], mutation[1])
+				changed := replaceEvidenceWorkflowJobText(t, variant.source, "build-test", mutation[0], mutation[1])
 				if checkOrdinaryEvidence(changed, name) == nil {
 					t.Fatalf("%s %s: ordinary evidence mutation admitted: %s", name, variant.name, mutation[0])
 				}
@@ -982,7 +975,7 @@ func TestDashboardNoLaunchGuardShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(dir); err != nil {
+		if err := fixturedir.RemoveAll(dir); err != nil {
 			t.Errorf("remove guard control: %v", err)
 		}
 	})

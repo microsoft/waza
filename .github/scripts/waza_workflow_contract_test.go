@@ -14,6 +14,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestWazaStandupContract(t *testing.T) {
+	lock, err := os.ReadFile(filepath.Join("..", "workflows", "waza-standup.lock.yml"))
+	require.NoError(t, err)
+	compiled := string(lock)
+	for _, want := range []string{`"compiler_version":"v1.4.8"`, `cron: "0 15 * * *"`, "timezone: America/New_York",
+		"publish_standup_report:", "WAZA_STANDUP_WRITES: ${{ vars.WAZA_STANDUP_WRITES }}",
+		"needs.agent.result == 'success' && needs.detection.outputs.detection_success == 'true'"} {
+		require.Contains(t, compiled, want)
+	}
+	output, err := exec.Command("node", "--test", "waza-standup.test.cjs").CombinedOutput()
+	require.NoError(t, err, string(output))
+}
+
 func TestWazaResultValidator(t *testing.T) {
 	t.Parallel()
 
@@ -266,6 +279,13 @@ func TestGoFanUsesGuardedSerialRESTEvidence(t *testing.T) {
 
 	for _, required := range []string{
 		"gh api --method GET repos/OWNER/REPO --jq '{full_name,pushed_at}'",
+		"Use literal endpoints in plain `gh api --method GET` commands through the",
+		"Do not wrap upstream GETs in pipelines, loops, variable or command substitutions,\nor scripts.",
+		"The only compound form is a serial, GET-only `&&` chain for\nrepository metadata; make selected-module evidence reads standalone.",
+		"gh api --method GET 'repos/OWNER/REPO/git/matching-refs/tags/MODULE_PREFIXv' --jq '.[].ref'",
+		"Compare stable major, minor, and patch numbers numerically",
+		"decode with `--jq '.content | @base64d'` rather than an external decoder",
+		"A filtered, empty, or otherwise unusable required response is not evidence.",
 		"Multiple serial read-only `gh api --method GET ...` commands may be chained\n   with `&&` in the same ordinary tool call or command",
 		"the next GET starts only\n   after the prior command succeeds, and the first failure stops the chain.",
 		"Keep every direct module as a separate rotation candidate",

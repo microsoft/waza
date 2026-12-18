@@ -612,10 +612,7 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 	if task.ContextRoot != "" {
 		checkDirectory(r, fixtures, source, task.TestID, "context.directory")
 	}
-	paths := spec.Config.FilteredSkillPaths()
-	if len(task.SkillPaths) > 0 {
-		paths = task.SkillPaths
-	}
+	paths, _ := spec.EffectiveSkillPathsForTask(task.SkillPaths)
 	if spec.SkillsDisabledForTask(task.SkillPaths) {
 		paths = nil
 		message := "Resolved configuration requests disabled skill discovery; execution uses native SDK EnableSkills=false."

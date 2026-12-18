@@ -34,20 +34,23 @@ type ConfigPin struct {
 // SuitePin fixes the evaluation suite for the whole optimization run. It is
 // recomputed before every evaluation; any drift fails with suite_changed.
 type SuitePin struct {
-	SpecPath      string    `json:"spec_path"`
-	SpecDigest    string    `json:"spec_dir_digest"`
-	ContextDir    string    `json:"context_dir,omitempty"`
-	ContextDigest string    `json:"context_dir_digest,omitempty"`
-	Config        ConfigPin `json:"config"`
-	WazaVersion   string    `json:"waza_version"`
-	Optimization  Split     `json:"optimization"`
-	Qualification Split     `json:"qualification"`
+	SpecPath                    string    `json:"spec_path"`
+	SpecDigest                  string    `json:"spec_dir_digest"`
+	ContextDir                  string    `json:"context_dir,omitempty"`
+	ContextDigest               string    `json:"context_dir_digest,omitempty"`
+	WorkspaceRoot               string    `json:"workspace_root,omitempty"`
+	WorkspaceInstructionsDigest string    `json:"workspace_instructions_digest,omitempty"`
+	Config                      ConfigPin `json:"config"`
+	WazaVersion                 string    `json:"waza_version"`
+	Optimization                Split     `json:"optimization"`
+	Qualification               Split     `json:"qualification"`
 }
 
 // SuiteOptions selects the suite and its splits.
 type SuiteOptions struct {
 	SpecPath          string
 	ContextDir        string
+	WorkspaceRoot     string
 	Target            Target
 	OptimizationTags  []string
 	QualificationTags []string
@@ -139,17 +142,16 @@ func PinSuite(opts SuiteOptions) (*SuitePin, error) {
 	if err := admitDependencies(spec, cases, specDir, contextDir); err != nil {
 		return nil, err
 	}
-	if opts.Target == TargetSkillDirectory {
-		if err := admitNoAmbientSkill(spec.SkillName); err != nil {
-			return nil, err
-		}
+	if err := validateOptimizerWorkspaceAdmission(opts, spec, specDir, contextDir, selected); err != nil {
+		return nil, err
 	}
 	model := spec.Config.ModelID
 	if opts.ModelID != "" {
 		model = opts.ModelID
 	}
 	pin := &SuitePin{
-		SpecPath: specPath,
+		SpecPath:      specPath,
+		WorkspaceRoot: opts.WorkspaceRoot,
 		Config: ConfigPin{
 			Executor:        spec.Config.EngineType,
 			Model:           model,
@@ -162,10 +164,55 @@ func PinSuite(opts SuiteOptions) (*SuitePin, error) {
 		Optimization:  opt,
 		Qualification: qual,
 	}
-	if err := pin.digest(opts.ExcludeDirs); err != nil {
+	if err := pin.digest(opts.ExcludeDirs, false); err != nil {
 		return nil, err
 	}
 	return pin, nil
+}
+
+// validateOptimizerWorkspaceAdmission keeps optimizer candidate workspaces
+// outside pinned fixtures and every effective SDK discovery tree.
+func validateOptimizerWorkspaceAdmission(
+	opts SuiteOptions,
+	spec *models.EvalSpec,
+	specDir, contextDir string,
+	selected []*models.TestCase,
+) error {
+	if opts.Target == TargetSkillDirectory {
+		if err := admitNoAmbientSkill(spec.SkillName); err != nil {
+			return err
+		}
+	}
+	fixturePlacementDir := contextDir
+	if fixturePlacementDir == "" {
+		fixturePlacementDir = specDir
+	}
+	if err := orchestration.ValidateTaskWorkspacePlacements(
+		opts.WorkspaceRoot,
+		fixturePlacementDir,
+		specDir,
+		selected,
+	); err != nil {
+		return wrapError(CategoryInvalidSuite, err, "workspace placement admission")
+	}
+	if err := orchestration.ValidateWorkspaceRootDiscoveryOverlap(
+		opts.WorkspaceRoot,
+		spec,
+		specDir,
+		selected,
+	); err != nil {
+		return wrapError(CategoryInvalidSuite, err, "workspace discovery placement admission")
+	}
+	if opts.WorkspaceRoot != "" {
+		if err := orchestration.ValidateWorkspaceRootOverlap(opts.WorkspaceRoot, specDir); err != nil {
+			return wrapError(
+				CategoryInvalidSuite,
+				err,
+				"workspace root overlaps pinned spec directory",
+			)
+		}
+	}
+	return nil
 }
 
 // candidateSkillDisabled reports whether the suite's skill filtering would drop
@@ -555,7 +602,7 @@ func matchesAnyTag(tags, patterns []string) bool {
 	return false
 }
 
-func (p *SuitePin) digest(exclude []string) error {
+func (p *SuitePin) digest(exclude []string, verifying bool) error {
 	abs := make([]string, 0, len(exclude))
 	for _, e := range exclude {
 		if a, err := filepath.Abs(e); err == nil {
@@ -572,13 +619,22 @@ func (p *SuitePin) digest(exclude []string) error {
 			return wrapError(CategoryInvalidSuite, err, "digesting context directory")
 		}
 	}
+	if p.WorkspaceRoot != "" {
+		category, action := CategoryInvalidSuite, "digesting workspace ancestor instructions"
+		if verifying {
+			category, action = CategorySuiteChanged, "verifying workspace ancestor instructions"
+		}
+		if p.WorkspaceInstructionsDigest, err = orchestration.WorkspaceAncestorInstructionsDigest(p.WorkspaceRoot, abs); err != nil {
+			return wrapError(category, err, "%s", action)
+		}
+	}
 	return nil
 }
 
 // Verify recomputes digests and fails with suite_changed on drift.
 func (p *SuitePin) Verify(exclude []string) error {
 	current := *p
-	if err := current.digest(exclude); err != nil {
+	if err := current.digest(exclude, true); err != nil {
 		return err
 	}
 	if current.SpecDigest != p.SpecDigest {
@@ -586,6 +642,9 @@ func (p *SuitePin) Verify(exclude []string) error {
 	}
 	if current.ContextDigest != p.ContextDigest {
 		return newError(CategorySuiteChanged, "context directory changed during optimization")
+	}
+	if current.WorkspaceInstructionsDigest != p.WorkspaceInstructionsDigest {
+		return newError(CategorySuiteChanged, "workspace ancestor instructions changed during optimization")
 	}
 	return nil
 }

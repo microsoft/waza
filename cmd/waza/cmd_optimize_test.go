@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/optimizer"
 	"github.com/stretchr/testify/require"
 )
@@ -68,6 +70,46 @@ func TestOptimizeRunExample(t *testing.T) {
 	require.ErrorContains(t, err, optimizer.CategoryConsentRequired)
 }
 
+func TestOptimizeRunWorkspaceRootFlagAndEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		flag bool
+	}{
+		{name: "environment"},
+		{name: "flag", flag: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			suite := copyOptimizerExample(t)
+			parent := t.TempDir()
+			cwd := filepath.Join(parent, "cwd")
+			require.NoError(t, os.Mkdir(cwd, 0o755))
+			t.Chdir(cwd)
+			envRoot := filepath.Join(parent, "env-root")
+			t.Setenv(workspaceRootEnv, envRoot)
+			previous := newRunEngine
+			engine := &workspaceRootCaptureEngine{MockEngine: execution.NewMockEngine("mock")}
+			newRunEngine = func(models.Config) (execution.AgentEngine, error) { return engine, nil }
+			t.Cleanup(func() { newRunEngine = previous })
+			previousShutdown := shutdownSharedClientForRun
+			shutdownSharedClientForRun = func(context.Context) error { return nil }
+			t.Cleanup(func() { shutdownSharedClientForRun = previousShutdown })
+
+			args := []string{"run", filepath.Join(suite, "eval.yaml"), "--seed", filepath.Join(suite, "seed"),
+				"--target", "context-overlay", "--optimization-tag", "optimization", "--qualification-tag", "qualification",
+				"--output-dir", filepath.Join(t.TempDir(), "out"), "--adapter", "fake",
+				"--fake-script", filepath.Join(suite, "fake-script.json")}
+			expectedRoot := envRoot
+			if tc.flag {
+				expectedRoot = filepath.Join(parent, "flag-root")
+				args = append(args, "--workspace-root", expectedRoot)
+			}
+			_, err := executeOptimize(t, args...)
+			require.NoError(t, err)
+			require.Equal(t, expectedRoot, engine.root)
+		})
+	}
+}
+
 func TestOptimizeRunValidation(t *testing.T) {
 	suite := copyOptimizerExample(t)
 	spec := filepath.Join(suite, "eval.yaml")
@@ -85,6 +127,40 @@ func TestOptimizeRunValidation(t *testing.T) {
 			if name == "negative timeout" {
 				require.ErrorContains(t, err, "--timeout must not be negative")
 			}
+		})
+	}
+}
+
+func TestOptimizeRunRejectsWorkspaceRootInsidePinnedInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		root func(string) string
+		want string
+	}{
+		{
+			name: "context fixtures",
+			root: func(suite string) string { return filepath.Join(suite, "fixtures", "workspaces") },
+			want: "cannot be inside fixture directory",
+		},
+		{
+			name: "spec directory digest",
+			root: func(suite string) string { return filepath.Join(suite, "generated", "workspaces") },
+			want: "workspace root overlaps pinned spec directory",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			suite := copyOptimizerExample(t)
+			root := tc.root(suite)
+			outDir := filepath.Join(t.TempDir(), "out")
+			_, err := executeOptimize(t, "run", filepath.Join(suite, "eval.yaml"),
+				"--seed", filepath.Join(suite, "seed"),
+				"--target", "context-overlay",
+				"--optimization-tag", "optimization",
+				"--qualification-tag", "qualification",
+				"--output-dir", outDir,
+				"--workspace-root", root)
+			require.ErrorContains(t, err, tc.want)
+			require.NoDirExists(t, root)
 		})
 	}
 }

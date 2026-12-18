@@ -1,0 +1,27 @@
+{
+  "repo": { "id": 1168847385, "full_name": "microsoft/waza", "default_branch": "main" },
+  "target": { "number": 963, "title": "Waza daily standup (living report)", "state": "open", "body": "Human report\r\n", "labels": [],
+    "created_at": "2026-10-01T00:00:00Z", "updated_at": "2026-12-18T00:00:00Z" },
+  "issues": [
+    { "number": 31, "labels": [], "milestone": { "number": 2, "title": "v0.42.0", "state": "closed" },
+      "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-12-10T00:00:00Z" },
+    { "number": 30, "labels": [{ "name": "agent:ready" }, { "name": "priority:p1" }], "milestone": { "number": 3, "title": "v0.43.0", "state": "open" },
+      "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-11T00:00:00Z" }
+  ],
+  "milestones": [{ "number": 3, "title": "v0.43.0", "state": "open", "open_issues": 1, "closed_issues": 4 }],
+  "closedPages": [
+    [{ "number": 91, "merged_at": "2026-12-18T10:00:00Z", "updated_at": "2026-12-18T10:00:00Z", "user": { "login": "person" } }],
+    [{ "number": 92, "merged_at": "2026-12-18T09:00:00Z", "updated_at": "2026-12-18T09:00:00Z", "user": { "login": "other" } }]
+  ],
+  "rules": [{ "type": "required_status_checks", "parameters": { "required_status_checks": [
+    { "context": "Lint" }, { "context": "completeness / PR completeness", "integration_id": 15368 } ] } }],
+  "checks": {
+    "101": [{ "name": "Lint", "conclusion": "success" }, { "name": "completeness / PR completeness", "conclusion": "success", "app": { "id": 15368 } }],
+    "102": [{ "name": "Lint", "conclusion": "success" }, { "name": "completeness / PR completeness", "conclusion": "success", "app": { "id": 1 } }]
+  },
+  "reviews": {
+    "101": [{ "id": 1, "user": { "login": "a" }, "state": "APPROVED", "commit_id": "sha101" },
+      { "id": 2, "user": { "login": "b" }, "state": "APPROVED", "commit_id": "old" }]
+  },
+  "details": { "103": { "headRefOid": "stale" }, "104": { "threads": [{ "isResolved": false }] } }
+}

@@ -156,6 +156,39 @@ if ($tag -ne 'v0.34.0') {
 	}
 }
 
+func TestReleasePublishedAssetsMatchInstallersAndRelease(t *testing.T) {
+	var assets []string
+	for _, line := range strings.Split(strings.ReplaceAll(readFile(t, ".github/release-published-assets.txt"), "\r", ""), "\n") {
+		if line != "" && !strings.HasPrefix(line, "#") {
+			assets = append(assets, line)
+		}
+	}
+	var want []string
+	for _, osName := range []string{"linux", "darwin", "windows"} {
+		for _, arch := range []string{"amd64", "arm64"} {
+			name := "waza-" + osName + "-" + arch
+			if osName == "windows" {
+				name += ".exe"
+			}
+			want = append(want, name)
+		}
+	}
+	if strings.Join(assets, ",") != strings.Join(append(want, "checksums.txt"), ",") {
+		t.Fatalf("release-published-assets.txt = %v, want installer binaries %v plus checksums.txt", assets, want)
+	}
+	for _, check := range []struct{ file, text string }{
+		{"install.sh", `asset_name="${BINARY_NAME}-${os}-${arch}"`},
+		{"install.sh", "/releases/download/${tag}/checksums.txt"},
+		{"install.ps1", `$assetName = "$BinaryName-$os-$arch.exe"`},
+		{"install.ps1", "/releases/download/$tag/checksums.txt"},
+		{".github/workflows/release.yml", "expected=(\n            " + strings.Join(want, "\n            ") + "\n          )"},
+	} {
+		if !strings.Contains(strings.ReplaceAll(readFile(t, check.file), "\r", ""), check.text) {
+			t.Errorf("%s no longer contains %q; update .github/release-published-assets.txt with it", check.file, check.text)
+		}
+	}
+}
+
 func writeExecutable(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {

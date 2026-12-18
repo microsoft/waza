@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 )
 
 func TestComplexityRatchet(t *testing.T) {
@@ -99,7 +101,7 @@ func fixtureDirectory(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(absolute); err != nil {
+		if err := fixturedir.RemoveAll(absolute); err != nil {
 			t.Errorf("remove owned complexity fixture: %v", err)
 		}
 	})

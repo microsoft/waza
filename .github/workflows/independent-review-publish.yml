@@ -1,0 +1,89 @@
+name: Publish independent review
+on:
+  workflow_run:
+    workflows: [Independent review dispatch, Independent review queue]
+    types: [completed]
+permissions: {}
+concurrency:
+  group: independent-review-publisher
+  queue: max
+jobs:
+  publish:
+    if: >-
+      github.repository == 'microsoft/waza' && github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.event == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: independent-review
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CONFIGURED: ${{ secrets.INDEPENDENT_REVIEW_APP_PRIVATE_KEY != '' }}
+    steps:
+      - if: env.CONFIGURED != 'true'
+        run: echo '::notice::Independent review App key is not configured; no check will be written.'
+      - if: env.CONFIGURED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - if: env.CONFIGURED == 'true'
+        id: artifact
+        run: node .github/independent-review/publish-pull.cjs artifact
+      - if: steps.artifact.outputs.id != ''
+        id: verdict
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          artifact-ids: ${{ steps.artifact.outputs.id }}
+          path: ${{ runner.temp }}/independent-review-result
+      - if: env.CONFIGURED == 'true'
+        env: {ARTIFACT_OK: '${{ steps.verdict.outcome }}'}
+        run: node .github/independent-review/publish-pull.cjs plan
+      - if: env.CONFIGURED == 'true'
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: '6234645'
+          private-key: ${{ secrets.INDEPENDENT_REVIEW_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - if: env.CONFIGURED == 'true'
+        env:
+          ARTIFACT_OK: ${{ steps.verdict.outcome }}
+          CHECK_TOKEN: ${{ steps.app.outputs.token }}
+        run: node .github/independent-review/publish-pull.cjs publish
+  queue:
+    if: >-
+      github.repository == 'microsoft/waza' && github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.event == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: independent-review
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CONFIGURED: ${{ secrets.INDEPENDENT_REVIEW_APP_PRIVATE_KEY != '' }}
+    steps:
+      - if: env.CONFIGURED != 'true'
+        run: echo '::notice::Independent review App key is not configured; no check will be written.'
+      - if: env.CONFIGURED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - if: env.CONFIGURED == 'true'
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: '6234645'
+          private-key: ${{ secrets.INDEPENDENT_REVIEW_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - if: env.CONFIGURED == 'true'
+        env: {CHECK_TOKEN: '${{ steps.app.outputs.token }}'}
+        run: node .github/independent-review/publish-queue.cjs publish

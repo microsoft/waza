@@ -237,7 +237,7 @@ jobs:
   evidence:
     name: Native platform evidence
     needs: [cli, extension]
-    if: always()
+    if: ${{ !cancelled() }}
     continue-on-error: ${{ inputs.report_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

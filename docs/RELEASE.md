@@ -287,9 +287,14 @@ Different or unprovable registry state fails closed.
    qualification evidence archive that includes the runner image, inventory,
    signatures, trusted root and verification reports.
 5. **release-extension** — After qualification and runner-image publication succeed, verifies already-committed
-   `version.txt` and `extension.yaml`, builds and packs the azd extension, records the exact source
+   `version.txt` and `extension.yaml`, then writes this version's `CHANGELOG.md`
+   section to a temporary notes file with `.github/scripts/release_notes.sh`.
+   `azd x release` passes the notes to `gh` as one argument, which Linux caps at
+   131072 bytes, so the job fails before building or creating the extension tag
+   when that section is missing, duplicated, empty, or over 65536 bytes. It then
+   builds and packs the azd extension, records the exact source
    SHA and package digests in `release-provenance.txt`, creates the **Extension
-   GitHub Release** (`Waza azd Extension vX.Y.Z`), publishes the package-only
+   GitHub Release** (`Waza azd Extension vX.Y.Z`) with those notes, publishes the package-only
    release to the azd registry, uploads public provenance, then opens a PR with
    updated `registry.json`.
 6. **native-smoke** — After both publishers' builds, calls
@@ -302,17 +307,11 @@ Different or unprovable registry state fails closed.
    that Pages deployment waits on.
 7. **pages.yml** — Deploys the documentation site after the `Release` workflow completes successfully, ensuring release notes and download links published to `site/` are pushed to GitHub Pages.
 
-The retained `Squad Release` (`main`) and `Squad Insider Release` (`insider`)
-publishers first perform a lightweight exact-tag check. Untagged branch pushes
-stop there and rely on ordinary push CI instead of repeating the full release
-suite. A tagged branch head calls the same reusable validation workflow and
-publishes only its downloaded, digest-verified tested binary. Stable and insider
-release assets include `waza.sha256` and `source-sha.txt`.
-Generated `-insider` tags are excluded from candidate detection so retries still
-select the single base tag. New insider tags explicitly target the validated SHA.
-Tag lookup failures stop admission instead of being interpreted as an untagged
-head. Tested-binary sidecars must match both the digest and the `waza` filename
-before the binary can execute or publish.
+Only the tag-triggered `Release` workflow publishes CLI releases and assets.
+Branch pushes, including `main` and `insider`, do not publish even if the
+checked-out commit already has a release tag. The generic Linux `waza`,
+`waza.sha256`, and `source-sha.txt` produced by release validation are internal
+workflow evidence, not the public CLI package.
 
 The six CLI matrix binaries and azd packages are release builds from the
 validated source, with recorded digests; they are not the Linux binary exercised
@@ -426,10 +425,13 @@ stubs are not release assets or proof that those asset tests executed.
 Extension provenance enumerates archive globs directly and requires a nonempty
 regular-file inventory; directory admission and digest failures stop publication
 rather than being hidden by a process-substitution discovery pipeline.
-The installed Extensions Kit remains an unversioned selection, so its actual
-`azd x version` output and exit are retained and checked against the verified
-0.14.0 contract. Any other or unavailable version stops publication pending
-review; prior installation logs do not establish the next selected version.
+The release job pins the Extensions Kit through `AZD_EXTENSIONS_KIT_VERSION`
+in [`release.yml`](../.github/workflows/release.yml). It installs that exact
+version from the `azd` source, then independently checks `azd x version`
+against the same pin. An install failure, version mismatch, or unavailable
+version stops publication. To bump the pin, review the new Kit release and
+its release and registry-publish contracts, update the job-level value, and
+rerun the focused release workflow tests before publishing.
 That tagged contract consumes every GitHub release asset when publishing with
 `--repo`. Nonpackage assets therefore stop registry admission, and
 `release-provenance.txt` is uploaded only after successful registry publication.
@@ -438,11 +440,6 @@ GitHub's create-ref endpoint before invoking Kit. Existing or concurrently
 created tags are rejected without replacement. CLI publication verifies its
 existing remote tag (including annotated tags), passes the exact target SHA,
 and forbids default-branch tag creation.
-The stable branch publisher checks out only the validated source before
-downloading its tested binary and uses the same remote tag guard immediately
-before publication. A moved, missing or failed-to-read candidate tag cannot
-redirect publication or be recreated from the default branch. This checkout
-provides admission scripts; it does not rebuild or replace the tested binary.
 Target metadata admission explicitly selects Bash with pipeline failure
 propagation; matching output from a failed manifest read cannot pass.
 
@@ -585,14 +582,6 @@ an earlier external write, rerun the same tag workflow only after inspecting the
 existing release/registry state. The workflow never treats a partially published
 release as proof that remaining publishers succeeded, and the registry-sync PR is
 still subject to normal review and CI.
-The branch publishers fail closed on an existing release rather than assuming
-its tag and assets match validation or silently repairing partial publication.
-A maintainer must inspect the existing source and assets before retrying; these
-workflows never turn an existing or partially uploaded release into success.
-Insider publication also rejects any pre-existing synthesized tag, even when
-its GitHub Release is missing, and rejects remote tag lookup failures. Only a
-confirmed absent synthesized tag is created with the validated SHA as target;
-this check is not an atomic reservation against concurrent tag writers.
 
 An existing extension tag, failed package publication, failed registry update,
 or failed provenance upload remains explicit partial state requiring inspection;

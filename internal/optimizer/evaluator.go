@@ -98,6 +98,9 @@ type HarnessEvaluator struct {
 	OutputDir     string
 	ExcludeDirs   []string
 	WazaVersion   string
+	// WorkspaceRoot is validated by the CLI and used only as the parent of
+	// engine-owned private task workspaces.
+	WorkspaceRoot string
 	Verbose       bool
 	// ShutdownGrace and ShutdownTimeout bound engine shutdown; zero values
 	// use the execution package defaults.
@@ -150,20 +153,13 @@ func (h *HarnessEvaluator) Evaluate(ctx context.Context, req EvaluateRequest) Ev
 		ev.DurationMs = time.Since(start).Milliseconds()
 		return ev
 	}
-	if cs := contextState(ctx); cs != "" {
-		return fail(cs, context.Cause(ctx))
-	}
-	if err := h.Pin.Verify(h.ExcludeDirs); err != nil {
-		return fail(categoryOrDefault(err, CategoryInfrastructureFailure), err)
+	if state, err := h.verifyEvaluationInputs(ctx); err != nil {
+		return fail(state, err)
 	}
 	outcome, err := h.run(ctx, req)
 	// Record spend and evidence as soon as an outcome exists, so a paid
 	// evaluation that later fails validation still accounts for its cost.
-	var evidenceErr error
-	if outcome != nil {
-		ev.Spend = outcomeSpend(outcome)
-		ev.Evidence, evidenceErr = h.writeEvidence(req, outcome)
-	}
+	evidenceErr := h.recordEvaluationOutcome(&ev, req, outcome)
 	if err != nil {
 		return fail(categoryOrDefault(err, CategoryInfrastructureFailure), errors.Join(err, evidenceErr))
 	}
@@ -200,6 +196,41 @@ func (h *HarnessEvaluator) Evaluate(ctx context.Context, req EvaluateRequest) Ev
 	return ev
 }
 
+// verifyEvaluationInputs rejects changed suite inputs before the engine can run.
+func (h *HarnessEvaluator) verifyEvaluationInputs(ctx context.Context) (string, error) {
+	if state := contextState(ctx); state != "" {
+		return state, context.Cause(ctx)
+	}
+	if h.Pin != nil && h.Pin.WorkspaceRoot != h.WorkspaceRoot {
+		return CategorySuiteChanged, newError(
+			CategorySuiteChanged,
+			"workspace root changed from pinned %q to %q",
+			h.Pin.WorkspaceRoot,
+			h.WorkspaceRoot,
+		)
+	}
+	if err := h.Pin.Verify(h.ExcludeDirs); err != nil {
+		return categoryOrDefault(err, CategoryInfrastructureFailure), err
+	}
+	return "", nil
+}
+
+// recordEvaluationOutcome retains evidence and spend before later validation
+// failures can discard the evaluation.
+func (h *HarnessEvaluator) recordEvaluationOutcome(
+	ev *Evaluation,
+	req EvaluateRequest,
+	outcome *models.EvaluationOutcome,
+) error {
+	if outcome == nil {
+		return nil
+	}
+	ev.Spend = outcomeSpend(outcome)
+	var err error
+	ev.Evidence, err = h.writeEvidence(req, outcome)
+	return err
+}
+
 // outcomeSpend reports an evaluation's usage. Sessions that reported no usage
 // make it partial: observed counters are kept, and credits are reported only
 // when every session reported them.
@@ -222,6 +253,14 @@ func outcomeSpend(outcome *models.EvaluationOutcome) Spend {
 		}
 	}
 	return sp
+}
+
+// configureEvaluatorWorkspaceRoot forwards the pinned parent only to engines
+// that allocate private task workspaces.
+func configureEvaluatorWorkspaceRoot(engine execution.AgentEngine, root string) {
+	if setter, ok := engine.(execution.WorkspaceRootSetter); ok {
+		setter.SetWorkspaceRoot(root)
+	}
 }
 
 // statsSpend converts engine usage, keeping custom-provider request counts
@@ -307,11 +346,13 @@ func (h *HarnessEvaluator) run(ctx context.Context, req EvaluateRequest) (*model
 		config.WithSpecDir(filepath.Dir(h.Pin.SpecPath)),
 		config.WithFixtureDir(fixtureDir),
 		config.WithVerbose(h.Verbose),
+		config.WithWorkspaceRoot(h.WorkspaceRoot),
 	)
 	engine, err := h.EngineFactory(spec.Config)
 	if err != nil {
 		return nil, wrapError(CategoryInfrastructureFailure, err, "creating engine")
 	}
+	configureEvaluatorWorkspaceRoot(engine, h.WorkspaceRoot)
 	runner := orchestration.NewEvalRunner(cfg, engine,
 		orchestration.WithExactTestIDs(req.Split.TestIDs...),
 		orchestration.WithWazaVersion(h.WazaVersion),

@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { review } = require('./review.cjs');
-const { candidates, validatePassingVerdict, validateVerdict } = require('./verdict-v1.cjs');
+const { candidates, validatePassingVerdict, validateSource, validateVerdict } = require('./verdict-v1.cjs');
 
 const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 123,
   head: 'a'.repeat(40), base: 'b'.repeat(40), target: 'c'.repeat(40), run: '456', attempt: '2' };
@@ -57,18 +57,51 @@ test('withholds every reviewer from routed Fusion authors, including MAI', () =>
   const author = model => ({ ...authors[0], model });
   for (const model of ['hydrafusion', 'hydrafusion-max']) assert.deepEqual(candidates([author(model)]), []);
   assert.deepEqual(candidates([author('mai-code-2')]), ['gpt-6.1-sol']);
-  assert.deepEqual(candidates([author('mai-code-2'), { ...author('hydrafusion'), pr: 124 }]), []);
+  for (const extra of [[], [null], [author('mai-code-2'), { ...author('claude-opus-5.5'), pr: 124 }]])
+    assert.throws(() => candidates(extra), /^Error: Expected exactly one valid author attestation$/);
+});
+
+test('accepts only pull request review sources', () => {
+  const { pr: _pr, head: _head, ...group } = source;
+  for (const queued of [{ ...group, event: 'merge_group' }, { ...source, event: 'merge_group' }])
+    assert.throws(() => validateSource(queued), /Unsupported review event/);
 });
 
 test('rejects unknown runtime models, unknown author models, and unrelated failures', () => {
   assert.throws(() => review(snapshot, () => success('auto')), /No independent reviewer/);
-  assert.throws(() => review({ ...snapshot, authors: [{ ...authors[0], model: 'auto' }] }, invoke), /Unknown or duplicate author/);
+  assert.throws(() => review({ ...snapshot, authors: [{ ...authors[0], model: 'auto' }] }, invoke), /exactly one valid author/);
   let calls = 0;
   assert.throws(() => review(snapshot, () => {
     calls += 1;
     return event('session.error', { message: 'authentication failed' }, 1);
   }), /inference failed/);
   assert.equal(calls, 1);
+});
+
+test('accepts commentary chunks only before the final answer of the same response', () => {
+  const chunk = (phase, chunkIndex, content) => ({ type: 'assistant.message', data: { model: 'mai-code-2', content,
+    messageId: `chunk-${chunkIndex}`, phase, chunkIndex, chunkCount: 3, apiCallId: 'call', requestId: 'request', toolRequests: [],
+    serverTools: { provider: 'openai-responses' } } });
+  const preamble = 'I will verify the referenced workflow and job.';
+  const chunks = [chunk('commentary', 0, preamble), chunk('commentary', 1, preamble), chunk('final_answer', 2, '{"verdict":"pass"}')];
+  const run = events => review(snapshot, model => model === 'hydrafusion' ? unavailable :
+    { status: 0, stdout: events.map(item => JSON.stringify(item)).join('\n') });
+  assert.deepEqual(admit(run(chunks)).attempts[1],
+    { requested: 'mai-code-2', model: 'mai-code-2', family: 'mai', responseId: 'chunk-2' });
+  const edit = (index, data) => chunks.map((item, i) => i === index ? { ...item, data: { ...item.data, ...data } } : item);
+  const ids = ['apiCallId', 'requestId'].flatMap(key => [undefined, '', 1]
+    .map(value => chunks.map(item => ({ ...item, data: { ...item.data, [key]: value } }))));
+  for (const events of [edit(2, { phase: 'commentary' }), edit(0, { phase: 'final_answer' }), edit(1, { apiCallId: 'other' }),
+    edit(1, { requestId: 'other' }), edit(1, { chunkIndex: 2 }), edit(2, { chunkCount: 4 }), edit(0, { toolRequests: [{ name: 'view' }] }),
+    edit(0, { toolRequests: { name: 'view' } }), edit(0, { toolRequests: null }),
+    edit(0, { serverTools: { items: [{ type: 'web_search_call' }] } }), ...ids, chunks.slice(1), chunks.slice(2)]) {
+    assert.throws(() => run(events), /Invalid read-only review response/);
+  }
+  const lone = { chunkIndex: undefined, chunkCount: undefined };
+  for (const phase of ['commentary', 'analysis', 'final_answer ']) {
+    assert.throws(() => run(edit(2, { ...lone, phase }).slice(2)), /Invalid read-only review response/);
+  }
+  assert.throws(() => run(edit(0, { model: authors[0].model })), /No independent reviewer/);
 });
 
 test('rejects server capabilities and reconciles usage model observations before falling back', () => {

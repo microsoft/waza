@@ -103,6 +103,15 @@ func TestInspectWorkspaceCaptureAdmission(t *testing.T) {
 	}
 }
 
+func TestInspectBlankTaskSkillOverrideInheritsEvalDirectories(t *testing.T) {
+	eval := strings.Replace(validEval, "  model: harness", "  model: harness\n  skill_directories: [skills]", 1)
+	path, _ := writeSuite(t, eval, validTask+"\nskill_directories: [\" \"]\n")
+
+	report := Inspect(path, Options{})
+	require.True(t, hasDiagnostic(report, "skill.directory", Invalid), "%+v", report.Diagnostics)
+	require.False(t, hasDiagnostic(report, "skills.discovery_disabled", Verified))
+}
+
 func TestInspectValidDeterministicAndDescriptive(t *testing.T) {
 	path, _ := writeSuite(t, validEval, validTask)
 	first := Inspect(path, Options{})

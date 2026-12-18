@@ -64,6 +64,11 @@ type EvalRunner struct {
 	controlledOutput func(string)
 	usesEvalMCP      bool
 
+	// workspacePlacementValidator permits focused admission tests to count
+	// validation without replacing the underlying overlap checks.
+	workspacePlacementValidator func([]*models.TestCase) error
+	placementsAdmitted          bool
+
 	// newClassifier builds a responder classifier for a task. Overridable in
 	// tests; defaults to a responder backed by the runner's engine.
 	newClassifier func(cfg models.ResponderConfig, defaultModel string) responderClassifier
@@ -537,19 +542,10 @@ func (r *EvalRunner) runNormalBenchmark(ctx context.Context) (*models.Evaluation
 		return nil, fmt.Errorf("failed to load test cases: %w", err)
 	}
 
-	// Apply task/tag filters
-	if len(r.taskFilters) > 0 || len(r.tagFilters) > 0 {
-		testCases, err = FilterTestCases(testCases, r.taskFilters, r.tagFilters)
-		if err != nil {
-			return nil, fmt.Errorf("task/tag filter error: %w", err)
-		}
-		fmt.Printf("Task and tag filters matched %d test(s):\n", len(testCases))
-		for _, tc := range testCases {
-			fmt.Printf("  • %s (%s)\n", tc.DisplayName, tc.TestID)
-		}
-		fmt.Println()
+	testCases, err = r.selectTestCases(testCases)
+	if err != nil {
+		return nil, err
 	}
-	testCases = r.filterExactTestIDs(testCases)
 
 	if len(testCases) == 0 {
 		return nil, fmt.Errorf("no test cases found")
@@ -633,6 +629,31 @@ func (r *EvalRunner) buildOutcome(testOutcomes []models.TestOutcome, startTime t
 		EvaluationUsage: usage,
 	}
 	return outcome
+}
+
+// selectTestCases applies the command's filters and admits task-level source
+// placement before any execution workspace can be allocated.
+func (r *EvalRunner) selectTestCases(testCases []*models.TestCase) ([]*models.TestCase, error) {
+	if len(r.taskFilters) > 0 || len(r.tagFilters) > 0 {
+		var err error
+		testCases, err = FilterTestCases(testCases, r.taskFilters, r.tagFilters)
+		if err != nil {
+			return nil, fmt.Errorf("task/tag filter error: %w", err)
+		}
+		fmt.Printf("Task and tag filters matched %d test(s):\n", len(testCases))
+		for _, tc := range testCases {
+			fmt.Printf("  • %s (%s)\n", tc.DisplayName, tc.TestID)
+		}
+		fmt.Println()
+	}
+	testCases = r.filterExactTestIDs(testCases)
+	if !r.placementsAdmitted {
+		if err := r.validateWorkspacePlacements(testCases); err != nil {
+			return nil, err
+		}
+		r.placementsAdmitted = true
+	}
+	return testCases, nil
 }
 
 // runBaselineComparison orchestrates A/B testing: skills-enabled vs skills-disabled
@@ -1156,7 +1177,12 @@ func (r *EvalRunner) admitEvalMCPMocks() error {
 }
 
 func (r *EvalRunner) admitMCPMocksForPhases(usesEvalMCP bool) error {
+	r.placementsAdmitted = false
 	testCases, selectionErr := r.admissionTestCases()
+	var placementErr error
+	if selectionErr == nil {
+		placementErr = r.validateWorkspacePlacements(testCases)
+	}
 	pairwiseErr := r.preparePairwiseTasksFor(testCases)
 	// Failed selection cannot establish task overrides, but must not hide
 	// independent eval mock errors or allow engine initialization.
@@ -1166,7 +1192,30 @@ func (r *EvalRunner) admitMCPMocksForPhases(usesEvalMCP bool) error {
 	if r.cfg.Spec().Config.WorkspaceCapture == "none" && len(r.snapshotWorkspacePaths) > 0 {
 		return errors.Join(selectionErr, pairwiseErr, fmt.Errorf("workspace_capture none cannot be used with workspace snapshot files"))
 	}
-	return errors.Join(selectionErr, pairwiseErr, models.ValidateWorkspaceCapture(r.cfg.Spec(), testCases))
+	err := errors.Join(selectionErr, placementErr, pairwiseErr, models.ValidateWorkspaceCapture(r.cfg.Spec(), testCases))
+	r.placementsAdmitted = err == nil
+	return err
+}
+
+// ValidateTriggerWorkspacePlacements applies the trigger request's source,
+// skill, and agent discovery inputs before any trigger prompt can execute.
+func ValidateTriggerWorkspacePlacements(
+	workspaceRoot, fixtureDir, specDir string,
+	spec *models.EvalSpec,
+) error {
+	if workspaceRoot == "" {
+		return nil
+	}
+	sourceErr := ValidateWorkspaceRootOverlap(workspaceRoot, specDir)
+	if sourceErr != nil {
+		sourceErr = fmt.Errorf("workspace root overlaps trigger source directory %q: %w", specDir, sourceErr)
+	}
+	return errors.Join(
+		sourceErr,
+		ValidateWorkspaceRootRepositoryDiscoveryOverlap(workspaceRoot),
+		validateTaskWorkspacePlacements(workspaceRoot, fixtureDir, specDir, nil, false),
+		validateWorkspaceRootTriggerDiscoveryOverlap(workspaceRoot, spec, specDir, false),
+	)
 }
 
 // admissionTestCases selects the active tasks a run would execute, after task
@@ -1411,8 +1460,6 @@ func (r *EvalRunner) runConcurrent(ctx context.Context, testCases []*models.Test
 }
 
 func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, totalTests int) (models.TestOutcome, bool) {
-	spec := r.cfg.Spec()
-
 	// Open a per-task span. The span ends with the function via defer so
 	// both the cached and uncached paths report timing to the tracer.
 	taskCtx, taskSpan := telemetry.StartTaskSpan(ctx, r.telemetry, telemetry.TaskInfo{
@@ -1421,10 +1468,23 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 	})
 	defer taskSpan.End()
 
-	// Check cache if enabled
-	if r.cache != nil && spec.Scenario != "" {
-		fmt.Fprintf(os.Stderr, "[WARN] Scenario caching disabled for test %q: external workflow dependencies are not fully fingerprinted\n", tc.DisplayName)
+	// Admission already checked an unchanged tree. Lifecycle hooks are the
+	// boundary that can retarget a placement before this task starts.
+	if err := r.validateAdmittedTaskPlacement(tc); err != nil {
+		r.recordOperationalCause(err)
+		outcome := r.buildTestOutcome(tc, []models.RunResult{{
+			RunNumber: 1,
+			Prompt:    tc.Stimulus.Message,
+			Status:    models.StatusError,
+			ErrorMsg:  err.Error(),
+		}})
+		r.publishPartialTestOutcome(testNum, outcome)
+		return outcome, false
 	}
+
+	spec := r.cfg.Spec()
+
+	r.warnScenarioCaching(spec, tc)
 	if r.taskCacheEligible(spec, tc) {
 		cacheKey, err := r.taskCacheKey(spec, tc)
 		if err != nil {
@@ -1462,6 +1522,13 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 
 	// No cache or cache key generation failed
 	return r.runTestUncached(taskCtx, tc, testNum, totalTests), false
+}
+
+// warnScenarioCaching explains why scenario outcomes do not use task caching.
+func (r *EvalRunner) warnScenarioCaching(spec *models.EvalSpec, tc *models.TestCase) {
+	if r.cache != nil && spec.Scenario != "" {
+		fmt.Fprintf(os.Stderr, "[WARN] Scenario caching disabled for test %q: external workflow dependencies are not fully fingerprinted\n", tc.DisplayName)
+	}
 }
 
 func (r *EvalRunner) taskCacheEligible(spec *models.EvalSpec, tc *models.TestCase) bool {
@@ -2422,7 +2489,7 @@ func (r *EvalRunner) captureFailureArtifacts(run *models.RunResult) {
 }
 
 func (r *EvalRunner) buildExecutionRequest(tc *models.TestCase) (*execution.ExecutionRequest, error) {
-	return r.buildExecutionRequestWithMCP(tc, func(spec *models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
+	return r.buildExecutionRequestWithMCP(tc, true, func(spec *models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
 		return copilotconfig.ResolveMCPServersWithVersion(spec.Config.ServerConfigs, models.EffectiveMCPMocks(spec, tc), r.cfg.SpecDir(), spec.SchemaVersion, warnStderr)
 	})
 }
@@ -2430,7 +2497,11 @@ func (r *EvalRunner) buildExecutionRequest(tc *models.TestCase) (*execution.Exec
 // buildAttemptExecutionRequest owns MCP mock state for every turn of one task attempt.
 func (r *EvalRunner) buildAttemptExecutionRequest(tc *models.TestCase) (*execution.ExecutionRequest, *copilotconfig.MCPMockAttempt, error) {
 	var attempt *copilotconfig.MCPMockAttempt
-	req, err := r.buildExecutionRequestWithMCP(tc, func(spec *models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
+	// Revalidate placement per attempt when task hooks can retarget aliases
+	// concurrently or between trials; hookless runs reuse admission validation.
+	specHooks := r.cfg.Spec().Hooks
+	revalidatePlacement := len(specHooks.BeforeTask) > 0 || len(specHooks.AfterTask) > 0
+	req, err := r.buildExecutionRequestWithMCP(tc, revalidatePlacement, func(spec *models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
 		servers, owned, err := copilotconfig.ResolveMCPServersForAttempt(spec.Config.ServerConfigs, models.EffectiveMCPMocks(spec, tc), r.cfg.SpecDir(), spec.SchemaVersion, warnStderr)
 		attempt = owned
 		return servers, err
@@ -2444,7 +2515,7 @@ func (r *EvalRunner) buildAttemptExecutionRequest(tc *models.TestCase) (*executi
 // buildTurnExecutionRequest reuses the initial MCP configuration so later turns
 // share the same attempt-owned mock state.
 func (r *EvalRunner) buildTurnExecutionRequest(tc *models.TestCase, initial *execution.ExecutionRequest) (*execution.ExecutionRequest, error) {
-	return r.buildExecutionRequestWithMCP(tc, func(*models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
+	return r.buildExecutionRequestWithMCP(tc, true, func(*models.EvalSpec) (map[string]copilot.MCPServerConfig, error) {
 		if initial == nil {
 			return nil, fmt.Errorf("follow-up request requires its initial attempt request")
 		}
@@ -2456,9 +2527,18 @@ func warnStderr(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format, args...)
 }
 
-func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMCP func(*models.EvalSpec) (map[string]copilot.MCPServerConfig, error)) (*execution.ExecutionRequest, error) {
+func (r *EvalRunner) buildExecutionRequestWithMCP(
+	tc *models.TestCase,
+	validatePlacement bool,
+	resolveMCP func(*models.EvalSpec) (map[string]copilot.MCPServerConfig, error),
+) (*execution.ExecutionRequest, error) {
 	if err := models.ValidateWorkspaceCapture(r.cfg.Spec(), []*models.TestCase{tc}); err != nil {
 		return nil, err
+	}
+	if validatePlacement {
+		if err := r.validateWorkspacePlacements([]*models.TestCase{tc}); err != nil {
+			return nil, err
+		}
 	}
 	// Load resource files
 	r.setRequestInputRole("context_fixture")
@@ -2466,6 +2546,7 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 	if err != nil {
 		return nil, err
 	}
+
 	r.setRequestInputRole("resource")
 	resources = append(resources, r.loadResources(tc)...)
 	r.setRequestInputRole("instruction")
@@ -2536,6 +2617,41 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(tc *models.TestCase, resolveMC
 		SkipWorkspaceCapture:     spec.Config.WorkspaceCapture == "none",
 		WorkspaceCapturePrecheck: spec.Config.WorkspaceCapturePrecheck,
 	}, nil
+}
+
+// validateAdmittedTaskPlacement avoids unchanged-tree walks but retains a check
+// when lifecycle hooks can mutate discovery aliases between tasks.
+func (r *EvalRunner) validateAdmittedTaskPlacement(tc *models.TestCase) error {
+	hooks := r.cfg.Spec().Hooks
+	if r.placementsAdmitted && len(hooks.BeforeTask) == 0 && len(hooks.AfterTask) == 0 {
+		return nil
+	}
+	return r.validateWorkspacePlacements([]*models.TestCase{tc})
+}
+
+// validateWorkspacePlacements applies all placement checks as one admission
+// unit so callers can avoid repeating an unchanged validation.
+func (r *EvalRunner) validateWorkspacePlacements(testCases []*models.TestCase) error {
+	if r.workspacePlacementValidator != nil {
+		return r.workspacePlacementValidator(testCases)
+	}
+	return errors.Join(
+		ValidateWorkspaceRootRepositoryDiscoveryOverlap(r.cfg.WorkspaceRoot()),
+		validateTaskWorkspacePlacements(
+			r.cfg.WorkspaceRoot(),
+			r.cfg.FixtureDir(),
+			r.cfg.SpecDir(),
+			testCases,
+			false,
+		),
+		validateWorkspaceRootDiscoveryOverlap(
+			r.cfg.WorkspaceRoot(),
+			r.cfg.Spec(),
+			r.cfg.SpecDir(),
+			testCases,
+			false,
+		),
+	)
 }
 
 func workspaceCapturePaths(configs []models.GraderConfig, tc *models.TestCase) []string {
@@ -2731,10 +2847,7 @@ func configuredDependencyModes(req *execution.ExecutionRequest, mcpMocks []model
 }
 
 func (r *EvalRunner) taskSkillPaths(tc *models.TestCase) []string {
-	skillPaths := r.cfg.Spec().Config.FilteredSkillPaths()
-	if len(tc.SkillPaths) > 0 || (r.cfg.Spec().Scenario != "" && tc.SkillPaths != nil) {
-		skillPaths = tc.SkillPaths
-	}
+	skillPaths, _ := r.cfg.Spec().EffectiveSkillPathsForTask(tc.SkillPaths)
 	return utils.ResolvePaths(skillPaths, r.cfg.SpecDir())
 }
 
@@ -3147,32 +3260,13 @@ func loadContextFixtureResources(tc *models.TestCase, baseDir string, files Requ
 	if fixturePath == "" {
 		return nil, fmt.Errorf("inputs.context.fixture must not be empty")
 	}
-	if filepath.IsAbs(fixturePath) || strings.HasPrefix(fixturePath, "/") || strings.HasPrefix(fixturePath, "\\") || filepath.VolumeName(fixturePath) != "" {
-		return nil, fmt.Errorf("inputs.context.fixture path %q must be relative", fixturePath)
+	cleanFixturePath, fullPath, err := resolveContextFixturePath(baseDir, fixturePath)
+	if err != nil {
+		return nil, err
 	}
-	if containsPathTraversal(fixturePath) {
-		return nil, fmt.Errorf("inputs.context.fixture path %q must not contain path traversal", fixturePath)
-	}
-
-	if baseDir == "" {
-		baseDir = "."
-	}
-
-	cleanFixturePath := filepath.Clean(fixturePath)
-	if cleanFixturePath == "." {
-		return nil, fmt.Errorf("inputs.context.fixture path %q must not refer to the spec directory itself", fixturePath)
-	}
-	fullPath := filepath.Join(baseDir, cleanFixturePath)
 	absBaseDir, err := filepath.Abs(baseDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolving spec directory: %w", err)
-	}
-	absFullPath, err := filepath.Abs(fullPath)
-	if err != nil {
-		return nil, fmt.Errorf("resolving inputs.context.fixture path %q: %w", fixturePath, err)
-	}
-	if absFullPath != absBaseDir && !strings.HasPrefix(absFullPath, absBaseDir+string(filepath.Separator)) {
-		return nil, fmt.Errorf("inputs.context.fixture path %q escapes spec directory", fixturePath)
 	}
 
 	kind, err := files.Kind(fullPath)
@@ -3189,7 +3283,8 @@ func loadContextFixtureResources(tc *models.TestCase, baseDir string, files Requ
 	if err != nil {
 		return nil, fmt.Errorf("resolving symlinks for spec directory: %w", err)
 	}
-	if realFullPath != realBaseDir && !strings.HasPrefix(realFullPath, realBaseDir+string(filepath.Separator)) {
+	withinSpecDir, err := pathIsWithinDirectory(realBaseDir, realFullPath)
+	if err != nil || !withinSpecDir {
 		return nil, fmt.Errorf("inputs.context.fixture path %q escapes spec directory", fixturePath)
 	}
 
@@ -3324,6 +3419,16 @@ func containsPathTraversal(path string) bool {
 		}
 	}
 	return false
+}
+
+// pathIsWithinDirectory applies native-relative path semantics so filesystem
+// roots do not require special separator handling.
+func pathIsWithinDirectory(directory, candidate string) (bool, error) {
+	rel, err := filepath.Rel(directory, candidate)
+	if err != nil {
+		return false, err
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)), nil
 }
 
 // convertMCPServers converts the eval YAML mcp_servers config (map[string]any)

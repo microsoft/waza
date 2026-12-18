@@ -348,7 +348,7 @@ func TestCopilotEngine_Shutdown_StopsClientAndCleansWorkspaces(t *testing.T) {
 	}).Build()
 
 	workspaceDir := t.TempDir()
-	engine.workspaces = append(engine.workspaces, workspaceDir)
+	engine.workspaces = append(engine.workspaces, testOwnedWorkspace(t, workspaceDir))
 
 	clientMock.EXPECT().Stop().Times(1)
 	err := engine.Shutdown(context.Background())
