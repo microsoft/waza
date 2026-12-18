@@ -10,6 +10,15 @@ function serverToolsUsed(tools) {
       !(['items', 'rawContentBlocks'].includes(key) && Array.isArray(value) && !value.length) &&
       !(key === 'functionCallNamespaces' && value && typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length)));
 }
+// One API response may stream commentary chunks before its final answer; any other multi-message shape is ambiguous.
+function finalMessage(messages) {
+  const last = messages.at(-1);
+  if (!last || ![undefined, 'final_answer'].includes(last.phase)) return undefined;
+  if (messages.length === 1 && last.chunkIndex === undefined && last.chunkCount === undefined) return last;
+  return [last.apiCallId, last.requestId].every(id => typeof id === 'string' && id) && messages.every((message, index) =>
+    message.apiCallId === last.apiCallId && message.requestId === last.requestId && message.chunkIndex === index &&
+    message.chunkCount === messages.length && message.phase === (message === last ? 'final_answer' : 'commentary')) ? last : undefined;
+}
 function outcome(run, requested, authorFamilies) {
   if (run.error || run.signal) throw new Error('Review process did not complete');
   const events = run.stdout.trim().split('\n').map(line => JSON.parse(line));
@@ -20,11 +29,11 @@ function outcome(run, requested, authorFamilies) {
       errors[0].data?.message === `Execution failed: Model "${requested}" is not available.`) return { requested, outcome: 'unavailable' };
     throw new Error('Copilot review inference failed');
   }
-  const [message] = messages;
-  if (messages.length !== 1 || message.toolRequests?.length || serverToolsUsed(message.serverTools) ||
-    events.some(event => event.type.startsWith('tool.'))) throw new Error('Invalid read-only review response');
+  const message = finalMessage(messages);
+  if (!message || messages.some(item => item.toolRequests !== undefined && (!Array.isArray(item.toolRequests) || item.toolRequests.length) ||
+    serverToolsUsed(item.serverTools)) || events.some(event => event.type.startsWith('tool.'))) throw new Error('Invalid read-only review response');
   const { model, messageId: responseId } = message, family = modelFamily(model);
-  if (!family || ['fusion', 'human', 'dependabot'].includes(family) || !responseId ||
+  if (!family || ['fusion', 'human', 'dependabot'].includes(family) || !responseId || messages.some(item => item.model !== model) ||
     events.some(event => event.type === 'assistant.usage' && event.data?.model != null && event.data.model !== model) ||
     (requested === 'hydrafusion' && authorFamilies.has(family))) return { requested, outcome: 'unconfirmed' };
   const result = JSON.parse(message.content);
