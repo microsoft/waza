@@ -20,9 +20,11 @@ test('release workflow uses the public collector and uploads its evidence contra
   const workflow = fs.readFileSync(workflowFile, 'utf8').replace(/\r\n/g, '\n');
   const admission = workflow.slice(workflow.indexOf('  admission:'), workflow.indexOf('\n  collect:'));
   assert.match(workflow, /workflows: \[Release\]/);
-  assert.match(admission, /permissions:\s+actions: read\s+contents: read/);
-  assert.match(workflow, /actions\/workflows\/release\.yml\/runs\?event=push&status=success/);
-  assert.match(workflow, /precedingSuccessfulReleaseTag/);
+  assert.match(admission, /permissions:\s+contents: read\n/);
+  assert.doesNotMatch(workflow, /conclusion|actions\/workflows\/release\.yml\/runs/);
+  assert.match(admission, /release_published\.sh "\$to_tag"/);
+  assert.match(admission, /preceding_published_release\.sh "\$to_tag" "\$tag_file"/);
+  assert.match(workflow, /needs: \[admission\]\n    if: needs\.admission\.outputs\.published == 'true'/);
   assert.match(workflow, /node \.github\/scripts\/pr-feedback-reflection\.cjs collect/);
   assert.match(workflow, /--from-tag "\$FROM_TAG"/);
   assert.match(workflow, /--to-tag "\$TO_TAG"/);
@@ -32,21 +34,6 @@ test('release workflow uses the public collector and uploads its evidence contra
   assert.match(workflow, /retention-days: 90/);
   assert.match(workflow, /issues: read/);
   assert.doesNotMatch(workflow, /issues: write|--taxonomy|pr-feedback-reflection\.cjs analyze/);
-});
-
-test('release predecessor skips stable tags without successful Release runs', () => {
-  assert.equal(
-    reflection.precedingSuccessfulReleaseTag(
-      'v0.42.6',
-      ['v0.42.4', 'v0.42.5', 'v0.42.6'],
-      ['v0.42.4', 'v0.42.6'],
-    ),
-    'v0.42.4',
-  );
-  assert.equal(
-    reflection.precedingSuccessfulReleaseTag('v0.42.6', ['v0.42.5', 'v0.42.6'], ['v0.42.6']),
-    '',
-  );
 });
 
 const requiredAssets = fs.readFileSync(path.join(__dirname, '..', 'release-published-assets.txt'), 'utf8')
@@ -103,6 +90,24 @@ test('release predicate admits only public releases with every installer asset',
   for (const args of [['v0.42.7-rc.1'], [], [tag, 'extra']]) {
     assert.equal(releaseFixture(t, { [tag]: published(tag) }).run('release_published.sh', ...args).status, 2, args.join(' '));
   }
+});
+
+test('default reflection range starts at the newest earlier published release', (t) => {
+  const tags = ['v0.42.5', 'v0.42.6', 'v0.42.7', 'v0.42.8'];
+  const preceding = (releases) => {
+    const { directory, run } = releaseFixture(t, releases);
+    fs.writeFileSync(path.join(directory, 'tags.txt'), `${tags.join('\r\n')}\r\n`);
+    return run('preceding_published_release.sh', 'v0.42.7', path.join(directory, 'tags.txt'));
+  };
+  const all = Object.fromEntries(tags.map((tag) => [tag, published(tag)]));
+  assert.equal(preceding(all).stdout, 'v0.42.6\n');
+  assert.equal(preceding({ ...all, 'v0.42.6': { ...all['v0.42.6'], draft: true } }).stdout, 'v0.42.5\n');
+  const none = preceding({ 'v0.42.7': all['v0.42.7'] });
+  assert.equal(none.status, 1);
+  assert.equal(none.stdout, '');
+  const failed = preceding({ ...all, 'v0.42.6': 'error' });
+  assert.equal(failed.status, 2);
+  assert.equal(failed.stdout, '');
 });
 
 function scratch(t, name = 'pr-feedback-reflection-') {
