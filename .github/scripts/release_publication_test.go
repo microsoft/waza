@@ -43,10 +43,11 @@ func TestCLIReleaseHasOnePublisher(t *testing.T) {
 }
 
 var releasePublishCommand = regexp.MustCompile(
-	`\bgh["']?[ \t]+release[ \t]+(create|new|upload|edit)\b|` +
+	`\bgh(?:\.exe)?["']?(?:[ \t]+-[^\s]+(?:[ \t]+[^\s-][^\s]*)?)*[ \t]+release` +
+		`(?:[ \t]+-[^\s]+(?:[ \t]+[^\s-][^\s]*)?)*[ \t]+(create|new|upload|edit|delete|delete-asset)\b|` +
 		`(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?(softprops/action-gh-release|ncipollo/release-action|actions/(create-release|upload-release-asset))@|` +
-		`\bgh[ \t]+api\b[^\n]*(/releases[^\n]*[ \t](--method|-X)[= \t]+(POST|PATCH)|[ \t](--method|-X)[= \t]+(POST|PATCH)[^\n]*/releases)\b|` +
-		`\b(?:repos|releases)\.(createRelease|uploadReleaseAsset|updateRelease)\(`)
+		`\bgh[ \t]+api\b[^\n]*(/releases[^\n]*[ \t](--method|-X)[= \t]+(POST|PATCH|DELETE)|[ \t](--method|-X)[= \t]+(POST|PATCH|DELETE)[^\n]*/releases)\b|` +
+		`\b(?:repos|releases)\.(createRelease|uploadReleaseAsset|updateRelease|deleteRelease|deleteReleaseAsset)\(`)
 
 func publishesGitHubRelease(source []byte) bool {
 	return releasePublishCommand.MatchString(strings.ReplaceAll(string(source), "\\\n", " "))
@@ -64,6 +65,16 @@ func TestReleasePublisherGuardDetectsWrites(t *testing.T) {
 		{`gh release new "$VERSION" ./waza`, true},
 		{`gh release edit "$TAG" --latest`, true},
 		{`gh release edit "$TAG" --notes-file notes.md`, true},
+		{`gh release delete "$TAG" --yes`, true},
+		{`gh release delete-asset "$TAG" waza`, true},
+		{`gh --repo owner/name release create "$TAG"`, true},
+		{`gh release --repo owner/name edit "$TAG" --latest`, true},
+		{`gh.exe release create "$TAG"`, true},
+		{`gh api -X DELETE repos/owner/name/releases/10`, true},
+		{`github.rest.repos.deleteRelease({release_id: id})`, true},
+		{`gh release --repo owner/name view "$TAG"`, false},
+		{`gh release download "$TAG" --repo owner/name --dir out`, false},
+		{`gh release deleted`, false},
 		{`"gh" release view "$TAG"`, false},
 		{`gh release list --limit 5`, false},
 		{`gh release newest`, false},
