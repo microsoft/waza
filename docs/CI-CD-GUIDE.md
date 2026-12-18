@@ -28,6 +28,15 @@ Superseded PR runs are cancelled within the same workflow/event/ref. Push
 validations use independent run-ID groups, so they neither serialize nor replace
 pending push runs. Release publication is not cancelled by that PR policy.
 
+Gate and aggregate jobs that must run after a dependency fails use a job-level
+`!cancelled()` condition, never `always()`, in any workflow with
+`cancel-in-progress` and in the local reusable workflows it calls. `always()`
+jobs still start after the run is cancelled, so a superseded run keeps its
+concurrency group and the new head's run stays pending (#1441).
+`TestCancellableWorkflowJobsDoNotUseAlways` in
+`.github/scripts/cancellable_job_conditions_test.go` enforces this. Step-level
+`always()` receipt and upload steps are unaffected.
+
 An `edited` event that changes the base (`github.event.changes.base`) is a full
 validation run in the PR group, so retargeting a PR reruns the gate and cancels
 the superseded run. A body- or title-only edit uses its own run-ID group and
@@ -1061,7 +1070,7 @@ On `pull_request` and `merge_group` events `go-ci.yml` runs `pr-scope` (the plan
   `runtime` jobs call the auxiliary reusable workflows with the plan artifact
   only when the plan selects them; unselected families remain visible as
   `not_applicable`.
-- `completeness` calls `pr-completeness-admission.yml` with `always()` and
+- `completeness` calls `pr-completeness-admission.yml` with `!cancelled()` and
   `toJSON(needs)` over every job above, so a failed, cancelled or missing
   producer fails the check.
 

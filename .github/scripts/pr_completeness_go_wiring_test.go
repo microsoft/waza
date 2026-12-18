@@ -217,7 +217,7 @@ func checkGoCompletenessWiring(goCI, native, remaining, windows []byte) error {
 }
 
 func checkGoCompletenessCall(completeness releaseJob, pr, plan string) error {
-	if completeness.If != "${{ always() && "+pr+" && "+goValidationIf+" }}" ||
+	if completeness.If != "${{ "+goNotCancelled+" && "+pr+" && "+goValidationIf+" }}" ||
 		completeness.Uses != "./.github/workflows/pr-completeness-admission.yml" ||
 		completeness.With["pr_completeness_plan"] != plan ||
 		completeness.With["dependency_results"] != "${{ toJSON(needs) }}" ||
@@ -290,8 +290,8 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{old: "      dependency_results: ${{ toJSON(needs) }}", replacement: "      dependency_results: '{}'"},
 		{old: "&& 'PR completeness (fast)' ||", replacement: "&& 'PR completeness' ||"},
 		{old: "      dashboard, documentation,", replacement: "      documentation,"},
-		{old: "if: ${{ always() && " + goCompletenessEvent + " && " + goValidationIf + " }}", replacement: "if: ${{ always() && " + goCompletenessEvent + " }}"},
-		{old: "if: ${{ always() && " + goCompletenessEvent + " && " + goValidationIf + " }}", replacement: "if: ${{ always() && github.event_name == 'pull_request' && " + goValidationIf + " }}"},
+		{old: "if: ${{ " + goNotCancelled + " && " + goCompletenessEvent + " && " + goValidationIf + " }}", replacement: "if: ${{ " + goNotCancelled + " && " + goCompletenessEvent + " }}"},
+		{old: "if: ${{ " + goNotCancelled + " && " + goCompletenessEvent + " && " + goValidationIf + " }}", replacement: "if: ${{ " + goNotCancelled + " && github.event_name == 'pull_request' && " + goValidationIf + " }}"},
 		{old: "    if: " + goCompletenessEvent + " && " + goValidationIf + "\n", replacement: "    if: " + goCompletenessEvent + "\n"},
 		{old: "    if: " + goCompletenessEvent + " && " + goValidationIf + "\n", replacement: "    if: github.event_name == 'pull_request' && " + goValidationIf + "\n"},
 		{old: "        id: receipt\n", replacement: "        id: receipt\n        continue-on-error: true\n"},
