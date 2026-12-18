@@ -1,0 +1,14 @@
+name: Independent review queue
+run-name: waza-queue-v1 ${{ github.event.merge_group.head_sha }}
+on:
+  merge_group:
+    types: [checks_requested]
+permissions: {}
+jobs:
+  review:
+    if: github.repository == 'microsoft/waza'
+    permissions:
+      contents: read
+      pull-requests: read
+      copilot-requests: write
+    uses: ./.github/workflows/independent-review-evidence.yml
