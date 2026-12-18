@@ -848,7 +848,7 @@ test('concepts distinguish repeated trials from discarded retry outputs', () => 
 });
 
 test('release articles are linked from Releases and retain their existing screenshot assets', () => {
-  for (const slug of ['v0-42-7', 'v0-42-6', 'v0-42-5', 'v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
+  for (const slug of ['v0-42-8', 'v0-42-7', 'v0-42-6', 'v0-42-5', 'v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
     const article = read(`site/src/content/docs/releases/${slug}.mdx`);
     if (slug !== 'v0-42-4') {
       assert.ok(read('site/astro.config.mjs').includes(`slug: 'releases/${slug}'`));
@@ -925,6 +925,24 @@ test('v0.42.7 release metadata ships the missing azd extension and keeps the dow
   assert.match(reference, /v0\.42\.7: publish the azd extension for v0\.42\.6/);
   assert.match(read('site/astro.config.mjs'), /Waza v0\.42\.7.*releases\/v0-42-7/);
   assert.equal(publishedReleaseVersion(changelog, reference), '0.42.5');
+});
+
+test('v0.42.8 release metadata describes the extension fix and credits the workspace-root contribution', () => {
+  const changelog = read('CHANGELOG.md');
+  const sections = changelog.replace(/\r\n/g, '\n').split(/^## \[0\.42\.8\] - 2026-12-18$/m);
+  assert.equal(sections.length, 2, 'CHANGELOG must contain one dated 0.42.8 heading');
+  const entry = sections[1].split('\n## [')[0];
+  const article = read('site/src/content/docs/releases/v0-42-8.mdx');
+  for (const text of [entry, article]) {
+    assert.match(text, /7f555243d3907d40d6c8500f295b98461ff250c9/);
+    assert.match(text, /986b5f3b48b0801e0ea99e2fe0b4a2b9311ee7c5/);
+    assert.match(text, /pull\/1439\b/);
+    assert.match(text, /pull\/1434\b/);
+    assert.match(text, /pull\/1278\b/);
+    assert.match(text, /@sandersaares\b/);
+    assert.match(text, /`--workspace-root`/);
+  }
+  assert.equal(publishedReleaseVersion(changelog, read('site/src/content/docs/reference/releases.mdx')), '0.42.5');
 });
 
 test('v0.42.5 patch is documented as the published release', () => {
