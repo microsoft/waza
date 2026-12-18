@@ -326,9 +326,13 @@ func TestGoFanUsesGuardedSerialRESTEvidence(t *testing.T) {
 		"  - shared/reporting.md",
 		"  - shared/waza-continuous-improvement.md",
 		"  - shared/waza-go-source-analysis.md",
+		"timeout-minutes: 30\nmax-turns: 40\n",
+		"emit exactly one terminal safe output: `create_issue`,\n  `noop`, or `report_incomplete`. Never end the run without one.",
+		"Do not repeat a read that already succeeded, and do not retry a filtered or\n  denied read.",
 	} {
 		require.Contains(t, text, boundary)
 	}
+	require.Contains(t, compiled, "GH_AW_MAX_TURNS: 40\n")
 	require.Contains(t, compiled, `CLI_PROXY_POLICY: '{"allow-only":{"min-integrity":"approved","repos":"public"}}'`)
 	require.Contains(t, compiled, `# gh-aw-metadata: {"schema_version":"v4"`)
 	require.Contains(t, compiled, `"compiler_version":"v1.4.8"`)

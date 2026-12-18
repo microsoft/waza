@@ -37,7 +37,7 @@ model: router
 name: Go Fan
 strict: true
 timeout-minutes: 30
-max-turns: 20
+max-turns: 40
 
 observability:
   otlp: false
@@ -66,6 +66,21 @@ compare and sort the returned values during analysis, not in a shell pipeline.
 Do not wrap upstream GETs in pipelines, loops, variable or command substitutions,
 or scripts. The only compound form is a serial, GET-only `&&` chain for
 repository metadata; make selected-module evidence reads standalone.
+
+## Finish within the invocation budget
+
+`max-turns` caps model invocations for the whole run, including the final safe
+output; an exhausted budget fails the run without a report.
+
+- Batch independent local reads (`grep`, `view`, `cat`) in one turn. Upstream
+  `gh api` reads stay serial as described above.
+- Fetch only the evidence the selected module needs. Read a large file such as
+  a changelog once, in a bounded slice covering the relevant versions.
+- Do not repeat a read that already succeeded, and do not retry a filtered or
+  denied read.
+- As soon as the evidence supports a conclusion, or required verification
+  cannot proceed, emit exactly one terminal safe output: `create_issue`,
+  `noop`, or `report_incomplete`. Never end the run without one.
 
 ## Select one direct dependency
 

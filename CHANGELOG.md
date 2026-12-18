@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Go Fan now specifies plain guarded REST commands and in-command response
   projection, avoiding shell loops and pipelines that stopped dependency reviews.
+- Go Fan now allows 40 model invocations instead of 20 and instructs the agent
+  to emit its terminal safe output before the budget is exhausted.
 
 ## [0.42.8] - 2026-12-18
 
