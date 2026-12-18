@@ -848,7 +848,7 @@ test('concepts distinguish repeated trials from discarded retry outputs', () => 
 });
 
 test('release articles are linked from Releases and retain their existing screenshot assets', () => {
-  for (const slug of ['v0-42-6', 'v0-42-5', 'v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
+  for (const slug of ['v0-42-7', 'v0-42-6', 'v0-42-5', 'v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
     const article = read(`site/src/content/docs/releases/${slug}.mdx`);
     if (slug !== 'v0-42-4') {
       assert.ok(read('site/astro.config.mjs').includes(`slug: 'releases/${slug}'`));
@@ -895,6 +895,30 @@ test('v0.42.6 release metadata preserves the published v0.42.5 download boundary
   assert.match(reference, /v0\.42\.6: complete JUnit reports and grading parity/);
   assert.match(reference, /Current published standalone release: v0\.42\.5/);
   assert.match(sidebar, /Waza v0\.42\.6.*releases\/v0-42-6/);
+  assert.equal(publishedReleaseVersion(changelog, reference), '0.42.5');
+});
+
+test('v0.42.7 release metadata ships the missing azd extension and keeps the download boundary', () => {
+  const article = read('site/src/content/docs/releases/v0-42-7.mdx').replace(/\s+/g, ' ');
+  const reference = read('site/src/content/docs/reference/releases.mdx');
+  const changelog = read('CHANGELOG.md');
+  const entry = changelog.replace(/\r\n/g, '\n')
+    .split(/^## \[0\.42\.7\] - \d{4}-\d{2}-\d{2}$/m)[1]?.split('\n## [')[0].replace(/\s+/g, ' ') ?? '';
+
+  assert.ok(entry, 'CHANGELOG must contain a dated 0.42.7 entry');
+  for (const text of [entry, article]) {
+    assert.match(text, /a9df9c4826084270c78eda0a7ba97b22ed38fb16/);
+    assert.match(text, /20b9d3904a92dd177b6531d5730bb112d35faa3c/);
+    assert.match(text, /first release with the azd extension since v0\.42\.5/);
+    assert.match(text, /#1420|pull\/1420/);
+    assert.match(text, /#1419|pull\/1419/);
+  }
+  assert.match(entry, /#1417/);
+  assert.match(entry, /#1414/);
+  assert.match(article, /Patch release, December 18, 2026/);
+  assert.doesNotMatch(article, /\b(?:candidate|pending)\b/i);
+  assert.match(reference, /v0\.42\.7: publish the azd extension for v0\.42\.6/);
+  assert.match(read('site/astro.config.mjs'), /Waza v0\.42\.7.*releases\/v0-42-7/);
   assert.equal(publishedReleaseVersion(changelog, reference), '0.42.5');
 });
 
