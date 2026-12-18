@@ -78,7 +78,6 @@ commit. Release tracking is
 - No CLI behavior, schema, result, telemetry or usage-accounting contract
   changed since v0.42.6. azd extension users upgrading from 0.42.5 receive the
   v0.42.6 changes below, including the one-time JUnit testcase identity reset.
->>>>>>> origin/main
 
 ## [0.42.6] - 2026-12-17
 
