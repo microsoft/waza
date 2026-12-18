@@ -180,7 +180,7 @@ func CacheKeyWithInputs(spec *models.EvalSpec, task *models.TestCase, fixtureDir
 	if err := writeString(h, spec.Config.JudgeReasoningEffort); err != nil {
 		return "", err
 	}
-	if err := writeString(h, spec.Config.EngineType); err != nil {
+	if err := writeEngineConfigHash(h, spec.Config); err != nil {
 		return "", err
 	}
 	mode := spec.Config.WorkspaceCapture
@@ -309,6 +309,24 @@ func CacheKeyWithInputs(spec *models.EvalSpec, task *models.TestCase, fixtureDir
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func writeEngineConfigHash(h io.Writer, cfg models.Config) error {
+	if err := writeString(h, cfg.EngineType); err != nil {
+		return err
+	}
+	if cfg.Process == nil {
+		return nil
+	}
+	if err := writeString(h, "process-config-v1"); err != nil {
+		return err
+	}
+	procJSON, err := json.Marshal(cfg.Process)
+	if err != nil {
+		return fmt.Errorf("marshaling process config: %w", err)
+	}
+	_, err = h.Write(procJSON)
+	return err
 }
 
 func hashConsumedInputs(h io.Writer, inputs *ConsumedInputs) error {

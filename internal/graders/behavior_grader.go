@@ -43,20 +43,15 @@ func (bg *behaviorGrader) Kind() models.GraderKind { return models.GraderKindBeh
 func (bg *behaviorGrader) Grade(ctx context.Context, gradingContext *Context) (*models.GraderResults, error) {
 	return measureTime(func() (*models.GraderResults, error) {
 		session := gradingContext.Session
-		if session == nil {
-			return &models.GraderResults{
-				Name:     bg.name,
-				Type:     models.GraderKindBehavior,
-				Score:    0.0,
-				Passed:   false,
-				Feedback: "No session digest available for behavior grading",
-			}, nil
+		needsToolEvidence := bg.maxToolCalls > 0 || len(bg.requiredTools) > 0 || len(bg.forbiddenTools) > 0
+		if res := unavailableToolEvidenceResult(bg.name, models.GraderKindBehavior, session == nil, gradingContext.ToolEvidenceUnavailable && needsToolEvidence, "No session digest available for behavior grading"); res != nil {
+			return res, nil
 		}
 
 		var failures []string
 
 		failures = append(failures, bg.checkMaxToolCalls(session)...)
-		failures = append(failures, bg.checkMaxTokens(session)...)
+		failures = append(failures, bg.checkMaxTokens(session, gradingContext.UsageEvidenceUnavailable)...)
 		failures = append(failures, bg.checkRequiredTools(session)...)
 		failures = append(failures, bg.checkForbiddenTools(session)...)
 		failures = append(failures, bg.checkMaxDuration(gradingContext.DurationMS)...)
@@ -112,9 +107,12 @@ func (bg *behaviorGrader) checkMaxToolCalls(session *models.SessionDigest) []str
 }
 
 // checkMaxTokens validates total token usage is within the configured limit.
-func (bg *behaviorGrader) checkMaxTokens(session *models.SessionDigest) []string {
+func (bg *behaviorGrader) checkMaxTokens(session *models.SessionDigest, usageUnavailable bool) []string {
 	if bg.maxTokens <= 0 {
 		return nil
+	}
+	if usageUnavailable {
+		return []string{"Token usage unavailable (executor did not report complete token usage)"}
 	}
 
 	if session.Usage == nil {

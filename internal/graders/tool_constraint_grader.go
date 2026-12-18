@@ -207,14 +207,8 @@ func (tc *toolConstraintGrader) Kind() models.GraderKind { return models.GraderK
 func (tc *toolConstraintGrader) Grade(ctx context.Context, gradingContext *Context) (*models.GraderResults, error) {
 	return measureTime(func() (*models.GraderResults, error) {
 		session := gradingContext.Session
-		if session == nil {
-			return &models.GraderResults{
-				Name:     tc.name,
-				Type:     models.GraderKindToolConstraint,
-				Score:    0.0,
-				Passed:   false,
-				Feedback: "No session digest available for tool constraint grading",
-			}, nil
+		if res := unavailableToolEvidenceResult(tc.name, models.GraderKindToolConstraint, session == nil, gradingContext.ToolEvidenceUnavailable, "No session digest available for tool constraint grading"); res != nil {
+			return res, nil
 		}
 		// Saved digests omit tool-specific argument keys. Prefer the canonical
 		// event for a call only when its identity can be established safely.

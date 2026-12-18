@@ -234,3 +234,29 @@ func TestProgramGrader_GradingContextOverridesInheritedValue(t *testing.T) {
 	_, report := runProgramContextHelper(t, "pass", &Context{Output: "out", WorkspaceDir: t.TempDir()})
 	require.NotEqual(t, stale, report.Path)
 }
+
+func TestProgramGrader_ToolEvidenceUnavailablePreservesNullCollections(t *testing.T) {
+	_, report := runProgramContextHelper(t, "pass", &Context{
+		Output:                  "done",
+		WorkspaceDir:            t.TempDir(),
+		ToolEvents:              []models.ToolEvent{},
+		ToolEvidenceUnavailable: true,
+	})
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(report.Context, &fields))
+	require.Equal(t, "null", strings.TrimSpace(string(fields["tool_calls"])))
+	require.Equal(t, "null", strings.TrimSpace(string(fields["tool_events"])))
+	require.Equal(t, "true", strings.TrimSpace(string(fields["tool_evidence_unavailable"])))
+
+	// Observed empty trace keeps tool_calls as [] and omits tool_evidence_unavailable.
+	_, emptyReport := runProgramContextHelper(t, "pass", &Context{
+		Output:       "done",
+		WorkspaceDir: t.TempDir(),
+		ToolEvents:   []models.ToolEvent{},
+	})
+	var emptyFields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(emptyReport.Context, &emptyFields))
+	require.Equal(t, "[]", strings.TrimSpace(string(emptyFields["tool_calls"])))
+	require.Equal(t, "[]", strings.TrimSpace(string(emptyFields["tool_events"])))
+	require.NotContains(t, emptyFields, "tool_evidence_unavailable")
+}

@@ -93,10 +93,10 @@ func (sa *StorageAdapter) Summary() (*SummaryResponse, error) {
 		return nil, err
 	}
 
-	totalTokens := 0
+	tokens := tokenAccumulator{}
 	totalPremium := 0.0
 	credits := aiCreditAccumulator{}
-	totalCost := 0.0
+	costs := costAccumulator{}
 	totalDuration := 0.0
 	totalPassed := 0
 	totalTasks := 0
@@ -108,10 +108,10 @@ func (sa *StorageAdapter) Summary() (*SummaryResponse, error) {
 	for _, s := range summaries {
 		totalTasks += s.TaskCount
 		totalPassed += s.PassCount
-		totalTokens += s.Tokens
+		tokens.add(s.Tokens, s.TokensUnavailable)
 		totalPremium += s.PremiumRequests
 		credits.add(s.AICredits)
-		totalCost += s.Cost
+		costs.add(s.Cost, s.CostUnavailable)
 		totalDuration += s.Duration
 		costSources = append(costSources, s.CostSource)
 	}
@@ -121,10 +121,10 @@ func (sa *StorageAdapter) Summary() (*SummaryResponse, error) {
 		resp.PassRate = float64(totalPassed) / float64(totalTasks) * 100.0
 	}
 	if resp.TotalRuns > 0 {
-		resp.AvgTokens = float64(totalTokens) / float64(resp.TotalRuns)
+		resp.AvgTokens, resp.AvgTokensUnavailable = tokens.average()
 		resp.AvgPremiumRequests = totalPremium / float64(resp.TotalRuns)
 		resp.AvgAICredits = credits.average()
-		resp.AvgCost = totalCost / float64(resp.TotalRuns)
+		resp.AvgCost, resp.AvgCostUnavailable = costs.average()
 		resp.AvgDuration = totalDuration / float64(resp.TotalRuns)
 	}
 	resp.CostSource = pricing.CombineSources(costSources)

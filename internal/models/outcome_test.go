@@ -287,3 +287,46 @@ func TestAggregateUsageStats_AICreditsUnavailable(t *testing.T) {
 	require.NotNil(t, agg)
 	require.Nil(t, agg.AICredits)
 }
+
+func TestAggregateUsageStats_TokensUnavailablePropagates(t *testing.T) {
+	agg := AggregateUsageStats([]*UsageStats{
+		{InputTokens: 100, OutputTokens: 50, Turns: 1, Provider: UsageProviderCustom},
+		{Turns: 2, TokensUnavailable: true, Provider: UsageProviderCustom},
+	})
+	require.NotNil(t, agg)
+	require.True(t, agg.TokensUnavailable)
+	require.Equal(t, 0, agg.InputTokens)
+	require.Equal(t, 0, agg.OutputTokens)
+	require.Equal(t, 3, agg.Turns)
+
+	// Zero-counter sentinel with TokensUnavailable is retained (not collapsed to nil)
+	// so a later merge cannot report only later tokens as a complete total.
+	zeroSentinel := AggregateUsageStats([]*UsageStats{
+		{InputTokens: 10, OutputTokens: 5, Provider: UsageProviderCustom},
+		{TokensUnavailable: true, Provider: UsageProviderCustom},
+	})
+	require.NotNil(t, zeroSentinel)
+	require.False(t, zeroSentinel.IsZero())
+	require.True(t, zeroSentinel.TokensUnavailable)
+	require.Equal(t, 0, zeroSentinel.InputTokens)
+	require.Equal(t, 0, zeroSentinel.OutputTokens)
+
+	mergedLater := AggregateUsageStats([]*UsageStats{
+		zeroSentinel,
+		{InputTokens: 20, OutputTokens: 10, Provider: UsageProviderCustom},
+	})
+	require.NotNil(t, mergedLater)
+	require.True(t, mergedLater.TokensUnavailable)
+	require.Equal(t, 0, mergedLater.InputTokens)
+	require.Equal(t, 0, mergedLater.OutputTokens)
+
+	// Explicit measured zero counters with a non-empty provider survive aggregation.
+	explicitZero := AggregateUsageStats([]*UsageStats{
+		{InputTokens: 0, OutputTokens: 0, Turns: 0, Provider: UsageProviderCustom},
+	})
+	require.NotNil(t, explicitZero)
+	require.False(t, explicitZero.TokensUnavailable)
+	require.Equal(t, UsageProviderCustom, explicitZero.Provider)
+	require.Equal(t, 0, explicitZero.InputTokens)
+	require.Equal(t, 0, explicitZero.OutputTokens)
+}

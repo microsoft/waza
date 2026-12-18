@@ -339,6 +339,54 @@ func TestEvalRunnerRunConfig_DisabledTargetDoesNotRoute(t *testing.T) {
 	require.Equal(t, otherDir, engine.LastReq().SkillPaths[0])
 }
 
+type skillAvailabilityEngine struct {
+	skillUnavailable bool
+}
+
+func (e *skillAvailabilityEngine) Initialize(context.Context) error { return nil }
+func (e *skillAvailabilityEngine) Shutdown(context.Context) error   { return nil }
+func (e *skillAvailabilityEngine) SessionUsage(string) *models.UsageStats {
+	return nil
+}
+func (e *skillAvailabilityEngine) Execute(_ context.Context, _ *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	return &execution.ExecutionResponse{
+		FinalOutput:              "done",
+		Success:                  true,
+		SkillEvidenceUnavailable: e.skillUnavailable,
+	}, nil
+}
+
+func TestTriggerRunner_UnavailableSkillEvidenceFailsNegativeProbeClosed(t *testing.T) {
+	spec := &TestSpec{
+		Skill: "my-skill",
+		ShouldNotTriggerPrompts: []TestPrompt{
+			{Prompt: "unrelated question"},
+		},
+	}
+	cfg := config.NewEvalConfig(&models.EvalSpec{
+		SkillName: "my-skill",
+		Config:    models.Config{TimeoutSec: 30},
+	}, config.WithSpecDir(t.TempDir()))
+
+	// Missing skill evidence must fail negative trigger probes closed instead of counting as a true negative.
+	rUnavail := NewRunner(spec, &skillAvailabilityEngine{skillUnavailable: true}, cfg, nil)
+	results, unavailMetrics, err := rUnavail.RunDetailed(t.Context())
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, 1, unavailMetrics.Errors)
+	require.Equal(t, 0.0, unavailMetrics.Accuracy)
+	require.Contains(t, results[0].ErrorMsg, "trigger evidence unavailable")
+	require.True(t, results[0].DidTrigger, "indeterminate negative probe must not record DidTrigger=false")
+
+	// Observed empty skill evidence allows negative trigger probes to pass cleanly.
+	rAvail := NewRunner(spec, &skillAvailabilityEngine{skillUnavailable: false}, cfg, nil)
+	okResults, tm, err := rAvail.RunDetailed(t.Context())
+	require.NoError(t, err)
+	require.Len(t, okResults, 1)
+	require.False(t, okResults[0].DidTrigger)
+	require.Equal(t, 1.0, tm.Accuracy)
+}
+
 type capturingEngine struct {
 	mu           sync.Mutex
 	lastReq      *execution.ExecutionRequest

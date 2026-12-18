@@ -707,6 +707,65 @@ func TestUnsupportedLanguage(t *testing.T) {
 	require.Contains(t, err.Error(), "language 'ruby' is not yet supported")
 }
 
+func TestInlineScriptGrader_ToolEvidenceUnavailableFailsEmptyToolAssertions(t *testing.T) {
+	t.Run("python", func(t *testing.T) {
+		skipIfNoPython(t)
+
+		// Unavailable tool evidence: len(tool_calls) == 0 and len(tool_events) == 0 must NOT pass.
+		toolGrader, err := NewInlineScriptGrader("tools", models.InlineScriptGraderParameters{
+			Language:   models.LanguagePython,
+			Assertions: []string{"len(tool_calls) == 0", "len(tool_events) == 0"},
+		})
+		require.NoError(t, err)
+		res, err := toolGrader.Grade(context.Background(), &Context{Output: "done", ToolEvidenceUnavailable: true})
+		require.NoError(t, err)
+		require.False(t, res.Passed)
+		require.Equal(t, 0.0, res.Score)
+
+		// Output-only and explicit availability check still work.
+		outGrader, err := NewInlineScriptGrader("output", models.InlineScriptGraderParameters{
+			Language:   models.LanguagePython,
+			Assertions: []string{"output == 'done'", "tool_evidence_unavailable == True", "tool_calls is None", "tool_events is None"},
+		})
+		require.NoError(t, err)
+		outRes, err := outGrader.Grade(context.Background(), &Context{Output: "done", ToolEvidenceUnavailable: true})
+		require.NoError(t, err)
+		require.True(t, outRes.Passed, outRes.Feedback)
+
+		// Observed empty trace still passes len(tool_calls) == 0.
+		okRes, err := toolGrader.Grade(context.Background(), &Context{Output: "done", ToolEvidenceUnavailable: false})
+		require.NoError(t, err)
+		require.True(t, okRes.Passed, okRes.Feedback)
+	})
+
+	t.Run("javascript", func(t *testing.T) {
+		skipIfNoJavascript(t)
+
+		toolGrader, err := NewInlineScriptGrader("tools", models.InlineScriptGraderParameters{
+			Language:   models.LanguageJavascript,
+			Assertions: []string{"tool_calls.length === 0", "tool_events.length === 0"},
+		})
+		require.NoError(t, err)
+		res, err := toolGrader.Grade(context.Background(), &Context{Output: "done", ToolEvidenceUnavailable: true})
+		require.NoError(t, err)
+		require.False(t, res.Passed)
+		require.Equal(t, 0.0, res.Score)
+
+		outGrader, err := NewInlineScriptGrader("output", models.InlineScriptGraderParameters{
+			Language:   models.LanguageJavascript,
+			Assertions: []string{"output === 'done'", "tool_evidence_unavailable === true", "tool_calls === null", "tool_events === null"},
+		})
+		require.NoError(t, err)
+		outRes, err := outGrader.Grade(context.Background(), &Context{Output: "done", ToolEvidenceUnavailable: true})
+		require.NoError(t, err)
+		require.True(t, outRes.Passed, outRes.Feedback)
+
+		okRes, err := toolGrader.Grade(context.Background(), &Context{Output: "done", ToolEvidenceUnavailable: false})
+		require.NoError(t, err)
+		require.True(t, okRes.Passed, okRes.Feedback)
+	})
+}
+
 func loadSampleEvents(t *testing.T) []copilot.SessionEvent {
 	reader, err := os.Open(filepath.Join("..", "testdata", "copilot_events_using_skill.json"))
 	require.NoError(t, err)

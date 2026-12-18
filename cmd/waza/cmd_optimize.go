@@ -153,12 +153,13 @@ func runOptimize(cmd *cobra.Command, specPath string, opts *optimizeRunOptions) 
 		AllowPaidCalls: opts.allowPaidCalls,
 		ExecutorPaid:   pin.Config.Executor != "mock",
 		Evaluator: &optimizer.HarnessEvaluator{
-			Pin:           pin,
-			Target:        target,
-			EngineFactory: newRunEngine,
-			OutputDir:     outputDir,
-			ExcludeDirs:   []string{outputDir},
-			WazaVersion:   version,
+			Pin:                 pin,
+			Target:              target,
+			EngineFactory:       newRunEngine,
+			HelperEngineFactory: newRunHelperEngine,
+			OutputDir:           outputDir,
+			ExcludeDirs:         []string{outputDir},
+			WazaVersion:         version,
 		},
 	}
 	// Registered before any engine cleanup so it runs last: engines built on

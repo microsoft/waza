@@ -201,7 +201,19 @@ type ExecutionResponse struct {
 	SkillInvocations []SkillInvocation
 	DurationMs       int64
 	ToolCalls        []models.ToolCall
-	ErrorMsg         string
+	// ToolEvidenceUnavailable is true when the executor omitted tool observations
+	// altogether (distinguished from an observed empty tool trace). Runtime-only.
+	ToolEvidenceUnavailable bool `json:"-"`
+	// SkillEvidenceUnavailable is true when the executor omitted skill observations
+	// altogether (distinguished from an observed empty skill trace). Runtime-only.
+	SkillEvidenceUnavailable bool `json:"-"`
+	// UsageEvidenceUnavailable is true when the executor omitted token/turn usage
+	// altogether so token-budget checks do not treat missing usage as zero. Runtime-only.
+	UsageEvidenceUnavailable bool `json:"-"`
+	// TurnEvidenceUnavailable is true when the executor omitted turn count
+	// observations so views do not display an invented zero turn count. Runtime-only.
+	TurnEvidenceUnavailable bool `json:"-"`
+	ErrorMsg                string
 	// ExecutionCause retains the in-process failure without changing artifacts.
 	ExecutionCause error `json:"-"`
 	Success        bool

@@ -490,7 +490,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	for _, sp := range specPaths {
 		isolatedSpecs = append(isolatedSpecs, sp.evalSpecPath)
 	}
-	if err := admitIsolationSpecs(isolatedSpecs); err != nil {
+	if err := admitIsolationSpecs(cmd, isolatedSpecs); err != nil {
 		return err
 	}
 
@@ -789,15 +789,39 @@ func printSkillRunSummary(results []skillRunResult) {
 	fmt.Println()
 }
 
-func loadRunSpec(specPath string) (*models.EvalSpec, error) {
-	spec, err := models.LoadEvalSpec(specPath)
+func loadRunSpecWithEngine(specPath, engineOverride string) (*models.EvalSpec, error) {
+	spec, err := models.LoadEvalSpecWithExecutorOverride(specPath, engineOverride)
 	if err != nil {
+		if engineOverride != "" {
+			return nil, fmt.Errorf("invalid configuration for --engine %s: %w", engineOverride, err)
+		}
 		return nil, fmt.Errorf("failed to load spec: %w", err)
 	}
 	if err := checkSpecIsolation(spec); err != nil {
 		return nil, err
 	}
 	return spec, nil
+}
+
+func formatUsageTokenCount(printer *message.Printer, count int, unavailable bool) string {
+	if unavailable {
+		return "Unavailable"
+	}
+	return printer.Sprint(count)
+}
+
+func runCommandEngineOverride(cmd *cobra.Command) (string, error) {
+	if cmd == nil {
+		return "", nil
+	}
+	return cmd.Flags().GetString("engine")
+}
+
+func expandAndValidateLockedGraders(ctx context.Context, resolver *registry.Resolver, spec *models.EvalSpec, specPath string) error {
+	if err := resolver.ExpandLockedGraders(ctx, spec, specPath); err != nil {
+		return err
+	}
+	return spec.ValidateExecutorGraders()
 }
 
 func applyRunModelDefault(spec *models.EvalSpec, projectCfg *projectconfig.ProjectConfig, overrides []string) error {
@@ -828,23 +852,17 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 		defaultSkills = append(defaultSkills, sp.skillDir)
 	}
 
-	// Load spec
-	spec, err := loadRunSpec(specPath)
+	engineOverride, err := runCommandEngineOverride(cmd)
+	if err != nil {
+		return nil, recordPreModelRunAbort(err, sp, nil)
+	}
+
+	// Load spec with any --engine override applied prior to executor validation.
+	spec, err := loadRunSpecWithEngine(specPath, engineOverride)
 	if err != nil {
 		return nil, recordPreModelRunAbort(err, sp, nil)
 	}
 	if cmd != nil {
-		engine, err := cmd.Flags().GetString("engine")
-		if err != nil {
-			return nil, recordPreModelRunAbort(err, sp, spec)
-		}
-		if engine != "" {
-			spec.Config.EngineType = engine
-			if err := spec.Validate(); err != nil {
-				return nil, recordPreModelRunAbort(
-					fmt.Errorf("invalid configuration for --engine %s: %w", engine, err), sp, spec)
-			}
-		}
 		if err := validateHarborRunFlags(cmd, spec.Config.EngineType); err != nil {
 			return nil, recordPreModelRunAbort(err, sp, spec)
 		}
@@ -860,7 +878,7 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 	if cmd != nil {
 		resolveCtx = cmd.Context()
 	}
-	if err := resolver.ExpandLockedGraders(resolveCtx, spec, specPath); err != nil {
+	if err := expandAndValidateLockedGraders(resolveCtx, resolver, spec, specPath); err != nil {
 		return nil, recordPreModelRunAbort(err, sp, spec)
 	}
 
@@ -1232,6 +1250,8 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		orchestration.WithTagFilters(tagFilters...),
 		orchestration.WithSupplementalEvalMCP(usesEvalMCP),
 	}
+	finishHelper := attachProcessHelperEngine(ctx, spec, &runnerOpts)
+	defer func() { _ = finishHelper(nil) }()
 	if partialPath != "" {
 		runnerOpts = append(runnerOpts, orchestration.WithPartialOutcomeWriter(func(outcome *models.EvaluationOutcome) error {
 			return savePartialOutcome(outcome, partialPath)
@@ -1381,7 +1401,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	outcome, err := runner.RunBenchmark(ctx)
 	if err != nil {
 		if outcome != nil && spec.Baseline {
-			shutdownErr := shutdownEngine()
+			shutdownErr := errors.Join(shutdownEngine(), finishHelper(outcome))
 			execution.UpdateOutcomeUsage(outcome, engine)
 			return outcome, composeBaselineRunError(ctx, outcome, err, shutdownErr, runnerOperationalCause(runner), spec.Config.ModelID)
 		}
@@ -1463,16 +1483,9 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	}
 
 	// shut down the engine and update outcome with final usage data
-	if err := shutdownEngine(); err != nil {
-		return outcome, &finalizedOutcomeError{err: fmt.Errorf("shutting down engine: %w", err)}
-	}
-	if err := ctx.Err(); err != nil {
+	if err := finalizeRunEngines(ctx, outcome, engine, shutdownEngine, finishHelper, supplementalUsage); err != nil {
 		return outcome, &finalizedOutcomeError{err: err}
 	}
-	if outcome.EvaluationUsage != nil {
-		outcome.EvaluationUsage.Sessions = append(outcome.EvaluationUsage.Sessions, supplementalUsage.Snapshot().Sessions...)
-	}
-	execution.UpdateOutcomeUsage(outcome, engine)
 
 	return finishRunOutcome(cmd, spec, outcome, runnerOperationalCause(runner))
 }
@@ -1676,7 +1689,7 @@ func printModelComparison(results []modelResult) {
 			durationMs = mr.outcome.Digest.DurationMs
 			if mr.outcome.Digest.Usage != nil && !mr.outcome.Digest.Usage.IsZero() {
 				printer := message.NewPrinter(language.English)
-				totalTokens = printer.Sprint(mr.outcome.Digest.Usage.InputTokens + mr.outcome.Digest.Usage.OutputTokens)
+				totalTokens = formatUsageTokenCount(printer, mr.outcome.Digest.Usage.InputTokens+mr.outcome.Digest.Usage.OutputTokens, mr.outcome.Digest.Usage.TokensUnavailable)
 				if mr.outcome.Digest.Usage.PremiumRequests > 0 {
 					premReqs = fmt.Sprintf("%.0f", mr.outcome.Digest.Usage.PremiumRequests)
 				}
@@ -2389,15 +2402,15 @@ func printUsageSummary(w *bytes.Buffer, usage *models.UsageStats) {
 	if usage.Turns > 0 {
 		fmt.Fprintf(w, "  Turns:                    %s\n", printer.Sprint(usage.Turns))
 	}
-	fmt.Fprintf(w, "  Input Tokens:             %s\n", printer.Sprint(usage.InputTokens))
-	fmt.Fprintf(w, "  Output Tokens:            %s\n", printer.Sprint(usage.OutputTokens))
+	fmt.Fprintf(w, "  Input Tokens:             %s\n", formatUsageTokenCount(printer, usage.InputTokens, usage.TokensUnavailable))
+	fmt.Fprintf(w, "  Output Tokens:            %s\n", formatUsageTokenCount(printer, usage.OutputTokens, usage.TokensUnavailable))
 	if usage.CacheReadTokens > 0 {
 		fmt.Fprintf(w, "  Cached Tokens Read:       %s\n", printer.Sprint(usage.CacheReadTokens))
 	}
 	if usage.CacheWriteTokens > 0 {
 		fmt.Fprintf(w, "  Cached Tokens Written:    %s\n", printer.Sprint(usage.CacheWriteTokens))
 	}
-	fmt.Fprintf(w, "  Total Tokens (in + out):  %s\n", printer.Sprint(usage.InputTokens+usage.OutputTokens))
+	fmt.Fprintf(w, "  Total Tokens (in + out):  %s\n", formatUsageTokenCount(printer, usage.InputTokens+usage.OutputTokens, usage.TokensUnavailable))
 
 	if len(usage.ModelMetrics) > 1 {
 		fmt.Fprintln(w)
@@ -3039,7 +3052,7 @@ func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfi
 		skillDirs = append(skillDirs, ds.Dir)
 		evalPaths = append(evalPaths, ds.EvalPath)
 	}
-	if err := admitIsolationSpecs(evalPaths); err != nil {
+	if err := admitIsolationSpecs(cmd, evalPaths); err != nil {
 		return err
 	}
 

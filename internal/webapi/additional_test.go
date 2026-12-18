@@ -13,7 +13,9 @@ import (
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/pricing"
 	"github.com/microsoft/waza/internal/statistics"
+	"github.com/microsoft/waza/internal/storage"
 )
 
 func writeOutcomeFile(t *testing.T, path string, outcome models.EvaluationOutcome) {
@@ -332,6 +334,308 @@ func TestOutcomeToDetailMapsStatsTranscriptAndDigest(t *testing.T) {
 	if len(taskNoRuns.GraderResults) != 0 {
 		t.Errorf("expected empty grader results, got %d entries", len(taskNoRuns.GraderResults))
 	}
+}
+
+func TestOutcomeToDetail_PropagatesToolEvidenceUnavailable(t *testing.T) {
+	cases := []struct {
+		name      string
+		run       models.RunResult
+		wantTool  bool
+		wantUsage bool
+		wantTurn  bool
+		wantTurns int
+	}{
+		{
+			name: "output-only",
+			run: models.RunResult{
+				RunNumber:                1,
+				ToolEvidenceUnavailable:  true,
+				UsageEvidenceUnavailable: true,
+				TurnEvidenceUnavailable:  true,
+				SessionDigest:            models.SessionDigest{ToolCallCount: 0},
+			},
+			wantTool: true, wantUsage: true, wantTurn: true,
+		},
+		{
+			name: "observed-empty",
+			run: models.RunResult{
+				RunNumber:     1,
+				SessionDigest: models.SessionDigest{ToolCallCount: 0},
+			},
+		},
+		{
+			name: "tokens-only-no-turns",
+			run: models.RunResult{
+				RunNumber:               1,
+				TurnEvidenceUnavailable: true,
+				SessionDigest:           models.SessionDigest{Usage: &models.UsageStats{InputTokens: 12, OutputTokens: 4}},
+			},
+			wantTurn: true,
+		},
+		{
+			name: "turns-only-no-tokens",
+			run: models.RunResult{
+				RunNumber:                1,
+				UsageEvidenceUnavailable: true,
+				SessionDigest:            models.SessionDigest{Usage: &models.UsageStats{Turns: 2}},
+			},
+			wantUsage: true, wantTurns: 2,
+		},
+	}
+
+	outcome := &models.EvaluationOutcome{BenchName: "process-tool-availability"}
+	for _, tc := range cases {
+		outcome.TestOutcomes = append(outcome.TestOutcomes, models.TestOutcome{
+			DisplayName: tc.name,
+			Status:      models.StatusPassed,
+			Runs:        []models.RunResult{tc.run},
+		})
+	}
+
+	detail := outcomeToDetail(outcome)
+	if len(detail.Tasks) != len(cases) {
+		t.Fatalf("expected %d tasks, got %d", len(cases), len(detail.Tasks))
+	}
+	for i, tc := range cases {
+		sd := detail.Tasks[i].SessionDigest
+		if sd == nil {
+			t.Fatalf("%s: expected non-nil SessionDigest", tc.name)
+		}
+		if sd.ToolEvidenceUnavailable != tc.wantTool || sd.UsageEvidenceUnavailable != tc.wantUsage || sd.TurnEvidenceUnavailable != tc.wantTurn || sd.TotalTurns != tc.wantTurns {
+			t.Fatalf("%s: unexpected digest %+v", tc.name, sd)
+		}
+		raw, err := json.Marshal(sd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		js := string(raw)
+		if strings.Contains(js, `"toolEvidenceUnavailable":true`) != tc.wantTool ||
+			strings.Contains(js, `"usageEvidenceUnavailable":true`) != tc.wantUsage ||
+			strings.Contains(js, `"turnEvidenceUnavailable":true`) != tc.wantTurn {
+			t.Fatalf("%s: unexpected availability JSON %s", tc.name, js)
+		}
+	}
+}
+
+func TestOutcomeToSummary_TokensUnavailable(t *testing.T) {
+	unavailSummary := outcomeToSummary(&models.EvaluationOutcome{
+		BenchName: "process-unavail",
+		TestOutcomes: []models.TestOutcome{{
+			Runs: []models.RunResult{{
+				UsageEvidenceUnavailable: true,
+				SessionDigest:            models.SessionDigest{Usage: &models.UsageStats{Turns: 1, TokensUnavailable: true}},
+			}},
+		}},
+	})
+	if !unavailSummary.TokensUnavailable || unavailSummary.Tokens != 0 {
+		t.Fatalf("expected tokensUnavailable=true and tokens=0, got %+v", unavailSummary)
+	}
+	if !unavailSummary.CostUnavailable || unavailSummary.Cost != 0 || unavailSummary.CostSource != "" {
+		t.Fatalf("expected costUnavailable=true, cost=0, costSource=\"\", got %+v", unavailSummary)
+	}
+	sdkCostSummary := outcomeToSummary(&models.EvaluationOutcome{
+		BenchName: "process-sdk-cost",
+		Digest: models.OutcomeDigest{
+			Usage: &models.UsageStats{
+				TokensUnavailable: true,
+				ModelMetrics:      map[string]models.ModelUsage{"gpt-4o": {RequestCost: 1.75}},
+			},
+		},
+		EvaluationUsage: &models.EvaluationUsage{
+			Sessions: []models.EvaluationSessionUsage{{
+				SessionID: "proc-1:s1",
+				Usage: &models.UsageStats{
+					TokensUnavailable: true,
+					ModelMetrics:      map[string]models.ModelUsage{"gpt-4o": {RequestCost: 1.75}},
+				},
+			}},
+		},
+	})
+	if !sdkCostSummary.TokensUnavailable || sdkCostSummary.CostUnavailable || sdkCostSummary.Cost != 1.75 || sdkCostSummary.CostSource != pricing.SourceSDK {
+		t.Fatalf("expected authoritative SDK cost preserved despite tokensUnavailable, got %+v", sdkCostSummary)
+	}
+	availSummary := outcomeToSummary(&models.EvaluationOutcome{
+		BenchName: "process-avail",
+		TestOutcomes: []models.TestOutcome{{
+			Runs: []models.RunResult{{
+				SessionDigest: models.SessionDigest{Usage: &models.UsageStats{InputTokens: 10, OutputTokens: 5, Turns: 1}},
+			}},
+		}},
+	})
+	if availSummary.TokensUnavailable || availSummary.Tokens != 15 || availSummary.CostUnavailable {
+		t.Fatalf("expected tokensUnavailable=false, tokens=15, costUnavailable=false, got %+v", availSummary)
+	}
+}
+
+func TestProjectRunSnapshot_ExcludesUnavailableTokensFromAverage(t *testing.T) {
+	measured := &models.EvaluationOutcome{
+		RunID: "r1",
+		TestOutcomes: []models.TestOutcome{{
+			Runs: []models.RunResult{{
+				SessionDigest: models.SessionDigest{Usage: &models.UsageStats{InputTokens: 60, OutputTokens: 40, Turns: 1}},
+			}},
+		}},
+	}
+	unmeasured := &models.EvaluationOutcome{
+		RunID: "r2",
+		TestOutcomes: []models.TestOutcome{{
+			Runs: []models.RunResult{{
+				UsageEvidenceUnavailable: true,
+				SessionDigest:            models.SessionDigest{Usage: &models.UsageStats{Provider: models.UsageProviderCustom, TokensUnavailable: true}},
+			}},
+		}},
+	}
+	wantCost, wantSource := pricing.Compute(&models.UsageStats{InputTokens: 60, OutputTokens: 40, Turns: 1})
+
+	// 100-token run + unmeasured run must average to 100 tokens and full measured cost (not halved).
+	_, mixed := projectRunSnapshot(map[string]*models.EvaluationOutcome{"r1": measured, "r2": unmeasured})
+	if mixed.AvgTokensUnavailable || mixed.AvgTokens != 100 {
+		t.Fatalf("expected avgTokens=100 (unavailable=false), got %+v", mixed)
+	}
+	if mixed.AvgCostUnavailable || mixed.AvgCost != wantCost || mixed.CostSource != wantSource {
+		t.Fatalf("expected avgCost=%v source=%q (unavailable=false), got %+v", wantCost, wantSource, mixed)
+	}
+
+	// All-unmeasured runs must report avgTokensUnavailable=true and avgCostUnavailable=true.
+	_, allUnavail := projectRunSnapshot(map[string]*models.EvaluationOutcome{"r2": unmeasured})
+	if !allUnavail.AvgTokensUnavailable || allUnavail.AvgTokens != 0 {
+		t.Fatalf("expected avgTokensUnavailable=true and avgTokens=0, got %+v", allUnavail)
+	}
+	if !allUnavail.AvgCostUnavailable || allUnavail.AvgCost != 0 || allUnavail.CostSource != "" {
+		t.Fatalf("expected avgCostUnavailable=true, avgCost=0, costSource=\"\", got %+v", allUnavail)
+	}
+}
+
+func fetchJSONEndpoint[T any](t *testing.T, handler http.HandlerFunc, target string) T {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	handler(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s: status %d", target, rec.Code)
+	}
+	var out T
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatalf("decode %s: %v", target, err)
+	}
+	return out
+}
+
+func assertSummaryCost(t *testing.T, label string, got SummaryResponse, wantRuns int, wantUnavail bool, wantCost float64, wantSource string) {
+	t.Helper()
+	if got.TotalRuns != wantRuns || got.AvgCostUnavailable != wantUnavail || got.AvgCost != wantCost || got.CostSource != wantSource {
+		t.Fatalf("%s: got=%+v wantRuns=%d wantUnavail=%v wantCost=%v wantSource=%q", label, got, wantRuns, wantUnavail, wantCost, wantSource)
+	}
+}
+
+func TestPersistedProcessRunCostAvailabilityThroughAPI(t *testing.T) {
+	dir := t.TempDir()
+	ts := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	measuredUsage := &models.UsageStats{
+		InputTokens:  600,
+		OutputTokens: 400,
+		Turns:        2,
+		Provider:     models.UsageProviderCustom,
+		ModelMetrics: map[string]models.ModelUsage{
+			"gpt-4o": {InputTokens: 600, OutputTokens: 400},
+		},
+	}
+	wantCost, wantSource := pricing.Compute(measuredUsage)
+	if wantCost <= 0 || wantSource != pricing.SourceTable {
+		t.Fatalf("precondition failed: expected positive table cost for gpt-4o, got cost=%v source=%q", wantCost, wantSource)
+	}
+
+	measured := models.EvaluationOutcome{
+		RunID:     "run-measured",
+		BenchName: "process-bench",
+		Timestamp: ts,
+		Setup:     models.OutcomeSetup{ModelID: "gpt-4o", RunsPerTest: 1},
+		Digest:    models.OutcomeDigest{TotalTests: 1, Succeeded: 1, DurationMs: 500, Usage: measuredUsage},
+		EvaluationUsage: &models.EvaluationUsage{
+			Sessions: []models.EvaluationSessionUsage{{
+				SessionID: "proc-1:s1",
+				Usage:     measuredUsage,
+			}},
+		},
+		TestOutcomes: []models.TestOutcome{{
+			TestID:      "t1",
+			DisplayName: "task-measured",
+			Status:      models.StatusPassed,
+			Runs: []models.RunResult{{
+				RunNumber:     1,
+				Status:        models.StatusPassed,
+				SessionDigest: models.SessionDigest{Usage: measuredUsage},
+			}},
+		}},
+	}
+	unmeasured := models.EvaluationOutcome{
+		RunID:     "run-unmeasured",
+		BenchName: "process-bench",
+		Timestamp: ts.Add(time.Minute),
+		Setup:     models.OutcomeSetup{ModelID: "custom-model", RunsPerTest: 1},
+		Digest: models.OutcomeDigest{
+			TotalTests: 1,
+			Succeeded:  1,
+			DurationMs: 400,
+			Usage:      &models.UsageStats{Provider: models.UsageProviderCustom, TokensUnavailable: true},
+		},
+		EvaluationUsage: &models.EvaluationUsage{
+			Sessions: []models.EvaluationSessionUsage{{
+				SessionID: "proc-2:s2",
+				Usage:     &models.UsageStats{Provider: models.UsageProviderCustom, TokensUnavailable: true},
+			}},
+		},
+		TestOutcomes: []models.TestOutcome{{
+			TestID:      "t1",
+			DisplayName: "task-unmeasured",
+			Status:      models.StatusPassed,
+			Runs: []models.RunResult{{
+				RunNumber:                1,
+				Status:                   models.StatusPassed,
+				UsageEvidenceUnavailable: true,
+				TurnEvidenceUnavailable:  true,
+				SessionDigest: models.SessionDigest{
+					Usage: &models.UsageStats{Provider: models.UsageProviderCustom, TokensUnavailable: true},
+				},
+			}},
+		}},
+	}
+
+	writeOutcomeFile(t, filepath.Join(dir, "run-measured.json"), measured)
+	writeOutcomeFile(t, filepath.Join(dir, "run-unmeasured.json"), unmeasured)
+
+	h := NewHandlers(NewFileStore(dir))
+
+	gotMeasured := fetchJSONEndpoint[RunDetail](t, h.HandleRunDetail, "/api/runs/run-measured")
+	if gotMeasured.CostUnavailable || gotMeasured.Cost != wantCost || gotMeasured.CostSource != wantSource {
+		t.Fatalf("unexpected measured run detail cost: got=%+v wantCost=%v wantSource=%q", gotMeasured.RunSummary, wantCost, wantSource)
+	}
+
+	gotUnmeasured := fetchJSONEndpoint[RunDetail](t, h.HandleRunDetail, "/api/runs/run-unmeasured")
+	if !gotUnmeasured.CostUnavailable || gotUnmeasured.Cost != 0 || gotUnmeasured.CostSource != "" || !gotUnmeasured.TokensUnavailable {
+		t.Fatalf("unexpected unmeasured run detail cost: got=%+v", gotUnmeasured.RunSummary)
+	}
+
+	gotSummary := fetchJSONEndpoint[SummaryResponse](t, h.HandleSummary, "/api/summary")
+	assertSummaryCost(t, "FileStore /api/summary", gotSummary, 2, false, wantCost, wantSource)
+
+	adapterSummary, err := NewStorageAdapter(storage.NewLocalStore(dir), "local").Summary()
+	if err != nil {
+		t.Fatalf("StorageAdapter.Summary: %v", err)
+	}
+	assertSummaryCost(t, "StorageAdapter.Summary", *adapterSummary, 2, false, wantCost, wantSource)
+
+	unavailDir := t.TempDir()
+	writeOutcomeFile(t, filepath.Join(unavailDir, "run-unmeasured.json"), unmeasured)
+	unavailHandlers := NewHandlers(NewFileStore(unavailDir))
+	allUnavailSummary := fetchJSONEndpoint[SummaryResponse](t, unavailHandlers.HandleSummary, "/api/summary")
+	assertSummaryCost(t, "FileStore all-unavailable /api/summary", allUnavailSummary, 1, true, 0, "")
+
+	adapterAllUnavail, err := NewStorageAdapter(storage.NewLocalStore(unavailDir), "local").Summary()
+	if err != nil {
+		t.Fatalf("StorageAdapter.Summary (all unavailable): %v", err)
+	}
+	assertSummaryCost(t, "StorageAdapter all-unavailable", *adapterAllUnavail, 1, true, 0, "")
 }
 
 func TestOutcomeToDetailFallsBackToTranscriptPrompt(t *testing.T) {

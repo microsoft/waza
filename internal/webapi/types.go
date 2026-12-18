@@ -9,27 +9,29 @@ import (
 
 // RunSummary is the API response for a single run in the list.
 type RunSummary struct {
-	ID              string  `json:"id"`
-	Spec            string  `json:"spec"`
-	Model           string  `json:"model"`
-	JudgeModel      string  `json:"judgeModel,omitempty"`
-	Outcome         string  `json:"outcome"`
-	PassCount       int     `json:"passCount"`
-	TaskCount       int     `json:"taskCount"`
-	Tokens          int     `json:"tokens"`
-	PremiumRequests float64 `json:"premiumRequests"`
+	ID                string  `json:"id"`
+	Spec              string  `json:"spec"`
+	Model             string  `json:"model"`
+	JudgeModel        string  `json:"judgeModel,omitempty"`
+	Outcome           string  `json:"outcome"`
+	PassCount         int     `json:"passCount"`
+	TaskCount         int     `json:"taskCount"`
+	Tokens            int     `json:"tokens"`
+	TokensUnavailable bool    `json:"tokensUnavailable,omitempty"`
+	PremiumRequests   float64 `json:"premiumRequests"`
 	// AICredits is the final AI-credit total reported by the Copilot SDK for the
 	// Copilot usage this run initiated. It is omitted for legacy artifacts and
 	// runtimes that do not report final AI-credit metrics; clients must render
 	// that as an unavailable state rather than substituting an estimate.
 	AICredits *float64 `json:"aiCredits,omitempty"`
 	// ModelUsage is the per-model usage breakdown for the run, sorted by model ID.
-	ModelUsage []ModelUsageResponse `json:"modelUsage,omitempty"`
-	Cost       float64              `json:"cost"`
+	ModelUsage      []ModelUsageResponse `json:"modelUsage,omitempty"`
+	Cost            float64              `json:"cost"`
+	CostUnavailable bool                 `json:"costUnavailable,omitempty"`
 	// CostSource records how Cost was computed: "sdk" (reported by the Copilot
 	// SDK), "table" (priced from the embedded model rate table), or "estimate"
 	// (flat-rate fallback). Empty for legacy summaries that carry no token/cost
-	// data.
+	// data, or when cost is unavailable.
 	CostSource    string    `json:"costSource,omitempty"`
 	Duration      float64   `json:"duration"`
 	Timestamp     time.Time `json:"timestamp"`
@@ -138,15 +140,18 @@ type TranscriptEventResponse struct {
 
 // SessionDigestResponse is the API representation of a session digest.
 type SessionDigestResponse struct {
-	ToolPolicyMode    string                    `json:"toolPolicyMode,omitempty"`
-	ToolPolicyDenials []models.ToolPolicyDenial `json:"toolPolicyDenials,omitempty"`
-	TotalTurns        int                       `json:"totalTurns"`
-	ToolCallCount     int                       `json:"toolCallCount"`
-	TokensIn          int                       `json:"tokensIn"`
-	TokensOut         int                       `json:"tokensOut"`
-	TokensTotal       int                       `json:"tokensTotal"`
-	ToolsUsed         []string                  `json:"toolsUsed"`
-	Errors            []string                  `json:"errors"`
+	ToolPolicyMode           string                    `json:"toolPolicyMode,omitempty"`
+	ToolPolicyDenials        []models.ToolPolicyDenial `json:"toolPolicyDenials,omitempty"`
+	TotalTurns               int                       `json:"totalTurns"`
+	ToolCallCount            int                       `json:"toolCallCount"`
+	ToolEvidenceUnavailable  bool                      `json:"toolEvidenceUnavailable,omitempty"`
+	UsageEvidenceUnavailable bool                      `json:"usageEvidenceUnavailable,omitempty"`
+	TurnEvidenceUnavailable  bool                      `json:"turnEvidenceUnavailable,omitempty"`
+	TokensIn                 int                       `json:"tokensIn"`
+	TokensOut                int                       `json:"tokensOut"`
+	TokensTotal              int                       `json:"tokensTotal"`
+	ToolsUsed                []string                  `json:"toolsUsed"`
+	Errors                   []string                  `json:"errors"`
 }
 
 // ResponderInfoResponse is the API representation of a responder-driven run summary.
@@ -168,15 +173,17 @@ type GraderResult struct {
 
 // SummaryResponse is the aggregate KPI response.
 type SummaryResponse struct {
-	TotalRuns          int     `json:"totalRuns"`
-	TotalTasks         int     `json:"totalTasks"`
-	PassRate           float64 `json:"passRate"`
-	AvgTokens          float64 `json:"avgTokens"`
-	AvgPremiumRequests float64 `json:"avgPremiumRequests"`
+	TotalRuns            int     `json:"totalRuns"`
+	TotalTasks           int     `json:"totalTasks"`
+	PassRate             float64 `json:"passRate"`
+	AvgTokens            float64 `json:"avgTokens"`
+	AvgTokensUnavailable bool    `json:"avgTokensUnavailable,omitempty"`
+	AvgPremiumRequests   float64 `json:"avgPremiumRequests"`
 	// AvgAICredits is the mean final AI-credit total across the runs that
 	// reported one. It is omitted when no run carries AI-credit metrics.
-	AvgAICredits *float64 `json:"avgAICredits,omitempty"`
-	AvgCost      float64  `json:"avgCost"`
+	AvgAICredits       *float64 `json:"avgAICredits,omitempty"`
+	AvgCost            float64  `json:"avgCost"`
+	AvgCostUnavailable bool     `json:"avgCostUnavailable,omitempty"`
 	// CostSource records the source of AvgCost across runs: "sdk", "table",
 	// "estimate", or "mixed" when different runs were priced from different
 	// sources. Empty when there are no runs, or when every aggregated run lacks

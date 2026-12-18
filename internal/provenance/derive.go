@@ -28,7 +28,7 @@ func fail(check, code, format string, args ...any) *Failure {
 	return &Failure{Check: check, Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-var executionModes = map[string]string{"mock": "mock", "copilot-sdk": "copilot"}
+var executionModes = map[string]string{"mock": "mock", "copilot-sdk": "copilot", "process": "process"}
 
 type inputClaims struct {
 	inputs               InputsClaim

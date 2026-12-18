@@ -128,7 +128,7 @@
           "schemaVersion": { "const": "2.0" },
           "config": {
             "required": ["executor"],
-            "properties": { "executor": { "const": "copilot-sdk" } }
+            "properties": { "executor": { "enum": ["copilot-sdk", "process"] } }
           }
         }
       }
@@ -206,7 +206,7 @@
           "config": {
             "required": ["executor"],
             "properties": {
-              "executor": { "not": { "const": "copilot-sdk" } }
+              "executor": { "not": { "enum": ["copilot-sdk", "process"] } }
             }
           }
         }
@@ -220,6 +220,36 @@
                   {"required": ["reasoning_effort"]},
                   {"required": ["evidence_context"]}
                 ] } }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["config"],
+        "properties": {
+          "config": {
+            "required": ["executor"],
+            "properties": {
+              "executor": { "const": "process" }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mcp_mocks": { "maxItems": 0 },
+          "graders": {
+            "items": {
+              "properties": {
+                "config": {
+                  "not": {
+                    "required": ["continue_session"],
+                    "properties": { "continue_session": { "const": true } }
+                  }
+                }
               }
             }
           }
@@ -290,9 +320,13 @@
           "enum": [
             "copilot-sdk",
             "mock",
-            "harbor"
+            "harbor",
+            "process"
           ],
-          "description": "Execution engine: copilot-sdk for native evaluations, mock for harness testing, harbor for optional container/cloud batch execution. Configure the Harbor agent and sandbox with waza run flags."
+          "description": "Execution engine: copilot-sdk for native evaluations, process for an out-of-process JSON-RPC 2.0 stdio adapter, mock for harness testing, harbor for optional container/cloud batch execution. Configure the Harbor agent and sandbox with waza run flags."
+        },
+        "process": {
+          "$ref": "#/$defs/processConfig"
         },
         "workspace_capture": {
           "type": "string",
@@ -407,8 +441,30 @@
           },
           "then": {
             "properties": {
-              "executor": { "const": "copilot-sdk" }
+              "executor": { "enum": ["copilot-sdk", "process"] }
             }
+          }
+        },
+        {
+          "if": {
+            "required": ["executor"],
+            "properties": { "executor": { "const": "process" } }
+          },
+          "then": {
+            "required": ["process"],
+            "properties": {
+              "mcp_servers": { "maxProperties": 0 },
+              "first_event_timeout_seconds": { "maximum": 0 }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["executor"],
+            "properties": { "executor": { "not": { "const": "process" } } }
+          },
+          "then": {
+            "not": { "required": ["process"] }
           }
         },
         {
@@ -424,6 +480,43 @@
           }
         }
       ]
+    },
+    "processConfig": {
+      "type": "object",
+      "required": ["command"],
+      "additionalProperties": false,
+      "description": "Out-of-process JSON-RPC 2.0 stdio executor configuration. Required when executor is process.",
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Executable name or path to launch."
+        },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional command-line arguments passed to the process."
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "propertyNames": {
+            "minLength": 1,
+            "pattern": "^[^=\u0000]+$"
+          },
+          "description": "Explicit environment variables set for the child process, overriding inherited baseline and allowlisted values."
+        },
+        "env_allowlist": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^=\u0000]+$"
+          },
+          "description": "Host environment variable names or trailing-* prefixes forwarded to the child process alongside the minimal OS baseline."
+        }
+      }
     },
     "mcpMock": {
       "type": "object",

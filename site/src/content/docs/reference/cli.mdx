@@ -139,7 +139,7 @@ waza run eval.yaml --engine harbor --agent copilot-cli --model gpt-5.3-codex \
 
 | Harbor flag | Default | Description |
 |---|---|---|
-| `--engine` | eval executor | Override with `harbor`, `copilot-sdk`, or `mock`. |
+| `--engine` | eval executor | Override with `harbor`, `copilot-sdk`, `process`, or `mock`. |
 | `--agent` | `copilot-cli` | Any installed Harbor agent, including `oracle`. |
 | `--sandbox` | `docker` | Harbor environment provider, forwarded as `harbor run --env`. |
 | `--n-concurrent` | `1` | Positive concurrent trial count; otherwise eval `parallel`/`workers` apply when set. |
@@ -287,7 +287,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
 | `--context-dir` | | string | `./fixtures` | Fixtures directory path |
-| `--engine` | | string | eval executor | Override with `copilot-sdk`, `mock`, or `harbor` |
+| `--engine` | | string | eval executor | Override with `copilot-sdk`, `mock`, `harbor`, or `process` |
 | `--output` | `-o` | string | | Save results JSON to file |
 | `--runner-compat` | | bool | false | Added in v0.40.0: route one compatible inline mock/text suite through runner 1.0, retaining local results and exits; unsupported mappings/flags fail. |
 | `--output-dir` | | string | | Directory for structured output; each run creates a UTC-timestamped subdirectory of the specified directory. Mutually exclusive with `--output`. |

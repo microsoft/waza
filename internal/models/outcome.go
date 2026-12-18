@@ -319,6 +319,26 @@ type RunResult struct {
 	// backward compatibility; new consumers should prefer ToolEvents.
 	ToolEvents []ToolEvent `json:"tool_events,omitempty"`
 
+	// ToolEvidenceUnavailable records that the executor omitted tool
+	// observations altogether rather than reporting an observed empty trace.
+	// Omitted when false so legacy results default cleanly to available.
+	ToolEvidenceUnavailable bool `json:"tool_evidence_unavailable,omitempty"`
+
+	// SkillEvidenceUnavailable records that the executor omitted skill
+	// observations altogether rather than reporting an observed empty trace.
+	// Omitted when false so legacy results default cleanly to available.
+	SkillEvidenceUnavailable bool `json:"skill_evidence_unavailable,omitempty"`
+
+	// UsageEvidenceUnavailable records that the executor omitted token
+	// usage altogether rather than reporting measured usage.
+	// Omitted when false so legacy/mock results keep existing defaults.
+	UsageEvidenceUnavailable bool `json:"usage_evidence_unavailable,omitempty"`
+
+	// TurnEvidenceUnavailable records that the executor omitted turn count
+	// observations rather than reporting an observed turn count.
+	// Omitted when false so legacy/mock results keep existing defaults.
+	TurnEvidenceUnavailable bool `json:"turn_evidence_unavailable,omitempty"`
+
 	// HostLifecycle is ordered model-turn and host shell evidence projected
 	// from structured native session events. Nil means unavailable.
 	HostLifecycle *HostLifecycle `json:"host_lifecycle,omitempty"`
@@ -449,10 +469,11 @@ type UsageStats struct {
 	// report a final credit total — for example artifacts produced by older
 	// runtimes, or custom providers — and consumers must render that as an
 	// explicit unavailable state rather than a computed estimate.
-	AICredits    *float64              `json:"ai_credits,omitempty"`
-	Provider     string                `json:"provider,omitempty"`
-	ProviderHost string                `json:"provider_host,omitempty"`
-	ModelMetrics map[string]ModelUsage `json:"model_metrics,omitempty"`
+	AICredits         *float64              `json:"ai_credits,omitempty"`
+	Provider          string                `json:"provider,omitempty"`
+	ProviderHost      string                `json:"provider_host,omitempty"`
+	TokensUnavailable bool                  `json:"tokens_unavailable,omitempty"`
+	ModelMetrics      map[string]ModelUsage `json:"model_metrics,omitempty"`
 }
 
 // NanoAIUPerCredit is the number of nano-AI units in one GitHub Copilot AI credit.
@@ -464,11 +485,14 @@ func AICreditsFromNanoAIU(nanoAIU float64) float64 {
 	return nanoAIU / NanoAIUPerCredit
 }
 
-// IsZero returns true if no usage data has been recorded.
+// IsZero returns true if no usage data, provider route, or unavailability
+// sentinel has been recorded. Explicit zero measurements with a non-empty
+// provider (e.g. process custom-provider zero counters) are preserved.
 func (u *UsageStats) IsZero() bool {
 	return u.InputTokens == 0 && u.OutputTokens == 0 &&
 		u.CacheReadTokens == 0 && u.CacheWriteTokens == 0 &&
-		u.PremiumRequests == 0 && u.Turns == 0 && u.AICredits == nil
+		u.PremiumRequests == 0 && u.Turns == 0 && u.AICredits == nil &&
+		!u.TokensUnavailable && u.Provider == ""
 }
 
 // ModelUsage holds per-model token and request usage.
@@ -559,16 +583,28 @@ func AggregateUsageStats(stats []*UsageStats) *UsageStats {
 			agg.ModelMetrics[model] = mu
 		}
 	}
-	if agg.IsZero() && len(agg.ModelMetrics) == 0 {
-		return nil
-	}
 	if providerConsistent {
 		agg.Provider = provider
 		agg.ProviderHost = providerHost
 	} else {
 		agg.Provider = UsageProviderMixed
 	}
+	applyAggregateTokenCompleteness(agg, stats)
+	if agg.IsZero() && len(agg.ModelMetrics) == 0 {
+		return nil
+	}
 	return agg
+}
+
+func applyAggregateTokenCompleteness(agg *UsageStats, stats []*UsageStats) {
+	for _, s := range stats {
+		if s != nil && s.TokensUnavailable {
+			agg.TokensUnavailable = true
+			agg.InputTokens = 0
+			agg.OutputTokens = 0
+			return
+		}
+	}
 }
 
 type TestStats struct {

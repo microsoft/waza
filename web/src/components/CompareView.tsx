@@ -340,15 +340,19 @@ export default function CompareView() {
               />
               <MetricCard
                 label="Tokens"
-                valueA={formatNumber(runA.tokens)}
-                valueB={formatNumber(runB.tokens)}
+                valueA={runA.tokensUnavailable ? "Unavailable" : formatNumber(runA.tokens)}
+                valueB={runB.tokensUnavailable ? "Unavailable" : formatNumber(runB.tokens)}
                 delta={
-                  <Delta
-                    a={runA.tokens}
-                    b={runB.tokens}
-                    format={formatNumber}
-                    higherIsBetter={false}
-                  />
+                  runA.tokensUnavailable || runB.tokensUnavailable ? (
+                    <span className="text-xs text-zinc-500">—</span>
+                  ) : (
+                    <Delta
+                      a={runA.tokens}
+                      b={runB.tokens}
+                      format={formatNumber}
+                      higherIsBetter={false}
+                    />
+                  )
                 }
               />
               <MetricCard

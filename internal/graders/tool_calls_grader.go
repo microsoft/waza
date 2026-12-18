@@ -91,15 +91,27 @@ func validateToolCallsFields(name string, params models.ToolCallsGraderParameter
 func (g *ToolCallsGrader) Name() string            { return g.name }
 func (g *ToolCallsGrader) Kind() models.GraderKind { return models.GraderKindToolCalls }
 
+func unavailableToolEvidenceResult(name string, kind models.GraderKind, missingSession, toolUnavailable bool, missingMsg string) *models.GraderResults {
+	if !missingSession && !toolUnavailable {
+		return nil
+	}
+	feedback := missingMsg
+	if toolUnavailable {
+		feedback = "tool evidence unavailable (executor did not report tool observations)"
+	}
+	return &models.GraderResults{
+		Name:     name,
+		Type:     kind,
+		Score:    0.0,
+		Passed:   false,
+		Feedback: feedback,
+	}
+}
+
 func (g *ToolCallsGrader) Grade(_ context.Context, gCtx *Context) (*models.GraderResults, error) {
 	return measureTime(func() (*models.GraderResults, error) {
-		if gCtx.Session == nil {
-			return &models.GraderResults{
-				Name:     g.name,
-				Passed:   false,
-				Score:    0,
-				Feedback: "no session data available for tool_calls grading",
-			}, nil
+		if res := unavailableToolEvidenceResult(g.name, "", gCtx.Session == nil, gCtx.ToolEvidenceUnavailable, "no session data available for tool_calls grading"); res != nil {
+			return res, nil
 		}
 
 		calledSet := make(map[string]bool, len(gCtx.Session.ToolCalls))

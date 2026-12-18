@@ -457,7 +457,10 @@ export default function RunDetail({ id }: { id: string }) {
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <StatCard label="Pass Rate" value={formatPercent(passRate)} />
-        <StatCard label="Tokens" value={formatNumber(data.tokens)} />
+        <StatCard
+          label="Tokens"
+          value={data.tokensUnavailable ? "Unavailable" : formatNumber(data.tokens)}
+        />
         <StatCard
           label="AI Credits"
           value={formatAICredits(data.aiCredits)}

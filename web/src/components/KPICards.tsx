@@ -91,7 +91,7 @@ export default function KPICards({ data }: { data: SummaryResponse }) {
       />
       <Card
         label="Avg Tokens"
-        value={formatNumber(data.avgTokens)}
+        value={data.avgTokensUnavailable ? "Unavailable" : formatNumber(data.avgTokens)}
         icon={<Coins className={iconSize} />}
       />
       <Card

@@ -172,7 +172,7 @@ func outcomeToSummary(o *models.EvaluationOutcome) RunSummary {
 		}
 	}
 
-	return RunSummary{
+	summary := RunSummary{
 		ID:              o.RunID,
 		Spec:            o.BenchName,
 		Model:           o.Setup.ModelID,
@@ -193,6 +193,45 @@ func outcomeToSummary(o *models.EvaluationOutcome) RunSummary {
 		Repetitions:     o.Setup.RunsPerTest,
 		WeightedScore:   weightedScore,
 	}
+	applySummaryTokenAvailability(&summary, o, costUsage)
+	return summary
+}
+
+func applySummaryTokenAvailability(summary *RunSummary, o *models.EvaluationOutcome, costUsage *models.UsageStats) {
+	if !summaryTokensUnavailable(o, costUsage) {
+		return
+	}
+	summary.TokensUnavailable = true
+	summary.Tokens = 0
+	if summary.CostSource != pricing.SourceSDK {
+		summary.CostUnavailable = true
+		summary.Cost = 0
+		summary.CostSource = ""
+	}
+}
+
+func summaryTokensUnavailable(o *models.EvaluationOutcome, costUsage *models.UsageStats) bool {
+	if costUsage != nil && costUsage.TokensUnavailable {
+		return true
+	}
+	if o == nil {
+		return false
+	}
+	if o.EvaluationUsage != nil {
+		for _, s := range o.EvaluationUsage.Sessions {
+			if s.Usage == nil || s.Usage.TokensUnavailable {
+				return true
+			}
+		}
+	}
+	for _, t := range o.TestOutcomes {
+		for _, r := range t.Runs {
+			if r.UsageEvidenceUnavailable || (r.SessionDigest.Usage != nil && r.SessionDigest.Usage.TokensUnavailable) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func recordedSkill(o *models.EvaluationOutcome) *string {
@@ -378,7 +417,7 @@ func outcomeToDetail(o *models.EvaluationOutcome) *RunDetail {
 				tr.PartialGraderResults = append(tr.PartialGraderResults, graderResultResponse(run.PartialValidations[name]))
 			}
 			tr.Transcript = mapTranscriptEvents(run.Transcript)
-			tr.SessionDigest = mapSessionDigest(&run.SessionDigest)
+			tr.SessionDigest = mapRunSessionDigest(run)
 			if run.Responder != nil {
 				outcome := run.Responder.Outcome
 				switch outcome {
@@ -488,13 +527,53 @@ func (fs *FileStore) Summary() (*SummaryResponse, error) {
 	return &resp, nil
 }
 
+type tokenAccumulator struct {
+	total int
+	count int
+}
+
+func (a *tokenAccumulator) add(tokens int, unavailable bool) {
+	if unavailable {
+		return
+	}
+	a.total += tokens
+	a.count++
+}
+
+func (a tokenAccumulator) average() (float64, bool) {
+	if a.count == 0 {
+		return 0, true
+	}
+	return float64(a.total) / float64(a.count), false
+}
+
+type costAccumulator struct {
+	total float64
+	count int
+}
+
+func (a *costAccumulator) add(cost float64, unavailable bool) {
+	if unavailable {
+		return
+	}
+	a.total += cost
+	a.count++
+}
+
+func (a costAccumulator) average() (float64, bool) {
+	if a.count == 0 {
+		return 0, true
+	}
+	return a.total / float64(a.count), false
+}
+
 func projectRunSnapshot(runs map[string]*models.EvaluationOutcome) (map[string]RunSummary, SummaryResponse) {
 	summaries := make(map[string]RunSummary, len(runs))
 	resp := SummaryResponse{}
-	totalTokens := 0
+	tokens := tokenAccumulator{}
 	totalPremium := 0.0
 	credits := aiCreditAccumulator{}
-	totalCost := 0.0
+	costs := costAccumulator{}
 	totalDuration := 0.0
 	totalPassed := 0
 	totalTasks := 0
@@ -507,10 +586,10 @@ func projectRunSnapshot(runs map[string]*models.EvaluationOutcome) (map[string]R
 
 		s := outcomeToSummary(o)
 		summaries[id] = s
-		totalTokens += s.Tokens
+		tokens.add(s.Tokens, s.TokensUnavailable)
 		totalPremium += s.PremiumRequests
 		credits.add(s.AICredits)
-		totalCost += s.Cost
+		costs.add(s.Cost, s.CostUnavailable)
 		totalDuration += s.Duration
 		costSources = append(costSources, s.CostSource)
 	}
@@ -520,10 +599,10 @@ func projectRunSnapshot(runs map[string]*models.EvaluationOutcome) (map[string]R
 		resp.PassRate = float64(totalPassed) / float64(totalTasks) * 100.0
 	}
 	if resp.TotalRuns > 0 {
-		resp.AvgTokens = float64(totalTokens) / float64(resp.TotalRuns)
+		resp.AvgTokens, resp.AvgTokensUnavailable = tokens.average()
 		resp.AvgPremiumRequests = totalPremium / float64(resp.TotalRuns)
 		resp.AvgAICredits = credits.average()
-		resp.AvgCost = totalCost / float64(resp.TotalRuns)
+		resp.AvgCost, resp.AvgCostUnavailable = costs.average()
 		resp.AvgDuration = totalDuration / float64(resp.TotalRuns)
 	}
 	resp.CostSource = pricing.CombineSources(costSources)
@@ -592,6 +671,16 @@ func mapTranscriptEvents(events []models.TranscriptEvent) []TranscriptEventRespo
 		resp = append(resp, r)
 	}
 	return resp
+}
+
+func mapRunSessionDigest(run models.RunResult) *SessionDigestResponse {
+	res := mapSessionDigest(&run.SessionDigest)
+	if res != nil {
+		res.ToolEvidenceUnavailable = run.ToolEvidenceUnavailable
+		res.UsageEvidenceUnavailable = run.UsageEvidenceUnavailable
+		res.TurnEvidenceUnavailable = run.TurnEvidenceUnavailable
+	}
+	return res
 }
 
 func mapSessionDigest(d *models.SessionDigest) *SessionDigestResponse {

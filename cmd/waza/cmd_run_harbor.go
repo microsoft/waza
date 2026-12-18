@@ -31,7 +31,7 @@ var newHarborEngine = func(opts harborengine.Options) harborBatchEngine {
 
 func addHarborRunFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
-	f.String("engine", "", "Execution engine override: copilot-sdk, mock, harbor")
+	f.String("engine", "", "Execution engine override: copilot-sdk, mock, harbor, process")
 	f.String("agent", "copilot-cli", "Harbor agent name")
 	f.String("sandbox", "docker", "Harbor environment provider (for example docker or daytona)")
 	f.Int("n-concurrent", 1, "Number of concurrent Harbor trials")

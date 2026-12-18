@@ -92,13 +92,14 @@ type EngineFactory func(cfg models.Config) (execution.AgentEngine, error)
 // runner: a fresh spec load, fresh engine, fresh materialized candidate and an
 // exact task-ID filter per evaluation. Caching is never enabled.
 type HarnessEvaluator struct {
-	Pin           *SuitePin
-	Target        Target
-	EngineFactory EngineFactory
-	OutputDir     string
-	ExcludeDirs   []string
-	WazaVersion   string
-	Verbose       bool
+	Pin                 *SuitePin
+	Target              Target
+	EngineFactory       EngineFactory
+	HelperEngineFactory EngineFactory
+	OutputDir           string
+	ExcludeDirs         []string
+	WazaVersion         string
+	Verbose             bool
 	// ShutdownGrace and ShutdownTimeout bound engine shutdown; zero values
 	// use the execution package defaults.
 	ShutdownGrace   time.Duration
@@ -212,7 +213,18 @@ func outcomeSpend(outcome *models.EvaluationOutcome) Spend {
 	if eu := outcome.EvaluationUsage; eu != nil {
 		for _, session := range eu.Sessions {
 			if session.Usage == nil {
-				sp.Status = SpendPartial
+				if sp.Status != SpendUnavailable {
+					sp.Status = SpendPartial
+				}
+				sp.AICredits = nil
+				break
+			}
+			if session.Usage.TokensUnavailable {
+				if sp.Status != SpendUnavailable {
+					sp.Status = SpendPartial
+				}
+				sp.InputTokens = 0
+				sp.OutputTokens = 0
 				sp.AICredits = nil
 				break
 			}
@@ -228,11 +240,22 @@ func outcomeSpend(outcome *models.EvaluationOutcome) Spend {
 // apart from Copilot premium requests.
 func statsSpend(u *models.UsageStats) Spend {
 	sp := Spend{Status: SpendMeasured, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, AICredits: u.AICredits}
+	if u.TokensUnavailable {
+		sp.InputTokens = 0
+		sp.OutputTokens = 0
+		if u.AICredits == nil && u.PremiumRequests == 0 {
+			sp.Status = SpendUnavailable
+		} else {
+			sp.Status = SpendPartial
+		}
+	}
 	switch u.Provider {
 	case models.UsageProviderMixed:
 		// Copilot premium and custom-provider requests cannot be added, so
 		// the combined count is dropped.
-		sp.Status = SpendPartial
+		if sp.Status != SpendUnavailable {
+			sp.Status = SpendPartial
+		}
 	case "":
 		sp.PremiumRequests = u.PremiumRequests
 	default:
@@ -308,16 +331,30 @@ func (h *HarnessEvaluator) run(ctx context.Context, req EvaluateRequest) (*model
 		config.WithFixtureDir(fixtureDir),
 		config.WithVerbose(h.Verbose),
 	)
+	return h.executeRunner(ctx, cfg, spec, req.Split.TestIDs)
+}
+
+func (h *HarnessEvaluator) executeRunner(
+	ctx context.Context,
+	cfg *config.EvalConfig,
+	spec *models.EvalSpec,
+	testIDs []string,
+) (*models.EvaluationOutcome, error) {
+	runnerOpts, finishHelper, helperErr := h.prepareHelperEngine(ctx, spec, testIDs)
+	if helperErr != nil {
+		return nil, helperErr
+	}
 	engine, err := h.EngineFactory(spec.Config)
 	if err != nil {
+		_ = finishHelper(ctx, nil)
 		return nil, wrapError(CategoryInfrastructureFailure, err, "creating engine")
 	}
-	runner := orchestration.NewEvalRunner(cfg, engine,
-		orchestration.WithExactTestIDs(req.Split.TestIDs...),
-		orchestration.WithWazaVersion(h.WazaVersion),
-	)
+	runner := orchestration.NewEvalRunner(cfg, engine, runnerOpts...)
 	outcome, runErr := runner.RunBenchmark(ctx)
-	shutdownErr := execution.ShutdownBounded(ctx, engine, h.shutdownGrace(), h.shutdownTimeout())
+	shutdownErr := errors.Join(
+		execution.ShutdownBounded(ctx, engine, h.shutdownGrace(), h.shutdownTimeout()),
+		finishHelper(ctx, outcome),
+	)
 	// Shutdown can publish final provider usage; refresh it before scoring
 	// spend or writing evidence. A partial outcome is returned with any error
 	// so its spend and evidence are still recorded.
@@ -331,6 +368,94 @@ func (h *HarnessEvaluator) run(ctx context.Context, req EvaluateRequest) (*model
 		return outcome, wrapError(CategoryInfrastructureFailure, shutdownErr, "shutting down engine")
 	}
 	return outcome, nil
+}
+
+func (h *HarnessEvaluator) prepareHelperEngine(
+	ctx context.Context,
+	spec *models.EvalSpec,
+	testIDs []string,
+) ([]orchestration.RunnerOption, func(context.Context, *models.EvaluationOutcome) error, error) {
+	opts := []orchestration.RunnerOption{
+		orchestration.WithExactTestIDs(testIDs...),
+		orchestration.WithWazaVersion(h.WazaVersion),
+	}
+	noop := func(context.Context, *models.EvaluationOutcome) error { return nil }
+	if spec.Config.EngineType != "process" {
+		return opts, noop, nil
+	}
+	if h.HelperEngineFactory == nil {
+		if processSuiteNeedsHelper(spec, filepath.Dir(h.Pin.SpecPath)) {
+			return nil, noop, newError(CategoryInvalidConfig, "executor process with prompt graders or adaptive responders requires HelperEngineFactory")
+		}
+		return opts, noop, nil
+	}
+	helper, err := h.HelperEngineFactory(spec.Config)
+	if err != nil {
+		return nil, noop, wrapError(CategoryInfrastructureFailure, err, "creating helper engine")
+	}
+	if helper == nil {
+		return opts, noop, nil
+	}
+	if err := helper.Initialize(ctx); err != nil {
+		cleanupErr := execution.ShutdownBounded(context.Background(), helper, h.shutdownGrace(), h.shutdownTimeout())
+		return nil, noop, wrapError(CategoryInfrastructureFailure, errors.Join(err, cleanupErr), "initializing helper engine")
+	}
+	opts = append(opts, orchestration.WithHelperEngine(helper))
+	finish := func(shutCtx context.Context, outcome *models.EvaluationOutcome) error {
+		err := execution.ShutdownBounded(shutCtx, helper, h.shutdownGrace(), h.shutdownTimeout())
+		if outcome != nil {
+			execution.UpdateOutcomeUsage(outcome, helper)
+		}
+		return err
+	}
+	return opts, finish, nil
+}
+
+func processSuiteNeedsHelper(spec *models.EvalSpec, baseDir string) bool {
+	for _, g := range spec.Graders {
+		if g.Kind == models.GraderKindPrompt {
+			if params, ok := g.Parameters.(models.PromptGraderParameters); !ok || params.EvidenceContext == nil {
+				return true
+			}
+		}
+	}
+	files, err := spec.ResolveTestFiles(baseDir)
+	if err != nil {
+		return false
+	}
+	for _, path := range files {
+		tc, err := models.LoadTestCase(path)
+		if err != nil {
+			continue
+		}
+		if taskNeedsHelper(tc) {
+			return true
+		}
+	}
+	return false
+}
+
+func taskNeedsHelper(tc *models.TestCase) bool {
+	if tc.Stimulus.Responder != nil {
+		return true
+	}
+	for _, v := range tc.Validators {
+		if v.Kind == models.GraderKindPrompt {
+			if params, ok := v.Parameters.(models.PromptGraderParameters); !ok || params.EvidenceContext == nil {
+				return true
+			}
+		}
+	}
+	for _, cp := range tc.Checkpoints {
+		for _, v := range cp.Graders {
+			if v.Kind == models.GraderKindPrompt {
+				if params, ok := v.Parameters.(models.PromptGraderParameters); !ok || params.EvidenceContext == nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (h *HarnessEvaluator) shutdownGrace() time.Duration {

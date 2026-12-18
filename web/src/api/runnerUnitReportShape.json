@@ -541,6 +541,26 @@
           "omitempty": true
         },
         {
+          "name": "tool_evidence_unavailable",
+          "type": "bool",
+          "omitempty": true
+        },
+        {
+          "name": "skill_evidence_unavailable",
+          "type": "bool",
+          "omitempty": true
+        },
+        {
+          "name": "usage_evidence_unavailable",
+          "type": "bool",
+          "omitempty": true
+        },
+        {
+          "name": "turn_evidence_unavailable",
+          "type": "bool",
+          "omitempty": true
+        },
+        {
           "name": "host_lifecycle",
           "type": "ptr:models.HostLifecycle",
           "omitempty": true
@@ -879,6 +899,11 @@
         {
           "name": "provider_host",
           "type": "string",
+          "omitempty": true
+        },
+        {
+          "name": "tokens_unavailable",
+          "type": "bool",
           "omitempty": true
         },
         {

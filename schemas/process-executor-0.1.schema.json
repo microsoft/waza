@@ -1,0 +1,156 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://microsoft.github.io/waza/schemas/process-executor-0.1.schema.json",
+  "title": "Waza Process Executor JSON-RPC 2.0 Protocol (v0.1)",
+  "description": "Newline-delimited JSON-RPC 2.0 message definitions exchanged over stdin/stdout between Waza and an out-of-process agent adapter.",
+  "$defs": {
+    "initializeParams": {
+      "type": "object",
+      "required": ["protocolVersion"],
+      "additionalProperties": false,
+      "properties": {
+        "protocolVersion": { "type": "string", "const": "0.1" },
+        "modelId": { "type": "string" }
+      }
+    },
+    "initializeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocolVersion": { "type": "string" },
+        "name": { "type": "string" },
+        "capabilities": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "executeParams": {
+      "type": "object",
+      "required": ["message"],
+      "additionalProperties": false,
+      "properties": {
+        "message": { "type": "string" },
+        "modelId": { "type": "string" },
+        "reasoningEffort": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "workspaceDir": { "type": "string" },
+        "workDir": { "type": "string" },
+        "skillName": { "type": "string" },
+        "skillPaths": { "type": "array", "items": { "type": "string" } },
+        "agentPaths": { "type": "array", "items": { "type": "string" } },
+        "instructions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "content"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "content": { "type": "string" }
+            }
+          }
+        },
+        "noSkills": { "type": "boolean" },
+        "suppressSkillBody": { "type": "boolean" },
+        "triggerSkillRouting": { "type": "boolean" },
+        "taskName": { "type": "string" },
+        "taskDescription": { "type": "string" },
+        "context": { "type": "object", "additionalProperties": true },
+        "timeoutSeconds": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "executeResult": {
+      "type": "object",
+      "required": ["finalOutput"],
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": { "type": "string" },
+        "finalOutput": { "type": "string" },
+        "modelId": { "type": "string" },
+        "success": { "type": "boolean" },
+        "errorMsg": { "type": "string" },
+        "durationMs": { "type": "integer", "minimum": 0 },
+        "events": { "type": "array", "items": { "$ref": "#/$defs/event" } },
+        "toolCalls": { "type": "array", "items": { "$ref": "#/$defs/toolCall" } },
+        "skillInvocations": { "type": "array", "items": { "$ref": "#/$defs/skillInvocation" } },
+        "workspaceFiles": { "type": "object", "additionalProperties": { "type": "string" } },
+        "workspaceFilesBase64": { "type": "object", "additionalProperties": { "type": "string" } },
+        "usage": { "$ref": "#/$defs/usage" }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user_message",
+            "assistant_message",
+            "assistant_reasoning",
+            "tool_execution_start",
+            "tool_execution_complete",
+            "skill_invoked"
+          ]
+        },
+        "content": { "type": "string" },
+        "toolCallId": { "type": "string" },
+        "toolName": { "type": "string" },
+        "arguments": { "type": "object", "additionalProperties": true },
+        "success": { "type": "boolean" },
+        "result": { "type": "string" },
+        "error": { "type": "string" },
+        "name": { "type": "string" },
+        "path": { "type": "string" },
+        "model": { "type": "string" }
+      }
+    },
+    "toolCall": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "arguments": { "type": "object", "additionalProperties": true },
+        "success": { "type": "boolean" }
+      }
+    },
+    "skillInvocation": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "path": { "type": "string" }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 },
+        "turns": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "userInputParams": {
+      "type": "object",
+      "required": ["question"],
+      "additionalProperties": false,
+      "properties": {
+        "question": { "type": "string" },
+        "choices": { "type": "array", "items": { "type": "string" } },
+        "allowFreeform": { "type": "boolean" },
+        "sessionId": { "type": "string" }
+      }
+    },
+    "userInputResult": {
+      "type": "object",
+      "required": ["answer"],
+      "additionalProperties": false,
+      "properties": {
+        "answer": { "type": "string" },
+        "wasFreeform": { "type": "boolean" }
+      }
+    }
+  }
+}

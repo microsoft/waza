@@ -20,6 +20,9 @@ var RunnerUnitSchemaJSON string
 //go:embed eval.schema.json
 var EvalSchemaJSON string
 
+//go:embed process-executor-0.1.schema.json
+var ProcessExecutorSchemaJSON string
+
 //go:embed task.schema.json
 var TaskSchemaJSON string
 

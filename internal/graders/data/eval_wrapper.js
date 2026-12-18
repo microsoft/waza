@@ -15,12 +15,16 @@ if (data.debug) {
   process.stderr.write(inputData);
 }
 
+const toolEvidenceUnavailable = Boolean(data.tool_evidence_unavailable);
+
 const evalContext = {
   output: data.output,
   outcome: data.outcome,
   transcript: data.transcript,
-  tool_calls: data.tool_calls,
-  tool_events: data.tool_events || [],
+  // null when tool_evidence_unavailable is true so tool_calls.length === 0 cannot vacuously pass.
+  tool_calls: toolEvidenceUnavailable ? null : data.tool_calls,
+  tool_events: toolEvidenceUnavailable ? null : (data.tool_events || []),
+  tool_evidence_unavailable: toolEvidenceUnavailable,
   command_invocations: data.command_invocations || [],
   // null means native user input was not enabled, not that nothing was asked.
   user_input_requests: data.user_input_requests ?? null,

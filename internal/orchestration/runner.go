@@ -59,6 +59,7 @@ type EvalRunner struct {
 	requestFiles     RequestFiles
 	requestInputs    RequestInputs
 	engine           execution.AgentEngine
+	helperEngine     execution.AgentEngine
 	evidenceExecutor graders.Executor
 	verbose          bool
 	controlledOutput func(string)
@@ -326,6 +327,15 @@ func WithPartialOutcomeWriter(write func(*models.EvaluationOutcome) error) Runne
 	}
 }
 
+// WithHelperEngine provides an alternate AgentEngine for Waza-side LLM roles
+// (adaptive responder and independent prompt graders) when the primary actor
+// engine is an external process.
+func WithHelperEngine(engine execution.AgentEngine) RunnerOption {
+	return func(r *EvalRunner) {
+		r.helperEngine = engine
+	}
+}
+
 // NewEvalRunner creates a new test runner. The caller owns the engine and is responsible for initializing and shutting it down as needed.
 func NewEvalRunner(cfg *config.EvalConfig, engine execution.AgentEngine, opts ...RunnerOption) *EvalRunner {
 	r := &EvalRunner{
@@ -336,11 +346,17 @@ func NewEvalRunner(cfg *config.EvalConfig, engine execution.AgentEngine, opts ..
 		failureHandler: failures.NewHandler(),
 		now:            time.Now,
 	}
-	r.newClassifier = func(cfg models.ResponderConfig, defaultModel string) responderClassifier {
-		return responder.NewWithReasoningEffort(r.engine, cfg, defaultModel, r.cfg.Spec().Config.ReasoningEffort)
-	}
 	for _, o := range opts {
 		o(r)
+	}
+	if r.newClassifier == nil {
+		classifierEngine := r.engine
+		if r.helperEngine != nil {
+			classifierEngine = r.helperEngine
+		}
+		r.newClassifier = func(cfg models.ResponderConfig, defaultModel string) responderClassifier {
+			return responder.NewWithReasoningEffort(classifierEngine, cfg, defaultModel, r.cfg.Spec().Config.ReasoningEffort)
+		}
 	}
 	return r
 }
@@ -1465,7 +1481,7 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 }
 
 func (r *EvalRunner) taskCacheEligible(spec *models.EvalSpec, tc *models.TestCase) bool {
-	return r.cache != nil && !spec.Config.WorkspaceCapturePrecheck && spec.Scenario == "" &&
+	return r.cache != nil && spec.Config.EngineType != "process" && !spec.Config.WorkspaceCapturePrecheck && spec.Scenario == "" &&
 		!cache.HasNonDeterministicGraders(spec) && !cache.HasNonDeterministicTaskGraders(tc) &&
 		!taskRequiresFreshEvidenceOrModel(spec, tc) &&
 		r.taskAgentModelsCacheSafe(spec, tc)
@@ -1698,6 +1714,11 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			if run.ToolEvents == nil {
 				run.ToolEvents = buildToolEvents(copilotevents.ToSDK(resp.Events))
 			}
+			run.ToolEvidenceUnavailable = resp.ToolEvidenceUnavailable
+			run.SkillEvidenceUnavailable = resp.SkillEvidenceUnavailable
+			run.UsageEvidenceUnavailable = resp.UsageEvidenceUnavailable
+			run.TurnEvidenceUnavailable = resp.TurnEvidenceUnavailable
+			r.preserveResponseSessionDigest(&run, resp)
 			if run.HostLifecycle == nil {
 				run.HostLifecycle = buildHostLifecycle(copilotevents.ToSDK(resp.Events))
 			}
@@ -1959,15 +1980,17 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			Run: &models.RunResult{RunNumber: runNum, Attempts: attempt}})
 		mode := "unknown"
 		switch r.engine.(type) {
-		case *execution.CopilotEngine:
+		case *execution.CopilotEngine, *execution.ProcessEngine:
 			mode = "live"
 		case *execution.MockEngine:
 			mode = "mock"
 		}
 		frozenJudgeEvidence = judgeevidence.Capture(judgeevidence.CaptureInput{
 			Origin: origin, Task: req.Message, Output: resp.FinalOutput,
-			OutputPresent: checkpointDiagnostics.actorOutputPresent && originErr == nil,
-			Events:        sdkEvents, Files: resp.JudgeFiles, Selection: selection, ExecutionMode: mode,
+			OutputPresent:           checkpointDiagnostics.actorOutputPresent && originErr == nil,
+			Events:                  sdkEvents,
+			ToolEvidenceUnavailable: resp.ToolEvidenceUnavailable,
+			Files:                   resp.JudgeFiles, Selection: selection, ExecutionMode: mode,
 		})
 		vCtx.OutputPresent = checkpointDiagnostics.actorOutputPresent && originErr == nil
 		vCtx.JudgeEvidence, vCtx.JudgeOrigin = frozenJudgeEvidence, origin
@@ -2065,23 +2088,27 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	transcript := transcript.BuildFromSessionEvents(sdkEvents)
 
 	run := models.RunResult{
-		RunNumber:          runNum,
-		Prompt:             req.Message,
-		Status:             status,
-		DurationMs:         resp.DurationMs,
-		Validations:        gradersResults,
-		SessionDigest:      r.buildSessionDigest(resp),
-		GraderSessions:     resp.GraderSessions,
-		Transcript:         transcript,
-		FinalOutput:        resp.FinalOutput,
-		ErrorMsg:           resp.ErrorMsg,
-		SkillInvocations:   buildSkillInvocations(resp.SkillInvocations),
-		WorkspaceDir:       resp.WorkspaceDir,
-		Responder:          responderInfo,
-		Checkpoints:        checkpointOutcomes,
-		ToolEvents:         buildToolEvents(sdkEvents),
-		HostLifecycle:      buildHostLifecycle(sdkEvents),
-		CommandInvocations: commandInvocations,
+		RunNumber:                runNum,
+		Prompt:                   req.Message,
+		Status:                   status,
+		DurationMs:               resp.DurationMs,
+		Validations:              gradersResults,
+		SessionDigest:            r.buildSessionDigest(resp),
+		GraderSessions:           resp.GraderSessions,
+		Transcript:               transcript,
+		FinalOutput:              resp.FinalOutput,
+		ErrorMsg:                 resp.ErrorMsg,
+		SkillInvocations:         buildSkillInvocations(resp.SkillInvocations),
+		WorkspaceDir:             resp.WorkspaceDir,
+		Responder:                responderInfo,
+		Checkpoints:              checkpointOutcomes,
+		ToolEvents:               buildToolEvents(sdkEvents),
+		ToolEvidenceUnavailable:  resp.ToolEvidenceUnavailable,
+		SkillEvidenceUnavailable: resp.SkillEvidenceUnavailable,
+		UsageEvidenceUnavailable: resp.UsageEvidenceUnavailable,
+		TurnEvidenceUnavailable:  resp.TurnEvidenceUnavailable,
+		HostLifecycle:            buildHostLifecycle(sdkEvents),
+		CommandInvocations:       commandInvocations,
 	}
 	err = retainExecutionCause(resp, status, err)
 	return returnWithArtifacts(run, err)
@@ -2284,7 +2311,7 @@ func (r *EvalRunner) captureSnapshot(tc *models.TestCase, req *execution.Executi
 	switch r.engine.(type) {
 	case *execution.MockEngine:
 		in.ExecutionMode = "mock"
-	case *execution.CopilotEngine:
+	case *execution.CopilotEngine, *execution.ProcessEngine:
 		in.ExecutionMode = "live"
 	default:
 		in.ExecutionMode = "unknown"
@@ -2589,7 +2616,11 @@ func effectiveCommandMocks(tc *models.TestCase, spec *models.EvalSpec) []models.
 func (r *EvalRunner) newAttemptUserInput(tc *models.TestCase) (*execution.UserInputScript, responderClassifier, error) {
 	var classifier responderClassifier
 	if cfg := tc.Stimulus.Responder; cfg != nil {
-		classifier = &serializedClassifier{sem: make(chan struct{}, 1), inner: r.newClassifier(*cfg, r.cfg.Spec().Config.ModelID)}
+		defaultModel := r.cfg.Spec().Config.ModelID
+		if r.helperEngine != nil && r.cfg.Spec().Config.JudgeModel != "" {
+			defaultModel = r.cfg.Spec().Config.JudgeModel
+		}
+		classifier = &serializedClassifier{sem: make(chan struct{}, 1), inner: r.newClassifier(*cfg, defaultModel)}
 	}
 	if !r.cfg.Spec().Config.NativeUserInput {
 		return nil, classifier, nil
@@ -2992,6 +3023,9 @@ func (r *EvalRunner) sendResponderReply(ctx context.Context, tc *models.TestCase
 // Capture-failed partial responses still carry observations and must invalidate
 // prior workspace evidence even when execution also returned a Go error.
 func mergeLaterTurnResponse(resp, turn *execution.ExecutionResponse, executionErr error) bool {
+	if turn != nil {
+		mergeTurnEvidenceAvailability(resp, turn)
+	}
 	if executionErr != nil {
 		resp.ExecutionCause = errors.Join(resp.ExecutionCause, executionErr)
 	}
@@ -3033,10 +3067,18 @@ func captureHasExecutionFailure(resp *execution.ExecutionResponse, executionErr 
 	return resp.ErrorMsg != "" && resp.ErrorMsg != resp.WorkspaceCaptureError
 }
 
+func mergeTurnEvidenceAvailability(resp, turn *execution.ExecutionResponse) {
+	resp.ToolEvidenceUnavailable = resp.ToolEvidenceUnavailable || turn.ToolEvidenceUnavailable
+	resp.SkillEvidenceUnavailable = resp.SkillEvidenceUnavailable || turn.SkillEvidenceUnavailable
+	resp.UsageEvidenceUnavailable = resp.UsageEvidenceUnavailable || turn.UsageEvidenceUnavailable
+	resp.TurnEvidenceUnavailable = resp.TurnEvidenceUnavailable || turn.TurnEvidenceUnavailable
+}
+
 func mergeCompletedTurnResponse(resp, turn *execution.ExecutionResponse) {
 	resp.Events = append(resp.Events, turn.Events...)
 	resp.ToolCalls = append(resp.ToolCalls, turn.ToolCalls...)
 	resp.SkillInvocations = append(resp.SkillInvocations, turn.SkillInvocations...)
+	mergeTurnEvidenceAvailability(resp, turn)
 	resp.DurationMs += turn.DurationMs
 	resp.FinalOutput = turn.FinalOutput
 	execution.MergeResponseUsage(resp, turn)
@@ -3342,25 +3384,37 @@ func (r *EvalRunner) buildGraderContext(tc *models.TestCase, resp *execution.Exe
 
 	sessionDigest := r.buildSessionDigest(resp)
 
+	graderExecutor := r.engine
+	judgeFallback := r.cfg.Spec().Config.ModelID
+	if r.helperEngine != nil {
+		graderExecutor = r.helperEngine
+		if r.cfg.Spec().Config.JudgeModel != "" {
+			judgeFallback = r.cfg.Spec().Config.JudgeModel
+		}
+	}
+
 	return &graders.Context{
-		TestCase:           tc,
-		Transcript:         transcriptEntries,
-		Output:             resp.FinalOutput,
-		OutputPresent:      candidateOutputPresent(resp, nil),
-		Outcome:            make(map[string]any),
-		DurationMS:         resp.DurationMs,
-		Metadata:           make(map[string]any),
-		WorkspaceDir:       resp.WorkspaceDir,
-		WorkspaceFiles:     resp.WorkspaceFiles,
-		SkillInvocations:   resp.SkillInvocations,
-		SessionID:          resp.SessionID,
-		Session:            &sessionDigest,
-		ToolEvents:         buildToolEvents(sdkEvents),
-		HostLifecycle:      buildHostLifecycle(sdkEvents),
-		CommandInvocations: resp.CommandInvocations,
-		UserInputRequests:  resp.UserInputRequests,
-		Executor:           r.engine,
-		JudgeModelFallback: r.cfg.Spec().Config.ModelID,
+		TestCase:                 tc,
+		Transcript:               transcriptEntries,
+		Output:                   resp.FinalOutput,
+		OutputPresent:            candidateOutputPresent(resp, nil),
+		Outcome:                  make(map[string]any),
+		DurationMS:               resp.DurationMs,
+		Metadata:                 make(map[string]any),
+		WorkspaceDir:             resp.WorkspaceDir,
+		WorkspaceFiles:           resp.WorkspaceFiles,
+		SkillInvocations:         resp.SkillInvocations,
+		SessionID:                resp.SessionID,
+		Session:                  &sessionDigest,
+		ToolEvents:               buildToolEvents(sdkEvents),
+		ToolEvidenceUnavailable:  resp.ToolEvidenceUnavailable,
+		SkillEvidenceUnavailable: resp.SkillEvidenceUnavailable,
+		UsageEvidenceUnavailable: resp.UsageEvidenceUnavailable,
+		HostLifecycle:            buildHostLifecycle(sdkEvents),
+		CommandInvocations:       resp.CommandInvocations,
+		UserInputRequests:        resp.UserInputRequests,
+		Executor:                 graderExecutor,
+		JudgeModelFallback:       judgeFallback,
 		RecordUsage: func(digest models.SessionDigest) {
 			resp.GraderSessions = append(resp.GraderSessions, digest)
 			if digest.SessionID != "" && digest.SessionID == resp.SessionID {
@@ -3441,6 +3495,15 @@ func markToolPolicyViolation(resp *execution.ExecutionResponse) {
 	resp.Success = false
 	if resp.ErrorMsg == "" {
 		resp.ErrorMsg = execution.ToolPolicyViolationMessage(len(resp.ToolPolicyDenials))
+	}
+}
+
+func (r *EvalRunner) preserveResponseSessionDigest(run *models.RunResult, resp *execution.ExecutionResponse) {
+	if run.SessionDigest.SessionID == "" && run.SessionDigest.Usage == nil && (resp.SessionID != "" || resp.Usage != nil) {
+		run.SessionDigest = r.buildSessionDigest(resp)
+	}
+	if run.Usage == nil && resp.Usage != nil {
+		run.Usage = resp.Usage
 	}
 }
 

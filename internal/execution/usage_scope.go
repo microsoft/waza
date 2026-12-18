@@ -50,12 +50,8 @@ func ExecuteRecorded(ctx context.Context, executor usageExecutor, req *Execution
 	if resp != nil {
 		id = resp.SessionID
 	}
-	var usage *models.UsageStats
-	cumulative := false
-	if resp != nil {
-		usage = cloneUsage(resp.Usage)
-		cumulative = resp.UsageIsCumulative
-	}
+	usage := recordedResponseUsage(resp)
+	cumulative := resp != nil && resp.UsageIsCumulative
 	if id == "" {
 		scope.sessions = append(scope.sessions, models.EvaluationSessionUsage{Usage: usage, Cumulative: cumulative})
 		return resp, err
@@ -149,8 +145,9 @@ func (a *UsageAccumulator) Add(resp *ExecutionResponse) {
 		a.named = make(map[string]*models.UsageStats)
 		a.revisions = make(map[string]uint64)
 	}
+	usage := recordedResponseUsage(resp)
 	if resp.SessionID == "" {
-		a.anonymous = append(a.anonymous, cloneUsage(resp.Usage))
+		a.anonymous = append(a.anonymous, usage)
 		return
 	}
 	previous, exists := a.named[resp.SessionID]
@@ -158,9 +155,9 @@ func (a *UsageAccumulator) Add(resp *ExecutionResponse) {
 		return
 	}
 	if resp.UsageIsCumulative || !exists {
-		a.named[resp.SessionID] = latestUsage(previous, resp.Usage)
+		a.named[resp.SessionID] = latestUsage(previous, usage)
 	} else {
-		a.named[resp.SessionID] = models.AggregateUsageStats([]*models.UsageStats{previous, resp.Usage})
+		a.named[resp.SessionID] = models.AggregateUsageStats([]*models.UsageStats{previous, usage})
 	}
 	a.revisions[resp.SessionID] = resp.UsageRevision
 }
@@ -171,6 +168,22 @@ func (a *UsageAccumulator) Usage() *models.UsageStats {
 		stats = append(stats, usage)
 	}
 	return models.AggregateUsageStats(stats)
+}
+
+func recordedResponseUsage(resp *ExecutionResponse) *models.UsageStats {
+	if resp == nil {
+		return nil
+	}
+	usage := cloneUsage(resp.Usage)
+	if resp.UsageEvidenceUnavailable {
+		if usage == nil {
+			usage = &models.UsageStats{}
+		}
+		usage.TokensUnavailable = true
+		usage.InputTokens = 0
+		usage.OutputTokens = 0
+	}
+	return usage
 }
 
 func MergeResponseUsage(resp, follow *ExecutionResponse) {

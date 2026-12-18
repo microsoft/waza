@@ -709,7 +709,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runCommandForSpec",
-      "complexity": 44
+      "complexity": 42
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -719,7 +719,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runSingleModelWithPartialPath",
-      "complexity": 88
+      "complexity": 86
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -2734,7 +2734,7 @@
     {
       "file": "internal/models/spec.go",
       "function": "(*EvalSpec).Validate",
-      "complexity": 31
+      "complexity": 28
     },
     {
       "file": "internal/models/spec.go",
@@ -3054,7 +3054,7 @@
     {
       "file": "internal/optimizer/evaluator.go",
       "function": "(*HarnessEvaluator).run",
-      "complexity": 21
+      "complexity": 17
     },
     {
       "file": "internal/optimizer/loop.go",
@@ -3939,7 +3939,7 @@
     {
       "file": "internal/trigger/runner.go",
       "function": "(*Runner).RunDetailed",
-      "complexity": 25
+      "complexity": 23
     },
     {
       "file": "internal/usagetelemetry/policy.go",

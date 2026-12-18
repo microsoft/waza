@@ -70,7 +70,7 @@ func validateWorkspaceCaptureConfiguration(config Config) error {
 	if config.WorkspaceCapture == "none" {
 		return fmt.Errorf("workspace_capture_precheck cannot be used with workspace_capture none")
 	}
-	if config.EngineType != "copilot-sdk" {
+	if !CapabilitiesForExecutor(config.EngineType).WorkspaceCapturePrecheck {
 		return fmt.Errorf("workspace_capture_precheck requires executor copilot-sdk")
 	}
 	return nil

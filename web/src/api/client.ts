@@ -5,10 +5,12 @@ export interface SummaryResponse {
   totalTasks: number;
   passRate: number;
   avgTokens: number;
+  avgTokensUnavailable?: boolean;
   avgPremiumRequests: number;
   /** Mean final AI-credit total across runs that reported one; omitted when none did. */
   avgAICredits?: number;
   avgCost: number;
+  avgCostUnavailable?: boolean;
   avgDuration: number;
   costSource?: CostSource;
 }
@@ -22,12 +24,14 @@ export interface RunSummary {
   passCount: number;
   taskCount: number;
   tokens: number;
+  tokensUnavailable?: boolean;
   premiumRequests: number;
   /** Final AI-credit total reported by the Copilot SDK; omitted for legacy runs. */
   aiCredits?: number;
   /** Per-model usage breakdown, sorted by model ID. */
   modelUsage?: ModelUsage[];
   cost: number;
+  costUnavailable?: boolean;
   costSource?: CostSource;
   duration: number;
   timestamp: string;
@@ -87,6 +91,9 @@ export interface SessionDigest {
   toolPolicyDenials?: { tool: string; kind: string; reason: string }[];
   totalTurns: number;
   toolCallCount: number;
+  toolEvidenceUnavailable?: boolean;
+  usageEvidenceUnavailable?: boolean;
+  turnEvidenceUnavailable?: boolean;
   tokensIn: number;
   tokensOut: number;
   tokensTotal: number;
