@@ -22,21 +22,82 @@ test('captures immutable test-merge and queue diffs without checking out the rev
     return o('rev-parse', 'HEAD');
   };
   const base = commit('base.txt', 'base\n');
+  git('switch', '-c', 'feature');
   const text = 'new feature'.repeat(7 * 1024);
   const head = commit('feature.txt', `${text}\n`), feature = o('rev-parse', 'HEAD^{tree}');
-  const target = o('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', 'commit-tree', feature, '-p', base, '-p', head, '-m', 'merge');
+  const merge = (tree, ...parents) => o('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+    'commit-tree', tree, ...parents.flatMap(parent => ['-p', parent]), '-m', 'merge');
+  const target = merge(feature, base, head);
+  git('switch', 'main');
+  const advanced = commit('main.txt', 'advanced main\n');
+  const main = commit('later.txt', 'later main\n');
+  const regenerated = merge(o('merge-tree', '--write-tree', advanced, head), advanced, head);
   const repository = 'microsoft/waza';
   const live = { number: 42, state: 'open', draft: false, mergeable: true, head: { sha: head }, base: { ref: 'main', sha: base, repo: { full_name: repository } }, merge_commit_sha: target };
   const event = { number: 42, action: 'ready_for_review', pull_request: live };
   const env = { GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: '12', GITHUB_RUN_ATTEMPT: '3' };
   const source = await sourceFromEvent(event, env, () => live);
   const attestation = { id: 11, user: operator, body: `waza-review-author-v1 ${head} human` };
-  const attested = url => url === 'graphql' ? get() : url.includes('/comments') ? [[attestation]] :
-    url.includes('/pulls/') ? live : { user: operator, permission: 'write' };
+  const ref = { ref: 'refs/heads/main', object: { type: 'commit', sha: main } };
+  const comparison = mergeBase => ({ status: 'behind', base_commit: { sha: main }, merge_base_commit: { sha: mergeBase } });
+  const mainRefRoute = 'repos/microsoft/waza/git/ref/heads/main';
+  const compareRoute = parent => `repos/microsoft/waza/compare/${main}...${parent}?per_page=1`;
+  const attested = url => {
+    if (url === 'graphql') return get();
+    if (url === mainRefRoute) return ref;
+    if (url === compareRoute(base)) return comparison(base);
+    if (url === compareRoute(advanced)) return comparison(advanced);
+    if (url.includes('/comments')) return [[attestation]];
+    if (url.includes('/pulls/')) return live;
+    assert.equal(url, 'repos/microsoft/waza/collaborators/operator/permission');
+    return { user: operator, permission: 'write' };
+  };
   const fetches = [], fetching = (...args) => args[0] === 'fetch' ? fetches.push(args) : git(...args);
   const input = await reviewInput(event, env, attested, fetching);
   assert.deepEqual([input.source, input.authors, fetches.length], [source, [{ pr: 42, head, model: 'human', attestation: 11 }], 1]);
   assert.ok(input.diff.includes(`+${text}\n`));
+  const capturePull = (update = {}, routes = {}) => reviewInput(event, env, url =>
+    Object.hasOwn(routes, url) ? routes[url] : url.includes('/pulls/') ? { ...live, ...update } : attested(url), fetching, () => {});
+  await t.test('records the actual merge base and excludes main-only changes when the PR API base lags', async () => {
+    const result = await capturePull({ merge_commit_sha: regenerated });
+    assert.notEqual(advanced, live.base.sha);
+    assert.deepEqual(result.source, { ...source, base: advanced, target: regenerated });
+    assert.equal(fetches.at(-1).at(-1), regenerated);
+    assert.equal(result.diff, input.diff);
+  });
+  await t.test('accepts a merge whose first parent is the exact main tip', async () => {
+    const tip = merge(o('merge-tree', '--write-tree', main, head), main, head);
+    const result = await capturePull({ merge_commit_sha: tip }, {
+      [compareRoute(main)]: { status: 'identical', base_commit: { sha: main }, merge_base_commit: { sha: main } },
+    });
+    assert.equal(result.source.base, main);
+    assert.equal(result.diff, input.diff);
+  });
+  await t.test('rejects a non-head second parent and non-two-parent commits', async () => {
+    for (const parents of [[advanced, base], [advanced], [advanced, head, base]]) {
+      await assert.rejects(capturePull({ merge_commit_sha: merge(feature, ...parents) }), /Test-merge parents/);
+    }
+  });
+  await t.test('rejects a first parent off main and malformed ancestry evidence', async () => {
+    const offMain = merge(feature, base), offMainTarget = merge(feature, offMain, head);
+    await assert.rejects(capturePull({ merge_commit_sha: offMainTarget }, {
+      [compareRoute(offMain)]: { ...comparison(base), status: 'diverged' },
+    }), /base is not on main/);
+    for (const compare of [{ ...comparison(advanced), status: 'ahead' },
+      { ...comparison(advanced), base_commit: { sha: base } }, { ...comparison(advanced), merge_base_commit: { sha: base } }]) {
+      await assert.rejects(capturePull({ merge_commit_sha: regenerated }, {
+        [compareRoute(advanced)]: compare,
+      }), /base is not on main/);
+    }
+    for (const invalidRef of [{ ...ref, ref: 'refs/tags/main' }, { ...ref, object: { ...ref.object, type: 'tag' } },
+      { ...ref, object: { ...ref.object, sha: `${main}\n` } }]) {
+      await assert.rejects(capturePull({}, { [mainRefRoute]: invalidRef }), /Invalid main ref/);
+    }
+  });
+  await assert.rejects(capturePull({ merge_commit_sha: null }), /still pending/);
+  await assert.rejects(capturePull({ base: { ...live.base, ref: 'other' } }), /no longer matches/);
+  await assert.rejects(capturePull({ base: { ...live.base, repo: { full_name: 'other/waza' } } }), /no longer matches/);
+  await assert.rejects(capturePull({ base: { ...live.base, sha: advanced } }), /no longer matches/);
   let commentReads = 0;
   const racing = url => url.includes('/comments') && commentReads++ ? [[attestation, { ...attestation, id: 12 }]] : attested(url);
   await assert.rejects(reviewInput(event, env, racing, fetching), /conflicting/);
