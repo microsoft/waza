@@ -18,47 +18,40 @@ async function sourceFromEvent(event, env, get = api, wait = delay, admit = asyn
   const dispatch = env.GITHUB_EVENT_NAME === 'workflow_dispatch';
   const comment = env.GITHUB_EVENT_NAME === 'issue_comment';
   const source = {
-    event: env.GITHUB_EVENT_NAME === 'merge_group' ? 'merge_group' : 'pull_request',
+    event: 'pull_request',
     repository: env.GITHUB_REPOSITORY, target: env.GITHUB_SHA,
     run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT,
   };
-  if (source.event === 'pull_request') {
-    const pr = dispatch ? Number(event.inputs?.pr) : comment ? event.issue?.number : event.number;
-    const original = event.pull_request, assertedHead = attestationPattern.exec(event.comment?.body)?.[1];
-    const retarget = event?.action === 'edited' && typeof event.changes?.base?.ref?.from === 'string';
-    if (env.GITHUB_REF !== 'refs/heads/main' || !Number.isSafeInteger(pr) || pr <= 0 ||
-      (dispatch ? !await writer(event.sender, get) : comment ? event.action !== 'created' || !event.issue?.pull_request ||
-        !assertedHead || !Number.isSafeInteger(event.comment.id) || event.comment.id <= 0 ||
-        !await writer(event.comment.user, get) : env.GITHUB_EVENT_NAME !== 'pull_request_target' ||
-        (!readyEvents.has(event.action) && !retarget) || original?.number !== pr)) throw new Error('Invalid review trigger');
-    let admitted;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const live = await get(`${repo}/pulls/${pr}`);
-      if (live.number !== pr || live.state !== 'open' || live.draft !== false ||
-        live.base?.ref !== 'main' || live.base.repo?.full_name !== source.repository ||
-        (dispatch && live.head?.sha !== event.inputs?.head) ||
-        (comment && live.head?.sha !== assertedHead) || (admitted && live.head?.sha !== admitted) ||
-        (!dispatch && !comment && (live.base.sha !== original.base?.sha || live.head?.sha !== original.head?.sha))) {
-        throw new Error('PR no longer matches the review event');
-      }
-      // Admission precedes test-merge readiness, so an unadmitted PR never fails on conflicts or a slow merge.
-      if (!admitted) {
-        admitted = live.head?.sha;
-        if (!await admit({ pr, head: admitted })) return null;
-      }
-      if (live.mergeable === false) throw new Error('PR has merge conflicts');
-      if (live.mergeable === true && live.merge_commit_sha) {
-        Object.assign(source, { pr, head: live.head?.sha, base: live.base.sha, target: live.merge_commit_sha });
-        break;
-      }
-      if (attempt === 4) throw new Error('GitHub test merge is still pending');
-      await wait(2_000);
+  const pr = dispatch ? Number(event.inputs?.pr) : comment ? event.issue?.number : event.number;
+  const original = event.pull_request, assertedHead = attestationPattern.exec(event.comment?.body)?.[1];
+  const retarget = event?.action === 'edited' && typeof event.changes?.base?.ref?.from === 'string';
+  if (env.GITHUB_REF !== 'refs/heads/main' || !Number.isSafeInteger(pr) || pr <= 0 ||
+    (dispatch ? !await writer(event.sender, get) : comment ? event.action !== 'created' || !event.issue?.pull_request ||
+      !assertedHead || !Number.isSafeInteger(event.comment.id) || event.comment.id <= 0 ||
+      !await writer(event.comment.user, get) : env.GITHUB_EVENT_NAME !== 'pull_request_target' ||
+      (!readyEvents.has(event.action) && !retarget) || original?.number !== pr)) throw new Error('Invalid review trigger');
+  let admitted;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const live = await get(`${repo}/pulls/${pr}`);
+    if (live.number !== pr || live.state !== 'open' || live.draft !== false ||
+      live.base?.ref !== 'main' || live.base.repo?.full_name !== source.repository ||
+      (dispatch && live.head?.sha !== event.inputs?.head) ||
+      (comment && live.head?.sha !== assertedHead) || (admitted && live.head?.sha !== admitted) ||
+      (!dispatch && !comment && (live.base.sha !== original.base?.sha || live.head?.sha !== original.head?.sha))) {
+      throw new Error('PR no longer matches the review event');
     }
-  } else {
-    const group = event?.merge_group;
-    if (event?.action !== 'checks_requested' || group?.head_sha !== source.target || group?.base_ref !== 'refs/heads/main' ||
-      typeof group.head_ref !== 'string' || group.head_ref !== env.GITHUB_REF) throw new Error('Invalid merge group trigger');
-    source.base = group.base_sha;
+    // Admission precedes test-merge readiness, so an unadmitted PR never fails on conflicts or a slow merge.
+    if (!admitted) {
+      admitted = live.head?.sha;
+      if (!await admit({ pr, head: admitted })) return null;
+    }
+    if (live.mergeable === false) throw new Error('PR has merge conflicts');
+    if (live.mergeable === true && live.merge_commit_sha) {
+      Object.assign(source, { pr, head: live.head?.sha, base: live.base.sha, target: live.merge_commit_sha });
+      break;
+    }
+    if (attempt === 4) throw new Error('GitHub test merge is still pending');
+    await wait(2_000);
   }
   validateSource(source);
   return source;
@@ -87,9 +80,7 @@ async function bindTestMergeBase(source, git, get) {
 }
 function captureSnapshot(source, git) {
   validateSource(source);
-  if (source.event === 'pull_request') {
-    if (testMergeBase(source, git) !== source.base) throw new Error('Test-merge parents do not match the pull request');
-  } else git('merge-base', '--is-ancestor', source.base, source.target);
+  if (testMergeBase(source, git) !== source.base) throw new Error('Test-merge parents do not match the pull request');
   const range = [source.base, source.target, '--'];
   const changes = git(...diffOptions, '--numstat', '-z', ...range);
   const patch = git(...diffOptions, '--no-color', ...range);
@@ -100,19 +91,6 @@ function captureSnapshot(source, git) {
   if (/^[-+ ](?:version https:\/\/git-lfs\.github\.com\/spec\/v1|oid sha256:[0-9a-f]{64})\r?$/m.test(text))
     throw new Error('LFS object changes cannot be reviewed as text');
   return text;
-}
-const queueQuery = '{repository(owner:"microsoft",name:"waza"){mergeQueue(branch:"main"){entries(first:100){pageInfo{hasNextPage} nodes{headCommit{oid} baseCommit{oid} pullRequest{number headRefOid}}}}}}';
-async function reviewedPulls(source, git, get = api) {
-  if (source.event === 'pull_request') return [{ pr: source.pr, head: source.head }];
-  const commits = git('rev-list', '--first-parent', '--reverse', `${source.base}..${source.target}`).toString().trim().split('\n');
-  const entries = (await get('graphql', '-f', `query=${queueQuery}`)).data?.repository?.mergeQueue?.entries;
-  if (entries?.pageInfo?.hasNextPage !== false) throw new Error('Incomplete queue entries');
-  return commits.map((sha, index) => {
-    const matches = entries.nodes.filter(entry => entry.headCommit?.oid === sha &&
-      entry.baseCommit?.oid === (commits[index - 1] ?? source.base));
-    if (matches.length !== 1) throw new Error('Queue membership is not bound to the reviewed commits');
-    return { pr: matches[0].pullRequest.number, head: matches[0].pullRequest.headRefOid };
-  });
 }
 async function authorProof({ pr, head, commentId }, get = api) {
   if (!Number.isSafeInteger(pr) || pr <= 0 || !/^[a-f0-9]{40}$/.test(head)) throw new Error('Invalid author subject');
@@ -149,14 +127,12 @@ async function reviewInput(event, env, get, git, wait = delay) {
     return !awaiting;
   });
   if (!source) return { awaiting };
-  git('fetch', '--no-tags', source.event === 'pull_request' ? '--depth=2' : '--depth=101', 'origin', source.target);
-  if (source.event === 'pull_request') source = await bindTestMergeBase(source, git, get);
-  const pulls = await reviewedPulls(source, git, get);
+  git('fetch', '--no-tags', '--depth=2', 'origin', source.target);
+  source = await bindTestMergeBase(source, git, get);
   // Proving again once the test merge is ready catches attestations that changed while it was polled.
-  const authors = await Promise.all(pulls.map(prove));
-  const missing = pulls.find((_, index) => !authors[index]);
-  if (missing) throw new Error(`PR ${missing.pr} needs one authorized author attestation for its head`);
-  return { source, authors, diff: captureSnapshot(source, git) };
+  const author = await prove({ pr: source.pr, head: source.head });
+  if (!author) throw new Error(`PR ${source.pr} needs one authorized author attestation for its head`);
+  return { source, authors: [author], diff: captureSnapshot(source, git) };
 }
 async function main(env = process.env, get = api, git = localGit(process.cwd()), wait = delay) {
   const input = await reviewInput(JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')), env, get, git, wait);
@@ -168,4 +144,4 @@ async function main(env = process.env, get = api, git = localGit(process.cwd()),
   } else process.stdout.write(`${JSON.stringify(input)}\n`);
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { api, authorProof, captureSnapshot, localGit, main, reviewedPulls, reviewInput, sourceFromEvent, writer };
+module.exports = { api, authorProof, captureSnapshot, localGit, main, reviewInput, sourceFromEvent, writer };

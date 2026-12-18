@@ -894,16 +894,8 @@ Comment-triggered recording is off unless the repository variable
 only the preflight and no approval is requested. `WAZA_PLANNING_WRITES` does
 not turn it on, and manual dispatch behaves as before.
 
-**Waza Decision Brief Review** gives advisory feedback on a brief. It runs
-when `agent:needs-decision` is added to an issue, or by dispatch with an issue
-number; it has no schedule. Labels added by the Actions token do not start
-other workflows, so briefs the planner labels need a manual dispatch. The
-agent proposes an assessment and up to five findings, and a separate job
-validates them against the current brief revision before posting. That job
-keeps a single replaceable comment per issue and rejects findings that
-contain `/decide` or a decision record. It cannot record a decision, change
-labels or dispatch the planner. It writes only when the repository variable
-`WAZA_DECISION_REVIEW_WRITES` is exactly `true`.
+The Project's daily **Waza decision review** automation gives advisory
+feedback on decision briefs. It is separate from the decision recorder.
 
 ### Cutover gates
 
@@ -933,7 +925,7 @@ Keep `WAZA_PLANNING_WRITES` unset until every gate is closed:
 - **Ownership:** Release Delivery and Decision Review remain enabled.
 
 Compile changes to the Markdown sources with
-`gh aw compile waza-triage waza-planner waza-decision-review --strict` using
+`gh aw compile waza-triage waza-planner --strict` using
 gh-aw v1.4.8, and keep the generated locks with their sources.
 
 ### Machine watchdog and CI coach
@@ -993,6 +985,15 @@ flake workflow is added.
 Compile these sources with
 `gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`
 using gh-aw v1.4.8, and keep both new generated locks with their sources.
+
+### Living standup
+
+[Waza Living Standup](../.github/workflows/waza-standup.md) runs at 15:00
+America/New_York daily. Verify one hosted preview before setting
+`WAZA_STANDUP_WRITES=true` to publish the dedicated bot comment on #963. The
+workflow never edits the issue body. Retire the app writer after the first
+verified write; unset the variable to stop writes.
+Compile with `gh aw compile waza-standup --strict` using v1.4.8.
 
 ## PR completeness gate
 

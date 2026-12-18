@@ -44,8 +44,8 @@ SDK fakes rather than copying them into a second suite. It includes all CLI
 subpackages, every grader and the ownership areas below. Do not substitute
 only the new `Compatibility` selector for the release gate.
 
-Ordinary Linux, Windows, and preview validation run the broad Go suite with
-`-count=1` under the rejecting runtime policy. Linux and preview also execute
+Full Linux and Windows validation run the broad Go suite with
+`-count=1` under the rejecting runtime policy. The Linux build job also executes
 `make test-compat-inventory`, which checks the corpus prerequisites and prints
 the exact package inventory subsumed by that broad run; it does not execute the
 same packages a second time.
