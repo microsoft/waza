@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.8] - 2026-12-18
+
+**Waza v0.42.8 patch release.** The v0.42.7 standalone CLI was published, but
+its azd extension was not: passing the entire changelog as one command-line
+argument exceeded the platform limit. This entry covers changes merged to
+`main` since the v0.42.7 tag (`7f555243d3907d40d6c8500f295b98461ff250c9`)
+through `986b5f3b48b0801e0ea99e2fe0b4a2b9311ee7c5`, plus this release-metadata
+commit. Release tracking is [#1437](https://github.com/microsoft/waza/issues/1437).
+
+### Added
+
+- Choose where Waza creates private task workspaces for `waza run` (including
+  trigger suites), `waza adversarial`, and `waza optimize run` with
+  `--workspace-root` or `WAZA_WORKSPACE_ROOT`. This supports agents that cannot
+  write under the OS temp directory. Thanks to
+  [Sander Saares (@sandersaares)](https://github.com/sandersaares)
+  ([#1278](https://github.com/microsoft/waza/pull/1278)).
+
+### Fixed
+
+- The azd extension publisher now sends only this version's changelog notes
+  and rejects missing, duplicate, empty, or oversized sections before building
+  or tagging the extension ([#1439](https://github.com/microsoft/waza/pull/1439)).
+- Independent-review capture now uses the test merge's actual parents to
+  verify the PR head and a base on `main`, so stale PR API base metadata
+  no longer rejects a valid snapshot
+  ([#1434](https://github.com/microsoft/waza/pull/1434)).
+
 ## [0.42.7] - 2026-12-18
 
 **Waza v0.42.7 patch release.** This is the first release with the azd
@@ -1866,7 +1894,8 @@ pip install waza
 - YAML escaping for regex patterns with backslashes
 - Progress bar now shows 100% on completion
 
-[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.7...HEAD
+[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.8...HEAD
+[0.42.8]: https://github.com/microsoft/waza/compare/v0.42.7...v0.42.8
 [0.42.7]: https://github.com/microsoft/waza/compare/v0.42.6...v0.42.7
 [0.42.6]: https://github.com/microsoft/waza/compare/v0.42.5...v0.42.6
 [0.42.5]: https://github.com/microsoft/waza/compare/v0.42.4...v0.42.5

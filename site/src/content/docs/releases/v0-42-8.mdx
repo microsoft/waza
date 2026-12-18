@@ -1,0 +1,38 @@
+---
+title: "Waza v0.42.8: bounded azd extension release notes"
+description: Release notes for the v0.42.8 patch release.
+---
+
+**Patch release, December 18, 2026.** The v0.42.7 standalone CLI was published,
+but its azd extension was not. The publisher passed the entire changelog as one
+command-line argument, exceeding the platform limit. The v0.42.8 workflow uses
+only this version's notes and rejects any missing, duplicate, empty, or
+oversized section before building or tagging the extension
+([#1439](https://github.com/microsoft/waza/pull/1439)).
+
+See [Releases & downloads](../../reference/releases/) for verified download
+links. Release tracking is [#1437](https://github.com/microsoft/waza/issues/1437).
+
+## Choose where task workspaces are created
+
+Use `--workspace-root` to select the parent directory for private task
+workspaces in `waza run` (including trigger suites), `waza adversarial`, and
+`waza optimize run`. Set `WAZA_WORKSPACE_ROOT` to supply the default when the
+flag is omitted. If neither is set, Waza still uses the OS temp directory.
+This helps agents that cannot write under the OS temp directory. See the
+[CLI reference](../../reference/cli/#waza-run) for configuration details.
+Thanks to [Sander Saares (@sandersaares)](https://github.com/sandersaares)
+for this contribution ([#1278](https://github.com/microsoft/waza/pull/1278)).
+
+## Independent-review capture
+
+Repository CI uses the test merge's actual parents to verify the PR head
+and a base on `main`. This avoids rejecting a valid review snapshot when
+GitHub's PR API still reports a stale base SHA
+([#1434](https://github.com/microsoft/waza/pull/1434)).
+
+## Source boundary
+
+This release covers the v0.42.7 tag commit
+`7f555243d3907d40d6c8500f295b98461ff250c9` through pre-metadata `main`
+`986b5f3b48b0801e0ea99e2fe0b4a2b9311ee7c5`, plus this release-metadata commit.
