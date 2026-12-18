@@ -93,23 +93,28 @@ var modelRates = map[string]Rates{
 	"claude-3-5-haiku":  {InputPer1M: 0.80, OutputPer1M: 4.00, CacheReadPer1M: 0.08, CacheWritePer1M: 1.00, EffectiveDate: RateTableEffectiveDate},
 	"claude-3-opus":     {InputPer1M: 15.00, OutputPer1M: 75.00, CacheReadPer1M: 1.50, CacheWritePer1M: 18.75, EffectiveDate: RateTableEffectiveDate},
 
-	// OpenAI GPT-5 family. -mini and -codex-mini are cheaper; -codex matches
-	// gpt-5. OpenAI does not bill cache writes separately.
-	"gpt-5":            {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.125, EffectiveDate: RateTableEffectiveDate},
-	"gpt-5-codex":      {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.125, EffectiveDate: RateTableEffectiveDate},
-	"gpt-5-mini":       {InputPer1M: 0.25, OutputPer1M: 2.00, CacheReadPer1M: 0.025, EffectiveDate: RateTableEffectiveDate},
-	"gpt-5-codex-mini": {InputPer1M: 0.25, OutputPer1M: 2.00, CacheReadPer1M: 0.025, EffectiveDate: RateTableEffectiveDate},
+	// OpenAI GPT-5 family. -mini, -codex-mini, and -nano are cheaper; -codex
+	// matches gpt-5. OpenAI does not bill cache writes separately.
+	"gpt-5":              {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.125, EffectiveDate: RateTableEffectiveDate},
+	"gpt-5-codex":        {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.125, EffectiveDate: RateTableEffectiveDate},
+	"gpt-5-mini":         {InputPer1M: 0.25, OutputPer1M: 2.00, CacheReadPer1M: 0.025, EffectiveDate: RateTableEffectiveDate},
+	"gpt-5-codex-mini":   {InputPer1M: 0.25, OutputPer1M: 2.00, CacheReadPer1M: 0.025, EffectiveDate: RateTableEffectiveDate},
+	"gpt-5.1-codex-mini": {InputPer1M: 0.25, OutputPer1M: 2.00, CacheReadPer1M: 0.025, EffectiveDate: RateTableEffectiveDate},
+	"gpt-5-nano":         {InputPer1M: 0.05, OutputPer1M: 0.40, CacheReadPer1M: 0.005, EffectiveDate: RateTableEffectiveDate},
 
 	// OpenAI legacy.
-	"gpt-4o":      {InputPer1M: 2.50, OutputPer1M: 10.00, CacheReadPer1M: 1.25, EffectiveDate: RateTableEffectiveDate},
-	"gpt-4o-mini": {InputPer1M: 0.15, OutputPer1M: 0.60, CacheReadPer1M: 0.075, EffectiveDate: RateTableEffectiveDate},
-	"gpt-4-turbo": {InputPer1M: 10.00, OutputPer1M: 30.00, EffectiveDate: RateTableEffectiveDate},
-	"gpt-4.1":     {InputPer1M: 2.00, OutputPer1M: 8.00, CacheReadPer1M: 0.50, EffectiveDate: RateTableEffectiveDate},
-	"gpt-4":       {InputPer1M: 30.00, OutputPer1M: 60.00, EffectiveDate: RateTableEffectiveDate},
+	"gpt-4o":       {InputPer1M: 2.50, OutputPer1M: 10.00, CacheReadPer1M: 1.25, EffectiveDate: RateTableEffectiveDate},
+	"gpt-4o-mini":  {InputPer1M: 0.15, OutputPer1M: 0.60, CacheReadPer1M: 0.075, EffectiveDate: RateTableEffectiveDate},
+	"gpt-4-turbo":  {InputPer1M: 10.00, OutputPer1M: 30.00, EffectiveDate: RateTableEffectiveDate},
+	"gpt-4.1":      {InputPer1M: 2.00, OutputPer1M: 8.00, CacheReadPer1M: 0.50, EffectiveDate: RateTableEffectiveDate},
+	"gpt-4.1-mini": {InputPer1M: 0.40, OutputPer1M: 1.60, CacheReadPer1M: 0.10, EffectiveDate: RateTableEffectiveDate},
+	"gpt-4.1-nano": {InputPer1M: 0.10, OutputPer1M: 0.40, CacheReadPer1M: 0.025, EffectiveDate: RateTableEffectiveDate},
+	"gpt-4":        {InputPer1M: 30.00, OutputPer1M: 60.00, EffectiveDate: RateTableEffectiveDate},
 
 	// Google Gemini.
-	"gemini-2.5-pro": {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.31, EffectiveDate: RateTableEffectiveDate},
-	"gemini-2.5":     {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.31, EffectiveDate: RateTableEffectiveDate},
+	"gemini-2.5-pro":   {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.31, EffectiveDate: RateTableEffectiveDate},
+	"gemini-2.5-flash": {InputPer1M: 0.30, OutputPer1M: 2.50, CacheReadPer1M: 0.03, EffectiveDate: RateTableEffectiveDate},
+	"gemini-2.5":       {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.31, EffectiveDate: RateTableEffectiveDate},
 }
 
 // normalizeModelID lowercases and trims a model ID so lookups are stable across

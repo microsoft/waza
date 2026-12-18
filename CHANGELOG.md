@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Add rate-table entries for `gpt-5.1-codex-mini`, `gpt-5-nano`, `gpt-4.1-mini`, `gpt-4.1-nano`, and `gemini-2.5-flash` so dashboard cost calculations do not fall back to their higher-priced parent prefixes.
+
 ## [0.42.6] - 2026-12-17
 
 **Waza v0.42.6 patch release.** This entry covers changes merged to `main`

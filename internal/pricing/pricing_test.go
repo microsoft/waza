@@ -224,6 +224,35 @@ func TestLookupRates_Opus45AndLater(t *testing.T) {
 	}
 }
 
+func TestLookupRates_SmallerTierVariants(t *testing.T) {
+	cases := []struct {
+		id            string
+		input, output float64
+		cacheRead     float64
+	}{
+		{"gpt-5.1-codex-mini", 0.25, 2.00, 0.025},
+		{"gpt-5-nano", 0.05, 0.40, 0.005},
+		{"gpt-5-nano-2025-08-07", 0.05, 0.40, 0.005},
+		{"gpt-4.1-mini", 0.40, 1.60, 0.10},
+		{"gpt-4.1-mini-2025-04-14", 0.40, 1.60, 0.10},
+		{"gpt-4.1-nano", 0.10, 0.40, 0.025},
+		{"gpt-4.1-nano-2025-04-14", 0.10, 0.40, 0.025},
+		{"gemini-2.5-flash", 0.30, 2.50, 0.03},
+		{"gemini-2.5-flash-preview-05-20", 0.30, 2.50, 0.03},
+	}
+	for _, tc := range cases {
+		t.Run(tc.id, func(t *testing.T) {
+			got, ok := LookupRates(tc.id)
+			if !ok {
+				t.Fatalf("expected match for %q", tc.id)
+			}
+			if got.InputPer1M != tc.input || got.OutputPer1M != tc.output || got.CacheReadPer1M != tc.cacheRead || got.CacheWritePer1M != 0 {
+				t.Fatalf("unexpected rates for %q: got %+v, want in=%v out=%v cacheRead=%v", tc.id, got, tc.input, tc.output, tc.cacheRead)
+			}
+		})
+	}
+}
+
 func TestLookupRates_NoMatch(t *testing.T) {
 	if _, ok := LookupRates(""); ok {
 		t.Fatal("empty model ID should not match")
