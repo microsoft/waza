@@ -450,15 +450,17 @@ test('focused planner applies only the focused proposal and reports all skipped 
 
 test('focused planner still accepts in-focus briefs and closure-only coverage', async () => {
   const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
-  const f = fake({ issues: [issue(42, ['agent:needs-decision'])], repoLabels: plannerLabels() });
+  const f = fake({ issues: [issue(42, ['agent:needs-decision']), issue(43)], repoLabels: plannerLabels() });
   const brief = { question: 'Which path?', options: ['First', 'Second'], recommendation: 'A', blocks: [] };
   const result = await planRelease(f.github, run, fullPlan([], {
-    briefs: [{ number: 42, ...brief }, { number: 43, ...brief }],
+    briefs: [{ number: 42, ...brief, blocks: [43] }, { number: 43, ...brief }],
     closures: [{ number: 42, evidence: 'Retired.' }, { number: 43, evidence: 'Duplicate.' }],
   }), true);
   assert.match(result, /### Closure candidates \(human review\)\n- #42: Retired\.(?:\n|$)/);
   assert.doesNotMatch(result, /#43: Duplicate|Issue proposal #43/);
-  assert(f.writes.some(([verb, data]) => verb === 'comment' && data.issue_number === 42 && data.body.includes(brief.question)));
+  assert(f.writes.some(([verb, data]) => verb === 'comment' && data.issue_number === 42 && data.body.includes('blocks=#43')));
+  // The blocked issue's pointer is left for the next full sweep, so a focused run writes only to its focus.
+  assert(!f.writes.some(([, data]) => data.issue_number === 43));
 });
 
 test('focused planner retains a release summary for the focused issue current milestone', async () => {

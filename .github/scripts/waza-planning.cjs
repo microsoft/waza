@@ -785,7 +785,7 @@ async function planRelease(github, context, proposal, enabled) {
     const current = same ? prior.comment : (await api.createComment({ ...REPO, issue_number: brief.number,
       body: `${content}\n\n**To sign off:** Reply with \`/decide A\`, another listed letter, \`/decide needs-info: <question>\`, or \`/decide reject: <reason>\`.\n\n<!-- decision-brief:v1 id=${id} rev=${revision} blocks=${blocks.map(n => `#${n}`).join(',')} -->${notes(context)}` })).data;
     for (const number of blocks) {
-      if (!byIssue.has(number)) continue;
+      if (!byIssue.has(number) || (focus && number !== focus)) continue;
       const marker = `<!-- decision-pointer:v1 brief=${id} -->`;
       const existing = (await commentsFor(github, number)).find(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(marker));
       const body = `Blocked on decision: ${current.html_url}\n\n${marker}`;
