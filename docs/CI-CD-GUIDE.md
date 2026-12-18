@@ -310,7 +310,8 @@ carry a v1 binding for that PR and head, and the newest by attempt start time
 must pass. Its recorded base must be an ancestor of live `main`. Before writing, the publisher repeats the
 evaluation. It writes `success` only if nothing changed, and otherwise
 `failure`. It never overwrites a newer attempt. All reads use `GITHUB_TOKEN`;
-the App token only writes the check.
+the App token only writes the check. The `queue` job in
+`independent-review-publish.yml` runs this publisher.
 
 **Human boundary.** CODEOWNERS covers workflows, local actions, CI scripts
 (including release helpers), and external gate inputs such as the strict
