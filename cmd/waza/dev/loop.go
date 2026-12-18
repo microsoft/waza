@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/scaffold"
@@ -404,6 +405,8 @@ func improve(cfg *devConfig, skill *skill.Skill, score *scoring.ScoreResult) (bo
 		switch s.Section {
 		case "description-length":
 			skill.Frontmatter.Description = s.Suggestion
+		case "routing-clarity":
+			skill.Frontmatter.Description = insertDescriptionAddition(skill.Frontmatter.Description, s.Suggestion)
 		default:
 			skill.Frontmatter.Description = appendSection(skill.Frontmatter.Description, s.Suggestion)
 		}
@@ -457,6 +460,10 @@ func collectFrontmatterSuggestions(skill *skill.Skill, score *scoring.ScoreResul
 	return suggestions
 }
 
+const maxDescriptionRunes = 1024
+
+var routingClauseMarkers = []string{"USE FOR:", "DO NOT USE FOR:", "INVOKES:", "FOR SINGLE OPERATIONS:"}
+
 // suggestExpandedDescription builds a longer description from the skill body
 // without generic filler or placing text inside routing/trigger clauses.
 func suggestExpandedDescription(skill *skill.Skill) string {
@@ -472,13 +479,43 @@ func suggestExpandedDescription(skill *skill.Skill) string {
 	} else {
 		addition = extractBodySummary(skill.Body)
 	}
-	if existing == "" && addition == "" {
-		addition = "Skill for " + skill.Frontmatter.Name + " functionality."
-	}
-	if addition == "" || strings.Contains(strings.ToLower(existing), strings.ToLower(addition)) {
+	normAddition := normalizeForDuplicateCheck(addition)
+	if normAddition == "" || strings.Contains(normalizeForDuplicateCheck(existing), normAddition) {
 		return ""
 	}
-	return insertDescriptionAddition(existing, addition)
+	return fitDescriptionAddition(existing, addition)
+}
+
+func normalizeForDuplicateCheck(s string) string {
+	return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), ".!?"))
+}
+
+func fitDescriptionAddition(existing, addition string) string {
+	expanded := insertDescriptionAddition(existing, addition)
+	over := utf8.RuneCountInString(expanded) - maxDescriptionRunes
+	if over <= 0 {
+		return expanded
+	}
+	runes := []rune(strings.TrimRight(addition, "."))
+	if len(runes) <= over {
+		return ""
+	}
+	trimmed := strings.TrimSpace(string(runes[:len(runes)-over]))
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.HasSuffix(trimmed, ".") {
+		trimmed += "."
+	}
+	norm := normalizeForDuplicateCheck(trimmed)
+	if norm == "" || strings.Contains(normalizeForDuplicateCheck(existing), norm) {
+		return ""
+	}
+	expanded = insertDescriptionAddition(existing, trimmed)
+	if utf8.RuneCountInString(expanded) > maxDescriptionRunes {
+		return ""
+	}
+	return expanded
 }
 
 // extractBodySummary returns the first non-heading prose line from the skill body.
@@ -490,7 +527,7 @@ func extractBodySummary(body string) string {
 			inCodeFence = !inCodeFence
 			continue
 		}
-		if inCodeFence || trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		if inCodeFence || trimmed == "" || strings.HasPrefix(trimmed, "#") || findRoutingClauseIndex(trimmed) >= 0 {
 			continue
 		}
 		if !strings.HasSuffix(trimmed, ".") {
@@ -507,13 +544,7 @@ func insertDescriptionAddition(existing, addition string) string {
 	if existing == "" {
 		return addition
 	}
-	upper := strings.ToUpper(existing)
-	clauseIdx := -1
-	for _, marker := range []string{"USE FOR:", "DO NOT USE FOR:", "INVOKES:", "FOR SINGLE OPERATIONS:"} {
-		if idx := strings.Index(upper, marker); idx >= 0 && (clauseIdx < 0 || idx < clauseIdx) {
-			clauseIdx = idx
-		}
-	}
+	clauseIdx := findRoutingClauseIndex(existing)
 	if clauseIdx < 0 {
 		if !strings.HasSuffix(existing, ".") {
 			existing += "."
@@ -529,6 +560,47 @@ func insertDescriptionAddition(existing, addition string) string {
 		prefix += "."
 	}
 	return prefix + " " + addition + " " + suffix
+}
+
+func findRoutingClauseIndex(s string) int {
+	clauseIdx := -1
+	for _, marker := range routingClauseMarkers {
+		if idx := indexASCIIFold(s, marker); idx >= 0 && (clauseIdx < 0 || idx < clauseIdx) {
+			clauseIdx = idx
+		}
+	}
+	return clauseIdx
+}
+
+// indexASCIIFold finds the byte offset of ASCII sub in s using ASCII-only
+// case folding so non-ASCII runes never shift offsets.
+func indexASCIIFold(s, sub string) int {
+	if len(sub) == 0 {
+		return 0
+	}
+	if len(sub) > len(s) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(sub); i++ {
+		match := true
+		for j := 0; j < len(sub); j++ {
+			a, b := s[i+j], sub[j]
+			if a >= 'a' && a <= 'z' {
+				a -= 'a' - 'A'
+			}
+			if b >= 'a' && b <= 'z' {
+				b -= 'a' - 'A'
+			}
+			if a != b {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
 }
 
 // suggestTriggers generates a USE FOR: block from skill content.

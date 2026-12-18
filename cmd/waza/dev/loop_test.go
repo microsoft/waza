@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/microsoft/waza/internal/scaffold"
 	"github.com/microsoft/waza/internal/scoring"
 	"github.com/microsoft/waza/internal/skill"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -716,4 +718,140 @@ func TestSuggestExpandedDescription_PreservesTriggerClauses(t *testing.T) {
 		got := suggestExpandedDescription(sk)
 		require.Empty(t, got)
 	})
+
+	t.Run("no generic fallback when description and body are empty", func(t *testing.T) {
+		sk := &skill.Skill{
+			Frontmatter: skill.Frontmatter{
+				Name:        "empty-skill",
+				Description: "",
+			},
+			Body: "# Empty Skill\n",
+		}
+
+		got := suggestExpandedDescription(sk)
+		require.Empty(t, got)
+	})
+
+	t.Run("no-period duplicate is not appended twice", func(t *testing.T) {
+		sk := &skill.Skill{
+			Frontmatter: skill.Frontmatter{
+				Name:        "greeter",
+				Description: "Greet the user by name",
+			},
+			Body: "# Greeter\n\nGreet the user by name.\n",
+		}
+
+		got := suggestExpandedDescription(sk)
+		require.Empty(t, got)
+	})
+
+	t.Run("over-limit body line is bounded to 1024 runes", func(t *testing.T) {
+		sk := &skill.Skill{
+			Frontmatter: skill.Frontmatter{
+				Name:        "verbose",
+				Description: "USE FOR: verbose tasks. DO NOT USE FOR: short tasks.",
+			},
+			Body: "# Verbose\n\n" + strings.Repeat("word ", 300) + "\n",
+		}
+
+		got := suggestExpandedDescription(sk)
+		require.NotEmpty(t, got)
+		require.LessOrEqual(t, utf8.RuneCountInString(got), maxDescriptionRunes)
+
+		sk.Frontmatter.Description = got
+		score := (&scoring.HeuristicScorer{}).Score(sk)
+		require.NotEqual(t, scoring.AdherenceInvalid, score.Level)
+
+		useFor, doNotUseFor := scaffold.ParseTriggerPhrases(got)
+		require.Len(t, useFor, 1)
+		require.Equal(t, "verbose tasks", useFor[0].Prompt)
+		require.Len(t, doNotUseFor, 1)
+		require.Equal(t, "short tasks", doNotUseFor[0].Prompt)
+	})
+
+	t.Run("routing-label body line is skipped as prose summary", func(t *testing.T) {
+		sk := &skill.Skill{
+			Frontmatter: skill.Frontmatter{
+				Name:        "greeter",
+				Description: "USE FOR: greeting users. DO NOT USE FOR: math questions.",
+			},
+			Body: "# Greeter\n\nDO NOT USE FOR: sending email.\n\nGreets users warmly.\n",
+		}
+
+		got := suggestExpandedDescription(sk)
+		require.NotContains(t, got, "sending email")
+		require.Contains(t, got, "Greets users warmly.")
+		require.Equal(t, 1, strings.Count(strings.ToUpper(got), "DO NOT USE FOR:"))
+
+		_, doNotUseFor := scaffold.ParseTriggerPhrases(got)
+		require.Len(t, doNotUseFor, 1)
+		require.Equal(t, "math questions", doNotUseFor[0].Prompt)
+	})
+
+	t.Run("non-ASCII prefix does not shift routing clause offsets", func(t *testing.T) {
+		sk := &skill.Skill{
+			Frontmatter: skill.Frontmatter{
+				Name:        "unicode-skill",
+				Description: "ﬁle helper for ſkills USE FOR: file tasks. DO NOT USE FOR: network tasks.",
+			},
+			Body: "# Unicode Skill\n\nHandles local files safely.\n",
+		}
+
+		got := suggestExpandedDescription(sk)
+		require.Equal(t, "ﬁle helper for ſkills. Handles local files safely. USE FOR: file tasks. DO NOT USE FOR: network tasks.", got)
+	})
+}
+
+func TestDevLoop_AutoMode_PreservesTriggersAndAntiTriggers(t *testing.T) {
+	dir := t.TempDir()
+	skillDir := filepath.Join(dir, "greeter")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+
+	skillContent := `---
+name: greeter
+description: "USE FOR: greeting users by name. DO NOT USE FOR: math questions."
+---
+
+# Greeter
+
+Greet the user by name.
+`
+	skillPath := filepath.Join(skillDir, "SKILL.md")
+	require.NoError(t, os.WriteFile(skillPath, []byte(skillContent), 0o644))
+
+	var buf bytes.Buffer
+	cfg := &devConfig{
+		SkillDir:      skillDir,
+		Target:        scoring.AdherenceMedium,
+		MaxIterations: 2,
+		Auto:          true,
+		Out:           &buf,
+		Err:           &buf,
+		In:            strings.NewReader(""),
+		Scorer:        &scoring.HeuristicScorer{},
+	}
+
+	err := runDevLoop(cfg)
+	require.NoError(t, err)
+
+	updated, err := readSkillFile(skillPath)
+	require.NoError(t, err)
+	require.NotContains(t, updated.Frontmatter.Description, "Provides comprehensive support")
+	require.LessOrEqual(t, utf8.RuneCountInString(updated.Frontmatter.Description), maxDescriptionRunes)
+
+	useFor, doNotUseFor := scaffold.ParseTriggerPhrases(updated.Frontmatter.Description)
+	require.Len(t, useFor, 1)
+	require.Equal(t, "greeting users by name", useFor[0].Prompt)
+	require.Len(t, doNotUseFor, 1)
+	require.Equal(t, "math questions", doNotUseFor[0].Prompt)
+
+	cmd := &cobra.Command{}
+	cmd.SetOut(&buf)
+	require.NoError(t, runScaffoldTriggers(cmd, skillDir))
+
+	triggerYAML, err := os.ReadFile(filepath.Join(skillDir, "tests", "trigger_tests.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(triggerYAML), "greeting users by name")
+	require.Contains(t, string(triggerYAML), "math questions")
+	require.NotContains(t, string(triggerYAML), "UTILITY SKILL")
 }
