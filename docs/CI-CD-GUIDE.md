@@ -994,6 +994,15 @@ Compile these sources with
 `gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`
 using gh-aw v1.4.8, and keep both new generated locks with their sources.
 
+### Living standup
+
+[Waza Living Standup](../.github/workflows/waza-standup.md) runs at 15:00
+America/New_York daily. Verify one hosted preview before setting
+`WAZA_STANDUP_WRITES=true` to publish the dedicated bot comment on #963. The
+workflow never edits the issue body. Retire the app writer after the first
+verified write; unset the variable to stop writes.
+Compile with `gh aw compile waza-standup --strict` using v1.4.8.
+
 ## PR completeness gate
 
 Issue #900 adds an **additive gate, not a replacement for native Go checks**.
