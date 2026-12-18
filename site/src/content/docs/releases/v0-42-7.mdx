@@ -1,0 +1,54 @@
+---
+title: "Waza v0.42.7: publish the azd extension for v0.42.6"
+description: Release notes for the v0.42.7 patch release.
+---
+
+**Patch release, December 18, 2026.** Waza v0.42.7 is the first release with
+the azd extension since v0.42.5. It carries the
+[v0.42.6](../v0-42-6/) changes to azd users: complete JUnit reports and stable
+testcase identities, live/saved `tool_constraint` parity, evidence-judge and
+`waza gate` changes, and custom agent directories. The verified standalone
+downloads and onboarding instructions still identify
+[v0.42.5](../../reference/releases/).
+
+Release scope and handoff are tracked in
+[#1275](https://github.com/microsoft/waza/issues/1275).
+
+## Why a new patch release
+
+The v0.42.6 standalone CLI was published, but its azd extension was not. The
+release workflow installed Extensions Kit 0.15.0, which shipped the same day,
+and its contract gate accepts only 0.14.0, so the Release Extension job failed
+before it created an extension release. No azd extension 0.42.6 exists.
+Releases run only from a version tag, and rerunning the v0.42.6 tag would reuse
+the unpinned workflow at that tag, so the extension ships as v0.42.7.
+
+## Release fixes
+
+- The release workflow installs exactly Extensions Kit 0.14.0 and checks
+  `azd x version` against the same pin
+  ([#1420](https://github.com/microsoft/waza/pull/1420)).
+- Only the tag-triggered Release workflow publishes CLI GitHub releases. Two
+  branch-push workflows that could upload a validation binary to a release are
+  removed ([#1419](https://github.com/microsoft/waza/pull/1419)).
+
+## Compatibility
+
+No CLI behavior, schema, result or telemetry contract changed since v0.42.6.
+azd extension users moving from 0.42.5 receive the v0.42.6 changes, including
+the one-time JUnit testcase history reset described in the
+[CI/CD guide](../../guides/ci-cd/).
+
+## Source boundary
+
+This release covers published v0.42.6 tag commit
+`a9df9c4826084270c78eda0a7ba97b22ed38fb16` through pre-metadata `main`
+`08cf4c148ef450608519ff11d3a1fe2a3638b88c`, plus this release-metadata commit.
+The remaining changes in that interval
+([#1414](https://github.com/microsoft/waza/pull/1414),
+[#1416](https://github.com/microsoft/waza/pull/1416) and
+[#1417](https://github.com/microsoft/waza/pull/1417)) belong to the
+evidence-only independent-review pilot, which does not gate merges yet, and are
+not product release scope.
+
+Read [Waza v0.42.6](../v0-42-6/) for the full feature notes.
