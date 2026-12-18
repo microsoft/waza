@@ -208,6 +208,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.setup-version.outputs.version }}
+      AZD_EXTENSIONS_KIT_VERSION: "0.14.0"
       RELEASE_DASHBOARD_MANIFEST_SHA256: ${{ needs.qualification.outputs.dashboard_manifest_sha256 }}
       RELEASE_DASHBOARD_RUN_ATTEMPT: ${{ needs.qualification.outputs.dashboard_run_attempt }}
     steps:
@@ -256,7 +257,7 @@ jobs:
         run: azd config set alpha.extensions on
 
       - name: Install azd Extensions Developer Kit
-        run: azd extension install microsoft.azd.extensions --source azd
+        run: azd extension install microsoft.azd.extensions --source azd --version "$AZD_EXTENSIONS_KIT_VERSION"
 
       - name: Verify selected Extensions Kit contract
         run: |
@@ -266,7 +267,7 @@ jobs:
           }
           printf '%s\n' "$kit_info"
           kit_version="$(printf '%s\n' "$kit_info" | sed -n 's/^Version: //p')"
-          if [ "$kit_version" != "0.14.0" ]; then
+          if [ "$kit_version" != "$AZD_EXTENSIONS_KIT_VERSION" ]; then
             echo "Unverified Extensions Kit version: $kit_version. Review its release and publish contracts before publication." >&2
             exit 1
           fi

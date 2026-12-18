@@ -420,10 +420,13 @@ stubs are not release assets or proof that those asset tests executed.
 Extension provenance enumerates archive globs directly and requires a nonempty
 regular-file inventory; directory admission and digest failures stop publication
 rather than being hidden by a process-substitution discovery pipeline.
-The installed Extensions Kit remains an unversioned selection, so its actual
-`azd x version` output and exit are retained and checked against the verified
-0.14.0 contract. Any other or unavailable version stops publication pending
-review; prior installation logs do not establish the next selected version.
+The release job pins the Extensions Kit through `AZD_EXTENSIONS_KIT_VERSION`
+in [`release.yml`](../.github/workflows/release.yml). It installs that exact
+version from the `azd` source, then independently checks `azd x version`
+against the same pin. An install failure, version mismatch, or unavailable
+version stops publication. To bump the pin, review the new Kit release and
+its release and registry-publish contracts, update the job-level value, and
+rerun the focused release workflow tests before publishing.
 That tagged contract consumes every GitHub release asset when publishing with
 `--repo`. Nonpackage assets therefore stop registry admission, and
 `release-provenance.txt` is uploaded only after successful registry publication.
