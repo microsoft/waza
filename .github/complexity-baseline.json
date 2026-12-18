@@ -14,7 +14,7 @@
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
       "function": "TestCIEvidenceWorkflowContracts",
-      "complexity": 23
+      "complexity": 22
     },
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
@@ -29,7 +29,7 @@
     {
       "file": ".github/scripts/ci_evidence_workflow_test.go",
       "function": "checkOrdinaryEvidence",
-      "complexity": 27
+      "complexity": 25
     },
     {
       "file": ".github/scripts/ci_go_capture_test.go",
@@ -84,12 +84,12 @@
     {
       "file": ".github/scripts/go_ci_test.go",
       "function": "TestOrdinaryShellOverridesAndDisabledPaths",
-      "complexity": 20
+      "complexity": 19
     },
     {
       "file": ".github/scripts/go_ci_test.go",
       "function": "TestOrdinaryWorkflowsUseFailClosedOfflineValidation",
-      "complexity": 21
+      "complexity": 16
     },
     {
       "file": ".github/scripts/go_ci_test.go",
@@ -99,7 +99,7 @@
     {
       "file": ".github/scripts/go_ci_test.go",
       "function": "checkOrdinaryOfflineValidation",
-      "complexity": 33
+      "complexity": 25
     },
     {
       "file": ".github/scripts/go_ci_test.go",

@@ -3056,8 +3056,6 @@ This repository includes reusable workflows:
 
 4. **[`.github/workflows/weekly-regression-loop.yml`](.github/workflows/weekly-regression-loop.yml)** - Scheduled regression detection that archives dated artifacts and upserts follow-up issues on regressions
 
-5. **[`.github/workflows/auto-merge.yml`](.github/workflows/auto-merge.yml)** - Safe auto-merge gate for trusted, labeled PRs (`agent-merge` label on PRs targeting `main`)
-
 See [`examples/ci/README.md`](examples/ci/README.md) for detailed documentation and more examples.
 
 ### Available Grader Types
