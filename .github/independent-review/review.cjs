@@ -3,7 +3,7 @@ const { spawnSync } = require('node:child_process');
 const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
-const { authorFamily, candidates, modelFamily, validateVerdict } = require('./verdict-v1.cjs');
+const { candidates, modelFamily, validateVerdict } = require('./verdict-v1.cjs');
 function serverToolsUsed(tools) {
   return tools != null && (typeof tools !== 'object' || Array.isArray(tools) ||
     Object.entries(tools).some(([key, value]) => key !== 'provider' &&
@@ -32,7 +32,7 @@ function outcome(run, requested, authorFamilies) {
 }
 function review({ source, authors, diff }, invoke) {
   if (typeof diff !== 'string' || !diff.length) throw new Error('Missing review diff');
-  const attempts = [], authorFamilies = new Set(authors.map(author => authorFamily(author.model)));
+  const attempts = [], authorFamilies = new Set(authors.map(author => modelFamily(author.model)));
   for (const requested of candidates(authors)) {
     const observed = outcome(invoke(requested, diff), requested, authorFamilies);
     attempts.push(observed.attempt ?? observed);
