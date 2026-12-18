@@ -530,6 +530,9 @@ CLI tests additionally allocate their temporary storage outside project ancestry
 even when `TMPDIR` points into a checkout. Their `TestMain` fails closed if the
 canonical fixture path inherits `skills/`, `.waza.yaml`, or `.git`. Tests that
 exercise default discovery must also change into their fixture directory.
+Remove any fixture allocated with `os.MkdirTemp` through
+`internal/testutil/fixturedir.RemoveAll`, which keeps `t.TempDir`'s tolerance
+for transient external Windows holders (enforced by a review rule).
 `ENABLE_COPILOT_TESTS=false` only disables explicitly gated integration tests;
 it does not disable the production SDK execution path. Deterministic CLI gates
 must also use an absolute, verified `COPILOT_CLI_PATH` that rejects runtime launch.

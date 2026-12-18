@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 )
 
@@ -125,7 +126,7 @@ func writeQualificationFixture(t *testing.T, root string) string {
 	t.Helper()
 	evidenceRoot, err := os.MkdirTemp(root, ".workflow-evidence-test-")
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(evidenceRoot)) })
+	t.Cleanup(func() { require.NoError(t, fixturedir.RemoveAll(evidenceRoot)) })
 	files := []string{
 		"contract-conformance.json", "offline-verification.json", "runner-image.oci.tar",
 		"runner-image.archive.sha256", "runner-image.config.digest", "runner-image.digest",

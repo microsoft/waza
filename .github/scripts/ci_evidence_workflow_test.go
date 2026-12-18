@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"gopkg.in/yaml.v3"
 )
 
@@ -982,7 +983,7 @@ func TestDashboardNoLaunchGuardShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(dir); err != nil {
+		if err := fixturedir.RemoveAll(dir); err != nil {
 			t.Errorf("remove guard control: %v", err)
 		}
 	})
