@@ -14,6 +14,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestWazaStandupContract(t *testing.T) {
+	lock, err := os.ReadFile(filepath.Join("..", "workflows", "waza-standup.lock.yml"))
+	require.NoError(t, err)
+	compiled := string(lock)
+	for _, want := range []string{`"compiler_version":"v1.4.8"`, `cron: "0 15 * * *"`, "timezone: America/New_York",
+		"publish_standup_report:", "WAZA_STANDUP_WRITES: ${{ vars.WAZA_STANDUP_WRITES }}",
+		"needs.agent.result == 'success' && needs.detection.outputs.detection_success == 'true'"} {
+		require.Contains(t, compiled, want)
+	}
+	output, err := exec.Command("node", "--test", "waza-standup.test.cjs").CombinedOutput()
+	require.NoError(t, err, string(output))
+}
+
 func TestWazaResultValidator(t *testing.T) {
 	t.Parallel()
 

@@ -21,6 +21,7 @@ func TestGHAWLockJobTimeouts(t *testing.T) {
 		"typist.lock.yml":                      {"activation", "conclusion", "pre_activation"},
 		"waza-ci-coach.lock.yml":               {"activation", "conclusion", "publish_ci_coach_report"},
 		"waza-planner.lock.yml":                {"activation", "apply_release_plan", "conclusion"},
+		"waza-standup.lock.yml":                {"activation", "conclusion", "publish_standup_report"},
 		"waza-triage.lock.yml":                 {"activation", "apply_triage", "conclusion"},
 		"waza-watchdog.lock.yml":               {"activation", "conclusion", "publish_watchdog_report"},
 	}
