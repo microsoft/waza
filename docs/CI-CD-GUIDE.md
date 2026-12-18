@@ -376,7 +376,7 @@ GitHub Actions retains a seven-day cooldown. Security updates remain separate
 from that weekly rollup. These PRs use the normal read-only CI token: there is no
 auto-merge, so failed bumps are repaired, independently reviewed, and merged
 only under branch protection. The `.github/scripts/dependabot_config_test.go`
-contract test enforces the configuration shape and manifest coverage.
+contract test enforces both the configuration shape and manifest coverage.
 
 npm lockfiles must record tarballs from `https://registry.npmjs.org/`. If you
 regenerate a lockfile through an authenticated mirror, rewrite any mirror
