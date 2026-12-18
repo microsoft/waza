@@ -327,6 +327,8 @@ func TestGoFanUsesGuardedSerialRESTEvidence(t *testing.T) {
 		"  - shared/waza-continuous-improvement.md",
 		"  - shared/waza-go-source-analysis.md",
 		"timeout-minutes: 30\nmax-turns: 40\n",
+		"including the router's\nmodel selection and the final safe output",
+		"sort_by(split(\".\") | map(tonumber)) | .[-1]",
 		"emit exactly one terminal safe output: `create_issue`,\n  `noop`, or `report_incomplete`. Never end the run without one.",
 		"Do not repeat a read that already succeeded, and do not retry a filtered or\n  denied read.",
 	} {

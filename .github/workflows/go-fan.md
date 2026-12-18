@@ -69,13 +69,19 @@ repository metadata; make selected-module evidence reads standalone.
 
 ## Finish within the invocation budget
 
-`max-turns` caps model invocations for the whole run, including the final safe
-output; an exhausted budget fails the run without a report.
+`max-turns` caps model invocations for the whole run, including the router's
+model selection and the final safe output; an exhausted budget fails the run
+without a report.
 
 - Batch independent local reads (`grep`, `view`, `cat`) in one turn. Upstream
   `gh api` reads stay serial as described above.
-- Fetch only the evidence the selected module needs. Read a large file such as
-  a changelog once, in a bounded slice covering the relevant versions.
+- Resolve the latest stable tag in one read that filters and sorts numerically
+  in `--jq`, for example
+  `gh api --method GET 'repos/OWNER/REPO/git/matching-refs/tags/MODULE_PREFIXv' --jq '[.[].ref | ltrimstr("refs/tags/MODULE_PREFIXv") | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))] | sort_by(split(".") | map(tonumber)) | .[-1]'`.
+- Read a large file such as a changelog once, in one bounded slice covering
+  Waza's version through the latest version.
+- Once Waza's call sites are cited, stop exploring local files; Waza's own
+  documentation is not upstream evidence.
 - Do not repeat a read that already succeeded, and do not retry a filtered or
   denied read.
 - As soon as the evidence supports a conclusion, or required verification
