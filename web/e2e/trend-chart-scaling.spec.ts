@@ -133,3 +133,33 @@ for (const count of [1, 5000]) {
     expect(pixel).toEqual([59, 130, 246, 255]);
   });
 }
+
+test("y-axis clamps pass rate to 0%–100% and avoids duplicate or negative ticks on constant tokens", async ({
+  page,
+}) => {
+  const runs = makeRuns(3, (index) => index * 50).map((run) => ({
+    ...run,
+    tokens: 22_200,
+  }));
+  await mockRuns(page, runs);
+  await page.goto("/#/trends");
+
+  const passRateChart = page.getByTestId("trend-points").nth(0).locator("xpath=..");
+  await expect(passRateChart).toBeVisible();
+  const passRateTicks = await passRateChart.locator("g > text").allTextContents();
+  expect(passRateTicks).toHaveLength(5);
+  expect(passRateTicks[0]).toBe("0%");
+  expect(passRateTicks[passRateTicks.length - 1]).toBe("100%");
+  for (const tick of passRateTicks) {
+    expect(tick).not.toContain("-");
+  }
+
+  const tokensChart = page.getByTestId("trend-points").nth(1).locator("xpath=..");
+  await expect(tokensChart).toBeVisible();
+  const tokenTicks = await tokensChart.locator("g > text").allTextContents();
+  expect(tokenTicks).toHaveLength(5);
+  expect(new Set(tokenTicks).size).toBe(5);
+  for (const tick of tokenTicks) {
+    expect(tick).not.toContain("-");
+  }
+});
