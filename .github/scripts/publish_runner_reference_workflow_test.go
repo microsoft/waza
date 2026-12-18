@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"gopkg.in/yaml.v3"
 )
 
@@ -516,7 +517,7 @@ func TestReleaseQualificationCandidateVersionUsesExactSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				if err := os.RemoveAll(dir); err != nil {
+				if err := fixturedir.RemoveAll(dir); err != nil {
 					t.Error(err)
 				}
 			})

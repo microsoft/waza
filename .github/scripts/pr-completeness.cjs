@@ -65,7 +65,7 @@ const runtimeInputs = Object.freeze([
   'internal/failures', 'internal/graders', 'internal/hooks', 'internal/judgeevidence', 'internal/jsonrpc', 'internal/jsonutil',
   'internal/mcpmock', 'internal/models', 'internal/orchestration', 'internal/pathadmission', 'internal/projectconfig', 'internal/requirements', 'internal/responder', 'internal/rootedfile',
   'internal/scaffold', 'internal/schemaloader', 'internal/skill', 'internal/snapshot',
-  'internal/statistics', 'internal/telemetry', 'internal/template', 'internal/testutil/copilotfake', 'internal/tokens', 'internal/transcript', 'internal/trigger', 'internal/usagetelemetry', 'internal/utils', 'internal/validation', 'internal/workspace', 'schemas',
+  'internal/statistics', 'internal/telemetry', 'internal/template', 'internal/testutil/copilotfake', 'internal/testutil/fixturedir', 'internal/tokens', 'internal/transcript', 'internal/trigger', 'internal/usagetelemetry', 'internal/utils', 'internal/validation', 'internal/workspace', 'schemas',
 ]);
 
 function requireValue(condition, message) {

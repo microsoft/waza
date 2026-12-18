@@ -14,6 +14,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 )
@@ -142,6 +143,7 @@ func TestSchemaCLICleanupReportsCandidateHolder(t *testing.T) {
 	require.Equal(t, 1, exit.ExitCode(), "%s", output)
 	require.Contains(t, string(output), "removing owned schema CLI fixture")
 	require.Contains(t, string(output), "Restart Manager candidate holders")
+	require.Contains(t, string(output), "still held after", "an owned holder must outlast the bounded wait")
 	require.Contains(t, string(output), fmt.Sprintf("pid=%d ", exit.Pid()))
 
 	dir := t.TempDir()
@@ -159,7 +161,7 @@ func lockSchemaCLIThroughCleanup(t *testing.T) {
 			require.NoError(t, windows.CloseHandle(handle))
 		}
 		if dir != "" {
-			require.NoError(t, os.RemoveAll(dir))
+			require.NoError(t, fixturedir.RemoveAll(dir))
 		}
 	})
 	dir = isolatedSchemaCLIDir(t)

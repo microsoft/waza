@@ -10,6 +10,7 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 )
 
@@ -102,7 +103,7 @@ func TestLoadRubricFile_ExpandsTildeHome(t *testing.T) {
 	// can reference it via "~/<subpath>" and verify expansion.
 	relDir, err := os.MkdirTemp(home, "waza-rubric-tilde-")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(relDir) })
+	t.Cleanup(func() { _ = fixturedir.RemoveAll(relDir) })
 
 	rubricPath := filepath.Join(relDir, "tilde-rubric.md")
 	body := strings.Join([]string{
