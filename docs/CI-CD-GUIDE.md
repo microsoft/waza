@@ -283,7 +283,9 @@ it. Malformed or conflicting attestations, a wrong-head triggering comment
 and a queued PR without a qualifying attestation also fail.
 The reviewer fetches the target without checking it out and rejects patches
 over 96 KiB or LFS pointer changes. An incomplete review and a review with
-blocking findings are distinct nonpassing artifacts. See the
+blocking findings are distinct nonpassing artifacts. The reviewer accepts one
+tool-free response: a single answer message, or commentary chunks of one API
+request ending in its final answer. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
 
 **Two commits, one required context.** Publish the PR result on its head SHA.
@@ -366,7 +368,8 @@ proving the pilot:
 
 To roll back without blocking merges, restore the previous approval rules
 and ownership scope with eligible owners, and remove the required App
-context before disabling the publisher or uninstalling the App.
+context before disabling the publisher or uninstalling the App. Record the
+rollback on [#1339](https://github.com/microsoft/waza/issues/1339).
 If the key is compromised, revoke it first: until the
 rule is restored missing App checks block. Revoking the key does not retract
 checks already written: stop new enqueues, clear suspect entries and restore
@@ -659,7 +662,9 @@ On Windows, if removal of the schema startup fixture's `waza.exe` fails with
 a sharing violation ([#1282](https://github.com/microsoft/waza/issues/1282)),
 the test logs candidate processes from Restart Manager. This is a snapshot,
 not proof of lock ownership; an empty list does not rule out a transient lock.
-The cleanup still fails with its original error and is not retried.
+Cleanup retries only that sharing violation, through
+`internal/testutil/fixturedir.RemoveAll`, for up to 10 seconds. If the file is
+still held, the test fails with the original error and the holder snapshot.
 
 Release qualification runs remaining-package validation in parallel with the
 native shards. The tag-triggered `Release` workflow waits for qualification
@@ -710,6 +715,7 @@ returns the original failure status for permanent or unrecognized errors.
 | Fixed-date fixtures and wall-clock reads | 3 | #1332, #1022 | review rule: scripts read the clock (`Date.now()`, `new Date`, `Date()`) only as the default of a `now` parameter, including a destructured `{ now = ... }`, or for `toISOString()` stamps. |
 | gh-aw permissions, trigger or timeout | 23 | #1336, #1331, #1330 | review rule: gh-aw sources declare `strict: true`, `timeout-minutes` and `permissions`. Existing `TestWorkflowSafetyDeclarations` covers hand-written workflows. |
 | Sleep-based test synchronization | CI flake | runs 49692208777, 49603326573 | review rule: `internal/runnerunit` tests wait on an observed event with a deadline instead of `time.Sleep` (aliases, dot imports and function values included). Existing sleeps that model engine work or journal aging are allowlisted by source line. |
+| Windows fixture cleanup sharing violation | CI flake | #1282, runs 49844852875, 50204774502 | review rule: test packages that allocate fixtures with `os.MkdirTemp` remove them with `internal/testutil/fixturedir.RemoveAll`, never `os.RemoveAll`. The rule resolves aliases, dot imports and shadowing. Existing deliberate removal checks and product-created directories are allowlisted by source line. The helper waits up to 10s only for a Windows sharing violation, like `t.TempDir`, and reports a holder that outlasts the bound. |
 | `errors.Is`/`As`, function complexity, unused code, misspelling | 11 | #1154, #1086, #1333, #999 | lint: already enforced by `misspell`, `errorlint`, the gocyclo ratchet and `unused`. |
 | Identity or dedup key collision | 15 | #1334, #1331, #1271 | Not mechanized: the right key is domain semantics. Add a near-duplicate fixture with the fix. |
 | Docs, version or fixture drift | 97 | #1331, #1337, #1300 | Not mechanized generically: covered by contract tests, `test:examples` and release metadata checks. |

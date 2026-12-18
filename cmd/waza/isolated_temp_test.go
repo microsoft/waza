@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/microsoft/waza/internal/executionisolation"
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +34,7 @@ func runIsolatedCLITests(m *testing.M) (code int) {
 		return 1
 	}
 	defer func() {
-		if err := os.RemoveAll(dir); err != nil {
+		if err := fixturedir.RemoveAll(dir); err != nil {
 			fmt.Fprintln(os.Stderr, fmt.Errorf("removing owned CLI test storage: %w", err))
 			code = 1
 		}
@@ -53,7 +54,7 @@ func isolatedCLITempDir(t *testing.T) string {
 	dir, err := allocateIsolatedCLITempDir()
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		require.NoError(t, os.RemoveAll(dir), "removing owned CLI fixture")
+		require.NoError(t, fixturedir.RemoveAll(dir), "removing owned CLI fixture")
 	})
 	return dir
 }
@@ -72,10 +73,10 @@ func allocateIsolatedCLITempDir() (string, error) {
 	}
 	physical, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", errors.Join(fmt.Errorf("resolving CLI fixture ancestry: %w", err), os.RemoveAll(dir))
+		return "", errors.Join(fmt.Errorf("resolving CLI fixture ancestry: %w", err), fixturedir.RemoveAll(dir))
 	}
 	if err := validateCLIIsolation(physical); err != nil {
-		return "", errors.Join(err, os.RemoveAll(dir))
+		return "", errors.Join(err, fixturedir.RemoveAll(dir))
 	}
 	return physical, nil
 }

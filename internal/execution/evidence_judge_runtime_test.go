@@ -18,6 +18,7 @@ import (
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/embedded"
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
@@ -68,7 +69,7 @@ func TestEvidenceJudgePinnedRuntimeIsolation(t *testing.T) {
 	require.NoError(t, err)
 	actor, err = filepath.Abs(actor)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(actor)) })
+	t.Cleanup(func() { require.NoError(t, fixturedir.RemoveAll(actor)) })
 	helperBinary, err := os.Executable()
 	require.NoError(t, err)
 	hookMarker, mcpMarker := filepath.Join(actor, "hook-ran"), filepath.Join(actor, "mcp-ran")
