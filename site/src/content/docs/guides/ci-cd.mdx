@@ -7,6 +7,13 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 Automate waza evaluations in your CI/CD pipeline to catch regressions early and validate agent behavior across models.
 
+Waza's own repository uses Waza Issue Intake Triage and Waza Planner for issue
+classification and readiness, and Project Session watch for child-session
+supervision. Legacy Squad routing and staging-branch promotion are retired;
+CLI releases publish from qualified tags. The two legacy label-maintenance
+workflows remain dispatch-only pending the
+[planner migration](https://github.com/microsoft/waza/issues/1458).
+
 ## Installation in CI
 
 ### Via azd Extension (Recommended)
