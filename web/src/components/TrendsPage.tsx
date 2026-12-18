@@ -120,11 +120,14 @@ export default function TrendsPage() {
             title="Pass Rate"
             data={passRateData}
             formatValue={(v) => formatPercent(v)}
+            minDomain={0}
+            maxDomain={1}
           />
           <TrendChart
             title="Tokens per Run"
             data={tokensData}
             formatValue={formatNumber}
+            minDomain={0}
           />
           <div data-testid="ai-credits-trend">
             {creditsData.length > 0 ? (
@@ -132,6 +135,7 @@ export default function TrendsPage() {
                 title="AI Credits per Run"
                 data={creditsData}
                 formatValue={formatAICredits}
+                minDomain={0}
               />
             ) : (
               <div className="rounded-lg border border-zinc-700 bg-zinc-800 p-6 text-sm text-zinc-500">
@@ -150,6 +154,7 @@ export default function TrendsPage() {
             title="Duration per Run"
             data={durationData}
             formatValue={formatDuration}
+            minDomain={0}
           />
         </div>
       )}
