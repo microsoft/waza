@@ -1248,11 +1248,11 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   assert.equal(focused.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.6', 'a focused pass may create the gating destination');
   const unrelated = lone({ milestones: [{ number: 1, title: 'v0.42.6', state: 'open' }] });
   assert.match(await planRelease(unrelated.github, focusedRun, fullPlan([], { keep: [1267],
-    releases: [{ version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true),
-  /\n### Skipped out-of-focus entries\n- Release summary v0\.42\.7(?:\n|$)/);
-  assert.equal(unrelated.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.6');
-  assert(!unrelated.writes.some(([verb, data]) => verb === 'milestone' && data.title === 'v0.42.7'));
-  assert(!unrelated.issues.some(i => i.title === 'Release v0.42.7'));
+    releases: [{ version: 'v0.42.5', summary: 'Stray.' }, { version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true),
+  /\n### Skipped out-of-focus entries\n- Release summary v0\.42\.5\n- Release summary v0\.42\.7(?:\n|$)/);
+  assert.equal(unrelated.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.6', 'a stray earlier summary does not steer gating');
+  assert(!unrelated.writes.some(([verb, data]) => verb === 'milestone' && /v0\.42\.[57]/.test(data.title)));
+  assert(!unrelated.issues.some(i => /^Release v0\.42\.[57]$/.test(i.title)));
   const scheduled = lone({ milestones: [{ number: 1, title: 'v0.42.6', state: 'open' }] });
   Object.assign(scheduled.issues[0], { milestone: { number: 1, title: 'v0.42.6', state: 'open' },
     labels: names(['squad:virgil', 'type:infrastructure', 'ci-cd', 'release:v0.42.6', 'priority:p1', 'agent:ready']) });

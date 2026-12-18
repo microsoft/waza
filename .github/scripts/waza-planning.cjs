@@ -575,8 +575,11 @@ async function planRelease(github, context, proposal, enabled) {
   const published = new Set((await github.paginate(github.rest.repos.listReleases, { ...REPO, per_page: 100 }))
     .filter(release => !release.draft).map(release => release.tag_name));
   const planned = new Set(plan.releases.map(({ version }) => version).filter(version => releases.get(version)?.state !== 'closed'));
-  const earliest = [...new Set([...[...releases.values()].filter(m => m.state === 'open').map(m => m.title), ...planned])]
-    .filter(title => VERSION.test(title) && !published.has(title)).sort(versionOrder)[0] ?? null;
+  const firstUnpublished = titles => titles.filter(title => VERSION.test(title) && !published.has(title)).sort(versionOrder)[0] ?? null;
+  const openTitles = [...releases.values()].filter(m => m.state === 'open').map(m => m.title);
+  // A focused pass does not re-plan cadence: a submitted summary is a gating destination only when no open release exists.
+  const earliest = focus ? firstUnpublished(openTitles) ?? firstUnpublished([...planned]) :
+    firstUnpublished([...new Set([...openTitles, ...planned])]);
   // Issues whose gating schedule is enforced here; readiness is derived from this set, never from proposal fields.
   const enforced = new Set();
   const deferredGating = new Set();
