@@ -44,8 +44,10 @@ issues nor authorizes publication.
 
 ## Verify the installation
 
-Squad automation is retired. The remaining legacy workflows are
-dispatch-only (`squad-tools-ci.yml` runs only non-Squad repository tools CI).
+Squad delegation is retired. Only `squad-label-enforce.yml` and
+`sync-squad-labels.yml` remain as dispatch-only legacy workflows pending the
+[planner migration](https://github.com/microsoft/waza/issues/1458).
+`squad-tools-ci.yml` runs only non-Squad repository tools CI.
 CLI releases are published only by the tag-triggered Release workflow. No
 Squad regression, SDK, CRLF or linked-worktree check in
 this file runs in CI. The checks below are manual reference only.
@@ -59,7 +61,7 @@ npm exec --yes --package=@bradygaster/squad-cli@2.0.0 -- squad health --json
 node --test .github/scripts/ralph-triage.test.cjs
 node --test .github/scripts/squad-state.test.cjs
 node --test .github/scripts/squad-worktree.test.cjs
-node --test .github/scripts/squad-casting.test.cjs .github/scripts/squad-triage.test.cjs
+node --test .github/scripts/squad-casting.test.cjs
 node --test .github/scripts/squad-governance.test.cjs
 ```
 
@@ -152,9 +154,9 @@ persistence. In Squad 2.0, `squad_state_write` rejects static team files
 files; change them on the source branch, and change casting only through the
 locked helper in [casting transactions](.squad/casting-transactions.md).
 
-The Copilot coding agent (`@copilot`) is not a Squad member. Triage, the
-issue-assignment workflow, Ralph's heartbeat, and label sync never create
-`squad:copilot`, route to it, or assign it. Historical issues and labels remain
+The Copilot coding agent (`@copilot`) is not a Squad member. The standalone
+router does not route to it, and label sync does not create `squad:copilot`
+or assign it. Historical issues and labels remain
 untouched, and the product's Copilot SDK runtime is unaffected.
 
 ## Upgrade without losing Waza configuration
@@ -168,8 +170,8 @@ npm exec --yes --package=@bradygaster/squad-cli@2.0.0 -- squad upgrade --dry-run
 ```
 
 Before applying an upgrade, preserve user-owned state and inspect the proposed
-changes. The upgrader overwrites all eleven Squad workflows, can replace Go CI
-and release commands with generic stubs, and rewrites contributor instructions.
+changes. The upgrader can restore retired Squad workflows, replace Go CI and
+release commands with generic stubs, and rewrite contributor instructions.
 Keep Waza's working build/release commands, triggers, action pins, permissions,
 and contributor safety guidance; do not accept generated no-op workflows.
 
@@ -186,20 +188,10 @@ SDK after changing the roster, without rerunning the destructive workflow refres
 The installed standalone triage script includes Waza-local routing and GitHub API
 fixes. Preserve them when refreshing managed assets unless the upstream release
 already contains them. The regression command above
-checks all specialist routes, ambiguous/duplicate matches, and public/Enterprise API defaults.
-The retired `issues:labeled` handler in `.github/workflows/squad-triage.yml`
-called `.github/scripts/squad-triage.cjs`, which uses that same shared router.
-This is the deliberate exception to preserving the eleven existing customized
-workflows unchanged. The coding-agent removal also edited the heartbeat,
-issue-assignment and label-sync workflows; the other seven remain unchanged. It fixes substring routing
-such as `ui` inside `Build Docker image`, which must route to Virgil, not Yen.
-Actual workflow-script tests retain the event/label gate, existing-owner labels,
-and API-failure guards, and prove that former coding-agent work (bug fixes, tests,
-dependency updates) routes only to specialists even when a stale roster still lists
-`@copilot` or a `## Coding Agent` section. Workflow-source checks reject
-`squad:copilot`, coding-agent assignment, and its token in the Squad workflows.
-Fallback and ambiguous matches use the handler's already-resolved team lead,
-including a Coordinator, rather than a second Lead/Architect-only lookup.
+checks specialist routes, ambiguous/duplicate matches, and public/Enterprise API
+defaults. This includes substring routing such as `ui` inside `Build Docker
+image`, which must route to Virgil, not Yen. The label-sync source check rejects
+`squad:copilot`, coding-agent assignment, and its token.
 This remains keyword routing, not proof of semantic eligibility.
 The generic router can still parse human roster rows, but Waza's active roster
 and policy configure AI targets only; do not add human fallback rows.
