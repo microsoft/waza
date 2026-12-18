@@ -21,7 +21,8 @@ commit. Release tracking is [#1437](https://github.com/microsoft/waza/issues/143
 - Choose where Waza creates private task workspaces for `waza run` (including
   trigger suites), `waza adversarial`, and `waza optimize run` with
   `--workspace-root` or `WAZA_WORKSPACE_ROOT`. This supports agents that cannot
-  write under the OS temp directory. Thanks to
+  write under the OS temp directory. `waza run` does not support custom roots
+  with `--engine harbor` or `--runner-compat`. Thanks to
   [Sander Saares (@sandersaares)](https://github.com/sandersaares)
   ([#1278](https://github.com/microsoft/waza/pull/1278)).
 
