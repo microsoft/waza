@@ -867,13 +867,19 @@ func TestReviewRuleSleepReferenceControls(t *testing.T) {
 
 // TestReviewRuleMkdirTempFixturesUseBoundedRemoval keeps hand-allocated test
 // fixtures on fixturedir.RemoveAll, which tolerates a transient external
-// Windows holder that a bare os.RemoveAll turns into a failure (#1282).
+// Windows holder that a bare os.RemoveAll turns into a failure (#1282). The
+// scope is the package directory, so allocation helpers in another test file
+// are covered.
 func TestReviewRuleMkdirTempFixturesUseBoundedRemoval(t *testing.T) {
 	listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", "*_test.go").Output()
 	if err != nil {
 		t.Fatalf("list Go tests: %v", err)
 	}
-	found, inspected := map[string]int{}, 0
+	type testFile struct {
+		name, source string
+		removals     []int
+	}
+	files, allocating, inspected := []testFile{}, map[string]bool{}, false
 	for name := range strings.SplitSeq(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
 		if name == "" || slices.Contains(strings.Split(path.Dir(name), "/"), "testdata") {
 			continue
@@ -882,43 +888,77 @@ func TestReviewRuleMkdirTempFixturesUseBoundedRemoval(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		offsets, allocates, err := rawFixtureRemovals(name, source)
+		removals, allocates, err := osFixtureReferences(name, source)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if allocates {
-			inspected++
-		}
-		recordFindings(found, name, string(source), offsets)
+		allocating[path.Dir(name)] = allocating[path.Dir(name)] || allocates
+		inspected = inspected || allocates
+		files = append(files, testFile{name, string(source), removals})
 	}
-	if inspected == 0 {
+	if !inspected {
 		t.Fatal("no os.MkdirTemp test fixtures found; the rule inspected nothing")
 	}
-	checkFindingAllowlist(t, "remove os.MkdirTemp test fixtures with fixturedir.RemoveAll", found, nil)
+	found := map[string]int{}
+	for _, file := range files {
+		if allocating[path.Dir(file.name)] {
+			recordFindings(found, file.name, file.source, file.removals)
+		}
+	}
+	checkFindingAllowlist(t, "remove os.MkdirTemp test fixtures with fixturedir.RemoveAll", found, rawRemovalAllowlist)
 }
 
-func TestReviewRuleRawFixtureRemovalControls(t *testing.T) {
-	for source, want := range map[string]int{
-		"package p\nimport \"os\"\nfunc f() { d, _ := os.MkdirTemp(\"\", \"x\"); os.RemoveAll(d) }":                                           1,
-		"package p\nimport \"os\"\nfunc a() (string, error) { return os.MkdirTemp(\"\", \"x\") }\nfunc b(d string) { defer os.RemoveAll(d) }": 1,
-		"package p\nimport \"os\"\nvar remove = os.RemoveAll\nfunc f() { os.MkdirTemp(\"\", \"x\") }":                                         1,
-		"package p\nimport stdos \"os\"\nfunc f() { d, _ := stdos.MkdirTemp(\"\", \"x\"); stdos.RemoveAll(d) }":                               1,
-		"package p\nimport \"os\"\nfunc f(d string) { os.RemoveAll(d) }":                                                                      0,
-		"package p\nimport (\"os\"; \"example.com/fixturedir\")\nfunc f() { d, _ := os.MkdirTemp(\"\", \"x\"); fixturedir.RemoveAll(d) }":     0,
-		"package p\nimport os \"example.com/fs\"\nfunc f() { d, _ := os.MkdirTemp(\"\", \"x\"); os.RemoveAll(d) }":                            0,
+// rawRemovalAllowlist records raw os.RemoveAll calls that predate the rule in
+// packages that allocate os.MkdirTemp fixtures: deliberate os.RemoveAll
+// behavior checks and product-created directories. Shrink-only.
+var rawRemovalAllowlist = map[string]int{
+	".github/scripts/release_assets_workflow_test.go: if err := os.RemoveAll(artifact); err != nil {":                                                1,
+	".github/scripts/release_assets_workflow_test.go: if err := os.RemoveAll(filepath.Join(dir, \"web\", \"dist\", \"assets\")); err != nil {":       1,
+	".github/scripts/release_builder_test.go: t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(line)) })":                                            1,
+	"cmd/waza/cmd_grade_program_context_test.go: require.NoError(t, os.RemoveAll(contextDir))":                                                       1,
+	"cmd/waza/cmd_run_test.go: require.NoError(t, os.RemoveAll(junitPath))":                                                                          1,
+	"cmd/waza/mcp_attempt_runtime_test.go: require.NoError(t, os.RemoveAll(filepath.Dir(leaked)), \"removing planted MCP residue beneath %s\", key)": 1,
+	"cmd/waza/program_context_lock_windows_test.go: require.NoError(t, os.RemoveAll(dir))":                                                           1,
+	"cmd/waza/program_context_lock_windows_test.go: require.True(t, deletionDenied(os.RemoveAll(dir)))":                                              1,
+	"cmd/waza/program_context_lock_windows_test.go: {\"os.RemoveAll(dir)\", func() error { return os.RemoveAll(dir) }},":                             1,
+	"cmd/waza/workspace_capture_precheck_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(run.WorkspaceDir)) })":                          1,
+	"internal/execution/copilot_shutdown_admission_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })":                             1,
+	"internal/execution/diagnostics_test.go: require.Error(t, os.RemoveAll(invalidWorkspace))":                                                       1,
+	"internal/execution/engine_shutdown_test.go: _ = os.RemoveAll(wsDir)":                                                                            1,
+	"internal/execution/workspace_precheck_test.go: require.NoError(t, os.RemoveAll(workspace))":                                                     1,
+	"internal/execution/workspace_precheck_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(resp.WorkspaceDir)) })":                       1,
+	"internal/execution/workspace_test.go: if err := os.RemoveAll(workspace); err != nil {":                                                          1,
+	"internal/graders/program_context_file_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir+\".moved\")) })":                          1,
+	"internal/graders/program_context_file_test.go: t.Cleanup(func() { require.NoError(t, os.RemoveAll(filepath.Dir(p))) })":                         1,
+	"internal/nativesnapshot/capture_associations_test.go: require.NoError(t, os.RemoveAll(base))":                                                   1,
+	"internal/nativesnapshot/slots_test.go: require.NoError(t, os.RemoveAll(f.base))":                                                                1,
+}
+
+func TestReviewRuleOSFixtureReferenceControls(t *testing.T) {
+	for source, want := range map[string][2]int{
+		"package p\nimport \"os\"\nfunc f() { d, _ := os.MkdirTemp(\"\", \"x\"); os.RemoveAll(d) }":                                       {1, 1},
+		"package p\nimport \"os\"\nfunc b(d string) { defer os.RemoveAll(d) }":                                                            {1, 0},
+		"package p\nimport \"os\"\nvar remove = os.RemoveAll":                                                                             {1, 0},
+		"package p\nimport stdos \"os\"\nfunc f() { d, _ := stdos.MkdirTemp(\"\", \"x\"); stdos.RemoveAll(d) }":                           {1, 1},
+		"package p\nimport . \"os\"\nfunc f() { d, _ := MkdirTemp(\"\", \"x\"); RemoveAll(d) }":                                           {1, 1},
+		"package p\nimport \"os\"\ntype fs struct{}\nfunc (fs) RemoveAll(string) {}\nfunc f() { os := fs{}; os.RemoveAll(\"x\") }":        {0, 0},
+		"package p\nimport . \"os\"\ntype s struct{ RemoveAll int }\nfunc f() { _ = s{RemoveAll: 1}; _ = s{}.RemoveAll }":                 {0, 0},
+		"package p\nimport (\"os\"; \"example.com/fixturedir\")\nfunc f() { d, _ := os.MkdirTemp(\"\", \"x\"); fixturedir.RemoveAll(d) }": {0, 1},
+		"package p\nimport os \"example.com/fs\"\nfunc f() { d, _ := os.MkdirTemp(\"\", \"x\"); os.RemoveAll(d) }":                        {0, 0},
 	} {
-		offsets, _, err := rawFixtureRemovals("control_test.go", []byte(source))
-		if err != nil || len(offsets) != want {
-			t.Errorf("rawFixtureRemovals(%q) = %v %v, want %d", source, offsets, err, want)
+		removals, allocates, err := osFixtureReferences("control_test.go", []byte(source))
+		if err != nil || len(removals) != want[0] || allocates != (want[1] == 1) {
+			t.Errorf("osFixtureReferences(%q) = %v %v %v, want %v", source, removals, allocates, err, want)
 		}
 	}
 }
 
-// rawFixtureRemovals returns os.RemoveAll reference offsets in a file that
-// allocates directories with os.MkdirTemp, and whether it allocates any.
-func rawFixtureRemovals(name string, src []byte) ([]int, bool, error) {
+// osFixtureReferences returns offsets of standard os.RemoveAll references and
+// whether the file references os.MkdirTemp. Object resolution excludes local
+// bindings that shadow the os import name.
+func osFixtureReferences(name string, src []byte) ([]int, bool, error) {
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
+	file, err := parser.ParseFile(fset, name, src, 0)
 	if err != nil {
 		return nil, false, err
 	}
@@ -931,27 +971,54 @@ func rawFixtureRemovals(name string, src []byte) ([]int, bool, error) {
 			}
 		}
 	}
-	if local == "" || local == "_" || local == "." {
+	if local == "" || local == "_" {
 		return nil, false, nil
 	}
 	allocates, removals := false, []int(nil)
-	ast.Inspect(file, func(node ast.Node) bool {
-		selector, ok := node.(*ast.SelectorExpr)
-		if !ok {
-			return true
+	record := func(ident *ast.Ident) {
+		switch ident.Name {
+		case "MkdirTemp":
+			allocates = true
+		case "RemoveAll":
+			removals = append(removals, fset.Position(ident.Pos()).Offset)
 		}
-		if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == local {
-			switch selector.Sel.Name {
-			case "MkdirTemp":
-				allocates = true
-			case "RemoveAll":
-				removals = append(removals, fset.Position(selector.Pos()).Offset)
+	}
+	if local != "." {
+		ast.Inspect(file, func(node ast.Node) bool {
+			if selector, ok := node.(*ast.SelectorExpr); ok {
+				if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == local && pkg.Obj == nil {
+					record(selector.Sel)
+				}
+			}
+			return true
+		})
+		return removals, allocates, nil
+	}
+	// A dot import makes os names bare; skip selector fields, composite keys
+	// and declarations, which never refer to the package.
+	skip := map[*ast.Ident]bool{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.SelectorExpr:
+			skip[node.Sel] = true
+		case *ast.KeyValueExpr:
+			if key, ok := node.Key.(*ast.Ident); ok {
+				skip[key] = true
+			}
+		case *ast.FuncDecl:
+			skip[node.Name] = true
+		case *ast.Field:
+			for _, name := range node.Names {
+				skip[name] = true
 			}
 		}
 		return true
 	})
-	if !allocates {
-		return nil, false, nil
-	}
-	return removals, true, nil
+	ast.Inspect(file, func(node ast.Node) bool {
+		if ident, ok := node.(*ast.Ident); ok && ident.Obj == nil && !skip[ident] {
+			record(ident)
+		}
+		return true
+	})
+	return removals, allocates, nil
 }

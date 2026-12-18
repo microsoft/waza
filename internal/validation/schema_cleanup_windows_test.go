@@ -14,6 +14,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/microsoft/waza/internal/testutil/fixturedir"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 )
@@ -160,7 +161,7 @@ func lockSchemaCLIThroughCleanup(t *testing.T) {
 			require.NoError(t, windows.CloseHandle(handle))
 		}
 		if dir != "" {
-			require.NoError(t, os.RemoveAll(dir))
+			require.NoError(t, fixturedir.RemoveAll(dir))
 		}
 	})
 	dir = isolatedSchemaCLIDir(t)
