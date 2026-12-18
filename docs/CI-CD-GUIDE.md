@@ -279,8 +279,8 @@ attestation of a model with an eligible reviewer, the PR job succeeds with an
 attestation before waiting for GitHub's test merge, so conflicts or a slow
 merge do not fail an unattested PR. Any attestation from a non-writer fails
 the job, even beside a valid writer attestation, until a maintainer deletes
-it. Malformed or conflicting attestations, a wrong-head triggering comment
-and a queued PR without a qualifying attestation also fail.
+it. Malformed or conflicting attestations and a wrong-head triggering comment
+also fail.
 The reviewer fetches the target without checking it out and rejects patches
 over 96 KiB or LFS pointer changes. An incomplete review and a review with
 blocking findings are distinct nonpassing artifacts. The reviewer accepts one
@@ -301,12 +301,12 @@ binds even artifactless failures. Automatic PR runs produce evidence only.
 The [dispatch publisher](../.github/independent-review/publish-pull.cjs) verifies
 provenance and the v1 verdict, then updates the head check by attempt start time.
 
-On `merge_group`, the pinned [queue workflow](../.github/workflows/independent-review-queue.yml)
-runs the evidence producer, and its completion triggers the
+On `merge_group`, the [queue workflow](../.github/workflows/independent-review-queue.yml)
+runs one job with no checkout, token permissions or model call, and its
+completion triggers the
 [queue publisher](../.github/independent-review/publish-queue.cjs). The
 publisher trusts only the current attempt of that workflow on a
-`gh-readonly-queue/main/pr-<n>-<base>` ref, with exactly that producer at
-the queue head. It reads membership from the live GraphQL queue entries,
+`gh-readonly-queue/main/pr-<n>-<base>` ref. It reads membership from the live GraphQL queue entries,
 never from squash commits or run metadata. Starting at the group head, it
 walks each entry's base back to live `main` and requires each squash commit's
 only parent to be that base. For each member, the PR must still be open,

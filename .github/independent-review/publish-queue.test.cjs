@@ -1,19 +1,20 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const { repo } = require('./run-source.cjs');
 const { planQueueCheck, publishQueueCheck, verifyQueueRun } = require('./publish-queue.cjs');
 const hex = letter => letter.repeat(40);
 const [main, reviewed, q1, q2, h1, h2] = [...'abcdef'].map(hex);
 const workflow = '.github/workflows/independent-review-queue.yml';
-const producer = '.github/workflows/independent-review-evidence.yml';
 const started = Date.UTC(2026, 11, 17);
 const checksRoute = sha => `commits/${sha}/check-runs?check_name=independent-review&app_id=6234645&filter=all&per_page=100`;
 function fixture() {
   const repository = { id: 42, full_name: 'microsoft/waza' }, branch = `gh-readonly-queue/main/pr-11-${q1}`;
   const run = { id: 70, run_attempt: 1, run_number: 5, workflow_id: 9, path: workflow, event: 'merge_group',
     status: 'completed', head_branch: branch, head_sha: q2, display_title: `waza-queue-v1 ${q2}`, repository,
-    head_repository: repository, referenced_workflows: [{ path: `microsoft/waza/${producer}@${q2}`, ref: `refs/heads/${branch}`, sha: q2 }] };
+    head_repository: repository };
   const entries = { pageInfo: { hasNextPage: false }, nodes: [
     { headCommit: null, baseCommit: null, pullRequest: { number: 12, headRefOid: hex('9') } },
     { headCommit: { oid: q2 }, baseCommit: { oid: q1 }, pullRequest: { number: 11, headRefOid: h2 } },
@@ -100,11 +101,10 @@ test('the newest receipt on a member head decides, so a later failure revokes an
   assert.match((await withChecks(f, receipt(f, 'success', { sequence: 2 }))).output.summary, /#10 has no bound receipt/);
 });
 
-test('only the current attempt of the pinned merge-group producer is trusted', async () => {
+test('only the current attempt of the queue workflow on a main queue ref is trusted', async () => {
   const mutations = [
     run => { run.event = 'workflow_dispatch'; },
-    run => { run.referenced_workflows[0].path = `microsoft/waza/.github/workflows/other.yml@${q2}`; },
-    run => { run.referenced_workflows.push(run.referenced_workflows[0]); },
+    run => { run.path = '.github/workflows/other.yml'; },
     run => { run.head_branch = `gh-readonly-queue/feature/pr-11-${q1}`; },
     run => { run.display_title = 'waza-queue-v1 spoof'; },
     run => { run.run_attempt = 2; },
@@ -134,4 +134,33 @@ test('publication rechecks live state and never overwrites a newer attempt', asy
     assert.deepEqual([route, method], [`${repo}/check-runs/80`, 'PATCH']);
     return { ...newer, ...body };
   }, identity, check), 80);
+});
+
+function triggerOnly(text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n').filter(line => !/^\s*(#|$)/.test(line));
+  const at = line => lines.indexOf(line);
+  const jobs = lines.slice(at('jobs:') + 1);
+  return JSON.stringify(lines.filter(line => /^\S/.test(line))) === JSON.stringify(['name: Independent review queue',
+    'run-name: waza-queue-v1 ${{ github.event.merge_group.head_sha }}', 'on:', 'permissions: {}', 'jobs:']) &&
+    lines.slice(at('on:') + 1, at('permissions: {}')).join('\n') === '  merge_group:\n    types: [checks_requested]' &&
+    jobs.filter(line => /^ {2}\S/.test(line)).length === 1 && jobs.filter(line => /^ {6}- /.test(line)).length === 1 &&
+    jobs.every(line => /^ {2}[a-z-]+:$|^ {4}(if|runs-on|timeout-minutes|steps):|^ {6}- run: echo "[^"$`]*"$/.test(line));
+}
+
+test('the merge-group run only triggers the publisher and spends no model call', () => {
+  const queue = readFileSync(join(__dirname, '..', 'workflows', 'independent-review-queue.yml'), 'utf8');
+  assert.ok(triggerOnly(queue));
+  assert.ok(triggerOnly(queue.replace(/\r?\n/g, '\r\n')));
+  for (const [from, to] of [
+    ['types: [checks_requested]', 'types: [destroyed]'], ['permissions: {}', 'permissions: write-all'],
+    ['    steps:', '    uses: ./.github/workflows/independent-review-evidence.yml\n    steps:'],
+    ['    steps:', '    permissions:\n      copilot-requests: write\n    steps:'],
+    ['      - run: echo', '      - uses: actions/checkout@v7\n      - run: echo'],
+    ['      - run: echo "', '      - run: echo "$(gh api user)'],
+  ]) {
+    const mutated = queue.replace(/\r\n/g, '\n').replace(from, to);
+    assert.notEqual(mutated, queue.replace(/\r\n/g, '\n'), from);
+    assert.equal(triggerOnly(mutated), false, to);
+  }
+  assert.equal(triggerOnly(`${queue}\n  second:\n    runs-on: ubuntu-latest\n`), false);
 });
