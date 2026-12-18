@@ -93,7 +93,7 @@ Charter output/persistence restrictions take precedence over generic history, au
 decision-inbox instructions. Return findings in the current review response; only an authorized
 coordinator or Scribe handles required persistence under the current state contract.
 
-**Team.md structure:** `team.md` MUST contain a section titled exactly `## Members` (not "## Team Roster" or other variations) containing the roster table. This header is hard-coded in GitHub workflows (`squad-heartbeat.yml`, `squad-issue-assign.yml`, `squad-triage.yml`, `sync-squad-labels.yml`) for label automation. If the header is missing or titled differently, label routing breaks.
+**Team.md structure:** `team.md` MUST contain a section titled exactly `## Members` (not "## Team Roster" or other variations) containing the roster table. The retained `sync-squad-labels.yml` workflow uses this roster to build the label catalog.
 
 **Merge driver for append-only files:** Create or update `.gitattributes` at the repo root to enable conflict-free merging of `.squad/` state across branches:
 

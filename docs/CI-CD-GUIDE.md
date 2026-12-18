@@ -867,6 +867,16 @@ parity is verified and the owners coordinate cutover. Do not disable full
 Release Delivery or Decision Review: they also own implementation,
 publishing, promotion, follow-up, and telemetry outside these workflows.
 
+The factory replaces legacy Squad delegation: **Waza Issue Intake Triage**
+classifies intake, **Waza Planner** inventories open issues and evaluates
+readiness, and the Project claims ready work. **Session watch** supervises
+child sessions. Specialist-label routing and acknowledgments were
+retired, as was promotion through `dev` and `preview`. Release Qualification
+validates release candidates, and Release publishes from qualified tags.
+The legacy label-enforcement and label-catalog workflows remain dispatch-only
+pending the [planner migration](https://github.com/microsoft/waza/issues/1458).
+Repository Tools CI is unchanged.
+
 To attest a `/decide` command against an Actions-owned brief, dispatch
 **Waza Decision Record** with the issue and original comment IDs. The job
 requires an independently approved deployment review by `spboyer` on the
