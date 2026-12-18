@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `waza run` no longer rounds fractional Premium Requests to whole numbers in the
+  usage summary and model comparison table (0.33 was shown as 0).
 - Go Fan now specifies plain guarded REST commands and in-command response
   projection, avoiding shell loops and pipelines that stopped dependency reviews.
 
