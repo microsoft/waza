@@ -463,6 +463,32 @@ test('focused planner still accepts in-focus briefs and closure-only coverage', 
   assert(!f.writes.some(([, data]) => data.issue_number === 43));
 });
 
+test('focused planner skips unrelated release summaries and still applies the focused brief', async () => {
+  // Replays run 50326366821: a focused brief arrived with unassigned summaries, one for a closed milestone.
+  const closed = { number: 1, title: 'v0.42.8', state: 'closed' };
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const brief = { number: 42, question: 'Which path?', options: ['First', 'Second'], recommendation: 'A', blocks: [] };
+  const plan = fullPlan([], { keep: [42, 43], briefs: [brief],
+    releases: [{ version: closed.title, summary: 'Unpublished hotfix.' }, { version: 'v0.43.0', summary: 'Next minor.' }] });
+  const make = () => fake({ issues: [issue(42, ['agent:needs-decision']), issue(43)], repoLabels: plannerLabels(), milestones: [closed] });
+  const skipped = /\n### Skipped out-of-focus entries\n- Keep entry #43\n- Release summary v0\.42\.8\n- Release summary v0\.43\.0(?:\n|$)/;
+  const dry = make();
+  assert.match(await planRelease(dry.github, run, plan, false), /preflight passed for 1 issue proposals, 0 release proposals/);
+  assert.deepEqual(dry.writes, []);
+  const live = make();
+  assert.match(await planRelease(live.github, run, plan, true), skipped);
+  assert(live.writes.some(([verb, data]) => verb === 'comment' && data.issue_number === 42 && data.body.includes(brief.question)));
+  assert(!live.writes.some(([verb]) => verb === 'milestone'));
+  assert(!live.issues.some(item => /^Release v/.test(item.title)));
+  assert(!live.writes.some(([, data]) => data.issue_number === 43));
+
+  // A release the focused issue is actually assigned to must still be open.
+  const scoped = make();
+  await assert.rejects(planRelease(scoped.github, run, { ...plan,
+    issues: [{ ...keep(42), release: closed.title, evidence: 'Verified.' }], keep: [43] }, true), /closed milestone v0\.42\.8/);
+  assert.deepEqual(scoped.writes, []);
+});
+
 test('focused planner retains a release summary for the focused issue current milestone', async () => {
   const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
   const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
@@ -1221,9 +1247,12 @@ test('workflow gating issues are scheduled, never backlogged, and listed (skip-i
   await planRelease(focused.github, focusedRun, fullPlan([], { keep: [1267], releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
   assert.equal(focused.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.6', 'a focused pass may create the gating destination');
   const unrelated = lone({ milestones: [{ number: 1, title: 'v0.42.6', state: 'open' }] });
-  await assert.rejects(planRelease(unrelated.github, focusedRun, fullPlan([], { keep: [1267],
-    releases: [{ version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true), /Focused plan proposed an unrelated release/);
-  assert.deepEqual(unrelated.writes, []);
+  assert.match(await planRelease(unrelated.github, focusedRun, fullPlan([], { keep: [1267],
+    releases: [{ version: 'v0.42.6', summary: 'Patch.' }, { version: 'v0.42.7', summary: 'Next.' }] }), true),
+  /\n### Skipped out-of-focus entries\n- Release summary v0\.42\.7(?:\n|$)/);
+  assert.equal(unrelated.issues.find(i => i.number === 1267).milestone?.title, 'v0.42.6');
+  assert(!unrelated.writes.some(([verb, data]) => verb === 'milestone' && data.title === 'v0.42.7'));
+  assert(!unrelated.issues.some(i => i.title === 'Release v0.42.7'));
   const scheduled = lone({ milestones: [{ number: 1, title: 'v0.42.6', state: 'open' }] });
   Object.assign(scheduled.issues[0], { milestone: { number: 1, title: 'v0.42.6', state: 'open' },
     labels: names(['squad:virgil', 'type:infrastructure', 'ci-cd', 'release:v0.42.6', 'priority:p1', 'agent:ready']) });

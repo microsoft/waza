@@ -474,7 +474,7 @@ function focusPlan(plan, proposal, focus) {
   plan.issues = plan.issues.filter(item => item.number === focus);
   plan.briefs = plan.briefs.filter(item => item.number === focus);
   plan.closures = plan.closures.filter(item => item.number === focus);
-  return { droppedVersions, skippedSection: skipped.length ? `\n\n### Skipped out-of-focus entries\n${skipped.join('\n')}` : '' };
+  return { droppedVersions, skipped };
 }
 
 // A fix is not shipped until its release milestone is closed after publication.
@@ -523,7 +523,7 @@ async function planRelease(github, context, proposal, enabled) {
   const plan = normalizePlan(proposal);
   validatePlan(plan);
   if (plan.complete !== true) throw new Error('Incomplete planning batch: nothing was applied.');
-  const { droppedVersions, skippedSection } = focus ? focusPlan(plan, proposal, focus) : { skippedSection: '' };
+  const { droppedVersions, skipped } = focus ? focusPlan(plan, proposal, focus) : { skipped: [] };
   const api = github.rest.issues;
   const inventory = () => github.paginate(api.listForRepo, { ...REPO, state: 'open', per_page: 100 });
   const open = await inventory();
@@ -544,8 +544,9 @@ async function planRelease(github, context, proposal, enabled) {
   if (droppedVersions?.size) {
     // A discarded assignment must not seed a release or steer the automatic gating destination.
     const currentVersion = byIssue.get(focus).milestone?.title;
-    plan.releases = plan.releases.filter(({ version }) => !droppedVersions.has(version) ||
-      version === currentVersion || plan.issues.some(item => item.release === version));
+    const kept = ({ version }) => !droppedVersions.has(version) || version === currentVersion || plan.issues.some(item => item.release === version);
+    skipped.push(...plan.releases.filter(release => !kept(release)).map(({ version }) => `- Release summary ${version}`));
+    plan.releases = plan.releases.filter(kept);
   }
   const repoLabels = await github.paginate(api.listLabelsForRepo, { ...REPO, per_page: 100 });
   const known = new Set(repoLabels.map(label => label.name));
@@ -560,10 +561,12 @@ async function planRelease(github, context, proposal, enabled) {
     return matches[0];
   };
   const oldPlan = trackerFor(open, PLAN_TITLE);
-  for (const { version } of plan.releases) {
-    trackerFor(open, `Release ${version}`);
+  const assertOpenReleases = () => plan.releases.forEach(({ version }) => {
     if (releases.get(version)?.state === 'closed') throw new Error(`Cannot plan work into closed milestone ${version}.`);
-  }
+  });
+  for (const { version } of plan.releases) trackerFor(open, `Release ${version}`);
+  // A focused pass checks only the releases it keeps, after unrelated summaries are skipped below.
+  if (!focus) assertOpenReleases();
   // An open review-workflow issue blocks that workflow's next run, so it is scheduled now and never backlogged.
   const gatingIds = gatingWorkflowIds();
   const gating = new Map([...byIssue.values()].map(issue => [issue.number, gatingWorkflow(issue, gatingIds)]).filter(([, id]) => id));
@@ -571,7 +574,7 @@ async function planRelease(github, context, proposal, enabled) {
   // A milestone left open after its release was published is not a scheduling target.
   const published = new Set((await github.paginate(github.rest.repos.listReleases, { ...REPO, per_page: 100 }))
     .filter(release => !release.draft).map(release => release.tag_name));
-  const planned = new Set(plan.releases.map(({ version }) => version));
+  const planned = new Set(plan.releases.map(({ version }) => version).filter(version => releases.get(version)?.state !== 'closed'));
   const earliest = [...new Set([...[...releases.values()].filter(m => m.state === 'open').map(m => m.title), ...planned])]
     .filter(title => VERSION.test(title) && !published.has(title)).sort(versionOrder)[0] ?? null;
   // Issues whose gating schedule is enforced here; readiness is derived from this set, never from proposal fields.
@@ -605,8 +608,13 @@ async function planRelease(github, context, proposal, enabled) {
     if (!deferred) enforced.add(item.number);
   }
   // Checked after gating assignment, so a focused pass may plan the gating issue's automatic destination.
-  if (focus && plan.releases.some(({ version }) => byIssue.get(focus)?.milestone?.title !== version &&
-      !plan.issues.some(item => item.release === version))) throw new Error('Focused plan proposed an unrelated release.');
+  if (focus) {
+    const related = ({ version }) => byIssue.get(focus)?.milestone?.title === version || plan.issues.some(item => item.release === version);
+    skipped.push(...plan.releases.filter(release => !related(release)).map(({ version }) => `- Release summary ${version}`));
+    plan.releases = plan.releases.filter(related);
+    assertOpenReleases();
+  }
+  const skippedSection = skipped.length ? `\n\n### Skipped out-of-focus entries\n${skipped.join('\n')}` : '';
   const gatingLines = numbers => numbers.map(n => `- #${n} (${gating.get(n)})`);
   const gatingSection = numbers => numbers.length ? `\n\n${GATING_HEADING}\n${gatingLines(numbers).join('\n')}` : '';
   // Release lesson L21: a patch never waits on blocked work, so an agent:blocked issue keeps its scope
