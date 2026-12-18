@@ -82,9 +82,12 @@ test('accepts commentary chunks only before the final answer of the same respons
   assert.deepEqual(admit(run(chunks)).attempts[1],
     { requested: 'mai-code-2', model: 'mai-code-2', family: 'mai', responseId: 'chunk-2' });
   const edit = (index, data) => chunks.map((item, i) => i === index ? { ...item, data: { ...item.data, ...data } } : item);
+  const ids = ['apiCallId', 'requestId'].flatMap(key => [undefined, '', 1]
+    .map(value => chunks.map(item => ({ ...item, data: { ...item.data, [key]: value } }))));
   for (const events of [edit(2, { phase: 'commentary' }), edit(0, { phase: 'final_answer' }), edit(1, { apiCallId: 'other' }),
     edit(1, { requestId: 'other' }), edit(1, { chunkIndex: 2 }), edit(2, { chunkCount: 4 }), edit(0, { toolRequests: [{ name: 'view' }] }),
-    edit(0, { toolRequests: { name: 'view' } }), chunks.slice(1), chunks.slice(2)]) {
+    edit(0, { toolRequests: { name: 'view' } }), edit(0, { toolRequests: null }),
+    edit(0, { serverTools: { items: [{ type: 'web_search_call' }] } }), ...ids, chunks.slice(1), chunks.slice(2)]) {
     assert.throws(() => run(events), /Invalid read-only review response/);
   }
   const lone = { phase: 'commentary', chunkIndex: undefined, chunkCount: undefined };

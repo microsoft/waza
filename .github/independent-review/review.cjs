@@ -30,7 +30,7 @@ function outcome(run, requested, authorFamilies) {
     throw new Error('Copilot review inference failed');
   }
   const message = finalMessage(messages);
-  if (!message || messages.some(item => item.toolRequests != null && (!Array.isArray(item.toolRequests) || item.toolRequests.length) ||
+  if (!message || messages.some(item => item.toolRequests !== undefined && (!Array.isArray(item.toolRequests) || item.toolRequests.length) ||
     serverToolsUsed(item.serverTools)) || events.some(event => event.type.startsWith('tool.'))) throw new Error('Invalid read-only review response');
   const { model, messageId: responseId } = message, family = modelFamily(model);
   if (!family || ['fusion', 'human', 'dependabot'].includes(family) || !responseId || messages.some(item => item.model !== model) ||
