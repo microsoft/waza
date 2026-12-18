@@ -80,7 +80,7 @@ func TestReleaseCLITagGateMutations(t *testing.T) {
 
 func TestReleasePublicationMutations(t *testing.T) {
 	source := readReleaseWorkflow(t, "release.yml")
-	for _, stepName := range []string{"Verify selected Extensions Kit contract", "Sync Version Files", "Create exact extension tag exclusively",
+	for _, stepName := range []string{"Verify selected Extensions Kit contract", "Sync Version Files", "Prepare extension release notes", "Create exact extension tag exclusively",
 		"Require package-only extension release", "Publish Extension Provenance", "Update registry guidance", "Prepare registry-sync handoff",
 		"Upload registry-sync handoff", "Create Release PR", "Upload verified registry-sync receipt", "Build Extension"} {
 		for _, field := range []string{"if", "continue-on-error", "run", "shell", "release-flag", "release-flag-absent", "release-flag-job-only"} {

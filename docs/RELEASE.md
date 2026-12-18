@@ -287,9 +287,14 @@ Different or unprovable registry state fails closed.
    qualification evidence archive that includes the runner image, inventory,
    signatures, trusted root and verification reports.
 5. **release-extension** — After qualification and runner-image publication succeed, verifies already-committed
-   `version.txt` and `extension.yaml`, builds and packs the azd extension, records the exact source
+   `version.txt` and `extension.yaml`, then writes this version's `CHANGELOG.md`
+   section to a temporary notes file with `.github/scripts/release_notes.sh`.
+   `azd x release` passes the notes to `gh` as one argument, which Linux caps at
+   131072 bytes, so the job fails before building or creating the extension tag
+   when that section is missing, duplicated, empty, or over 65536 bytes. It then
+   builds and packs the azd extension, records the exact source
    SHA and package digests in `release-provenance.txt`, creates the **Extension
-   GitHub Release** (`Waza azd Extension vX.Y.Z`), publishes the package-only
+   GitHub Release** (`Waza azd Extension vX.Y.Z`) with those notes, publishes the package-only
    release to the azd registry, uploads public provenance, then opens a PR with
    updated `registry.json`.
 6. **native-smoke** — After both publishers' builds, calls
