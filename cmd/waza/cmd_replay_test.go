@@ -497,3 +497,41 @@ func TestReplayLiveModeNotImplemented(t *testing.T) {
 	require.True(t, errors.As(err, &exit))
 	require.Equal(t, 2, exit.Code)
 }
+
+func TestReplayRejectsNonSnapshotJSON(t *testing.T) {
+	dir := t.TempDir()
+	emptyPath := filepath.Join(dir, "empty.json")
+	require.NoError(t, os.WriteFile(emptyPath, []byte(`{}`), 0o644))
+
+	resultsPath := filepath.Join(dir, "results.json")
+	require.NoError(t, os.WriteFile(resultsPath, []byte(`{"schemaVersion":"1.4","eval_id":"run-1","tasks":[]}`), 0o644))
+
+	realPath := writeSnapshot(t, dir, "real.json", makeSnap(models.StatusPassed, false))
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "empty object", args: []string{emptyPath}},
+		{name: "empty object json", args: []string{emptyPath, "--json"}},
+		{name: "results file", args: []string{resultsPath}},
+		{name: "real bisect empty", args: []string{realPath, "--bisect", emptyPath}},
+		{name: "empty bisect empty", args: []string{emptyPath, "--bisect", emptyPath}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newReplayCommand()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(tc.args)
+			err := cmd.Execute()
+			require.Error(t, err)
+			var exit *ExitCodeError
+			require.True(t, errors.As(err, &exit))
+			require.Equal(t, 2, exit.Code)
+			require.NotContains(t, out.String(), "OK")
+			require.NotContains(t, out.String(), "snapshots match")
+		})
+	}
+}
