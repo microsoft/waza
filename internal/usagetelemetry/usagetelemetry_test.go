@@ -624,6 +624,18 @@ func TestIncompleteRevocationFailsClosedAfterRestart(t *testing.T) {
 	got, err := loadInstallID(path, afterClockTick(time.Now()))
 	require.NoError(t, err)
 	assert.NotEqual(t, id, got)
+
+	// A retry with no ID left must also clear an unreadable fingerprint.
+	require.NoError(t, os.Remove(revocationIDPath(path)))
+	writeFile(t, filepath.Join(revocationIDPath(path), "blocker"), "x")
+	require.Error(t, ResetID(path))
+	require.NoError(t, os.RemoveAll(revocationIDPath(path)))
+	writeFile(t, revocationIDPath(path), "malformed")
+	require.NoError(t, ResetID(path))
+	_, err = loadInstallID(path, afterClockTick(time.Now()))
+	require.NoError(t, err)
+	_, err = loadInstallID(path, afterClockTick(time.Now()))
+	require.NoError(t, err, "a successful retry recovers telemetry after restart")
 }
 
 func TestResetIDAndInvalidSettings(t *testing.T) {

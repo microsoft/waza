@@ -283,6 +283,10 @@ func markRevoked(path, id string) error {
 	var idErr error
 	if id != "" {
 		idErr = writeRevocationFile(revocationIDPath(path), fmt.Sprintf("%x", sha256.Sum256([]byte(id))))
+	} else if _, err := installationIDRevoked(path, ""); err != nil {
+		// No ID remains to protect, so clear an unreadable fingerprint
+		// instead of letting it reject every future ID.
+		idErr = os.Remove(revocationIDPath(path))
 	}
 	if idErr != nil {
 		// Without the fingerprint a restart could reuse id if settings
