@@ -1750,7 +1750,7 @@ waza cache clear [--cache-dir=.waza-cache]
 
 #### waza cache clear
 
-Clear all cached evaluation results.
+Clear all cached evaluation results. As a safety check, `waza cache clear` refuses to delete the target directory if it contains subdirectories, non-JSON files, or `.json` files that are not valid waza cache entries, leaving the directory and its files intact.
 
 The cache stores test outcomes to speed up repeated evaluations with the same inputs. Cached results are keyed by spec configuration, task definition, model, fixture file contents, and the bytes of consumed inputs: every file under the configured skill directories, by relative path and content (following symlinks; skipping `.git`, the run's cache, transcript and snapshot locations, the `--output` file and its per-model, per-skill and summary variants, JUnit reporter files, the timestamped run directories and `.partial` files of `--output-dir`, and session log files), the selected skill or agent definition and its directory, instruction files, and `inputs.context.fixture` contents. Editing any of them in place causes a cache miss; if one cannot be read, the task runs uncached.
 

@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -631,11 +632,13 @@ func (c *Cache) Clear() error {
 			if entry.IsDir() {
 				return fmt.Errorf("cache directory contains subdirectories - refusing to delete for safety")
 			}
-			if filepath.Ext(entry.Name()) == ".json" {
-				hasValidCache = true
-			} else {
+			if filepath.Ext(entry.Name()) != ".json" {
 				return fmt.Errorf("cache directory contains non-cache files - refusing to delete for safety")
 			}
+			if !isValidCacheFile(filepath.Join(c.dir, entry.Name())) {
+				return fmt.Errorf("cache directory contains non-cache JSON file %q - refusing to delete for safety", entry.Name())
+			}
+			hasValidCache = true
 		}
 		if !hasValidCache {
 			return fmt.Errorf("no valid cache files found in directory - refusing to delete for safety")
@@ -643,6 +646,35 @@ func (c *Cache) Clear() error {
 	}
 
 	return os.RemoveAll(c.dir)
+}
+
+// isValidCacheFile reports whether path contains a serialized Waza TestOutcome cache entry.
+func isValidCacheFile(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+
+	var outcome models.TestOutcome
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&outcome); err != nil {
+		return false
+	}
+	// Reject trailing tokens after the JSON object.
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return false
+	}
+
+	if outcome.TestID == "" {
+		return false
+	}
+	switch outcome.Status {
+	case models.StatusPassed, models.StatusFailed, models.StatusError, models.StatusSkipped, models.StatusNA:
+		return true
+	default:
+		return false
+	}
 }
 
 // cachePath returns the file path for a cache key
