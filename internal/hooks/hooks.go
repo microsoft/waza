@@ -55,20 +55,9 @@ func (r *Runner) Execute(ctx context.Context, name string, hooks []HookConfig) e
 }
 
 func (r *Runner) runHook(ctx context.Context, name string, index int, h HookConfig) error {
-	if strings.TrimSpace(h.Command) == "" {
-		return fmt.Errorf("hook %s[%d]: empty command", name, index)
-	}
-
-	parts := splitTemplateCommand(h.Command)
-	for i, part := range parts {
-		rendered, err := wazatemplate.RenderHook(part, &wazatemplate.Context{Vars: r.Vars})
-		if err != nil {
-			return fmt.Errorf("hook %s[%d]: render command argument %d: %w", name, index, i, err)
-		}
-		parts[i] = rendered
-	}
-	if strings.TrimSpace(parts[0]) == "" {
-		return fmt.Errorf("hook %s[%d]: rendered command is empty", name, index)
+	parts, err := r.renderHookCommand(name, index, h.Command)
+	if err != nil {
+		return err
 	}
 	//nolint:gosec // hook commands are user-configured in eval YAML, not untrusted input
 	cmd := exec.CommandContext(ctx, parts[0], parts[1:]...)
@@ -122,61 +111,150 @@ func (r *Runner) runHook(ctx context.Context, name string, index int, h HookConf
 	return nil
 }
 
-func splitTemplateCommand(command string) []string {
-	runes := []rune(command)
-	parts := make([]string, 0, len(strings.Fields(command)))
-	var part strings.Builder
-	inTemplate := false
-	inComment := false
-	var quote rune
-	escaped := false
-	for i := 0; i < len(runes); i++ {
-		switch {
-		case !inTemplate && runes[i] == '{' && i+1 < len(runes) && runes[i+1] == '{':
-			inTemplate = true
-			part.WriteString("{{")
-			i++
-		case inTemplate && inComment:
-			part.WriteRune(runes[i])
-			if runes[i] == '*' && i+1 < len(runes) && runes[i+1] == '/' {
-				part.WriteRune('/')
-				i++
-				inComment = false
-			}
-		case inTemplate && quote != 0:
-			part.WriteRune(runes[i])
-			if quote != '`' && runes[i] == '\\' && !escaped {
-				escaped = true
-				continue
-			}
-			if runes[i] == quote && !escaped {
-				quote = 0
-			}
-			escaped = false
-		case inTemplate && runes[i] == '/' && i+1 < len(runes) && runes[i+1] == '*':
-			inComment = true
-			part.WriteString("/*")
-			i++
-		case inTemplate && (runes[i] == '"' || runes[i] == '\'' || runes[i] == '`'):
-			quote = runes[i]
-			part.WriteRune(runes[i])
-		case inTemplate && runes[i] == '}' && i+1 < len(runes) && runes[i+1] == '}':
-			inTemplate = false
-			part.WriteString("}}")
-			i++
-		case !inTemplate && unicode.IsSpace(runes[i]):
-			if part.Len() > 0 {
-				parts = append(parts, part.String())
-				part.Reset()
-			}
-		default:
-			part.WriteRune(runes[i])
+func (r *Runner) renderHookCommand(name string, index int, command string) ([]string, error) {
+	if strings.TrimSpace(command) == "" {
+		return nil, fmt.Errorf("hook %s[%d]: empty command", name, index)
+	}
+
+	parts, err := splitTemplateCommand(command)
+	if err != nil {
+		return nil, fmt.Errorf("hook %s[%d]: %w", name, index, err)
+	}
+	for i, part := range parts {
+		rendered, err := wazatemplate.RenderHook(part, &wazatemplate.Context{Vars: r.Vars})
+		if err != nil {
+			return nil, fmt.Errorf("hook %s[%d]: render command argument %d: %w", name, index, i, err)
+		}
+		parts[i] = rendered
+	}
+	if len(parts) == 0 || strings.TrimSpace(parts[0]) == "" {
+		return nil, fmt.Errorf("hook %s[%d]: rendered command is empty", name, index)
+	}
+	return parts, nil
+}
+
+type commandSplitter struct {
+	runes      []rune
+	pos        int
+	parts      []string
+	part       strings.Builder
+	hasPart    bool
+	inTemplate bool
+	inComment  bool
+	tmplQuote  rune
+	tmplEscape bool
+	argQuote   rune
+}
+
+func splitTemplateCommand(command string) ([]string, error) {
+	s := commandSplitter{
+		runes: []rune(command),
+		parts: make([]string, 0, len(strings.Fields(command))),
+	}
+	for s.pos < len(s.runes) {
+		if s.inTemplate {
+			s.stepTemplate()
+		} else {
+			s.stepArg()
 		}
 	}
-	if part.Len() > 0 {
-		parts = append(parts, part.String())
+	if s.argQuote != 0 {
+		return nil, fmt.Errorf("unterminated %c quote in command", s.argQuote)
 	}
-	return parts
+	s.flush()
+	return s.parts, nil
+}
+
+func (s *commandSplitter) flush() {
+	if s.hasPart {
+		s.parts = append(s.parts, s.part.String())
+		s.part.Reset()
+		s.hasPart = false
+	}
+}
+
+func (s *commandSplitter) hasNext(r rune) bool {
+	return s.pos+1 < len(s.runes) && s.runes[s.pos+1] == r
+}
+
+func (s *commandSplitter) consumeNext(r rune) bool {
+	if s.pos < len(s.runes) && s.runes[s.pos] == r {
+		s.part.WriteRune(r)
+		s.pos++
+		return true
+	}
+	return false
+}
+
+func (s *commandSplitter) stepTemplateQuote(ch rune) {
+	if s.tmplQuote != '`' && ch == '\\' && !s.tmplEscape {
+		s.tmplEscape = true
+		return
+	}
+	if ch == s.tmplQuote && !s.tmplEscape {
+		s.tmplQuote = 0
+	}
+	s.tmplEscape = false
+}
+
+func (s *commandSplitter) stepTemplate() {
+	ch := s.runes[s.pos]
+	s.part.WriteRune(ch)
+	s.pos++
+	switch {
+	case s.inComment:
+		if ch == '*' && s.consumeNext('/') {
+			s.inComment = false
+		}
+	case s.tmplQuote != 0:
+		s.stepTemplateQuote(ch)
+	case ch == '/' && s.consumeNext('*'):
+		s.inComment = true
+	case ch == '"' || ch == '\'' || ch == '`':
+		s.tmplQuote = ch
+	case ch == '}' && s.consumeNext('}'):
+		s.inTemplate = false
+	}
+}
+
+func (s *commandSplitter) stepArg() {
+	ch := s.runes[s.pos]
+	if ch == '{' && s.hasNext('{') {
+		s.inTemplate = true
+		s.hasPart = true
+		s.part.WriteString("{{")
+		s.pos += 2
+		return
+	}
+	if s.argQuote != 0 {
+		if s.argQuote == '"' && ch == '\\' && (s.hasNext('"') || s.hasNext('\\')) {
+			s.part.WriteRune(s.runes[s.pos+1])
+			s.pos += 2
+			return
+		}
+		if ch == s.argQuote {
+			s.argQuote = 0
+			s.pos++
+			return
+		}
+		s.part.WriteRune(ch)
+		s.pos++
+		return
+	}
+	if ch == '"' || ch == '\'' {
+		s.argQuote = ch
+		s.hasPart = true
+		s.pos++
+		return
+	}
+	if unicode.IsSpace(ch) {
+		s.flush()
+		s.pos++
+		return
+	}
+	s.hasPart = true
+	s.part.WriteRune(ch)
+	s.pos++
 }
 
 // isAcceptableExit checks whether exitCode is in the allowed list.

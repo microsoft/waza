@@ -2827,11 +2827,13 @@ hooks:
 
 Hook commands support `{{.Vars.key}}` for user-defined values from the eval's
 top-level `inputs` section. Waza splits the configured command into process
-arguments, then renders each argument before starting the hook. A standalone
-placeholder remains one argument when its value contains whitespace or is
-empty. An invalid template or missing key fails that hook instead of passing
-the placeholder literally. Waza does not invoke a shell implicitly; use an
-explicit shell command when shell syntax is required.
+arguments—honoring single and double quotes (with `\"` and `\\` escapes inside
+double quotes)—then renders each argument before starting the hook. An
+unterminated quote fails the hook. A standalone placeholder remains one
+argument when its value contains whitespace or is empty. An invalid template
+or missing key fails that hook instead of passing the placeholder literally.
+Waza does not invoke a shell implicitly; use an explicit shell command when
+shell syntax is required.
 
 An empty rendered executable is rejected even when `error_on_fail` is false.
 When hooks are configured, both hook configuration and eval inputs participate
