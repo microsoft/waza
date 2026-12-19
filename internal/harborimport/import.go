@@ -343,7 +343,7 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 	}
 	run.SessionDigest = *sessionDigest(traj, ev.usage)
 	if traj != nil {
-		run.Prompt = &ev.prompt
+		run.Prompt = traj.RecordedPrompt
 		run.Transcript = traj.Transcript
 		run.FinalOutput = traj.FinalOutput
 		run.SkillInvocations = traj.SkillInvocations
