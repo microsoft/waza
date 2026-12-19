@@ -706,6 +706,31 @@ test('focused digest bounds deep work independently of backlog size and fails cl
   assert.deepEqual(linkReads, [1]);
 });
 
+test('focused digest keeps trusted title references to and from the target', async () => {
+  const { buildDigest } = require('./waza-planning.cjs');
+  const user = { login: 'spboyer' };
+  const pulls = [
+    { number: 50, title: 'Implementation for #1', body: null, user, author_association: 'MEMBER', head: { ref: 'impl' } },
+    { number: 51, title: 'Fix #10', body: 'Unrelated #12.', user, author_association: 'MEMBER', head: { ref: 'other' } },
+    { number: 52, title: 'Spoof #1', body: null, user: { login: 'outsider' }, author_association: 'NONE', head: { ref: 'x' } },
+  ];
+  const github = {
+    request: async (route, { page, state }) => {
+      if (route.endsWith('/issues')) {
+        const open = [issue(1, [], { title: 'Follow-up to #2', user, author_association: 'MEMBER' }),
+          ...[2, 3].map(n => issue(n, [], { title: `Issue ${n}`, user, author_association: 'MEMBER' }))];
+        return { data: state === 'open' && page === 1 ? open : [] };
+      }
+      if (route.endsWith('/pulls')) return { data: page === 1 ? pulls : [] };
+      return { data: [] };
+    },
+    graphql: async (query, { focus }) => ({ repository: { issue: { number: focus, closedByPullRequestsReferences: { totalCount: 0, nodes: [] } } } }),
+  };
+  const { summary } = await buildDigest(github, new Date('2026-12-11T00:00:00Z'), '1');
+  assert.deepEqual(summary.pulls.map(pr => [pr.number, pr.title, pr.references]), [[50, 'Implementation for #1', ['#1']]]);
+  assert.deepEqual(summary.open_context.map(i => i.number), [2, 3]);
+});
+
 test('digest pages every list to an empty page and withholds untrusted text', async () => {
   const { buildDigest } = require('./waza-planning.cjs');
   const requests = [];

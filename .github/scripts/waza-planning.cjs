@@ -977,7 +977,7 @@ async function buildDigest(github, now = new Date(), input) {
     const body = compact(issue.body, 1500);
     if (target) {
       for (const source of [issue, ...comments].filter(trustedAuthor)) {
-        for (const match of (source.body ?? '').matchAll(/#([1-9]\d*)\b/g)) references.add(Number(match[1]));
+        for (const match of `${source.title ?? ''}\n${source.body ?? ''}`.matchAll(/#([1-9]\d*)\b/g)) references.add(Number(match[1]));
       }
     }
     issues.push({
@@ -1019,7 +1019,7 @@ async function buildDigest(github, now = new Date(), input) {
       closed_issues: m.closed_issues, tag_published: tagNames.has(m.title) })),
     pulls: pulls.map(p => ({ number: p.number, title: trustedAuthor(p) ? p.title : null, draft: p.draft,
       head: trustedAuthor(p) ? p.head?.ref : null, author: p.user?.login, withheld: !trustedAuthor(p),
-      references: trustedAuthor(p) ? [...new Set((p.body ?? '').match(/#\d+/g) ?? [])] : [] }))
+      references: trustedAuthor(p) ? [...new Set(`${p.title ?? ''}\n${p.body ?? ''}`.match(/#\d+/g) ?? [])] : [] }))
       .filter(pr => !target || pr.references.includes(`#${focus}`) || linked.get(focus).some(link => link.number === pr.number))
       .map(pr => target ? { ...pr, references: pr.references.filter(ref => ref === `#${focus}`) } : pr),
     closed: (target ? focusedContext(closed) : closed).map(i => ({ ...contextIssue(i), state_reason: i.state_reason, closed_at: i.closed_at })),
