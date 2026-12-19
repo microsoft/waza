@@ -984,13 +984,15 @@ func osFixtureReferences(name string, source []byte) ([]int, bool, error) {
 // function on it must admit the built binary before any other use. A build is
 // admitted when the next reference to its `-o` binary or assigned result is an
 // argument of an admitCompiledCLI statement in a block that encloses the build,
-// and no closure holds the build without the admission. It does not check
-// launches inside a builder before it returns, launches in portable files, or
-// calls through function values. It resolves a build argument only from a
-// literal, a constant, or a variable declared in the same function that is
-// never replaced except by appending to itself; it does not track mutation
-// through pointers or callees. The binary is the identifier after the last
-// `-o`; a slice that is appended to leaves it unresolved, which fails closed.
+// and no closure holds the build without the admission. A `-o` binary that is
+// referenced before the build, other than where it is assigned, fails closed,
+// because an alias could launch it. It does not check launches inside a
+// builder before it returns, launches in portable files, or calls through
+// function values. It resolves a build argument only from a literal, a
+// constant, or a variable declared in the same function that is never replaced
+// except by appending to itself; it does not track mutation through pointers
+// or callees. The binary is the identifier after the last `-o`; a slice that
+// is appended to leaves it unresolved, which fails closed.
 func TestReviewRuleNativeWindowsTestsAdmitFreshCLIs(t *testing.T) {
 	listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", "cmd/waza/*_test.go").Output()
 	if err != nil {
@@ -1038,6 +1040,10 @@ func TestReviewRuleNativeWindowsAdmissionControls(t *testing.T) {
 		{"admitting builder with argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc buildCLI() string { b := \"x\"; args := []string{\"build\", \"-o\", b}; exec.Command(\"go\", args...).Run(); admitCompiledCLI(nil, b); return b }"}, nil, 1},
 		{"appended argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc buildCLI() string { b := \"x\"; args := []string{\"build\", \"-o\", b}; args = append(args, \"-o\", \"y\"); exec.Command(\"go\", args...).Run(); admitCompiledCLI(nil, b); return b }"}, []string{"a_windows_test.go: buildCLI"}, 1},
 		{"repeated output flag", map[string]string{"a_windows_test.go": strings.Replace(builder, "\"-o\", b).Run(); return b", "\"-o\", b, \"-o\", \"y\").Run(); admitCompiledCLI(nil, b); return b", 1)}, []string{"a_windows_test.go: buildCLI"}, 1},
+		{"constant output flag", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nconst outputFlag = \"-o\"\nfunc buildCLI() string { first, b := \"x\", \"y\"; exec.Command(\"go\", \"build\", \"-o\", first, outputFlag, b).Run(); admitCompiledCLI(nil, first); return b }"}, []string{"a_windows_test.go: buildCLI"}, 1},
+		{"alias captured before build", map[string]string{"a_windows_test.go": strings.Replace(builder, "exec.Command(\"go\", \"build\", \"-o\", b).Run(); return b", "a := b; exec.Command(\"go\", \"build\", \"-o\", b).Run(); exec.Command(a).Run(); admitCompiledCLI(nil, b); return b", 1)}, []string{"a_windows_test.go: buildCLI"}, 1},
+		{"output assigned before build", map[string]string{"a_windows_test.go": strings.Replace(builder, "exec.Command(\"go\", \"build\", \"-o\", b).Run(); return b", "b += \".exe\"; exec.Command(\"go\", \"build\", \"-o\", b).Run(); admitCompiledCLI(nil, b); return b", 1)}, nil, 1},
+		{"var-declared result", map[string]string{"b_test.go": builder, "a_windows_test.go": "package p\nimport \"os/exec\"\nfunc TestX() { var b = buildCLI(); admitCompiledCLI(nil, b); exec.Command(b).Run() }"}, nil, 1},
 		{"Windows caller of portable builder", map[string]string{"b_test.go": builder, "a_windows_test.go": "package p\nfunc TestX() { _ = buildCLI() }"}, []string{"a_windows_test.go: TestX"}, 1},
 		{"Windows caller admits", map[string]string{"b_test.go": builder, "a_windows_test.go": "package p\nfunc TestX() { admitCompiledCLI(nil, buildCLI()) }"}, nil, 1},
 		{"Windows caller admits before launch", windowsCaller("admitCompiledCLI(nil, b); exec.Command(b).Run()"), nil, 1},
@@ -1058,6 +1064,7 @@ func TestReviewRuleNativeWindowsAdmissionControls(t *testing.T) {
 		{"redeclared argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { args := []string{\"build\"}; args, n := []string{\"env\"}, 0; _ = n; exec.Command(\"go\", args...) }"}, nil, 0},
 		{"package variable", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nvar args = []string{\"build\"}\nfunc f() { exec.Command(\"go\", args...) }"}, nil, 0},
 		{"constant subcommand", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nconst sub = \"build\"\nfunc f() { exec.Command(\"go\", sub) }"}, []string{"a_windows_test.go: f"}, 1},
+		{"constant go program", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nconst tool = \"go\"\nfunc f() { exec.Command(tool, \"build\") }"}, []string{"a_windows_test.go: f"}, 1},
 		{"aliased import", map[string]string{"a_windows_test.go": "package p\nimport run \"os/exec\"\nfunc f() { run.CommandContext(nil, `go`, `build`) }"}, []string{"a_windows_test.go: f"}, 1},
 		{"dot import", map[string]string{"a_windows_test.go": "package p\nimport . \"os/exec\"\nfunc f() { Command(\"go\", \"build\") }"}, []string{"a_windows_test.go: f"}, 1},
 		{"shadowed exec", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\ntype c struct{}\nfunc (c) Command(...string) {}\nfunc f() { exec := c{}; exec.Command(\"go\", \"build\") }"}, nil, 0},
@@ -1137,7 +1144,7 @@ func inspectCLIBuildFunction(file string, declaration *ast.FuncDecl, local strin
 	function := &cliBuildFunction{file: file, name: declaration.Name.Name}
 	skip := map[*ast.Ident]bool{}
 	arguments := newLocalArguments(declaration.Body)
-	order := admissionOrder{results: map[ast.Expr]*ast.Ident{}}
+	order := admissionOrder{results: map[ast.Expr]*ast.Ident{}, written: map[*ast.Ident]bool{}}
 	var builds, calls []cliBuildSite
 	ast.Inspect(declaration.Body, func(node ast.Node) bool {
 		markNonReferences(node, skip)
@@ -1156,7 +1163,7 @@ func inspectCLIBuildFunction(file string, declaration *ast.FuncDecl, local strin
 	})
 	for _, build := range builds {
 		function.builds = true
-		function.unadmittedBuild = function.unadmittedBuild || !order.admitted(build)
+		function.unadmittedBuild = function.unadmittedBuild || order.escapes(build) || !order.admitted(build)
 	}
 	for _, call := range calls {
 		function.calls = append(function.calls, cliBuildCall{call.callee, order.admitted(call)})
@@ -1178,6 +1185,8 @@ type cliBuildSite struct {
 type admissionOrder struct {
 	references []*ast.Ident
 	results    map[ast.Expr]*ast.Ident
+	// written holds identifiers that are declared or assigned, not read.
+	written    map[*ast.Ident]bool
 	admissions []admissionStatement
 	closures   []*ast.FuncLit
 }
@@ -1194,9 +1203,13 @@ func (order *admissionOrder) record(node ast.Node) {
 	case *ast.FuncLit:
 		order.closures = append(order.closures, node)
 	case *ast.AssignStmt:
-		for i, value := range node.Rhs {
-			order.results[value], _ = node.Lhs[i].(*ast.Ident)
+		names := make([]*ast.Ident, len(node.Lhs))
+		for i, left := range node.Lhs {
+			names[i], _ = left.(*ast.Ident)
 		}
+		order.declare(names, node.Rhs)
+	case *ast.ValueSpec:
+		order.declare(node.Names, node.Values)
 	case *ast.BlockStmt:
 		for _, statement := range node.List {
 			if call := admissionCall(statement); call != nil {
@@ -1204,6 +1217,28 @@ func (order *admissionOrder) record(node ast.Node) {
 			}
 		}
 	}
+}
+
+// declare records assigned names, and the name that receives each value. A
+// multi-value call is bound to its first name.
+func (order *admissionOrder) declare(names []*ast.Ident, values []ast.Expr) {
+	for i, name := range names {
+		if name != nil {
+			order.written[name] = true
+		}
+		if i < len(values) {
+			order.results[values[i]] = name
+		}
+	}
+}
+
+// escapes reports whether a build's -o binary is referenced before the build,
+// other than where it is assigned or passed as the output, so an alias could
+// launch the fresh binary before admission.
+func (order admissionOrder) escapes(site cliBuildSite) bool {
+	return site.binary != nil && site.binary.Obj != nil && slices.ContainsFunc(order.references, func(reference *ast.Ident) bool {
+		return reference.Obj == site.binary.Obj && reference.Pos() < site.call.End() && reference != site.binary && !order.written[reference]
+	})
 }
 
 // admissionCall returns the admitCompiledCLI call of an expression statement.
@@ -1294,7 +1329,7 @@ func goBuildCall(call *ast.CallExpr, local string, skip map[*ast.Ident]bool, arg
 	case "CommandContext":
 		index = 1
 	}
-	if len(call.Args) <= index+1 || stringLiteral(call.Args[index]) != "go" {
+	if len(call.Args) <= index+1 || stringLiteral(arguments.value(call.Args[index])) != "go" {
 		return false, nil
 	}
 	elements, appended := call.Args[index+1:], false
@@ -1306,7 +1341,7 @@ func goBuildCall(call *ast.CallExpr, local string, skip map[*ast.Ident]bool, arg
 		return false, nil
 	}
 	for i := len(elements) - 2; i >= 1 && !appended; i-- {
-		if stringLiteral(elements[i]) == "-o" {
+		if stringLiteral(arguments.value(elements[i])) == "-o" {
 			binary, _ := elements[i+1].(*ast.Ident)
 			return true, binary
 		}
