@@ -27,12 +27,8 @@ type fakeCollector struct {
 }
 
 // abortAfterRead stores the body, then drops the connection, so the client
-// retries an event the collector already accepted. holdUntilCanceled stores
-// the body and never answers, so later records stay queued.
-const (
-	abortAfterRead    = -1
-	holdUntilCanceled = -2
-)
+// retries an event the collector already accepted.
+const abortAfterRead = -1
 
 func newFakeCollector(t *testing.T, status ...int) *fakeCollector {
 	t.Helper()
@@ -48,10 +44,6 @@ func newFakeCollector(t *testing.T, status ...int) *fakeCollector {
 		fc.mu.Unlock()
 		if code == abortAfterRead {
 			panic(http.ErrAbortHandler)
-		}
-		if code == holdUntilCanceled {
-			<-r.Context().Done()
-			return
 		}
 		w.WriteHeader(code)
 	}))

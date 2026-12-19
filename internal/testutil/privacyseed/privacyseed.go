@@ -35,14 +35,26 @@ func Leaks(data []byte, extra ...string) []string {
 	text, lower := string(data), strings.ToLower(string(data))
 	var leaks []string
 	for _, value := range append(slices.Clone(Values), extra...) {
-		quoted, _ := json.Marshal(value)
-		texts := []string{value, string(quoted[1 : len(quoted)-1]), url.QueryEscape(value), url.PathEscape(value)}
+		forms := jsonForms(value)
+		texts := append(slices.Clone(forms), url.QueryEscape(value), url.PathEscape(value))
 		if slices.ContainsFunc(texts, func(f string) bool { return strings.Contains(lower, strings.ToLower(f)) }) ||
-			slices.ContainsFunc(base64Cores(value), func(f string) bool { return strings.Contains(text, f) }) {
+			slices.ContainsFunc(forms, func(form string) bool {
+				return slices.ContainsFunc(base64Cores(form), func(f string) bool { return strings.Contains(text, f) })
+			}) {
 			leaks = append(leaks, value)
 		}
 	}
 	return leaks
+}
+
+// jsonForms returns value raw, JSON-escaped and escaped again, as nested serialized payloads carry it.
+func jsonForms(value string) []string {
+	forms := []string{value}
+	for range 2 {
+		quoted, _ := json.Marshal(forms[len(forms)-1])
+		forms = append(forms, string(quoted[1:len(quoted)-1]))
+	}
+	return slices.Compact(forms)
 }
 
 // minBase64Core keeps short encoded fragments from matching unrelated text.

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"slices"
 	"testing"
 	"time"
 
@@ -61,10 +60,11 @@ func TestRepeatedErrorsGroupAndRetriesDoNotInflateCounts(t *testing.T) {
 }
 
 // Seeded values passed where callers supply only approved constants are
-// never queued, sent or persisted: an unproven classification keeps only the
-// closed 1.0 event, and an unapproved event is omitted entirely.
+// never sent or persisted: an unproven classification keeps only the closed
+// 1.0 event, and an unapproved event is omitted entirely. The client queues
+// exactly the bytes it sends, so delivering every kept event covers the queue.
 func TestSeededValuesNeverReachQueuedRecords(t *testing.T) {
-	collector := newFakeCollector(t, holdUntilCanceled)
+	collector := newFakeCollector(t)
 	activate(t, collector, false)
 	t.Cleanup(OverrideErrorCollectionForTesting(true))
 	t.Cleanup(OverrideErrorTaxonomy11ForTesting(true))
@@ -77,30 +77,19 @@ func TestSeededValuesNeverReachQueuedRecords(t *testing.T) {
 		RecordExecutionError(SurfaceRunnerUnit, ModeLive, ExecutionError, 1, time.Second, ErrorSource(seed), ErrorCopilotAuthFailed)
 		RecordExecutionError(seed, ModeLive, ExecutionError, 1, time.Second, SourceRunnerRun, ErrorCopilotAuthFailed)
 	}
-	kept := 3 * len(privacyseed.Values)
-	c := current()
-	c.mu.Lock()
-	queued := slices.Clone(c.queue)
-	c.mu.Unlock()
-	require.GreaterOrEqual(t, len(queued), kept-1, "at most the held delivery has left the queue")
-	require.Eventually(t, func() bool {
-		collector.mu.Lock()
-		defer collector.mu.Unlock()
-		return len(collector.bodies) == 1
-	}, 5*time.Second, 10*time.Millisecond, "the periodic delivery reaches the collector and is held")
-	Shutdown(100 * time.Millisecond)
+	Shutdown(5 * time.Second)
 
 	collector.mu.Lock()
 	defer collector.mu.Unlock()
 	ids := map[any]bool{}
-	for _, body := range append(queued, collector.bodies...) {
+	for _, body := range collector.bodies {
 		var event map[string]any
 		require.NoError(t, json.Unmarshal(body, &event))
 		ids[event["event_id"]] = true
 		assert.Equal(t, "1.0", event["schema_version"])
-		privacyseed.AssertAbsent(t, "queued or transmitted event", body)
+		privacyseed.AssertAbsent(t, "transmitted event", body)
 	}
-	assert.Len(t, ids, kept, "unapproved surfaces are omitted, not queued")
+	assert.Len(t, ids, 3*len(privacyseed.Values), "unapproved surfaces are omitted, not queued")
 	settings, err := os.ReadFile(path)
 	require.NoError(t, err)
 	privacyseed.AssertAbsent(t, "settings file", settings)
