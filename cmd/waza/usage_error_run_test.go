@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/registry"
+	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
+	const spec = `C:\Users\alice\secret\eval.yaml`
+	missing := &runSpecLoadError{path: spec, err: fmt.Errorf("failed to load spec: %w", &fs.PathError{Op: "open", Path: spec, Err: fs.ErrNotExist})}
+	invalid := &runSpecLoadError{path: spec, err: fmt.Errorf("failed to load spec: %w",
+		errors.Join(errors.New("ghp_secret at line 3"), models.ErrInvalidEvalSpec))}
+	offline := &registry.OfflineCacheUnavailableError{Ref: "github.com/private/repo@v1", Path: "/home/alice/cache"}
+	untrusted := &registry.ProgramGraderTrustError{Path: "/home/alice/grader.sh"}
+
+	for name, tc := range map[string]struct {
+		err  error
+		want usagetelemetry.ErrorCode
+	}{
+		"missing spec":             {missing, usagetelemetry.ErrorRunSpecNotFound},
+		"invalid spec":             {invalid, usagetelemetry.ErrorRunSpecInvalid},
+		"aborted invalid spec":     {&runAbortError{err: invalid}, usagetelemetry.ErrorRunSpecInvalid},
+		"offline module":           {fmt.Errorf("resolve: %w", offline), usagetelemetry.ErrorRunModuleOfflineMissing},
+		"untrusted grader":         {&runAbortError{err: untrusted}, usagetelemetry.ErrorRunProgramGraderUntrusted},
+		"same cause joined":        {errors.Join(offline, fmt.Errorf("again: %w", offline)), usagetelemetry.ErrorRunModuleOfflineMissing},
+		"distinct causes joined":   {errors.Join(missing, untrusted), usagetelemetry.NoErrorCode},
+		"unknown sibling":          {errors.Join(missing, errors.New("cleanup")), usagetelemetry.NoErrorCode},
+		"canceled sibling":         {errors.Join(&runAbortError{err: invalid}, context.Canceled), usagetelemetry.NoErrorCode},
+		"deadline sibling":         {errors.Join(missing, context.DeadlineExceeded), usagetelemetry.NoErrorCode},
+		"childless wrapper":        {errors.Join(missing, fmt.Errorf("%w %w", nil, nil)), usagetelemetry.NoErrorCode},
+		"other file missing":       {&runSpecLoadError{path: spec, err: &fs.PathError{Op: "open", Path: "schema.json", Err: fs.ErrNotExist}}, usagetelemetry.NoErrorCode},
+		"permission denied":        {&runSpecLoadError{path: spec, err: &fs.PathError{Op: "open", Path: spec, Err: fs.ErrPermission}}, usagetelemetry.NoErrorCode},
+		"invalid outside boundary": {fmt.Errorf("later: %w", models.ErrInvalidEvalSpec), usagetelemetry.NoErrorCode},
+		"missing outside boundary": {&fs.PathError{Op: "open", Path: spec, Err: fs.ErrNotExist}, usagetelemetry.NoErrorCode},
+		"text only":                {errors.New(offline.Error()), usagetelemetry.NoErrorCode},
+		"nil":                      {nil, usagetelemetry.NoErrorCode},
+	} {
+		assert.Equal(t, tc.want, classifyRunError(tc.err), name)
+	}
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("run", errors.Join(missing, context.Canceled), true))
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("aggregate", missing, true))
+}
+
+// Taxonomy 1.1 stays off by default; with it on, a waza run spec failure is
+// sent as schema 1.3 without changing output or exit status.
+func TestUsageTelemetry_RunSpecErrorsUseSchema13OnlyWhenEnabled(t *testing.T) {
+	isolateUsageTelemetry(t)
+	collector := newUsageCollector(t)
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "secret-missing", "eval.yaml")
+	invalid := filepath.Join(dir, "invalid.yaml")
+	require.NoError(t, os.WriteFile(invalid, []byte("name: [unterminated\n"), 0o600))
+	badConfig := filepath.Join(dir, "bad-config.yaml")
+	require.NoError(t, os.WriteFile(badConfig, []byte("name: x\nconfig:\n  workspace_capture: bogus\ntasks:\n  - t.yaml\n"), 0o600))
+	badField := filepath.Join(dir, "bad-field.yaml")
+	require.NoError(t, os.WriteFile(badField, []byte("name: x\ntasks: {path: task.yaml}\n"), 0o600))
+
+	for name, tc := range map[string]struct {
+		args []string
+		code string
+	}{
+		"missing":                  {[]string{missing}, "run_spec_not_found"},
+		"invalid":                  {[]string{invalid}, "run_spec_invalid"},
+		"runner-compat syntax":     {[]string{"--runner-compat", invalid}, "run_spec_invalid"},
+		"runner-compat config":     {[]string{"--runner-compat", badConfig}, "run_spec_invalid"},
+		"runner-compat field type": {[]string{"--runner-compat", badField}, "run_spec_invalid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args := append([]string{"--no-update-check", "run"}, tc.args...)
+			off := invokeCLI(t, args...)
+			restore := usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false)
+			defer restore()
+
+			shipped := invokeCLI(t, args...)
+			assert.Equal(t, off, shipped)
+			for _, event := range collector.take() {
+				assert.Equal(t, "1.0", event["schema_version"], "taxonomy 1.1 is inert by default")
+				assert.NotContains(t, event, "error_code")
+			}
+
+			defer usagetelemetry.OverrideErrorTaxonomy11ForTesting(true)()
+			on := invokeCLI(t, args...)
+			assert.Equal(t, off, on)
+			assert.NotEqual(t, ExitSuccess, on.code)
+			var command map[string]any
+			for _, event := range collector.take() {
+				if event["event"] == "command_completed" {
+					command = event
+				}
+			}
+			require.NotNil(t, command)
+			assert.Equal(t, "1.3", command["schema_version"])
+			assert.Equal(t, "1.1", command["taxonomy_version"])
+			assert.Equal(t, tc.code, command["error_code"])
+			assert.Equal(t, "input", command["error_stage"])
+			body, err := json.Marshal(command)
+			require.NoError(t, err)
+			assert.NotContains(t, string(body), "secret")
+			assert.NotContains(t, string(body), "yaml")
+		})
+	}
+}

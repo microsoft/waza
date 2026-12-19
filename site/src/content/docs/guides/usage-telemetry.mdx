@@ -210,7 +210,10 @@ defines four `waza run` input codes from
 `run_program_grader_untrusted`. It is the 1.2 command shape with
 `command: "run"` and `taxonomy_version: "1.1"`; no spec path, module reference
 or message is sent. The taxonomy 1.0 codes stay on schema 1.2, so existing
-groups do not split. No released CLI emits 1.3 yet. The collector must validate
+groups do not split. The CLI classifies these causes only from typed errors at
+the spec-load and registry boundaries, never from text, and ships with 1.3
+emission disabled. A spec whose referenced schema or file cannot be loaded is
+not counted as `run_spec_invalid`. The collector must validate
 and store it first ([#1256](https://github.com/microsoft/waza/issues/1256)).
 ## Delivery
 

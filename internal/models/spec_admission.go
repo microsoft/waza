@@ -21,10 +21,10 @@ func InspectEvalSpecForAdmission(path string) (*EvalSpec, error) {
 	}
 	version, scenario, err := ClassifyEvalSpec(data, path)
 	if err != nil {
-		return nil, err
+		return nil, invalidEvalSpec(err)
 	}
 	if err := validateWorkspaceCaptureFields(data, path); err != nil {
-		return nil, err
+		return nil, invalidEvalSpec(err)
 	}
 	var admission struct {
 		SpecIdentity `yaml:",inline"`
@@ -52,7 +52,7 @@ func InspectEvalSpecForAdmission(path string) (*EvalSpec, error) {
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&admission); err != nil {
-		return nil, fmt.Errorf("parsing eval spec YAML (%s): %w", path, err)
+		return nil, invalidEvalSpec(fmt.Errorf("parsing eval spec YAML (%s): %w", path, err))
 	}
 	specGraders := make([]GraderConfig, 0, len(admission.Graders))
 	for _, grader := range admission.Graders {
@@ -86,7 +86,7 @@ func InspectEvalSpecForAdmission(path string) (*EvalSpec, error) {
 		sourceDocument: data,
 	}
 	if err := spec.Validate(); err != nil {
-		return nil, err
+		return nil, invalidEvalSpec(err)
 	}
 	return spec, nil
 }
