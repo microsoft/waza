@@ -848,6 +848,74 @@ func TestCache_Clear_SafetyChecks(t *testing.T) {
 		_, err = os.Stat(cacheDir)
 		assert.True(t, os.IsNotExist(err))
 	})
+
+	t.Run("refuses to clear directory with arbitrary user json files", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		c := New(cacheDir)
+
+		baseline := filepath.Join(cacheDir, "baseline.json")
+		important := filepath.Join(cacheDir, "important.json")
+		require.NoError(t, os.WriteFile(baseline, []byte(`{"a":1}`), 0644))
+		require.NoError(t, os.WriteFile(important, []byte(`{"b":2}`), 0644))
+
+		err := c.Clear()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "non-cache")
+
+		// Directory and user files must still exist
+		_, err = os.Stat(baseline)
+		assert.NoError(t, err)
+		_, err = os.Stat(important)
+		assert.NoError(t, err)
+	})
+
+	t.Run("refuses to clear directory with evaluation results json", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		c := New(cacheDir)
+
+		resultFile := filepath.Join(cacheDir, "results.json")
+		require.NoError(t, os.WriteFile(resultFile, []byte(`{"eval_name":"my-eval","test_outcomes":[]}`), 0644))
+
+		err := c.Clear()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "non-cache")
+
+		_, err = os.Stat(resultFile)
+		assert.NoError(t, err)
+	})
+
+	t.Run("refuses to clear directory mixing valid cache and user json files", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		c := New(cacheDir)
+
+		outcome := &models.TestOutcome{TestID: "test", Status: models.StatusPassed}
+		require.NoError(t, c.Put("key1", outcome))
+
+		userFile := filepath.Join(cacheDir, "notes.json")
+		require.NoError(t, os.WriteFile(userFile, []byte(`{"note":"keep"}`), 0644))
+
+		err := c.Clear()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "non-cache")
+
+		_, err = os.Stat(userFile)
+		assert.NoError(t, err)
+	})
+
+	t.Run("refuses to clear directory with invalid json file", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		c := New(cacheDir)
+
+		badFile := filepath.Join(cacheDir, "corrupt.json")
+		require.NoError(t, os.WriteFile(badFile, []byte(`not json`), 0644))
+
+		err := c.Clear()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "non-cache")
+
+		_, err = os.Stat(badFile)
+		assert.NoError(t, err)
+	})
 }
 
 func TestCache_ConcurrentOperations(t *testing.T) {
