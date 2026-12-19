@@ -10,8 +10,10 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/generate"
 	"github.com/microsoft/waza/internal/scaffold"
+	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/wizard"
 )
 
@@ -134,7 +136,7 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 		}
 		// Run wizard if we didn't find a valid existing SKILL.md
 		if !existingSkill {
-			spec, err := wizard.RunSkillWizard(cmd.InOrStdin(), cmd.OutOrStdout(), initialName)
+			spec, err := wizard.RunSkillWizard(cmd.InOrStdin(), cmd.OutOrStdout(), initialName, newSkillNameValidator(projectRoot, inProject))
 			if err != nil {
 				return fmt.Errorf("wizard failed: %w", err)
 			}
@@ -184,16 +186,33 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 	return scaffoldStandalone(cmd, skillName, skillMDContent, existingSkill, overwriteSkillMD)
 }
 
-// checkNewSkillName rejects names that waza check would fail, unless the skill
-// already has a SKILL.md.
+// checkNewSkillName validates a skill name given as an argument, if any.
 func checkNewSkillName(projectRoot string, inProject bool, name string) error {
 	if name == "" {
 		return nil
 	}
-	if _, status := detectExistingSkillMD(projectRoot, inProject, name); status != skillMDNotFound {
+	return newSkillNameValidator(projectRoot, inProject)(name)
+}
+
+// newSkillNameValidator rejects names that waza check would fail, unless the
+// skill already has a SKILL.md.
+func newSkillNameValidator(projectRoot string, inProject bool) func(string) error {
+	return func(name string) error {
+		if err := scaffold.ValidateName(name); err != nil {
+			return err
+		}
+		if _, status := detectExistingSkillMD(projectRoot, inProject, name); status != skillMDNotFound {
+			return nil
+		}
+		res, err := (&checks.SpecNameChecker{}).Check(skill.Skill{Frontmatter: skill.Frontmatter{Name: name}})
+		if err != nil {
+			return err
+		}
+		if !res.Passed {
+			return fmt.Errorf("invalid skill name %q: %s", name, res.Summary)
+		}
 		return nil
 	}
-	return scaffold.ValidateNewName(name)
 }
 
 func isTerminalReader(r io.Reader) bool {

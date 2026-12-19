@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/microsoft/waza/internal/scaffold"
+	"github.com/microsoft/waza/internal/wizard"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -919,4 +922,36 @@ func TestNewCommand_ExistingSkillWithNonSpecName(t *testing.T) {
 	cmd.SetArgs([]string{"My_Skill"})
 	require.NoError(t, cmd.Execute())
 	assert.FileExists(t, filepath.Join(dir, "evals", "My_Skill", "eval.yaml"))
+}
+
+func TestNewSkillWizard_ValidatesEnteredName(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "skills", "My_Skill"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "skills", "My_Skill", "SKILL.md"),
+		[]byte("---\nname: My_Skill\ndescription: An existing skill.\n---\n"), 0o644))
+
+	for _, tc := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"My_Skill"}, "My_Skill"},
+		{[]string{"Bad_Name", "my-skill"}, "my-skill"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			// The accessible form reads one line per prompt, so feed them one at a time.
+			in, w := io.Pipe()
+			go func() {
+				defer w.Close() //nolint:errcheck // io.PipeWriter.Close always returns nil
+				for _, line := range append(tc.names, "A description.", "", "") {
+					w.Write([]byte(line + "\n")) //nolint:errcheck // the wizard may stop reading early
+					time.Sleep(50 * time.Millisecond)
+				}
+			}()
+			spec, err := wizard.RunSkillWizard(in, out, "", newSkillNameValidator(dir, true))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, spec.Name)
+		})
+	}
 }

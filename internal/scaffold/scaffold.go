@@ -8,9 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/projectconfig"
-	"github.com/microsoft/waza/internal/skill"
 )
 
 // ValidateName rejects names with path-traversal characters or empty names.
@@ -30,23 +28,6 @@ func ValidateName(name string) error {
 	cleaned := filepath.Clean(name)
 	if cleaned == ".." || strings.Contains(cleaned, "/") || strings.Contains(cleaned, "\\") {
 		return fmt.Errorf("skill name %q contains invalid path characters", name)
-	}
-	return nil
-}
-
-// ValidateNewName applies ValidateName plus the agentskills.io naming rules
-// that `waza check` enforces. Use it only when creating a skill, so that
-// existing skills with other names keep working.
-func ValidateNewName(name string) error {
-	if err := ValidateName(name); err != nil {
-		return err
-	}
-	res, err := (&checks.SpecNameChecker{}).Check(skill.Skill{Frontmatter: skill.Frontmatter{Name: name}})
-	if err != nil {
-		return err
-	}
-	if !res.Passed {
-		return fmt.Errorf("invalid skill name %q: %s", name, res.Summary)
 	}
 	return nil
 }
