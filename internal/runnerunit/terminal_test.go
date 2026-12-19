@@ -116,7 +116,8 @@ func TestTerminalInlineDeadlinePrecedence(t *testing.T) {
 					require.Equal(t, models.StatusError, result.Observation.Status)
 					require.Equal(t, wantError, result.Observation.ErrorMsg, "do not replace or append to engine error text")
 					require.Equal(t, "actual engine output", result.Observation.FinalOutput)
-					require.Equal(t, input.task.Stimulus.Message, result.Observation.Prompt)
+					require.NotNil(t, result.Observation.Prompt)
+					require.Equal(t, input.task.Stimulus.Message, *result.Observation.Prompt)
 					require.Empty(t, result.Observation.Validations)
 					if engineErr != nil {
 						require.ErrorIs(t, result.failure, engineErr, "retain the original engine error object")

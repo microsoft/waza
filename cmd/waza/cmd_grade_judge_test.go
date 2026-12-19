@@ -50,12 +50,13 @@ graders:
 		}})
 	require.NoError(t, judgeevidence.Verify(bundle, origin))
 	credits := 7.0
+	recordedPrompt := "RECORDED_TASK_CANARY"
 	original := &models.EvaluationOutcome{RunID: origin.EvalID,
 		EvaluationUsage: &models.EvaluationUsage{Sessions: []models.EvaluationSessionUsage{{
 			SessionID: "ACTOR_SESSION_CANARY", Usage: &models.UsageStats{InputTokens: 123, AICredits: &credits},
 		}}},
 		TestOutcomes: []models.TestOutcome{{TestID: "task", DisplayName: "Recorded task", Status: models.StatusPassed,
-			Runs: []models.RunResult{{RunNumber: 1, Attempts: 1, Prompt: "RECORDED_TASK_CANARY",
+			Runs: []models.RunResult{{RunNumber: 1, Attempts: 1, Prompt: &recordedPrompt,
 				Status: models.StatusPassed, JudgeEvidence: bundle, SnapshotPath: "/DO_NOT_FOLLOW_SNAPSHOT_CANARY",
 				SessionDigest: models.SessionDigest{SessionID: "ACTOR_SESSION_CANARY", Usage: &models.UsageStats{InputTokens: 123, AICredits: &credits}},
 			}}}}}

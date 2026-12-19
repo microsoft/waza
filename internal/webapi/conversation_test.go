@@ -51,7 +51,8 @@ func TestConversationSavedResultThroughHTTP(t *testing.T) {
 	require.Len(t, detail.Tasks, 2)
 	task := detail.Tasks[0]
 	require.Equal(t, "multi-turn", task.ID)
-	require.Equal(t, "Please review the deployment plan.", task.Prompt)
+	require.NotNil(t, task.Prompt)
+	require.Equal(t, "Please review the deployment plan.", *task.Prompt)
 	require.NotNil(t, task.Responder)
 	require.Equal(t, 2, task.Responder.FollowupsSent)
 	require.Equal(t, "stopped", task.Responder.Outcome)

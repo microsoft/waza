@@ -457,7 +457,7 @@
         },
         {
           "name": "prompt",
-          "type": "string",
+          "type": "ptr:string",
           "omitempty": true
         },
         {

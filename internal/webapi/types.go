@@ -69,7 +69,7 @@ type ModelUsageResponse struct {
 type TaskResult struct {
 	ID            string         `json:"id,omitempty"`
 	Name          string         `json:"name"`
-	Prompt        string         `json:"prompt,omitempty"`
+	Prompt        *string        `json:"prompt,omitempty"`
 	Outcome       string         `json:"outcome"`
 	Score         float64        `json:"score"`
 	WeightedScore *float64       `json:"weightedScore,omitempty"`
