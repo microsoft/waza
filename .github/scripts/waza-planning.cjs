@@ -11,6 +11,7 @@ const BRIEF = /<!-- decision-brief:v1 id=([1-9]\d*-[a-z0-9-]+) rev=([1-9]\d*) bl
 const FEEDBACK = '<!-- waza-author-feedback:v1 -->';
 const PLAN_TITLE = 'Release plan (maintained by release planner)';
 const SWEEP_LIMIT = 8;
+const RELEASE_PRIORITY_LIMIT = 6;
 const SWEEP_CURSOR = '<!-- waza-planner-cursor:v1 ';
 const GATING_HEADING = '### Workflow gating issues';
 const GATING_MARKER = /gh-aw-workflow-id:\s*([a-z0-9][a-z0-9-]*)/gi;
@@ -57,10 +58,17 @@ function sweepSelection(open, snapshot) {
   // A cycle ends at the highest issue present when it began, so new intake cannot starve wrapped issues.
   const ceiling = match?.[2] === undefined ? top : Number(match[2]);
   if (markers.length > 1 || ![cursor, ceiling].every(Number.isSafeInteger) || cursor < 0 || cursor > ceiling) throw new Error('Invalid planner sweep cursor.');
-  const current = candidates.filter(i => i.number > cursor && i.number <= ceiling);
-  const cohort = [...current, ...candidates.filter(i => !current.includes(i))].slice(0, SWEEP_LIMIT).map(i => i.number);
-  const next = cohort.length > current.length ? `${cohort.at(-1)} ${top}` :
-    current.length > cohort.length ? `${cohort.at(-1)} ${ceiling}` : `0 ${top}`;
+  // Open-release members without a current verification go first, leaving rotation slots so the backlog still advances.
+  const verified = new Set(open.filter(issue => labels(issue).includes('agent:tracking') && /^Release v/.test(issue.title))
+    .flatMap(issue => /<!-- waza-release-verified:(\S*) -->/.exec(issue.body ?? '')?.[1]?.split(',') ?? []));
+  const priority = candidates.filter(i => i.milestone?.state === 'open' && VERSION.test(i.milestone.title ?? '') &&
+    !verified.has(`${i.number}@${i.updated_at}`)).slice(0, RELEASE_PRIORITY_LIMIT);
+  const rest = candidates.filter(i => !priority.includes(i));
+  const current = rest.filter(i => i.number > cursor && i.number <= ceiling);
+  const rotation = [...current, ...rest.filter(i => !current.includes(i))].slice(0, SWEEP_LIMIT - priority.length);
+  const cohort = [...priority, ...rotation].map(i => i.number);
+  const next = rotation.length > current.length ? `${rotation.at(-1).number} ${top}` :
+    current.length > rotation.length ? `${rotation.at(-1).number} ${ceiling}` : `0 ${top}`;
   return { snapshot, tracker: tracker?.number ?? null, cursor, ceiling, cohort, next };
 }
 

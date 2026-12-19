@@ -854,7 +854,9 @@ Before the planner agent starts, a deterministic step pages repository lists
 into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
 of every open issue and review at most eight implementation issues in issue-number
 order. Each rotation cycle ends at the highest issue open when it began, then
-wraps, so new intake cannot starve older issues. Selected evidence over 8,000 bytes
+wraps, so new intake cannot starve older issues. Members of open release milestones
+without a current verification take up to six cohort slots first; the rest follow
+the rotation, so a nine-member release can become ready in two sweeps. Selected evidence over 8,000 bytes
 drops its comments, and that issue keeps its state unverified while the rotation
 advances. The plan tracker records the cursor only after writes complete;
 preview-only and failed batches do not advance it. The apply job compares a
