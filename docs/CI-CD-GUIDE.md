@@ -850,13 +850,16 @@ issues to the planner with an Actions dispatch. The planner accepts focused
 dispatches and sweeps the repository daily. Agent jobs read; separate
 threat-gated jobs validate proposals before writing.
 
-Before the planner agent starts, a deterministic step pages every open issue,
-its comments, open pull requests, recent closures, milestones, releases, tags
-and commits into compact files under `/tmp/gh-aw/planning`, with GitHub's
-closing pull request links and parsed decision-marker metadata. Titles, branch
-names and text by authors without write access are withheld. The apply job
+Before the planner agent starts, a deterministic step pages repository lists
+into compact files under `/tmp/gh-aw/planning`. Sweeps include full issue
+coverage; a focused dispatch includes comments, closing PR links, and parsed
+decision markers only for the target, with bounded context for other issues.
+Other issues' recorded decision and held entries are left for the sweep;
+the apply job still reconciles live readiness for directly affected releases.
+An invalid or unavailable target fails rather than falling back to a sweep.
+Titles, branch names and text by authors without write access are withheld. The apply job
 never writes a batch with `complete: false`, and rejects a complete batch whose
-digest snapshot predates the run, that omits an open issue, or that lists an
+digest snapshot predates the run, that omits required issue coverage, or that lists an
 issue in, or proposed for, an unpublished release as a closure candidate.
 Closure candidates are reported in the run summary, and in the plan tracker on
 full passes. These checks also run when writes are disabled.
