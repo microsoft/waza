@@ -570,6 +570,11 @@ Create a new skill. In interactive mode, the wizard collects spec-aligned metada
 waza new skill [skill-name]
 ```
 
+A new skill name must follow the [agentskills.io](https://agentskills.io/specification)
+rule that `waza check` enforces: at most 64 characters, lowercase letters, digits
+and single hyphens, with no leading or trailing hyphen. Skills that already have a
+`SKILL.md` are not rejected for this.
+
 ### Modes
 
 **Project mode** (inside a `skills/` directory):
