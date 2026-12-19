@@ -14,10 +14,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/microsoft/waza/internal/discovery"
 	"github.com/microsoft/waza/internal/graders"
 	"github.com/microsoft/waza/internal/hooks"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
+	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/rootedfile"
 	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/utils"
@@ -43,7 +45,7 @@ func Export(specPath string, opts Options) (_ Metadata, resultErr error) {
 	spec := opts.EvalSpec
 	if spec == nil {
 		var err error
-		spec, err = models.LoadEvalSpecOffline(specPath)
+		spec, err = loadExportSpec(specPath)
 		if err != nil {
 			return Metadata{}, err
 		}
@@ -118,6 +120,17 @@ func Export(specPath string, opts Options) (_ Metadata, resultErr error) {
 		return Metadata{}, err
 	}
 	return meta, nil
+}
+
+func loadExportSpec(specPath string) (*models.EvalSpec, error) {
+	spec, err := models.LoadEvalSpecOffline(specPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := applyWorkspaceSkillDefaults(spec, filepath.Dir(specPath)); err != nil {
+		return nil, err
+	}
+	return spec, nil
 }
 
 func publish(stage, out string) (resultErr error) {
@@ -403,6 +416,34 @@ func binaryPlatform(path string) (_ string, resultErr error) {
 	default:
 		return "", fmt.Errorf("unsupported ELF machine %s", f.Machine)
 	}
+}
+
+func applyWorkspaceSkillDefaults(spec *models.EvalSpec, specDir string) error {
+	if spec.Config.AllSkillsDisabled() || len(spec.Config.SkillPaths) > 0 ||
+		(spec.Scenario != "" && strings.TrimSpace(spec.SkillName) == "") {
+		return nil
+	}
+	if info, err := os.Stat(filepath.Join(specDir, "SKILL.md")); err == nil && !info.IsDir() {
+		return nil
+	}
+	cfg, err := projectconfig.Load(specDir)
+	if err != nil {
+		return err
+	}
+	if cfg.Dir == "" {
+		return nil
+	}
+	skillsPath := filepath.Join(cfg.Dir, cfg.Paths.Skills)
+	stat, err := os.Stat(skillsPath)
+	if err != nil || !stat.IsDir() {
+		return nil
+	}
+	skillFolders, err := discovery.SkillDirectories(skillsPath)
+	if err != nil {
+		return err
+	}
+	spec.Config.SkillPaths = append(spec.Config.SkillPaths, skillFolders...)
+	return nil
 }
 
 func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out string, privateAssets ...fs.FileInfo) error {
