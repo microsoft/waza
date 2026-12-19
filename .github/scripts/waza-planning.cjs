@@ -668,7 +668,8 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   // A held entry persists across passes, including keep/backlog sweeps and focused passes on other issues,
   // until its issue is moved (blockers cleared), closed, or no longer agent:blocked.
   const HELD_LINE = /^- #(\d+) for (v\d+\.\d+\.\d+): patch candidate, blocked on .* \(scope ([a-z0-9.]+)\)$/;
-  const heldLines = body => (body ?? '').split(`${HELD_HEADING}\n`)[1]?.split('\n\n')[0].split('\n')
+  const trackerText = body => (body ?? '').replaceAll('\r\n', '\n');
+  const heldLines = body => trackerText(body).split(`${HELD_HEADING}\n`)[1]?.split('\n\n')[0].split('\n')
     .filter(line => HELD_LINE.test(line)) ?? [];
   const heldFor = (body, inventory, version) => {
     const current = held.filter(h => version === undefined || h.version === version);
@@ -841,10 +842,16 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       decisions.push({ issue, url: brief.comment.html_url, question, recommendation, blocks: brief.blocks });
     }
   }
+  const decisionHeading = '\n\n### Decisions needed\n';
+  const priorDecisionLines = body => {
+    const text = trackerText(body);
+    const heading = text.lastIndexOf(decisionHeading);
+    return heading === -1 ? [] : text.slice(heading + decisionHeading.length).split('\n\n', 1)[0].split('\n')
+      .filter(line => /^- \[#\d+ decision\]\(/.test(line));
+  };
+  const isFocusDecision = line => line.startsWith(`- [#${focus} decision](`);
   const decisionLines = (entries, old) => {
-    const prior = focus ? (old?.body ?? '').replaceAll('\r\n', '\n').split('\n\n### Decisions needed\n').at(-1) : '';
-    const carried = prior.split('\n\n')[0].split('\n')
-      .filter(line => /^- \[#\d+ decision\]\(/.test(line) && !line.startsWith(`- [#${focus} decision](`));
+    const carried = focus ? priorDecisionLines(old?.body).filter(line => !isFocusDecision(line)) : [];
     return [...carried, ...entries.map(({ issue, url, question, recommendation }) =>
       `- [#${issue.number} decision](${url})${question ? `: ${question}` : ''}${recommendation ? ` (Recommendation: ${recommendation})` : ''}`)]
       .join('\n') || 'None found.';
@@ -860,15 +867,30 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     if (title !== PLAN_TITLE) await setLabels(old, next);
     return old;
   };
+  const decisionMilestones = new Set();
+  const priorFocusTrackers = new Set();
+  if (focus) {
+    const decisionIssues = new Set(decisions.flatMap(({ issue, blocks }) => [issue.number, ...blocks]));
+    for (const issue of refreshed) {
+      if (decisionIssues.has(issue.number) && issue.milestone && editable(issue)) {
+        decisionMilestones.add(issue.milestone.number);
+      }
+      if (issue.title.startsWith('Release ') && !issue.pull_request && labels(issue).includes('agent:tracking') &&
+          (heldLines(issue.body).some(line => HELD_LINE.exec(line)[1] === String(focus)) ||
+           priorDecisionLines(issue.body).some(isFocusDecision))) {
+        priorFocusTrackers.add(issue.title);
+      }
+    }
+  }
   const summaries = [];
   for (const milestone of releases.values()) {
     const version = milestone.title;
     if (milestone.state !== 'open' || !VERSION.test(version)) continue;
     const release = plan.releases.find(item => item.version === version);
+    const title = `Release ${version}`;
     if (focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version &&
-        !refreshed.some(issue => labels(issue).includes('agent:tracking') && issue.title === `Release ${version}` &&
-          heldLines(issue.body).some(line => HELD_LINE.exec(line)[1] === String(focus)))) continue;
-    const old = trackerFor(refreshed, `Release ${version}`);
+        !decisionMilestones.has(milestone.number) && !priorFocusTrackers.has(title)) continue;
+    const old = trackerFor(refreshed, title);
     if (!release && !old) continue;
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
     // An unselected member is not re-checked in the issue loop, so its live labels must still satisfy readiness.
@@ -902,11 +924,11 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
     const prerequisiteLines = prerequisites.length ?
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
-    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(heldFor(old?.body, refreshed, version))}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+    const body = `${release?.summary ?? trackerText(old.body).split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(heldFor(old?.body, refreshed, version))}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))), old)}\n\n${scopeMarker}`;
     const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
-    const tracker = await updateTracker(old, `Release ${version}`, body,
+    const tracker = await updateTracker(old, title, body,
       ['type:roadmap', 'agent:tracking', `release:${version}`, ...(ready || keepReady ? ['release:ready'] : [])], milestone.number);
     summaries.push(`- ${version}: #${tracker.number} (${eligible.length}/${members.length} ready)`);
   }
@@ -914,12 +936,12 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   const gatingSummary = gatingSection(refreshed.filter(issue => gating.has(issue.number)).map(issue => issue.number));
   if (!focus) {
     const unreviewed = byIssue.size - cohort.size;
-    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${gatingSummary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}\n\nSweep: ${cohort.size} reviewed; ${unreviewed} not reviewed.\n\n${SWEEP_CURSOR}${sweep.next} -->`,
+    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${gatingSummary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}${decisionHeading}${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}\n\nSweep: ${cohort.size} reviewed; ${unreviewed} not reviewed.\n\n${SWEEP_CURSOR}${sweep.next} -->`,
       ['agent:tracking'], undefined);
   } else if (oldPlan) {
     // A focused pass leaves the overall plan alone except for its held section, which must not keep stale entries.
     const plan0 = trackerFor(refreshed, PLAN_TITLE) ?? oldPlan;
-    const text = (plan0.body ?? '').split('\n\nGenerated by [Waza planning]')[0];
+    const text = trackerText(plan0.body).split('\n\nGenerated by [Waza planning]')[0];
     const stripped = text.replace(/\n\n### Blocked patch candidates \(kept out of scope\)\n(?:- [^\n]*(?:\n|$))*/, '\n\n');
     const [head, ...rest] = stripped.replace(/\n\n\n+/g, '\n\n').split('\n\n### Release trackers');
     const body = `${head.replace(/\n+$/, '')}${heldSection(heldFor(text, refreshed))}${rest.length ? `\n\n### Release trackers${rest.join('\n\n### Release trackers')}` : ''}`;

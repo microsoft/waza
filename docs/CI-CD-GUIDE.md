@@ -878,8 +878,11 @@ every member also needs its live readiness labels. Closure candidates outside th
 cohort stay listed. Workflow gating issues still receive automatic scheduling
 outside the cohort, without new readiness. A focused dispatch includes comments, closing PR links, and parsed
 decision markers only for the target, with bounded context for other issues.
-Other issues' recorded decision and held entries are left for the sweep;
-the apply job still reconciles live readiness for directly affected releases.
+The apply job refreshes affected release trackers and reconciles live readiness
+for those releases. This includes releases with members blocked by the target's
+decision and trackers that already list the target's decision or held candidate.
+Other issues' decision and held entries are carried forward for the next sweep,
+without reading their history.
 An invalid or unavailable target fails rather than falling back to a sweep.
 Titles, branch names and text by authors without write access are withheld. The apply job
 never writes a batch with `complete: false`, and rejects a complete batch whose
