@@ -723,7 +723,7 @@ returns the original failure status for permanent or unrecognized errors.
 | Case-sensitive identity | 5 | #1334, #1008, #997 | review rule: script SHA validators (regex literals, `RegExp` constructors and pattern strings, not comments) accept only lowercase hex, so inputs must be lowercased first. Script repository full-name comparisons, strict or loose, must be case-insensitive, except against a lowercase literal or a once-declared, unshadowed lowercase constant, since GitHub returns canonical names. |
 | Fixed-date fixtures and wall-clock reads | 3 | #1332, #1022 | review rule: scripts read the clock (`Date.now()`, `new Date`, `Date()`) only as the default of a `now` parameter, including a destructured `{ now = ... }`, or for `toISOString()` stamps. |
 | gh-aw permissions, trigger or timeout | 23 | #1336, #1331, #1330 | review rule: gh-aw sources declare `strict: true`, `timeout-minutes` and `permissions`. Existing `TestWorkflowSafetyDeclarations` covers hand-written workflows. |
-| Sleep-based test synchronization | CI flake | runs 49692208777, 49603326573 | review rule: `internal/runnerunit` tests wait on an observed event with a deadline instead of `time.Sleep` (aliases, dot imports and function values included). Existing sleeps that model engine work or journal aging are allowlisted by source line. |
+| Sleep-based test synchronization | CI flake | runs 49692208777, 49603326573, 50394155955 | review rule: `internal/runnerunit` and `cmd/waza/cmd_runner_adapter*` tests wait on an observed event with a deadline instead of `time.Sleep` (aliases, dot imports and function values included). Existing sleeps that model engine work or journal aging are allowlisted by source line. |
 | Windows fixture cleanup sharing violation | CI flake | #1282, runs 49844852875, 50204774502 | review rule: test packages that allocate fixtures with `os.MkdirTemp` remove them with `internal/testutil/fixturedir.RemoveAll`, never `os.RemoveAll`. The rule resolves aliases, dot imports and shadowing. Existing deliberate removal checks and product-created directories are allowlisted by source line. The helper waits up to 10s only for a Windows sharing violation, like `t.TempDir`, and reports a holder that outlasts the bound. |
 | `errors.Is`/`As`, function complexity, unused code, misspelling | 11 | #1154, #1086, #1333, #999 | lint: already enforced by `misspell`, `errorlint`, the gocyclo ratchet and `unused`. |
 | Identity or dedup key collision | 15 | #1334, #1331, #1271 | Not mechanized: the right key is domain semantics. Add a near-duplicate fixture with the fix. |
@@ -866,6 +866,16 @@ workflows to mutate Waza or dispatch another workflow. Leave it unset until
 parity is verified and the owners coordinate cutover. Do not disable full
 Release Delivery or Decision Review: they also own implementation,
 publishing, promotion, follow-up, and telemetry outside these workflows.
+
+The factory replaces legacy Squad delegation: **Waza Issue Intake Triage**
+classifies intake, **Waza Planner** inventories open issues and evaluates
+readiness, and the Project claims ready work. **Session watch** supervises
+child sessions. Specialist-label routing and acknowledgments were
+retired, as was promotion through `dev` and `preview`. Release Qualification
+validates release candidates, and Release publishes from qualified tags.
+The legacy label-enforcement and label-catalog workflows remain dispatch-only
+pending the [planner migration](https://github.com/microsoft/waza/issues/1458).
+Repository Tools CI is unchanged.
 
 To attest a `/decide` command against an Actions-owned brief, dispatch
 **Waza Decision Record** with the issue and original comment IDs. The job
