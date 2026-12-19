@@ -595,13 +595,13 @@ func parseEvalSpec(data []byte, path string, offline bool, validate func(string,
 	data = bytes.Clone(data)
 	version, scenario, err := ClassifyEvalSpec(data, path)
 	if err != nil {
-		return nil, err
+		return nil, invalidEvalSpec(err)
 	}
 	if err := validateWorkspaceCaptureFields(data, path); err != nil {
-		return nil, err
+		return nil, invalidEvalSpec(err)
 	}
 	if err := validateAgentDirectoryFields(data, path); err != nil {
-		return nil, err
+		return nil, invalidEvalSpec(err)
 	}
 
 	var sourceErr error
@@ -611,11 +611,12 @@ func parseEvalSpec(data []byte, path string, offline bool, validate func(string,
 
 	if offline {
 		if err := guardOfflineModelSchemas(data, false, validate); err != nil {
-			sourceErr = errors.Join(sourceErr, fmt.Errorf("eval schema dependencies: %w", err))
+			// An unavailable schema dependency is not proof of an invalid spec.
+			return nil, errors.Join(sourceErr, fmt.Errorf("eval schema dependencies: %w", err))
 		}
 	}
 	if sourceErr != nil {
-		return nil, sourceErr
+		return nil, invalidEvalSpec(sourceErr)
 	}
 
 	var spec EvalSpec
@@ -625,17 +626,17 @@ func parseEvalSpec(data []byte, path string, offline bool, validate func(string,
 		decoder.KnownFields(true)
 	}
 	if err := decoder.Decode(&spec); err != nil {
-		return nil, fmt.Errorf("parsing eval spec YAML (%s): %w", path, err)
+		return nil, invalidEvalSpec(fmt.Errorf("parsing eval spec YAML (%s): %w", path, err))
 	}
 	spec.SchemaVersion = version
 
 	if err := warnUnknownYAMLFields(data, "eval.yaml", path, &strictEvalSpec{}); err != nil {
-		return nil, fmt.Errorf("parsing eval spec YAML (%s): %w", path, err)
+		return nil, invalidEvalSpec(fmt.Errorf("parsing eval spec YAML (%s): %w", path, err))
 	}
 
 	// Validate spec
 	if err := spec.Validate(); err != nil {
-		return nil, err
+		return nil, invalidEvalSpec(err)
 	}
 
 	spec.sourceDocument = data

@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   input codes (`run_spec_not_found`, `run_spec_invalid`,
   `run_module_offline_unavailable`, `run_program_grader_untrusted`). The
   contract is published for the collector; no CLI emits it yet (#1256).
+  The `waza run` classifier is included but disabled until the collector
+  accepts schema 1.3.
 
 ### Fixed
 - Go Fan now specifies plain guarded REST commands and in-command response
