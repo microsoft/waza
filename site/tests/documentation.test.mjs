@@ -935,9 +935,10 @@ test('v0.42.9 release metadata describes the publication fixes without advertisi
   const article = read('site/src/content/docs/releases/v0-42-9.mdx');
   for (const text of [entry, article]) {
     assert.match(text, /`99cf71b00a2296a52635ac71668aa9bb5740e9e8`/);
-    assert.match(text, /`7fe0eb5cc642578a628230ecc0fefa7646ef16e7`/);
+    assert.match(text, /`a1bb68ccbba724f48b26628e863da16b4f42930f`/);
     assert.match(text, /issues\/1452\b/);
-    for (const pr of ['1453', '1454', '1455']) {
+    assert.match(text, /issues\/1529\b/);
+    for (const pr of ['1453', '1454', '1455', '1525', '1527']) {
       assert.match(text, new RegExp(`pull/${pr}\\b`));
     }
   }

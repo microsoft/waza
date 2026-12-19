@@ -11,11 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Waza v0.42.9 patch release.** This entry covers changes merged to `main`
 after the v0.42.8 tag (`99cf71b00a2296a52635ac71668aa9bb5740e9e8`)
-through `7fe0eb5cc642578a628230ecc0fefa7646ef16e7`, plus this release-metadata
+through `a1bb68ccbba724f48b26628e863da16b4f42930f`, plus this release-metadata
 commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/1452).
+
+### Added
+
+- Usage error telemetry schema 1.3 and taxonomy 1.1 define four `waza run`
+  input codes (`run_spec_not_found`, `run_spec_invalid`,
+  `run_module_offline_unavailable`, `run_program_grader_untrusted`). The
+  contract is published for the collector; no CLI emits it yet
+  ([#1525](https://github.com/microsoft/waza/pull/1525)).
+- Fix PRs get a report-only job summary showing whether their changed Go and
+  Node tests fail without the fix ([#1527](https://github.com/microsoft/waza/pull/1527)).
 
 ### Fixed
 
+- Usage telemetry drops queued requests after a recorded reset or disable,
+  even if an open settings file prevents replacement on Windows. If the
+  command cannot finish, collection stays off and `waza telemetry status` asks
+  you to run it again ([#1529](https://github.com/microsoft/waza/issues/1529)).
 - `waza run` progress shows the saved pass/fail outcome of cached tasks;
   `waza run --help` renders the `--snapshot` flag correctly
   ([#1484](https://github.com/microsoft/waza/pull/1484), [#1492](https://github.com/microsoft/waza/pull/1492)).
@@ -27,6 +41,9 @@ commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/145
   even if the overall Release run fails after publication
   ([#1453](https://github.com/microsoft/waza/pull/1453), [#1454](https://github.com/microsoft/waza/pull/1454),
   [#1455](https://github.com/microsoft/waza/pull/1455)).
+- Windows lifecycle tests no longer depend on real storage timing and verify
+  that a stalled heartbeat write does not prevent forced-stop publication
+  ([#1530](https://github.com/microsoft/waza/pull/1530)).
 - Go Fan now specifies plain guarded REST commands and in-command response
   projection, avoiding shell loops and pipelines that stopped dependency reviews.
 - Go Fan now allows 40 model invocations instead of 20, since the router's
