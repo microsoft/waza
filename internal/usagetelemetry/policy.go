@@ -136,21 +136,12 @@ func Resolve(in Inputs) Policy {
 		// Keep resolving so settings and project denials still reach children.
 		p.Reasons = append(p.Reasons, ReasonDevBuild)
 	}
-	explicitEnable := false
 	if p.settingsPath == "" {
 		p.settingsPath = DefaultSettingsPath()
 	}
-	settings, err := LoadSettings(p.settingsPath)
-	switch {
-	case err != nil:
-		deny(ReasonUserInvalid)
-	case settings.Collection == CollectionDisabled:
-		deny(ReasonUserDisabled)
-	case settings.Collection == CollectionEnabled:
-		explicitEnable = true
-	}
-	if err == nil && settings.Collection != CollectionDisabled && revocationIncomplete(p.settingsPath, settings.InstallationID) {
-		deny(ReasonRevocationIncomplete)
+	explicitEnable, reasons := settingsDenials(p.settingsPath)
+	for _, reason := range reasons {
+		deny(reason)
 	}
 	switch projectDenial(in.WorkDir) {
 	case projectDisabled:
@@ -163,6 +154,21 @@ func Resolve(in Inputs) Policy {
 	}
 	p.Enabled = len(p.Reasons) == 0
 	return p
+}
+
+// settingsDenials reports whether persistent settings explicitly enable
+// collection and the denial reasons they impose.
+func settingsDenials(path string) (bool, []string) {
+	settings, err := LoadSettings(path)
+	switch {
+	case err != nil:
+		return false, []string{ReasonUserInvalid}
+	case settings.Collection == CollectionDisabled:
+		return false, []string{ReasonUserDisabled}
+	case revocationIncomplete(path, settings.InstallationID):
+		return settings.Collection == CollectionEnabled, []string{ReasonRevocationIncomplete}
+	}
+	return settings.Collection == CollectionEnabled, nil
 }
 
 // ResolveProcess resolves policy for the current process and build version.
