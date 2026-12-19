@@ -27,14 +27,18 @@ commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/145
 ### Fixed
 
 - Usage telemetry drops queued requests after a recorded reset or disable,
-  even if an open settings file prevents replacement on Windows. If the
-  command cannot finish, collection stays off and `waza telemetry status` asks
-  you to run it again ([#1529](https://github.com/microsoft/waza/issues/1529)).
+  even if an open settings file prevents replacement on Windows. A request
+  already in flight cannot be recalled. If the command cannot finish,
+  collection stays off and `waza telemetry status` asks you to run it again
+  ([#1529](https://github.com/microsoft/waza/issues/1529)).
 - `waza run` progress shows the saved pass/fail outcome of cached tasks;
   `waza run --help` renders the `--snapshot` flag correctly
   ([#1484](https://github.com/microsoft/waza/pull/1484), [#1492](https://github.com/microsoft/waza/pull/1492)).
+  Thanks to [David Manuel (@sysdomatic)](https://github.com/sysdomatic) and
+  [Alex Castillo González (@pcbeingused33)](https://github.com/pcbeingused33).
 - `waza telemetry status` reports only caller-set telemetry opt-outs, not
   defaults Waza applies internally ([#1483](https://github.com/microsoft/waza/pull/1483)).
+  Thanks to [David Manuel (@sysdomatic)](https://github.com/sysdomatic).
 - The container runner can collect final usage metrics after a runner timeout
   ([#1490](https://github.com/microsoft/waza/pull/1490)).
 - The docs site and release-feedback workflows recognize verified publication
@@ -53,7 +57,8 @@ commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/145
 - Focused release-planner runs inspect the requested scope and refresh
   relevant cross-release decisions; scheduled sweeps rotate bounded work and
   prioritize unverified members of open releases
-  ([#1505](https://github.com/microsoft/waza/pull/1505), [#1507](https://github.com/microsoft/waza/pull/1507),
+  ([#1443](https://github.com/microsoft/waza/pull/1443), [#1445](https://github.com/microsoft/waza/pull/1445),
+  [#1505](https://github.com/microsoft/waza/pull/1505), [#1507](https://github.com/microsoft/waza/pull/1507),
   [#1508](https://github.com/microsoft/waza/pull/1508), [#1515](https://github.com/microsoft/waza/pull/1515)).
 - CI cancels superseded runs without continuing through unconditional gates,
   and stale read-root package fingerprints now warn rather than fail

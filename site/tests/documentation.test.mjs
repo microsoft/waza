@@ -938,9 +938,12 @@ test('v0.42.9 release metadata describes the publication fixes without advertisi
     assert.match(text, /`a1bb68ccbba724f48b26628e863da16b4f42930f`/);
     assert.match(text, /issues\/1452\b/);
     assert.match(text, /issues\/1529\b/);
-    for (const pr of ['1453', '1454', '1455', '1525', '1527']) {
+    for (const pr of ['1453', '1454', '1455', '1483', '1484', '1490', '1492', '1525', '1527']) {
       assert.match(text, new RegExp(`pull/${pr}\\b`));
     }
+    assert.match(text, /@sysdomatic\b/);
+    assert.match(text, /@pcbeingused33\b/);
+    assert.match(text, /in flight cannot be recalled/);
   }
   assert.doesNotMatch(article, /\b(?:candidate|pending)\b/i);
   assert.match(article, /\[Releases & downloads\]\(\.\.\/\.\.\/reference\/releases\/\)/);
