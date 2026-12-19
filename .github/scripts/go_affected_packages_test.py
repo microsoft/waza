@@ -140,6 +140,43 @@ class AffectedPackagesTest(unittest.TestCase):
         self.assertIn(f"{source}: declare reviewed walkers", result.stderr)
         self.assertIn("example.test/m/c", self.select("elsewhere/unrelated.md")[1])
 
+    def test_stale_package_fingerprint_warns_and_selects_conservatively(self):
+        source = "c/reader_test.go"
+        self.write(source, 'package c\n\nimport "path/filepath"\n\n'
+                   'func scan() { root, _ := filepath.Abs("../assets"); _ = filepath.WalkDir(root, nil) }\n')
+        sources = list(selector.go_sources(self.root))
+        declaration = {
+            "walkers": selector.walker_inventory(sources)[source],
+            "roots": ["assets"],
+            "package": selector.package_fingerprint(source, sources),
+            "evidence": "scan resolves the assets directory before walking it",
+        }
+        self.write(selector.WALK_INVENTORY, json.dumps({source: declaration}))
+        command = [sys.executable, "-B", SCRIPT, "--check-read-roots"]
+        environment = {**os.environ, "GITHUB_ACTIONS": "true"}
+        fresh = subprocess.run(command, cwd=self.root, capture_output=True, text=True, env=environment)
+        self.assertEqual((fresh.returncode, fresh.stdout, fresh.stderr), (0, "", ""))
+        self.assertNotIn("example.test/m/c", self.select("elsewhere/unrelated.md")[1])
+
+        self.write("c/c.go", "package c\n\nfunc C() int { return 4 }\n")
+        stale = selector.package_fingerprint(source, list(selector.go_sources(self.root)))
+        self.assertNotEqual(stale, declaration["package"])
+        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, env=environment)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(result.stdout, f"::warning file={selector.WALK_INVENTORY}::{source}: package changed since "
+                         f"its read roots were reviewed; using conservative selection until they are rechecked ({stale})\n")
+        self.assertIn("example.test/m/c", self.select("elsewhere/unrelated.md")[1])
+
+        for name, broken in (("package", {**declaration, "package": declaration["package"].upper()}),
+                             ("roots", {**declaration, "roots": ["../assets"]}),
+                             ("evidence", {**declaration, "evidence": " "})):
+            with self.subTest(broken=name):
+                self.write(selector.WALK_INVENTORY, json.dumps({source: broken}))
+                result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, env=environment)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{source}: recheck the read roots or use conservative selection ({stale})", result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_temporary_walk_does_not_hide_other_reads(self):
         source = "c/reader_test.go"
         self.write(source, 'package c\n\nimport ("os"; "path/filepath"; "testing")\n\n'

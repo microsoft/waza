@@ -176,6 +176,16 @@ from the repository root. CI runs the same check; it reports the observed
 fingerprint for missing or changed entries. Review the root and callers before
 refreshing a fingerprint, and add positive and negative consumer controls.
 
+Any edit to a Go file in a declaring source's directory changes its `package`
+fingerprint. When every other part of the declaration still holds, the check
+passes with a warning naming the source and its new fingerprint, and the
+selector ignores that declaration's roots and attributes the source's reads
+conservatively, as if it had no bound. That fallback only adds tests, so ordinary
+package edits need no change to the owner-reviewed declarations file. Refresh
+the fingerprint when you want the narrower selection back, after rechecking the
+evidence against the edited package. Changed walkers and malformed or unsafe
+declarations, including a malformed `package` value, still fail the check.
+
 A docs-only pilot narrows this further. `.github/scripts/go_docs_only_classifier.py`
 classifies the exact tested merge diff of a `pull_request`. The affected-tests
 job then skips its Go package tests only when the classifier succeeds and
