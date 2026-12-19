@@ -938,7 +938,7 @@ test('v0.42.9 release metadata describes the publication fixes without advertisi
     assert.match(text, /`2099c63c56898deccbf638675f495e2fc90b713f`/);
     assert.match(text, /issues\/1452\b/);
     assert.match(text, /issues\/1529\b/);
-    for (const pr of ['1453', '1454', '1455', '1483', '1484', '1490', '1492', '1525', '1527']) {
+    for (const pr of ['1453', '1454', '1455', '1483', '1484', '1490', '1492', '1525', '1527', '1532']) {
       assert.match(text, new RegExp(`pull/${pr}\\b`));
     }
     assert.match(text, /@sysdomatic\b/);
