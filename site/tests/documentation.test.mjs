@@ -945,6 +945,9 @@ test('v0.42.9 release metadata describes the publication fixes without advertisi
     assert.match(text, /@pcbeingused33\b/);
     assert.match(text, /in flight cannot be recalled/);
   }
+  for (const pr of ['1442', '1443', '1445', '1446', '1459', '1460', '1461', '1465', '1505', '1507', '1508', '1515', '1522', '1530']) {
+    assert.match(entry, new RegExp(`pull/${pr}\\b`));
+  }
   assert.doesNotMatch(article, /\b(?:candidate|pending)\b/i);
   assert.match(article, /\[Releases & downloads\]\(\.\.\/\.\.\/reference\/releases\/\)/);
   assert.doesNotMatch(article, /releases\/download\//);
