@@ -434,15 +434,13 @@ func applyWorkspaceSkillDefaults(spec *models.EvalSpec, specDir string) error {
 		return nil
 	}
 	skillsPath := filepath.Join(cfg.Dir, cfg.Paths.Skills)
-	stat, err := os.Stat(skillsPath)
-	if err != nil || !stat.IsDir() {
-		return nil
+	if stat, err := os.Stat(skillsPath); err == nil && stat.IsDir() {
+		skillFolders, err := discovery.SkillDirectories(skillsPath)
+		if err != nil {
+			return err
+		}
+		spec.Config.SkillPaths = append(spec.Config.SkillPaths, skillFolders...)
 	}
-	skillFolders, err := discovery.SkillDirectories(skillsPath)
-	if err != nil {
-		return err
-	}
-	spec.Config.SkillPaths = append(spec.Config.SkillPaths, skillFolders...)
 	return nil
 }
 
