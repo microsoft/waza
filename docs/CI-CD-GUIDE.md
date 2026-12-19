@@ -851,8 +851,15 @@ dispatches and sweeps the repository daily. Agent jobs read; separate
 threat-gated jobs validate proposals before writing.
 
 Before the planner agent starts, a deterministic step pages repository lists
-into compact files under `/tmp/gh-aw/planning`. Sweeps include full issue
-coverage; a focused dispatch includes comments, closing PR links, and parsed
+into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
+of every open issue and review at most eight implementation issues in issue-number
+order, wrapping at the end. Detailed sweep evidence is limited to 8,000 bytes per
+selected issue. The plan tracker records the cursor only after writes complete;
+preview-only and failed batches do not advance it. The apply job compares a
+same-attempt receipt against the live selection and requires exact cohort coverage.
+Unreviewed issues are not verified `keep` entries and cannot grant a new
+`release:ready` label. Workflow gating issues still receive automatic scheduling
+outside the cohort, without new readiness. A focused dispatch includes comments, closing PR links, and parsed
 decision markers only for the target, with bounded context for other issues.
 Other issues' recorded decision and held entries are left for the sweep;
 the apply job still reconciles live readiness for directly affected releases.
