@@ -989,7 +989,8 @@ func osFixtureReferences(name string, source []byte) ([]int, bool, error) {
 // calls through function values. It resolves a build argument only from a
 // literal, a constant, or a variable declared in the same function that is
 // never replaced except by appending to itself; it does not track mutation
-// through pointers or callees.
+// through pointers or callees. The binary is the identifier after the last
+// `-o`; a slice that is appended to leaves it unresolved, which fails closed.
 func TestReviewRuleNativeWindowsTestsAdmitFreshCLIs(t *testing.T) {
 	listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", "cmd/waza/*_test.go").Output()
 	if err != nil {
@@ -1035,6 +1036,8 @@ func TestReviewRuleNativeWindowsAdmissionControls(t *testing.T) {
 		{"Windows builder launches before admitting", map[string]string{"a_windows_test.go": strings.Replace(builder, "return b", "exec.Command(b).Run(); admitCompiledCLI(nil, b); return b", 1)}, []string{"a_windows_test.go: buildCLI"}, 1},
 		{"Windows builder admits another value", map[string]string{"a_windows_test.go": strings.Replace(builder, "return b", "admitCompiledCLI(nil, \"\"); return b", 1)}, []string{"a_windows_test.go: buildCLI"}, 1},
 		{"admitting builder with argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc buildCLI() string { b := \"x\"; args := []string{\"build\", \"-o\", b}; exec.Command(\"go\", args...).Run(); admitCompiledCLI(nil, b); return b }"}, nil, 1},
+		{"appended argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc buildCLI() string { b := \"x\"; args := []string{\"build\", \"-o\", b}; args = append(args, \"-o\", \"y\"); exec.Command(\"go\", args...).Run(); admitCompiledCLI(nil, b); return b }"}, []string{"a_windows_test.go: buildCLI"}, 1},
+		{"repeated output flag", map[string]string{"a_windows_test.go": strings.Replace(builder, "\"-o\", b).Run(); return b", "\"-o\", b, \"-o\", \"y\").Run(); admitCompiledCLI(nil, b); return b", 1)}, []string{"a_windows_test.go: buildCLI"}, 1},
 		{"Windows caller of portable builder", map[string]string{"b_test.go": builder, "a_windows_test.go": "package p\nfunc TestX() { _ = buildCLI() }"}, []string{"a_windows_test.go: TestX"}, 1},
 		{"Windows caller admits", map[string]string{"b_test.go": builder, "a_windows_test.go": "package p\nfunc TestX() { admitCompiledCLI(nil, buildCLI()) }"}, nil, 1},
 		{"Windows caller admits before launch", windowsCaller("admitCompiledCLI(nil, b); exec.Command(b).Run()"), nil, 1},
@@ -1043,6 +1046,7 @@ func TestReviewRuleNativeWindowsAdmissionControls(t *testing.T) {
 		{"deferred admission", windowsCaller("defer admitCompiledCLI(nil, b); exec.Command(b).Run()"), []string{"a_windows_test.go: TestX"}, 1},
 		{"admits another value", windowsCaller("admitCompiledCLI(nil, \"other\"); exec.Command(b).Run()"), []string{"a_windows_test.go: TestX"}, 1},
 		{"alias used before admission", windowsCaller("a := b; exec.Command(a).Run(); admitCompiledCLI(nil, b)"), []string{"a_windows_test.go: TestX"}, 1},
+		{"map key copy before admission", windowsCaller("for a := range map[string]bool{b: true} { exec.Command(a).Run() }; admitCompiledCLI(nil, b)"), []string{"a_windows_test.go: TestX"}, 1},
 		{"build in a later closure", map[string]string{"b_test.go": builder, "a_windows_test.go": "package p\nfunc TestX() { var b string; f := func() { b = buildCLI() }; admitCompiledCLI(nil, b); f() }"}, []string{"a_windows_test.go: TestX"}, 1},
 		{"unadmitted wrapper", map[string]string{"b_test.go": wrapper, "a_windows_test.go": "package p\nfunc TestX() { t.Run(\"x\", func() { wrapCLI() }) }"}, []string{"a_windows_test.go: TestX"}, 1},
 		{"admitting wrapper", map[string]string{"b_test.go": strings.Replace(wrapper, "return buildCLI()", "b := buildCLI(); admitCompiledCLI(nil, b); return b", 1), "a_windows_test.go": "package p\nfunc TestX() { wrapCLI() }"}, nil, 1},
@@ -1137,7 +1141,7 @@ func inspectCLIBuildFunction(file string, declaration *ast.FuncDecl, local strin
 	var builds, calls []cliBuildSite
 	ast.Inspect(declaration.Body, func(node ast.Node) bool {
 		markNonReferences(node, skip)
-		order.record(node, skip)
+		order.record(node)
 		call, ok := node.(*ast.CallExpr)
 		if !ok {
 			return true
@@ -1183,12 +1187,10 @@ type admissionStatement struct {
 	block *ast.BlockStmt
 }
 
-func (order *admissionOrder) record(node ast.Node, skip map[*ast.Ident]bool) {
+func (order *admissionOrder) record(node ast.Node) {
 	switch node := node.(type) {
 	case *ast.Ident:
-		if !skip[node] {
-			order.references = append(order.references, node)
-		}
+		order.references = append(order.references, node)
 	case *ast.FuncLit:
 		order.closures = append(order.closures, node)
 	case *ast.AssignStmt:
@@ -1282,7 +1284,8 @@ func propagateCLIBuilds(functions []*cliBuildFunction) {
 // goBuildCall reports whether call is an os/exec Command or CommandContext call
 // of "go" whose first argument is "build", resolving aliases, dot imports,
 // shadowing, and arguments through localArguments. It also returns the
-// identifier after "-o", or nil.
+// identifier after the last "-o", or nil when that is not an identifier or the
+// argument slice is later appended to.
 func goBuildCall(call *ast.CallExpr, local string, skip map[*ast.Ident]bool, arguments localArguments) (bool, *ast.Ident) {
 	index := 0
 	switch packageReference(call.Fun, local, skip, []string{"Command", "CommandContext"}) {
@@ -1294,14 +1297,15 @@ func goBuildCall(call *ast.CallExpr, local string, skip map[*ast.Ident]bool, arg
 	if len(call.Args) <= index+1 || stringLiteral(call.Args[index]) != "go" {
 		return false, nil
 	}
-	elements := call.Args[index+1:]
+	elements, appended := call.Args[index+1:], false
 	if slice, ok := arguments.value(elements[0]).(*ast.CompositeLit); ok {
-		elements = slice.Elts
+		ident, _ := elements[0].(*ast.Ident)
+		elements, appended = slice.Elts, ident != nil && arguments.appended[ident.Obj]
 	}
 	if len(elements) == 0 || stringLiteral(arguments.value(elements[0])) != "build" {
 		return false, nil
 	}
-	for i := 1; i+1 < len(elements); i++ {
+	for i := len(elements) - 2; i >= 1 && !appended; i-- {
 		if stringLiteral(elements[i]) == "-o" {
 			binary, _ := elements[i+1].(*ast.Ident)
 			return true, binary
@@ -1315,23 +1319,27 @@ func goBuildCall(call *ast.CallExpr, local string, skip map[*ast.Ident]bool, arg
 // other than by appending to itself; replaced variables stay unresolved.
 type localArguments struct {
 	body *ast.BlockStmt
-	// replaced is keyed by identifier Obj values.
-	replaced map[any]bool
+	// replaced and appended are keyed by identifier Obj values.
+	replaced, appended map[any]bool
 }
 
 func newLocalArguments(body *ast.BlockStmt) localArguments {
-	replaced := map[any]bool{}
+	replaced, appended := map[any]bool{}, map[any]bool{}
 	ast.Inspect(body, func(node ast.Node) bool {
 		if assign, ok := node.(*ast.AssignStmt); ok {
 			for i, left := range assign.Lhs {
-				if name := assignedIdent(left); name != nil && name.Obj != nil && name.Obj.Decl != assign && !appendsToItself(assign, i, name) {
-					replaced[name.Obj] = true
+				if name := assignedIdent(left); name != nil && name.Obj != nil && name.Obj.Decl != assign {
+					if appendsToItself(assign, i, name) {
+						appended[name.Obj] = true
+					} else {
+						replaced[name.Obj] = true
+					}
 				}
 			}
 		}
 		return true
 	})
-	return localArguments{body, replaced}
+	return localArguments{body, replaced, appended}
 }
 
 func assignedIdent(left ast.Expr) *ast.Ident {
