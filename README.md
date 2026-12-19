@@ -987,7 +987,7 @@ waza new eval code-explainer --output evals/custom-code-explainer/eval.yaml
 
 ### `waza new task from-prompt <prompt> <task-path>`
 
-Run a prompt through Copilot and generate a task YAML with inferred validators based on observed behavior (response text, tool usage, and invoked skills).
+Run a prompt through Copilot and generate a task YAML with inferred validators based on observed behavior (response text, tool usage, and invoked skills). Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
 
 | Flag | Description |
 |------|-------------|

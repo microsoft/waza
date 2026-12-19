@@ -3,6 +3,7 @@ package newtask
 import (
 	"errors"
 	"iter"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -51,9 +52,10 @@ type skill struct {
 }
 
 type CreateTestCaseFromCopilotLogOptions struct {
-	DisplayName string
-	TestID      string
-	Tags        []string
+	DisplayName  string
+	TestID       string
+	Tags         []string
+	WorkspaceDir string
 }
 
 func CreateTestCaseFromCopilotLog(copilotLog string, options *CreateTestCaseFromCopilotLogOptions) (*models.TestCase, error) {
@@ -205,7 +207,7 @@ func createTestCaseFromCopilotEvents(events iter.Seq2[copilot.SessionEvent, erro
 			toolNames = append(toolNames, models.ToolSpecParameters{
 				Tool:           tools[id].Name,
 				CommandPattern: regexp.QuoteMeta(tools[id].Arguments.Command),
-				PathPattern:    regexp.QuoteMeta(tools[id].Arguments.Path),
+				PathPattern:    normalizeToolPathPattern(tools[id].Arguments.Path, options.WorkspaceDir),
 				SkillPattern:   regexp.QuoteMeta(tools[id].Arguments.Skill),
 			})
 		}
@@ -230,4 +232,39 @@ func createTestCaseFromCopilotEvents(events iter.Seq2[copilot.SessionEvent, erro
 	})
 
 	return task, nil
+}
+
+func cleanSlashPath(p string) string {
+	return path.Clean(strings.ReplaceAll(p, "\\", "/"))
+}
+
+func isWindowsDrivePath(p string) bool {
+	return len(p) >= 2 && p[1] == ':' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
+}
+
+func quotePathPattern(relPath string) string {
+	segments := strings.Split(relPath, "/")
+	for i, seg := range segments {
+		segments[i] = regexp.QuoteMeta(seg)
+	}
+	return strings.Join(segments, `[/\\]`)
+}
+
+func normalizeToolPathPattern(toolPath, workspaceDir string) string {
+	if toolPath == "" {
+		return ""
+	}
+	normPath := cleanSlashPath(toolPath)
+	if workspaceDir != "" {
+		normWS := cleanSlashPath(workspaceDir)
+		caseInsensitive := isWindowsDrivePath(normWS)
+		if normPath == normWS || (caseInsensitive && strings.EqualFold(normPath, normWS)) {
+			return ""
+		}
+		prefix := normWS + "/"
+		if strings.HasPrefix(normPath, prefix) || (caseInsensitive && len(normPath) >= len(prefix) && strings.EqualFold(normPath[:len(prefix)], prefix)) {
+			return quotePathPattern(normPath[len(prefix):])
+		}
+	}
+	return quotePathPattern(normPath)
 }

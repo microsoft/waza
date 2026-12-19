@@ -2,6 +2,7 @@ package newtask
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -88,4 +89,101 @@ func TestCreateTestCaseFromCopilotEvents_UsesFinalAssistantMessage(t *testing.T)
 	result, err := grader.Grade(context.Background(), &graders.Context{Output: "yes"})
 	require.NoError(t, err)
 	require.True(t, result.Passed)
+}
+
+func TestCreateTestCaseFromCopilotEvents_NormalizesWorkspacePathPattern(t *testing.T) {
+	newViewStartEvent := func(callID, toolPath string) copilot.SessionEvent {
+		raw, err := json.Marshal(map[string]any{
+			"type": "tool.execution_start",
+			"data": map[string]any{
+				"toolCallId": callID,
+				"toolName":   "view",
+				"arguments": map[string]any{
+					"path": toolPath,
+				},
+			},
+		})
+		require.NoError(t, err)
+		var event copilot.SessionEvent
+		require.NoError(t, json.Unmarshal(raw, &event))
+		return event
+	}
+
+	var assistantEvent copilot.SessionEvent
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"assistant.message","data":{"content":"done"}}`), &assistantEvent))
+
+	t.Run("windows temp workspace from issue 1499", func(t *testing.T) {
+		workspaceDir := `C:\Users\alice\AppData\Local\Temp\waza-18406967927568061220`
+		events := []copilot.SessionEvent{
+			newViewStartEvent("call-1", workspaceDir+`\sample.py`),
+			newViewStartEvent("call-2", workspaceDir),
+			newViewStartEvent("call-3", workspaceDir+`\src\sub+dir\file(1).py`),
+			assistantEvent,
+		}
+
+		tc, err := CreateTestCaseFromCopilotEvents(events, &CreateTestCaseFromCopilotLogOptions{
+			DisplayName:  "fp-generated",
+			TestID:       "fp-generated",
+			WorkspaceDir: workspaceDir,
+		})
+		require.NoError(t, err)
+		require.Len(t, tc.Validators, 2)
+
+		toolsCheck := tc.Validators[0]
+		require.Equal(t, "tools-check", toolsCheck.Identifier)
+		params, ok := toolsCheck.Parameters.(models.ToolConstraintGraderParameters)
+		require.True(t, ok)
+		require.Equal(t, []models.ToolSpecParameters{
+			{Tool: "view", PathPattern: `sample\.py`},
+			{Tool: "view", PathPattern: ""},
+			{Tool: "view", PathPattern: `src[/\\]sub\+dir[/\\]file\(1\)\.py`},
+		}, params.ExpectTools)
+
+		grader, err := graders.Create(toolsCheck.Identifier, params)
+		require.NoError(t, err)
+
+		for _, rerunDir := range []string{
+			`/tmp/waza-999999999999`,
+			`C:\Users\bob\AppData\Local\Temp\waza-999999999999`,
+		} {
+			sep := "/"
+			if rerunDir[0] == 'C' {
+				sep = `\`
+			}
+			res, err := grader.Grade(context.Background(), &graders.Context{
+				Session: &models.SessionDigest{
+					ToolsUsed: []string{"view"},
+					ToolCalls: []models.ToolCall{
+						{Name: "view", Arguments: models.ToolCallArgs{Path: rerunDir + sep + "sample.py"}},
+						{Name: "view", Arguments: models.ToolCallArgs{Path: rerunDir}},
+						{Name: "view", Arguments: models.ToolCallArgs{Path: rerunDir + sep + "src" + sep + "sub+dir" + sep + "file(1).py"}},
+					},
+				},
+			})
+			require.NoError(t, err)
+			require.True(t, res.Passed, "expected rerun in %s to pass: %s", rerunDir, res.Feedback)
+		}
+	})
+
+	t.Run("posix temp workspace", func(t *testing.T) {
+		workspaceDir := "/tmp/waza-18406967927568061220"
+		events := []copilot.SessionEvent{
+			newViewStartEvent("call-1", workspaceDir+"/sample.py"),
+			newViewStartEvent("call-2", workspaceDir+"/"),
+			assistantEvent,
+		}
+
+		tc, err := CreateTestCaseFromCopilotEvents(events, &CreateTestCaseFromCopilotLogOptions{
+			DisplayName:  "fp-generated",
+			TestID:       "fp-generated",
+			WorkspaceDir: workspaceDir,
+		})
+		require.NoError(t, err)
+		params, ok := tc.Validators[0].Parameters.(models.ToolConstraintGraderParameters)
+		require.True(t, ok)
+		require.Equal(t, []models.ToolSpecParameters{
+			{Tool: "view", PathPattern: `sample\.py`},
+			{Tool: "view", PathPattern: ""},
+		}, params.ExpectTools)
+	})
 }
