@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Node tests fail without the fix ([#1450](https://github.com/microsoft/waza/issues/1450)).
 
 ### Fixed
+- Windows lifecycle tests no longer depend on real storage timing and verify
+  that a stalled heartbeat write does not prevent forced-stop publication
+  ([#1528](https://github.com/microsoft/waza/issues/1528)).
 - Go Fan now specifies plain guarded REST commands and in-command response
   projection, avoiding shell loops and pipelines that stopped dependency reviews.
 - Go Fan now allows 40 model invocations instead of 20, since the router's
