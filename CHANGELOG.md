@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Usage error telemetry schema 1.3 and taxonomy 1.1 define four `waza run`
+  input codes (`run_spec_not_found`, `run_spec_invalid`,
+  `run_module_offline_unavailable`, `run_program_grader_untrusted`). The
+  contract is published for the collector; no CLI emits it yet (#1256).
 - Fix PRs get a report-only job summary showing whether their changed Go and
   Node tests fail without the fix ([#1450](https://github.com/microsoft/waza/issues/1450)).
 

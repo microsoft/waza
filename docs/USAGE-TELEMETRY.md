@@ -197,6 +197,18 @@ before ingestion (#1256). A sanitized example:
 ```json
 {"schema_version":"1.2","event_id":"6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7","event":"command_completed","waza_version":"0.43.0","os":"linux","arch":"amd64","distribution":"standalone","ci":false,"installation_id":"0b8c8a3e-1d2f-4a6b-8c9d-0e1f2a3b4c5d","command":"aggregate","outcome":"runtime_error","duration_bucket":"lt_1s","taxonomy_version":"1.0","error_code":"aggregate_invalid_input","error_stage":"input"}
 ```
+
+### Taxonomy 1.1 (accepted, not yet emitted)
+
+Schema 1.3, [`schemas/usage-error-telemetry-1.3.schema.json`](../schemas/usage-error-telemetry-1.3.schema.json),
+defines four `waza run` input codes from
+[`schemas/usage-error-taxonomy-1.1.json`](../schemas/usage-error-taxonomy-1.1.json):
+`run_spec_not_found`, `run_spec_invalid`, `run_module_offline_unavailable` and
+`run_program_grader_untrusted`. It is the 1.2 command shape with
+`command: "run"` and `taxonomy_version: "1.1"`; no spec path, module reference
+or message is sent. The taxonomy 1.0 codes stay on schema 1.2, so existing
+groups do not split. No released CLI emits 1.3 yet. The collector must validate
+and store it first ([#1256](https://github.com/microsoft/waza/issues/1256)).
 ## Delivery
 
 Events are kept in memory only, capped per process, and sent best-effort over
