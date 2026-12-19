@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contract is published for the collector; no CLI emits it yet (#1256).
   The `waza run` classifier is included but disabled until the collector
   accepts schema 1.3.
+- Usage error groups snapshot schema 1.0 defines the closed, bounded
+  aggregate the collector will publish for PM-agent error triage: one group
+  per taxonomy coordinate with at least five occurrences, and first and last
+  seen dates, with no identifiers, versions or free text. It is a contract
+  only; no collector produces it yet (#1256).
 - Fix PRs get a report-only job summary showing whether their changed Go and
   Node tests fail without the fix ([#1450](https://github.com/microsoft/waza/issues/1450)).
 

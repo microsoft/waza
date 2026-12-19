@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://microsoft.github.io/waza/schemas/usage-error-groups-1.0.schema.json",
+  "title": "Waza usage error groups snapshot 1.0",
+  "description": "Read-only, collector-produced aggregate of classified usage error events, the only telemetry surface a PM agent reads. One group per taxonomy coordinate seen in the window. Groups carry no installation or event identifiers, no versions and no free text; category, severity and classification are looked up from the taxonomy by tuple. Occurrences count events, not users.",
+  "x-waza-contract": {
+    "producer": "collector",
+    "consumer": "waza error triage planner",
+    "max_body_bytes": 8192,
+    "canonical_schema_newlines": "lf",
+    "taxonomies": ["usage-error-taxonomy-1.0.json", "usage-error-taxonomy-1.1.json"],
+    "grouping_tuple": ["taxonomy_version", "command", "error_code", "error_stage"],
+    "min_group_occurrences": 5,
+    "production": [
+      "Count only stored events that validate as usage error telemetry schema 1.2 or 1.3.",
+      "An event's time is when the collector stored it, in UTC; events carry no client clock.",
+      "Deduplicate by event_id across all stored events before applying the window, keeping each event's earliest stored time, so client retries never add occurrences.",
+      "The window is the window_days whole UTC calendar dates ending with, and including, the generated_at date; an event is in it when its stored time's UTC date is.",
+      "occurrences is the deduplicated event count in the window; omit groups below min_group_occurrences instead of rounding them.",
+      "first_seen and last_seen are the UTC dates of the group's earliest and latest deduplicated event in the window.",
+      "generated_at is the UTC build time truncated to seconds."
+    ]
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generated_at", "window_days", "groups"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "generated_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "window_days": {"type": "integer", "minimum": 1, "maximum": 90},
+    "groups": {"type": "array", "maxItems": 11, "items": {"$ref": "#/$defs/group"}}
+  },
+  "$defs": {
+    "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taxonomy_version", "command", "error_code", "error_stage", "occurrences", "first_seen", "last_seen"],
+      "properties": {
+        "taxonomy_version": {"type": "string"},
+        "command": {"type": "string"},
+        "error_code": {"type": "string"},
+        "error_stage": {"type": "string"},
+        "occurrences": {"type": "integer", "minimum": 5, "maximum": 2147483647},
+        "first_seen": {"$ref": "#/$defs/date"},
+        "last_seen": {"$ref": "#/$defs/date"}
+      },
+      "anyOf": [
+        {"properties": {"taxonomy_version": {"const": "1.0"}, "command": {"const": "aggregate"}, "error_code": {"const": "aggregate_invalid_input"}, "error_stage": {"const": "input"}}},
+        {"properties": {"taxonomy_version": {"const": "1.0"}, "command": {"const": "isolation preflight"}, "error_code": {"const": "isolation_invalid_input"}, "error_stage": {"const": "input"}}},
+        {"properties": {"taxonomy_version": {"const": "1.0"}, "command": {"const": "runner run"}, "error_code": {"const": "copilot_provider_failed"}, "error_stage": {"const": "initialize"}}},
+        {"properties": {"taxonomy_version": {"const": "1.0"}, "command": {"const": "runner run"}, "error_code": {"const": "copilot_start_failed"}, "error_stage": {"const": "initialize"}}},
+        {"properties": {"taxonomy_version": {"const": "1.0"}, "command": {"const": "runner run"}, "error_code": {"const": "copilot_auth_failed"}, "error_stage": {"const": "initialize"}}},
+        {"properties": {"taxonomy_version": {"const": "1.0"}, "command": {"const": "runner run"}, "error_code": {"const": "copilot_session_create_failed"}, "error_stage": {"const": "execute"}}},
+        {"properties": {"taxonomy_version": {"const": "1.0"}, "command": {"const": "runner run"}, "error_code": {"const": "copilot_session_send_failed"}, "error_stage": {"const": "execute"}}},
+        {"properties": {"taxonomy_version": {"const": "1.1"}, "command": {"const": "run"}, "error_code": {"const": "run_spec_not_found"}, "error_stage": {"const": "input"}}},
+        {"properties": {"taxonomy_version": {"const": "1.1"}, "command": {"const": "run"}, "error_code": {"const": "run_spec_invalid"}, "error_stage": {"const": "input"}}},
+        {"properties": {"taxonomy_version": {"const": "1.1"}, "command": {"const": "run"}, "error_code": {"const": "run_module_offline_unavailable"}, "error_stage": {"const": "input"}}},
+        {"properties": {"taxonomy_version": {"const": "1.1"}, "command": {"const": "run"}, "error_code": {"const": "run_program_grader_untrusted"}, "error_stage": {"const": "input"}}}
+      ]
+    }
+  }
+}
