@@ -538,6 +538,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   const deferredEvidence = new Set(receipt?.deferred ?? []);
   plan.issues = plan.issues.map(item => deferredEvidence.has(item.number) ?
     { number: item.number, release: null, priority: null, readiness: 'keep', verified: false } : item);
+  for (const key of ['briefs', 'closures']) plan[key] = plan[key].filter(item => !deferredEvidence.has(item.number));
   if (droppedVersions?.size) {
     // A discarded assignment must not seed a release or steer the automatic gating destination.
     const currentVersion = byIssue.get(focus).milestone?.title;
@@ -895,8 +896,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
     const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(heldFor(old?.body, refreshed, version))}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))), old)}\n\n${scopeMarker}`;
-    const keepReady = (focus || members.some(i => !cohort.has(i.number))) && old &&
-      labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
+    const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
     const tracker = await updateTracker(old, `Release ${version}`, body,
       ['type:roadmap', 'agent:tracking', `release:${version}`, ...(ready || keepReady ? ['release:ready'] : [])], milestone.number);

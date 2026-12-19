@@ -662,6 +662,7 @@ test('sweep admission binds its receipt, rotates only on success, and keeps unre
   assert.deepEqual(f.writes, []);
   process.env.WAZA_PLANNING_WRITES = 'false';
   assert.match(await run(first, {}), /Cutover disabled/);
+  assert.match(await run(first.slice(1), { deferred: [1] }, { closures: [{ number: 1, evidence: 'Fixed.' }] }), /and 0 closure candidates/);
   assert.deepEqual(f.writes, []);
   process.env.WAZA_PLANNING_WRITES = 'true';
   const update = f.github.rest.issues.update;
