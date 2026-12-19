@@ -662,6 +662,32 @@ func TestDisableWithUnreadableSettingsFailsClosed(t *testing.T) {
 	assert.True(t, p.Enabled, "reasons: %v", p.Reasons)
 }
 
+func TestBlockedNoIDResetFailsClosed(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows file sharing semantics")
+	}
+	activate(t, newFakeCollector(t), false)
+	path := settingsPath(t)
+	require.NoError(t, SaveSettings(path, Settings{Collection: CollectionEnabled}))
+	require.NoError(t, markRevoked(path, ""))
+	file, err := os.Open(revocationPath(path))
+	require.NoError(t, err)
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			assert.NoError(t, file.Close())
+		}
+	})
+	require.ErrorAs(t, ResetID(path), new(*os.LinkError), "an open marker prevents replacement")
+	resolve := func() Policy { return Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()}) }
+	assert.Equal(t, []string{ReasonRevocationIncomplete}, resolve().Reasons)
+
+	require.NoError(t, file.Close())
+	closed = true
+	require.NoError(t, ResetID(path))
+	assert.True(t, resolve().Enabled, "a successful retry recovers telemetry")
+}
+
 func TestResetIDAndInvalidSettings(t *testing.T) {
 	path := settingsPath(t)
 	writeFile(t, path, `{"collection":"enabled","installationId":"5f1b3a0e-8f5b-4c39-9a51-2f1f2b9d1c3e"}`)

@@ -300,7 +300,12 @@ func markRevoked(path, id string) error {
 		// release until a later reset or disable succeeds.
 		marker = incompleteRevocationMarker
 	}
-	return errors.Join(idErr, writeRevocationFile(revocationPath(path), marker))
+	markErr := writeRevocationFile(revocationPath(path), marker)
+	if markErr != nil && id == "" {
+		// With no ID to fingerprint, the sidecar records the failure instead.
+		markErr = errors.Join(markErr, writeRevocationFile(revocationIDPath(path), incompleteRevocationMarker))
+	}
+	return errors.Join(idErr, markErr)
 }
 
 func writeRevocationFile(path, value string) error {
