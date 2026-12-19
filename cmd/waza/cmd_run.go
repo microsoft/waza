@@ -1806,16 +1806,21 @@ func truncate(s string, maxLen int) string {
 	return s[:maxLen] + "..."
 }
 
+// progressStatusSymbol returns the progress marker for a task outcome: a check
+// mark only when the task passed, and a cross for every other status.
+func progressStatusSymbol(status models.Status) string {
+	if status != models.StatusPassed {
+		return "✗"
+	}
+	return "✓"
+}
+
 func simpleProgressListener(event orchestration.ProgressEvent) {
 	switch event.EventType {
 	case orchestration.EventTestCached:
-		fmt.Printf("✓ [%d/%d] %s [cached]\n", event.TestNum, event.TotalTests, event.TestName)
+		fmt.Printf("%s [%d/%d] %s [cached]\n", progressStatusSymbol(event.Status), event.TestNum, event.TotalTests, event.TestName)
 	case orchestration.EventTestComplete:
-		status := "✓"
-		if event.Status != models.StatusPassed {
-			status = "✗"
-		}
-		fmt.Printf("%s [%d/%d] %s\n", status, event.TestNum, event.TotalTests, event.TestName)
+		fmt.Printf("%s [%d/%d] %s\n", progressStatusSymbol(event.Status), event.TestNum, event.TotalTests, event.TestName)
 	}
 }
 

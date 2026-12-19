@@ -10,7 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Go Fan now specifies plain guarded REST commands and in-command response
   projection, avoiding shell loops and pipelines that stopped dependency reviews.
-- Add rate-table entries for `gpt-5.1-codex-mini`, `gpt-5-nano`, `gpt-4.1-mini`, `gpt-4.1-nano`, and `gemini-2.5-flash` so dashboard cost calculations do not fall back to their higher-priced parent prefixes.
+- Go Fan now allows 40 model invocations instead of 20, since the router's
+  model selection also counts against the cap and a complete review needed
+  more than 20. It also resolves the latest tag in one read and emits its
+  terminal safe output before the budget runs out.
+- Add rate-table entries for `gpt-5.1-codex-mini`, `gpt-5-nano`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gemini-2.5-flash`, and `gemini-2.5-flash-lite` so dashboard cost calculations do not fall back to their higher-priced parent prefixes. The rate table's effective date shown in the dashboard is now 2026-12-18.
 
 ## [0.42.8] - 2026-12-18
 

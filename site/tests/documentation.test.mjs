@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, existsSync, statSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, resolve, extname } from 'node:path';
@@ -1642,8 +1642,7 @@ test('v0.42.0 availability labels and Pages publication gate are consistent', ()
 
   const pages = read('.github/workflows/pages.yml');
   assert.match(pages, /publication_ready: \$\{\{ steps\.publication\.outputs\.ready \}\}/);
-  assert.match(pages, /git ls-remote origin "refs\/tags\/v\$\{version\}"/);
-  assert.match(pages, /actions\/workflows\/release\.yml\/runs\?head_sha=/);
+  assert.match(pages, /release_published\.sh "v\$\{version\}"/);
   assert.match(pages, /if: needs\.build\.outputs\.publication_ready == 'true'/);
 });
 
@@ -1658,8 +1657,8 @@ test('Pages publication checks the checked-out release before admitting every ev
       'every event must start by checking the checked-out version');
     assert.equal((gate.match(/echo "ready=true"/g) ?? []).length, 1,
       'publication must have only one successful admission');
-    assert.match(gate, /if \[\[ "\$successful_release" != "true" \]\]; then[\s\S]*?if \[\[ "\$published_release" != "true" \]\]; then\s+echo "ready=false"/,
-      'a non-successful Release must pass the publication fallback');
+    assert.match(gate, /if reason="\$\(bash \.github\/scripts\/release_published\.sh "v\$\{version\}"\)"; then/,
+      'publication must be decided by the release predicate');
     assert.doesNotMatch(gate, /EVENT_NAME|github\.event_name/,
       'publication must not bypass release checks based on event type');
   };
@@ -1687,182 +1686,34 @@ test('checkpoint command warning preserves the v0.41.0 release boundary', () => 
   assert.doesNotMatch(checkpoint, /Installed v0\.41\.x artifacts do not contain these commands/);
 });
 
-test('Pages shell requires a successful Release or verified publication fallback for the checked-out tag', () => {
+test('Pages shell deploys exactly when the release predicate reports v$(version.txt) published', () => {
   const workflow = read('.github/workflows/pages.yml').replace(/\r\n/g, '\n');
-  const extractShell = (source) => {
-    const step = source.match(/id: publication\n([\s\S]*?)(?=^      - name:)/m)?.[1];
-    const shell = step?.split('        run: |\n')[1]?.replace(/^          /gm, '');
-    assert.ok(shell, 'expected the actual Pages publication shell step');
-    return shell;
-  };
-  const script = extractShell(workflow);
-  const tagSha = 'a'.repeat(40);
-  const otherSha = 'b'.repeat(40);
-  const failedPush = { id: 42, run_attempt: 2, head_sha: tagSha, head_branch: 'v0.42.0',
-    event: 'push', status: 'completed', conclusion: 'failure' };
-  const step = (name, conclusion) => ({ name, conclusion });
-  const steps = [step('Publish Extension', 'success'), step('Publish Extension Provenance', 'success'),
-    step('Create Release PR', 'failure')];
-  const extensionJob = { name: 'Release Extension', conclusion: 'failure', steps };
-  const qualification = 'Shared candidate and release qualification';
-  const validation = `${qualification} / Run exact-source release validation`;
-  const requiredJobs = ['Setup Version', `${validation} / Complete exact-source release validation`,
-    `${qualification} / Build, attest, verify and package qualification evidence`,
-    'Publish qualified release runner image / Publish Linux AMD64 release image', 'Release CLI'];
-  // Job inventory of Release run 44981911687 (latest attempt).
-  const jobs = [
-    'Setup Version', `${qualification} / Resolve exact candidate or tag source`,
-    `${validation} / Release lint`, `${validation} / Windows release validation`,
-    `${validation} / Release build and remaining tests`,
-    ...[2, 3, 1, 4, 0].map((shard) => `${validation} / native-test-shards / Native regression shard ${shard}`),
-    `${validation} / Complete exact-source release validation`,
-    `${qualification} / Build, attest, verify and package qualification evidence`,
-    'Publish qualified release runner image / Validate exact release tag',
-    'Publish qualified release runner image / Publish Linux AMD64 release image', 'Release CLI',
-  ].map((name) => ({ name, conclusion: 'success' }))
-    .concat([extensionJob, { name: 'Native package smoke', conclusion: 'skipped' }]);
-  assert.equal(jobs.length, 17);
-  const withExtension = (job) => jobs.map((entry) => entry.name === 'Release Extension' ? job : entry);
-  const published = { tag_name: 'v0.42.0', draft: false, assets: [{ name: 'checksums.txt' }] };
-  const fallback = { tag: tagSha, release: tagSha, conclusion: 'failure', runs: [failedPush], jobs, published };
-  const wrongStep = { ...fallback, name: 'different failed step', ready: false,
-    jobs: withExtension({ ...extensionJob, steps: [...steps.slice(0, 2), step('Pack Extension', 'failure')] }) };
-  const skippedRequired = requiredJobs.map((required) => ({ ...fallback, name: `${required} skipped`, ready: false,
-    jobs: jobs.map((job) => job.name === required ? { ...job, conclusion: 'skipped' } : job) }));
-  const missingRequired = requiredJobs.map((required) => ({ ...fallback, name: `${required} missing`, ready: false,
-    jobs: jobs.filter((job) => job.name !== required) }));
-  const duplicateRequired = requiredJobs.map((required) => ({ ...fallback, name: `${required} duplicated`, ready: false,
-    jobs: [...jobs, { name: required, conclusion: 'success' }] }));
-  const cases = [
-    { name: 'absent tag', tag: '', release: tagSha, conclusion: 'success', ready: false },
-    { name: 'failed release', tag: tagSha, release: tagSha, conclusion: 'failure', ready: false },
-    { name: 'mismatched release', tag: tagSha, release: otherSha, conclusion: 'success', ready: false },
-    { name: 'matching successful release', tag: tagSha, release: tagSha, conclusion: 'success', ready: true },
-    { name: 'older workflow_run after main advances', tag: '', release: otherSha,
-      conclusion: 'success', event: 'workflow_run', ready: false },
-    { name: 'workflow_run matching current release', tag: tagSha, release: tagSha,
-      conclusion: 'success', event: 'workflow_run', ready: true },
-    { ...fallback, name: 'registry PR only failed', ready: true, usedFallback: true },
-    wrongStep,
-    { ...fallback, name: 'different failed job', ready: false,
-      jobs: jobs.map((job) => job.name === 'Release CLI' ? { ...extensionJob, name: 'Release CLI' }
-        : job.name === 'Release Extension' ? { ...job, conclusion: 'success' } : job) },
-    { ...fallback, name: 'additional failed job', ready: false,
-      jobs: [...jobs, { name: 'Publish image', conclusion: 'failure' }] },
-    { ...fallback, name: 'additional skipped job', ready: false,
-      jobs: [...jobs, { name: 'Publish image', conclusion: 'skipped' }] },
-    ...skippedRequired,
-    ...missingRequired,
-    ...duplicateRequired,
-    { ...fallback, name: 'additional failed step', ready: false,
-      jobs: withExtension({ ...extensionJob, steps: [...steps, step('Cleanup', 'failure')] }) },
-    { ...fallback, name: 'extension publish skipped', ready: false,
-      jobs: withExtension({ ...extensionJob, steps: [step('Publish Extension', 'skipped'), ...steps.slice(1)] }) },
-    { ...fallback, name: 'extension provenance skipped', ready: false,
-      jobs: withExtension({ ...extensionJob, steps: [steps[0], step('Publish Extension Provenance', 'skipped'), steps[2]] }) },
-    { ...fallback, name: 'draft release', ready: false, published: { ...published, draft: true } },
-    { ...fallback, name: 'release has no checksums', ready: false, published: { ...published, assets: [] } },
-    { ...fallback, name: 'missing release', ready: false, published: null, apiError: true },
-    { ...fallback, name: 'API fails after returning a page', ready: false, runsApiError: true, apiError: true },
-    { ...fallback, name: 'another source SHA', ready: false, runs: [{ ...failedPush, head_sha: otherSha }] },
-    { ...fallback, name: 'another tag', ready: false, runs: [{ ...failedPush, head_branch: 'v0.41.0' }] },
-    { ...fallback, name: 'manual dispatch', ready: false, runs: [{ ...failedPush, event: 'workflow_dispatch' }] },
-    { ...fallback, name: 'job inventory truncated', ready: false, jobTotal: jobs.length + 1 },
-  ];
-  const stubs = `
-git() {
-  printf '%s\\n' "$*" >> calls
-  [[ "$*" == "ls-remote origin refs/tags/v0.42.0 refs/tags/v0.42.0^{}" ]] || return 91
-  if [[ -n "$FAKE_TAG_SHA" ]]; then
-    printf '%s\\trefs/tags/v0.42.0\\n%s\\trefs/tags/v0.42.0^{}\\n' "$FAKE_TAG_OBJECT" "$FAKE_TAG_SHA"
-  fi
-}
-gh() {
-  printf '%s\\n' "$*" >> calls
-  case "$*" in
-    "api repos/microsoft/waza/actions/workflows/release.yml/runs?head_sha=$FAKE_TAG_SHA&status=success&per_page=100 --jq "*)
-      printf '%s\\n' "$FAKE_SUCCESS_RUNS" | jq "$4" ;;
-    "api --paginate repos/microsoft/waza/actions/workflows/release.yml/runs?head_sha=$FAKE_TAG_SHA&event=push&branch=v0.42.0&status=failure&per_page=100")
-      printf '%s\\n' "$FAKE_FAILED_RUNS"
-      if [[ "$FAKE_RUNS_API_ERROR" == true ]]; then
-        echo 'gh: Failed to fetch next page (HTTP 500)' >&2
-        return 1
-      fi ;;
-    "api --paginate --slurp repos/microsoft/waza/actions/runs/42/attempts/2/jobs?per_page=100")
-      printf '%s\\n' "$FAKE_JOBS" ;;
-    "api repos/microsoft/waza/releases/tags/v0.42.0")
-      if [[ "$FAKE_PUBLISHED" == null ]]; then
-        echo 'gh: Not Found (HTTP 404)' >&2
-        return 1
-      fi
-      printf '%s\\n' "$FAKE_PUBLISHED" ;;
-    *) echo "Unexpected GitHub API call: $*" >&2; return 92 ;;
-  esac
-}
-`;
-  const assertCase = (shell, scenario) => {
+  assert.doesNotMatch(workflow, /workflow_run\.conclusion|actions\/workflows\/release\.yml|actions: read/);
+  const step = workflow.match(/id: publication\n([\s\S]*?)(?=^      - name:)/m)?.[1];
+  const shell = step?.split('        run: |\n')[1]?.replace(/^          /gm, '');
+  assert.ok(shell, 'expected the actual Pages publication shell step');
+  for (const [name, version, status, ready] of [['published', '0.42.7', 0, 'true'],
+    ['not published', '0.42.7', 1, 'false'], ['lookup error', '0.42.7', 2, null], ['invalid version', 'main', 0, null]]) {
     const dir = mkdtempSync(resolve(tmpdir(), 'waza-pages-'));
     try {
-      writeFileSync(resolve(dir, 'version.txt'), '0.42.0\r\n');
-      writeFileSync(resolve(dir, 'output'), '');
-      writeFileSync(resolve(dir, 'summary'), '');
-      writeFileSync(resolve(dir, 'calls'), '');
+      mkdirSync(resolve(dir, '.github/scripts'), { recursive: true });
+      writeFileSync(resolve(dir, '.github/scripts/release_published.sh'),
+        `printf '%s\\n' "$*" > args\necho "$1 reason"\nexit ${status}\n`);
+      writeFileSync(resolve(dir, 'version.txt'), `${version}\r\n`);
+      for (const file of ['output', 'summary', 'args']) writeFileSync(resolve(dir, file), '');
       const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail'], {
-        cwd: dir, input: stubs + shell, encoding: 'utf8', timeout: 10_000,
-        env: { ...process.env, BASH_ENV: '', GH_TOKEN: 'offline-test',
-          GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_OUTPUT: 'output', GITHUB_STEP_SUMMARY: 'summary',
-          EVENT_NAME: scenario.event ?? 'push', GITHUB_EVENT_NAME: scenario.event ?? 'push',
-          FAKE_TAG_OBJECT: otherSha, FAKE_TAG_SHA: scenario.tag,
-          FAKE_SUCCESS_RUNS: JSON.stringify({ workflow_runs: scenario.release === scenario.tag
-            && scenario.conclusion === 'success' ? [{ conclusion: 'success' }] : [] }),
-          FAKE_FAILED_RUNS: JSON.stringify({ workflow_runs: scenario.runs ?? [] }),
-          FAKE_RUNS_API_ERROR: String(scenario.runsApiError ?? false),
-          FAKE_JOBS: JSON.stringify([{ total_count: scenario.jobTotal ?? scenario.jobs?.length ?? 0,
-            jobs: scenario.jobs ?? [] }]),
-          FAKE_PUBLISHED: JSON.stringify(scenario.published ?? null) },
+        cwd: dir, input: shell, encoding: 'utf8', timeout: 10_000,
+        env: { ...process.env, BASH_ENV: '', GITHUB_OUTPUT: 'output', GITHUB_STEP_SUMMARY: 'summary' },
       });
       assert.ifError(result.error);
-      assert.equal(result.status, scenario.apiError ? 1 : 0, `${scenario.name}: ${result.stderr}`);
-      if (scenario.apiError) {
-        assert.equal(readFileSync(resolve(dir, 'output'), 'utf8'), '', scenario.name);
-        assert.match(result.stderr, scenario.runsApiError ? /HTTP 500/ : /HTTP 404/);
-        return;
-      }
-      assert.equal(readFileSync(resolve(dir, 'output'), 'utf8'), `ready=${scenario.ready}\n`, scenario.name);
-      const calls = readFileSync(resolve(dir, 'calls'), 'utf8').trim().split('\n');
-      if (!scenario.tag || scenario.conclusion === 'success' && scenario.release === scenario.tag) {
-        assert.equal(calls.length, scenario.tag ? 2 : 1, `${scenario.name}: preserve the original admission path`);
-      }
-      assert.match(calls[0], /^ls-remote origin refs\/tags\/v0\.42\.0 refs\/tags\/v0\.42\.0\^\{\}$/);
-      const summary = readFileSync(resolve(dir, 'summary'), 'utf8');
-      if (scenario.usedFallback) {
-        assert.match(summary, /fallback used for v0\.42\.0: Release run 42/);
-      } else if (!scenario.ready) {
-        assert.ok(summary.includes(scenario.tag ? 'no successful Release run or verified publication fallback' : 'v0.42.0 is not tagged.'),
-          `${scenario.name}: withheld publication must be explained`);
-      }
+      assert.equal(result.status === 0, ready !== null, `${name}: ${result.stderr}`);
+      assert.equal(readFileSync(resolve(dir, 'output'), 'utf8'), ready === null ? '' : `ready=${ready}\n`, name);
+      assert.equal(readFileSync(resolve(dir, 'args'), 'utf8'), version === 'main' ? '' : 'v0.42.7\n', name);
+      assert.equal(readFileSync(resolve(dir, 'summary'), 'utf8'),
+        ready === 'false' ? 'Skipping Pages deploy: v0.42.7 reason\n' : '', name);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  };
-  for (const scenario of cases) assertCase(script, scenario);
-  const mutated = workflow.replace('        run: |\n', `        run: |
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-          exit 0
-`);
-  assert.notEqual(mutated, workflow, 'mutation must force admission in the actual workflow');
-  assert.throws(() => assertCase(extractShell(mutated), cases[4]), /older workflow_run after main advances/);
-  const noStepName = script.replace(' | .name] == ["Create Release PR"]', '] | length == 1');
-  assert.notEqual(noStepName, script, 'mutation must remove the actual failed-step name check');
-  assertCase(noStepName, { ...wrongStep, ready: true, usedFallback: true });
-  assert.throws(() => assertCase(noStepName, wrongStep), /different failed step/);
-  const noRequiredJobs = script.replace(
-    /\n +all\(\("Setup Version",[\s\S]*?== \["success"\]\) and\n +all\(\$jobs\[\] \| select\(\.conclusion == "skipped"\); \.name == "Native package smoke"\) and/,
-    '');
-  assert.notEqual(noRequiredJobs, script, 'mutation must remove the actual required-job and skip checks');
-  for (const scenario of [...skippedRequired, ...missingRequired]) {
-    assertCase(noRequiredJobs, { ...scenario, ready: true, usedFallback: true });
-    assert.throws(() => assertCase(noRequiredJobs, scenario), new RegExp(scenario.name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')));
   }
 });
 
