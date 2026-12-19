@@ -294,7 +294,7 @@ func loadInstallID(path string, observedAt time.Time) (string, error) {
 				return err
 			}
 		} else {
-			revoked, err := persistedIDRevoked(path, revokedAt)
+			revoked, err := installationIDRevoked(path, s.InstallationID)
 			if err != nil {
 				return err
 			}
@@ -315,7 +315,11 @@ func (c *client) stillPermitted() bool {
 	}
 	// Reset and disable publish revocation before replacing settings. On
 	// Windows an open settings file may prevent replacement.
-	return !revokedSince(c.policy.settingsPath, c.permissionAt)
+	if revokedSince(c.policy.settingsPath, c.permissionAt) {
+		return false
+	}
+	revoked, err := installationIDRevoked(c.policy.settingsPath, s.InstallationID)
+	return err == nil && !revoked
 }
 
 // Shutdown delivers queued events best-effort within timeout, then cancels

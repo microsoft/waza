@@ -196,7 +196,7 @@ func TestModelObservedBeforeResetIsDroppedWhileInitializationBlocked(t *testing.
 	RecordModel(WithModelRole(t.Context(), ModelRoleActor), "gpt-4.1")
 	// Another process holding the lock runs reset-id while no ID exists.
 	time.Sleep(20 * time.Millisecond)
-	require.NoError(t, markRevoked(path))
+	require.NoError(t, markRevoked(path, ""))
 	afterClockTick(time.Now())
 	require.NoError(t, release(), "release settings lock")
 	settleModels(t)

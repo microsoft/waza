@@ -2,6 +2,7 @@ package usagetelemetry
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -221,7 +222,8 @@ func Disable(path string) error {
 	// Waiting past staleLockAge lets a disable break an abandoned lock without
 	// ever racing a live installation-ID writer.
 	return withSettingsLockWait(path, staleLockAge+settingsLockWait, func() error {
-		return errors.Join(markRevoked(path), SaveSettings(path, Settings{Collection: CollectionDisabled}))
+		s, _ := LoadSettings(path) // Disable replaces invalid settings too.
+		return errors.Join(markRevoked(path, s.InstallationID), SaveSettings(path, Settings{Collection: CollectionDisabled}))
 	})
 }
 
@@ -233,11 +235,7 @@ func Enable(path string) error {
 			s = Settings{}
 		}
 		if s.InstallationID != "" {
-			revokedAt, err := readRevocation(path)
-			if err != nil {
-				return err
-			}
-			revoked, err := persistedIDRevoked(path, revokedAt)
+			revoked, err := installationIDRevoked(path, s.InstallationID)
 			if err != nil {
 				return err
 			}
@@ -260,7 +258,7 @@ func ResetID(path string) error {
 		if err != nil {
 			return err
 		}
-		markErr := markRevoked(path)
+		markErr := markRevoked(path, s.InstallationID)
 		if s.InstallationID == "" {
 			return markErr
 		}
@@ -273,21 +271,32 @@ func ResetID(path string) error {
 // releases reject unknown settings keys.
 func revocationPath(path string) string { return path + ".revoked" }
 
-// markRevoked records the latest reset/disable time. Callers hold the
-// settings lock.
-func markRevoked(path string) error {
+// Keep the timestamp format readable by older releases.
+func revocationIDPath(path string) string { return path + ".revoked-id" }
+
+// markRevoked records the latest reset/disable time and, if present, the
+// invalidated ID's fingerprint. Callers hold the settings lock.
+func markRevoked(path, id string) error {
+	var idErr error
+	if id != "" {
+		idErr = writeRevocationFile(revocationIDPath(path), fmt.Sprintf("%x", sha256.Sum256([]byte(id))))
+	}
+	return errors.Join(idErr, writeRevocationFile(revocationPath(path), strconv.FormatInt(time.Now().UnixNano(), 10)))
+}
+
+func writeRevocationFile(path, value string) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".telemetry-revoked-*")
 	if err != nil {
 		return err
 	}
 	tmpName := tmp.Name()
-	_, writeErr := tmp.WriteString(strconv.FormatInt(time.Now().UnixNano(), 10) + "\n")
+	_, writeErr := tmp.WriteString(value + "\n")
 	closeErr := tmp.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		return errors.Join(err, os.Remove(tmpName))
 	}
-	if err := os.Rename(tmpName, revocationPath(path)); err != nil {
+	if err := os.Rename(tmpName, path); err != nil {
 		return errors.Join(err, os.Remove(tmpName))
 	}
 	return nil
@@ -315,17 +324,19 @@ func readRevocation(path string) (time.Time, error) {
 	return time.Unix(0, at), nil
 }
 
-// persistedIDRevoked is called under the settings lock. Settings left behind
-// by a failed replacement cannot authorize the revoked ID in a new process.
-func persistedIDRevoked(path string, revokedAt time.Time) (bool, error) {
-	if revokedAt.IsZero() {
+func installationIDRevoked(path, id string) (bool, error) {
+	data, err := readRegularFile(revocationIDPath(path), 2*sha256.Size+1)
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	info, err := os.Stat(path)
 	if err != nil {
 		return false, err
 	}
-	return !info.ModTime().After(revokedAt), nil
+	fingerprint := strings.TrimSpace(string(data))
+	if len(fingerprint) != 2*sha256.Size || strings.Trim(fingerprint, "0123456789abcdef") != "" {
+		return false, errors.New("invalid telemetry revocation fingerprint")
+	}
+	return fingerprint == fmt.Sprintf("%x", sha256.Sum256([]byte(id))), nil
 }
 
 func validUUIDv4(value string) bool {

@@ -539,8 +539,6 @@ func TestPermissionIsRecheckedBeforeEveryRequest(t *testing.T) {
 			before, err := LoadSettings(path)
 			require.NoError(t, err)
 			require.NotEmpty(t, before.InstallationID)
-			old := time.Unix(1, 0)
-			require.NoError(t, os.Chtimes(path, old, old))
 			file, err := os.Open(path)
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, file.Close()) })
@@ -567,6 +565,7 @@ func TestPermissionIsRecheckedBeforeEveryRequest(t *testing.T) {
 				if requests == 1 {
 					change(t, path)
 				}
+
 				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
 			})}
 			c := &client{policy: Policy{endpoint: approvedEndpoint(ApprovedEndpoint), settingsPath: path, distribution: "standalone"},
@@ -578,6 +577,34 @@ func TestPermissionIsRecheckedBeforeEveryRequest(t *testing.T) {
 			assert.Equal(t, 1, requests, "no retry or later event after permission changes")
 		})
 	}
+}
+
+func TestRevokedIDIsNotReusedAfterRestart(t *testing.T) {
+	collector := newFakeCollector(t)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	id := "5f1b3a0e-8f5b-4c39-9a51-2f1f2b9d1c3e"
+	require.NoError(t, SaveSettings(path, Settings{Collection: CollectionEnabled, InstallationID: id}))
+	require.NoError(t, withSettingsLock(path, func() error {
+		if err := markRevoked(path, id); err != nil {
+			return err
+		}
+		return writeRevocationFile(revocationPath(path), "1")
+	}))
+
+	startClient(t, nil, path)
+	RecordFeature(FeatureDashboard)
+	Shutdown(5 * time.Second)
+	require.Empty(t, collector.events(t), "the old settings cannot authorize a restarted sender")
+
+	require.NoError(t, Enable(path))
+	startClient(t, nil, path)
+	RecordFeature(FeatureDashboard)
+	Shutdown(5 * time.Second)
+	events := collector.events(t)
+	require.Len(t, events, 1)
+	require.NotEmpty(t, events[0]["installation_id"])
+	assert.NotEqual(t, id, events[0]["installation_id"])
 }
 
 func TestResetIDAndInvalidSettings(t *testing.T) {
