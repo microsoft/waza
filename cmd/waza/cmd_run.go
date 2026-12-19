@@ -328,7 +328,7 @@ config.executor: mock checks only the harness, not agent quality.`,
 	cmd.Flags().StringVar(&otelFile, "otel-file", "", "File path for span JSON when --otel-exporter=file")
 	cmd.Flags().BoolVar(&otelIncludePayloads, "otel-include-payloads", false, "Include prompt/tool-arg/tool-result/completion content in spans (default: redacted, only sha256+length emitted)")
 
-	cmd.Flags().StringVar(&snapshotDir, "snapshot", "", "Write per-task snapshot.json files for offline consistency checks; preserves workspace contents only with explicit --snapshot-file selections (see `waza replay`)")
+	cmd.Flags().StringVar(&snapshotDir, "snapshot", "", "Write per-task snapshot.json files for offline consistency checks; preserves workspace contents only with explicit --snapshot-file selections (see waza replay)")
 	cmd.Flags().StringArrayVar(&snapshotEnvAllow, "snapshot-env-allow", nil, "Environment variables to capture in snapshots (supports trailing-* wildcards). Default-deny.")
 	cmd.Flags().StringVar(&snapshotRedactPath, "redact", "", "Optional path to a custom redaction policy YAML applied during snapshot capture")
 	cmd.Flags().StringArrayVar(&snapshotFiles, "snapshot-file", nil, "Reviewed agent-visible UTF-8 workspace file to preserve (repeatable; requires --snapshot)")
@@ -1806,16 +1806,21 @@ func truncate(s string, maxLen int) string {
 	return s[:maxLen] + "..."
 }
 
+// progressStatusSymbol returns the progress marker for a task outcome: a check
+// mark only when the task passed, and a cross for every other status.
+func progressStatusSymbol(status models.Status) string {
+	if status != models.StatusPassed {
+		return "✗"
+	}
+	return "✓"
+}
+
 func simpleProgressListener(event orchestration.ProgressEvent) {
 	switch event.EventType {
 	case orchestration.EventTestCached:
-		fmt.Printf("✓ [%d/%d] %s [cached]\n", event.TestNum, event.TotalTests, event.TestName)
+		fmt.Printf("%s [%d/%d] %s [cached]\n", progressStatusSymbol(event.Status), event.TestNum, event.TotalTests, event.TestName)
 	case orchestration.EventTestComplete:
-		status := "✓"
-		if event.Status != models.StatusPassed {
-			status = "✗"
-		}
-		fmt.Printf("%s [%d/%d] %s\n", status, event.TestNum, event.TotalTests, event.TestName)
+		fmt.Printf("%s [%d/%d] %s\n", progressStatusSymbol(event.Status), event.TestNum, event.TotalTests, event.TestName)
 	}
 }
 

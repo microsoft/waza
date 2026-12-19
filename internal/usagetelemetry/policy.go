@@ -167,6 +167,45 @@ func ResolveProcess(args []string, full bool, version string) Policy {
 	return Resolve(Inputs{Args: args, WorkDir: wd, Full: full, Version: version})
 }
 
+// processOptOutEnv remembers WAZA_TELEMETRY_OPTOUT as the process received it.
+// RememberProcessEnv records it; a nil value means it was never recorded.
+var processOptOutEnv *string
+
+// RememberProcessEnv records the telemetry environment as this process received
+// it. Call it before Propagate, which may set WAZA_TELEMETRY_OPTOUT=1 so child
+// processes inherit this process's denial. Without the recorded value, a later
+// in-process policy resolution would mistake that propagated value for an
+// opt-out set by the caller (#1479).
+func RememberProcessEnv() {
+	value, present := os.LookupEnv(OptOutEnv)
+	if !present {
+		value = ""
+	}
+	processOptOutEnv = &value
+}
+
+// ResolveProcessEnv resolves policy like ResolveProcess, except that
+// WAZA_TELEMETRY_OPTOUT is read as it was when RememberProcessEnv ran, before
+// this process propagated its own denial. Every other input comes from the
+// current process. `waza telemetry status` uses it so it never lists an
+// environment opt-out the caller did not set.
+func ResolveProcessEnv(args []string, full bool, version string) Policy {
+	wd, err := os.Getwd()
+	if err != nil {
+		wd = ""
+	}
+	in := Inputs{Args: args, WorkDir: wd, Full: full, Version: version}
+	if original := processOptOutEnv; original != nil {
+		in.Getenv = func(name string) string {
+			if name == OptOutEnv {
+				return *original
+			}
+			return os.Getenv(name)
+		}
+	}
+	return Resolve(in)
+}
+
 // releaseBuild reports whether version is a plain X.Y.Z release stamp.
 func releaseBuild(version string) bool {
 	v, err := semver.StrictNewVersion(version)
