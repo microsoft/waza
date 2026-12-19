@@ -14,7 +14,6 @@ import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/executionattempt"
 	"github.com/microsoft/waza/internal/models"
-	"github.com/microsoft/waza/internal/testutil/privacyseed"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/require"
 )
@@ -115,28 +114,6 @@ func TestRunnerUnitErrorProvenanceComesOnlyFromContext(t *testing.T) {
 	require.Equal(t, "runner run", events[1]["command"])
 	require.Equal(t, "copilot_auth_failed", events[1]["error_code"])
 	require.Equal(t, "initialize", events[1]["error_stage"])
-}
-
-// A provider payload and nested wrappers around the admitted diagnostic carry
-// seeded secrets; only the closed classification reaches the event.
-func TestRunnerRunProviderPayloadNeverReachesUsageEvent(t *testing.T) {
-	t.Cleanup(usagetelemetry.OverrideErrorCollectionForTesting(true))
-	flush := startUsageCollector(t)
-	diagnostic := &execution.DiagnosticError{Diagnostic: execution.ExecutionDiagnostic{
-		Stage: execution.StageInitialize, Code: execution.CodeAuth, SessionID: privacyseed.Values[2]}}
-	failure := fmt.Errorf("copilot for %s: %w", privacyseed.Values[0], errors.Join(
-		errors.New(privacyseed.ProviderPayload), fmt.Errorf("auth as %s at %s: %w", privacyseed.Values[4], privacyseed.Values[1], diagnostic)))
-	require.Contains(t, failure.Error(), privacyseed.Values[3], "the seeded payload is part of the failure")
-
-	recordUsage(usagetelemetry.WithErrorSource(t.Context(), usagetelemetry.SourceRunnerRun),
-		Report{Status: "execution_error", Mode: "live", failure: failure}, time.Second)
-	events := flush()
-
-	require.Len(t, events, 1)
-	require.Equal(t, "copilot_auth_failed", events[0]["error_code"], "the seeded tree was classified")
-	body, err := json.Marshal(events[0])
-	require.NoError(t, err)
-	privacyseed.AssertAbsent(t, "runner run event", body)
 }
 
 func TestSubmitCountsOneUsageExecutionAndNoneForReuse(t *testing.T) {

@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Node tests fail without the fix ([#1450](https://github.com/microsoft/waza/issues/1450)).
 
 ### Fixed
+- Usage telemetry drops pending requests after a recorded reset or disable,
+  even if an open settings file prevents replacement on Windows.
+  If the command cannot finish, collection stays off and
+  `waza telemetry status` asks you to run it again.
 - Windows lifecycle tests no longer depend on real storage timing and verify
   that a stalled heartbeat write does not prevent forced-stop publication
   ([#1528](https://github.com/microsoft/waza/issues/1528)).
