@@ -1044,9 +1044,9 @@ async function buildDigest(github, now = new Date(), input) {
   return { summary, chunks };
 }
 
-async function writeDigest(github, directory, input) {
+async function writeDigest(github, directory, input, now = new Date()) {
   const path = require('node:path');
-  const { summary, chunks } = await buildDigest(github, new Date(), input);
+  const { summary, chunks } = await buildDigest(github, now, input);
   fs.mkdirSync(directory, { recursive: true });
   for (const [index, chunk] of chunks.entries()) {
     fs.writeFileSync(path.join(directory, summary.issue_files[index].file), chunk.map(item => JSON.stringify(item)).join('\n') + '\n');
