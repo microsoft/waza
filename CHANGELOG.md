@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Waza v0.42.9 patch release.** This entry covers changes merged to `main`
 after the v0.42.8 tag (`99cf71b00a2296a52635ac71668aa9bb5740e9e8`)
-through `2099c63c56898deccbf638675f495e2fc90b713f`, plus this release-metadata
+through `e0e0f4e8952a51729de85cc855de0dc0ba95d040`, plus this release-metadata
 commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/1452).
 
 ### Added
@@ -19,8 +19,10 @@ commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/145
 - Usage error telemetry schema 1.3 and taxonomy 1.1 define four `waza run`
   input codes (`run_spec_not_found`, `run_spec_invalid`,
   `run_module_offline_unavailable`, `run_program_grader_untrusted`). The
-  contract is published for the collector; no CLI emits it yet
-  ([#1525](https://github.com/microsoft/waza/pull/1525)).
+  contract is published for the collector. The `waza run` classifier is
+  included but disabled until the collector accepts schema 1.3, so no CLI emits
+  these codes yet ([#1525](https://github.com/microsoft/waza/pull/1525),
+  [#1531](https://github.com/microsoft/waza/pull/1531)).
 - Fix PRs get a report-only job summary showing whether their changed Go and
   Node tests fail without the fix ([#1527](https://github.com/microsoft/waza/pull/1527)).
 

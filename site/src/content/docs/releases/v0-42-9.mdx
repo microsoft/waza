@@ -48,8 +48,10 @@ missing release pages reported for v0.42.6 through v0.42.8
 ## Telemetry contract and regression proof
 
 Usage error telemetry schema 1.3 and taxonomy 1.1 define four `waza run` input
-codes for the collector; no CLI emits them yet
-([#1525](https://github.com/microsoft/waza/pull/1525)). Fix PRs also get a
+codes for the collector. The `waza run` classifier is included but disabled
+until the collector accepts schema 1.3, so no CLI emits these codes yet
+([#1525](https://github.com/microsoft/waza/pull/1525),
+[#1531](https://github.com/microsoft/waza/pull/1531)). Fix PRs also get a
 report-only summary showing whether their changed Go and Node tests fail
 without the fix ([#1527](https://github.com/microsoft/waza/pull/1527)).
 
@@ -57,4 +59,4 @@ without the fix ([#1527](https://github.com/microsoft/waza/pull/1527)).
 
 This release covers changes after the v0.42.8 tag commit
 `99cf71b00a2296a52635ac71668aa9bb5740e9e8` through pre-metadata `main`
-`2099c63c56898deccbf638675f495e2fc90b713f`, plus this release-metadata commit.
+`e0e0f4e8952a51729de85cc855de0dc0ba95d040`, plus this release-metadata commit.

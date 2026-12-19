@@ -183,6 +183,8 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return usagetelemetry.ErrorAggregateInvalidInput
 	case command == "isolation preflight" && errors.Is(err, executionisolation.ErrInvalid):
 		return usagetelemetry.ErrorIsolationInvalidInput
+	case command == "run":
+		return classifyRunError(err)
 	}
 	return usagetelemetry.NoErrorCode
 }
