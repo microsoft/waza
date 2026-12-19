@@ -1445,6 +1445,8 @@ expected:
 ```
 
 The `worktree` strategy uses `git worktree add --detach` against the local source clone — it shares the source repo's `.git` object store (so it's cheap, no network) and uses `--detach` so branch/tag names won't conflict with the source repo's current checkout. Worktrees are removed via `git worktree remove --force` when the engine shuts down. See `## Git Repository Resources` in the README for the full field reference.
+Parallel tasks can share a source repository: Waza serializes worktree creation
+and cleanup for that repository within its own process, not task execution.
 
 To check the staged workspace before starting the initial actor session, use a
 Waza build that supports this explicit boolean opt-in:

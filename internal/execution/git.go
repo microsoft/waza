@@ -25,7 +25,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/microsoft/waza/internal/models"
@@ -36,6 +38,60 @@ import (
 const gitRollbackTimeout = 10 * time.Second
 
 const gitWorktreeOwnerMarker = "waza-worktree-owner"
+
+type worktreeOperationGate struct {
+	dir   os.FileInfo
+	token chan struct{}
+	users int
+}
+
+var worktreeOperations = struct {
+	sync.Mutex
+	active []*worktreeOperationGate
+}{}
+
+// Git can inspect another registration while it is still being created or
+// removed. Coordinate Waza operations sharing that metadata, not whole tasks.
+func lockWorktreeOperations(ctx context.Context, commonDir string, identity os.FileInfo) (func(), error) {
+	worktreeOperations.Lock()
+	index := slices.IndexFunc(worktreeOperations.active, func(gate *worktreeOperationGate) bool {
+		return os.SameFile(gate.dir, identity)
+	})
+	var gate *worktreeOperationGate
+	if index < 0 {
+		gate = &worktreeOperationGate{dir: identity, token: make(chan struct{}, 1)}
+		worktreeOperations.active = append(worktreeOperations.active, gate)
+	} else {
+		gate = worktreeOperations.active[index]
+	}
+	gate.users++
+	worktreeOperations.Unlock()
+
+	releaseRef := func() {
+		worktreeOperations.Lock()
+		defer worktreeOperations.Unlock()
+		gate.users--
+		if gate.users == 0 {
+			index := slices.Index(worktreeOperations.active, gate)
+			worktreeOperations.active = slices.Delete(worktreeOperations.active, index, index+1)
+		}
+	}
+	select {
+	case gate.token <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-gate.token
+			releaseRef()
+			return nil, fmt.Errorf("waiting for git worktree operations in %q: %w", commonDir, err)
+		}
+		return func() {
+			<-gate.token
+			releaseRef()
+		}, nil
+	case <-ctx.Done():
+		releaseRef()
+		return nil, fmt.Errorf("waiting for git worktree operations in %q: %w", commonDir, ctx.Err())
+	}
+}
 
 // GitResource represents a materialized git resource that must be cleaned
 // up when the engine shuts down. Implementations are returned from
@@ -152,17 +208,17 @@ func containsTraversalSegment(p string) bool {
 // gitWorktree wraps a `git worktree add` materialization so it can be
 // cleaned up with `git worktree remove`.
 type gitWorktree struct {
-	sourceDir string
-	target    string
+	sourceDir      string
+	commonDir      string
+	commonIdentity os.FileInfo
+	target         string
 	// targetIdentity binds pathname-based cleanup to the checkout created here.
 	targetIdentity os.FileInfo
 	// adminDir identifies the one metadata directory owned by this worktree.
 	adminDir string
 	// ownerToken binds cleanup to the registration whose metadata this handle created.
 	ownerToken string
-	// metadataRoot bounds adminDir validation to this repository's worktree metadata.
-	metadataRoot string
-	cleaned      bool
+	cleaned    bool
 }
 
 // gitWorktreeAdd runs `git worktree add --detach <target> [commit]` against
@@ -178,6 +234,20 @@ func gitWorktreeAdd(ctx context.Context, sourceDir, commit, target string, owner
 		return nil, fmt.Errorf("resolving source path: %w", err)
 	}
 
+	commonDir, err := gitCommonDir(ctx, absSource)
+	if err != nil {
+		return nil, err
+	}
+	identity, err := directoryIdentity(commonDir)
+	if err != nil {
+		return nil, fmt.Errorf("identifying source git common directory %q: %w", commonDir, err)
+	}
+	unlock, err := lockWorktreeOperations(ctx, commonDir, identity)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
 	args := []string{"worktree", "add", "--detach", target}
 	if commit != "" {
 		args = append(args, commit)
@@ -187,19 +257,11 @@ func gitWorktreeAdd(ctx context.Context, sourceDir, commit, target string, owner
 		return nil, fmt.Errorf("git worktree add failed: %w", err)
 	}
 
-	worktree := &gitWorktree{sourceDir: absSource, target: target}
-	adminErr := worktree.recordAdminDir(ctx)
+	worktree := &gitWorktree{sourceDir: absSource, commonDir: commonDir, commonIdentity: identity, target: target}
+	adminErr := worktree.recordAdminDir()
 	worktree.targetIdentity, err = os.Lstat(target)
 	if err != nil {
-		return nil, rollbackGitWorktreeAdd(
-			ctx,
-			worktree,
-			owner,
-			errors.Join(
-				fmt.Errorf("identifying git worktree target %q: %w", target, err),
-				adminErr,
-			),
-		)
+		adminErr = errors.Join(fmt.Errorf("identifying git worktree target %q: %w", target, err), adminErr)
 	}
 	if adminErr != nil {
 		return nil, rollbackGitWorktreeAdd(ctx, worktree, owner, adminErr)
@@ -208,7 +270,7 @@ func gitWorktreeAdd(ctx context.Context, sourceDir, commit, target string, owner
 }
 
 // rollbackGitWorktreeAdd unregisters a newly created checkout with a cleanup
-// context that survives cancellation of the materialization request.
+// context that survives cancellation. The caller still holds the add gate.
 func rollbackGitWorktreeAdd(ctx context.Context, worktree *gitWorktree, owner *ownedWorkspace, cause error) error {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitRollbackTimeout)
 	defer cancel()
@@ -216,9 +278,9 @@ func rollbackGitWorktreeAdd(ctx context.Context, worktree *gitWorktree, owner *o
 	var rollbackErr error
 	switch {
 	case worktree.MatchesTarget() && (owner == nil || owner.MatchesPath()):
-		rollbackErr = worktree.Cleanup(cleanupCtx)
+		rollbackErr = worktree.cleanup(cleanupCtx)
 	case worktree.adminDir != "":
-		rollbackErr = worktree.CleanupMetadata(cleanupCtx)
+		rollbackErr = worktree.cleanupMetadata()
 	default:
 		rollbackErr = fmt.Errorf("git worktree target ownership changed during rollback")
 	}
@@ -235,21 +297,41 @@ func (g *gitWorktree) MatchesTarget() bool {
 	return err == nil && info.IsDir() && os.SameFile(info, g.targetIdentity)
 }
 
-// recordAdminDir captures and validates the metadata created by git worktree add.
-func (g *gitWorktree) recordAdminDir(ctx context.Context) error {
-	commonOutput, err := runGit(ctx, g.sourceDir, "rev-parse", "--git-common-dir")
+func gitCommonDir(ctx context.Context, source string) (string, error) {
+	commonOutput, err := runGit(ctx, source, "rev-parse", "--git-common-dir")
 	if err != nil {
-		return fmt.Errorf("resolving source git common directory: %w", err)
+		return "", fmt.Errorf("resolving source git common directory: %w", err)
 	}
-	commonDir := strings.TrimSpace(commonOutput)
+	commonDir := strings.TrimRight(commonOutput, "\r\n")
 	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(g.sourceDir, commonDir)
+		commonDir = filepath.Join(source, commonDir)
 	}
-	commonDir, err = filepath.EvalSymlinks(commonDir)
+	canonical, err := filepath.EvalSymlinks(commonDir)
 	if err != nil {
-		return fmt.Errorf("resolving source git common directory %q: %w", commonDir, err)
+		return "", fmt.Errorf("resolving source git common directory %q: %w", commonDir, err)
 	}
-	metadataRoot := filepath.Join(commonDir, "worktrees")
+	return canonical, nil
+}
+
+func directoryIdentity(path string) (os.FileInfo, error) {
+	// Stat the open handle so SameFile need not reopen a pathname on Windows.
+	dir, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	info, statErr := dir.Stat()
+	if err := errors.Join(statErr, dir.Close()); err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%q is not a directory", path)
+	}
+	return info, nil
+}
+
+// recordAdminDir captures and validates the metadata created by git worktree add.
+func (g *gitWorktree) recordAdminDir() error {
+	metadataRoot := filepath.Join(g.commonDir, "worktrees")
 
 	gitFile, err := os.ReadFile(filepath.Join(g.target, ".git"))
 	if err != nil {
@@ -267,7 +349,7 @@ func (g *gitWorktree) recordAdminDir(ctx context.Context) error {
 		// the missing .git error so an unverified directory is never admitted.
 		return errors.Join(
 			fmt.Errorf("reading worktree administrative reference: %w", err),
-			g.recordAdminRegistration(adminDir, metadataRoot),
+			g.recordAdminRegistration(adminDir),
 		)
 	}
 	const prefix = "gitdir:"
@@ -284,7 +366,7 @@ func (g *gitWorktree) recordAdminDir(ctx context.Context) error {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.Contains(rel, string(filepath.Separator)) {
 		return fmt.Errorf("worktree administrative directory %q is not a direct child of %q", adminDir, metadataRoot)
 	}
-	return g.recordAdminRegistration(adminDir, metadataRoot)
+	return g.recordAdminRegistration(adminDir)
 }
 
 // findAdminDirByBacklink recovers a registration after workspace materialization
@@ -337,7 +419,7 @@ func (g *gitWorktree) findAdminDirByBacklink(metadataRoot string) (string, error
 
 // recordAdminRegistration records a random ownership marker because filesystem
 // identities can be reused after Git prunes a registration.
-func (g *gitWorktree) recordAdminRegistration(adminDir, metadataRoot string) error {
+func (g *gitWorktree) recordAdminRegistration(adminDir string) error {
 	info, err := os.Lstat(adminDir)
 	if err != nil {
 		return fmt.Errorf("checking worktree administrative directory %q: %w", adminDir, err)
@@ -375,12 +457,23 @@ func (g *gitWorktree) recordAdminRegistration(adminDir, metadataRoot string) err
 
 	g.adminDir = adminDir
 	g.ownerToken = ownerToken
-	g.metadataRoot = metadataRoot
 	return nil
 }
 
 func (g *gitWorktree) Cleanup(ctx context.Context) error {
-	if g == nil || g.cleaned {
+	if g == nil {
+		return nil
+	}
+	unlock, err := lockWorktreeOperations(ctx, g.commonDir, g.commonIdentity)
+	if err != nil {
+		return fmt.Errorf("cleaning git worktree %q: %w", g.target, err)
+	}
+	defer unlock()
+	return g.cleanup(ctx)
+}
+
+func (g *gitWorktree) cleanup(ctx context.Context) error {
+	if g.cleaned {
 		return nil
 	}
 	if g.adminDir != "" {
@@ -402,16 +495,16 @@ func (g *gitWorktree) Cleanup(ctx context.Context) error {
 		}
 		targetInfo, err := os.Lstat(g.target)
 		if errors.Is(err, fs.ErrNotExist) {
-			return g.CleanupMetadata(ctx)
+			return g.cleanupMetadata()
 		}
 		if err != nil {
 			return fmt.Errorf("checking git worktree target %q: %w", g.target, err)
 		}
 		if !targetInfo.IsDir() || !os.SameFile(targetInfo, g.targetIdentity) {
-			return g.CleanupMetadata(ctx)
+			return g.cleanupMetadata()
 		}
 	} else if !g.MatchesTarget() {
-		return g.CleanupMetadata(ctx)
+		return g.cleanupMetadata()
 	}
 
 	// --force handles the case where the worktree has uncommitted changes
@@ -437,14 +530,26 @@ func (g *gitWorktree) CleanupAfterWorkspaceRemoval(ctx context.Context) error {
 // The marker check protects pruned-and-recreated registrations without locking
 // adminDir on Windows. A same-UID replacement between verification and removal
 // remains outside portable pathname removal guarantees.
-func (g *gitWorktree) CleanupMetadata(context.Context) error {
-	if g == nil || g.cleaned {
+func (g *gitWorktree) CleanupMetadata(ctx context.Context) error {
+	if g == nil {
 		return nil
 	}
-	if g.adminDir == "" || g.metadataRoot == "" {
+	unlock, err := lockWorktreeOperations(ctx, g.commonDir, g.commonIdentity)
+	if err != nil {
+		return fmt.Errorf("unregistering git worktree %q: %w", g.adminDir, err)
+	}
+	defer unlock()
+	return g.cleanupMetadata()
+}
+
+func (g *gitWorktree) cleanupMetadata() error {
+	if g.cleaned {
+		return nil
+	}
+	if g.adminDir == "" || g.commonDir == "" {
 		return fmt.Errorf("git worktree administrative directory was not recorded")
 	}
-	rel, err := filepath.Rel(g.metadataRoot, g.adminDir)
+	rel, err := filepath.Rel(filepath.Join(g.commonDir, "worktrees"), g.adminDir)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.Contains(rel, string(filepath.Separator)) {
 		return fmt.Errorf("refusing to unregister git worktree administrative directory %q", g.adminDir)
 	}

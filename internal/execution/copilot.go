@@ -1544,9 +1544,14 @@ func (e *CopilotEngine) cleanupShutdownResources(ctx context.Context, workspaces
 				continue
 			}
 			if err := cleanupGitResourceAfterWorkspaceRemoval(gitCtx, resource); err != nil {
-				slog.Warn("failed to cleanup git resource", "error", err)
+				gitErr = errors.Join(gitErr, err)
+				failed = append(failed, resource)
 			}
 		}
+	}
+	if gitErr != nil {
+		e.retainFailedCleanup(true, failed, nil, false)
+		return fmt.Errorf("git resource cleanup failed after workspace removal: %w", gitErr)
 	}
 	return nil
 }
@@ -2088,7 +2093,11 @@ func (e *CopilotEngine) cleanupPrecheckWorkspace(ctx context.Context, workspaceD
 		}
 		if err := cleanupGitResourceAfterWorkspaceRemoval(cleanupCtx, resource); err != nil {
 			cleanupErr = errors.Join(cleanupErr, err)
+			failed = append(failed, resource)
 		}
+	}
+	if len(failed) != 0 {
+		e.retainFailedCleanup(true, failed, nil, false)
 	}
 	return cleanupErr
 }

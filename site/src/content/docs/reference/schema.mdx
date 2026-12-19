@@ -1306,6 +1306,8 @@ inputs:
 | `dest`   | yes | Relative subdirectory under the workspace where the repo is materialized. Required because `git worktree add` refuses targets that already exist. Must not contain `..` segments. |
 
 Worktrees are removed via `git worktree remove --force` when the engine shuts down, before the workspace directory is deleted.
+Within one Waza process, worktree creation and cleanup for the same Git
+repository run one at a time; tasks can still run in parallel.
 
 ### workdir
 
