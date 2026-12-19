@@ -107,10 +107,10 @@ fix_value "$repo"
 write_test "$repo/lib/calc.test.cjs" fixed 'assert.equal(calc.value(), 2)' vacuous 'assert.ok(calc.value() >= 1)' \
   skipped 't.skip(); assert.equal(calc.value(), 2)' todo 't.todo(); assert.equal(calc.value(), 2)'
 printf "test.describe('empty', () => {});\n" >> "$repo/lib/calc.test.cjs"
-write_test "$repo/lib/other.test.cjs" positive 'assert.ok(calc.value() >= 1)'
+write_test "$repo/lib/other#2.test.cjs" positive 'assert.ok(calc.value() >= 1)'
 commit_change "$repo"
 expect 0 selected-all "$repo"
-expect 1 selected-file "$repo" lib/other.test.cjs
+expect 1 selected-file "$repo" lib/other#2.test.cjs
 expect 1 selected-name "$repo" --run '^vacuous$'
 expect 2 selected-no-match "$repo" --run '^missing$'
 expect 2 selected-skip-todo "$repo" --run '^(skipped|todo)$'

@@ -106,12 +106,12 @@ log="$tmp_root/node-test.tap"
 node_status=$?
 
 # Node reports a file that ran no matching test, or threw outside a test, as an
-# entry named after the file; that and SKIP or TODO entries are not verdicts.
+# entry named after its escaped path; that and SKIP or TODO entries are not verdicts.
 top_level_count() {
   local line name tests_seen=0 files_seen=0
   while IFS= read -r line; do
     [[ "$line" =~ ^$1\ [0-9]+\ -\ (.*)$ ]] || continue
-    name=${BASH_REMATCH[1]//\\\\//}
+    name=${BASH_REMATCH[1]//\\\\//}; name=${name//\\#/#}
     [[ "$line" =~ \ \#\ (SKIP|TODO)(\ |$) ]] && continue
     if [ -n "${tests[$name]:-}" ]; then files_seen=$((files_seen + 1)); else tests_seen=$((tests_seen + 1)); fi
   done < <(tr -d '\r' <"$log")
