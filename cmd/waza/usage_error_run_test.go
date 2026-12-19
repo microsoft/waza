@@ -19,8 +19,7 @@ import (
 
 func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 	const spec = `C:\Users\alice\secret\eval.yaml`
-	missing := &runSpecLoadError{path: spec, err: fmt.Errorf("failed to load spec: %w",
-		&fs.PathError{Op: "open", Path: spec, Err: fs.ErrNotExist})}
+	missing := &runSpecLoadError{path: spec, err: fmt.Errorf("failed to load spec: %w", &fs.PathError{Op: "open", Path: spec, Err: fs.ErrNotExist})}
 	invalid := &runSpecLoadError{path: spec, err: fmt.Errorf("failed to load spec: %w",
 		errors.Join(errors.New("ghp_secret at line 3"), models.ErrInvalidEvalSpec))}
 	offline := &registry.OfflineCacheUnavailableError{Ref: "github.com/private/repo@v1", Path: "/home/alice/cache"}
@@ -37,6 +36,10 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 		"untrusted grader":         {&runAbortError{err: untrusted}, usagetelemetry.ErrorRunProgramGraderUntrusted},
 		"same cause joined":        {errors.Join(offline, fmt.Errorf("again: %w", offline)), usagetelemetry.ErrorRunModuleOfflineMissing},
 		"distinct causes joined":   {errors.Join(missing, untrusted), usagetelemetry.NoErrorCode},
+		"unknown sibling":          {errors.Join(missing, errors.New("cleanup")), usagetelemetry.NoErrorCode},
+		"canceled sibling":         {errors.Join(&runAbortError{err: invalid}, context.Canceled), usagetelemetry.NoErrorCode},
+		"deadline sibling":         {errors.Join(missing, context.DeadlineExceeded), usagetelemetry.NoErrorCode},
+		"childless wrapper":        {errors.Join(missing, fmt.Errorf("%w %w", nil, nil)), usagetelemetry.NoErrorCode},
 		"other file missing":       {&runSpecLoadError{path: spec, err: &fs.PathError{Op: "open", Path: "schema.json", Err: fs.ErrNotExist}}, usagetelemetry.NoErrorCode},
 		"permission denied":        {&runSpecLoadError{path: spec, err: &fs.PathError{Op: "open", Path: spec, Err: fs.ErrPermission}}, usagetelemetry.NoErrorCode},
 		"invalid outside boundary": {fmt.Errorf("later: %w", models.ErrInvalidEvalSpec), usagetelemetry.NoErrorCode},

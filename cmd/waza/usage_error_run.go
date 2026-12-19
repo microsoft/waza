@@ -20,40 +20,38 @@ type runSpecLoadError struct {
 func (e *runSpecLoadError) Error() string { return e.err.Error() }
 func (e *runSpecLoadError) Unwrap() error { return e.err }
 
-// classifyRunError walks every node of the error tree and returns a code only
-// when exactly one distinct admitted cause is present. It never reads text.
+// classifyRunError returns a code only when the error tree holds exactly one
+// distinct admitted cause and no unrecognized cause, so a mixed failure never
+// joins a group it only partly explains. It never reads text.
 func classifyRunError(err error) usagetelemetry.ErrorCode {
-	found := usagetelemetry.NoErrorCode
-	ambiguous := false
+	causes := map[usagetelemetry.ErrorCode]bool{}
 	var walk func(error)
 	walk = func(err error) {
-		if err == nil || ambiguous {
+		if code, terminal := runErrorNodeCode(err); terminal {
+			causes[code] = true
 			return
 		}
-		if code, terminal := runErrorNodeCode(err); code != usagetelemetry.NoErrorCode || terminal {
-			if code != usagetelemetry.NoErrorCode {
-				if found != usagetelemetry.NoErrorCode && found != code {
-					ambiguous = true
-					return
-				}
-				found = code
-			}
-			return
-		}
+		var children []error
 		switch wrapped := err.(type) { //nolint:errorlint // Exact per-node walk; errors.As would hide joined siblings.
 		case interface{ Unwrap() []error }:
-			for _, child := range wrapped.Unwrap() {
-				walk(child)
-			}
+			children = wrapped.Unwrap()
 		case interface{ Unwrap() error }:
-			walk(wrapped.Unwrap())
+			children = []error{wrapped.Unwrap()}
+		}
+		if len(children) == 0 {
+			causes[usagetelemetry.NoErrorCode] = true
+		}
+		for _, child := range children {
+			walk(child)
 		}
 	}
 	walk(err)
-	if ambiguous {
-		return usagetelemetry.NoErrorCode
+	if len(causes) == 1 {
+		for code := range causes {
+			return code
+		}
 	}
-	return found
+	return usagetelemetry.NoErrorCode
 }
 
 // runErrorNodeCode classifies one node. A spec-load boundary is terminal: its
