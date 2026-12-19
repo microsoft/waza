@@ -19,9 +19,9 @@ commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/145
 - Usage error telemetry schema 1.3 and taxonomy 1.1 define four `waza run`
   input codes (`run_spec_not_found`, `run_spec_invalid`,
   `run_module_offline_unavailable`, `run_program_grader_untrusted`). The
-  contract is published for the collector. The `waza run` classifier is
-  included but disabled until the collector accepts schema 1.3, so no CLI emits
-  these codes yet ([#1525](https://github.com/microsoft/waza/pull/1525),
+  contract is published for the collector. `waza run` now classifies these
+  failures, but schema 1.3 and taxonomy 1.1 emission stays disabled until the
+  collector accepts it, so no CLI sends these codes yet ([#1525](https://github.com/microsoft/waza/pull/1525),
   [#1531](https://github.com/microsoft/waza/pull/1531)).
 - Fix PRs get a report-only job summary showing whether their changed Go and
   Node tests fail without the fix ([#1527](https://github.com/microsoft/waza/pull/1527)).
