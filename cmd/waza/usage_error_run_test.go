@@ -59,18 +59,20 @@ func TestUsageTelemetry_RunSpecErrorsUseSchema13OnlyWhenEnabled(t *testing.T) {
 	missing := filepath.Join(dir, "secret-missing", "eval.yaml")
 	invalid := filepath.Join(dir, "invalid.yaml")
 	require.NoError(t, os.WriteFile(invalid, []byte("name: [unterminated\n"), 0o600))
-	// Runner compatibility rejects YAML syntax before parsing, so its case uses
-	// a well-formed spec that fails validation.
 	badConfig := filepath.Join(dir, "bad-config.yaml")
 	require.NoError(t, os.WriteFile(badConfig, []byte("name: x\nconfig:\n  workspace_capture: bogus\ntasks:\n  - t.yaml\n"), 0o600))
+	badField := filepath.Join(dir, "bad-field.yaml")
+	require.NoError(t, os.WriteFile(badField, []byte("name: x\ntasks: {path: task.yaml}\n"), 0o600))
 
 	for name, tc := range map[string]struct {
 		args []string
 		code string
 	}{
-		"missing":               {[]string{missing}, "run_spec_not_found"},
-		"invalid":               {[]string{invalid}, "run_spec_invalid"},
-		"runner-compat invalid": {[]string{"--runner-compat", badConfig}, "run_spec_invalid"},
+		"missing":                  {[]string{missing}, "run_spec_not_found"},
+		"invalid":                  {[]string{invalid}, "run_spec_invalid"},
+		"runner-compat syntax":     {[]string{"--runner-compat", invalid}, "run_spec_invalid"},
+		"runner-compat config":     {[]string{"--runner-compat", badConfig}, "run_spec_invalid"},
+		"runner-compat field type": {[]string{"--runner-compat", badField}, "run_spec_invalid"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			args := append([]string{"--no-update-check", "run"}, tc.args...)

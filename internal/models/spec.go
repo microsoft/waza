@@ -575,7 +575,7 @@ func ParseEvalSpec(data []byte, path string) (*EvalSpec, error) {
 func ParseCapturedEvalSpecOffline(data []byte, path string) (*EvalSpec, error) {
 	source, err := validateCapturedModelSource(data, false)
 	if err != nil {
-		return nil, err
+		return nil, invalidEvalSpec(err)
 	}
 	spec, err := parseEvalSpec(data, path, true, nil)
 	if err != nil {
@@ -611,8 +611,7 @@ func parseEvalSpec(data []byte, path string, offline bool, validate func(string,
 
 	if offline {
 		if err := guardOfflineModelSchemas(data, false, validate); err != nil {
-			// An unavailable schema dependency is not proof of an invalid spec.
-			return nil, errors.Join(sourceErr, fmt.Errorf("eval schema dependencies: %w", err))
+			return nil, invalidEvalSpec(errors.Join(sourceErr, fmt.Errorf("eval schema dependencies: %w", err)))
 		}
 	}
 	if sourceErr != nil {
