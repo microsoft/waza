@@ -855,7 +855,7 @@ See the [migration guide](RUNNER_COMPATIBILITY_MIGRATION.md) and
 **Flags:**
 - `--context-dir` — Fixtures directory (default: `./fixtures`)
 - `--workspace-root <dir>` — Parent directory for private task workspaces (relative to the caller's current directory); defaults from `WAZA_WORKSPACE_ROOT`, then the OS temp directory. Keep it outside fixtures and active skill or agent discovery directories, including the current working directory when skills are enabled. An explicit `--workspace-root ""` overrides the environment.
-- `--output, -o` — Save results JSON
+- `--output, -o` — Save results JSON (missing parent directories are created)
 - `--verbose, -v` — Detailed progress output
 - `--parallel` — Run tasks concurrently
 - `--workers <n>` — Number of concurrent workers (default: auto)
@@ -909,6 +909,7 @@ waza run evals/code-explainer/eval.yaml -o results.json
 
 Use `waza run eval.yaml --output results.json --reporter junit:results.xml`
 to save JSON and JUnit XML, including when a completed evaluation fails grading.
+Missing parent directories for `--output` and `--reporter junit:<path>` are created automatically.
 The command retains its nonzero exit status; if writing the report also fails,
 the returned error includes both the grading failure and the write error.
 

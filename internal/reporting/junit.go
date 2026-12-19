@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -311,5 +312,8 @@ func writeJUnitXML(suites *JUnitTestSuites, path string) error {
 	}
 
 	output := append([]byte(xml.Header), data...)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return fmt.Errorf("creating JUnit XML directory: %w", err)
+	}
 	return os.WriteFile(path, output, 0644)
 }

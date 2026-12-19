@@ -579,7 +579,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 					continue
 				}
 				perSkillPath := buildOutputPath(base, ext, skillResult.skillName, mr.modelID, true, multiModel)
-				if err := saveOutcome(mr.outcome, perSkillPath); err != nil {
+				if err := saveRunOutcome(mr.outcome, perSkillPath); err != nil {
 					return fmt.Errorf("failed to save output for skill %s, model %s: %w", skillResult.skillName, mr.modelID, err)
 				}
 				fmt.Printf("Results saved to: %s\n", perSkillPath)
@@ -982,7 +982,7 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 		for _, mr := range allResults {
 			// Use buildOutputPath for consistency (multiSkill=false for single-skill context)
 			perModelPath := buildOutputPath(base, ext, "", mr.modelID, false, true)
-			if err := saveOutcome(mr.outcome, perModelPath); err != nil {
+			if err := saveRunOutcome(mr.outcome, perModelPath); err != nil {
 				abort := newRunAbortError(fmt.Errorf("failed to save output for model %s: %w", mr.modelID, err),
 					selectionEvalName, mr.modelID, nil)
 				abort.currentFinalized = true
@@ -1215,7 +1215,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	}
 	if partialPath != "" {
 		runnerOpts = append(runnerOpts, orchestration.WithPartialOutcomeWriter(func(outcome *models.EvaluationOutcome) error {
-			return savePartialOutcome(outcome, partialPath)
+			return saveRunOutcome(outcome, partialPath)
 		}))
 	}
 	if resultCache != nil {
@@ -1540,7 +1540,7 @@ func composeBaselineRunError(ctx context.Context, outcome *models.EvaluationOutc
 		ext := filepath.Ext(outputPath)
 		resultPath = buildOutputPath(strings.TrimSuffix(outputPath, ext), ext, "", modelID, false, true)
 	}
-	if saveErr := saveOutcome(outcome, resultPath); saveErr != nil {
+	if saveErr := saveRunOutcome(outcome, resultPath); saveErr != nil {
 		saveFailure := fmt.Errorf("failed to save output: %w", saveErr)
 		if baselineCompleted {
 			return &finalizedOutcomeError{err: errors.Join(benchmarkErr, saveFailure)}
@@ -1587,7 +1587,7 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 
 	// Save output for single-model runs (multi-model saves are handled by the caller)
 	if outputPath != "" && len(modelOverrides) <= 1 {
-		if err := saveOutcome(outcome, outputPath); err != nil {
+		if err := saveRunOutcome(outcome, outputPath); err != nil {
 			return outcome, &finalizedOutcomeError{err: fmt.Errorf("failed to save output: %w", err)}
 		}
 		fmt.Printf("\nResults saved to: %s\n", outputPath)
@@ -2558,7 +2558,9 @@ func createExclusiveOutcomeFile(dir, base string, mode os.FileMode) (*os.File, e
 	return nil, fmt.Errorf("allocate temporary outcome file for %s", filepath.Join(dir, base))
 }
 
-func savePartialOutcome(outcome *models.EvaluationOutcome, path string) error {
+// saveRunOutcome saves a waza run result, creating missing parent directories
+// so a finished benchmark is not lost to a not-yet-existing output folder.
+func saveRunOutcome(outcome *models.EvaluationOutcome, path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
@@ -2883,6 +2885,9 @@ func saveSummary(summary *models.MultiSkillSummary, path string) error {
 		return err
 	}
 
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
 	return os.WriteFile(path, data, 0644)
 }
 
