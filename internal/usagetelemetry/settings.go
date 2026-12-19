@@ -271,17 +271,26 @@ func ResetID(path string) error {
 // releases reject unknown settings keys.
 func revocationPath(path string) string { return path + ".revoked" }
 
+const incompleteRevocationMarker = "incomplete"
+
 // Keep the timestamp format readable by older releases.
 func revocationIDPath(path string) string { return path + ".revoked-id" }
 
 // markRevoked records the latest reset/disable time and, if present, the
 // invalidated ID's fingerprint. Callers hold the settings lock.
 func markRevoked(path, id string) error {
+	marker := strconv.FormatInt(time.Now().UnixNano(), 10)
 	var idErr error
 	if id != "" {
 		idErr = writeRevocationFile(revocationIDPath(path), fmt.Sprintf("%x", sha256.Sum256([]byte(id))))
 	}
-	return errors.Join(idErr, writeRevocationFile(revocationPath(path), strconv.FormatInt(time.Now().UnixNano(), 10)))
+	if idErr != nil {
+		// Without the fingerprint a restart could reuse id if settings
+		// replacement also fails. A malformed marker fails closed in every
+		// release until a later reset or disable succeeds.
+		marker = incompleteRevocationMarker
+	}
+	return errors.Join(idErr, writeRevocationFile(revocationPath(path), marker))
 }
 
 func writeRevocationFile(path, value string) error {

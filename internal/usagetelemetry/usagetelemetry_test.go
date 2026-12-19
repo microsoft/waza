@@ -607,6 +607,25 @@ func TestRevokedIDIsNotReusedAfterRestart(t *testing.T) {
 	assert.NotEqual(t, id, events[0]["installation_id"])
 }
 
+func TestIncompleteRevocationFailsClosedAfterRestart(t *testing.T) {
+	path := settingsPath(t)
+	id := "5f1b3a0e-8f5b-4c39-9a51-2f1f2b9d1c3e"
+	require.NoError(t, SaveSettings(path, Settings{Collection: CollectionEnabled, InstallationID: id}))
+	writeFile(t, filepath.Join(revocationIDPath(path), "blocker"), "x")
+
+	require.Error(t, ResetID(path), "a fingerprint that cannot be written is reported")
+	require.NoError(t, os.RemoveAll(revocationIDPath(path)))
+	// Simulate a blocked settings replacement leaving the revoked ID readable.
+	require.NoError(t, SaveSettings(path, Settings{Collection: CollectionEnabled, InstallationID: id}))
+	_, err := loadInstallID(path, time.Now())
+	require.Error(t, err, "the revoked ID cannot be reused without its fingerprint")
+
+	require.NoError(t, ResetID(path))
+	got, err := loadInstallID(path, afterClockTick(time.Now()))
+	require.NoError(t, err)
+	assert.NotEqual(t, id, got)
+}
+
 func TestResetIDAndInvalidSettings(t *testing.T) {
 	path := settingsPath(t)
 	writeFile(t, path, `{"collection":"enabled","installationId":"5f1b3a0e-8f5b-4c39-9a51-2f1f2b9d1c3e"}`)
