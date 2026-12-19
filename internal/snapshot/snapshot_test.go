@@ -58,6 +58,23 @@ func TestParseSnapshotRejectsWrongKind(t *testing.T) {
 	}
 }
 
+func TestParseSnapshotRejectsMissingKind(t *testing.T) {
+	cases := []struct {
+		name string
+		data string
+	}{
+		{name: "empty object", data: `{}`},
+		{name: "results file without kind", data: `{"schemaVersion":"1.4","eval_id":"run-1","tasks":[]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseSnapshot([]byte(tc.data), tc.name); err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
 func TestDefaultPolicyRedactsKnownSecrets(t *testing.T) {
 	p := DefaultPolicy()
 	cases := map[string]string{

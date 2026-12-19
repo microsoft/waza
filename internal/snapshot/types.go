@@ -412,11 +412,31 @@ func ParseSnapshot(data []byte, source string) (*Snapshot, error) {
 	if snap.SchemaVersion == "" {
 		snap.SchemaVersion = version
 	}
+	if header.Kind == "" && !hasSnapshotStructure(data) {
+		return nil, fmt.Errorf("snapshot %s: missing required kind %q", source, Kind)
+	}
 	if snap.Kind == "" {
 		snap.Kind = Kind
 	}
 	snap.rawWorkspaceFiles = header.WorkspaceFiles
 	return &snap, nil
+}
+
+func hasSnapshotStructure(data []byte) bool {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return false
+	}
+	for _, key := range []string{
+		"task", "result", "evidence", "toolEvents", "workspaceFiles",
+		"prompt", "engine", "fixtures", "env", "redaction",
+		"commandInvocations", "checkpoints", "judgeEvidenceSHA256",
+	} {
+		if _, ok := fields[key]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func parseVersion(v string) (major, minor int, err error) {
