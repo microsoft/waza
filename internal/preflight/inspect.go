@@ -689,13 +689,14 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 	inspectGraders(r, graders, source, task.TestID, fixtures)
 	for _, expectation := range []struct {
 		name   string
-		values []string
+		active bool
 	}{
-		{"_output_contains", task.Expectation.MustInclude},
-		{"_output_not_contains", task.Expectation.MustExclude},
-		{"_output_contains_any", task.Expectation.MayInclude},
+		{"_output_contains", len(task.Expectation.MustInclude) > 0},
+		{"_output_not_contains", len(task.Expectation.MustExclude) > 0},
+		{"_output_contains_any", len(task.Expectation.MayInclude) > 0},
+		{"_behavior", task.Expectation.BehaviorRules.HasRules()},
 	} {
-		if len(expectation.values) > 0 && finalNames[expectation.name] {
+		if expectation.active && finalNames[expectation.name] {
 			r.add("grader.result_collision", Unresolved, source, task.TestID, "", "A final grader name collides with a synthesized expectation result and may be overwritten.", "Use distinct names before joining runtime evidence to scoped declarations.")
 		}
 	}

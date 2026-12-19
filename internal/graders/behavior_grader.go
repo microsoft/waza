@@ -13,6 +13,7 @@ import (
 type behaviorGrader struct {
 	name           string
 	maxToolCalls   int
+	maxIterations  int
 	maxTokens      int
 	requiredTools  []string
 	forbiddenTools []string
@@ -56,6 +57,7 @@ func (bg *behaviorGrader) Grade(ctx context.Context, gradingContext *Context) (*
 		var failures []string
 
 		failures = append(failures, bg.checkMaxToolCalls(session)...)
+		failures = append(failures, bg.checkMaxIterations(session)...)
 		failures = append(failures, bg.checkMaxTokens(session)...)
 		failures = append(failures, bg.checkRequiredTools(session)...)
 		failures = append(failures, bg.checkForbiddenTools(session)...)
@@ -88,6 +90,12 @@ func (bg *behaviorGrader) Grade(ctx context.Context, gradingContext *Context) (*
 		if session.Usage != nil {
 			details["tokens_total"] = session.Usage.InputTokens + session.Usage.OutputTokens
 		}
+		if bg.maxIterations > 0 {
+			details["max_iterations"] = bg.maxIterations
+			if session.Usage != nil {
+				details["iteration_count"] = session.Usage.Turns
+			}
+		}
 		return &models.GraderResults{
 			Name:     bg.name,
 			Type:     models.GraderKindBehavior,
@@ -107,6 +115,17 @@ func (bg *behaviorGrader) checkMaxToolCalls(session *models.SessionDigest) []str
 
 	if session.ToolCallCount > bg.maxToolCalls {
 		return []string{fmt.Sprintf("Tool call count %d exceeds max allowed %d", session.ToolCallCount, bg.maxToolCalls)}
+	}
+	return nil
+}
+
+// checkMaxIterations validates conversation turn count is within the configured limit.
+func (bg *behaviorGrader) checkMaxIterations(session *models.SessionDigest) []string {
+	if bg.maxIterations <= 0 || session.Usage == nil {
+		return nil
+	}
+	if session.Usage.Turns > bg.maxIterations {
+		return []string{fmt.Sprintf("Iteration count %d exceeds max allowed %d", session.Usage.Turns, bg.maxIterations)}
 	}
 	return nil
 }
@@ -182,6 +201,9 @@ func (bg *behaviorGrader) checkMaxDuration(durationMS int64) []string {
 func (bg *behaviorGrader) countTotalChecks() int {
 	total := 0
 	if bg.maxToolCalls > 0 {
+		total++
+	}
+	if bg.maxIterations > 0 {
 		total++
 	}
 	if bg.maxTokens > 0 {

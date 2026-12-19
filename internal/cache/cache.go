@@ -667,6 +667,9 @@ func HasNonDeterministicTaskGraders(task *models.TestCase) bool {
 	if task == nil {
 		return false
 	}
+	if task.Expectation.BehaviorRules.HasRules() {
+		return true
+	}
 	for _, grader := range task.Validators {
 		if isNonDeterministicGrader(grader.Kind) {
 			return true

@@ -604,6 +604,11 @@ func TestHasNonDeterministicTaskGraders(t *testing.T) {
 			task:     &models.TestCase{Checkpoints: []models.Checkpoint{{Graders: []models.ValidatorInline{{Kind: models.GraderKindBehavior}}}}},
 			expected: true,
 		},
+		{
+			name:     "expected behavior rules",
+			task:     &models.TestCase{Expectation: models.TaskExpectation{BehaviorRules: models.BehaviorRules{MustUseTool: []string{"grep"}}}},
+			expected: true,
+		},
 	}
 
 	for _, tt := range tests {
