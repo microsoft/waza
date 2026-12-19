@@ -442,6 +442,8 @@ func ValidateEvent(body []byte) error {
 			schema, err = compiledModelSchema()
 		case "1.2":
 			return schemas.ValidateUsageErrorTelemetryEvent(body)
+		case "1.3":
+			return schemas.ValidateUsageErrorTelemetry13Event(body)
 		}
 	}
 	if err != nil {

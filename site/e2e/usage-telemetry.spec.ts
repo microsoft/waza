@@ -8,7 +8,7 @@ test('model telemetry guide preserves privacy, rollout limits and deployed schem
   await expect(content).toContainText('Raw custom identifiers never leave the process.');
   await expect(content).toContainText('Collector rollout required');
   await expect(content).toContainText('configured models');
-  for (const filename of ['usage-telemetry-1.0.schema.json', 'usage-model-telemetry-1.1.schema.json', 'usage-error-telemetry-1.2.schema.json']) {
+  for (const filename of ['usage-telemetry-1.0.schema.json', 'usage-model-telemetry-1.1.schema.json', 'usage-error-telemetry-1.2.schema.json', 'usage-error-telemetry-1.3.schema.json']) {
     const link = page.getByRole('link', { name: `schemas/${filename}`, exact: true });
     const href = await link.getAttribute('href');
     expect(href).not.toBeNull();
