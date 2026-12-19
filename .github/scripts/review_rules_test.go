@@ -975,3 +975,292 @@ func osFixtureReferences(name string, source []byte) ([]int, bool, error) {
 	offsets, err := packageReferences(name, source, "os", "RemoveAll", "MkdirTemp")
 	return offsets["RemoveAll"], len(offsets["MkdirTemp"]) > 0, err
 }
+
+// TestReviewRuleNativeWindowsTestsAdmitFreshCLIs keeps native Windows tests
+// from timing the first launch of a freshly linked CLI. That launch stalled in
+// cmd.Start for up to 31s on windows-latest and exhausted startup budgets
+// (#1516); admitCompiledCLI runs it once under its own bound. The rule checks
+// that some function on the path from a *_windows_test.go function to a
+// `go build` exec calls admitCompiledCLI. It does not check call order, which
+// binary was admitted, launches in portable files, or calls through function
+// values. It resolves a build argument only from a literal, a constant, or a
+// variable declared in the same function that is never replaced except by
+// appending to itself; it does not track mutation through pointers or callees.
+func TestReviewRuleNativeWindowsTestsAdmitFreshCLIs(t *testing.T) {
+	listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", "cmd/waza/*_test.go").Output()
+	if err != nil {
+		t.Fatalf("list cmd/waza tests: %v", err)
+	}
+	sources := map[string][]byte{}
+	for name := range strings.SplitSeq(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
+		if name == "" || path.Dir(name) != "cmd/waza" {
+			continue
+		}
+		source, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources[name] = source
+	}
+	findings, inspected, err := unadmittedWindowsCLIBuilds(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspected == 0 {
+		t.Fatal("no Windows-only cmd/waza test reaches a go build; the rule inspected nothing")
+	}
+	for _, finding := range findings {
+		t.Errorf("admit the freshly built CLI with admitCompiledCLI before its timed launch: %s", finding)
+	}
+}
+
+func TestReviewRuleNativeWindowsAdmissionControls(t *testing.T) {
+	const builder = "package p\nimport \"os/exec\"\nfunc buildCLI() string { exec.Command(\"go\", \"build\").Run(); return \"\" }\n"
+	const wrapper = builder + "func wrapCLI() string { return buildCLI() }\n"
+	for _, control := range []struct {
+		name      string
+		sources   map[string]string
+		want      []string
+		inspected int
+	}{
+		{"unadmitted Windows builder", map[string]string{"a_windows_test.go": builder}, []string{"a_windows_test.go: buildCLI"}, 1},
+		{"admitting Windows builder", map[string]string{"a_windows_test.go": strings.Replace(builder, "return", "admitCompiledCLI(nil, \"\"); return", 1)}, nil, 1},
+		{"Windows caller of portable builder", map[string]string{"b_test.go": builder, "a_windows_test.go": "package p\nfunc TestX() { _ = buildCLI() }"}, []string{"a_windows_test.go: TestX"}, 1},
+		{"Windows caller admits", map[string]string{"b_test.go": builder, "a_windows_test.go": "package p\nfunc TestX() { admitCompiledCLI(nil, buildCLI()) }"}, nil, 1},
+		{"unadmitted wrapper", map[string]string{"b_test.go": wrapper, "a_windows_test.go": "package p\nfunc TestX() { t.Run(\"x\", func() { wrapCLI() }) }"}, []string{"a_windows_test.go: TestX"}, 1},
+		{"admitting wrapper", map[string]string{"b_test.go": strings.Replace(wrapper, "return buildCLI()", "b := buildCLI(); admitCompiledCLI(nil, b); return b", 1), "a_windows_test.go": "package p\nfunc TestX() { wrapCLI() }"}, nil, 1},
+		{"portable caller", map[string]string{"b_test.go": builder + "func TestX() { buildCLI() }"}, nil, 0},
+		{"go env is not a build", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { exec.Command(\"go\", \"env\"); _ = \"build\" }"}, nil, 0},
+		{"argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { args := []string{\"build\", \"-o\", \"x\"}; args = append(args, \".\"); exec.CommandContext(nil, \"go\", args...) }"}, []string{"a_windows_test.go: f"}, 1},
+		{"replaced argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { args := []string{\"build\"}; args = []string{\"env\"}; exec.Command(\"go\", args...) }"}, nil, 0},
+		{"element-replaced argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { args := []string{\"build\"}; args[0] = \"env\"; exec.Command(\"go\", args...) }"}, nil, 0},
+		{"redeclared argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { args := []string{\"build\"}; args, n := []string{\"env\"}, 0; _ = n; exec.Command(\"go\", args...) }"}, nil, 0},
+		{"package variable", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nvar args = []string{\"build\"}\nfunc f() { exec.Command(\"go\", args...) }"}, nil, 0},
+		{"constant subcommand", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nconst sub = \"build\"\nfunc f() { exec.Command(\"go\", sub) }"}, []string{"a_windows_test.go: f"}, 1},
+		{"aliased import", map[string]string{"a_windows_test.go": "package p\nimport run \"os/exec\"\nfunc f() { run.CommandContext(nil, `go`, `build`) }"}, []string{"a_windows_test.go: f"}, 1},
+		{"dot import", map[string]string{"a_windows_test.go": "package p\nimport . \"os/exec\"\nfunc f() { Command(\"go\", \"build\") }"}, []string{"a_windows_test.go: f"}, 1},
+		{"shadowed exec", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\ntype c struct{}\nfunc (c) Command(...string) {}\nfunc f() { exec := c{}; exec.Command(\"go\", \"build\") }"}, nil, 0},
+		{"shadowed builder", map[string]string{"b_test.go": builder, "a_windows_test.go": "package p\nfunc f() { buildCLI := func() {}; buildCLI() }"}, nil, 0},
+		{"no os/exec import", map[string]string{"a_windows_test.go": "package p\nfunc Command(...string) {}\nfunc f() { Command(\"go\", \"build\") }"}, nil, 0},
+	} {
+		sources := map[string][]byte{}
+		for name, source := range control.sources {
+			sources[name] = []byte(source)
+		}
+		findings, inspected, err := unadmittedWindowsCLIBuilds(sources)
+		if err != nil || !slices.Equal(findings, control.want) || inspected != control.inspected {
+			t.Errorf("%s: unadmittedWindowsCLIBuilds = %q %d %v, want %q %d", control.name, findings, inspected, err, control.want, control.inspected)
+		}
+	}
+}
+
+type cliBuildFunction struct {
+	file, name               string
+	builds, admits           bool
+	calls                    []string
+	reachesBuild, unadmitted bool
+}
+
+// unadmittedWindowsCLIBuilds returns "file: function" for each top-level
+// function in a *_windows_test.go file that reaches an exec of "go" with a
+// "build" argument, directly or through top-level helpers, when no function on
+// that path calls admitCompiledCLI. It also counts the Windows-only functions
+// that reach a build at all.
+func unadmittedWindowsCLIBuilds(sources map[string][]byte) ([]string, int, error) {
+	functions, err := cliBuildFunctions(sources)
+	if err != nil {
+		return nil, 0, err
+	}
+	propagateCLIBuilds(functions)
+	var findings []string
+	inspected := 0
+	for _, function := range functions {
+		if !strings.HasSuffix(function.file, "_windows_test.go") || !function.reachesBuild {
+			continue
+		}
+		inspected++
+		if function.unadmitted {
+			findings = append(findings, function.file+": "+function.name)
+		}
+	}
+	slices.Sort(findings)
+	return findings, inspected, nil
+}
+
+func cliBuildFunctions(sources map[string][]byte) ([]*cliBuildFunction, error) {
+	var functions []*cliBuildFunction
+	for name, source := range sources {
+		file, err := parser.ParseFile(token.NewFileSet(), name, source, 0)
+		if err != nil {
+			return nil, err
+		}
+		local := importName(file, "os/exec")
+		if local != "" {
+			local = path.Base(local)
+		}
+		for _, decl := range file.Decls {
+			if declaration, ok := decl.(*ast.FuncDecl); ok && declaration.Recv == nil && declaration.Body != nil {
+				functions = append(functions, inspectCLIBuildFunction(name, declaration, local))
+			}
+		}
+	}
+	return functions, nil
+}
+
+func inspectCLIBuildFunction(file string, declaration *ast.FuncDecl, local string) *cliBuildFunction {
+	function := &cliBuildFunction{file: file, name: declaration.Name.Name}
+	skip := map[*ast.Ident]bool{}
+	arguments := newLocalArguments(declaration.Body)
+	ast.Inspect(declaration.Body, func(node ast.Node) bool {
+		markNonReferences(node, skip)
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		function.builds = function.builds || goBuildCall(call, local, skip, arguments)
+		if callee, ok := call.Fun.(*ast.Ident); ok && (callee.Obj == nil || callee.Obj.Kind == ast.Fun) {
+			function.admits = function.admits || callee.Name == "admitCompiledCLI"
+			function.calls = append(function.calls, callee.Name)
+		}
+		return true
+	})
+	return function
+}
+
+// propagateCLIBuilds marks functions that reach a go build through top-level
+// calls, and those that reach one with no admitCompiledCLI call on the path.
+func propagateCLIBuilds(functions []*cliBuildFunction) {
+	byName := map[string][]*cliBuildFunction{}
+	for _, function := range functions {
+		byName[function.name] = append(byName[function.name], function)
+	}
+	reaches := func(callee string, unadmitted bool) bool {
+		return slices.ContainsFunc(byName[callee], func(function *cliBuildFunction) bool {
+			return function.reachesBuild && (!unadmitted || function.unadmitted)
+		})
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, function := range functions {
+			reachesBuild, unadmitted := function.builds, function.builds
+			for _, callee := range function.calls {
+				reachesBuild = reachesBuild || reaches(callee, false)
+				unadmitted = unadmitted || reaches(callee, true)
+			}
+			unadmitted = unadmitted && !function.admits
+			changed = changed || reachesBuild != function.reachesBuild || unadmitted != function.unadmitted
+			function.reachesBuild, function.unadmitted = reachesBuild, unadmitted
+		}
+	}
+}
+
+// goBuildCall reports whether call is an os/exec Command or CommandContext call
+// of "go" whose first argument is "build", resolving aliases, dot imports,
+// shadowing, and the argument through localArguments.
+func goBuildCall(call *ast.CallExpr, local string, skip map[*ast.Ident]bool, arguments localArguments) bool {
+	index := 0
+	switch packageReference(call.Fun, local, skip, []string{"Command", "CommandContext"}) {
+	case "":
+		return false
+	case "CommandContext":
+		index = 1
+	}
+	return len(call.Args) > index+1 && stringLiteral(call.Args[index]) == "go" &&
+		stringLiteral(arguments.first(call.Args[index+1])) == "build"
+}
+
+// localArguments resolves argument identifiers in one function body. A
+// variable is replaced when it is reassigned, element-assigned or redeclared,
+// other than by appending to itself; replaced variables stay unresolved.
+type localArguments struct {
+	body *ast.BlockStmt
+	// replaced is keyed by identifier Obj values.
+	replaced map[any]bool
+}
+
+func newLocalArguments(body *ast.BlockStmt) localArguments {
+	replaced := map[any]bool{}
+	ast.Inspect(body, func(node ast.Node) bool {
+		if assign, ok := node.(*ast.AssignStmt); ok {
+			for i, left := range assign.Lhs {
+				if name := assignedIdent(left); name != nil && name.Obj != nil && name.Obj.Decl != assign && !appendsToItself(assign, i, name) {
+					replaced[name.Obj] = true
+				}
+			}
+		}
+		return true
+	})
+	return localArguments{body, replaced}
+}
+
+func assignedIdent(left ast.Expr) *ast.Ident {
+	if index, ok := left.(*ast.IndexExpr); ok {
+		left = index.X
+	}
+	ident, _ := left.(*ast.Ident)
+	return ident
+}
+
+func appendsToItself(assign *ast.AssignStmt, i int, name *ast.Ident) bool {
+	if assign.Lhs[i] != name || len(assign.Rhs) != len(assign.Lhs) {
+		return false
+	}
+	call, ok := assign.Rhs[i].(*ast.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	fun, isIdent := call.Fun.(*ast.Ident)
+	first, firstIdent := call.Args[0].(*ast.Ident)
+	return isIdent && fun.Name == "append" && fun.Obj == nil && firstIdent && first.Obj == name.Obj
+}
+
+// first resolves a constant or an unreplaced variable declared in the body to
+// its declared value, and an argument slice literal to its first element.
+func (arguments localArguments) first(expr ast.Expr) ast.Expr {
+	if ident, ok := expr.(*ast.Ident); ok && ident.Obj != nil {
+		declaration, isNode := ident.Obj.Decl.(ast.Node)
+		inBody := isNode && declaration.Pos() >= arguments.body.Pos() && declaration.End() <= arguments.body.End()
+		if ident.Obj.Kind == ast.Con || (ident.Obj.Kind == ast.Var && inBody && !arguments.replaced[ident.Obj]) {
+			expr = declaredValue(ident)
+		}
+	}
+	if slice, ok := expr.(*ast.CompositeLit); ok && len(slice.Elts) > 0 {
+		return slice.Elts[0]
+	}
+	return expr
+}
+
+// declaredValue returns the value an identifier was declared with in the same
+// file, or the identifier itself when the declaration has no matching value.
+func declaredValue(ident *ast.Ident) ast.Expr {
+	var names []*ast.Ident
+	var values []ast.Expr
+	switch declaration := ident.Obj.Decl.(type) {
+	case *ast.AssignStmt:
+		for _, left := range declaration.Lhs {
+			name, _ := left.(*ast.Ident)
+			names = append(names, name)
+		}
+		values = declaration.Rhs
+	case *ast.ValueSpec:
+		names, values = declaration.Names, declaration.Values
+	}
+	for i, name := range names {
+		if name != nil && name.Obj == ident.Obj && len(names) == len(values) {
+			return values[i]
+		}
+	}
+	return ident
+}
+
+func stringLiteral(expr ast.Expr) string {
+	literal, ok := expr.(*ast.BasicLit)
+	if !ok || literal.Kind != token.STRING {
+		return ""
+	}
+	value, err := strconv.Unquote(literal.Value)
+	if err != nil {
+		return ""
+	}
+	return value
+}
