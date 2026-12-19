@@ -1003,7 +1003,7 @@ async function buildDigest(github, now = new Date(), input) {
     const body = compact(issue.body, 1500);
     if (target) {
       for (const source of [issue, ...comments].filter(trustedAuthor)) {
-        for (const match of (source.body ?? '').matchAll(/#([1-9]\d*)\b/g)) references.add(Number(match[1]));
+        for (const match of `${source.title ?? ''}\n${source.body ?? ''}`.matchAll(/#([1-9]\d*)\b/g)) references.add(Number(match[1]));
       }
     }
     issues.push({
@@ -1043,7 +1043,7 @@ async function buildDigest(github, now = new Date(), input) {
     .sort((a, b) => contextRank(b) - contextRank(a) || b.number - a.number).slice(0, FOCUSED_CONTEXT_LIMIT);
   const relatedPulls = pulls.map(p => ({ number: p.number, title: trustedAuthor(p) ? p.title : null, draft: p.draft,
     head: trustedAuthor(p) ? p.head?.ref : null, author: p.user?.login, withheld: !trustedAuthor(p),
-    references: trustedAuthor(p) ? [...new Set((p.body ?? '').match(/#\d+/g) ?? [])]
+    references: trustedAuthor(p) ? [...new Set(`${p.title ?? ''}\n${p.body ?? ''}`.match(/#\d+/g) ?? [])]
       .filter(ref => selected.has(Number(ref.slice(1)))) : [] }))
     .filter(pr => pr.references.length || [...linked.values()].some(links => links.some(link => link.number === pr.number)));
   const summary = {
