@@ -405,12 +405,15 @@ func TestSubmittedBudgetStopsAreJournaled(t *testing.T) {
 			request.Budgets = &executionbudget.Request{Limits: tc.limits}
 			service := NewService(nil)
 			service.heartbeat = 2 * time.Millisecond
+			var attemptDeadline time.Time
 			service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok, "dispatch must receive the effective attempt deadline")
+				attemptDeadline = deadline.UTC()
 				report.Mode = "mock"
 				engine := &toolCallingEngine{instrumented: &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: tc.mode}, tools: tc.tools}
 				return execute(ctx, report, input, engine)
 			}
-			started := time.Now()
 			result, err := service.Submit(t.Context(), submissionWire(t, request, nil), backend, SubmissionHooks{})
 			require.NoError(t, err)
 			require.Equal(t, "completed", result.Status, "%+v", result)
@@ -421,9 +424,13 @@ func TestSubmittedBudgetStopsAreJournaled(t *testing.T) {
 			require.Equal(t, tc.reason, lifecycle.CancellationReason, "%+v", lifecycle)
 			require.Equal(t, tc.deadline, lifecycle.DeadlineExceeded)
 			require.NotNil(t, lifecycle.DeadlineAt)
+			require.Equal(t, attemptDeadline, lifecycle.DeadlineAt.UTC(), "the journal records the deadline used by dispatch")
 			if tc.limits.WallTimeMS != nil {
-				require.WithinDuration(t, started.Add(30*time.Millisecond), *lifecycle.DeadlineAt, time.Second,
-					"the journal records the effective budget deadline, not the request timeout")
+				require.NotNil(t, result.Terminal)
+				require.NotNil(t, result.Terminal.Budget)
+				require.Equal(t, executionbudget.StateTerminated, result.Terminal.Budget.State)
+				require.NotNil(t, result.Terminal.Budget.Termination)
+				require.Equal(t, executionbudget.WallTime, result.Terminal.Budget.Termination.Resource)
 			}
 		})
 	}

@@ -458,6 +458,68 @@ test('focused planner refreshes the target decision without reading unrelated de
   assert.match(tracker.body, /- \[#42 decision\]\([^)]+\): Focus choice\?/);
 });
 
+test('focused planner adds, retargets and removes cross-release decisions without refreshing unrelated trackers', async () => {
+  const milestones = ['v0.42.6', 'v0.42.7', 'v0.42.8', 'v0.42.9'].map((title, index) =>
+    ({ number: index + 1, title, state: 'open' }));
+  const tracker = (number, milestone, member, decisions = 'None found.') => issue(number,
+    ['type:roadmap', 'agent:tracking', `release:${milestone.title}`], { title: `Release ${milestone.title}`, milestone,
+      body: `Patch.\n\n### Implementation (0/1 ready)\n- #${member}\n\n### Decisions needed\n${decisions}\n\n<!-- waza-release-scope:${member} -->` });
+  const carried = '- [#43 decision](https://github.com/microsoft/waza/issues/43#issuecomment-11): Other choice?';
+  const first = tracker(90, milestones[1], 43, carried);
+  const held = '- #45 for v0.42.7: patch candidate, blocked on #46 (scope backlog)';
+  first.body = first.body.replace('\n\n### Decisions needed', `\n\n### Blocked patch candidates (kept out of scope)\n${held}\n\n### Decisions needed`);
+  const next = tracker(91, milestones[2], 44);
+  const unrelated = tracker(92, milestones[3], 420,
+    '- [#420 decision](https://github.com/microsoft/waza/issues/420#issuecomment-12): Unrelated choice?');
+  const unrelatedBefore = structuredClone(unrelated);
+  const history = [];
+  const f = fake({ milestones, history, repoLabels: [...plannerLabels(), ...names(['release:v0.42.8', 'release:v0.42.9'])],
+    issues: [...milestones.map((milestone, i) =>
+      issue([42, 43, 44, 420][i], [i === 0 ? 'agent:needs-decision' : 'agent:blocked'], { milestone })),
+    issue(45, ['release:backlog', 'agent:blocked']), issue(46), first, next, unrelated] });
+  const list = f.github.rest.issues.listComments;
+  f.github.rest.issues.listComments = input => {
+    assert.equal(input.issue_number, 42, 'only the focal issue history may be read');
+    return list(input);
+  };
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const brief = { number: 42, question: 'Which path?', options: ['First', 'Second'], recommendation: 'A' };
+  const applyFocus = briefs => planRelease(f.github, run, fullPlan([keep(42)], { briefs }), true);
+  const decisions = item => item.body.split('\n\n### Decisions needed\n')[1]?.split('\n\n')[0];
+  const focalLine = () => `- [#42 decision](${history.at(-1).html_url}): Which path? (Recommendation: A)`;
+
+  await applyFocus([{ ...brief, blocks: [43] }]);
+  assert.equal(decisions(first), `${carried}\n${focalLine()}`);
+  assert.equal(decisions(next), 'None found.');
+
+  first.body = first.body.replaceAll('\n', '\r\n');
+  await applyFocus([{ ...brief, blocks: [44] }]);
+  assert.equal(decisions(first), carried);
+  assert.equal(first.body.match(/^### Decisions needed$/gm)?.length, 1);
+  assert.doesNotMatch(first.body, /^- \[#42 decision\]\(/m);
+  assert(first.body.includes(held));
+  assert.equal(decisions(next), focalLine());
+
+  history.at(-1).body += record('A').replace('rev=1 -->', 'rev=2 -->');
+  await applyFocus([]);
+  assert.equal(decisions(next), 'None found.');
+  assert.deepEqual(unrelated, unrelatedBefore);
+  assert(!f.writes.some(([, data]) => [43, 44, 45, 46, 92, 420].includes(data.issue_number)));
+});
+
+test('focused planner still records a newly held destination outside the current milestone', async () => {
+  const current = { number: 1, title: 'v0.42.6', state: 'open' };
+  const destination = { number: 2, title: 'v0.42.7', state: 'open' };
+  const target = issue(42, ['release:v0.42.6', 'agent:blocked'], { milestone: current });
+  const f = fake({ milestones: [current, destination], repoLabels: plannerLabels(), issues: [target, issue(43)] });
+  const candidate = { ...keep(42), release: destination.title, evidence: 'Candidate for the next patch.', blocked_on: [43] };
+  await planRelease(f.github, context('workflow_dispatch', { inputs: { issue_number: '42' } }),
+    fullPlan([candidate], { releases: [{ version: destination.title, summary: 'Next patch.' }] }), true);
+  const tracker = f.issues.find(item => item.title === 'Release v0.42.7');
+  assert.equal(target.milestone?.title, current.title);
+  assert.match(tracker?.body ?? '', /^- #42 for v0\.42\.7: patch candidate, blocked on #43 \(scope v0\.42\.6\)$/m);
+});
+
 test('focused planner rejects malformed entries even when they would not be applied', async () => {
   const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
   for (const [extra, pattern] of [

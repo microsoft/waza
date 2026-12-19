@@ -176,6 +176,16 @@ from the repository root. CI runs the same check; it reports the observed
 fingerprint for missing or changed entries. Review the root and callers before
 refreshing a fingerprint, and add positive and negative consumer controls.
 
+Any edit to a Go file in a declaring source's directory changes its `package`
+fingerprint. When every other part of the declaration still holds, the check
+passes with a warning naming the source and its new fingerprint, and the
+selector ignores that declaration's roots and attributes the source's reads
+conservatively, as if it had no bound. That fallback only adds tests, so ordinary
+package edits need no change to the owner-reviewed declarations file. Refresh
+the fingerprint when you want the narrower selection back, after rechecking the
+evidence against the edited package. Changed walkers and malformed or unsafe
+declarations, including a malformed `package` value, still fail the check.
+
 A docs-only pilot narrows this further. `.github/scripts/go_docs_only_classifier.py`
 classifies the exact tested merge diff of a `pull_request`. The affected-tests
 job then skips its Go package tests only when the classifier succeeds and
@@ -875,8 +885,11 @@ every member also needs its live readiness labels. Closure candidates outside th
 cohort stay listed. Workflow gating issues still receive automatic scheduling
 outside the cohort, without new readiness. A focused dispatch includes comments, closing PR links, and parsed
 decision markers only for the target, with bounded context for other issues.
-Other issues' recorded decision and held entries are left for the sweep;
-the apply job still reconciles live readiness for directly affected releases.
+The apply job refreshes affected release trackers and reconciles live readiness
+for those releases. This includes releases with members blocked by the target's
+decision and trackers that already list the target's decision or held candidate.
+Other issues' decision and held entries are carried forward for the next sweep,
+without reading their history.
 An invalid or unavailable target fails rather than falling back to a sweep.
 Titles, branch names and text by authors without write access are withheld. The apply job
 never writes a batch with `complete: false`, and rejects a complete batch whose
