@@ -646,7 +646,7 @@ test('sweep admission binds its receipt, rotates only on success, and keeps unre
   const carried = issue(7, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone, updated_at: '2026-12-01T00:00:00Z' });
   const f = fake({ issues: [...Array.from({ length: 8 }, (_, i) => i === 6 ? carried : issue(i + 1)), ordinary, gating, tracker],
     repoLabels: plannerLabels(), milestones: [milestone] });
-  const first = [1, 2, 3, 4, 5, 6, 7, 8];
+  const first = [7, 9, 1, 2, 3, 4, 5, 6];
   const run = async (keep, receipt, extra) => {
     const proposal = fullPlan([], { keep, ...extra });
     fs.writeFileSync(vars.GH_AW_AGENT_OUTPUT, JSON.stringify({ items: [{ type: 'apply_release_plan', proposal: JSON.stringify(proposal) }] }));
@@ -655,14 +655,14 @@ test('sweep admission binds its receipt, rotates only on success, and keeps unre
     return apply('apply_release_plan', f.github, context('schedule', {}));
   };
   await assert.rejects(run(first), { code: 'ENOENT' });
-  await assert.rejects(run(first.slice(1), {}), /omits open issues: #1/);
-  await assert.rejects(run([...first, 9], {}), /outside the selected cohort/);
+  await assert.rejects(run(first.slice(1), {}), /omits open issues: #7/);
+  await assert.rejects(run([...first, 8], {}), /outside the selected cohort/);
   await assert.rejects(run(first, { cohort: first.toReversed() }), /sweep evidence does not match/);
   await assert.rejects(run(first, { snapshot: '2026-12-11T00:00:01Z' }), /sweep evidence does not match/);
   assert.deepEqual(f.writes, []);
   process.env.WAZA_PLANNING_WRITES = 'false';
   assert.match(await run(first, {}), /Cutover disabled/);
-  assert.match(await run(first.slice(1), { deferred: [1] }, { closures: [{ number: 1, evidence: 'Fixed.' }] }), /and 0 closure candidates/);
+  assert.match(await run(first.filter(n => n !== 1), { deferred: [1] }, { closures: [{ number: 1, evidence: 'Fixed.' }] }), /and 0 closure candidates/);
   assert.deepEqual(f.writes, []);
   process.env.WAZA_PLANNING_WRITES = 'true';
   const update = f.github.rest.issues.update;
@@ -672,26 +672,64 @@ test('sweep admission binds its receipt, rotates only on success, and keeps unre
   };
   await assert.rejects(run(first, {}), /Release tracker write failed/);
   assert(!f.issues.some(i => i.body?.includes('waza-planner-cursor')));
+  assert.equal(gating.milestone?.number, milestone.number, 'gating intake schedules an issue outside the cohort');
+  assert(!gating.labels.some(l => l.name === 'agent:ready'), 'without granting it readiness');
   f.github.rest.issues.update = update;
-  await run(first.slice(0, 7), {}, { closures: [{ number: 8, evidence: 'Duplicate of #2.' }] });
-  assert.equal(gating.milestone?.number, milestone.number);
-  assert(!gating.labels.some(l => l.name === 'agent:ready'));
-  assert(!tracker.labels.some(l => l.name === 'release:ready'));
-  const plan = f.issues.find(i => i.body?.includes('waza-planner-cursor'));
+  // The failed batch scheduled gating #10 into the release, so it now leads the cohort as an unverified member.
+  const second = [7, 9, 10, 1, 2, 3, 4, 5];
+  await run(second.slice(0, 7), { cohort: second }, { closures: [{ number: 5, evidence: 'Duplicate of #2.' }] });
+  assert(gating.labels.some(l => l.name === 'agent:ready'), 'a reviewed gating member is enforced ready');
+    const plan = f.issues.find(i => i.body?.includes('waza-planner-cursor'));
   assert.match(plan.body, /Sweep: 8 reviewed; 2 not reviewed\./);
-  assert.match(plan.body, /waza-planner-cursor:v1 8 10 -->/);
-  await assert.rejects(run(first, {}), /sweep evidence does not match/);
-  const rotated = [9, 10, 1, 2, 3, 4, 5, 6];
-  await run(rotated, { tracker: plan.number, cursor: 8, cohort: rotated });
-  assert.match(plan.body, /waza-planner-cursor:v1 6 10 -->/);
-  assert.match(plan.body, /- #8: Duplicate of #2\./, 'an unselected closure candidate stays listed');
-  assert(tracker.labels.some(l => l.name === 'release:ready'), 'verification of unchanged #7 survives rotation');
+  assert.match(plan.body, /waza-planner-cursor:v1 5 10 -->/);
+  await assert.rejects(run(second, { cohort: second }), /sweep evidence does not match/);
+  const rotated = [6, 7, 8, 9, 10, 1, 2, 3];
+  await run(rotated, { tracker: plan.number, cursor: 5, cohort: rotated });
+  assert.match(plan.body, /waza-planner-cursor:v1 3 10 -->/);
+  assert.match(plan.body, /- #5: Duplicate of #2\./, 'an unselected closure candidate stays listed');
+  assert(tracker.labels.some(l => l.name === 'release:ready'), 'the release is ready once every member is reviewed');
   carried.labels = carried.labels.filter(l => l.name !== 'type:bug');
   fs.writeFileSync(vars.GH_AW_AGENT_OUTPUT, JSON.stringify({ items: [{ type: 'apply_release_plan', proposal: JSON.stringify(fullPlan([], { keep: [9] })) }] }));
   await apply('apply_release_plan', f.github, context('workflow_dispatch', { inputs: { issue_number: 9 } }));
   assert(!tracker.labels.some(l => l.name === 'release:ready'), 'an unselected member with stale agent:ready cannot keep readiness');
 });
 
+test('unverified open-release members lead the cohort, so a nine-member release is ready in two sweeps', async t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'planner-priority-'));
+  const vars = { RUNNER_TEMP: dir, WAZA_PLANNING_WRITES: 'true', GH_AW_SAFE_OUTPUTS_STAGED: 'false',
+    GH_AW_AGENT_OUTPUT: path.join(dir, 'proposal.json') };
+  const prior = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
+  Object.assign(process.env, vars);
+  t.after(() => {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const milestone = { number: 1, title: 'v0.43.0', state: 'open' };
+  const members = Array.from({ length: 9 }, (_, i) => issue(21 + i, [...readyTags, 'release:v0.43.0', 'agent:ready'],
+    { milestone, updated_at: '2026-12-01T00:00:00Z' }));
+  const tracker = issue(40, ['agent:tracking', 'release:v0.43.0'], { title: 'Release v0.43.0', milestone,
+    body: 'Scope.\n\n<!-- waza-release-scope:21,22,23,24,25,26,27,28,29 -->' });
+  const f = fake({ issues: [...Array.from({ length: 20 }, (_, i) => issue(i + 1)), ...members, tracker],
+    repoLabels: [{ name: 'release:v0.43.0', color: 'abcdef' }, ...plannerLabels()], milestones: [milestone] });
+  const sweep = async () => {
+    const proposal = fullPlan([], {});
+    const receipt = sweepSelection(f.issues.filter(i => i.state === 'open'), proposal.snapshot);
+    proposal.keep = receipt.cohort;
+    fs.writeFileSync(path.join(dir, 'waza-planner-sweep.json'), JSON.stringify(receipt));
+    fs.writeFileSync(vars.GH_AW_AGENT_OUTPUT, JSON.stringify({ items: [{ type: 'apply_release_plan', proposal: JSON.stringify(proposal) }] }));
+    await apply('apply_release_plan', f.github, context('schedule', {}));
+    return receipt.cohort;
+  };
+  assert.deepEqual(await sweep(), [21, 22, 23, 24, 25, 26, 1, 2], 'two rotation slots still advance the backlog');
+  assert(!tracker.labels.some(l => l.name === 'release:ready'));
+  assert.deepEqual(await sweep(), [27, 28, 29, 3, 4, 5, 6, 7], 'verified members do not repeat');
+  assert(tracker.labels.some(l => l.name === 'release:ready'), 'the nine-member release is ready after the second sweep');
+});
 test('sweep rotation wraps at its cycle ceiling despite sustained intake', () => {
   const snapshot = '2026-12-11T00:00:00Z';
   const plan = n => issue(99, ['agent:tracking'], { title: 'Release plan (maintained by release planner)', body: `Plan.\n\n<!-- waza-planner-cursor:v1 ${n} -->` });
