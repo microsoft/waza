@@ -42,9 +42,12 @@ and writes are independent of cancellation. Journal failures never change the ex
 failed, unknown or stalled write stops recording and is logged. After
 execution the owner waits up to 2s for queued events, then drops any remainder
 and waits a further bound for an abandoned write before reporting the journal
-incomplete. Lineage derives from the events recorded before the
-failure, so a still-running attempt whose journal failed can later appear
-`orphaned`; confirm the owner is gone before retrying.
+incomplete. A heartbeat that exceeds its write bound can leave later
+cancellation and finish events unrecorded even when the owner publishes its
+terminal outcome. Lineage uses the journal events it can verify and the ledger;
+it cannot report a forced stop from journal evidence that was never recorded.
+A still-running attempt whose journal failed can later appear `orphaned`;
+confirm the owner is gone before retrying.
 
 ## Derived state
 
