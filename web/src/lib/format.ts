@@ -54,7 +54,7 @@ export function costSourceTooltip(source?: string): string {
     case "sdk":
       return "Reported by Copilot SDK";
     case "table":
-      return "Calculated from model rate table (as of 2025-01-01)";
+      return "Calculated from model rate table (as of 2026-12-18)";
     case "estimate":
       return "Rough flat-rate estimate ($0.00025/token) — model pricing unavailable";
     case "mixed":
