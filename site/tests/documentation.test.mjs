@@ -848,7 +848,7 @@ test('concepts distinguish repeated trials from discarded retry outputs', () => 
 });
 
 test('release articles are linked from Releases and retain their existing screenshot assets', () => {
-  for (const slug of ['v0-42-8', 'v0-42-7', 'v0-42-6', 'v0-42-5', 'v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
+  for (const slug of ['v0-42-9', 'v0-42-8', 'v0-42-7', 'v0-42-6', 'v0-42-5', 'v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
     const article = read(`site/src/content/docs/releases/${slug}.mdx`);
     if (slug !== 'v0-42-4') {
       assert.ok(read('site/astro.config.mjs').includes(`slug: 'releases/${slug}'`));
@@ -925,6 +925,25 @@ test('v0.42.7 release metadata ships the missing azd extension and keeps the dow
   assert.match(reference, /v0\.42\.7: publish the azd extension for v0\.42\.6/);
   assert.match(read('site/astro.config.mjs'), /Waza v0\.42\.7.*releases\/v0-42-7/);
   assert.equal(publishedReleaseVersion(changelog, reference), '0.42.5');
+});
+
+test('v0.42.9 release metadata describes the publication fixes without advertising unverified downloads', () => {
+  const changelog = read('CHANGELOG.md');
+  const sections = changelog.replace(/\r\n/g, '\n').split(/^## \[0\.42\.9\] - 2026-12-19$/m);
+  assert.equal(sections.length, 2, 'CHANGELOG must contain one dated 0.42.9 heading');
+  const entry = sections[1].split('\n## [')[0];
+  const article = read('site/src/content/docs/releases/v0-42-9.mdx');
+  for (const text of [entry, article]) {
+    assert.match(text, /`99cf71b00a2296a52635ac71668aa9bb5740e9e8`/);
+    assert.match(text, /`7fe0eb5cc642578a628230ecc0fefa7646ef16e7`/);
+    assert.match(text, /issues\/1452\b/);
+    for (const pr of ['1453', '1454', '1455']) {
+      assert.match(text, new RegExp(`pull/${pr}\\b`));
+    }
+  }
+  assert.doesNotMatch(article, /\b(?:candidate|pending)\b/i);
+  assert.match(article, /\[Releases & downloads\]\(\.\.\/\.\.\/reference\/releases\/\)/);
+  assert.doesNotMatch(article, /releases\/download\//);
 });
 
 test('v0.42.8 release metadata describes the extension fix and credits the workspace-root contribution', () => {

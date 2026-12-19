@@ -1,0 +1,37 @@
+---
+title: "Waza v0.42.9: release publication and CLI reporting fixes"
+description: Release notes for the v0.42.9 patch release.
+---
+
+**Patch release, December 19, 2026.** This release fixes documentation
+deployment and release-feedback collection when artifacts were published but
+the overall Release workflow did not succeed. See
+[Releases & downloads](../../reference/releases/) for verified download links.
+Release tracking is [#1452](https://github.com/microsoft/waza/issues/1452).
+
+## Documentation deployment and release feedback
+
+Pages deployment and merged-PR feedback now use verified publication evidence
+instead of relying only on the overall Release conclusion. This addresses the
+missing release pages reported for v0.42.6 through v0.42.8
+([#1444](https://github.com/microsoft/waza/issues/1444),
+[#1453](https://github.com/microsoft/waza/pull/1453),
+[#1454](https://github.com/microsoft/waza/pull/1454),
+[#1455](https://github.com/microsoft/waza/pull/1455)).
+
+## CLI and container runner fixes
+
+- `waza run` progress shows the saved outcome of cached tasks instead of just
+  marking them cached ([#1484](https://github.com/microsoft/waza/pull/1484)).
+- `waza run --help` renders the `--snapshot` flag correctly
+  ([#1492](https://github.com/microsoft/waza/pull/1492)).
+- `waza telemetry status` lists caller-set opt-outs without treating Waza's
+  internal defaults as user choices ([#1483](https://github.com/microsoft/waza/pull/1483)).
+- The container runner can collect final usage metrics after a timeout
+  ([#1490](https://github.com/microsoft/waza/pull/1490)).
+
+## Source boundary
+
+This release covers changes after the v0.42.8 tag commit
+`99cf71b00a2296a52635ac71668aa9bb5740e9e8` through pre-metadata `main`
+`7fe0eb5cc642578a628230ecc0fefa7646ef16e7`, plus this release-metadata commit.

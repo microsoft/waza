@@ -7,13 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.9] - 2026-12-19
+
+**Waza v0.42.9 patch release.** This entry covers changes merged to `main`
+after the v0.42.8 tag (`99cf71b00a2296a52635ac71668aa9bb5740e9e8`)
+through `7fe0eb5cc642578a628230ecc0fefa7646ef16e7`, plus this release-metadata
+commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/1452).
+
 ### Fixed
+
+- `waza run` progress shows the saved pass/fail outcome of cached tasks;
+  `waza run --help` renders the `--snapshot` flag correctly
+  ([#1484](https://github.com/microsoft/waza/pull/1484), [#1492](https://github.com/microsoft/waza/pull/1492)).
+- `waza telemetry status` reports only caller-set telemetry opt-outs, not
+  defaults Waza applies internally ([#1483](https://github.com/microsoft/waza/pull/1483)).
+- The container runner can collect final usage metrics after a runner timeout
+  ([#1490](https://github.com/microsoft/waza/pull/1490)).
+- The docs site and release-feedback workflows recognize verified publication
+  even if the overall Release run fails after publication
+  ([#1453](https://github.com/microsoft/waza/pull/1453), [#1454](https://github.com/microsoft/waza/pull/1454),
+  [#1455](https://github.com/microsoft/waza/pull/1455)).
 - Go Fan now specifies plain guarded REST commands and in-command response
   projection, avoiding shell loops and pipelines that stopped dependency reviews.
 - Go Fan now allows 40 model invocations instead of 20, since the router's
   model selection also counts against the cap and a complete review needed
   more than 20. It also resolves the latest tag in one read and emits its
   terminal safe output before the budget runs out.
+- Focused release-planner runs inspect the requested scope and refresh
+  relevant cross-release decisions; scheduled sweeps rotate bounded work and
+  prioritize unverified members of open releases
+  ([#1505](https://github.com/microsoft/waza/pull/1505), [#1507](https://github.com/microsoft/waza/pull/1507),
+  [#1508](https://github.com/microsoft/waza/pull/1508), [#1515](https://github.com/microsoft/waza/pull/1515)).
+- CI cancels superseded runs without continuing through unconditional gates,
+  and stale read-root package fingerprints now warn rather than fail
+  ([#1442](https://github.com/microsoft/waza/pull/1442), [#1522](https://github.com/microsoft/waza/pull/1522)).
+
+### Changed
+
+- Repository automation retires obsolete Squad workflows and the unreachable
+  merge-group review path, and moves the living standup report to GitHub
+  Agentic Workflows
+  ([#1446](https://github.com/microsoft/waza/pull/1446), [#1459](https://github.com/microsoft/waza/pull/1459),
+  [#1460](https://github.com/microsoft/waza/pull/1460), [#1461](https://github.com/microsoft/waza/pull/1461),
+  [#1465](https://github.com/microsoft/waza/pull/1465)).
 
 ## [0.42.8] - 2026-12-18
 
@@ -1903,7 +1939,8 @@ pip install waza
 - YAML escaping for regex patterns with backslashes
 - Progress bar now shows 100% on completion
 
-[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.8...HEAD
+[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.9...HEAD
+[0.42.9]: https://github.com/microsoft/waza/compare/v0.42.8...v0.42.9
 [0.42.8]: https://github.com/microsoft/waza/compare/v0.42.7...v0.42.8
 [0.42.7]: https://github.com/microsoft/waza/compare/v0.42.6...v0.42.7
 [0.42.6]: https://github.com/microsoft/waza/compare/v0.42.5...v0.42.6
