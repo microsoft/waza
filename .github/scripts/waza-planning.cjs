@@ -49,13 +49,19 @@ function sweepSelection(open, snapshot) {
   if (trackers.length > 1) throw new Error(`Duplicate tracker: ${PLAN_TITLE}`);
   const tracker = trackers[0];
   const markers = (tracker?.body ?? '').split(/\r?\n/).filter(line => line.startsWith(SWEEP_CURSOR));
-  const cursor = markers.length ? Number(/^<!-- waza-planner-cursor:v1 (\d+) -->$/.exec(markers[0])?.[1]) : 0;
-  if (markers.length > 1 || !Number.isSafeInteger(cursor) || cursor < 0) throw new Error('Invalid planner sweep cursor.');
-  const candidates = open.filter(issue => editable(issue) && !(Date.parse(issue.created_at) > Date.parse(snapshot)))
-    .sort((a, b) => a.number - b.number);
-  const cohort = [...candidates.filter(i => i.number > cursor), ...candidates.filter(i => i.number <= cursor)]
-    .slice(0, SWEEP_LIMIT).map(i => i.number);
-  return { snapshot, tracker: tracker?.number ?? null, cursor, cohort };
+  const match = markers.length ? /^<!-- waza-planner-cursor:v1 (\d+)(?: (\d+))? -->$/.exec(markers[0]) : null;
+  const candidates = [...new Map(open.filter(issue => editable(issue) && !(Date.parse(issue.created_at) > Date.parse(snapshot)))
+    .map(issue => [issue.number, issue])).values()].sort((a, b) => a.number - b.number);
+  const top = Math.max(0, ...candidates.map(i => i.number));
+  const cursor = markers.length ? Number(match?.[1]) : 0;
+  // A cycle ends at the highest issue present when it began, so new intake cannot starve wrapped issues.
+  const ceiling = match?.[2] === undefined ? top : Number(match[2]);
+  if (markers.length > 1 || ![cursor, ceiling].every(Number.isSafeInteger) || cursor < 0 || cursor > ceiling) throw new Error('Invalid planner sweep cursor.');
+  const current = candidates.filter(i => i.number > cursor && i.number <= ceiling);
+  const cohort = [...current, ...candidates.filter(i => !current.includes(i))].slice(0, SWEEP_LIMIT).map(i => i.number);
+  const next = cohort.length > current.length ? `${cohort.at(-1)} ${top}` :
+    current.length > cohort.length ? `${cohort.at(-1)} ${ceiling}` : `0 ${top}`;
+  return { snapshot, tracker: tracker?.number ?? null, cursor, ceiling, cohort, next };
 }
 
 function scope(context) {
@@ -520,7 +526,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   }
   const sweep = focus ? null : sweepSelection(open.filter(i => !i.pull_request), plan.snapshot);
   if (receipt && (receipt.snapshot !== sweep?.snapshot || receipt.tracker !== sweep.tracker ||
-      receipt.cursor !== sweep.cursor || JSON.stringify(receipt.cohort) !== JSON.stringify(sweep.cohort))) {
+      receipt.cursor !== sweep.cursor || receipt.ceiling !== sweep.ceiling || JSON.stringify(receipt.cohort) !== JSON.stringify(sweep.cohort))) {
     throw new Error('Planner sweep evidence does not match the live cohort or proposal snapshot.');
   }
   const cohort = new Set(sweep?.cohort ?? [focus]);
@@ -878,9 +884,8 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   const closureLines = plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.';
   const gatingSummary = gatingSection(refreshed.filter(issue => gating.has(issue.number)).map(issue => issue.number));
   if (!focus) {
-    const nextCursor = sweep.cohort.at(-1) ?? sweep.cursor;
     const unreviewed = byIssue.size - cohort.size;
-    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${gatingSummary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}\n\nSweep: ${cohort.size} reviewed; ${unreviewed} not reviewed.\n\n${SWEEP_CURSOR}${nextCursor} -->`,
+    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${gatingSummary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}\n\nSweep: ${cohort.size} reviewed; ${unreviewed} not reviewed.\n\n${SWEEP_CURSOR}${sweep.next} -->`,
       ['agent:tracking'], undefined);
   } else if (oldPlan) {
     // A focused pass leaves the overall plan alone except for its held section, which must not keep stale entries.
@@ -1109,4 +1114,4 @@ async function apply(type, github, context) {
 
 const TRIAGE_LABELS = Object.freeze({ types: Object.freeze([...TYPES]), areas: Object.freeze([...AREAS]), flags: Object.freeze([...FLAGS]) });
 
-module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, triage, TRIAGE_LABELS, writeDigest };
+module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, sweepSelection, triage, TRIAGE_LABELS, writeDigest };

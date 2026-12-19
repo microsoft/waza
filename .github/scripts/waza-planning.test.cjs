@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { apply, decide, decisionPreflight, gatingWorkflowIds, planRelease, triage, TRIAGE_LABELS } = require('./waza-planning.cjs');
+const { apply, decide, decisionPreflight, gatingWorkflowIds, planRelease, sweepSelection, triage, TRIAGE_LABELS } = require('./waza-planning.cjs');
 
 // The hash a read-only preflight binds; a state the preflight rejects gets a hash that can never match.
 const snapshotOf = async (github, run) => (await decisionPreflight(github, run).catch(() => ({ hash: '0'.repeat(64) }))).hash;
@@ -650,7 +650,7 @@ test('sweep admission binds its receipt, rotates only on success, and keeps unre
     const proposal = fullPlan([], { keep, ...extra });
     fs.writeFileSync(vars.GH_AW_AGENT_OUTPUT, JSON.stringify({ items: [{ type: 'apply_release_plan', proposal: JSON.stringify(proposal) }] }));
     if (receipt) fs.writeFileSync(path.join(dir, 'waza-planner-sweep.json'), JSON.stringify({ snapshot: proposal.snapshot,
-      tracker: null, cursor: 0, cohort: first, ...receipt }));
+      tracker: null, cursor: 0, ceiling: 10, cohort: first, ...receipt }));
     return apply('apply_release_plan', f.github, context('schedule', {}));
   };
   await assert.rejects(run(first), { code: 'ENOENT' });
@@ -677,12 +677,27 @@ test('sweep admission binds its receipt, rotates only on success, and keeps unre
   assert(!tracker.labels.some(l => l.name === 'release:ready'));
   const plan = f.issues.find(i => i.body?.includes('waza-planner-cursor'));
   assert.match(plan.body, /Sweep: 8 reviewed; 2 not reviewed\./);
-  assert.match(plan.body, /waza-planner-cursor:v1 8 -->/);
+  assert.match(plan.body, /waza-planner-cursor:v1 8 10 -->/);
   await assert.rejects(run(first, {}), /sweep evidence does not match/);
   const rotated = [9, 10, 1, 2, 3, 4, 5, 6];
   await run(rotated, { tracker: plan.number, cursor: 8, cohort: rotated });
-  assert.match(plan.body, /waza-planner-cursor:v1 6 -->/);
+  assert.match(plan.body, /waza-planner-cursor:v1 6 10 -->/);
   assert(tracker.labels.some(l => l.name === 'release:ready'), 'fully reviewed release is admitted after rotation');
+});
+
+test('sweep rotation wraps at its cycle ceiling despite sustained intake', () => {
+  const snapshot = '2026-12-11T00:00:00Z';
+  const plan = n => issue(99, ['agent:tracking'], { title: 'Release plan (maintained by release planner)', body: `Plan.\n\n<!-- waza-planner-cursor:v1 ${n} -->` });
+  const open = Array.from({ length: 18 }, (_, i) => issue(i + 1));
+  const wrap = sweepSelection([...open, plan('8 10')], snapshot);
+  assert.deepEqual(wrap.cohort, [9, 10, 1, 2, 3, 4, 5, 6], 'issues above the ceiling wait for the next cycle');
+  assert.equal(wrap.next, '6 18');
+  assert.deepEqual(sweepSelection([...open, plan('6 18')], snapshot).cohort, [7, 8, 9, 10, 11, 12, 13, 14]);
+  assert.equal(sweepSelection([...open, plan('10 18')], snapshot).next, '0 18', 'an exactly covered cycle restarts');
+  assert.equal(sweepSelection(open.slice(0, 8), snapshot).next, '0 8', 'a first sweep covering every issue restarts');
+  assert.throws(() => sweepSelection([...open, plan('x')], snapshot), /Invalid planner sweep cursor/);
+  assert.throws(() => sweepSelection([...open, plan('10 9')], snapshot), /Invalid planner sweep cursor/);
+  assert.deepEqual(sweepSelection([issue(1), ...open], snapshot).cohort, [1, 2, 3, 4, 5, 6, 7, 8], 'repeated pages do not consume slots');
 });
 
 test('fixed but unpublished issues are never closure candidates', async () => {

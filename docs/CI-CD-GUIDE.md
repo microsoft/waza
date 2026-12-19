@@ -853,7 +853,8 @@ threat-gated jobs validate proposals before writing.
 Before the planner agent starts, a deterministic step pages repository lists
 into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
 of every open issue and review at most eight implementation issues in issue-number
-order, wrapping at the end. Detailed sweep evidence is limited to 8,000 bytes per
+order. Each rotation cycle ends at the highest issue open when it began, then
+wraps, so new intake cannot starve older issues. Detailed sweep evidence is limited to 8,000 bytes per
 selected issue. The plan tracker records the cursor only after writes complete;
 preview-only and failed batches do not advance it. The apply job compares a
 same-attempt receipt against the live selection and requires exact cohort coverage.
