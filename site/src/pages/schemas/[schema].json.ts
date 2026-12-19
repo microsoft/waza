@@ -36,6 +36,7 @@ import productionIntegrationAssurance from '../../../../schemas/production-integ
 import usageTelemetry from '../../../../schemas/usage-telemetry-1.0.schema.json';
 import usageModelTelemetry from '../../../../schemas/usage-model-telemetry-1.1.schema.json';
 import usageErrorTelemetry from '../../../../schemas/usage-error-telemetry-1.2.schema.json';
+import usageErrorTelemetry13 from '../../../../schemas/usage-error-telemetry-1.3.schema.json';
 
 export function getStaticPaths() {
   return [
@@ -76,6 +77,7 @@ export function getStaticPaths() {
     { params: { schema: 'usage-telemetry-1.0.schema' }, props: { schema: usageTelemetry } },
     { params: { schema: 'usage-model-telemetry-1.1.schema' }, props: { schema: usageModelTelemetry } },
     { params: { schema: 'usage-error-telemetry-1.2.schema' }, props: { schema: usageErrorTelemetry } },
+    { params: { schema: 'usage-error-telemetry-1.3.schema' }, props: { schema: usageErrorTelemetry13 } },
   ];
 }
 

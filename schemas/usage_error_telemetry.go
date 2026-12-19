@@ -16,8 +16,9 @@ import (
 const (
 	// UsageErrorTelemetryMaxBytes is the exact JSON-encoded body budget for
 	// one prequeue or collector occurrence.
-	UsageErrorTelemetryMaxBytes = 4096
-	usageErrorTelemetrySchemaID = "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.2.schema.json"
+	UsageErrorTelemetryMaxBytes   = 4096
+	usageErrorTelemetrySchemaID   = "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.2.schema.json"
+	usageErrorTelemetry13SchemaID = "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.3.schema.json"
 )
 
 var (
@@ -48,23 +49,42 @@ var usageErrorTelemetryFields = map[string]struct{}{
 }
 
 var compiledUsageErrorTelemetrySchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
-	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(UsageErrorTelemetrySchemaJSON))
+	return compileOfflineSchema(usageErrorTelemetrySchemaID, UsageErrorTelemetrySchemaJSON)
+})
+
+var compiledUsageErrorTelemetry13Schema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileOfflineSchema(usageErrorTelemetry13SchemaID, UsageErrorTelemetry13SchemaJSON)
+})
+
+func compileOfflineSchema(id, raw string) (*jsonschema.Schema, error) {
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
 	compiler := jsonschema.NewCompiler()
 	compiler.UseLoader(schemaloader.Offline{})
-	if err := compiler.AddResource(usageErrorTelemetrySchemaID, doc); err != nil {
+	if err := compiler.AddResource(id, doc); err != nil {
 		return nil, err
 	}
-	return compiler.Compile(usageErrorTelemetrySchemaID)
-})
+	return compiler.Compile(id)
+}
 
 // ValidateUsageErrorTelemetryEvent validates one exact schema-1.2 usage event
 // body before lossy object decoding. Schema 1.2 is the 1.0 command_completed or
 // execution_completed event carrying a typed error classification; 1.0 and 1.1
 // events remain validated by usagetelemetry.ValidateEvent.
 func ValidateUsageErrorTelemetryEvent(body []byte) error {
+	return validateUsageErrorEvent(body, compiledUsageErrorTelemetrySchema, "1.2")
+}
+
+// ValidateUsageErrorTelemetry13Event validates one exact schema-1.3 usage
+// event body (taxonomy 1.1 waza run input coordinates) with the same
+// pre-decoding checks as schema 1.2.
+func ValidateUsageErrorTelemetry13Event(body []byte) error {
+	return validateUsageErrorEvent(body, compiledUsageErrorTelemetry13Schema, "1.3")
+}
+
+func validateUsageErrorEvent(body []byte, compile func() (*jsonschema.Schema, error), version string) error {
 	if len(body) > UsageErrorTelemetryMaxBytes {
 		return fmt.Errorf("usage error event exceeds %d bytes", UsageErrorTelemetryMaxBytes)
 	}
@@ -80,12 +100,12 @@ func ValidateUsageErrorTelemetryEvent(body []byte) error {
 	if err != nil {
 		return errors.New("usage error event is not valid JSON")
 	}
-	compiled, err := compiledUsageErrorTelemetrySchema()
+	compiled, err := compile()
 	if err != nil {
 		return err
 	}
 	if err := compiled.Validate(doc); err != nil {
-		return errors.New("usage error event does not satisfy schema 1.2")
+		return fmt.Errorf("usage error event does not satisfy schema %s", version)
 	}
 	return nil
 }
