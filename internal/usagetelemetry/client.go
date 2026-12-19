@@ -68,12 +68,13 @@ type client struct {
 	version    string
 	httpClient *http.Client
 
-	mu        sync.Mutex
-	installID string
-	idReady   bool
-	queue     [][]byte
-	features  map[string]bool
-	stopping  bool
+	mu           sync.Mutex
+	installID    string
+	idReady      bool
+	permissionAt time.Time
+	queue        [][]byte
+	features     map[string]bool
+	stopping     bool
 
 	// modelMu guards model presence state only and is never held during I/O,
 	// so SDK callbacks never wait on installation-ID initialization.
@@ -115,7 +116,7 @@ func Start(p Policy, wazaVersion string) {
 	redirectless := *httpClient
 	redirectless.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	ctx, cancel := context.WithCancel(context.Background())
-	active = &client{policy: p, version: normalizeVersion(wazaVersion), httpClient: &redirectless,
+	active = &client{policy: p, version: normalizeVersion(wazaVersion), httpClient: &redirectless, permissionAt: time.Now(),
 		features: map[string]bool{}, stop: make(chan struct{}), done: make(chan struct{}), cancel: cancel,
 		models: map[modelKey]bool{}, modelsPending: map[modelKey]bool{},
 		modelReq: make(chan modelObservation, maxQueuedEvents), modelDone: make(chan struct{})}
@@ -253,13 +254,16 @@ func (c *client) ensureInstallID(observedAt time.Time) bool {
 	}
 	if c.idReady {
 		// An ID created after a reset must not carry an earlier observation.
+		if c.permissionAt.Before(observedAt) {
+			observedAt = c.permissionAt
+		}
 		return !revokedSince(c.policy.settingsPath, observedAt)
 	}
 	id, err := loadInstallID(c.policy.settingsPath, observedAt)
 	if err != nil {
 		return false
 	}
-	c.installID, c.idReady = id, true
+	c.installID, c.idReady, c.permissionAt = id, true, observedAt
 	return true
 }
 
@@ -277,13 +281,25 @@ func loadInstallID(path string, observedAt time.Time) (string, error) {
 		if s.Collection == CollectionDisabled {
 			return errors.New("telemetry disabled")
 		}
-		if revokedSince(path, observedAt) {
+		revokedAt, err := readRevocation(path)
+		if err != nil {
+			return err
+		}
+		if !revokedAt.IsZero() && !revokedAt.Before(observedAt) {
 			return errors.New("telemetry revoked after observation")
 		}
 		if s.InstallationID == "" {
 			s.InstallationID = uuid.NewString()
 			if err := SaveSettings(path, s); err != nil {
 				return err
+			}
+		} else {
+			revoked, err := installationIDRevoked(path, s.InstallationID)
+			if err != nil {
+				return err
+			}
+			if revoked {
+				return errors.New("persisted telemetry installation ID was revoked")
 			}
 		}
 		id = s.InstallationID
@@ -292,14 +308,18 @@ func loadInstallID(path string, observedAt time.Time) (string, error) {
 	return id, err
 }
 
-// stillPermitted re-reads persistent settings before delivery, so a disable or
-// reset-id from another process drops events queued by this one.
 func (c *client) stillPermitted() bool {
 	s, err := LoadSettings(c.policy.settingsPath)
-	if err != nil || s.Collection == CollectionDisabled {
+	if err != nil || s.Collection == CollectionDisabled || (!c.policy.CI && s.InstallationID != c.installID) {
 		return false
 	}
-	return c.policy.CI || s.InstallationID == c.installID
+	// Reset and disable publish revocation before replacing settings. On
+	// Windows an open settings file may prevent replacement.
+	if revokedSince(c.policy.settingsPath, c.permissionAt) {
+		return false
+	}
+	revoked, err := installationIDRevoked(c.policy.settingsPath, s.InstallationID)
+	return err == nil && !revoked
 }
 
 // Shutdown delivers queued events best-effort within timeout, then cancels
@@ -380,9 +400,6 @@ func (c *client) flush(ctx context.Context) bool {
 // every request; it returns false when permission was withdrawn.
 func (c *client) deliver(ctx context.Context, body []byte) bool {
 	for attempt := 0; attempt < maxAttempts && ctx.Err() == nil; attempt++ {
-		if !c.stillPermitted() {
-			return false
-		}
 		requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 		req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, c.policy.endpoint.String(), bytes.NewReader(body))
 		if err != nil {
@@ -390,6 +407,10 @@ func (c *client) deliver(ctx context.Context, body []byte) bool {
 			return true
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if !c.stillPermitted() {
+			cancel()
+			return false
+		}
 		resp, err := c.httpClient.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()

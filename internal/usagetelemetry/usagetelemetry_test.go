@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -524,39 +525,174 @@ func TestSettingsLockIsNeverBypassed(t *testing.T) {
 	assert.NoFileExists(t, path+".lock")
 }
 
+type telemetryTransport func(*http.Request) (*http.Response, error)
+
+func (f telemetryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 func TestPermissionIsRecheckedBeforeEveryRequest(t *testing.T) {
-	for name, change := range map[string]func(string) error{
-		"disable":  func(path string) error { return SaveSettings(path, Settings{Collection: CollectionDisabled}) },
-		"reset-id": ResetID,
+	for name, change := range map[string]func(*testing.T, string){
+		"disable": func(t *testing.T, path string) {
+			require.NoError(t, SaveSettings(path, Settings{Collection: CollectionDisabled}))
+		},
+		"reset-id": func(t *testing.T, path string) {
+			require.NoError(t, ResetID(path))
+		},
+		"reset-id-blocked-replacement": func(t *testing.T, path string) {
+			if runtime.GOOS != "windows" {
+				t.Skip("requires Windows file sharing semantics")
+			}
+			before, err := LoadSettings(path)
+			require.NoError(t, err)
+			require.NotEmpty(t, before.InstallationID)
+			file, err := os.Open(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, file.Close()) })
+			err = ResetID(path)
+			require.ErrorAs(t, err, new(*os.LinkError), "open settings prevent replacement")
+			require.FileExists(t, revocationPath(path))
+			got, err := LoadSettings(path)
+			require.NoError(t, err)
+			require.Equal(t, before, got, "the old installation ID remains readable")
+			revokedAt, err := readRevocation(path)
+			require.NoError(t, err)
+			require.False(t, revokedAt.IsZero())
+			id, err := loadInstallID(path, revokedAt.Add(time.Nanosecond))
+			require.ErrorContains(t, err, "persisted telemetry installation ID was revoked")
+			require.Empty(t, id, "a new sender cannot reuse the old persisted ID")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := settingsPath(t)
-			var mu sync.Mutex
 			requests := 0
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				mu.Lock()
+			httpClient := &http.Client{Transport: telemetryTransport(func(r *http.Request) (*http.Response, error) {
+				require.NoError(t, r.Body.Close())
 				requests++
-				mu.Unlock()
-				require.NoError(t, change(path), "another process withdraws permission mid-batch")
-				w.WriteHeader(http.StatusServiceUnavailable)
-			}))
-			t.Cleanup(server.Close)
-			t.Cleanup(OverrideActivationForTesting(server.URL, server.Client(), true, false))
-			startClient(t, nil, path)
-			RecordFeature(FeatureHTTPAPI)
-			RecordFeature(FeatureDashboard)
-			c := current()
-			select {
-			case <-c.done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("periodic delivery did not stop after permission withdrawal")
-			}
-			Shutdown(5 * time.Second)
-			mu.Lock()
-			defer mu.Unlock()
+				if requests == 1 {
+					change(t, path)
+				}
+
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			})}
+			c := &client{policy: Policy{endpoint: approvedEndpoint(ApprovedEndpoint), settingsPath: path, distribution: "standalone"},
+				version: "1.2.3", httpClient: httpClient}
+			c.enqueue(map[string]any{"event": "feature_used", "feature": FeatureHTTPAPI})
+			c.enqueue(map[string]any{"event": "feature_used", "feature": FeatureDashboard})
+			require.Len(t, c.queue, 2)
+			assert.False(t, c.flush(t.Context()), "delivery stops on permission withdrawal")
 			assert.Equal(t, 1, requests, "no retry or later event after permission changes")
 		})
 	}
+}
+
+func TestRevokedIDIsNotReusedAfterRestart(t *testing.T) {
+	collector := newFakeCollector(t)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	id := "5f1b3a0e-8f5b-4c39-9a51-2f1f2b9d1c3e"
+	require.NoError(t, SaveSettings(path, Settings{Collection: CollectionEnabled, InstallationID: id}))
+	require.NoError(t, withSettingsLock(path, func() error {
+		if err := markRevoked(path, id); err != nil {
+			return err
+		}
+		return writeRevocationFile(revocationPath(path), "1")
+	}))
+
+	resolve := func() Policy { return Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()}) }
+	p := resolve()
+	assert.False(t, p.Enabled)
+	assert.Equal(t, []string{ReasonRevocationIncomplete}, p.Reasons, "status explains the revoked ID")
+	_, err := loadInstallID(path, time.Now())
+	require.Error(t, err, "the old settings cannot authorize a restarted sender")
+
+	require.NoError(t, Enable(path))
+	require.True(t, resolve().Enabled)
+	startClient(t, nil, path)
+	RecordFeature(FeatureDashboard)
+	Shutdown(5 * time.Second)
+	events := collector.events(t)
+	require.Len(t, events, 1)
+	require.NotEmpty(t, events[0]["installation_id"])
+	assert.NotEqual(t, id, events[0]["installation_id"])
+}
+
+func TestIncompleteRevocationFailsClosedAfterRestart(t *testing.T) {
+	path := settingsPath(t)
+	id := "5f1b3a0e-8f5b-4c39-9a51-2f1f2b9d1c3e"
+	require.NoError(t, SaveSettings(path, Settings{Collection: CollectionEnabled, InstallationID: id}))
+	writeFile(t, filepath.Join(revocationIDPath(path), "blocker"), "x")
+
+	require.Error(t, ResetID(path), "a fingerprint that cannot be written is reported")
+	require.NoError(t, os.RemoveAll(revocationIDPath(path)))
+	// Simulate a blocked settings replacement leaving the revoked ID readable.
+	require.NoError(t, SaveSettings(path, Settings{Collection: CollectionEnabled, InstallationID: id}))
+	_, err := loadInstallID(path, time.Now())
+	require.Error(t, err, "the revoked ID cannot be reused without its fingerprint")
+
+	require.NoError(t, ResetID(path))
+	got, err := loadInstallID(path, afterClockTick(time.Now()))
+	require.NoError(t, err)
+	assert.NotEqual(t, id, got)
+
+	// A retry with no ID left must also clear an unreadable fingerprint.
+	require.NoError(t, os.Remove(revocationIDPath(path)))
+	writeFile(t, filepath.Join(revocationIDPath(path), "blocker"), "x")
+	require.Error(t, ResetID(path))
+	require.NoError(t, os.RemoveAll(revocationIDPath(path)))
+	writeFile(t, revocationIDPath(path), "malformed")
+	require.NoError(t, ResetID(path))
+	_, err = loadInstallID(path, afterClockTick(time.Now()))
+	require.NoError(t, err)
+	_, err = loadInstallID(path, afterClockTick(time.Now()))
+	require.NoError(t, err, "a successful retry recovers telemetry after restart")
+}
+
+func TestDisableWithUnreadableSettingsFailsClosed(t *testing.T) {
+	activate(t, newFakeCollector(t), false)
+	path := settingsPath(t)
+	id := "5f1b3a0e-8f5b-4c39-9a51-2f1f2b9d1c3e"
+	// A directory can be neither read nor replaced, like a locked file.
+	writeFile(t, filepath.Join(path, "blocker"), "x")
+	require.Error(t, Disable(path))
+
+	require.NoError(t, os.RemoveAll(path))
+	require.NoError(t, SaveSettings(path, Settings{Collection: CollectionEnabled, InstallationID: id}))
+	_, err := loadInstallID(path, afterClockTick(time.Now()))
+	require.Error(t, err, "the unread ID cannot be reused after the handle closes")
+	p := Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()})
+	assert.Equal(t, []string{ReasonRevocationIncomplete}, p.Reasons)
+
+	require.NoError(t, Disable(path))
+	require.NoError(t, Enable(path))
+	p = Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()})
+	assert.True(t, p.Enabled, "reasons: %v", p.Reasons)
+}
+
+func TestBlockedNoIDResetFailsClosed(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows file sharing semantics")
+	}
+	activate(t, newFakeCollector(t), false)
+	path := settingsPath(t)
+	require.NoError(t, SaveSettings(path, Settings{Collection: CollectionEnabled}))
+	require.NoError(t, markRevoked(path, ""))
+	file, err := os.Open(revocationPath(path))
+	require.NoError(t, err)
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			assert.NoError(t, file.Close())
+		}
+	})
+	require.ErrorAs(t, ResetID(path), new(*os.LinkError), "an open marker prevents replacement")
+	resolve := func() Policy { return Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()}) }
+	assert.Equal(t, []string{ReasonRevocationIncomplete}, resolve().Reasons)
+
+	require.NoError(t, file.Close())
+	closed = true
+	require.NoError(t, ResetID(path))
+	assert.True(t, resolve().Enabled, "a successful retry recovers telemetry")
 }
 
 func TestResetIDAndInvalidSettings(t *testing.T) {
