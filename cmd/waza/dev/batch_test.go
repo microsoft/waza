@@ -214,7 +214,7 @@ description: "Short"
 	cmd.SetOut(out)
 	cmd.SetErr(new(bytes.Buffer))
 	cmd.SetIn(strings.NewReader(""))
-	cmd.SetArgs([]string{"--all", "--auto", "--max-iterations", "2", "--target", "medium"})
+	cmd.SetArgs([]string{"--all", "--auto", "--max-iterations", "3", "--target", "medium"})
 
 	err := cmd.Execute()
 	require.NoError(t, err)
