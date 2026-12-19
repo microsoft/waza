@@ -439,6 +439,25 @@ test('focused planner retains a release summary for the focused issue current mi
   assert(tracker?.body.includes(summary));
 });
 
+test('focused planner refreshes the target decision without reading unrelated decision history', async () => {
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const recorded = '- [#43 decision](https://github.com/microsoft/waza/issues/43#issuecomment-11): Which path?';
+  const tracker = issue(90, ['type:roadmap', 'agent:tracking', 'release:v0.42.7'], { title: 'Release v0.42.7',
+    milestone, body: `Patch.\n\n### Implementation (0/2 ready)\n- #42\n- #43\n\n### Decisions needed\n${recorded}\n\n<!-- waza-release-scope:42,43 -->` });
+  const f = fake({ issues: [issue(42, ['agent:needs-decision'], { milestone }),
+    issue(43, ['agent:needs-decision'], { milestone }), tracker], repoLabels: plannerLabels(), milestones: [milestone],
+  history: [{ id: 10, issue: 42, user: bot, body: briefBody('Focus choice?'),
+    html_url: 'https://github.com/microsoft/waza/issues/42#issuecomment-10' }] });
+  const list = f.github.rest.issues.listComments;
+  f.github.rest.issues.listComments = input => {
+    assert.equal(input.issue_number, 42, 'unrelated decision comment reads must not block a focused run');
+    return list(input);
+  };
+  await planRelease(f.github, context('workflow_dispatch', { inputs: { issue_number: '42' } }), fullPlan([keep(42)]), true);
+  assert(tracker.body.includes(recorded));
+  assert.match(tracker.body, /- \[#42 decision\]\([^)]+\): Focus choice\?/);
+});
+
 test('focused planner rejects malformed entries even when they would not be applied', async () => {
   const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
   for (const [extra, pattern] of [
@@ -573,7 +592,8 @@ test('planner read path uses only commands the compiled shell allowlist permits'
   assert(!commands.some(command => /^gh\s/.test(command)), 'issue inventory comes from the pre-agent digest');
   assert(!allowed.some(entry => /^(?:mkdir|python3?|rm)\b/.test(entry)), 'scratch and interpreter commands stay denied');
   const steps = lock.slice(lock.indexOf('Build Waza planning digest'), lock.indexOf('Install GitHub Copilot CLI'));
-  assert(steps.includes("writeDigest(github, '/tmp/gh-aw/planning')"), 'digest runs before the agent');
+  assert(steps.includes("writeDigest(github, '/tmp/gh-aw/planning', context.payload.inputs?.issue_number)"),
+    'the dispatch target reaches the digest before the agent');
   for (const needed of ['/tmp/gh-aw/planning/summary.json', '/tmp/gh-aw/planning/issues-NN.jsonl', 'CHANGELOG.md']) {
     assert(commands.some(command => command.includes(needed)), needed);
   }
@@ -643,6 +663,72 @@ test('an open release prerequisite without agent:ready keeps the release not rea
   const tracker = f.issues.find(item => item.title === 'Release v0.42.6');
   assert.match(tracker.body, /Implementation \(2\/3 ready\)/);
   assert(!tracker.labels.some(label => label.name === 'release:ready'));
+});
+
+test('focused digest bounds deep work independently of backlog size and fails closed on an invalid target', async () => {
+  const { buildDigest } = require('./waza-planning.cjs');
+  const now = new Date('2026-12-11T00:00:00Z');
+  const user = { login: 'spboyer' };
+  const open = Array.from({ length: 160 }, (_, i) => issue(i + 1, [], {
+    title: `Issue ${i + 1}`, body: i === 0 ? 'Depends on #2.' : 'Unrelated detail.', comments: 1, user, author_association: 'MEMBER',
+  }));
+  open[2].labels.push({ name: 'agent:tracking' });
+  const commentReads = [];
+  const linkReads = [];
+  const github = {
+    request: async (route, { page, state, issue_number }) => {
+      if (route.endsWith('/issues')) return { data: state === 'open' ? open.slice((page - 1) * 100, page * 100) : [] };
+      if (route.endsWith('/comments')) {
+        assert.equal(issue_number, 1);
+        commentReads.push(page);
+        return { data: page === 1 ? [{ id: 10, body: 'Target comment.', user, author_association: 'MEMBER' }] : [] };
+      }
+      return { data: [] };
+    },
+    graphql: async (query, { focus }) => {
+      assert.match(query, /issue\(number: \$focus\)/);
+      linkReads.push(focus);
+      return { repository: { issue: { number: focus, closedByPullRequestsReferences: { totalCount: 0, nodes: [] } } } };
+    },
+  };
+  const { summary, chunks } = await buildDigest(github, now, '1');
+  assert.equal(summary.focus, 1);
+  assert.equal(summary.open_issues, 160);
+  assert.equal(summary.open_context.length, 20);
+  assert.equal(summary.open_context[0].number, 2);
+  assert.deepEqual(summary.issue_files.flatMap(file => file.issues), [1]);
+  assert.deepEqual(chunks.flat().map(i => [i.number, i.comments[0].text, i.linked_prs]), [[1, 'Target comment.', []]]);
+  assert.deepEqual(commentReads, [1, 2]);
+  assert.deepEqual(linkReads, [1]);
+  for (const input of [' ', '0x1', '-1', null]) await assert.rejects(buildDigest(github, now, input), /Invalid planner issue number/);
+  for (const input of [3, 161]) await assert.rejects(buildDigest(github, now, input), /not an open implementation issue/);
+  assert.deepEqual(commentReads, [1, 2]);
+  assert.deepEqual(linkReads, [1]);
+});
+
+test('focused digest keeps trusted title references to and from the target', async () => {
+  const { buildDigest } = require('./waza-planning.cjs');
+  const user = { login: 'spboyer' };
+  const pulls = [
+    { number: 50, title: 'Implementation for #1', body: null, user, author_association: 'MEMBER', head: { ref: 'impl' } },
+    { number: 51, title: 'Fix #10', body: 'Unrelated #12.', user, author_association: 'MEMBER', head: { ref: 'other' } },
+    { number: 52, title: 'Spoof #1', body: null, user: { login: 'outsider' }, author_association: 'NONE', head: { ref: 'x' } },
+  ];
+  const github = {
+    request: async (route, { page, state }) => {
+      if (route.endsWith('/issues')) {
+        const open = [issue(1, [], { title: 'Follow-up to #2', user, author_association: 'MEMBER' }),
+          ...[2, 3].map(n => issue(n, [], { title: `Issue ${n}`, user, author_association: 'MEMBER' }))];
+        return { data: state === 'open' && page === 1 ? open : [] };
+      }
+      if (route.endsWith('/pulls')) return { data: page === 1 ? pulls : [] };
+      return { data: [] };
+    },
+    graphql: async (query, { focus }) => ({ repository: { issue: { number: focus, closedByPullRequestsReferences: { totalCount: 0, nodes: [] } } } }),
+  };
+  const { summary } = await buildDigest(github, new Date('2026-12-11T00:00:00Z'), '1');
+  assert.deepEqual(summary.pulls.map(pr => [pr.number, pr.title, pr.references]), [[50, 'Implementation for #1', ['#1']]]);
+  assert.deepEqual(summary.open_context.map(i => i.number), [2, 3]);
 });
 
 test('digest pages every list to an empty page and withholds untrusted text', async () => {
