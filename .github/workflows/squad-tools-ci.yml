@@ -67,7 +67,9 @@ jobs:
         id: regression_proof
         env:
           GOTOOLCHAIN: local
-        run: bash .github/scripts/regression_proof_test.sh
+        run: |
+          bash .github/scripts/regression_proof_test.sh
+          bash .github/scripts/regression_proof_node_test.sh
 
       - name: Capture PR completeness receipt
         if: always() && inputs.pr_completeness_plan != ''
