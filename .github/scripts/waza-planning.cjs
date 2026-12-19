@@ -535,6 +535,9 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   if ([...covered, ...plan.briefs.map(item => item.number)].some(n => !cohort.has(n))) {
     throw new Error('Planning batch includes issues outside the selected cohort.');
   }
+  const deferredEvidence = new Set(receipt?.deferred ?? []);
+  plan.issues = plan.issues.map(item => deferredEvidence.has(item.number) ?
+    { number: item.number, release: null, priority: null, readiness: 'keep', verified: false } : item);
   if (droppedVersions?.size) {
     // A discarded assignment must not seed a release or steer the automatic gating destination.
     const currentVersion = byIssue.get(focus).milestone?.title;
@@ -564,6 +567,14 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   // An open review-workflow issue blocks that workflow's next run, so it is scheduled now and never backlogged.
   const gatingIds = gatingWorkflowIds();
   const gating = new Map([...byIssue.values()].map(issue => [issue.number, gatingWorkflow(issue, gatingIds)]).filter(([, id]) => id));
+  if (sweep) {
+    // Closure candidates outside this cohort stay listed, and keep gating intake off, until a later review drops them.
+    const prior = ((oldPlan?.body ?? '').replaceAll('\r\n', '\n').split('\n\n### Closure candidates (human review)\n')[1] ?? '').split('\n\n')[0];
+    plan.closures.push(...prior.split('\n').map(line => /^- #(\d+): (.+)$/.exec(line))
+      .filter(m => m && byIssue.has(Number(m[1])) && !cohort.has(Number(m[1])))
+      .map(m => ({ number: Number(m[1]), evidence: m[2], ...(gating.has(Number(m[1])) ? { gating_disposition: 'carried' } : {}) }))
+      .filter(c => c.gating_disposition || !unreleasedScope(byIssue.get(c.number), releases)));
+  }
   const closing = new Set(plan.closures.map(closure => closure.number));
   // A milestone left open after its release was published is not a scheduling target.
   const published = new Set((await github.paginate(github.rest.repos.listReleases, { ...REPO, per_page: 100 }))
@@ -601,7 +612,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     item.release = earliest;
     proposedRelease.set(item.number, earliest);
     if (!['p0', 'p1'].includes(item.priority ?? priority)) item.priority = 'p1';
-    if (!cohort.has(item.number)) continue;
+    if (!cohort.has(item.number) || deferredEvidence.has(item.number)) continue;
     const recorded = item.size === undefined && (await commentsFor(github, item.number))
       .filter(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN)).at(-1);
     const deferred = item.size?.deferred || recorded?.body?.includes(STACK_DEFERRED);
@@ -851,11 +862,21 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const old = trackerFor(refreshed, `Release ${version}`);
     if (!release && !old) continue;
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
-    const eligible = members.filter(issue => !readinessFailed.has(issue.number) && labels(issue).includes('agent:ready') && !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)));
+    // An unselected member is not re-checked in the issue loop, so its live labels must still satisfy readiness.
+    const labelled = issue => enforced.has(issue.number) || (labels(issue).includes(`release:${version}`) &&
+      labels(issue).some(l => /^priority:p[012]$/.test(l)) && labels(issue).some(l => l.startsWith('type:')) &&
+      labels(issue).some(l => AREAS.includes(l) || l.startsWith('epic:')));
+    const eligible = members.filter(issue => !readinessFailed.has(issue.number) && labels(issue).includes('agent:ready') &&
+      !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)) && labelled(issue));
     // Release lesson L20: an open release prerequisite blocks release:ready until it lands, even when agent:ready.
     const prerequisites = members.filter(releasePrerequisite);
-    const allReviewed = members.every(issue => plan.issues.some(item => item.number === issue.number && item.verified === true));
-    const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->`;
+    // Verification survives rotation only while the member is unchanged since its review.
+    const priorVerified = new Set(/<!-- waza-release-verified:(\S*) -->/.exec(old?.body ?? '')?.[1]?.split(',') ?? []);
+    const verified = members.filter(issue => priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
+      plan.issues.some(item => item.number === issue.number && item.verified === true));
+    const allReviewed = verified.length === members.length;
+    const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->\n` +
+      `<!-- waza-release-verified:${verified.map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
     // A member that left by closing as completed in this milestone is finished work, not a scope change.
     const priorScope = /<!-- waza-release-scope:([\d,]*) -->/.exec(old?.body ?? '')?.[1]?.split(',').filter(Boolean).map(Number);
     let sameScope = Boolean(priorScope) && members.every(issue => priorScope.includes(issue.number));
@@ -1028,6 +1049,11 @@ async function buildDigest(github, now = new Date(), input) {
           text: trustedAuthor(c) ? text.text : null, text_truncated: trustedAuthor(c) && text.truncated, withheld: !trustedAuthor(c) };
       }),
     });
+    if (sweep && Buffer.byteLength(JSON.stringify(issues.at(-1))) > SWEEP_ISSUE_BYTES) {
+      // Trimmed evidence cannot verify a change, so the issue keeps its state and the rotation still advances.
+      Object.assign(issues.at(-1), { comments: [], evidence_deferred: true });
+      sweep.deferred = [...(sweep.deferred ?? []), issue.number];
+    }
     if (sweep && Buffer.byteLength(JSON.stringify(issues.at(-1))) > SWEEP_ISSUE_BYTES) {
       throw new Error(`Detailed sweep evidence exceeds ${SWEEP_ISSUE_BYTES} bytes on #${issue.number}.`);
     }

@@ -854,12 +854,16 @@ Before the planner agent starts, a deterministic step pages repository lists
 into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
 of every open issue and review at most eight implementation issues in issue-number
 order. Each rotation cycle ends at the highest issue open when it began, then
-wraps, so new intake cannot starve older issues. Detailed sweep evidence is limited to 8,000 bytes per
-selected issue. The plan tracker records the cursor only after writes complete;
+wraps, so new intake cannot starve older issues. Selected evidence over 8,000 bytes
+drops its comments, and that issue keeps its state unverified while the rotation
+advances. The plan tracker records the cursor only after writes complete;
 preview-only and failed batches do not advance it. The apply job compares a
 same-attempt receipt against the live selection and requires exact cohort coverage.
 Unreviewed issues are not verified `keep` entries and cannot grant a new
-`release:ready` label. Workflow gating issues still receive automatic scheduling
+`release:ready` label. A release tracker records each verified member with its
+`updated_at`, so verification survives rotation only while that issue is unchanged;
+every member also needs its live readiness labels. Closure candidates outside the
+cohort stay listed. Workflow gating issues still receive automatic scheduling
 outside the cohort, without new readiness. A focused dispatch includes comments, closing PR links, and parsed
 decision markers only for the target, with bounded context for other issues.
 Other issues' recorded decision and held entries are left for the sweep;

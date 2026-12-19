@@ -126,7 +126,8 @@ withhold dependent readiness decisions.
 Before you start, a deterministic step reads repository lists for `microsoft/waza`
 into `/tmp/gh-aw/planning`. A sweep includes a compact `inventory` of every
 open issue, distinguishing `selected`, `unreviewed` and `not-implementation`.
-Only selected issues have detailed files with comments and closing PR links.
+Only selected issues have detailed files with comments and closing PR links;
+an `evidence_deferred` issue had its comments dropped, so list it in `keep`.
 Use the rest of the inventory as context, not verified `keep` entries. Do not
 independently review unselected issues; release readiness requires current
 verification of every implementation member. Sweeps sample up to 20 recent
