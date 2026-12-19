@@ -4021,3 +4021,12 @@ func TestRunCommand_UnknownFormatRejectedBeforeExecution(t *testing.T) {
 	require.EqualError(t, runErr, "unknown output format: json (supported: default, github-comment)")
 	assert.Empty(t, stdout, "no task should run when --format is invalid")
 }
+
+func TestRunCommand_SnapshotFlagHelpPlaceholder(t *testing.T) {
+	cmd := newRunCommand()
+	usage := cmd.Flags().FlagUsages()
+
+	assert.Contains(t, usage, "--snapshot string")
+	assert.NotContains(t, usage, "--snapshot waza replay")
+	assert.Contains(t, usage, "(see waza replay)")
+}
