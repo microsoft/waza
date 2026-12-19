@@ -424,6 +424,17 @@ worker builds the source-linked ledger and deterministic report from that
 contract; workflow behavior, schema, and artifact details are documented in
 [`docs/RELEASE.md`](RELEASE.md#merged-pr-feedback-reflection).
 
+### Regression proof on fix PRs
+
+[`regression-proof.yml`](../.github/workflows/regression-proof.yml), the
+`regression-not-proven` taxonomy check, runs a `fix` PR's changed tests and
+fixtures against the merge base and writes the verdict to the job summary:
+`regression_proof.sh` for `*_test.go` (with the rejecting Copilot runtime) and
+`regression_proof_node.sh` for `*.test.cjs` and `*.test.mjs`. Both exit 0 PROVEN
+(a changed test fails without the fix), 1 NOT PROVEN or 2 INCONCLUSIVE; see
+their `--help`. The job is report-only until two releases pass without a false
+NOT PROVEN ([#1450](https://github.com/microsoft/waza/issues/1450)).
+
 ### Hosted quality checks
 
 The [site build](../.github/workflows/site-ci.yml) crawls built pages, internal

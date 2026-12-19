@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Fix PRs get a report-only job summary showing whether their changed Go and
+  Node tests fail without the fix ([#1450](https://github.com/microsoft/waza/issues/1450)).
+
 ### Fixed
 - Go Fan now specifies plain guarded REST commands and in-command response
   projection, avoiding shell loops and pipelines that stopped dependency reviews.
