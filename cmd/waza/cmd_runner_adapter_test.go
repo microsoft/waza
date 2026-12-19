@@ -429,7 +429,7 @@ func TestCommandProvenanceVerifierBoundsOutputAndPipeDrain(t *testing.T) {
 	// The grandchild holds the verifier's stdout until this listener releases
 	// it, so the drain overrun does not depend on how long either process
 	// takes to exit (a race-enabled os.Exit alone sleeps for about a second).
-	release, err := net.Listen("tcp", "127.0.0.1:0")
+	release, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = release.Close() })
 	t.Setenv("WAZA_TEST_PROVENANCE_VERIFIER", "1")
@@ -443,7 +443,7 @@ func TestCommandProvenanceVerifierBoundsOutputAndPipeDrain(t *testing.T) {
 	require.Equal(t, "unavailable", result.State)
 	require.Contains(t, result.Detail, "output drain exceeded")
 
-	require.NoError(t, release.(*net.TCPListener).SetDeadline(time.Now().Add(provenanceVerifierTimeout)))
+	require.NoError(t, release.SetDeadline(time.Now().Add(provenanceVerifierTimeout)))
 	holder, err := release.Accept()
 	require.NoError(t, err, "the pipe-holding grandchild never connected")
 	require.NoError(t, holder.Close())
