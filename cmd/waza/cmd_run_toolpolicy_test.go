@@ -27,6 +27,7 @@ func (r *policyLogRunner) RunBenchmark(context.Context) (*models.EvaluationOutco
 	for _, listener := range r.listeners {
 		listener(orchestration.ProgressEvent{
 			EventType: orchestration.EventRunComplete, TestName: "reader", RunNum: 1,
+			Status: models.StatusPassed,
 			Details: map[string]any{"session_digest": models.SessionDigest{
 				ToolPolicyMode:    "allow_list",
 				ToolPolicyDenials: []models.ToolPolicyDenial{{Tool: "bash", Kind: "shell", Reason: "undeclared"}},
@@ -58,6 +59,7 @@ func TestRunCommandSessionLogIncludesToolPolicy(t *testing.T) {
 		Data struct {
 			TaskName      string               `json:"task_name"`
 			RunNumber     int                  `json:"run_number"`
+			Status        string               `json:"status"`
 			SessionDigest models.SessionDigest `json:"session_digest"`
 		} `json:"data"`
 	}
@@ -73,6 +75,7 @@ func TestRunCommandSessionLogIncludesToolPolicy(t *testing.T) {
 	require.Equal(t, "run_complete", event.Type)
 	require.Equal(t, "reader", event.Data.TaskName)
 	require.Equal(t, 1, event.Data.RunNumber)
+	require.Equal(t, string(models.StatusPassed), event.Data.Status)
 	require.Equal(t, "allow_list", event.Data.SessionDigest.ToolPolicyMode)
 	require.Equal(t, []models.ToolPolicyDenial{{Tool: "bash", Kind: "shell", Reason: "undeclared"}}, event.Data.SessionDigest.ToolPolicyDenials)
 }
