@@ -200,6 +200,7 @@ type runnerWindowsOperation struct {
 
 func TestRunnerTerminalWindowsInheritedStdinCancellation(t *testing.T) {
 	binary, progressNonce := buildRunnerReadProgressCLI(t)
+	admitCompiledCLI(t, binary)
 	file, err := os.Open(binary)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, file.Close()) })

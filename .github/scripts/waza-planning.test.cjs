@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { apply, decide, decisionPreflight, gatingWorkflowIds, planRelease, triage, TRIAGE_LABELS } = require('./waza-planning.cjs');
+const { apply, decide, decisionPreflight, gatingWorkflowIds, planRelease, sweepSelection, triage, TRIAGE_LABELS } = require('./waza-planning.cjs');
 
 // The hash a read-only preflight binds; a state the preflight rejects gets a hash that can never match.
 const snapshotOf = async (github, run) => (await decisionPreflight(github, run).catch(() => ({ hash: '0'.repeat(64) }))).hash;
@@ -339,7 +339,7 @@ test('planner requires the canonical letter record, including for linked decisio
   const linked = fake({ issues: [issue(42, ['agent:needs-decision']), issue(43, ['agent:blocked', 'priority:p1'])], repoLabels: plannerLabels(),
     history: [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?', '#43') },
       { id: 12, issue: 43, user: bot, body: 'Blocked on decision.\n\n<!-- decision-pointer:v1 brief=42-planning -->' }] });
-  await assert.rejects(planRelease(linked.github, run, fullPlan([reprioritize(43)]), true), /No verified decision/);
+  await assert.rejects(planRelease(linked.github, run, fullPlan([keep(42), reprioritize(43)]), true), /No verified decision/);
   assert.deepEqual(linked.writes, []);
   const decided = fake({ issues: [issue(42, ['agent:needs-decision', 'priority:p1']), issue(44, ['agent:blocked', 'priority:p1'])],
     repoLabels: plannerLabels(), history: [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?') + record('A') }] });
@@ -439,6 +439,87 @@ test('focused planner retains a release summary for the focused issue current mi
   assert(tracker?.body.includes(summary));
 });
 
+test('focused planner refreshes the target decision without reading unrelated decision history', async () => {
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const recorded = '- [#43 decision](https://github.com/microsoft/waza/issues/43#issuecomment-11): Which path?';
+  const tracker = issue(90, ['type:roadmap', 'agent:tracking', 'release:v0.42.7'], { title: 'Release v0.42.7',
+    milestone, body: `Patch.\n\n### Implementation (0/2 ready)\n- #42\n- #43\n\n### Decisions needed\n${recorded}\n\n<!-- waza-release-scope:42,43 -->` });
+  const f = fake({ issues: [issue(42, ['agent:needs-decision'], { milestone }),
+    issue(43, ['agent:needs-decision'], { milestone }), tracker], repoLabels: plannerLabels(), milestones: [milestone],
+  history: [{ id: 10, issue: 42, user: bot, body: briefBody('Focus choice?'),
+    html_url: 'https://github.com/microsoft/waza/issues/42#issuecomment-10' }] });
+  const list = f.github.rest.issues.listComments;
+  f.github.rest.issues.listComments = input => {
+    assert.equal(input.issue_number, 42, 'unrelated decision comment reads must not block a focused run');
+    return list(input);
+  };
+  await planRelease(f.github, context('workflow_dispatch', { inputs: { issue_number: '42' } }), fullPlan([keep(42)]), true);
+  assert(tracker.body.includes(recorded));
+  assert.match(tracker.body, /- \[#42 decision\]\([^)]+\): Focus choice\?/);
+});
+
+test('focused planner adds, retargets and removes cross-release decisions without refreshing unrelated trackers', async () => {
+  const milestones = ['v0.42.6', 'v0.42.7', 'v0.42.8', 'v0.42.9'].map((title, index) =>
+    ({ number: index + 1, title, state: 'open' }));
+  const tracker = (number, milestone, member, decisions = 'None found.') => issue(number,
+    ['type:roadmap', 'agent:tracking', `release:${milestone.title}`], { title: `Release ${milestone.title}`, milestone,
+      body: `Patch.\n\n### Implementation (0/1 ready)\n- #${member}\n\n### Decisions needed\n${decisions}\n\n<!-- waza-release-scope:${member} -->` });
+  const carried = '- [#43 decision](https://github.com/microsoft/waza/issues/43#issuecomment-11): Other choice?';
+  const first = tracker(90, milestones[1], 43, carried);
+  const held = '- #45 for v0.42.7: patch candidate, blocked on #46 (scope backlog)';
+  first.body = first.body.replace('\n\n### Decisions needed', `\n\n### Blocked patch candidates (kept out of scope)\n${held}\n\n### Decisions needed`);
+  const next = tracker(91, milestones[2], 44);
+  const unrelated = tracker(92, milestones[3], 420,
+    '- [#420 decision](https://github.com/microsoft/waza/issues/420#issuecomment-12): Unrelated choice?');
+  const unrelatedBefore = structuredClone(unrelated);
+  const history = [];
+  const f = fake({ milestones, history, repoLabels: [...plannerLabels(), ...names(['release:v0.42.8', 'release:v0.42.9'])],
+    issues: [...milestones.map((milestone, i) =>
+      issue([42, 43, 44, 420][i], [i === 0 ? 'agent:needs-decision' : 'agent:blocked'], { milestone })),
+    issue(45, ['release:backlog', 'agent:blocked']), issue(46), first, next, unrelated] });
+  const list = f.github.rest.issues.listComments;
+  f.github.rest.issues.listComments = input => {
+    assert.equal(input.issue_number, 42, 'only the focal issue history may be read');
+    return list(input);
+  };
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const brief = { number: 42, question: 'Which path?', options: ['First', 'Second'], recommendation: 'A' };
+  const applyFocus = briefs => planRelease(f.github, run, fullPlan([keep(42)], { briefs }), true);
+  const decisions = item => item.body.split('\n\n### Decisions needed\n')[1]?.split('\n\n')[0];
+  const focalLine = () => `- [#42 decision](${history.at(-1).html_url}): Which path? (Recommendation: A)`;
+
+  await applyFocus([{ ...brief, blocks: [43] }]);
+  assert.equal(decisions(first), `${carried}\n${focalLine()}`);
+  assert.equal(decisions(next), 'None found.');
+
+  first.body = first.body.replaceAll('\n', '\r\n');
+  await applyFocus([{ ...brief, blocks: [44] }]);
+  assert.equal(decisions(first), carried);
+  assert.equal(first.body.match(/^### Decisions needed$/gm)?.length, 1);
+  assert.doesNotMatch(first.body, /^- \[#42 decision\]\(/m);
+  assert(first.body.includes(held));
+  assert.equal(decisions(next), focalLine());
+
+  history.at(-1).body += record('A').replace('rev=1 -->', 'rev=2 -->');
+  await applyFocus([]);
+  assert.equal(decisions(next), 'None found.');
+  assert.deepEqual(unrelated, unrelatedBefore);
+  assert(!f.writes.some(([, data]) => [43, 44, 45, 46, 92, 420].includes(data.issue_number)));
+});
+
+test('focused planner still records a newly held destination outside the current milestone', async () => {
+  const current = { number: 1, title: 'v0.42.6', state: 'open' };
+  const destination = { number: 2, title: 'v0.42.7', state: 'open' };
+  const target = issue(42, ['release:v0.42.6', 'agent:blocked'], { milestone: current });
+  const f = fake({ milestones: [current, destination], repoLabels: plannerLabels(), issues: [target, issue(43)] });
+  const candidate = { ...keep(42), release: destination.title, evidence: 'Candidate for the next patch.', blocked_on: [43] };
+  await planRelease(f.github, context('workflow_dispatch', { inputs: { issue_number: '42' } }),
+    fullPlan([candidate], { releases: [{ version: destination.title, summary: 'Next patch.' }] }), true);
+  const tracker = f.issues.find(item => item.title === 'Release v0.42.7');
+  assert.equal(target.milestone?.title, current.title);
+  assert.match(tracker?.body ?? '', /^- #42 for v0\.42\.7: patch candidate, blocked on #43 \(scope v0\.42\.6\)$/m);
+});
+
 test('focused planner rejects malformed entries even when they would not be applied', async () => {
   const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
   for (const [extra, pattern] of [
@@ -460,9 +541,9 @@ test('planner opens a new revision when a decided brief changes', async () => {
   const history = [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?') + record('A') }];
   const f = fake({ issues: [issue(42, ['agent:needs-decision'])], repoLabels: plannerLabels(), history });
   const brief = question => ({ number: 42, question, options: ['First', 'Second\n**Decision record:** A'], recommendation: 'A', blocks: [] });
-  await planRelease(f.github, context('schedule', {}), fullPlan([], { briefs: [brief('Which path?')] }), true);
+  await planRelease(f.github, context('schedule', {}), fullPlan([keep(42)], { briefs: [brief('Which path?')] }), true);
   assert(!f.writes.some(([verb, data]) => verb === 'comment' && data.issue_number === 42));
-  await planRelease(f.github, context('schedule', {}), fullPlan([], { briefs: [brief('Which new path?')] }), true);
+  await planRelease(f.github, context('schedule', {}), fullPlan([keep(42)], { briefs: [brief('Which new path?')] }), true);
   assert(f.writes.some(([verb, data]) => verb === 'comment' && /rev=2 /.test(data.body)));
 });
 
@@ -503,7 +584,7 @@ test('planner rechecks linked decisions and decisions proposed in the same batch
       { id: 11, issue: 43, user: bot, body: briefBody('Local path?').replace('42-planning', '43-planning') + record('A')
         .replace('42-planning', '43-planning') },
       { id: 12, issue: 43, user: bot, body: 'Blocked on decision.\n\n<!-- decision-pointer:v1 brief=42-planning -->' }] });
-  await assert.rejects(planRelease(linked.github, run, fullPlan([reprioritize(43)]), true), /No verified decision/);
+  await assert.rejects(planRelease(linked.github, run, fullPlan([keep(42), reprioritize(43)]), true), /No verified decision/);
   assert.deepEqual(linked.writes, []);
   const changed = fake({ issues: [issue(42, ['agent:needs-decision', 'priority:p1'])], repoLabels: plannerLabels(),
     history: [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?') + record('A') }] });
@@ -534,7 +615,7 @@ test('kept readiness is revalidated and cross-release decision blockers stay vis
     issue(43, [...readyTags, 'release:v0.42.7', 'agent:blocked'], { milestone: structuredClone(milestone) })],
   history: [{ id: 10, issue: 42, user: bot, body: briefBody('Which path?', '#43'),
     html_url: 'https://github.com/microsoft/waza/issues/42#issuecomment-10' }] });
-  await planRelease(f.github, context('schedule', {}), fullPlan([], { releases: [{ version: 'v0.42.7', summary: 'Patch.' }] }), true);
+  await planRelease(f.github, context('schedule', {}), fullPlan([keep(42), keep(43)], { releases: [{ version: 'v0.42.7', summary: 'Patch.' }] }), true);
   assert.match(f.issues.find(item => item.title === 'Release v0.42.7').body, /#42 decision/);
 });
 
@@ -573,12 +654,15 @@ test('planner read path uses only commands the compiled shell allowlist permits'
   assert(!commands.some(command => /^gh\s/.test(command)), 'issue inventory comes from the pre-agent digest');
   assert(!allowed.some(entry => /^(?:mkdir|python3?|rm)\b/.test(entry)), 'scratch and interpreter commands stay denied');
   const steps = lock.slice(lock.indexOf('Build Waza planning digest'), lock.indexOf('Install GitHub Copilot CLI'));
-  assert(steps.includes("writeDigest(github, '/tmp/gh-aw/planning')"), 'digest runs before the agent');
+  assert(steps.includes("writeDigest(github, '/tmp/gh-aw/planning', context.payload.inputs?.issue_number,"),
+    'the dispatch target reaches the digest before the agent');
   for (const needed of ['/tmp/gh-aw/planning/summary.json', '/tmp/gh-aw/planning/issues-NN.jsonl', 'CHANGELOG.md']) {
     assert(commands.some(command => command.includes(needed)), needed);
   }
   const applyJob = lock.slice(lock.indexOf('\n  apply_release_plan:'), lock.indexOf('\n  conclusion:'));
   assert.match(applyJob, /\n {6}actions: read\b/, 'apply job can read its own run start for snapshot binding');
+  assert.match(steps, /name: waza-planner-sweep-\$\{\{ github.run_attempt \}\}/);
+  assert.match(applyJob, /name: waza-planner-sweep-\$\{\{ github.run_attempt \}\}/);
 });
 
 test('incomplete batches never apply and complete batches must cover every open issue', async () => {
@@ -598,6 +682,129 @@ test('incomplete batches never apply and complete batches must cover every open 
   await assert.rejects(planRelease(stale.github, run, fullPlan([keep(42)], { snapshot: '1970-01-01T00:00:00Z' }), true),
     /snapshot predates this planning run/);
   assert.deepEqual(stale.writes, []);
+});
+
+test('sweep admission binds its receipt, rotates only on success, and keeps unreviewed issues out of readiness', async t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'planner-sweep-'));
+  const vars = { RUNNER_TEMP: dir, WAZA_PLANNING_WRITES: 'true', GH_AW_SAFE_OUTPUTS_STAGED: 'false',
+    GH_AW_AGENT_OUTPUT: path.join(dir, 'proposal.json') };
+  const prior = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
+  Object.assign(process.env, vars);
+  t.after(() => {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const tracker = issue(20, ['agent:tracking', 'release:v0.42.6'], {
+    title: 'Release v0.42.6', body: 'Existing scope.\n\n<!-- waza-release-scope:7,9,10 -->', milestone,
+  });
+  const gating = issue(10, readyTags, { body: 'gh-aw-workflow-id: go-fan', author_association: 'MEMBER' });
+  const ordinary = issue(9, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone });
+  const carried = issue(7, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone, updated_at: '2026-12-01T00:00:00Z' });
+  const f = fake({ issues: [...Array.from({ length: 8 }, (_, i) => i === 6 ? carried : issue(i + 1)), ordinary, gating, tracker],
+    repoLabels: plannerLabels(), milestones: [milestone] });
+  const first = [7, 9, 1, 2, 3, 4, 5, 6];
+  const run = async (keep, receipt, extra) => {
+    const proposal = fullPlan([], { keep, ...extra });
+    fs.writeFileSync(vars.GH_AW_AGENT_OUTPUT, JSON.stringify({ items: [{ type: 'apply_release_plan', proposal: JSON.stringify(proposal) }] }));
+    if (receipt) fs.writeFileSync(path.join(dir, 'waza-planner-sweep.json'), JSON.stringify({ snapshot: proposal.snapshot,
+      tracker: null, cursor: 0, ceiling: 10, cohort: first, ...receipt }));
+    return apply('apply_release_plan', f.github, context('schedule', {}));
+  };
+  await assert.rejects(run(first), { code: 'ENOENT' });
+  await assert.rejects(run(first.slice(1), {}), /omits open issues: #7/);
+  await assert.rejects(run([...first, 8], {}), /outside the selected cohort/);
+  await assert.rejects(run(first, { cohort: first.toReversed() }), /sweep evidence does not match/);
+  await assert.rejects(run(first, { snapshot: '2026-12-11T00:00:01Z' }), /sweep evidence does not match/);
+  assert.deepEqual(f.writes, []);
+  process.env.WAZA_PLANNING_WRITES = 'false';
+  assert.match(await run(first, {}), /Cutover disabled/);
+  assert.match(await run(first.filter(n => n !== 1), { deferred: [1] }, { closures: [{ number: 1, evidence: 'Fixed.' }] }), /and 0 closure candidates/);
+  assert.deepEqual(f.writes, []);
+  process.env.WAZA_PLANNING_WRITES = 'true';
+  const update = f.github.rest.issues.update;
+  f.github.rest.issues.update = async data => {
+    if (data.issue_number === tracker.number) throw new Error('Release tracker write failed');
+    return update(data);
+  };
+  await assert.rejects(run(first, {}), /Release tracker write failed/);
+  assert(!f.issues.some(i => i.body?.includes('waza-planner-cursor')));
+  assert.equal(gating.milestone?.number, milestone.number, 'gating intake schedules an issue outside the cohort');
+  assert(!gating.labels.some(l => l.name === 'agent:ready'), 'without granting it readiness');
+  f.github.rest.issues.update = update;
+  // The failed batch scheduled gating #10 into the release, so it now leads the cohort as an unverified member.
+  const second = [7, 9, 10, 1, 2, 3, 4, 5];
+  await run(second.slice(0, 7), { cohort: second }, { closures: [{ number: 5, evidence: 'Duplicate of #2.' }] });
+  assert(gating.labels.some(l => l.name === 'agent:ready'), 'a reviewed gating member is enforced ready');
+    const plan = f.issues.find(i => i.body?.includes('waza-planner-cursor'));
+  assert.match(plan.body, /Sweep: 8 reviewed; 2 not reviewed\./);
+  assert.match(plan.body, /waza-planner-cursor:v1 5 10 -->/);
+  await assert.rejects(run(second, { cohort: second }), /sweep evidence does not match/);
+  const rotated = [6, 7, 8, 9, 10, 1, 2, 3];
+  await run(rotated, { tracker: plan.number, cursor: 5, cohort: rotated });
+  assert.match(plan.body, /waza-planner-cursor:v1 3 10 -->/);
+  assert.match(plan.body, /- #5: Duplicate of #2\./, 'an unselected closure candidate stays listed');
+  assert(tracker.labels.some(l => l.name === 'release:ready'), 'the release is ready once every member is reviewed');
+  carried.labels = carried.labels.filter(l => l.name !== 'type:bug');
+  fs.writeFileSync(vars.GH_AW_AGENT_OUTPUT, JSON.stringify({ items: [{ type: 'apply_release_plan', proposal: JSON.stringify(fullPlan([], { keep: [9] })) }] }));
+  await apply('apply_release_plan', f.github, context('workflow_dispatch', { inputs: { issue_number: 9 } }));
+  assert(!tracker.labels.some(l => l.name === 'release:ready'), 'an unselected member with stale agent:ready cannot keep readiness');
+});
+
+test('unverified open-release members lead the cohort, so a nine-member release is ready in two sweeps', async t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'planner-priority-'));
+  const vars = { RUNNER_TEMP: dir, WAZA_PLANNING_WRITES: 'true', GH_AW_SAFE_OUTPUTS_STAGED: 'false',
+    GH_AW_AGENT_OUTPUT: path.join(dir, 'proposal.json') };
+  const prior = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
+  Object.assign(process.env, vars);
+  t.after(() => {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const milestone = { number: 1, title: 'v0.43.0', state: 'open' };
+  const members = Array.from({ length: 9 }, (_, i) => issue(21 + i, [...readyTags, 'release:v0.43.0', 'agent:ready'],
+    { milestone, updated_at: '2026-12-01T00:00:00Z' }));
+  const tracker = issue(40, ['agent:tracking', 'release:v0.43.0'], { title: 'Release v0.43.0', milestone,
+    body: 'Scope.\n\n<!-- waza-release-scope:21,22,23,24,25,26,27,28,29 -->' });
+  const f = fake({ issues: [...Array.from({ length: 20 }, (_, i) => issue(i + 1)), ...members, tracker],
+    repoLabels: [{ name: 'release:v0.43.0', color: 'abcdef' }, ...plannerLabels()], milestones: [milestone] });
+  const sweep = async () => {
+    const proposal = fullPlan([], {});
+    const receipt = sweepSelection(f.issues.filter(i => i.state === 'open'), proposal.snapshot);
+    proposal.keep = receipt.cohort;
+    fs.writeFileSync(path.join(dir, 'waza-planner-sweep.json'), JSON.stringify(receipt));
+    fs.writeFileSync(vars.GH_AW_AGENT_OUTPUT, JSON.stringify({ items: [{ type: 'apply_release_plan', proposal: JSON.stringify(proposal) }] }));
+    await apply('apply_release_plan', f.github, context('schedule', {}));
+    return receipt.cohort;
+  };
+  assert.deepEqual(await sweep(), [21, 22, 23, 24, 25, 26, 1, 2], 'two rotation slots still advance the backlog');
+  assert(!tracker.labels.some(l => l.name === 'release:ready'));
+  assert.deepEqual(await sweep(), [27, 28, 29, 3, 4, 5, 6, 7], 'verified members do not repeat');
+  assert(tracker.labels.some(l => l.name === 'release:ready'), 'the nine-member release is ready after the second sweep');
+});
+test('sweep rotation wraps at its cycle ceiling despite sustained intake', () => {
+  const snapshot = '2026-12-11T00:00:00Z';
+  const plan = n => issue(99, ['agent:tracking'], { title: 'Release plan (maintained by release planner)', body: `Plan.\n\n<!-- waza-planner-cursor:v1 ${n} -->` });
+  const open = Array.from({ length: 18 }, (_, i) => issue(i + 1));
+  const wrap = sweepSelection([...open, plan('8 10')], snapshot);
+  assert.deepEqual(wrap.cohort, [9, 10, 1, 2, 3, 4, 5, 6], 'issues above the ceiling wait for the next cycle');
+  assert.equal(wrap.next, '6 18');
+  assert.deepEqual(sweepSelection([...open, plan('6 18')], snapshot).cohort, [7, 8, 9, 10, 11, 12, 13, 14]);
+  assert.equal(sweepSelection([...open, plan('10 18')], snapshot).next, '0 18', 'an exactly covered cycle restarts');
+  assert.equal(sweepSelection(open.slice(0, 8), snapshot).next, '0 8', 'a first sweep covering every issue restarts');
+  assert.throws(() => sweepSelection([...open, plan('x')], snapshot), /Invalid planner sweep cursor/);
+  assert.throws(() => sweepSelection([...open, plan('10 9')], snapshot), /Invalid planner sweep cursor/);
+  assert.deepEqual(sweepSelection([issue(1), ...open], snapshot).cohort, [1, 2, 3, 4, 5, 6, 7, 8], 'repeated pages do not consume slots');
 });
 
 test('fixed but unpublished issues are never closure candidates', async () => {
@@ -645,11 +852,80 @@ test('an open release prerequisite without agent:ready keeps the release not rea
   assert(!tracker.labels.some(label => label.name === 'release:ready'));
 });
 
+test('focused digest bounds deep work independently of backlog size and fails closed on an invalid target', async () => {
+  const { buildDigest } = require('./waza-planning.cjs');
+  const now = new Date('2026-12-11T00:00:00Z');
+  const user = { login: 'spboyer' };
+  const open = Array.from({ length: 160 }, (_, i) => issue(i + 1, [], {
+    title: `Issue ${i + 1}`, body: i === 0 ? 'Depends on #2.' : 'Unrelated detail.', comments: 1, user, author_association: 'MEMBER',
+  }));
+  open[2].labels.push({ name: 'agent:tracking' });
+  const commentReads = [];
+  const linkReads = [];
+  const github = {
+    request: async (route, { page, state, issue_number }) => {
+      if (route.endsWith('/issues')) return { data: state === 'open' ? open.slice((page - 1) * 100, page * 100) : [] };
+      if (route.endsWith('/comments')) {
+        assert.equal(issue_number, 1);
+        commentReads.push(page);
+        return { data: page === 1 ? [{ id: 10, body: 'Target comment.', user, author_association: 'MEMBER' }] : [] };
+      }
+      return { data: [] };
+    },
+    graphql: async query => {
+      assert.match(query, /i1: issue\(number: 1\)/);
+      linkReads.push(1);
+      return { repository: { i1: { number: 1, closedByPullRequestsReferences: { totalCount: 0, nodes: [] } } } };
+    },
+  };
+  const { summary, chunks } = await buildDigest(github, now, '1');
+  assert.equal(summary.focus, 1);
+  assert.equal(summary.open_issues, 160);
+  assert.equal(summary.open_context.length, 20);
+  assert.equal(summary.open_context[0].number, 2);
+  assert.deepEqual(summary.issue_files.flatMap(file => file.issues), [1]);
+  assert.deepEqual(chunks.flat().map(i => [i.number, i.comments[0].text, i.linked_prs]), [[1, 'Target comment.', []]]);
+  assert.deepEqual(commentReads, [1, 2]);
+  assert.deepEqual(linkReads, [1]);
+  for (const input of [' ', '0x1', '-1', null]) await assert.rejects(buildDigest(github, now, input), /Invalid planner issue number/);
+  for (const input of [3, 161]) await assert.rejects(buildDigest(github, now, input), /not an open implementation issue/);
+  assert.deepEqual(commentReads, [1, 2]);
+  assert.deepEqual(linkReads, [1]);
+});
+
+test('focused digest keeps trusted title references to and from the target', async () => {
+  const { buildDigest } = require('./waza-planning.cjs');
+  const user = { login: 'spboyer' };
+  const pulls = [
+    { number: 50, title: 'Implementation for #1', body: null, user, author_association: 'MEMBER', head: { ref: 'impl' } },
+    { number: 51, title: 'Fix #10', body: 'Unrelated #12.', user, author_association: 'MEMBER', head: { ref: 'other' } },
+    { number: 52, title: 'Spoof #1', body: null, user: { login: 'outsider' }, author_association: 'NONE', head: { ref: 'x' } },
+  ];
+  const github = {
+    request: async (route, { page, state }) => {
+      if (route.endsWith('/issues')) {
+        const open = [issue(1, [], { title: 'Follow-up to #2', user, author_association: 'MEMBER' }),
+          ...[2, 3].map(n => issue(n, [], { title: `Issue ${n}`, user, author_association: 'MEMBER' }))];
+        return { data: state === 'open' && page === 1 ? open : [] };
+      }
+      if (route.endsWith('/pulls')) return { data: page === 1 ? pulls : [] };
+      return { data: [] };
+    },
+    graphql: async query => {
+      assert.match(query, /i1: issue\(number: 1\)/);
+      return { repository: { i1: { number: 1, closedByPullRequestsReferences: { totalCount: 0, nodes: [] } } } };
+    },
+  };
+  const { summary } = await buildDigest(github, new Date('2026-12-11T00:00:00Z'), '1');
+  assert.deepEqual(summary.pulls.map(pr => [pr.number, pr.title, pr.references]), [[50, 'Implementation for #1', ['#1']]]);
+  assert.deepEqual(summary.open_context.map(i => i.number), [2, 3]);
+});
+
 test('digest pages every list to an empty page and withholds untrusted text', async () => {
   const { buildDigest } = require('./waza-planning.cjs');
   const requests = [];
   const member = { login: 'spboyer', type: 'User' };
-  const openIssues = Array.from({ length: 101 }, (_, i) => ({ number: i + 1, title: `Issue ${i + 1}`, labels: [],
+  const openIssues = Array.from({ length: 160 }, (_, i) => ({ number: i + 1, state: 'open', title: `Issue ${i + 1}`, labels: [],
     user: member, author_association: 'MEMBER', body: `Body ${i + 1} ${'x'.repeat(2000)}`, comments: i === 0 ? 7 : i < 3 ? 1 : 0 }));
   const marker = '\n\n> gh-aw-workflow-id: functional-pragmatist';
   Object.assign(openIssues[0], { state: 'open', body: openIssues[0].body + marker,
@@ -660,8 +936,10 @@ test('digest pages every list to an empty page and withholds untrusted text', as
     layers.map((layer, i) => `${i + 1}. ${layer.title} (about ${layer.lines} lines)`).join('\n') +
     '\n\n<!-- waza-stack-plan:v1 -->';
   const bot = { login: 'github-actions[bot]', type: 'Bot' };
-  openIssues.push({ number: 500, state: 'open', title: 'Outside', labels: [], user: { login: 'drive-by' }, author_association: 'NONE',
-    body: `Ordinary issue.${marker}`, comments: 0 }, { number: 501, pull_request: {}, labels: [], user: member });
+  Object.assign(openIssues[3], { title: 'Outside', user: { login: 'drive-by' }, author_association: 'NONE',
+    body: `Ordinary issue.${marker}`, comments: 0 });
+  openIssues[159].comments = 1;
+  openIssues.push({ number: 501, pull_request: {}, labels: [], user: member });
   const routes = {
     'GET /repos/{owner}/{repo}/issues': ({ state, page }) => state === 'open' ? openIssues.slice((page - 1) * 100, page * 100) : [],
     'GET /repos/{owner}/{repo}/issues/{issue_number}/comments': ({ page, issue_number }) => page !== 1 ? [] : issue_number === 2 ?
@@ -686,20 +964,26 @@ test('digest pages every list to an empty page and withholds untrusted text', as
   };
   const graphPages = [];
   const github = {
-    request: async (route, params) => { requests.push([route, params.page]); return { data: routes[route](params) }; },
-    graphql: async (query, { after }) => {
-      graphPages.push(after);
-      const nodes = after ? [{ number: 500, closedByPullRequestsReferences: { totalCount: 0, nodes: [] } }]
-        : [{ number: 1, closedByPullRequestsReferences: { totalCount: 1, nodes: [{ number: 998, state: 'MERGED' }] } }];
-      return { repository: { issues: { nodes, pageInfo: { hasNextPage: !after, endCursor: 'next' } } } };
+    request: async (route, params) => {
+      assert.notEqual(params.issue_number, 160, 'unselected comment evidence is never read');
+      requests.push([route, params.page]);
+      return { data: routes[route](params) };
+    },
+    graphql: async query => {
+      const numbers = [...query.matchAll(/issue\(number: (\d+)\)/g)].map(match => Number(match[1]));
+      graphPages.push(numbers);
+      return { repository: Object.fromEntries(numbers.map(number => {
+        const nodes = number === 1 ? [{ number: 998, state: 'MERGED' }, { number: 600, state: 'OPEN' }] : [];
+        return [`i${number}`, { number, closedByPullRequestsReferences: { totalCount: nodes.length, nodes } }];
+      })) };
     },
   };
   const { summary, chunks } = await buildDigest(github, new Date('2026-12-11T00:00:00Z'));
   const issues = chunks.flat();
-  assert.deepEqual(graphPages, [null, 'next']);
-  assert.deepEqual(issues[0].linked_prs, [{ number: 998, state: 'MERGED' }]);
+  assert.deepEqual(graphPages, [[1, 2, 3, 4, 5, 6, 7, 8]]);
+  assert.deepEqual(issues[0].linked_prs, [{ number: 998, state: 'MERGED' }, { number: 600, state: 'OPEN' }]);
   assert.deepEqual(issues.at(-1).linked_prs, []);
-  assert.equal(issues[1].linked_prs, null, 'unlinked lookup stays unknown');
+  assert.deepEqual(issues[1].linked_prs, []);
   assert(requests.some(([route, page]) => route.endsWith('/tags') && page === 2));
   assert.deepEqual(issues[0].comments[0].metadata.brief, { id: '1-planning', rev: 2, blocks: [7, 8] });
   assert.equal(issues[0].comments[0].metadata.recorded_choice, 'B');
@@ -715,20 +999,23 @@ test('digest pages every list to an empty page and withholds untrusted text', as
   assert.deepEqual(issues[2].comments[0].metadata.stack_plan, { lines: 250 },
     'legacy superseded single-PR markers remain readable');
   assert.equal(issues[0].comments[0].text_truncated, true);
-  assert.equal(issues.at(-1).title, null);
-  assert.equal(issues.at(-1).title_withheld, true);
+  assert.equal(issues[3].title, null);
+  assert.equal(issues[3].title_withheld, true);
   assert.deepEqual(summary.pulls[0], { number: 600, title: null, draft: false, head: null, author: 'drive-by', withheld: true, references: [] });
-  assert.equal(summary.open_issues, 102);
-  assert.deepEqual(issues.map(item => item.number), [...openIssues.slice(0, 101).map(item => item.number), 500]);
+  assert.equal(summary.open_issues, 160);
+  assert.equal(summary.inventory.length, 160);
+  assert.equal(summary.inventory.at(-1).review, 'unreviewed');
+  assert.deepEqual(issues.map(item => item.number), summary.cohort);
+  assert.equal(summary.cohort.length, 8);
   assert(requests.some(([route, page]) => route.endsWith('/issues') && page === 3));
   assert.equal(issues[0].comments[0].marker, true);
   assert.equal(issues[0].body.length, 1500);
   assert.equal(issues[0].body_truncated, true);
   assert.doesNotMatch(issues[0].body, /gh-aw-workflow-id:/);
   assert.equal(issues[0].gating_workflow, 'functional-pragmatist');
-  assert.equal(issues.at(-1).body, null);
-  assert.equal(issues.at(-1).body_withheld, true);
-  assert(!Object.hasOwn(issues.at(-1), 'gating_workflow'), 'withheld text cannot create a gating issue');
+  assert.equal(issues[3].body, null);
+  assert.equal(issues[3].body_withheld, true);
+  assert(!Object.hasOwn(issues[3], 'gating_workflow'), 'withheld text cannot create a gating issue');
   assert.deepEqual(summary.issue_files.flatMap(file => file.issues), issues.map(item => item.number));
   assert(chunks.every(chunk => chunk.length === 1 || Buffer.byteLength(chunk.map(item => JSON.stringify(item)).join('\n')) <= 20000));
   const commentsRoute = 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments';
@@ -750,6 +1037,14 @@ test('digest pages every list to an empty page and withholds untrusted text', as
     originalComments(params);
   const crlf = await buildDigest(github, new Date('2026-12-11T00:00:00Z'));
   assert.deepEqual(crlf.chunks.flat()[0].comments[0].metadata.stack_plan, size);
+  routes[commentsRoute] = params => params.issue_number === 1 && params.page === 1 ?
+    Array.from({ length: 20 }, (_, i) => ({ id: i + 90, user: bot,
+      body: `<!-- decision-pointer:v1 brief=42-planning --> ${'x'.repeat(600)}` })) : originalComments(params);
+  const oversized = await buildDigest(github, new Date('2026-12-11T00:00:00Z'));
+  const deferred = oversized.chunks.flat().find(item => item.number === 1);
+  assert.equal(deferred.evidence_deferred, true);
+  assert.deepEqual(deferred.comments, []);
+  assert.deepEqual(oversized.sweep.deferred, [1], 'oversized evidence defers the issue instead of stalling rotation');
 });
 
 test('an open release prerequisite blocks release readiness even when agent:ready (L20)', async () => {

@@ -7,7 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Usage error telemetry schema 1.3 and taxonomy 1.1 define four `waza run`
+  input codes (`run_spec_not_found`, `run_spec_invalid`,
+  `run_module_offline_unavailable`, `run_program_grader_untrusted`). The
+  contract is published for the collector; no CLI emits it yet (#1256).
+  The `waza run` classifier is included but disabled until the collector
+  accepts schema 1.3.
+- Fix PRs get a report-only job summary showing whether their changed Go and
+  Node tests fail without the fix ([#1450](https://github.com/microsoft/waza/issues/1450)).
+
 ### Fixed
+- Usage telemetry drops pending requests after a recorded reset or disable,
+  even if an open settings file prevents replacement on Windows.
+  If the command cannot finish, collection stays off and
+  `waza telemetry status` asks you to run it again.
+- Windows lifecycle tests no longer depend on real storage timing and verify
+  that a stalled heartbeat write does not prevent forced-stop publication
+  ([#1528](https://github.com/microsoft/waza/issues/1528)).
 - Go Fan now specifies plain guarded REST commands and in-command response
   projection, avoiding shell loops and pipelines that stopped dependency reviews.
 - Go Fan now allows 40 model invocations instead of 20, since the router's

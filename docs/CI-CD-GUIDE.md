@@ -176,6 +176,16 @@ from the repository root. CI runs the same check; it reports the observed
 fingerprint for missing or changed entries. Review the root and callers before
 refreshing a fingerprint, and add positive and negative consumer controls.
 
+Any edit to a Go file in a declaring source's directory changes its `package`
+fingerprint. When every other part of the declaration still holds, the check
+passes with a warning naming the source and its new fingerprint, and the
+selector ignores that declaration's roots and attributes the source's reads
+conservatively, as if it had no bound. That fallback only adds tests, so ordinary
+package edits need no change to the owner-reviewed declarations file. Refresh
+the fingerprint when you want the narrower selection back, after rechecking the
+evidence against the edited package. Changed walkers and malformed or unsafe
+declarations, including a malformed `package` value, still fail the check.
+
 A docs-only pilot narrows this further. `.github/scripts/go_docs_only_classifier.py`
 classifies the exact tested merge diff of a `pull_request`. The affected-tests
 job then skips its Go package tests only when the classifier succeeds and
@@ -413,6 +423,16 @@ uploads a 90-day evidence artifact with its taxonomy snapshot. The release
 worker builds the source-linked ledger and deterministic report from that
 contract; workflow behavior, schema, and artifact details are documented in
 [`docs/RELEASE.md`](RELEASE.md#merged-pr-feedback-reflection).
+
+### Regression proof on fix PRs
+
+[`regression-proof.yml`](../.github/workflows/regression-proof.yml), the
+`regression-not-proven` taxonomy check, runs a `fix` PR's changed tests and
+fixtures against the merge base and writes the verdict to the job summary:
+`regression_proof.sh` for `*_test.go` (with the rejecting Copilot runtime) and
+`regression_proof_node.sh` for `*.test.cjs` and `*.test.mjs`. Both exit 0 PROVEN
+(a changed test fails without the fix), 1 NOT PROVEN or 2 INCONCLUSIVE. The job
+stays report-only until two releases pass without a false NOT PROVEN ([#1450](https://github.com/microsoft/waza/issues/1450)).
 
 ### Hosted quality checks
 
@@ -725,6 +745,7 @@ returns the original failure status for permanent or unrecognized errors.
 | gh-aw permissions, trigger or timeout | 23 | #1336, #1331, #1330 | review rule: gh-aw sources declare `strict: true`, `timeout-minutes` and `permissions`. Existing `TestWorkflowSafetyDeclarations` covers hand-written workflows. |
 | Sleep-based test synchronization | CI flake | runs 49692208777, 49603326573, 50394155955 | review rule: `internal/runnerunit` and `cmd/waza/cmd_runner_adapter*` tests wait on an observed event with a deadline instead of `time.Sleep` (aliases, dot imports and function values included). Existing sleeps that model engine work or journal aging are allowlisted by source line. |
 | Windows fixture cleanup sharing violation | CI flake | #1282, runs 49844852875, 50204774502 | review rule: test packages that allocate fixtures with `os.MkdirTemp` remove them with `internal/testutil/fixturedir.RemoveAll`, never `os.RemoveAll`. The rule resolves aliases, dot imports and shadowing. Existing deliberate removal checks and product-created directories are allowlisted by source line. The helper waits up to 10s only for a Windows sharing violation, like `t.TempDir`, and reports a holder that outlasts the bound. |
+| Timed first launch of a fresh Windows CLI | CI flake | #1516, runs 50225317552, 50413234994, 50449328629 | review rule `TestReviewRuleNativeWindowsTestsAdmitFreshCLIs`: a `cmd/waza/*_windows_test.go` function that reaches a `go build` exec, directly or through top-level helpers, must have a function on that path admit the built binary before any other use. The next reference to the `-o` binary or assigned result must be an argument of an `admitCompiledCLI` statement in a block enclosing the build. Admissions in a conditional or closure that does not also hold the build, and deferred or goroutine admissions, do not count. It does not check launches inside a builder before it returns, launches in portable files, or calls through function values. It resolves a build argument only from a literal, a constant, or a variable declared in the same function and never replaced except by appending to itself, following chains of these. The binary is the identifier after the last `-o`; an appended argument slice leaves it unresolved, which fails closed, and so does a `-o` binary referenced before the build other than where it is assigned. |
 | `errors.Is`/`As`, function complexity, unused code, misspelling | 11 | #1154, #1086, #1333, #999 | lint: already enforced by `misspell`, `errorlint`, the gocyclo ratchet and `unused`. |
 | Identity or dedup key collision | 15 | #1334, #1331, #1271 | Not mechanized: the right key is domain semantics. Add a near-duplicate fixture with the fix. |
 | Docs, version or fixture drift | 97 | #1331, #1337, #1300 | Not mechanized generically: covered by contract tests, `test:examples` and release metadata checks. |
@@ -756,6 +777,12 @@ watchdog before the five-second production timer can expire. The test now
 checks separate pre-emission and delivery-to-exit budgets; the combined
 watchdog is cleanup-only. `TestRunnerTerminalPhaseLimits` accepts a late but
 in-budget start and rejects each phase's overrun independently.
+[#1516](https://github.com/microsoft/waza/issues/1516) found the slow start:
+the first launch of a freshly built CLI stalled in `cmd.Start` for about 8 to 31
+seconds on windows-latest, while relaunches took milliseconds. Antivirus
+scanning is plausible but not confirmed by OS telemetry. Native timing tests
+now run `admitCompiledCLI` once before any timed launch, under its own
+two-minute bound; every phase budget is unchanged.
 
 ### Container Go caches
 
@@ -850,13 +877,33 @@ issues to the planner with an Actions dispatch. The planner accepts focused
 dispatches and sweeps the repository daily. Agent jobs read; separate
 threat-gated jobs validate proposals before writing.
 
-Before the planner agent starts, a deterministic step pages every open issue,
-its comments, open pull requests, recent closures, milestones, releases, tags
-and commits into compact files under `/tmp/gh-aw/planning`, with GitHub's
-closing pull request links and parsed decision-marker metadata. Titles, branch
-names and text by authors without write access are withheld. The apply job
+Before the planner agent starts, a deterministic step pages repository lists
+into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
+of every open issue and review at most eight implementation issues in issue-number
+order. Each rotation cycle ends at the highest issue open when it began, then
+wraps, so new intake cannot starve older issues. Members of open release milestones
+without a current verification take up to six cohort slots first; the rest follow
+the rotation, so a nine-member release can become ready in two sweeps. Selected evidence over 8,000 bytes
+drops its comments, and that issue keeps its state unverified while the rotation
+advances. The plan tracker records the cursor only after writes complete;
+preview-only and failed batches do not advance it. The apply job compares a
+same-attempt receipt against the live selection and requires exact cohort coverage.
+Unreviewed issues are not verified `keep` entries and cannot grant or keep
+`release:ready`. A release tracker records each verified member with its
+`updated_at`, so verification survives rotation only while that issue is unchanged;
+every member also needs its live readiness labels. Closure candidates outside the
+cohort stay listed. Workflow gating issues still receive automatic scheduling
+outside the cohort, without new readiness. A focused dispatch includes comments, closing PR links, and parsed
+decision markers only for the target, with bounded context for other issues.
+The apply job refreshes affected release trackers and reconciles live readiness
+for those releases. This includes releases with members blocked by the target's
+decision and trackers that already list the target's decision or held candidate.
+Other issues' decision and held entries are carried forward for the next sweep,
+without reading their history.
+An invalid or unavailable target fails rather than falling back to a sweep.
+Titles, branch names and text by authors without write access are withheld. The apply job
 never writes a batch with `complete: false`, and rejects a complete batch whose
-digest snapshot predates the run, that omits an open issue, or that lists an
+digest snapshot predates the run, that omits required issue coverage, or that lists an
 issue in, or proposed for, an unpublished release as a closure candidate.
 Closure candidates are reported in the run summary, and in the plan tracker on
 full passes. These checks also run when writes are disabled.
