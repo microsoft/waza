@@ -14,6 +14,7 @@ import (
 
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/storage"
+	"github.com/microsoft/waza/internal/utils"
 	"github.com/stretchr/testify/require"
 )
 
@@ -75,7 +76,7 @@ func labRefreshOutcome(id string, score float64) models.EvaluationOutcome {
 		Digest:    models.OutcomeDigest{TotalTests: 1, WeightedScore: score},
 		TestOutcomes: []models.TestOutcome{{
 			TestID: "stable-task", Stats: &models.TestStats{AvgWeightedScore: score},
-			Runs: []models.RunResult{{Prompt: "Recorded original prompt"}},
+			Runs: []models.RunResult{{Prompt: utils.Ptr("Recorded original prompt")}},
 		}},
 		BaselineOutcome: &models.EvaluationOutcome{SchemaVersion: "1.4"},
 	}
@@ -199,7 +200,7 @@ func TestLabConfiguredLocalAdapterRefreshesArtifacts(t *testing.T) {
 			case "same-id-regrade":
 				outcome.Digest.WeightedScore = 0.25
 				outcome.TestOutcomes[0].Stats.AvgWeightedScore = 0.25
-				outcome.TestOutcomes[0].Runs[0].Prompt = "Regraded recorded prompt"
+				outcome.TestOutcomes[0].Runs[0].Prompt = utils.Ptr("Regraded recorded prompt")
 				writeOutcomeFile(t, file, outcome)
 				// Classic readers remain cached until the lab requests refresh.
 				require.JSONEq(t, before, labRefreshRequest(t, mux, "/api/runs/cached", http.StatusOK).Body.String())
@@ -214,7 +215,8 @@ func TestLabConfiguredLocalAdapterRefreshesArtifacts(t *testing.T) {
 				require.Equal(t, "cached", detail.ID)
 				require.Equal(t, "local", detail.Source)
 				require.Equal(t, 0.25, *detail.Tasks[0].WeightedScore)
-				require.Equal(t, "Regraded recorded prompt", detail.Tasks[0].Prompt)
+				require.NotNil(t, detail.Tasks[0].Prompt)
+				require.Equal(t, "Regraded recorded prompt", *detail.Tasks[0].Prompt)
 			case "intentional-deletion":
 				require.NoError(t, os.Remove(file))
 				require.Empty(t, labRefreshRuns(t, mux, "/api/v1/lab/runs"))

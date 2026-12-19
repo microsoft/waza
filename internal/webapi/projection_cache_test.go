@@ -41,7 +41,7 @@ func projectionCacheOutcome(id string) *models.EvaluationOutcome {
 			Runs: []models.RunResult{{
 				RunNumber:   1,
 				Attempts:    1,
-				Prompt:      "Review the representative project and report the result.",
+				Prompt:      utils.Ptr("Review the representative project and report the result."),
 				Status:      models.StatusPassed,
 				DurationMs:  6_000,
 				FinalOutput: "The representative task completed successfully.",

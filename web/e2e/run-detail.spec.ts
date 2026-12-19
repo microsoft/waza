@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { mockAllAPIs } from "./helpers/api-mock";
+import { RUN_DETAIL } from "./fixtures/mock-data";
 
 test.describe("Run Detail", () => {
   test("clicking a table row navigates to /runs/:id", async ({ page }) => {
@@ -92,6 +93,40 @@ test.describe("Run Detail", () => {
     await expect(page.getByText("Raw resolved prompt sent to the agent · JSON")).toBeVisible();
     await expect(page.getByText('"task": "Explain the quicksort implementation"')).toBeVisible();
     await expect(page.getByRole("button", { name: "Copy" }).first()).toBeVisible();
+    await expect(page.getByText("No resolved prompt is available for this task")).toBeVisible();
+    await expect(page.getByText("No prompt was recorded for this task.")).toBeVisible();
+  });
+
+  test("prompts tab distinguishes intentionally empty prompt from legacy absent prompt", async ({ page }) => {
+    await mockAllAPIs(page);
+    const detailWithEmptyPrompt = {
+      ...RUN_DETAIL,
+      tasks: [
+        {
+          ...RUN_DETAIL.tasks[0],
+          name: "empty-prompt-task",
+          prompt: "",
+        },
+        {
+          ...RUN_DETAIL.tasks[0],
+          name: "legacy-absent-prompt-task",
+          prompt: undefined,
+        },
+      ],
+    };
+    await page.route(/\/api\/runs\/run-001/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(detailWithEmptyPrompt),
+      }),
+    );
+
+    await page.goto("/#/runs/run-001");
+    await page.getByRole("button", { name: "Prompts" }).click();
+
+    await expect(page.getByText("Raw resolved prompt sent to the agent · Empty")).toBeVisible();
+    await expect(page.getByText("Empty prompt recorded for this task.")).toBeVisible();
     await expect(page.getByText("No resolved prompt is available for this task")).toBeVisible();
     await expect(page.getByText("No prompt was recorded for this task.")).toBeVisible();
   });

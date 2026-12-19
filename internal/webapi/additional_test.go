@@ -14,7 +14,12 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/statistics"
+	"github.com/microsoft/waza/internal/utils"
 )
+
+func promptEqual(got *string, want string) bool {
+	return got != nil && *got == want
+}
 
 func writeOutcomeFile(t *testing.T, path string, outcome models.EvaluationOutcome) {
 	t.Helper()
@@ -239,7 +244,7 @@ func TestOutcomeToDetailMapsStatsTranscriptAndDigest(t *testing.T) {
 				},
 				Runs: []models.RunResult{
 					{
-						Prompt:     "Explain the code under test.",
+						Prompt:     utils.Ptr("Explain the code under test."),
 						DurationMs: 1500,
 						DependencyModes: []models.DependencyMode{
 							{Kind: "mcp", Name: "inventory", Mode: "mocked"},
@@ -289,8 +294,8 @@ func TestOutcomeToDetailMapsStatsTranscriptAndDigest(t *testing.T) {
 	if taskWithData.BootstrapCI == nil || taskWithData.BootstrapCI.Mean != 0.3 {
 		t.Fatalf("expected bootstrap CI mean 0.3, got %+v", taskWithData.BootstrapCI)
 	}
-	if taskWithData.Prompt != "Explain the code under test." {
-		t.Errorf("expected prompt to be mapped, got %q", taskWithData.Prompt)
+	if !promptEqual(taskWithData.Prompt, "Explain the code under test.") {
+		t.Errorf("expected prompt to be mapped, got %v", taskWithData.Prompt)
 	}
 	if len(taskWithData.GraderResults) != 1 {
 		t.Fatalf("expected 1 grader result, got %d", len(taskWithData.GraderResults))
@@ -376,8 +381,8 @@ func TestOutcomeToDetailFallsBackToTranscriptPrompt(t *testing.T) {
 
 	detail := outcomeToDetail(outcome)
 
-	if got := detail.Tasks[0].Prompt; got != "Legacy prompt from transcript" {
-		t.Fatalf("expected transcript fallback prompt, got %q", got)
+	if detail.Tasks[0].Prompt == nil || *detail.Tasks[0].Prompt != "Legacy prompt from transcript" {
+		t.Fatalf("expected transcript fallback prompt, got %v", detail.Tasks[0].Prompt)
 	}
 }
 
@@ -437,5 +442,77 @@ func TestOutcomeToDetailNoTasks(t *testing.T) {
 	}
 	if len(detail.Tasks) != 0 {
 		t.Fatalf("expected 0 tasks, got %d", len(detail.Tasks))
+	}
+}
+
+func TestOutcomeToDetailDistinguishesEmptyRecordedPromptFromLegacyAbsentPrompt(t *testing.T) {
+	// 1. Unmarshaling and re-marshaling a RunResult with an intentionally empty
+	// prompt must retain the explicit `"prompt": ""` key.
+	emptyJSON := `{
+		"eval_id": "empty-prompt-run",
+		"eval_name": "bench-empty-prompt",
+		"config": {"model_id": "gpt-4o"},
+		"tasks": [{
+			"display_name": "Edge Case - Empty Input",
+			"status": "passed",
+			"runs": [{"run_number": 1, "prompt": "", "status": "passed"}]
+		}]
+	}`
+	var roundTripped models.EvaluationOutcome
+	if err := json.Unmarshal([]byte(emptyJSON), &roundTripped); err != nil {
+		t.Fatalf("unmarshal outcome: %v", err)
+	}
+	marshaledOutcome, err := json.Marshal(roundTripped)
+	if err != nil {
+		t.Fatalf("marshal outcome: %v", err)
+	}
+	if !strings.Contains(string(marshaledOutcome), `"prompt":""`) {
+		t.Fatalf("expected marshaled RunResult JSON to contain explicit empty prompt key, got %s", marshaledOutcome)
+	}
+
+	// 2. Mapping to API detail must preserve `"prompt": ""`.
+	emptyDetail := outcomeToDetail(&roundTripped)
+	emptyTaskJSON, err := json.Marshal(emptyDetail.Tasks[0])
+	if err != nil {
+		t.Fatalf("marshal empty task detail: %v", err)
+	}
+	var emptyTaskMap map[string]any
+	if err := json.Unmarshal(emptyTaskJSON, &emptyTaskMap); err != nil {
+		t.Fatalf("unmarshal empty task detail: %v", err)
+	}
+	gotPrompt, exists := emptyTaskMap["prompt"]
+	if !exists {
+		t.Fatalf("expected API task JSON to include \"prompt\" key for intentionally empty prompt, got %s", emptyTaskJSON)
+	}
+	if gotPrompt != "" {
+		t.Fatalf("expected empty string prompt, got %#v", gotPrompt)
+	}
+
+	// 3. Legacy JSON without a "prompt" key must omit "prompt" in API detail.
+	legacyJSON := `{
+		"eval_id": "legacy-absent-prompt",
+		"eval_name": "bench-legacy",
+		"config": {"model_id": "gpt-4o"},
+		"tasks": [{
+			"display_name": "Legacy Task",
+			"status": "passed",
+			"runs": [{"run_number": 1, "status": "passed"}]
+		}]
+	}`
+	var legacyOutcome models.EvaluationOutcome
+	if err := json.Unmarshal([]byte(legacyJSON), &legacyOutcome); err != nil {
+		t.Fatalf("unmarshal legacy outcome: %v", err)
+	}
+	legacyDetail := outcomeToDetail(&legacyOutcome)
+	legacyTaskJSON, err := json.Marshal(legacyDetail.Tasks[0])
+	if err != nil {
+		t.Fatalf("marshal legacy task detail: %v", err)
+	}
+	var legacyTaskMap map[string]any
+	if err := json.Unmarshal(legacyTaskJSON, &legacyTaskMap); err != nil {
+		t.Fatalf("unmarshal legacy task detail: %v", err)
+	}
+	if _, exists := legacyTaskMap["prompt"]; exists {
+		t.Fatalf("expected API task JSON to omit \"prompt\" key for legacy result without prompt, got %s", legacyTaskJSON)
 	}
 }

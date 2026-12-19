@@ -116,7 +116,8 @@ func TestRunnerAdapterCompleteTaskPathCompiledProcess(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, outcome.TestOutcomes, 1)
 			require.Len(t, outcome.TestOutcomes[0].Runs, 1)
-			require.Equal(t, "hello native-selected", outcome.TestOutcomes[0].Runs[0].Prompt)
+			require.NotNil(t, outcome.TestOutcomes[0].Runs[0].Prompt)
+			require.Equal(t, "hello native-selected", *outcome.TestOutcomes[0].Runs[0].Prompt)
 
 			compatArtifact := filepath.Join(directory, "compat.json")
 			if !control.reject {
@@ -184,7 +185,8 @@ func TestRunnerAdapterAdmissionCompiledProcess(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, outcome.TestOutcomes, 1)
 			require.Len(t, outcome.TestOutcomes[0].Runs, 1)
-			require.Equal(t, "hello native-selected", outcome.TestOutcomes[0].Runs[0].Prompt)
+			require.NotNil(t, outcome.TestOutcomes[0].Runs[0].Prompt)
+			require.Equal(t, "hello native-selected", *outcome.TestOutcomes[0].Runs[0].Prompt)
 		}
 		selectedTasks := []string{external, taskPath}
 		if filepath.VolumeName(external) == "" {

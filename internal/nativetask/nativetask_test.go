@@ -66,7 +66,7 @@ func fixture(t *testing.T) (*Prepared, *Profile, *Admitted, Record) {
 	event, err := json.Marshal(map[string]any{"type": "assistant.message", "data": map[string]any{"content": value}})
 	require.NoError(t, err)
 	result := models.GraderResults{Name: "check", Type: models.GraderKindText, Score: 1, Passed: true, Weight: 1}
-	row := releasepolicy.ActualRunRow{Origin: origin, Run: models.RunResult{RunNumber: 1, Attempts: 1, Prompt: req.Message,
+	row := releasepolicy.ActualRunRow{Origin: origin, Run: models.RunResult{RunNumber: 1, Attempts: 1, Prompt: &req.Message,
 		Status: models.StatusPassed, FinalOutput: value, Validations: map[string]models.GraderResults{"check": result},
 		SessionDigest: models.SessionDigest{ToolsUsed: []string{}, Errors: []string{}}}}
 	summary := releasepolicy.AttemptSummary{Key: key, Origin: origin, Status: "passed", Category: "behavioral",
