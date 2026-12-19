@@ -617,4 +617,17 @@ func TestExportResolvesWorkspaceSkillsFromWazaYAML(t *testing.T) {
 	_, err = Export(adjacentEvalPath, Options{OutDir: adjacentOut, VerifierBinary: testBinary(t)})
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(adjacentOut, "local-001", "environment", "skills", "local-demo", "SKILL.md"))
+
+	// An eval directory with a nested <skill>/SKILL.md under specDir must also keep the "." fallback.
+	nestedDir := filepath.Join(root, "tools", "local")
+	require.NoError(t, os.MkdirAll(filepath.Join(nestedDir, "local"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(nestedDir, "tasks"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(nestedDir, "local", "SKILL.md"), []byte("---\nname: local\ndescription: nested local\n---\n# Local\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(nestedDir, "tasks", "basic.yaml"), []byte("id: nested-001\nname: nested\ninputs:\n  prompt: Use local\n"), 0o644))
+	nestedEvalPath := filepath.Join(nestedDir, "eval.yaml")
+	require.NoError(t, os.WriteFile(nestedEvalPath, []byte("name: nested-local-eval\nskill: local\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 60\n  executor: mock\n  model: mock\ntasks:\n  - tasks/*.yaml\n"), 0o644))
+	nestedOut := filepath.Join(t.TempDir(), "harbor-nested")
+	_, err = Export(nestedEvalPath, Options{OutDir: nestedOut, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(nestedOut, "nested-001", "environment", "skills", "local", "SKILL.md"))
 }

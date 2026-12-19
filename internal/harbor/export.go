@@ -418,12 +418,35 @@ func binaryPlatform(path string) (_ string, resultErr error) {
 	}
 }
 
+func hasLocalSkillFallback(specDir, skillName string) (bool, error) {
+	candidates, err := skill.SkillFileDirectories(specDir)
+	if err != nil {
+		return false, err
+	}
+	cleanSpecDir := filepath.Clean(specDir)
+	for _, candidate := range candidates {
+		cleanCandidate := filepath.Clean(candidate)
+		name := filepath.Base(cleanCandidate)
+		if cleanCandidate == cleanSpecDir && skillName != "" {
+			name = skillName
+		}
+		if skillName == "" || name == skillName {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func applyWorkspaceSkillDefaults(spec *models.EvalSpec, specDir string) error {
 	if spec.Config.AllSkillsDisabled() || len(spec.Config.SkillPaths) > 0 ||
 		(spec.Scenario != "" && strings.TrimSpace(spec.SkillName) == "") {
 		return nil
 	}
-	if info, err := os.Stat(filepath.Join(specDir, "SKILL.md")); err == nil && !info.IsDir() {
+	hasLocal, err := hasLocalSkillFallback(specDir, spec.SkillName)
+	if err != nil {
+		return err
+	}
+	if hasLocal {
 		return nil
 	}
 	cfg, err := projectconfig.Load(specDir)
