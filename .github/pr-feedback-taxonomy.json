@@ -6,7 +6,7 @@
       "id": "regression-not-proven",
       "title": "Regression test would still pass without the fix",
       "owner": "basher",
-      "check": ".github/scripts/regression_proof.sh"
+      "check": ".github/workflows/regression-proof.yml"
     },
     {
       "id": "contract-parity",
