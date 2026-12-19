@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Waza v0.42.9 patch release.** This entry covers changes merged to `main`
 after the v0.42.8 tag (`99cf71b00a2296a52635ac71668aa9bb5740e9e8`)
-through `a1bb68ccbba724f48b26628e863da16b4f42930f`, plus this release-metadata
+through `2099c63c56898deccbf638675f495e2fc90b713f`, plus this release-metadata
 commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/1452).
 
 ### Added
@@ -25,12 +25,11 @@ commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/145
   Node tests fail without the fix ([#1527](https://github.com/microsoft/waza/pull/1527)).
 
 ### Fixed
-
 - Usage telemetry drops queued requests after a recorded reset or disable,
   even if an open settings file prevents replacement on Windows. A request
   already in flight cannot be recalled. If the command cannot finish,
   collection stays off and `waza telemetry status` asks you to run it again
-  ([#1529](https://github.com/microsoft/waza/issues/1529)).
+  ([#1529](https://github.com/microsoft/waza/issues/1529), [#1532](https://github.com/microsoft/waza/pull/1532)).
 - `waza run` progress shows the saved pass/fail outcome of cached tasks;
   `waza run --help` renders the `--snapshot` flag correctly
   ([#1484](https://github.com/microsoft/waza/pull/1484), [#1492](https://github.com/microsoft/waza/pull/1492)).
