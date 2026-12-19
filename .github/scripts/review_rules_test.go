@@ -982,8 +982,10 @@ func osFixtureReferences(name string, source []byte) ([]int, bool, error) {
 // (#1516); admitCompiledCLI runs it once under its own bound. The rule checks
 // that some function on the path from a *_windows_test.go function to a
 // `go build` exec calls admitCompiledCLI. It does not check call order, which
-// binary was admitted, launches in portable files, calls through function
-// values, or a build argument it cannot resolve to a literal in the same file.
+// binary was admitted, launches in portable files, or calls through function
+// values. It resolves a build argument only from a literal, a constant, or a
+// variable declared in the same function that is never replaced except by
+// appending to itself; it does not track mutation through pointers or callees.
 func TestReviewRuleNativeWindowsTestsAdmitFreshCLIs(t *testing.T) {
 	listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", "cmd/waza/*_test.go").Output()
 	if err != nil {
@@ -1030,6 +1032,10 @@ func TestReviewRuleNativeWindowsAdmissionControls(t *testing.T) {
 		{"portable caller", map[string]string{"b_test.go": builder + "func TestX() { buildCLI() }"}, nil, 0},
 		{"go env is not a build", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { exec.Command(\"go\", \"env\"); _ = \"build\" }"}, nil, 0},
 		{"argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { args := []string{\"build\", \"-o\", \"x\"}; args = append(args, \".\"); exec.CommandContext(nil, \"go\", args...) }"}, []string{"a_windows_test.go: f"}, 1},
+		{"replaced argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { args := []string{\"build\"}; args = []string{\"env\"}; exec.Command(\"go\", args...) }"}, nil, 0},
+		{"element-replaced argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { args := []string{\"build\"}; args[0] = \"env\"; exec.Command(\"go\", args...) }"}, nil, 0},
+		{"redeclared argument slice", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nfunc f() { args := []string{\"build\"}; args, n := []string{\"env\"}, 0; _ = n; exec.Command(\"go\", args...) }"}, nil, 0},
+		{"package variable", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nvar args = []string{\"build\"}\nfunc f() { exec.Command(\"go\", args...) }"}, nil, 0},
 		{"constant subcommand", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nconst sub = \"build\"\nfunc f() { exec.Command(\"go\", sub) }"}, []string{"a_windows_test.go: f"}, 1},
 		{"aliased import", map[string]string{"a_windows_test.go": "package p\nimport run \"os/exec\"\nfunc f() { run.CommandContext(nil, `go`, `build`) }"}, []string{"a_windows_test.go: f"}, 1},
 		{"dot import", map[string]string{"a_windows_test.go": "package p\nimport . \"os/exec\"\nfunc f() { Command(\"go\", \"build\") }"}, []string{"a_windows_test.go: f"}, 1},
@@ -1104,13 +1110,14 @@ func cliBuildFunctions(sources map[string][]byte) ([]*cliBuildFunction, error) {
 func inspectCLIBuildFunction(file string, declaration *ast.FuncDecl, local string) *cliBuildFunction {
 	function := &cliBuildFunction{file: file, name: declaration.Name.Name}
 	skip := map[*ast.Ident]bool{}
+	arguments := newLocalArguments(declaration.Body)
 	ast.Inspect(declaration.Body, func(node ast.Node) bool {
 		markNonReferences(node, skip)
 		call, ok := node.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
-		function.builds = function.builds || goBuildCall(call, local, skip)
+		function.builds = function.builds || goBuildCall(call, local, skip, arguments)
 		if callee, ok := call.Fun.(*ast.Ident); ok && (callee.Obj == nil || callee.Obj.Kind == ast.Fun) {
 			function.admits = function.admits || callee.Name == "admitCompiledCLI"
 			function.calls = append(function.calls, callee.Name)
@@ -1149,8 +1156,8 @@ func propagateCLIBuilds(functions []*cliBuildFunction) {
 
 // goBuildCall reports whether call is an os/exec Command or CommandContext call
 // of "go" whose first argument is "build", resolving aliases, dot imports,
-// shadowing, a same-file constant and an argument slice literal.
-func goBuildCall(call *ast.CallExpr, local string, skip map[*ast.Ident]bool) bool {
+// shadowing, and the argument through localArguments.
+func goBuildCall(call *ast.CallExpr, local string, skip map[*ast.Ident]bool, arguments localArguments) bool {
 	index := 0
 	switch packageReference(call.Fun, local, skip, []string{"Command", "CommandContext"}) {
 	case "":
@@ -1159,14 +1166,63 @@ func goBuildCall(call *ast.CallExpr, local string, skip map[*ast.Ident]bool) boo
 		index = 1
 	}
 	return len(call.Args) > index+1 && stringLiteral(call.Args[index]) == "go" &&
-		stringLiteral(firstArgument(call.Args[index+1])) == "build"
+		stringLiteral(arguments.first(call.Args[index+1])) == "build"
 }
 
-// firstArgument resolves an identifier to its declared value and an argument
-// slice literal to its first element.
-func firstArgument(expr ast.Expr) ast.Expr {
+// localArguments resolves argument identifiers in one function body. A
+// variable is replaced when it is reassigned, element-assigned or redeclared,
+// other than by appending to itself; replaced variables stay unresolved.
+type localArguments struct {
+	body *ast.BlockStmt
+	// replaced is keyed by identifier Obj values.
+	replaced map[any]bool
+}
+
+func newLocalArguments(body *ast.BlockStmt) localArguments {
+	replaced := map[any]bool{}
+	ast.Inspect(body, func(node ast.Node) bool {
+		if assign, ok := node.(*ast.AssignStmt); ok {
+			for i, left := range assign.Lhs {
+				if name := assignedIdent(left); name != nil && name.Obj != nil && name.Obj.Decl != assign && !appendsToItself(assign, i, name) {
+					replaced[name.Obj] = true
+				}
+			}
+		}
+		return true
+	})
+	return localArguments{body, replaced}
+}
+
+func assignedIdent(left ast.Expr) *ast.Ident {
+	if index, ok := left.(*ast.IndexExpr); ok {
+		left = index.X
+	}
+	ident, _ := left.(*ast.Ident)
+	return ident
+}
+
+func appendsToItself(assign *ast.AssignStmt, i int, name *ast.Ident) bool {
+	if assign.Lhs[i] != name || len(assign.Rhs) != len(assign.Lhs) {
+		return false
+	}
+	call, ok := assign.Rhs[i].(*ast.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	fun, isIdent := call.Fun.(*ast.Ident)
+	first, firstIdent := call.Args[0].(*ast.Ident)
+	return isIdent && fun.Name == "append" && fun.Obj == nil && firstIdent && first.Obj == name.Obj
+}
+
+// first resolves a constant or an unreplaced variable declared in the body to
+// its declared value, and an argument slice literal to its first element.
+func (arguments localArguments) first(expr ast.Expr) ast.Expr {
 	if ident, ok := expr.(*ast.Ident); ok && ident.Obj != nil {
-		expr = declaredValue(ident)
+		declaration, isNode := ident.Obj.Decl.(ast.Node)
+		inBody := isNode && declaration.Pos() >= arguments.body.Pos() && declaration.End() <= arguments.body.End()
+		if ident.Obj.Kind == ast.Con || (ident.Obj.Kind == ast.Var && inBody && !arguments.replaced[ident.Obj]) {
+			expr = declaredValue(ident)
+		}
 	}
 	if slice, ok := expr.(*ast.CompositeLit); ok && len(slice.Elts) > 0 {
 		return slice.Elts[0]
