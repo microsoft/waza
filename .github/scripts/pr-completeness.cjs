@@ -197,8 +197,8 @@ function applicability(paths) {
       matches('Dockerfile', '.dockerignore', '.gitattributes', 'version.txt', 'web', 'examples/runner', 'docs/graders',
         '.github/scripts/testdata/runner-runtime', '.github/scripts/testdata/native-bundle-probe', '.github/scripts/go_mod_download.sh'),
     tools: all || matches('.squad', '.github/skills', '.github/agents', '.github/PR_REQUIREMENTS.md', '.gitattributes',
-      '.github/pr-feedback-taxonomy.json') ||
-      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-(?:planning|watchdog|ci-coach|automation-report)|pr-feedback-reflection|regression_proof)[^/]*\.(?:cjs|mjs|sh)$/.test(file)),
+      '.github/pr-feedback-taxonomy.json', '.github/release-published-assets.txt', '.github/scripts/fixtures/release-published') ||
+      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-(?:planning|watchdog|ci-coach|automation-report)|pr-feedback-reflection|regression_proof|release_published|preceding_published_release)[^/]*\.(?:cjs|mjs|sh)$/.test(file)),
     runtime: all || modules || matches('.gitattributes', ...runtimeInputs),
   };
 }

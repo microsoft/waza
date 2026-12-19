@@ -1,0 +1,9 @@
+# Assets that install.sh, install.ps1 and `waza update` download from a CLI release.
+# .github/scripts/release_published.sh requires every one before a release counts as published.
+waza-linux-amd64
+waza-linux-arm64
+waza-darwin-amd64
+waza-darwin-arm64
+waza-windows-amd64.exe
+waza-windows-arm64.exe
+checksums.txt

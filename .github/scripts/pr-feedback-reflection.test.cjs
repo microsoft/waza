@@ -20,9 +20,11 @@ test('release workflow uses the public collector and uploads its evidence contra
   const workflow = fs.readFileSync(workflowFile, 'utf8').replace(/\r\n/g, '\n');
   const admission = workflow.slice(workflow.indexOf('  admission:'), workflow.indexOf('\n  collect:'));
   assert.match(workflow, /workflows: \[Release\]/);
-  assert.match(admission, /permissions:\s+actions: read\s+contents: read/);
-  assert.match(workflow, /actions\/workflows\/release\.yml\/runs\?event=push&status=success/);
-  assert.match(workflow, /precedingSuccessfulReleaseTag/);
+  assert.match(admission, /permissions:\s+contents: read\n/);
+  assert.doesNotMatch(workflow, /conclusion|actions\/workflows\/release\.yml\/runs/);
+  assert.match(admission, /release_published\.sh "\$to_tag"/);
+  assert.match(admission, /preceding_published_release\.sh "\$to_tag" "\$tag_file"/);
+  assert.match(workflow, /needs: \[admission\]\n    if: needs\.admission\.outputs\.published == 'true'/);
   assert.match(workflow, /node \.github\/scripts\/pr-feedback-reflection\.cjs collect/);
   assert.match(workflow, /--from-tag "\$FROM_TAG"/);
   assert.match(workflow, /--to-tag "\$TO_TAG"/);
@@ -34,19 +36,78 @@ test('release workflow uses the public collector and uploads its evidence contra
   assert.doesNotMatch(workflow, /issues: write|--taxonomy|pr-feedback-reflection\.cjs analyze/);
 });
 
-test('release predecessor skips stable tags without successful Release runs', () => {
-  assert.equal(
-    reflection.precedingSuccessfulReleaseTag(
-      'v0.42.6',
-      ['v0.42.4', 'v0.42.5', 'v0.42.6'],
-      ['v0.42.4', 'v0.42.6'],
-    ),
-    'v0.42.4',
-  );
-  assert.equal(
-    reflection.precedingSuccessfulReleaseTag('v0.42.6', ['v0.42.5', 'v0.42.6'], ['v0.42.6']),
-    '',
-  );
+const requiredAssets = fs.readFileSync(path.join(__dirname, '..', 'release-published-assets.txt'), 'utf8')
+  .split(/\r?\n/).filter((line) => line && !line.startsWith('#'));
+
+function releaseFixture(t, releases) {
+  const directory = scratch(t, 'release-published-');
+  const bin = path.join(directory, 'bin');
+  fs.mkdirSync(bin);
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'release-published', 'gh'), path.join(bin, 'gh'));
+  fs.chmodSync(path.join(bin, 'gh'), 0o755);
+  for (const [tag, release] of Object.entries(releases)) {
+    fs.writeFileSync(path.join(directory, release === 'error' ? `${tag}.error` : `${tag}.json`),
+      release === 'error' ? '' : JSON.stringify(release));
+  }
+  const run = (script, ...args) => spawnSync('bash', [path.join(__dirname, script), ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, FAKE_GH_DIR: directory,
+      GITHUB_REPOSITORY: 'microsoft/waza' },
+  });
+  return { directory, run };
+}
+
+const published = (tag, assets = requiredAssets) => ({ tag_name: tag, draft: false, prerelease: false,
+  assets: [...assets, 'assurance.json'].map((name) => ({ name, state: 'uploaded' })) });
+
+test('release predicate admits only public releases with every installer asset', (t) => {
+  const tag = 'v0.42.7';
+  const cases = [
+    ['published with all assets', published(tag), 0, /^v0\.42\.7 is published$/],
+    ['draft', { ...published(tag), draft: true }, 1, /is a draft/],
+    ['prerelease', { ...published(tag), prerelease: true }, 1, /is a prerelease/],
+    ['missing binary', published(tag, requiredAssets.filter((name) => name !== 'waza-linux-arm64')), 1,
+      /missing assets: waza-linux-arm64$/],
+    ['missing checksums.txt', published(tag, requiredAssets.filter((name) => name !== 'checksums.txt')), 1,
+      /missing assets: checksums\.txt$/],
+    ['asset still uploading', { ...published(tag), assets: published(tag).assets
+      .map((asset) => asset.name === 'checksums.txt' ? { ...asset, state: 'open' } : asset) }, 1, /checksums\.txt/],
+    ['asset state omitted', { ...published(tag), assets: published(tag).assets
+      .map(({ name }) => ({ name })) }, 1, /missing assets: waza-linux-amd64,/],
+    ['another tag', published('v0.42.6'), 1, /release tag is v0\.42\.6/],
+    ['unknown tag', undefined, 1, /no GitHub release/],
+    ['API error', 'error', 2, /lookup failed: gh: Server Error \(HTTP 500\)/],
+  ];
+  assert.ok(requiredAssets.includes('checksums.txt') && requiredAssets.length === 7);
+  for (const [name, release, status, reason] of cases) {
+    const { directory, run } = releaseFixture(t, release === undefined ? {} : { [tag]: release });
+    const result = run('release_published.sh', tag);
+    assert.equal(result.status, status, `${name}: ${result.stdout}${result.stderr}`);
+    assert.match((status === 2 ? result.stderr : result.stdout).trim(), reason, name);
+    assert.equal(fs.readFileSync(path.join(directory, 'calls'), 'utf8'),
+      `api repos/microsoft/waza/releases/tags/${tag}\n`, name);
+  }
+  for (const args of [['v0.42.7-rc.1'], [], [tag, 'extra']]) {
+    assert.equal(releaseFixture(t, { [tag]: published(tag) }).run('release_published.sh', ...args).status, 2, args.join(' '));
+  }
+});
+
+test('default reflection range starts at the newest earlier published release', (t) => {
+  const tags = ['v0.42.5', 'v0.42.6', 'v0.42.7', 'v0.42.8'];
+  const preceding = (releases) => {
+    const { directory, run } = releaseFixture(t, releases);
+    fs.writeFileSync(path.join(directory, 'tags.txt'), `${tags.join('\r\n')}\r\n`);
+    return run('preceding_published_release.sh', 'v0.42.7', path.join(directory, 'tags.txt'));
+  };
+  const all = Object.fromEntries(tags.map((tag) => [tag, published(tag)]));
+  assert.equal(preceding(all).stdout, 'v0.42.6\n');
+  assert.equal(preceding({ ...all, 'v0.42.6': { ...all['v0.42.6'], draft: true } }).stdout, 'v0.42.5\n');
+  const none = preceding({ 'v0.42.7': all['v0.42.7'] });
+  assert.equal(none.status, 1);
+  assert.equal(none.stdout, '');
+  const failed = preceding({ ...all, 'v0.42.6': 'error' });
+  assert.equal(failed.status, 2);
+  assert.equal(failed.stdout, '');
 });
 
 function scratch(t, name = 'pr-feedback-reflection-') {

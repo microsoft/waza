@@ -37,7 +37,7 @@ model: router
 name: Go Fan
 strict: true
 timeout-minutes: 30
-max-turns: 20
+max-turns: 40
 
 observability:
   otlp: false
@@ -66,6 +66,27 @@ compare and sort the returned values during analysis, not in a shell pipeline.
 Do not wrap upstream GETs in pipelines, loops, variable or command substitutions,
 or scripts. The only compound form is a serial, GET-only `&&` chain for
 repository metadata; make selected-module evidence reads standalone.
+
+## Finish within the invocation budget
+
+`max-turns` caps model invocations for the whole run, including the router's
+model selection and the final safe output; an exhausted budget fails the run
+without a report.
+
+- Batch independent local reads (`grep`, `view`, `cat`) in one turn. Upstream
+  `gh api` reads stay serial as described above.
+- Resolve the latest stable tag in one read that filters and sorts numerically
+  in `--jq`, for example
+  `gh api --method GET 'repos/OWNER/REPO/git/matching-refs/tags/MODULE_PREFIXv' --jq '[.[].ref | ltrimstr("refs/tags/MODULE_PREFIXv") | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))] | sort_by(split(".") | map(tonumber)) | .[-1]'`.
+- Read a large file such as a changelog once, in one bounded slice covering
+  Waza's version through the latest version.
+- Once Waza's call sites are cited, stop exploring local files; Waza's own
+  documentation is not upstream evidence.
+- Do not repeat a read that already succeeded, and do not retry a filtered or
+  denied read.
+- As soon as the evidence supports a conclusion, or required verification
+  cannot proceed, emit exactly one terminal safe output: `create_issue`,
+  `noop`, or `report_incomplete`. Never end the run without one.
 
 ## Select one direct dependency
 

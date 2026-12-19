@@ -10,14 +10,12 @@ const record = (value, keys) => value !== null && typeof value === 'object' &&
 
 const requireValue = (condition, message) => { if (!condition) throw new Error(message); };
 function validateSource(source) {
-  const keys = ['event', 'repository', 'base', 'target', 'run', 'attempt'];
-  if (source?.event === 'pull_request') keys.push('pr', 'head');
-  else requireValue(source?.event === 'merge_group', 'Unsupported review event');
+  const keys = ['event', 'repository', 'base', 'target', 'run', 'attempt', 'pr', 'head'];
+  requireValue(source?.event === 'pull_request', 'Unsupported review event');
   requireValue(record(source, keys) && source.repository === 'microsoft/waza' &&
     sha(source.base) && sha(source.target) && source.base !== source.target &&
     decimal(source.run) && decimal(source.attempt), 'Malformed review source');
-  if (source.event === 'pull_request') requireValue(positiveInt(source.pr) && sha(source.head) &&
-    source.head !== source.target, 'Malformed pull request source');
+  requireValue(positiveInt(source.pr) && sha(source.head) && source.head !== source.target, 'Malformed pull request source');
   return keys;
 }
 function modelFamily(model) {
@@ -28,15 +26,13 @@ function modelFamily(model) {
 }
 
 function candidates(authors) {
-  requireValue(Array.isArray(authors) && authors.length > 0 && authors.every(author =>
-    record(author, ['pr', 'head', 'model', 'attestation']) && positiveInt(author.pr) && sha(author.head) &&
-    modelFamily(author.model) && positiveInt(author.attestation)) &&
-    new Set(authors.map(author => author.pr)).size === authors.length, 'Unknown or duplicate author evidence');
-  const families = new Set(authors.map(author => modelFamily(author.model)).filter(f => !['human', 'dependabot'].includes(f)));
+  const [author] = Array.isArray(authors) && authors.length === 1 ? authors : [];
+  requireValue(record(author, ['pr', 'head', 'model', 'attestation']) && positiveInt(author.pr) && sha(author.head) &&
+    modelFamily(author.model) && positiveInt(author.attestation), 'Expected exactly one valid author attestation');
+  const family = modelFamily(author.model);
   // Fusion may route to any family, including MAI, so no reviewer is confirmed independent of a routed author.
-  if (families.has('fusion')) return [];
-  if (families.has('mai')) return families.size === 1 ? ['gpt-6.1-sol'] : [];
-  return ['hydrafusion', 'mai-code-2'];
+  if (family === 'fusion') return [];
+  return family === 'mai' ? ['gpt-6.1-sol'] : ['hydrafusion', 'mai-code-2'];
 }
 function decode(bytes) {
   requireValue(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= 64 * 1024,
@@ -68,8 +64,7 @@ function validateVerdict(bytes, expectedSource, expectedAuthors) {
   const authorFamilies = new Set(expectedAuthors.map(author => modelFamily(author.model)));
   requireValue(verdict.authors.length === expectedAuthors.length && expectedAuthors.every(expected =>
     verdict.authors.some(author => Object.keys(expected).every(key => author[key] === expected[key]))) &&
-    (expectedSource.event !== 'pull_request' || (expectedAuthors.length === 1 &&
-      expectedAuthors[0].pr === expectedSource.pr && expectedAuthors[0].head === expectedSource.head)), 'Mismatched authors');
+    expectedAuthors[0].pr === expectedSource.pr && expectedAuthors[0].head === expectedSource.head, 'Mismatched authors');
   requireValue(Array.isArray(verdict.attempts) && verdict.attempts.length > 0 &&
     verdict.attempts.length <= preferred.length, 'Missing or invalid reviewer attempts');
   for (const [index, attempt] of verdict.attempts.entries()) {

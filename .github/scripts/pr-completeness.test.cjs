@@ -157,6 +157,10 @@ test('actual API/model/schema and container paths select production consumers; u
     '.github/scripts/pr-feedback-reflection.test.cjs',
     '.github/scripts/regression_proof.sh',
     '.github/scripts/regression_proof_test.sh',
+    '.github/scripts/release_published.sh',
+    '.github/scripts/preceding_published_release.sh',
+    '.github/scripts/fixtures/release-published/gh',
+    '.github/release-published-assets.txt',
   ]) {
     assert.equal(applicability([file]).tools, true, file);
   }

@@ -4,11 +4,11 @@ const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { authorProof, captureSnapshot, localGit, main, reviewedPulls, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
+const { authorProof, captureSnapshot, localGit, main, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
 const operator = { login: 'operator', id: 7, type: 'User' };
 const stranger = { login: 'stranger', id: 9, type: 'User' };
 
-test('captures immutable test-merge and queue diffs without checking out the review target', async t => {
+test('captures immutable test-merge diffs without checking out the review target', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
   const git = localGit(cwd);
@@ -43,7 +43,6 @@ test('captures immutable test-merge and queue diffs without checking out the rev
   const mainRefRoute = 'repos/microsoft/waza/git/ref/heads/main';
   const compareRoute = parent => `repos/microsoft/waza/compare/${main}...${parent}?per_page=1`;
   const attested = url => {
-    if (url === 'graphql') return get();
     if (url === mainRefRoute) return ref;
     if (url === compareRoute(base)) return comparison(base);
     if (url === compareRoute(advanced)) return comparison(advanced);
@@ -129,25 +128,18 @@ test('captures immutable test-merge and queue diffs without checking out the rev
   assert.equal(captureSnapshot({ ...source, base: advanced, target: regenerated }, git), input.diff);
   assert.throws(() => captureSnapshot({ ...source, target: regenerated }, git), /Test-merge parents/);
   await assert.rejects(sourceFromEvent(event, env, () => ({ ...live, draft: true })), /no longer matches/);
-  const { pr: _pr, head: _head, ...binding } = source;
-  const group = { ...binding, event: 'merge_group', target: head };
-  assert.ok(captureSnapshot(group, git).includes(`+${text}\n`));
-  const entry = { headCommit: { oid: head }, baseCommit: { oid: base }, pullRequest: { number: 42, headRefOid: head } };
-  const entries = { pageInfo: { hasNextPage: false }, nodes: [entry] };
-  const get = () => ({ data: { repository: { mergeQueue: { entries } } } });
-  assert.deepEqual(await reviewedPulls(group, git, get), [{ pr: 42, head }]);
-  const queueRef = 'refs/heads/gh-readonly-queue/main/pr-42';
+  let proofs = 0;
+  const revoked = url => url.includes('/comments') ? (proofs++ ? [[]] : [[attestation]]) : attested(url);
+  await assert.rejects(reviewInput(event, env, revoked, fetching), /PR 42 needs one authorized author attestation/);
+  const queueRef = `refs/heads/gh-readonly-queue/main/pr-42-${base}`;
   const queued = { action: 'checks_requested', merge_group: { head_sha: head, base_sha: base, base_ref: 'refs/heads/main', head_ref: queueRef } };
   const queueEnv = { ...env, GITHUB_EVENT_NAME: 'merge_group', GITHUB_SHA: head, GITHUB_REF: queueRef };
-  attestation.body = `waza-review-author-v1 ${base} human`;
-  await assert.rejects(reviewInput(queued, queueEnv, attested, fetching), /PR 42 needs one authorized author attestation/);
-  entries.nodes.push(entry);
-  await assert.rejects(reviewedPulls(group, git, get), /not bound/);
-  assert.throws(() => captureSnapshot({ ...group, base: target }, git));
+  await assert.rejects(sourceFromEvent(queued, queueEnv, attested), /Invalid review trigger/);
   const pointer = hash => `version https://git-lfs.github.com/spec/v1\noid sha256:${hash.repeat(64)}\nsize 12\n`;
   const lfsBase = commit('runtime.bin', pointer('a'));
   const lfsHead = commit('runtime.bin', pointer('b'));
-  assert.throws(() => captureSnapshot({ ...group, base: lfsBase, target: lfsHead }, git), /LFS object changes/);
+  const lfsTarget = merge(o('rev-parse', `${lfsHead}^{tree}`), lfsBase, lfsHead);
+  assert.throws(() => captureSnapshot({ ...source, base: lfsBase, head: lfsHead, target: lfsTarget }, git), /LFS object changes/);
 });
 
 test('author evidence requires a live writer and this exact head', async () => {
