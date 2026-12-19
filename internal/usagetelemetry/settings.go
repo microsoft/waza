@@ -232,6 +232,19 @@ func Enable(path string) error {
 		if err != nil {
 			s = Settings{}
 		}
+		if s.InstallationID != "" {
+			revokedAt, err := readRevocation(path)
+			if err != nil {
+				return err
+			}
+			revoked, err := persistedIDRevoked(path, revokedAt)
+			if err != nil {
+				return err
+			}
+			if revoked {
+				s.InstallationID = ""
+			}
+		}
 		s.Collection = CollectionEnabled
 		return SaveSettings(path, s)
 	})
@@ -283,15 +296,36 @@ func markRevoked(path string) error {
 // revokedSince reports whether a reset or disable was recorded at or after
 // observedAt. An unreadable or malformed marker fails closed.
 func revokedSince(path string, observedAt time.Time) bool {
+	revokedAt, err := readRevocation(path)
+	return err != nil || !revokedAt.IsZero() && !revokedAt.Before(observedAt)
+}
+
+func readRevocation(path string) (time.Time, error) {
 	data, err := readRegularFile(revocationPath(path), 64)
 	if errors.Is(err, os.ErrNotExist) {
-		return false
+		return time.Time{}, nil
 	}
 	if err != nil {
-		return true
+		return time.Time{}, err
 	}
 	at, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
-	return err != nil || at >= observedAt.UnixNano()
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parsing telemetry revocation: %w", err)
+	}
+	return time.Unix(0, at), nil
+}
+
+// persistedIDRevoked is called under the settings lock. Settings left behind
+// by a failed replacement cannot authorize the revoked ID in a new process.
+func persistedIDRevoked(path string, revokedAt time.Time) (bool, error) {
+	if revokedAt.IsZero() {
+		return false, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	return !info.ModTime().After(revokedAt), nil
 }
 
 func validUUIDv4(value string) bool {

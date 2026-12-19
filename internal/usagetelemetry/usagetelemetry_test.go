@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -517,36 +518,63 @@ func TestSettingsLockIsNeverBypassed(t *testing.T) {
 	assert.NoFileExists(t, path+".lock")
 }
 
+type telemetryTransport func(*http.Request) (*http.Response, error)
+
+func (f telemetryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 func TestPermissionIsRecheckedBeforeEveryRequest(t *testing.T) {
-	for name, change := range map[string]func(string) error{
-		"disable":  func(path string) error { return SaveSettings(path, Settings{Collection: CollectionDisabled}) },
-		"reset-id": ResetID,
+	for name, change := range map[string]func(*testing.T, string){
+		"disable": func(t *testing.T, path string) {
+			require.NoError(t, SaveSettings(path, Settings{Collection: CollectionDisabled}))
+		},
+		"reset-id": func(t *testing.T, path string) {
+			require.NoError(t, ResetID(path))
+		},
+		"reset-id-blocked-replacement": func(t *testing.T, path string) {
+			if runtime.GOOS != "windows" {
+				t.Skip("requires Windows file sharing semantics")
+			}
+			before, err := LoadSettings(path)
+			require.NoError(t, err)
+			require.NotEmpty(t, before.InstallationID)
+			old := time.Unix(1, 0)
+			require.NoError(t, os.Chtimes(path, old, old))
+			file, err := os.Open(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, file.Close()) })
+			err = ResetID(path)
+			require.ErrorAs(t, err, new(*os.LinkError), "open settings prevent replacement")
+			require.FileExists(t, revocationPath(path))
+			got, err := LoadSettings(path)
+			require.NoError(t, err)
+			require.Equal(t, before, got, "the old installation ID remains readable")
+			revokedAt, err := readRevocation(path)
+			require.NoError(t, err)
+			require.False(t, revokedAt.IsZero())
+			id, err := loadInstallID(path, revokedAt.Add(time.Nanosecond))
+			require.ErrorContains(t, err, "persisted telemetry installation ID was revoked")
+			require.Empty(t, id, "a new sender cannot reuse the old persisted ID")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := settingsPath(t)
-			var mu sync.Mutex
 			requests := 0
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				mu.Lock()
+			httpClient := &http.Client{Transport: telemetryTransport(func(r *http.Request) (*http.Response, error) {
+				require.NoError(t, r.Body.Close())
 				requests++
-				mu.Unlock()
-				require.NoError(t, change(path), "another process withdraws permission mid-batch")
-				w.WriteHeader(http.StatusServiceUnavailable)
-			}))
-			t.Cleanup(server.Close)
-			t.Cleanup(OverrideActivationForTesting(server.URL, server.Client(), true, false))
-			startClient(t, nil, path)
-			RecordFeature(FeatureHTTPAPI)
-			RecordFeature(FeatureDashboard)
-			c := current()
-			select {
-			case <-c.done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("periodic delivery did not stop after permission withdrawal")
-			}
-			Shutdown(5 * time.Second)
-			mu.Lock()
-			defer mu.Unlock()
+				if requests == 1 {
+					change(t, path)
+				}
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			})}
+			c := &client{policy: Policy{endpoint: approvedEndpoint(ApprovedEndpoint), settingsPath: path, distribution: "standalone"},
+				version: "1.2.3", httpClient: httpClient}
+			c.enqueue(map[string]any{"event": "feature_used", "feature": FeatureHTTPAPI})
+			c.enqueue(map[string]any{"event": "feature_used", "feature": FeatureDashboard})
+			require.Len(t, c.queue, 2)
+			assert.False(t, c.flush(t.Context()), "delivery stops on permission withdrawal")
 			assert.Equal(t, 1, requests, "no retry or later event after permission changes")
 		})
 	}
