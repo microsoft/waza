@@ -74,7 +74,7 @@ themselves collected.
 | `waza telemetry enable` | Remove a persistent disable; other opt-outs still apply |
 | `waza telemetry reset-id` | Delete the installation ID |
 
-Settings are stored in `~/.waza/telemetry.json`. Updates are serialized across Waza processes with a short-lived `telemetry.json.lock` file. Before each request, including retries, running Waza processes check the settings and local revocation records. `disable` and `reset-id` write the revocation time and, when an ID exists, its SHA-256 fingerprint before replacing the settings. If an open file blocks replacement on Windows, pending events are dropped and a new Waza process cannot reuse that ID. If the fingerprint cannot be written, telemetry stays off until the command is retried successfully. Retry the command after the file is released. Requests already in flight cannot be recalled.
+Settings are stored in `~/.waza/telemetry.json`. Updates are serialized across Waza processes with a short-lived `telemetry.json.lock` file. Before each request, including retries, running Waza processes check the settings and local revocation records. `disable` and `reset-id` write the revocation time and, when an ID exists, its SHA-256 fingerprint before replacing the settings. If an open file blocks replacement on Windows, pending events are dropped and a new Waza process cannot reuse that ID. If the settings or fingerprint cannot be fully updated, telemetry stays off and `waza telemetry status` reports the incomplete command until it is retried successfully. Retry the command after the file is released. Requests already in flight cannot be recalled.
 
 ## What is collected
 

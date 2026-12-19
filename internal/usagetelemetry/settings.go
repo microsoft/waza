@@ -222,8 +222,14 @@ func Disable(path string) error {
 	// Waiting past staleLockAge lets a disable break an abandoned lock without
 	// ever racing a live installation-ID writer.
 	return withSettingsLockWait(path, staleLockAge+settingsLockWait, func() error {
-		s, _ := LoadSettings(path) // Disable replaces invalid settings too.
-		return errors.Join(markRevoked(path, s.InstallationID), SaveSettings(path, Settings{Collection: CollectionDisabled}))
+		s, loadErr := LoadSettings(path) // Disable replaces invalid settings too.
+		markErr := markRevoked(path, s.InstallationID)
+		saveErr := SaveSettings(path, Settings{Collection: CollectionDisabled})
+		if loadErr != nil && saveErr != nil {
+			// An unread ID may survive without a fingerprint.
+			markErr = errors.Join(markErr, writeRevocationFile(revocationPath(path), incompleteRevocationMarker))
+		}
+		return errors.Join(markErr, saveErr)
 	})
 }
 
@@ -335,6 +341,16 @@ func readRevocation(path string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("parsing telemetry revocation: %w", err)
 	}
 	return time.Unix(0, at), nil
+}
+
+// revocationIncomplete reports whether a reset or disable left the revoked ID
+// or an unreadable revocation record behind.
+func revocationIncomplete(path, id string) bool {
+	if _, err := readRevocation(path); err != nil {
+		return true
+	}
+	revoked, err := installationIDRevoked(path, id)
+	return err != nil || revoked
 }
 
 func installationIDRevoked(path, id string) (bool, error) {

@@ -592,12 +592,15 @@ func TestRevokedIDIsNotReusedAfterRestart(t *testing.T) {
 		return writeRevocationFile(revocationPath(path), "1")
 	}))
 
-	startClient(t, nil, path)
-	RecordFeature(FeatureDashboard)
-	Shutdown(5 * time.Second)
-	require.Empty(t, collector.events(t), "the old settings cannot authorize a restarted sender")
+	resolve := func() Policy { return Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()}) }
+	p := resolve()
+	assert.False(t, p.Enabled)
+	assert.Equal(t, []string{ReasonRevocationIncomplete}, p.Reasons, "status explains the revoked ID")
+	_, err := loadInstallID(path, time.Now())
+	require.Error(t, err, "the old settings cannot authorize a restarted sender")
 
 	require.NoError(t, Enable(path))
+	require.True(t, resolve().Enabled)
 	startClient(t, nil, path)
 	RecordFeature(FeatureDashboard)
 	Shutdown(5 * time.Second)
@@ -636,6 +639,27 @@ func TestIncompleteRevocationFailsClosedAfterRestart(t *testing.T) {
 	require.NoError(t, err)
 	_, err = loadInstallID(path, afterClockTick(time.Now()))
 	require.NoError(t, err, "a successful retry recovers telemetry after restart")
+}
+
+func TestDisableWithUnreadableSettingsFailsClosed(t *testing.T) {
+	activate(t, newFakeCollector(t), false)
+	path := settingsPath(t)
+	id := "5f1b3a0e-8f5b-4c39-9a51-2f1f2b9d1c3e"
+	// A directory can be neither read nor replaced, like a locked file.
+	writeFile(t, filepath.Join(path, "blocker"), "x")
+	require.Error(t, Disable(path))
+
+	require.NoError(t, os.RemoveAll(path))
+	require.NoError(t, SaveSettings(path, Settings{Collection: CollectionEnabled, InstallationID: id}))
+	_, err := loadInstallID(path, afterClockTick(time.Now()))
+	require.Error(t, err, "the unread ID cannot be reused after the handle closes")
+	p := Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()})
+	assert.Equal(t, []string{ReasonRevocationIncomplete}, p.Reasons)
+
+	require.NoError(t, Disable(path))
+	require.NoError(t, Enable(path))
+	p = Resolve(Inputs{Getenv: env(nil), SettingsPath: path, WorkDir: t.TempDir()})
+	assert.True(t, p.Enabled, "reasons: %v", p.Reasons)
 }
 
 func TestResetIDAndInvalidSettings(t *testing.T) {

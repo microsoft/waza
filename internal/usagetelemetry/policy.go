@@ -63,6 +63,10 @@ const (
 	ReasonNotEnabled      = "collection is off by default and has not been enabled"
 )
 
+// ReasonRevocationIncomplete reports a reset-id or disable that left the
+// revoked ID or an unreadable revocation record behind.
+const ReasonRevocationIncomplete = "a `waza telemetry reset-id` or `disable` did not finish; run it again"
+
 // Inputs are the process facts used to resolve policy.
 type Inputs struct {
 	Args         []string
@@ -144,6 +148,9 @@ func Resolve(in Inputs) Policy {
 		deny(ReasonUserDisabled)
 	case settings.Collection == CollectionEnabled:
 		explicitEnable = true
+	}
+	if err == nil && settings.Collection != CollectionDisabled && revocationIncomplete(p.settingsPath, settings.InstallationID) {
+		deny(ReasonRevocationIncomplete)
 	}
 	switch projectDenial(in.WorkDir) {
 	case projectDisabled:
