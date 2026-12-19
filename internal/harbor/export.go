@@ -419,6 +419,10 @@ func binaryPlatform(path string) (_ string, resultErr error) {
 }
 
 func hasLocalSkillFallback(specDir, skillName string) (bool, error) {
+	// copySkills only falls back to "." for a named skill.
+	if skillName == "" {
+		return false, nil
+	}
 	candidates, err := skill.SkillFileDirectories(specDir)
 	if err != nil {
 		return false, err
@@ -427,10 +431,10 @@ func hasLocalSkillFallback(specDir, skillName string) (bool, error) {
 	for _, candidate := range candidates {
 		cleanCandidate := filepath.Clean(candidate)
 		name := filepath.Base(cleanCandidate)
-		if cleanCandidate == cleanSpecDir && skillName != "" {
+		if cleanCandidate == cleanSpecDir {
 			name = skillName
 		}
-		if skillName == "" || name == skillName {
+		if name == skillName {
 			return true, nil
 		}
 	}

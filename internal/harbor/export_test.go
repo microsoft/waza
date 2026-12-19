@@ -630,4 +630,12 @@ func TestExportResolvesWorkspaceSkillsFromWazaYAML(t *testing.T) {
 	_, err = Export(nestedEvalPath, Options{OutDir: nestedOut, VerifierBinary: testBinary(t)})
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(nestedOut, "nested-001", "environment", "skills", "local", "SKILL.md"))
+
+	// Without skill:, copySkills has no "." fallback, so a nested SKILL.md must not suppress paths.skills.
+	unnamedEvalPath := filepath.Join(nestedDir, "eval-unnamed.yaml")
+	require.NoError(t, os.WriteFile(unnamedEvalPath, []byte("name: unnamed-eval\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 60\n  executor: mock\n  model: mock\ntasks:\n  - tasks/*.yaml\n"), 0o644))
+	unnamedOut := filepath.Join(t.TempDir(), "harbor-unnamed")
+	_, err = Export(unnamedEvalPath, Options{OutDir: unnamedOut, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(unnamedOut, "nested-001", "environment", "skills", "demo-skill", "SKILL.md"))
 }
