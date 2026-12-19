@@ -2047,6 +2047,8 @@ Render a session timeline from an NDJSON event log.
 waza session view session-2025-06-15.ndjson
 ```
 
+`run_complete` events are rendered as `✓ Run <n> complete  tools=<count>` (or `✗` for non-passing statuses, with `errors=<count>` appended when errors are present). Older logs that omit `status` omit the status icon (`Run <n> complete`).
+
 ## Cloud Storage
 
 Waza can automatically upload evaluation results to Azure Blob Storage for team collaboration and historical tracking.
