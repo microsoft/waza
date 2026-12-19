@@ -127,9 +127,7 @@ func resolveResult(spec *models.EvalSpec, task *models.TestCase, run *models.Run
 		result, ok := run.Checkpoints[found].Validations[check.Grader]
 		return result, kind, fmt.Sprintf("/%d/validations/%s", found, PointerSegment(check.Grader)), ok
 	}
-	if check.Grader == "_output_contains" && len(task.Expectation.MustInclude) > 0 ||
-		check.Grader == "_output_not_contains" && len(task.Expectation.MustExclude) > 0 ||
-		check.Grader == "_output_contains_any" && len(task.Expectation.MayInclude) > 0 {
+	if hasImplicitExpectationGrader(task, check.Grader) {
 		final++
 	}
 	if final != 1 {
@@ -137,4 +135,19 @@ func resolveResult(spec *models.EvalSpec, task *models.TestCase, run *models.Run
 	}
 	result, ok := run.Validations[check.Grader]
 	return result, kind, "/" + PointerSegment(check.Grader), ok
+}
+
+func hasImplicitExpectationGrader(task *models.TestCase, grader string) bool {
+	switch grader {
+	case "_output_contains":
+		return len(task.Expectation.MustInclude) > 0
+	case "_output_not_contains":
+		return len(task.Expectation.MustExclude) > 0
+	case "_output_contains_any":
+		return len(task.Expectation.MayInclude) > 0
+	case "_behavior":
+		return task.Expectation.BehaviorRules.HasRules()
+	default:
+		return false
+	}
 }
