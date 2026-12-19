@@ -576,3 +576,45 @@ func TestVerifyRejectsSymlinkToVerifierSnapshot(t *testing.T) {
 	require.ErrorContains(t, Verify(context.Background(), path, workspace, reward), "symlinked submission")
 	require.NoFileExists(t, reward)
 }
+
+func TestExportResolvesWorkspaceSkillsFromWazaYAML(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".waza.yaml"), []byte("paths:\n  skills: custom-skills\n  evals: evals\n"), 0o644))
+
+	skillDir := filepath.Join(root, "custom-skills", "demo-skill")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: demo-skill\ndescription: demo\n---\n# Demo\n"), 0o644))
+
+	evalDir := filepath.Join(root, "evals", "demo-skill")
+	tasksDir := filepath.Join(evalDir, "tasks")
+	require.NoError(t, os.MkdirAll(tasksDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tasksDir, "basic.yaml"), []byte("id: basic-usage-001\nname: basic\ninputs:\n  prompt: Use demo-skill\n"), 0o644))
+	evalPath := filepath.Join(evalDir, "eval.yaml")
+	require.NoError(t, os.WriteFile(evalPath, []byte("name: demo-skill-eval\nskill: demo-skill\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 60\n  executor: mock\n  model: mock\ntasks:\n  - tasks/*.yaml\n"), 0o644))
+
+	out := filepath.Join(t.TempDir(), "harbor-out")
+	meta, err := Export(evalPath, Options{OutDir: out, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	require.Equal(t, []string{"basic-usage-001"}, meta.Tasks)
+	require.FileExists(t, filepath.Join(out, "basic-usage-001", "environment", "skills", "demo-skill", "SKILL.md"))
+
+	// Explicit skill_directories: [none] must not be overridden by workspace paths.skills.
+	disabledEvalPath := filepath.Join(evalDir, "eval-disabled.yaml")
+	require.NoError(t, os.WriteFile(disabledEvalPath, []byte("name: demo-skill-disabled\nskill: demo-skill\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 60\n  executor: mock\n  model: mock\n  skill_directories:\n    - none\ntasks:\n  - tasks/*.yaml\n"), 0o644))
+	disabledOut := filepath.Join(t.TempDir(), "harbor-disabled")
+	_, err = Export(disabledEvalPath, Options{OutDir: disabledOut, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	require.NoDirExists(t, filepath.Join(disabledOut, "basic-usage-001", "environment", "skills", "demo-skill"))
+
+	// An eval directory with an adjacent SKILL.md must keep the "." fallback even when .waza.yaml defines paths.skills.
+	adjacentDir := filepath.Join(root, "tools", "local-demo")
+	require.NoError(t, os.MkdirAll(filepath.Join(adjacentDir, "tasks"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(adjacentDir, "SKILL.md"), []byte("---\nname: local-demo\ndescription: local\n---\n# Local\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(adjacentDir, "tasks", "basic.yaml"), []byte("id: local-001\nname: local\ninputs:\n  prompt: Use local-demo\n"), 0o644))
+	adjacentEvalPath := filepath.Join(adjacentDir, "eval.yaml")
+	require.NoError(t, os.WriteFile(adjacentEvalPath, []byte("name: local-demo-eval\nskill: local-demo\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 60\n  executor: mock\n  model: mock\ntasks:\n  - tasks/*.yaml\n"), 0o644))
+	adjacentOut := filepath.Join(t.TempDir(), "harbor-adjacent")
+	_, err = Export(adjacentEvalPath, Options{OutDir: adjacentOut, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(adjacentOut, "local-001", "environment", "skills", "local-demo", "SKILL.md"))
+}
