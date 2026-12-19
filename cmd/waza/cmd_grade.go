@@ -644,14 +644,15 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 
 func preservedGradeInputs(spec *models.EvalSpec, task *models.TestCase) ([]string, error) {
 	for _, check := range []struct {
-		name   string
-		values []string
+		name    string
+		present bool
 	}{
-		{"output_contains", task.Expectation.MustInclude},
-		{"output_not_contains", task.Expectation.MustExclude},
-		{"output_contains_any", task.Expectation.MayInclude},
+		{"output_contains", len(task.Expectation.MustInclude) > 0},
+		{"output_not_contains", len(task.Expectation.MustExclude) > 0},
+		{"output_contains_any", len(task.Expectation.MayInclude) > 0},
+		{"behavior", task.Expectation.BehaviorRules.HasRules()},
 	} {
-		if len(check.values) > 0 {
+		if check.present {
 			return nil, fmt.Errorf("preserved-state grading does not support expected.%s; grade recorded outputs without --evidence-snapshot", check.name)
 		}
 	}
