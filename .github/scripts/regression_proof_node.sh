@@ -76,10 +76,7 @@ done
 tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/waza-regression-proof.XXXXXX") ||
   inconclusive "cannot create temporary directory"
 proof_tree="$tmp_root/base"
-cleanup() {
-  git -C "$root" worktree remove --force "$proof_tree" >/dev/null 2>&1
-  rm -rf -- "$tmp_root"
-}
+cleanup() { git -C "$root" worktree remove --force "$proof_tree" >/dev/null 2>&1; rm -rf -- "$tmp_root"; }
 trap cleanup EXIT HUP INT TERM
 git -C "$root" worktree add --quiet --detach "$proof_tree" "$merge_base" ||
   inconclusive "cannot create base worktree"
@@ -92,9 +89,7 @@ node_args=(--test --test-reporter=tap)
 
 # Tests already failing on the untouched base are not evidence for this change.
 existing=()
-for file in "${selected[@]}"; do
-  git cat-file -e "$merge_base:$file" 2>/dev/null && existing+=("$file")
-done
+for file in "${selected[@]}"; do git cat-file -e "$merge_base:$file" 2>/dev/null && existing+=("$file"); done
 if [ "${#existing[@]}" -gt 0 ] &&
   ! (cd "$proof_tree" && node "${node_args[@]}" "${existing[@]}") >"$tmp_root/base.tap" 2>&1; then
   cat "$tmp_root/base.tap" >&2
@@ -113,17 +108,20 @@ node_status=$?
 # Node reports a file that ran no matching test, or threw outside a test, as an
 # entry named after the file; that and SKIP or TODO entries are not verdicts.
 top_level_count() {
-  local line name count=0
+  local line name tests_seen=0 files_seen=0
   while IFS= read -r line; do
     [[ "$line" =~ ^$1\ [0-9]+\ -\ (.*)$ ]] || continue
     name=${BASH_REMATCH[1]//\\\\//}
     [[ "$line" =~ \ \#\ (SKIP|TODO)(\ |$) ]] && continue
-    [ -n "${tests[$name]:-}" ] || count=$((count + 1))
+    if [ -n "${tests[$name]:-}" ]; then files_seen=$((files_seen + 1)); else tests_seen=$((tests_seen + 1)); fi
   done < <(tr -d '\r' <"$log")
-  printf '%s' "$count"
+  printf '%s %s' "$tests_seen" "$files_seen"
 }
-passed=$(top_level_count ok)
-failed=$(top_level_count 'not ok')
+read -r failed _ <<<"$(top_level_count 'not ok')"
+read -r _ file_passes <<<"$(top_level_count ok)"
+# "# pass" counts executed tests, not suites, skips or TODOs, plus file entries:
+# an empty or all-skipped suite still reports a top-level ok.
+executed=$(tr -d '\r' <"$log" | sed -n 's/^# pass \([0-9][0-9]*\)$/\1/p' | tail -n 1)
 
 # A test that cannot load, or calls an API the change added, fails for that
 # reason alone, which proves nothing about the regression it guards.
@@ -137,7 +135,7 @@ if [ "$failed" -gt 0 ]; then
   printf 'PROVEN: a changed test failed against the base source.\n'
   exit 0
 fi
-if [ "$passed" -gt 0 ] && [ "$node_status" -eq 0 ]; then
+if [ "${executed:-0}" -gt "$file_passes" ] && [ "$node_status" -eq 0 ]; then
   printf 'NOT PROVEN: the changed tests passed against the base source.\n' >&2
   exit 1
 fi
