@@ -990,9 +990,10 @@ func osFixtureReferences(name string, source []byte) ([]int, bool, error) {
 // builder before it returns, launches in portable files, or calls through
 // function values. It resolves a build argument only from a literal, a
 // constant, or a variable declared in the same function that is never replaced
-// except by appending to itself; it does not track mutation through pointers
-// or callees. The binary is the identifier after the last `-o`; a slice that
-// is appended to leaves it unresolved, which fails closed.
+// except by appending to itself, following chains of these; it does not track
+// mutation through pointers or callees. The binary is the identifier after the
+// last `-o`; a slice that is appended to leaves it unresolved, which fails
+// closed.
 func TestReviewRuleNativeWindowsTestsAdmitFreshCLIs(t *testing.T) {
 	listing, err := exec.Command("git", "-C", "../..", "ls-files", "-z", "--", "cmd/waza/*_test.go").Output()
 	if err != nil {
@@ -1065,6 +1066,8 @@ func TestReviewRuleNativeWindowsAdmissionControls(t *testing.T) {
 		{"package variable", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nvar args = []string{\"build\"}\nfunc f() { exec.Command(\"go\", args...) }"}, nil, 0},
 		{"constant subcommand", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nconst sub = \"build\"\nfunc f() { exec.Command(\"go\", sub) }"}, []string{"a_windows_test.go: f"}, 1},
 		{"constant go program", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nconst tool = \"go\"\nfunc f() { exec.Command(tool, \"build\") }"}, []string{"a_windows_test.go: f"}, 1},
+		{"constant and variable chain", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nconst goTool = \"go\"\nconst buildTool = goTool\nfunc f() { sub := \"build\"; again := sub; exec.Command(buildTool, again) }"}, []string{"a_windows_test.go: f"}, 1},
+		{"self-referential constant", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\nconst a = b\nconst b = a\nfunc f() { exec.Command(a, \"build\") }"}, nil, 0},
 		{"aliased import", map[string]string{"a_windows_test.go": "package p\nimport run \"os/exec\"\nfunc f() { run.CommandContext(nil, `go`, `build`) }"}, []string{"a_windows_test.go: f"}, 1},
 		{"dot import", map[string]string{"a_windows_test.go": "package p\nimport . \"os/exec\"\nfunc f() { Command(\"go\", \"build\") }"}, []string{"a_windows_test.go: f"}, 1},
 		{"shadowed exec", map[string]string{"a_windows_test.go": "package p\nimport \"os/exec\"\ntype c struct{}\nfunc (c) Command(...string) {}\nfunc f() { exec := c{}; exec.Command(\"go\", \"build\") }"}, nil, 0},
@@ -1399,16 +1402,21 @@ func appendsToItself(assign *ast.AssignStmt, i int, name *ast.Ident) bool {
 }
 
 // value resolves a constant or an unreplaced variable declared in the body to
-// its declared value.
+// its declared value, following chains of such identifiers.
 func (arguments localArguments) value(expr ast.Expr) ast.Expr {
-	if ident, ok := expr.(*ast.Ident); ok && ident.Obj != nil {
+	for seen := map[any]bool{}; ; {
+		ident, ok := expr.(*ast.Ident)
+		if !ok || ident.Obj == nil || seen[ident.Obj] {
+			return expr
+		}
+		seen[ident.Obj] = true
 		declaration, isNode := ident.Obj.Decl.(ast.Node)
 		inBody := isNode && declaration.Pos() >= arguments.body.Pos() && declaration.End() <= arguments.body.End()
-		if ident.Obj.Kind == ast.Con || (ident.Obj.Kind == ast.Var && inBody && !arguments.replaced[ident.Obj]) {
-			return declaredValue(ident)
+		if ident.Obj.Kind != ast.Con && (ident.Obj.Kind != ast.Var || !inBody || arguments.replaced[ident.Obj]) {
+			return expr
 		}
+		expr = declaredValue(ident)
 	}
-	return expr
 }
 
 // declaredValue returns the value an identifier was declared with in the same
