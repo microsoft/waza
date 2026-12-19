@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -183,7 +184,7 @@ func TestShutdownReportsContendedWorktreeMetadataCleanup(t *testing.T) {
 		engine := NewCopilotEngineBuilder("actor-model", nil).Build()
 		err = engine.cleanupShutdownResources(t.Context(), nil, []GitResource{worktree})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		require.ErrorContains(t, err, worktree.adminDir)
+		require.ErrorContains(t, err, strconv.Quote(worktree.adminDir))
 		require.Equal(t, []GitResource{worktree}, engine.gitResources)
 	})
 
