@@ -431,9 +431,8 @@ contract; workflow behavior, schema, and artifact details are documented in
 fixtures against the merge base and writes the verdict to the job summary:
 `regression_proof.sh` for `*_test.go` (with the rejecting Copilot runtime) and
 `regression_proof_node.sh` for `*.test.cjs` and `*.test.mjs`. Both exit 0 PROVEN
-(a changed test fails without the fix), 1 NOT PROVEN or 2 INCONCLUSIVE; see
-their `--help`. The job is report-only until two releases pass without a false
-NOT PROVEN ([#1450](https://github.com/microsoft/waza/issues/1450)).
+(a changed test fails without the fix), 1 NOT PROVEN or 2 INCONCLUSIVE. The job
+stays report-only until two releases pass without a false NOT PROVEN ([#1450](https://github.com/microsoft/waza/issues/1450)).
 
 ### Hosted quality checks
 

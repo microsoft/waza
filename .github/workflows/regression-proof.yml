@@ -37,7 +37,6 @@ jobs:
           go-version: '1.27'
           cache: false
 
-      # Changed Go tests run with the same rejecting Copilot runtime as CI.
       - name: Configure offline Go tests
         run: bash .github/scripts/go_offline_env.sh >> "$GITHUB_ENV"
 

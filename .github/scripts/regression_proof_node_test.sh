@@ -27,7 +27,7 @@ write_test() {
   shift
   printf "const test = require('node:test');\nconst assert = require('node:assert/strict');\nconst calc = require('./calc.cjs');\n" > "$file"
   while [ "$#" -gt 0 ]; do
-    printf "test('%s', () => { %s; });\n" "$1" "$2" >> "$file"
+    printf "test('%s', (t) => { %s; });\n" "$1" "$2" >> "$file"
     shift 2
   done
 }
@@ -104,13 +104,15 @@ grep -q 'untouched base copies of lib/calc.test.cjs did not pass' "$scratch/out"
 repo="$scratch/selected"
 new_repo "$repo"
 fix_value "$repo"
-write_test "$repo/lib/calc.test.cjs" fixed 'assert.equal(calc.value(), 2)' vacuous 'assert.ok(calc.value() >= 1)'
+write_test "$repo/lib/calc.test.cjs" fixed 'assert.equal(calc.value(), 2)' vacuous 'assert.ok(calc.value() >= 1)' \
+  skipped 't.skip(); assert.equal(calc.value(), 2)' todo 't.todo(); assert.equal(calc.value(), 2)'
 write_test "$repo/lib/other.test.cjs" positive 'assert.ok(calc.value() >= 1)'
 commit_change "$repo"
 expect 0 selected-all "$repo"
 expect 1 selected-file "$repo" lib/other.test.cjs
 expect 1 selected-name "$repo" --run '^vacuous$'
 expect 2 selected-no-match "$repo" --run '^missing$'
+expect 2 selected-skip-todo "$repo" --run '^(skipped|todo)$'
 expect 2 selected-unchanged "$repo" lib/missing.test.cjs
 grep -q 'not a changed Node test' "$scratch/out"
 

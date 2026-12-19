@@ -110,13 +110,14 @@ log="$tmp_root/node-test.tap"
 (cd "$proof_tree" && node "${node_args[@]}" "${selected[@]}") >"$log" 2>&1
 node_status=$?
 
-# Node reports a file that ran no matching test, or threw outside a test, as a
-# top-level entry named after the file. That entry is not a changed test.
+# Node reports a file that ran no matching test, or threw outside a test, as an
+# entry named after the file; that and SKIP or TODO entries are not verdicts.
 top_level_count() {
   local line name count=0
   while IFS= read -r line; do
     [[ "$line" =~ ^$1\ [0-9]+\ -\ (.*)$ ]] || continue
     name=${BASH_REMATCH[1]//\\\\//}
+    [[ "$line" =~ \ \#\ (SKIP|TODO)(\ |$) ]] && continue
     [ -n "${tests[$name]:-}" ] || count=$((count + 1))
   done < <(tr -d '\r' <"$log")
   printf '%s' "$count"
