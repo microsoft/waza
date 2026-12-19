@@ -41,7 +41,7 @@ const FlatRatePerToken = 0.00025
 
 // RateTableEffectiveDate is the date the embedded rate table reflects. It is
 // surfaced in dashboard tooltips so users can judge staleness.
-const RateTableEffectiveDate = "2025-01-01"
+const RateTableEffectiveDate = "2026-12-18"
 
 // Rates describes per-million-token prices for a model family in USD.
 //
@@ -112,9 +112,10 @@ var modelRates = map[string]Rates{
 	"gpt-4":        {InputPer1M: 30.00, OutputPer1M: 60.00, EffectiveDate: RateTableEffectiveDate},
 
 	// Google Gemini.
-	"gemini-2.5-pro":   {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.31, EffectiveDate: RateTableEffectiveDate},
-	"gemini-2.5-flash": {InputPer1M: 0.30, OutputPer1M: 2.50, CacheReadPer1M: 0.03, EffectiveDate: RateTableEffectiveDate},
-	"gemini-2.5":       {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.31, EffectiveDate: RateTableEffectiveDate},
+	"gemini-2.5-pro":        {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.31, EffectiveDate: RateTableEffectiveDate},
+	"gemini-2.5-flash":      {InputPer1M: 0.30, OutputPer1M: 2.50, CacheReadPer1M: 0.03, EffectiveDate: RateTableEffectiveDate},
+	"gemini-2.5-flash-lite": {InputPer1M: 0.10, OutputPer1M: 0.40, CacheReadPer1M: 0.01, EffectiveDate: RateTableEffectiveDate},
+	"gemini-2.5":            {InputPer1M: 1.25, OutputPer1M: 10.00, CacheReadPer1M: 0.31, EffectiveDate: RateTableEffectiveDate},
 }
 
 // normalizeModelID lowercases and trims a model ID so lookups are stable across

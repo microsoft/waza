@@ -239,6 +239,8 @@ func TestLookupRates_SmallerTierVariants(t *testing.T) {
 		{"gpt-4.1-nano-2025-04-14", 0.10, 0.40, 0.025},
 		{"gemini-2.5-flash", 0.30, 2.50, 0.03},
 		{"gemini-2.5-flash-preview-05-20", 0.30, 2.50, 0.03},
+		{"gemini-2.5-flash-lite", 0.10, 0.40, 0.01},
+		{"gemini-2.5-flash-lite-preview-06-17", 0.10, 0.40, 0.01},
 	}
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
@@ -248,6 +250,26 @@ func TestLookupRates_SmallerTierVariants(t *testing.T) {
 			}
 			if got.InputPer1M != tc.input || got.OutputPer1M != tc.output || got.CacheReadPer1M != tc.cacheRead || got.CacheWritePer1M != 0 {
 				t.Fatalf("unexpected rates for %q: got %+v, want in=%v out=%v cacheRead=%v", tc.id, got, tc.input, tc.output, tc.cacheRead)
+			}
+		})
+	}
+}
+
+func TestCompute_SmallerTierVariantsUseTable(t *testing.T) {
+	// One million tokens of each kind, so the cost is the sum of the rates.
+	for id, want := range map[string]float64{
+		"gpt-4.1-mini-2025-04-14":             0.40 + 1.60 + 0.10,
+		"gemini-2.5-flash-lite-preview-06-17": 0.10 + 0.40 + 0.01,
+	} {
+		t.Run(id, func(t *testing.T) {
+			got, source := Compute(&models.UsageStats{ModelMetrics: map[string]models.ModelUsage{
+				id: {InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000},
+			}})
+			if source != SourceTable {
+				t.Fatalf("expected source %q, got %q", SourceTable, source)
+			}
+			if !approxEqual(got, want) {
+				t.Fatalf("unexpected cost: got %v, want %v", got, want)
 			}
 		})
 	}
