@@ -166,6 +166,10 @@ test('real CLI/container boundary with synthetic SDK peer and distinct bundled-r
             'session.usage.getMetrics': 1, 'session.detach': 1, 'session.delete': 1, 'runtime.shutdown': 1,
           });
         }
+        // Match the native Go test: the process may exit before the peer records final usage.
+        if (mode === 'timeout' && counts['session.usage.getMetrics'] === 1) {
+          delete counts['session.usage.getMetrics'];
+        }
         assert.deepEqual(counts, expected, 'no neighboring work, retry, resume or unexpected method');
         for (const entry of entries) {
           if (entry.method === 'session.send') assert.equal(entry.params.prompt, 'hello');

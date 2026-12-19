@@ -151,6 +151,8 @@ mock harness. The Dockerfile's default final target remains the scratch referenc
 `synthetic-test` and `native-smoke` are explicit test targets, not published
 native deployment images. The former adds only the deterministic protocol peer;
 the latter uses pinned Alpine and the existing `internal/embedded` no-Send smoke.
+The timeout control permits zero or one final usage RPC, matching the native Go
+control. All other RPC counts remain exact.
 The build context admits only the peer's `main.go`/`main_test.go` and the specific embedded
 smoke test in addition to the existing production allowlist.
 
