@@ -244,8 +244,8 @@ var (
 	// gh-aw starts every agent through the awf firewall; a bare or quoted copilot command would skip it. A launch this can't see
 	// (a variable or a spawned child) still needs copilot-requests: write, which triageWriteScopes grants only to agent and detection.
 	agentLaunch = regexp.MustCompile(`(?m)(?:^|[\s;&|(/])["']?(?:awf|copilot)["']?\s`)
-	// The launch must run as the awf firewall's command, continued from gh-aw's startup-retry wrapper.
-	triageFirewall = "\\\n  awf --config "
+	// The one startup-retry wrapper must continue straight into the awf firewall with its config.
+	triageFirewall = regexp.MustCompile(`run_awf_with_startup_retries\.sh" (?:--|--stream-only copilot \S+) \\\n  awf --config `)
 	// Any of these would grant every tool and make the pinned list meaningless.
 	broadTools = regexp.MustCompile(`--(?:allow-all|yolo)`)
 	// The publisher holds issues: write, so it runs exactly these steps: another revision or download could replace the script.
@@ -313,7 +313,7 @@ func triageAgentGate(step triageStep) error {
 	}
 	broad := broadTools.FindAllString(step.Run, -1)
 	if !slices.Equal(tools, triageAllowedTools) || strings.Count(step.Run, "--allow-tool") != len(tools) ||
-		!strings.Contains(step.Run, "--disable-builtin-mcps") || len(broad) > 0 || !strings.Contains(step.Run, triageFirewall) {
+		!strings.Contains(step.Run, "--disable-builtin-mcps") || len(broad) > 0 || !triageFirewalled(step) {
 		return fmt.Errorf("the agent may use %q and %q, or skip the firewall", tools, broad)
 	}
 	return nil
@@ -321,10 +321,14 @@ func triageAgentGate(step triageStep) error {
 
 // Threat detection reads the agent's output, so it gets no tools and the same firewall.
 func triageDetectionGate(step triageStep) error {
-	if strings.Contains(step.Run, "--allow-tool") || broadTools.MatchString(step.Run) || !strings.Contains(step.Run, triageFirewall) {
+	if strings.Contains(step.Run, "--allow-tool") || broadTools.MatchString(step.Run) || !triageFirewalled(step) {
 		return fmt.Errorf("threat detection may use tools or skip the firewall")
 	}
 	return nil
+}
+
+func triageFirewalled(step triageStep) bool {
+	return len(triageFirewall.FindAllString(step.Run, -1)) == 1 && strings.Count(step.Run, "run_awf_with_startup_retries.sh") == 1
 }
 
 func triageLaunchesAgent(step triageStep) bool {
@@ -477,6 +481,8 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{"\n  workflow_dispatch:\n", "\n  pull_request_target:\n  workflow_dispatch:\n"},
 		{"run_awf_with_startup_retries.sh\" -- \\\n            awf --config", "run_awf_with_startup_retries.sh\" -- \\\n            copilot --config"},
 		{"detection.log \\\n            awf --config", "detection.log \\\n            copilot --config"},
+		{"          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" -- \\\n",
+			"          copilot -p x || true # run_awf_with_startup_retries.sh\n          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" -- \\\n"},
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
 		{`\"options\":[\"needs_more_data\"],\"required\":false`, `\"options\":[\"needs_more_data\"],\"required\":true`},
 		{`[\"needs_more_data\"]`, `[\"needs_more_data\",\"not_actionable\"]`},
