@@ -18,7 +18,7 @@ import (
 // triageStub records each call NUL-separated and serves the demo fixtures.
 const triageStub = `#!/usr/bin/env bash
 name=$(basename "$0")
-printf '%s\0' "$name" "$@" >"$STUB_CALLS/$(ls "$STUB_CALLS" | wc -l)"
+printf '%s\0' "$name" "$@" >"$STUB_CALLS/$(($(ls "$STUB_CALLS" | wc -l)))"
 if [[ $name == curl ]]; then
   while [[ $1 != --output ]]; do shift; done
   cp "$STUB_SNAPSHOT" "$2"
@@ -108,6 +108,9 @@ func TestErrorTriageScriptFetchesOnlyFromACredentialFreeHTTPSURL(t *testing.T) {
 	golden, err := os.ReadFile(filepath.Join("..", "..", "internal", "errortriage", "testdata", "demo-plan.json"))
 	require.NoError(t, err)
 	require.Equal(t, string(golden), string(plan))
+	for _, raw := range []string{"snapshot.json", "issues.json"} {
+		require.NoFileExists(t, filepath.Join(run.dir, raw), "the agent reads only the plan")
+	}
 }
 
 func TestErrorTriageScriptFilesOnlyTheRecomputedProposal(t *testing.T) {
@@ -136,9 +139,10 @@ func TestErrorTriageScriptFilesOnlyTheRecomputedProposal(t *testing.T) {
 	require.Len(t, run.calls, 3)
 	require.Equal(t, create, run.calls[2])
 	for name, tc := range map[string]struct{ writes, output, report string }{
-		"writes off":   {"", decide(proposal.Title, "file", ""), "## Error triage: file\nWrites are off. This issue would be filed:\n### " + proposal.Title},
-		"writes TRUE":  {"TRUE", decide(proposal.Title, "file", ""), "Writes are off."},
-		"declined":     {"true", decide(proposal.Title, "decline", `,"reason":"not_actionable"`), "## Error triage: declined\n"},
+		"writes off":  {"", decide(proposal.Title, "file", ""), "## Error triage: file\nWrites are off. This issue would be filed:\n### " + proposal.Title},
+		"writes TRUE": {"TRUE", decide(proposal.Title, "file", ""), "Writes are off."},
+		"declined": {"true", decide(proposal.Title, "decline", `,"reason":"needs_more_data"`),
+			"## Error triage: declined\nDeclined as needs_more_data. The proposal was:\n### " + proposal.Title + "\n\n" + proposal.Body + "\n\nLabels: "},
 		"edited title": {"true", decide("Investigate anything", "file", ""), "## Error triage: stale\n"},
 	} {
 		run := runErrorTriage(t, url, tc.writes, "publish", "out", tc.output)

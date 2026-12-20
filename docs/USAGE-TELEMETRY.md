@@ -279,13 +279,15 @@ once maintainers set the repository variable `WAZA_ERROR_GROUPS_URL` to the
 collector's snapshot URL; no collector publishes one yet. Its script,
 `.github/scripts/waza-error-triage.sh`, fetches the snapshot from a
 credential-free HTTPS URL with no redirects, a 30-second limit and 8,192 bytes
-at most, lists the labeled issues and writes the plan. The agent has no GitHub
-tools: it reads only that plan, then calls `noop` or records one
-`file_error_group_issue` decision. After threat detection passes, a separate
-job with `issues: write` fetches and plans again, applies `-decision`, and
-creates the recomputed proposal only when the variable
-`WAZA_ERROR_TRIAGE_WRITES` is exactly `true`. Otherwise it writes the verdict
-and any proposal to the run summary.
+at most, lists the labeled issues, writes the plan and deletes both inputs. The
+agent has no GitHub tools: it reads only that plan, then calls `noop` or records
+one `file_error_group_issue` decision. After threat detection passes, a
+separate job with `issues: write` fetches and plans again, applies `-decision`,
+and creates the recomputed proposal only when the variable
+`WAZA_ERROR_TRIAGE_WRITES` is exactly `true`. Otherwise it writes the verdict to
+the run summary, with the proposal it would file, or the declined proposal and
+its reason. A declined group is proposed again with the next run's counts;
+closing its filed issue stops that, because the planner links closed issues.
 
 Maintainers create `telemetry:error-group` and one `error-group:<error_code>`
 label per taxonomy code once. `internal/errortriage/labels_test.go` fails if

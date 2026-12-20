@@ -20,6 +20,8 @@ if [[ ! ${WAZA_ERROR_GROUPS_URL:-} =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z
 fi
 
 mkdir -p "$dir"
+# The agent job mounts DIR, so the raw inputs must not outlive planning.
+trap 'rm -f -- "$dir/snapshot.json" "$dir/issues.json"' EXIT
 curl --fail --silent --show-error --proto =https --max-redirs 0 --max-time 30 --max-filesize 8192 \
   --output "$dir/snapshot.json" "$WAZA_ERROR_GROUPS_URL"
 gh issue list --repo "$GITHUB_REPOSITORY" --state all --label telemetry:error-group --limit 1001 \
@@ -34,7 +36,7 @@ if [[ $mode == plan ]]; then
   exit 0
 fi
 
-decision=$dir/decision.json
+decision=$dir/decision.json render='"### \(.title)\n\n\(.body)\n\nLabels: \(.labels | join(", "))"'
 "$planner" "${inputs[@]}" -decision "$3" >"$decision"
 outcome=$(jq -r .outcome "$decision")
 echo "error triage outcome: $outcome"
@@ -43,7 +45,11 @@ if [[ $outcome != file || ${WAZA_ERROR_TRIAGE_WRITES:-} != true ]]; then
     echo "## Error triage: $outcome"
     if [[ $outcome == file ]]; then
       echo "Writes are off. This issue would be filed:"
-      jq -r '.proposal | "### \(.title)\n\n\(.body)\n\nLabels: \(.labels | join(", "))"' "$decision"
+      jq -r ".proposal | $render" "$decision"
+    elif [[ $outcome == declined ]]; then
+      # Approve admitted exactly one decision, with a known reason, about the current proposal.
+      jq -r '.items[] | select(.type == "file_error_group_issue") | "Declined as \(.reason). The proposal was:"' "$3"
+      "$planner" "${inputs[@]}" | jq -r ".actions[] | select(.action == \"propose\") | .proposal | $render"
     fi
   } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
   exit 0

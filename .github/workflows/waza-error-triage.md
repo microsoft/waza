@@ -81,7 +81,7 @@ safe-outputs:
           description: Why you decline. Omit it when you file.
           required: false
           type: choice
-          options: [not_actionable, needs_more_data]
+          options: [needs_more_data]
       steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
           timeout-minutes: 3
@@ -116,11 +116,10 @@ most one new issue, and defers or skips the rest. If no action has `action`
 
 Otherwise decide whether a maintainer should investigate the proposed group.
 Use its `occurrences`, `classification`, `proposal.title` and `proposal.body`,
-with the other actions as context. File it unless one of these holds:
-
-- `not_actionable`: the group reflects an expected user configuration that
-  existing docs or messages already explain.
-- `needs_more_data`: the counts or dates are too thin to judge.
+with the other actions as context. File it unless its counts or dates are too
+thin to judge, and then decline with `needs_more_data`. A recurring
+configuration error still files, because its volume shows that the docs or
+messages are not enough.
 
 Call `safeoutputs-file_error_group_issue` exactly once. Copy
 `snapshot_generated_at`, the propose action's `group`, and its `proposal.title`
