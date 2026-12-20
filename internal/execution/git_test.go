@@ -169,6 +169,35 @@ func TestShutdownReportsContendedWorktreeMetadataCleanup(t *testing.T) {
 	require.NoDirExists(t, worktree.adminDir)
 }
 
+func TestDiagnosticTeardownRetainsContendedWorktreeMetadataCleanup(t *testing.T) {
+	source := initSourceRepo(t)
+	worktree, err := gitWorktreeAdd(t.Context(), source, "", filepath.Join(t.TempDir(), "checkout"), nil)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, worktree.Cleanup(t.Context())) }()
+	require.NoError(t, fixturedir.RemoveAll(worktree.target))
+	engine := &CopilotEngine{}
+	newOp := func() *diagnosticOperation {
+		return &diagnosticOperation{state: &diagnosticState{observer: func(ExecutionDiagnostic) error { return nil }}}
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := lockWorktreeOperations(t.Context(), worktree.commonDir, worktree.commonIdentity)
+		require.NoError(t, err)
+		defer unlock()
+		op := newOp()
+		engine.cleanupDiagnosticResources(t.Context(), op, nil, []GitResource{worktree})
+		require.Error(t, op.err())
+		require.Equal(t, []GitResource{worktree}, engine.gitResources)
+	})
+	retained := engine.gitResources
+	engine.gitResources = nil
+	op := newOp()
+	engine.cleanupDiagnosticResources(t.Context(), op, nil, retained)
+	require.NoError(t, op.err())
+	require.Empty(t, engine.gitResources)
+	require.NoDirExists(t, worktree.adminDir)
+}
+
 func TestCloneGitResourcesCleansEarlierWorktreeWhenLaterResourceFails(t *testing.T) {
 	source := initSourceRepo(t)
 	workspace := t.TempDir()
