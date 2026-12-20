@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `error-triage-plan -decision` approves a triage agent's decision only when
   it files the recomputed plan's current proposal, so the agent never writes
   issue text. Nothing runs it yet (#1256).
+- Linux CI rejects tracked fixtures without an explicit checkout-byte policy
+  before starting Windows Go tests (#1541).
+
+### Fixed
+- Fixed a race when concurrent tasks create or remove worktrees from the same Git repository ([#1534](https://github.com/microsoft/waza/issues/1534)).
 
 ## [0.42.9] - 2026-12-19
 

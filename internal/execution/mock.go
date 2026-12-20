@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -170,13 +169,16 @@ func (m *MockEngine) Shutdown(ctx context.Context) (result error) {
 
 	var cleanupErr error
 	if keepWorkspace {
+		gitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
 		workspaces := make([]*ownedWorkspace, 0, len(ownedWorkspaces))
 		for _, workspace := range ownedWorkspaces {
 			workspaces = append(workspaces, workspace)
 		}
 		for _, gr := range gitResources {
-			if err := cleanupGitResourceForWorkspace(ctx, gr, workspaceForGitResource(workspaces, gr)); err != nil {
-				slog.Warn("failed to cleanup mock git resource", "error", err)
+			if err := cleanupGitResourceForWorkspace(gitCtx, gr, workspaceForGitResource(workspaces, gr)); err != nil {
+				m.gitResources = append(m.gitResources, gr)
+				cleanupErr = errors.Join(cleanupErr, err)
 			}
 		}
 		for _, workspace := range ownedWorkspaces {
@@ -200,11 +202,7 @@ func (m *MockEngine) Shutdown(ctx context.Context) (result error) {
 			delete(m.ownedWorkspaces, workspace.Path())
 		}
 	}
-	for _, gr := range gitResources {
-		if err := cleanupGitResourceAfterWorkspaceRemoval(ctx, gr); err != nil {
-			slog.Warn("failed to cleanup mock git resource", "error", err)
-		}
-	}
+	cleanupErr = errors.Join(cleanupErr, m.cleanupRemovedGitResources(ctx, gitResources))
 	if len(m.ownedWorkspaces) == 0 {
 		cleanupErr = errors.Join(cleanupErr, m.workspaceParents.Close())
 		m.workspaceParents = workspaceParentPool{}
@@ -220,7 +218,9 @@ func (m *MockEngine) prepareWorkspace(ctx context.Context, req *ExecutionRequest
 		m.workspace = req.WorkspaceDir
 		return nil
 	}
-	m.cleanupPreviousWorkspace(ctx)
+	if err := m.cleanupPreviousWorkspace(ctx); err != nil {
+		return err
+	}
 
 	workspace, err := allocateOwnedWorkspace(&m.workspaceParents, m.workspaceRoot, "waza-mock-")
 	if err != nil {
@@ -237,6 +237,10 @@ func (m *MockEngine) prepareWorkspace(ctx context.Context, req *ExecutionRequest
 	gitRes, err := CloneGitResources(ctx, req.GitResources, tmpDir, workspace)
 	if err != nil {
 		setupErr := fmt.Errorf("failed to materialize mock git resources: %w", err)
+		if len(gitRes) != 0 {
+			m.gitResources = append(m.gitResources, gitRes...)
+			return setupErr
+		}
 		return errors.Join(setupErr, m.cleanupOwnedWorkspace(ctx, workspace, nil))
 	}
 	m.gitResources = append(m.gitResources, gitRes...)
@@ -246,7 +250,7 @@ func (m *MockEngine) prepareWorkspace(ctx context.Context, req *ExecutionRequest
 // cleanupPreviousWorkspace releases a task workspace before a fresh
 // independent turn. A caller-supplied directory is never in ownedWorkspaces
 // and therefore survives.
-func (m *MockEngine) cleanupPreviousWorkspace(ctx context.Context) {
+func (m *MockEngine) cleanupPreviousWorkspace(ctx context.Context) error {
 	if workspace, owned := m.ownedWorkspaces[m.workspace]; owned {
 		err := workspace.Cleanup()
 		if err == nil || errors.Is(err, errWorkspaceOwnershipMismatch) {
@@ -256,13 +260,23 @@ func (m *MockEngine) cleanupPreviousWorkspace(ctx context.Context) {
 			fmt.Fprintf(os.Stderr, "Warning: failed to remove old mock workspace %s: %v\n", m.workspace, err)
 		}
 	}
-	for _, gr := range m.gitResources {
-		if err := cleanupGitResourceAfterWorkspaceRemoval(ctx, gr); err != nil {
-			slog.Warn("failed to cleanup previous git resource", "error", err)
-		}
-	}
+	resources := m.gitResources
 	m.gitResources = nil
 	m.workspace = ""
+	return m.cleanupRemovedGitResources(ctx, resources)
+}
+
+func (m *MockEngine) cleanupRemovedGitResources(ctx context.Context, resources []GitResource) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	var cleanupErr error
+	for _, resource := range resources {
+		if err := cleanupGitResourceAfterWorkspaceRemoval(ctx, resource); err != nil {
+			m.gitResources = append(m.gitResources, resource)
+			cleanupErr = errors.Join(cleanupErr, err)
+		}
+	}
+	return cleanupErr
 }
 
 // cleanupOwnedWorkspace rolls back one allocation and keeps its ownership entry
