@@ -267,7 +267,8 @@ with no output.
 Maintainers create `telemetry:error-group` and one `error-group:<error_code>`
 label per taxonomy code once. `internal/errortriage/labels_test.go` fails if
 any tracked file outside the planner, its schema and these guides names either
-label in any letter case, so no issue form or other automation can apply them.
+label in any letter case, or if an issue form's decoded labels include one.
+Workflows and scripts that could apply them also need code-owner review.
 
 ## Delivery
 
