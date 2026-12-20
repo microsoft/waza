@@ -261,6 +261,14 @@ name each group once and label any proposal for its own group.
 prints one from local files without network access; rejected input exits 1
 with no output.
 
+Maintainers create `telemetry:error-group` and one `error-group:<error_code>`
+label per taxonomy code once. `internal/errortriage/labels_test.go` fails if
+any tracked file, binary or not, names either label in any letter case without
+being listed exactly as one of the planner's files, its schema or these guides,
+or if an issue form's decoded labels include one. It scans bytes, so text in
+another encoding such as UTF-16 escapes it; workflows and scripts that could
+apply the labels also need code-owner review.
+
 ## Delivery
 
 Events are kept in memory only, capped per process, and sent best-effort over

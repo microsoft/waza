@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Usage error triage plan schema 1.0 closes the planner's output, and
   `internal/errortriage/cmd/error-triage-plan` prints a validated plan from
   local files only (#1256).
+- A test keeps issue forms and other automation from naming the error-group
+  labels, which link issues to error groups (#1256).
 - Linux CI rejects tracked fixtures without an explicit checkout-byte policy
   before starting Windows Go tests (#1541).
 
