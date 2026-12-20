@@ -102,7 +102,7 @@ func TestRunDecisionPrintsOnlyTheRecomputedProposal(t *testing.T) {
 	require.JSONEq(t, string(golden.Actions[1].Proposal), string(verdict.Proposal))
 
 	out.Reset()
-	require.NoError(t, run(args(write("decline.json", "decline", `,"reason":"not_actionable"`)), &out))
+	require.NoError(t, run(args(write("decline.json", "decline", `,"reason":"needs_more_data"`)), &out))
 	require.Equal(t, "{\"outcome\":\"declined\"}\n", out.String())
 
 	for name, tc := range map[string]struct{ path, err string }{

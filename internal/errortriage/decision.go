@@ -21,10 +21,10 @@ const (
 	OutcomeStale    = "stale"
 )
 
-var (
-	errDecision    = errors.New("agent output is not exactly one bounded error triage decision")
-	declineReasons = []string{"not_actionable", "needs_more_data"}
-)
+var errDecision = errors.New("agent output is not exactly one bounded error triage decision")
+
+// A plan holds no evidence that docs already explain a group, so thin data is the only decline it supports.
+var declineReasons = []string{"needs_more_data"}
 
 type decisionItem struct {
 	Type                string `json:"type"`
