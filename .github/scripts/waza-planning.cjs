@@ -64,9 +64,14 @@ function sweepSelection(open, snapshot) {
   const priority = candidates.filter(i => i.milestone?.state === 'open' && VERSION.test(i.milestone.title ?? '') &&
     !verified.has(`${i.number}@${i.updated_at}`)).slice(0, RELEASE_PRIORITY_LIMIT);
   const rest = candidates.filter(i => !priority.includes(i));
-  const current = rest.filter(i => i.number > cursor && i.number <= ceiling);
-  const rotation = [...current, ...rest.filter(i => !current.includes(i))].slice(0, SWEEP_LIMIT - priority.length);
-  const cohort = [...priority, ...rotation].map(i => i.number);
+  const slots = SWEEP_LIMIT - priority.length;
+  // Recover unlabeled intake even above the current ceiling, without consuming the cursor's last slot.
+  const unplanned = rest.filter(i => !labels(i).some(label => label.startsWith('release:')));
+  const intake = [...unplanned.filter(i => i.number > cursor), ...unplanned.filter(i => i.number <= cursor)].slice(0, slots - 1);
+  const walk = rest.filter(i => !intake.includes(i));
+  const current = walk.filter(i => i.number > cursor && i.number <= ceiling);
+  const rotation = [...current, ...walk.filter(i => !current.includes(i))].slice(0, slots - intake.length);
+  const cohort = [...priority, ...intake, ...rotation].map(i => i.number);
   const next = rotation.length > current.length ? `${rotation.at(-1).number} ${top}` :
     current.length > rotation.length ? `${rotation.at(-1).number} ${ceiling}` : `0 ${top}`;
   return { snapshot, tracker: tracker?.number ?? null, cursor, ceiling, cohort, next };
@@ -382,7 +387,7 @@ function sizeProblem(size, ready) {
 
 // An omitted release or priority means keep, the same as null; explicit values are still validated.
 // `keep` lists unchanged, reviewed issues by number so a full sweep fits the 10,240-byte safe-job input cap.
-function normalizePlan(plan) {
+function normalizePlan(plan, focused) {
   if (!Array.isArray(plan?.issues)) return plan;
   if (plan.keep !== undefined && (!Array.isArray(plan.keep) || plan.keep.some(n => !positive(n)))) {
     throw new Error('Invalid planning batch: keep must list issue numbers.');
@@ -396,7 +401,7 @@ function normalizePlan(plan) {
       listed.add(closure.number);
     }
   }
-  return { ...plan, issues: [...plan.issues.map(item => item && typeof item === 'object' ? {
+  return { ...(focused ? { releases: [] } : {}), ...plan, issues: [...plan.issues.map(item => item && typeof item === 'object' ? {
     ...item,
     release: Object.hasOwn(item, 'release') ? item.release : null,
     priority: Object.hasOwn(item, 'priority') ? item.priority : null,
@@ -515,7 +520,7 @@ const stackSection = plan => stackLines(plan).length ? `\n\n### Planned stacks\n
 async function planRelease(github, context, proposal, enabled, receipt) {
   scope(context);
   const focus = focusNumber(context.payload.inputs?.issue_number);
-  const plan = normalizePlan(proposal);
+  const plan = normalizePlan(proposal, focus !== null);
   validatePlan(plan);
   if (plan.complete !== true) throw new Error('Incomplete planning batch: nothing was applied.');
   const { droppedVersions, skipped } = focus ? focusPlan(plan, proposal, focus) : { skipped: [] };

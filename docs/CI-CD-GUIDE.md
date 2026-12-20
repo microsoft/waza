@@ -891,16 +891,20 @@ Waza Issue Intake Triage and Waza Release Planner use Copilot with
 `model: router`. Triage handles new and reopened issues and supports manual
 review by issue number. It adds only allowed intake labels and hands changed
 issues to the planner with an Actions dispatch. The planner accepts focused
-dispatches and sweeps the repository daily. Agent jobs read; separate
+dispatches and sweeps the repository daily. The planner runs one batch at a
+time and queues up to 100 pending runs without replacing an earlier dispatch.
+Focused batches can omit `releases` when there are no release summaries;
+assigning a version still requires its summary. Agent jobs read; separate
 threat-gated jobs validate proposals before writing.
 
 Before the planner agent starts, a deterministic step pages repository lists
 into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
-of every open issue and review at most eight implementation issues in issue-number
-order. Each rotation cycle ends at the highest issue open when it began, then
-wraps, so new intake cannot starve older issues. Members of open release milestones
-without a current verification take up to six cohort slots first; the rest follow
-the rotation, so a nine-member release can become ready in two sweeps. Selected evidence over 8,000 bytes
+of every open issue and review at most eight implementation issues. Members of
+open release milestones without current verification take up to six slots
+first. Issues without a `release:` label take the next slots even above the
+rotation ceiling, so the sweep can recover missed focused dispatches. At least
+one slot stays available for the issue-number rotation, which wraps after
+reaching the highest issue open when the cycle began. Selected evidence over 8,000 bytes
 drops its comments, and that issue keeps its state unverified while the rotation
 advances. The plan tracker records the cursor only after writes complete;
 preview-only and failed batches do not advance it. The apply job compares a
