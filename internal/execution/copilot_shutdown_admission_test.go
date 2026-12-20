@@ -321,7 +321,8 @@ func TestShutdownCleanupOutlivesCancellation(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	var rollbackErr error
-	require.NoError(t, cleanupAll(canceled, []GitResource{&hookedGitResource{func(ctx context.Context) error { rollbackErr = ctx.Err(); return nil }}}, nil))
+	_, err := rollbackGitResources(canceled, []GitResource{&hookedGitResource{func(ctx context.Context) error { rollbackErr = ctx.Err(); return nil }}}, nil, nil)
+	require.NoError(t, err)
 	require.NoError(t, rollbackErr, "staging rollback must not inherit the canceled request context")
 
 	for _, diagnostic := range []bool{false, true} {

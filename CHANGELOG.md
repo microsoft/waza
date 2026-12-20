@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `WAZA_ERROR_GROUPS_URL` is set, previews in the run summary until
   `WAZA_ERROR_TRIAGE_WRITES` is `true`, and fails on a snapshot more than 48
   hours old (#1256).
+- Linux CI rejects tracked fixtures without an explicit checkout-byte policy
+  before starting Windows Go tests (#1541).
+
+### Fixed
+- Fixed a race when concurrent tasks create or remove worktrees from the same Git repository ([#1534](https://github.com/microsoft/waza/issues/1534)).
 
 ## [0.42.9] - 2026-12-19
 
