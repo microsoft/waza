@@ -1060,6 +1060,9 @@ most one issue a week for a recurring user-error group. It stays off until
 in the run summary before setting `WAZA_ERROR_TRIAGE_WRITES=true`; see
 [Error triage plan 1.0 and workflow](USAGE-TELEMETRY.md#error-triage-plan-10-and-workflow).
 Compile with `gh aw compile waza-error-triage --strict` using v1.4.8.
+`TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated` pins the compiled
+lock's activation gate, write scopes, agent tools and safe outputs, so a gh-aw
+upgrade that changes them fails until a reviewer updates the test.
 
 ## PR completeness gate
 
