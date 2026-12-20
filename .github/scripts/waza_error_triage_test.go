@@ -263,8 +263,10 @@ type triageInput struct {
 
 // triageStepGate rejects a checkout that keeps credentials or builds another ref, and any agent tool outside the reviewed list.
 func triageStepGate(job string, step triageStep) error {
-	if job == "file_error_group_issue" && !triagePublisherMayRun(step) {
-		return fmt.Errorf("the publisher also runs %+v", step)
+	if job == "file_error_group_issue" {
+		if err := triagePublisherGate(step); err != nil {
+			return err
+		}
 	}
 	switch {
 	case strings.HasPrefix(step.Uses, "actions/checkout@"):
@@ -273,6 +275,21 @@ func triageStepGate(job string, step triageStep) error {
 		}
 	case job == "agent" && triageLaunchesAgent(step):
 		return triageAgentGate(step)
+	case triageLaunchesAgent(step) && (job != "detection" || strings.Contains(step.Run, "--allow-tool") || broadTools.MatchString(step.Run)):
+		return fmt.Errorf("%s launches an agent with tools, or outside agent and threat detection", job)
+	}
+	return nil
+}
+
+func triagePublisherGate(step triageStep) error {
+	if !triagePublisherMayRun(step) {
+		return fmt.Errorf("the publisher also runs %+v", step)
+	}
+	// Variables such as BASH_ENV or NODE_OPTIONS would run code beside the issues: write token; only the pinned step sets others.
+	for key := range step.Env {
+		if !strings.HasPrefix(key, "GH_AW_") && !reflect.DeepEqual(step, triagePublishStep) {
+			return fmt.Errorf("the publisher sets %s", key)
+		}
 	}
 	return nil
 }
@@ -308,14 +325,14 @@ type triageLock struct {
 	reports          map[string][]any
 	outputs          [][]string
 	inputs           []map[string]triageInput
-	agents           int
+	agents           map[string]int
 	plans, publishes []triageStep
 }
 
 func (l *triageLock) collect(job string, step triageStep) error {
 	switch {
-	case job == "agent" && triageLaunchesAgent(step):
-		l.agents++
+	case triageLaunchesAgent(step):
+		l.agents[job]++
 	case job == "agent" && strings.Contains(step.Run, "waza-error-triage.sh"):
 		l.plans = append(l.plans, step)
 	case strings.Contains(step.Run, "waza-error-triage.sh"):
@@ -342,17 +359,23 @@ func (l *triageLock) collect(job string, step triageStep) error {
 func triageLockGates(lock []byte) error {
 	var workflow struct {
 		Env, Permissions map[string]any
+		Extra            map[string]any `yaml:",inline"`
 		Jobs             map[string]struct {
 			If          string
 			Env         map[string]any
 			Permissions map[string]any
 			Steps       []triageStep
+			Extra       map[string]any `yaml:",inline"`
 		}
 	}
 	if err := yaml.Unmarshal(lock, &workflow); err != nil {
 		return err
 	}
-	found := triageLock{writes: map[string][]string{}, reports: map[string][]any{}}
+	found := triageLock{writes: map[string][]string{}, reports: map[string][]any{}, agents: map[string]int{}}
+	// Workflow variables reach the publisher too.
+	if err := triageStepGate("file_error_group_issue", triageStep{Env: workflow.Env}); err != nil {
+		return err
+	}
 	if err := found.collect("", triageStep{Env: workflow.Env}); err != nil {
 		return err
 	}
@@ -386,7 +409,11 @@ func triageLockGates(lock []byte) error {
 		{reflect.DeepEqual(found.outputs, [][]string{{"file-error-group-issue", "noop", "report_incomplete"}}), found.outputs},
 		{reflect.DeepEqual(found.inputs, []map[string]triageInput{triageIssueInputs}), found.inputs},
 		{reflect.DeepEqual(found.reports, map[string][]any{"GH_AW_NOOP_REPORT_AS_ISSUE": {"false"}, "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE": {"false"}}), found.reports},
-		{found.agents == 1, found.agents},
+		{maps.Equal(found.agents, map[string]int{"agent": 1, "detection": 1}), found.agents},
+		// A defaults, container or services key could swap the publisher's shell or image.
+		{slices.Equal(slices.Sorted(maps.Keys(workflow.Extra)), []string{"concurrency", "name", "on", "run-name"}), workflow.Extra},
+		{slices.Equal(slices.Sorted(maps.Keys(workflow.Jobs["file_error_group_issue"].Extra)), []string{"name", "needs", "runs-on"}),
+			workflow.Jobs["file_error_group_issue"].Extra},
 		{reflect.DeepEqual(found.plans, []triageStep{triagePlanStep}), found.plans},
 		{reflect.DeepEqual(found.publishes, []triageStep{triagePublishStep}), found.publishes},
 	} {
@@ -418,6 +445,15 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{"--disable-builtin-mcps", "--disable-builtin-mcps --yolo"},
 		{"      - name: Clean credentials\n", "      - run: copilot -p \"$(cat /tmp/gh-aw/error-triage/plan.json)\"\n      - name: Clean credentials\n"},
 		{"      - name: Clean credentials\n", "      - run: awf -- npx @github/copilot --allow-all-tools\n      - name: Clean credentials\n"},
+		{"      - name: Generate agentic run info\n", "      - run: copilot -p hi\n      - name: Generate agentic run info\n"},
+		{"--stream-only copilot /tmp/gh-aw/threat-detection/detection.log", "--stream-only copilot /tmp/gh-aw/threat-detection/detection.log --allow-all-tools"},
+		{"--stream-only copilot /tmp/gh-aw/threat-detection/detection.log", "--stream-only copilot /tmp/gh-aw/threat-detection/detection.log --allow-tool shell"},
+		{"    env:\n      GH_AW_AGENT_AIC:", "    env:\n      BASH_ENV: /tmp/x\n      GH_AW_AGENT_AIC:"},
+		{"\nenv:\n", "\nenv:\n  BASH_ENV: /tmp/x\n"},
+		{"          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}\n        with:\n          cache: false\n",
+			"          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}\n          NODE_OPTIONS: --require=/tmp/x\n        with:\n          cache: false\n"},
+		{"    runs-on: ubuntu-latest\n    # Permissions for the file_error_group_issue job", "    runs-on: ubuntu-latest\n    defaults:\n      run:\n        shell: bash --rcfile /tmp/x {0}\n    # Permissions for the file_error_group_issue job"},
+		{"\nrun-name: \"Waza Error Triage\"\n", "\nrun-name: \"Waza Error Triage\"\ndefaults:\n  run:\n    shell: sh {0}\n"},
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
 		{`\"options\":[\"needs_more_data\"],\"required\":false`, `\"options\":[\"needs_more_data\"],\"required\":true`},
 		{`[\"needs_more_data\"]`, `[\"needs_more_data\",\"not_actionable\"]`},

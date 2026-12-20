@@ -1084,8 +1084,8 @@ in the run summary before setting `WAZA_ERROR_TRIAGE_WRITES=true`; see
 [Error triage plan 1.0 and workflow](USAGE-TELEMETRY.md#error-triage-plan-10-and-workflow).
 Compile with `gh aw compile waza-error-triage --strict` using v1.4.8.
 `TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated` pins the compiled
-lock's activation gate, permissions, agent launch and tools, safe outputs and their inputs,
-and the steps the issue-writing job may run, so a gh-aw upgrade that changes them
+lock's activation gate, permissions, agent launches and tools in every job, safe outputs and their inputs,
+and the steps, job settings and non-`GH_AW_` variables the issue-writing job may use, so a gh-aw upgrade that changes them
 fails until a reviewer updates the test.
 
 ## PR completeness gate
