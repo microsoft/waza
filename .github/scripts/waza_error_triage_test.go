@@ -3,6 +3,7 @@ package scripts
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -246,6 +247,9 @@ var (
 	agentLaunch = regexp.MustCompile(`(?m)(?:^|[\s;&|(/])["']?(?:awf|copilot)["']?\s`)
 	// The one startup-retry wrapper must continue straight into the awf firewall with its config.
 	triageFirewall = regexp.MustCompile(`run_awf_with_startup_retries\.sh" (?:--|--stream-only copilot \S+) \\\n  awf --config `)
+	// SHA-256 of each launch step's script as gh-aw v1.4.8 compiles it; a recompile that changes one must be re-reviewed.
+	triageLaunchDigests = map[string][]string{"agent": {"be8a3e6793d75023020957b211b4817a6e46c233524fb56341cc3873e7f5c0a7"},
+		"detection": {"3ab9d47894631d91d55a8754da732acf408ee96c534c57d03bc071775a02b8ab"}}
 	// Any of these would grant every tool and make the pinned list meaningless.
 	broadTools = regexp.MustCompile(`--(?:allow-all|yolo)`)
 	// The publisher holds issues: write, so it runs exactly these steps: another revision or download could replace the script.
@@ -341,15 +345,15 @@ type triageLock struct {
 	reports          map[string][]any
 	outputs          [][]string
 	inputs           []map[string]triageInput
-	agents           map[string]int
+	launches         map[string][]string
 	plans, publishes []triageStep
 }
 
 func (l *triageLock) collect(job string, step triageStep) error {
 	switch {
 	case triageLaunchesAgent(step):
-		// Every launch token counts, so an extra bare copilot beside the firewalled launch changes the pinned total.
-		l.agents[job] += len(agentLaunch.FindAllString(step.Run, -1))
+		// The digest pins each launch script whole, including the generated awf config and any bare copilot beside it.
+		l.launches[job] = append(l.launches[job], fmt.Sprintf("%x", sha256.Sum256([]byte(step.Run))))
 	case job == "agent" && strings.Contains(step.Run, "waza-error-triage.sh"):
 		l.plans = append(l.plans, step)
 	case strings.Contains(step.Run, "waza-error-triage.sh"):
@@ -388,7 +392,7 @@ func triageLockGates(lock []byte) error {
 	if err := yaml.Unmarshal(lock, &workflow); err != nil {
 		return err
 	}
-	found := triageLock{writes: map[string][]string{}, reports: map[string][]any{}, agents: map[string]int{}}
+	found := triageLock{writes: map[string][]string{}, reports: map[string][]any{}, launches: map[string][]string{}}
 	if err := found.collect("", triageStep{Env: workflow.Env}); err != nil {
 		return err
 	}
@@ -426,7 +430,7 @@ func triageLockGates(lock []byte) error {
 		{reflect.DeepEqual(found.outputs, [][]string{{"file-error-group-issue", "noop", "report_incomplete"}}), found.outputs},
 		{reflect.DeepEqual(found.inputs, []map[string]triageInput{triageIssueInputs}), found.inputs},
 		{reflect.DeepEqual(found.reports, map[string][]any{"GH_AW_NOOP_REPORT_AS_ISSUE": {"false"}, "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE": {"false"}}), found.reports},
-		{maps.Equal(found.agents, map[string]int{"agent": 4, "detection": 5}), found.agents},
+		{reflect.DeepEqual(found.launches, triageLaunchDigests), found.launches},
 		// Another runner, shell, image or concurrency group would expose the issues: write token or let publishers overlap.
 		{reflect.DeepEqual(settings, map[string]any{"concurrency": map[string]any{"cancel-in-progress": false, "group": "waza-error-triage"},
 			"name": "Waza Error Triage", "on": []string{"schedule", "workflow_dispatch"}, "run-name": "Waza Error Triage"}), settings},
@@ -488,6 +492,7 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 			"          copilot -p x || true\n          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" -- \\\n"},
 		{"          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" --stream-only",
 			"          copilot -p x || true\n          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" --stream-only"},
+		{`\"isolation\":true`, `\"isolation\":false`},
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
 		{`\"options\":[\"needs_more_data\"],\"required\":false`, `\"options\":[\"needs_more_data\"],\"required\":true`},
 		{`[\"needs_more_data\"]`, `[\"needs_more_data\",\"not_actionable\"]`},
