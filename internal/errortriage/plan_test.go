@@ -51,7 +51,7 @@ func TestTriageDemoLinksKnownIssueAndProposesOneNew(t *testing.T) {
 	snapshot := readFixture(t, "demo-snapshot.json")
 	var issues []map[string]any
 	require.NoError(t, json.Unmarshal(readFixture(t, "demo-issues.json"), &issues))
-	issues = append(issues, ghIssue(4170, "OPEN", privacyseed.ProviderPayload+"\n<!-- waza-error-group: 1.0/runner run/copilot_session_create_failed/execute --> "+privacyseed.Values[2], errortriage.GroupLabel))
+	issues = append(issues, ghIssue(4170, "OPEN", privacyseed.ProviderPayload+"\n<!-- waza-error-group: 1.0/runner run/copilot_session_create_failed/execute -->", errortriage.GroupLabel, "error-group:"+privacyseed.Values[4]))
 
 	plan, out := planFor(t, snapshot, issues)
 	require.Equal(t, string(readFixture(t, "demo-plan.json")), string(out))
@@ -80,7 +80,7 @@ func TestTriageDemoLinksKnownIssueAndProposesOneNew(t *testing.T) {
 	}, filed)
 }
 
-func TestParseIssueIndexKeepsExactLabeledMarkersAndRejectsUnboundedInput(t *testing.T) {
+func TestParseIssueIndexLinksOnlyThroughLabelsAndRejectsUnboundedInput(t *testing.T) {
 	issues, err := errortriage.ParseIssueIndex(readFixture(t, "demo-issues.json"))
 	require.NoError(t, err)
 	start := []string{"1.0/runner run/copilot_start_failed/initialize"}
@@ -93,13 +93,12 @@ func TestParseIssueIndexKeepsExactLabeledMarkersAndRejectsUnboundedInput(t *test
 		{Number: 4160, Open: true},
 	}, issues)
 
-	item := func(number, state, body string) string {
-		return `{"number":` + number + `,"state":"` + state + `","labels":[],"body":"` + body + `"}`
+	item := func(number, state string) string {
+		return `{"number":` + number + `,"state":"` + state + `","labels":[]}`
 	}
-	valid := "[" + item("1", "OPEN", "ok") + "]"
+	valid := "[" + item("1", "OPEN") + "]"
 	atLimit := map[string]string{
-		"max issues": "[" + strings.Repeat(item("1", "CLOSED", "")+",", errortriage.MaxIssues-1) + item("1", "CLOSED", "") + "]",
-		"max body":   "[" + item("1", "OPEN", strings.Repeat("a", errortriage.MaxIssueBodyBytes)) + "]",
+		"max issues": "[" + strings.Repeat(item("1", "CLOSED")+",", errortriage.MaxIssues-1) + item("1", "CLOSED") + "]",
 		"max index":  strings.Repeat(" ", errortriage.MaxIssueIndexBytes-len(valid)) + valid,
 	}
 	for name, index := range atLimit {
@@ -109,15 +108,14 @@ func TestParseIssueIndexKeepsExactLabeledMarkersAndRejectsUnboundedInput(t *test
 	for name, index := range map[string]string{
 		"truncated":         `[{"number":1,`,
 		"null index":        `null`,
-		"missing body":      `[{"number":1,"state":"OPEN","labels":[]}]`,
-		"null labels":       `[{"number":1,"state":"OPEN","labels":null,"body":""}]`,
-		"unnamed label":     `[{"number":1,"state":"OPEN","labels":[{"id":"LA_1"}],"body":""}]`,
-		"duplicate member":  `[{"number":1,"number":2,"state":"OPEN","labels":[],"body":""}]`,
-		"zero number":       "[" + item("0", "OPEN", "") + "]",
-		"fractional number": "[" + item("1.5", "OPEN", "") + "]",
-		"unknown state":     "[" + item("1", "open", "") + "]",
-		"too many issues":   "[" + item("1", "OPEN", "") + "," + atLimit["max issues"][1:],
-		"oversized body":    "[" + item("1", "OPEN", strings.Repeat("a", errortriage.MaxIssueBodyBytes+1)) + "]",
+		"missing labels":    `[{"number":1,"state":"OPEN"}]`,
+		"null labels":       `[{"number":1,"state":"OPEN","labels":null}]`,
+		"unnamed label":     `[{"number":1,"state":"OPEN","labels":[{"id":"LA_1"}]}]`,
+		"duplicate member":  `[{"number":1,"number":2,"state":"OPEN","labels":[]}]`,
+		"zero number":       "[" + item("0", "OPEN") + "]",
+		"fractional number": "[" + item("1.5", "OPEN") + "]",
+		"unknown state":     "[" + item("1", "open") + "]",
+		"too many issues":   "[" + item("1", "OPEN") + "," + atLimit["max issues"][1:],
 		"oversized index":   " " + atLimit["max index"],
 	} {
 		_, err := errortriage.ParseIssueIndex([]byte(index))

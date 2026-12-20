@@ -14,9 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per taxonomy coordinate with at least five occurrences, and first and last
   seen dates, with no identifiers, versions or free text. It is a contract
   only; no collector produces it yet (#1256).
-- An error triage planner turns the groups snapshot and a `gh issue list`
-  index into one action per group: link a labeled issue, propose at most one
-  new issue, or defer or skip. Nothing runs it yet (#1256).
+- An error triage planner links each snapshot group to a labeled issue or
+  proposes at most one new issue per run. Nothing runs it yet (#1256).
 
 ## [0.42.9] - 2026-12-19
 

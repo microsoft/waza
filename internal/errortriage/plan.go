@@ -56,12 +56,12 @@ type Proposal struct {
 const proposalBody = "Usage telemetry recorded %d occurrences of `%s` error `%s` (stage %s, taxonomy %s) from %s to %s. " +
 	"Category %s, severity %s, classification %s.\n\n" +
 	"Occurrences count events, not users. The group carries no message, path, version or user identifier, " +
-	"so reproduce it before changing behavior.\n\n" + markerPrefix + "%s" + markerSuffix + "\n"
+	"so reproduce it before changing behavior. The labels link this issue to the group; keep them while it tracks it.\n"
 
 // BuildPlan returns one action per group in tuple order, following the link,
 // propose, defer and skip rules in docs/USAGE-TELEMETRY.md.
 func BuildPlan(snapshot Snapshot, issues []Issue) (Plan, error) {
-	entries, err := taxonomyEntries()
+	index, err := loadTaxonomy()
 	if err != nil {
 		return Plan{}, err
 	}
@@ -70,7 +70,7 @@ func BuildPlan(snapshot Snapshot, issues []Issue) (Plan, error) {
 	plan := Plan{PlanVersion: PlanVersion, SnapshotGeneratedAt: snapshot.GeneratedAt, WindowDays: int(snapshot.WindowDays), Actions: make([]Action, 0, len(groups))}
 	chosen := -1
 	for _, group := range groups {
-		entry, ok := entries[group.Key()]
+		entry, ok := index.byKey[group.Key()]
 		if !ok {
 			return Plan{}, errUnknownGroup
 		}
@@ -92,13 +92,13 @@ func BuildPlan(snapshot Snapshot, issues []Issue) (Plan, error) {
 		plan.Actions = append(plan.Actions, action)
 	}
 	if chosen >= 0 {
-		group, entry := groups[chosen], entries[groups[chosen].Key()]
+		group, entry := groups[chosen], index.byKey[groups[chosen].Key()]
 		plan.Actions[chosen].Action, plan.Actions[chosen].Reason = "propose", ""
 		plan.Actions[chosen].Proposal = &Proposal{
 			Title: fmt.Sprintf("Investigate %s error %s", group.Command, group.ErrorCode),
 			Body: fmt.Sprintf(proposalBody, group.Occurrences, group.Command, group.ErrorCode, group.ErrorStage, group.TaxonomyVersion,
-				group.FirstSeen, group.LastSeen, entry.Category, entry.Severity, entry.Classification, group.Key()),
-			Labels: []string{GroupLabel},
+				group.FirstSeen, group.LastSeen, entry.Category, entry.Severity, entry.Classification),
+			Labels: []string{GroupLabel, GroupLabelPrefix + group.ErrorCode},
 		}
 	}
 	return plan, nil
