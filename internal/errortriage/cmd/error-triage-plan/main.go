@@ -1,9 +1,12 @@
 // Command error-triage-plan prints the triage plan for a snapshot file and a
 // `gh issue list` file without network access, before any agent or token runs.
+// With -decision it prints the publisher's verdict on a gh-aw agent output
+// file instead: the recomputed proposal to file, or why none is filed.
 package main
 
 import (
 	"cmp"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,7 +17,7 @@ import (
 	"github.com/microsoft/waza/internal/errortriage"
 )
 
-var errUsage = errors.New("usage: error-triage-plan -snapshot FILE -issues FILE")
+var errUsage = errors.New("usage: error-triage-plan -snapshot FILE -issues FILE [-decision FILE]")
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -28,34 +31,60 @@ func run(args []string, stdout io.Writer) error {
 	flags.SetOutput(io.Discard)
 	snapshotPath := flags.String("snapshot", "", "")
 	issuesPath := flags.String("issues", "", "")
+	decisionPath := flags.String("decision", "", "")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *snapshotPath == "" || *issuesPath == "" {
 		return errUsage
 	}
-	body, err := readBounded(*snapshotPath, errortriage.MaxSnapshotBytes)
-	if err != nil {
-		return fmt.Errorf("reading snapshot: %w", err)
-	}
-	snapshot, err := errortriage.ParseSnapshot(body)
-	if err != nil {
-		return err
-	}
-	if body, err = readBounded(*issuesPath, errortriage.MaxIssueIndexBytes); err != nil {
-		return fmt.Errorf("reading issue index: %w", err)
-	}
-	issues, err := errortriage.ParseIssueIndex(body)
-	if err != nil {
-		return err
-	}
-	plan, err := errortriage.BuildPlan(snapshot, issues)
+	plan, err := buildPlan(*snapshotPath, *issuesPath)
 	if err != nil {
 		return err
 	}
 	out, err := errortriage.MarshalPlan(plan)
+	if err == nil && *decisionPath != "" {
+		out, err = decide(plan, *decisionPath)
+	}
 	if err != nil {
 		return err
 	}
 	_, err = stdout.Write(out)
 	return err
+}
+
+func buildPlan(snapshotPath, issuesPath string) (errortriage.Plan, error) {
+	body, err := readBounded(snapshotPath, errortriage.MaxSnapshotBytes)
+	if err != nil {
+		return errortriage.Plan{}, fmt.Errorf("reading snapshot: %w", err)
+	}
+	snapshot, err := errortriage.ParseSnapshot(body)
+	if err != nil {
+		return errortriage.Plan{}, err
+	}
+	if body, err = readBounded(issuesPath, errortriage.MaxIssueIndexBytes); err != nil {
+		return errortriage.Plan{}, fmt.Errorf("reading issue index: %w", err)
+	}
+	issues, err := errortriage.ParseIssueIndex(body)
+	if err != nil {
+		return errortriage.Plan{}, err
+	}
+	return errortriage.BuildPlan(snapshot, issues)
+}
+
+// decide runs only after the plan passed MarshalPlan, so the publisher never
+// files from a plan the agent could not have been shown.
+func decide(plan errortriage.Plan, path string) ([]byte, error) {
+	body, err := readBounded(path, errortriage.MaxAgentOutputBytes)
+	if err != nil {
+		return nil, fmt.Errorf("reading agent output: %w", err)
+	}
+	proposal, outcome, err := errortriage.Approve(plan, body)
+	if err != nil {
+		return nil, err
+	}
+	out, err := jsonv2.Marshal(struct {
+		Outcome  string                `json:"outcome"`
+		Proposal *errortriage.Proposal `json:"proposal,omitempty"`
+	}{outcome, proposal})
+	return append(out, '\n'), err
 }
 
 // readBounded reads one byte past limit so the parser's own size check

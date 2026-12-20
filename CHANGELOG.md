@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   local files only (#1256).
 - A test keeps issue forms and other automation from naming the error-group
   labels, which link issues to error groups (#1256).
+- `error-triage-plan -decision` approves a triage agent's decision only when
+  it files the recomputed plan's current proposal, so the agent never writes
+  issue text. Nothing runs it yet (#1256).
 
 ## [0.42.9] - 2026-12-19
 
