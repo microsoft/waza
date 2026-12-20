@@ -216,6 +216,10 @@ var (
 			"GH_TOKEN": "${{ github.token }}", "WAZA_ERROR_GROUPS_URL": "${{ vars.WAZA_ERROR_GROUPS_URL }}",
 			"WAZA_ERROR_TRIAGE_WRITES": "${{ vars.WAZA_ERROR_TRIAGE_WRITES }}"}}
 	allowTool = regexp.MustCompile(`--allow-tool (?:'\\''([^']*)'\\''|(\S+))`)
+	// gh-aw starts every agent through the awf firewall; a bare copilot command would skip it.
+	agentLaunch = regexp.MustCompile(`(?m)(?:^|[\s;&|(/])(?:awf|copilot)\s`)
+	// The publisher holds issues: write, so besides the pinned publish step it may only use these actions.
+	triagePublisherActions = []string{"actions/checkout@", "actions/download-artifact@", "actions/setup-go@"}
 )
 
 type triageStep struct {
@@ -225,12 +229,15 @@ type triageStep struct {
 
 // triageStepGate rejects a checkout that keeps credentials or builds another ref, and any agent tool outside the reviewed list.
 func triageStepGate(job string, step triageStep) error {
+	if job == "file_error_group_issue" && !triagePublisherMayRun(step) {
+		return fmt.Errorf("the publisher also runs %+v", step)
+	}
 	switch {
 	case strings.HasPrefix(step.Uses, "actions/checkout@"):
 		if step.With["persist-credentials"] != false || job == "file_error_group_issue" && step.With["ref"] != "${{ github.workflow_sha }}" {
 			return fmt.Errorf("%s checks out %v", job, step.With)
 		}
-	case job == "agent" && strings.Contains(step.Run, "--allow-tool"):
+	case job == "agent" && triageLaunchesAgent(step):
 		var tools []string
 		for _, match := range allowTool.FindAllStringSubmatch(step.Run, -1) {
 			tools = append(tools, match[1]+match[2])
@@ -240,6 +247,17 @@ func triageStepGate(job string, step triageStep) error {
 		}
 	}
 	return nil
+}
+
+func triageLaunchesAgent(step triageStep) bool {
+	return strings.Contains(step.Run, "--allow-tool") || agentLaunch.MatchString(step.Run)
+}
+
+func triagePublisherMayRun(step triageStep) bool {
+	if step.Run != "" {
+		return step.Uses == "" && strings.Contains(step.Run, "waza-error-triage.sh")
+	}
+	return step.Uses == "" || slices.ContainsFunc(triagePublisherActions, func(action string) bool { return strings.HasPrefix(step.Uses, action) })
 }
 
 // triageLock keeps every matching step and setting, so a second, unreviewed copy can't hide behind the reviewed one.
@@ -253,7 +271,7 @@ type triageLock struct {
 
 func (l *triageLock) collect(job string, step triageStep) error {
 	switch {
-	case job == "agent" && strings.Contains(step.Run, "--allow-tool"):
+	case job == "agent" && triageLaunchesAgent(step):
 		l.agents++
 	case job == "agent" && strings.Contains(step.Run, "waza-error-triage.sh"):
 		l.plans = append(l.plans, triageStep{Run: step.Run, Env: step.Env})
@@ -348,6 +366,8 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{"--allow-tool safeoutputs", "--allow-tool github --allow-tool safeoutputs"},
 		{"--allow-tool", "--deny-tool"},
 		{"--disable-builtin-mcps", ""},
+		{"      - name: Clean credentials\n", "      - run: copilot -p \"$(cat /tmp/gh-aw/error-triage/plan.json)\"\n      - name: Clean credentials\n"},
+		{"      - name: Clean credentials\n", "      - run: awf -- npx @github/copilot --allow-all-tools\n      - name: Clean credentials\n"},
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
 		{`GH_AW_NOOP_REPORT_AS_ISSUE: "false"`, `GH_AW_NOOP_REPORT_AS_ISSUE: "true"`},
 		{`GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: "false"`, `GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: "true"`},
@@ -359,6 +379,10 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 			"plan /tmp/gh-aw/error-triage\n        timeout-minutes: 10\n      - run: bash .github/scripts/waza-error-triage.sh plan /tmp/gh-aw/error-triage\n"},
 		{"      - name: File the recomputed proposal, or preview it\n",
 			"      - run: bash .github/scripts/waza-error-triage.sh publish out agent-output.json\n      - name: File the recomputed proposal, or preview it\n"},
+		{"      - name: File the recomputed proposal, or preview it\n",
+			"      - run: gh issue create --title t --body b\n      - name: File the recomputed proposal, or preview it\n"},
+		{"      - name: File the recomputed proposal, or preview it\n",
+			"      - uses: actions/github-script@v7\n      - name: File the recomputed proposal, or preview it\n"},
 		{"needs.detection.result == 'success'", "true"},
 		{"needs.detection.outputs.detection_success == 'true'", "true"},
 		{"WAZA_ERROR_TRIAGE_WRITES: ${{ vars.WAZA_ERROR_TRIAGE_WRITES }}", `WAZA_ERROR_TRIAGE_WRITES: "true"`},
