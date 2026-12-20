@@ -270,7 +270,7 @@ one `file_error_group_issue` item with non-empty `snapshot_generated_at`,
 four fields match the recomputed plan's proposal exactly, so a decision about
 a plan that changed after the agent read it is stale. The filed title, body
 and labels come from that plan, never from agent text. Other members, except gh-aw's
-`output_id` and `depends-on`, and an empty `-decision` value are errors. Every input must be a
+`output_id` and `depends-on`, and any empty `-decision` value are errors. Every input must be a
 regular file; a FIFO is rejected without blocking. Anything else exits 1 with
 no output.
 

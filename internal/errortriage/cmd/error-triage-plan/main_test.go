@@ -51,7 +51,7 @@ func TestRunFailsClosedWithoutOutput(t *testing.T) {
 		"positional":         {[]string{"-snapshot", atLimit, "-issues", issues, "extra"}, errUsage.Error()},
 		"unknown flag":       {[]string{"-snapshot", atLimit, "-issues", issues, "-out", "plan.json"}, errUsage.Error()},
 		"empty decision":     {[]string{"-snapshot", atLimit, "-issues", issues, "-decision", ""}, errUsage.Error()},
-		"empty decision=":    {[]string{"-snapshot", atLimit, "-issues", issues, "-decision="}, errUsage.Error()},
+		"empty, then a file": {[]string{"-snapshot", atLimit, "-issues", issues, "-decision=", "-decision", issues}, errUsage.Error()},
 		"directory":          {[]string{"-snapshot", dir, "-issues", issues}, "reading snapshot: not a regular file"},
 		"oversized":          {[]string{"-snapshot", overLimit, "-issues", issues}, "error groups snapshot exceeds 8192 bytes"},
 		"invalid issues":     {[]string{"-snapshot", atLimit, "-issues", nullIndex}, "issue index is not a bounded gh issue list result"},
