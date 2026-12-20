@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `WAZA_ERROR_GROUPS_URL` is set, previews in the run summary until
   `WAZA_ERROR_TRIAGE_WRITES` is `true`, and fails on a snapshot more than 48
   hours old (#1256).
+- The usage telemetry docs state which failures error classification does not
+  cover and what an error event still reveals (#1256).
 - Linux CI rejects tracked fixtures without an explicit checkout-byte policy
   before starting Windows Go tests (#1541).
 
