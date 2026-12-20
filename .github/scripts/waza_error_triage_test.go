@@ -348,7 +348,8 @@ type triageLock struct {
 func (l *triageLock) collect(job string, step triageStep) error {
 	switch {
 	case triageLaunchesAgent(step):
-		l.agents[job]++
+		// Every launch token counts, so an extra bare copilot beside the firewalled launch changes the pinned total.
+		l.agents[job] += len(agentLaunch.FindAllString(step.Run, -1))
 	case job == "agent" && strings.Contains(step.Run, "waza-error-triage.sh"):
 		l.plans = append(l.plans, step)
 	case strings.Contains(step.Run, "waza-error-triage.sh"):
@@ -425,7 +426,7 @@ func triageLockGates(lock []byte) error {
 		{reflect.DeepEqual(found.outputs, [][]string{{"file-error-group-issue", "noop", "report_incomplete"}}), found.outputs},
 		{reflect.DeepEqual(found.inputs, []map[string]triageInput{triageIssueInputs}), found.inputs},
 		{reflect.DeepEqual(found.reports, map[string][]any{"GH_AW_NOOP_REPORT_AS_ISSUE": {"false"}, "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE": {"false"}}), found.reports},
-		{maps.Equal(found.agents, map[string]int{"agent": 1, "detection": 1}), found.agents},
+		{maps.Equal(found.agents, map[string]int{"agent": 4, "detection": 5}), found.agents},
 		// Another runner, shell, image or concurrency group would expose the issues: write token or let publishers overlap.
 		{reflect.DeepEqual(settings, map[string]any{"concurrency": map[string]any{"cancel-in-progress": false, "group": "waza-error-triage"},
 			"name": "Waza Error Triage", "on": []string{"schedule", "workflow_dispatch"}, "run-name": "Waza Error Triage"}), settings},
@@ -483,6 +484,10 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{"detection.log \\\n            awf --config", "detection.log \\\n            copilot --config"},
 		{"          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" -- \\\n",
 			"          copilot -p x || true # run_awf_with_startup_retries.sh\n          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" -- \\\n"},
+		{"          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" -- \\\n",
+			"          copilot -p x || true\n          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" -- \\\n"},
+		{"          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" --stream-only",
+			"          copilot -p x || true\n          bash \"${RUNNER_TEMP}/gh-aw/actions/run_awf_with_startup_retries.sh\" --stream-only"},
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
 		{`\"options\":[\"needs_more_data\"],\"required\":false`, `\"options\":[\"needs_more_data\"],\"required\":true`},
 		{`[\"needs_more_data\"]`, `[\"needs_more_data\",\"not_actionable\"]`},
