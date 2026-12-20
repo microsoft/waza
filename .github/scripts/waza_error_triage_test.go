@@ -242,11 +242,11 @@ func triageStepGate(job string, step triageStep) error {
 	return nil
 }
 
-// triageLock keeps every matching step, so a second, unreviewed copy can't hide behind the reviewed one.
+// triageLock keeps every matching step and setting, so a second, unreviewed copy can't hide behind the reviewed one.
 type triageLock struct {
 	writes           map[string][]string
-	reports          map[string]any
-	outputs          map[string]json.RawMessage
+	reports          map[string][]any
+	outputs          [][]string
 	agents           int
 	plans, publishes []triageStep
 }
@@ -262,11 +262,16 @@ func (l *triageLock) collect(job string, step triageStep) error {
 	}
 	for _, key := range []string{"GH_AW_NOOP_REPORT_AS_ISSUE", "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE"} {
 		if value, ok := step.Env[key]; ok {
-			l.reports[key] = value
+			l.reports[key] = append(l.reports[key], value)
 		}
 	}
-	if config, ok := step.Env["GH_AW_SAFE_OUTPUTS_CONFIG"].(string); ok {
-		return json.Unmarshal([]byte(config), &l.outputs)
+	if value, ok := step.Env["GH_AW_SAFE_OUTPUTS_CONFIG"]; ok {
+		config, _ := value.(string)
+		var outputs map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(config), &outputs); err != nil {
+			return err
+		}
+		l.outputs = append(l.outputs, slices.Sorted(maps.Keys(outputs)))
 	}
 	return nil
 }
@@ -274,8 +279,10 @@ func (l *triageLock) collect(job string, step triageStep) error {
 // triageLockGates returns the first gate the compiled workflow no longer enforces.
 func triageLockGates(lock []byte) error {
 	var workflow struct {
+		Env  map[string]any
 		Jobs map[string]struct {
 			If          string
+			Env         map[string]any
 			Permissions map[string]any
 			Steps       []triageStep
 		}
@@ -283,7 +290,10 @@ func triageLockGates(lock []byte) error {
 	if err := yaml.Unmarshal(lock, &workflow); err != nil {
 		return err
 	}
-	found := triageLock{writes: map[string][]string{}, reports: map[string]any{}}
+	found := triageLock{writes: map[string][]string{}, reports: map[string][]any{}}
+	if err := found.collect("", triageStep{Env: workflow.Env}); err != nil {
+		return err
+	}
 	for name, job := range workflow.Jobs {
 		for scope, level := range job.Permissions {
 			if level == "write" {
@@ -291,7 +301,7 @@ func triageLockGates(lock []byte) error {
 			}
 		}
 		slices.Sort(found.writes[name])
-		for _, step := range job.Steps {
+		for _, step := range append([]triageStep{{Env: job.Env}}, job.Steps...) {
 			if err := triageStepGate(name, step); err != nil {
 				return err
 			}
@@ -300,7 +310,7 @@ func triageLockGates(lock []byte) error {
 			}
 		}
 	}
-	activation, publisher, outputs := workflow.Jobs["activation"].If, workflow.Jobs["file_error_group_issue"].If, slices.Sorted(maps.Keys(found.outputs))
+	activation, publisher := workflow.Jobs["activation"].If, workflow.Jobs["file_error_group_issue"].If
 	for _, gate := range []struct {
 		held bool
 		got  any
@@ -308,8 +318,8 @@ func triageLockGates(lock []byte) error {
 		{activation == "github.repository == 'microsoft/waza' && github.ref == 'refs/heads/main' && vars.WAZA_ERROR_GROUPS_URL != ''", activation},
 		{strings.Contains(publisher, "needs.detection.result == 'success'"), publisher},
 		{maps.EqualFunc(found.writes, triageWriteScopes, slices.Equal), found.writes},
-		{slices.Equal(outputs, []string{"file-error-group-issue", "noop", "report_incomplete"}), outputs},
-		{maps.Equal(found.reports, map[string]any{"GH_AW_NOOP_REPORT_AS_ISSUE": "false", "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE": "false"}), found.reports},
+		{reflect.DeepEqual(found.outputs, [][]string{{"file-error-group-issue", "noop", "report_incomplete"}}), found.outputs},
+		{reflect.DeepEqual(found.reports, map[string][]any{"GH_AW_NOOP_REPORT_AS_ISSUE": {"false"}, "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE": {"false"}}), found.reports},
 		{found.agents == 1, found.agents},
 		{reflect.DeepEqual(found.plans, []triageStep{triagePlanStep}), found.plans},
 		{reflect.DeepEqual(found.publishes, []triageStep{triagePublishStep}), found.publishes},
@@ -337,6 +347,9 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
 		{`GH_AW_NOOP_REPORT_AS_ISSUE: "false"`, `GH_AW_NOOP_REPORT_AS_ISSUE: "true"`},
 		{`GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: "false"`, `GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: "true"`},
+		{"\nenv:\n", "\nenv:\n  GH_AW_NOOP_REPORT_AS_ISSUE: \"true\"\n"},
+		{"    env:\n      GH_AW_AGENT_AIC:", "    env:\n      GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: \"true\"\n      GH_AW_AGENT_AIC:"},
+		{"    env:\n      DEFAULT_BRANCH:", "    env:\n      GH_AW_SAFE_OUTPUTS_CONFIG: '{\"create_issue\":{}}'\n      DEFAULT_BRANCH:"},
 		{"waza-error-triage.sh plan /tmp/gh-aw/error-triage", "waza-error-triage.sh plan /tmp/gh-aw"},
 		{"plan /tmp/gh-aw/error-triage\n        timeout-minutes: 10\n",
 			"plan /tmp/gh-aw/error-triage\n        timeout-minutes: 10\n      - run: bash .github/scripts/waza-error-triage.sh plan /tmp/gh-aw/error-triage\n"},
