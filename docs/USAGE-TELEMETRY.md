@@ -198,6 +198,20 @@ before ingestion (#1256). A sanitized example:
 {"schema_version":"1.2","event_id":"6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7","event":"command_completed","waza_version":"0.43.0","os":"linux","arch":"amd64","distribution":"standalone","ci":false,"installation_id":"0b8c8a3e-1d2f-4a6b-8c9d-0e1f2a3b4c5d","command":"aggregate","outcome":"runtime_error","duration_bucket":"lt_1s","taxonomy_version":"1.0","error_code":"aggregate_invalid_input","error_stage":"input"}
 ```
 
+**Coverage and privacy limits.** Only the typed boundaries above are
+classified. Everything else keeps the unclassified 1.0 event, including
+`waza run` Copilot start, authentication and session failures, `waza runner run`
+failures other than its Copilot diagnostics, and any untyped error. A panic or
+a killed process sends no event for that failure, and the [Delivery](#delivery)
+limits apply, so counts are a lower bound, not an inventory of every failure.
+Error fields are closed codes, but each event still carries the installation
+identifier, Waza version, OS, architecture and command, so the collector can
+see which installation hit which code. The `--no-telemetry`, environment, host
+and project opt-outs stop sending but leave an existing ID in place;
+`waza telemetry disable` or `waza telemetry reset-id` deletes it. The error
+groups snapshot that triage reads (below) drops identifiers and omits groups
+with fewer than five occurrences.
+
 ### Taxonomy 1.1 (accepted, not yet emitted)
 
 Schema 1.3, [`schemas/usage-error-telemetry-1.3.schema.json`](../schemas/usage-error-telemetry-1.3.schema.json),
