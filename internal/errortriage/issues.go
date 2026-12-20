@@ -11,9 +11,8 @@ import (
 )
 
 // Issue index bounds and labels. An issue tracks a group only through labels,
-// which only maintainers can apply: GroupLabel plus GroupLabelPrefix followed
-// by the group's error code. Issue text is never read, because its author can
-// still edit it after a maintainer labels the issue.
+// which only maintainers can apply: GroupLabel plus GroupLabelPrefix and the
+// group's error code. Its text is never read; authors can edit it after labeling.
 const (
 	MaxIssues          = 1000
 	MaxIssueIndexBytes = 16 << 20
