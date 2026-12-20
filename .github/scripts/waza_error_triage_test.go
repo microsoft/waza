@@ -128,7 +128,7 @@ func TestErrorTriageScriptFilesOnlyTheRecomputedProposal(t *testing.T) {
 		return output
 	}
 	create := []string{"gh", "issue", "create", "--repo", "microsoft/waza", "--title", proposal.Title,
-		"--body", strings.TrimRight(proposal.Body, "\n"), "--label", proposal.Labels[0], "--label", proposal.Labels[1]}
+		"--body", proposal.Body, "--label", proposal.Labels[0], "--label", proposal.Labels[1]}
 	url := "https://telemetry.example/v1/error-groups.json"
 
 	run := runErrorTriage(t, url, "true", "publish", "out", decide(proposal.Title, "file", ""))
