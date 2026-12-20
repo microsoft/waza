@@ -24,6 +24,17 @@ mkdir -p "$dir"
 trap 'rm -f -- "$dir/snapshot.json" "$dir/issues.json"' EXIT
 curl --fail --silent --show-error --proto =https --max-redirs 0 --max-time 30 --max-filesize 8192 \
   --output "$dir/snapshot.json" "$WAZA_ERROR_GROUPS_URL"
+# The collector rebuilds the snapshot daily, so an older one means it stopped and would replay old counts.
+# jq quotes a malformed generated_at in its error, and the snapshot is untrusted, so its diagnostics are dropped.
+if ! fresh=$(jq --argjson now "$(date -u +%s)" '.generated_at | fromdateiso8601 | . >= $now - 48 * 3600 and . <= $now + 300' \
+  "$dir/snapshot.json" 2>/dev/null); then
+  echo "WAZA_ERROR_GROUPS_URL served a snapshot without a valid generated_at" >&2
+  exit 1
+fi
+if [[ $fresh != true ]]; then
+  echo "WAZA_ERROR_GROUPS_URL served a snapshot built more than 48 hours ago or in the future" >&2
+  exit 1
+fi
 gh issue list --repo "$GITHUB_REPOSITORY" --state all --label telemetry:error-group --limit 1001 \
   --json number,state,labels >"$dir/issues.json"
 planner=${WAZA_ERROR_TRIAGE_PLANNER:-$dir/error-triage-plan}

@@ -26,8 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issue text (#1256).
 - The Waza Error Triage gh-aw workflow plans weekly from the collector's error
   groups snapshot and files at most one recomputed proposal. It stays off until
-  `WAZA_ERROR_GROUPS_URL` is set, and previews in the run summary until
-  `WAZA_ERROR_TRIAGE_WRITES` is `true` (#1256).
+  `WAZA_ERROR_GROUPS_URL` is set, previews in the run summary until
+  `WAZA_ERROR_TRIAGE_WRITES` is `true`, and fails on a snapshot more than 48
+  hours old (#1256).
 - Linux CI rejects tracked fixtures without an explicit checkout-byte policy
   before starting Windows Go tests (#1541).
 
