@@ -242,19 +242,23 @@ func triageStepGate(job string, step triageStep) error {
 	return nil
 }
 
+// triageLock keeps every matching step, so a second, unreviewed copy can't hide behind the reviewed one.
 type triageLock struct {
-	writes        map[string][]string
-	reports       map[string]any
-	outputs       map[string]json.RawMessage
-	plan, publish triageStep
+	writes           map[string][]string
+	reports          map[string]any
+	outputs          map[string]json.RawMessage
+	agents           int
+	plans, publishes []triageStep
 }
 
 func (l *triageLock) collect(job string, step triageStep) error {
 	switch {
+	case job == "agent" && strings.Contains(step.Run, "--allow-tool"):
+		l.agents++
 	case job == "agent" && strings.Contains(step.Run, "waza-error-triage.sh"):
-		l.plan = triageStep{Run: step.Run, Env: step.Env}
+		l.plans = append(l.plans, triageStep{Run: step.Run, Env: step.Env})
 	case strings.Contains(step.Run, "waza-error-triage.sh"):
-		l.publish = triageStep{If: step.If, Run: step.Run, Env: step.Env}
+		l.publishes = append(l.publishes, triageStep{If: step.If, Run: step.Run, Env: step.Env})
 	}
 	for _, key := range []string{"GH_AW_NOOP_REPORT_AS_ISSUE", "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE"} {
 		if value, ok := step.Env[key]; ok {
@@ -306,8 +310,9 @@ func triageLockGates(lock []byte) error {
 		{maps.EqualFunc(found.writes, triageWriteScopes, slices.Equal), found.writes},
 		{slices.Equal(outputs, []string{"file-error-group-issue", "noop", "report_incomplete"}), outputs},
 		{maps.Equal(found.reports, map[string]any{"GH_AW_NOOP_REPORT_AS_ISSUE": "false", "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE": "false"}), found.reports},
-		{reflect.DeepEqual(found.plan, triagePlanStep), found.plan},
-		{reflect.DeepEqual(found.publish, triagePublishStep), found.publish},
+		{found.agents == 1, found.agents},
+		{reflect.DeepEqual(found.plans, []triageStep{triagePlanStep}), found.plans},
+		{reflect.DeepEqual(found.publishes, []triageStep{triagePublishStep}), found.publishes},
 	} {
 		if !gate.held {
 			return fmt.Errorf("the compiled workflow has %+v", gate.got)
@@ -327,11 +332,16 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{"persist-credentials: false", "persist-credentials: true"},
 		{"ref: ${{ github.workflow_sha }}", "ref: ${{ github.head_ref }}"},
 		{"--allow-tool safeoutputs", "--allow-tool github --allow-tool safeoutputs"},
+		{"--allow-tool", "--deny-tool"},
 		{"--disable-builtin-mcps", ""},
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
 		{`GH_AW_NOOP_REPORT_AS_ISSUE: "false"`, `GH_AW_NOOP_REPORT_AS_ISSUE: "true"`},
 		{`GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: "false"`, `GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: "true"`},
 		{"waza-error-triage.sh plan /tmp/gh-aw/error-triage", "waza-error-triage.sh plan /tmp/gh-aw"},
+		{"plan /tmp/gh-aw/error-triage\n        timeout-minutes: 10\n",
+			"plan /tmp/gh-aw/error-triage\n        timeout-minutes: 10\n      - run: bash .github/scripts/waza-error-triage.sh plan /tmp/gh-aw/error-triage\n"},
+		{"      - name: File the recomputed proposal, or preview it\n",
+			"      - run: bash .github/scripts/waza-error-triage.sh publish out agent-output.json\n      - name: File the recomputed proposal, or preview it\n"},
 		{"needs.detection.result == 'success'", "true"},
 		{"needs.detection.outputs.detection_success == 'true'", "true"},
 		{"WAZA_ERROR_TRIAGE_WRITES: ${{ vars.WAZA_ERROR_TRIAGE_WRITES }}", `WAZA_ERROR_TRIAGE_WRITES: "true"`},
