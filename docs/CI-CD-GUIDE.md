@@ -300,7 +300,13 @@ merge do not fail an unattested PR. Any attestation from a non-writer fails
 the job, even beside a valid writer attestation, until a maintainer deletes
 it. Malformed or conflicting attestations and a wrong-head triggering comment
 also fail.
-The reviewer fetches the target without checking it out and rejects patches
+The reviewer fetches the target without checking it out. Its only input is
+the test-merge patch with each changed function as context
+(`--function-context`), so guards and early returns between hunks are
+visible. Git reads attributes from the empty tree rather than the checkout,
+so the patch bytes depend only on the bound commits and the snapshot script
+whose blob the publisher pins. A whole-function patch over 96 KiB falls back,
+with a notice, to the 3-line-context patch; the reviewer rejects a patch still
 over 96 KiB or LFS pointer changes. An incomplete review and a review with
 blocking findings are distinct nonpassing artifacts. The reviewer accepts one
 tool-free response: a single answer message, or commentary chunks of one API
