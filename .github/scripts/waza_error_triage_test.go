@@ -218,6 +218,8 @@ var (
 	allowTool = regexp.MustCompile(`--allow-tool (?:'\\''([^']*)'\\''|(\S+))`)
 	// gh-aw starts every agent through the awf firewall; a bare copilot command would skip it.
 	agentLaunch = regexp.MustCompile(`(?m)(?:^|[\s;&|(/])(?:awf|copilot)\s`)
+	// Any of these would grant every tool and make the pinned list meaningless.
+	broadTools = regexp.MustCompile(`--(?:allow-all|yolo)`)
 	// The publisher holds issues: write, so besides the pinned publish step it may only use these actions.
 	triagePublisherActions = []string{"actions/checkout@", "actions/download-artifact@", "actions/setup-go@"}
 )
@@ -242,8 +244,9 @@ func triageStepGate(job string, step triageStep) error {
 		for _, match := range allowTool.FindAllStringSubmatch(step.Run, -1) {
 			tools = append(tools, match[1]+match[2])
 		}
-		if !slices.Equal(tools, triageAllowedTools) || !strings.Contains(step.Run, "--disable-builtin-mcps") {
-			return fmt.Errorf("the agent may use %q", tools)
+		if broad := broadTools.FindAllString(step.Run, -1); !slices.Equal(tools, triageAllowedTools) ||
+			!strings.Contains(step.Run, "--disable-builtin-mcps") || len(broad) > 0 {
+			return fmt.Errorf("the agent may use %q and %q", tools, broad)
 		}
 	}
 	return nil
@@ -366,6 +369,8 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{"--allow-tool safeoutputs", "--allow-tool github --allow-tool safeoutputs"},
 		{"--allow-tool", "--deny-tool"},
 		{"--disable-builtin-mcps", ""},
+		{"--disable-builtin-mcps", "--disable-builtin-mcps --allow-all-tools"},
+		{"--disable-builtin-mcps", "--disable-builtin-mcps --yolo"},
 		{"      - name: Clean credentials\n", "      - run: copilot -p \"$(cat /tmp/gh-aw/error-triage/plan.json)\"\n      - name: Clean credentials\n"},
 		{"      - name: Clean credentials\n", "      - run: awf -- npx @github/copilot --allow-all-tools\n      - name: Clean credentials\n"},
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
