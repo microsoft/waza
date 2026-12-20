@@ -46,6 +46,9 @@ func TestApproveFilesOnlyTheCurrentProposal(t *testing.T) {
 		"older snapshot":  {decide(func(i map[string]any) { i["snapshot_generated_at"] = "2026-12-12T06:00:00Z" }), errortriage.OutcomeStale},
 		"deferred group":  {decide(func(i map[string]any) { i["group"] = plan.Actions[3].Group }), errortriage.OutcomeStale},
 		"edited title":    {decide(func(i map[string]any) { i["title"] = current.Proposal.Title + " now" }), errortriage.OutcomeStale},
+		"stale decline": {decide(func(i map[string]any) {
+			i["decision"], i["reason"], i["snapshot_generated_at"] = "decline", "not_actionable", "2026-12-12T06:00:00Z"
+		}), errortriage.OutcomeStale},
 	} {
 		proposal, outcome, err := errortriage.Approve(plan, agentOutput(t, tc.item))
 		require.NoError(t, err, name)
@@ -66,6 +69,10 @@ func TestApproveFilesOnlyTheCurrentProposal(t *testing.T) {
 		"free-text reason":    agentOutput(t, decide(func(i map[string]any) { i["decision"], i["reason"] = "decline", "see #1" })),
 		"file with a reason":  agentOutput(t, decide(func(i map[string]any) { i["reason"] = "not_actionable" })),
 		"numeric title":       agentOutput(t, decide(func(i map[string]any) { i["title"] = 1 })),
+		"omitted group":       agentOutput(t, decide(func(i map[string]any) { delete(i, "group") })),
+		"null title":          agentOutput(t, decide(func(i map[string]any) { i["title"] = nil })),
+		"empty snapshot":      agentOutput(t, decide(func(i map[string]any) { i["snapshot_generated_at"] = "" })),
+		"declined, no group":  agentOutput(t, decide(func(i map[string]any) { i["decision"], i["reason"], i["group"] = "decline", "not_actionable", nil })),
 		"null items":          []byte(`{"items":null}`),
 		"duplicate member":    []byte(`{"items":[],"items":[]}`),
 		"truncated":           valid[:len(valid)-1],

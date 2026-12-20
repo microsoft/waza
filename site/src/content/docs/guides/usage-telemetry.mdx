@@ -267,12 +267,14 @@ with no output.
 With `-decision FILE` it instead prints the publisher's verdict on a gh-aw
 agent output file of at most 64 KiB: `{"outcome":"file","proposal":{...}}`,
 `{"outcome":"declined"}` or `{"outcome":"stale"}`. The file must hold exactly
-one `file_error_group_issue` item whose `decision` is `file`, or `decline`
-with `reason` `not_actionable` or `needs_more_data`. A file decision is
-approved only when its `snapshot_generated_at`, `group` and exact `title`
-match the recomputed plan's proposal, so a plan that changed after the agent
-read it is stale. The filed title, body and labels come from that plan, never
-from agent text. Anything else exits 1 with no output.
+one `file_error_group_issue` item with non-empty `snapshot_generated_at`,
+`group` and `title`, whose `decision` is `file`, or `decline` with `reason`
+`not_actionable` or `needs_more_data`. Either decision counts only when those
+three fields match the recomputed plan's proposal exactly, so a decision about
+a plan that changed after the agent read it is stale. The filed title, body
+and labels come from that plan, never from agent text. Every input must be a
+regular file; a FIFO is rejected without blocking. Anything else exits 1 with
+no output.
 
 Maintainers create `telemetry:error-group` and one `error-group:<error_code>`
 label per taxonomy code once. `internal/errortriage/labels_test.go` fails if

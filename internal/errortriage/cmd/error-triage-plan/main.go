@@ -15,9 +15,13 @@ import (
 	"os"
 
 	"github.com/microsoft/waza/internal/errortriage"
+	"github.com/microsoft/waza/internal/rootedfile"
 )
 
-var errUsage = errors.New("usage: error-triage-plan -snapshot FILE -issues FILE [-decision FILE]")
+var (
+	errUsage      = errors.New("usage: error-triage-plan -snapshot FILE -issues FILE [-decision FILE]")
+	errNotRegular = errors.New("not a regular file")
+)
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -90,20 +94,25 @@ func decide(plan errortriage.Plan, path string) ([]byte, error) {
 // readBounded reads one byte past limit so the parser's own size check
 // rejects an oversized file instead of a silently truncated one.
 func readBounded(path string, limit int) (data []byte, result error) {
-	// Keep the operation and classified cause, not the file name a
-	// *fs.PathError would print.
+	// Keep only the classified cause: a *fs.PathError prints the file name,
+	// and its operation differs by platform.
 	defer func() {
 		if pathErr := (*fs.PathError)(nil); errors.As(result, &pathErr) {
-			result = fmt.Errorf("%s: %w", pathErr.Op, pathErr.Err)
+			result = pathErr.Err
 		}
 	}()
-	file, err := os.Open(path)
-	if err != nil {
+	// A plain open blocks on a FIFO with no writer before the regular-file
+	// check runs. On Windows, rootedfile rejects non-regular files with its
+	// own text, so map that back to this command's fixed message.
+	file, err := rootedfile.OpenPath(path)
+	if pathErr := (*fs.PathError)(nil); err != nil && !errors.As(err, &pathErr) {
+		return nil, errNotRegular
+	} else if err != nil {
 		return nil, err
 	}
 	defer func() { result = errors.Join(result, file.Close()) }()
 	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		return nil, cmp.Or(err, errors.New("not a regular file"))
+		return nil, cmp.Or(err, errNotRegular)
 	}
 	return io.ReadAll(io.LimitReader(file, int64(limit)+1))
 }
