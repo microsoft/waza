@@ -35,7 +35,14 @@ func run(args []string, stdout io.Writer) error {
 	flags.SetOutput(io.Discard)
 	snapshotPath := flags.String("snapshot", "", "")
 	issuesPath := flags.String("issues", "", "")
-	decisionPath := flags.String("decision", "", "")
+	var decisionPath *string
+	flags.Func("decision", "", func(path string) error {
+		decisionPath = &path
+		if path == "" {
+			return errUsage
+		}
+		return nil
+	})
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *snapshotPath == "" || *issuesPath == "" {
 		return errUsage
 	}
@@ -44,7 +51,7 @@ func run(args []string, stdout io.Writer) error {
 		return err
 	}
 	out, err := errortriage.MarshalPlan(plan)
-	if err == nil && *decisionPath != "" {
+	if err == nil && decisionPath != nil {
 		out, err = decide(plan, *decisionPath)
 	}
 	if err != nil {

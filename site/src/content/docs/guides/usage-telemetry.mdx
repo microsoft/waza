@@ -268,11 +268,12 @@ With `-decision FILE` it instead prints the publisher's verdict on a gh-aw
 agent output file of at most 64 KiB: `{"outcome":"file","proposal":{...}}`,
 `{"outcome":"declined"}` or `{"outcome":"stale"}`. The file must hold exactly
 one `file_error_group_issue` item with non-empty `snapshot_generated_at`,
-`group` and `title`, whose `decision` is `file`, or `decline` with `reason`
+`group`, `title` and `body`, whose `decision` is `file`, or `decline` with `reason`
 `not_actionable` or `needs_more_data`. Either decision counts only when those
-three fields match the recomputed plan's proposal exactly, so a decision about
+four fields match the recomputed plan's proposal exactly, so a decision about
 a plan that changed after the agent read it is stale. The filed title, body
-and labels come from that plan, never from agent text. Every input must be a
+and labels come from that plan, never from agent text. Other members, except gh-aw's
+`output_id` and `depends-on`, and any empty `-decision` value are errors. Every input must be a
 regular file; a FIFO is rejected without blocking. Anything else exits 1 with
 no output.
 
