@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Usage error triage plan schema 1.0 closes the planner's output, and
   `internal/errortriage/cmd/error-triage-plan` prints a validated plan from
   local files only (#1256).
+- Linux CI rejects tracked fixtures without an explicit checkout-byte policy
+  before starting Windows Go tests (#1541).
 
 ### Fixed
 - Fixed a race when concurrent tasks create or remove worktrees from the same Git repository ([#1534](https://github.com/microsoft/waza/issues/1534)).

@@ -102,6 +102,16 @@ actual workflow sources. Shard and lint failure-handling checks use
 
 ### Fast PR tier and the full suite at merge-lane admission
 
+Before Windows Go tests start in either tier, the Linux **Fixture checkout
+bytes** job checks the tested tree's Git index. All tracked files in a
+`testdata/` directory must resolve to `eol=lf` (normally set with
+`text eol=lf`) or `text` unset by `-text` for bytes Git must never normalize.
+Use a directory or file rule rather than a repository-wide `testdata` default.
+For byte-compared inputs outside `testdata/`, register the paths in
+[the checker](../.github/scripts/check-fixture-eol.py) as well as in
+`.gitattributes`. Stage the policy and fixtures, then run
+`python3 .github/scripts/check-fixture-eol.py` locally.
+
 PR pushes without `ci:full-suite` use
 the interim fast tier; merge-lane admission selects the full sharded suite for
 the merging head. The `WAZA_MERGE_QUEUE_ACTIVE` rollout gate in #1339 applies to the future
