@@ -1,10 +1,14 @@
 package errortriage
 
 import (
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/microsoft/waza/schemas"
 )
 
 // PlanVersion is the version of the plan BuildPlan writes. Expected
@@ -19,7 +23,10 @@ const (
 // thresholds omits unknown classifications so they are never proposed.
 var thresholds = map[string]int{"operational": OperationalThreshold, "expected_configuration": ConfigurationThreshold}
 
-var errUnknownGroup = errors.New("error groups snapshot names a group outside the taxonomy")
+var (
+	errUnknownGroup  = errors.New("error groups snapshot names a group outside the taxonomy")
+	errPlanInvariant = errors.New("triage plan repeats a group or labels a proposal for another group")
+)
 
 // Plan is the only input a PM triage agent acts on: one action per group.
 type Plan struct {
@@ -102,6 +109,28 @@ func BuildPlan(snapshot Snapshot, issues []Issue) (Plan, error) {
 		}
 	}
 	return plan, nil
+}
+
+// MarshalPlan writes a plan as indented JSON only when it satisfies schema 1.0
+// and the invariants the schema cannot express, so a planner regression fails
+// the workflow before any agent reads the plan.
+func MarshalPlan(plan Plan) ([]byte, error) {
+	out, err := jsonv2.Marshal(plan, jsontext.Multiline(true), jsontext.WithIndent("  "))
+	if err != nil {
+		return nil, err
+	}
+	if err := schemas.ValidateUsageErrorTriagePlan(out); err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(plan.Actions))
+	for _, action := range plan.Actions {
+		// The schema pins groups to four-part tuples and proposals to two labels.
+		if seen[action.Group] || action.Proposal != nil && action.Proposal.Labels[1] != GroupLabelPrefix+strings.Split(action.Group, "/")[2] {
+			return nil, errPlanInvariant
+		}
+		seen[action.Group] = true
+	}
+	return append(out, '\n'), nil
 }
 
 func issuesByGroup(issues []Issue) (open, closed map[string]int) {

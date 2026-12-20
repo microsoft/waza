@@ -23,6 +23,7 @@ PATHS = (
     ":(glob)schemas/usage-error-telemetry-*.schema.json",
     ":(glob)schemas/usage-error-taxonomy-*.json",
     "schemas/usage-error-groups-1.0.schema.json",
+    "schemas/usage-error-triage-plan-1.0.schema.json",
     "examples/grader-challenges/authored-output/eval.yaml",
     ":(glob)examples/runner/adapter/*.json",
     "examples/harbor-export/",

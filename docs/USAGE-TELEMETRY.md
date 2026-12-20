@@ -254,6 +254,13 @@ workflow's proposals may apply them, or anyone could suppress a proposal. The
 demo in [`internal/errortriage/testdata/`](../internal/errortriage/testdata/)
 covers edited bodies, near-miss labels, injected text and seeded secrets.
 
+`MarshalPlan` writes only plans that satisfy
+[`schemas/usage-error-triage-plan-1.0.schema.json`](../schemas/usage-error-triage-plan-1.0.schema.json),
+name each group once and label any proposal for its own group.
+`go run ./internal/errortriage/cmd/error-triage-plan -snapshot FILE -issues FILE`
+prints one from local files without network access; rejected input exits 1
+with no output.
+
 ## Delivery
 
 Events are kept in memory only, capped per process, and sent best-effort over
