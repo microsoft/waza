@@ -51,9 +51,7 @@ func TestUsageTelemetry_RunnerRunClassifiesTypedCopilotFailure(t *testing.T) {
 	assert.Equal(t, "copilot_start_failed", event["error_code"])
 	assert.Equal(t, "initialize", event["error_stage"])
 	// The SDK's startup error carried a provider payload; no seed reaches either event.
-	for _, event := range append(offEvents, onEvents...) {
-		body, err := json.Marshal(event)
-		require.NoError(t, err)
-		privacyseed.AssertAbsent(t, "runner run event", body)
-	}
+	sent, err := json.Marshal(append(offEvents, onEvents...))
+	require.NoError(t, err)
+	privacyseed.AssertAbsent(t, "runner run events", sent)
 }

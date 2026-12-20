@@ -19,8 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// rawCollector keeps the exact transmitted bytes, including bodies it then
-// rejects or never answers.
+// rawCollector keeps the exact bytes sent, even bodies it rejects or never answers.
 type rawCollector struct {
 	server *httptest.Server
 	mu     sync.Mutex
@@ -48,7 +47,7 @@ func newRawCollector(t *testing.T, respond func(http.ResponseWriter, *http.Reque
 func (c *rawCollector) take() (bodies [][]byte, first time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	bodies, first, c.bodies = c.bodies, c.first, nil
+	bodies, first, c.bodies, c.first = c.bodies, c.first, nil, time.Time{}
 	return bodies, first
 }
 
@@ -75,8 +74,7 @@ func TestUsageTelemetry_SeededSecretsStayLocal(t *testing.T) {
 	for name, tc := range map[string]struct {
 		args []string
 		code string
-		// Validation, runner-compat and aggregate errors omit their inputs, so
-		// only a missing spec can show the seeds in local output.
+		// Validation, runner-compat and aggregate errors omit their inputs.
 		echoes bool
 	}{
 		"missing spec":          {[]string{"run", filepath.Join(dir, "missing.yaml")}, "run_spec_not_found", true},
@@ -95,12 +93,9 @@ func TestUsageTelemetry_SeededSecretsStayLocal(t *testing.T) {
 			assert.Equal(t, tc.echoes, len(privacyseed.Leaks([]byte(on.stdout+on.stderr), dir)) > 0, "seeds in local output")
 			bodies, _ := collector.take()
 			require.NotEmpty(t, bodies)
-			classified := false
-			for _, body := range bodies {
-				privacyseed.AssertAbsent(t, "transmitted event", body, dir)
-				classified = classified || bytes.Contains(body, []byte(`"error_code":"`+tc.code+`"`))
-			}
-			assert.True(t, classified, "the seeded failure was classified")
+			sent := bytes.Join(bodies, []byte("\n"))
+			privacyseed.AssertAbsent(t, "transmitted events", sent, dir)
+			assert.Contains(t, string(sent), `"error_code":"`+tc.code+`"`, "the seeded failure was classified")
 		})
 	}
 	data, err := os.ReadFile(settings)
@@ -150,9 +145,7 @@ func TestUsageTelemetry_CollectorFailuresKeepClassifiedOutcome(t *testing.T) {
 			assert.Equal(t, off, on)
 			bodies, first := tc.collector.take()
 			assert.True(t, len(bodies) >= tc.min && len(bodies) <= tc.max, "%d deliveries", len(bodies))
-			if len(bodies) > 0 {
-				assert.Less(t, returned.Sub(first), usagetelemetry.ShutdownTimeout+slack)
-			}
+			assert.True(t, first.IsZero() || returned.Sub(first) < usagetelemetry.ShutdownTimeout+slack, "%v after receipt", returned.Sub(first))
 			for _, body := range bodies {
 				assert.Equal(t, bodies[0], body, "only the one classified event and its retry are sent")
 				assert.Contains(t, string(body), `"error_code":"run_spec_not_found"`)
