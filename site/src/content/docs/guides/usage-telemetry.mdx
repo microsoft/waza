@@ -269,7 +269,7 @@ agent output file of at most 64 KiB: `{"outcome":"file","proposal":{...}}`,
 `{"outcome":"declined"}` or `{"outcome":"stale"}`. The file must hold exactly
 one `file_error_group_issue` item with non-empty `snapshot_generated_at`,
 `group`, `title` and `body`, whose `decision` is `file`, or `decline` with `reason`
-`not_actionable` or `needs_more_data`. Either decision counts only when those
+`needs_more_data`, the only reason a plan can support. Either decision counts only when those
 four fields match the recomputed plan's proposal exactly, so a decision about
 a plan that changed after the agent read it is stale. The filed title, body
 and labels come from that plan, never from agent text. Other members, except gh-aw's
