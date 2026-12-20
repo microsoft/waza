@@ -1078,7 +1078,7 @@ Compile with `gh aw compile waza-standup --strict` using v1.4.8.
 ### Error triage
 
 [Waza Error Triage](../.github/workflows/waza-error-triage.md) proposes at
-most one issue a week for a recurring user-error group. It stays off until
+most one issue per run, weekly or on manual dispatch, for a recurring user-error group. It stays off until
 `WAZA_ERROR_GROUPS_URL` names the collector's snapshot. Verify a hosted preview
 in the run summary before setting `WAZA_ERROR_TRIAGE_WRITES=true`; see
 [Error triage plan 1.0 and workflow](USAGE-TELEMETRY.md#error-triage-plan-10-and-workflow).
