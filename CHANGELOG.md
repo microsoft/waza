@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only; no collector produces it yet (#1256).
 - An error triage planner links each snapshot group to a labeled issue or
   proposes at most one new issue per run. Nothing runs it yet (#1256).
+- Linux CI rejects tracked fixtures without an explicit checkout-byte policy
+  before starting Windows Go tests (#1541).
 
 ## [0.42.9] - 2026-12-19
 

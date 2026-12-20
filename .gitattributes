@@ -85,3 +85,26 @@ schemas/testdata/usage-error-telemetry-1.3/** text eol=lf
 schemas/usage-error-groups-1.0.schema.json text eol=lf
 schemas/testdata/usage-error-groups-1.0/** text eol=lf
 internal/errortriage/testdata/** text eol=lf
+
+# Fixture paths must declare a checkout-byte policy (see docs/CI-CD-GUIDE.md).
+.github/scripts/native-package-smoke/testdata/** text eol=lf
+.github/scripts/testdata/** text eol=lf
+cmd/waza/dev/testdata/** text eol=lf
+cmd/waza/testdata/** text eol=lf
+cmd/waza/tokens/testdata/** text eol=lf
+internal/assurance/testdata/** text eol=lf
+internal/controlledcomparison/testdata/** text eol=lf
+internal/graders/testdata/** text eol=lf
+internal/harborimport/testdata/** text eol=lf
+internal/interop/testdata/agentv/PROVENANCE.md text eol=lf
+internal/runneradapter/testdata/** text eol=lf
+internal/runnercompat/testdata/** text eol=lf
+internal/runnercontract/testdata/** text eol=lf
+internal/runneridentity/testdata/** text eol=lf
+internal/runnerterminal/testdata/** text eol=lf
+internal/runnerunit/testdata/** text eol=lf
+internal/testdata/** text eol=lf
+internal/utils/testdata/** text eol=lf
+internal/validation/testdata/** text eol=lf
+internal/webapi/testdata/** text eol=lf
+web/e2e/testdata/** text eol=lf
