@@ -142,6 +142,43 @@ test('captures immutable test-merge diffs without checking out the review target
   assert.throws(() => captureSnapshot({ ...source, base: lfsBase, head: lfsHead, target: lfsTarget }, git), /LFS object changes/);
 });
 
+test('the reviewer receives whole changed functions, or the 3-line-context patch over the cap', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const git = localGit(cwd), o = (...args) => git(...args).toString().trim();
+  const author = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid'];
+  git('init', '-q', '--initial-branch=main');
+  git('config', 'core.autocrlf', 'false');
+  const commit = (file, text) => {
+    writeFileSync(join(cwd, file), text);
+    git('add', '--', file);
+    git(...author, 'commit', '-q', '--no-gpg-sign', '-m', file);
+    return o('rev-parse', 'HEAD');
+  };
+  const review = (base, head) => ({ event: 'pull_request', repository: 'microsoft/waza', pr: 42, head, base,
+    target: o(...author, 'commit-tree', `${head}^{tree}`, '-p', base, '-p', head, '-m', 'merge'), run: '12', attempt: '3' });
+  const lines = (count, line) => Array.from({ length: count }, (_, i) => line(i));
+  const shutdown = value => ['func shutdown(keepWorkspace bool) error {', '\tif keepWorkspace {', `\t\tcleanupErr := retain(${value})`,
+    ...lines(8, i => `\t\tlog(${i})`), '\t\treturn cleanupErr', '\t}', ...lines(8, i => `\tstep(${i})`), `\treturn retry(${value})`, '}'];
+  const source = value => ['package execution', '', ...shutdown(value), ''].join('\n');
+  const before = shutdown('a'), after = shutdown('b');
+  const base = commit('mock.go', source('a')), head = commit('mock.go', source('b'));
+  const diff = captureSnapshot(review(base, head), git);
+  const whole = before.flatMap((line, i) => line === after[i] ? [` ${line}`] : [`-${line}`, `+${after[i]}`]).join('\n');
+  assert.equal(diff.match(/^@@ /gm).length, 1);
+  assert.ok(diff.includes(`\n${whole}\n`));
+
+  const notices = t.mock.method(console, 'error', () => {});
+  const large = value => ['func large() {', ...lines(10_000, i => `\tkeep(${i})`), `\treturn ${value}`, '}', ''].join('\n');
+  const wide = commit('large.go', large('a')), changed = review(wide, commit('large.go', large('b')));
+  const plain = git('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', wide, changed.target, '--');
+  assert.equal(captureSnapshot(changed, git), plain.toString());
+  assert.ok(plain.length < 1024);
+  assert.throws(() => captureSnapshot(review(changed.head, commit('notes.txt', `${'x'.repeat(100 * 1024)}\n`)), git), { code: 'ENOBUFS' });
+  const notice = '::notice title=Independent review::Whole-function patch exceeds 96 KiB; reviewing the 3-line-context patch';
+  assert.deepEqual(notices.mock.calls.map(call => call.arguments), [[notice], [notice]]);
+});
+
 test('author evidence requires a live writer and this exact head', async () => {
   const head = 'a'.repeat(40), pull = { pr: 42, head };
   const comment = { id: 11, user: operator, body: `waza-review-author-v1 ${head} human` };
