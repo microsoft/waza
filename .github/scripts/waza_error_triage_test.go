@@ -279,8 +279,8 @@ func (l *triageLock) collect(job string, step triageStep) error {
 // triageLockGates returns the first gate the compiled workflow no longer enforces.
 func triageLockGates(lock []byte) error {
 	var workflow struct {
-		Env  map[string]any
-		Jobs map[string]struct {
+		Env, Permissions map[string]any
+		Jobs             map[string]struct {
 			If          string
 			Env         map[string]any
 			Permissions map[string]any
@@ -316,6 +316,8 @@ func triageLockGates(lock []byte) error {
 		got  any
 	}{
 		{activation == "github.repository == 'microsoft/waza' && github.ref == 'refs/heads/main' && vars.WAZA_ERROR_GROUPS_URL != ''", activation},
+		// Jobs without their own block inherit these, so they must be declared and empty.
+		{workflow.Permissions != nil && len(workflow.Permissions) == 0, workflow.Permissions},
 		{strings.Contains(publisher, "needs.detection.result == 'success'"), publisher},
 		{maps.EqualFunc(found.writes, triageWriteScopes, slices.Equal), found.writes},
 		{reflect.DeepEqual(found.outputs, [][]string{{"file-error-group-issue", "noop", "report_incomplete"}}), found.outputs},
@@ -339,6 +341,8 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 	for _, control := range [][2]string{
 		{"vars.WAZA_ERROR_GROUPS_URL != ''", "true"},
 		{"issues: read", "issues: write"},
+		{"\npermissions: {}\n", "\npermissions:\n  issues: write\n"},
+		{"\npermissions: {}\n", "\n"},
 		{"persist-credentials: false", "persist-credentials: true"},
 		{"ref: ${{ github.workflow_sha }}", "ref: ${{ github.head_ref }}"},
 		{"--allow-tool safeoutputs", "--allow-tool github --allow-tool safeoutputs"},
