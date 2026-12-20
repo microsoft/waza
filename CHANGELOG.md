@@ -8,34 +8,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Usage error telemetry schema 1.3 and taxonomy 1.1 define four `waza run`
-  input codes (`run_spec_not_found`, `run_spec_invalid`,
-  `run_module_offline_unavailable`, `run_program_grader_untrusted`). The
-  contract is published for the collector; no CLI emits it yet (#1256).
-  The `waza run` classifier is included but disabled until the collector
-  accepts schema 1.3.
+
 - Usage error groups snapshot schema 1.0 defines the closed, bounded
   aggregate the collector will publish for PM-agent error triage: one group
   per taxonomy coordinate with at least five occurrences, and first and last
   seen dates, with no identifiers, versions or free text. It is a contract
   only; no collector produces it yet (#1256).
+
+## [0.42.9] - 2026-12-19
+
+**Waza v0.42.9 patch release.** This entry covers changes merged to `main`
+after the v0.42.8 tag (`99cf71b00a2296a52635ac71668aa9bb5740e9e8`)
+through `e0e0f4e8952a51729de85cc855de0dc0ba95d040`, plus this release-metadata
+commit. Release tracking is [#1452](https://github.com/microsoft/waza/issues/1452).
+
+### Added
+
+- Usage error telemetry schema 1.3 and taxonomy 1.1 define four `waza run`
+  input codes (`run_spec_not_found`, `run_spec_invalid`,
+  `run_module_offline_unavailable`, `run_program_grader_untrusted`). The
+  contract is published for the collector. `waza run` now classifies these
+  failures, but schema 1.3 and taxonomy 1.1 emission stays disabled until the
+  collector accepts it, so no CLI sends these codes yet ([#1525](https://github.com/microsoft/waza/pull/1525),
+  [#1531](https://github.com/microsoft/waza/pull/1531)).
 - Fix PRs get a report-only job summary showing whether their changed Go and
-  Node tests fail without the fix ([#1450](https://github.com/microsoft/waza/issues/1450)).
+  Node tests fail without the fix ([#1527](https://github.com/microsoft/waza/pull/1527)).
 
 ### Fixed
-- Usage telemetry drops pending requests after a recorded reset or disable,
-  even if an open settings file prevents replacement on Windows.
-  If the command cannot finish, collection stays off and
-  `waza telemetry status` asks you to run it again.
+- Usage telemetry drops queued requests after a recorded reset or disable,
+  even if an open settings file prevents replacement on Windows. A request
+  already in flight cannot be recalled. If the command cannot finish,
+  collection stays off and `waza telemetry status` asks you to run it again
+  ([#1529](https://github.com/microsoft/waza/issues/1529), [#1532](https://github.com/microsoft/waza/pull/1532)).
+- `waza run` progress shows the saved pass/fail outcome of cached tasks;
+  `waza run --help` renders the `--snapshot` flag correctly
+  ([#1484](https://github.com/microsoft/waza/pull/1484), [#1492](https://github.com/microsoft/waza/pull/1492)).
+  Thanks to [David Manuel (@sysdomatic)](https://github.com/sysdomatic) and
+  [Alex Castillo González (@pcbeingused33)](https://github.com/pcbeingused33).
+- `waza telemetry status` reports only caller-set telemetry opt-outs, not
+  defaults Waza applies internally ([#1483](https://github.com/microsoft/waza/pull/1483)).
+  Thanks to [David Manuel (@sysdomatic)](https://github.com/sysdomatic).
+- The container runner can collect final usage metrics after a runner timeout
+  ([#1490](https://github.com/microsoft/waza/pull/1490)).
+- The docs site and release-feedback workflows recognize verified publication
+  even if the overall Release run fails after publication
+  ([#1453](https://github.com/microsoft/waza/pull/1453), [#1454](https://github.com/microsoft/waza/pull/1454),
+  [#1455](https://github.com/microsoft/waza/pull/1455)).
 - Windows lifecycle tests no longer depend on real storage timing and verify
   that a stalled heartbeat write does not prevent forced-stop publication
-  ([#1528](https://github.com/microsoft/waza/issues/1528)).
+  ([#1530](https://github.com/microsoft/waza/pull/1530)).
 - Go Fan now specifies plain guarded REST commands and in-command response
   projection, avoiding shell loops and pipelines that stopped dependency reviews.
 - Go Fan now allows 40 model invocations instead of 20, since the router's
   model selection also counts against the cap and a complete review needed
   more than 20. It also resolves the latest tag in one read and emits its
   terminal safe output before the budget runs out.
+- Focused release-planner runs inspect the requested scope and refresh
+  relevant cross-release decisions; scheduled sweeps rotate bounded work and
+  prioritize unverified members of open releases
+  ([#1443](https://github.com/microsoft/waza/pull/1443), [#1445](https://github.com/microsoft/waza/pull/1445),
+  [#1505](https://github.com/microsoft/waza/pull/1505), [#1507](https://github.com/microsoft/waza/pull/1507),
+  [#1508](https://github.com/microsoft/waza/pull/1508), [#1515](https://github.com/microsoft/waza/pull/1515)).
+- CI cancels superseded runs without continuing through unconditional gates,
+  and stale read-root package fingerprints now warn rather than fail
+  ([#1442](https://github.com/microsoft/waza/pull/1442), [#1522](https://github.com/microsoft/waza/pull/1522)).
+
+### Changed
+
+- Repository automation retires obsolete Squad workflows and the unreachable
+  merge-group review path, and moves the living standup report to GitHub
+  Agentic Workflows
+  ([#1446](https://github.com/microsoft/waza/pull/1446), [#1459](https://github.com/microsoft/waza/pull/1459),
+  [#1460](https://github.com/microsoft/waza/pull/1460), [#1461](https://github.com/microsoft/waza/pull/1461),
+  [#1465](https://github.com/microsoft/waza/pull/1465)).
 
 ## [0.42.8] - 2026-12-18
 
@@ -1925,7 +1970,8 @@ pip install waza
 - YAML escaping for regex patterns with backslashes
 - Progress bar now shows 100% on completion
 
-[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.8...HEAD
+[Unreleased]: https://github.com/microsoft/waza/compare/v0.42.9...HEAD
+[0.42.9]: https://github.com/microsoft/waza/compare/v0.42.8...v0.42.9
 [0.42.8]: https://github.com/microsoft/waza/compare/v0.42.7...v0.42.8
 [0.42.7]: https://github.com/microsoft/waza/compare/v0.42.6...v0.42.7
 [0.42.6]: https://github.com/microsoft/waza/compare/v0.42.5...v0.42.6
