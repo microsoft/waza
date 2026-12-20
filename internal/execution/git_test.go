@@ -165,7 +165,6 @@ func TestShutdownReportsContendedWorktreeMetadataCleanup(t *testing.T) {
 		require.ErrorContains(t, err, filepath.Base(worktree.adminDir))
 		require.Equal(t, []GitResource{worktree}, engine.gitResources)
 	})
-
 	require.NoError(t, worktree.CleanupMetadata(t.Context()))
 	require.NoDirExists(t, worktree.adminDir)
 }
