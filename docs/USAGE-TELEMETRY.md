@@ -238,7 +238,7 @@ The pinned SHA-256 covers the repository file at a given commit. The published
 copy under `/waza/schemas/` is the same JSON value re-serialized, not the same
 bytes, so verify digests against the repository file.
 
-### Error triage plan 1.0 (planner, not yet wired)
+### Error triage plan 1.0 and workflow
 
 `internal/errortriage.BuildPlan` turns an admitted snapshot and
 `gh issue list --state all --label telemetry:error-group --limit 1001 --json number,state,labels`
@@ -273,6 +273,21 @@ and labels come from that plan, never from agent text. Other members, except gh-
 `output_id` and `depends-on`, and any empty `-decision` value are errors. Every input must be a
 regular file; a FIFO is rejected without blocking. Anything else exits 1 with
 no output.
+
+[Waza Error Triage](../.github/workflows/waza-error-triage.md) runs this weekly on `main`, and only
+once maintainers set the repository variable `WAZA_ERROR_GROUPS_URL` to the
+collector's snapshot URL; no collector publishes one yet. Its script,
+`.github/scripts/waza-error-triage.sh`, fetches the snapshot from a
+credential-free HTTPS URL with no redirects, a 30-second limit and 8,192 bytes
+at most, lists the labeled issues, writes the plan and deletes both inputs. The
+agent has no GitHub tools: it reads only that plan, then calls `noop` or records
+one `file_error_group_issue` decision. After threat detection passes, a
+separate job with `issues: write` fetches and plans again, applies `-decision`,
+and creates the recomputed proposal only when the variable
+`WAZA_ERROR_TRIAGE_WRITES` is exactly `true`. Otherwise it writes the verdict to
+the run summary, with the proposal it would file, or the declined proposal and
+its reason. A declined group is proposed again with the next run's counts;
+closing its filed issue stops that, because the planner links closed issues.
 
 Maintainers create `telemetry:error-group` and one `error-group:<error_code>`
 label per taxonomy code once. `internal/errortriage/labels_test.go` fails if

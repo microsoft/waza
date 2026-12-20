@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seen dates, with no identifiers, versions or free text. It is a contract
   only; no collector produces it yet (#1256).
 - An error triage planner links each snapshot group to a labeled issue or
-  proposes at most one new issue per run. Nothing runs it yet (#1256).
+  proposes at most one new issue per run (#1256).
 - Usage error triage plan schema 1.0 closes the planner's output, and
   `internal/errortriage/cmd/error-triage-plan` prints a validated plan from
   local files only (#1256).
@@ -23,7 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   labels, which link issues to error groups (#1256).
 - `error-triage-plan -decision` approves a triage agent's decision only when
   it files the recomputed plan's current proposal, so the agent never writes
-  issue text. Nothing runs it yet (#1256).
+  issue text (#1256).
+- The Waza Error Triage gh-aw workflow plans weekly from the collector's error
+  groups snapshot and files at most one recomputed proposal. It stays off until
+  `WAZA_ERROR_GROUPS_URL` is set, and previews in the run summary until
+  `WAZA_ERROR_TRIAGE_WRITES` is `true` (#1256).
 - Linux CI rejects tracked fixtures without an explicit checkout-byte policy
   before starting Windows Go tests (#1541).
 
