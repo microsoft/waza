@@ -304,13 +304,14 @@ The reviewer fetches the target without checking it out. Its only input is
 the test-merge patch with each changed function as context
 (`--function-context`), so guards and early returns between hunks are
 visible. Git reads attributes from the empty tree rather than the checkout,
-so the patch bytes depend only on the bound commits and the snapshot script
-whose blob the publisher pins. A whole-function patch over 96 KiB falls back,
-with a notice, to the 3-line-context patch; the reviewer rejects a patch still
-over 96 KiB or LFS pointer changes. An incomplete review and a review with
-blocking findings are distinct nonpassing artifacts. The reviewer accepts one
-tool-free response: a single answer message, or commentary chunks of one API
-request ending in its final answer. See the
+so no repository content beyond the bound commits and the snapshot script
+whose blob the publisher pins can change the patch bytes; runner state such
+as the Git version is outside that pin. A whole-function patch over 96 KiB
+falls back, with a notice, to the 3-line-context patch; the reviewer rejects
+a patch still over 96 KiB or LFS pointer changes. An incomplete review and a
+review with blocking findings are distinct nonpassing artifacts. The reviewer
+accepts one tool-free response: a single answer message, or commentary chunks
+of one API request ending in its final answer. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
 
 **Two commits, one required context.** Publish the PR result on its head SHA.

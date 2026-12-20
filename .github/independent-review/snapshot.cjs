@@ -6,8 +6,8 @@ const { candidates, modelFamily, validateSource } = require('./verdict-v1.cjs');
 const attestationPrefix = /^waza-review-author-v1 /i; // Matches the workflow trigger's case-insensitive startsWith.
 const attestationPattern = /^waza-review-author-v1 ([a-f0-9]{40}) ([a-z0-9.-]+)$/;
 const readyEvents = new Set(['opened', 'reopened', 'ready_for_review', 'synchronize']);
-// The empty-tree attribute source keeps function boundaries out of reach of the unpinned checkout .gitattributes,
-// so the publisher's blob pins on this script cover the exact patch bytes the reviewer receives.
+// Attributes from the empty tree stop the checkout's unpinned .gitattributes from moving function boundaries, so no
+// repository content beyond the bound commits and the publisher's pinned blobs can change the reviewed bytes.
 const diffOptions = ['--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
 const patchCap = 96 * 1024;
 const repo = 'repos/microsoft/waza';
