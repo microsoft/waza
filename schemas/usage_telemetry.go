@@ -19,3 +19,6 @@ var UsageErrorTelemetry13SchemaJSON string
 
 //go:embed usage-error-taxonomy-1.1.json
 var UsageErrorTelemetryTaxonomy11JSON string
+
+//go:embed usage-error-groups-1.0.schema.json
+var UsageErrorGroupsSchemaJSON string
