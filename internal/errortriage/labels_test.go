@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -66,14 +67,17 @@ func TestOnlyTriageSourcesNameGroupLabels(t *testing.T) {
 	require.ElementsMatch(t, []string{"form.yml", "workflow.yml"}, groupLabelMentions(t, dir, "--no-index"))
 }
 
+// frontMatter ends at a whole --- line: a key such as ---note is still YAML.
+var frontMatter = regexp.MustCompile(`(?s)\A---\n(.*?\n)?---(?:\n|\z)`)
+
 // formLabels decodes the labels an issue form or Markdown template applies,
 // so YAML quoting and escapes cannot hide a group label. Only a template's
 // front matter is YAML; its Markdown body need not parse.
 func formLabels(t *testing.T, data []byte) []string {
 	t.Helper()
 	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
-	if front, ok := bytes.CutPrefix(data, []byte("---\n")); ok {
-		data, _, _ = bytes.Cut(front, []byte("\n---"))
+	if match := frontMatter.FindSubmatch(data); match != nil {
+		data = match[1]
 	}
 	var form struct{ Labels any }
 	require.NoError(t, yaml.Unmarshal(data, &form))
@@ -110,13 +114,15 @@ func TestIssueFormsDoNotApplyGroupLabels(t *testing.T) {
 		require.False(t, appliesGroupLabel(formLabels(t, data)), "%s applies an error-group label", name)
 	}
 	for source, want := range map[string]bool{
-		"labels: [\"telemetry\\x3aerror-group\"]\n":                                  true,
-		"---\r\nlabels: bug, Error-Group:run_spec_invalid\r\n---\r\n\t- a: b: c\r\n": true,
-		"labels:\n  - ' TELEMETRY:ERROR-GROUP'\n":                                    true,
-		"labels: [bug, error-groups, telemetry]\n":                                   false,
-		"---\nlabels: triage\n---\nlabels: [telemetry:error-group]\n":                false,
-		"---\nlabels: bug\n---\n## Steps\n\t- a: b: c\n":                             false,
-		"name: Bug\nbody: []\n":                                                      false,
+		"labels: [\"telemetry\\x3aerror-group\"]\n":                                                 true,
+		"---\r\nlabels: bug, Error-Group:run_spec_invalid\r\n---\r\n\t- a: b: c\r\n":                true,
+		"labels:\n  - ' TELEMETRY:ERROR-GROUP'\n":                                                   true,
+		"---\nname: Bug\n---note: ignored\nlabels: [\"error-group\\u003arun_spec_invalid\"]\n---\n": true,
+		"---\nlabels: [\"telemetry\\u003aerror-group\"]\n---":                                       true,
+		"labels: [bug, error-groups, telemetry]\n":                                                  false,
+		"---\nlabels: triage\n---\nlabels: [telemetry:error-group]\n":                               false,
+		"---\nlabels: bug\n---\n## Steps\n\t- a: b: c\n":                                            false,
+		"name: Bug\nbody: []\n":                                                                     false,
 	} {
 		require.Equal(t, want, appliesGroupLabel(formLabels(t, []byte(source))), source)
 	}
