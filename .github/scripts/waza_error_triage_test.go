@@ -392,6 +392,10 @@ func triageLockGates(lock []byte) error {
 		}
 	}
 	activation, publisher := workflow.Jobs["activation"].If, workflow.Jobs["file_error_group_issue"].If
+	// The cron is scattered by gh-aw, so only the trigger kinds are pinned.
+	triggers, _ := workflow.Extra["on"].(map[string]any)
+	settings := maps.Clone(workflow.Extra)
+	settings["on"] = slices.Sorted(maps.Keys(triggers))
 	for _, gate := range []struct {
 		held bool
 		got  any
@@ -406,10 +410,11 @@ func triageLockGates(lock []byte) error {
 		{reflect.DeepEqual(found.inputs, []map[string]triageInput{triageIssueInputs}), found.inputs},
 		{reflect.DeepEqual(found.reports, map[string][]any{"GH_AW_NOOP_REPORT_AS_ISSUE": {"false"}, "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE": {"false"}}), found.reports},
 		{maps.Equal(found.agents, map[string]int{"agent": 1, "detection": 1}), found.agents},
-		// A defaults, container or services key could swap the publisher's shell or image.
-		{slices.Equal(slices.Sorted(maps.Keys(workflow.Extra)), []string{"concurrency", "name", "on", "run-name"}), workflow.Extra},
-		{slices.Equal(slices.Sorted(maps.Keys(workflow.Jobs["file_error_group_issue"].Extra)), []string{"name", "needs", "runs-on"}),
-			workflow.Jobs["file_error_group_issue"].Extra},
+		// Another runner, shell, image or concurrency group would expose the issues: write token or let publishers overlap.
+		{reflect.DeepEqual(settings, map[string]any{"concurrency": map[string]any{"cancel-in-progress": false, "group": "waza-error-triage"},
+			"name": "Waza Error Triage", "on": []string{"schedule", "workflow_dispatch"}, "run-name": "Waza Error Triage"}), settings},
+		{reflect.DeepEqual(workflow.Jobs["file_error_group_issue"].Extra, map[string]any{"name": "file_error_group_issue",
+			"needs": []any{"agent", "detection"}, "runs-on": "ubuntu-latest"}), workflow.Jobs["file_error_group_issue"].Extra},
 		{reflect.DeepEqual(workflow.Jobs["file_error_group_issue"].Steps, triagePublisherSteps), workflow.Jobs["file_error_group_issue"].Steps},
 		{len(triageOtherVariables(workflow.Env, workflow.Jobs["file_error_group_issue"].Env)) == 0, workflow.Jobs["file_error_group_issue"].Env},
 		{reflect.DeepEqual(found.plans, []triageStep{triagePlanStep}), found.plans},
@@ -455,6 +460,9 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 			"          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}\n          NODE_OPTIONS: --require=/tmp/x\n        with:\n          cache: false\n"},
 		{"    runs-on: ubuntu-latest\n    # Permissions for the file_error_group_issue job", "    runs-on: ubuntu-latest\n    defaults:\n      run:\n        shell: bash --rcfile /tmp/x {0}\n    # Permissions for the file_error_group_issue job"},
 		{"\nrun-name: \"Waza Error Triage\"\n", "\nrun-name: \"Waza Error Triage\"\ndefaults:\n  run:\n    shell: sh {0}\n"},
+		{"    runs-on: ubuntu-latest\n    # Permissions for the file_error_group_issue job", "    runs-on: self-hosted\n    # Permissions for the file_error_group_issue job"},
+		{"  group: waza-error-triage\n", "  group: waza-error-triage-${{ github.run_id }}\n"},
+		{"\n  workflow_dispatch:\n", "\n  pull_request_target:\n  workflow_dispatch:\n"},
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
 		{`\"options\":[\"needs_more_data\"],\"required\":false`, `\"options\":[\"needs_more_data\"],\"required\":true`},
 		{`[\"needs_more_data\"]`, `[\"needs_more_data\",\"not_actionable\"]`},
