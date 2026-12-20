@@ -261,6 +261,19 @@ name each group once and label any proposal for its own group.
 prints one from local files without network access; rejected input exits 1
 with no output.
 
+With `-decision FILE` it instead prints the publisher's verdict on a gh-aw
+agent output file of at most 64 KiB: `{"outcome":"file","proposal":{...}}`,
+`{"outcome":"declined"}` or `{"outcome":"stale"}`. The file must hold exactly
+one `file_error_group_issue` item with non-empty `snapshot_generated_at`,
+`group`, `title` and `body`, whose `decision` is `file`, or `decline` with `reason`
+`needs_more_data`, the only reason a plan can support. Either decision counts only when those
+four fields match the recomputed plan's proposal exactly, so a decision about
+a plan that changed after the agent read it is stale. The filed title, body
+and labels come from that plan, never from agent text. Other members, except gh-aw's
+`output_id` and `depends-on`, and any empty `-decision` value are errors. Every input must be a
+regular file; a FIFO is rejected without blocking. Anything else exits 1 with
+no output.
+
 Maintainers create `telemetry:error-group` and one `error-group:<error_code>`
 label per taxonomy code once. `internal/errortriage/labels_test.go` fails if
 any tracked file, binary or not, names either label in any letter case without
