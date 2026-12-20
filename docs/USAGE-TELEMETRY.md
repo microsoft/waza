@@ -206,8 +206,8 @@ a killed process sends no event for that failure, and the [Delivery](#delivery)
 limits apply, so counts are a lower bound, not an inventory of every failure.
 Error fields are closed codes, but each event still carries the installation
 identifier, Waza version, OS, architecture and command, so the collector can
-see which installation hit which code. Opt out, or run `waza telemetry reset-id`,
-to break that link. The error groups snapshot that triage reads (below) drops
+see which installation hit which code. Opt-outs stop sending but keep the ID;
+`waza telemetry disable` or `reset-id` deletes it. The error groups snapshot that triage reads (below) drops
 identifiers and omits groups with fewer than five occurrences.
 
 ### Taxonomy 1.1 (accepted, not yet emitted)
