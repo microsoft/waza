@@ -241,12 +241,24 @@ var (
 		"group": {true, "string", nil}, "reason": {false, "choice", []string{"needs_more_data"}},
 		"snapshot_generated_at": {true, "string", nil}, "title": {true, "string", nil}}
 	allowTool = regexp.MustCompile(`--allow-tool (?:'\\''([^']*)'\\''|(\S+))`)
-	// gh-aw starts every agent through the awf firewall; a bare copilot command would skip it.
-	agentLaunch = regexp.MustCompile(`(?m)(?:^|[\s;&|(/])(?:awf|copilot)\s`)
+	// gh-aw starts every agent through the awf firewall; a bare or quoted copilot command would skip it. A launch this can't see
+	// (a variable or a spawned child) still needs copilot-requests: write, which triageWriteScopes grants only to agent and detection.
+	agentLaunch = regexp.MustCompile(`(?m)(?:^|[\s;&|(/])["']?(?:awf|copilot)["']?\s`)
 	// Any of these would grant every tool and make the pinned list meaningless.
 	broadTools = regexp.MustCompile(`--(?:allow-all|yolo)`)
-	// The publisher holds issues: write, so besides the pinned publish step it may only use these actions.
-	triagePublisherActions = []string{"actions/checkout@", "actions/download-artifact@", "actions/setup-go@"}
+	// The publisher holds issues: write, so it runs exactly these steps: another revision or download could replace the script.
+	triagePublisherEnv = map[string]any{"GH_AW_AGENT_OUTPUT": "${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json",
+		"GH_AW_DETECTION_CONCLUSION": "${{ needs.detection.outputs.detection_conclusion }}", "GH_AW_JOB_CHECK_RUN_ID": "${{ job.check_run_id }}"}
+	triagePublisherSteps = []triageStep{
+		{Uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+			With:  map[string]any{"pattern": "{agent,agent-output-fallback}", "merge-multiple": true, "path": "${{ runner.temp }}/gh-aw/safe-jobs/"},
+			Extra: map[string]any{"name": "Download agent output artifact", "continue-on-error": true}},
+		{Uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", Env: triagePublisherEnv,
+			With: map[string]any{"persist-credentials": false, "ref": "${{ github.workflow_sha }}"}, Extra: map[string]any{"timeout-minutes": 3}},
+		{Uses: "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5", Env: triagePublisherEnv,
+			With: map[string]any{"cache": false, "go-version-file": "go.mod"}, Extra: map[string]any{"timeout-minutes": 5}},
+		triagePublishStep,
+	}
 )
 
 type triageStep struct {
@@ -263,11 +275,6 @@ type triageInput struct {
 
 // triageStepGate rejects a checkout that keeps credentials or builds another ref, and any agent tool outside the reviewed list.
 func triageStepGate(job string, step triageStep) error {
-	if job == "file_error_group_issue" {
-		if err := triagePublisherGate(step); err != nil {
-			return err
-		}
-	}
 	switch {
 	case strings.HasPrefix(step.Uses, "actions/checkout@"):
 		if step.With["persist-credentials"] != false || job == "file_error_group_issue" && step.With["ref"] != "${{ github.workflow_sha }}" {
@@ -281,17 +288,17 @@ func triageStepGate(job string, step triageStep) error {
 	return nil
 }
 
-func triagePublisherGate(step triageStep) error {
-	if !triagePublisherMayRun(step) {
-		return fmt.Errorf("the publisher also runs %+v", step)
-	}
-	// Variables such as BASH_ENV or NODE_OPTIONS would run code beside the issues: write token; only the pinned step sets others.
-	for key := range step.Env {
-		if !strings.HasPrefix(key, "GH_AW_") && !reflect.DeepEqual(step, triagePublishStep) {
-			return fmt.Errorf("the publisher sets %s", key)
+// Variables such as BASH_ENV or NODE_OPTIONS would run code beside the publisher's issues: write token.
+func triageOtherVariables(envs ...map[string]any) []string {
+	var other []string
+	for _, env := range envs {
+		for key := range env {
+			if !strings.HasPrefix(key, "GH_AW_") {
+				other = append(other, key)
+			}
 		}
 	}
-	return nil
+	return other
 }
 
 // triageAgentGate admits only the reviewed tools: every --allow-tool must parse, and nothing may grant all tools.
@@ -310,13 +317,6 @@ func triageAgentGate(step triageStep) error {
 
 func triageLaunchesAgent(step triageStep) bool {
 	return strings.Contains(step.Run, "--allow-tool") || agentLaunch.MatchString(step.Run)
-}
-
-func triagePublisherMayRun(step triageStep) bool {
-	if step.Run != "" {
-		return step.Uses == "" && strings.Contains(step.Run, "waza-error-triage.sh")
-	}
-	return step.Uses == "" || slices.ContainsFunc(triagePublisherActions, func(action string) bool { return strings.HasPrefix(step.Uses, action) })
 }
 
 // triageLock keeps every matching step and setting, so a second, unreviewed copy can't hide behind the reviewed one.
@@ -372,10 +372,6 @@ func triageLockGates(lock []byte) error {
 		return err
 	}
 	found := triageLock{writes: map[string][]string{}, reports: map[string][]any{}, agents: map[string]int{}}
-	// Workflow variables reach the publisher too.
-	if err := triageStepGate("file_error_group_issue", triageStep{Env: workflow.Env}); err != nil {
-		return err
-	}
 	if err := found.collect("", triageStep{Env: workflow.Env}); err != nil {
 		return err
 	}
@@ -414,6 +410,8 @@ func triageLockGates(lock []byte) error {
 		{slices.Equal(slices.Sorted(maps.Keys(workflow.Extra)), []string{"concurrency", "name", "on", "run-name"}), workflow.Extra},
 		{slices.Equal(slices.Sorted(maps.Keys(workflow.Jobs["file_error_group_issue"].Extra)), []string{"name", "needs", "runs-on"}),
 			workflow.Jobs["file_error_group_issue"].Extra},
+		{reflect.DeepEqual(workflow.Jobs["file_error_group_issue"].Steps, triagePublisherSteps), workflow.Jobs["file_error_group_issue"].Steps},
+		{len(triageOtherVariables(workflow.Env, workflow.Jobs["file_error_group_issue"].Env)) == 0, workflow.Jobs["file_error_group_issue"].Env},
 		{reflect.DeepEqual(found.plans, []triageStep{triagePlanStep}), found.plans},
 		{reflect.DeepEqual(found.publishes, []triageStep{triagePublishStep}), found.publishes},
 	} {
@@ -446,6 +444,9 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{"      - name: Clean credentials\n", "      - run: copilot -p \"$(cat /tmp/gh-aw/error-triage/plan.json)\"\n      - name: Clean credentials\n"},
 		{"      - name: Clean credentials\n", "      - run: awf -- npx @github/copilot --allow-all-tools\n      - name: Clean credentials\n"},
 		{"      - name: Generate agentic run info\n", "      - run: copilot -p hi\n      - name: Generate agentic run info\n"},
+		{"      - name: Generate agentic run info\n", "      - run: '\"copilot\" -p hi'\n      - name: Generate agentic run info\n"},
+		{"actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5", "actions/setup-go@main"},
+		{"          path: ${{ runner.temp }}/gh-aw/safe-jobs/\n", "          path: ${{ github.workspace }}\n"},
 		{"--stream-only copilot /tmp/gh-aw/threat-detection/detection.log", "--stream-only copilot /tmp/gh-aw/threat-detection/detection.log --allow-all-tools"},
 		{"--stream-only copilot /tmp/gh-aw/threat-detection/detection.log", "--stream-only copilot /tmp/gh-aw/threat-detection/detection.log --allow-tool shell"},
 		{"    env:\n      GH_AW_AGENT_AIC:", "    env:\n      BASH_ENV: /tmp/x\n      GH_AW_AGENT_AIC:"},
