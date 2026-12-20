@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per taxonomy coordinate with at least five occurrences, and first and last
   seen dates, with no identifiers, versions or free text. It is a contract
   only; no collector produces it yet (#1256).
+- An error triage planner turns the groups snapshot and a `gh issue list`
+  index into one action per group: link a labeled issue, propose at most one
+  new issue, or defer or skip. Nothing runs it yet (#1256).
 - Fix PRs get a report-only job summary showing whether their changed Go and
   Node tests fail without the fix ([#1450](https://github.com/microsoft/waza/issues/1450)).
 

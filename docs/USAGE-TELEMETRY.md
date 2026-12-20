@@ -238,6 +238,22 @@ The pinned SHA-256 covers the repository file at a given commit. The published
 copy under `/waza/schemas/` is the same JSON value re-serialized, not the same
 bytes, so verify digests against the repository file.
 
+### Error triage plan 1.0 (planner, not yet wired)
+
+`internal/errortriage.BuildPlan` turns an admitted snapshot and
+`gh issue list --state all --label telemetry:error-group --limit 1001 --json number,state,labels,body`
+output into the only input a PM triage agent acts on. A group links to the
+lowest-numbered open, else closed, issue with that label whose body has the
+exact line `<!-- waza-error-group: <taxonomy_version>/<command>/<error_code>/<error_stage> -->`.
+Each run proposes at most one issue: the unlinked group with the most
+occurrences at or above its threshold (10 `operational`, 50
+`expected_configuration`), ties broken by tuple. Other eligible groups are
+deferred, the rest skipped. Proposals hold only taxonomy identifiers, counts,
+dates, fixed text and the marker, and issue text never reaches a plan. Only
+maintainers and the workflow's proposals may apply the label, or a forged
+marker could suppress a proposal. The demo in [`internal/errortriage/testdata/`](../internal/errortriage/testdata/)
+covers forged, near-miss and injected markers and seeded secrets.
+
 ## Delivery
 
 Events are kept in memory only, capped per process, and sent best-effort over

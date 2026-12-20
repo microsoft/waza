@@ -1,0 +1,75 @@
+{
+  "plan_version": "1.0",
+  "snapshot_generated_at": "2026-12-19T06:00:00Z",
+  "window_days": 30,
+  "actions": [
+    {
+      "action": "link",
+      "group": "1.0/aggregate/aggregate_invalid_input/input",
+      "occurrences": 60,
+      "classification": "expected_configuration",
+      "issue": {
+        "number": 4090,
+        "state": "closed"
+      }
+    },
+    {
+      "action": "propose",
+      "group": "1.0/isolation preflight/isolation_invalid_input/input",
+      "occurrences": 50,
+      "classification": "expected_configuration",
+      "proposal": {
+        "title": "Investigate isolation preflight error isolation_invalid_input",
+        "body": "Usage telemetry recorded 50 occurrences of `isolation preflight` error `isolation_invalid_input` (stage input, taxonomy 1.0) from 2026-12-05 to 2026-12-19. Category expected_configuration, severity error, classification expected_configuration.\n\nOccurrences count events, not users. The group carries no message, path, version or user identifier, so reproduce it before changing behavior.\n\n<!-- waza-error-group: 1.0/isolation preflight/isolation_invalid_input/input -->\n",
+        "labels": [
+          "telemetry:error-group"
+        ]
+      }
+    },
+    {
+      "action": "skip",
+      "group": "1.0/runner run/copilot_auth_failed/initialize",
+      "occurrences": 30,
+      "classification": "expected_configuration",
+      "reason": "below_threshold"
+    },
+    {
+      "action": "defer",
+      "group": "1.0/runner run/copilot_provider_failed/initialize",
+      "occurrences": 50,
+      "classification": "expected_configuration",
+      "reason": "one_proposal_per_run"
+    },
+    {
+      "action": "defer",
+      "group": "1.0/runner run/copilot_session_create_failed/execute",
+      "occurrences": 10,
+      "classification": "operational",
+      "reason": "one_proposal_per_run"
+    },
+    {
+      "action": "skip",
+      "group": "1.0/runner run/copilot_session_send_failed/execute",
+      "occurrences": 9,
+      "classification": "operational",
+      "reason": "below_threshold"
+    },
+    {
+      "action": "link",
+      "group": "1.0/runner run/copilot_start_failed/initialize",
+      "occurrences": 40,
+      "classification": "operational",
+      "issue": {
+        "number": 4101,
+        "state": "open"
+      }
+    },
+    {
+      "action": "skip",
+      "group": "1.1/run/run_spec_invalid/input",
+      "occurrences": 49,
+      "classification": "expected_configuration",
+      "reason": "below_threshold"
+    }
+  ]
+}
