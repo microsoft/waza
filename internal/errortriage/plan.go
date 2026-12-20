@@ -63,7 +63,7 @@ type Proposal struct {
 const proposalBody = "Usage telemetry recorded %d occurrences of `%s` error `%s` (stage %s, taxonomy %s) from %s to %s. " +
 	"Category %s, severity %s, classification %s.\n\n" +
 	"Occurrences count events, not users. The group carries no message, path, version or user identifier, " +
-	"so reproduce it before changing behavior. The labels link this issue to the group; keep them while it tracks it.\n"
+	"so reproduce it before changing behavior. The labels link this issue to the group; keep them while it tracks it."
 
 // BuildPlan returns one action per group in tuple order, following the link,
 // propose, defer and skip rules in docs/USAGE-TELEMETRY.md.
