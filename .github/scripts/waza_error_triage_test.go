@@ -116,12 +116,14 @@ func TestErrorTriageScriptFilesOnlyTheRecomputedProposal(t *testing.T) {
 	var plan errortriage.Plan
 	require.NoError(t, json.Unmarshal(data, &plan))
 	proposal := plan.Actions[1].Proposal
+	body, err := json.Marshal(proposal.Body)
+	require.NoError(t, err)
 	outputs, written := t.TempDir(), 0
 	decide := func(title, decision, extra string) string {
 		written++
 		output := filepath.Join(outputs, strconv.Itoa(written)+".json")
 		item := `{"type":"file_error_group_issue","snapshot_generated_at":"` + plan.SnapshotGeneratedAt + `","group":"` +
-			plan.Actions[1].Group + `","title":"` + title + `","decision":"` + decision + `"` + extra + `}`
+			plan.Actions[1].Group + `","title":"` + title + `","body":` + string(body) + `,"decision":"` + decision + `"` + extra + `}`
 		require.NoError(t, os.WriteFile(output, []byte(`{"items":[`+item+`]}`), 0o600))
 		return output
 	}

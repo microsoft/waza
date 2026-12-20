@@ -68,6 +68,10 @@ safe-outputs:
           description: The proposal's title, copied exactly
           required: true
           type: string
+        body:
+          description: The proposal's body, copied exactly
+          required: true
+          type: string
         decision:
           description: file or decline
           required: true
@@ -119,8 +123,8 @@ with the other actions as context. File it unless one of these holds:
 - `needs_more_data`: the counts or dates are too thin to judge.
 
 Call `safeoutputs-file_error_group_issue` exactly once. Copy
-`snapshot_generated_at`, the propose action's `group` and its `proposal.title`
-exactly, set `decision` to `file` or `decline`, and set `reason` only when you
-decline. You do not write the issue. The publisher fetches the inputs again,
-recomputes the plan, and files its own title, body and labels only when your
-three values still match it. Call no other output.
+`snapshot_generated_at`, the propose action's `group`, and its `proposal.title`
+and `proposal.body` exactly, set `decision` to `file` or `decline`, and set
+`reason` only when you decline. You do not write the issue. The publisher
+fetches the inputs again, recomputes the plan, and files its own title, body
+and labels only when your four values still match it. Call no other output.
