@@ -50,6 +50,8 @@ func TestRunFailsClosedWithoutOutput(t *testing.T) {
 		"no issue index":     {[]string{"-snapshot", atLimit}, errUsage.Error()},
 		"positional":         {[]string{"-snapshot", atLimit, "-issues", issues, "extra"}, errUsage.Error()},
 		"unknown flag":       {[]string{"-snapshot", atLimit, "-issues", issues, "-out", "plan.json"}, errUsage.Error()},
+		"empty decision":     {[]string{"-snapshot", atLimit, "-issues", issues, "-decision", ""}, errUsage.Error()},
+		"empty decision=":    {[]string{"-snapshot", atLimit, "-issues", issues, "-decision="}, errUsage.Error()},
 		"directory":          {[]string{"-snapshot", dir, "-issues", issues}, "reading snapshot: not a regular file"},
 		"oversized":          {[]string{"-snapshot", overLimit, "-issues", issues}, "error groups snapshot exceeds 8192 bytes"},
 		"invalid issues":     {[]string{"-snapshot", atLimit, "-issues", nullIndex}, "issue index is not a bounded gh issue list result"},
@@ -74,12 +76,14 @@ func TestRunDecisionPrintsOnlyTheRecomputedProposal(t *testing.T) {
 	data, err := os.ReadFile(fixture("demo-plan.json"))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, &golden))
+	var proposal struct{ Body json.RawMessage }
+	require.NoError(t, json.Unmarshal(golden.Actions[1].Proposal, &proposal))
 	dir := t.TempDir()
 	write := func(name, decision, extra string) string {
 		path := filepath.Join(dir, name)
 		item := `{"type":"file_error_group_issue","snapshot_generated_at":"2026-12-19T06:00:00Z",` +
 			`"group":"1.0/isolation preflight/isolation_invalid_input/input",` +
-			`"title":"Investigate isolation preflight error isolation_invalid_input","decision":"` + decision + `"` + extra + `}`
+			`"title":"Investigate isolation preflight error isolation_invalid_input","body":` + string(proposal.Body) + `,"decision":"` + decision + `"` + extra + `}`
 		require.NoError(t, os.WriteFile(path, []byte(`{"items":[`+item+`]}`), 0o600))
 		return path
 	}

@@ -39,12 +39,18 @@ func run(args []string, stdout io.Writer) error {
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *snapshotPath == "" || *issuesPath == "" {
 		return errUsage
 	}
+	// An explicitly empty -decision asks for a verdict, not the plan.
+	decides := false
+	flags.Visit(func(f *flag.Flag) { decides = decides || f.Name == "decision" })
+	if decides && *decisionPath == "" {
+		return errUsage
+	}
 	plan, err := buildPlan(*snapshotPath, *issuesPath)
 	if err != nil {
 		return err
 	}
 	out, err := errortriage.MarshalPlan(plan)
-	if err == nil && *decisionPath != "" {
+	if err == nil && decides {
 		out, err = decide(plan, *decisionPath)
 	}
 	if err != nil {

@@ -31,26 +31,40 @@ type decisionItem struct {
 	SnapshotGeneratedAt string `json:"snapshot_generated_at"`
 	Group               string `json:"group"`
 	Title               string `json:"title"`
+	Body                string `json:"body"`
 	Decision            string `json:"decision"`
 	// Reason stays raw because a null reason would decode as "" and pass as
 	// none on a file decision.
 	Reason jsontext.Value `json:"reason"`
+	// gh-aw adds only these; any other member, such as "Decision", is ambiguous.
+	OutputID  jsontext.Value `json:"output_id"`
+	DependsOn jsontext.Value `json:"depends-on"`
 }
 
 // Approve returns the proposal to file only when the agent's single decision
-// files the plan's current proposal: same snapshot, group and exact title.
+// files the plan's current proposal: same snapshot, group, title and body.
+// The body binds counts and dates that a same-second regeneration can change.
 // A decline binds the same way, so one made against an older plan is stale,
 // not a verdict on the current proposal. The proposal comes from the
 // recomputed plan, never from agent text, and malformed or ambiguous agent
 // output is an error rather than a decline.
 func Approve(plan Plan, agentOutput []byte) (*Proposal, string, error) {
 	var envelope struct {
-		Items []decisionItem `json:"items"`
+		Items []jsontext.Value `json:"items"`
 	}
 	if len(agentOutput) > MaxAgentOutputBytes || jsonv2.Unmarshal(agentOutput, &envelope) != nil {
 		return nil, "", errDecision
 	}
-	decisions := slices.DeleteFunc(envelope.Items, func(item decisionItem) bool { return item.Type != DecisionItemType })
+	var decisions []decisionItem
+	for _, raw := range envelope.Items {
+		// Only decision items are strict, so noop and other outputs keep their own members.
+		var item decisionItem
+		if jsonv2.Unmarshal(raw, &item) != nil || item.Type == DecisionItemType && jsonv2.Unmarshal(raw, &item, jsonv2.RejectUnknownMembers(true)) != nil {
+			return nil, "", errDecision
+		} else if item.Type == DecisionItemType {
+			decisions = append(decisions, item)
+		}
+	}
 	if len(decisions) != 1 || !decisions[0].wellFormed() {
 		return nil, "", errDecision
 	}
@@ -70,7 +84,7 @@ func (d decisionItem) wellFormed() bool {
 	var reason string
 	files := d.Decision == "file" && d.Reason == nil
 	declines := d.Decision == "decline" && jsonv2.Unmarshal(d.Reason, &reason) == nil && slices.Contains(declineReasons, reason)
-	return (files || declines) && d.SnapshotGeneratedAt != "" && d.Group != "" && d.Title != ""
+	return (files || declines) && d.SnapshotGeneratedAt != "" && d.Group != "" && d.Title != "" && d.Body != ""
 }
 
 // current returns the plan's proposal the decision names, or nil when the
@@ -80,7 +94,7 @@ func (d decisionItem) current(plan Plan) *Proposal {
 		return nil
 	}
 	for _, action := range plan.Actions {
-		if action.Action == "propose" && d.Group == action.Group && d.Title == action.Proposal.Title {
+		if action.Action == "propose" && d.Group == action.Group && d.Title == action.Proposal.Title && d.Body == action.Proposal.Body {
 			return action.Proposal
 		}
 	}
