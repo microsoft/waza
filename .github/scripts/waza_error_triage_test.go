@@ -244,6 +244,8 @@ var (
 	// gh-aw starts every agent through the awf firewall; a bare or quoted copilot command would skip it. A launch this can't see
 	// (a variable or a spawned child) still needs copilot-requests: write, which triageWriteScopes grants only to agent and detection.
 	agentLaunch = regexp.MustCompile(`(?m)(?:^|[\s;&|(/])["']?(?:awf|copilot)["']?\s`)
+	// The launch must run as the awf firewall's command, continued from gh-aw's startup-retry wrapper.
+	triageFirewall = "\\\n  awf --config "
 	// Any of these would grant every tool and make the pinned list meaningless.
 	broadTools = regexp.MustCompile(`--(?:allow-all|yolo)`)
 	// The publisher holds issues: write, so it runs exactly these steps: another revision or download could replace the script.
@@ -282,8 +284,10 @@ func triageStepGate(job string, step triageStep) error {
 		}
 	case job == "agent" && triageLaunchesAgent(step):
 		return triageAgentGate(step)
-	case triageLaunchesAgent(step) && (job != "detection" || strings.Contains(step.Run, "--allow-tool") || broadTools.MatchString(step.Run)):
-		return fmt.Errorf("%s launches an agent with tools, or outside agent and threat detection", job)
+	case job == "detection" && triageLaunchesAgent(step):
+		return triageDetectionGate(step)
+	case triageLaunchesAgent(step):
+		return fmt.Errorf("%s launches an agent outside agent and threat detection", job)
 	}
 	return nil
 }
@@ -309,8 +313,16 @@ func triageAgentGate(step triageStep) error {
 	}
 	broad := broadTools.FindAllString(step.Run, -1)
 	if !slices.Equal(tools, triageAllowedTools) || strings.Count(step.Run, "--allow-tool") != len(tools) ||
-		!strings.Contains(step.Run, "--disable-builtin-mcps") || len(broad) > 0 {
-		return fmt.Errorf("the agent may use %q and %q", tools, broad)
+		!strings.Contains(step.Run, "--disable-builtin-mcps") || len(broad) > 0 || !strings.Contains(step.Run, triageFirewall) {
+		return fmt.Errorf("the agent may use %q and %q, or skip the firewall", tools, broad)
+	}
+	return nil
+}
+
+// Threat detection reads the agent's output, so it gets no tools and the same firewall.
+func triageDetectionGate(step triageStep) error {
+	if strings.Contains(step.Run, "--allow-tool") || broadTools.MatchString(step.Run) || !strings.Contains(step.Run, triageFirewall) {
+		return fmt.Errorf("threat detection may use tools or skip the firewall")
 	}
 	return nil
 }
@@ -463,6 +475,8 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{"    runs-on: ubuntu-latest\n    # Permissions for the file_error_group_issue job", "    runs-on: self-hosted\n    # Permissions for the file_error_group_issue job"},
 		{"  group: waza-error-triage\n", "  group: waza-error-triage-${{ github.run_id }}\n"},
 		{"\n  workflow_dispatch:\n", "\n  pull_request_target:\n  workflow_dispatch:\n"},
+		{"run_awf_with_startup_retries.sh\" -- \\\n            awf --config", "run_awf_with_startup_retries.sh\" -- \\\n            copilot --config"},
+		{"detection.log \\\n            awf --config", "detection.log \\\n            copilot --config"},
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
 		{`\"options\":[\"needs_more_data\"],\"required\":false`, `\"options\":[\"needs_more_data\"],\"required\":true`},
 		{`[\"needs_more_data\"]`, `[\"needs_more_data\",\"not_actionable\"]`},
