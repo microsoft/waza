@@ -1,6 +1,7 @@
 package errortriage
 
 import (
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"slices"
@@ -31,7 +32,9 @@ type decisionItem struct {
 	Group               string `json:"group"`
 	Title               string `json:"title"`
 	Decision            string `json:"decision"`
-	Reason              string `json:"reason"`
+	// Reason stays raw because a null reason would decode as "" and pass as
+	// none on a file decision.
+	Reason jsontext.Value `json:"reason"`
 }
 
 // Approve returns the proposal to file only when the agent's single decision
@@ -64,8 +67,9 @@ func Approve(plan Plan, agentOutput []byte) (*Proposal, string, error) {
 // wellFormed rejects omitted and null members, which decode as "": no plan
 // value equals "", so they would otherwise read as a stale decision.
 func (d decisionItem) wellFormed() bool {
-	files := d.Decision == "file" && d.Reason == ""
-	declines := d.Decision == "decline" && slices.Contains(declineReasons, d.Reason)
+	var reason string
+	files := d.Decision == "file" && d.Reason == nil
+	declines := d.Decision == "decline" && jsonv2.Unmarshal(d.Reason, &reason) == nil && slices.Contains(declineReasons, reason)
 	return (files || declines) && d.SnapshotGeneratedAt != "" && d.Group != "" && d.Title != ""
 }
 
