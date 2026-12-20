@@ -57,11 +57,10 @@ func Approve(plan Plan, agentOutput []byte) (*Proposal, string, error) {
 	}
 	var decisions []decisionItem
 	for _, raw := range envelope.Items {
-		// Only decision items are strict, so noop and other outputs keep their own members.
-		var item decisionItem
-		if jsonv2.Unmarshal(raw, &item) != nil || item.Type == DecisionItemType && jsonv2.Unmarshal(raw, &item, jsonv2.RejectUnknownMembers(true)) != nil {
+		var head, item = map[string]any{}, decisionItem{} // Only decision items decode strictly; other outputs keep their own members.
+		if jsonv2.Unmarshal(raw, &head) != nil || head["type"] == DecisionItemType && jsonv2.Unmarshal(raw, &item, jsonv2.RejectUnknownMembers(true)) != nil {
 			return nil, "", errDecision
-		} else if item.Type == DecisionItemType {
+		} else if head["type"] == DecisionItemType {
 			decisions = append(decisions, item)
 		}
 	}

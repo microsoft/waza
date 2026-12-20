@@ -14,6 +14,31 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestWazaPlannerConcurrencyContract(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"waza-planner.md", "waza-planner.lock.yml"} {
+		t.Run(name, func(t *testing.T) {
+			source, err := os.ReadFile(filepath.Join("..", "workflows", name))
+			require.NoError(t, err)
+			if strings.HasSuffix(name, ".md") {
+				text := strings.ReplaceAll(string(source), "\r\n", "\n")
+				frontMatter := strings.SplitN(text, "---\n", 3)
+				require.Len(t, frontMatter, 3)
+				require.Empty(t, frontMatter[0])
+				source = []byte(frontMatter[1])
+			}
+			var workflow struct {
+				Concurrency map[string]any `yaml:"concurrency"`
+			}
+			require.NoError(t, yaml.Unmarshal(source, &workflow))
+			require.Equal(t, "waza-planner", workflow.Concurrency["group"])
+			require.Equal(t, "max", workflow.Concurrency["queue"])
+			require.Equal(t, false, workflow.Concurrency["cancel-in-progress"])
+		})
+	}
+}
+
 func TestWazaStandupContract(t *testing.T) {
 	lock, err := os.ReadFile(filepath.Join("..", "workflows", "waza-standup.lock.yml"))
 	require.NoError(t, err)
