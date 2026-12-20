@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only; no collector produces it yet (#1256).
 - An error triage planner links each snapshot group to a labeled issue or
   proposes at most one new issue per run. Nothing runs it yet (#1256).
+- Usage error triage plan schema 1.0 closes the planner's output, and
+  `internal/errortriage/cmd/error-triage-plan` prints a validated plan from
+  local files only (#1256).
 
 ## [0.42.9] - 2026-12-19
 

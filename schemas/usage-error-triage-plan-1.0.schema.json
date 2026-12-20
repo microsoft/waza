@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://microsoft.github.io/waza/schemas/usage-error-triage-plan-1.0.schema.json",
+  "title": "Waza usage error triage plan 1.0",
+  "description": "The only input a PM triage agent reads: one action per group of an error groups snapshot 1.0. It holds taxonomy identifiers, counts, dates, issue numbers and fixed text. At most one action proposes an issue. The planner also rejects repeated groups and a proposal labeled for another group, which a schema cannot express.",
+  "x-waza-contract": {"producer": "internal/errortriage.MarshalPlan", "consumer": "waza error triage workflow", "canonical_schema_newlines": "lf", "snapshot": "usage-error-groups-1.0.schema.json"},
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plan_version", "snapshot_generated_at", "window_days", "actions"],
+  "properties": {
+    "plan_version": {"const": "1.0"},
+    "snapshot_generated_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "window_days": {"type": "integer", "minimum": 1, "maximum": 90},
+    "actions": {"type": "array", "maxItems": 11, "items": {"$ref": "#/$defs/action"}, "contains": {"properties": {"action": {"const": "propose"}}}, "minContains": 0, "maxContains": 1}
+  },
+  "$defs": {
+    "group": {"enum": [
+      "1.0/aggregate/aggregate_invalid_input/input",
+      "1.0/isolation preflight/isolation_invalid_input/input",
+      "1.0/runner run/copilot_auth_failed/initialize",
+      "1.0/runner run/copilot_provider_failed/initialize",
+      "1.0/runner run/copilot_session_create_failed/execute",
+      "1.0/runner run/copilot_session_send_failed/execute",
+      "1.0/runner run/copilot_start_failed/initialize",
+      "1.1/run/run_module_offline_unavailable/input",
+      "1.1/run/run_program_grader_untrusted/input",
+      "1.1/run/run_spec_invalid/input",
+      "1.1/run/run_spec_not_found/input"
+    ]},
+    "classification": {"enum": ["expected_configuration", "operational"]},
+    "action": {
+      "type": "object",
+      "required": ["action", "group", "occurrences", "classification"],
+      "properties": {
+        "group": {"$ref": "#/$defs/group"},
+        "occurrences": {"type": "integer", "minimum": 5, "maximum": 2147483647},
+        "classification": {"$ref": "#/$defs/classification"}
+      },
+      "oneOf": [
+        {"additionalProperties": false, "required": ["issue"], "properties": {"action": {"const": "link"}, "group": true, "occurrences": true, "classification": true, "issue": {"$ref": "#/$defs/issue"}}},
+        {"additionalProperties": false, "required": ["proposal"], "properties": {"action": {"const": "propose"}, "group": true, "occurrences": true, "classification": true, "proposal": {"$ref": "#/$defs/proposal"}}},
+        {"additionalProperties": false, "required": ["reason"], "properties": {"action": {"const": "defer"}, "group": true, "occurrences": true, "classification": true, "reason": {"const": "one_proposal_per_run"}}},
+        {"additionalProperties": false, "required": ["reason"], "properties": {"action": {"const": "skip"}, "group": true, "occurrences": true, "classification": true, "reason": {"const": "below_threshold"}}}
+      ]
+    },
+    "issue": {"type": "object", "additionalProperties": false, "required": ["number", "state"], "properties": {"number": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "state": {"enum": ["open", "closed"]}}},
+    "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "body", "labels"],
+      "properties": {
+        "title": {"type": "string", "pattern": "^Investigate [a-z]+( [a-z]+)? error [a-z_]+$"},
+        "body": {"type": "string", "minLength": 1, "maxLength": 1024},
+        "labels": {"type": "array", "minItems": 2, "prefixItems": [{"const": "telemetry:error-group"}, {"type": "string", "pattern": "^error-group:[a-z_]+$", "maxLength": 50}], "items": false}
+      }
+    }
+  }
+}
