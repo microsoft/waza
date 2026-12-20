@@ -513,7 +513,9 @@ func TestWorkspaceGitCleanupDoesNotRemoveReplacement(t *testing.T) {
 			sentinel := filepath.Join(replacementWorkspace, "checkout", "replacement-only.txt")
 			require.NoError(t, os.WriteFile(sentinel, []byte("replacement"), 0o600))
 
-			require.NoError(t, shutdown(t.Context()))
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			require.NoError(t, shutdown(ctx))
 			require.NoDirExists(t, originalWorkspace)
 			require.DirExists(t, filepath.Join(replacementWorkspace, "checkout"))
 			require.FileExists(t, sentinel)
@@ -521,6 +523,7 @@ func TestWorkspaceGitCleanupDoesNotRemoveReplacement(t *testing.T) {
 			output, err := runGit(t.Context(), repo, "worktree", "list", "--porcelain")
 			require.NoError(t, err)
 			require.Contains(t, output, unrelated)
+			require.Equal(t, 2, strings.Count(output, "worktree "), output)
 		})
 	}
 }

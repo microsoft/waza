@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A test keeps issue forms and other automation from naming the error-group
   labels, which link issues to error groups (#1256).
 
+### Fixed
+- Fixed a race when concurrent tasks create or remove worktrees from the same Git repository ([#1534](https://github.com/microsoft/waza/issues/1534)).
+
 ## [0.42.9] - 2026-12-19
 
 **Waza v0.42.9 patch release.** This entry covers changes merged to `main`
