@@ -24,6 +24,7 @@ import (
 // see other text encodings such as UTF-16. Issue forms are not code-owned,
 // so TestIssueFormsDoNotApplyGroupLabels decodes them.
 var groupLabelOwners = []string{
+	".github/scripts/waza-error-triage.sh",
 	"docs/USAGE-TELEMETRY.md",
 	"internal/errortriage/issues.go",
 	"internal/errortriage/labels_test.go",

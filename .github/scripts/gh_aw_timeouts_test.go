@@ -20,6 +20,7 @@ func TestGHAWLockJobTimeouts(t *testing.T) {
 		"repository-quality-reviewer.lock.yml": {"activation", "conclusion", "pre_activation"},
 		"typist.lock.yml":                      {"activation", "conclusion", "pre_activation"},
 		"waza-ci-coach.lock.yml":               {"activation", "conclusion", "publish_ci_coach_report"},
+		"waza-error-triage.lock.yml":           {"activation", "conclusion", "file_error_group_issue"},
 		"waza-planner.lock.yml":                {"activation", "apply_release_plan", "conclusion"},
 		"waza-standup.lock.yml":                {"activation", "conclusion", "publish_standup_report"},
 		"waza-triage.lock.yml":                 {"activation", "apply_triage", "conclusion"},
