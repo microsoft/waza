@@ -738,6 +738,7 @@ test('sweep admission binds its receipt, rotates only on success, and keeps unre
   await assert.rejects(run([...first, 8], {}), /outside the selected cohort/);
   await assert.rejects(run(first, { cohort: first.toReversed() }), /sweep evidence does not match/);
   await assert.rejects(run(first, { snapshot: '2026-12-11T00:00:01Z' }), /sweep evidence does not match/);
+  await assert.rejects(run(first, { intake: 9 }), /sweep evidence does not match/);
   assert.deepEqual(f.writes, []);
   process.env.WAZA_PLANNING_WRITES = 'false';
   assert.match(await run(first, {}), /Cutover disabled/);
@@ -824,25 +825,42 @@ test('sweep rotation wraps at its cycle ceiling despite sustained intake', () =>
   assert.deepEqual(sweepSelection([issue(1), ...open], snapshot).cohort, [1, 2, 3, 4, 5, 6, 7, 8], 'repeated pages do not consume slots');
 });
 
-test('sweep gives unlabeled intake above the cycle ceiling slots ahead of the advancing cursor', () => {
+test('sweep intake advances its own cursor through unlabeled issues above the ceiling while the walk advances', () => {
   const snapshot = '2026-12-11T00:00:00Z';
   const plan = issue(99, ['agent:tracking'], { title: 'Release plan (maintained by release planner)',
     body: '<!-- waza-planner-cursor:v1 4 12 -->' });
-  const backlog = Array.from({ length: 12 }, (_, i) => issue(i + 1, ['release:backlog']));
-  const intake = [issue(15, ['type:bug']), issue(13), issue(16), issue(14)];
-  const excluded = [issue(17, [], { pull_request: {} }), issue(18, ['type:roadmap']),
-    issue(19, [], { created_at: '2026-12-11T00:00:01Z' })];
-  const open = [...excluded, ...intake, ...backlog, plan];
-  const first = sweepSelection(open, snapshot);
-  assert.deepEqual(first.cohort, [13, 14, 15, 16, 5, 6, 7, 8]);
-  assert.equal(first.next, '8 12', 'intake above the ceiling does not move or reset the cursor');
+  // Labels never change between sweeps: kept, needs-decision and closure-candidate issues stay unlabeled.
+  const unlabeled = Array.from({ length: 30 }, (_, i) => issue(i + 1, i % 3 ? [] : ['type:bug']));
+  const excluded = [issue(31, [], { pull_request: {} }), issue(32, ['type:roadmap']),
+    issue(33, [], { created_at: '2026-12-11T00:00:01Z' })];
+  const open = [...excluded, ...unlabeled.toReversed(), plan];
+  const sweep = () => {
+    const result = sweepSelection(open, snapshot);
+    plan.body = `<!-- waza-planner-cursor:v1 ${result.next} -->`;
+    return result;
+  };
+  const expected = [
+    [[13, 14, 15, 16, 17, 18, 19, 5], '5 12 19', 0],
+    [[20, 21, 22, 23, 24, 25, 26, 6], '6 12 26', 19],
+    [[27, 28, 29, 30, 7, 8, 9, 10], '10 12 30', 26],
+    [[11, 12, 1, 2, 3, 4, 5, 6], '6 30', 30],
+    [[7, 8, 9, 10, 11, 12, 13, 14], '14 30', 0],
+  ];
+  for (const [cohort, next, intake] of expected) {
+    const result = sweep();
+    assert.deepEqual([result.cohort, result.next, result.intake], [cohort, next, intake]);
+  }
+  plan.body = '<!-- waza-planner-cursor:v1 28 30 25 -->';
+  assert.equal(sweepSelection(open, snapshot).next, '6 30 25', 'a wrap at an unchanged ceiling keeps the intake cursor');
+  plan.body = '<!-- waza-planner-cursor:v1 4 12 x -->';
+  assert.throws(() => sweepSelection(open, snapshot), /Invalid planner sweep cursor/);
 
   const milestone = { state: 'open', title: 'v0.42.7' };
-  const members = Array.from({ length: 6 }, (_, i) => issue(i + 20, ['release:v0.42.7'], { milestone }));
-  plan.body = `<!-- waza-planner-cursor:v1 ${first.next} -->`;
-  const next = sweepSelection([...open, ...members], snapshot);
-  assert.deepEqual(next.cohort, [20, 21, 22, 23, 24, 25, 13, 9], 'release verification leads, with a cursor slot even during a burst');
-  assert.equal(next.next, '9 12');
+  const members = Array.from({ length: 6 }, (_, i) => issue(i + 40, ['release:v0.42.7'], { milestone }));
+  plan.body = '<!-- waza-planner-cursor:v1 8 12 13 -->';
+  const priority = sweepSelection([...open, ...members], snapshot);
+  assert.deepEqual(priority.cohort, [40, 41, 42, 43, 44, 45, 14, 9], 'release verification leads, with a walk slot even during a burst');
+  assert.equal(priority.next, '9 12 14');
 });
 
 test('fixed but unpublished issues are never closure candidates', async () => {

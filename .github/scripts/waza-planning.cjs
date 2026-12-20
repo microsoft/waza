@@ -50,14 +50,15 @@ function sweepSelection(open, snapshot) {
   if (trackers.length > 1) throw new Error(`Duplicate tracker: ${PLAN_TITLE}`);
   const tracker = trackers[0];
   const markers = (tracker?.body ?? '').split(/\r?\n/).filter(line => line.startsWith(SWEEP_CURSOR));
-  const match = markers.length ? /^<!-- waza-planner-cursor:v1 (\d+)(?: (\d+))? -->$/.exec(markers[0]) : null;
+  const match = markers.length ? /^<!-- waza-planner-cursor:v1 (\d+)(?: (\d+)(?: (\d+))?)? -->$/.exec(markers[0]) : null;
   const candidates = [...new Map(open.filter(issue => editable(issue) && !(Date.parse(issue.created_at) > Date.parse(snapshot)))
     .map(issue => [issue.number, issue])).values()].sort((a, b) => a.number - b.number);
   const top = Math.max(0, ...candidates.map(i => i.number));
   const cursor = markers.length ? Number(match?.[1]) : 0;
   // A cycle ends at the highest issue present when it began, so new intake cannot starve wrapped issues.
   const ceiling = match?.[2] === undefined ? top : Number(match[2]);
-  if (markers.length > 1 || ![cursor, ceiling].every(Number.isSafeInteger) || cursor < 0 || cursor > ceiling) throw new Error('Invalid planner sweep cursor.');
+  const intakeCursor = Number(match?.[3] ?? 0);
+  if (markers.length > 1 || ![cursor, ceiling, intakeCursor].every(Number.isSafeInteger) || cursor < 0 || cursor > ceiling) throw new Error('Invalid planner sweep cursor.');
   // Open-release members without a current verification go first, leaving rotation slots so the backlog still advances.
   const verified = new Set(open.filter(issue => labels(issue).includes('agent:tracking') && /^Release v/.test(issue.title))
     .flatMap(issue => /<!-- waza-release-verified:(\S*) -->/.exec(issue.body ?? '')?.[1]?.split(',') ?? []));
@@ -65,16 +66,19 @@ function sweepSelection(open, snapshot) {
     !verified.has(`${i.number}@${i.updated_at}`)).slice(0, RELEASE_PRIORITY_LIMIT);
   const rest = candidates.filter(i => !priority.includes(i));
   const slots = SWEEP_LIMIT - priority.length;
-  // Recover unlabeled intake even above the current ceiling, without consuming the cursor's last slot.
-  const unplanned = rest.filter(i => !labels(i).some(label => label.startsWith('release:')));
-  const intake = [...unplanned.filter(i => i.number > cursor), ...unplanned.filter(i => i.number <= cursor)].slice(0, slots - 1);
+  // Unlabeled issues above the ceiling would wait a whole cycle; their own cursor advances so each is taken once, leaving the walk a slot.
+  const intake = rest.filter(i => i.number > Math.max(ceiling, intakeCursor) &&
+    !labels(i).some(label => label.startsWith('release:'))).slice(0, slots - 1);
   const walk = rest.filter(i => !intake.includes(i));
   const current = walk.filter(i => i.number > cursor && i.number <= ceiling);
   const rotation = [...current, ...walk.filter(i => !current.includes(i))].slice(0, slots - intake.length);
   const cohort = [...priority, ...intake, ...rotation].map(i => i.number);
-  const next = rotation.length > current.length ? `${rotation.at(-1).number} ${top}` :
+  const walkNext = rotation.length > current.length ? `${rotation.at(-1).number} ${top}` :
     current.length > rotation.length ? `${rotation.at(-1).number} ${ceiling}` : `0 ${top}`;
-  return { snapshot, tracker: tracker?.number ?? null, cursor, ceiling, cohort, next };
+  // A raised ceiling brings earlier intake into the walk, so intake restarts above it.
+  const nextIntake = Number(walkNext.split(' ')[1]) !== ceiling ? 0 : intake.at(-1)?.number ?? intakeCursor;
+  const next = nextIntake ? `${walkNext} ${nextIntake}` : walkNext;
+  return { snapshot, tracker: tracker?.number ?? null, cursor, ceiling, intake: intakeCursor, cohort, next };
 }
 
 function scope(context) {
@@ -539,7 +543,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   }
   const sweep = focus ? null : sweepSelection(open.filter(i => !i.pull_request), plan.snapshot);
   if (receipt && (receipt.snapshot !== sweep?.snapshot || receipt.tracker !== sweep.tracker ||
-      receipt.cursor !== sweep.cursor || receipt.ceiling !== sweep.ceiling || JSON.stringify(receipt.cohort) !== JSON.stringify(sweep.cohort))) {
+      receipt.cursor !== sweep.cursor || receipt.ceiling !== sweep.ceiling || (receipt.intake ?? 0) !== sweep.intake || JSON.stringify(receipt.cohort) !== JSON.stringify(sweep.cohort))) {
     throw new Error('Planner sweep evidence does not match the live cohort or proposal snapshot.');
   }
   const cohort = new Set(sweep?.cohort ?? [focus]);

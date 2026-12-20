@@ -901,9 +901,11 @@ Before the planner agent starts, a deterministic step pages repository lists
 into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
 of every open issue and review at most eight implementation issues. Members of
 open release milestones without current verification take up to six slots
-first. Issues without a `release:` label take the next slots even above the
-rotation ceiling, so the sweep can recover missed focused dispatches. At least
-one slot stays available for the issue-number rotation, which wraps after
+first. Unlabeled issues above the rotation ceiling, without a `release:`
+label, take the next slots. They follow a separate intake cursor, which is
+stored as an optional third cursor number and resets whenever the ceiling changes,
+so later sweeps reach later intake and a missed focused dispatch is recovered.
+At least one slot stays available for the issue-number rotation, which wraps after
 reaching the highest issue open when the cycle began. Selected evidence over 8,000 bytes
 drops its comments, and that issue keeps its state unverified while the rotation
 advances. The plan tracker records the cursor only after writes complete;
