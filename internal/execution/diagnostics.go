@@ -400,13 +400,20 @@ func (e *CopilotEngine) cleanupDiagnosticResources(ctx context.Context, op *diag
 		}
 	}
 	if !e.keepWorkspace {
+		gitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		var failedAfterRemoval []GitResource
 		for _, resource := range gitResources {
 			if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); !deferred {
 				continue
 			}
 			if err := cleanupGitResourceAfterWorkspaceRemoval(gitCtx, resource); err != nil {
 				op.report(StageGitCleanup, CodeCleanup, "")
+				failedAfterRemoval = append(failedAfterRemoval, resource)
 			}
+		}
+		if len(failedAfterRemoval) != 0 {
+			e.retainFailedCleanup(true, failedAfterRemoval, nil, false)
 		}
 	}
 }

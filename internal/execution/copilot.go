@@ -1539,14 +1539,21 @@ func (e *CopilotEngine) cleanupShutdownResources(ctx context.Context, workspaces
 		}
 	}
 	if !e.keepWorkspace {
+		gitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
 		for _, resource := range gitResources {
 			if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); !deferred {
 				continue
 			}
 			if err := cleanupGitResourceAfterWorkspaceRemoval(gitCtx, resource); err != nil {
-				slog.Warn("failed to cleanup git resource", "error", err)
+				gitErr = errors.Join(gitErr, err)
+				failed = append(failed, resource)
 			}
 		}
+	}
+	if gitErr != nil {
+		e.retainFailedCleanup(true, failed, nil, false)
+		return fmt.Errorf("git resource cleanup failed after workspace removal: %w", gitErr)
 	}
 	return nil
 }
@@ -1928,6 +1935,9 @@ func (e *CopilotEngine) setupWorkspace(ctx context.Context, resources []Resource
 	}
 	if err != nil {
 		setupErr := fmt.Errorf("failed to materialize git resources at workspace %s: %w", workspaceDir, err)
+		if len(gitRes) != 0 {
+			return "", nil, errors.Join(setupErr, e.finishWorkspaceStaging(ctx, workspace, gitRes))
+		}
 		return "", nil, errors.Join(setupErr, e.abortWorkspaceStaging(ctx, workspace, nil))
 	}
 	if err := e.finishWorkspaceStaging(ctx, workspace, gitRes); err != nil {
@@ -2004,7 +2014,8 @@ func (e *CopilotEngine) cleanupWorkspaceAndGitResources(ctx context.Context, wor
 			}
 		}
 		if cleanupErr != nil {
-			return errors.Join(cleanupErr, workspace.Preserve())
+			e.retainFailedCleanup(true, resources, workspace, true)
+			return cleanupErr
 		}
 		fmt.Fprintf(os.Stderr, "Workspace preserved: %s\n", workspace.Path())
 		return workspace.Preserve()
@@ -2018,12 +2029,18 @@ func (e *CopilotEngine) cleanupWorkspaceAndGitResources(ctx context.Context, wor
 		}
 	}
 	if cleanupErr != nil {
-		return errors.Join(cleanupErr, workspace.Preserve())
+		e.retainFailedCleanup(true, resources, workspace, true)
+		return cleanupErr
 	}
 	cleanupErr = workspace.CleanupAndRelease()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	for _, resource := range resources {
 		if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); deferred {
-			cleanupErr = errors.Join(cleanupErr, cleanupGitResourceAfterWorkspaceRemoval(ctx, resource))
+			if err := cleanupGitResourceAfterWorkspaceRemoval(ctx, resource); err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+				e.retainFailedCleanup(true, []GitResource{resource}, nil, false)
+			}
 		}
 	}
 	return cleanupErr
@@ -2088,7 +2105,11 @@ func (e *CopilotEngine) cleanupPrecheckWorkspace(ctx context.Context, workspaceD
 		}
 		if err := cleanupGitResourceAfterWorkspaceRemoval(cleanupCtx, resource); err != nil {
 			cleanupErr = errors.Join(cleanupErr, err)
+			failed = append(failed, resource)
 		}
+	}
+	if len(failed) != 0 {
+		e.retainFailedCleanup(true, failed, nil, false)
 	}
 	return cleanupErr
 }
