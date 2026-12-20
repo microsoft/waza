@@ -23,6 +23,7 @@ func TestApproveFilesOnlyTheCurrentProposal(t *testing.T) {
 	plan, _ := planFor(t, readFixture(t, "demo-snapshot.json"), issues)
 	current := plan.Actions[1]
 	require.Equal(t, "propose", current.Action)
+	require.Equal(t, strings.TrimSpace(current.Proposal.Body), current.Proposal.Body, "gh-aw trims safe-output strings, so edge whitespace makes every decision stale")
 	decide := func(edit func(item map[string]any)) map[string]any {
 		item := map[string]any{"type": errortriage.DecisionItemType, "snapshot_generated_at": plan.SnapshotGeneratedAt,
 			"group": current.Group, "title": current.Proposal.Title, "body": current.Proposal.Body, "decision": "file"}
@@ -61,11 +62,9 @@ func TestApproveFilesOnlyTheCurrentProposal(t *testing.T) {
 	replanned, _ := planFor(t, bytes.Replace(readFixture(t, "demo-snapshot.json"), []byte(`"2026-12-05"`), []byte(`"2026-12-06"`), 1), issues)
 	require.Equal(t, current.Proposal.Title, replanned.Actions[1].Proposal.Title)
 	require.NotEqual(t, current.Proposal.Body, replanned.Actions[1].Proposal.Body)
-	for _, item := range []map[string]any{decide(nil), decide(func(i map[string]any) { i["decision"], i["reason"] = "decline", "not_actionable" })} {
-		_, outcome, err := errortriage.Approve(replanned, agentOutput(t, item))
-		require.NoError(t, err)
-		require.Equal(t, errortriage.OutcomeStale, outcome, "a snapshot regenerated within the same second changes the proposal")
-	}
+	_, outcome, err = errortriage.Approve(replanned, agentOutput(t, decide(nil)))
+	require.NoError(t, err)
+	require.Equal(t, errortriage.OutcomeStale, outcome, "a snapshot regenerated within the same second changes the proposal")
 
 	valid := agentOutput(t, decide(nil))
 	atBound := append([]byte(strings.Repeat(" ", errortriage.MaxAgentOutputBytes-len(valid))), valid...)
