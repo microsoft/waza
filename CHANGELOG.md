@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   local files only (#1256).
 - A test keeps issue forms and other automation from naming the error-group
   labels, which link issues to error groups (#1256).
+- Linux CI rejects tracked fixtures without an explicit checkout-byte policy
+  before starting Windows Go tests (#1541).
 
 ### Fixed
 - Fixed a race when concurrent tasks create or remove worktrees from the same Git repository ([#1534](https://github.com/microsoft/waza/issues/1534)).
