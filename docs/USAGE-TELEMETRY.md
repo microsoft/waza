@@ -263,9 +263,11 @@ with no output.
 
 Maintainers create `telemetry:error-group` and one `error-group:<error_code>`
 label per taxonomy code once. `internal/errortriage/labels_test.go` fails if
-any tracked file outside the planner, its schema and these guides names either
-label in any letter case, or if an issue form's decoded labels include one.
-Workflows and scripts that could apply them also need code-owner review.
+any tracked file, binary or not, names either label in any letter case without
+being listed exactly as one of the planner's files, its schema or these guides,
+or if an issue form's decoded labels include one. It scans bytes, so text in
+another encoding such as UTF-16 escapes it; workflows and scripts that could
+apply the labels also need code-owner review.
 
 ## Delivery
 
