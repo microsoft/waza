@@ -16,9 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Node tests fail without the fix ([#1450](https://github.com/microsoft/waza/issues/1450)).
 
 ### Fixed
-- Concurrent tasks using worktree resources from the same Git repository no
-  longer race while Waza creates or removes their worktree registrations
-  ([#1534](https://github.com/microsoft/waza/issues/1534)).
+- Fixed a race when concurrent tasks create or remove worktrees from the same Git repository ([#1534](https://github.com/microsoft/waza/issues/1534)).
 - Usage telemetry drops pending requests after a recorded reset or disable,
   even if an open settings file prevents replacement on Windows.
   If the command cannot finish, collection stays off and

@@ -400,6 +400,8 @@ func (e *CopilotEngine) cleanupDiagnosticResources(ctx context.Context, op *diag
 		}
 	}
 	if !e.keepWorkspace {
+		gitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
 		for _, resource := range gitResources {
 			if _, deferred := resource.(gitResourceAfterWorkspaceRemoval); !deferred {
 				continue

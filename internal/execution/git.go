@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/microsoft/waza/internal/models"
@@ -78,19 +79,14 @@ func lockWorktreeOperations(ctx context.Context, commonDir string, identity os.F
 	}
 	select {
 	case gate.token <- struct{}{}:
-		if err := ctx.Err(); err != nil {
-			<-gate.token
-			releaseRef()
-			return nil, fmt.Errorf("waiting for git worktree operations in %q: %w", commonDir, err)
+		if ctx.Err() == nil {
+			return func() { <-gate.token; releaseRef() }, nil
 		}
-		return func() {
-			<-gate.token
-			releaseRef()
-		}, nil
+		<-gate.token
 	case <-ctx.Done():
-		releaseRef()
-		return nil, fmt.Errorf("waiting for git worktree operations in %q: %w", commonDir, ctx.Err())
 	}
+	releaseRef()
+	return nil, fmt.Errorf("waiting for git worktree operations in %q: %w", commonDir, ctx.Err())
 }
 
 // GitResource represents a materialized git resource that must be cleaned
@@ -106,7 +102,7 @@ type GitResource interface {
 // CloneGitResources materializes each git resource into workspaceDir and
 // returns handles that the caller is responsible for cleaning up via
 // Cleanup(). If any resource fails to materialize, previously created
-// resources in this call are cleaned up before returning the error.
+// resources are rolled back; any handles returned with the error still need cleanup.
 //
 // The caller must use Cleanup before independently removing workspaceDir.
 // Engine-owned workspaces can instead remove the workspace through their
@@ -130,28 +126,30 @@ func CloneGitResources(ctx context.Context, resources []models.GitResource, work
 	for i := range resources {
 		res := resources[i]
 		if err := res.Validate(); err != nil {
-			return nil, rollbackGitResources(ctx, created, owner, fmt.Errorf("git resource %d: %w", i, err))
+			return rollbackGitResources(ctx, created, owner, fmt.Errorf("git resource %d: %w", i, err))
 		}
 
 		target, err := resolveDest(cleanWorkspace, res.Dest)
 		if err != nil {
-			return nil, rollbackGitResources(ctx, created, owner, fmt.Errorf("git resource %d: %w", i, err))
+			return rollbackGitResources(ctx, created, owner, fmt.Errorf("git resource %d: %w", i, err))
 		}
 
 		switch res.Type {
 		case models.GitResourceTypeWorktree:
 			wt, err := gitWorktreeAdd(ctx, res.Source, res.Commit, target, owner)
+			if wt != nil {
+				created = append(created, wt)
+			}
 			if err != nil {
-				return nil, rollbackGitResources(
+				return rollbackGitResources(
 					ctx,
 					created,
 					owner,
 					fmt.Errorf("git resource %d (worktree from %s): %w", i, res.Source, err),
 				)
 			}
-			created = append(created, wt)
 		default:
-			return nil, rollbackGitResources(
+			return rollbackGitResources(
 				ctx,
 				created,
 				owner,
@@ -218,7 +216,7 @@ type gitWorktree struct {
 	adminDir string
 	// ownerToken binds cleanup to the registration whose metadata this handle created.
 	ownerToken string
-	cleaned    bool
+	cleaned    atomic.Bool
 }
 
 // gitWorktreeAdd runs `git worktree add --detach <target> [commit]` against
@@ -264,13 +262,17 @@ func gitWorktreeAdd(ctx context.Context, sourceDir, commit, target string, owner
 		adminErr = errors.Join(fmt.Errorf("identifying git worktree target %q: %w", target, err), adminErr)
 	}
 	if adminErr != nil {
-		return nil, rollbackGitWorktreeAdd(ctx, worktree, owner, adminErr)
+		err := rollbackGitWorktreeAdd(ctx, worktree, owner, adminErr)
+		if worktree.adminDir != "" && !worktree.cleaned.Load() {
+			return worktree, err
+		}
+		return nil, err
 	}
 	return worktree, nil
 }
 
 // rollbackGitWorktreeAdd unregisters a newly created checkout with a cleanup
-// context that survives cancellation. The caller still holds the add gate.
+// context that survives cancellation of the materialization request.
 func rollbackGitWorktreeAdd(ctx context.Context, worktree *gitWorktree, owner *ownedWorkspace, cause error) error {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitRollbackTimeout)
 	defer cancel()
@@ -320,13 +322,7 @@ func directoryIdentity(path string) (os.FileInfo, error) {
 		return nil, err
 	}
 	info, statErr := dir.Stat()
-	if err := errors.Join(statErr, dir.Close()); err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("%q is not a directory", path)
-	}
-	return info, nil
+	return info, errors.Join(statErr, dir.Close())
 }
 
 // recordAdminDir captures and validates the metadata created by git worktree add.
@@ -464,16 +460,26 @@ func (g *gitWorktree) Cleanup(ctx context.Context) error {
 	if g == nil {
 		return nil
 	}
+	return g.withCleanupGate(ctx, g.target, func() error { return g.cleanup(ctx) })
+}
+
+func (g *gitWorktree) withCleanupGate(ctx context.Context, path string, cleanup func() error) error {
+	if g.cleaned.Load() {
+		return nil
+	}
 	unlock, err := lockWorktreeOperations(ctx, g.commonDir, g.commonIdentity)
 	if err != nil {
-		return fmt.Errorf("cleaning git worktree %q: %w", g.target, err)
+		if g.cleaned.Load() {
+			return nil
+		}
+		return fmt.Errorf("cleaning git worktree %q: %w", path, err)
 	}
 	defer unlock()
-	return g.cleanup(ctx)
+	return cleanup()
 }
 
 func (g *gitWorktree) cleanup(ctx context.Context) error {
-	if g.cleaned {
+	if g.cleaned.Load() {
 		return nil
 	}
 	if g.adminDir != "" {
@@ -482,7 +488,7 @@ func (g *gitWorktree) cleanup(ctx context.Context) error {
 			return err
 		}
 		if !owns {
-			g.cleaned = true
+			g.cleaned.Store(true)
 			return nil
 		}
 		matches, err := g.matchesTargetBacklink()
@@ -490,7 +496,7 @@ func (g *gitWorktree) cleanup(ctx context.Context) error {
 			return err
 		}
 		if !matches {
-			g.cleaned = true
+			g.cleaned.Store(true)
 			return nil
 		}
 		targetInfo, err := os.Lstat(g.target)
@@ -515,7 +521,7 @@ func (g *gitWorktree) cleanup(ctx context.Context) error {
 		// worktree silently.
 		return fmt.Errorf("git worktree remove failed: %w", err)
 	}
-	g.cleaned = true
+	g.cleaned.Store(true)
 	return nil
 }
 
@@ -534,16 +540,11 @@ func (g *gitWorktree) CleanupMetadata(ctx context.Context) error {
 	if g == nil {
 		return nil
 	}
-	unlock, err := lockWorktreeOperations(ctx, g.commonDir, g.commonIdentity)
-	if err != nil {
-		return fmt.Errorf("unregistering git worktree %q: %w", g.adminDir, err)
-	}
-	defer unlock()
-	return g.cleanupMetadata()
+	return g.withCleanupGate(ctx, g.adminDir, g.cleanupMetadata)
 }
 
 func (g *gitWorktree) cleanupMetadata() error {
-	if g.cleaned {
+	if g.cleaned.Load() {
 		return nil
 	}
 	if g.adminDir == "" || g.commonDir == "" {
@@ -558,7 +559,7 @@ func (g *gitWorktree) cleanupMetadata() error {
 		return err
 	}
 	if !owns {
-		g.cleaned = true
+		g.cleaned.Store(true)
 		return nil
 	}
 	matches, err := g.matchesTargetBacklink()
@@ -566,13 +567,13 @@ func (g *gitWorktree) cleanupMetadata() error {
 		return err
 	}
 	if !matches {
-		g.cleaned = true
+		g.cleaned.Store(true)
 		return nil
 	}
 	if err := os.RemoveAll(g.adminDir); err != nil {
 		return fmt.Errorf("removing git worktree administrative directory %q: %w", g.adminDir, err)
 	}
-	g.cleaned = true
+	g.cleaned.Store(true)
 	return nil
 }
 
@@ -659,21 +660,16 @@ func runGit(ctx context.Context, repoDir string, args ...string) (string, error)
 
 // rollbackGitResources combines the materialization failure with any failures
 // encountered while unregistering resources from the partial batch.
-func rollbackGitResources(ctx context.Context, resources []GitResource, owner *ownedWorkspace, cause error) error {
-	return errors.Join(cause, cleanupAll(ctx, resources, owner))
-}
-
-// cleanupAll gives partial materializations a bounded cancellation-independent
-// cleanup attempt so a canceled request cannot strand earlier worktrees.
-func cleanupAll(ctx context.Context, resources []GitResource, owner *ownedWorkspace) error {
+func rollbackGitResources(ctx context.Context, resources []GitResource, owner *ownedWorkspace, cause error) ([]GitResource, error) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitRollbackTimeout)
 	defer cancel()
 
-	var cleanupErrors []error
+	var failed []GitResource
 	for _, r := range resources {
 		if err := cleanupGitResourceForWorkspace(cleanupCtx, r, owner); err != nil {
-			cleanupErrors = append(cleanupErrors, fmt.Errorf("cleaning partial git resource: %w", err))
+			failed = append(failed, r)
+			cause = errors.Join(cause, fmt.Errorf("cleaning partial git resource: %w", err))
 		}
 	}
-	return errors.Join(cleanupErrors...)
+	return failed, cause
 }
