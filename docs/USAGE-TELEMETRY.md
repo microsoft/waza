@@ -212,6 +212,32 @@ the spec-load and registry boundaries, never from text, and ships with 1.3
 emission disabled. A spec whose referenced schema or file cannot be loaded is
 not counted as `run_spec_invalid`. The collector must validate
 and store it first ([#1256](https://github.com/microsoft/waza/issues/1256)).
+
+### Error groups snapshot 1.0 (contract, not yet produced)
+
+[`schemas/usage-error-groups-1.0.schema.json`](../schemas/usage-error-groups-1.0.schema.json)
+is the only telemetry a PM triage agent reads; agents never query the event
+store. The collector will publish it read-only. A snapshot holds one group per
+taxonomy coordinate with at least five occurrences in a window of up to 90 UTC
+dates. Each group has the grouping tuple (`taxonomy_version`, `command`,
+`error_code`, `error_stage`), the `occurrences` count after `event_id`
+deduplication, and the `first_seen` and `last_seen` dates. Smaller groups are
+omitted, not rounded. Event time is when the collector stored the event, in
+UTC, because events carry no client clock. The collector deduplicates by
+`event_id` before applying the window, keeping each event's earliest stored
+time. A snapshot has no installation or event identifiers,
+versions or free text, and occurrences count events, not users. Category,
+severity and classification come from the taxonomy. Waza admits a snapshot
+only through `internal/errortriage.ParseSnapshot`. It accepts every integer
+spelling the schema does, such as `5.0` or `1e1`. It rejects bodies over 8 KiB;
+duplicate, case-aliased or unknown members; unknown coordinates; repeated
+groups; and dates outside the window. Its errors are fixed and never echo
+input. Conformance fixtures are in
+[`schemas/testdata/usage-error-groups-1.0/`](../schemas/testdata/usage-error-groups-1.0/).
+The pinned SHA-256 covers the repository file at a given commit. The published
+copy under `/waza/schemas/` is the same JSON value re-serialized, not the same
+bytes, so verify digests against the repository file.
+
 ## Delivery
 
 Events are kept in memory only, capped per process, and sent best-effort over
