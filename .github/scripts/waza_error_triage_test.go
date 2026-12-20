@@ -67,7 +67,8 @@ func runErrorTriage(t *testing.T, url, writes string, args ...string) triageRun 
 	cmd.Dir = work
 	cmd.Env = append(os.Environ(), "PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"STUB_NOW="+cmp.Or(os.Getenv("STUB_NOW"), strconv.FormatInt(demoGeneratedAt(t).Add(time.Hour).Unix(), 10)),
-		"STUB_CALLS="+calls, "STUB_SNAPSHOT="+filepath.Join(fixtures, "demo-snapshot.json"), "STUB_ISSUES="+filepath.Join(fixtures, "demo-issues.json"),
+		"STUB_CALLS="+calls, "STUB_SNAPSHOT="+cmp.Or(os.Getenv("STUB_SNAPSHOT"), filepath.Join(fixtures, "demo-snapshot.json")),
+		"STUB_ISSUES="+filepath.Join(fixtures, "demo-issues.json"),
 		"WAZA_ERROR_GROUPS_URL="+url, "WAZA_ERROR_TRIAGE_WRITES="+writes, "WAZA_ERROR_TRIAGE_PLANNER="+planner,
 		"GITHUB_REPOSITORY=microsoft/waza", "GITHUB_STEP_SUMMARY="+filepath.Join(work, "summary.md"))
 	var stderr bytes.Buffer
@@ -200,6 +201,24 @@ func TestErrorTriageScriptRejectsAStaleOrFutureSnapshot(t *testing.T) {
 	}
 }
 
+func TestErrorTriageScriptRejectsAMalformedSnapshotWithoutEchoingIt(t *testing.T) {
+	const seed = "ghp_SEEDEDsecretValue0123456789"
+	for _, snapshot := range []string{`{"generated_at":"` + seed + `"}`, `{"generated_at":{"token":"` + seed + `"}}`,
+		`{"groups":[]}`, `{"generated_at":` + seed} {
+		path := filepath.Join(t.TempDir(), "snapshot.json")
+		require.NoError(t, os.WriteFile(path, []byte(snapshot), 0o600))
+		t.Setenv("STUB_SNAPSHOT", path)
+		url := "https://telemetry.example/v1/error-groups.json"
+		for _, run := range []triageRun{runErrorTriage(t, url, "true", "plan", "out"), runErrorTriage(t, url, "true", "publish", "out", "agent-output.json")} {
+			require.Equal(t, 1, run.code, snapshot)
+			require.Equal(t, "WAZA_ERROR_GROUPS_URL served a snapshot without a valid generated_at\n", run.stderr)
+			require.Len(t, run.calls, 1, "%s stops before listing or filing issues", snapshot)
+			require.NoFileExists(t, filepath.Join(run.dir, "plan.json"))
+			require.NoFileExists(t, filepath.Join(run.dir, "snapshot.json"))
+		}
+	}
+}
+
 // The lock, not its source, is what runs, and gh-aw's activation job fails a lock whose source changed.
 var (
 	triageAllowedTools = []string{"safeoutputs", "shell(cat /tmp/gh-aw/error-triage/plan.json)", "shell(cat)", "shell(date)",
@@ -208,13 +227,19 @@ var (
 	triageWriteScopes = map[string][]string{"activation": {"id-token"}, "agent": {"copilot-requests"}, "conclusion": {"id-token"},
 		"detection": {"copilot-requests"}, "file_error_group_issue": {"issues"}}
 	triagePlanStep = triageStep{Run: "bash .github/scripts/waza-error-triage.sh plan /tmp/gh-aw/error-triage",
-		Env: map[string]any{"GH_TOKEN": "${{ github.token }}", "WAZA_ERROR_GROUPS_URL": "${{ vars.WAZA_ERROR_GROUPS_URL }}"}}
+		Env:   map[string]any{"GH_TOKEN": "${{ github.token }}", "WAZA_ERROR_GROUPS_URL": "${{ vars.WAZA_ERROR_GROUPS_URL }}"},
+		Extra: map[string]any{"name": "Build the error triage plan", "timeout-minutes": 10}}
 	triagePublishStep = triageStep{If: "needs.agent.result == 'success' && needs.detection.outputs.detection_success == 'true'",
 		Run: `bash .github/scripts/waza-error-triage.sh publish "$RUNNER_TEMP/error-triage" "$GH_AW_AGENT_OUTPUT"`,
 		Env: map[string]any{"GH_AW_AGENT_OUTPUT": "${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json",
 			"GH_AW_DETECTION_CONCLUSION": "${{ needs.detection.outputs.detection_conclusion }}", "GH_AW_JOB_CHECK_RUN_ID": "${{ job.check_run_id }}",
 			"GH_TOKEN": "${{ github.token }}", "WAZA_ERROR_GROUPS_URL": "${{ vars.WAZA_ERROR_GROUPS_URL }}",
-			"WAZA_ERROR_TRIAGE_WRITES": "${{ vars.WAZA_ERROR_TRIAGE_WRITES }}"}}
+			"WAZA_ERROR_TRIAGE_WRITES": "${{ vars.WAZA_ERROR_TRIAGE_WRITES }}"},
+		Extra: map[string]any{"name": "File the recomputed proposal, or preview it", "timeout-minutes": 10}}
+	// The publisher rejects a reason on a file decision, so reason must stay optional.
+	triageIssueInputs = map[string]triageInput{"body": {true, "string", nil}, "decision": {true, "choice", []string{"file", "decline"}},
+		"group": {true, "string", nil}, "reason": {false, "choice", []string{"needs_more_data"}},
+		"snapshot_generated_at": {true, "string", nil}, "title": {true, "string", nil}}
 	allowTool = regexp.MustCompile(`--allow-tool (?:'\\''([^']*)'\\''|(\S+))`)
 	// gh-aw starts every agent through the awf firewall; a bare copilot command would skip it.
 	agentLaunch = regexp.MustCompile(`(?m)(?:^|[\s;&|(/])(?:awf|copilot)\s`)
@@ -227,6 +252,13 @@ var (
 type triageStep struct {
 	Uses, If, Run string
 	With, Env     map[string]any
+	Extra         map[string]any `yaml:",inline"`
+}
+
+type triageInput struct {
+	Required bool
+	Type     string
+	Options  []string
 }
 
 // triageStepGate rejects a checkout that keeps credentials or builds another ref, and any agent tool outside the reviewed list.
@@ -240,14 +272,21 @@ func triageStepGate(job string, step triageStep) error {
 			return fmt.Errorf("%s checks out %v", job, step.With)
 		}
 	case job == "agent" && triageLaunchesAgent(step):
-		var tools []string
-		for _, match := range allowTool.FindAllStringSubmatch(step.Run, -1) {
-			tools = append(tools, match[1]+match[2])
-		}
-		if broad := broadTools.FindAllString(step.Run, -1); !slices.Equal(tools, triageAllowedTools) ||
-			!strings.Contains(step.Run, "--disable-builtin-mcps") || len(broad) > 0 {
-			return fmt.Errorf("the agent may use %q and %q", tools, broad)
-		}
+		return triageAgentGate(step)
+	}
+	return nil
+}
+
+// triageAgentGate admits only the reviewed tools: every --allow-tool must parse, and nothing may grant all tools.
+func triageAgentGate(step triageStep) error {
+	var tools []string
+	for _, match := range allowTool.FindAllStringSubmatch(step.Run, -1) {
+		tools = append(tools, match[1]+match[2])
+	}
+	broad := broadTools.FindAllString(step.Run, -1)
+	if !slices.Equal(tools, triageAllowedTools) || strings.Count(step.Run, "--allow-tool") != len(tools) ||
+		!strings.Contains(step.Run, "--disable-builtin-mcps") || len(broad) > 0 {
+		return fmt.Errorf("the agent may use %q and %q", tools, broad)
 	}
 	return nil
 }
@@ -268,6 +307,7 @@ type triageLock struct {
 	writes           map[string][]string
 	reports          map[string][]any
 	outputs          [][]string
+	inputs           []map[string]triageInput
 	agents           int
 	plans, publishes []triageStep
 }
@@ -277,9 +317,9 @@ func (l *triageLock) collect(job string, step triageStep) error {
 	case job == "agent" && triageLaunchesAgent(step):
 		l.agents++
 	case job == "agent" && strings.Contains(step.Run, "waza-error-triage.sh"):
-		l.plans = append(l.plans, triageStep{Run: step.Run, Env: step.Env})
+		l.plans = append(l.plans, step)
 	case strings.Contains(step.Run, "waza-error-triage.sh"):
-		l.publishes = append(l.publishes, triageStep{If: step.If, Run: step.Run, Env: step.Env})
+		l.publishes = append(l.publishes, step)
 	}
 	for _, key := range []string{"GH_AW_NOOP_REPORT_AS_ISSUE", "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE"} {
 		if value, ok := step.Env[key]; ok {
@@ -288,11 +328,12 @@ func (l *triageLock) collect(job string, step triageStep) error {
 	}
 	if value, ok := step.Env["GH_AW_SAFE_OUTPUTS_CONFIG"]; ok {
 		config, _ := value.(string)
-		var outputs map[string]json.RawMessage
+		var outputs map[string]struct{ Inputs map[string]triageInput }
 		if err := json.Unmarshal([]byte(config), &outputs); err != nil {
 			return err
 		}
 		l.outputs = append(l.outputs, slices.Sorted(maps.Keys(outputs)))
+		l.inputs = append(l.inputs, outputs["file-error-group-issue"].Inputs)
 	}
 	return nil
 }
@@ -339,9 +380,11 @@ func triageLockGates(lock []byte) error {
 		{activation == "github.repository == 'microsoft/waza' && github.ref == 'refs/heads/main' && vars.WAZA_ERROR_GROUPS_URL != ''", activation},
 		// Jobs without their own block inherit these, so they must be declared and empty.
 		{workflow.Permissions != nil && len(workflow.Permissions) == 0, workflow.Permissions},
-		{strings.Contains(publisher, "needs.detection.result == 'success'"), publisher},
+		{publisher == "(!cancelled()) && needs.agent.result != 'skipped' && contains(needs.agent.outputs.output_types, 'file_error_group_issue') &&"+ //nolint:misspell // GitHub's exact status function.
+			" needs.detection.result == 'success'\n", publisher},
 		{maps.EqualFunc(found.writes, triageWriteScopes, slices.Equal), found.writes},
 		{reflect.DeepEqual(found.outputs, [][]string{{"file-error-group-issue", "noop", "report_incomplete"}}), found.outputs},
+		{reflect.DeepEqual(found.inputs, []map[string]triageInput{triageIssueInputs}), found.inputs},
 		{reflect.DeepEqual(found.reports, map[string][]any{"GH_AW_NOOP_REPORT_AS_ISSUE": {"false"}, "GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE": {"false"}}), found.reports},
 		{found.agents == 1, found.agents},
 		{reflect.DeepEqual(found.plans, []triageStep{triagePlanStep}), found.plans},
@@ -357,8 +400,9 @@ func triageLockGates(lock []byte) error {
 func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "workflows", "waza-error-triage.lock.yml"))
 	require.NoError(t, err)
-	lock := string(data)
-	require.NoError(t, triageLockGates(data))
+	// A checkout with core.autocrlf would otherwise miss every LF-anchored control.
+	lock := strings.ReplaceAll(string(data), "\r\n", "\n")
+	require.NoError(t, triageLockGates([]byte(lock)))
 	for _, control := range [][2]string{
 		{"vars.WAZA_ERROR_GROUPS_URL != ''", "true"},
 		{"issues: read", "issues: write"},
@@ -368,18 +412,23 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{"ref: ${{ github.workflow_sha }}", "ref: ${{ github.head_ref }}"},
 		{"--allow-tool safeoutputs", "--allow-tool github --allow-tool safeoutputs"},
 		{"--allow-tool", "--deny-tool"},
+		{"--allow-tool safeoutputs", "--allow-tool=github --allow-tool safeoutputs"},
 		{"--disable-builtin-mcps", ""},
 		{"--disable-builtin-mcps", "--disable-builtin-mcps --allow-all-tools"},
 		{"--disable-builtin-mcps", "--disable-builtin-mcps --yolo"},
 		{"      - name: Clean credentials\n", "      - run: copilot -p \"$(cat /tmp/gh-aw/error-triage/plan.json)\"\n      - name: Clean credentials\n"},
 		{"      - name: Clean credentials\n", "      - run: awf -- npx @github/copilot --allow-all-tools\n      - name: Clean credentials\n"},
 		{`\"noop\":{`, `\"create_issue\":{},\"noop\":{`},
+		{`\"options\":[\"needs_more_data\"],\"required\":false`, `\"options\":[\"needs_more_data\"],\"required\":true`},
+		{`[\"needs_more_data\"]`, `[\"needs_more_data\",\"not_actionable\"]`},
 		{`GH_AW_NOOP_REPORT_AS_ISSUE: "false"`, `GH_AW_NOOP_REPORT_AS_ISSUE: "true"`},
 		{`GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: "false"`, `GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: "true"`},
 		{"\nenv:\n", "\nenv:\n  GH_AW_NOOP_REPORT_AS_ISSUE: \"true\"\n"},
 		{"    env:\n      GH_AW_AGENT_AIC:", "    env:\n      GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: \"true\"\n      GH_AW_AGENT_AIC:"},
 		{"    env:\n      DEFAULT_BRANCH:", "    env:\n      GH_AW_SAFE_OUTPUTS_CONFIG: '{\"create_issue\":{}}'\n      DEFAULT_BRANCH:"},
 		{"waza-error-triage.sh plan /tmp/gh-aw/error-triage", "waza-error-triage.sh plan /tmp/gh-aw"},
+		{"        name: Build the error triage plan\n", "        name: Build the error triage plan\n        if: 'false'\n"},
+		{"        name: Build the error triage plan\n", "        name: Build the error triage plan\n        continue-on-error: true\n"},
 		{"plan /tmp/gh-aw/error-triage\n        timeout-minutes: 10\n",
 			"plan /tmp/gh-aw/error-triage\n        timeout-minutes: 10\n      - run: bash .github/scripts/waza-error-triage.sh plan /tmp/gh-aw/error-triage\n"},
 		{"      - name: File the recomputed proposal, or preview it\n",
@@ -389,6 +438,7 @@ func TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated(t *testing.T) {
 		{"      - name: File the recomputed proposal, or preview it\n",
 			"      - uses: actions/github-script@v7\n      - name: File the recomputed proposal, or preview it\n"},
 		{"needs.detection.result == 'success'", "true"},
+		{"needs.detection.result == 'success'", "always() || needs.detection.result == 'success'"},
 		{"needs.detection.outputs.detection_success == 'true'", "true"},
 		{"WAZA_ERROR_TRIAGE_WRITES: ${{ vars.WAZA_ERROR_TRIAGE_WRITES }}", `WAZA_ERROR_TRIAGE_WRITES: "true"`},
 	} {
