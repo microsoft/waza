@@ -6,7 +6,10 @@ const { candidates, modelFamily, validateSource } = require('./verdict-v1.cjs');
 const attestationPrefix = /^waza-review-author-v1 /i; // Matches the workflow trigger's case-insensitive startsWith.
 const attestationPattern = /^waza-review-author-v1 ([a-f0-9]{40}) ([a-z0-9.-]+)$/;
 const readyEvents = new Set(['opened', 'reopened', 'ready_for_review', 'synchronize']);
-const diffOptions = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
+// Attributes from the empty tree stop the checkout's unpinned .gitattributes from moving function boundaries, so no
+// repository content beyond the bound commits and the publisher's pinned blobs can change the reviewed bytes.
+const diffOptions = ['--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
+const patchCap = 96 * 1024;
 const repo = 'repos/microsoft/waza';
 const api = (...args) => JSON.parse(execFileSync('gh', ['api', '--hostname', 'github.com', ...args], { timeout: 30_000 }));
 async function writer(user, get) {
@@ -58,7 +61,7 @@ async function sourceFromEvent(event, env, get = api, wait = delay, admit = asyn
 }
 function localGit(cwd) {
   return (...args) => execFileSync('git', ['--no-replace-objects', ...args],
-    { cwd, timeout: 15_000, maxBuffer: 96 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    { cwd, timeout: 15_000, maxBuffer: patchCap, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 function testMergeBase(source, git) {
   const parents = git('show', '-s', '--format=%P', source.target).toString().trim().split(' ');
@@ -83,7 +86,15 @@ function captureSnapshot(source, git) {
   if (testMergeBase(source, git) !== source.base) throw new Error('Test-merge parents do not match the pull request');
   const range = [source.base, source.target, '--'];
   const changes = git(...diffOptions, '--numstat', '-z', ...range);
-  const patch = git(...diffOptions, '--no-color', ...range);
+  let patch;
+  try {
+    // The tool-free reviewer sees only this patch, so whole functions expose guards and early returns between hunks.
+    patch = git(...diffOptions, '--no-color', '--function-context', ...range);
+  } catch (error) {
+    if (error.code !== 'ENOBUFS') throw error;
+    console.error(`::notice title=Independent review::Whole-function patch exceeds ${patchCap / 1024} KiB; reviewing the 3-line-context patch`);
+    patch = git(...diffOptions, '--no-color', ...range);
+  }
   if (!patch.length || patch.includes(0) || changes.toString().split('\0').some(change => change.startsWith('-\t-\t'))) {
     throw new Error('Empty or binary diff is not eligible for review');
   }
