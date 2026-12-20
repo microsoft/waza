@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Usage error groups snapshot schema 1.0 defines the closed, bounded
+  aggregate the collector will publish for PM-agent error triage: one group
+  per taxonomy coordinate with at least five occurrences, and first and last
+  seen dates, with no identifiers, versions or free text. It is a contract
+  only; no collector produces it yet (#1256).
+
 ## [0.42.9] - 2026-12-19
 
 **Waza v0.42.9 patch release.** This entry covers changes merged to `main`
