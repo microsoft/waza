@@ -315,7 +315,7 @@ func TestGoFanShellFreeEvidence(t *testing.T) {
 	require.NotContains(t, compiled, "Start CLI Proxy")
 	require.Contains(t, compiled, "Start DIFC Proxy")
 	require.Contains(t, compiled, `DIFC_PROXY_POLICY: '{"allow-only":{"min-integrity":"approved","repos":"public"}}'`)
-	require.Contains(t, compiled, "node .github/scripts/go-fan-evidence.cjs")
+	require.Contains(t, compiled, "GO_FAN_PROXY_API_URL: https://localhost:18443/api/v3")
 	require.Contains(t, compiled, "--allow-tool github(get_file_contents)")
 	require.Contains(t, compiled, "GH_AW_MAX_TURNS: 40\n")
 	require.Contains(t, compiled, `"compiler_version":"v1.4.8"`)

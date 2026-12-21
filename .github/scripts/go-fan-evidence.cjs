@@ -119,7 +119,7 @@ function createGet(apiURL, token, request = fetch) {
 async function main() {
   let snapshot;
   try {
-    const get = createGet(process.env.GITHUB_API_URL, process.env.GH_TOKEN);
+    const get = createGet(process.env.GO_FAN_PROXY_API_URL, process.env.GH_TOKEN);
     const evidence = await collectEvidence(readFileSync('go.mod', 'utf8'), get);
     snapshot = `{"candidates":[\n${evidence.map(row => JSON.stringify(row)).join(',\n')}\n]}\n`;
   } catch (error) {
