@@ -19,7 +19,6 @@ interface TrendChartProps extends YAxisBounds {
 const PADDING = { top: 20, right: 16, bottom: 32, left: 56 };
 const CHART_HEIGHT = 200;
 const GRID_LINES = 5;
-const MAX_PAD_EXPANSIONS = 20;
 
 function clampMin(yMin: number, minVal: number, minDomain?: number): number {
   return minDomain !== undefined
@@ -44,19 +43,6 @@ function buildGridYValues(
     { length: gridLines },
     (_, index) => yMin + (yRange * index) / (gridLines - 1),
   );
-}
-
-function hasDistinctLabels(
-  values: readonly number[],
-  formatValue: (v: number) => string,
-): boolean {
-  const seen = new Set<string>();
-  for (const value of values) {
-    const label = formatValue(value);
-    if (seen.has(label)) return false;
-    seen.add(label);
-  }
-  return true;
 }
 
 function deduplicateByLabel(
@@ -104,29 +90,13 @@ function computeYAxisDomain(
         ? (maxDomain - minDomain) * 0.1
         : Math.abs(minVal) * 0.1 || 1;
 
-  let yMin = clampMin(minVal - pad, minVal, minDomain);
-  let yMax = clampMax(maxVal + pad, maxVal, maxDomain);
+  const yMin = clampMin(minVal - pad, minVal, minDomain);
+  const yMax = clampMax(maxVal + pad, maxVal, maxDomain);
   let gridYValues = buildGridYValues(yMin, yMax, gridLines);
 
-  if (
-    formatValue &&
-    maxVal === minVal &&
-    !hasDistinctLabels(gridYValues, formatValue)
-  ) {
-    let expandedPad = pad;
-    for (let attempt = 0; attempt < MAX_PAD_EXPANSIONS; attempt++) {
-      expandedPad *= 2;
-      const nextMin = clampMin(minVal - expandedPad, minVal, minDomain);
-      const nextMax = clampMax(maxVal + expandedPad, maxVal, maxDomain);
-      if (nextMin === yMin && nextMax === yMax) break;
-      yMin = nextMin;
-      yMax = nextMax;
-      gridYValues = buildGridYValues(yMin, yMax, gridLines);
-      if (hasDistinctLabels(gridYValues, formatValue)) break;
-    }
-  }
-
-  if (formatValue && !hasDistinctLabels(gridYValues, formatValue)) {
+  // Drop ticks whose labels repeat rather than widening the domain, which
+  // would push a constant series toward the baseline.
+  if (formatValue) {
     gridYValues = deduplicateByLabel(gridYValues, formatValue);
   }
 

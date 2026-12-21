@@ -191,7 +191,7 @@ test("constant 1,000 tokens, all-zero duration, and constant credits have unique
   }
 });
 
-test("constant sub-second duration avoids duplicate <1s ticks", async ({
+test("constant sub-second duration has distinct ticks and stays centered", async ({
   page,
 }) => {
   const runs = makeRuns(3, () => 50).map((run) => ({
@@ -208,5 +208,17 @@ test("constant sub-second duration avoids duplicate <1s ticks", async ({
   expect(new Set(durationTicks).size).toBe(durationTicks.length);
   for (const tick of durationTicks) {
     expect(tick).not.toContain("-");
+  }
+
+  // The plot spans y=20 (top) to y=168 (baseline); a constant series must stay
+  // in the middle half rather than being pushed toward the baseline.
+  const path = await page.getByTestId("trend-points").nth(3).getAttribute("d");
+  const ys = [...(path ?? "").matchAll(/[ML] [\d.]+ ([\d.]+)/g)].map((m) =>
+    Number(m[1]),
+  );
+  expect(ys).toHaveLength(3);
+  for (const y of ys) {
+    expect(y).toBeGreaterThan(20 + 148 * 0.25);
+    expect(y).toBeLessThan(20 + 148 * 0.75);
   }
 });
