@@ -111,8 +111,9 @@ function npmSummary(before, after) {
     if (!entry || typeof entry !== 'object') return entry;
     const name = entry.name ?? key.slice(key.lastIndexOf('node_modules/') + 13);
     const tarball = `/${name}/-/${name.split('/').at(-1)}-${entry.version}.tgz`;
-    const resolved = typeof entry.resolved === 'string' && /^https:\/\/[^/]+\//.test(entry.resolved) &&
-      new URL(entry.resolved).pathname === tarball ? `conventional tarball on ${host(entry.resolved)}` : entry.resolved;
+    // Only the exact reconstructed URL is compacted; any query, credentials, port or fragment keeps the full URL.
+    const [, registry, path] = /^https:\/\/([a-z0-9.-]+)(\/[^?#]*)$/i.exec(entry.resolved ?? '') ?? [];
+    const resolved = path === tarball ? `conventional tarball on ${registry}` : entry.resolved;
     const integrity = typeof entry.integrity === 'string' ? `${entry.integrity.slice(0, 24)}…` : entry.integrity;
     return { ...entry, ...(resolved !== undefined && { resolved }), ...(integrity !== undefined && { integrity }) };
   };
@@ -124,11 +125,12 @@ function npmSummary(before, after) {
     const a = oldPackages[key], b = newPackages[key];
     const changes = delta(shown(key, a), shown(key, b));
     if (!changes.length && JSON.stringify(a) === JSON.stringify(b)) continue;
-    lines.push(JSON.stringify(a === undefined ? ['+', key, shown(key, b)] : b === undefined ? ['-', key, a?.version] : ['~', key, changes]));
+    lines.push(JSON.stringify(a === undefined ? ['+', key, shown(key, b)] : b === undefined ? ['-', key, shown(key, a)] : ['~', key, changes]));
     if (b?.resolved !== undefined && shown(key, b).resolved === b.resolved) flags.push(['nonconventional resolved URL', key, b.resolved]);
     if (a?.resolved && b?.resolved && host(a.resolved) !== host(b.resolved)) flags.push(['resolved host changed', key, host(a.resolved), host(b.resolved)]);
-    else if (!a && typeof b?.resolved === 'string' && !hosts.has(host(b.resolved))) flags.push(['new resolved host', key, host(b.resolved)]);
-    if (b?.resolved && !b.integrity) flags.push(['no integrity', key]);
+    else if (!a?.resolved && typeof b?.resolved === 'string' && !hosts.has(host(b.resolved))) flags.push(['new resolved host', key, host(b.resolved)]);
+    const registry = key.includes('node_modules/') && !b?.link && !b?.inBundle;
+    if (b && !b.integrity && (b.resolved || registry)) flags.push(['no integrity', key]);
     if (a && b && a.integrity !== b.integrity && a.version === b.version && a.resolved === b.resolved)
       flags.push(['integrity changed without a version or URL change', key]);
     if (b?.hasInstallScript === true && a?.hasInstallScript !== true) flags.push(['install script', key, b.version]);
@@ -216,7 +218,8 @@ function captureSnapshot(source, git) {
     notice(`3-line-context patch exceeds ${patchCap / 1024} KiB; summarizing ${locks.length} lockfile(s)`);
     let summary;
     try { summary = lockfileSummary(git, locks); } catch (error) {
-      if (error.code ? error.code !== 'ENOBUFS' : error.status != null) throw error;
+      // execFileSync failures carry the process result; parse and decode failures are lockfile content.
+      if (error.code !== 'ENOBUFS' && error.stdout !== undefined) throw error;
       throw oversized(`exceeds the cap and its lockfiles cannot be summarized (${error.message})`);
     }
     size = Buffer.byteLength(summary);
@@ -282,8 +285,13 @@ async function main(env = process.env, get = api, git = localGit(process.cwd()),
     appendFileSync(env.GITHUB_OUTPUT, 'awaiting=true\n');
   } else process.stdout.write(`${JSON.stringify(input)}\n`);
 }
+// Workflow commands end at a newline, so lockfile-derived text must not start a new command.
+const failure = error => {
+  const message = String(error.message).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  return error.oversize ? `::error title=Independent review oversize::${message}` : message;
+};
 if (require.main === module) main().catch(error => {
-  console.error(error.oversize ? `::error title=Independent review oversize::${error.message}` : error.message);
+  console.error(failure(error));
   process.exitCode = 1;
 });
-module.exports = { api, authorProof, captureSnapshot, localGit, main, reviewInput, sourceFromEvent, writer };
+module.exports = { api, authorProof, captureSnapshot, failure, localGit, main, reviewInput, sourceFromEvent, writer };

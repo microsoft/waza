@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { createHash } = require('node:crypto');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { authorProof, captureSnapshot, localGit, main, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
+const { authorProof, captureSnapshot, failure, localGit, main, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
 const operator = { login: 'operator', id: 7, type: 'User' };
 const stranger = { login: 'stranger', id: 9, type: 'User' };
 
@@ -205,11 +205,16 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
   const filler = version => Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`node_modules/filler-${i}`, entry(`filler-${i}`, version)]));
   const before = { '': { dependencies: { moved: '^1.0.0' } }, 'node_modules/moved': entry('moved', '1.0.0'),
     'node_modules/rehosted': entry('rehosted', '1.0.0'), 'node_modules/resigned': entry('resigned', '1.0.0'),
-    'node_modules/gone': entry('gone', '2.0.0'), ...filler('1.0.0') };
+    'node_modules/gone': entry('gone', '2.0.0'), 'node_modules/linked': { resolved: 'packages/linked', link: true },
+    'node_modules/queried': entry('queried', '1.0.0'), 'node_modules/gained': { version: '1.0.0', integrity: integrity('gained', '1.0.0') },
+    ...filler('1.0.0') };
   const after = { '': { dependencies: { moved: '^1.1.0' } }, 'node_modules/moved': entry('moved', '1.1.0', { dependencies: { left: '^3.0.0' } }),
     'node_modules/rehosted': { ...entry('rehosted', '1.0.0'), resolved: tarball('rehosted', '1.0.0', 'evil.example') },
     'node_modules/resigned': { ...entry('resigned', '1.0.0'), integrity: 'sha512-forged' },
     'node_modules/swapped': { ...entry('swapped', '1.0.0'), resolved: tarball('other', '9.9.9'), hasInstallScript: true },
+    'node_modules/queried': { ...entry('queried', '1.0.0'), resolved: `${tarball('queried', '1.0.0')}?token=x` },
+    'node_modules/gained': entry('gained', '1.0.0', { resolved: tarball('gained', '1.0.0', 'unseen.example') }),
+    'node_modules/bare': { version: '1.0.0' }, 'node_modules/packed': { version: '1.0.0', inBundle: true },
     'node_modules/evil\n! ["forged"]': { ...entry('evil', '1.0.0'), resolved: tarball('evil', '1.0.0', 'cdn.example') }, ...filler('1.0.1') };
   const sum = lines => `${lines.join('\n')}\n`;
   const base = commit({ 'package.json': '{"dependencies":{"moved":"^1.0.0"}}\n', 'package-lock.json': lock(before),
@@ -235,18 +240,29 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
     '! ["new resolved host","node_modules/evil\\n! [\\"forged\\"]","cdn.example"]',
     '! ["integrity changed without a version or URL change","node_modules/resigned"]',
     `! ["nonconventional resolved URL","node_modules/swapped","${tarball('other', '9.9.9')}"]`,
-    '! ["install script","node_modules/swapped","1.0.0"]', '["-","node_modules/gone","2.0.0"]',
+    '! ["install script","node_modules/swapped","1.0.0"]', `["-","node_modules/gone",{"version":"2.0.0","resolved":"conventional tarball on registry.npmjs.org","integrity":"${short('gone', '2.0.0')}"}]`,
+    '["-","node_modules/linked",{"resolved":"packages/linked","link":true}]',
+    `! ["nonconventional resolved URL","node_modules/queried","${tarball('queried', '1.0.0')}?token=x"]`,
+    '! ["new resolved host","node_modules/gained","unseen.example"]', '! ["no integrity","node_modules/bare"]',
     '["~","",[[["dependencies","moved"],"~","^1.0.0","^1.1.0"]]]',
     `["~","node_modules/moved",[[["dependencies"],"+",{"left":"^3.0.0"}],[["integrity"],"~","${short('moved', '1.0.0')}","${short('moved', '1.1.0')}"],[["version"],"~","1.0.0","1.1.0"]]]`,
     `["~","node_modules/filler-0",[[["integrity"],"~","${short('filler-0', '1.0.0')}","${short('filler-0', '1.0.1')}"],[["version"],"~","1.0.0","1.0.1"]]]`,
     `["+","node_modules/evil\\n! [\\"forged\\"]",{"version":"1.0.0","resolved":"${tarball('evil', '1.0.0', 'cdn.example')}","integrity":"${short('evil', '1.0.0')}"}]`,
   ]) assert.ok(lines.includes(record), record);
-  assert.ok(!lines.some(line => line.startsWith('! ["forged"]')));
+  assert.ok(!lines.some(line => line.startsWith('! ["forged"]') || line.includes('["no integrity","node_modules/packed"]')));
+  const invalid = commit({ 'go.sum': Buffer.concat([Buffer.from(sum(Array.from({ length: 3000 }, (_, i) => `example.com/m${i} v1.0.0 h1:abc=`))), Buffer.from([0xff, 0x0a])]) });
+  assert.throws(() => captureSnapshot(review(head, invalid), git), { oversize: true, message: /cannot be summarized/ });
   assert.equal(captureSnapshot(review(base, head), git), diff);
   const v1 = commit({ 'package-lock.json': `${JSON.stringify({ lockfileVersion: 1, dependencies: filler('1.0.2') }, null, 2)}\n` });
-  assert.throws(() => captureSnapshot(review(head, v1), git),
+  assert.throws(() => captureSnapshot(review(invalid, v1), git),
     { oversize: true, message: /lockfiles cannot be summarized \(lockfile has no packages map\)/ });
   assert.ok(notices.mock.calls.some(call => /summarizing 3 lockfile\(s\)/.test(call.arguments[0])));
+});
+
+test('failure annotations cannot start another workflow command', () => {
+  const message = 'Patch 100% bad\r\n::warning::forged';
+  assert.equal(failure({ oversize: true, message }), '::error title=Independent review oversize::Patch 100%25 bad%0D%0A::warning::forged');
+  assert.equal(failure(new Error(message)), 'Patch 100%25 bad%0D%0A::warning::forged');
 });
 
 test('author evidence requires a live writer and this exact head', async () => {
