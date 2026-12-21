@@ -88,6 +88,44 @@ graders:
 	assert.Equal(t, []string{"file", "prompt"}, rows["full-skill"].Graders)
 }
 
+func TestBuildCoverageReport_CountsTaskLevelGraders(t *testing.T) {
+	root := t.TempDir()
+	writeSkill(t, root, filepath.Join("skills", "task-graded"), "task-graded")
+	writeEval(t, root, filepath.Join("evals", "task-graded", "eval.yaml"), `
+skill: task-graded
+tasks:
+  - tasks/*.yaml
+graders:
+  - type: code
+    name: has_output
+    config:
+      assertions:
+        - "len(output) > 0"
+`)
+	writeEval(t, root, filepath.Join("evals", "task-graded", "tasks", "a.yaml"), `
+id: task-a
+name: Task A
+inputs:
+  prompt: "Explain this"
+graders:
+  - type: text
+    name: relevant_content
+    config:
+      regex_match:
+        - "(?i)explain"
+`)
+	writeTask(t, root, filepath.Join("evals", "task-graded", "tasks", "b.yaml"), "task-b")
+
+	report, err := buildCoverageReport(root, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+
+	row := report.Skills[0]
+	assert.Equal(t, 2, row.Tasks)
+	assert.Equal(t, []string{"code", "text"}, row.Graders)
+	assert.Equal(t, "✅ Full", row.Coverage)
+}
+
 func TestBuildCoverageReport_IncludesEvalYML(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, filepath.Join("skills", "alpha"), "alpha")

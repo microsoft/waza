@@ -572,6 +572,12 @@ func TestNewCommand_FreshScaffoldPassesUnderMock(t *testing.T) {
 		assert.Equal(t, models.StatusPassed, task.Status, task.DisplayName)
 	}
 	require.NoError(t, runErr)
+
+	report, err := buildCoverageReport(dir, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+	assert.Equal(t, []string{"code", "text"}, report.Skills[0].Graders)
+	assert.Equal(t, "✅ Full", report.Skills[0].Coverage)
 }
 
 func TestNewCommand_SkillMDContent(t *testing.T) {
