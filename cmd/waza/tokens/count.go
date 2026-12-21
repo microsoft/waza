@@ -27,7 +27,8 @@ used as-is. When no path is given, the working directory is scanned.
 
 If the first argument looks like a skill name (no path separators or file
 extension), it is resolved via workspace detection to scope counting to that
-skill's directory.
+skill's directory. If no skill has that name but a file or directory of that
+name exists, it is treated as a path.
 
 The default tokenizer uses a byte-pair encoding (BPE) algorithm. The "estimate"
 tokenizer provides a faster, less accurate estimate based on character count.`,
@@ -96,18 +97,17 @@ func runCount(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("getting current directory: %w", err)
 	}
 
-	// If the first arg looks like a skill name (not a path), resolve via workspace
+	// If the first arg looks like a skill name (not a path), resolve via workspace,
+	// falling back to a path when no such skill exists but the path does.
 	if len(args) > 0 && !workspace.LooksLikePath(args[0]) {
-		ctx, ctxErr := workspace.DetectContext(rootDir)
-		if ctxErr != nil {
-			return fmt.Errorf("detecting workspace: %w", ctxErr)
+		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0])
+		if resolveErr != nil {
+			return resolveErr
 		}
-		si, findErr := workspace.FindSkill(ctx, args[0])
-		if findErr != nil {
-			return findErr
+		if !isPath {
+			rootDir = skillDir
+			args = nil
 		}
-		rootDir = si.Dir
-		args = nil
 	}
 
 	files, err := findMarkdownFiles(args, rootDir)
