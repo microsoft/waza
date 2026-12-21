@@ -506,6 +506,11 @@ func TestReplayRejectsNonSnapshotJSON(t *testing.T) {
 	resultsPath := filepath.Join(dir, "results.json")
 	require.NoError(t, os.WriteFile(resultsPath, []byte(`{"schemaVersion":"1.4","eval_id":"run-1","tasks":[]}`), 0o644))
 
+	promptPath := filepath.Join(dir, "prompt.json")
+	require.NoError(t, os.WriteFile(promptPath, []byte(`{"prompt":null}`), 0o644))
+	envPath := filepath.Join(dir, "env.json")
+	require.NoError(t, os.WriteFile(envPath, []byte(`{"env":{}}`), 0o644))
+
 	realPath := writeSnapshot(t, dir, "real.json", makeSnap(models.StatusPassed, false))
 
 	cases := []struct {
@@ -517,6 +522,10 @@ func TestReplayRejectsNonSnapshotJSON(t *testing.T) {
 		{name: "results file", args: []string{resultsPath}},
 		{name: "real bisect empty", args: []string{realPath, "--bisect", emptyPath}},
 		{name: "empty bisect empty", args: []string{emptyPath, "--bisect", emptyPath}},
+		{name: "null prompt", args: []string{promptPath}},
+		{name: "empty environment", args: []string{envPath}},
+		{name: "null prompt on bisect left", args: []string{promptPath, "--bisect", realPath}},
+		{name: "empty environment on bisect right", args: []string{realPath, "--bisect", envPath}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -534,4 +543,25 @@ func TestReplayRejectsNonSnapshotJSON(t *testing.T) {
 			require.NotContains(t, out.String(), "snapshots match")
 		})
 	}
+}
+
+func TestReplayAcceptsLegacySnapshotWithoutKind(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "internal", "testdata", "compatibility", "v1", "snapshot-1.0.json"))
+	require.NoError(t, err)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(fixture, &fields))
+	require.JSONEq(t, `"task-snapshot"`, string(fields["kind"]))
+	delete(fields, "kind")
+	legacy, err := json.Marshal(fields)
+	require.NoError(t, err)
+
+	path := filepath.Join(t.TempDir(), "legacy.json")
+	require.NoError(t, os.WriteFile(path, legacy, 0o644))
+	cmd := newReplayCommand()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{path})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "OK model-replay")
 }

@@ -373,7 +373,7 @@ func (s *Snapshot) RecordedValidationScore(name string) (float64, bool) {
 func ParseSnapshot(data []byte, source string) (*Snapshot, error) {
 	var header struct {
 		SchemaVersion  string            `json:"schemaVersion"`
-		Kind           string            `json:"kind"`
+		Kind           json.RawMessage   `json:"kind"`
 		Evidence       json.RawMessage   `json:"evidence"`
 		WorkspaceFiles []json.RawMessage `json:"workspaceFiles"`
 	}
@@ -385,8 +385,8 @@ func ParseSnapshot(data []byte, source string) (*Snapshot, error) {
 			return nil, fmt.Errorf("snapshot %s: %w", source, err)
 		}
 	}
-	if header.Kind != "" && header.Kind != Kind {
-		return nil, fmt.Errorf("snapshot %s: kind %q is not %q", source, header.Kind, Kind)
+	if err := validateSnapshotKind(header.Kind); err != nil {
+		return nil, fmt.Errorf("snapshot %s: %w", source, err)
 	}
 
 	version := header.SchemaVersion
@@ -412,7 +412,7 @@ func ParseSnapshot(data []byte, source string) (*Snapshot, error) {
 	if snap.SchemaVersion == "" {
 		snap.SchemaVersion = version
 	}
-	if header.Kind == "" && !hasSnapshotStructure(data) {
+	if len(header.Kind) == 0 && !hasLegacySnapshotSignature(data) {
 		return nil, fmt.Errorf("snapshot %s: missing required kind %q", source, Kind)
 	}
 	if snap.Kind == "" {
@@ -422,21 +422,36 @@ func ParseSnapshot(data []byte, source string) (*Snapshot, error) {
 	return &snap, nil
 }
 
-func hasSnapshotStructure(data []byte) bool {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return false
+func validateSnapshotKind(raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
 	}
-	for _, key := range []string{
-		"task", "result", "evidence", "toolEvents", "workspaceFiles",
-		"prompt", "engine", "fixtures", "env", "redaction",
-		"commandInvocations", "checkpoints", "judgeEvidenceSHA256",
-	} {
-		if _, ok := fields[key]; ok {
-			return true
-		}
+	var kind string
+	if err := json.Unmarshal(raw, &kind); err != nil {
+		return fmt.Errorf("invalid kind: %w", err)
 	}
-	return false
+	if kind != Kind {
+		return fmt.Errorf("kind %q is not %q", kind, Kind)
+	}
+	return nil
+}
+
+func hasLegacySnapshotSignature(data []byte) bool {
+	// The v1.0 writer always emitted these strings. Pointers distinguish
+	// missing or null fields from an explicitly recorded empty string.
+	var fields struct {
+		Task struct {
+			TestID *string `json:"testId"`
+		} `json:"task"`
+		Prompt struct {
+			Message *string `json:"message"`
+		} `json:"prompt"`
+		Result struct {
+			Status *string `json:"status"`
+		} `json:"result"`
+	}
+	return json.Unmarshal(data, &fields) == nil &&
+		fields.Task.TestID != nil && fields.Prompt.Message != nil && fields.Result.Status != nil
 }
 
 func parseVersion(v string) (major, minor int, err error) {

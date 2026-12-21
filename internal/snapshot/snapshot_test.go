@@ -65,11 +65,38 @@ func TestParseSnapshotRejectsMissingKind(t *testing.T) {
 	}{
 		{name: "empty object", data: `{}`},
 		{name: "results file without kind", data: `{"schemaVersion":"1.4","eval_id":"run-1","tasks":[]}`},
+		{name: "null prompt", data: `{"prompt":null}`},
+		{name: "empty environment", data: `{"env":{}}`},
+		{name: "empty sections", data: `{"task":{},"prompt":{},"result":{}}`},
+		{name: "null message", data: `{"task":{"testId":"task"},"prompt":{"message":null},"result":{"status":"passed"}}`},
+		{name: "non-string message", data: `{"task":{"testId":"task"},"prompt":{"message":42},"result":{"status":"passed"}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := ParseSnapshot([]byte(tc.data), tc.name); err == nil {
 				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestParseSnapshotDefaultsCompleteLegacyHeader(t *testing.T) {
+	data := []byte(`{"task":{"testId":"task"},"prompt":{"message":""},"result":{"status":"passed"}}`)
+	snap, err := ParseSnapshot(data, "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Kind != Kind || snap.SchemaVersion != CurrentSchemaVersion {
+		t.Fatalf("unexpected legacy header: kind = %q, schemaVersion = %q", snap.Kind, snap.SchemaVersion)
+	}
+}
+
+func TestParseSnapshotRejectsExplicitInvalidLegacyKind(t *testing.T) {
+	for _, kind := range []string{`null`, `""`, `0`} {
+		t.Run(kind, func(t *testing.T) {
+			data := []byte(`{"kind":` + kind + `,"task":{"testId":"task"},"prompt":{"message":""},"result":{"status":"passed"}}`)
+			if _, err := ParseSnapshot(data, "legacy"); err == nil {
+				t.Fatalf("expected explicit kind %s to be rejected", kind)
 			}
 		})
 	}
