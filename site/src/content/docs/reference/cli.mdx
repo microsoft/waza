@@ -289,7 +289,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--context-dir` | | string | `./fixtures` | Fixtures directory path |
 | `--workspace-root` | | string | OS temp directory | Parent for private task workspaces; `WAZA_WORKSPACE_ROOT` applies when the flag is omitted. Explicit `""` restores the OS temp directory. |
 | `--engine` | | string | eval executor | Override with `copilot-sdk`, `mock`, or `harbor` |
-| `--output` | `-o` | string | | Save results JSON to file |
+| `--output` | `-o` | string | | Save results JSON to file (missing parent directories are created) |
 | `--runner-compat` | | bool | false | Added in v0.40.0: route one compatible inline mock/text suite through runner 1.0, retaining local results and exits; unsupported mappings/flags fail. |
 | `--output-dir` | | string | | Directory for structured output; each run creates a UTC-timestamped subdirectory of the specified directory. Mutually exclusive with `--output`. |
 | `--verbose` | `-v` | bool | false | Detailed progress output |
@@ -303,7 +303,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--cache` | | bool | false | Enable result caching |
 | `--cache-dir` | | string | `.waza-cache` | Cache directory path |
 | `--format` | | string | `default` | Output format: `default`, `github-comment` |
-| `--reporter` | | string[] | | Output reporters: `json`, `junit:<path>` (repeatable) |
+| `--reporter` | | string[] | | Output reporters: `json`, `junit:<path>` (repeatable; missing parent directories are created) |
 | `--baseline` | | bool | false | A/B testing mode — runs each task twice (baseline with all skills explicitly disabled, including task-level `skill_directories` and ambient discovery; then with skills = normal) and computes improvement scores. Isolates skill loading only; model outputs can still vary between passes. With `--trials N`, run N of each arm is paired; see [Repeated baseline trials](#repeated-baseline-trials) |
 | `--update-snapshots` | | bool | false | Update or create `diff` grader snapshot files to match current workspace output |
 | `--discover` | | bool | false | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |

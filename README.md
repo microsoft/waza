@@ -1020,7 +1020,7 @@ Run an evaluation benchmark from a spec file.
 | `--context-dir <dir>` | | Fixture directory (default: `./fixtures` relative to spec) |
 | `--workspace-root <dir>` | | Parent directory for private task workspaces. Relative paths resolve from the caller's current directory. `WAZA_WORKSPACE_ROOT` supplies the default when the flag is omitted; an explicit empty flag uses the OS temp directory. |
 | `--engine <name>` | | Override executor: `copilot-sdk`, `mock`, or `harbor` |
-| `--output <file>` | `-o` | Save results to JSON |
+| `--output <file>` | `-o` | Save results to JSON (missing parent directories are created) |
 | `--output-dir <dir>` | | Directory for structured output; each run creates a UTC-timestamped subdirectory of `<dir>`. Mutually exclusive with `--output`. |
 | `--verbose` | `-v` | Detailed progress output |
 | `--transcript-dir <dir>` | | Save per-task transcript JSON files; with several trials, each trial's events, output, validations and session are under `trials` |
@@ -1033,7 +1033,7 @@ Run an evaluation benchmark from a spec file.
 | `--cache` | | Enable result caching to speed up repeated runs |
 | `--no-cache` | | Explicitly disable result caching |
 | `--cache-dir <dir>` | | Cache directory (default: `.waza-cache`) |
-| `--reporter <spec>` | | Output reporters: `json` (default), `junit:<path>` (repeatable) |
+| `--reporter <spec>` | | Output reporters: `json` (default), `junit:<path>` (repeatable; missing parent directories are created) |
 | `--baseline` | | A/B testing mode — runs each task twice (without skill = baseline, with skill = normal) and computes improvement scores |
 | `--discover` | | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
 | `--strict` | | Fail if any SKILL.md lacks eval coverage (use with `--discover`) |
