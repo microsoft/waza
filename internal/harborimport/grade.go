@@ -292,8 +292,9 @@ func behaviorSupport(ev trialEvidence, maxTokens, maxRounds int, maxDuration int
 		return noTrajectoryReason(ev)
 	case maxTokens > 0 && ev.usage == nil:
 		return "max_tokens needs token usage, which Harbor did not report"
-	case maxRounds > 0 && ev.usage == nil:
-		return "max_iterations needs session usage, which Harbor did not report"
+	case maxRounds > 0 && (ev.usage == nil || ev.usage.Turns == 0):
+		// ATIF reports zero turns when llm_call_count is incomplete.
+		return "max_iterations needs agent turn counts, which Harbor did not report"
 	case maxDuration > 0 && !ev.hasDur:
 		return durationField + " needs agent execution timing, which Harbor did not report"
 	default:

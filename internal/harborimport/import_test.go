@@ -485,6 +485,20 @@ func TestBehaviorExpectationsUseTheirOwnEvidence(t *testing.T) {
 	require.Contains(t, out.unsupported[0].Reason, "max_response_time_ms")
 	require.NotContains(t, out.results, "_behavior")
 	require.True(t, out.results["_output_contains"].Passed)
+
+	tg = &taskGraders{Expectation: models.TaskExpectation{BehaviorRules: models.BehaviorRules{MaxRounds: 1}}}
+	ev = trialEvidence{traj: &trajectoryEvidence{}, usage: &models.UsageStats{InputTokens: 3}}
+	out, err = gradeTrial(t.Context(), tg, "task", nil, ev, gradeOptions{})
+	require.NoError(t, err)
+	require.Len(t, out.unsupported, 1, "token usage without llm_call_count is not turn evidence")
+	require.Contains(t, out.unsupported[0].Reason, "max_iterations")
+	require.NotContains(t, out.results, "_behavior")
+
+	ev.usage.Turns = 1
+	out, err = gradeTrial(t.Context(), tg, "task", nil, ev, gradeOptions{})
+	require.NoError(t, err)
+	require.Empty(t, out.unsupported)
+	require.True(t, out.results["_behavior"].Passed)
 }
 
 func TestTrajectoryWithoutTextOutputGatesOutputGraders(t *testing.T) {
