@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/microsoft/waza/internal/harbor"
 	"github.com/microsoft/waza/internal/harborengine"
 	"github.com/microsoft/waza/internal/harborimport"
 	"github.com/microsoft/waza/internal/models"
@@ -205,4 +208,89 @@ func TestHarborRunPreservesWorkspaceDefaultsAndLockedGraders(t *testing.T) {
 	_, err = runCommandForSpec(cmd, skillSpecPath{evalSpecPath: path}, []string{skill}, nil)
 	require.ErrorIs(t, err, reached)
 	require.True(t, called)
+}
+
+func TestHarborRunAndExportResolveSameWorkspaceSkills(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	}
+	write(filepath.Join(root, ".waza.yaml"), "paths:\n  skills: custom-skills\n  evals: evals\n")
+	write(filepath.Join(root, "custom-skills", "demo-skill", "SKILL.md"), "---\nname: demo-skill\ndescription: demo\n---\n# Demo\n")
+	evalBody := func(skill string) string {
+		named := ""
+		if skill != "" {
+			named = "skill: " + skill + "\n"
+		}
+		return "name: eval\n" + named + "config:\n  executor: harbor\n  model: mock\n  trials_per_task: 1\n  timeout_seconds: 60\ntasks:\n  - tasks/*.yaml\n"
+	}
+	task := "id: task-001\nname: task\ninputs:\n  prompt: go\n"
+	write(filepath.Join(root, "evals", "demo-skill", "tasks", "t.yaml"), task)
+	write(filepath.Join(root, "evals", "demo-skill", "eval.yaml"), evalBody("demo-skill"))
+	write(filepath.Join(root, "tools", "local-demo", "SKILL.md"), "---\nname: local-demo\ndescription: local\n---\n# Local\n")
+	write(filepath.Join(root, "tools", "local-demo", "tasks", "t.yaml"), task)
+	write(filepath.Join(root, "tools", "local-demo", "eval.yaml"), evalBody("local-demo"))
+	write(filepath.Join(root, "tools", "local", "local", "SKILL.md"), "---\nname: local\ndescription: nested\n---\n# Local\n")
+	write(filepath.Join(root, "tools", "local", "tasks", "t.yaml"), task)
+	write(filepath.Join(root, "tools", "local", "eval.yaml"), evalBody("local"))
+	write(filepath.Join(root, "tools", "local", "eval-unnamed.yaml"), evalBody(""))
+
+	verifier := filepath.Join(t.TempDir(), "waza")
+	header := make([]byte, 64)
+	copy(header, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
+	binary.LittleEndian.PutUint16(header[16:], 2)
+	binary.LittleEndian.PutUint16(header[18:], 62)
+	binary.LittleEndian.PutUint32(header[20:], 1)
+	binary.LittleEndian.PutUint16(header[52:], 64)
+	require.NoError(t, os.WriteFile(verifier, header, 0o700))
+
+	exportedSkills := func(t *testing.T, eval string, opts harbor.Options) []string {
+		t.Helper()
+		opts.OutDir = filepath.Join(t.TempDir(), "out")
+		opts.VerifierBinary = verifier
+		_, err := harbor.Export(eval, opts)
+		require.NoError(t, err)
+		entries, err := os.ReadDir(filepath.Join(opts.OutDir, "task-001", "environment", "skills"))
+		require.NoError(t, err)
+		var names []string
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+
+	t.Chdir(root)
+	originalFactory := newHarborEngine
+	t.Cleanup(func() { newHarborEngine = originalFactory; newRunCommand() })
+	outside := t.TempDir()
+	for _, tc := range []struct{ name, cwd, eval, want string }{
+		{"workspace skills", root, filepath.Join("evals", "demo-skill", "eval.yaml"), "demo-skill"},
+		{"adjacent skill", root, filepath.Join("tools", "local-demo", "eval.yaml"), "local-demo"},
+		{"nested child skill", root, filepath.Join("tools", "local", "eval.yaml"), "local"},
+		{"unnamed eval", root, filepath.Join("tools", "local", "eval-unnamed.yaml"), "demo-skill"},
+		{"eval outside cwd workspace", outside, filepath.Join("evals", "demo-skill", "eval.yaml"), "demo-skill"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(tc.cwd)
+			eval := filepath.Join(root, tc.eval)
+			reached := errors.New("batch reached")
+			var captured harbor.Options
+			newHarborEngine = func(opts harborengine.Options) harborBatchEngine {
+				captured = opts.Export
+				return &capturedHarborEngine{err: reached}
+			}
+			cmd := newRunCommand()
+			cmd.SetArgs([]string{eval, "--engine", "harbor"})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			require.ErrorIs(t, cmd.ExecuteContext(t.Context()), reached)
+			require.NotNil(t, captured.EvalSpec)
+
+			fromRun := exportedSkills(t, eval, captured)
+			require.Contains(t, fromRun, tc.want)
+			require.Equal(t, exportedSkills(t, eval, harbor.Options{}), fromRun)
+		})
+	}
 }

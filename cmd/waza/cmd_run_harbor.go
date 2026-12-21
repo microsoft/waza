@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/microsoft/waza/internal/harbor"
@@ -81,7 +82,47 @@ func validateHarborRunFlags(cmd *cobra.Command, engine string) error {
 	return invalid
 }
 
-func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string) (_ *models.EvaluationOutcome, resultErr error) {
+// prepareHarborSkills applies workspace skill defaults with the same rule as
+// harbor export, then validates the resulting skill configuration. The eval's
+// own workspace skills are added to the run's defaults so an eval run from
+// another workspace still packages the skills export would.
+func prepareHarborSkills(spec *models.EvalSpec, specDir string, defaultSkills []string) error {
+	defaults := func() ([]string, error) {
+		workspace, err := harbor.WorkspaceSkillDirectories(specDir)
+		if err != nil {
+			return nil, err
+		}
+		return mergeSkillDirectories(defaultSkills, workspace), nil
+	}
+	if err := harbor.ApplyWorkspaceSkillDefaults(spec, specDir, defaults); err != nil {
+		return err
+	}
+	return orchestration.ValidateRequiredSkillConfigurationForSkillFiles(spec, specDir)
+}
+
+func mergeSkillDirectories(first, second []string) []string {
+	merged := slices.Clone(first)
+	seen := make(map[string]bool, len(first)+len(second))
+	for _, dir := range first {
+		seen[skillDirectoryKey(dir)] = true
+	}
+	for _, dir := range second {
+		if key := skillDirectoryKey(dir); !seen[key] {
+			seen[key] = true
+			merged = append(merged, dir)
+		}
+	}
+	return merged
+}
+
+func skillDirectoryKey(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return filepath.Clean(dir)
+}
+
+func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string, defaultSkills []string) (_ *models.EvaluationOutcome, resultErr error) {
 	if cmd == nil {
 		return nil, errors.New("harbor requires run command options")
 	}
@@ -93,7 +134,7 @@ func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string) 
 		spec.Config.GroupBy != "" || spec.Config.JudgeModel != "" {
 		return nil, errors.New("harbor does not support fail_fast, max_attempts > 1, first_event_timeout_seconds, workspace_capture overrides, group_by or judge_model")
 	}
-	if err := orchestration.ValidateRequiredSkillConfigurationForSkillFiles(spec, filepath.Dir(specPath)); err != nil {
+	if err := prepareHarborSkills(spec, filepath.Dir(specPath), defaultSkills); err != nil {
 		return nil, err
 	}
 	// Native trigger suites would otherwise be silently omitted by the batch

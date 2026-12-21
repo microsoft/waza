@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 
 	"github.com/microsoft/waza/internal/graders"
@@ -595,4 +597,109 @@ func TestVerifyRejectsSymlinkToVerifierSnapshot(t *testing.T) {
 	}}))
 	require.ErrorContains(t, Verify(context.Background(), path, workspace, reward), "symlinked submission")
 	require.NoFileExists(t, reward)
+}
+
+func TestWorkspaceSkillDirectoriesStatOutcomes(t *testing.T) {
+	workspace := func(t *testing.T, skills string) string {
+		t.Helper()
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".waza.yaml"), []byte("paths:\n  skills: "+skills+"\n"), 0o644))
+		return root
+	}
+
+	missing := workspace(t, "absent")
+	dirs, err := WorkspaceSkillDirectories(missing)
+	require.NoError(t, err)
+	require.Empty(t, dirs)
+
+	notDir := workspace(t, "skills-file")
+	require.NoError(t, os.WriteFile(filepath.Join(notDir, "skills-file"), []byte("x"), 0o644))
+	dirs, err = WorkspaceSkillDirectories(notDir)
+	require.NoError(t, err)
+	require.Empty(t, dirs)
+
+	nestedUnderFile := workspace(t, "skills-file/nested")
+	require.NoError(t, os.WriteFile(filepath.Join(nestedUnderFile, "skills-file"), []byte("x"), 0o644))
+	dirs, err = WorkspaceSkillDirectories(nestedUnderFile)
+	if runtime.GOOS == "windows" {
+		// Windows reports a file in the path as not found.
+		require.NoError(t, err)
+		require.Empty(t, dirs)
+	} else {
+		require.ErrorIs(t, err, syscall.ENOTDIR)
+	}
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permission denial is not enforced for this platform or user")
+	}
+	locked := workspace(t, "locked/skills")
+	lockedParent := filepath.Join(locked, "locked")
+	require.NoError(t, os.MkdirAll(filepath.Join(lockedParent, "skills"), 0o755))
+	require.NoError(t, os.Chmod(lockedParent, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(lockedParent, 0o755) })
+	_, err = WorkspaceSkillDirectories(locked)
+	require.ErrorIs(t, err, fs.ErrPermission)
+}
+
+func TestExportResolvesWorkspaceSkillsFromWazaYAML(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".waza.yaml"), []byte("paths:\n  skills: custom-skills\n  evals: evals\n"), 0o644))
+
+	skillDir := filepath.Join(root, "custom-skills", "demo-skill")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: demo-skill\ndescription: demo\n---\n# Demo\n"), 0o644))
+
+	evalDir := filepath.Join(root, "evals", "demo-skill")
+	tasksDir := filepath.Join(evalDir, "tasks")
+	require.NoError(t, os.MkdirAll(tasksDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tasksDir, "basic.yaml"), []byte("id: basic-usage-001\nname: basic\ninputs:\n  prompt: Use demo-skill\n"), 0o644))
+	evalPath := filepath.Join(evalDir, "eval.yaml")
+	require.NoError(t, os.WriteFile(evalPath, []byte("name: demo-skill-eval\nskill: demo-skill\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 60\n  executor: mock\n  model: mock\ntasks:\n  - tasks/*.yaml\n"), 0o644))
+
+	out := filepath.Join(t.TempDir(), "harbor-out")
+	meta, err := Export(evalPath, Options{OutDir: out, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	require.Equal(t, []string{"basic-usage-001"}, meta.Tasks)
+	require.FileExists(t, filepath.Join(out, "basic-usage-001", "environment", "skills", "demo-skill", "SKILL.md"))
+
+	// Explicit skill_directories: [none] must not be overridden by workspace paths.skills.
+	disabledEvalPath := filepath.Join(evalDir, "eval-disabled.yaml")
+	require.NoError(t, os.WriteFile(disabledEvalPath, []byte("name: demo-skill-disabled\nskill: demo-skill\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 60\n  executor: mock\n  model: mock\n  skill_directories:\n    - none\ntasks:\n  - tasks/*.yaml\n"), 0o644))
+	disabledOut := filepath.Join(t.TempDir(), "harbor-disabled")
+	_, err = Export(disabledEvalPath, Options{OutDir: disabledOut, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	require.NoDirExists(t, filepath.Join(disabledOut, "basic-usage-001", "environment", "skills", "demo-skill"))
+
+	// An eval directory with an adjacent SKILL.md must keep the "." fallback even when .waza.yaml defines paths.skills.
+	adjacentDir := filepath.Join(root, "tools", "local-demo")
+	require.NoError(t, os.MkdirAll(filepath.Join(adjacentDir, "tasks"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(adjacentDir, "SKILL.md"), []byte("---\nname: local-demo\ndescription: local\n---\n# Local\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(adjacentDir, "tasks", "basic.yaml"), []byte("id: local-001\nname: local\ninputs:\n  prompt: Use local-demo\n"), 0o644))
+	adjacentEvalPath := filepath.Join(adjacentDir, "eval.yaml")
+	require.NoError(t, os.WriteFile(adjacentEvalPath, []byte("name: local-demo-eval\nskill: local-demo\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 60\n  executor: mock\n  model: mock\ntasks:\n  - tasks/*.yaml\n"), 0o644))
+	adjacentOut := filepath.Join(t.TempDir(), "harbor-adjacent")
+	_, err = Export(adjacentEvalPath, Options{OutDir: adjacentOut, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(adjacentOut, "local-001", "environment", "skills", "local-demo", "SKILL.md"))
+
+	// An eval directory with a nested <skill>/SKILL.md under specDir must also keep the "." fallback.
+	nestedDir := filepath.Join(root, "tools", "local")
+	require.NoError(t, os.MkdirAll(filepath.Join(nestedDir, "local"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(nestedDir, "tasks"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(nestedDir, "local", "SKILL.md"), []byte("---\nname: local\ndescription: nested local\n---\n# Local\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(nestedDir, "tasks", "basic.yaml"), []byte("id: nested-001\nname: nested\ninputs:\n  prompt: Use local\n"), 0o644))
+	nestedEvalPath := filepath.Join(nestedDir, "eval.yaml")
+	require.NoError(t, os.WriteFile(nestedEvalPath, []byte("name: nested-local-eval\nskill: local\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 60\n  executor: mock\n  model: mock\ntasks:\n  - tasks/*.yaml\n"), 0o644))
+	nestedOut := filepath.Join(t.TempDir(), "harbor-nested")
+	_, err = Export(nestedEvalPath, Options{OutDir: nestedOut, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(nestedOut, "nested-001", "environment", "skills", "local", "SKILL.md"))
+
+	// Without skill:, copySkills has no "." fallback, so a nested SKILL.md must not suppress paths.skills.
+	unnamedEvalPath := filepath.Join(nestedDir, "eval-unnamed.yaml")
+	require.NoError(t, os.WriteFile(unnamedEvalPath, []byte("name: unnamed-eval\nconfig:\n  trials_per_task: 1\n  timeout_seconds: 60\n  executor: mock\n  model: mock\ntasks:\n  - tasks/*.yaml\n"), 0o644))
+	unnamedOut := filepath.Join(t.TempDir(), "harbor-unnamed")
+	_, err = Export(unnamedEvalPath, Options{OutDir: unnamedOut, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(unnamedOut, "nested-001", "environment", "skills", "demo-skill", "SKILL.md"))
 }
