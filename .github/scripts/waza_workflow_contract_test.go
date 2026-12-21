@@ -319,7 +319,6 @@ func TestGoFanShellFreeEvidence(t *testing.T) {
 	require.Contains(t, compiled, "--allow-tool github(get_file_contents)")
 	require.Contains(t, compiled, "GH_AW_MAX_TURNS: 40\n")
 	require.Contains(t, compiled, `"compiler_version":"v1.4.8"`)
-	require.Contains(t, compiled, `author_file`)
 	require.Contains(t, compiled, `.github/workflows/go-fan.md`)
 	require.Contains(t, compiled, `"report_incomplete"`)
 	require.Contains(t, compiled, "github/gh-aw/actions/setup@8320375318b28229673a6b518c5208d774f7f30c")

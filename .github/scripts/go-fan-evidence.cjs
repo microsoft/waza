@@ -12,24 +12,22 @@ function directModules(manifest) {
   const modules = [];
   for (const line of manifest.split(/\r?\n/)) {
     const [statement, comment] = line.split('//', 2).map(part => part.trim());
-    if (statement === 'require (') {
-      inRequire = true;
-      continue;
-    }
+    if (statement === 'require (') inRequire = true;
     if (statement === ')') inRequire = false;
     const match = (inRequire ? statement : statement.replace(/^require\s+/, ''))
       .match(/^([a-z0-9.][a-z0-9_.\/-]*)\s+(v\S+)$/i);
     if (!match || (!inRequire && !/^require\s/.test(statement)) || /^indirect(?:\s|$)/.test(comment ?? '')) continue;
     const [, module, version] = match;
     const githubPath = module.replace(/^go\.opentelemetry\.io\/otel(?=\/|$)/, 'github.com/open-telemetry/opentelemetry-go')
-      .replace(/^go\.uber\.org\/mock(?=\/|$)/, 'github.com/uber-go/mock');
+      .replace(/^go\.uber\.org\/mock(?=\/|$)/, 'github.com/uber-go/mock')
+      .replace(/^golang\.org\/x\//, 'github.com/golang/')
+      .replace(/^google\.golang\.org\/protobuf$/, 'github.com/protocolbuffers/protobuf-go')
+      .replace(/^gopkg\.in\/yaml\.v3$/, 'github.com/yaml/go-yaml');
     const upstream = githubPath.match(/^github\.com\/([\w.-]+\/[\w.-]+)((?:\/[\w.-]+)*)$/i);
     if (!upstream) continue;
     const [, repository, suffix] = upstream;
     const segments = suffix.split('/').filter(Boolean);
-    if ([...repository.split('/'), ...segments].some(segment => segment === '.' || segment === '..')) {
-      throw new Error(`Invalid GitHub module path: ${module}`);
-    }
+    if ([...repository.split('/'), ...segments].some(segment => segment === '.' || segment === '..')) throw new Error(`Invalid GitHub module path: ${module}`);
     const majorSuffix = segments.at(-1)?.match(/^v([2-9]|[1-9]\d+)$/);
     if (majorSuffix) segments.pop();
     const prefix = segments.length ? `${segments.join('/')}/` : '';
@@ -93,20 +91,14 @@ function createGet(apiURL, token, request = fetch) {
       if (page > 1) url.searchParams.set('page', String(page));
       let response;
       try {
-        response = await request(url, {
-          method: 'GET', headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(20_000), redirect: 'error',
-        });
+        const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}` };
+        response = await request(url, { method: 'GET', headers, signal: AbortSignal.timeout(20_000), redirect: 'error' });
       } catch {
         throw new Error(`DIFC proxy request failed for ${endpoint} (page ${page})`);
       }
       if (!response.ok) throw new Error(`DIFC proxy returned HTTP ${response.status} for ${endpoint} (page ${page})`);
       let data;
-      try {
-        data = await response.json();
-      } catch {
-        throw new Error(`DIFC proxy returned invalid JSON for ${endpoint} (page ${page})`);
-      }
+      try { data = await response.json(); } catch { throw new Error(`DIFC proxy returned invalid JSON for ${endpoint} (page ${page})`); }
       if (!paginated) return data;
       if (!Array.isArray(data)) throw new Error(`Invalid tag response for ${endpoint} (page ${page})`);
       refs.push(...data);
