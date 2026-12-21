@@ -74,7 +74,7 @@ themselves collected.
 | `waza telemetry enable` | Remove a persistent disable; other opt-outs still apply |
 | `waza telemetry reset-id` | Delete the installation ID |
 
-Settings are stored in `~/.waza/telemetry.json`. Updates are serialized across waza processes with a short-lived `telemetry.json.lock` file. Other running waza processes re-check these settings before every request, so a `disable` or `reset-id` also stops their pending events. Both commands also record the revocation time in `telemetry.json.revoked`; an event observed before that time is never sent, even when no installation ID existed yet.
+Settings are stored in `~/.waza/telemetry.json`. Updates are serialized across Waza processes with a short-lived `telemetry.json.lock` file. Before each request, including retries, running Waza processes check the settings and local revocation records. `disable` and `reset-id` write the revocation time and, when an ID exists, its SHA-256 fingerprint before replacing the settings. If an open file blocks replacement on Windows, pending events are dropped and a new Waza process cannot reuse that ID. If the settings or fingerprint cannot be fully updated, telemetry stays off and `waza telemetry status` reports the incomplete command until it is retried successfully. Retry the command after the file is released. Requests already in flight cannot be recalled.
 
 ## What is collected
 
@@ -197,6 +197,122 @@ before ingestion (#1256). A sanitized example:
 ```json
 {"schema_version":"1.2","event_id":"6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7","event":"command_completed","waza_version":"0.43.0","os":"linux","arch":"amd64","distribution":"standalone","ci":false,"installation_id":"0b8c8a3e-1d2f-4a6b-8c9d-0e1f2a3b4c5d","command":"aggregate","outcome":"runtime_error","duration_bucket":"lt_1s","taxonomy_version":"1.0","error_code":"aggregate_invalid_input","error_stage":"input"}
 ```
+
+**Coverage and privacy limits.** Only the typed boundaries above are
+classified. Everything else keeps the unclassified 1.0 event, including
+`waza run` Copilot start, authentication and session failures, `waza runner run`
+failures other than its Copilot diagnostics, and any untyped error. A panic or
+a killed process sends no event for that failure, and the [Delivery](#delivery)
+limits apply, so counts are a lower bound, not an inventory of every failure.
+Error fields are closed codes, but each event still carries the installation
+identifier, Waza version, OS, architecture and command, so the collector can
+see which installation hit which code. The `--no-telemetry`, environment, host
+and project opt-outs stop sending but leave an existing ID in place;
+`waza telemetry disable` or `waza telemetry reset-id` deletes it. The error
+groups snapshot that triage reads (below) drops identifiers and omits groups
+with fewer than five occurrences.
+
+### Taxonomy 1.1 (accepted, not yet emitted)
+
+Schema 1.3, [`schemas/usage-error-telemetry-1.3.schema.json`](../schemas/usage-error-telemetry-1.3.schema.json),
+defines four `waza run` input codes from
+[`schemas/usage-error-taxonomy-1.1.json`](../schemas/usage-error-taxonomy-1.1.json):
+`run_spec_not_found`, `run_spec_invalid`, `run_module_offline_unavailable` and
+`run_program_grader_untrusted`. It is the 1.2 command shape with
+`command: "run"` and `taxonomy_version: "1.1"`; no spec path, module reference
+or message is sent. The taxonomy 1.0 codes stay on schema 1.2, so existing
+groups do not split. The CLI classifies these causes only from typed errors at
+the spec-load and registry boundaries, never from text, and ships with 1.3
+emission disabled. A spec whose referenced schema or file cannot be loaded is
+not counted as `run_spec_invalid`. The collector must validate
+and store it first ([#1256](https://github.com/microsoft/waza/issues/1256)).
+
+### Error groups snapshot 1.0 (contract, not yet produced)
+
+[`schemas/usage-error-groups-1.0.schema.json`](../schemas/usage-error-groups-1.0.schema.json)
+is the only telemetry a PM triage agent reads; agents never query the event
+store. The collector will publish it read-only. A snapshot holds one group per
+taxonomy coordinate with at least five occurrences in a window of up to 90 UTC
+dates. Each group has the grouping tuple (`taxonomy_version`, `command`,
+`error_code`, `error_stage`), the `occurrences` count after `event_id`
+deduplication, and the `first_seen` and `last_seen` dates. Smaller groups are
+omitted, not rounded. Event time is when the collector stored the event, in
+UTC, because events carry no client clock. The collector deduplicates by
+`event_id` before applying the window, keeping each event's earliest stored
+time. A snapshot has no installation or event identifiers,
+versions or free text, and occurrences count events, not users. Category,
+severity and classification come from the taxonomy. Waza admits a snapshot
+only through `internal/errortriage.ParseSnapshot`. It accepts every integer
+spelling the schema does, such as `5.0` or `1e1`. It rejects bodies over 8 KiB;
+duplicate, case-aliased or unknown members; unknown coordinates; repeated
+groups; and dates outside the window. Its errors are fixed and never echo
+input. Conformance fixtures are in
+[`schemas/testdata/usage-error-groups-1.0/`](../schemas/testdata/usage-error-groups-1.0/).
+The pinned SHA-256 covers the repository file at a given commit. The published
+copy under `/waza/schemas/` is the same JSON value re-serialized, not the same
+bytes, so verify digests against the repository file.
+
+### Error triage plan 1.0 and workflow
+
+`internal/errortriage.BuildPlan` turns an admitted snapshot and
+`gh issue list --state all --label telemetry:error-group --limit 1001 --json number,state,labels`
+output into the only input a PM triage agent acts on. A group links to the
+lowest-numbered open, else closed, issue labeled both `telemetry:error-group`
+and `error-group:<error_code>`. Issue text is never read, because its author
+can edit it after labeling. Each run proposes at most one issue: the unlinked
+group with the most occurrences at or above its threshold (10 `operational`,
+50 `expected_configuration`), ties broken by tuple. Other eligible groups are
+deferred, the rest skipped. Proposals hold only taxonomy identifiers, counts,
+dates and fixed text, and carry both labels. Only maintainers and the
+workflow's proposals may apply them, or anyone could suppress a proposal. The
+demo in [`internal/errortriage/testdata/`](../internal/errortriage/testdata/)
+covers edited bodies, near-miss labels, injected text and seeded secrets.
+
+`MarshalPlan` writes only plans that satisfy
+[`schemas/usage-error-triage-plan-1.0.schema.json`](../schemas/usage-error-triage-plan-1.0.schema.json),
+name each group once and label any proposal for its own group.
+`go run ./internal/errortriage/cmd/error-triage-plan -snapshot FILE -issues FILE`
+prints one from local files without network access; rejected input exits 1
+with no output.
+
+With `-decision FILE` it instead prints the publisher's verdict on a gh-aw
+agent output file of at most 64 KiB: `{"outcome":"file","proposal":{...}}`,
+`{"outcome":"declined"}` or `{"outcome":"stale"}`. The file must hold exactly
+one `file_error_group_issue` item with non-empty `snapshot_generated_at`,
+`group`, `title` and `body`, whose `decision` is `file`, or `decline` with `reason`
+`needs_more_data`, the only reason a plan can support. Either decision counts only when those
+four fields match the recomputed plan's proposal exactly, so a decision about
+a plan that changed after the agent read it is stale. The filed title, body
+and labels come from that plan, never from agent text. Other members, except gh-aw's
+`output_id` and `depends-on`, and any empty `-decision` value are errors. Every input must be a
+regular file; a FIFO is rejected without blocking. Anything else exits 1 with
+no output.
+
+[Waza Error Triage](../.github/workflows/waza-error-triage.md) runs this weekly on `main`, and only
+once maintainers set the repository variable `WAZA_ERROR_GROUPS_URL` to the
+collector's snapshot URL; no collector publishes one yet. Its script,
+`.github/scripts/waza-error-triage.sh`, fetches the snapshot from a
+credential-free HTTPS URL with no redirects, a 30-second limit and 8,192 bytes
+at most. It fails the run when the snapshot's `generated_at` is missing,
+malformed, more than 48 hours old or over 5 minutes ahead, so the collector must rebuild it at least
+daily. It then lists the labeled issues, writes the plan and deletes both inputs. The
+agent has no GitHub tools: it reads only that plan, then calls `noop` or records
+one `file_error_group_issue` decision. After threat detection passes, a
+separate job with `issues: write` fetches and plans again, applies `-decision`,
+and creates the recomputed proposal only when the variable
+`WAZA_ERROR_TRIAGE_WRITES` is exactly `true`. Otherwise it writes the verdict to
+the run summary, with the proposal it would file, or the declined proposal and
+its reason. A declined group is proposed again with the next run's counts;
+closing its filed issue stops that, because the planner links closed issues.
+
+Maintainers create `telemetry:error-group` and one `error-group:<error_code>`
+label per taxonomy code once. `internal/errortriage/labels_test.go` fails if
+any tracked file, binary or not, names either label in any letter case without
+being listed exactly as one of the planner's files, its schema or these guides,
+or if an issue form's decoded labels include one. It scans bytes, so text in
+another encoding such as UTF-16 escapes it; workflows and scripts that could
+apply the labels also need code-owner review.
+
 ## Delivery
 
 Events are kept in memory only, capped per process, and sent best-effort over

@@ -3919,7 +3919,7 @@
     {
       "file": "internal/usagetelemetry/policy.go",
       "function": "Resolve",
-      "complexity": 21
+      "complexity": 19
     },
     {
       "file": "internal/validation/schema.go",

@@ -50,11 +50,12 @@ func runLocalCompatibility(cmd *cobra.Command, args []string, service *runneruni
 	// cleaned directory. A symlink followed by ".." makes these paths distinct.
 	eval, err := readRunnerAdapterSource(args[0])
 	if err != nil {
-		return err
+		return &runSpecLoadError{path: args[0], err: err}
 	}
 	spec, err := models.ParseCapturedEvalSpecOffline(eval, evalPath)
 	if err != nil {
-		return fmt.Errorf("captured local eval: %w; remove --runner-compat for historical local loading", err)
+		return &runSpecLoadError{path: evalPath,
+			err: fmt.Errorf("captured local eval: %w; remove --runner-compat for historical local loading", err)}
 	}
 	if len(spec.Tasks) != 1 || strings.TrimSpace(spec.Tasks[0]) == "" || strings.ContainsAny(spec.Tasks[0], "*?[") {
 		return fmt.Errorf("--runner-compat requires one literal eval.tasks filename; remove the flag for batch/glob/discovery workflows")
